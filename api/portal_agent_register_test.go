@@ -261,7 +261,7 @@ func TestRegisterMyAgent_Refusals(t *testing.T) {
 
 	t.Run("not available yet: a SPIFFE ID", func(t *testing.T) {
 		for _, pid := range []*uint{nil, &f.apollo.ID} {
-			f.spy.roles[f.alice.ID] = map[uint]string{f.apollo.ID: authz.ProjectLead}
+			f.setRoles(t, f.alice, map[uint]string{f.apollo.ID: authz.ProjectLead})
 			body := map[string]interface{}{"name": "w", "identity": map[string]interface{}{"kind": "spiffe", "spiffe_id": "spiffe://example.org/w"}}
 			if pid != nil {
 				body["project_id"] = *pid
@@ -271,12 +271,11 @@ func TestRegisterMyAgent_Refusals(t *testing.T) {
 			assert.Contains(t, raw, "not available yet")
 			assert.Contains(t, raw, "SPIFFE")
 		}
-		delete(f.spy.roles, f.alice.ID)
+		f.setRoles(t, f.alice, nil)
 	})
 
 	t.Run("not available yet: a key for a project's agent", func(t *testing.T) {
-		f.spy.roles[f.alice.ID] = map[uint]string{f.apollo.ID: authz.ProjectLead}
-		defer delete(f.spy.roles, f.alice.ID)
+		f.setRoles(t, f.alice, map[uint]string{f.apollo.ID: authz.ProjectLead})
 		body := keyAgent("k")
 		body["project_id"] = f.apollo.ID
 		code, _, raw := f.register(t, f.alice, body)
@@ -290,12 +289,12 @@ func TestRegisterMyAgent_Refusals(t *testing.T) {
 			"Coordinator":            {f.apollo.ID: authz.ProjectCoordinator},
 			"another project's Lead": {f.zeus.ID: authz.ProjectLead},
 		} {
-			f.spy.roles[f.alice.ID] = roles
+			f.setRoles(t, f.alice, roles)
 			code, _, raw := f.register(t, f.alice, idpAgent("x", 1, "c-"+name, &f.apollo.ID))
 			assert.Equal(t, http.StatusForbidden, code, "%s: %s", name, raw)
 			assert.Contains(t, raw, "a project you lead", name)
 		}
-		delete(f.spy.roles, f.alice.ID)
+		f.setRoles(t, f.alice, nil)
 		// A project that does not exist is refused the same way.
 		missing := uint(999999)
 		code, _, raw := f.register(t, f.alice, idpAgent("x", 1, "c", &missing))
@@ -413,20 +412,19 @@ func TestRegisterMyAgent_IdPClient(t *testing.T) {
 		require.NoError(t, db.Model(off).UpdateColumn("enabled", false).Error)
 		before := f.appCount(t)
 		for _, pid := range []*uint{nil, &f.apollo.ID} {
-			f.spy.roles[f.alice.ID] = map[uint]string{f.apollo.ID: authz.ProjectLead}
+			f.setRoles(t, f.alice, map[uint]string{f.apollo.ID: authz.ProjectLead})
 			code, _, raw := f.register(t, f.alice, idpAgent("Off", off.ID, "off-client", pid))
 			assert.Equal(t, http.StatusBadRequest, code, raw)
 			assert.Contains(t, raw, "disabled")
 		}
-		delete(f.spy.roles, f.alice.ID)
+		f.setRoles(t, f.alice, nil)
 		assert.Equal(t, before, f.appCount(t), "nothing is created")
 	})
 
 	t.Run("in a project the caller leads: a pending agent member", func(t *testing.T) {
 		spy := f.withPendingAgents()
 		defer func() { f.a.service.Projects = f.spy }()
-		f.spy.roles[f.alice.ID] = map[uint]string{f.apollo.ID: authz.ProjectLead}
-		defer delete(f.spy.roles, f.alice.ID)
+		f.setRoles(t, f.alice, map[uint]string{f.apollo.ID: authz.ProjectLead})
 
 		code, reg, raw := f.register(t, f.alice, idpAgent("Apollo: Alice's bot", iss.ID, "apollo-client", &f.apollo.ID))
 		require.Equal(t, http.StatusCreated, code, raw)
@@ -475,7 +473,7 @@ func TestRegisterMyAgent_MemberDescription(t *testing.T) {
 	require.NoError(t, db.Create(iss).Error)
 	spy := f.withPendingAgents()
 	defer func() { f.a.service.Projects = f.spy }()
-	f.spy.roles[f.alice.ID] = map[uint]string{f.apollo.ID: authz.ProjectLead}
+	f.setRoles(t, f.alice, map[uint]string{f.apollo.ID: authz.ProjectLead})
 
 	body := idpAgent("Described", iss.ID, "described-client", &f.apollo.ID)
 	body["description"] = "  Sorts the inbox  "
@@ -552,8 +550,7 @@ func TestMyAgents_SuspendResume(t *testing.T) {
 	})
 
 	t.Run("a revoked agent", func(t *testing.T) {
-		f.spy.roles[f.alice.ID] = map[uint]string{f.zeus.ID: authz.ProjectLead}
-		defer delete(f.spy.roles, f.alice.ID)
+		f.setRoles(t, f.alice, map[uint]string{f.zeus.ID: authz.ProjectLead})
 		require.NoError(t, f.a.service.DB.Model(&models.App{}).Where("id = ?", f.alicePinned.ID).
 			UpdateColumn("agent_status", models.AgentStatusRevoked).Error)
 		code, _, raw := f.setStatus(t, f.alice, f.alicePinned.ID, "resume")
@@ -563,8 +560,7 @@ func TestMyAgents_SuspendResume(t *testing.T) {
 	t.Run("a project's agent, by its Lead", func(t *testing.T) {
 		spy := f.withPendingAgents()
 		defer func() { f.a.service.Projects = f.spy }()
-		f.spy.roles[f.alice.ID] = map[uint]string{f.apollo.ID: authz.ProjectLead}
-		defer delete(f.spy.roles, f.alice.ID)
+		f.setRoles(t, f.alice, map[uint]string{f.apollo.ID: authz.ProjectLead})
 
 		// An agent member goes through its membership, as its Lead.
 		code, _, raw := f.setStatus(t, f.alice, f.apolloAgent.ID, "resume")
@@ -592,8 +588,7 @@ func TestMyAgents_SuspendResume(t *testing.T) {
 	t.Run("a Lead of another project manages nothing here", func(t *testing.T) {
 		f.withPendingAgents()
 		defer func() { f.a.service.Projects = f.spy }()
-		f.spy.roles[f.alice.ID] = map[uint]string{f.zeus.ID: authz.ProjectLead}
-		defer delete(f.spy.roles, f.alice.ID)
+		f.setRoles(t, f.alice, map[uint]string{f.zeus.ID: authz.ProjectLead})
 		code, _, raw := f.setStatus(t, f.alice, f.apolloAgent.ID, "suspend")
 		assert.Equal(t, http.StatusForbidden, code, raw)
 	})
@@ -607,13 +602,13 @@ func TestMyAgentProjects_TheRegisterRule(t *testing.T) {
 	db := f.a.service.DB
 	hermes := &models.Project{Name: "Hermes", BudgetCode: "HER-70", Status: models.ProjectStatusArchived}
 	require.NoError(t, db.Create(hermes).Error)
-	// Alice holds roles only (the spy's RolesOf); her one membership is a
+	// Alice holds roles only (stored project roles); her one membership is a
 	// member of Apollo, with no row for Zeus.
-	f.spy.roles[f.alice.ID] = map[uint]string{
+	f.setRoles(t, f.alice, map[uint]string{
 		f.zeus.ID:   authz.ProjectLead,
 		f.apollo.ID: authz.ProjectCoordinator,
 		hermes.ID:   authz.ProjectLead,
-	}
+	})
 	w := apitest.PerformAuthRequest(f.a.router, "GET", "/common/agent-identity-projects", nil, f.alice.APIKey)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.JSONEq(t, fmt.Sprintf(`{"data":[{"id":%d,"name":"Zeus"}]}`, f.zeus.ID), w.Body.String())
