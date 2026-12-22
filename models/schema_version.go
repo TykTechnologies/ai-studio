@@ -395,6 +395,8 @@ const (
 	//     models.ConcurrentIndexes); native_resources.identity (nullable
 	//     text). Additive. Older code ignores them and
 	//     sends edges no identity budgets: edges keep the last ones synced.
+	//     81 is allocated to znqr.49 (spiffe_trust_domains) and 82 to
+	//     znqr.40.
 	SchemaVersion          = 83
 	MinReaderSchemaVersion = 77
 )
