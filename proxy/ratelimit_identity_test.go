@@ -13,6 +13,8 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/ratelimit"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 )
 
 // Only a verified user and a verified agent type reach the limiter: an
@@ -192,4 +194,34 @@ func TestRateLimit_AgentAppByKeyAndToken(t *testing.T) {
 			assert.Equal(t, "support", rl.calls()[0].req.AgentType, "the registry's type, not the declared one")
 		})
 	}
+}
+
+// A personal key is its user's: its requests count towards the signed-in
+// user in whichever project's member App they continue as. An App key of the
+// same owner does not.
+func TestRateLimit_IdentityUserFromAPersonalKey(t *testing.T) {
+	t.Parallel()
+	h := newFailoverHarness(t, serveOpenAIText("answer"), serveOpenAIText("never"), noFailover)
+	svc := h.proxy.gatewayService.(*services.Service)
+	s := newProjectSetup(t, h.db, svc, h.app.UserID)
+	appA := cloneApp(t, h.db, svc, h.app, "Member A")
+	s.member(appA, "APL-A")
+	s.member(h.app, "APL-B")
+	rl := newTestLimiter(t, true, nil)
+	rule := rlRule("per user", ratelimit.LimitRequests, 1)
+	rule.Dimensions = []string{ratelimit.DimIdentityUserID}
+	rl.set(h.primary.ID, rule)
+	h.proxy.SetRateLimiter(rl)
+
+	const path = "/llm/rest/primary/v1/chat/completions"
+	for i := 0; i < 2; i++ {
+		resp, body := h.post(path, failoverChatBody)
+		require.Equal(t, http.StatusOK, resp.StatusCode, "an App key is not limited: %s", body)
+	}
+	h.apiKey = s.key
+	resp, body := h.post(path, failoverChatBody, projects.HeaderProject, "APL-A")
+	require.Equal(t, http.StatusOK, resp.StatusCode, "%s", body)
+	resp, body = h.post(path, failoverChatBody, projects.HeaderProject, "APL-B")
+	require.Equal(t, http.StatusTooManyRequests, resp.StatusCode, "%s", body)
+	assert.Equal(t, h.app.UserID, rl.calls()[2].req.IdentityUserID)
 }

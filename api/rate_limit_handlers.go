@@ -8,6 +8,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
@@ -79,10 +80,14 @@ type RateLimitRulesResponse struct {
 	LLMID   uint                    `json:"llm_id"`
 	Version int64                   `json:"version"`
 	Rules   []RateLimitRuleResponse `json:"rules"`
-	// EdgesWithoutIdentityLimits lists the Microgateways that serve this LLM
-	// but skip a rule using identity_user_id or agent_type, because they
-	// predate those dimensions. It is listed whatever the rules use.
-	EdgesWithoutIdentityLimits []services.OlderProjectEdge `json:"edges_without_identity_limits"`
+	// SomeEdgesWithoutIdentityLimits says that a connected Microgateway
+	// serves this LLM but skips a rule using identity_user_id or agent_type,
+	// because it predates those dimensions. It is set whatever the rules
+	// use, and null when it could not be checked.
+	SomeEdgesWithoutIdentityLimits *bool `json:"some_edges_without_identity_limits" extensions:"x-nullable"`
+	// EdgesWithoutIdentityLimits lists those Microgateways, only for callers
+	// who may list Microgateways (edges:read, as GET /edges).
+	EdgesWithoutIdentityLimits []services.OlderProjectEdge `json:"edges_without_identity_limits,omitempty"`
 }
 
 func serializeRateLimitRules(llmID uint, set *services.LLMRateLimitRules) RateLimitRulesResponse {
@@ -108,17 +113,21 @@ func serializeRateLimitRules(llmID uint, set *services.LLMRateLimitRules) RateLi
 	return out
 }
 
-// respondRateLimitRules answers with an LLM's rule set and the Microgateways
-// that would skip its identity rules. Failing to list those does not fail
-// the request, which may have saved the rules already.
+// respondRateLimitRules answers with an LLM's rule set, whether some
+// Microgateways would skip its identity rules and, to a caller with
+// edges:read, which. Failing to check does not fail the request, which may
+// have saved the rules already.
 func (a *API) respondRateLimitRules(c *gin.Context, llmID uint, set *services.LLMRateLimitRules) {
 	out := serializeRateLimitRules(llmID, set)
-	out.EdgesWithoutIdentityLimits = []services.OlderProjectEdge{}
 	llm, err := a.service.GetLLMByID(llmID)
 	if err == nil {
 		var edges []services.OlderProjectEdge
 		if edges, err = a.service.EdgeService.EdgesWithoutIdentityRateLimits(c.Request.Context(), llm.Namespace); err == nil {
-			out.EdgesWithoutIdentityLimits = edges
+			some := len(edges) > 0
+			out.SomeEdgesWithoutIdentityLimits = &some
+			if a.holds(c, authz.Read("edges")) {
+				out.EdgesWithoutIdentityLimits = edges
+			}
 		}
 	}
 	if err != nil {

@@ -234,6 +234,8 @@ func TestLLMRateLimitRules_IdentityDimensionsAndOlderEdges(t *testing.T) {
 		t.Helper()
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		got := decodeRateLimitRules(t, w.Body.Bytes())
+		require.NotNil(t, got.SomeEdgesWithoutIdentityLimits)
+		assert.True(t, *got.SomeEdgesWithoutIdentityLimits)
 		require.Len(t, got.EdgesWithoutIdentityLimits, 1)
 		assert.Equal(t, "old-eu", got.EdgesWithoutIdentityLimits[0].EdgeID)
 		return got
@@ -248,5 +250,56 @@ func TestLLMRateLimitRules_IdentityDimensionsAndOlderEdges(t *testing.T) {
 
 	require.NoError(t, db.Where("edge_id = ?", "old-eu").Delete(&models.EdgeInstance{}).Error)
 	w := performRequest(api.router, http.MethodGet, path, nil)
-	assert.Contains(t, w.Body.String(), `"edges_without_identity_limits":[]`)
+	assert.Contains(t, w.Body.String(), `"some_edges_without_identity_limits":false`)
+
+	require.NoError(t, db.Migrator().DropTable(&models.EdgeInstance{}))
+	w = performRequest(api.router, http.MethodGet, path, nil)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), `"some_edges_without_identity_limits":null`, "not known is not none")
+}
+
+// Everyone who can read the rules learns that some Microgateways skip them;
+// which ones is for the callers GET /edges answers.
+func TestLLMRateLimitRules_OlderEdgesNamedToEdgeReaders(t *testing.T) {
+	f := newWorkspaceFixture(t)
+	llm := &models.LLM{Name: "In W1", Vendor: models.OPENAI, Active: true, WorkspaceID: f.w1}
+	require.NoError(t, f.db.Create(llm).Error)
+	require.NoError(t, f.db.Create(&models.EdgeInstance{EdgeID: "edge-secret-name", Status: models.EdgeStatusConnected}).Error)
+
+	var grants authz.Grants
+	engine := gin.New()
+	g := engine.Group("/api/v1", func(c *gin.Context) {
+		c.Set("user", &models.User{ID: 7})
+		current := grants
+		authz.WithContext(c, authz.NewGrantsContext(7, false, func() (authz.Grants, error) { return current, nil }))
+	}, f.api.requireRoutePermission())
+	g.GET("/llms/:id/rate-limit-rules", f.api.onObject(&models.LLM{}, authz.Read("llms")), f.api.getLLMRateLimitRules)
+	g.GET("/edges", f.api.listEdges)
+	get := func(path string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		engine.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		return w
+	}
+
+	for name, tc := range map[string]struct {
+		grants authz.Grants
+		named  bool
+	}{
+		"llms:read only": {authz.GlobalGrants(authz.NewSet(authz.Read("llms"))), false},
+		"and edges:read": {authz.GlobalGrants(authz.NewSet(authz.Read("llms"), authz.Read("edges"))), true},
+		// GET /edges needs a global grant: one in a Workspace names nothing.
+		"in the Workspace only": {scoped(f.w1, authz.Read("llms"), authz.Read("edges")), false},
+		"in the Workspace, edges:read globally": {authz.Grants{Global: authz.NewSet(authz.Read("edges")),
+			Workspaces: map[uint]authz.Set{f.w1: authz.NewSet(authz.Read("llms"))}}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			grants = tc.grants
+			w := get(fmt.Sprintf("/api/v1/llms/%d/rate-limit-rules", llm.ID))
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			assert.Contains(t, w.Body.String(), `"some_edges_without_identity_limits":true`)
+			assert.Equal(t, tc.named, strings.Contains(w.Body.String(), "edge-secret-name"), w.Body.String())
+			assert.Equal(t, tc.named, strings.Contains(w.Body.String(), `"edges_without_identity_limits"`))
+			assert.Equal(t, tc.named, get("/api/v1/edges").Code == http.StatusOK, "as GET /edges")
+		})
+	}
 }

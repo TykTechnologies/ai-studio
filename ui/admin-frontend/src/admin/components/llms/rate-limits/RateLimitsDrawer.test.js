@@ -136,11 +136,29 @@ describe("RateLimitsDrawer", () => {
 
   describe("limits by the caller's identity", () => {
     const byUser = { ...stored[0], id: 5, name: "Per signed-in user", dimensions: ["identity_user_id"] };
-    const withEdges = (rules) => {
+    const withEdges = (rules, answer) => {
       const res = ruleSet(rules);
-      res.data.data.edges_without_identity_limits = [{ edge_id: "edge-old", namespace: "", version: "v2.3.1", status: "connected" }];
+      Object.assign(
+        res.data.data,
+        answer || {
+          some_edges_without_identity_limits: true,
+          edges_without_identity_limits: [{ edge_id: "edge-old", namespace: "", version: "v2.3.1", status: "connected" }],
+        },
+      );
       return res;
     };
+
+    it.each([
+      ["some, not named (no edges:read)", true, /^Some connected Microgateways are too old/],
+      ["not known", null, /^Could not check whether every connected Microgateway/],
+      ["none", false, null],
+    ])("warns without names: %s", async (_, some, text) => {
+      apiClient.get.mockResolvedValue(withEdges([byUser], { some_edges_without_identity_limits: some }));
+      renderDrawer();
+      await screen.findByText("Per signed-in user");
+      if (text) await screen.findByText(text);
+      expect(screen.queryAllByText(/skip those rules/)).toHaveLength(text ? 1 : 0);
+    });
 
     it("names the Microgateways that skip an enabled rule", async () => {
       apiClient.get.mockResolvedValue(withEdges([byUser]));

@@ -30,6 +30,22 @@ import RateLimitRuleForm from "./RateLimitRuleForm";
 import { describeLimit, fromFormRule, move, newRule, toFormRule, toPayload, usesIdentity } from "./rateLimitRules";
 
 let draftKeys = 0;
+const NO_OLDER_EDGES = { some: false, edges: [] };
+const olderEdgesOf = ({ some_edges_without_identity_limits: some = false, edges_without_identity_limits: edges = [] }) => ({
+  some,
+  edges,
+});
+const olderEdgesText = ({ some, edges }) => {
+  if (!some) {
+    return "Could not check whether every connected Microgateway limits by signed-in user and agent type. Older ones skip those rules.";
+  }
+  if (edges.length === 0) {
+    return "Some connected Microgateways are too old to limit by signed-in user or agent type, and skip those rules. Ask an administrator to upgrade them.";
+  }
+  return `These Microgateways are too old to limit by signed-in user or agent type, and skip those rules: ${edges
+    .map((e) => e.edge_id)
+    .join(", ")}. Upgrade them to enforce the rules everywhere.`;
+};
 // Rules not saved yet have no id; key keeps them apart in the list.
 const withKey = (rule) => ({ ...rule, key: rule.id ? `id-${rule.id}` : `new-${++draftKeys}` });
 const blankRule = () => ({ ...newRule(), key: undefined });
@@ -60,7 +76,9 @@ const RateLimitsDrawer = ({
   onRulesRef.current = onRules;
   const [rules, setRules] = useState([]);
   const [version, setVersion] = useState(0);
-  const [olderEdges, setOlderEdges] = useState([]); // Microgateways that skip rules by identity
+  // Microgateways that skip rules by identity: some (null = not known), and
+  // which, for callers who may list Microgateways.
+  const [olderEdges, setOlderEdges] = useState(NO_OLDER_EDGES);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -88,7 +106,7 @@ const RateLimitsDrawer = ({
       const data = res.data?.data || {};
       setRules((data.rules || []).map(withKey));
       setVersion(data.version || 0);
-      setOlderEdges(data.edges_without_identity_limits || []);
+      setOlderEdges(olderEdgesOf(data));
       setDirty(false);
       onRulesRef.current?.(data.rules || []);
       if (pendingAdd.current) {
@@ -128,7 +146,7 @@ const RateLimitsDrawer = ({
       const data = res.data?.data || {};
       setRules((data.rules || []).map(withKey));
       setVersion(data.version || 0);
-      setOlderEdges(data.edges_without_identity_limits || []);
+      setOlderEdges(olderEdgesOf(data));
       setDirty(false);
       onRulesRef.current?.(data.rules || []);
     } catch (err) {
@@ -182,10 +200,9 @@ const RateLimitsDrawer = ({
           Enforced by Microgateways, in this order: the first enforce rule a request breaches refuses it with
           429. Studio's embedded gateway does not apply them.
         </Typography>
-        {olderEdges.length > 0 && rules.some((r) => r.enabled && usesIdentity(r)) && (
+        {olderEdges.some !== false && rules.some((r) => r.enabled && usesIdentity(r)) && (
           <Alert severity="warning" sx={{ mb: 2 }}>
-            These Microgateways are too old to limit by signed-in user or agent type, and skip those rules:{" "}
-            {olderEdges.map((e) => e.edge_id).join(", ")}. Upgrade them to enforce the rules everywhere.
+            {olderEdgesText(olderEdges)}
           </Alert>
         )}
         {conflict && (
