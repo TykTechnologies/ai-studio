@@ -20,7 +20,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 
@@ -194,6 +196,15 @@ func responsesItemSlots(item map[string]any, names map[string]string) ([]respons
 		default:
 			return nil, fmt.Errorf("%s must be a string", field)
 		}
+	case typ == "tool_search_call":
+		// The model's search for deferred tools; the client that runs it
+		// defines the arguments, an object.
+		id, _ := item["call_id"].(string)
+		slots := responsesStringSlots(item["arguments"], func(v any) { item["arguments"] = v })
+		for i := range slots {
+			slots[i].tool = scripting.MessageTool{Name: "tool_search", CallID: id, Call: true}
+		}
+		return slots, nil
 	}
 	fields, known := responsesItemTextFields[typ]
 	if !known {
@@ -225,6 +236,25 @@ func responsesItemSlots(item map[string]any, names map[string]string) ([]respons
 		slots = append(slots, s...)
 	}
 	return slots, nil
+}
+
+// responsesStringSlots lists every string in v, in key order, as the model's
+// own text. set replaces v.
+func responsesStringSlots(v any, set func(any)) []responsesSlot {
+	var slots []responsesSlot
+	switch v := v.(type) {
+	case string:
+		return []responsesSlot{{role: llms.ChatMessageTypeAI, text: v, set: func(s string) { set(s) }}}
+	case []any:
+		for i, el := range v {
+			slots = append(slots, responsesStringSlots(el, func(n any) { v[i] = n })...)
+		}
+	case map[string]any:
+		for _, k := range slices.Sorted(maps.Keys(v)) {
+			slots = append(slots, responsesStringSlots(v[k], func(n any) { v[k] = n })...)
+		}
+	}
+	return slots
 }
 
 // responsesCall names a tool call item's tool and id (idField: call_id for
@@ -265,13 +295,15 @@ type responsesTextField struct {
 // extractor knows, the fields the model reads: what the model produced as
 // assistant text, tool and server results as tool text. Types with no entry
 // fields (item_reference, image_generation_call) carry no prompt text;
-// additional_tools (Codex) holds tool definitions, which are not messages
-// here, like the request's top-level tools: a guardrail reads both through
-// segments.ResponsesToolDefinitions. A type missing from the map is refused.
+// additional_tools and tool_search_output (Codex) hold tool definitions, which
+// are not messages here, like the request's top-level tools: a guardrail
+// reads them all through segments.ResponsesToolDefinitions. A type missing
+// from the map is refused.
 var responsesItemTextFields = map[string][]responsesTextField{
 	"item_reference":        nil,
 	"image_generation_call": nil,
 	"additional_tools":      nil,
+	"tool_search_output":    nil,
 	"reasoning": {
 		{"summary[].text", llms.ChatMessageTypeAI},
 		{"content[].text", llms.ChatMessageTypeAI},

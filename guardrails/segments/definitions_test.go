@@ -180,6 +180,7 @@ func FuzzToolDefinitions(f *testing.F) {
 				if mask < 128 {
 					f.Add(uint8(i), []byte(strings.Replace(nestedBody, `"input"`, `"tool_choice":{"type":"function","name":"wait"},"input"`, 1)), uint8(mask))
 				}
+				f.Add(uint8(i), []byte(strings.Replace(nestedBody, `"input":"a namespace","tools":`, `"input":[{"type":"tool_search_output","tools":`, 1)+`]}`), uint8(mask))
 			}
 		}
 	}
@@ -299,7 +300,8 @@ type pruner struct {
 	drop map[string]bool // the paths of the elements to remove
 	// removed gets the names of the tools in every namespace that goes.
 	removed map[string]bool
-	// unremovable is set when an array other than a namespace's is left empty.
+	// unremovable is set when an array other than a namespace's or a tool
+	// search's is left empty.
 	unremovable bool
 }
 
@@ -328,9 +330,12 @@ func (p *pruner) prune(v any, path string) (out any, gone bool) {
 		for k, e := range v {
 			left, emptied := p.prune(e, pointer(path, k))
 			if emptied {
-				if k == "tools" && v["type"] == toolNamespace {
+				switch {
+				case k == "tools" && v["type"] == toolNamespace:
 					gone = true
-				} else {
+				case k == "tools" && v["type"] == responsesToolSearchOutput:
+					// A search may find nothing.
+				default:
 					p.unremovable = true
 				}
 			}
@@ -381,7 +386,7 @@ func nestedTools(t *testing.T, body []byte) []Unit {
 	}
 	add(root.get("tools"), "/tools")
 	for i, item := range root.get("input").elems() {
-		if x.str(item.get("type")) == responsesAdditionalTools {
+		if typ := x.str(item.get("type")); typ == responsesAdditionalTools || typ == responsesToolSearchOutput {
 			add(item.get("tools"), pointer(pointerIndex("/input", i), "tools"))
 		}
 	}

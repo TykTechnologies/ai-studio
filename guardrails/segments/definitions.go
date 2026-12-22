@@ -103,10 +103,10 @@ func (x *extraction) definitions(format string, root *node) error {
 
 // ResponsesToolDefinitions reads the function, custom and namespace tools of
 // an OpenAI Responses request, in tools[] and in the tools[] of its
-// additional_tools input items, as units like the other formats'. Entries of
-// other types (built-in tools, MCP servers) are skipped in both places. A
-// body in which the tools cannot be told for certain (a repeated or
-// differently cased key) is an error.
+// additional_tools and tool_search_output input items, as units like the
+// other formats'. Entries of other types (built-in tools, MCP servers) are
+// skipped in all of them. A body in which the tools cannot be told for
+// certain (a repeated or differently cased key) is an error.
 func ResponsesToolDefinitions(body []byte) ([]Unit, error) {
 	root, err := parseTree(body)
 	if err != nil {
@@ -157,7 +157,7 @@ func (x *extraction) responsesDefinitions(root *node) error {
 		if err := x.strict(item, path, "type", "tools"); err != nil {
 			return err
 		}
-		if x.str(item.get("type")) != responsesAdditionalTools {
+		if !responsesToolItem(x.str(item.get("type"))) {
 			continue
 		}
 		if err := x.responsesTools(item.get("tools"), pointer(path, "tools")); err != nil {
@@ -223,8 +223,9 @@ func (x *extraction) namespace(ns *node, arrayPath string, elem int) {
 // RemovalEdits are the edits that drop the definition units from their
 // arrays in body (format names the request format, for tool_choice). A
 // namespace left without tools goes as a whole, as OpenAI refuses an empty
-// one. It returns ErrUnremovable when a removal would leave any other array
-// empty or the request forces a removed tool, alone or in a namespace.
+// one; a tool search left without any has found none. It returns
+// ErrUnremovable when a removal would leave any other array empty or the
+// request forces a removed tool, alone or in a namespace.
 func RemovalEdits(format string, body []byte, units []Unit) ([]Edit, error) {
 	root, err := parseTree(body)
 	if err != nil {
@@ -321,6 +322,8 @@ func (r *removal) settle(x *extraction, n *node) (emptied bool, err error) {
 			k.gone = true
 		case token == "tools" && x.str(n.get("type")) == toolNamespace:
 			emptied = true
+		case token == "tools" && x.str(n.get("type")) == responsesToolSearchOutput:
+			// A search may find nothing.
 		default:
 			return false, fmt.Errorf("%w: it would leave %s empty", ErrUnremovable, maskPath(k.path))
 		}
