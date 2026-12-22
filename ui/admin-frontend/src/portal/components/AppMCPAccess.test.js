@@ -102,6 +102,15 @@ describe("AppMCPAccess", () => {
     expect(screen.queryByTestId("mint-1")).not.toBeInTheDocument();
   });
 
+  it("shows the error of a key next to its status", async () => {
+    pubClient.get.mockResolvedValue(
+      summary({ credentials: [{ id: "cred-1", status: "suspended", connection_id: 1, key_hint: "key1", last_error: "Tyk refused the change" }] })
+    );
+    render(<AppMCPAccess appId="1" credentialActive />);
+    expect(await screen.findByTestId("credential-status-suspended")).toBeInTheDocument();
+    expect(screen.getByTestId("key-error-1")).toHaveTextContent("Tyk refused the change");
+  });
+
   it("revokes after confirmation and surfaces API errors", async () => {
     pubClient.get.mockResolvedValue(
       summary({

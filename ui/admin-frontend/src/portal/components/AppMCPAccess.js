@@ -234,6 +234,11 @@ const AppMCPAccess = ({ appId, credentialActive, onSummary }) => {
                   </Tooltip>
                 )}
               </Box>
+              {live?.last_error && (
+                <Alert severity="warning" sx={{ mb: 1 }} data-testid={`key-error-${conn.connection_id}`}>
+                  {live.last_error}
+                </Alert>
+              )}
               {group.map((server) => (
                 <ServerInstructions key={server.id} server={server} />
               ))}
