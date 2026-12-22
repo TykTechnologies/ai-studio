@@ -29,6 +29,12 @@ const (
 	ProjectEnforcementHardBlock = TeamBudgetHardBlock
 )
 
+// What a project does with a request whose agent type it does not expect.
+const (
+	ProjectAgentTypeFlag   = "flag"   // allow it, and flag its chat record
+	ProjectAgentTypeRefuse = "refuse" // refuse it if its type is verified, else flag it
+)
+
 // Project is one billable project: a budget code with its asset set,
 // budget ceiling and default member allocation. It belongs to one
 // Workspace (stamped like every other Workspace object, and kept out of
@@ -69,6 +75,15 @@ type Project struct {
 	// DefaultMemberAllocation is the monthly budget of a member App whose
 	// member has no override; nil is no limit of its own.
 	DefaultMemberAllocation *float64 `json:"default_member_allocation"`
+
+	// ExpectedAgentTypes are the agent types (CatalogAgentType.ID) the
+	// project's requests should come from; empty expects nothing.
+	// AgentTypeMismatchAction is what happens to a request of another type.
+	// Only a verified type (authidentity.AgentType.Verified: from a token or
+	// the registry) is ever refused; a declared, detected or missing one is
+	// flagged whatever the action.
+	ExpectedAgentTypes      []string `json:"expected_agent_types" gorm:"type:text;serializer:json"`
+	AgentTypeMismatchAction string   `json:"agent_type_mismatch_action" gorm:"size:16;not null;default:'flag'"`
 }
 
 // TableName pins the table name.

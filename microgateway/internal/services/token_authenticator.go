@@ -12,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
+	"github.com/TykTechnologies/midsommar/v2/pkg/warnlimit"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/rs/zerolog/log"
@@ -61,6 +62,13 @@ type TokenAuthenticator struct {
 	// it is not asked. userAsks rate-limits it per subject.
 	requestUser func(tokenauth.UserProvisionRequest)
 	userAsks    userProvisionAsks
+
+	// credentials is the edge's synced credential list, which says whether
+	// a user's membership is active (token_users.go); nil on an edge
+	// without full credential sync. warnings limits its log lines.
+	credentials *CredentialSync
+	warnings    warnlimit.Limiter
+	now         func() time.Time // time.Now, but in tests
 }
 
 // fedTokenAuth names the installed snapshot the validator was fed (from
@@ -80,7 +88,7 @@ func NewTokenAuthenticator(db *gorm.DB, decrypt func(string) (string, error), bi
 	if db != nil {
 		_ = database.EnsureConfigGenerationCallbacks(db)
 	}
-	return &TokenAuthenticator{db: db, decrypt: decrypt, bindings: bindings, validator: tokenauth.New()}
+	return &TokenAuthenticator{db: db, decrypt: decrypt, bindings: bindings, validator: tokenauth.New(), now: time.Now}
 }
 
 // endpointKey names an endpoint in endpointTokenAuths: a lookup builds no

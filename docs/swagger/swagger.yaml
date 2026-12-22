@@ -16333,6 +16333,10 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: min_assurance is Enterprise
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
         "403":
           description: Forbidden
           schema:
@@ -16342,9 +16346,10 @@ paths:
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "409":
-          description: Conflict
+          description: A conflict; for min_assurance, edges lists the Microgateways
+            that would receive the App and cannot enforce it
           schema:
-            $ref: '#/definitions/api.ErrorResponse'
+            $ref: '#/definitions/api.IdentityRequirementsEdgesError'
         "422":
           description: Unprocessable Entity
           schema:
@@ -30359,9 +30364,10 @@ paths:
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "409":
-          description: Conflict
+          description: A conflict; for min_assurance, edges lists the Microgateways
+            that would receive the App and cannot enforce it
           schema:
-            $ref: '#/definitions/api.ErrorResponse'
+            $ref: '#/definitions/api.IdentityRequirementsEdgesError'
       security:
       - BearerAuth: []
       summary: Add an agent member to a project

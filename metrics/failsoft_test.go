@@ -139,6 +139,9 @@ func recordEverything(ctx context.Context) {
 	RecordCorrelationLink(ctx, "exact", "r")
 	RecordExportFailure(ctx, "e")
 	RecordCoverage(1, true)
+	RecordPartitionCreated(ctx, "t")
+	RecordPartitionDropped(ctx, "t")
+	RecordPartitionFailure(ctx, "t", "drop")
 }
 
 // A meter that refuses one instrument costs that instrument only: a warning
