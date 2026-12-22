@@ -13,12 +13,18 @@ var agentHeadersInvalidTotal otelmetric.Int64Counter
 // Sessions left out of the session list by a database error.
 var agentSessionsNotRecordedTotal otelmetric.Int64Counter
 
+// Tokens of calls with a known agent type.
+var agentTokensTotal otelmetric.Int64Counter
+
 func initAgentIdent(meter failSoftMeter) {
 	agentHeadersInvalidTotal, _ = meter.Int64Counter("aistudio_agent_headers_invalid_total",
 		otelmetric.WithDescription("Session headers of a recognised coding agent that were malformed and ignored, by agent type and header"),
 	)
 	agentSessionsNotRecordedTotal, _ = meter.Int64Counter("aistudio_agent_sessions_not_recorded_total",
 		otelmetric.WithDescription("Agent sessions whose session row could not be written after retries; their usage is recorded"),
+	)
+	agentTokensTotal, _ = meter.Int64Counter("aistudio_agent_tokens_total",
+		otelmetric.WithDescription("Tokens consumed by calls with a known agent type, by agent type (other for one that is not built in), request class, vendor, model and token type"),
 	)
 }
 
@@ -41,4 +47,24 @@ func RecordAgentSessionsNotRecorded(ctx context.Context, sessions int) {
 		return
 	}
 	agentSessionsNotRecordedTotal.Add(ctx, int64(sessions))
+}
+
+// RecordAgentTokens counts tokens of a call with a known agent type, of any
+// kind of agent. tokenType is as in RecordTokens. agentType and requestClass
+// must come from small fixed sets.
+//
+// The two are on this counter alone, and it has no App: the SDK keeps 2,000
+// series of a metric and folds the rest into one, so on an existing metric
+// they would cost Apps and models the series they have.
+func RecordAgentTokens(ctx context.Context, agentType, requestClass, vendor, model, tokenType string, count int) {
+	if !initialized.Load() || agentType == "" || count == 0 {
+		return
+	}
+	agentTokensTotal.Add(ctx, int64(count), otelmetric.WithAttributes(
+		attribute.String("agent_type", agentType),
+		attribute.String("request_class", requestClass),
+		attribute.String("vendor", vendor),
+		attribute.String("model", model),
+		attribute.String("type", tokenType),
+	))
 }

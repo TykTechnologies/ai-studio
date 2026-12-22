@@ -1,0 +1,247 @@
+package proxy
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/metrics"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentident/agentspan"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace/declared"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity/identityspan"
+)
+
+// agentTraceDefaults is the extractor with the default configuration
+// (config.AgentTracing: CompatHeaders, HarnessSessionHeaders).
+func agentTraceDefaults() *declared.Extractor {
+	return declared.New(declared.Options{
+		CompatFamilies: []string{declared.FamilyHelicone, declared.FamilyPortkey, declared.FamilyOpenRouter, declared.FamilyBifrost,
+			declared.FamilyAgentRouter, declared.FamilyCloudflare, declared.FamilyAgentCore, declared.FamilyMCPSession},
+		Harness: []string{declared.HarnessClaudeCode, declared.HarnessCodexCLI, declared.HarnessOpenCode},
+	})
+}
+
+// liveAgentSpan is the live LLM span's string attributes for a request with
+// headers h, authenticated by the real middleware, and what agent tracing
+// reads from the same request. The trace export writes that session id as
+// gen_ai.conversation.id.
+func liveAgentSpan(t *testing.T, cv *CredentialValidator, key string, h http.Header) (map[string]string, agenttrace.DeclaredContext) {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/llm/call/primary/v1/chat/completions", strings.NewReader(failoverChatBody))
+	req.Header = h.Clone()
+	req.Header.Set("Authorization", "Bearer "+key)
+	got := map[string]string{}
+	rr := httptest.NewRecorder()
+	cv.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		for _, kv := range liveSpanAttributes(r, &models.LLM{Vendor: models.OPENAI, DefaultModel: "gpt-4o"}) {
+			got[string(kv.Key)] = kv.Value.Emit()
+		}
+		w.WriteHeader(http.StatusTeapot)
+	})).ServeHTTP(rr, req)
+	require.Equal(t, http.StatusTeapot, rr.Code, rr.Body.String())
+	return got, agentTraceDefaults().Headers(h, declared.BodyLLM, nil).Declared
+}
+
+// Every recorded harness request gets its session attributes on the live
+// span, and the ids agree with the agent trace of the same call, but for the
+// one known difference.
+func TestAgentSpan_RecordedHarnesses(t *testing.T) {
+	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	files, err := filepath.Glob("../testdata/agent_tracing/harness/*/*.jsonl")
+	require.NoError(t, err)
+
+	agents := map[string]string{"claude-code": agentident.ClaudeCode, "codex-cli": agentident.Codex, "opencode": agentident.OpenCode, "goose": agentident.Goose}
+	seen := map[string]map[string]int{} // agent type: attribute: requests
+	opencodeV2Subagents := 0
+	for _, file := range files {
+		dir := filepath.Base(filepath.Dir(file))
+		agent := agents[dir[:strings.LastIndex(dir, "-")]]
+		f, err := os.Open(file)
+		require.NoError(t, err)
+		sc := bufio.NewScanner(f)
+		sc.Buffer(make([]byte, 1<<20), 16<<20)
+		for n := 1; sc.Scan(); n++ {
+			var rec struct {
+				Headers map[string]string `json:"headers"`
+			}
+			require.NoError(t, json.Unmarshal(sc.Bytes(), &rec))
+			hdr := http.Header{}
+			for k, v := range rec.Headers {
+				hdr.Set(k, v)
+			}
+			got, trace := liveAgentSpan(t, h.proxy.credValidator, h.apiKey, hdr)
+			at := fmt.Sprintf("%s:%d", file, n)
+			if agent == "" { // Copilot: not an agent type
+				assert.NotContains(t, got, identityspan.AttrAgentTypeID, at)
+				for _, name := range agentSpanNames {
+					assert.NotContains(t, got, name, at)
+				}
+				continue
+			}
+			assert.Equal(t, agent, got[identityspan.AttrAgentTypeID], at)
+			if seen[agent] == nil {
+				seen[agent] = map[string]int{}
+			}
+			for _, name := range agentSpanNames {
+				if got[name] != "" {
+					seen[agent][name]++
+				}
+			}
+
+			session := got[identityspan.AttrConversationID]
+			assert.NotEmpty(t, session, at)
+			if dir == "opencode-2.6.6" && got[agentspan.AttrParentSessionID] != "" {
+				opencodeV2Subagents++ // TestAgentSpan_KnownDifference_OpenCodeV2Subagent
+			} else {
+				assert.Equal(t, trace.SessionID, session, at)
+			}
+			if trace.SubAgentID != "" {
+				assert.Equal(t, trace.SubAgentID, got[agentspan.AttrSubagentID], at)
+			}
+		}
+		require.NoError(t, sc.Err())
+		require.NoError(t, f.Close())
+	}
+
+	assert.Positive(t, opencodeV2Subagents)
+	has := func(agent string) (out []string) {
+		for _, name := range agentSpanNames {
+			if seen[agent][name] > 0 {
+				out = append(out, name)
+			}
+		}
+		return out
+	}
+	assert.Equal(t, []string{agentspan.AttrTurnID, agentspan.AttrSubagentID, agentspan.AttrRequestClass, agentspan.AttrAutonomy}, has(agentident.ClaudeCode))
+	assert.Equal(t, []string{agentspan.AttrTurnID, agentspan.AttrSubagentID, agentspan.AttrRequestClass, agentspan.AttrAutonomy}, has(agentident.Codex))
+	assert.Equal(t, []string{agentspan.AttrParentSessionID, agentspan.AttrRequestClass}, has(agentident.OpenCode))
+	assert.Empty(t, has(agentident.Goose))
+}
+
+var agentSpanNames = []string{agentspan.AttrTurnID, agentspan.AttrParentSessionID, agentspan.AttrSubagentID, agentspan.AttrRequestClass, agentspan.AttrAutonomy}
+
+// conversationIDs are the live span's gen_ai.conversation.id, the one agent
+// tracing reads from the same request, and the live span's parent session.
+func conversationIDs(t *testing.T, kv ...string) (live, trace, parent string) {
+	t.Helper()
+	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	hdr := http.Header{}
+	for i := 0; i < len(kv); i += 2 {
+		hdr.Set(kv[i], kv[i+1])
+	}
+	got, d := liveAgentSpan(t, h.proxy.credValidator, h.apiKey, hdr)
+	return got[identityspan.AttrConversationID], d.SessionID, got[agentspan.AttrParentSessionID]
+}
+
+func TestAgentSpan_ConversationIDIsTheTraces(t *testing.T) {
+	live, trace, _ := conversationIDs(t, "X-Tyk-Session-Id", "mine-1")
+	assert.Equal(t, "mine-1", live)
+	assert.Equal(t, live, trace)
+
+	live, trace, _ = conversationIDs(t, "User-Agent", "claude-cli/2.1.355 (external, cli)", "X-Claude-Code-Session-Id", callSession)
+	assert.Equal(t, callSession, live)
+	assert.Equal(t, live, trace)
+}
+
+// This pins a known difference, not a wanted result. The identity has the
+// OpenCode v2 sub-agent's own session; agent tracing groups a run under its
+// root session. The live span's parent session joins the two.
+func TestAgentSpan_KnownDifference_OpenCodeV2Subagent(t *testing.T) {
+	const own, root = "ses_child00001", "ses_root000001"
+	live, trace, parent := conversationIDs(t, "User-Agent", "opencode/latest/2.6.6/cli",
+		"X-Opencode-Session-Id", own, "X-Opencode-Parent-Session-Id", root, "X-Session-Id", root, "X-Session-Affinity", root)
+	assert.Equal(t, own, live)
+	assert.Equal(t, root, trace)
+	assert.Equal(t, trace, parent)
+}
+
+// This pins a known difference, not a wanted result. With both sent, the
+// identity contract prefers the harness's own session id and agent tracing
+// the X-Tyk-Session-Id header.
+func TestAgentSpan_KnownDifference_HarnessWithTykSessionID(t *testing.T) {
+	live, trace, _ := conversationIDs(t, "User-Agent", "claude-cli/2.1.355 (external, cli)",
+		"X-Claude-Code-Session-Id", callSession, "X-Tyk-Session-Id", "mine-1")
+	assert.Equal(t, callSession, live)
+	assert.Equal(t, "mine-1", trace)
+}
+
+// For one request the token metric's agent_type is the span's
+// tyk.identity.agent_type.id, whichever source won. Only a type that is not
+// built in differs: the metric says other, the span the real one.
+func TestAgentSpan_AgentTypeIsTheMetrics(t *testing.T) {
+	metrics.Init()
+	recorder := withSpanRecorder(t)
+	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	registered := ""
+	h.proxy.credValidator.SetAuthHooks(&AuthHooks{ResolveAgent: func(r *http.Request, id *AuthIdentity) error {
+		if registered != "" {
+			id.ApplySources(authidentity.Sources{Registry: &authidentity.AgentType{ID: registered}, Header: r.Header})
+		}
+		return nil
+	}})
+	for _, tc := range []struct{ name, declared, registered, span, metric string }{
+		{"detected", "", "", "claude_code", "claude_code"},
+		{"declared over detected", "codex", "", "codex", "codex"},
+		{"registry over declared", "codex", "opencode", "opencode", "opencode"},
+		{"declared, not built in", "my-agent", "", "my-agent", "other"},
+		{"registered, not built in", "", "in-house", "in-house", "other"},
+	} {
+		for _, path := range []string{"/llm/call/primary/v1/chat/completions", "/ai/primary/v1/chat/completions"} {
+			t.Run(tc.name+" "+path[:4], func(t *testing.T) {
+				registered = tc.registered
+				tokens := func(kv ...string) float64 {
+					return scrapeMetric(t, "aistudio_agent_tokens_total", append(kv, "type", "prompt")...)
+				}
+				all, labelled, spans := tokens(), tokens("agent_type", tc.metric), len(recorder.Ended())
+				headers := []string{"User-Agent", "claude-cli/2.1.355 (external, cli)", "X-Claude-Code-Session-Id", callSession}
+				if tc.declared != "" {
+					headers = append(headers, authidentity.HeaderAgentType, tc.declared)
+				}
+				resp, body := h.post(path, failoverChatBody, headers...)
+				require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+
+				require.Eventually(t, func() bool { return tokens() > all }, 5*time.Second, 10*time.Millisecond)
+				assert.Equal(t, tokens()-all, tokens("agent_type", tc.metric)-labelled, "no other agent type is counted")
+				typed := 0
+				for _, span := range recorder.Ended()[spans:] {
+					if v, ok := identityAttrs(span.Attributes())[identityspan.AttrAgentTypeID]; ok {
+						typed++
+						assert.Equal(t, tc.span, v.AsString(), span.Name())
+					}
+				}
+				assert.Positive(t, typed)
+			})
+		}
+	}
+}
+
+// Malformed values never reach the span.
+func TestAgentSpan_BadHeaders(t *testing.T) {
+	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	for _, bad := range []string{"fix the login bug", strings.Repeat("a", 65), "<script>", "é"} {
+		hdr := http.Header{}
+		hdr.Set("User-Agent", "claude-cli/2.1.355 (external, other)")
+		for _, k := range []string{"Prompt-Id", "Agent-Id", "Parent-Agent-Id", "Request-Class", "Compaction"} {
+			hdr.Set("X-Claude-Code-"+k, bad)
+		}
+		got, _ := liveAgentSpan(t, h.proxy.credValidator, h.apiKey, hdr)
+		assert.Equal(t, agentident.ClaudeCode, got[identityspan.AttrAgentTypeID])
+		for _, name := range agentSpanNames {
+			assert.NotContains(t, got, name, "%q", bad)
+		}
+	}
+}
