@@ -960,8 +960,10 @@ definitions:
         type: integer
       approval_status:
         description: |-
-          ApprovalStatus is approved or pending (an auto-provisioned App
-          waiting for an approver).
+          ApprovalStatus is approved, pending (an auto-provisioned App
+          waiting for an approver) or rejected (an auto-provisioned agent
+          member an approver refused: its App is revoked and the binding kept,
+          so the client is refused and not provisioned again).
         type: string
       auto_provisioned:
         type: boolean
@@ -5957,10 +5959,20 @@ definitions:
           PermissionTag is matched against the token's permissions claim;
           unique.
         type: string
+      project_id:
+        description: |-
+          ProjectID, when set, makes an unknown client matching this mapping
+          join that project as an agent member awaiting approval, with the
+          project's assets and allocation, instead of getting an App cloned
+          from the template (which then only names it). Matched mappings that
+          name different projects refuse the client; a project mapping matched
+          with mappings that name none wins. Enterprise.
+        type: integer
       require_approval:
         description: |-
           RequireApproval overrides the settings' require_approval; null
-          follows it.
+          follows it. A mapping with a project_id is stored true: its clients
+          always await approval.
         type: boolean
       template_app_id:
         type: integer
@@ -8113,8 +8125,10 @@ definitions:
         type: integer
       approval_status:
         description: |-
-          ApprovalStatus is approved or pending (an auto-provisioned App
-          waiting for an approver).
+          ApprovalStatus is approved, pending (an auto-provisioned App
+          waiting for an approver) or rejected (an auto-provisioned agent
+          member an approver refused: its App is revoked and the binding kept,
+          so the client is refused and not provisioned again).
         type: string
       auto_provisioned:
         type: boolean
@@ -9209,10 +9223,17 @@ definitions:
         type: integer
       permission_tag:
         type: string
+      project_id:
+        description: |-
+          ProjectID, when set, makes an unknown client matching this mapping
+          join that project as an agent member awaiting approval (Enterprise,
+          znqr.15) instead of getting an App cloned from the template.
+        type: integer
       require_approval:
         description: |-
           RequireApproval overrides TokenAuthSettings.RequireApproval for Apps
-          provisioned through this mapping; nil follows it.
+          provisioned through this mapping; nil follows it. A project mapping
+          is always stored true (its clients always await approval).
         type: boolean
       template_app_id:
         type: integer

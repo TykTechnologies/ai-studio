@@ -539,8 +539,13 @@ type TokenAuthTemplateMapping struct {
 	TemplateAppID uint   `json:"template_app_id" gorm:"not null;index"`
 	Description   string `json:"description" gorm:"type:text"`
 	// RequireApproval overrides TokenAuthSettings.RequireApproval for Apps
-	// provisioned through this mapping; nil follows it.
+	// provisioned through this mapping; nil follows it. A project mapping
+	// is always stored true (its clients always await approval).
 	RequireApproval *bool `json:"require_approval"`
+	// ProjectID, when set, makes an unknown client matching this mapping
+	// join that project as an agent member awaiting approval (Enterprise,
+	// znqr.15) instead of getting an App cloned from the template.
+	ProjectID *uint `json:"project_id,omitempty" gorm:"index"`
 }
 
 // TableName is the table's name.
@@ -557,6 +562,7 @@ func ListTokenAuthTemplateMappings(db *gorm.DB) ([]TokenAuthTemplateMapping, err
 const (
 	TokenBindingApproved = "approved"
 	TokenBindingPending  = "pending"
+	TokenBindingRejected = "rejected"
 )
 
 // AppTokenBinding is one identity binding of an App: something a caller
@@ -581,8 +587,10 @@ type AppTokenBinding struct {
 	// the client metadata URL of a cimd, the SPIFFE ID of a spiffe.
 	ClientID string `json:"client_id" gorm:"size:255;not null;uniqueIndex:idx_app_token_bindings_kind_value,priority:4"`
 
-	// ApprovalStatus is approved or pending (an auto-provisioned App
-	// waiting for an approver).
+	// ApprovalStatus is approved, pending (an auto-provisioned App
+	// waiting for an approver) or rejected (an auto-provisioned agent
+	// member an approver refused: its App is revoked and the binding kept,
+	// so the client is refused and not provisioned again).
 	ApprovalStatus string `json:"approval_status" gorm:"size:16;not null"`
 	// Provisioning record of an auto-provisioned App: the token's
 	// permissions and the template mappings it matched.

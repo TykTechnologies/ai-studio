@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
@@ -385,6 +386,9 @@ func (a *API) updateProjectAgentMember(c *gin.Context) {
 	if !ok {
 		return
 	}
+	if !a.approvePendingAgentByPatch(c, am, p, appID, &body.Data) {
+		return
+	}
 	m, err := am.UpdateAgentMember(c.Request.Context(), actingUser(c), p.ID, appID, body.Data)
 	if writeAgentError(c, err) {
 		return
@@ -419,11 +423,68 @@ func (a *API) removeProjectAgentMember(c *gin.Context) {
 	if !ok {
 		return
 	}
+	// Removing an agent awaiting approval rejects its token client, as the
+	// approvals list does: the App is revoked, its binding kept rejected,
+	// its awaiting-approval flag cleared and the edges told. That needs
+	// what rejecting a token client needs (delete on apps in the project's
+	// Workspace); a project role is not enough.
+	if pending, ok := a.pendingAgentOf(c, p, appID); !ok {
+		return
+	} else if pending {
+		if !a.holdsIn(c, p.WorkspaceID, authz.Delete("apps")) {
+			if !c.IsAborted() {
+				projectRoleLimit(c, "this agent was auto-provisioned for a token client and awaits approval: rejecting it needs the delete permission on apps, as rejecting a token client does; a project role is not enough")
+			}
+			return
+		}
+		if err := a.service.RejectTokenBinding(appID, currentUserID(c)); err != nil {
+			respondTokenBindingApprovalError(c, err)
+			return
+		}
+		c.Status(http.StatusNoContent)
+		return
+	}
 	if err := am.RemoveAgentMember(c.Request.Context(), actingUser(c), p.ID, appID); err != nil {
 		writeProjectError(c, err)
 		return
 	}
 	c.Status(http.StatusNoContent)
+}
+
+// projectAppOf reports whether appID is an App of project p; false with ok
+// for a missing App or another project's (the caller answers 404 for it).
+// Any other read error is answered (ok false): a pending agent is never
+// taken for an ordinary member because its App could not be read.
+func (a *API) projectAppOf(c *gin.Context, p *models.Project, appID uint) (mine, ok bool) {
+	app, err := a.service.GetAppByID(appID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, true
+	}
+	if err != nil {
+		writeProjectError(c, err)
+		return false, false
+	}
+	return app.ProjectID != nil && *app.ProjectID == p.ID, true
+}
+
+// pendingAgentOf reports whether appID is an agent of project p awaiting
+// approval; false with ok for any other App (the caller answers for it).
+// ok is false once a response was written.
+func (a *API) pendingAgentOf(c *gin.Context, p *models.Project, appID uint) (pending, ok bool) {
+	if mine, ok := a.projectAppOf(c, p, appID); !mine || !ok {
+		return false, ok
+	}
+	pm, err := projects.PendingAgentMembersOf(a.service.ProjectsService())
+	if err != nil {
+		writeProjectError(c, err)
+		return false, false
+	}
+	pending, err = pm.PendingAgentApp(c.Request.Context(), appID)
+	if err != nil {
+		writeProjectError(c, err)
+		return false, false
+	}
+	return pending, true
 }
 
 // portalProjectUser is the signed-in portal user, or a 401.
@@ -711,4 +772,63 @@ func (a *API) registerProjectMemberRoutes(ws *permRouter) {
 	coordinator.POST("/projects/:id/members/agents", authz.Write("projects"), a.addProjectAgentMember)
 	coordinator.PATCH("/projects/:id/members/agents/:app_id", authz.Write("projects"), a.updateProjectAgentMember)
 	coordinator.DELETE("/projects/:id/members/agents/:app_id", authz.Write("projects"), a.removeProjectAgentMember)
+}
+
+// approvePendingAgentByPatch handles a PATCH that sets an auto-provisioned
+// agent awaiting approval (znqr.15) active: that approves its token client,
+// so it needs what approving a token binding needs (publish on apps in the
+// project's Workspace); a project role is not enough. An approval comes
+// alone (no allocation in the same PATCH), and answers the request itself.
+// True when the request is left to the ordinary update (not a pending
+// agent of this project); false when it answered it.
+func (a *API) approvePendingAgentByPatch(c *gin.Context, am projects.AgentMembers, p *models.Project, appID uint, in *projects.MemberUpdate) bool {
+	if in.Status == nil || *in.Status != models.ProjectMemberActive {
+		return true
+	}
+	// Fail closed (pendingAgentOf): without the pending-agent service, or
+	// with the App unreadable, a pending agent could not be told from a
+	// member.
+	pending, ok := a.pendingAgentOf(c, p, appID)
+	if !ok {
+		return false
+	}
+	if !pending {
+		return true // a member, or not this project's: the update answers
+	}
+	if !a.holdsIn(c, p.WorkspaceID, authz.Publish("apps")) {
+		if !c.IsAborted() {
+			projectRoleLimit(c, "this agent was auto-provisioned for a token client and awaits approval: approving it needs the publish permission on apps, as approving a token client does; a project role is not enough")
+		}
+		return false
+	}
+	// Approval and an allocation change in one PATCH could not be undone
+	// together: approve first, then set the allocation.
+	if in.Allocation != nil || in.UseDefault {
+		simpleError(c, http.StatusBadRequest, "Bad Request", "this agent awaits approval: approve it (status active) first, then set its allocation")
+		return false
+	}
+	if _, err := a.service.ApproveTokenBinding(appID, currentUserID(c)); err != nil {
+		respondTokenBindingApprovalError(c, err)
+		return false
+	}
+	c.JSON(http.StatusOK, ProjectAgentMemberBody{Data: approvedAgentMember(c, am, p.ID, appID)})
+	return false
+}
+
+// approvedAgentMember is the agent member just approved, read back. The
+// approval is committed, so a failed read is not answered as an error: the
+// member is then answered as approved (status active, app_id) without the
+// rest.
+func approvedAgentMember(c *gin.Context, am projects.AgentMembers, projectID, appID uint) projects.AgentMember {
+	members, err := am.ListAgentMembers(c.Request.Context(), actingUser(c), projectID)
+	if err == nil {
+		for _, m := range members {
+			if m.AppID != nil && *m.AppID == appID && m.Status != models.ProjectMemberRemoved {
+				return m
+			}
+		}
+		err = errors.New("not listed")
+	}
+	logger.Errorf("Project %d: agent App %d was approved, but reading its membership back failed: %v", projectID, appID, err)
+	return projects.AgentMember{ProjectMember: models.ProjectMember{ProjectID: projectID, Kind: models.ProjectMemberKindAgent, AppID: &appID, Status: models.ProjectMemberActive}}
 }

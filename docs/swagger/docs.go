@@ -39696,7 +39696,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "approval_status": {
-                    "description": "ApprovalStatus is approved or pending (an auto-provisioned App\nwaiting for an approver).",
+                    "description": "ApprovalStatus is approved, pending (an auto-provisioned App\nwaiting for an approver) or rejected (an auto-provisioned agent\nmember an approver refused: its App is revoked and the binding kept,\nso the client is refused and not provisioned again).",
                     "type": "string"
                 },
                 "auto_provisioned": {
@@ -46724,8 +46724,12 @@ const docTemplate = `{
                     "description": "PermissionTag is matched against the token's permissions claim;\nunique.",
                     "type": "string"
                 },
+                "project_id": {
+                    "description": "ProjectID, when set, makes an unknown client matching this mapping\njoin that project as an agent member awaiting approval, with the\nproject's assets and allocation, instead of getting an App cloned\nfrom the template (which then only names it). Matched mappings that\nname different projects refuse the client; a project mapping matched\nwith mappings that name none wins. Enterprise.",
+                    "type": "integer"
+                },
                 "require_approval": {
-                    "description": "RequireApproval overrides the settings' require_approval; null\nfollows it.",
+                    "description": "RequireApproval overrides the settings' require_approval; null\nfollows it. A mapping with a project_id is stored true: its clients\nalways await approval.",
                     "type": "boolean"
                 },
                 "template_app_id": {
@@ -49608,7 +49612,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "approval_status": {
-                    "description": "ApprovalStatus is approved or pending (an auto-provisioned App\nwaiting for an approver).",
+                    "description": "ApprovalStatus is approved, pending (an auto-provisioned App\nwaiting for an approver) or rejected (an auto-provisioned agent\nmember an approver refused: its App is revoked and the binding kept,\nso the client is refused and not provisioned again).",
                     "type": "string"
                 },
                 "auto_provisioned": {
@@ -51147,8 +51151,12 @@ const docTemplate = `{
                 "permission_tag": {
                     "type": "string"
                 },
+                "project_id": {
+                    "description": "ProjectID, when set, makes an unknown client matching this mapping\njoin that project as an agent member awaiting approval (Enterprise,\nznqr.15) instead of getting an App cloned from the template.",
+                    "type": "integer"
+                },
                 "require_approval": {
-                    "description": "RequireApproval overrides TokenAuthSettings.RequireApproval for Apps\nprovisioned through this mapping; nil follows it.",
+                    "description": "RequireApproval overrides TokenAuthSettings.RequireApproval for Apps\nprovisioned through this mapping; nil follows it. A project mapping\nis always stored true (its clients always await approval).",
                     "type": "boolean"
                 },
                 "template_app_id": {

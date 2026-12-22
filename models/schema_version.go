@@ -364,7 +364,23 @@ const (
 	//     (project_id, user_id) index at start, which fails once a project
 	//     has two agent members, and it would take agent members for users
 	//     (user 0) in its member lists and reports.
-	SchemaVersion          = 77
+	// 78: token_auth_template_mappings.project_id (nullable, additive):
+	//     an unknown token client matching a mapping that names a project
+	//     joins it as an agent member in the new project_members status
+	//     'pending' (midsommar-clean-znqr.15, TAS-51). The minimum reader
+	//     stays 77: older code ignores the column, and a pending member
+	//     fails closed there. Its App's key is off, its token_client
+	//     binding pending and the App flagged awaiting approval, which every
+	//     reader refuses whatever the membership says; older code treats the
+	//     unknown status only as "not removed" (lookups, allocation sums,
+	//     budget sync), never as active, and its asset fan-out takes active
+	//     and suspended members only. Older code also provisions from a
+	//     project mapping as from any other (an App cloned from its
+	//     template), so a project mapping is stored with require_approval
+	//     true: that App awaits approval too. The window left is an admin
+	//     editing the mapping in an older UI during a rollback, who can set
+	//     it false; that takes an admin's action, so it is accepted.
+	SchemaVersion          = 78
 	MinReaderSchemaVersion = 77
 )
 

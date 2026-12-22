@@ -2772,6 +2772,7 @@ TABLE token_auth_settings
 TABLE token_auth_template_mappings
   constraint token_auth_template_mappings_pkey PRIMARY KEY (id)
   index CREATE UNIQUE INDEX idx_token_auth_template_mappings_permission_tag ON token_auth_template_mappings USING btree (permission_tag)
+  index CREATE INDEX idx_token_auth_template_mappings_project_id ON token_auth_template_mappings USING btree (project_id)
   index CREATE INDEX idx_token_auth_template_mappings_template_app_id ON token_auth_template_mappings USING btree (template_app_id)
   index CREATE UNIQUE INDEX token_auth_template_mappings_pkey ON token_auth_template_mappings USING btree (id)
   column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('token_auth_template_mappings_id_seq'::regclass)
@@ -2781,6 +2782,7 @@ TABLE token_auth_template_mappings
   column template_app_id bigint(int8) nullable=NO precision=64 scale=0
   column description text(text) nullable=YES
   column require_approval boolean(bool) nullable=YES
+  column project_id bigint(int8) nullable=YES precision=64 scale=0
 TABLE token_issuers
   constraint token_issuers_pkey PRIMARY KEY (id)
   index CREATE UNIQUE INDEX idx_token_issuers_slug ON token_issuers USING btree (slug)

@@ -17,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/overload"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/microgateway/plugins"
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
 	"github.com/TykTechnologies/midsommar/v2/pkg/aigateway"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
@@ -24,6 +25,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog/log"
@@ -168,6 +170,76 @@ type RouterConfig struct {
 	// Apps from (TAS-84 znqr.12); nil is the snapshot's
 	// (services.InstalledAgents).
 	Agents func() *agentregistry.Registry
+	// AppProjects is the gateway adapter (its GetAppProject and
+	// ProjectsService): custom endpoints apply the project rules of the
+	// other routes (proxy.ResolveAppProject) to the App, so a member App of
+	// an archived project is refused. Nil applies none.
+	AppProjects AppProjectSource
+}
+
+// AppProjectSource is the gateway adapter's part the project rules need:
+// the projects service, and a request's App with its project fields only
+// (one narrow read per request).
+type AppProjectSource interface {
+	proxy.ProjectsSource
+	GetAppProject(ctx context.Context, id uint) (*models.App, error)
+}
+
+// appProjectRefusal applies the project rules every gateway route applies
+// (proxy.ResolveAppProject) to a custom endpoint's App, with code, the
+// request's X-Tyk-Project (DESIGN D9: it may name only the App's own
+// project, and an App charged to no project cannot name one; a gateway
+// without projects refuses it). It answers the budget code the request is
+// charged to ("" for none), the refusal, or an error when the rules could
+// not be applied (the caller fails closed). An App that does not exist is
+// left to the App checks that follow.
+func appProjectRefusal(ctx context.Context, src AppProjectSource, appID uint, code string) (string, *projects.Error, error) {
+	if appID == 0 {
+		return "", nil, nil
+	}
+	var ps projects.Service
+	if src != nil {
+		ps = src.ProjectsService()
+	}
+	var app *models.App
+	if ps != nil {
+		var err error
+		if app, err = src.GetAppProject(ctx, appID); err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return "", nil, nil
+			}
+			return "", nil, err
+		}
+	} else if code == "" {
+		return "", nil, nil // no projects on this gateway, as on the other routes
+	}
+	res, err := proxy.ResolveAppProject(ctx, ps, app, code)
+	if err != nil {
+		var pe *projects.Error
+		if errors.As(err, &pe) {
+			return "", pe, nil
+		}
+		return "", nil, err
+	}
+	if res == nil {
+		return "", nil, nil
+	}
+	return res.BudgetCode, nil, nil
+}
+
+// endpointProjectHeader replaces the client's X-Tyk-Project, however it is
+// spelled, in the headers a custom endpoint's plugin gets with budget, the
+// code the gateway resolved ("": none), as the other routes strip it before
+// the downstream: a plugin never sees an unchecked project code.
+func endpointProjectHeader(hdrs map[string]string, budget string) {
+	for k := range hdrs {
+		if strings.EqualFold(k, projects.HeaderProject) {
+			delete(hdrs, k)
+		}
+	}
+	if budget != "" {
+		hdrs[projects.HeaderProject] = budget
+	}
 }
 
 // SetupRouter configures and returns the main application router
@@ -494,13 +566,15 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 			}
 		}
 
-		// Collect headers
+		// Collect headers. The client's X-Tyk-Project is not passed on:
+		// an authenticated request's is checked and replaced below.
 		hdrs := make(map[string]string)
 		for k, vals := range c.Request.Header {
 			if len(vals) > 0 {
 				hdrs[k] = vals[0]
 			}
 		}
+		endpointProjectHeader(hdrs, "")
 
 		// Build path segments from the relative sub-path
 		segments := plugins.SplitPathSegments(subPath)
@@ -622,6 +696,23 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 				log.Warn().Str("code", ie.Code).Uint("app_id", appID).Msg("identity refusal")
 				c.JSON(ie.Status(), gin.H{"error": ie.Code})
 				return
+			}
+			// The project rules of the other routes: a member App of an
+			// archived project is refused, should its key still be on here
+			// (the hub switches it off), and X-Tyk-Project must name the
+			// App's own project. Fails closed if they cannot run. The
+			// plugin and the response get the resolved code.
+			if budget, pe, err := appProjectRefusal(c.Request.Context(), config.AppProjects, appID, strings.TrimSpace(c.GetHeader(projects.HeaderProject))); err != nil {
+				log.Error().Err(err).Uint("app_id", appID).Msg("Custom endpoint: the App's project could not be checked; answering 503")
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "the credential could not be checked, retry shortly"})
+				return
+			} else if pe != nil {
+				log.Warn().Str("code", string(pe.Code)).Uint("app_id", appID).Msg("project refusal")
+				c.JSON(pe.Status, gin.H{"error": string(pe.Code)})
+				return
+			} else if budget != "" {
+				endpointProjectHeader(hdrs, budget)
+				c.Header(projects.HeaderProject, budget)
 			}
 
 			// Fetch the full App object for the plugin (cached, 30s TTL)

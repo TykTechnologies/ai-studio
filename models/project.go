@@ -235,11 +235,15 @@ type ProjectAsset struct {
 func (ProjectAsset) TableName() string { return "project_assets" }
 
 // Project membership statuses. A removed member keeps the row (and their
-// member App, deactivated) for history; rejoining reuses both.
+// member App, deactivated) for history; rejoining reuses both. A pending
+// member is an auto-provisioned agent awaiting approval (TAS-51,
+// znqr.15): its App's key is off and its token binding pending until an
+// approver accepts it.
 const (
 	ProjectMemberActive    = "active"
 	ProjectMemberSuspended = "suspended"
 	ProjectMemberRemoved   = "removed"
+	ProjectMemberPending   = "pending"
 )
 
 // Project member kinds (D1 option D): a user, or an agent, whose member
@@ -445,6 +449,14 @@ const (
 	// CredentialSuspendedAgent: the agent App is suspended or revoked
 	// (services.SetAgentStatus); reactivating it switches the key back on.
 	CredentialSuspendedAgent = "agent_suspended"
+	// CredentialSuspendedPendingApproval: an auto-provisioned agent member
+	// awaits approval (znqr.15); approving it switches the key on.
+	CredentialSuspendedPendingApproval = "pending_approval"
+	// CredentialSuspendedApproving: an approval of such a member has
+	// claimed it and is switching its key on. One left behind longer than
+	// the approval lease (a crash) may be claimed again, to finish it, or
+	// rejected.
+	CredentialSuspendedApproving = "approving"
 )
 
 // ErrManagedByProject refuses a change to a member App outside its

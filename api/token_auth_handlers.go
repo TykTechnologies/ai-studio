@@ -483,8 +483,16 @@ type TokenAuthTemplateMappingInput struct {
 	TemplateAppID uint   `json:"template_app_id"`
 	Description   string `json:"description"`
 	// RequireApproval overrides the settings' require_approval; null
-	// follows it.
+	// follows it. A mapping with a project_id is stored true: its clients
+	// always await approval.
 	RequireApproval *bool `json:"require_approval"`
+	// ProjectID, when set, makes an unknown client matching this mapping
+	// join that project as an agent member awaiting approval, with the
+	// project's assets and allocation, instead of getting an App cloned
+	// from the template (which then only names it). Matched mappings that
+	// name different projects refuse the client; a project mapping matched
+	// with mappings that name none wins. Enterprise.
+	ProjectID *uint `json:"project_id"`
 }
 
 func bindTokenAuthMapping(c *gin.Context) (*models.TokenAuthTemplateMapping, bool) {
@@ -496,6 +504,7 @@ func bindTokenAuthMapping(c *gin.Context) (*models.TokenAuthTemplateMapping, boo
 	return &models.TokenAuthTemplateMapping{
 		PermissionTag: in.PermissionTag, TemplateAppID: in.TemplateAppID,
 		Description: in.Description, RequireApproval: in.RequireApproval,
+		ProjectID: in.ProjectID,
 	}, true
 }
 
@@ -941,11 +950,16 @@ func (a *API) deleteAppTokenBinding(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
-// respondTokenBindingApprovalError maps an approve or reject failure.
+// respondTokenBindingApprovalError maps an approve or reject failure. A
+// project's agent goes through the projects service: its errors keep
+// their status and code (writeProjectError), a refusal included.
 func respondTokenBindingApprovalError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, services.ErrTokenBindingNotPending):
 		jsonError(c, http.StatusConflict, "Conflict", err.Error())
+	case writeProjectErrorIfKnown(c, err):
+		// A projects service error (a project agent's approval), answered
+		// as the projects API answers it.
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		jsonError(c, http.StatusNotFound, "Not Found", "Not found")
 	default:
