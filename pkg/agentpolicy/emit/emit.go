@@ -55,6 +55,8 @@ type Capability struct {
 
 // Input is what is compiled.
 type Input struct {
+	// Policy, as an emitter gets it, has nil for every list that sets nothing.
+	// A list that is empty blocks everything.
 	Policy *agentpolicy.Policy `json:"-"`
 	// AgentType is the id in the agent type catalog, such as "claude_code".
 	AgentType string `json:"agent_type"`
@@ -340,6 +342,10 @@ func (r *Registry) Compile(in Input) (*Result, error) {
 }
 
 func compile(e Emitter, in Input) (*Result, error) {
+	var err error
+	if in.Policy, err = withoutEmpty(in.Policy); err != nil {
+		return nil, err
+	}
 	set, enforcement, err := setFields(in.Policy)
 	if err != nil {
 		return nil, err

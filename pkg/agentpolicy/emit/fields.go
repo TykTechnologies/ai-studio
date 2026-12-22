@@ -53,6 +53,25 @@ var fields = func() []Field {
 // Fields lists every field of the canonical policy.
 func Fields() []Field { return slices.Clone(fields) }
 
+// withoutEmpty returns p without what sets nothing: the lists that mean the
+// same empty and missing, and a network section without rules. Emitters can
+// then test for nil. An empty list that is left blocks everything.
+func withoutEmpty(p *agentpolicy.Policy) (*agentpolicy.Policy, error) {
+	// The canonical form already leaves those lists out.
+	raw, _, err := p.Canonical()
+	if err != nil {
+		return nil, err
+	}
+	out := &agentpolicy.Policy{}
+	if err := json.Unmarshal(raw, out); err != nil {
+		return nil, err
+	}
+	if s := out.Sandbox; s != nil && s.Network != nil && s.Network.Allow == nil && s.Network.Deny == nil {
+		s.Network = nil
+	}
+	return out, nil
+}
+
 // setFields lists the fields p sets, and the locked sections that set none,
 // sorted, with the enforcement of each.
 func setFields(p *agentpolicy.Policy) ([]Field, map[Field]agentpolicy.Enforcement, error) {

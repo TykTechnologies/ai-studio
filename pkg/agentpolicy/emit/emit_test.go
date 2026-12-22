@@ -342,3 +342,29 @@ func TestResultJSON(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"code":"ignored","field":"gateway.base_urls.openai","versions":{"max":"0.174.0"},"message":"m"}`, string(b))
 }
+
+func TestEmptyLists(t *testing.T) {
+	in := input(t, full, emit.Range{Min: "2.5.0"})
+	emittest.EmptyLists(t, registry(t, newFake()), in)
+
+	// An emitter gets nil for a list that means nothing when it is empty, and
+	// the empty list where it blocks everything.
+	var got *agentpolicy.Policy
+	f := newFake()
+	f.emit = func(in emit.Input, out *emit.Output) error {
+		got = in.Policy
+		out.Lock("sandbox.mode")
+		return nil
+	}
+	in = input(t, `{"schema_version":1,"gateway":{"base_urls":{"openai":"https://gw"},"internal_networks":[]},
+		"mcp":{"allow":[],"deny":[],"required":[]},"permissions":{"allow":[],"ask":[],"deny":[]},
+		"hooks":{"commands":[]},"sandbox":{"mode":"off","network":{"allow":[],"deny":[]}}}`, emit.Range{Min: "2.5.0"})
+	_, err := registry(t, f).Compile(in)
+	require.NoError(t, err)
+	assert.Nil(t, got.Gateway.InternalNetworks)
+	assert.Equal(t, &agentpolicy.MCP{Section: got.MCP.Section, Allow: []agentpolicy.MCPMatch{}}, got.MCP)
+	assert.Equal(t, &agentpolicy.Permissions{Section: got.Permissions.Section}, got.Permissions)
+	assert.Equal(t, []agentpolicy.Hook{}, got.Hooks.Commands)
+	assert.Equal(t, &agentpolicy.Network{Allow: []string{}}, got.Sandbox.Network)
+	assert.NotNil(t, in.Policy.Permissions.Deny, "the caller's policy is not changed")
+}
