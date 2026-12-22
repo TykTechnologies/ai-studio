@@ -359,7 +359,7 @@ func compile(e Emitter, in Input) (*Result, error) {
 	for _, f := range set {
 		c, ok := caps[f]
 		if !ok {
-			c = sectionCapability(caps, f, versions)
+			c = sectionCapability(caps, f)
 		}
 		support := effective(c, versions)
 		warnings = append(warnings, fieldWarnings(f, c, support, enforcement[f], versions)...)
@@ -420,17 +420,23 @@ func expected(s Support, want agentpolicy.Enforcement) agentpolicy.Enforcement {
 }
 
 // sectionCapability is what can be done with a locked section that sets no
-// field: lock it, if any of its fields can be locked.
-func sectionCapability(caps map[Field]Capability, section Field, versions Range) Capability {
+// field: lock it, if any of its fields can be locked. Of several, it is the
+// one that can be locked in the most versions.
+func sectionCapability(caps map[Field]Capability, section Field) Capability {
+	var best *Capability
 	for _, f := range fields {
-		if f.Section() != string(section) {
+		c := caps[f]
+		if f.Section() != string(section) || c.Support != Lockable && c.Support != LockOnly {
 			continue
 		}
-		if s := effective(caps[f], versions); s == Lockable || s == LockOnly {
-			return Capability{Support: s}
+		if best == nil || best.Since != "" && (c.Since == "" || less(c.Since, best.Since)) {
+			best = &c
 		}
 	}
-	return Capability{Support: Unsupported, Note: "The section is locked and sets nothing, and the agent cannot lock it."}
+	if best == nil {
+		return Capability{Support: Unsupported, Note: "The section is locked and sets nothing, and the agent cannot lock it."}
+	}
+	return Capability{Support: best.Support, Since: best.Since, Before: best.Before}
 }
 
 func versionWarnings(covered, asked Range) []Warning {

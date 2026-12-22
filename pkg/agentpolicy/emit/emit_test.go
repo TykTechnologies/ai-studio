@@ -57,6 +57,9 @@ func newFake() *fake {
 			} else {
 				out.Set("permissions.deny")
 			}
+		} else if p != nil && p.Allow == nil && p.Ask == nil && p.Enforcement == agentpolicy.Lock {
+			settings["allowManagedPermissionRulesOnly"] = true
+			out.Lock("permissions")
 		}
 		if in.Policy.Sandbox != nil {
 			settings["sandbox"] = map[string]any{"enabled": in.Policy.Sandbox.Mode != agentpolicy.SandboxOff}
@@ -166,6 +169,10 @@ func TestCompile_Warnings(t *testing.T) {
 			[]warning{{emit.WarnIgnored, "permissions.deny", emit.Range{}}}},
 		{"unknown versions", `{"schema_version":1,"permissions":{"deny":["read:x"]}}`, emit.Range{},
 			[]warning{{emit.WarnUnsupportedVersion, "", emit.Range{Max: "2.0.0"}}, {emit.WarnIgnored, "permissions.deny", emit.Range{Min: "2.0.0", Max: "2.5.0"}}}},
+		{"some clients ignore the lock of a section that sets nothing", `{"schema_version":1,"permissions":{"enforcement":"lock"}}`, emit.Range{Min: "2.1.0"},
+			[]warning{{emit.WarnIgnored, "permissions", emit.Range{Min: "2.1.0", Max: "2.5.0"}}}},
+		{"this client ignores that lock", `{"schema_version":1,"permissions":{"enforcement":"lock"}}`, old,
+			[]warning{{emit.WarnIgnored, "permissions", emit.Range{}}}},
 		{"locked section that sets nothing", `{"schema_version":1,"mcp":{"enforcement":"lock"}}`, since,
 			[]warning{{emit.WarnUnsupported, "mcp", emit.Range{}}}},
 	} {
@@ -178,7 +185,14 @@ func TestCompile_Warnings(t *testing.T) {
 			}
 		})
 	}
-	res, err := registry(t, newFake()).Compile(input(t, `{"schema_version":1,"models":{"allow":["opus"]}}`, since))
+	// Of several fields, the one lockable in the most versions counts.
+	f := newFake()
+	f.caps["permissions.ask"] = emit.Capability{Support: emit.Lockable, Since: "2.3.0", Before: emit.Unsupported}
+	res, err := registry(t, f).Compile(input(t, `{"schema_version":1,"permissions":{"enforcement":"lock"}}`, emit.Range{Min: "2.1.0"}))
+	require.NoError(t, err)
+	assert.Equal(t, []warning{{emit.WarnUnsupported, "permissions", emit.Range{Min: "2.1.0", Max: "2.3.0"}}}, summary(res.Warnings))
+
+	res, err = registry(t, newFake()).Compile(input(t, `{"schema_version":1,"models":{"allow":["opus"]}}`, since))
 	require.NoError(t, err)
 	assert.Contains(t, res.Warnings[0].Message, "The gateway enforces it.")
 }
