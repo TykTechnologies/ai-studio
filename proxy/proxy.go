@@ -2713,6 +2713,19 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	}
 	if !isErr && hasResponseFilters {
 		unread := textBuffer.unreadableAtEnd()
+		if unread != nil {
+			so := dialect.readSoFar(resp.Header.Get("Content-Type"), fullResponse.Bytes(), sent)
+			if failure := dialect.vendorFailure(so, unread); failure != nil {
+				// The upstream failed before it showed anything: its own
+				// error ends the stream, and nothing is blocked. What was
+				// held and not read stays back when a guardrail fails closed.
+				unread = nil
+				if responseGuardrailFailsClosed(llm) {
+					textBuffer.takeHeld()
+					tail = failure
+				}
+			}
+		}
 		blocked, blockMsg, filterErr := ExecuteFinalResponseFilters(llm, p.gatewayService, resp.StatusCode, chunkIndex, textBuffer.String(), unread, r)
 		if filterErr != nil {
 			logger.Log.Error().Ctx(r.Context()).

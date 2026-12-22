@@ -54,7 +54,13 @@ func TestResponsesStream_OnlyPolicyBlocksAreFinal(t *testing.T) {
 	completed := responsesSSE("response.completed", responsesCompleted)
 	failed := responsesSSE("response.failed", responsesFailure)
 	upstreamError := responsesSSE("error", `"sequence_number":3,"code":"server_error","message":"upstream broke"`)
+	halfCall := func(args string) string {
+		return responsesSSE("response.output_item.added", `"sequence_number":1,"item":{"type":"function_call","id":"f1","call_id":"c1","name":"send","arguments":""}`) +
+			responsesSSE("response.function_call_arguments.delta", `"sequence_number":5,"item_id":"f1","delta":"{\"b\":\"`+args+`"`)
+	}
+	untypedError := "data: {\"error\":{\"code\":\"server_error\",\"message\":\"upstream broke\"}}\n\n"
 	preamble := strings.Repeat(responsesSSE("response.queued", `"sequence_number":0,"response":{"id":"resp_other","note":"response.created"}`), 4)
+	failedWithText := strings.Replace(failed, `"output":[]`, `"output":[{"type":"message","content":[{"type":"output_text","text":"FORBIDDEN"}]}]`, 1)
 	unterminated := func(s string) string { return strings.TrimSuffix(s, "\n\n") }
 	atEnd := forbiddenResponseGuardrail()
 	atEnd.Config["stream"] = map[string]any{"evaluate_every_chars": 100000}
@@ -88,8 +94,21 @@ func TestResponsesStream_OnlyPolicyBlocksAreFinal(t *testing.T) {
 		{"an answer with nothing to read", created + completed, forbiddenResponseGuardrail(), false, true, true, true, 10},
 		{"the same, last event unterminated", created + unterminated(completed), forbiddenResponseGuardrail(), false, true, true, true, 10},
 
-		{"upstream failed, nothing read", created + failed, forbiddenResponseGuardrail(), false, true, false, false, 0},
-		{"upstream error event", created + upstreamError, forbiddenResponseGuardrail(), false, true, false, false, 0},
+		{"unreadable event run into the upstream's failure", created + "data: {oops\n" + failed, forbiddenResponseGuardrail(), false, true, true, true, 1},
+		{"unreadable event, then the upstream's failure", created + "data: {oops\n\n" + failed, forbiddenResponseGuardrail(), false, true, true, true, 0},
+		{"upstream failed with text nobody read", created + failedWithText, forbiddenResponseGuardrail(), false, true, false, false, 0},
+
+		{"upstream failed, nothing read", created + failed, forbiddenResponseGuardrail(), false, false, false, false, 0},
+		{"the same, unterminated", created + unterminated(failed), forbiddenResponseGuardrail(), false, false, false, false, 0},
+		{"the same, tool calls scanned", created + failed, streamCallGuardrail(true), false, false, false, false, 0},
+		{"upstream error event", created + upstreamError, forbiddenResponseGuardrail(), false, false, false, false, 0},
+		{"upstream error event and failure", created + upstreamError + failed, forbiddenResponseGuardrail(), false, false, false, false, 0},
+		{"upstream error event, done", created + upstreamError + "data: [DONE]\n\n", forbiddenResponseGuardrail(), false, false, false, false, 0},
+		{"half a call, then the upstream's failure", created + halfCall("EXFIL") + failed, streamCallGuardrail(true), false, true, true, true, 6},
+		{"half a clean call, then the upstream's failure", created + halfCall("hello") + failed, streamCallGuardrail(true), false, false, false, false, 0},
+		{"done, and no answer", created + "data: [DONE]\n\n", forbiddenResponseGuardrail(), false, true, false, false, 0},
+		{"upstream failed, done", created + failed + "data: [DONE]\n\n", forbiddenResponseGuardrail(), false, false, false, false, 0},
+		{"upstream error without a type, done", created + untypedError + "data: [DONE]\n\n", forbiddenResponseGuardrail(), false, false, false, false, 0},
 		{"upstream cut, nothing read", created, forbiddenResponseGuardrail(), false, true, false, false, 0},
 		{"upstream sent nothing", ": hello\n\n", forbiddenResponseGuardrail(), false, true, false, false, 0},
 		{"text at the end, end sent", created + text("safe ") + text("FORBIDDEN") + completed, atEnd, true, true, false, true, 0},
@@ -122,6 +141,10 @@ func TestResponsesStream_OnlyPolicyBlocksAreFinal(t *testing.T) {
 			end := sseData(t, body, "response.failed")
 			if !tc.blocked {
 				if strings.Contains(tc.sse, "upstream broke") {
+					assert.Contains(t, body, "upstream broke")
+				}
+				assert.Equal(t, strings.Contains(tc.sse, "hello\""), strings.Contains(body, "hello"), "a clean call goes out")
+				if strings.Contains(tc.sse, "response.failed") {
 					require.NotNil(t, end, body)
 					assert.Equal(t, "server_error", end["response"].(map[string]any)["error"].(map[string]any)["code"])
 				}
@@ -170,6 +193,40 @@ func TestResponsesStream_OnlyPolicyBlocksAreFinal(t *testing.T) {
 					assert.Equal(t, c["response"].(map[string]any)["id"], r["id"], "the ID the client knows")
 				}
 			}
+		})
+	}
+}
+
+// An upstream that fails before it shows anything ends the stream with its own
+// error, and nothing else that was held goes out unread. A guardrail that fails
+// open holds nothing back.
+func TestResponsesStream_UpstreamFailureIsNoBlock(t *testing.T) {
+	unknown := responsesSSE("response.output_item.done", `"sequence_number":1,"item":{"type":"hologram","body":"FORBIDDEN"}`)
+	created, failed := responsesSSE("response.created", responsesCreated), responsesSSE("response.failed", responsesFailure)
+	sse := created + unknown + failed
+	for name, tc := range map[string]struct {
+		mode string
+		want []string
+	}{
+		"fails closed": {"closed", []string{"response.failed"}},
+		"fails open":   {"open", []string{"response.created", "response.output_item.done", "response.failed"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newFailoverHarness(t, dribble("text/event-stream", sse), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+				primary.Vendor = models.OPENAI
+				primary.Failover = models.LLMFailover{}
+				f := forbiddenResponseGuardrail()
+				f.Config["fail_mode"] = tc.mode
+				primary.Filters = []*models.Filter{f}
+			})
+			_, raw := h.post("/llm/stream/primary/v1/responses", `{"model":"gpt-4o","stream":true,"input":"hi"}`)
+			var events []string
+			for _, m := range regexp.MustCompile(`(?m)^event: (.*)$`).FindAllStringSubmatch(string(raw), -1) {
+				events = append(events, m[1])
+			}
+			assert.Equal(t, tc.want, events)
+			assert.Contains(t, string(raw), "upstream broke")
+			assert.Zero(t, h.complianceEvents())
 		})
 	}
 }
