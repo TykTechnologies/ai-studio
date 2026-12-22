@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -199,7 +200,8 @@ func TestSignInIngress_BedrockGoesThroughTheBridge(t *testing.T) {
 	_, at := h.issueSignInToken()
 	r, err := http.NewRequest(http.MethodPost, claudeMessages, strings.NewReader(claudeBody(model)))
 	require.NoError(t, err)
-	require.Nil(t, h.proxy.routeSignInMessages(r, at))
+	r = r.WithContext(context.WithValue(r.Context(), signInLookupKey{}, &signInLookup{token: at}))
+	require.Nil(t, h.proxy.routeSignInMessages(r))
 	assert.Equal(t, "/anthropic/primary/v1/messages", r.URL.Path)
 	assert.Equal(t, "beta=true", r.URL.RawQuery)
 }
@@ -373,4 +375,50 @@ func TestSignInIngress_EndpointsClosedToSignInTokens(t *testing.T) {
 	}
 	assert.Empty(t, h.fallbackVendor.calls())
 	assert.Zero(t, plugins.callCount(), "the plugins never see the sign-in token")
+}
+
+// recordedLookups is a service that records the bearers looked up.
+type recordedLookups struct {
+	services.ServiceInterface
+	bearers []string
+}
+
+func (s *recordedLookups) GetValidAccessTokenByToken(token string) (*models.AccessToken, error) {
+	s.bearers = append(s.bearers, token)
+	return s.ServiceInterface.GetValidAccessTokenByToken(token)
+}
+
+// Authentication uses the token the ingress read only for the bearer it
+// read: when a pre-auth hook changes the Authorization header, the new one
+// is looked up and decides.
+func TestSignInIngress_ChangedBearerIsLookedUp(t *testing.T) {
+	t.Parallel()
+	h := ingressHarness(t, nil)
+	token, _ := h.issueSignInToken()
+	codex, _ := h.issueOAuthToken(models.SignInClientID(models.AgentTypeCodex), oauthscope.LLM)
+	validator := &recordedLookups{ServiceInterface: h.proxy.credValidator.service}
+	h.proxy.credValidator.service = validator
+	sent := ""
+	h.proxy.credValidator.SetAuthHooks(&AuthHooks{PreAuth: func(_ http.ResponseWriter, r *http.Request) bool {
+		r.Header.Set("Authorization", "Bearer "+sent)
+		return false
+	}})
+	unknown := services.AccessTokenPrefix + "0"
+	for _, tc := range []struct {
+		name, bearer string
+		lookups      []string
+		status       int
+	}{
+		{"unchanged", token, nil, http.StatusOK},
+		{"another valid token", codex, []string{codex}, http.StatusOK},
+		{"an unknown token", unknown, []string{unknown}, http.StatusUnauthorized},
+	} {
+		for _, req := range [][2]string{{"POST", claudeMessages}, {"GET", claudeModels}} {
+			sent, validator.bearers = tc.bearer, nil
+			resp, body := h.send(req[0], req[1], claudeBody("claude-opus-5-5"), signInBearer(token)...)
+			assert.Equal(t, tc.status, resp.StatusCode, "%s: %s: %s", tc.name, req[1], body)
+			assert.Equal(t, tc.lookups, validator.bearers, "%s: %s", tc.name, req[1])
+		}
+	}
+	assert.Len(t, h.primaryVendor.calls(), 2)
 }

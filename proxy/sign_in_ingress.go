@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -104,11 +105,13 @@ func (p *Proxy) signInIngress(next http.Handler) http.Handler {
 			respondWithError(w, http.StatusUnauthorized, invalidBearerMessage, nil, true)
 			return
 		}
+		r = r.WithContext(context.WithValue(r.Context(), signInLookupKey{}, &signInLookup{
+			bearer: strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), token: token}))
 		if endpoint == signInModelsEndpoint {
 			modelList.ServeHTTP(w, r)
 			return
 		}
-		refusal := p.routeSignInMessages(r, token)
+		refusal := p.routeSignInMessages(r)
 		if refusal == nil {
 			next.ServeHTTP(w, r)
 			return
@@ -119,6 +122,37 @@ func (p *Proxy) signInIngress(next http.Handler) http.Handler {
 			respondWithIngressRefusal(w, refusal)
 		})).ServeHTTP(w, r)
 	})
+}
+
+// signInLookup is what signInIngress read to route a request, in the
+// request's context, so that authentication does not read it again. It saves
+// the reads only: CredentialValidator makes every check on the token and the
+// App. Only signInIngress sets it.
+type signInLookup struct {
+	bearer string
+	token  *models.AccessToken
+	app    *models.App // nil when it was not read
+}
+
+type signInLookupKey struct{}
+
+// accessToken returns the access token that bearer is: the one signInIngress
+// read when it is the same bearer (a pre-auth hook may have changed the
+// header since), else from the service.
+func (cv *CredentialValidator) accessToken(r *http.Request, bearer string) (*models.AccessToken, error) {
+	if l, _ := r.Context().Value(signInLookupKey{}).(*signInLookup); l != nil && l.bearer == bearer {
+		return l.token, nil
+	}
+	return cv.service.GetValidAccessTokenByToken(bearer)
+}
+
+// tokenApp returns the App token is bound to (AppID is set): the one
+// signInIngress read for this very token, else from the service.
+func (cv *CredentialValidator) tokenApp(r *http.Request, token *models.AccessToken) (*models.App, error) {
+	if l, _ := r.Context().Value(signInLookupKey{}).(*signInLookup); l != nil && l.token == token && l.app != nil {
+		return l.app, nil
+	}
+	return cv.service.GetAppByID(*token.AppID)
 }
 
 // signInTokenOf is the request's bearer when it is a valid sign-in token
@@ -134,7 +168,7 @@ func (p *Proxy) signInTokenOf(r *http.Request, agentType string) (*models.Access
 	if errors.Is(err, services.ErrCredentialCheckUnavailable) {
 		return nil, err
 	}
-	if err != nil || token == nil || !token.SignInBinding.IsSet() || token.AgentType != agentType {
+	if err != nil || token == nil || token.AgentType != agentType {
 		return nil, nil
 	}
 	return token, nil
@@ -158,8 +192,9 @@ func respondWithIngressRefusal(w http.ResponseWriter, refusal *ingressRefusal) {
 var endpointUnreadable = &ingressRefusal{http.StatusServiceUnavailable, "authentication is unavailable, retry shortly"}
 
 // routeSignInMessages rewrites r to the endpoint of the one LLM of the
-// token's App that serves the requested model.
-func (p *Proxy) routeSignInMessages(r *http.Request, token *models.AccessToken) *ingressRefusal {
+// token's App that serves the requested model. The token is the one in r's
+// signInLookup, which gets the App.
+func (p *Proxy) routeSignInMessages(r *http.Request) *ingressRefusal {
 	body, err := io.ReadAll(r.Body)
 	r.Body.Close()
 	r.Body = io.NopCloser(bytes.NewReader(body))
@@ -180,7 +215,7 @@ func (p *Proxy) routeSignInMessages(r *http.Request, token *models.AccessToken) 
 		return &ingressRefusal{http.StatusBadRequest, "model is required"}
 	}
 
-	routes := p.signInRoutes(token)
+	routes := p.signInRoutes(r)
 	model, named := requested, false
 	// "slug/model", as on the unified router, names the LLM. A prefix that
 	// is no LLM of the App is part of the model name (a Bedrock ARN).
@@ -244,14 +279,16 @@ type signInRoute struct {
 // signInRoutes lists, by slug, the LLMs the token's App holds that serve the
 // Anthropic Messages API: Anthropic ones, and Bedrock ones through the
 // bridge. None when the App cannot be read; authentication says why.
-func (p *Proxy) signInRoutes(token *models.AccessToken) []signInRoute {
-	if token.AppID == nil {
+func (p *Proxy) signInRoutes(r *http.Request) []signInRoute {
+	l, _ := r.Context().Value(signInLookupKey{}).(*signInLookup)
+	if l == nil || l.token.AppID == nil {
 		return nil
 	}
-	app, err := p.gatewayService.GetAppByID(*token.AppID)
+	app, err := p.gatewayService.GetAppByID(*l.token.AppID)
 	if err != nil {
 		return nil
 	}
+	l.app = app
 	return p.messagesRoutes(app)
 }
 

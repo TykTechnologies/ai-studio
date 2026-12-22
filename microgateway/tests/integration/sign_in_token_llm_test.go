@@ -14,8 +14,10 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -206,4 +208,64 @@ func TestEdge_ClaudeCodeSignInPath(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, status, "another agent type's path: %s", got)
 	status, got = gatewayGet(t, gw+"/managed/settings", signInToken)
 	assert.Equal(t, http.StatusMisdirectedRequest, status, "Studio's path: %s", got)
+}
+
+// Routing at the sign-in path costs no database read: a request there reads
+// what the same request to the LLM's own endpoint reads, the token and the
+// App once each.
+func TestEdge_SignInPathReadsOnce(t *testing.T) {
+	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-5","content":[],"stop_reason":"end_turn","usage":{"input_tokens":6,"output_tokens":5}}`))
+	}))
+	t.Cleanup(vendor.Close)
+	var mu sync.Mutex
+	reads := map[string]int{}
+	clientID := models.SignInClientID(models.AgentTypeClaudeCode)
+	baseURL, _ := setupTrafficTestSeeded(t, config.GatewayConfig{}, func(d *gorm.DB, llm *mgwdb.LLM, app *mgwdb.App) {
+		require.NoError(t, d.Model(llm).Updates(map[string]any{"vendor": "anthropic", "endpoint": vendor.URL, "default_model": "claude-opus-5-5"}).Error)
+		require.NoError(t, d.Model(app).Update("user_id", signInUserID).Error)
+		require.NoError(t, d.Create(&mgwdb.OAuthClientEdge{ClientID: clientID, ClientSecret: "x", ClientName: "Claude Code", UserID: signInUserID, Scope: "llm"}).Error)
+		require.NoError(t, d.Create(&mgwdb.AccessTokenEdge{TokenHash: edgeTokenHash(signInToken), TokenEncrypted: "x", ClientID: clientID,
+			UserID: signInUserID, AppID: app.ID, Scope: "llm", ExpiresAt: time.Now().Add(time.Hour),
+			SignIn: mgwdb.SignInBindingEdge{AgentType: models.AgentTypeClaudeCode}}).Error)
+		count := func(tx *gorm.DB) {
+			mu.Lock()
+			defer mu.Unlock()
+			reads[tx.Statement.Table]++
+		}
+		require.NoError(t, d.Callback().Query().After("gorm:query").Register("test:count", count))
+		require.NoError(t, d.Callback().Row().After("gorm:row").Register("test:count", count))
+	})
+	const body = `{"model":"claude-opus-5-5","max_tokens":16,"messages":[{"role":"user","content":"ping"}]}`
+	readsOf := func(do func() (int, []byte)) map[string]int {
+		t.Helper()
+		var got map[string]int
+		for range 2 { // the first fills the caches
+			time.Sleep(300 * time.Millisecond) // the analytics of the request before
+			mu.Lock()
+			reads = map[string]int{}
+			mu.Unlock()
+			status, answer := do()
+			require.Equal(t, http.StatusOK, status, "%s", answer)
+			mu.Lock()
+			got = maps.Clone(reads)
+			mu.Unlock()
+		}
+		return got
+	}
+	direct := readsOf(func() (int, []byte) {
+		return gatewayPost(t, baseURL+"/llm/call/mock-openai/v1/messages", signInToken, body)
+	})
+	messages := readsOf(func() (int, []byte) { return gatewayPost(t, baseURL+"/x/claude-code/v1/messages", signInToken, body) })
+	list := readsOf(func() (int, []byte) { return gatewayGet(t, baseURL+"/x/claude-code/v1/models", signInToken) })
+	t.Logf("reads by table: /llm/call/ %v, messages %v, models %v", direct, messages, list)
+	for name, got := range map[string]map[string]int{"/llm/call/": direct, "messages": messages, "models": list} {
+		assert.Equal(t, 1, got["access_tokens"], "%s reads the token once", name)
+		assert.Equal(t, 1, got["apps"], "%s reads the App once", name)
+	}
+	assert.Equal(t, direct, messages)
+	for table, n := range list {
+		assert.LessOrEqual(t, n, direct[table], "models: %s", table)
+	}
 }

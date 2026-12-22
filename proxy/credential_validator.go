@@ -501,7 +501,7 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 			tokenString := strings.TrimPrefix(authHeader, "Bearer ")
 
 			// First try OAuth access token lookup using interface method
-			accessToken, err := cv.service.GetValidAccessTokenByToken(tokenString)
+			accessToken, err := cv.accessToken(r, tokenString)
 			if err == nil {
 				// A valid OAuth access token authenticates a user - it does not, on its
 				// own, authorise anything. Authorisation comes from the app the user
@@ -584,7 +584,7 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 					return
 				}
 
-				app, err := cv.service.GetAppByID(*accessToken.AppID)
+				app, err := cv.tokenApp(r, accessToken)
 				if err != nil {
 					log.Debug().Ctx(r.Context()).Err(err).Uint("app_id", *accessToken.AppID).
 						Msg("OAuth token references an app that could not be loaded")
