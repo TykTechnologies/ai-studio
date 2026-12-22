@@ -92,19 +92,20 @@ func TestMemberAppRefusalIsAConflict(t *testing.T) {
 	for name, tc := range map[string]struct {
 		asset  projects.Asset
 		reason error
+		says   string
 	}{
-		"privacy raised since": {assetOf(models.ProjectAssetTool, secret.ID), ERRPrivacyScoreMismatch},
-		"plugin removed since": {projects.Asset{Type: models.ProjectAssetPluginResource, ID: "77:vectors:ns"}, projects.ErrConflict},
+		"privacy raised since": {assetOf(models.ProjectAssetTool, secret.ID), ERRPrivacyScoreMismatch, "secret-tool"},
+		"plugin removed since": {projects.Asset{Type: models.ProjectAssetPluginResource, ID: "77:vectors:ns"}, projects.ErrConflict, `resource type "vectors" of plugin 77 no longer exists`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			spec := projects.MemberAppSpec{ProjectID: p.ID, OwnerID: owner.ID, Name: "Apollo: New",
 				Assets: []projects.Asset{assetOf(models.ProjectAssetLLM, llm.ID), tc.asset}}
 			_, err := svc.CreateMemberApp(ctx, spec)
-			assert.ErrorIs(t, err, projects.ErrConflict)
-			assert.ErrorIs(t, err, tc.reason)
-			err = svc.SyncMemberApp(ctx, appIDs[0], spec)
-			assert.ErrorIs(t, err, projects.ErrConflict)
-			assert.ErrorIs(t, err, tc.reason)
+			for _, err := range []error{err, svc.SyncMemberApp(ctx, appIDs[0], spec)} {
+				assert.ErrorIs(t, err, projects.ErrConflict)
+				assert.ErrorIs(t, err, tc.reason)
+				assert.ErrorContains(t, err, tc.says)
+			}
 		})
 	}
 	var after int64
@@ -300,6 +301,27 @@ func TestMemberAppsFollowAnAppliedToolsAccess(t *testing.T) {
 	assert.Empty(t, memberTools(t, svc, appID))
 	require.NoError(t, apply(true))
 	assert.Equal(t, []uint{tool.ID}, memberTools(t, svc, appID))
+}
+
+// So does an approved update of a contributed tool, and a rollback of it.
+func TestMemberAppsFollowAContributedToolsAccess(t *testing.T) {
+	svc, _ := setupAppTest(t)
+	appID, tool := chatOnlyMember(t, svc)
+	admin := createTestAppUser(t, svc, "admin@example.test", "Admin")
+	require.NoError(t, svc.DB.Model(&models.Tool{}).Where("id = ?", tool.ID).UpdateColumn("user_id", admin.ID).Error)
+
+	sub, err := svc.CreateUpdateSubmission(admin.ID, models.SubmissionResourceTypeTool, tool.ID, models.JSONMap{"rest_access_disabled": false},
+		nil, 5, "", "c@test.com", "", "", nil, "", "", models.SubmissionStatusSubmitted)
+	require.NoError(t, err)
+	_, err = svc.ApproveSubmission(sub.ID, admin.ID, 5, nil, "")
+	require.NoError(t, err)
+	assert.Equal(t, []uint{tool.ID}, memberTools(t, svc, appID))
+
+	versions, err := svc.GetResourceVersions(models.SubmissionResourceTypeTool, tool.ID)
+	require.NoError(t, err)
+	require.Len(t, versions, 1)
+	require.NoError(t, svc.RollbackResource(models.SubmissionResourceTypeTool, tool.ID, versions[0].ID, admin.ID))
+	assert.Empty(t, memberTools(t, svc, appID))
 }
 
 // Every tool update asks which Apps are out of line: a constant number of

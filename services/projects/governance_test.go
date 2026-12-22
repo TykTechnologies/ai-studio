@@ -1,6 +1,7 @@
 package projects_test
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
@@ -183,7 +184,7 @@ func TestReadAccess(t *testing.T) {
 	require.NoError(t, db.Create(&models.ProjectAsset{ProjectID: p.ID, AssetType: models.ProjectAssetMCPServer, AssetID: "9"}).Error)
 	chatOnly := models.Tool{Name: "Generative UI", ToolType: models.ToolTypeREST, RESTAccessDisabled: true, MCPAccessDisabled: true}
 	require.NoError(t, db.Create(&chatOnly).Error)
-	require.NoError(t, db.Create(&models.ProjectAsset{ProjectID: p.ID, AssetType: models.ProjectAssetTool, AssetID: "1"}).Error)
+	require.NoError(t, db.Create(&models.ProjectAsset{ProjectID: p.ID, AssetType: models.ProjectAssetTool, AssetID: strconv.FormatUint(uint64(chatOnly.ID), 10)}).Error)
 	for i, st := range []string{models.ProjectMemberActive, models.ProjectMemberActive, models.ProjectMemberSuspended} {
 		require.NoError(t, db.Create(&models.ProjectMember{ProjectID: p.ID, UserID: uint(i + 1), Status: st}).Error)
 	}
