@@ -289,14 +289,18 @@ func (s *Service) registerPortalAgentMember(ctx context.Context, user *models.Us
 		s.withdrawPortalAgentMember(ctx, pm, appID)
 		return nil, fmt.Errorf("the agent could not be held for approval, so it was withdrawn: %w", err)
 	}
+	// The description is the user's: if it cannot be saved, the member is
+	// withdrawn and the registration fails, rather than the agent made
+	// without it. Before the binding, so a withdrawn member holds none.
+	if in.Description != "" {
+		if err := s.DB.Model(&models.App{}).Where("id = ?", appID).Update("description", in.Description).Error; err != nil {
+			s.withdrawPortalAgentMember(ctx, pm, appID)
+			return nil, fmt.Errorf("saving the agent's description, so it was withdrawn: %w", err)
+		}
+	}
 	if _, err := s.pendingPortalClientBinding(appID, in.Identity); err != nil {
 		s.withdrawPortalAgentMember(ctx, pm, appID)
 		return nil, err
-	}
-	if in.Description != "" {
-		if err := s.DB.Model(&models.App{}).Where("id = ?", appID).Update("description", in.Description).Error; err != nil {
-			logger.Error(fmt.Sprintf("agent member App %d: its description could not be saved: %v", appID, err))
-		}
 	}
 	s.emitTokenBindingChanged(appID, user.ID)
 	app, err := s.GetAppByID(appID)

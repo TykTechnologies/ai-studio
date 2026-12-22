@@ -463,6 +463,54 @@ func TestRegisterMyAgent_IdPClient(t *testing.T) {
 	})
 }
 
+// A project agent's description is saved with it; if it cannot be, the
+// registration fails and the member is withdrawn, not made without it.
+func TestRegisterMyAgent_MemberDescription(t *testing.T) {
+	defer func(prev func() bool) { services.EnterpriseBindingsAvailable = prev }(services.EnterpriseBindingsAvailable)
+	services.EnterpriseBindingsAvailable = func() bool { return true }
+	f := newMyAgentsFixture(t)
+	db := f.a.service.DB
+	f.a.tokenAuth = issuersOnly{db: db}
+	iss := &models.TokenIssuer{Name: "IdP", Slug: "idp", IssuerURL: "https://idp.example.com", Enabled: true}
+	require.NoError(t, db.Create(iss).Error)
+	spy := f.withPendingAgents()
+	defer func() { f.a.service.Projects = f.spy }()
+	f.spy.roles[f.alice.ID] = map[uint]string{f.apollo.ID: authz.ProjectLead}
+
+	body := idpAgent("Described", iss.ID, "described-client", &f.apollo.ID)
+	body["description"] = "  Sorts the inbox  "
+	code, reg, raw := f.register(t, f.alice, body)
+	require.Equal(t, http.StatusCreated, code, raw)
+	assert.Equal(t, "Sorts the inbox", reg.Data.Description)
+	app, err := f.a.service.GetAppByID(reg.Data.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "Sorts the inbox", app.Description)
+
+	// The description's write fails: no agent is left without it.
+	const name = "test:fail-description"
+	require.NoError(t, db.Callback().Update().Before("gorm:update").Register(name, func(tx *gorm.DB) {
+		if m, ok := tx.Statement.Dest.(map[string]interface{}); ok {
+			if _, ok := m["description"]; ok {
+				_ = tx.AddError(fmt.Errorf("disk full"))
+			}
+		}
+		if col, ok := tx.Statement.Dest.(string); ok && col == "description" {
+			_ = tx.AddError(fmt.Errorf("disk full"))
+		}
+	}))
+	defer func() { _ = db.Callback().Update().Remove(name) }()
+	body = idpAgent("Undescribed", iss.ID, "undescribed-client", &f.apollo.ID)
+	body["description"] = "lost?"
+	code, _, raw = f.register(t, f.alice, body)
+	assert.Equal(t, http.StatusInternalServerError, code, raw)
+	var failed models.App
+	require.NoError(t, db.Where("name = ?", "Undescribed").First(&failed).Error)
+	assert.Equal(t, []uint{failed.ID}, spy.rejected, "the member is withdrawn")
+	var n int64
+	require.NoError(t, db.Model(&models.AppTokenBinding{}).Where("client_id = ?", "undescribed-client").Count(&n).Error)
+	assert.Zero(t, n, "it holds no binding")
+}
+
 // The owner, or the agent's project's Lead, suspends and resumes it;
 // anyone else who sees it is refused, and one who does not gets a 404.
 func TestMyAgents_SuspendResume(t *testing.T) {
