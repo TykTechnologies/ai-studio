@@ -701,6 +701,7 @@ message LedgerBlockProto {
   uint32 source = 12;
   optional uint32 classifier_llm_id = 13;
   optional float confidence = 14;
+  optional bytes chain_hash = 15; // of the messages up to this one; input blocks only
 }
 
 // IdentityContextProto is the identity context of an authenticated request

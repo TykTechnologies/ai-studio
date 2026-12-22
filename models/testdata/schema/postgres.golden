@@ -1170,6 +1170,7 @@ TABLE ledger_blocks
   column role smallint(int2) nullable=NO precision=16 scale=0
   column name character varying(varchar) nullable=NO len=255 default=''::character varying
   column fingerprint bytea(bytea) nullable=NO
+  column chain_hash bytea(bytea) nullable=YES
   column tool_ref bytea(bytea) nullable=YES
   column bytes integer(int4) nullable=NO precision=32 scale=0
   column tokens integer(int4) nullable=NO precision=32 scale=0
@@ -1191,7 +1192,7 @@ TABLE ledger_calls
   column edge_id character varying(varchar) nullable=NO len=255 default=''::character varying
   column app_id bigint(int8) nullable=NO precision=64 scale=0
   column user_id bigint(int8) nullable=NO precision=64 scale=0
-  column session_id character varying(varchar) nullable=NO len=255 default=''::character varying
+  column session_id character varying(varchar) nullable=NO len=255
   column thread_id character varying(varchar) nullable=NO len=255 default=''::character varying
   column turn_id character varying(varchar) nullable=NO len=255 default=''::character varying
   column llm_id bigint(int8) nullable=NO precision=64 scale=0
@@ -1244,6 +1245,8 @@ TABLE ledger_daily_rollups
   column category_id smallint(int2) nullable=NO precision=16 scale=0
   column tool character varying(varchar) nullable=NO len=255
   column currency character varying(varchar) nullable=NO len=8
+  column calls bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column covered_calls bigint(int8) nullable=NO precision=64 scale=0 default=0
   column blocks bigint(int8) nullable=NO precision=64 scale=0 default=0
   column bytes bigint(int8) nullable=NO precision=64 scale=0 default=0
   column uncached_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
@@ -1335,6 +1338,7 @@ TABLE ledger_session_rollups
   column started_at timestamp with time zone(timestamptz) nullable=NO
   column ended_at timestamp with time zone(timestamptz) nullable=NO
   column turns bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column raw_expired_on date(date) nullable=YES
   column calls bigint(int8) nullable=NO precision=64 scale=0 default=0
   column covered_calls bigint(int8) nullable=NO precision=64 scale=0 default=0
   column blocks bigint(int8) nullable=NO precision=64 scale=0 default=0

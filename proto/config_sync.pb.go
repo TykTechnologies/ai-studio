@@ -3894,6 +3894,7 @@ type LedgerBlockProto struct {
 	Source          uint32                 `protobuf:"varint,12,opt,name=source,proto3" json:"source,omitempty"`
 	ClassifierLlmId *uint32                `protobuf:"varint,13,opt,name=classifier_llm_id,json=classifierLlmId,proto3,oneof" json:"classifier_llm_id,omitempty"`
 	Confidence      *float32               `protobuf:"fixed32,14,opt,name=confidence,proto3,oneof" json:"confidence,omitempty"`
+	ChainHash       []byte                 `protobuf:"bytes,15,opt,name=chain_hash,json=chainHash,proto3,oneof" json:"chain_hash,omitempty"` // of the messages up to this one; input blocks only
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -4024,6 +4025,13 @@ func (x *LedgerBlockProto) GetConfidence() float32 {
 		return *x.Confidence
 	}
 	return 0
+}
+
+func (x *LedgerBlockProto) GetChainHash() []byte {
+	if x != nil {
+		return x.ChainHash
+	}
+	return nil
 }
 
 // IdentityContextProto is the identity context of an authenticated request
@@ -7330,7 +7338,7 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\x04part\x18\x01 \x01(\tR\x04part\x12\x14\n" +
 	"\x05block\x18\x02 \x01(\rR\x05block\x12\x1f\n" +
 	"\vttl_seconds\x18\x03 \x01(\rR\n" +
-	"ttlSeconds\"\xcf\x03\n" +
+	"ttlSeconds\"\x82\x04\n" +
 	"\x10LedgerBlockProto\x12\x12\n" +
 	"\x04part\x18\x01 \x01(\rR\x04part\x12\x18\n" +
 	"\aordinal\x18\x02 \x01(\rR\aordinal\x12\x12\n" +
@@ -7349,10 +7357,13 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\x11classifier_llm_id\x18\r \x01(\rH\x01R\x0fclassifierLlmId\x88\x01\x01\x12#\n" +
 	"\n" +
 	"confidence\x18\x0e \x01(\x02H\x02R\n" +
-	"confidence\x88\x01\x01B\v\n" +
+	"confidence\x88\x01\x01\x12\"\n" +
+	"\n" +
+	"chain_hash\x18\x0f \x01(\fH\x03R\tchainHash\x88\x01\x01B\v\n" +
 	"\t_tool_refB\x14\n" +
 	"\x12_classifier_llm_idB\r\n" +
-	"\v_confidence\"\xa6\a\n" +
+	"\v_confidenceB\r\n" +
+	"\v_chain_hash\"\xa6\a\n" +
 	"\x14IdentityContextProto\x12)\n" +
 	"\x10contract_version\x18\x01 \x01(\tR\x0fcontractVersion\x12>\n" +
 	"\asubject\x18\x02 \x01(\v2$.microgateway.IdentityPrincipalProtoR\asubject\x12:\n" +

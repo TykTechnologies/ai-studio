@@ -9,6 +9,9 @@ type CategoryID int16
 // those below it are Studio's.
 const FirstCustomCategory CategoryID = 1000
 
+// CategoryNone is no category: the rows of a rollup that count calls.
+const CategoryNone CategoryID = 0
+
 // The categories of the starter coding taxonomy. They describe content;
 // reads from and writes to the vendor's cache are counted beside them.
 const (

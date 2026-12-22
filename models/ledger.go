@@ -18,7 +18,64 @@ import (
 //     days, on Postgres in daily partitions.
 //   - LedgerTurnRollup, LedgerSessionRollup and LedgerDailyRollup are what
 //     the UI and the API read. They outlive the raw rows, are recomputed
-//     from them as a whole while those exist, and are never added to.
+//     from them as a whole while those exist, and are never added to. The old
+//     rows of a rollup are deleted in the transaction that writes the new.
+//
+// # Coverage
+//
+// A call without a ledger row is not covered: a call to another API, one that
+// refers to context the vendor stores (contextledger.FPVersion), one without a
+// session id, or one of an edge that writes no ledger. It counts in Calls and
+// not in CoveredCalls, and is never shown as zero tokens or as a first call.
+//
+// A guardrail judge's call (GuardrailJudgeInteraction) is not one of the
+// agent's calls, although its chat record has the user, agent type and session
+// id of the request it judged. It never gets a ledger row, and counts neither
+// in Calls nor in CoveredCalls, in any rollup.
+//
+// A call can arrive when the partition of its day is gone, or was never made
+// because the ledger was just turned on. The hub leaves out that call's rows
+// and stores the rest of the pulse.
+//
+// # Counting blocks
+//
+// A block can have several rows: an edge that restarted, dropped the state of
+// a session or is one of two serving it sends the session's next call as a
+// first call, with rows for blocks that already have some. Blocks and Bytes
+// therefore count, per session (SessionLedgerBlocks):
+//
+//   - a message block once per chain hash in its thread. The chain hash is the
+//     block and everything before it, so the same file read twice counts twice,
+//     and the same block sent again by a later call counts once;
+//   - a static block once per fingerprint, for all threads together;
+//   - output blocks not at all: they count when they come back as input.
+//
+// The first row, by CalledAt and CallID, is the one that counts, with its
+// category and in its turn; later rows are carried content. Two cases count
+// content again on purpose, because it was sent again behind another prefix,
+// where the vendor's cache does not have it: the messages kept after a
+// compaction, and history a sub-agent starts with. A new fingerprint key does
+// the same to every session that is running.
+//
+// # When rollups become final
+//
+// What a call's context was made of is known only while every raw row of its
+// session exists, and sessions can last longer than the retention. So before
+// the first raw day of a session is dropped, on day D (UTC), the pre-drop hook
+// of whichever raw table comes first
+//
+//  1. computes the session, its turns and its user's days before D a last time,
+//  2. sets the session's RawExpiredOn to D,
+//
+// and only then lets the partition go. From then on
+//
+//   - the breakdown, CoveredCalls and amounts of the session and its turns
+//     are final. Its calls on D and later count in Calls only, in every rollup;
+//   - a user's day X is final when a session with calls on X has RawExpiredOn
+//     after X. A call that arrives later than that changes nothing.
+//
+// RawExpiredOn is a whole day so that computing D again gives the same result,
+// also when the retention is lowered in the middle of a day.
 //
 // Hashes are contextledger.Hash (16 bytes, keyed): two are comparable only
 // when FPVersion and KeyID agree. Costs are whole nano units (1e-9) of the
@@ -42,7 +99,7 @@ type LedgerCall struct {
 	// always select by App and resolved user as well (0 = none).
 	AppID     uint   `gorm:"not null;index:idx_ledger_calls_session,priority:1"`
 	UserID    uint   `gorm:"not null;index:idx_ledger_calls_session,priority:2"`
-	SessionID string `gorm:"type:varchar(255);not null;default:'';index:idx_ledger_calls_session,priority:3"`
+	SessionID string `gorm:"type:varchar(255);not null;index:idx_ledger_calls_session,priority:3"` // never ""
 	// ThreadID is the sub-agent the call belongs to, "" for the main thread.
 	ThreadID string `gorm:"type:varchar(255);not null;default:''"`
 	TurnID   string `gorm:"type:varchar(255);not null;default:''"`
@@ -62,7 +119,8 @@ type LedgerCall struct {
 	// call it continues and KeptBlocks how many of its first message blocks
 	// are the parent's (0 and NULL for a first call). StaticCallID is the call
 	// whose rows hold the static blocks: this one when they are new or their
-	// set changed.
+	// set changed. A client_meta block that is new or changed has its row on
+	// this call in any case.
 	Delta         contextledger.Delta `gorm:"type:smallint;not null"`
 	ParentCallID  []byte
 	KeptBlocks    int    `gorm:"type:integer;not null"`
@@ -103,7 +161,9 @@ func (LedgerCall) TableName() string { return "ledger_calls" }
 
 // LedgerBlock is a block of a call that its parent did not have, or a block
 // of the response. The tokens of an input block are those it added to the
-// call that brought it; later calls carry it without a row.
+// call that brought it; later calls carry it without a row. After a first
+// call in the middle of a session, a block can have several rows: count with
+// SessionLedgerBlocks.
 type LedgerBlock struct {
 	CallID []byte             `gorm:"primaryKey"`
 	Part   contextledger.Part `gorm:"primaryKey;autoIncrement:false;type:smallint"`
@@ -116,6 +176,9 @@ type LedgerBlock struct {
 	Role        contextledger.Role `gorm:"type:smallint;not null"`
 	Name        string             `gorm:"type:varchar(255);not null;default:''"` // tool name, or the type of an "other" block
 	Fingerprint []byte             `gorm:"not null"`
+	// ChainHash is the chain hash of the call's messages up to and including
+	// this one. NULL unless Part is PartInput.
+	ChainHash []byte
 	// ToolRef links a tool result to its call (contextledger.Key.ToolRef).
 	ToolRef []byte
 	Bytes   int `gorm:"type:integer;not null"`
@@ -132,6 +195,24 @@ type LedgerBlock struct {
 
 // TableName pins the table name.
 func (LedgerBlock) TableName() string { return "ledger_blocks" }
+
+// SessionLedgerBlocks returns the rows of a session's blocks that count in
+// Blocks and Bytes, sub-agents included, in the order they were sent: one per
+// message block and thread, and one per static block.
+func SessionLedgerBlocks(db *gorm.DB, appID, userID uint, sessionID string) ([]LedgerBlock, error) {
+	input := contextledger.PartInput
+	var out []LedgerBlock
+	err := db.Raw(`SELECT * FROM (
+			SELECT b.*, ROW_NUMBER() OVER (
+				PARTITION BY c.fp_version, c.key_id, b.part, CASE WHEN b.part = ? THEN c.thread_id ELSE '' END,
+					CASE WHEN b.part = ? THEN b.chain_hash ELSE b.fingerprint END
+				ORDER BY b.called_at, b.call_id, b.ordinal) AS copy
+			FROM ledger_calls c JOIN ledger_blocks b ON b.call_id = c.call_id AND b.called_at = c.called_at
+			WHERE c.app_id = ? AND c.user_id = ? AND c.session_id = ? AND b.part IN (?, ?)
+		) AS rows_of_session WHERE copy = 1 ORDER BY called_at, call_id, part, ordinal`,
+		input, input, appID, userID, sessionID, contextledger.PartStatic, input).Scan(&out).Error
+	return out, err
+}
 
 // LedgerKey is a fingerprint key of the installation. The one with the
 // highest id is in use; a new one makes every session start anew. SecretEncrypted
@@ -191,10 +272,12 @@ type LedgerUsage struct {
 	LedgerAmounts
 }
 
-// LedgerAmounts are the measures of a rollup row. Tokens and costs count
-// every call that sent or produced the content. The carried ones are the
-// part of those after the call that first brought it, until it was dropped
-// by a compaction or the session ended. Apportioned tokens are estimates.
+// LedgerAmounts are the measures of a rollup row. Blocks and Bytes are the
+// distinct content that came in (see "Counting blocks" above). Tokens and
+// costs count every call that sent or produced the content. The carried ones
+// are the part of those after the call whose row counts, until the content
+// was dropped by a compaction or the session ended. Apportioned tokens are
+// estimates.
 type LedgerAmounts struct {
 	Blocks            int64 `json:"blocks" gorm:"not null;default:0"`
 	Bytes             int64 `json:"bytes" gorm:"not null;default:0"`
@@ -224,7 +307,8 @@ type LedgerTotals struct {
 }
 
 // LedgerTurnRollup is one turn of a session. TurnID is the harness's id of
-// the user prompt, or one the roller makes when it names none.
+// the user prompt, or one the roller makes when it names none. It is final
+// when its session is (LedgerSessionRollup.RawExpiredOn).
 type LedgerTurnRollup struct {
 	ID        uint      `gorm:"primaryKey"`
 	AppID     uint      `gorm:"not null;uniqueIndex:idx_ledger_turn_rollups_turn,priority:1"`
@@ -257,6 +341,10 @@ type LedgerSessionRollup struct {
 	StartedAt time.Time `gorm:"not null;index:idx_ledger_session_rollups_started;index:idx_ledger_session_rollups_user,priority:2;index:idx_ledger_session_rollups_agent_type,priority:2;index:idx_ledger_session_rollups_project,priority:2;index:idx_ledger_session_rollups_team,priority:2"`
 	EndedAt   time.Time `gorm:"not null"`
 	Turns     int64     `gorm:"not null;default:0"`
+	// RawExpiredOn is the UTC day on which the first of the session's raw rows
+	// were dropped, NULL while all exist. It is never cleared, and the
+	// breakdown is final once it is set.
+	RawExpiredOn *time.Time `gorm:"type:date"`
 	LedgerTotals
 	TaxonomyVersionID uint `gorm:"not null"`
 	UpdatedAt         time.Time
@@ -267,6 +355,10 @@ func (LedgerSessionRollup) TableName() string { return "ledger_session_rollups" 
 
 // LedgerDailyRollup is one user's usage of a category on a UTC day. A day is
 // recomputed as a whole for a user, and its old rows deleted.
+//
+// The rows with contextledger.CategoryNone hold the calls: Calls and
+// CoveredCalls, with no tool and no amounts. In all other rows those two are 0,
+// so sums over any rows are right.
 type LedgerDailyRollup struct {
 	Day        time.Time                `gorm:"primaryKey;type:date"`
 	UserID     uint                     `gorm:"primaryKey;autoIncrement:false"`
@@ -279,6 +371,9 @@ type LedgerDailyRollup struct {
 	CategoryID contextledger.CategoryID `gorm:"primaryKey;autoIncrement:false;type:smallint"`
 	Tool       string                   `gorm:"primaryKey;type:varchar(255)"` // as in LedgerUsage
 	Currency   string                   `gorm:"primaryKey;type:varchar(8)"`
+	// Calls and CoveredCalls are as in LedgerTotals.
+	Calls        int64 `gorm:"not null;default:0"`
+	CoveredCalls int64 `gorm:"not null;default:0"`
 	LedgerAmounts
 	UpdatedAt time.Time
 }

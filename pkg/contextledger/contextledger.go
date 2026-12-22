@@ -91,7 +91,9 @@ const (
 type Delta int16
 
 const (
-	// DeltaFirst: no known call shares a prefix; every block has a row.
+	// DeltaFirst: no call the edge knows shares a prefix; every block has a
+	// row. After a restart, or on another replica, that can be a call in the
+	// middle of a session.
 	DeltaFirst Delta = 1
 	// DeltaAppend: the messages start with all of the parent's; only the
 	// blocks after them have rows.

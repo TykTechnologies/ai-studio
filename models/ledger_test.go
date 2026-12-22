@@ -48,6 +48,19 @@ func isPartitioned(t *testing.T, db *gorm.DB, table string) bool {
 	return kind == "p"
 }
 
+// ledgerPartitions gives the raw tables the partitions of today, on Postgres.
+func ledgerPartitions(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	m, err := partition.New(db, leads{})
+	require.NoError(t, err)
+	for _, table := range []string{"ledger_calls", "ledger_blocks"} {
+		require.True(t, isPartitioned(t, db, table), table)
+		require.NoError(t, m.Register(partition.Table{Name: table, Granularity: partition.Day,
+			Retention: func(context.Context) (int, error) { return 7, nil }}))
+	}
+	require.NoError(t, m.Pass(context.Background()))
+}
+
 // The raw tables take and return rows on both engines. On Postgres they are
 // partitioned from the start, in the way pkg/partition can maintain, and
 // migrating again, with partitions in place, changes nothing.
@@ -57,19 +70,12 @@ func TestLedgerRawTables_Postgres(t *testing.T) {
 		call := ledgerCall(now)
 		if e == pgtest.Postgres {
 			require.Error(t, db.Create(call).Error, "no partition yet")
-			m, err := partition.New(db, leads{})
-			require.NoError(t, err)
-			for _, table := range []string{"ledger_calls", "ledger_blocks"} {
-				require.True(t, isPartitioned(t, db, table), table)
-				require.NoError(t, m.Register(partition.Table{Name: table, Granularity: partition.Day,
-					Retention: func(context.Context) (int, error) { return 7, nil }}))
-			}
-			require.NoError(t, m.Pass(context.Background()))
+			ledgerPartitions(t, db)
 		}
 		require.NoError(t, models.InitModels(db), "a second start")
 
 		block := &models.LedgerBlock{CallID: call.CallID, CalledAt: now, Part: contextledger.PartInput,
-			Kind: contextledger.KindText, Role: contextledger.RoleUser, Fingerprint: hash('f'), Bytes: 4, Tokens: 1,
+			Kind: contextledger.KindText, Role: contextledger.RoleUser, Fingerprint: hash('f'), ChainHash: hash('c'), Bytes: 4, Tokens: 1,
 			CategoryID: contextledger.CategoryUserInput, Source: contextledger.SourceRule}
 		require.NoError(t, db.Create(call).Error)
 		require.NoError(t, db.Create(block).Error)
@@ -143,14 +149,17 @@ func TestEnsureStarterTaxonomy_Postgres(t *testing.T) {
 func TestLedgerRollupsRoundTrip_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		at := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+		expired := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
 		amounts := models.LedgerAmounts{Blocks: 1, CacheReadTokens: 7, CostNanos: 123}
 		session := models.LedgerSessionRollup{AppID: 1, UserID: 0, SessionID: "s", StartedAt: at, EndedAt: at,
-			TaxonomyVersionID: 1, LedgerTotals: models.LedgerTotals{Calls: 2, CoveredCalls: 1, LedgerAmounts: amounts,
+			RawExpiredOn: &expired, TaxonomyVersionID: 1, LedgerTotals: models.LedgerTotals{Calls: 2, CoveredCalls: 1, LedgerAmounts: amounts,
 				Usage: []models.LedgerUsage{{CategoryID: contextledger.CategoryMCPResult, Tool: "jira", LLMID: 3, Model: "m", LedgerAmounts: amounts}}}}
 		require.NoError(t, db.Create(&session).Error)
 		var gotSession models.LedgerSessionRollup
 		require.NoError(t, db.Take(&gotSession, session.ID).Error)
 		assert.Equal(t, session.LedgerTotals, gotSession.LedgerTotals)
+		require.NotNil(t, gotSession.RawExpiredOn)
+		assert.Equal(t, "2026-12-30", gotSession.RawExpiredOn.Format(time.DateOnly))
 		same := session
 		same.ID = 0
 		require.Error(t, db.Create(&same).Error, "one row per session")
@@ -158,6 +167,11 @@ func TestLedgerRollupsRoundTrip_Postgres(t *testing.T) {
 		day := models.LedgerDailyRollup{Day: at.Truncate(24 * time.Hour), UserID: 0, AppID: 1, CategoryID: 1, LedgerAmounts: amounts}
 		require.NoError(t, db.Create(&day).Error)
 		require.Error(t, db.Create(&day).Error, "one row per key, also with empty parts")
+		calls := models.LedgerDailyRollup{Day: day.Day, AppID: 1, CategoryID: contextledger.CategoryNone, Calls: 3, CoveredCalls: 2}
+		require.NoError(t, db.Create(&calls).Error)
+		var sum struct{ Calls, CoveredCalls, CostNanos int64 }
+		require.NoError(t, db.Model(&models.LedgerDailyRollup{}).Select("SUM(calls) AS calls, SUM(covered_calls) AS covered_calls, SUM(cost_nanos) AS cost_nanos").Scan(&sum).Error)
+		assert.Equal(t, struct{ Calls, CoveredCalls, CostNanos int64 }{3, 2, 123}, sum, "over all categories")
 
 		insight := models.LedgerInsight{Rule: "loops", RuleVersion: 1, ScopeType: models.LedgerInsightSession, ScopeID: "1",
 			DedupeKey: "k", EvidenceCallIDs: []string{"00ff"}, Details: map[string]any{"tool": "Bash"}, FirstCallAt: at, LastCallAt: at}

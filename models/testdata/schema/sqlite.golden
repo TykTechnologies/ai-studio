@@ -1097,6 +1097,7 @@ TABLE ledger_blocks
   column `role` smallint NOT NULL
   column `name` varchar(255) NOT NULL DEFAULT ""
   column `fingerprint` blob NOT NULL
+  column `chain_hash` blob
   column `tool_ref` blob
   column `bytes` integer NOT NULL
   column `tokens` integer NOT NULL
@@ -1115,7 +1116,7 @@ TABLE ledger_calls
   column `edge_id` varchar(255) NOT NULL DEFAULT ""
   column `app_id` integer NOT NULL
   column `user_id` integer NOT NULL
-  column `session_id` varchar(255) NOT NULL DEFAULT ""
+  column `session_id` varchar(255) NOT NULL
   column `thread_id` varchar(255) NOT NULL DEFAULT ""
   column `turn_id` varchar(255) NOT NULL DEFAULT ""
   column `llm_id` integer NOT NULL
@@ -1171,6 +1172,8 @@ TABLE ledger_daily_rollups
   column `category_id` smallint
   column `tool` varchar(255)
   column `currency` varchar(8)
+  column `calls` integer NOT NULL DEFAULT 0
+  column `covered_calls` integer NOT NULL DEFAULT 0
   column `blocks` integer NOT NULL DEFAULT 0
   column `bytes` integer NOT NULL DEFAULT 0
   column `uncached_tokens` integer NOT NULL DEFAULT 0
@@ -1250,6 +1253,7 @@ TABLE ledger_session_rollups
   column `started_at` datetime NOT NULL
   column `ended_at` datetime NOT NULL
   column `turns` integer NOT NULL DEFAULT 0
+  column `raw_expired_on` date
   column `calls` integer NOT NULL DEFAULT 0
   column `covered_calls` integer NOT NULL DEFAULT 0
   column `blocks` integer NOT NULL DEFAULT 0
