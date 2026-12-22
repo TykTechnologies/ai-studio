@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/nativeapi"
+	"github.com/TykTechnologies/midsommar/v2/responses"
 )
 
 // OpenAI Batches and Files on the native routes: a batch input file is
@@ -292,11 +293,13 @@ type batchLineBody struct {
 		PromptTokensDetails struct {
 			CachedTokens int `json:"cached_tokens"`
 		} `json:"prompt_tokens_details"`
-		InputTokens        int `json:"input_tokens"`
-		OutputTokens       int `json:"output_tokens"`
-		InputTokensDetails struct {
+		CompletionTokensDetails responses.CompletionTokensDetails `json:"completion_tokens_details"`
+		InputTokens             int                               `json:"input_tokens"`
+		OutputTokens            int                               `json:"output_tokens"`
+		InputTokensDetails      struct {
 			CachedTokens int `json:"cached_tokens"`
 		} `json:"input_tokens_details"`
+		OutputTokensDetails responses.CompletionTokensDetails `json:"output_tokens_details"`
 	} `json:"usage"`
 }
 
@@ -323,14 +326,17 @@ func viewBatchLine(line []byte) (nativeapi.ResultView, error) {
 		return v, nil
 	}
 	in, out, cached := b.Usage.PromptTokens, b.Usage.CompletionTokens, b.Usage.PromptTokensDetails.CachedTokens
+	reasoning := b.Usage.CompletionTokensDetails.ReasoningTokens
 	if in == 0 && out == 0 {
 		in, out, cached = b.Usage.InputTokens, b.Usage.OutputTokens, b.Usage.InputTokensDetails.CachedTokens
+		reasoning = b.Usage.OutputTokensDetails.ReasoningTokens
 	}
 	v.Usage = nativeapi.Usage{
 		Model:                b.Model,
 		InputTokens:          in,
 		OutputTokens:         out,
 		CacheReadInputTokens: cached,
+		ReasoningTokens:      reasoning,
 		Tier:                 "batch",
 		Multiplier:           BatchPriceMultiplier,
 		Billed:               true,

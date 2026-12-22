@@ -1,0 +1,15 @@
+[
+  {
+    "code": "recommended",
+    "message": "Set your company's proxy and certificate settings, such as HTTPS_PROXY and NODE_EXTRA_CA_CERTS, in the env block of the managed settings on the machine."
+  },
+  {
+    "code": "recommended",
+    "message": "Lock the hooks section too."
+  },
+  {
+    "code": "requires",
+    "field": "credential.mode",
+    "message": "Claude Code only signs in to a gateway at a private address, so developers need a private path to it, such as a VPN, Tailscale or internal DNS. studio.example.com has the public address 8.8.8.8, where sign-in fails."
+  }
+]

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/nativeapi"
+	"github.com/TykTechnologies/midsommar/v2/responses"
 )
 
 // ResourceMessageBatch is the native resource type of a Message Batch.
@@ -554,6 +555,8 @@ type resultMessage struct {
 		CacheCreationInputTokens int    `json:"cache_creation_input_tokens"`
 		CacheReadInputTokens     int    `json:"cache_read_input_tokens"`
 		ServiceTier              string `json:"service_tier"`
+
+		OutputTokensDetails responses.AnthropicOutputTokensDetails `json:"output_tokens_details"`
 	} `json:"usage"`
 }
 
@@ -591,6 +594,7 @@ func viewResultLine(line []byte) (nativeapi.ResultView, error) {
 		OutputTokens:             m.Usage.OutputTokens,
 		CacheCreationInputTokens: m.Usage.CacheCreationInputTokens,
 		CacheReadInputTokens:     m.Usage.CacheReadInputTokens,
+		ReasoningTokens:          m.Usage.OutputTokensDetails.ThinkingTokens,
 		Tier:                     tier,
 		Multiplier:               mult,
 		Billed:                   true,

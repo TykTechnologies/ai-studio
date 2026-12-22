@@ -577,10 +577,10 @@ func (c *streamCapture) bedrock(ev streamEvent) {
 	ops, end := bedrockCallOps(ev)
 	for _, op := range ops {
 		if op.start {
-			c.open(op.key, op.id, op.name, false)
+			c.open(op.key.name, op.id, op.name, false)
 			continue
 		}
-		sc := c.byKey[op.key]
+		sc := c.byKey[op.key.name]
 		c.appendArgs(sc, op.args)
 		if op.stop && sc != nil {
 			sc.open = false

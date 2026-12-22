@@ -240,7 +240,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 		recordPolicyBlock(r.Context(), "response_filter", "filter")
 		log.Warn().Ctx(r.Context()).Str("reason", msg).Msg("Bedrock stream blocked by filter")
 		markStreamBlocked(w, r, msg)
-		_, _ = w.Write(dialect.blockEvent(framer, msg))
+		_, _ = w.Write(dialect.errorEvent(framer, msg, true))
 		flush()
 		completeBlocked()
 	}

@@ -18,6 +18,7 @@ const (
 // Autonomy values, as in models.Autonomy.
 const (
 	AutonomyInteractive = "interactive"
+	AutonomySupervised  = "supervised" // no agent says so yet
 	// AutonomyAutonomous means only that the harness says it runs headless.
 	// A person may still have started it.
 	AutonomyAutonomous = "autonomous"
@@ -175,11 +176,29 @@ func (c *Call) read(h http.Header, key string, parse func(string) string) string
 func (c *Call) invalid(header, _ string) { c.Invalid = append(c.Invalid, header) }
 
 func requestClass(v string) string {
-	switch v {
-	case ClassMain, ClassSubagent, ClassCompaction, ClassAuxiliary:
+	if KnownClass(v) {
 		return v
 	}
 	return ""
+}
+
+// KnownClass reports whether v is one of the request classes above.
+func KnownClass(v string) bool {
+	switch v {
+	case ClassMain, ClassSubagent, ClassCompaction, ClassAuxiliary:
+		return true
+	}
+	return false
+}
+
+// KnownAutonomy reports whether v is one of the autonomy values above, other
+// than AutonomyUnknown.
+func KnownAutonomy(v string) bool {
+	switch v {
+	case AutonomyInteractive, AutonomySupervised, AutonomyAutonomous:
+		return true
+	}
+	return false
 }
 
 func compactionTrigger(v string) string {

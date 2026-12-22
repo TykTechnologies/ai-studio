@@ -331,3 +331,26 @@ func TestSplitBatchFileRefusesAmbiguousParts(t *testing.T) {
 		[2]string{`Content-Disposition: form-data; name="expires_after[seconds]"`, "3600"}, file))
 	require.NoError(t, err)
 }
+
+// Batch results report reasoning tokens in their endpoint's own shape.
+func TestViewBatchLine_Reasoning(t *testing.T) {
+	for name, tc := range map[string]struct {
+		usage string
+		want  *int
+	}{
+		"chat":                    {`{"prompt_tokens":9,"completion_tokens":6,"completion_tokens_details":{"reasoning_tokens":4}}`, intPtr(4)},
+		"chat, not reported":      {`{"prompt_tokens":9,"completion_tokens":6}`, nil},
+		"chat, another shape":     {`{"prompt_tokens":9,"completion_tokens":6,"completion_tokens_details":[]}`, nil},
+		"responses":               {`{"input_tokens":9,"output_tokens":6,"output_tokens_details":{"reasoning_tokens":5}}`, intPtr(5)},
+		"responses, zero":         {`{"input_tokens":9,"output_tokens":6,"output_tokens_details":{"reasoning_tokens":0}}`, intPtr(0)},
+		"responses, not reported": {`{"input_tokens":9,"output_tokens":6}`, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v, err := viewBatchLine([]byte(`{"id":"r","custom_id":"a","response":{"status_code":200,"body":{"model":"m","usage":` + tc.usage + `}}}`))
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, v.Usage.ReasoningTokens)
+			assert.Equal(t, 9, v.Usage.InputTokens)
+			assert.Equal(t, 6, v.Usage.OutputTokens)
+		})
+	}
+}

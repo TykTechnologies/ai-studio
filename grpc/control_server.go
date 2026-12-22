@@ -1025,6 +1025,7 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 								TokenBindingHash: s.tokenBindingHash(edgeConnection.Namespace),
 								AgentStatusHash:  s.agentStatusHash(edgeConnection.Namespace),
 								UserLinksHash:    s.userLinksHash(edgeConnection.Namespace),
+								AgentsHash:       s.agentsHash(edgeConnection.Namespace),
 							},
 						},
 					}
@@ -1954,6 +1955,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 	// Taken before any row is read: an edge keeps Apps created after it,
 	// which it learnt of from token validation (see EdgeSyncService).
 	takenAt := time.Now()
+	readAt := s.readClock() // before the reads on purpose: cachedTokenBindings.readAt
 	llmPluginOrder, endpointAuthPlugins, err := s.snapshotPluginAttachments()
 	if err != nil {
 		return nil, fmt.Errorf("failed to read plugin attachments: %w", err)
@@ -1961,6 +1963,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 	snapshot := &pb.ConfigurationSnapshot{
 		Version:      fmt.Sprintf("%d", takenAt.Unix()),
 		SnapshotTime: timestamppb.New(takenAt),
+		ReadAt:       readAtProto(readAt),
 		Llms:         []*pb.LLMConfig{},
 		Apps:         []*pb.AppConfig{},
 		ModelPrices:  []*pb.ModelPriceConfig{},
@@ -3853,6 +3856,8 @@ func (s *ControlServer) convertAppToProto(app *models.App) *pb.AppConfig {
 		Tracing:            app.Tracing.EdgeJSON(),
 		CreatedAt:          timestamppb.New(app.CreatedAt),
 		UpdatedAt:          timestamppb.New(app.UpdatedAt),
+		// Its bindings come with the token binding table.
+		Agent: agentAppConfig(app),
 	}
 	s.setAppProject(out, app)
 	return out

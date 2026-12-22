@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/xeipuuv/gojsonschema"
 )
 
 // Every copy is the file its source entry describes, with its license.
@@ -50,26 +51,39 @@ func TestSources(t *testing.T) {
 func TestValidate(t *testing.T) {
 	for _, tc := range []struct {
 		name, schema, doc string
-		unpublished       []string
+		uncovered         []string
 		problem           string // "" is valid
 	}{
 		{"claude", ClaudeCode, `{"model":"opus","permissions":{"deny":["Bash(curl *)"]}}`, nil, ""},
 		{"claude wrong type", ClaudeCode, `{"model":3}`, nil, "model: Invalid type"},
 		{"claude nested", ClaudeCode, `{"permissions":{"denny":[]}}`, nil, "denny"},
 		{"claude misspelled, open schema", ClaudeCode, `{"modell":"opus"}`, nil, "modell: not a setting"},
-		{"claude unpublished", ClaudeCode, `{"managedSourcesBehavior":"merge"}`, []string{"managedSourcesBehavior"}, ""},
-		{"claude published since", ClaudeCode, `{}`, []string{"model"}, "model: listed as unpublished"},
+		{"claude uncovered", ClaudeCode, `{"managedSourcesBehavior":"merge"}`, []string{"managedSourcesBehavior"}, ""},
+		{"claude covered since", ClaudeCode, `{"model":"opus"}`, []string{"model"}, "the schema accepts it"},
+		{"claude old form in the schema", ClaudeCode, `{"managedMcpServers":{"a":{}}}`, []string{"managedMcpServers"}, ""},
+		{"claude uncovered inside another", ClaudeCode, `{"sandbox":{"enabled":true,"allowNewRepositories":false}}`, []string{"sandbox.allowNewRepositories"}, ""},
+		{"claude uncovered inside another, rest wrong", ClaudeCode, `{"sandbox":{"enabled":3,"allowNewRepositories":false}}`, []string{"sandbox.allowNewRepositories"}, "sandbox.enabled"},
+		{"claude inside another, not listed", ClaudeCode, `{"sandbox":{"allowNewRepositories":false}}`, nil, "allowNewRepositories"},
+		{"claude covered inside another", ClaudeCode, `{"sandbox":{"enabled":true}}`, []string{"sandbox.enabled"}, "the schema accepts it"},
+		{"claude inside another, not set", ClaudeCode, `{"model":"opus"}`, []string{"sandbox.enabled"}, "but not set"},
+		{"claude uncovered, not set", ClaudeCode, `{}`, []string{"model"}, "but not set"},
 		{"codex", Codex, `{"model":"gpt-5","sandbox_mode":"read-only"}`, nil, ""},
 		{"codex unpublished, closed schema", Codex, `{"model":"gpt-5","new_setting":1}`, []string{"new_setting"}, ""},
 		{"codex wrong value", Codex, `{"sandbox_mode":"none"}`, nil, "sandbox_mode"},
 		{"codex unknown", Codex, `{"nope":1}`, nil, "nope: not a setting"},
+		{"codex port", Codex, `{"mcp_oauth_callback_port":65535}`, nil, ""},
+		{"codex port too large", Codex, `{"mcp_oauth_callback_port":65536}`, nil, "mcp_oauth_callback_port: Must be less than or equal to 65535"},
+		{"codex port negative", Codex, `{"mcp_oauth_callback_port":-1}`, nil, "mcp_oauth_callback_port: Must be greater than or equal to 0"},
+		{"codex negative size", Codex, `{"project_doc_max_bytes":-1}`, nil, "project_doc_max_bytes: Must be greater than or equal to 0"},
+		{"codex largest size", Codex, `{"project_doc_max_bytes":18446744073709551615}`, nil, ""},
+		{"codex size over 64 bits", Codex, `{"project_doc_max_bytes":18446744073709551616}`, nil, "project_doc_max_bytes: Must be less than or equal to"},
 		{"opencode", OpenCode, `{"model":"tyk/any-name"}`, nil, ""},
 		{"opencode wrong type", OpenCode, `{"model":3}`, nil, "model: Invalid type"},
 		{"opencode model of another schema", OpenCode, `{"small_model":"tyk/any-name"}`, nil, ""},
 		{"opencode model of another schema, wrong type", OpenCode, `{"small_model":3}`, nil, "small_model: Invalid type"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := Validate(tc.schema, []byte(tc.doc), tc.unpublished)
+			err := Validate(tc.schema, []byte(tc.doc), tc.uncovered)
 			if tc.problem == "" {
 				assert.NoError(t, err)
 				return
@@ -82,6 +96,10 @@ func TestValidate(t *testing.T) {
 	assert.Error(t, Validate("nope", []byte(`{}`), nil))
 	assert.Error(t, Validate(Codex, []byte(`[]`), nil))
 	assert.ErrorContains(t, Validate(Codex, []byte(`null`), nil), "not null")
+	for _, doc := range []string{`{"model":3,"model":"a"}`, `{"mcp_servers":{"a":{"args":["x",{"b":1,"b":2}]}}}`} {
+		assert.ErrorContains(t, Validate(Codex, []byte(doc), nil), "set twice", doc)
+	}
+	assert.NoError(t, Validate(ClaudeCode, []byte(`{"env":{"A":"1","B":"1"},"permissions":{"deny":["Read","Edit"],"allow":["Read"]}}`), nil), "no key twice in one object")
 }
 
 // What the pinned copies ask for and Validate does not check.
@@ -104,7 +122,25 @@ func TestSkipped(t *testing.T) {
 	_, err := Skipped("nope")
 	assert.Error(t, err)
 
+	// Formats: integer ranges are checked, unless the schema is stricter; one
+	// that nothing knows is reported.
 	c, err := compileSchema("test", []byte(`{"properties":{
+		"narrow":{"type":"integer","format":"uint8","minimum":5,"maximum":300},
+		"any":{"type":["integer","null"],"format":"int8"},
+		"uri":{"type":"string","format":"uri"},"double":{"type":"number","format":"double"},
+		"new":{"type":"integer","format":"uint128"}}}`))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/properties/new: the format uint128"}, c.skipped)
+	for doc, ok := range map[string]bool{
+		`{"narrow":4}`: false, `{"narrow":5}`: true, `{"narrow":255}`: true, `{"narrow":256}`: false,
+		`{"any":-128}`: true, `{"any":-129}`: false, `{"any":null}`: true, `{"uri":"not one"}`: false, `{"double":1.5}`: true,
+	} {
+		res, err := c.schema.Validate(gojsonschema.NewStringLoader(doc))
+		require.NoError(t, err)
+		assert.Equal(t, ok, res.Valid(), doc)
+	}
+
+	c, err = compileSchema("test", []byte(`{"properties":{
 		"pattern":{"type":"string","pattern":"(?=a)"},
 		"prefixItems":{"items":[{"minContains":1}],"default":{"$ref":"https://example.com","prefixItems":[]}},
 		"b":{"anyOf":[{"unevaluatedProperties":false},true]}}}`))

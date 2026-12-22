@@ -10,12 +10,13 @@
 package emit
 
 import (
-	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"net/netip"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -52,9 +53,27 @@ type Capability struct {
 	// Unsupported or Ignored.
 	Since  string  `json:"since,omitempty"`
 	Before Support `json:"before,omitempty"`
+	// MachineOnly: with Served delivery, the field is in the machine's own
+	// file, because the client does not take it from served settings.
+	MachineOnly bool `json:"machine_only,omitempty"`
 	// Note says more in a warning, such as what enforces the field instead.
 	Note string `json:"note,omitempty"`
 }
+
+// Delivery is how the settings reach the developer's machine. It decides
+// what can be locked.
+type Delivery string
+
+const (
+	// Machine: a file, profile or registry value only an administrator can
+	// change. It is complete on its own.
+	Machine Delivery = "machine"
+	// Served: Studio serves the settings to a signed-in client. The result
+	// also has the machine file with what the client only takes from there.
+	Served Delivery = "served"
+	// User: the developer's own settings file. Nothing in it can be locked.
+	User Delivery = "user"
+)
 
 // Input is what is compiled.
 type Input struct {
@@ -67,9 +86,22 @@ type Input struct {
 	// Versions are the versions that will read the result. One file often
 	// serves clients nobody has counted, and the zero Range says so: the
 	// warnings then cover all of them.
-	Versions Range `json:"versions,omitzero"`
+	Versions Range    `json:"versions,omitzero"`
+	Delivery Delivery `json:"delivery"`
 	// Project is the project the settings are for, "" for none.
 	Project string `json:"project,omitempty"`
+	// AgentSlug is the agent type in URLs and on tyk-ai's command line
+	// (models.AgentTypeSlug), such as "claude-code".
+	AgentSlug string `json:"agent_slug,omitempty"`
+	// StudioURL is Studio's base URL, with its base path if it has one. The
+	// token helper signs in there.
+	StudioURL string `json:"studio_url,omitempty"`
+	// SignInURL is the base URL of Studio's sign-in for this agent type, for
+	// agents that sign in to the gateway themselves. SignInURL checks it.
+	SignInURL string `json:"sign_in_url,omitempty"`
+	// SignInAddrs are the addresses the host of SignInURL has for the
+	// developers, if known.
+	SignInAddrs []netip.Addr `json:"sign_in_addrs,omitempty"`
 }
 
 // Emitter writes the settings of one agent type for a range of versions.
@@ -78,8 +110,9 @@ type Emitter interface {
 	Name() string
 	AgentType() string
 	Versions() Range
-	// Capabilities has an entry for each of Fields.
-	Capabilities() map[Field]Capability
+	// Capabilities has an entry for each of Fields, or is nil if the agent
+	// has no such delivery.
+	Capabilities(Delivery) map[Field]Capability
 	// Emit adds the documents for in.Policy to out, and marks each field it
 	// wrote with out.Set or out.Lock.
 	Emit(in Input, out *Output) error
@@ -98,6 +131,14 @@ const (
 	WarnAlwaysLocked WarningCode = "always_locked"
 	// WarnPartial: part of a field's value has no equivalent.
 	WarnPartial WarningCode = "partial"
+	// WarnNotWritten: the agent has the setting, but nothing of the field's
+	// value has an equivalent.
+	WarnNotWritten WarningCode = "not_written"
+	// WarnRequires: it only works under a condition that the compiler cannot
+	// check, which the message names.
+	WarnRequires WarningCode = "requires"
+	// WarnRecommended: the message names a setting the admin should add.
+	WarnRecommended WarningCode = "recommended"
 )
 
 // Warning is a difference between the policy and what the agent will do.
@@ -113,27 +154,36 @@ type Warning struct {
 // Document is a settings file before it is written out.
 type Document struct {
 	// Name is the file's name, such as "managed-settings.json".
-	Name string
-	// Settings is encoded as JSON.
+	Name     string
 	Settings any
+	// Format is how Settings is written, JSON by default.
+	Format Format
 	// Schema is the vendor schema (package vendorschema) Settings must
 	// follow. Where the vendor publishes none, NoSchema says so instead.
 	Schema   string
 	NoSchema string
-	// Unpublished are top-level settings the agent has and the pinned schema
-	// lacks (vendorschema.Validate).
-	Unpublished []string
+	// Uncovered are the settings in Settings that the agent has and
+	// the pinned schema lacks (vendorschema.Validate).
+	Uncovered []Uncovered
+}
+
+// Uncovered is a setting the vendor's schema does not cover ("a", or "a.b"
+// for one inside another), with our own
+// check of its value as decoded JSON.
+type Uncovered struct {
+	Setting string
+	Check   func(value any) error
 }
 
 // File is a finished settings file.
 type File struct {
 	Name    string `json:"name"`
-	Content []byte `json:"content"`
+	Content string `json:"content"`
 	// Unchecked says why Content was not checked against a vendor schema, or
 	// which parts of the schema were not. It is "" after a full check.
 	Unchecked string `json:"unchecked,omitempty"`
 	// Uncovered are the settings in Content that the vendor's schema does
-	// not have, so they were not checked.
+	// not cover. They passed our own check only.
 	Uncovered []string `json:"uncovered,omitempty"`
 }
 
@@ -161,15 +211,22 @@ func (o *Output) Set(fields ...Field) { o.mark(agentpolicy.Default, fields) }
 func (o *Output) Lock(fields ...Field) { o.mark(agentpolicy.Lock, fields) }
 
 func (o *Output) mark(e agentpolicy.Enforcement, fields []Field) {
+	if o.marks == nil {
+		o.marks = map[Field]agentpolicy.Enforcement{}
+	}
 	for _, f := range fields {
 		o.marks[f] = e
 	}
 }
 
 // Partial warns that part of f's value, which message names, has no
-// equivalent in the agent. If nothing of it has, f is not marked either.
-func (o *Output) Partial(f Field, message string) {
-	o.warnings = append(o.warnings, Warning{Code: WarnPartial, Field: f, Message: message})
+// equivalent in the agent. If nothing of it has, f is not marked either, and
+// the warning becomes WarnNotWritten.
+func (o *Output) Partial(f Field, message string) { o.Warn(WarnPartial, f, message) }
+
+// Warn adds a warning that depends on more than the capability matrix.
+func (o *Output) Warn(code WarningCode, f Field, message string) {
+	o.warnings = append(o.warnings, Warning{Code: code, Field: f, Message: message})
 }
 
 // ErrNoEmitter is returned for an agent type without an emitter.
@@ -203,6 +260,9 @@ func NewRegistry(emitters ...Emitter) (*Registry, error) {
 			return nil, fmt.Errorf("emitter name %q is empty or used twice", e.Name())
 		}
 		names[e.Name()] = true
+		if e.AgentType() == "" {
+			return nil, fmt.Errorf("emitter %s has no agent type", e.Name())
+		}
 		if err := checkEmitter(e); err != nil {
 			return nil, fmt.Errorf("emitter %s: %w", e.Name(), err)
 		}
@@ -225,7 +285,24 @@ func checkEmitter(e Emitter) error {
 	if err := e.Versions().check(); err != nil {
 		return err
 	}
-	caps := e.Capabilities()
+	found := false
+	for _, d := range []Delivery{Machine, Served, User} {
+		caps := e.Capabilities(d)
+		if caps == nil {
+			continue
+		}
+		found = true
+		if err := checkCapabilities(e, caps); err != nil {
+			return fmt.Errorf("%s: %w", d, err)
+		}
+	}
+	if !found {
+		return errors.New("no capability matrix")
+	}
+	return nil
+}
+
+func checkCapabilities(e Emitter, caps map[Field]Capability) error {
 	for _, f := range fields {
 		c, ok := caps[f]
 		if !ok {
@@ -268,6 +345,7 @@ func written(s Support) bool { return s == Lockable || s == DefaultOnly || s == 
 type Matrix struct {
 	Emitter  string               `json:"emitter"`
 	Versions Range                `json:"versions"`
+	Delivery Delivery             `json:"delivery"`
 	Fields   map[Field]Capability `json:"fields"`
 }
 
@@ -276,15 +354,21 @@ type Matrix struct {
 func (r *Registry) Matrices(agentType string) []Matrix {
 	var out []Matrix
 	for _, e := range r.byType[agentType] {
-		out = append(out, Matrix{Emitter: e.Name(), Versions: e.Versions(), Fields: maps.Clone(e.Capabilities())})
+		for _, d := range []Delivery{Machine, Served, User} {
+			if caps := e.Capabilities(d); caps != nil {
+				out = append(out, Matrix{Emitter: e.Name(), Versions: e.Versions(), Delivery: d, Fields: maps.Clone(caps)})
+			}
+		}
 	}
 	return out
 }
 
 // Support is what one version of an agent does with a field:
-// UnsupportedVersion when no emitter covers it.
-func (r *Registry) Support(agentType, version string, f Field) (Support, error) {
-	if !slices.Contains(fields, f) {
+// UnsupportedVersion when no emitter covers it. For a section, it is what the
+// version does with a locked section that sets no field.
+func (r *Registry) Support(agentType, version string, d Delivery, f Field) (Support, error) {
+	isSection := slices.ContainsFunc(fields, func(other Field) bool { return other.Section() == string(f) })
+	if !isSection && !slices.Contains(fields, f) {
 		return "", fmt.Errorf("the policy has no field %q", f)
 	}
 	v, err := Exactly(version)
@@ -298,7 +382,14 @@ func (r *Registry) Support(agentType, version string, f Field) (Support, error) 
 		if !covers(e.Versions(), version) {
 			continue
 		}
-		return effective(e.Capabilities()[f], v), nil
+		caps := e.Capabilities(d)
+		if caps == nil {
+			return "", fmt.Errorf("no delivery %q", d)
+		}
+		if isSection {
+			return effective(sectionCapability(caps, f), v), nil
+		}
+		return effective(caps[f], v), nil
 	}
 	return UnsupportedVersion, nil
 }
@@ -343,7 +434,43 @@ func (r *Registry) Compile(in Input) (*Result, error) {
 	return res, nil
 }
 
+// cleartextWarnings warns about http:// addresses to which the agent sends
+// credentials or prompts. They stay possible for internal networks. written
+// reports whether the agent gets a field.
+func cleartextWarnings(p *agentpolicy.Policy, written func(Field) bool) []Warning {
+	var out []Warning
+	check := func(f Field, what, raw string) {
+		u, err := url.Parse(raw)
+		if err != nil || u.Scheme != "http" || !written(f) {
+			return
+		}
+		if addr, err := netip.ParseAddr(u.Hostname()); u.Hostname() == "localhost" || err == nil && addr.IsLoopback() {
+			return
+		}
+		out = append(out, Warning{Code: WarnRequires, Field: f,
+			Message: fmt.Sprintf("An agent that uses %s sends %s without encryption. Use https, unless the network in between is trusted.", raw, what)})
+	}
+	if g := p.Gateway; g != nil {
+		for _, format := range slices.Sorted(maps.Keys(g.BaseURLs)) {
+			check(Field("gateway.base_urls."+format), "the gateway token and the prompts", g.BaseURLs[format])
+		}
+	}
+	if p.MCP != nil {
+		for _, s := range p.MCP.Required {
+			check("mcp.required", "tool calls", s.URL)
+		}
+	}
+	if p.Telemetry != nil {
+		check("telemetry.endpoint", "telemetry", p.Telemetry.Endpoint)
+	}
+	return out
+}
+
 func compile(e Emitter, in Input) (*Result, error) {
+	caps := e.Capabilities(in.Delivery)
+	if caps == nil {
+		return nil, fmt.Errorf("no delivery %q", in.Delivery)
+	}
 	policy, doc, err := normalize(in.Policy)
 	if err != nil {
 		return nil, err
@@ -356,16 +483,17 @@ func compile(e Emitter, in Input) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := &Output{marks: map[Field]agentpolicy.Enforcement{}}
+	out := &Output{}
 	if err := e.Emit(in, out); err != nil {
 		return nil, err
 	}
 	partial := map[Field]bool{}
+	warned := map[Field]bool{}
 	for _, w := range out.warnings {
-		partial[w.Field] = true
+		warned[w.Field] = true
+		partial[w.Field] = partial[w.Field] || w.Code == WarnPartial
 	}
 
-	caps := e.Capabilities()
 	warnings := append(outside, out.warnings...)
 	for _, f := range set {
 		c, ok := caps[f]
@@ -387,20 +515,31 @@ func compile(e Emitter, in Input) (*Result, error) {
 			if !partial[f] {
 				return nil, fmt.Errorf("%s is set in the policy and was neither written nor warned about", f)
 			}
+			for i, w := range warnings {
+				if w.Field == f && w.Code == WarnPartial {
+					warnings[i].Code = WarnNotWritten
+				}
+			}
 		case mark != expected(support, enforcement[f]):
 			return nil, fmt.Errorf("%s must be written with enforcement %s, not %s", f, expected(support, enforcement[f]), mark)
 		case marked && len(out.docs) == 0:
 			return nil, fmt.Errorf("%s was marked as written, but there is no settings file", f)
 		}
 		delete(out.marks, f)
-		delete(partial, f)
+		delete(warned, f)
 	}
 	for f := range out.marks {
 		return nil, fmt.Errorf("%s was written, but the policy does not set it", f)
 	}
-	for f := range partial {
+	delete(warned, "") // about the result as a whole
+	for f := range warned {
 		return nil, fmt.Errorf("a warning about %s, which the policy does not set", f)
 	}
+
+	warnings = append(warnings, cleartextWarnings(in.Policy, func(f Field) bool {
+		c, ok := caps[f]
+		return ok && written(effective(c, versions))
+	})...)
 
 	res := &Result{Emitter: e.Name(), Files: []File{}, Warnings: []Warning{}}
 	names := map[string]bool{}
@@ -506,7 +645,7 @@ var fileName = regexp.MustCompile(`^` + namePart + `(/` + namePart + `)*$`)
 
 const namePart = `\.?[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*`
 
-// file encodes the document and checks it against its schema.
+// file checks the document against its schema and encodes it.
 func (d Document) file() (File, error) {
 	if d.Name == "" || (d.Schema == "") == (d.NoSchema == "") {
 		return File{}, errors.New("a document needs a name, and either a schema or the reason there is none")
@@ -514,37 +653,40 @@ func (d Document) file() (File, error) {
 	if !fileName.MatchString(d.Name) {
 		return File{}, errors.New("not a file name of letters, digits, dots, dashes and underscores")
 	}
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	enc.SetIndent("", "  ")
-	if err := enc.Encode(d.Settings); err != nil {
+	raw, err := encodeJSON(d.Settings, "")
+	if err != nil {
 		return File{}, err
 	}
+	out := File{Name: d.Name, Unchecked: d.NoSchema}
+	var settings map[string]any
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		return File{}, fmt.Errorf("a settings document must be a JSON object: %w", err)
+	}
+	for _, u := range d.Uncovered {
+		value, _ := vendorschema.Lookup(settings, u.Setting)
+		if err := u.Check(value); err != nil {
+			return File{}, fmt.Errorf("%s: %w", u.Setting, err)
+		}
+		out.Uncovered = append(out.Uncovered, u.Setting)
+	}
 	if d.Schema != "" {
-		if err := vendorschema.Validate(d.Schema, buf.Bytes(), d.Unpublished); err != nil {
+		if err := vendorschema.Validate(d.Schema, raw, out.Uncovered); err != nil {
 			return File{}, err
 		}
 	}
-	unchecked := d.NoSchema
-	var uncovered []string
 	if d.Schema != "" {
 		skipped, err := vendorschema.Skipped(d.Schema)
 		if err != nil {
 			return File{}, err
 		}
 		if len(skipped) > 0 {
-			unchecked = "The vendor's schema was applied without: " + strings.Join(skipped, "; ")
-		}
-		var settings map[string]json.RawMessage
-		if err := json.Unmarshal(buf.Bytes(), &settings); err != nil {
-			return File{}, err
-		}
-		for _, name := range d.Unpublished {
-			if _, ok := settings[name]; ok {
-				uncovered = append(uncovered, name)
-			}
+			out.Unchecked = "The vendor's schema was applied without: " + strings.Join(skipped, "; ")
 		}
 	}
-	return File{Name: d.Name, Content: buf.Bytes(), Unchecked: unchecked, Uncovered: uncovered}, nil
+	content, err := d.Format.encode(settings)
+	if err != nil {
+		return File{}, err
+	}
+	out.Content = string(content)
+	return out, nil
 }

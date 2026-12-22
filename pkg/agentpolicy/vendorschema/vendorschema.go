@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"regexp"
 	"slices"
 	"strconv"
@@ -50,52 +51,102 @@ func (e *ValidationError) Error() string {
 //
 // A top-level setting the schema does not have is refused even if the schema
 // is open, because there it would hide a misspelled one. Vendors publish
-// schemas late, so unpublished lists the settings that are known to work
-// anyway; one the schema has by now is refused too, so that the list does not
-// outlive its reason.
-func Validate(id string, doc []byte, unpublished []string) error {
+// schemas late, so uncovered lists the settings of doc ("a", or "a.b" for one
+// inside another) that are known to work
+// although the schema lacks them or has an old form of them; they are left
+// out, and the caller has to check them. One the schema accepts is refused,
+// so that the list does not outlive its reason.
+func Validate(id string, doc []byte, uncovered []string) error {
 	s, err := load(id)
 	if err != nil {
 		return err
 	}
-	var settings map[string]json.RawMessage
-	if err := json.Unmarshal(doc, &settings); err != nil {
+	var settings map[string]any
+	dec := json.NewDecoder(bytes.NewReader(doc))
+	dec.UseNumber()
+	if err := dec.Decode(&settings); err != nil {
 		return fmt.Errorf("a settings document must be a JSON object: %w", err)
 	}
 	if settings == nil {
 		return errors.New("a settings document must be a JSON object, not null")
 	}
-	e := &ValidationError{Schema: id}
-	for _, k := range unpublished {
-		if s.settings[k] {
-			e.Problems = append(e.Problems, fmt.Sprintf("%s: listed as unpublished, but the schema has it", k))
-		}
+	// Only the last one would be checked.
+	if key := repeatedKey(json.NewDecoder(bytes.NewReader(doc))); key != "" {
+		return fmt.Errorf("the key %q is set twice in one object", key)
 	}
-	for k := range settings {
-		if s.settings[k] {
+	e := &ValidationError{Schema: id}
+	for _, k := range uncovered {
+		value, ok := Lookup(settings, k)
+		if !ok {
+			e.Problems = append(e.Problems, fmt.Sprintf("%s: listed as not covered by the schema, but not set", k))
 			continue
 		}
-		if !slices.Contains(unpublished, k) {
-			e.Problems = append(e.Problems, fmt.Sprintf("%s: not a setting in the schema", k))
+		path := strings.Split(k, ".")
+		if s.settings[path[0]] {
+			alone := value
+			for _, key := range slices.Backward(path) {
+				alone = map[string]any{key: alone}
+			}
+			problems, err := s.check(id, alone)
+			if err != nil {
+				return err
+			}
+			if len(problems) == 0 {
+				e.Problems = append(e.Problems, fmt.Sprintf("%s: listed as not covered by the schema, but the schema accepts it", k))
+			}
 		}
-		delete(settings, k)
+		parent, _ := Lookup(settings, strings.Join(path[:len(path)-1], "."))
+		delete(parent.(map[string]any), path[len(path)-1])
 	}
-	known, err := json.Marshal(settings)
+	for k := range settings {
+		if !s.settings[k] {
+			e.Problems = append(e.Problems, fmt.Sprintf("%s: not a setting in the schema", k))
+			delete(settings, k)
+		}
+	}
+	problems, err := s.check(id, settings)
 	if err != nil {
 		return err
 	}
-	res, err := s.schema.Validate(gojsonschema.NewBytesLoader(known))
-	if err != nil {
-		return fmt.Errorf("validating against the %s schema: %w", id, err)
-	}
-	for _, r := range res.Errors() {
-		e.Problems = append(e.Problems, r.String())
-	}
+	e.Problems = append(e.Problems, problems...)
 	if len(e.Problems) > 0 {
 		slices.Sort(e.Problems)
 		return e
 	}
 	return nil
+}
+
+// Lookup returns the setting at path, such as "sandbox.enabled", in a decoded
+// document, and the whole document for "".
+func Lookup(settings map[string]any, path string) (any, bool) {
+	var v any = settings
+	if path == "" {
+		return v, true
+	}
+	for _, key := range strings.Split(path, ".") {
+		m, _ := v.(map[string]any)
+		var ok bool
+		if v, ok = m[key]; !ok {
+			return nil, false
+		}
+	}
+	return v, true
+}
+
+func (c *compiled) check(id string, settings any) ([]string, error) {
+	doc, err := json.Marshal(settings)
+	if err != nil {
+		return nil, err
+	}
+	res, err := c.schema.Validate(gojsonschema.NewBytesLoader(doc))
+	if err != nil {
+		return nil, fmt.Errorf("validating against the %s schema: %w", id, err)
+	}
+	var out []string
+	for _, r := range res.Errors() {
+		out = append(out, r.String())
+	}
+	return out, nil
 }
 
 type compiled struct {
@@ -172,6 +223,65 @@ func compileSchema(id string, raw []byte) (*compiled, error) {
 	return c, nil
 }
 
+// repeatedKey reads one value and returns a key that an object in it has
+// twice, or "".
+func repeatedKey(dec *json.Decoder) string {
+	t, _ := dec.Token()
+	open, ok := t.(json.Delim)
+	if !ok {
+		return ""
+	}
+	keys := map[string]bool{}
+	for dec.More() {
+		if open == '{' {
+			t, _ := dec.Token()
+			key, _ := t.(string)
+			if keys[key] {
+				return key
+			}
+			keys[key] = true
+		}
+		if key := repeatedKey(dec); key != "" {
+			return key
+		}
+	}
+	_, _ = dec.Token() // the end of the object or list
+	return ""
+}
+
+// integerFormats are the ranges of the integer formats in the vendors'
+// schemas. The library checks formats of strings only.
+var integerFormats = map[string][2]string{
+	"int8":   {"-128", "127"},
+	"int16":  {"-32768", "32767"},
+	"int32":  {"-2147483648", "2147483647"},
+	"int64":  {"-9223372036854775808", "9223372036854775807"},
+	"uint8":  {"0", "255"},
+	"uint16": {"0", "65535"},
+	"uint32": {"0", "4294967295"},
+	"uint64": {"0", "18446744073709551615"},
+	"uint":   {"0", "18446744073709551615"}, // on 64-bit machines
+}
+
+// addRange puts the range of an integer format on schema node n, where n has
+// no narrower one.
+func addRange(n map[string]any, limits [2]string) error {
+	for i, keyword := range []string{"minimum", "maximum"} {
+		limit, _ := new(big.Rat).SetString(limits[i])
+		if has, ok := n[keyword]; ok {
+			old, valid := new(big.Rat).SetString(fmt.Sprint(has))
+			if !valid {
+				return fmt.Errorf("%s %v is not a number", keyword, has)
+			}
+			if narrower := old.Cmp(limit); i == 0 && narrower >= 0 || i == 1 && narrower <= 0 {
+				continue
+			}
+		}
+		n[keyword] = json.Number(limits[i])
+	}
+	return nil
+}
+
 // newKeywords are the constraints of drafts after 7, which the library
 // ignores.
 var newKeywords = []string{
@@ -180,9 +290,9 @@ var newKeywords = []string{
 }
 
 // prepare makes the schema node, which is at path, usable for the library. It
-// removes the patterns that Go's regexp does not support (lookarounds), and
-// returns what is not checked. A reference to another schema is an error,
-// because the library would fetch it.
+// removes the patterns that Go's regexp does not support (lookarounds), writes
+// integer formats as ranges, and returns what is not checked. A reference to
+// another schema is an error, because the library would fetch it.
 func prepare(node any, path string) ([]string, error) {
 	n, ok := node.(map[string]any)
 	if !ok {
@@ -199,6 +309,15 @@ func prepare(node any, path string) ([]string, error) {
 		if _, err := regexp.Compile(p); err != nil {
 			delete(n, "pattern")
 			out = append(out, at(path)+": the pattern "+p)
+		}
+	}
+	if f, ok := n["format"].(string); ok {
+		if limits, ok := integerFormats[f]; ok {
+			if err := addRange(n, limits); err != nil {
+				return nil, fmt.Errorf("%s: %w", at(path), err)
+			}
+		} else if f != "double" && !gojsonschema.FormatCheckers.Has(f) { // any number is a double
+			out = append(out, at(path)+": the format "+f)
 		}
 	}
 	for _, k := range newKeywords {

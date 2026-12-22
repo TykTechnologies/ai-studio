@@ -1,0 +1,632 @@
+// Package claudecode compiles a policy into Claude Code's settings.
+//
+// What the client does with each setting comes from the vendor's settings
+// reference and from runs of the real client; comments say so where the two
+// differ or the vendor's schema is silent.
+package claudecode
+
+import (
+	"fmt"
+	"net/netip"
+	"net/url"
+	"slices"
+	"strings"
+
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/vendorschema"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+)
+
+// AgentType is Claude Code's id in the agent type catalog.
+const AgentType = "claude_code"
+
+// Names of the files.
+const (
+	// ManagedFile goes to /etc/claude-code on Linux, "/Library/Application
+	// Support/ClaudeCode" on macOS and "C:\Program Files\ClaudeCode" on
+	// Windows.
+	ManagedFile = "managed-settings.json"
+	// PlistFile is the payload of the macOS preference domain
+	// com.anthropic.claudecode.
+	PlistFile = "com.anthropic.claudecode.plist"
+	// RegistryFile is the text of the value "Settings" under
+	// HKLM\SOFTWARE\Policies\ClaudeCode.
+	RegistryFile = "windows-hklm-settings.json"
+	// ServedFile is the settings object Studio answers with.
+	ServedFile = "served-settings.json"
+	// UserFile goes to ~/.claude.
+	UserFile = "settings.json"
+)
+
+// headerProject is services/projects.HeaderProject, not imported because
+// that package brings most of Studio with it.
+const headerProject = "X-Tyk-Project"
+
+// Emitter covers Claude Code from 2.1.295: the first version that takes the
+// gateway URL from user settings, and past those that brought
+// allowedProviders (2.1.285), deniedModels and availableModelsMatch
+// (2.1.283) and managedMcpServers as an object (2.1.259).
+type Emitter struct{}
+
+var _ emit.Emitter = Emitter{}
+
+func (Emitter) Name() string         { return "claude-code-2" }
+func (Emitter) AgentType() string    { return AgentType }
+func (Emitter) Versions() emit.Range { return emit.Range{Min: "2.1.295", Max: "3.0.0"} }
+
+func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
+	user := d == emit.User
+	if !user && d != emit.Machine && d != emit.Served {
+		return nil
+	}
+	// managed is a field with this support in managed settings that is a
+	// plain default in the user's own.
+	managed := func(s emit.Support) emit.Capability {
+		if user {
+			s = emit.DefaultOnly
+		}
+		return emit.Capability{Support: s}
+	}
+	// machine is the same for a field that served settings cannot carry, or
+	// only after asking the user for approval.
+	machine := func(s emit.Support) emit.Capability {
+		c := managed(s)
+		c.MachineOnly = d == emit.Served
+		return c
+	}
+	// managedOnly is one the client does not read from user settings.
+	managedOnly := func(c emit.Capability, note string) emit.Capability {
+		if user {
+			return emit.Capability{Support: emit.Unsupported, Note: note}
+		}
+		return c
+	}
+	const onlyManaged = "Claude Code reads it from managed settings only."
+	openAI := emit.Capability{Support: emit.Unsupported, Note: "Claude Code only speaks the Anthropic format."}
+	hints := managed(emit.LockOnly)
+	if user {
+		hints = emit.Capability{Support: emit.Ignored, Note: onlyManaged}
+	}
+	return map[emit.Field]emit.Capability{
+		"gateway.base_urls.anthropic":        machine(emit.Lockable),
+		"gateway.base_urls.openai":           openAI,
+		"gateway.base_urls.openai_responses": openAI,
+		"gateway.internal_networks":          managedOnly(machine(emit.LockOnly), onlyManaged),
+		"credential.mode":                    machine(emit.Lockable),
+		"models.allow":                       managed(emit.LockOnly),
+		"models.deny":                        managedOnly(managed(emit.LockOnly), onlyManaged),
+		"models.default":                     {Support: emit.DefaultOnly},
+		"mcp.allow":                          managed(emit.Lockable),
+		"mcp.deny":                           managed(emit.LockOnly),
+		// The user can still deny a server that managed settings provide.
+		"mcp.required":          managedOnly(emit.Capability{Support: emit.DefaultOnly}, onlyManaged),
+		"permissions.allow":     managed(emit.Lockable),
+		"permissions.ask":       managed(emit.Lockable),
+		"permissions.deny":      managed(emit.Lockable),
+		"hooks.commands":        machine(emit.Lockable),
+		"client_version.min":    managedOnly(managed(emit.LockOnly), onlyManaged),
+		"client_version.max":    managedOnly(managed(emit.LockOnly), onlyManaged),
+		"telemetry.enabled":     machine(emit.LockOnly),
+		"telemetry.endpoint":    machine(emit.LockOnly),
+		"telemetry.log_prompts": machine(emit.LockOnly),
+		"sandbox.mode":          managed(emit.Lockable),
+		"sandbox.network.allow": managed(emit.Lockable),
+		"sandbox.network.deny":  managed(emit.LockOnly),
+		"headers.hints":         hints,
+		"headers.project":       machine(emit.LockOnly),
+		"headers.agent_type":    machine(emit.LockOnly),
+	}
+}
+
+// Emit writes one settings object, or with Served delivery two: the machine
+// file then has only what served settings cannot carry.
+func (e Emitter) Emit(in emit.Input, out *emit.Output) error {
+	c := &compiler{
+		in: in, out: out, policy: in.Policy,
+		caps: e.Capabilities(in.Delivery), managed: in.Delivery != emit.User,
+		machine: settings{},
+	}
+	c.main = c.machine
+	if in.Delivery == emit.Served {
+		// Without merge, the client ignores the machine file as soon as it
+		// has served settings, deny rules included.
+		c.main = settings{"managedSourcesBehavior": "merge"}
+	}
+	if err := c.gateway(); err != nil {
+		return err
+	}
+	c.models()
+	c.mcp()
+	c.permissions()
+	c.hooks()
+	c.clientVersion()
+	c.telemetry()
+	c.sandbox()
+	if err := c.headers(); err != nil {
+		return err
+	}
+	if len(c.customHeaders) > 0 {
+		c.machine.env("ANTHROPIC_CUSTOM_HEADERS", strings.Join(c.customHeaders, "\n"))
+	}
+
+	switch in.Delivery {
+	case emit.User:
+		add(out, UserFile, emit.JSON, c.main)
+	case emit.Served:
+		add(out, ServedFile, emit.JSONLine, c.main)
+		fallthrough
+	default:
+		add(out, ManagedFile, emit.JSON, c.machine)
+		add(out, PlistFile, emit.Plist, c.machine)
+		add(out, RegistryFile, emit.JSONLine, c.machine)
+	}
+	return nil
+}
+
+func add(out *emit.Output, name string, format emit.Format, s settings) {
+	d := emit.Document{Name: name, Format: format, Settings: s, Schema: vendorschema.ClaudeCode}
+	for _, u := range uncovered {
+		if s.has(u.Setting) {
+			d.Uncovered = append(d.Uncovered, u)
+		}
+	}
+	if denied, _ := s["deniedMcpServers"].([]settings); slices.ContainsFunc(denied, func(e settings) bool {
+		name, ok := e["serverName"].(string)
+		return ok && !serverName.MatchString(name)
+	}) {
+		// The schema has the allowlist's rule for names here too.
+		d.Uncovered = append(d.Uncovered, emit.Uncovered{Setting: "deniedMcpServers", Check: checkDenied})
+	}
+	out.Add(d)
+}
+
+// settings is a settings file under construction.
+type settings map[string]any
+
+// object returns the nested object key, creating it.
+func (s settings) object(key string) settings {
+	o, ok := s[key].(settings)
+	if !ok {
+		o = settings{}
+		s[key] = o
+	}
+	return o
+}
+
+// has reports whether the setting path ("a" or "a.b") is set.
+func (s settings) has(path string) bool {
+	section, key, nested := strings.Cut(path, ".")
+	if nested {
+		o, _ := s[section].(settings)
+		return o.has(key)
+	}
+	_, ok := s[path]
+	return ok
+}
+
+func (s settings) env(name, value string) { s.object("env")[name] = value }
+
+type compiler struct {
+	in     emit.Input
+	out    *emit.Output
+	policy *agentpolicy.Policy
+	caps   map[emit.Field]emit.Capability
+	// managed: the result is managed settings, so it can lock.
+	managed bool
+	// main takes what any source may carry; machine what must be on the
+	// machine. They are the same object unless the delivery is Served.
+	main, machine settings
+	customHeaders []string
+}
+
+// wrote marks a field as written, the way the matrix says it can be.
+func (c *compiler) wrote(f emit.Field, want agentpolicy.Enforcement) {
+	switch s := c.caps[f].Support; {
+	case s == emit.LockOnly, s == emit.Lockable && want == agentpolicy.Lock:
+		c.out.Lock(f)
+	default:
+		c.out.Set(f)
+	}
+}
+
+// locks reports whether the section is to be locked in this result.
+func (c *compiler) locks(s agentpolicy.Section) bool {
+	return c.managed && s.Enforcement == agentpolicy.Lock
+}
+
+func (c *compiler) gateway() error {
+	g, cred := c.policy.Gateway, c.policy.Credential
+	const credField, urlField, netField = "credential.mode", "gateway.base_urls.anthropic", "gateway.internal_networks"
+	baseURL := ""
+	if g != nil {
+		baseURL = g.BaseURLs["anthropic"]
+	}
+	mode := agentpolicy.CredentialMode("")
+	if cred != nil {
+		mode = cred.Mode
+	}
+	if c.in.Delivery == emit.Served && mode != agentpolicy.CredentialGatewayLogin {
+		// The client only asks for served settings once signed in this way.
+		if cred != nil {
+			c.out.Partial(credField, fmt.Sprintf("Served settings need the gateway login, so it is used instead of %s.", mode))
+		}
+		mode = agentpolicy.CredentialGatewayLogin
+	}
+
+	if g != nil && len(g.InternalNetworks) > 0 && c.managed {
+		if mode == agentpolicy.CredentialGatewayLogin {
+			c.machine["gatewayInternalNetworks"] = g.InternalNetworks
+			c.wrote(netField, g.Enforcement)
+			c.out.Warn(emit.WarnRequires, netField, "Sign-in to a gateway in one of these networks needs a direct connection from an address in the same network.")
+		} else {
+			c.out.Partial(netField, "It only concerns the gateway login, which this policy does not use.")
+		}
+	}
+
+	if mode == agentpolicy.CredentialGatewayLogin {
+		login, err := emit.SignInURL(c.in)
+		if err != nil {
+			return err
+		}
+		c.machine["forceLoginMethod"] = "gateway"
+		c.machine["forceLoginGatewayUrl"] = login.String()
+		field := emit.Field("")
+		if cred != nil && cred.Mode == agentpolicy.CredentialGatewayLogin {
+			field = credField
+			c.wrote(credField, cred.Enforcement)
+			if c.managed && cred.Enforcement != agentpolicy.Lock {
+				c.out.Warn(emit.WarnAlwaysLocked, credField, "The policy lets the user change this, but on a machine with these settings Claude Code offers no other sign-in.")
+			}
+		}
+		if !c.managed && field != "" {
+			// https://code.claude.com/docs/en/claude-apps-gateway#set-the-gateway-url-in-user-settings
+			c.out.Warn(emit.WarnRequires, credField, "Claude Code takes the gateway login from the user's settings only on a machine without managed settings.")
+		}
+		c.checkPrivate(login, field)
+		if g == nil {
+			return nil
+		}
+		if c.locks(g.Section) {
+			c.machine["allowedProviders"] = []string{"gateway"}
+			c.lockedGateway()
+		}
+		if baseURL != "" {
+			if strings.TrimRight(baseURL, "/") == login.String() {
+				c.wrote(urlField, g.Enforcement)
+			} else {
+				c.out.Partial(urlField, fmt.Sprintf("After the gateway login, Claude Code sends model requests to the sign-in URL %s, not to this one.", login))
+			}
+		}
+		return nil
+	}
+
+	if baseURL != "" {
+		c.main.env("ANTHROPIC_BASE_URL", baseURL)
+		if c.locks(g.Section) {
+			// The client takes "customEndpoint" as exactly the URL above.
+			c.main["allowedProviders"] = []string{"customEndpoint"}
+			c.lockedGateway()
+		}
+		c.wrote(urlField, g.Enforcement)
+	}
+	switch mode {
+	case agentpolicy.CredentialHelper:
+		if baseURL == "" {
+			// Without it, the client would send the gateway token to
+			// Anthropic.
+			c.out.Partial(credField, "The token helper is left out, because the policy has no Anthropic base URL for its token.")
+			return nil
+		}
+		helper, err := emit.TokenCommand(c.in)
+		if err != nil {
+			return err
+		}
+		c.main["apiKeyHelper"] = helper.Shell()
+		c.wrote(credField, cred.Enforcement)
+		if !c.managed {
+			c.out.Warn(emit.WarnRequires, credField, "Put the gateway URL and the token helper in the machine file, and lock the gateway.")
+		}
+		if c.locks(cred.Section) {
+			c.out.Warn(emit.WarnNotLockable, credField, "The policy locks this, but a token in the user's own environment replaces the helper's.")
+		}
+	case agentpolicy.CredentialOAuth:
+		c.out.Partial(credField, "Claude Code has no OAuth login for a gateway other than its gateway login. Use gateway_login.")
+	case agentpolicy.CredentialStatic:
+		// The user brings the key, so there is nothing to write.
+		c.wrote(credField, cred.Enforcement)
+		if baseURL != "" {
+			c.out.Warn(emit.WarnRequires, credField, "The user must set the environment variable ANTHROPIC_AUTH_TOKEN to their key.")
+		}
+		if c.locks(cred.Section) {
+			c.out.Warn(emit.WarnNotLockable, credField, "The policy locks this, but Claude Code cannot require a key the user sets.")
+		}
+	}
+	return nil
+}
+
+// lockedGateway adds what belongs to a locked gateway besides its address.
+//
+// The certificate check only goes into the machine file: with it in served
+// settings, Claude Code does not start before the user has approved them.
+func (c *compiler) lockedGateway() {
+	c.machine.env("NODE_TLS_REJECT_UNAUTHORIZED", "1")
+	c.out.Warn(emit.WarnRecommended, "", "Set your company's proxy and certificate settings, such as HTTPS_PROXY and NODE_EXTRA_CA_CERTS, in the env block of the managed settings on the machine.")
+	if h := c.policy.Hooks; h == nil || !c.locks(h.Section) {
+		c.out.Warn(emit.WarnRecommended, "", "Lock the hooks section too.")
+	}
+}
+
+// checkPrivate warns unless the client will find the gateway at a private
+// address. It refuses to sign in to any other.
+func (c *compiler) checkPrivate(login *url.URL, field emit.Field) {
+	host := login.Hostname()
+	addrs := c.in.SignInAddrs
+	if a, err := netip.ParseAddr(host); err == nil {
+		addrs = []netip.Addr{a}
+	} else if host == "localhost" {
+		return
+	}
+	const need = "Claude Code only signs in to a gateway at a private address, so developers need a private path to it, such as a VPN, Tailscale or internal DNS."
+	if len(addrs) == 0 {
+		c.out.Warn(emit.WarnRequires, field, fmt.Sprintf("%s The address of %s is not known here.", need, host))
+		return
+	}
+	var public []string
+	for _, a := range addrs {
+		if a = a.Unmap(); !c.reachable(a) {
+			public = append(public, a.String())
+		}
+	}
+	if len(public) > 0 {
+		c.out.Warn(emit.WarnRequires, field, fmt.Sprintf("%s %s has the public address %s, where sign-in fails.", need, host, strings.Join(public, ", ")))
+	}
+}
+
+func (c *compiler) reachable(a netip.Addr) bool {
+	if a.IsPrivate() || a.IsLoopback() || a.IsLinkLocalUnicast() || cgnat.Contains(a) {
+		return true
+	}
+	// The client reads gatewayInternalNetworks from managed settings only.
+	return c.managed && c.policy.Gateway != nil && slices.ContainsFunc(c.policy.Gateway.InternalNetworks, func(n string) bool {
+		p, err := netip.ParsePrefix(n)
+		return err == nil && p.Contains(a)
+	})
+}
+
+func (c *compiler) models() {
+	m := c.policy.Models
+	if m == nil {
+		return
+	}
+	if c.locks(m.Section) && m.Allow == nil && m.Deny == nil && m.Default == "" {
+		c.out.Lock("models")
+	}
+	// The client skips these names in both lists.
+	usable := func(f emit.Field, names []string) []string {
+		var out []string
+		for _, n := range names {
+			if n == "best" || n == "opusplan" || n == "default" {
+				c.out.Partial(f, fmt.Sprintf("Claude Code ignores the entry %q.", n))
+				continue
+			}
+			out = append(out, n)
+		}
+		return out
+	}
+	if allow := usable("models.allow", m.Allow); len(allow) > 0 {
+		c.main["availableModels"] = allow
+		if c.managed {
+			c.main["enforceAvailableModels"] = true
+			// By default "claude-opus-5" also allows claude-opus-5-5.
+			c.main["availableModelsMatch"] = "exact"
+		}
+		c.wrote("models.allow", m.Enforcement)
+	}
+	if c.managed {
+		if deny := usable("models.deny", m.Deny); len(deny) > 0 {
+			c.main["deniedModels"] = deny
+			c.wrote("models.deny", m.Enforcement)
+			c.warnBlocked(m.Allow, deny)
+		}
+	}
+	if m.Default != "" {
+		c.main["model"] = m.Default
+		c.wrote("models.default", m.Enforcement)
+	}
+}
+
+// warnBlocked warns about each allowed model of which a denied one is the
+// start. It looks up the starts of a name, because both lists can be long.
+func (c *compiler) warnBlocked(allow, deny []string) {
+	denied := map[string]bool{}
+	for _, d := range deny {
+		denied[d] = true
+	}
+	for _, a := range allow {
+		for i, r := range a {
+			if r == '-' && denied[a[:i]] {
+				c.out.Partial("models.deny", fmt.Sprintf("Claude Code reads %q as all its later minor versions too, which can block the allowed model %q.", a[:i], a))
+				break
+			}
+		}
+	}
+}
+
+func (c *compiler) clientVersion() {
+	v := c.policy.ClientVersion
+	if v == nil || !c.managed {
+		return
+	}
+	if v.Min != "" {
+		c.main["requiredMinimumVersion"] = v.Min
+		c.wrote("client_version.min", v.Enforcement)
+	}
+	if v.Max != "" {
+		c.main["requiredMaximumVersion"] = v.Max
+		c.wrote("client_version.max", v.Enforcement)
+	}
+}
+
+// hookEvents are Claude Code's names of the events.
+var hookEvents = map[string]string{
+	"session_start": "SessionStart", "session_end": "SessionEnd", "user_prompt": "UserPromptSubmit",
+	"pre_tool_use": "PreToolUse", "post_tool_use": "PostToolUse", "stop": "Stop",
+}
+
+// hooks writes to the machine: the client asks the user to approve hooks in
+// served settings.
+func (c *compiler) hooks() {
+	h := c.policy.Hooks
+	if h == nil {
+		return
+	}
+	for _, cmd := range h.Commands {
+		hook := settings{"type": "command", "command": cmd.Command}
+		if cmd.TimeoutSeconds > 0 {
+			hook["timeout"] = cmd.TimeoutSeconds
+		}
+		event := hookEvents[cmd.Event]
+		hooks := c.machine.object("hooks")
+		groups, _ := hooks[event].([]settings)
+		hooks[event] = append(groups, settings{"hooks": []settings{hook}})
+	}
+	if c.locks(h.Section) {
+		c.machine["allowManagedHooksOnly"] = true
+	} else if c.managed && len(h.Commands) > 0 {
+		c.out.Warn(emit.WarnAlwaysLocked, "hooks.commands", "The policy lets the user change this, but the user cannot turn these hooks off, only add their own.")
+	}
+	c.wrote("hooks.commands", h.Enforcement)
+}
+
+// telemetry writes to the machine: the client asks the user to approve an
+// endpoint in served settings, and takes the telemetry variables from one
+// source only.
+func (c *compiler) telemetry() {
+	t := c.policy.Telemetry
+	if t == nil {
+		return
+	}
+	c.wrote("telemetry.enabled", t.Enforcement)
+	if !t.Enabled {
+		c.machine.env("CLAUDE_CODE_ENABLE_TELEMETRY", "0")
+		const off = "It is left out, because the policy turns telemetry off."
+		if t.Endpoint != "" {
+			c.out.Partial("telemetry.endpoint", off)
+		}
+		if t.LogPrompts {
+			c.out.Partial("telemetry.log_prompts", off)
+		}
+		return
+	}
+	c.machine.env("CLAUDE_CODE_ENABLE_TELEMETRY", "1")
+	c.machine.env("OTEL_METRICS_EXPORTER", "otlp")
+	c.machine.env("OTEL_LOGS_EXPORTER", "otlp")
+	c.machine.env("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
+	if t.Endpoint != "" {
+		c.machine.env("OTEL_EXPORTER_OTLP_ENDPOINT", t.Endpoint)
+		c.wrote("telemetry.endpoint", t.Enforcement)
+	} else {
+		c.out.Warn(emit.WarnRequires, "telemetry.enabled", "The policy names no endpoint, so the data goes where the user's environment says.")
+	}
+	prompts := "0"
+	if t.LogPrompts {
+		prompts = "1"
+		c.wrote("telemetry.log_prompts", t.Enforcement)
+	}
+	c.machine.env("OTEL_LOG_USER_PROMPTS", prompts)
+}
+
+func (c *compiler) sandbox() {
+	s := c.policy.Sandbox
+	if s == nil {
+		return
+	}
+	const mode = "sandbox.mode"
+	on := s.Mode != agentpolicy.SandboxOff
+	c.wrote(mode, s.Enforcement)
+	if on {
+		box := c.main.object("sandbox")
+		box["enabled"] = true
+		if c.locks(s.Section) {
+			// By default, the client runs commands unsandboxed when the
+			// sandbox cannot start, and Claude may ask to leave it.
+			box["failIfUnavailable"] = true
+			box["allowUnsandboxedCommands"] = false
+			// The user can turn each of these on unless it is false here.
+			for _, loosens := range []string{"enableWeakerNestedSandbox", "enableWeakerNetworkIsolation", "allowAppleEvents", "allowNestedUserNamespaces", "allowNewRepositories"} {
+				box[loosens] = false
+			}
+			box.object("filesystem")["disabled"] = false
+			box.object("network")["allowAllUnixSockets"] = false
+			box.object("network")["allowLocalBinding"] = false
+			c.out.Warn(emit.WarnNotLockable, mode, "The policy locks this, but the user can still exclude commands from the sandbox (excludedCommands) and let it write to more paths.")
+			c.out.Warn(emit.WarnRequires, mode, "Claude Code then only starts where its sandbox works: not on native Windows, and on Linux and WSL2 only with bubblewrap and socat installed.")
+		} else if c.managed {
+			c.out.Warn(emit.WarnAlwaysLocked, mode, "The policy lets the user change this, but the user cannot turn off a sandbox that managed settings turn on.")
+		}
+		if s.Mode == agentpolicy.SandboxReadOnly {
+			c.out.Partial(mode, "Claude Code has no read-only sandbox: commands may still write to the workspace.")
+		}
+	} else if c.locks(s.Section) {
+		// Nothing is written: off is Claude Code's default.
+		c.out.Warn(emit.WarnNotLockable, mode, "The policy locks this, but the user can still turn the sandbox on.")
+	}
+
+	n := s.Network
+	if n == nil {
+		return
+	}
+	for _, l := range []struct {
+		field emit.Field
+		key   string
+		hosts []string
+	}{{"sandbox.network.allow", "allowedDomains", n.Allow}, {"sandbox.network.deny", "deniedDomains", n.Deny}} {
+		if l.hosts == nil {
+			continue
+		}
+		if !on {
+			c.out.Partial(l.field, "Network rules only concern sandboxed commands, and the sandbox is off.")
+			continue
+		}
+		network := c.main.object("sandbox").object("network")
+		network[l.key] = l.hosts
+		if l.key == "allowedDomains" && c.locks(s.Section) {
+			network["allowManagedDomainsOnly"] = true
+		}
+		if l.key == "deniedDomains" && c.locks(s.Section) && n.Allow == nil {
+			c.out.Warn(emit.WarnNotLockable, l.field, "The policy locks this, but a user can go around it with a proxy of their own, unless the policy also lists the allowed hosts.")
+		}
+		c.wrote(l.field, s.Enforcement)
+	}
+}
+
+func (c *compiler) headers() error {
+	h := c.policy.Headers
+	if h == nil {
+		return nil
+	}
+	if c.locks(h.Section) && !h.Hints && !h.Project && !h.AgentType {
+		c.out.Lock("headers")
+	}
+	if h.Hints && c.managed {
+		c.main.env("CLAUDE_CODE_GATEWAY_HINT_HEADERS", "1")
+		c.wrote("headers.hints", h.Enforcement)
+	}
+	if h.Project {
+		switch {
+		case c.in.Project == "":
+			c.out.Partial("headers.project", "These settings are not for one project, so the header is left out.")
+		case strings.ContainsFunc(c.in.Project, func(r rune) bool { return r < ' ' || r > '~' }):
+			return fmt.Errorf("project %q cannot be sent in a header", c.in.Project)
+		default:
+			c.customHeaders = append(c.customHeaders, headerProject+": "+c.in.Project)
+			c.wrote("headers.project", h.Enforcement)
+		}
+	}
+	if h.AgentType {
+		c.customHeaders = append(c.customHeaders, authidentity.HeaderAgentType+": "+AgentType)
+		c.wrote("headers.agent_type", h.Enforcement)
+	}
+	return nil
+}

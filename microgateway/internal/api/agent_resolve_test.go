@@ -177,10 +177,10 @@ func (g *endpointKeyGateway) ValidateAPIToken(string) (*services.TokenValidation
 // management service, so the App is never loaded.
 func TestPluginEndpoint_SuspendedAgentAppRefusedWithoutItsRow(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	reg := agentregistry.New([]*pb.AgentAppConfig{
+	reg := agentregistry.NewKnowing([]*pb.AgentAppConfig{
 		{AppId: 7301, Status: models.AgentStatusSuspended},
 		{AppId: 7302, Status: models.AgentStatusActive},
-	})
+	}, map[uint32]bool{7303: true})
 	serve := func(appID uint) (*httptest.ResponseRecorder, *endpointPluginManager) {
 		pm := &endpointPluginManager{route: &EndpointRouteInfo{PluginID: 33, PluginName: "my-ep", RequireAuth: true}}
 		router := gin.New()
@@ -204,4 +204,10 @@ func TestPluginEndpoint_SuspendedAgentAppRefusedWithoutItsRow(t *testing.T) {
 	rr, pm = serve(7302)
 	assert.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	assert.NotNil(t, pm.got, "an active agent App is served")
+
+	// .299: an agent this gateway has no entry for cannot be checked.
+	rr, pm = serve(7303)
+	assert.Equal(t, http.StatusServiceUnavailable, rr.Code)
+	assert.NotEmpty(t, rr.Header().Get("Retry-After"))
+	assert.Nil(t, pm.got, "the plugin is not called")
 }

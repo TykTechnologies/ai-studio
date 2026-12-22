@@ -56,7 +56,7 @@ func golden(t *testing.T, r *emit.Registry, dir string) {
 
 	got := map[string]string{}
 	for _, f := range res.Files {
-		got[filepath.ToSlash(filepath.Join("want", f.Name))] = string(f.Content)
+		got[filepath.ToSlash(filepath.Join("want", f.Name))] = f.Content
 	}
 	var warnings bytes.Buffer
 	enc := json.NewEncoder(&warnings)
