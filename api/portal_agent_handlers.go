@@ -218,17 +218,8 @@ func (a *API) portalAgentViews(c *gin.Context, user *models.User, apps []models.
 			v.ProjectID = app.ProjectID
 			v.ProjectName = names[*app.ProjectID]
 		}
-		// The projects the agent is in: the one that owns it, and those it
-		// is an agent member of. Their Leads manage it, while their
-		// membership is active (projectIDs).
-		in := memberOf[app.ID]
-		if app.OwnerType == models.AppOwnerProject && app.ProjectID != nil {
-			in = append(in, *app.ProjectID)
-		}
-		for _, pid := range in {
-			if visible[pid] && authz.ProjectRoleSatisfies(authz.ProjectRoleOf(c, pid), authz.ProjectLead) {
-				v.CanManage = true
-			}
+		if !v.CanManage {
+			v.CanManage = portalAgentLedBy(c, app, memberOf[app.ID], visible)
 		}
 		if t, ok := lastSeen[app.ID]; ok {
 			t := t
@@ -241,6 +232,22 @@ func (a *API) portalAgentViews(c *gin.Context, user *models.User, apps []models.
 		out = append(out, v)
 	}
 	return out, spendTracked, nil
+}
+
+// portalAgentLedBy reports whether the caller leads a project the agent is
+// in: the one that owns it, and those it is an agent member of (memberOf).
+// Their Leads manage it, while their membership is active (projectIDs).
+func portalAgentLedBy(c *gin.Context, app *models.App, memberOf []uint, visible map[uint]bool) bool {
+	in := append([]uint(nil), memberOf...)
+	if app.OwnerType == models.AppOwnerProject && app.ProjectID != nil {
+		in = append(in, *app.ProjectID)
+	}
+	for _, pid := range in {
+		if visible[pid] && authz.ProjectRoleSatisfies(authz.ProjectRoleOf(c, pid), authz.ProjectLead) {
+			return true
+		}
+	}
+	return false
 }
 
 // @Summary My agents
@@ -330,21 +337,9 @@ func (a *API) getMyAgent(c *gin.Context) {
 		simpleError(c, http.StatusNotFound, "Not Found", "No such agent is visible to you")
 		return
 	}
-	app := apps[0]
-	views, spendTracked, err := a.portalAgentViews(c, user, apps, vis)
-	if err != nil {
-		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading the agent's usage failed")
+	v, spendTracked, ok := a.portalAgentDetail(c, user, apps[0], vis)
+	if !ok {
 		return
-	}
-	bs, err := models.ListAppBindings(a.service.DB, app.ID)
-	if err != nil {
-		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading the agent's bindings failed")
-		return
-	}
-	v := views[0]
-	v.Bindings = make([]AppBindingOutput, 0, len(bs))
-	for _, b := range bs {
-		v.Bindings = append(v.Bindings, bindingOutput(b))
 	}
 	c.JSON(http.StatusOK, PortalAgentBody{Data: v, SpendTracked: spendTracked})
 }

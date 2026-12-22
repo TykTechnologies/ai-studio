@@ -661,6 +661,12 @@ func (a *API) setupRoutes() error {
 	// agents, never another user's (portal_agent_handlers.go).
 	authed.GET("/agent-identities", a.listMyAgents)
 	authed.GET("/agent-identities/:id", a.getMyAgent)
+	// ... registered here (znqr.70), awaiting an administrator, and
+	// suspended or resumed by their owner or their project's Lead.
+	authed.POST("/agent-identities", a.registerMyAgent)
+	authed.POST("/agent-identities/:id/suspend", a.suspendMyAgent)
+	authed.POST("/agent-identities/:id/resume", a.resumeMyAgent)
+	authed.GET("/agent-identity-issuers", a.listMyAgentIssuers)
 	authed.GET("/apps", a.getUserApps)
 	authed.GET("/apps/usage-summary", a.getUserAppsUsageSummary)
 	authed.POST("/apps", a.createUserApp)

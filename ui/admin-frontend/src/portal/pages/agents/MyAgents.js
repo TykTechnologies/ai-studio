@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import {
   Alert,
   Box,
+  Button,
   Chip,
   CircularProgress,
   Container,
@@ -25,6 +26,7 @@ import {
   spendText,
 } from "../../services/myAgentsService";
 import { listMyProjects } from "../../services/projectsPortalService";
+import RegisterAgentDialog from "./RegisterAgentDialog";
 
 // My agents (znqr.69, TAS-132): the agents the user owns and their projects'
 // agents, with spend against allocation and last seen. Filters and paging
@@ -58,6 +60,9 @@ const MyAgents = () => {
   // The agent type filter is typed: any type, not only those loaded so far.
   const [typeText, setTypeText] = useState("");
   const [error, setError] = useState(null);
+  const [registering, setRegistering] = useState(false);
+  // Bumped after a registration, to load the list again.
+  const [reload, setReload] = useState(0);
 
   // The user's projects (Enterprise; none otherwise), for the project filter.
   useEffect(() => {
@@ -104,7 +109,7 @@ const MyAgents = () => {
     return () => {
       live = false;
     };
-  }, [filters, page]);
+  }, [filters, page, reload]);
 
   const setFilter = (key) => (value) => {
     setPage(1);
@@ -122,9 +127,12 @@ const MyAgents = () => {
 
   return (
     <Container maxWidth="lg" sx={{ py: 3 }}>
-      <Typography variant="h4" gutterBottom>
-        Agents
-      </Typography>
+      <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", mb: 1 }}>
+        <Typography variant="h4">Agents</Typography>
+        <Button variant="contained" onClick={() => setRegistering(true)} data-testid="register-agent">
+          Register an agent
+        </Button>
+      </Box>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
         The agents you own and the agents of your projects. You manage your own agents and, as a Project Lead, your
         project's agents; the others are shown read-only.
@@ -212,6 +220,11 @@ const MyAgents = () => {
           )}
         </>
       )}
+      <RegisterAgentDialog
+        open={registering}
+        onClose={() => setRegistering(false)}
+        onRegistered={() => setReload((n) => n + 1)}
+      />
     </Container>
   );
 };

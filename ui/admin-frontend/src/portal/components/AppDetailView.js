@@ -775,24 +775,30 @@ const AppDetailView = () => {
             <FieldLabel>Secret:</FieldLabel>
           </Grid>
           <Grid item xs={9}>
-            <Box display="flex" alignItems="center">
-              <FieldValue>
-                {showSecret
-                  ? app.attributes.credential.secret
-                  : "••••••••••••••••"}
-              </FieldValue>
-              <IconButton onClick={toggleSecretVisibility} size="small">
-                {showSecret ? <VisibilityOffIcon /> : <VisibilityIcon />}
-              </IconButton>
-              <IconButton
-                onClick={() =>
-                  copyToClipboard(app.attributes.credential.secret)
-                }
-                size="small"
-              >
-                <ContentCopyIcon />
-              </IconButton>
-            </Box>
+            {/* An agent's key is shown once, when it is registered, and the
+                API never returns it again (znqr.70). */}
+            {!app.attributes.credential.secret ? (
+              <FieldValue>Shown once, when the agent was registered</FieldValue>
+            ) : (
+              <Box display="flex" alignItems="center">
+                <FieldValue>
+                  {showSecret
+                    ? app.attributes.credential.secret
+                    : "••••••••••••••••"}
+                </FieldValue>
+                <IconButton onClick={toggleSecretVisibility} size="small">
+                  {showSecret ? <VisibilityOffIcon /> : <VisibilityIcon />}
+                </IconButton>
+                <IconButton
+                  onClick={() =>
+                    copyToClipboard(app.attributes.credential.secret)
+                  }
+                  size="small"
+                >
+                  <ContentCopyIcon />
+                </IconButton>
+              </Box>
+            )}
           </Grid>
         </Grid>
 

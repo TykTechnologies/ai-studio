@@ -22,7 +22,9 @@ import {
   getMyAgent,
   lastSeenText,
   ownerText,
+  resumeMyAgent,
   spendText,
+  suspendMyAgent,
 } from "../../services/myAgentsService";
 
 // One of my agents (znqr.69): owner, project, type, assurance, status, spend
@@ -46,6 +48,8 @@ const MyAgentDetail = () => {
   const [body, setBody] = useState(null);
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState(null);
+  const [changing, setChanging] = useState(false);
+  const [actionError, setActionError] = useState(null);
 
   useEffect(() => {
     let live = true;
@@ -91,6 +95,20 @@ const MyAgentDetail = () => {
   }
   const agent = body.data;
   const bindings = agent.bindings || [];
+  const awaitingApproval = bindings.some((b) => b.approval_status === "pending");
+
+  // Suspend or resume (znqr.70): the owner, or the project's Lead.
+  const changeStatus = async (suspend) => {
+    setChanging(true);
+    setActionError(null);
+    try {
+      setBody(await (suspend ? suspendMyAgent(agent.id) : resumeMyAgent(agent.id)));
+    } catch (e) {
+      setActionError(errorText(e, suspend ? "Could not suspend the agent" : "Could not resume the agent"));
+    } finally {
+      setChanging(false);
+    }
+  };
 
   return (
     <Container maxWidth="lg" sx={{ py: 3 }}>
@@ -99,16 +117,51 @@ const MyAgentDetail = () => {
         <Typography variant="h4">{agent.name}</Typography>
         <MyAgentStatusChip status={agent.agent_status} />
         {!agent.can_manage && <Chip size="small" label="Read-only" />}
+        {agent.can_manage && agent.agent_status === "active" && (
+          <Button
+            size="small"
+            variant="outlined"
+            color="warning"
+            disabled={changing}
+            onClick={() => changeStatus(true)}
+            data-testid="my-agent-suspend"
+          >
+            Suspend
+          </Button>
+        )}
+        {agent.can_manage && agent.agent_status === "suspended" && (
+          <Button
+            size="small"
+            variant="outlined"
+            disabled={changing}
+            onClick={() => changeStatus(false)}
+            data-testid="my-agent-resume"
+          >
+            Resume
+          </Button>
+        )}
       </Box>
+      {actionError && (
+        <Alert severity="error" sx={{ mb: 2 }} onClose={() => setActionError(null)}>
+          {actionError}
+        </Alert>
+      )}
       {agent.description && (
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
           {agent.description}
         </Typography>
       )}
-      {!agent.key_active && agent.agent_status === "active" && (
-        <Alert severity="info" sx={{ mb: 2 }}>
-          This agent's key is switched off, so its calls are refused.
+      {awaitingApproval ? (
+        <Alert severity="info" sx={{ mb: 2 }} data-testid="my-agent-awaiting">
+          This agent awaits an administrator's approval, so its calls are refused.
         </Alert>
+      ) : (
+        !agent.key_active &&
+        agent.agent_status === "active" && (
+          <Alert severity="info" sx={{ mb: 2 }}>
+            This agent's key is switched off, so its calls are refused.
+          </Alert>
+        )
       )}
       <Grid container spacing={2} sx={{ mb: 3 }}>
         <Field label="Owner" testId="my-agent-owner">

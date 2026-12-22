@@ -118,7 +118,7 @@ func TestAgentApps_Bindings(t *testing.T) {
 	// enterprise checks; this one refuses it in either edition.
 	for _, ent := range []bool{false, true} {
 		EnterpriseBindingsAvailable = func() bool { return ent }
-		_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingTokenClient, IssuerID: 1, ClientID: "c"}, user.ID)
+		_, err = s.CreateAppBinding(app.ID, models.AppTokenBinding{Kind: models.AppBindingTokenClient, IssuerID: 1, TenantID: "t", ClientID: "c"}, user.ID)
 		assert.ErrorIs(t, err, models.ErrInvalidBinding)
 		assert.Contains(t, err.Error(), "PUT /apps/{id}/token-binding")
 	}

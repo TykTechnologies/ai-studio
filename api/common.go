@@ -554,6 +554,16 @@ func (a *API) createUserApp(c *gin.Context) {
 	c.JSON(http.StatusCreated, response)
 }
 
+// portalAppSecret is the key secret the portal shows an App's owner: none
+// for an agent, whose key is shown once, when it is registered (znqr.70),
+// and never again.
+func portalAppSecret(app *models.App, credential *models.Credential) string {
+	if app.IsAgent() {
+		return ""
+	}
+	return credential.Secret
+}
+
 // Helper functions to check if a data source or LLM is in the accessible list
 func containsDataSource(dataSources []models.Datasource, id uint) bool {
 	for _, ds := range dataSources {
@@ -862,7 +872,7 @@ func (a *API) getUserAppDetails(c *gin.Context) {
 			}(),
 			Credential: CredentialDetail{
 				KeyID:  credential.KeyID,
-				Secret: credential.Secret,
+				Secret: portalAppSecret(app, credential),
 				Active: credential.Active,
 			},
 			MonthlyBudget:   app.MonthlyBudget,

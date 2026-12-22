@@ -9,7 +9,7 @@ import { agent, usage } from "./fixtures";
 
 jest.mock("../../../admin/utils/pubClient", () => ({
   __esModule: true,
-  default: { get: jest.fn() },
+  default: { get: jest.fn(), post: jest.fn() },
 }));
 const mockNavigate = jest.fn();
 jest.mock("react-router-dom", () => ({
@@ -116,5 +116,63 @@ describe("MyAgentDetail", () => {
     pubClient.get.mockRejectedValue({ response: { status: 500, data: { errors: [{ detail: "reading the agent failed" }] } } });
     renderAt();
     expect(await screen.findByText("reading the agent failed")).toBeInTheDocument();
+  });
+
+  describe("suspend and resume (znqr.70)", () => {
+    it("lets the owner suspend an active agent, then resume it", async () => {
+      answer({ data: agent(2, { name: "release-bot" }), spend_tracked: true });
+      pubClient.post.mockImplementation((url) =>
+        Promise.resolve({
+          data: {
+            data: agent(2, { name: "release-bot", agent_status: url.endsWith("/suspend") ? "suspended" : "active" }),
+            spend_tracked: true,
+          },
+        })
+      );
+      renderAt();
+      fireEvent.click(await screen.findByTestId("my-agent-suspend"));
+      expect(await screen.findByTestId("my-agent-resume")).toBeInTheDocument();
+      expect(pubClient.post).toHaveBeenLastCalledWith("/common/agent-identities/2/suspend");
+      expect(screen.queryByTestId("my-agent-suspend")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByTestId("my-agent-resume"));
+      expect(await screen.findByTestId("my-agent-suspend")).toBeInTheDocument();
+      expect(pubClient.post).toHaveBeenLastCalledWith("/common/agent-identities/2/resume");
+    });
+
+    it("offers nothing on a read-only or revoked agent", async () => {
+      answer({ data: projectAgent, spend_tracked: true });
+      const { unmount } = renderAt();
+      await screen.findByText("Apollo: triage bot");
+      expect(screen.queryByTestId("my-agent-suspend")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("my-agent-resume")).not.toBeInTheDocument();
+      unmount();
+
+      answer({ data: agent(2, { name: "gone", agent_status: "revoked" }), spend_tracked: true });
+      renderAt();
+      await screen.findByText("gone");
+      expect(screen.queryByTestId("my-agent-suspend")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("my-agent-resume")).not.toBeInTheDocument();
+    });
+
+    it("shows why a change was refused", async () => {
+      answer({ data: agent(2, { name: "release-bot" }), spend_tracked: true });
+      pubClient.post.mockRejectedValue({ response: { status: 409, data: { errors: [{ detail: "the agent awaits approval" }] } } });
+      renderAt();
+      fireEvent.click(await screen.findByTestId("my-agent-suspend"));
+      expect(await screen.findByText("the agent awaits approval")).toBeInTheDocument();
+    });
+
+    it("says an agent with a pending identity awaits approval", async () => {
+      answer({
+        data: agent(2, {
+          name: "new-bot",
+          key_active: false,
+          bindings: [{ id: 9, kind: "token_client", issuer_id: 1, tenant_id: "t", value: "c", approval_status: "pending" }],
+        }),
+        spend_tracked: true,
+      });
+      renderAt();
+      expect(await screen.findByTestId("my-agent-awaiting")).toBeInTheDocument();
+    });
   });
 });

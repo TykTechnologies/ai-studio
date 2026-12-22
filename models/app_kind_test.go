@@ -111,7 +111,11 @@ func TestAppBindings_Uniqueness(t *testing.T) {
 		assert.Equal(t, AgentStatusActive, a.AgentStatus)
 
 		bind := func(app uint, kind string, issuer uint, value string) error {
-			return CreateAppBinding(db, &AppTokenBinding{AppID: app, Kind: kind, IssuerID: issuer, ClientID: value})
+			b := &AppTokenBinding{AppID: app, Kind: kind, IssuerID: issuer, ClientID: value}
+			if kind == AppBindingTokenClient {
+				b.TenantID = "tenant"
+			}
+			return CreateAppBinding(db, b)
 		}
 		require.NoError(t, bind(a.ID, AppBindingTokenClient, 1, "client-1"))
 		require.NoError(t, bind(a.ID, AppBindingTokenSubject, 1, "client-1"), "the same value under another kind is another identity")
@@ -147,8 +151,11 @@ func TestAppBindings_Validation(t *testing.T) {
 		b    AppTokenBinding
 		ok   bool
 	}{
-		{"token client", AppTokenBinding{Kind: AppBindingTokenClient, IssuerID: 1, ClientID: "c"}, true},
-		{"token client without issuer", AppTokenBinding{Kind: AppBindingTokenClient, ClientID: "c"}, false},
+		{"token client", AppTokenBinding{Kind: AppBindingTokenClient, IssuerID: 1, TenantID: "t", ClientID: "c"}, true},
+		{"token client without issuer", AppTokenBinding{Kind: AppBindingTokenClient, TenantID: "t", ClientID: "c"}, false},
+		{"token client without tenant", AppTokenBinding{Kind: AppBindingTokenClient, IssuerID: 1, ClientID: "c"}, false},
+		{"token client with a blank tenant", AppTokenBinding{Kind: AppBindingTokenClient, IssuerID: 1, TenantID: "  ", ClientID: "c"}, false},
+		{"token subject needs no tenant", AppTokenBinding{Kind: AppBindingTokenSubject, IssuerID: 1, ClientID: "s"}, true},
 		{"key", AppTokenBinding{Kind: AppBindingKey, ClientID: "12"}, true},
 		{"key not an id", AppTokenBinding{Kind: AppBindingKey, ClientID: "sk-abc"}, false},
 		{"key with issuer", AppTokenBinding{Kind: AppBindingKey, IssuerID: 1, ClientID: "12"}, false},

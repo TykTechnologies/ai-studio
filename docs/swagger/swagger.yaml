@@ -4256,6 +4256,45 @@ definitions:
       spend_tracked:
         type: boolean
     type: object
+  api.PortalAgentIssuer:
+    properties:
+      id:
+        type: integer
+      name:
+        type: string
+    type: object
+  api.PortalAgentIssuersBody:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/api.PortalAgentIssuer'
+        type: array
+    type: object
+  api.PortalAgentKey:
+    properties:
+      key_id:
+        type: string
+      secret:
+        type: string
+    type: object
+  api.PortalAgentRegisteredBody:
+    properties:
+      awaiting_approval:
+        description: |-
+          AwaitingApproval: the agent serves nothing until an administrator
+          approves it.
+        type: boolean
+      data:
+        $ref: '#/definitions/api.PortalAgent'
+      key:
+        allOf:
+        - $ref: '#/definitions/api.PortalAgentKey'
+        description: |-
+          Key is the generated key of an agent registered with one: shown
+          once, here; nothing returns it again.
+      spend_tracked:
+        type: boolean
+    type: object
   api.PortalAgentsBody:
     properties:
       data:
@@ -11068,6 +11107,41 @@ definitions:
         items:
           type: string
         type: array
+    type: object
+  services.PortalAgentIdentity:
+    properties:
+      client_id:
+        type: string
+      issuer_id:
+        description: IssuerID, TenantID and ClientID name an IdP client (idp_client).
+        type: integer
+      kind:
+        description: Kind is key, idp_client or spiffe.
+        type: string
+      spiffe_id:
+        description: SPIFFEID is a workload's SPIFFE ID (spiffe).
+        type: string
+      tenant_id:
+        type: string
+    type: object
+  services.PortalAgentRegistration:
+    properties:
+      agent_type:
+        type: string
+      description:
+        type: string
+      identity:
+        $ref: '#/definitions/services.PortalAgentIdentity'
+      min_assurance:
+        type: string
+      name:
+        type: string
+      project_id:
+        description: |-
+          ProjectID makes the agent a member of that project, which the caller
+          leads (the API checks it); nil registers a standalone agent the
+          caller owns.
+        type: integer
     type: object
   services.UpgradeDiff:
     properties:
@@ -18064,6 +18138,63 @@ paths:
       summary: My agents
       tags:
       - portal
+    post:
+      consumes:
+      - application/json
+      description: 'Registers an agent the caller owns (no project_id) or, in Enterprise,
+        an agent member of a project the caller leads (project_id; a Project Lead
+        in force, else 403). Its identity is a generated key (identity.kind key: the
+        key is in this response once and never returned again) or, in Enterprise,
+        an identity provider client (idp_client: issuer_id, tenant_id, client_id;
+        409 when the client is bound to any App). The agent serves nothing until an
+        administrator approves it: a key agent''s key is switched on, an identity
+        provider client is approved in the token approvals. Not available yet (400):
+        a SPIFFE ID, and a key for a project''s agent. A standalone agent has no LLMs,
+        tools or datasources until an administrator grants them; a project''s agent
+        has the project''s.'
+      parameters:
+      - description: Agent
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/services.PortalAgentRegistration'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.PortalAgentRegisteredBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Register an agent
+      tags:
+      - portal
   /common/agent-identities/{id}:
     get:
       description: 'An agent the caller can see (as GET /common/agent-identities lists
@@ -18101,6 +18232,110 @@ paths:
       security:
       - BearerAuth: []
       summary: One of my agents
+      tags:
+      - portal
+  /common/agent-identities/{id}/resume:
+    post:
+      description: Reactivates a suspended agent the caller owns, or one in a project
+        the caller leads; a key an administrator switched off stays off. 403 for an
+        agent the caller only sees; 404 for one they do not; 409 for a revoked agent
+        or one awaiting approval.
+      parameters:
+      - description: Agent App ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.PortalAgentBody'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Resume one of my agents
+      tags:
+      - portal
+  /common/agent-identities/{id}/suspend:
+    post:
+      description: 'Suspends an agent the caller owns, or one in a project the caller
+        leads: its status becomes suspended and its key stops working. An agent member
+        is suspended through its membership. 403 for an agent the caller only sees;
+        404 for one they do not; 409 for a revoked agent or one awaiting approval.'
+      parameters:
+      - description: Agent App ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.PortalAgentBody'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Suspend one of my agents
+      tags:
+      - portal
+  /common/agent-identity-issuers:
+    get:
+      description: 'The enabled token issuers an agent can be registered with (identity.kind
+        idp_client): id and name only. Empty in Community Edition.'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.PortalAgentIssuersBody'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Identity providers for registering an agent
       tags:
       - portal
   /common/apps:

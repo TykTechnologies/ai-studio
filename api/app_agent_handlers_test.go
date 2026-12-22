@@ -128,7 +128,7 @@ func TestAgentAppsAPI(t *testing.T) {
 	}
 	// The token client is set with PUT token-binding, which runs the
 	// enterprise checks; this route refuses it in either edition.
-	code, body = as(admin, "POST", path+"/bindings", map[string]any{"kind": "token_client", "issuer_id": 1, "value": "client-1"})
+	code, body = as(admin, "POST", path+"/bindings", map[string]any{"kind": "token_client", "issuer_id": 1, "tenant_id": "tenant-1", "value": "client-1"})
 	assert.Equal(t, http.StatusBadRequest, code, string(body))
 	assert.Contains(t, string(body), "PUT /apps/{id}/token-binding")
 	code, body = as(admin, "GET", path+"/bindings", nil)

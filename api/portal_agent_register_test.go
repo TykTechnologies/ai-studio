@@ -1,0 +1,552 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"testing"
+
+	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
+	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// pendingAgentsSpy adds the pending agent members and agent member updates
+// to agentProjectsSpy, standing in for the Enterprise projects service:
+// it records who added what, and makes the member App the way the
+// Enterprise service does (owned by the project, key off for approval).
+type pendingAgentsSpy struct {
+	*agentProjectsSpy
+	f        *myAgentsFixture
+	added    []uint // actor ids
+	rejected []uint // App ids
+	updated  []string
+}
+
+var (
+	_ projects.PendingAgentMembers = (*pendingAgentsSpy)(nil)
+	_ projects.AgentMembers        = (*pendingAgentsSpy)(nil)
+)
+
+func (s *pendingAgentsSpy) AddPendingAgentMember(_ context.Context, actor *models.User, projectID uint, in projects.AgentMemberInput) (*projects.AgentMember, error) {
+	s.added = append(s.added, actor.ID)
+	db := s.f.a.service.DB
+	pid := projectID
+	app := &models.App{Name: in.Name, UserID: actor.ID, Kind: models.AppKindAgent, OwnerType: models.AppOwnerProject,
+		ManagedByProject: true, ProjectID: &pid, AgentType: in.AgentType, MinAssurance: in.MinAssurance,
+		AgentStatus: models.AgentStatusSuspended}
+	if err := app.Create(db); err != nil {
+		return nil, err
+	}
+	if err := db.Model(&models.Credential{}).Where("id = ?", app.CredentialID).
+		Update("suspended_reason", models.CredentialSuspendedPendingApproval).Error; err != nil {
+		return nil, err
+	}
+	m := models.ProjectMember{ProjectID: projectID, Kind: models.ProjectMemberKindAgent, Status: models.ProjectMemberPending, AppID: &app.ID}
+	if err := db.Create(&m).Error; err != nil {
+		return nil, err
+	}
+	return &projects.AgentMember{ProjectMember: m, Name: app.Name}, nil
+}
+
+func (s *pendingAgentsSpy) PendingAgentApp(_ context.Context, appID uint) (bool, error) {
+	var n int64
+	err := s.f.a.service.DB.Model(&models.ProjectMember{}).
+		Where("kind = ? AND app_id = ? AND status = ?", models.ProjectMemberKindAgent, appID, models.ProjectMemberPending).Count(&n).Error
+	return n > 0, err
+}
+
+func (s *pendingAgentsSpy) ApprovePendingAgentMember(context.Context, uint) error {
+	return fmt.Errorf("not in this test")
+}
+
+func (s *pendingAgentsSpy) RejectPendingAgentMember(_ context.Context, appID uint) error {
+	s.rejected = append(s.rejected, appID)
+	return s.f.a.service.DB.Model(&models.ProjectMember{}).Where("app_id = ?", appID).
+		Update("status", models.ProjectMemberRemoved).Error
+}
+
+func (s *pendingAgentsSpy) ListAgentMembers(context.Context, *models.User, uint) ([]projects.AgentMember, error) {
+	return nil, nil
+}
+
+func (s *pendingAgentsSpy) AddAgentMember(context.Context, *models.User, uint, projects.AgentMemberInput) (*projects.AgentMember, error) {
+	return nil, fmt.Errorf("not in this test")
+}
+
+func (s *pendingAgentsSpy) UpdateAgentMember(_ context.Context, actor *models.User, projectID, appID uint, in projects.MemberUpdate) (*projects.AgentMember, error) {
+	s.updated = append(s.updated, fmt.Sprintf("%d:%d:%d:%s", actor.ID, projectID, appID, *in.Status))
+	return &projects.AgentMember{}, nil
+}
+
+func (s *pendingAgentsSpy) RemoveAgentMember(context.Context, *models.User, uint, uint) error {
+	return fmt.Errorf("not in this test")
+}
+
+// RequireProject: the fixture's projects do not require one (activating
+// an App asks).
+func (s *agentProjectsSpy) RequireProject() bool { return false }
+
+// issuersOnly reads issuers from the database, as the Enterprise token auth
+// service's GetIssuer does, for a Community build of these tests.
+type issuersOnly struct {
+	tokenauth.Service
+	db *gorm.DB
+}
+
+func (s issuersOnly) GetIssuer(id uint) (*models.TokenIssuer, error) {
+	var i models.TokenIssuer
+	if err := s.db.First(&i, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, tokenauth.ErrNotFound
+		}
+		return nil, err
+	}
+	return &i, nil
+}
+
+// withPendingAgents swaps the fixture's projects service for one with
+// pending agent members.
+func (f *myAgentsFixture) withPendingAgents() *pendingAgentsSpy {
+	spy := &pendingAgentsSpy{agentProjectsSpy: f.spy, f: f}
+	f.a.service.Projects = spy
+	return spy
+}
+
+func (f *myAgentsFixture) register(t *testing.T, user *models.User, body map[string]interface{}) (int, PortalAgentRegisteredBody, string) {
+	t.Helper()
+	w := apitest.PerformAuthRequest(f.a.router, "POST", "/common/agent-identities", body, user.APIKey)
+	var out PortalAgentRegisteredBody
+	if w.Code == http.StatusCreated {
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out), w.Body.String())
+	}
+	return w.Code, out, w.Body.String()
+}
+
+func (f *myAgentsFixture) setStatus(t *testing.T, user *models.User, id uint, verb string) (int, PortalAgentBody, string) {
+	t.Helper()
+	w := apitest.PerformAuthRequest(f.a.router, "POST", fmt.Sprintf("/common/agent-identities/%d/%s", id, verb), nil, user.APIKey)
+	var out PortalAgentBody
+	if w.Code == http.StatusOK {
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out), w.Body.String())
+	}
+	return w.Code, out, w.Body.String()
+}
+
+func (f *myAgentsFixture) appCount(t *testing.T) int64 {
+	t.Helper()
+	var n int64
+	require.NoError(t, f.a.service.DB.Model(&models.App{}).Count(&n).Error)
+	return n
+}
+
+// takeClientOnWrite binds the client to another App (Zeus's agent) just
+// before the next token binding is written for it, as a registration on
+// another replica would; the flag reports that it ran.
+func (f *myAgentsFixture) takeClientOnWrite(t *testing.T, issuerID uint, client string) *bool {
+	t.Helper()
+	ran := new(bool)
+	name := "test:take-client-" + client
+	require.NoError(t, f.a.service.DB.Callback().Create().Before("gorm:create").Register(name, func(tx *gorm.DB) {
+		b, ok := tx.Statement.Dest.(*models.AppTokenBinding)
+		if !ok || *ran || b.ClientID != client || b.AppID == f.zeusAgent.ID {
+			return
+		}
+		*ran = true
+		other := &models.AppTokenBinding{AppID: f.zeusAgent.ID, Kind: models.AppBindingTokenClient, IssuerID: issuerID,
+			TenantID: b.TenantID, ClientID: client, ApprovalStatus: models.TokenBindingApproved}
+		if err := tx.Session(&gorm.Session{NewDB: true}).Create(other).Error; err != nil {
+			t.Errorf("taking the client: %v", err)
+		}
+	}))
+	t.Cleanup(func() { _ = f.a.service.DB.Callback().Create().Remove(name) })
+	return ran
+}
+
+func keyAgent(name string) map[string]interface{} {
+	return map[string]interface{}{"name": name, "agent_type": "claude_code", "identity": map[string]interface{}{"kind": "key"}}
+}
+
+func idpAgent(name string, issuerID uint, client string, projectID *uint) map[string]interface{} {
+	body := map[string]interface{}{"name": name, "identity": map[string]interface{}{
+		"kind": "idp_client", "issuer_id": issuerID, "tenant_id": "tenant-1", "client_id": client}}
+	if projectID != nil {
+		body["project_id"] = *projectID
+	}
+	return body
+}
+
+// A standalone agent registered with a key: the key is in the registration
+// response, once; it is off until an administrator approves the agent, and
+// nothing the portal answers afterwards carries it.
+func TestRegisterMyAgent_KeyShownOnce(t *testing.T) {
+	f := newMyAgentsFixture(t)
+	code, reg, raw := f.register(t, f.alice, keyAgent("Alice's new agent"))
+	require.Equal(t, http.StatusCreated, code, raw)
+	require.NotNil(t, reg.Key)
+	require.NotEmpty(t, reg.Key.Secret)
+	assert.True(t, reg.AwaitingApproval)
+	assert.True(t, reg.Data.Mine)
+	assert.True(t, reg.Data.CanManage)
+	assert.Equal(t, models.AgentStatusActive, reg.Data.AgentStatus)
+
+	app, err := f.a.service.GetAppByID(reg.Data.ID)
+	require.NoError(t, err)
+	assert.True(t, app.IsAgent())
+	assert.Equal(t, f.alice.ID, app.UserID)
+	assert.Equal(t, models.AppOwnerUser, app.OwnerType)
+	assert.Nil(t, app.ProjectID)
+	assert.Equal(t, reg.Key.KeyID, app.Credential.KeyID)
+	assert.Equal(t, reg.Key.Secret, app.Credential.Secret)
+	assert.False(t, app.Credential.Active, "the key waits for an administrator")
+	assert.Empty(t, app.LLMs, "an administrator grants its assets")
+
+	secret := reg.Key.Secret
+	for _, path := range []string{
+		fmt.Sprintf("/common/agent-identities/%d", app.ID),
+		"/common/agent-identities",
+		fmt.Sprintf("/common/apps/%d", app.ID),
+		"/common/apps",
+	} {
+		w := apitest.PerformAuthRequest(f.a.router, "GET", path, nil, f.alice.APIKey)
+		require.Equal(t, http.StatusOK, w.Code, "%s: %s", path, w.Body.String())
+		assert.NotContains(t, w.Body.String(), secret, "%s returned the agent's key", path)
+	}
+	for _, verb := range []string{"suspend", "resume"} {
+		code, _, raw := f.setStatus(t, f.alice, app.ID, verb)
+		require.Equal(t, http.StatusOK, code, raw)
+		assert.NotContains(t, raw, secret, "%s returned the agent's key", verb)
+	}
+
+	t.Run("an App that is not an agent still shows its owner its key", func(t *testing.T) {
+		var cred models.Credential
+		require.NoError(t, f.a.service.DB.First(&cred, f.aliceApp.CredentialID).Error)
+		w := apitest.PerformAuthRequest(f.a.router, "GET", fmt.Sprintf("/common/apps/%d", f.aliceApp.ID), nil, f.alice.APIKey)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.Contains(t, w.Body.String(), cred.Secret)
+	})
+}
+
+// Suspending and resuming an agent awaiting approval never switches its
+// key on.
+func TestRegisterMyAgent_ResumeDoesNotApprove(t *testing.T) {
+	f := newMyAgentsFixture(t)
+	code, reg, raw := f.register(t, f.alice, keyAgent("Pending"))
+	require.Equal(t, http.StatusCreated, code, raw)
+	for _, verb := range []string{"suspend", "resume", "resume"} {
+		code, body, raw := f.setStatus(t, f.alice, reg.Data.ID, verb)
+		require.Equal(t, http.StatusOK, code, raw)
+		app, err := f.a.service.GetAppByID(reg.Data.ID)
+		require.NoError(t, err)
+		assert.False(t, app.Credential.Active, "after %s", verb)
+		if verb == "suspend" {
+			assert.Equal(t, models.AgentStatusSuspended, body.Data.AgentStatus)
+		} else {
+			assert.Equal(t, models.AgentStatusActive, body.Data.AgentStatus)
+		}
+	}
+}
+
+func TestRegisterMyAgent_Refusals(t *testing.T) {
+	f := newMyAgentsFixture(t)
+	before := f.appCount(t)
+
+	t.Run("not available yet: a SPIFFE ID", func(t *testing.T) {
+		for _, pid := range []*uint{nil, &f.apollo.ID} {
+			f.spy.roles[f.alice.ID] = map[uint]string{f.apollo.ID: authz.ProjectLead}
+			body := map[string]interface{}{"name": "w", "identity": map[string]interface{}{"kind": "spiffe", "spiffe_id": "spiffe://example.org/w"}}
+			if pid != nil {
+				body["project_id"] = *pid
+			}
+			code, _, raw := f.register(t, f.alice, body)
+			assert.Equal(t, http.StatusBadRequest, code, raw)
+			assert.Contains(t, raw, "not available yet")
+			assert.Contains(t, raw, "SPIFFE")
+		}
+		delete(f.spy.roles, f.alice.ID)
+	})
+
+	t.Run("not available yet: a key for a project's agent", func(t *testing.T) {
+		f.spy.roles[f.alice.ID] = map[uint]string{f.apollo.ID: authz.ProjectLead}
+		defer delete(f.spy.roles, f.alice.ID)
+		body := keyAgent("k")
+		body["project_id"] = f.apollo.ID
+		code, _, raw := f.register(t, f.alice, body)
+		assert.Equal(t, http.StatusBadRequest, code, raw)
+		assert.Contains(t, raw, "not available yet")
+	})
+
+	t.Run("a project the caller does not lead", func(t *testing.T) {
+		for name, roles := range map[string]map[uint]string{
+			"no role":                nil,
+			"Coordinator":            {f.apollo.ID: authz.ProjectCoordinator},
+			"another project's Lead": {f.zeus.ID: authz.ProjectLead},
+		} {
+			f.spy.roles[f.alice.ID] = roles
+			code, _, raw := f.register(t, f.alice, idpAgent("x", 1, "c-"+name, &f.apollo.ID))
+			assert.Equal(t, http.StatusForbidden, code, "%s: %s", name, raw)
+			assert.Contains(t, raw, "a project you lead", name)
+		}
+		delete(f.spy.roles, f.alice.ID)
+		// A project that does not exist is refused the same way.
+		missing := uint(999999)
+		code, _, raw := f.register(t, f.alice, idpAgent("x", 1, "c", &missing))
+		assert.Equal(t, http.StatusForbidden, code, raw)
+	})
+
+	t.Run("invalid fields", func(t *testing.T) {
+		for name, body := range map[string]map[string]interface{}{
+			"no name":        {"identity": map[string]interface{}{"kind": "key"}},
+			"unknown kind":   {"name": "n", "identity": map[string]interface{}{"kind": "password"}},
+			"no identity":    {"name": "n"},
+			"bad assurance":  {"name": "n", "min_assurance": "great", "identity": map[string]interface{}{"kind": "key"}},
+			"idp, no client": {"name": "n", "identity": map[string]interface{}{"kind": "idp_client", "issuer_id": 1, "tenant_id": "t"}},
+		} {
+			code, _, raw := f.register(t, f.alice, body)
+			assert.Equal(t, http.StatusBadRequest, code, "%s: %s", name, raw)
+		}
+	})
+
+	t.Run("Community Edition: no identity provider clients", func(t *testing.T) {
+		if services.EnterpriseBindingsAvailable() {
+			t.Skip("Enterprise build")
+		}
+		code, _, raw := f.register(t, f.alice, idpAgent("x", 1, "c", nil))
+		assert.Equal(t, http.StatusPaymentRequired, code, raw)
+		w := apitest.PerformAuthRequest(f.a.router, "GET", "/common/agent-identity-issuers", nil, f.alice.APIKey)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.JSONEq(t, `{"data":[]}`, w.Body.String())
+	})
+
+	assert.Equal(t, before, f.appCount(t), "a refused registration leaves no App")
+}
+
+// An identity provider client: the agent waits in the token approvals
+// (inactive, flagged, its binding pending), and a client bound to any App
+// is refused without naming it or leaving an App behind.
+func TestRegisterMyAgent_IdPClient(t *testing.T) {
+	defer func(prev func() bool) { services.EnterpriseBindingsAvailable = prev }(services.EnterpriseBindingsAvailable)
+	services.EnterpriseBindingsAvailable = func() bool { return true }
+	f := newMyAgentsFixture(t)
+	db := f.a.service.DB
+	if !tokenauth.IsEnterpriseAvailable() {
+		f.a.tokenAuth = issuersOnly{db: db}
+	}
+	iss := &models.TokenIssuer{Name: "IdP", Slug: "idp", IssuerURL: "https://idp.example.com", Enabled: true}
+	require.NoError(t, db.Create(iss).Error)
+
+	t.Run("standalone, awaiting approval", func(t *testing.T) {
+		code, reg, raw := f.register(t, f.alice, idpAgent("Alice's IdP agent", iss.ID, "alice-client", nil))
+		require.Equal(t, http.StatusCreated, code, raw)
+		assert.Nil(t, reg.Key, "no key is shown for an identity provider client")
+		assert.True(t, reg.AwaitingApproval)
+		require.Len(t, reg.Data.Bindings, 1)
+		assert.Equal(t, models.AppBindingTokenClient, reg.Data.Bindings[0].Kind)
+		assert.Equal(t, models.TokenBindingPending, reg.Data.Bindings[0].ApprovalStatus)
+
+		app, err := f.a.service.GetAppByID(reg.Data.ID)
+		require.NoError(t, err)
+		assert.False(t, app.IsActive)
+		assert.False(t, app.Credential.Active)
+		flags, _ := app.Metadata[services.AppGovernanceFlagsKey].(map[string]interface{})
+		assert.Contains(t, flags, services.TokenClientPendingApprovalFlag)
+
+		// The admins' approval makes it live.
+		_, err = f.a.service.ApproveTokenBinding(app.ID, 1)
+		require.NoError(t, err)
+		app, err = f.a.service.GetAppByID(app.ID)
+		require.NoError(t, err)
+		assert.True(t, app.IsActive)
+		assert.True(t, app.Credential.Active)
+	})
+
+	t.Run("a client already bound elsewhere", func(t *testing.T) {
+		require.NoError(t, models.CreateAppBinding(db, &models.AppTokenBinding{AppID: f.bobAgent.ID, Kind: models.AppBindingTokenClient,
+			IssuerID: iss.ID, TenantID: "tenant-1", ClientID: "bobs-client", ApprovalStatus: models.TokenBindingApproved}))
+		before := f.appCount(t)
+		code, _, raw := f.register(t, f.alice, idpAgent("Claim", iss.ID, "bobs-client", nil))
+		assert.Equal(t, http.StatusConflict, code, raw)
+		assert.NotContains(t, raw, f.bobAgent.Name)
+		assert.NotContains(t, raw, fmt.Sprint(f.bobAgent.ID))
+		// Alice's own pending client is taken too.
+		code, _, raw = f.register(t, f.alice, idpAgent("Again", iss.ID, "alice-client", nil))
+		assert.Equal(t, http.StatusConflict, code, raw)
+		assert.Equal(t, before, f.appCount(t), "no App is left behind")
+		var b models.AppTokenBinding
+		require.NoError(t, db.Where("client_id = ?", "bobs-client").First(&b).Error)
+		assert.Equal(t, f.bobAgent.ID, b.AppID, "the binding still names Bob's agent")
+	})
+
+	t.Run("a client taken between the check and the write", func(t *testing.T) {
+		before := f.appCount(t)
+		race := f.takeClientOnWrite(t, iss.ID, "racy")
+		code, _, raw := f.register(t, f.alice, idpAgent("Racy", iss.ID, "racy", nil))
+		assert.Equal(t, http.StatusConflict, code, raw)
+		require.True(t, *race, "the race ran")
+		assert.Equal(t, before, f.appCount(t), "the App is removed")
+	})
+
+	t.Run("the issuers a user can pick: enabled ones, id and name only", func(t *testing.T) {
+		off := &models.TokenIssuer{Name: "Off", Slug: "off", IssuerURL: "https://off.example.com"}
+		require.NoError(t, db.Create(off).Error)
+		w := apitest.PerformAuthRequest(f.a.router, "GET", "/common/agent-identity-issuers", nil, f.alice.APIKey)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.JSONEq(t, fmt.Sprintf(`{"data":[{"id":%d,"name":"IdP"}]}`, iss.ID), w.Body.String())
+	})
+
+	t.Run("an issuer that does not exist", func(t *testing.T) {
+		code, _, raw := f.register(t, f.alice, idpAgent("x", 424242, "c", nil))
+		assert.Equal(t, http.StatusBadRequest, code, raw)
+	})
+
+	t.Run("a disabled issuer, whatever the form offers", func(t *testing.T) {
+		off := &models.TokenIssuer{Name: "Disabled", Slug: "disabled", IssuerURL: "https://disabled.example.com"}
+		require.NoError(t, db.Create(off).Error)
+		require.NoError(t, db.Model(off).UpdateColumn("enabled", false).Error)
+		before := f.appCount(t)
+		for _, pid := range []*uint{nil, &f.apollo.ID} {
+			f.spy.roles[f.alice.ID] = map[uint]string{f.apollo.ID: authz.ProjectLead}
+			code, _, raw := f.register(t, f.alice, idpAgent("Off", off.ID, "off-client", pid))
+			assert.Equal(t, http.StatusBadRequest, code, raw)
+			assert.Contains(t, raw, "disabled")
+		}
+		delete(f.spy.roles, f.alice.ID)
+		assert.Equal(t, before, f.appCount(t), "nothing is created")
+	})
+
+	t.Run("in a project the caller leads: a pending agent member", func(t *testing.T) {
+		spy := f.withPendingAgents()
+		defer func() { f.a.service.Projects = f.spy }()
+		f.spy.roles[f.alice.ID] = map[uint]string{f.apollo.ID: authz.ProjectLead}
+		defer delete(f.spy.roles, f.alice.ID)
+
+		code, reg, raw := f.register(t, f.alice, idpAgent("Apollo: Alice's bot", iss.ID, "apollo-client", &f.apollo.ID))
+		require.Equal(t, http.StatusCreated, code, raw)
+		assert.Equal(t, []uint{f.alice.ID}, spy.added, "added by Alice")
+		assert.True(t, reg.AwaitingApproval)
+		assert.Nil(t, reg.Key)
+		assert.Equal(t, models.AppOwnerProject, reg.Data.OwnerType)
+		assert.True(t, reg.Data.CanManage, "its project's Lead manages it")
+		app, err := f.a.service.GetAppByID(reg.Data.ID)
+		require.NoError(t, err)
+		require.NotNil(t, app.ProjectID)
+		assert.Equal(t, f.apollo.ID, *app.ProjectID)
+		flags, _ := app.Metadata[services.AppGovernanceFlagsKey].(map[string]interface{})
+		assert.Contains(t, flags, services.TokenClientPendingApprovalFlag)
+		var b models.AppTokenBinding
+		require.NoError(t, db.Where("app_id = ? AND kind = ?", app.ID, models.AppBindingTokenClient).First(&b).Error)
+		assert.Equal(t, models.TokenBindingPending, b.ApprovalStatus)
+		assert.Empty(t, spy.rejected)
+
+		// A client taken after the check: the member is withdrawn.
+		race := f.takeClientOnWrite(t, iss.ID, "late")
+		code, _, raw = f.register(t, f.alice, idpAgent("Late", iss.ID, "late", &f.apollo.ID))
+		assert.Equal(t, http.StatusConflict, code, raw)
+		require.True(t, *race, "the race ran")
+		require.Len(t, spy.added, 2)
+		var late models.App
+		require.NoError(t, db.Where("name = ?", "Late").First(&late).Error)
+		assert.Equal(t, []uint{late.ID}, spy.rejected, "the half-made member is withdrawn")
+		lateApp, err := f.a.service.GetAppByID(late.ID)
+		require.NoError(t, err)
+		flags, _ = lateApp.Metadata[services.AppGovernanceFlagsKey].(map[string]interface{})
+		assert.NotContains(t, flags, services.TokenClientPendingApprovalFlag, "a withdrawn member is not listed for approval")
+		assert.False(t, lateApp.Credential.Active)
+	})
+}
+
+// The owner, or the agent's project's Lead, suspends and resumes it;
+// anyone else who sees it is refused, and one who does not gets a 404.
+func TestMyAgents_SuspendResume(t *testing.T) {
+	f := newMyAgentsFixture(t)
+
+	t.Run("the owner", func(t *testing.T) {
+		code, body, raw := f.setStatus(t, f.alice, f.aliceAgent.ID, "suspend")
+		require.Equal(t, http.StatusOK, code, raw)
+		assert.Equal(t, models.AgentStatusSuspended, body.Data.AgentStatus)
+		app, err := f.a.service.GetAppByID(f.aliceAgent.ID)
+		require.NoError(t, err)
+		assert.False(t, app.Credential.Active)
+		assert.Equal(t, models.CredentialSuspendedAgent, app.Credential.SuspendedReason)
+
+		code, body, raw = f.setStatus(t, f.alice, f.aliceAgent.ID, "resume")
+		require.Equal(t, http.StatusOK, code, raw)
+		assert.Equal(t, models.AgentStatusActive, body.Data.AgentStatus)
+		app, err = f.a.service.GetAppByID(f.aliceAgent.ID)
+		require.NoError(t, err)
+		assert.True(t, app.Credential.Active)
+	})
+
+	t.Run("another user's agent: not found", func(t *testing.T) {
+		for _, verb := range []string{"suspend", "resume"} {
+			code, _, raw := f.setStatus(t, f.alice, f.bobAgent.ID, verb)
+			assert.Equal(t, http.StatusNotFound, code, raw)
+		}
+		app, err := f.a.service.GetAppByID(f.bobAgent.ID)
+		require.NoError(t, err)
+		assert.Equal(t, models.AgentStatusActive, app.AgentStatus)
+	})
+
+	t.Run("an agent the caller only sees", func(t *testing.T) {
+		// Alice is a member of Apollo, not its Lead.
+		for _, app := range []*models.App{f.bobMember, f.apolloAgent} {
+			code, _, raw := f.setStatus(t, f.alice, app.ID, "suspend")
+			assert.Equal(t, http.StatusForbidden, code, "%s: %s", app.Name, raw)
+		}
+	})
+
+	t.Run("a revoked agent", func(t *testing.T) {
+		f.spy.roles[f.alice.ID] = map[uint]string{f.zeus.ID: authz.ProjectLead}
+		defer delete(f.spy.roles, f.alice.ID)
+		require.NoError(t, f.a.service.DB.Model(&models.App{}).Where("id = ?", f.alicePinned.ID).
+			UpdateColumn("agent_status", models.AgentStatusRevoked).Error)
+		code, _, raw := f.setStatus(t, f.alice, f.alicePinned.ID, "resume")
+		assert.Equal(t, http.StatusConflict, code, raw)
+	})
+
+	t.Run("a project's agent, by its Lead", func(t *testing.T) {
+		spy := f.withPendingAgents()
+		defer func() { f.a.service.Projects = f.spy }()
+		f.spy.roles[f.alice.ID] = map[uint]string{f.apollo.ID: authz.ProjectLead}
+		defer delete(f.spy.roles, f.alice.ID)
+
+		// An agent member goes through its membership, as its Lead.
+		code, _, raw := f.setStatus(t, f.alice, f.apolloAgent.ID, "resume")
+		require.Equal(t, http.StatusOK, code, raw)
+		code, _, raw = f.setStatus(t, f.alice, f.apolloAgent.ID, "suspend")
+		require.Equal(t, http.StatusOK, code, raw)
+		assert.Equal(t, []string{
+			fmt.Sprintf("%d:%d:%d:%s", f.alice.ID, f.apollo.ID, f.apolloAgent.ID, models.ProjectMemberActive),
+			fmt.Sprintf("%d:%d:%d:%s", f.alice.ID, f.apollo.ID, f.apolloAgent.ID, models.ProjectMemberSuspended),
+		}, spy.updated)
+
+		// Another user's agent only charged to the project is not shown to
+		// its Lead (znqr.69), so not managed either.
+		code, _, raw = f.setStatus(t, f.alice, f.bobPinned.ID, "suspend")
+		assert.Equal(t, http.StatusNotFound, code, raw)
+
+		// A user's agent that is an agent member of the project: its Lead.
+		code, body, raw := f.setStatus(t, f.alice, f.bobMember.ID, "suspend")
+		require.Equal(t, http.StatusOK, code, raw)
+		assert.Equal(t, models.AgentStatusSuspended, body.Data.AgentStatus)
+		code, _, raw = f.setStatus(t, f.alice, f.bobMember.ID, "resume")
+		require.Equal(t, http.StatusOK, code, raw)
+	})
+
+	t.Run("a Lead of another project manages nothing here", func(t *testing.T) {
+		f.withPendingAgents()
+		defer func() { f.a.service.Projects = f.spy }()
+		f.spy.roles[f.alice.ID] = map[uint]string{f.zeus.ID: authz.ProjectLead}
+		defer delete(f.spy.roles, f.alice.ID)
+		code, _, raw := f.setStatus(t, f.alice, f.apolloAgent.ID, "suspend")
+		assert.Equal(t, http.StatusForbidden, code, raw)
+	})
+}
