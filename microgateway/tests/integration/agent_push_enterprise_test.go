@@ -22,6 +22,7 @@ import (
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -62,16 +63,16 @@ func TestAgentAppsBeforeAPush(t *testing.T) {
 	credentials := map[string]string{"token client": token, "App key": agentAppKey}
 	push := func(status, minAssurance string) {
 		t.Helper()
-		require.NoError(t, edge.store.ApplyAgents(true, []*pb.AgentAppConfig{
+		require.NoError(t, edge.store.ApplyAgentLists(&pb.TokenBindingTable{AgentsSet: true, Agents: []*pb.AgentAppConfig{
 			{AppId: 7, Name: "token-agent", AgentType: "support", Status: status, MinAssurance: minAssurance, Bindings: []*pb.AgentBindingConfig{
 				{Kind: models.AppBindingTokenClient, IssuerId: 4, TenantId: "tenant-1", Value: "client-a"},
 			}},
 			{AppId: 9, Name: "key-agent", Status: status, MinAssurance: minAssurance},
-		}, time.Time{}))
+		}}))
 	}
 
 	// An older control plane sends no list: as before, the Apps are served.
-	require.NoError(t, edge.store.ApplyAgents(false, nil, time.Time{}))
+	require.NoError(t, edge.store.ApplyAgentLists(&pb.TokenBindingTable{Full: true}))
 	for name, credential := range credentials {
 		status, body, _ := send(credential)
 		require.Equal(t, http.StatusOK, status, "%s: %s", name, body)
@@ -102,12 +103,15 @@ func TestAgentAppsBeforeAPush(t *testing.T) {
 		assert.Contains(t, body, "agent_suspended", name)
 	}
 
-	// The edge restarts without its control plane: the lists are gone, the
+	// The edge restarts without its control plane, and never stored the
+	// lists (it has no snapshot store here): they are gone, the
 	// stored snapshot (which lists no agents) is applied again, and the
 	// store is opened again.
 	push(models.AgentStatusActive, "")
-	require.NoError(t, edge.store.ApplyAgents(false, nil, time.Time{}))
-	require.NoError(t, services.NewEdgeSyncService(edge.db, "").SyncConfiguration(edge.snapshot))
+	services.ForgetAgents()
+	snapshot := proto.Clone(edge.snapshot).(*pb.ConfigurationSnapshot)
+	snapshot.Version = "restarted" // a process applies a snapshot once
+	require.NoError(t, services.NewEdgeSyncService(edge.db, "").SyncConfiguration(snapshot))
 	_, err := services.NewTokenBindingStore(edge.db)
 	require.NoError(t, err)
 	for name, credential := range credentials {

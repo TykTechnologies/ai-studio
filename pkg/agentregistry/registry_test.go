@@ -247,3 +247,37 @@ func TestNewKnowing_Unresolved(t *testing.T) {
 	assert.False(t, none.IsAgent(20))
 	assert.False(t, none.Unresolved(20))
 }
+
+// v8zi: a gateway that could not read the agents it last held vouches for
+// no agent and for no actor; a suspension it does know is refused as such.
+func TestNewUnchecked(t *testing.T) {
+	r := NewUnchecked([]*pb.AgentAppConfig{
+		{AppId: 10, Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{binding(models.AppBindingTokenClient, 1, "t1", "client-10")}},
+		{AppId: 13, Status: models.AgentStatusSuspended},
+	}, map[uint32]bool{20: true})
+	assert.True(t, r.Unresolved(10))
+	assert.True(t, r.Unresolved(20))
+	assert.False(t, r.Unresolved(99))
+	for name, tc := range map[string]struct {
+		id   authidentity.IdentityContext
+		want error
+		code string
+	}{
+		"an agent App's own":       {id: authidentity.IdentityContext{AppID: 10}, want: ErrUnresolved},
+		"an agent's client":        {id: authidentity.IdentityContext{AppID: 99, Client: &authidentity.Client{ID: "client-10"}}, want: ErrUnresolved},
+		"an unknown actor":         {id: authidentity.IdentityContext{AppID: 99, Actor: verified("someone")}, want: ErrUnresolved},
+		"a declared actor":         {id: authidentity.IdentityContext{AppID: 99, Actor: &authidentity.Principal{ID: "x", Verification: authidentity.VerificationDeclared}}},
+		"an ordinary App":          {id: authidentity.IdentityContext{AppID: 99}},
+		"an agent known suspended": {id: authidentity.IdentityContext{AppID: 13}, code: authidentity.ErrAgentSuspended},
+	} {
+		_, err := r.Resolve(Request{IssuerID: 1, TenantID: "t1", Identity: &tc.id})
+		switch {
+		case tc.want != nil:
+			assert.ErrorIs(t, err, tc.want, name)
+		case tc.code != "":
+			assert.Equal(t, tc.code, code(err), name)
+		default:
+			assert.NoError(t, err, name)
+		}
+	}
+}

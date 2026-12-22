@@ -1,0 +1,282 @@
+package services
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/rs/zerolog/log"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
+)
+
+// The lists a control plane sends outside the configuration snapshot, and
+// an edge must still go by after a restart without it (TAS-84 v8zi): the
+// last one of each kind, stored whole (database.HubList).
+//
+// A list takes effect in memory first (a suspension must not wait for the
+// disk) and is stored right after. One that cannot be stored is written
+// again in the background until it is. An edge that stops before a list is
+// stored starts from the one before it.
+//
+// Gateway processes that share an edge database each store what they
+// receive, and the last writer wins. They receive the same lists, so the
+// row ends up the same; one that is behind replaces a newer list only until
+// it receives that list itself.
+
+// The kinds of list.
+const (
+	// hubListAgents is every agent App (TokenBindingTable.agents).
+	hubListAgents = "agents"
+	// hubListSuspendedAgents is TokenBindingTable.suspended_agent_apps.
+	hubListSuspendedAgents = "suspended_agents"
+	// hubListSentAgents is the agent Apps sent on request
+	// (AppConfig.agent) that the agents list does not have yet.
+	hubListSentAgents = "sent_agents"
+)
+
+const (
+	hubListInfo = "hub-list-v1"
+	// hubListWriteTimeout ends a write. On a locked SQLite database it ends
+	// only after its busy timeout (pkg/sqlitedsn), if that is longer.
+	hubListWriteTimeout = 2 * time.Second
+	hubListRetryMax     = 30 * time.Second
+)
+
+// hubListRetryMin is a variable for tests.
+var hubListRetryMin = time.Second
+
+// hubLists stores the lists of one database.
+type hubLists struct {
+	db     *gorm.DB
+	sealer *snapshotSealer
+	stop   context.Context
+	cancel context.CancelFunc
+
+	// writeMu is held over a write, mu over the maps only.
+	writeMu sync.Mutex
+	mu      sync.Mutex
+	// want is the latest list of each kind, stored the hash of the row.
+	want     map[string]wantedList
+	stored   map[string]string
+	retrying bool
+	wake     chan struct{} // ends the wait between background writes
+}
+
+type wantedList struct {
+	data []byte
+	hash string
+}
+
+// newHubLists is nil, which stores and loads nothing, on a database without
+// a snapshot store (a gateway that is no edge).
+func newHubLists(db *gorm.DB) *hubLists {
+	sealer, ok := sealerOf(db, "the lists of the control plane (suspended agents)")
+	if !ok {
+		return nil
+	}
+	l := &hubLists{db: db, sealer: sealer, want: map[string]wantedList{}, stored: map[string]string{}, wake: make(chan struct{}, 1)}
+	l.stop, l.cancel = context.WithCancel(context.Background())
+	return l
+}
+
+// close stops the background writes.
+func (l *hubLists) close() {
+	if l != nil {
+		l.cancel()
+	}
+}
+
+// put stores the latest lists by kind, unless the rows have them already. On
+// an error they are written again in the background; while that goes on it
+// takes these too, so a caller does not wait for the disk again.
+func (l *hubLists) put(lists map[string]proto.Message) error {
+	if l == nil {
+		return nil
+	}
+	for kind, msg := range lists {
+		if err := l.note(kind, msg); err != nil {
+			return err
+		}
+	}
+	l.mu.Lock()
+	settled, retrying := l.settledLocked(), l.retrying
+	l.mu.Unlock()
+	switch {
+	case settled:
+		return nil
+	case retrying:
+		l.wakeRetry()
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(l.stop, hubListWriteTimeout)
+	defer cancel()
+	if err := l.flush(ctx); err != nil {
+		l.retry()
+		return fmt.Errorf("store the control plane's lists (they are used, and written again in the background): %w", err)
+	}
+	return nil
+}
+
+func (l *hubLists) wakeRetry() {
+	select {
+	case l.wake <- struct{}{}:
+	default:
+	}
+}
+
+// putLater is put in the background, for a caller inside a transaction on
+// the same database.
+func (l *hubLists) putLater(kind string, msg proto.Message) {
+	if l == nil {
+		return
+	}
+	if err := l.note(kind, msg); err != nil {
+		log.Error().Err(err).Msg("Control plane list not stored")
+		return
+	}
+	l.retry()
+}
+
+func (l *hubLists) note(kind string, msg proto.Message) error {
+	data, err := proto.MarshalOptions{Deterministic: true}.Marshal(msg)
+	if err != nil {
+		return fmt.Errorf("encode the control plane's list %q: %w", kind, err)
+	}
+	sum := sha256.Sum256(data)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.want[kind] = wantedList{data: data, hash: hex.EncodeToString(sum[:])}
+	return nil
+}
+
+// flush writes the lists whose row is not the latest. Writes are one at a
+// time and each takes the latest list, so an older one never replaces it.
+func (l *hubLists) flush(ctx context.Context) error {
+	l.writeMu.Lock()
+	defer l.writeMu.Unlock()
+	l.mu.Lock()
+	var rows []database.HubList
+	now := time.Now().UTC().Truncate(time.Second)
+	for kind, w := range l.want {
+		if l.stored[kind] != w.hash {
+			rows = append(rows, database.HubList{Kind: kind, Hash: w.hash, StoredAt: now, Data: w.data})
+		}
+	}
+	l.mu.Unlock()
+	var failed error
+	for i := range rows {
+		row := &rows[i]
+		row.Data = l.sealer.aead.Seal(nil, nil, row.Data, hubListAAD(row))
+		err := l.db.WithContext(ctx).Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "kind"}}, UpdateAll: true}).Create(row).Error
+		if err := database.NoteWrite(database.WriteHubLists, err); err != nil {
+			failed = errors.Join(failed, err)
+			continue
+		}
+		l.mu.Lock()
+		l.stored[row.Kind] = row.Hash
+		l.mu.Unlock()
+	}
+	return failed
+}
+
+// retry writes in the background until every row is the latest.
+func (l *hubLists) retry() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.retrying {
+		l.wakeRetry()
+		return
+	}
+	l.retrying = true
+	go func() {
+		wait := hubListRetryMin
+		for {
+			ctx, cancel := context.WithTimeout(l.stop, hubListWriteTimeout)
+			err := l.flush(ctx)
+			cancel()
+			if l.settled(err) {
+				return
+			}
+			if err != nil {
+				log.Error().Err(err).Dur("retry_in", wait).Msg("The control plane's latest lists are used but not stored: a restart without the control plane would go by older ones")
+			}
+			select {
+			case <-l.stop.Done():
+				return
+			case <-time.After(wait):
+			case <-l.wake:
+				continue // a newer list: at once
+			}
+			if wait *= 2; wait > hubListRetryMax {
+				wait = hubListRetryMax
+			}
+		}
+	}()
+}
+
+// settled ends the background writes when nothing is left to write.
+func (l *hubLists) settled(err error) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if err != nil || !l.settledLocked() {
+		return false
+	}
+	l.retrying = false
+	return true
+}
+
+func (l *hubLists) settledLocked() bool {
+	for kind, w := range l.want {
+		if l.stored[kind] != w.hash {
+			return false
+		}
+	}
+	return true
+}
+
+// load reads the stored list of kind into msg: false without an error when
+// none is stored, an error when it cannot be read.
+func (l *hubLists) load(kind string, msg proto.Message) (bool, error) {
+	if l == nil {
+		return false, nil
+	}
+	var row database.HubList
+	res := l.db.Where("kind = ?", kind).Limit(1).Find(&row)
+	if res.Error != nil {
+		return false, fmt.Errorf("read the stored list %q: %w", kind, res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return false, nil
+	}
+	data, err := l.sealer.aead.Open(nil, nil, row.Data, hubListAAD(&row))
+	if err != nil {
+		return false, fmt.Errorf("the stored list %q does not decrypt with this ENCRYPTION_KEY (it was stored with another key, or its row was changed in the database): %w", kind, err)
+	}
+	if err := proto.Unmarshal(data, msg); err != nil {
+		return false, fmt.Errorf("decode the stored list %q: %w", kind, err)
+	}
+	l.mu.Lock()
+	l.stored[kind] = row.Hash
+	l.mu.Unlock()
+	return true, nil
+}
+
+// hubListAAD binds a row's columns to its ciphertext (appliedSnapshotAAD).
+func hubListAAD(row *database.HubList) []byte {
+	var aad []byte
+	for _, f := range []string{hubListInfo, row.Kind, row.Hash, strconv.FormatInt(row.StoredAt.UTC().Unix(), 10)} {
+		aad = binary.BigEndian.AppendUint64(aad, uint64(len(f)))
+		aad = append(aad, f...)
+	}
+	return aad
+}
