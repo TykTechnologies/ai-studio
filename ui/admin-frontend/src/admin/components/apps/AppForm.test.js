@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { ThemeProvider } from "@mui/material/styles";
 import { MemoryRouter } from "react-router-dom";
@@ -104,18 +104,18 @@ const globalReader = {
   attributes: { has_admin_access: true, rbac_enabled: true, permissions: ["plugins:read", "groups:read"] },
 };
 
-const renderForm = ({ withGuard = false, identity = globalReader } = {}) =>
+const renderForm = ({ withGuard = false, identity = globalReader, kind } = {}) =>
   render(
     <ThemeProvider theme={testTheme}>
       <MemoryRouter>
         <PermissionsProvider identity={identity}>
           {withGuard ? (
             <UnsavedChangesProvider>
-              <AppForm />
+              <AppForm kind={kind} />
               <DirtyProbe />
             </UnsavedChangesProvider>
           ) : (
-            <AppForm />
+            <AppForm kind={kind} />
           )}
         </PermissionsProvider>
       </MemoryRouter>
@@ -597,5 +597,141 @@ describe("AppForm guardrail capability reset", () => {
         state: { snackbar: expect.objectContaining({ severity: "warning", message: expect.stringMatching(/guardrail capability was reset/) }) },
       })
     );
+  });
+});
+
+// An agent App (TAS-118, znqr.300): the same form with the agent's type and
+// minimum assurance, opened from the Agents page.
+describe("AppForm for an agent", () => {
+  const loadAgent = (attributes) => {
+    const payload = appPayload();
+    Object.assign(payload.data.data.attributes, { kind: "agent", owner_type: "user", agent_status: "active", ...attributes });
+    return payload;
+  };
+  let loaded;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.useRealTimers();
+    mockParams = {};
+    mockFeatures = {};
+    useEdition.mockReturnValue({ isEnterprise: true });
+    loaded = loadAgent({ agent_type: "coding", min_assurance: "jwt" });
+    apiClient.get.mockImplementation((url) => {
+      if (url === "/users") return Promise.resolve({ data: { data: users } });
+      if (url === "/llms") return Promise.resolve({ data: { data: llms } });
+      if (url === "/datasources") return Promise.resolve({ data: { data: datasources } });
+      if (url === "/apps/5") return Promise.resolve(loaded);
+      if (url === "/credentials/9") return Promise.resolve(credentialPayload(true));
+      return Promise.resolve({ data: { data: [] } });
+    });
+    appToolAPI.listAvailableTools.mockResolvedValue({ data: { data: tools } });
+    apiClient.patch.mockResolvedValue({ data: { data: { id: "5" } } });
+    apiClient.post.mockResolvedValue({ data: { data: { id: "6" } } });
+  });
+
+  const fillNew = async () => {
+    await waitFor(() => expect(picker("model provider")).toBeTruthy());
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: "release-bot" } });
+    fireEvent.mouseDown(screen.getByLabelText(/Owner/));
+    fireEvent.click(await screen.findByRole("option", { name: "Test Admin" }));
+    fireEvent.change(screen.getByTestId("agent-type"), { target: { value: " coding " } });
+  };
+  const pickAssurance = async (name) => {
+    fireEvent.mouseDown(screen.getByTestId("agent-assurance"));
+    fireEvent.click(await screen.findByRole("option", { name }));
+  };
+  const submit = () => fireEvent.click(screen.getByRole("button", { name: "Add agent" }));
+
+  it("creates an agent with its access and budget and opens its page", async () => {
+    renderForm({ kind: "agent" });
+    await fillNew();
+    await pickAssurance("Attested");
+    ["model provider", "data source", "tool"].forEach((label) =>
+      fireEvent.click(within(picker(label)).getByTestId("relationship-picker-add")),
+    );
+    submit();
+    await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith("/apps", expect.anything()));
+    expect(apiClient.post.mock.calls[0][1].data.attributes).toMatchObject({
+      kind: "agent",
+      name: "release-bot",
+      user_id: 1,
+      agent_type: "coding",
+      min_assurance: "attested",
+      llm_ids: [2],
+      datasource_ids: [3],
+      tool_ids: [4],
+      monthly_budget: null,
+    });
+    await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith("/admin/agent-identities/6", expect.anything()));
+  });
+
+  it("asks for the owner and goes back to the agents", async () => {
+    renderForm({ kind: "agent" });
+    await waitFor(() => expect(picker("model provider")).toBeTruthy());
+    expect(screen.getByRole("link", { name: "Back to agents" })).toHaveAttribute("href", "/admin/agent-identities");
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: "release-bot" } });
+    submit();
+    expect(await screen.findByText("Owner is required")).toBeInTheDocument();
+    expect(apiClient.post).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(mockNavigate).toHaveBeenCalledWith("/admin/agent-identities");
+  });
+
+  it("disables and does not send the minimum assurance in the Community Edition", async () => {
+    useEdition.mockReturnValue({ isEnterprise: false });
+    renderForm({ kind: "agent" });
+    await fillNew();
+    expect(screen.getByTestId("agent-assurance")).toHaveAttribute("aria-disabled", "true");
+    submit();
+    await waitFor(() => expect(apiClient.post).toHaveBeenCalled());
+    const { attributes } = apiClient.post.mock.calls[0][1].data;
+    expect(attributes).toMatchObject({ kind: "agent", agent_type: "coding" });
+    expect(attributes).not.toHaveProperty("min_assurance");
+  });
+
+  it.each([
+    [402, "Identity requirements need the Enterprise Edition", undefined, false],
+    [409, "These Microgateways do not enforce identity requirements: edge-old.", [{ edge_id: "edge-old" }], true],
+  ])("shows a %s refusal; one that names Microgateways stays", async (status, detail, edges, stays) => {
+    apiClient.post.mockRejectedValue({ response: { status, data: { errors: [{ detail }], edges } } });
+    renderForm({ kind: "agent" });
+    await fillNew();
+    await pickAssurance("JWT");
+    jest.useFakeTimers();
+    submit();
+    expect(await screen.findByText(detail)).toBeInTheDocument();
+    // The auto-hide, then the exit transition.
+    act(() => jest.advanceTimersByTime(10000));
+    act(() => jest.advanceTimersByTime(1000));
+    expect(screen.queryAllByText(detail)).toHaveLength(stays ? 1 : 0);
+    jest.useRealTimers();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it("edits an existing agent's fields without sending its kind", async () => {
+    mockParams = { id: "5" };
+    renderForm();
+    await screen.findByDisplayValue("Sales bot");
+    expect(screen.getByTestId("agent-type")).toHaveValue("coding");
+    await pickAssurance("None");
+    fireEvent.click(screen.getByRole("button", { name: "Update app" }));
+    await waitFor(() => expect(apiClient.patch).toHaveBeenCalled());
+    const { attributes } = apiClient.patch.mock.calls[0][1].data;
+    expect(attributes).toMatchObject({ agent_type: "coding", min_assurance: "" });
+    expect(attributes).not.toHaveProperty("kind");
+  });
+
+  it("shows and sends no agent fields for an ordinary App", async () => {
+    mockParams = { id: "5" };
+    loaded = appPayload();
+    loaded.data.data.attributes.kind = "app";
+    renderForm();
+    await screen.findByDisplayValue("Sales bot");
+    expect(screen.queryByTestId("agent-type")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Update app" }));
+    await waitFor(() => expect(apiClient.patch).toHaveBeenCalled());
+    const { attributes } = apiClient.patch.mock.calls[0][1].data;
+    ["agent_type", "min_assurance"].forEach((k) => expect(attributes).not.toHaveProperty(k));
   });
 });
