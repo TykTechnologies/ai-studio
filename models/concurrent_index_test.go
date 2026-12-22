@@ -87,10 +87,15 @@ func TestProxyLogWindowIndex_CountsUseIt(t *testing.T) {
 	db := pgtest.OpenPostgres(t, 4)
 	require.NoError(t, db.AutoMigrate(models.AnalyticsModels()...))
 	require.NoError(t, models.EnsureConcurrentIndexes(context.Background(), db))
-	require.NoError(t, db.Exec(`INSERT INTO proxy_logs (created_at, updated_at, time_stamp, response_code)
-		SELECT now(), now(), now() - (g % 4800) * interval '1 hour', (ARRAY[200, 200, 200, 401, 500, 503])[1 + g % 6]
-		FROM generate_series(1, 20000) g`).Error)
-	require.NoError(t, db.Exec("VACUUM ANALYZE proxy_logs").Error)
+	// Drop the other indexes, but not the primary key's. Which one is
+	// cheapest depends on how many pages VACUUM could mark all-visible, and any
+	// other session with an old snapshot, such as autovacuum's, keeps it from
+	// that.
+	var others []string
+	require.NoError(t, db.Raw(`SELECT indexname FROM pg_indexes WHERE schemaname = current_schema()
+		AND tablename = 'proxy_logs' AND indexname NOT IN (?, 'proxy_logs_pkey')`, models.ProxyLogWindowIndex).Scan(&others).Error)
+	require.NotEmpty(t, others)
+	require.NoError(t, db.Exec("DROP INDEX "+strings.Join(others, ", ")).Error)
 
 	from, to := time.Now().Add(-30*24*time.Hour), time.Now()
 	queries := map[string]*gorm.DB{
@@ -101,9 +106,9 @@ func TestProxyLogWindowIndex_CountsUseIt(t *testing.T) {
 	for name, q := range queries {
 		stmt := q.Session(&gorm.Session{DryRun: true}).Select("COUNT(*)").Find(&[]int64{}).Statement
 		require.Contains(t, stmt.SQL.String(), "deleted_at", "gorm adds the soft-delete filter")
-		// The planner's choice on this small table is not the point (it
-		// can prefer a sequential scan when the window holds most rows):
-		// with table scans off, the index must answer the count alone.
+		// The planner's choice is not the point (on a small table it can
+		// prefer a sequential scan): with table scans off and the other
+		// indexes gone, the index must answer the count alone.
 		var plan []string
 		require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
 			if err := tx.Exec("SET LOCAL enable_seqscan = off").Error; err != nil {
