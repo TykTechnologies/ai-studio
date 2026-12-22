@@ -355,6 +355,35 @@ func TestAgentAdminHold_StaleAppSaveKeepsIt(t *testing.T) {
 	assert.Equal(t, map[string]interface{}{"team": "ops"}, map[string]interface{}(app.Metadata))
 }
 
+// Placing, lifting and revoking a hold write the flag and the status, and
+// nothing else of the App; revoking leaves no hold behind.
+func TestAgentAdminHold_RevokeClearsItAndOnlyTheFlagIsWritten(t *testing.T) {
+	s, agent := adminHoldAgent(t)
+	require.NoError(t, s.DB.Model(&models.App{}).Where("id = ?", agent.ID).
+		UpdateColumns(map[string]interface{}{"external_id": "ext-1", "workspace_id": 7, "description": "kept"}).Error)
+	row := func() map[string]interface{} {
+		m := map[string]interface{}{}
+		require.NoError(t, s.DB.Table("apps").Where("id = ?", agent.ID).Take(&m).Error)
+		for _, changes := range []string{"metadata", "agent_status", "updated_at"} {
+			delete(m, changes)
+		}
+		return m
+	}
+	before := row()
+	require.Equal(t, "kept", before["description"])
+
+	app, err := s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, 0)
+	require.NoError(t, err)
+	require.True(t, AgentUnderAdminHold(app))
+	assert.Equal(t, before, row())
+
+	app, err = s.SetAgentStatus(agent.ID, models.AgentStatusRevoked, 0)
+	require.NoError(t, err)
+	assert.Equal(t, models.AgentStatusRevoked, app.AgentStatus)
+	assert.Equal(t, map[string]interface{}{"team": "ops"}, map[string]interface{}(app.Metadata))
+	assert.Equal(t, before, row())
+}
+
 // An administrator suspends the agent while its owner's resume is about to
 // switch the key on: the key ends off.
 func TestAgentAdminHold_SuspendDuringOwnerResume(t *testing.T) {

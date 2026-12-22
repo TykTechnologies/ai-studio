@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -252,7 +253,9 @@ func (s *Service) registerPortalAgentMember(ctx context.Context, user *models.Us
 	if err != nil {
 		return nil, err
 	}
-	ctx = context.WithoutCancel(ctx) // a half-made member is not left by a cancelled request
+	// A half-made member is not left by a cancelled request.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), portalAgentMemberTimeout)
+	defer cancel()
 	m, err := pm.AddPendingAgentMember(ctx, user, *in.ProjectID, projects.AgentMemberInput{
 		Name: in.Name, AgentType: in.AgentType, MinAssurance: in.MinAssurance,
 	})
@@ -298,11 +301,18 @@ func (s *Service) discardPortalAgent(appID uint) {
 	}
 }
 
+// portalAgentMemberTimeout bounds adding a pending agent member, and
+// withdrawing one: neither stops when the request is cancelled.
+const portalAgentMemberTimeout = 30 * time.Second
+
 // withdrawPortalAgentMember undoes a pending agent member whose
 // registration could not be finished: it is rejected (removed, its App
 // revoked) and its flag cleared. If that fails it stays listed as awaiting
 // approval, its key off, for an approver to reject.
 func (s *Service) withdrawPortalAgentMember(ctx context.Context, pm projects.PendingAgentMembers, appID uint) {
+	// Its own time: the registration may have failed by running out of it.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), portalAgentMemberTimeout)
+	defer cancel()
 	if err := pm.RejectPendingAgentMember(ctx, appID); err != nil {
 		logger.Error(fmt.Sprintf("App %d: could not withdraw an agent member whose registration failed; it stays awaiting approval: %v", appID, err))
 		return

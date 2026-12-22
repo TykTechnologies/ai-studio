@@ -33,6 +33,8 @@ type pendingAgentsSpy struct {
 	rejected   []uint // App ids
 	pendingErr error  // PendingAgentApp fails with it
 	updated    []string
+	// badContexts: calls whose context has no deadline or was cancelled.
+	badContexts []string
 }
 
 var (
@@ -40,8 +42,19 @@ var (
 	_ projects.AgentMembers        = (*pendingAgentsSpy)(nil)
 )
 
-func (s *pendingAgentsSpy) AddPendingAgentMember(_ context.Context, actor *models.User, projectID uint, in projects.AgentMemberInput) (*projects.AgentMember, error) {
+// noteContext records a call whose context ends with the request, or never.
+func (s *pendingAgentsSpy) noteContext(ctx context.Context) {
+	if _, bounded := ctx.Deadline(); !bounded {
+		s.badContexts = append(s.badContexts, "no deadline")
+	}
+	if ctx.Err() != nil {
+		s.badContexts = append(s.badContexts, ctx.Err().Error())
+	}
+}
+
+func (s *pendingAgentsSpy) AddPendingAgentMember(ctx context.Context, actor *models.User, projectID uint, in projects.AgentMemberInput) (*projects.AgentMember, error) {
 	s.added = append(s.added, actor.ID)
+	s.noteContext(ctx)
 	db := s.f.a.service.DB
 	pid := projectID
 	app := &models.App{Name: in.Name, UserID: actor.ID, Kind: models.AppKindAgent, OwnerType: models.AppOwnerProject,
@@ -75,7 +88,8 @@ func (s *pendingAgentsSpy) ApprovePendingAgentMember(context.Context, uint) erro
 	return fmt.Errorf("not in this test")
 }
 
-func (s *pendingAgentsSpy) RejectPendingAgentMember(_ context.Context, appID uint) error {
+func (s *pendingAgentsSpy) RejectPendingAgentMember(ctx context.Context, appID uint) error {
+	s.noteContext(ctx)
 	s.rejected = append(s.rejected, appID)
 	return s.f.a.service.DB.Model(&models.ProjectMember{}).Where("app_id = ?", appID).
 		Update("status", models.ProjectMemberRemoved).Error
@@ -546,6 +560,17 @@ func TestRegisterMyAgent_MemberDescription(t *testing.T) {
 	var n int64
 	require.NoError(t, db.Model(&models.AppTokenBinding{}).Where("client_id = ?", "undescribed-client").Count(&n).Error)
 	assert.Zero(t, n, "it holds no binding")
+
+	// Adding and withdrawing outlive a cancelled request, but not for ever.
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = f.a.service.RegisterPortalAgent(cancelled, f.alice, services.PortalAgentRegistration{
+		Name: "Cancelled", Description: "lost?", ProjectID: &f.apollo.ID,
+		Identity: services.PortalAgentIdentity{Kind: services.PortalAgentIdentityIdP, IssuerID: iss.ID, TenantID: "tenant-1", ClientID: "cancelled-client"},
+	}, func(uint) (*models.TokenIssuer, error) { return iss, nil })
+	require.ErrorContains(t, err, "disk full")
+	assert.Len(t, spy.rejected, 2, "withdrawn although the request was cancelled")
+	assert.Empty(t, spy.badContexts)
 }
 
 // The owner, or the agent's project's Lead, suspends and resumes it;

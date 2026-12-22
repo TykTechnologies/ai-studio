@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
@@ -148,30 +147,21 @@ func (s *Service) writeAgentStatus(appID uint, status string, admin bool) error 
 		if err := models.SetAgentStatus(tx, appID, status); err != nil {
 			return err
 		}
-		if !admin || status == models.AgentStatusRevoked {
+		// Only an administrator places or lifts a hold; revoking ends it,
+		// since a revoked agent is never resumed.
+		if !admin && status != models.AgentStatusRevoked {
 			return nil
 		}
 		flags, _ := app.Metadata[AppGovernanceFlagsKey].(map[string]interface{})
 		if _, held := flags[AgentAdminHoldFlag]; held == (status == models.AgentStatusSuspended) {
 			return nil
 		}
+		hold := "" // reactivated or revoked: cleared
 		if status == models.AgentStatusSuspended {
-			if flags == nil {
-				flags = map[string]interface{}{}
-			}
-			flags[AgentAdminHoldFlag] = AppGovernanceFlag{Value: agentAdminHoldValue, Reason: "Suspended by an administrator; only an administrator can resume it", SetBy: agentAdminHoldSetter, At: time.Now().UTC()}
-		} else {
-			delete(flags, AgentAdminHoldFlag)
+			hold = agentAdminHoldValue
 		}
-		if app.Metadata == nil {
-			app.Metadata = map[string]interface{}{}
-		}
-		if len(flags) == 0 {
-			delete(app.Metadata, AppGovernanceFlagsKey)
-		} else {
-			app.Metadata[AppGovernanceFlagsKey] = flags
-		}
-		return tx.Model(app).Select("metadata").Updates(app).Error
+		writeGovernanceFlag(app, AgentAdminHoldFlag, hold, "Suspended by an administrator; only an administrator can resume it", agentAdminHoldSetter)
+		return saveGovernanceFlags(tx, app)
 	})
 }
 
