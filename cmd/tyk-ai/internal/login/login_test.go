@@ -291,6 +291,7 @@ func TestToken_AnswersThatEndNothing(t *testing.T) {
 		"400 page":            {html(400), ErrUnexpected},
 		"403 page":            {html(403), ErrUnexpected},
 		"404 client removed":  {oauth(404, "invalid_request"), ErrUnexpected},
+		"403 client removed":  {oauth(403, "unauthorized_client"), ErrUnexpected},
 		"401 client":          {oauth(401, "invalid_client"), ErrUnexpected},
 		"403 with that code":  {oauth(403, "invalid_grant"), ErrUnexpected},
 		"400 other code":      {oauth(400, "unauthorized_client"), ErrUnexpected},
