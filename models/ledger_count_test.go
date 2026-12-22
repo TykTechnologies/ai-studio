@@ -175,6 +175,16 @@ func TestSessionLedgerBlocks_Postgres(t *testing.T) {
 			e.send("", "a", "b")
 			e.lose(lost)
 		}, 3, 2, 1},
+		// The second call has its parent, but not the call with its static blocks.
+		{"a lost static call", func(e *ledgerEdge) {
+			e.send("", "a")
+			lost := e.send("agent-1", "task")
+			main := e.threads[""]
+			main.staticCall = lost
+			e.threads[""] = main
+			e.send("", "a", "b")
+			e.lose(lost)
+		}, 2, 1, 1},
 	}
 	pgtest.ForEachEngine(t, func(t *testing.T, engine pgtest.Engine, db *gorm.DB) {
 		if engine == pgtest.Postgres {
