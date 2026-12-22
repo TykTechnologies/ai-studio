@@ -97,8 +97,15 @@ type AnthropicResponse struct {
 		CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
 		CacheReadInputTokens     int `json:"cache_read_input_tokens"`
 		// CacheCreation splits CacheCreationInputTokens by cache TTL.
-		CacheCreation AnthropicCacheCreation `json:"cache_creation"`
+		CacheCreation       AnthropicCacheCreation       `json:"cache_creation"`
+		OutputTokensDetails AnthropicOutputTokensDetails `json:"output_tokens_details"`
 	} `json:"usage"`
+}
+
+// AnthropicOutputTokensDetails is an Anthropic usage's
+// output_tokens_details: the part of output_tokens spent on thinking.
+type AnthropicOutputTokensDetails struct {
+	ThinkingTokens *int `json:"thinking_tokens"` // nil when not reported
 }
 
 // AnthropicCacheCreation is an Anthropic usage's cache_creation: its cache
@@ -217,6 +224,10 @@ func (a *AnthropicResponse) GetCacheWrite1hPromptTokens() int {
 	return a.Usage.CacheCreation.Ephemeral1hInputTokens
 }
 
+func (a *AnthropicResponse) GetReasoningTokens() *int {
+	return a.Usage.OutputTokensDetails.ThinkingTokens
+}
+
 type DummyResponse struct {
 	Usage struct {
 		PromptTokens   int `json:"prompt_tokens"`
@@ -309,7 +320,8 @@ type AnthropicStreamingChunkDelta struct {
 		StopSequence any    `json:"stop_sequence"`
 	} `json:"delta"`
 	Usage struct {
-		OutputTokens int `json:"output_tokens"`
+		OutputTokens        int                          `json:"output_tokens"`
+		OutputTokensDetails AnthropicOutputTokensDetails `json:"output_tokens_details"`
 	} `json:"usage"`
 }
 

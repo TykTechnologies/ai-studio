@@ -660,6 +660,10 @@ logging-guard: ## Check the control-plane packages log only through the logger p
 langchaingo-verify: ## Check nothing builds with upstream github.com/tmc/langchaingo (use third_party/langchaingo)
 	@scripts/langchaingo-verify.sh
 
+.PHONY: agent-schemas-drift
+agent-schemas-drift: ## Compare the pinned settings schemas of coding agents with upstream (needs the network; UPDATE=1 replaces the copies)
+	@scripts/agent-schemas-drift.sh $(if $(UPDATE),--update)
+
 .PHONY: changelog-draft
 changelog-draft: ## Combine the changelog fragments in changes/ into a release-notes draft on stdout (see changes/README.md)
 	@scripts/changelog-draft.sh

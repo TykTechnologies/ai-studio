@@ -590,6 +590,10 @@ message AnalyticsEvent {
   string autonomy = 72;             // interactive | supervised | autonomous | unknown
   optional uint32 reasoning_tokens = 73; // the part of response_tokens spent on reasoning
   string agent_type_mismatch = 74;  // unexpected (not a type the project expects) | unknown (no agent type)
+  // Where the session id in identity came from: inferred (the agent's own
+  // headers) | asserted (X-Tyk-Session-Id). Empty from older edges, which
+  // only ever took it from X-Tyk-Session-Id.
+  string session_binding = 75;
 }
 
 // IdentityContextProto is the identity context of an authenticated request

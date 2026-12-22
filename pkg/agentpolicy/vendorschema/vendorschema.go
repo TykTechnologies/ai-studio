@@ -1,0 +1,237 @@
+// Package vendorschema holds pinned copies of the JSON Schemas that the
+// vendors of coding agents publish for their settings files, and validates
+// documents against them. Nothing here uses the network, and a schema that
+// refers to another one does not compile: `make agent-schemas-drift` compares
+// the copies with upstream.
+//
+// Each directory keeps the vendor's LICENSE (and NOTICE) next to schema.json;
+// sources.json says where a copy came from. The copies are never edited.
+package vendorschema
+
+import (
+	"bytes"
+	"cmp"
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/xeipuuv/gojsonschema"
+)
+
+// IDs of the pinned schemas.
+const (
+	ClaudeCode = "claude-code" // settings.json, managed-settings.json and served settings
+	Codex      = "codex"       // config.toml; no schema is published for requirements.toml
+	OpenCode   = "opencode"    // opencode.json
+)
+
+// The licenses ask to be passed on with the schemas, also in a binary.
+//
+//go:embed sources.json */schema.json */LICENSE */NOTICE
+var files embed.FS
+
+// ValidationError is a document that a vendor's schema does not accept.
+type ValidationError struct {
+	Schema   string
+	Problems []string
+}
+
+func (e *ValidationError) Error() string {
+	return fmt.Sprintf("not valid for the pinned %s schema: %s", e.Schema, strings.Join(e.Problems, "; "))
+}
+
+// Validate checks a JSON document against the schema id.
+//
+// A top-level setting the schema does not have is refused even if the schema
+// is open, because there it would hide a misspelled one. Vendors publish
+// schemas late, so unpublished lists the settings that are known to work
+// anyway; one the schema has by now is refused too, so that the list does not
+// outlive its reason.
+func Validate(id string, doc []byte, unpublished []string) error {
+	s, err := load(id)
+	if err != nil {
+		return err
+	}
+	var settings map[string]json.RawMessage
+	if err := json.Unmarshal(doc, &settings); err != nil {
+		return fmt.Errorf("a settings document must be a JSON object: %w", err)
+	}
+	if settings == nil {
+		return errors.New("a settings document must be a JSON object, not null")
+	}
+	e := &ValidationError{Schema: id}
+	for _, k := range unpublished {
+		if s.settings[k] {
+			e.Problems = append(e.Problems, fmt.Sprintf("%s: listed as unpublished, but the schema has it", k))
+		}
+	}
+	for k := range settings {
+		if s.settings[k] {
+			continue
+		}
+		if !slices.Contains(unpublished, k) {
+			e.Problems = append(e.Problems, fmt.Sprintf("%s: not a setting in the schema", k))
+		}
+		delete(settings, k)
+	}
+	known, err := json.Marshal(settings)
+	if err != nil {
+		return err
+	}
+	res, err := s.schema.Validate(gojsonschema.NewBytesLoader(known))
+	if err != nil {
+		return fmt.Errorf("validating against the %s schema: %w", id, err)
+	}
+	for _, r := range res.Errors() {
+		e.Problems = append(e.Problems, r.String())
+	}
+	if len(e.Problems) > 0 {
+		slices.Sort(e.Problems)
+		return e
+	}
+	return nil
+}
+
+type compiled struct {
+	schema   *gojsonschema.Schema
+	settings map[string]bool // top-level properties
+	skipped  []string
+}
+
+// Skipped describes the constraints of the schema id that Validate does not
+// check, because the validator cannot.
+func Skipped(id string) ([]string, error) {
+	s, err := load(id)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Clone(s.skipped), nil
+}
+
+var cache sync.Map // id -> func() (*compiled, error)
+
+func load(id string) (*compiled, error) {
+	f, _ := cache.LoadOrStore(id, sync.OnceValues(func() (*compiled, error) { return compile(id) }))
+	return f.(func() (*compiled, error))()
+}
+
+// modelsDev is a schema OpenCode's refers to by URL: the list of all known
+// models, which a gateway's own model names are not on. A string stands in
+// for it, which also keeps the loader off the network.
+const (
+	modelsDev        = "https://models.dev/model-schema.json"
+	modelsDevStandIn = `{"$defs": {"Model": {"type": "string"}}}`
+)
+
+func compile(id string) (*compiled, error) {
+	raw, err := files.ReadFile(id + "/schema.json")
+	if err != nil {
+		return nil, fmt.Errorf("no pinned schema %q", id)
+	}
+	return compileSchema(id, raw)
+}
+
+func compileSchema(id string, raw []byte) (*compiled, error) {
+	var doc map[string]any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	err := dec.Decode(&doc)
+	if err != nil {
+		return nil, fmt.Errorf("pinned schema %s: %w", id, err)
+	}
+	c := &compiled{settings: map[string]bool{}}
+	props, _ := doc["properties"].(map[string]any)
+	if len(props) == 0 {
+		return nil, fmt.Errorf("pinned schema %s: no top-level properties", id)
+	}
+	for k := range props {
+		c.settings[k] = true
+	}
+	if c.skipped, err = prepare(doc, ""); err != nil {
+		return nil, fmt.Errorf("pinned schema %s: %w", id, err)
+	}
+	slices.Sort(c.skipped)
+	// The library knows drafts up to 7. OpenCode's schema is 2020-12; what
+	// that has beyond them is in skipped.
+	delete(doc, "$schema")
+	l := gojsonschema.NewSchemaLoader()
+	l.Draft, l.AutoDetect = gojsonschema.Draft7, false
+	if err := l.AddSchema(modelsDev, gojsonschema.NewStringLoader(modelsDevStandIn)); err != nil {
+		return nil, err
+	}
+	c.schema, err = l.Compile(gojsonschema.NewGoLoader(doc))
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("pinned schema %s does not compile", id), err)
+	}
+	return c, nil
+}
+
+// newKeywords are the constraints of drafts after 7, which the library
+// ignores.
+var newKeywords = []string{
+	"dependentRequired", "dependentSchemas", "maxContains", "minContains", "prefixItems",
+	"unevaluatedItems", "unevaluatedProperties", "$dynamicRef", "$recursiveRef",
+}
+
+// prepare makes the schema node, which is at path, usable for the library. It
+// removes the patterns that Go's regexp does not support (lookarounds), and
+// returns what is not checked. A reference to another schema is an error,
+// because the library would fetch it.
+func prepare(node any, path string) ([]string, error) {
+	n, ok := node.(map[string]any)
+	if !ok {
+		return nil, nil // true or false
+	}
+	var out []string
+	if ref, ok := n["$ref"].(string); ok && !strings.HasPrefix(ref, "#") {
+		if url, _, _ := strings.Cut(ref, "#"); url != modelsDev {
+			return nil, fmt.Errorf("%s refers to another schema, %s", at(path), ref)
+		}
+		out = append(out, at(path)+": the list of "+modelsDev)
+	}
+	if p, ok := n["pattern"].(string); ok {
+		if _, err := regexp.Compile(p); err != nil {
+			delete(n, "pattern")
+			out = append(out, at(path)+": the pattern "+p)
+		}
+	}
+	for _, k := range newKeywords {
+		if _, ok := n[k]; ok {
+			out = append(out, at(path)+": "+k)
+		}
+	}
+	for k, v := range n {
+		var under map[string]any // schemas by name
+		switch k {
+		case "default", "const", "enum", "examples":
+			continue // values, not schemas
+		case "properties", "patternProperties", "$defs", "definitions", "dependencies", "dependentSchemas":
+			under, _ = v.(map[string]any)
+		default:
+			under = map[string]any{"": v}
+			if list, ok := v.([]any); ok {
+				under = map[string]any{}
+				for i, sub := range list {
+					under[strconv.Itoa(i)] = sub
+				}
+			}
+		}
+		for name, sub := range under {
+			skipped, err := prepare(sub, strings.TrimSuffix(path+"/"+k+"/"+name, "/"))
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, skipped...)
+		}
+	}
+	return out, nil
+}
+
+// at names a place in a schema.
+func at(path string) string { return cmp.Or(path, "the top level") }

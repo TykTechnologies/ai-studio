@@ -69,7 +69,7 @@ func TestAgentCall_OnTheRequest(t *testing.T) {
 // The /ai/ loopback's inner hop, which writes the analytics, sees the call of
 // the request the agent sent. Its own headers are the SDK's.
 func TestAgentCall_CrossesTheLoopback(t *testing.T) {
-	want := &agentident.Call{Agent: agentident.Codex, TurnID: callTurn, SubagentID: callSession, RequestClass: agentident.ClassSubagent, Autonomy: agentident.AutonomyAutonomous}
+	want := &agentident.Call{Agent: agentident.Codex, SessionID: callTurn, TurnID: callTurn, SubagentID: callSession, RequestClass: agentident.ClassSubagent, Autonomy: agentident.AutonomyAutonomous}
 	id := &AuthIdentity{IdentityContext: authidentity.IdentityContext{AppID: 9}}
 	ctx := agentident.WithCall(WithAuthIdentity(context.Background(), id), want)
 	r := httptest.NewRequest(http.MethodPost, "/llm/call/x", nil)
@@ -107,7 +107,7 @@ func TestAgentCall_AIRoute(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	assert.EqualValues(t, 2, postAuth.Load())
 	require.Len(t, calls, 2)
-	want := &agentident.Call{Agent: agentident.Codex, TurnID: callTurn, SubagentID: callTurn,
+	want := &agentident.Call{Agent: agentident.Codex, SessionID: callSession, TurnID: callTurn, SubagentID: callTurn,
 		RequestClass: agentident.ClassSubagent, Autonomy: agentident.AutonomyAutonomous}
 	assert.Equal(t, want, <-calls, "outer hop")
 	assert.Equal(t, want, <-calls, "inner hop")

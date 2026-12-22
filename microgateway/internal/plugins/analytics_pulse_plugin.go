@@ -174,6 +174,25 @@ type AnalyticsMetadata struct {
 	// Performance is the request's performance analytics record (nil:
 	// none recorded).
 	Performance *interfaces.RequestPerformance
+	// AgentCall and ReasoningTokens: nil when unknown.
+	AgentCall       *interfaces.AgentCall
+	ReasoningTokens *int
+}
+
+// setAgentCall puts the coding-agent part of a call on its pulse event.
+func setAgentCall(e *pb.AnalyticsEvent, m AnalyticsMetadata) {
+	if n := m.ReasoningTokens; n != nil {
+		v := uint32(max(*n, 0))
+		e.ReasoningTokens = &v
+	}
+	if c := m.AgentCall; c != nil {
+		e.TurnId = c.TurnID
+		e.ParentSessionId = c.ParentSessionID
+		e.RequestClass = c.RequestClass
+		e.Autonomy = c.Autonomy
+		e.AgentTypeMismatch = c.AgentTypeMismatch
+		e.SessionBinding = c.SessionBinding
+	}
 }
 
 // Buffer structures for batching data
@@ -491,6 +510,8 @@ func (p *AnalyticsPulsePlugin) HandleAnalytics(ctx context.Context, req *interfa
 		PriceMultiplier: req.PriceMultiplier,
 		Identity:        req.Identity,
 		Performance:     req.Performance,
+		AgentCall:       req.AgentCall,
+		ReasoningTokens: req.ReasoningTokens,
 	}
 
 	p.analyticsBuffer = append(p.analyticsBuffer, event)
@@ -1425,6 +1446,7 @@ func (p *AnalyticsPulsePlugin) buildPulseMessage(
 			ResponseBody:            responseBody,
 		})
 		setPerformance(analyticsEvents[len(analyticsEvents)-1], eventMetadata.Performance)
+		setAgentCall(analyticsEvents[len(analyticsEvents)-1], eventMetadata)
 	}
 
 	// Convert budget events

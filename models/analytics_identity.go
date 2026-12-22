@@ -119,6 +119,15 @@ func NewAnalyticsIdentity(ic *authidentity.IdentityContext) AnalyticsIdentity {
 	return f
 }
 
+// policyChecksumSize is the width of llm_chat_records.managed_policy_checksum.
+const policyChecksumSize = 128
+
+// BoundPolicyChecksum is a declared or edge-reported policy checksum as it is
+// stored.
+func BoundPolicyChecksum(s string) string {
+	return clampString(BoundTraceIdentity(s), policyChecksumSize)
+}
+
 // Recorded reports whether the fields were written from an identity
 // context (identity_contract_version is set on every such row).
 func (f *AnalyticsIdentity) Recorded() bool {
