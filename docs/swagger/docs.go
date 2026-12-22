@@ -3470,6 +3470,18 @@ const docTemplate = `{
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
                     },
+                    "402": {
+                        "description": "min_assurance is Enterprise",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "min_assurance: Microgateways that would receive the App cannot enforce it",
+                        "schema": {
+                            "$ref": "#/definitions/api.IdentityRequirementsEdgesError"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -4012,6 +4024,18 @@ const docTemplate = `{
                         "description": "Bad Request",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "min_assurance is Enterprise",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "min_assurance: Microgateways that would receive the App cannot enforce it",
+                        "schema": {
+                            "$ref": "#/definitions/api.IdentityRequirementsEdgesError"
                         }
                     },
                     "500": {
@@ -39193,7 +39217,7 @@ const docTemplate = `{
                             "type": "object",
                             "properties": {
                                 "agent_type": {
-                                    "description": "AgentType and MinAssurance are an agent App's fields\n(omitted = unchanged on update). min_assurance is key, jwt,\ndelegated, attested or \"\" (none).",
+                                    "description": "AgentType and MinAssurance are an agent App's fields\n(omitted = unchanged on update). min_assurance is key, jwt,\ndelegated, attested or \"\" (none). Setting it is Enterprise,\nand refused while a Microgateway that would receive the App\ncannot enforce it.",
                                     "type": "string"
                                 },
                                 "budget_period": {

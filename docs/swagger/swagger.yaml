@@ -574,7 +574,9 @@ definitions:
                 description: |-
                   AgentType and MinAssurance are an agent App's fields
                   (omitted = unchanged on update). min_assurance is key, jwt,
-                  delegated, attested or "" (none).
+                  delegated, attested or "" (none). Setting it is Enterprise,
+                  and refused while a Microgateway that would receive the App
+                  cannot enforce it.
                 type: string
               budget_period:
                 description: '"monthly", "weekly", "daily" or "" (unset: the team''s
@@ -14839,6 +14841,15 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: min_assurance is Enterprise
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: 'min_assurance: Microgateways that would receive the App cannot
+            enforce it'
+          schema:
+            $ref: '#/definitions/api.IdentityRequirementsEdgesError'
         "500":
           description: Internal Server Error
           schema:
@@ -14940,6 +14951,15 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: min_assurance is Enterprise
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: 'min_assurance: Microgateways that would receive the App cannot
+            enforce it'
+          schema:
+            $ref: '#/definitions/api.IdentityRequirementsEdgesError'
         "500":
           description: Internal Server Error
           schema:
