@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
+	"github.com/TykTechnologies/midsommar/v2/guardrails/segments"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/scripting"
 	"github.com/TykTechnologies/midsommar/v2/services"
@@ -58,7 +59,9 @@ func newToolCallHold(d streamDialect) *toolCallHold {
 // callOp is what an event does to a call.
 type callOp struct {
 	key, id, name, args string
-	start, stop         bool
+	// alt is a second key of the same call, or empty (responsesKeyed).
+	alt         string
+	start, stop bool
 	// whole: args are the call's complete arguments (replacing any).
 	whole bool
 }
@@ -73,7 +76,7 @@ func (h *toolCallHold) observe(ev streamEvent) (release []byte, ready bool) {
 	known := ops[:0]
 	starts := false
 	for _, op := range ops {
-		if op.start || h.byKey[op.key] != nil {
+		if op.start || h.call(op) != nil {
 			known = append(known, op)
 			starts = starts || op.start
 		}
@@ -87,10 +90,13 @@ func (h *toolCallHold) observe(ev streamEvent) (release []byte, ready bool) {
 	}
 	h.queue = append(h.queue, ev.raw...)
 	for _, op := range ops {
-		c := h.byKey[op.key]
+		c := h.call(op)
 		if c == nil || (op.start && !c.open) {
 			c = &heldCall{open: true}
 			h.byKey[op.key] = c
+			if op.alt != "" {
+				h.byKey[op.alt] = c
+			}
 			h.calls = append(h.calls, c)
 		}
 		if op.id != "" {
@@ -119,6 +125,15 @@ func (h *toolCallHold) observe(ev streamEvent) (release []byte, ready bool) {
 		h.overflow = "time"
 	}
 	return nil, h.overflow != "" || !h.anyOpen()
+}
+
+// call is the held call op is about, or nil. An item that has an id is never
+// taken for another at the same position.
+func (h *toolCallHold) call(op callOp) *heldCall {
+	if c := h.byKey[op.key]; c != nil || op.alt == "" || op.start {
+		return c
+	}
+	return h.byKey[op.alt]
 }
 
 func (h *toolCallHold) anyOpen() bool {
@@ -164,31 +179,21 @@ func (d streamDialect) callOps(ev streamEvent) (ops []callOp, closeAll bool) {
 
 	if strings.HasPrefix(typ, "response.") {
 		// OpenAI Responses.
-		var item struct {
-			ID, CallID, Name, Type, Arguments, Input string
-		}
-		_ = json.Unmarshal(m["item"], &item)
-		var it map[string]json.RawMessage
-		_ = json.Unmarshal(m["item"], &it)
-		item.CallID, item.Type = str(it["call_id"]), str(it["type"])
-		isCall := item.Type == "function_call" || item.Type == "custom_tool_call" || item.Type == "mcp_call"
+		at := string(m["output_index"])
 		switch typ {
-		case "response.output_item.added":
-			if isCall {
-				ops = append(ops, callOp{key: item.ID, id: firstNonEmpty(item.CallID, item.ID), name: item.Name, start: true})
-			}
-		case "response.function_call_arguments.delta", "response.custom_tool_call_input.delta", "response.mcp_call_arguments.delta":
-			ops = append(ops, callOp{key: str(m["item_id"]), args: str(m["delta"])})
-		case "response.output_item.done":
-			if isCall {
-				args := item.Arguments
-				if item.Type == "custom_tool_call" {
-					args = item.Input
-				}
-				ops = append(ops, callOp{key: item.ID, id: firstNonEmpty(item.CallID, item.ID), name: item.Name, args: args, whole: true, stop: true})
+		case "response.output_item.added", "response.output_item.done":
+			if op, ok := responsesCallOp(m["item"], typ == "response.output_item.done"); ok {
+				ops = append(ops, responsesKeyed(op, at))
 			}
 		case "response.completed", "response.incomplete", "response.failed":
 			return ops, true
+		default:
+			// A call's arguments, whatever its type: function_call_arguments,
+			// custom_tool_call_input, shell_call_command... Those of an item
+			// that is not held are not a held call's (observe).
+			if strings.HasSuffix(typ, ".delta") && strings.Contains(typ, "_call") {
+				ops = append(ops, responsesKeyed(callOp{key: str(m["item_id"]), args: str(m["delta"])}, at))
+			}
 		}
 		return ops, false
 	}
@@ -310,6 +315,43 @@ func (d streamDialect) callOps(ev streamEvent) (ops []callOp, closeAll bool) {
 		}
 	}
 	return ops, false
+}
+
+// responsesKeyed adds the item's position in the output, at, to op's keys: an
+// item's events name it by id, by position (a shell call's deltas) or by
+// both.
+func responsesKeyed(op callOp, at string) callOp {
+	if at == "" {
+		return op
+	}
+	op.alt = "#" + at
+	if op.key == "" {
+		op.key = op.alt
+	}
+	return op
+}
+
+// responsesCallOp reads the tool call in an output item that opens or, when
+// done, completes it; ok is false when the item is not a call the guardrails
+// read. A completed item is a whole call, held even when nothing opened it.
+func responsesCallOp(item json.RawMessage, done bool) (op callOp, ok bool) {
+	var it struct {
+		ID   string `json:"id"`
+		Type string `json:"type"`
+	}
+	_ = json.Unmarshal(item, &it)
+	if !segments.ResponsesScannedCall(it.Type) {
+		return callOp{}, false
+	}
+	u, ok := segments.ResponsesCall(item)
+	if !ok {
+		return callOp{}, false
+	}
+	op = callOp{key: it.ID, id: u.ToolCallID, name: u.ToolName, args: u.Text, start: true, whole: done, stop: done}
+	if !done && op.args == "{}" {
+		op.args = "" // no arguments yet: they follow in deltas or in the completed item
+	}
+	return op, true
 }
 
 // bedrockCallOps reads a Converse stream event (named by its event type):

@@ -13,6 +13,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream"
 	"github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream/eventstreamapi"
 
+	"github.com/TykTechnologies/midsommar/v2/guardrails/segments"
 	"github.com/TykTechnologies/midsommar/v2/switches"
 )
 
@@ -768,8 +769,16 @@ func (s *streamText) observe(ev streamEvent) string {
 	if s.Len() == 0 && !s.nonText {
 		var e struct {
 			Type string `json:"type"`
+			Item struct {
+				Type string `json:"type"`
+			} `json:"item"`
 		}
 		_ = json.Unmarshal(data, &e)
+		// A Responses answer may be a tool call of any type and no text, as
+		// in a whole response.
+		if strings.HasPrefix(e.Type, "response.output_item.") && segments.ResponsesCallType(e.Item.Type) {
+			s.nonText = true
+		}
 		ops, _ := s.dialect.callOps(ev)
 		for _, op := range ops {
 			// A block's stop alone is no call: a text block stops too.

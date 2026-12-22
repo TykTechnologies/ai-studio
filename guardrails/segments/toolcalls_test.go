@@ -228,6 +228,38 @@ func TestResponseToolCalls(t *testing.T) {
 			[]callShape{{"send", "r1", `{"to":"x"}`, ""}, {"shell", "r2", "rm -rf /", ""}, {"crm_export", "m1", "{}", ""}}},
 		{"responses line under the vendor name", FormatOpenAI, `{"output":[{"type":"function_call","call_id":"r1","name":"send","arguments":"{}"}]}`,
 			[]callShape{{"send", "r1", "{}", ""}}},
+		{"responses, every call type", FormatOpenAIResponses, `{"output":[
+			{"type":"mcp_approval_request","id":"a1","name":"send","server_label":"crm","arguments":"{\"to\":\"x\"}"},
+			{"type":"tool_search_call","call_id":"s1","status":"completed","execution":"client","arguments":{"query":"mail", "limit":8}},
+			{"type":"tool_search_call","call_id":"s2","arguments":"{\"query\":\"mail\"}"},
+			{"type":"tool_search_call","call_id":"s3","arguments":null},
+			{"type":"local_shell_call","id":"i1","call_id":"l1","status":"completed","action":{"type":"exec","command":["ls","-l"],"env":{"K":"v"}}},
+			{"type":"shell_call","call_id":"h1","action":{"commands":["ls"]},"environment":null},
+			{"type":"apply_patch_call","call_id":"p1","operation":{"type":"update_file","path":"a.go","diff":"+x"}},
+			{"type":"computer_call","call_id":"","id":"k1","actions":[{"type":"type","text":"hi"}],"pending_safety_checks":[]}]}`,
+			[]callShape{
+				{"send", "a1", `{"to":"x"}`, ""},
+				{"tool_search", "s1", `{"query":"mail", "limit":8}`, ""},
+				{"tool_search", "s2", `{"query":"mail"}`, ""},
+				{"tool_search", "s3", `{}`, ""},
+				{"local_shell", "l1", `{"action":{"type":"exec","command":["ls","-l"],"env":{"K":"v"}}}`, ""},
+				{"shell", "h1", `{"action":{"commands":["ls"]},"environment":null}`, ""},
+				{"apply_patch", "p1", `{"operation":{"type":"update_file","path":"a.go","diff":"+x"}}`, ""},
+				{"computer", "k1", `{"actions":[{"type":"type","text":"hi"}],"pending_safety_checks":[]}`, ""}}},
+		{"responses, a call type nobody has listed", FormatOpenAIResponses, `{"output":[
+			{"type":"teleport_call","id":"t1","name":"go","status":{"note":"n"},"where \"now\"":{"k<":["v"]}},{"type":"teleport_call"}]}`,
+			[]callShape{{"go", "t1", `{"name":"go","status":{"note":"n"},"where \"now\"":{"k<":["v"]}}`, ""}, {"teleport", "", "{}", ""}}},
+		{"responses, tools OpenAI has run", FormatOpenAIResponses, `{"output":[
+			{"type":"web_search_call","id":"w","action":{"type":"search","query":"q"}},{"type":"file_search_call","id":"f","queries":["q"]},
+			{"type":"code_interpreter_call","id":"c","code":"1"},{"type":"image_generation_call","id":"g","result":"QUJD"},
+			{"type":"tool_search_output","call_id":"s1","tools":[]}]}`, nil},
+		{"a repeated key does not hide a call", FormatOpenAIResponses, `{"output":[
+			{"type":"tool_search_call","call_id":"s1","arguments":{"query":"one","query":"two"}},
+			{"type":"shell_call","call_id":"h1","action":{"commands":["one"]},"action":{"commands":["two"]}}]}`,
+			[]callShape{{"tool_search", "s1", `{"query":"one","query":"two"}`, ""},
+				{"shell", "h1", `{"action":{"commands":["one"]},"action":{"commands":["two"]}}`, ""}}},
+		{"nor in another format", FormatAnthropic, `{"content":[{"type":"tool_use","id":"t1","name":"send","input":{"to":"a","to":"b"}}]}`,
+			[]callShape{{"send", "t1", `{"to":"a","to":"b"}`, ""}}},
 		{"no calls", FormatOpenAI, `{"choices":[{"message":{"content":"hello"}}]}`, nil},
 	}
 	for _, tc := range cases {
@@ -243,6 +275,34 @@ func TestResponseToolCalls(t *testing.T) {
 	}
 	if _, err := ResponseToolCalls(FormatOpenAI, []byte("data: {}")); err == nil {
 		t.Error("a non-JSON body was read")
+	}
+}
+
+// One item reads the same alone (a streamed item) as in the whole body, for
+// every item of the Responses cases above and any type at all.
+func TestResponsesCall(t *testing.T) {
+	for _, typ := range []string{
+		"function_call", "custom_tool_call", "mcp_call", "mcp_approval_request", "tool_search_call", "local_shell_call",
+		"shell_call", "apply_patch_call", "computer_call", "teleport_call", "web_search_call", "message", "reasoning", "",
+	} {
+		item := `{"type":"` + typ + `","id":"i","call_id":"c","name":"n","arguments":"{\"a\":1}","input":"in","action":{"command":["ls"]}}`
+		units, err := ResponseToolCalls(FormatOpenAIResponses, []byte(`{"output":[`+item+`]}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, ok := ResponsesCall([]byte(item))
+		if ok != ResponsesScannedCall(typ) || ok != (len(units) == 1) {
+			t.Errorf("%q: read alone %v, in a body %d, scanned %v", typ, ok, len(units), ResponsesScannedCall(typ))
+			continue
+		}
+		if ok && (u.Text != units[0].Text || u.ToolName != units[0].ToolName || u.ToolCallID != units[0].ToolCallID || u.Kind != units[0].Kind) {
+			t.Errorf("%q: alone %+v, in a body %+v", typ, u.Segment, units[0].Segment)
+		}
+	}
+	for _, bad := range []string{"", "null", "[]", `"function_call"`, `{"type":1}`, `{"type":"shell_call"`} {
+		if _, ok := ResponsesCall([]byte(bad)); ok {
+			t.Errorf("%s read as a call", bad)
+		}
 	}
 }
 

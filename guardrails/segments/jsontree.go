@@ -69,10 +69,20 @@ func (n *node) is(k nodeKind) bool {
 // parsers disagree on which copy of a repeated key wins, so a guardrail could
 // scan one copy while the vendor reads the other.
 func parseTree(body []byte) (*node, error) {
-	if !json.Valid(body) {
+	return (&treeParser{b: body}).parse()
+}
+
+// parseResponseTree is parseTree for a model's response, where a repeated
+// key is no error: refusing the body would leave its tool calls unread, and
+// a call's arguments are read as sent, with every copy of a key.
+func parseResponseTree(body []byte) (*node, error) {
+	return (&treeParser{b: body, repeats: true}).parse()
+}
+
+func (p *treeParser) parse() (*node, error) {
+	if !json.Valid(p.b) {
 		return nil, fmt.Errorf("%w: not valid JSON", ErrUnrecognisedBody)
 	}
-	p := &treeParser{b: body}
 	p.ws()
 	return p.value()
 }
@@ -84,6 +94,8 @@ type treeParser struct {
 	i int
 	// at is the path to the value being parsed, for errors.
 	at []pathToken
+	// repeats accepts an object that repeats a key.
+	repeats bool
 }
 
 // pathToken is an object key (isKey) or an array index.
@@ -167,7 +179,7 @@ func (p *treeParser) object() (*node, error) {
 		ks := p.i
 		p.skipString()
 		key := decodeString(p.b[ks:p.i])
-		if n.has(key, &seen) {
+		if !p.repeats && n.has(key, &seen) {
 			return nil, fmt.Errorf("%w: repeated key%s at %s", ErrDuplicateKey, keyName(key), maskPath(p.pointer()))
 		}
 		p.ws()

@@ -22,13 +22,13 @@ const FormatOpenAIResponses = "openai_responses"
 //     tool_use, server_tool_use and mcp_tool_use blocks;
 //   - Google AI / Vertex: candidates[].content.parts[].functionCall;
 //   - Bedrock Converse: output.message.content[].toolUse;
-//   - OpenAI Responses: output[] function_call, custom_tool_call, mcp_call
-//     and mcp_approval_request items.
+//   - OpenAI Responses: output[] tool call items (ResponsesCall).
 //
+// An object that repeats a key is read, not refused (parseResponseTree).
 // A body that is not a JSON object is ErrUnrecognisedBody; a format with no
 // tool calls (or one this package does not know) returns none.
 func ResponseToolCalls(format string, body []byte) ([]Unit, error) {
-	root, err := parseTree(body)
+	root, err := parseResponseTree(body)
 	if err != nil {
 		return nil, err
 	}
@@ -79,26 +79,124 @@ func ResponseToolCalls(format string, body []byte) ([]Unit, error) {
 		}
 	case FormatOpenAIResponses:
 		for i, item := range root.get("output").elems() {
-			path := pointerIndex("/output", i)
-			switch x.str(item.get("type")) {
-			case "function_call", "mcp_call", "mcp_approval_request":
-				x.toolCall(item.get("arguments"), pointer(path, "arguments"), responsesCallID(item), item.get("name"))
-			case "custom_tool_call":
-				x.toolCall(item.get("input"), pointer(path, "input"), responsesCallID(item), item.get("name"))
-			}
+			x.responsesOutputCall(item, pointerIndex("/output", i))
 		}
 	}
 	x.finish()
 	return x.result(), nil
 }
 
-// responsesCallID is the id a Responses tool call is answered by: call_id
-// for function and custom tool calls, the item's id otherwise.
-func responsesCallID(item *node) *node {
-	if id := item.get("call_id"); id != nil {
-		return id
+// responsesCallArgs names the member that holds a Responses tool call's
+// arguments, for the item types that have one. The other call types keep
+// theirs in members of their own (a shell call's action, a patch's
+// operation), and are read whole.
+var responsesCallArgs = map[string]string{
+	"function_call":        "arguments",
+	"mcp_call":             "arguments",
+	"mcp_approval_request": "arguments",
+	"tool_search_call":     "arguments",
+	"custom_tool_call":     "input",
+}
+
+// responsesVendorCalls are the built-in tools OpenAI has run by the time the
+// item arrives. The client runs nothing, so refusing the answer would not
+// stop the call, and they are not read as tool calls. A type that is not
+// known here is.
+var responsesVendorCalls = map[string]bool{
+	"web_search_call": true, "file_search_call": true,
+	"code_interpreter_call": true, "image_generation_call": true,
+}
+
+// ResponsesCallType reports whether an item type of a Responses output is a
+// tool call of any kind: an answer that holds one is an answer, with or
+// without text.
+func ResponsesCallType(typ string) bool {
+	return strings.HasSuffix(typ, "_call") || typ == "mcp_approval_request"
+}
+
+// ResponsesScannedCall reports whether an item type of a Responses output is
+// a tool call that guardrails read: every call type, those added to the API
+// later too, except the tools OpenAI has already run
+// (responsesVendorCalls).
+func ResponsesScannedCall(typ string) bool {
+	return ResponsesCallType(typ) && !responsesVendorCalls[typ]
+}
+
+// ResponsesCall is the tool call in one item of a Responses output, as
+// ResponseToolCalls reads it from the whole body; ok is false for an item
+// that is not a scanned call (ResponsesScannedCall).
+func ResponsesCall(item []byte) (u Unit, ok bool) {
+	root, err := parseResponseTree(item)
+	if err != nil {
+		return Unit{}, false
 	}
-	return item.get("id")
+	x := newExtraction(item)
+	x.opts.ToolCalls = true
+	x.enter(0)
+	x.responsesOutputCall(root, "")
+	x.finish()
+	units := x.result()
+	if len(units) == 0 {
+		return Unit{}, false
+	}
+	return units[0], true
+}
+
+// responsesOutputCall adds the tool call in an item of a Responses output,
+// if it is one. Its text is the arguments where the type has them
+// (responsesCallArgs), else the item's members other than its type, ids and
+// status, as JSON. The id is the one the call is answered by: call_id, or
+// the item's id.
+func (x *extraction) responsesOutputCall(item *node, path string) {
+	typ := x.str(item.get("type"))
+	if !ResponsesScannedCall(typ) {
+		return
+	}
+	id := x.str(item.get("call_id"))
+	if id == "" {
+		id = x.str(item.get("id"))
+	}
+	name := x.str(item.get("name"))
+	switch typ {
+	case "function_call", "custom_tool_call", "mcp_call", "mcp_approval_request":
+	default:
+		if name == "" {
+			name = strings.TrimSuffix(typ, "_call")
+		}
+	}
+	if member, ok := responsesCallArgs[typ]; ok {
+		x.namedToolCall(item.get(member), pointer(path, member), id, name)
+		return
+	}
+	u := x.open(path, wholeNone, guardrails.Segment{
+		Role: guardrails.RoleAssistant, Kind: guardrails.KindToolCall, ToolName: name, ToolCallID: id,
+	})
+	x.detect(u, x.callMembers(item))
+}
+
+// callMembers is a call item as JSON without the members that only label
+// it. The values are as sent.
+func (x *extraction) callMembers(item *node) string {
+	var b strings.Builder
+	b.WriteByte('{')
+	for i, k := range item.keys {
+		v := item.vals[i]
+		switch k {
+		case "type", "id", "call_id", "status":
+			if v.is(nodeString) || x.isNull(v) {
+				continue
+			}
+		}
+		if b.Len() > 1 {
+			b.WriteByte(',')
+		}
+		key, _ := EncodeJSON(k) // a string always encodes
+		b.WriteString(key)
+		b.WriteByte(':')
+		b.Write(x.body[v.start:v.end])
+	}
+	b.WriteByte('}')
+	return b.String()
 }
 
 func (x *extraction) openAIResponseMessage(m *node, path string) {

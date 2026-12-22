@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/TykTechnologies/midsommar/v2/guardrails/segments"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/decisions"
 )
@@ -534,7 +535,7 @@ func responsesOutputText(output json.RawMessage) (text string, shown, ok bool) {
 			}
 		}
 		// Encrypted reasoning is a known item with no text.
-		if item.Type == "reasoning" || strings.HasSuffix(item.Type, "_call") {
+		if item.Type == "reasoning" || segments.ResponsesCallType(item.Type) {
 			shown = true
 		}
 		if b.Len() > 0 {
