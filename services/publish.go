@@ -102,6 +102,7 @@ func (s *Service) SetAppActive(id uint, active bool, userID uint) (*models.App, 
 	// Edges drop what they cached for the App's key: an inactive App's
 	// key is refused at once.
 	s.appCredentialChanged(app)
+	s.syncAppMCPGrants(id)
 	return app, nil
 }
 

@@ -306,6 +306,7 @@ func (s *Service) SetUserDisabled(actorID, id uint, disabled bool) (*models.User
 	}
 
 	// Re-enabling gives the user back the seats their access counts under.
+	var changedApps []uint
 	err = s.inUserChange(func(tx *gorm.DB) error {
 		if err := models.SetDisabled(tx, id, disabled); err != nil {
 			return err
@@ -331,11 +332,15 @@ func (s *Service) SetUserDisabled(actorID, id uint, disabled bool) (*models.User
 			if err := credential.Deactivate(tx); err != nil {
 				return fmt.Errorf("failed to deactivate credential for app %d: %w", app.ID, err)
 			}
+			changedApps = append(changedApps, app.ID)
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
+	}
+	for _, appID := range uniqueUintIDs(changedApps) {
+		s.syncAppMCPGrants(appID)
 	}
 
 	user, err = s.GetUserByID(id, "Groups")
