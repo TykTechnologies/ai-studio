@@ -2,6 +2,7 @@ package models
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -107,8 +108,17 @@ func TestSignInClientPerAgentType(t *testing.T) {
 	assert.Zero(t, n)
 }
 
+// publishPack stores a pack whose current version is version.
+func publishPack(t *testing.T, db *gorm.DB, id, version string) {
+	t.Helper()
+	require.NoError(t, db.Create(&PolicyPack{ID: id, Name: id, CurrentVersion: version}).Error)
+	require.NoError(t, db.Create(&PolicyPackVersion{PackID: id, Version: version, Content: "{}", Checksum: "sum-" + version, PublishedAt: time.Now()}).Error)
+}
+
 func TestResolveAgentPolicy(t *testing.T) {
 	db := initModelsDB(t)
+	publishPack(t, db, "base", "1")
+	publishPack(t, db, "p1", "2")
 	p1, p2 := uint(1), uint(2)
 	_, err := ResolveAgentPolicy(db, AgentTypeCodex, &p1)
 	assert.ErrorIs(t, err, ErrAgentPolicyAssignmentNotFound)
@@ -129,6 +139,117 @@ func TestResolveAgentPolicy(t *testing.T) {
 	assert.Equal(t, "base", a.PackID)
 	_, err = ResolveAgentPolicy(db, AgentTypeClaudeCode, &p1)
 	assert.ErrorIs(t, err, ErrAgentPolicyAssignmentNotFound)
+}
+
+// Project and agent type, then the project's own, then Studio-wide; every
+// combination of the three present, whatever order they were created in.
+func TestResolveAgentPolicyOrder(t *testing.T) {
+	p1, p2 := uint(1), uint(2)
+	rows := []AgentPolicyAssignment{
+		{AgentType: AgentTypeCodex, PackID: "studio-wide", PackVersion: "1"},
+		{ProjectID: &p1, PackID: "project", PackVersion: "1"},
+		{AgentType: AgentTypeCodex, ProjectID: &p1, PackID: "both", PackVersion: "1"},
+	}
+	for present := range 8 {
+		db := initModelsDB(t)
+		for i := range rows {
+			publishPack(t, db, rows[i].PackID, "1")
+		}
+		want := ""
+		for i := range rows {
+			if present&(1<<i) != 0 {
+				row := rows[i]
+				require.NoError(t, db.Create(&row).Error)
+				want = row.PackID
+			}
+		}
+		check := func(agentType string, project *uint, want string) {
+			t.Helper()
+			a, err := ResolveAgentPolicy(db, agentType, project)
+			if want == "" {
+				assert.ErrorIs(t, err, ErrAgentPolicyAssignmentNotFound, "present %03b", present)
+				return
+			}
+			require.NoError(t, err, "present %03b", present)
+			assert.Equal(t, want, a.PackID, "present %03b", present)
+		}
+		studioWide, project := "", ""
+		if present&1 != 0 {
+			studioWide = "studio-wide"
+		}
+		if present&2 != 0 {
+			project = "project"
+		}
+		check(AgentTypeCodex, &p1, want)
+		check(AgentTypeCodex, &p2, studioWide)
+		check(AgentTypeCodex, nil, studioWide)
+		check(AgentTypeClaudeCode, &p1, project)
+		check(AgentTypeClaudeCode, nil, "")
+		// Not a sign-in token: no policy, not even the project's.
+		check("", &p1, "")
+		check("", nil, "")
+
+		// The list an admin sees agrees with sign-in, project by project.
+		var all []AgentPolicyAssignment
+		require.NoError(t, db.Find(&all).Error)
+		for _, agentType := range []string{AgentTypeCodex, AgentTypeClaudeCode} {
+			listed := map[uint]string{}
+			for _, e := range EffectiveAgentPolicies(all, agentType) {
+				id := uint(0)
+				if e.ProjectID != nil {
+					id = *e.ProjectID
+				}
+				listed[id] = e.Assignment.PackID
+			}
+			for _, project := range []*uint{nil, &p1, &p2} {
+				got := listed[0]
+				if project != nil && listed[*project] != "" {
+					got = listed[*project]
+				}
+				check(agentType, project, got)
+			}
+		}
+		assert.Empty(t, EffectiveAgentPolicies(all, ""))
+	}
+}
+
+// An assignment without a published pack is its own error, and does not fall
+// back to a less specific one; a valid one gives the pack's current version,
+// whatever the row says.
+func TestResolveAgentPolicyNotPublished(t *testing.T) {
+	db := initModelsDB(t)
+	p1 := uint(1)
+	publishPack(t, db, "real", "2")
+	require.NoError(t, db.Create(&PolicyPack{ID: "draft", Name: "draft"}).Error)
+	require.NoError(t, db.Create(&AgentPolicyAssignment{AgentType: AgentTypeCodex, PackID: "real", PackVersion: "1"}).Error)
+	row := AgentPolicyAssignment{AgentType: AgentTypeCodex, ProjectID: &p1, PackID: "free text", PackVersion: "x"}
+	require.NoError(t, db.Create(&row).Error)
+
+	for _, pack := range []string{"free text", "draft"} {
+		require.NoError(t, db.Model(&row).Update("pack_id", pack).Error)
+		_, err := ResolveAgentPolicy(db, AgentTypeCodex, &p1)
+		assert.ErrorIs(t, err, ErrAgentPolicyNotPublished, pack)
+		assert.NotErrorIs(t, err, ErrAgentPolicyAssignmentNotFound, pack)
+	}
+	a, err := ResolveAgentPolicy(db, AgentTypeCodex, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "2", a.PackVersion)
+	assert.Equal(t, "sum-2", a.Checksum)
+
+	var rows []AgentPolicyAssignment
+	require.NoError(t, db.Order("id").Find(&rows).Error)
+	require.NoError(t, SetCurrentPolicyVersions(db, rows))
+	assert.False(t, rows[0].Invalid)
+	assert.True(t, rows[1].Invalid)
+	assert.Equal(t, "2", rows[0].PackVersion, "the pack's current one")
+}
+
+func TestAgentPolicyAssignmentTargets(t *testing.T) {
+	db := initModelsDB(t)
+	p1 := uint(1)
+	assert.ErrorIs(t, db.Create(&AgentPolicyAssignment{PackID: "x", PackVersion: "1"}).Error, ErrAgentPolicyAssignmentTarget)
+	require.NoError(t, db.Create(&AgentPolicyAssignment{ProjectID: &p1, PackID: "x", PackVersion: "1"}).Error)
+	assert.Error(t, db.Create(&AgentPolicyAssignment{ProjectID: &p1, PackID: "y", PackVersion: "1"}).Error, "one for the project")
 }
 
 func TestDefaultSignInProject(t *testing.T) {
