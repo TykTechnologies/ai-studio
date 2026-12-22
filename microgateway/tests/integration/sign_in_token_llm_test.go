@@ -242,17 +242,29 @@ func TestEdge_SignInPathReadsOnce(t *testing.T) {
 	const body = `{"model":"claude-opus-5-5","max_tokens":16,"messages":[{"role":"user","content":"ping"}]}`
 	readsOf := func(do func() (int, []byte)) map[string]int {
 		t.Helper()
+		// The analytics of a request may still be read during the next one,
+		// which only adds reads: the fewest of a few runs are its own.
 		var got map[string]int
-		for range 2 { // the first fills the caches
-			time.Sleep(300 * time.Millisecond) // the analytics of the request before
+		for i := range 5 {
+			time.Sleep(100 * time.Millisecond)
 			mu.Lock()
 			reads = map[string]int{}
 			mu.Unlock()
 			status, answer := do()
 			require.Equal(t, http.StatusOK, status, "%s", answer)
 			mu.Lock()
-			got = maps.Clone(reads)
+			this := maps.Clone(reads)
 			mu.Unlock()
+			switch {
+			case i == 0: // fills the caches
+			case got == nil:
+				got = this
+			default:
+				maps.DeleteFunc(got, func(table string, _ int) bool { return this[table] == 0 })
+				for table := range got {
+					got[table] = min(got[table], this[table])
+				}
+			}
 		}
 		return got
 	}

@@ -206,6 +206,128 @@ func TestSignInIngress_BedrockGoesThroughTheBridge(t *testing.T) {
 	assert.Equal(t, "beta=true", r.URL.RawQuery)
 }
 
+// A Bedrock LLM without selectable models answers any model name with its
+// default model, so it is routed to only when no other LLM of the App serves
+// the model, or by name. The model list agrees: every name in it is taken,
+// and by the LLM it stands for.
+func TestSignInIngress_BedrockThatAnswersAnyModel(t *testing.T) {
+	t.Parallel()
+	const bedrockModel = "us.anthropic.claude-opus-5-5-v1:0"
+	anyModel := func(l *models.LLM) {
+		l.Vendor, l.DefaultModel, l.SelectableModels, l.AllowedModels = models.BEDROCK, bedrockModel, nil, nil
+	}
+	route := func(t *testing.T, h *failoverHarness, at *models.AccessToken, model string) (string, *ingressRefusal) {
+		t.Helper()
+		r, err := http.NewRequest(http.MethodPost, claudeMessages, strings.NewReader(claudeBody(model)))
+		require.NoError(t, err)
+		r = r.WithContext(context.WithValue(r.Context(), signInLookupKey{}, &signInLookup{token: at}))
+		refusal := h.proxy.routeSignInMessages(r)
+		return r.URL.Path, refusal
+	}
+	list := func(t *testing.T, h *failoverHarness, token string) []string {
+		t.Helper()
+		resp, body := h.getWith(claudeModels, signInBearer(token)...)
+		require.Equal(t, http.StatusOK, resp.StatusCode, "%s", body)
+		var got AnthropicModelListResponse
+		require.NoError(t, json.Unmarshal(body, &got), "%s", body)
+		ids := []string{}
+		for _, m := range got.Data {
+			ids = append(ids, m.ID)
+		}
+		return ids
+	}
+	const anthropicPath, bedrockPath = "/llm/call/primary/v1/messages", "/anthropic/fallback/v1/messages"
+
+	t.Run("next to an Anthropic LLM", func(t *testing.T) {
+		t.Parallel()
+		h := ingressHarness(t, func(primary, fallback *models.LLM) {
+			primary.AllowedModels = []string{"^claude-opus-5-5$"}
+			anyModel(fallback)
+		})
+		h.grantFallback()
+		token, at := h.issueSignInToken()
+		for model, want := range map[string]string{
+			"claude-opus-5-5":          anthropicPath,
+			"claude-haiku-4-5":         bedrockPath, // only the Bedrock LLM answers it
+			bedrockModel:               bedrockPath,
+			"fallback/claude-opus-5-5": bedrockPath,
+			"primary/claude-opus-5-5":  anthropicPath,
+		} {
+			path, refusal := route(t, h, at, model)
+			require.Nil(t, refusal, "%s: %+v", model, refusal)
+			assert.Equal(t, want, path, model)
+		}
+		assert.Equal(t, []string{bedrockModel, "claude-opus-5-5"}, list(t, h, token))
+
+		// The Anthropic LLM takes no sign-in tokens: it cannot serve this.
+		h.proxy.credValidator.SetAuthHooks(&AuthHooks{TokenAuth: func(_ *http.Request, target AuthTarget, _ string) TokenAuthResult {
+			if target.Slug == "primary" {
+				return TokenAuthResult{Outcome: TokenAuthRefused}
+			}
+			return TokenAuthResult{Outcome: TokenAuthOff}
+		}})
+		path, refusal := route(t, h, at, "claude-opus-5-5")
+		require.Nil(t, refusal, "%+v", refusal)
+		assert.Equal(t, bedrockPath, path)
+	})
+	t.Run("next to an Anthropic LLM that allows every model", func(t *testing.T) {
+		t.Parallel()
+		h := ingressHarness(t, func(_, fallback *models.LLM) { anyModel(fallback) })
+		h.grantFallback()
+		token, at := h.issueSignInToken()
+		path, refusal := route(t, h, at, "claude-haiku-4-5")
+		require.Nil(t, refusal, "%+v", refusal)
+		assert.Equal(t, anthropicPath, path)
+		ids := list(t, h, token)
+		assert.Equal(t, []string{"fallback/" + bedrockModel, "claude-opus-5-5"}, ids, "by its bare name the Bedrock model would go to the Anthropic LLM")
+		path, refusal = route(t, h, at, ids[0])
+		require.Nil(t, refusal, "%+v", refusal)
+		assert.Equal(t, bedrockPath, path)
+	})
+	t.Run("alone", func(t *testing.T) {
+		t.Parallel()
+		h := ingressHarness(t, func(primary, _ *models.LLM) { anyModel(primary) })
+		token, at := h.issueSignInToken()
+		for _, model := range []string{"claude-opus-5-5", "no-such-model", "arn:aws:bedrock:eu-west-1:1:inference-profile/eu.claude"} {
+			path, refusal := route(t, h, at, model)
+			require.Nil(t, refusal, "%s: %+v", model, refusal)
+			assert.Equal(t, "/anthropic/primary/v1/messages", path, model)
+		}
+		assert.Equal(t, []string{bedrockModel}, list(t, h, token))
+	})
+	t.Run("two of them", func(t *testing.T) {
+		t.Parallel()
+		h := ingressHarness(t, func(primary, fallback *models.LLM) { anyModel(primary); anyModel(fallback) })
+		h.grantFallback()
+		token, at := h.issueSignInToken()
+		_, refusal := route(t, h, at, "claude-opus-5-5")
+		require.NotNil(t, refusal)
+		assert.Equal(t, http.StatusBadRequest, refusal.status)
+		assert.Contains(t, refusal.message, "fallback/claude-opus-5-5, primary/claude-opus-5-5")
+		assert.Equal(t, []string{"fallback/" + bedrockModel, "primary/" + bedrockModel}, list(t, h, token))
+	})
+}
+
+// A prefix that names no LLM of the App is part of the model's own name: the
+// request goes on as it was sent.
+func TestSignInIngress_ModelNameWithASlash(t *testing.T) {
+	t.Parallel()
+	const arn = "arn:aws:bedrock:eu-west-1:1:inference-profile/eu.anthropic.claude"
+	h := ingressHarness(t, func(primary, _ *models.LLM) {
+		primary.Vendor, primary.DefaultModel, primary.SelectableModels = models.BEDROCK, arn, []string{arn}
+	})
+	_, at := h.issueSignInToken()
+	for sent, want := range map[string]string{arn: arn, "primary/" + arn: arn} {
+		r, err := http.NewRequest(http.MethodPost, claudeMessages, strings.NewReader(claudeBody(sent)))
+		require.NoError(t, err)
+		r = r.WithContext(context.WithValue(r.Context(), signInLookupKey{}, &signInLookup{token: at}))
+		require.Nil(t, h.proxy.routeSignInMessages(r), sent)
+		body, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		assert.JSONEq(t, claudeBody(want), string(body), sent)
+	}
+}
+
 // Only a sign-in token of the path's agent type is served; every other
 // credential gets the same 401, and Studio's embedded gateway has no such
 // path.

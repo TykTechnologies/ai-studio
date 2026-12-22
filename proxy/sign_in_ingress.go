@@ -232,6 +232,7 @@ func (p *Proxy) routeSignInMessages(r *http.Request) *ingressRefusal {
 	if err != nil {
 		return endpointUnreadable
 	}
+	matches = preferNamed(matches)
 	switch len(matches) {
 	case 1:
 	case 0:
@@ -332,6 +333,27 @@ func routesServing(routes []signInRoute, model string) []signInRoute {
 	return out
 }
 
+// answersAnyModel reports whether conf's endpoint answers whatever model it is
+// asked for with its default one (resolveAnthropicModelID).
+func answersAnyModel(conf *models.LLM) bool {
+	return conf.Vendor == models.BEDROCK && len(conf.SelectableModels) == 0
+}
+
+// preferNamed narrows the routes that serve a model to those that serve it as
+// named: an LLM that answers any model is chosen only when it is all there is.
+func preferNamed(serving []signInRoute) []signInRoute {
+	var named []signInRoute
+	for _, rt := range serving {
+		if !answersAnyModel(rt.conf) {
+			named = append(named, rt)
+		}
+	}
+	if len(named) == 0 {
+		return serving
+	}
+	return named
+}
+
 // servesMessagesModel reports whether conf's endpoint would accept model:
 // its allowed_models, or on the Bedrock bridge the rule of
 // resolveAnthropicModelID.
@@ -339,7 +361,7 @@ func servesMessagesModel(conf *models.LLM, model string) bool {
 	if conf.Vendor != models.BEDROCK {
 		return NewModelValidator(conf.AllowedModels).IsModelAllowed(model)
 	}
-	if len(conf.SelectableModels) > 0 {
+	if !answersAnyModel(conf) {
 		return slices.Contains(anthropicSelectableModels(conf), model)
 	}
 	id := bedrockVendor.GetModelID(conf, "")
@@ -365,8 +387,8 @@ func messagesModels(conf *models.LLM) []string {
 
 // handleSignInModels serves GET /x/{agent-type}/v1/models, behind the
 // credential middleware: the models of the App's LLMs, each under the name
-// that POST /x/{agent-type}/v1/messages routes to it, "slug/model" when
-// several LLMs serve the model.
+// that POST /x/{agent-type}/v1/messages routes to it: "slug/model" when the
+// bare name is ambiguous or goes to another LLM.
 func (p *Proxy) handleSignInModels(w http.ResponseWriter, r *http.Request) {
 	app, _ := r.Context().Value("app").(*models.App)
 	if app == nil {
@@ -386,7 +408,7 @@ func (p *Proxy) handleSignInModels(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			id := m
-			if len(routesServing(routes, m)) > 1 {
+			if chosen := preferNamed(routesServing(routes, m)); len(chosen) != 1 || chosen[0].slug != rt.slug {
 				id = rt.slug + "/" + m
 			}
 			if seen[id] {
