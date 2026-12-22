@@ -680,16 +680,16 @@ func (d streamDialect) errorEvent(f *eventFramer, msg string, final bool) []byte
 		}
 		return append(obj, ']')
 	}
+	typ := "policy_violation"
+	if final {
+		typ = "invalid_request_error"
+	}
 	switch d {
 	case "anthropic":
 		return []byte("event: error\ndata: " + string(enc(map[string]any{
 			"type": "error", "error": map[string]string{"type": "invalid_request_error", "message": text},
 		})) + "\n\n")
 	case "openai_responses":
-		typ := "policy_violation"
-		if final {
-			typ = "invalid_request_error"
-		}
 		return []byte("event: error\ndata: " + string(enc(map[string]any{
 			"type": "error", "code": "policy_violation", "message": text, "param": nil,
 			"error": map[string]string{"type": typ, "code": "policy_violation", "message": text},
@@ -700,7 +700,7 @@ func (d streamDialect) errorEvent(f *eventFramer, msg string, final bool) []byte
 		})) + "\n\n")
 	}
 	return []byte("data: " + string(enc(map[string]any{
-		"error": map[string]string{"message": text, "type": "policy_violation", "code": "policy_violation"},
+		"error": map[string]string{"message": text, "type": typ, "code": "policy_violation"},
 	})) + "\n\ndata: [DONE]\n\n")
 }
 

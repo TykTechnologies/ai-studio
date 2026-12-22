@@ -2514,7 +2514,14 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	sent := 0
 	blockEnding := func(msg string, cause error) []byte {
 		so := dialect.readSoFar(resp.Header.Get("Content-Type"), fullResponse.Bytes(), sent)
-		return dialect.blockEvent(framer, msg, so, blockIsFinal(so, cause))
+		final := blockIsFinal(so, cause)
+		if IsInternalHop(r) {
+			so = nil // the outer hop ends the client's stream
+		}
+		if sent == 0 {
+			framer.opened = false // the client has no part of a JSON array
+		}
+		return dialect.blockEvent(framer, msg, so, final)
 	}
 	// The text the response filters read, and what they could not.
 	textBuffer := newStreamText(dialect)
@@ -2557,6 +2564,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 				var release []byte
 				for _, ev := range events {
 					delta.WriteString(textBuffer.observe(ev))
+					ev, _ = screenFailure(framer.wire, ev)
 					if hold == nil {
 						release = append(release, ev.raw...)
 						continue
@@ -2677,9 +2685,10 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		if ev := framer.flush(); ev != nil {
 			landmarks.observeEvents([]streamEvent{*ev}, time.Now())
 			textBuffer.observe(*ev)
-			tail = ev.raw
+			last, _ := screenFailure(framer.wire, *ev)
+			tail = last.raw
 			if hold != nil {
-				tail, _ = hold.observe(*ev)
+				tail, _ = hold.observe(last)
 			}
 		}
 	}
@@ -2715,7 +2724,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		unread := textBuffer.unreadableAtEnd()
 		if unread != nil {
 			so := dialect.readSoFar(resp.Header.Get("Content-Type"), fullResponse.Bytes(), sent)
-			if failure := dialect.vendorFailure(so, unread); failure != nil {
+			if failure := so.vendorFailure(unread); failure != nil {
 				// The upstream failed before it showed anything: its own
 				// error ends the stream, and nothing is blocked. What was
 				// held and not read stays back when a guardrail fails closed.

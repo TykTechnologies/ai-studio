@@ -91,6 +91,7 @@ func TestResponsesStream_OnlyPolicyBlocksAreFinal(t *testing.T) {
 		{"unreadable last event, after the end", created + completed + "data: {oops", forbiddenResponseGuardrail(), false, true, true, true, 10},
 		{"unreadable last event, end sent", created + text("safe ") + completed + "data: {oops", forbiddenResponseGuardrail(), true, true, false, true, 0},
 		{"announced late", preamble + created + text("safe ") + text("FORBIDDEN"), atEnd, true, true, true, true, 5},
+		{"unreadable event, a call half sent", created + halfCall("hello") + "data: {oops\n\n" + completed, forbiddenResponseGuardrail(), false, true, true, true, 0},
 		{"an answer with nothing to read", created + completed, forbiddenResponseGuardrail(), false, true, true, true, 10},
 		{"the same, last event unterminated", created + unterminated(completed), forbiddenResponseGuardrail(), false, true, true, true, 10},
 
@@ -151,7 +152,7 @@ func TestResponsesStream_OnlyPolicyBlocksAreFinal(t *testing.T) {
 				assert.NotContains(t, body, "Response blocked by filter")
 				return
 			}
-			errEvent := sseData(t, strings.Replace(body, upstreamError, "", 1), "error")
+			errEvent := sseData(t, regexp.MustCompile(`event: error\n.*upstream broke.*\n\n`).ReplaceAllString(body, ""), "error")
 			require.NotNil(t, errEvent, body)
 			msg := errEvent["message"].(string)
 			assert.True(t, strings.HasPrefix(msg, "Response blocked by filter: "), msg)
@@ -166,6 +167,9 @@ func TestResponsesStream_OnlyPolicyBlocksAreFinal(t *testing.T) {
 				return
 			}
 			assert.NotContains(t, body, "response.completed")
+			if tc.filter.Name != "calls" {
+				assert.NotContains(t, body, "output_item.done", "no call is completed")
+			}
 			require.NotNil(t, end, body)
 			assert.Greater(t, strings.Index(body, "event: response.failed"), strings.Index(body, "event: error"))
 			assert.True(t, strings.HasSuffix(body, "}\n\n"))
