@@ -2506,6 +2506,9 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	// connection as soon as it has the finish event, so the last write here
 	// routinely fails after a complete response.
 	clientGone := false
+	// upstreamBroke is set when the upstream's connection failed in the middle
+	// of the stream. The client's then ends the same way (abortStream).
+	upstreamBroke := false
 	chunkIndex := 0
 	framer := newEventFramer(resp.Header.Get("Content-Type"))
 	// sent: how much of fullResponse the client has. blockEnding ends the
@@ -2673,7 +2676,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 				// write to it has a chance to fail.
 				clientGone = true
 			} else {
-				isErr = true
+				isErr, upstreamBroke = true, true
 			}
 			break
 		}
@@ -2777,6 +2780,10 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		// final pass has passed them.
 		tail = append(textBuffer.takeHeld(), tail...)
 	}
+	if upstreamBroke {
+		// The filters have not read what is left.
+		tail = nil
+	}
 	if len(tail) > 0 && !clientGone {
 		w.Write(tail)
 		if f, ok := w.(http.Flusher); ok {
@@ -2811,6 +2818,16 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 			p.analyzeCutStream(llm, app, withUpstreamContentType(upstreamReq, resp), cut.because(cutUpstreamError), http.StatusBadGateway, nil, fullResponse.Bytes(), reqBody, responses)
 		})
 		sc.complete(http.StatusBadGateway, resp.Header, fullResponse.Bytes(), chunkIndex)
+	}
+	if upstreamBroke {
+		// A client that has the whole answer, its end included, has lost
+		// nothing. A JSON array it has may still lack its closing bracket.
+		body := fullResponse.Bytes()
+		hasAll := sent == len(body) && dialect.marksItsEnd() && !bytes.HasPrefix(bytes.TrimSpace(body), []byte("[")) &&
+			streamEnded(body, cut)
+		if !hasAll {
+			abortStream(w, r)
+		}
 	}
 }
 

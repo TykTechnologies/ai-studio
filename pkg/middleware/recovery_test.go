@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"bytes"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // A panic is answered 500 and logged with the method, route, request id and
@@ -54,4 +56,24 @@ func TestRecovery_LogsNoHeaders(t *testing.T) {
 	for _, secret := range []string{"secret-user-42", "secret-cookie", "secret-api-key", "secret-bearer", "Cookie", "X-Api-Key"} {
 		assert.NotContains(t, out, secret)
 	}
+}
+
+// A handler that aborts breaks off the client's response; it does not end
+// normally, nor with a 500.
+func TestRecovery_LetsAnAbortThrough(t *testing.T) {
+	router := gin.New()
+	router.Use(Recovery())
+	router.GET("/", func(c *gin.Context) {
+		_, _ = c.Writer.WriteString("half")
+		c.Writer.Flush()
+		panic(http.ErrAbortHandler)
+	})
+	srv := httptest.NewServer(router)
+	defer srv.Close()
+	resp, err := http.Get(srv.URL)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	assert.Equal(t, "half", string(body))
 }

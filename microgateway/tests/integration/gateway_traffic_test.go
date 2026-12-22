@@ -14,6 +14,7 @@ package integration
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -55,6 +56,13 @@ func setupTrafficTestWithGateway(t *testing.T, gwCfg config.GatewayConfig) (stri
 // database, its LLM and its App before the gateway starts.
 func setupTrafficTestSeeded(t *testing.T, gwCfg config.GatewayConfig, seed func(db *gorm.DB, llm *mgwdb.LLM, app *mgwdb.App)) (string, *mockllm.MockLLMBackend) {
 	t.Helper()
+	return setupTrafficTestConfigured(t, func(cfg *config.Config) { cfg.Gateway = gwCfg }, seed)
+}
+
+// setupTrafficTestConfigured is setupTrafficTestSeeded with the whole
+// configuration open to change.
+func setupTrafficTestConfigured(t *testing.T, configure func(cfg *config.Config), seed func(db *gorm.DB, llm *mgwdb.LLM, app *mgwdb.App)) (string, *mockllm.MockLLMBackend) {
+	t.Helper()
 
 	// Shared-cache named in-memory DB: the server handles requests concurrently,
 	// so every pooled connection must see the same database.
@@ -93,8 +101,8 @@ func setupTrafficTestSeeded(t *testing.T, gwCfg config.GatewayConfig, seed func(
 			FlushInterval: 100 * time.Millisecond,
 		},
 		Observability: config.ObservabilityConfig{LogLevel: "error", LogFormat: "json"},
-		Gateway:       gwCfg,
 	}
+	configure(cfg)
 
 	serviceContainer, err := services.NewServiceContainer(db, cfg)
 	require.NoError(t, err)
@@ -156,14 +164,19 @@ func setupTrafficTestSeeded(t *testing.T, gwCfg config.GatewayConfig, seed func(
 	})
 
 	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
+	if cfg.Server.TLSEnabled {
+		baseURL = fmt.Sprintf("https://127.0.0.1:%d", port)
+	}
 	waitForHealthy(t, baseURL)
 	return baseURL, backend
 }
 
 func waitForHealthy(t *testing.T, baseURL string) {
 	t.Helper()
+	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}} // a test's own certificate
+	defer client.CloseIdleConnections()
 	require.Eventually(t, func() bool {
-		resp, err := http.Get(baseURL + "/health")
+		resp, err := client.Get(baseURL + "/health")
 		if err != nil {
 			return false
 		}
