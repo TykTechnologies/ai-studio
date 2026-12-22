@@ -25,6 +25,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
+	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
@@ -616,6 +617,20 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 					c.JSON(http.StatusServiceUnavailable, gin.H{"error": proxy.TokenAuthUnavailableMessage})
 					return
 				case proxy.TokenAuthRefused:
+					// A token acting as its user that this edge cannot
+					// serve, now or at all (token_users.go), says so: it
+					// is not an invalid credential.
+					if errors.Is(res.Err, coresvc.ErrCredentialCheckUnavailable) {
+						log.Warn().Err(res.Err).Uint("plugin_id", route.PluginID).Msg("Credential could not be checked; answering 503 on the plugin endpoint")
+						c.Header("Retry-After", "5")
+						c.JSON(http.StatusServiceUnavailable, gin.H{"error": "authentication is unavailable, retry shortly"})
+						return
+					}
+					if errors.Is(res.Err, projects.ErrUserTokensUnavailable) {
+						log.Warn().Str("code", string(projects.CodeUserTokensUnavailable)).Uint("plugin_id", route.PluginID).Msg("project refusal")
+						c.JSON(projects.ErrUserTokensUnavailable.Status, gin.H{"error": string(projects.CodeUserTokensUnavailable)})
+						return
+					}
 					proxy.RecordTokenAuthRefusal(c.Request, target, res.IssuerSlug, res.Reason, res.Err)
 					c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credential"})
 					return

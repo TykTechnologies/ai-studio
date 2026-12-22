@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/rs/zerolog/log"
 )
@@ -35,6 +37,12 @@ import (
 // this edge with the table. The client's retry then succeeds once the user
 // has a project member App the edge may serve; until then the subject
 // stays not provisioned here.
+//
+// Whether the membership is active is read off the edge's synced credential
+// list, as for personal keys, so an edge without full credential sync
+// (EDGE_CREDENTIAL_SYNC=full) refuses these tokens with
+// user_tokens_unavailable, and one whose list is not current answers a
+// retryable 503 (userTokensReady).
 //
 // A client bound to an agent App acts for the user its verified subject is
 // linked to (bound, TAS-84 znqr.25), member App or not; an unlinked
@@ -130,15 +138,57 @@ func (a *TokenAuthenticator) tokenUser(res *tokenauth.Result) (subject string, l
 	return subject, link, true
 }
 
+// SetCredentialSync gives the authenticator the edge's synced credential
+// list; nil (the default) on an edge without full credential sync.
+func (a *TokenAuthenticator) SetCredentialSync(list *CredentialSync) { a.credentials = list }
+
+// userTokensReady reports whether this edge can tell at now if a user's
+// membership is active: nil when its credential list may answer (Trusted).
+// Without the list a suspended membership and one the edge knows nothing
+// about look the same, so an edge that runs no full credential sync, or
+// whose control plane does not offer it, refuses with
+// projects.ErrUserTokensUnavailable; one whose list is past
+// EDGE_CREDENTIAL_SYNC_MAX_AGE, or has not synced yet, answers
+// coresvc.ErrCredentialCheckUnavailable (a retryable 503).
+func (a *TokenAuthenticator) userTokensReady(now time.Time) error {
+	list := a.credentials
+	switch {
+	case list == nil:
+		if a.warnings.allow("user-tokens-on-demand") {
+			log.Warn().Str("code", string(projects.CodeUserTokensUnavailable)).
+				Msg("Token auth: refusing tokens that act as their user: this edge validates credentials on demand; set EDGE_CREDENTIAL_SYNC=full (Enterprise) to serve them")
+		}
+		return projects.ErrUserTokensUnavailable
+	case list.Trusted(now):
+		return nil
+	case list.Unavailable():
+		if a.warnings.allow("user-tokens-not-offered") {
+			log.Warn().Str("code", string(projects.CodeUserTokensUnavailable)).
+				Msg("Token auth: refusing tokens that act as their user: EDGE_CREDENTIAL_SYNC=full is set, but the control plane does not offer credential sync")
+		}
+		return projects.ErrUserTokensUnavailable
+	}
+	last := list.LastSuccess()
+	if last.IsZero() {
+		return fmt.Errorf("token acting as its user: %w: the credential list has not synced yet", coresvc.ErrCredentialCheckUnavailable)
+	}
+	return fmt.Errorf("token acting as its user: %w: the credential list last synced at %s, longer ago than EDGE_CREDENTIAL_SYNC_MAX_AGE",
+		coresvc.ErrCredentialCheckUnavailable, last.UTC().Format(time.RFC3339))
+}
+
 // authenticateUser serves a token as its user: the user's member App in
 // the project code names, or in the user's default project. A refusal is a
-// *projects.Error.
+// *projects.Error; coresvc.ErrCredentialCheckUnavailable when the edge
+// cannot tell right now (userTokensReady).
 func (a *TokenAuthenticator) authenticateUser(ctx context.Context, res *tokenauth.Result, link UserLink, code string) (*TokenAuthentication, error) {
 	if !installedPersonalKeysEnabled() {
 		return nil, projects.ErrProjectNotAllowed.WithMessage("personal access is turned off")
 	}
 	if a.db == nil {
 		return nil, projects.ErrProjectNotAllowed
+	}
+	if err := a.userTokensReady(a.now()); err != nil {
+		return nil, err
 	}
 	app, err := resolveMemberApp(ctx, a.db, link.UserID, link.DefaultProjectID, code, "you have no default project")
 	if err != nil {

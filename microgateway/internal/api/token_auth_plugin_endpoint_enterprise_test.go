@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -22,8 +23,11 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/TykTechnologies/midsommar/microgateway/internal/config"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/credhash"
 	"github.com/TykTechnologies/midsommar/v2/pkg/netguard"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
@@ -80,14 +84,15 @@ func TestPluginEndpoint_TokenAuthRealTokens(t *testing.T) {
 	t.Cleanup(func() { sqlDB.Close() })
 	require.NoError(t, database.Migrate(db))
 	created := timestamppb.New(time.Now().Add(-time.Hour))
+	issuer := &pb.TokenIssuerConfig{Id: 4, Slug: "idp", Name: "IdP", IssuerUrl: issuerURL, JwksUri: idp.URL + "/keys", Audience: audience,
+		CaBundle: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: idp.Certificate().Raw})), Enabled: true}
 	require.NoError(t, services.NewEdgeSyncService(db, "").SyncConfiguration(&pb.ConfigurationSnapshot{
 		Version: "1", Checksum: "plugin-endpoint-token-auth", SnapshotTime: timestamppb.Now(),
 		Apps: []*pb.AppConfig{
 			{Id: 7301, Name: "active", IsActive: true, CreatedAt: created, UpdatedAt: created},
 			{Id: 7302, Name: "inactive", IsActive: false, CreatedAt: created, UpdatedAt: created},
 		},
-		TokenIssuers: []*pb.TokenIssuerConfig{{Id: 4, Slug: "idp", Name: "IdP", IssuerUrl: issuerURL, JwksUri: idp.URL + "/keys", Audience: audience,
-			CaBundle: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: idp.Certificate().Raw})), Enabled: true}},
+		TokenIssuers: []*pb.TokenIssuerConfig{issuer},
 	}))
 	// The plugin's token auth, as the snapshot's PluginConfig.token_auth
 	// lands (the plugin row itself needs its binary).
@@ -147,4 +152,51 @@ func TestPluginEndpoint_TokenAuthRealTokens(t *testing.T) {
 		})
 	}
 	assert.Zero(t, pluginCalls, "auth plugins are never asked: native token auth decides")
+
+	// A token acting as its user (TAS-84 znqr.313), through the hooks the
+	// Microgateway builds (CreateAuthHooks): the edge's credential list
+	// says whether it can serve one. The user's entitlements name no plugin
+	// endpoints, so a user it can serve is refused as such.
+	require.NoError(t, services.NewEdgeSyncService(db, "").SyncConfiguration(&pb.ConfigurationSnapshot{
+		Version: "2", Checksum: "plugin-endpoint-user-tokens", SnapshotTime: timestamppb.Now(),
+		Apps: []*pb.AppConfig{{Id: 7303, Name: "member", IsActive: true, CreatedAt: created, UpdatedAt: created,
+			UserId: 42, ProjectId: 1, ProjectCode: "PROJ-A", ManagedByProject: true}},
+		ProjectSettings: &pb.ProjectSettingsConfig{PersonalKeysEnabled: true},
+		TokenIssuers:    []*pb.TokenIssuerConfig{issuer},
+	}))
+	require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{{IssuerId: 4, Subject: "alice@example.test", UserId: 42, DefaultProjectId: 1, HasMemberApp: true,
+		IssuerKey: models.TokenIssuerLinkKey(issuerURL, issuer.SubjectClaim, issuer.Adapter), Entitlements: &pb.UserEntitlements{}}}))
+	hasher, err := credhash.New("0123456789abcdef0123456789abcdef")
+	require.NoError(t, err)
+	hybrid := services.NewHybridGatewayService(db, database.NewRepository(db), "", config.HubSpokeConfig{}, hasher)
+	t.Cleanup(hybrid.Stop)
+	asUser := func() *httptest.ResponseRecorder {
+		hook = CreateAuthHooks(&services.ServiceContainer{DB: db, TokenBindings: store, GatewayService: hybrid}, nil).TokenAuth
+		rr, pm := serve(token(map[string]any{"azp": "client-z"}))
+		assert.Nil(t, pm.got)
+		return rr
+	}
+	rr := asUser()
+	assert.Equal(t, http.StatusForbidden, rr.Code)
+	assert.JSONEq(t, `{"error":"user_tokens_unavailable"}`, rr.Body.String(), "no full credential sync")
+
+	list, err := services.NewCredentialSync(db, time.Hour)
+	require.NoError(t, err)
+	hybrid.SetCredentialSync(list)
+	rr = asUser()
+	assert.Equal(t, http.StatusServiceUnavailable, rr.Code, "the list has not synced yet: %s", rr.Body.String())
+	assert.NotEmpty(t, rr.Header().Get("Retry-After"))
+
+	require.NoError(t, list.Sync(context.Background(), memberCredential{}))
+	rr = asUser()
+	assert.Equal(t, http.StatusForbidden, rr.Code)
+	assert.JSONEq(t, `{"error":"subject_not_entitled"}`, rr.Body.String(), "a current list: the user is served, narrowed")
+}
+
+// memberCredential syncs the live key of member App 7303.
+type memberCredential struct{}
+
+func (memberCredential) SyncCredentials(_ context.Context, _ uint64, apply func(*services.CredentialSyncPage) error) error {
+	return apply(&services.CredentialSyncPage{Full: true, Last: true, Watermark: 1, Credentials: []services.SyncedCredentialUpdate{
+		{CredentialID: 1, SecretHash: "h", AppID: 7303, Active: true, UpdatedAt: time.Now()}}})
 }

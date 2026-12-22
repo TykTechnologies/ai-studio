@@ -38,6 +38,10 @@ func CreateAuthHooks(serviceContainer *services.ServiceContainer, pluginManager 
 	if serviceContainer.UserProvision != nil {
 		tokens.SetUserProvisionRequester(serviceContainer.UserProvision)
 	}
+	// Full credential sync: tokens that act as their user need the list.
+	if hybrid, ok := serviceContainer.GatewayService.(*services.HybridGatewayService); ok && hybrid != nil {
+		tokens.SetCredentialSync(hybrid.CredentialSync())
+	}
 	pluginAuth := newPluginAuthenticator(serviceContainer, pluginManager, llms)
 	return &proxy.AuthHooks{
 		PreAuth:    createPreAuthHook(serviceContainer, pluginManager, llms),
