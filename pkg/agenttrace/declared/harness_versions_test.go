@@ -1,6 +1,11 @@
 package declared
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
+)
 
 // The newer recordings are labelled with their harness; OpenCode v2 puts its
 // release channel before the version ("opencode/latest/2.6.6/cli"). Goose
@@ -22,6 +27,43 @@ func TestRecordedHarnessVersions(t *testing.T) {
 			for _, inv := range r.Invalid {
 				t.Errorf("%s %s: %s", file, rec.Run, inv)
 			}
+		}
+	}
+}
+
+// Tracing and the identity read the same session ids by the same rules. They
+// differ on purpose only for an OpenCode v2 sub-agent, which tracing groups
+// under its root session.
+func TestSessionMatchesIdentity(t *testing.T) {
+	x := defaultExtractor()
+	differ := 0
+	for _, file := range []string{
+		"claude-code-2.1.355/anthropic-messages.jsonl", "codex-cli-0.179.0/openai-responses.jsonl",
+		"opencode-1.18.23/openai-responses.jsonl", "opencode-1.19.6/anthropic-messages.jsonl", "opencode-2.6.6/anthropic-messages.jsonl",
+	} {
+		for _, rec := range loadRecorded(t, file) {
+			h := rec.header()
+			own := agentident.Detect(h).SessionID(h)
+			trace := x.Extract(h, "", nil).Declared.SessionID
+			if own == trace {
+				continue
+			}
+			differ++
+			if parent := h.Get("X-Opencode-Parent-Session-Id"); !strings.HasPrefix(file, "opencode-2") || trace != parent {
+				t.Errorf("%s %s: identity %q, tracing %q", file, rec.Run, own, trace)
+			}
+		}
+	}
+	if differ == 0 {
+		t.Error("no OpenCode v2 sub-agent in the recordings")
+	}
+
+	for n, ok := range map[int]bool{60: true, 61: false, 64: false} {
+		// Not X-Session-Id, which the OpenRouter family reads too.
+		h := hdr("User-Agent", "opencode/1.19.6", "X-Session-Affinity", "ses_"+strings.Repeat("a", n))
+		own, trace := agentident.Detect(h).SessionID(h), x.Extract(h, "", nil).Declared.SessionID
+		if own != trace || (own != "") != ok {
+			t.Errorf("%d bytes: identity %q, tracing %q", n+4, own, trace)
 		}
 	}
 }

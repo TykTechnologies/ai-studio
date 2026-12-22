@@ -112,7 +112,55 @@ func TestDetect_Versions(t *testing.T) {
 		a := Detect(hdr("User-Agent", tc.ua))
 		assert.Equal(t, Agent{Type: tc.typ, Version: tc.version, SignalsVerified: tc.verified}, a, tc.ua)
 	}
-	assert.Equal(t, Codex, Detect(hdr("User-Agent", "x", "Originator", "codex_vscode")).Type)
+}
+
+// The version comes only from the agent's own User-Agent product. Codex
+// recognised by its Originator alone has none, so its session is not read.
+func TestDetect_VersionOfAnotherProduct(t *testing.T) {
+	const id = "c8f8137c-8377-4e3d-81ad-c20c1b346bb2"
+	for _, ua := range []string{"node/22.0.0", "OpenAI/Python 2.1.0", "Mozilla/5.0 codex/0.179.0", "x", ""} {
+		h := hdr("User-Agent", ua, "Originator", "codex_vscode", "Session-Id", id, "Thread-Id", id)
+		assert.Equal(t, Agent{Type: Codex}, Detect(h), ua)
+		assert.Empty(t, Detect(h).SessionID(h), ua)
+	}
+	// Another agent's own User-Agent decides over an Originator.
+	h := hdr("User-Agent", "opencode/1.19.6", "Originator", "codex_exec")
+	assert.Equal(t, Agent{Type: OpenCode, Version: "1.19.6", SignalsVerified: true}, Detect(h))
+	// Claude Code, OpenCode and Goose are recognised by no other header than
+	// the one their version (Goose: none) comes from.
+	for _, h := range []http.Header{
+		hdr("User-Agent", "node/22.0.0", "X-Claude-Code-Session-Id", id),
+		hdr("User-Agent", "node/22.0.0", "X-Opencode-Session-Id", "ses_12345678"),
+	} {
+		assert.Equal(t, Agent{}, Detect(h))
+	}
+	h = hdr("User-Agent", "node/22.0.0", "Agent-Session-Id", "20261222_1")
+	assert.Equal(t, Agent{Type: Goose, SignalsVerified: true}, Detect(h))
+}
+
+func TestSessions(t *testing.T) {
+	const id = "c8f8137c-8377-4e3d-81ad-c20c1b346bb2"
+	const cx, oc = "codex_exec/0.179.0", "opencode/latest/2.6.6/cli"
+	for name, tc := range map[string]struct {
+		h          http.Header
+		own, group string
+		invalid    []string
+	}{
+		"opencode v2 sub-agent": {hdr("User-Agent", oc, "X-Session-Id", "ses_rootroot", "X-Opencode-Session-Id", "ses_childchild"), "ses_childchild", "ses_rootroot", nil},
+		"opencode own only":     {hdr("User-Agent", oc, "X-Opencode-Session-Id", "ses_childchild"), "ses_childchild", "ses_childchild", nil},
+		"opencode 1.18":         {hdr("User-Agent", "opencode/1.18.23", "X-Session-Affinity", "ses_rootroot"), "ses_rootroot", "ses_rootroot", nil},
+		"opencode bad and repeated": {hdr("User-Agent", oc, "X-Opencode-Session-Id", "nope", "X-Session-Id", "ses_rootroot", "X-Session-Id", "ses_rootroot"),
+			"", "", []string{"x-opencode-session-id:format", "x-session-id:repeated"}},
+		"codex thread only": {hdr("User-Agent", cx, "Thread-Id", id), id, id, nil},
+		"empty value":       {hdr("User-Agent", cx, "Session-Id", " "), "", "", nil},
+	} {
+		var invalid []string
+		own, group := Detect(tc.h).Sessions(tc.h, func(header, reason string) { invalid = append(invalid, header+":"+reason) })
+		assert.Equal(t, tc.own, own, name)
+		assert.Equal(t, tc.group, group, name)
+		assert.Equal(t, tc.invalid, invalid, name)
+		assert.Equal(t, own, Detect(tc.h).SessionID(tc.h), name)
+	}
 }
 
 func TestSessionID(t *testing.T) {

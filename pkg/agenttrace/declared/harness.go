@@ -21,9 +21,8 @@ import (
 // are stable per-machine identifiers.
 
 var (
-	uuidRe      = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
-	agentIDRe   = regexp.MustCompile(`^[0-9A-Za-z_-]{1,64}$`)
-	openCodeSID = regexp.MustCompile(`^ses_[0-9A-Za-z]{8,64}$`)
+	uuidRe    = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+	agentIDRe = regexp.MustCompile(`^[0-9A-Za-z_-]{1,64}$`)
 )
 
 // maxTurnMetadata bounds the Codex turn-metadata header we parse.
@@ -40,15 +39,16 @@ var harnessNames = map[string]string{
 
 func (x *Extractor) harnesses(h http.Header, c *collector) {
 	r := c.r
-	switch x.detect(h, c) {
+	agent, name := x.detect(h, c)
+	if name != "" {
+		// A run is one trace, so tracing takes the id it groups by, which for
+		// an OpenCode v2 sub-agent is the root session. The identity's session
+		// is the sub-agent's own; both come from this one reading.
+		_, group := agent.Sessions(h, c.invalid)
+		c.session(group, name)
+	}
+	switch name {
 	case HarnessClaudeCode:
-		if s, ok := single(h, "X-Claude-Code-Session-Id", c); ok {
-			if uuidRe.MatchString(s) {
-				c.session(strings.ToLower(s), HarnessClaudeCode)
-			} else {
-				c.invalid("x-claude-code-session-id", "format")
-			}
-		}
 		if a, ok := single(h, "X-Claude-Code-Agent-Id", c); ok {
 			if agentIDRe.MatchString(a) {
 				r.Harness.SubAgentID = a
@@ -58,15 +58,6 @@ func (x *Extractor) harnesses(h http.Header, c *collector) {
 		}
 
 	case HarnessCodexCLI:
-		for _, key := range []string{"Session-Id", "Thread-Id"} {
-			if s, ok := single(h, key, c); ok {
-				if uuidRe.MatchString(s) {
-					c.session(strings.ToLower(s), HarnessCodexCLI)
-				} else {
-					c.invalid(strings.ToLower(key), "format")
-				}
-			}
-		}
 		if raw, ok := single(h, "X-Codex-Turn-Metadata", c); ok {
 			session, turn, ok := codexTurnMetadata(raw)
 			if !ok {
@@ -75,17 +66,6 @@ func (x *Extractor) harnesses(h http.Header, c *collector) {
 			}
 			c.session(session, HarnessCodexCLI)
 			r.Harness.TurnID = turn
-		}
-
-	case HarnessOpenCode:
-		for _, key := range []string{"X-Session-Id", "Session-Id", "X-Session-Affinity"} {
-			if s, ok := single(h, key, c); ok {
-				if openCodeSID.MatchString(s) {
-					c.session(s, HarnessOpenCode)
-				} else {
-					c.invalid(strings.ToLower(key), "format")
-				}
-			}
 		}
 	}
 
@@ -100,21 +80,24 @@ func (x *Extractor) harnesses(h http.Header, c *collector) {
 	}
 }
 
-// detect names the request's harness when its extractor is enabled, and
-// records it with its version. A version that is not verified is counted and
-// ignored.
-func (x *Extractor) detect(h http.Header, c *collector) string {
+// detect returns the request's agent and its tracing name when its extractor
+// is enabled, and records the name and version. A version that is not verified
+// is counted and ignored.
+func (x *Extractor) detect(h http.Header, c *collector) (agentident.Agent, string) {
+	if len(x.harness) == 0 {
+		return agentident.Agent{}, ""
+	}
 	a := agentident.Detect(h)
 	name := harnessNames[a.Type]
 	if name == "" || !x.harness[name] {
-		return ""
+		return agentident.Agent{}, ""
 	}
 	if !a.SignalsVerified {
 		c.invalid(name, "unverified_version")
-		return ""
+		return agentident.Agent{}, ""
 	}
 	c.r.Harness.Name, c.r.Harness.Version = name, a.Version
-	return name
+	return a, name
 }
 
 // claudeMetadataSession reads the session_id inside Claude Code's

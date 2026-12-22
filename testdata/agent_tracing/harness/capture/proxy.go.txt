@@ -34,6 +34,7 @@ import (
 var secretHeaders = map[string]bool{
 	"authorization": true, "x-api-key": true, "api-key": true, "cookie": true,
 	"x-goog-api-key": true, "proxy-authorization": true, "openai-organization": true, "openai-project": true, "chatgpt-account-id": true,
+	"x-amz-security-token": true, "x-amz-credential": true,
 }
 
 // keepKeys are body keys whose string values are kept verbatim (ids,

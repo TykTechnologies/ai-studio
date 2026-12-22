@@ -60,12 +60,15 @@ func Detect(h http.Header) Agent {
 	switch {
 	case strings.HasPrefix(ua, "claude-cli/"):
 		return agent(ClaudeCode, uaVersion(ua), minClaudeCode)
-	case strings.HasPrefix(ua, "codex"), strings.HasPrefix(h.Get("Originator"), "codex"):
-		// codex_exec, codex_cli_rs, ...
+	case strings.HasPrefix(ua, "codex"): // codex_exec, codex_cli_rs, ...
 		return agent(Codex, uaVersion(ua), minCodex)
 	case strings.HasPrefix(ua, "opencode/"):
 		return agent(OpenCode, uaVersion(ua), minOpenCode)
-	case isGooseSession(one(h, "Agent-Session-Id")):
+	case strings.HasPrefix(h.Get("Originator"), "codex"):
+		// The User-Agent is another product's (node/22.0.0), and so is its
+		// version: Codex's is unknown.
+		return Agent{Type: Codex}
+	case gooseSession(one(h, "Agent-Session-Id")) != "":
 		// Goose sends no User-Agent and no version.
 		return Agent{Type: Goose, SignalsVerified: true}
 	}
@@ -87,26 +90,64 @@ func agent(typ, version string, min [3]int) Agent {
 // daily counter of one install, so it is unique only together with the App
 // or user.
 func (a Agent) SessionID(h http.Header) string {
+	own, _ := a.Sessions(h, nil)
+	return own
+}
+
+// Sessions reads the agent's session headers. own is the session the request
+// belongs to (SessionID). group is the id agent tracing groups by; it differs
+// only for an OpenCode v2 sub-agent, whose requests also name the root
+// session, so that a run is one trace. This is the only place that reads
+// these headers, so identity and tracing agree on every value.
+//
+// invalid, when not nil, is called for each header that was sent but cannot
+// be used, with the reason: repeated or format.
+func (a Agent) Sessions(h http.Header, invalid func(header, reason string)) (own, group string) {
 	if !a.SignalsVerified {
-		return ""
+		return "", ""
 	}
 	switch a.Type {
 	case ClaudeCode:
-		return uuid(one(h, "X-Claude-Code-Session-Id"))
+		own = sessionHeader(h, "X-Claude-Code-Session-Id", uuid, invalid)
 	case Codex:
-		return uuid(one(h, "Session-Id"))
+		// The thread is the session on the main thread's requests.
+		own = firstOf(sessionHeader(h, "Session-Id", uuid, invalid), sessionHeader(h, "Thread-Id", uuid, invalid))
 	case OpenCode:
 		// In v2 only the first names a sub-agent's own session: the others
 		// hold the root session. 1.18 sends only the others.
-		for _, key := range [...]string{"X-Opencode-Session-Id", "X-Session-Id", "Session-Id", "X-Session-Affinity"} {
-			if s := one(h, key); isOpenCodeSession(s) {
-				return s
-			}
+		own = sessionHeader(h, "X-Opencode-Session-Id", openCodeSession, invalid)
+		for _, key := range [...]string{"X-Session-Id", "Session-Id", "X-Session-Affinity"} {
+			group = firstOf(group, sessionHeader(h, key, openCodeSession, invalid))
 		}
+		return firstOf(own, group), firstOf(group, own)
 	case Goose:
-		return one(h, "Agent-Session-Id")
+		own = sessionHeader(h, "Agent-Session-Id", gooseSession, invalid)
 	}
-	return ""
+	return own, own
+}
+
+// sessionHeader is the id parse makes of the header's only value; at most
+// maxSessionID bytes.
+func sessionHeader(h http.Header, key string, parse func(string) string, invalid func(header, reason string)) string {
+	vs := h[key]
+	if len(vs) == 0 || len(vs) == 1 && strings.TrimSpace(vs[0]) == "" {
+		return ""
+	}
+	id, reason := "", "repeated"
+	if len(vs) == 1 {
+		id, reason = parse(one(h, key)), "format"
+	}
+	if id == "" && invalid != nil {
+		invalid(strings.ToLower(key), reason)
+	}
+	return id
+}
+
+func firstOf(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
 }
 
 // Sighting is a client that names itself in its User-Agent and is neither a
@@ -187,8 +228,11 @@ func parseVersion(v string) ([3]int, bool) {
 	}
 	for i := range out {
 		part, rest, more := strings.Cut(v, ".")
+		if part == "" || !all(part, isDigit) {
+			return out, false // before Atoi, whose error allocates
+		}
 		n, err := strconv.Atoi(part)
-		if err != nil || n < 0 {
+		if err != nil {
 			return out, false
 		}
 		out[i] = n
@@ -240,15 +284,21 @@ func uuid(v string) string {
 	return strings.ToLower(v)
 }
 
-// isOpenCodeSession: ses_ and 8 or more letters and digits.
-func isOpenCodeSession(v string) bool {
-	id, ok := strings.CutPrefix(v, "ses_")
-	return ok && len(id) >= 8 && all(id, isAlnum)
+// openCodeSession returns v when it is ses_ and 8 or more letters and digits,
+// else "".
+func openCodeSession(v string) string {
+	if id, ok := strings.CutPrefix(v, "ses_"); ok && len(id) >= 8 && all(id, isAlnum) {
+		return v
+	}
+	return ""
 }
 
-// isGooseSession: a date and a counter, 20261222_1.
-func isGooseSession(v string) bool {
-	return len(v) >= 10 && v[8] == '_' && all(v[:8], isDigit) && all(v[9:], isDigit)
+// gooseSession returns v when it is a date and a counter, 20261222_1, else "".
+func gooseSession(v string) string {
+	if len(v) >= 10 && v[8] == '_' && all(v[:8], isDigit) && all(v[9:], isDigit) {
+		return v
+	}
+	return ""
 }
 
 func isProduct(v string) bool {

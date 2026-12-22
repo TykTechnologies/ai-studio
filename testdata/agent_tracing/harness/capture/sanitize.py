@@ -10,7 +10,7 @@ import sys
 src, out_dir = sys.argv[1], sys.argv[2]
 
 DROP_HEADERS = {'content-length', 'accept-encoding', 'connection'}
-SECRET = re.compile(r'^(authorization|x-api-key|api-key|x-goog-api-key|proxy-authorization|cookie|openai-organization|openai-project|chatgpt-account-id)$', re.I)
+SECRET = re.compile(r'^(authorization|x-api-key|api-key|x-goog-api-key|proxy-authorization|cookie|openai-organization|openai-project|chatgpt-account-id|x-amz-security-token|x-amz-credential)$', re.I)
 DEVICE = re.compile(r'(\\*"device_id\\*":\s*\\*")[0-9a-f]{64}')
 ACCOUNT = re.compile(r'(\\*"account_uuid\\*":\s*\\*")[^"\\]*')
 # Codex: a stable per-install id in X-Codex-Turn-Metadata and client_metadata.
