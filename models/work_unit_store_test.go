@@ -1,6 +1,7 @@
 package models_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -251,5 +252,44 @@ func TestRecordSessions_HostileParents_Postgres(t *testing.T) {
 		// Linking to a session inside the stored loop ends too.
 		storeCalls(t, db, sessionCall(1, 2, "d", "a", 2))
 		assert.Equal(t, a.ID, *sessionUnit(t, db, 1, 2, "d").ParentID)
+	})
+}
+
+// A batch looks its links up with one query, however many sessions name a
+// parent; only new links cost more.
+func TestRecordSessions_StoredLinksCostOneQuery_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		queries := 0
+		require.NoError(t, db.Callback().Query().Before("gorm:query").Register("count", func(*gorm.DB) { queries++ }))
+		require.NoError(t, db.Callback().Row().Before("gorm:row").Register("count", func(*gorm.DB) { queries++ })) // Raw
+		var calls []*models.LLMChatRecord
+		const children = 20
+		for i := range children {
+			// The same ids for two users are different sessions.
+			child := fmt.Sprintf("c%02d", i)
+			calls = append(calls, sessionCall(1, 2, child, "root", i), sessionCall(1, 3, child, "root", i))
+		}
+		calls = append(calls, sessionCall(1, 2, "grandchild", "c00", 30), sessionCall(1, 2, "alone", "", 30))
+		require.NoError(t, db.Create(calls).Error)
+
+		queries = 0
+		require.NoError(t, models.RecordSessions(db, calls))
+		assert.Equal(t, 1+2*children+1, queries, "one lookup, and a loop check for each new link")
+		queries = 0
+		require.NoError(t, models.RecordSessions(db, calls))
+		assert.Equal(t, 1, queries, "every link is stored")
+		queries = 0
+		require.NoError(t, models.RecordSessions(db, calls[len(calls)-1:]))
+		assert.Zero(t, queries, "no session names a parent")
+
+		for _, user := range []uint{2, 3} {
+			root := sessionUnit(t, db, 1, user, "root")
+			for i := range children {
+				c := sessionUnit(t, db, 1, user, fmt.Sprintf("c%02d", i))
+				require.NotNil(t, c.ParentID)
+				assert.Equal(t, root.ID, *c.ParentID)
+			}
+		}
+		assert.Equal(t, sessionUnit(t, db, 1, 2, "c00").ID, *sessionUnit(t, db, 1, 2, "grandchild").ParentID)
 	})
 }

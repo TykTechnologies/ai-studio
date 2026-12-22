@@ -2,6 +2,8 @@ package models
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"time"
 
@@ -117,12 +119,8 @@ func RecordSessions(db *gorm.DB, recs []*LLMChatRecord) error {
 	if err := db.Clauses(extendWorkUnit).CreateInBatches(rows, 100).Error; err != nil {
 		return fmt.Errorf("recording sessions: %w", err)
 	}
-	for _, k := range keys {
-		if p := parents[k]; p != "" {
-			if err := linkSessionParent(db, k, p); err != nil {
-				return fmt.Errorf("linking a session to its parent: %w", err)
-			}
-		}
+	if err := linkSessionParents(db, keys, parents); err != nil {
+		return fmt.Errorf("linking sessions to their parents: %w", err)
 	}
 	return nil
 }
@@ -164,20 +162,42 @@ var extendWorkUnit = clause.OnConflict{
 	}),
 }
 
+// linkSessionParents sets the parent of each session in parents that has none
+// yet, in the order of keys. Links already stored cost one query for all.
+func linkSessionParents(db *gorm.DB, keys []SessionKey, parents map[SessionKey]string) error {
+	if len(parents) == 0 {
+		return nil
+	}
+	var wanted []SessionKey
+	for _, k := range keys {
+		if p := parents[k]; p != "" {
+			wanted = append(wanted, k, SessionKey{AppID: k.AppID, UserID: k.UserID, SessionID: p})
+		}
+	}
+	stored, err := storedSessions(db, wanted)
+	if err != nil {
+		return err
+	}
+	for _, k := range keys {
+		p := parents[k]
+		if p == "" {
+			continue
+		}
+		child, parent := stored[k], stored[SessionKey{AppID: k.AppID, UserID: k.UserID, SessionID: p}]
+		if child == nil || parent == nil || child.ParentID != nil {
+			continue
+		}
+		if err := linkSessionParent(db, child.ID, parent.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // linkSessionParent sets the parent of the session child, once. The client
-// declares the parent id, so it is looked up only within the child's App and
-// user, and a link that would close a loop is not made.
-func linkSessionParent(db *gorm.DB, child SessionKey, parentID string) error {
-	stored, err := findSession(db, child)
-	if err != nil || stored == nil || stored.ParentID != nil {
-		return err
-	}
-	parentKey := child
-	parentKey.SessionID = parentID
-	parent, err := findSession(db, parentKey)
-	if err != nil || parent == nil {
-		return err
-	}
+// declares the parent id, so the caller looks it up only within the child's
+// App and user, and a link that would close a loop is not made.
+func linkSessionParent(db *gorm.DB, child, parent uint) error {
 	// Is child an ancestor of parent? UNION drops rows already seen, so this
 	// ends even if two replicas ever stored a loop between them.
 	var loops int64
@@ -185,19 +205,33 @@ func linkSessionParent(db *gorm.DB, child SessionKey, parentID string) error {
 			SELECT id, parent_id FROM work_units WHERE id = ?
 			UNION
 			SELECT w.id, w.parent_id FROM work_units w JOIN up ON w.id = up.parent_id
-		) SELECT COUNT(*) FROM up WHERE id = ?`, parent.ID, stored.ID).Scan(&loops).Error; err != nil || loops > 0 {
+		) SELECT COUNT(*) FROM up WHERE id = ?`, parent, child).Scan(&loops).Error; err != nil || loops > 0 {
 		return err
 	}
-	return db.Model(&WorkUnit{}).Where("id = ? AND parent_id IS NULL", stored.ID).Update("parent_id", parent.ID).Error
+	return db.Model(&WorkUnit{}).Where("id = ? AND parent_id IS NULL", child).Update("parent_id", parent).Error
 }
 
-// findSession returns the session's work unit, or nil.
-func findSession(db *gorm.DB, k SessionKey) (*WorkUnit, error) {
-	var found []WorkUnit
-	err := db.Where("type = ? AND app_id = ? AND user_id = ? AND external_key = ?", WorkUnitSession, k.AppID, k.UserID, k.SessionID).
-		Limit(1).Find(&found).Error
-	if err != nil || len(found) == 0 {
-		return nil, err
+// storedSessions returns the ids and parents of the sessions' work units.
+func storedSessions(db *gorm.DB, keys []SessionKey) (map[SessionKey]*WorkUnit, error) {
+	out := make(map[SessionKey]*WorkUnit, len(keys))
+	for chunk := range slices.Chunk(keys, 500) {
+		apps, users, ids := map[uint]bool{}, map[uint]bool{}, map[string]bool{}
+		for _, k := range chunk {
+			apps[k.AppID], users[k.UserID], ids[k.SessionID] = true, true, true
+		}
+		var found []WorkUnit
+		// It may find other pairs of these Apps, users and ids too. They are
+		// kept under their own key and never looked up.
+		if err := db.Select("id", "parent_id", "app_id", "user_id", "external_key").
+			Where("type = ? AND app_id IN ? AND user_id IN ? AND external_key IN ?", WorkUnitSession,
+				slices.Collect(maps.Keys(apps)), slices.Collect(maps.Keys(users)), slices.Collect(maps.Keys(ids))).
+			Find(&found).Error; err != nil {
+			return nil, err
+		}
+		for i := range found {
+			u := &found[i]
+			out[SessionKey{AppID: u.AppID, UserID: u.UserID, SessionID: u.ExternalKey}] = u
+		}
 	}
-	return &found[0], nil
+	return out, nil
 }
