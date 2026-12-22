@@ -6,6 +6,7 @@ import (
 	"context"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -63,13 +64,22 @@ func startSPIFFEEdge(t *testing.T, addr string) *spiffeEdge {
 		Mode: "edge", EdgeID: "edge-1", ControlEndpoints: []string{addr}, ReconnectInterval: 100 * time.Millisecond, HeartbeatInterval: 300 * time.Millisecond,
 		SyncTimeout: 5 * time.Second, ClientToken: authToken, AllowInsecure: true}}, "e2e", "hash", "now")
 	syncService := services.NewEdgeSyncService(db, "")
+	// The client may still be reconnecting when it is stopped, and must not
+	// touch t after the test.
+	var stopped atomic.Bool
 	e.client.SetOnConfigChange(func(snap *pb.ConfigurationSnapshot) {
+		if stopped.Load() {
+			return
+		}
 		e.last = snap
-		assert.NoError(t, syncService.SyncConfiguration(snap))
+		if err := syncService.SyncConfiguration(snap); err != nil && !stopped.Load() {
+			t.Errorf("sync: %v", err)
+		}
 	})
 	e.client.SetTokenBindings(e.store)
 	require.NoError(t, e.client.Start())
 	t.Cleanup(func() {
+		stopped.Store(true)
 		_ = e.client.Stop()
 		e.store.Close()
 		_ = database.Close(db)
