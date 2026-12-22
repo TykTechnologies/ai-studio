@@ -759,10 +759,26 @@ func (o *outcome) apply(out *ScriptOutput, input *ScriptInput, sel selection, cf
 		}
 		edits = append(edits, unitEdits...)
 	}
-	edits = append(edits, removalEdits...)
-	body, err := segments.Apply([]byte(input.RawInput), edits)
-	if err != nil {
-		return err
+	body := []byte(input.RawInput)
+	if len(edits) > 0 {
+		var err error
+		if body, err = segments.Apply(body, edits); err != nil {
+			return err
+		}
+		if len(removals) > 0 {
+			// A text may be in an array a removal writes again (a tool that
+			// is not scanned as a definition), so the removals are worked
+			// out on the rewritten body, where every path still holds.
+			if removalEdits, err = segments.RemovalEdits(input.Format, body, removals); err != nil {
+				return err
+			}
+		}
+	}
+	if len(removalEdits) > 0 {
+		var err error
+		if body, err = segments.Apply(body, removalEdits); err != nil {
+			return err
+		}
 	}
 	out.Payload = string(body)
 	return nil

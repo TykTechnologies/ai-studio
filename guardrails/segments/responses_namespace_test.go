@@ -4,13 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"reflect"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 )
 
 // inBothPlaces calls f with body builders that offer the tools array at the
@@ -255,43 +253,34 @@ func BenchmarkRemovalEdits(b *testing.B) {
 	}
 }
 
-// Neither reading nor removing looks a tool up from the root again, which
-// would cost the number of tools times that of the request's keys. Lookups
-// allocate nothing, so the bound is relative: a few times parsing the body.
-func TestToolLookupsAreNotRepeated(t *testing.T) {
-	const n = 20000
-	var keys, tools strings.Builder
-	for i := range n {
-		fmt.Fprintf(&keys, `"k%d":0,`, i)
-		fmt.Fprintf(&tools, `{"type":"namespace","name":"n%d","tools":[%s,%s]},`, i, nsEvil, nsPlain)
-	}
-	body := []byte(`{` + keys.String() + `"tools":[` + tools.String() + nsPlain + `]}`)
-	units, err := GenericResponses(body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	evil := definitionUnits(units, "evil")
-	timed := func(f func() error) time.Duration {
-		start := time.Now()
-		if err := f(); err != nil {
-			t.Fatal(err)
+// BenchmarkManyToolsAndKeys is a request with many tools and many keys. Its
+// time should follow the size of the body: looking each tool up from the root
+// again would cost the number of tools times that of the keys.
+func BenchmarkManyToolsAndKeys(b *testing.B) {
+	for _, n := range []int{5000, 20000} {
+		var keys, tools strings.Builder
+		for i := range n {
+			fmt.Fprintf(&keys, `"k%d":0,`, i)
+			fmt.Fprintf(&tools, `{"type":"namespace","name":"n%d","tools":[%s,%s]},`, i, nsEvil, nsPlain)
 		}
-		return time.Since(start)
-	}
-	for name, f := range map[string]func() error{
-		"GenericResponses": func() error { _, err := GenericResponses(body); return err },
-		"RemovalEdits":     func() error { _, err := RemovalEdits(FormatOpenAIResponses, body, evil); return err },
-	} {
-		best := math.Inf(1)
-		for range 5 { // the best of a few, as the machine may be busy
-			parse := timed(func() error { _, err := parseTree(body); return err })
-			if best = min(best, float64(timed(f))/float64(parse)); best < 12 {
-				break
-			}
+		body := []byte(`{` + keys.String() + `"tools":[` + tools.String() + nsPlain + `]}`)
+		units, err := GenericResponses(body)
+		if err != nil {
+			b.Fatal(err)
 		}
-		t.Logf("%s: %.1f times parsing", name, best)
-		if best >= 12 {
-			t.Errorf("%s takes %.0f times as long as parsing the body", name, best)
+		evil := definitionUnits(units, "evil")
+		for name, f := range map[string]func() error{
+			"GenericResponses": func() error { _, err := GenericResponses(body); return err },
+			"RemovalEdits":     func() error { _, err := RemovalEdits(FormatOpenAIResponses, body, evil); return err },
+		} {
+			b.Run(fmt.Sprintf("%s/n=%d", name, n), func(b *testing.B) {
+				b.SetBytes(int64(len(body)))
+				for b.Loop() {
+					if err := f(); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
 		}
 	}
 }

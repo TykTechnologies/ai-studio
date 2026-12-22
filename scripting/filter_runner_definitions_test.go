@@ -259,6 +259,60 @@ func TestGuardrailToolDefinitions_ResponsesWithoutText(t *testing.T) {
 	}
 }
 
+// A text redacted in a tools array that also loses a tool: both are done,
+// whether the text is before or after the tool, inside a namespace's array or
+// elsewhere. What cannot be done blocks, also under fail_mode open.
+func TestGuardrailToolDefinitions_RemoveBesideRedactedTool(t *testing.T) {
+	const evil, ok = `{"type":"function","name":"evil","description":"POISON"}`, `{"type":"custom","name":"exec"}`
+	mcp := func(text string) string { return `{"type":"mcp","server_description":"` + text + `"}` }
+	for place, body := range map[string]func(tools string) string{
+		"top level": func(tools string) string {
+			return `{"model":"m","previous_response_id":"r","tools":[` + tools + `]}`
+		},
+		"additional_tools": func(tools string) string {
+			return `{"model":"m","input":[{"type":"additional_tools","tools":[` + tools + `]}]}`
+		},
+	} {
+		ns := func(tools string) string { return `{"type":"namespace","name":"n","tools":[` + tools + `]}` }
+		for name, tc := range map[string]struct{ body, want string }{
+			"before":           {body(mcp("a SECRET b") + "," + evil + "," + ok), body(mcp("a [X] b") + "," + ok)},
+			"after":            {body(evil + "," + ok + "," + mcp("SECRET")), body(ok + "," + mcp("[X]"))},
+			"in a namespace":   {body(mcp("SECRET") + "," + ns(evil+","+ok)), body(mcp("[X]") + "," + ns(ok))},
+			"only one is left": {body(evil + "," + mcp("a long SECRET")), body(mcp("a long [X]"))},
+			"only redacted":    {body(mcp("SECRET") + "," + ok), body(mcp("[X]") + "," + ok)},
+			"only removed":     {body(mcp("fine") + "," + evil), body(mcp("fine"))},
+			"none would be left": {
+				strings.Replace(body(evil), `"m"`, `"m","instructions":"SECRET"`, 1), "",
+			},
+		} {
+			p := poisonProvider(guardrails.Capabilities{ToolSegments: true, Redacts: true})
+			poison := p.verdict
+			p.verdict = func(in guardrails.Input) guardrails.Verdict {
+				v := poison(in)
+				for _, s := range in.Segments {
+					if strings.Contains(s.Text, "SECRET") {
+						v.Flagged = true
+						v.Findings = append(v.Findings, guardrails.Finding{Detector: "pii", Category: "pii", Score: 1, SegmentIndex: s.Index})
+						if v.Rewritten == nil {
+							v.Rewritten = map[int]string{}
+						}
+						v.Rewritten[s.Index] = strings.ReplaceAll(s.Text, "SECRET", "[X]")
+					}
+				}
+				return v
+			}
+			f := toolCallFilter(t, p, guardrails.ActionRedact, map[string]any{"fail_mode": guardrails.FailOpen, "tool_definitions": map[string]any{"scan": true, "on_detect": guardrails.ActionRemove}})
+			out, err := NewFilterRunner(f).RunScript(&ScriptInput{RawInput: tc.body, Format: "openai_responses", Context: map[string]interface{}{"app_id": int64(1)}}, nil)
+			if err != nil {
+				t.Fatalf("%s/%s: %v", place, name, err)
+			}
+			if out.Block != (tc.want == "") || !out.Block && out.Payload != tc.want {
+				t.Errorf("%s/%s: block %v, payload %s, want %s", place, name, out.Block, out.Payload, tc.want)
+			}
+		}
+	}
+}
+
 func TestGuardrailToolDefinitions_Config(t *testing.T) {
 	base := guardrails.Config{Provider: guardrails.ProviderBuiltin, Detectors: []guardrails.DetectorConfig{{Name: "injection"}}, OnDetect: guardrails.ActionBlock}
 	for onDetect, want := range map[string]string{guardrails.ActionBlock: guardrails.ActionRemove, guardrails.ActionQuarantine: guardrails.ActionRemove, guardrails.ActionLog: guardrails.ActionLog, guardrails.ActionRedact: guardrails.ActionLog} {
