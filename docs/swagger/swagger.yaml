@@ -5389,7 +5389,8 @@ definitions:
       static_bundle:
         description: |-
           StaticBundle is the SPIFFE bundle (JWKS JSON) with at least one
-          jwt-svid key.
+          jwt-svid key. Public keys only: a bundle with a private or symmetric
+          key is refused, whichever the source.
         type: string
       trust_domain:
         description: |-
@@ -5434,7 +5435,8 @@ definitions:
       static_bundle:
         description: |-
           StaticBundle is the SPIFFE bundle (JWKS JSON) with at least one
-          jwt-svid key.
+          jwt-svid key. Public keys only: a bundle with a private or symmetric
+          key is refused, whichever the source.
         type: string
       trust_domain:
         description: |-

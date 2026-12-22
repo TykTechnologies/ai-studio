@@ -46802,7 +46802,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "static_bundle": {
-                    "description": "StaticBundle is the SPIFFE bundle (JWKS JSON) with at least one\njwt-svid key.",
+                    "description": "StaticBundle is the SPIFFE bundle (JWKS JSON) with at least one\njwt-svid key. Public keys only: a bundle with a private or symmetric\nkey is refused, whichever the source.",
                     "type": "string"
                 },
                 "trust_domain": {
@@ -46850,7 +46850,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "static_bundle": {
-                    "description": "StaticBundle is the SPIFFE bundle (JWKS JSON) with at least one\njwt-svid key.",
+                    "description": "StaticBundle is the SPIFFE bundle (JWKS JSON) with at least one\njwt-svid key. Public keys only: a bundle with a private or symmetric\nkey is refused, whichever the source.",
                     "type": "string"
                 },
                 "trust_domain": {
