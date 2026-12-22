@@ -15,7 +15,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
+	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -272,7 +273,7 @@ type Matrix struct {
 func (r *Registry) Matrices(agentType string) []Matrix {
 	var out []Matrix
 	for _, e := range r.byType[agentType] {
-		out = append(out, Matrix{Emitter: e.Name(), Versions: e.Versions(), Fields: e.Capabilities()})
+		out = append(out, Matrix{Emitter: e.Name(), Versions: e.Versions(), Fields: maps.Clone(e.Capabilities())})
 	}
 	return out
 }
@@ -344,7 +345,10 @@ func compile(e Emitter, in Input) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	in.Policy = policy
+	// The emitter sees the versions that its output is for.
+	versions := e.Versions().intersect(in.Versions)
+	outside := versionWarnings(e.Versions(), in.Versions)
+	in.Policy, in.Versions = policy, versions
 	set, enforcement, err := setFields(policy, doc)
 	if err != nil {
 		return nil, err
@@ -359,8 +363,7 @@ func compile(e Emitter, in Input) (*Result, error) {
 	}
 
 	caps := e.Capabilities()
-	warnings := append(versionWarnings(e.Versions(), in.Versions), out.warnings...)
-	versions := e.Versions().intersect(in.Versions)
+	warnings := append(outside, out.warnings...)
 	for _, f := range set {
 		c, ok := caps[f]
 		if !ok {
@@ -492,14 +495,19 @@ func fieldWarnings(f Field, c Capability, support Support, want agentpolicy.Enfo
 	return out
 }
 
+// fileName is a path below the directory the files are put in. No part of it
+// is empty, only dots, or ends in a dot, which Windows drops.
+var fileName = regexp.MustCompile(`^` + namePart + `(/` + namePart + `)*$`)
+
+const namePart = `\.?[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*`
+
 // file encodes the document and checks it against its schema.
 func (d Document) file() (File, error) {
 	if d.Name == "" || (d.Schema == "") == (d.NoSchema == "") {
 		return File{}, errors.New("a document needs a name, and either a schema or the reason there is none")
 	}
-	// Whoever writes the files puts them in a directory of their choice.
-	if !fs.ValidPath(d.Name) || d.Name == "." || strings.ContainsAny(d.Name, `\:`) {
-		return File{}, errors.New("the name is not a relative path below the settings directory")
+	if !fileName.MatchString(d.Name) {
+		return File{}, errors.New("not a file name of letters, digits, dots, dashes and underscores")
 	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)

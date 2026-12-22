@@ -31,7 +31,15 @@ func TestSources(t *testing.T) {
 		assert.NotEmpty(t, s.URL)
 		assert.NotEmpty(t, s.Retrieved)
 		assert.Contains(t, []string{"Apache-2.0", "MIT"}, s.License, "check a new license before committing the schema")
-		assert.FileExists(t, s.ID+"/LICENSE")
+		notices := []string{"/LICENSE"}
+		if s.License == "Apache-2.0" {
+			notices = append(notices, "/NOTICE")
+		}
+		for _, name := range notices {
+			b, err := files.ReadFile(s.ID + name)
+			require.NoError(t, err)
+			assert.NotEmpty(t, b)
+		}
 	}
 	assert.ElementsMatch(t, []string{ClaudeCode, Codex, OpenCode}, ids)
 	dirs, err := fs.Glob(os.DirFS("."), "*/schema.json")
@@ -56,6 +64,8 @@ func TestValidate(t *testing.T) {
 		{"codex unknown", Codex, `{"nope":1}`, nil, "nope: not a setting"},
 		{"opencode", OpenCode, `{"model":"tyk/any-name"}`, nil, ""},
 		{"opencode wrong type", OpenCode, `{"model":3}`, nil, "model: Invalid type"},
+		{"opencode model of another schema", OpenCode, `{"small_model":"tyk/any-name"}`, nil, ""},
+		{"opencode model of another schema, wrong type", OpenCode, `{"small_model":3}`, nil, "small_model: Invalid type"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := Validate(tc.schema, []byte(tc.doc), tc.unpublished)
@@ -70,6 +80,7 @@ func TestValidate(t *testing.T) {
 	}
 	assert.Error(t, Validate("nope", []byte(`{}`), nil))
 	assert.Error(t, Validate(Codex, []byte(`[]`), nil))
+	assert.ErrorContains(t, Validate(Codex, []byte(`null`), nil), "not null")
 }
 
 // What the pinned copies ask for and Validate does not check.

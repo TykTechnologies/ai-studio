@@ -24,11 +24,13 @@ trap 'rm -rf "$tmp"' EXIT
 drift=0
 failed=0
 
-for id in $(jq -r '.[].id' sources.json); do
+jq -r '.[].id' sources.json >"$tmp/ids"
+while IFS= read -r id; do
+  if [[ ! $id =~ ^[a-z0-9-]+$ ]]; then echo "sources.json: bad id $id" >&2; exit 2; fi
   url=$(jq -r --arg id "$id" '.[] | select(.id == $id).url' sources.json)
   new="$tmp/$id.json"
   # An error page or a truncated file is not a schema.
-  if ! curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --max-time 60 --max-filesize 10000000 -o "$new" "$url" ||
+  if ! curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --max-time 60 --max-filesize 10000000 -o "$new" --url "$url" ||
     ! jq -e '.properties | length > 0' "$new" >/dev/null 2>&1; then
     echo "$id: could not get a schema from $url"
     failed=1
@@ -50,7 +52,7 @@ for id in $(jq -r '.[].id' sources.json); do
     cp "$tmp/sources.json" sources.json
     echo "  updated"
   fi
-done
+done <"$tmp/ids"
 
 if [ "$failed" = 1 ]; then exit 2; fi
 if [ "$drift" = 1 ] && [ "$update" != --update ]; then exit 1; fi

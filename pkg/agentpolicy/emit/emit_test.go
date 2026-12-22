@@ -245,9 +245,6 @@ func TestCompile_RefusesAnEmitterThatDropsOrInvents(t *testing.T) {
 		{"warns about a field that is not set", `{"schema_version":1}`, "which the policy does not set", func(o *emit.Output) { o.Partial("models.default", "x") }},
 		{"drops the lock of an empty section", `{"schema_version":1,"permissions":{"enforcement":"lock"}}`, "permissions is set in the policy", func(*emit.Output) {}},
 		{"two files of one name", `{"schema_version":1}`, "two files", func(o *emit.Output) { o.Add(doc); o.Add(doc) }},
-		{"a file elsewhere", `{"schema_version":1}`, "not a relative path", func(o *emit.Output) { o.Add(emit.Document{Name: "../s.json", NoSchema: "test"}) }},
-		{"an absolute file", `{"schema_version":1}`, "not a relative path", func(o *emit.Output) { o.Add(emit.Document{Name: "/etc/s.json", NoSchema: "test"}) }},
-		{"a file on a Windows drive", `{"schema_version":1}`, "not a relative path", func(o *emit.Output) { o.Add(emit.Document{Name: `C:\s.json`, NoSchema: "test"}) }},
 		{"no schema and no reason", `{"schema_version":1}`, "the reason there is none", func(o *emit.Output) { o.Add(emit.Document{Name: "x"}) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -256,6 +253,23 @@ func TestCompile_RefusesAnEmitterThatDropsOrInvents(t *testing.T) {
 			_, err := registry(t, f).Compile(input(t, tc.policy, emit.Range{Min: "2.5.0"}))
 			require.ErrorContains(t, err, tc.want)
 		})
+	}
+	for name, ok := range map[string]bool{
+		"s.json": true, "com.example.s-1_a.plist": true, ".agent/s.json": true,
+		"../s.json": false, "a/../s.json": false, ".. /s.json": false, "/etc/s.json": false, "a//s.json": false, "a/": false,
+		`a\s.json`: false, "C:s.json": false, ".": false, "..": false, "...": false, "s.json.": false, "s.json ": false, "s\n": false,
+	} {
+		f := newFake()
+		f.emit = func(_ emit.Input, o *emit.Output) error {
+			o.Add(emit.Document{Name: name, NoSchema: "test"})
+			return nil
+		}
+		_, err := registry(t, f).Compile(input(t, `{"schema_version":1}`, emit.Range{}))
+		if ok {
+			require.NoError(t, err, name)
+		} else {
+			require.ErrorContains(t, err, "not a file name", name)
+		}
 	}
 	f := newFake()
 	failed := errors.New("boom")
@@ -342,6 +356,8 @@ func TestVersions(t *testing.T) {
 	ms := r.Matrices("fake")
 	require.Len(t, ms, 2)
 	assert.Equal(t, "fake-3", ms[0].Emitter, "newest first")
+	delete(ms[0].Fields, "permissions.deny")
+	assert.Contains(t, r.Matrices("fake")[0].Fields, emit.Field("permissions.deny"), "a copy")
 	assert.Empty(t, r.Matrices("goose"))
 
 	const policy = `{"schema_version":1}`
@@ -363,6 +379,23 @@ func TestVersions(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "fake-2", res.Emitter)
 	assert.Empty(t, res.Warnings)
+
+	// An emitter sees the versions it is used for.
+	var seen emit.Range
+	v2.emit = func(in emit.Input, _ *emit.Output) error { seen = in.Versions; return nil }
+	_, err = r.Compile(input(t, policy, emit.Range{Min: "1.0.0", Max: "2.3.0"}))
+	require.NoError(t, err)
+	assert.Equal(t, emit.Range{Min: "2.0.0", Max: "2.3.0"}, seen)
+
+	// One version is only that one, also next to prereleases.
+	v2.caps["permissions.deny"] = emit.Capability{Support: emit.Lockable, Since: "2.5.0-beta.1", Before: emit.Ignored}
+	for version, want := range map[string]emit.Support{
+		"2.4.9": emit.Ignored, "2.5.0-alpha": emit.Ignored, "2.5.0-beta": emit.Ignored, "2.5.0-beta.1": emit.Lockable, "2.5.0": emit.Lockable,
+	} {
+		got, err := r.Support("fake", version, "permissions.deny")
+		require.NoError(t, err)
+		assert.Equal(t, want, got, version)
+	}
 
 	in := input(t, policy, emit.Range{Min: "3.0.0", Max: "2.0.0"})
 	_, err = r.Compile(in)

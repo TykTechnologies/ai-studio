@@ -20,7 +20,12 @@ func Exactly(version string) (Range, error) {
 	if err != nil {
 		return Range{}, fmt.Errorf("version %q: %w", version, err)
 	}
-	return Range{Min: version, Max: v.IncPatch().String()}, nil
+	// The next version there is.
+	next := v.IncPatch().String() + "-0"
+	if pre := v.Prerelease(); pre != "" {
+		next = fmt.Sprintf("%d.%d.%d-%s.0", v.Major(), v.Minor(), v.Patch(), pre)
+	}
+	return Range{Min: version, Max: next}, nil
 }
 
 func (r Range) String() string {

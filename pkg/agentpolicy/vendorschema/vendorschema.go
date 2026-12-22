@@ -31,7 +31,9 @@ const (
 	OpenCode   = "opencode"    // opencode.json
 )
 
-//go:embed sources.json */schema.json
+// The licenses ask to be passed on with the schemas, also in a binary.
+//
+//go:embed sources.json */schema.json */LICENSE */NOTICE
 var files embed.FS
 
 // ValidationError is a document that a vendor's schema does not accept.
@@ -59,6 +61,9 @@ func Validate(id string, doc []byte, unpublished []string) error {
 	var settings map[string]json.RawMessage
 	if err := json.Unmarshal(doc, &settings); err != nil {
 		return fmt.Errorf("a settings document must be a JSON object: %w", err)
+	}
+	if settings == nil {
+		return errors.New("a settings document must be a JSON object, not null")
 	}
 	e := &ValidationError{Schema: id}
 	for _, k := range unpublished {
