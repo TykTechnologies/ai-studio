@@ -384,6 +384,71 @@ func TestRegisterMyAgent_Refusals(t *testing.T) {
 // An identity provider client: the agent waits in the token approvals
 // (inactive, flagged, its binding pending), and a client bound to any App
 // is refused without naming it or leaving an App behind.
+// A minimum assurance is checked as on every other write of it (znqr.288):
+// Enterprise only, and refused while a connected Microgateway would ignore
+// it. A refused registration leaves nothing behind.
+func TestRegisterMyAgent_MinAssurance(t *testing.T) {
+	defer func(prev func() bool) { services.EnterpriseBindingsAvailable = prev }(services.EnterpriseBindingsAvailable)
+	services.EnterpriseBindingsAvailable = func() bool { return true }
+	f := newMyAgentsFixture(t)
+	db := f.a.service.DB
+	iss := &models.TokenIssuer{Name: "IdP", Slug: "idp", IssuerURL: "https://idp.example.com", Enabled: true}
+	require.NoError(t, db.Create(iss).Error)
+	spy := f.withPendingAgents()
+	f.setRoles(t, f.alice, map[uint]string{f.apollo.ID: authz.ProjectLead})
+	bodies := map[string]func() map[string]interface{}{
+		"standalone, key":        func() map[string]interface{} { return keyAgent("a") },
+		"standalone, IdP client": func() map[string]interface{} { return idpAgent("b", iss.ID, "client-b", nil) },
+		"project agent":          func() map[string]interface{} { return idpAgent("c", iss.ID, "client-c", &f.apollo.ID) },
+	}
+	count := func() (out [4]int64) {
+		for i, m := range []interface{}{&models.App{}, &models.Credential{}, &models.AppTokenBinding{}, &models.ProjectMember{}} {
+			require.NoError(t, db.Unscoped().Model(m).Count(&out[i]).Error)
+		}
+		return out
+	}
+	before := count()
+	refused := func(code int, check func(t *testing.T, raw string)) {
+		for name, body := range bodies {
+			b := body()
+			b["min_assurance"] = "jwt"
+			got, _, raw := f.register(t, f.alice, b)
+			require.Equal(t, code, got, "%s: %s", name, raw)
+			check(t, raw)
+		}
+		assert.Equal(t, before, count(), "nothing is left behind")
+		assert.Empty(t, spy.added)
+	}
+
+	f.a.tokenAuth = nil
+	refused(http.StatusPaymentRequired, func(t *testing.T, raw string) {
+		assert.Equal(t, authz.CodeEnterpriseRequired, decodeErrorCode(t, []byte(raw)))
+	})
+
+	f.a.tokenAuth = issuersOnly{db: db}
+	old := registerEdge(t, f.a, "edge-eu-old", "eu", models.EdgeStatusConnected, false)
+	refused(http.StatusConflict, func(t *testing.T, raw string) {
+		var body IdentityRequirementsEdgesError
+		require.NoError(t, json.Unmarshal([]byte(raw), &body))
+		require.Len(t, body.Edges, 1)
+		assert.Equal(t, "edge-eu-old", body.Edges[0].EdgeID)
+	})
+
+	// None asked for is not checked; once the edge enforces it, neither is
+	// refused.
+	code, _, raw := f.register(t, f.alice, keyAgent("none asked"))
+	require.Equal(t, http.StatusCreated, code, raw)
+	old.Metadata = map[string]interface{}{models.EdgeMetadataCapabilities: models.EdgeCapabilityIdentityRequirements}
+	require.NoError(t, db.Save(old).Error)
+	for name, body := range bodies {
+		b := body()
+		b["min_assurance"] = "jwt"
+		code, reg, raw := f.register(t, f.alice, b)
+		require.Equal(t, http.StatusCreated, code, "%s: %s", name, raw)
+		assert.Equal(t, "jwt", reg.Data.MinAssurance, name)
+	}
+}
+
 func TestRegisterMyAgent_IdPClient(t *testing.T) {
 	defer func(prev func() bool) { services.EnterpriseBindingsAvailable = prev }(services.EnterpriseBindingsAvailable)
 	services.EnterpriseBindingsAvailable = func() bool { return true }
@@ -646,6 +711,31 @@ func TestMyAgents_SuspendResume(t *testing.T) {
 		require.Equal(t, http.StatusOK, code, raw)
 		assert.Equal(t, models.AgentStatusSuspended, body.Data.AgentStatus)
 		code, _, raw = f.setStatus(t, f.alice, f.bobMember.ID, "resume")
+		require.Equal(t, http.StatusOK, code, raw)
+
+		// While its membership counts: a suspended one does, one awaiting
+		// approval or removed does not. Its owner still manages it.
+		db := f.a.service.DB
+		setMembership := func(status string) {
+			require.NoError(t, db.Model(&models.ProjectMember{}).Where("app_id = ?", f.bobMember.ID).Update("status", status).Error)
+		}
+		defer setMembership(models.ProjectMemberActive)
+		setMembership(models.ProjectMemberSuspended)
+		code, body, raw = f.setStatus(t, f.alice, f.bobMember.ID, "suspend")
+		require.Equal(t, http.StatusOK, code, raw)
+		assert.True(t, body.Data.CanManage)
+		for _, status := range []string{models.ProjectMemberPending, models.ProjectMemberRemoved} {
+			setMembership(status)
+			for _, op := range []string{"resume", "suspend"} {
+				code, _, raw = f.setStatus(t, f.alice, f.bobMember.ID, op)
+				assert.Equal(t, http.StatusForbidden, code, "%s, %s: %s", status, op, raw)
+			}
+			code, body, raw = f.get(t, f.alice, f.bobMember.ID)
+			require.Equal(t, http.StatusOK, code, raw)
+			assert.False(t, body.Data.CanManage, status)
+			assert.Equal(t, models.AgentStatusSuspended, body.Data.AgentStatus, status)
+		}
+		code, _, raw = f.setStatus(t, f.bob, f.bobMember.ID, "resume")
 		require.Equal(t, http.StatusOK, code, raw)
 	})
 

@@ -41,7 +41,7 @@ type PortalAgentRegisteredBody struct {
 }
 
 // @Summary Register an agent
-// @Description Registers an agent the caller owns (no project_id) or, in Enterprise, an agent member of a project the caller leads (project_id; a Project Lead in force, else 403). Its identity is a generated key (identity.kind key: the key is in this response once and never returned again) or, in Enterprise, an identity provider client (idp_client: issuer_id, tenant_id, client_id; 409 when the client is bound to any App). The agent serves nothing until an administrator approves it: a key agent's key is switched on, an identity provider client is approved in the token approvals. Not available yet (400): a SPIFFE ID, and a key for a project's agent. A standalone agent has no LLMs, tools or datasources until an administrator grants them; a project's agent has the project's.
+// @Description Registers an agent the caller owns (no project_id) or, in Enterprise, an agent member of a project the caller leads (project_id; a Project Lead in force, else 403). Its identity is a generated key (identity.kind key: the key is in this response once and never returned again) or, in Enterprise, an identity provider client (idp_client: issuer_id, tenant_id, client_id; 409 when the client is bound to any App). min_assurance needs Enterprise token authentication (402), and is 409, listing them in edges, while a connected Microgateway cannot enforce it. The agent serves nothing until an administrator approves it: a key agent's key is switched on, an identity provider client is approved in the token approvals. Not available yet (400): a SPIFFE ID, and a key for a project's agent. A standalone agent has no LLMs, tools or datasources until an administrator grants them; a project's agent has the project's.
 // @Tags portal
 // @Accept json
 // @Produce json
@@ -70,6 +70,11 @@ func (a *API) registerMyAgent(c *gin.Context) {
 	// not.
 	if in.ProjectID != nil && *in.ProjectID != 0 && !portalAgentLeads(c, *in.ProjectID) {
 		simpleError(c, http.StatusForbidden, "Forbidden", "you can register an agent only in a project you lead")
+		return
+	}
+	// As on every other write of an agent's minimum assurance. An agent
+	// registered here has no namespace: every edge gets it.
+	if !a.checkAgentMinAssuranceWrite(c, &in.MinAssurance, nil, "") {
 		return
 	}
 	vis, err := a.portalAgentProjects(c, user)
@@ -319,8 +324,13 @@ func (a *API) setMyAgentStatus(c *gin.Context, status string) {
 		}
 		// One awaiting approval moves only through approve and reject. The
 		// Enterprise service refuses it too; a service without pending
-		// agents has none.
-		if pm, err := projects.PendingAgentMembersOf(a.service.ProjectsService()); err == nil {
+		// agents has none, and any other failure to find it refuses.
+		pm, err := projects.PendingAgentMembersOf(a.service.ProjectsService())
+		if err != nil && !errors.Is(err, projects.ErrEnterpriseFeature) {
+			simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading the agent's approval failed")
+			return
+		}
+		if err == nil {
 			pending, err := pm.PendingAgentApp(c.Request.Context(), app.ID)
 			if err != nil {
 				simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading the agent's approval failed")

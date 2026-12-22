@@ -18249,12 +18249,14 @@ paths:
         in force, else 403). Its identity is a generated key (identity.kind key: the
         key is in this response once and never returned again) or, in Enterprise,
         an identity provider client (idp_client: issuer_id, tenant_id, client_id;
-        409 when the client is bound to any App). The agent serves nothing until an
-        administrator approves it: a key agent''s key is switched on, an identity
-        provider client is approved in the token approvals. Not available yet (400):
-        a SPIFFE ID, and a key for a project''s agent. A standalone agent has no LLMs,
-        tools or datasources until an administrator grants them; a project''s agent
-        has the project''s.'
+        409 when the client is bound to any App). min_assurance needs Enterprise token
+        authentication (402), and is 409, listing them in edges, while a connected
+        Microgateway cannot enforce it. The agent serves nothing until an administrator
+        approves it: a key agent''s key is switched on, an identity provider client
+        is approved in the token approvals. Not available yet (400): a SPIFFE ID,
+        and a key for a project''s agent. A standalone agent has no LLMs, tools or
+        datasources until an administrator grants them; a project''s agent has the
+        project''s.'
       parameters:
       - description: Agent
         in: body

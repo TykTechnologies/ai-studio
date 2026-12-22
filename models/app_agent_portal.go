@@ -122,7 +122,8 @@ func PortalAgentApps(db *gorm.DB, userID uint, projectIDs []uint, f PortalAgentF
 }
 
 // AgentMemberProjects maps each of appIDs that is an agent member of a
-// project to those projects (any membership status).
+// project to those projects, for who manages it: an active membership or a
+// suspended one (its Lead resumes it), not one awaiting approval or removed.
 func AgentMemberProjects(db *gorm.DB, appIDs []uint) (map[uint][]uint, error) {
 	out := map[uint][]uint{}
 	if len(appIDs) == 0 {
@@ -130,7 +131,8 @@ func AgentMemberProjects(db *gorm.DB, appIDs []uint) (map[uint][]uint, error) {
 	}
 	var rows []ProjectMember
 	if err := db.Select("app_id", "project_id").
-		Where("kind = ? AND app_id IN ?", ProjectMemberKindAgent, appIDs).Find(&rows).Error; err != nil {
+		Where("kind = ? AND app_id IN ? AND status IN ?", ProjectMemberKindAgent, appIDs,
+			[]string{ProjectMemberActive, ProjectMemberSuspended}).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	for _, r := range rows {
