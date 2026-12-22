@@ -67,7 +67,7 @@ func identityBudgetError(c *gin.Context, err error) {
 }
 
 // @Summary List budgets per user and per agent type
-// @Description Every budget of a signed-in user (across all Apps and projects) or an agent type, with its spend this period (Enterprise). Microgateways enforce them; Studio's embedded gateway does not. They count requests with a verified user or agent type: an App key names no user. An agent's own budget is its App's.
+// @Description Every budget of a signed-in user (across all Apps and projects) or an agent type, with its spend this period (Enterprise). Microgateways enforce them; Studio's embedded gateway does not, but its spend counts. Studio chat is neither counted nor refused. They count requests with a verified user or agent type: a personal key counts for its owner, an App key names no user. An agent's own budget is its App's.
 // @Tags identity-budgets
 // @Produce json
 // @Success 200 {object} IdentityBudgetsResponse

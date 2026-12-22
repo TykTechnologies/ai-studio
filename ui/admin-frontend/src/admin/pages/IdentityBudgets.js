@@ -292,9 +292,10 @@ const IdentityBudgets = () => {
       </TitleBox>
       <Box sx={{ p: 3 }}>
         <Typography variant="bodyLargeDefault" color="text.defaultSubdued">
-          A user&apos;s budget covers everything they do signed in, across Apps and projects. An agent type&apos;s budget covers
-          every agent of that type. Microgateways enforce them; chat and Studio&apos;s own gateway do not. Only requests with a
-          verified user or agent type count: an App key names no user. An agent&apos;s own budget is on the{" "}
+          A user&apos;s budget covers the LLM requests they make signed in through a gateway, across Apps and projects. An
+          agent type&apos;s budget covers every agent of that type. Microgateways enforce them. Studio&apos;s own gateway
+          doesn&apos;t, but its spend counts. Studio chat is not counted and not refused. Only requests with a verified user
+          or agent type count: a personal key counts for its owner, an App key names no user. An agent&apos;s own budget is on the{" "}
           <Link component={RouterLink} to="/admin/agent-identities">
             Agents
           </Link>{" "}

@@ -150,6 +150,9 @@ func (p *Proxy) recordAsyncUsage(row *models.NativeResource, llm *models.LLM, ap
 		// the usage at zero cost.
 		rec := buildChatRecordFor(p.gatewayService, llm, app, t.usage, row.RequestedModelFor(t.usage.Model), ts)
 		rec.OnBehalfOf, rec.ActingAgent = row.OnBehalfOf, row.ActingAgent
+		if row.Identity != nil {
+			rec.AnalyticsIdentity = *row.Identity
+		}
 		// Charged to the creating request's project, not to whatever the
 		// App is pinned to now (the analytics writer adds its budget code).
 		rec.ProjectID = copyUintPtr(row.ProjectID)
@@ -174,6 +177,7 @@ func (p *Proxy) recordAsyncUsage(row *models.NativeResource, llm *models.LLM, ap
 			ProjectID:    copyUintPtr(row.ProjectID),
 			RequestID:    settleID,
 		}
+		l.AnalyticsIdentity = rec.AnalyticsIdentity
 		rec.RequestID = settleID
 		l.MarkBlock() // before the body is dropped
 		if llm.DontLogBodies {

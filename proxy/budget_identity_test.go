@@ -50,7 +50,8 @@ func identityTokens(tokens *fakeTokenAuth, name string, appID, userID uint, v au
 }
 
 // A spent user or agent type budget refuses that user or type on every
-// route, whatever the App, and no one else (znqr.28).
+// chat route, whatever the App, and no one else (znqr.28); native calls:
+// TestIdentityBudget_RefusesNativeCreates.
 func TestIdentityBudget_RefusesOnEveryRoute(t *testing.T) {
 	t.Parallel()
 	h := newFailoverHarness(t, serveOpenAIText("answer"), serveOpenAIText("never"), noFailover)
