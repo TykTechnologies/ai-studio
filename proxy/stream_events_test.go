@@ -128,8 +128,8 @@ func TestEventFramerSniffsTheWire(t *testing.T) {
 }
 
 // A block ends the stream with the vendor's error, in a shape its SDK
-// raises: OpenAI an error object then [DONE], Anthropic and Responses an
-// error event, Google an error object (closing the array), Ollama an error
+// raises: OpenAI an error object then [DONE], Anthropic an error event,
+// Responses an error event then a failed response, Google an error object (closing the array), Ollama an error
 // line.
 func TestBlockEventShapes(t *testing.T) {
 	sse := newEventFramer("text/event-stream")
@@ -152,9 +152,13 @@ func TestBlockEventShapes(t *testing.T) {
 		t.Errorf("anthropic data %s", data)
 	}
 	resp := string(streamDialect("openai_responses").blockEvent(sse, "no"))
-	_, data = parseSSEFields([]byte(resp))
+	first, rest, _ := strings.Cut(resp, "\n\n")
+	_, data = parseSSEFields([]byte(first))
 	var r map[string]any
 	if json.Unmarshal(data, &r) != nil || r["type"] != "error" || r["error"] == nil || r["message"] == nil {
+		t.Errorf("responses: %q", resp)
+	}
+	if name, _ := parseSSEFields([]byte(rest)); name != "response.failed" {
 		t.Errorf("responses: %q", resp)
 	}
 

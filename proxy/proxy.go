@@ -2699,7 +2699,8 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		}
 	}
 	if !isErr && hasResponseFilters {
-		blocked, blockMsg, filterErr := ExecuteFinalResponseFilters(llm, p.gatewayService, resp.StatusCode, chunkIndex, textBuffer.String(), textBuffer.unreadableAtEnd(), r)
+		unread := textBuffer.unreadableAtEnd()
+		blocked, blockMsg, filterErr := ExecuteFinalResponseFilters(llm, p.gatewayService, resp.StatusCode, chunkIndex, textBuffer.String(), unread, r)
 		if filterErr != nil {
 			logger.Log.Error().Ctx(r.Context()).
 				Msgf("Response filter execution error at end of stream: %v", filterErr)
@@ -2709,7 +2710,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 				Msgf("Streaming response blocked by filter at end of stream: %s", blockMsg)
 			if !clientGone {
 				markStreamBlocked(w, r, blockMsg)
-				w.Write(dialect.blockEvent(framer, blockMsg))
+				w.Write(dialect.endBlockEvent(framer, blockMsg, unread != nil, len(tail) > 0))
 				if f, ok := w.(http.Flusher); ok {
 					f.Flush()
 				}

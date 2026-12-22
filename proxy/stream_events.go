@@ -9,9 +9,11 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream"
 	"github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream/eventstreamapi"
+	"github.com/google/uuid"
 
 	"github.com/TykTechnologies/midsommar/v2/switches"
 )
@@ -125,6 +127,12 @@ type eventFramer struct {
 	// event's end without finding one, so a large event arriving in many
 	// reads is not searched again from its start each time.
 	scanned int
+
+	// created is the data of an SSE stream's OpenAI Responses created event,
+	// last that of its latest event, and events how many there were: what a
+	// block that ends the stream needs to know of it (responsesFailed).
+	created, last []byte
+	events        int
 }
 
 // newEventFramer frames a body of the given Content-Type; an unknown or
@@ -311,6 +319,7 @@ func (f *eventFramer) flush() *streamEvent {
 	switch f.wire {
 	case wireSSE:
 		ev.name, ev.data = parseSSEFields(f.buf)
+		f.note(ev.data)
 	case wireNDJSON:
 		ev.data = bytes.TrimSpace(f.buf)
 	case wireEventStream:
@@ -339,8 +348,21 @@ func (f *eventFramer) sseEvents() []streamEvent {
 		raw := f.buf[:end]
 		name, data := parseSSEFields(raw)
 		out = append(out, streamEvent{raw: raw, name: name, data: data})
+		f.note(data)
 		f.buf = f.buf[end:]
 		f.scanned = 0
+	}
+}
+
+// note keeps what responsesFailed needs of an SSE event. The created event is
+// a stream's first; a comment or two may come before it.
+func (f *eventFramer) note(data []byte) {
+	if len(data) == 0 || string(data) == "[DONE]" {
+		return
+	}
+	f.last = data
+	if f.events++; f.created == nil && f.events <= 3 && bytes.Contains(data, []byte(`"response.created"`)) {
+		f.created = data
 	}
 }
 
@@ -635,12 +657,57 @@ func (d streamDialect) ends(ev streamEvent) bool {
 	return false
 }
 
-// blockEvent is the event that ends a blocked stream, in the vendor's own
-// error shape for the wire, so the vendor's SDK raises it: OpenAI an error
-// object then [DONE], Anthropic an error event, Responses an error event,
-// Google an error object (closing the array on the JSON array wire),
-// Ollama an error line. The message is the filter's block message.
+// blockEvent ends a stream the gateway blocked: errorEvent, then whatever
+// makes a client of the format take the block as final instead of asking the
+// model again. It is only for a decision of the gateway's. An upstream failure
+// is relayed as it came, or the stream just ends, and the client may try
+// again; blockIsFinal tells the two apart where they meet.
 func (d streamDialect) blockEvent(f *eventFramer, msg string) []byte {
+	b := d.errorEvent(f, msg)
+	if d == "openai_responses" && f.wire == wireSSE {
+		failed, _ := json.Marshal(f.responsesFailed("Response blocked by filter: " + msg))
+		b = append(append(append(b, "event: response.failed\ndata: "...), failed...), "\n\n"...)
+	}
+	return b
+}
+
+// endBlockEvent is blockEvent for a block decided once the stream has ended,
+// or errorEvent alone when the block is not final (blockIsFinal).
+func (d streamDialect) endBlockEvent(f *eventFramer, msg string, unread, pending bool) []byte {
+	if d.blockIsFinal(f, unread, pending) {
+		return d.blockEvent(f, msg)
+	}
+	return d.errorEvent(f, msg)
+}
+
+// blockIsFinal says whether a block decided once the stream has ended is the
+// gateway's decision on an answer, which the client must not ask for again.
+// unread says that the block was for an answer with nothing to read, pending
+// that the stream's last event was not sent. It is not final when there was
+// nothing to read because the upstream failed, nor when the client already
+// has the event that ends the response. Only formats with an ending of their
+// own in blockEvent need an answer here.
+func (d streamDialect) blockIsFinal(f *eventFramer, unread, pending bool) bool {
+	if d != "openai_responses" {
+		return true
+	}
+	var last struct {
+		Type string `json:"type"`
+	}
+	_ = json.Unmarshal(f.last, &last)
+	answered := last.Type == "response.completed" || last.Type == "response.incomplete"
+	if unread {
+		return answered
+	}
+	return pending || !answered && last.Type != "response.failed"
+}
+
+// errorEvent is the event that ends a stream with an error, in the vendor's
+// own error shape for the wire, so the vendor's SDK raises it: OpenAI an
+// error object then [DONE], Anthropic an error event, Responses an error
+// event, Google an error object (closing the array on the JSON array wire),
+// Ollama an error line. The message is the filter's block message.
+func (d streamDialect) errorEvent(f *eventFramer, msg string) []byte {
 	text := "Response blocked by filter: " + msg
 	enc := func(v any) []byte {
 		b, _ := json.Marshal(v)
@@ -695,6 +762,36 @@ func (d streamDialect) blockEvent(f *eventFramer, msg string) []byte {
 	return []byte("data: " + string(enc(map[string]any{
 		"error": map[string]string{"message": text, "type": "policy_violation", "code": "policy_violation"},
 	})) + "\n\ndata: [DONE]\n\n")
+}
+
+// responsesFinalCode is the error code of a blocked OpenAI Responses answer.
+// Codex ignores the error event and asks the model again (five times by
+// default, each a paid call) when a stream ends without a terminal event, or
+// with a failed response of a code it does not know, such as
+// policy_violation. For this one it shows the message and stops.
+const responsesFinalCode = "invalid_prompt"
+
+// responsesFailed is the response.failed event that ends a blocked OpenAI
+// Responses stream: the response as the stream announced it, with no output,
+// or a bare one when it was not announced.
+func (f *eventFramer) responsesFailed(msg string) map[string]any {
+	var created struct {
+		Response map[string]any `json:"response"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(f.created))
+	dec.UseNumber()
+	_ = dec.Decode(&created)
+	resp := created.Response
+	if id, _ := resp["id"].(string); id == "" {
+		resp = map[string]any{"id": "resp_" + strings.ReplaceAll(uuid.NewString(), "-", ""), "object": "response", "created_at": time.Now().Unix()}
+	}
+	resp["status"], resp["output"], resp["usage"] = "failed", []any{}, nil
+	resp["error"] = map[string]string{"code": responsesFinalCode, "message": msg}
+	var last struct {
+		SequenceNumber int64 `json:"sequence_number"`
+	}
+	_ = json.Unmarshal(f.last, &last)
+	return map[string]any{"type": "response.failed", "sequence_number": last.SequenceNumber + 1, "response": resp}
 }
 
 // streamText is a stream's response text as the response filters read it,
