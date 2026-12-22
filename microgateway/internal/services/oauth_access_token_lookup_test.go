@@ -99,6 +99,28 @@ func TestAccessTokenLookup_FreshTokenIsPulledAndStored(t *testing.T) {
 	assert.EqualValues(t, 1, hub.calls.Load(), "a stored token is found locally")
 }
 
+// A token this edge holds that has expired is refused without asking: a
+// control plane that is down must not turn that into "could not check".
+func TestAccessTokenLookup_HeldExpiredTokenIsNotAskedAbout(t *testing.T) {
+	token := mintedToken(4)
+	hub := &fakeTokenHub{answer: func(hash string) (*pb.AccessTokenValidationResponse, error) {
+		return validAnswer(hash, 51), nil
+	}}
+	a := newLookupAdapter(t, hub)
+	_, err := a.GetValidAccessTokenByToken(token)
+	require.NoError(t, err)
+	require.NoError(t, a.db.Model(&database.AccessTokenEdge{}).Where("token_hash = ?", tokenHashOf(token)).
+		Update("expires_at", time.Now().Add(-time.Second)).Error)
+
+	hub.answer = func(string) (*pb.AccessTokenValidationResponse, error) {
+		return nil, status.Error(codes.Unavailable, "hub down")
+	}
+	_, err = a.GetValidAccessTokenByToken(token)
+	require.ErrorIs(t, err, errAccessTokenInvalid)
+	assert.NotErrorIs(t, err, coresvc.ErrCredentialCheckUnavailable)
+	assert.EqualValues(t, 1, hub.calls.Load(), "only the first, valid lookup")
+}
+
 // Only minted tokens are asked about: app keys and other bearer values
 // presented first as OAuth tokens never cost a round trip.
 func TestAccessTokenLookup_OnlyMintedTokensAreAskedAbout(t *testing.T) {
