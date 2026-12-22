@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
+
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -77,7 +79,7 @@ func (m *Maintainer) inspect(ctx context.Context, t Table) (l layout, err error)
 	for _, name := range unmanaged {
 		if !m.warned[name] {
 			m.warned[name] = true
-			logger.Warnf("Partition %s of table %s was not created by Studio's partition maintenance; it is left alone and never dropped", name, t.Name)
+			logger.Warnf("Partition %s of table %s is not managed by Studio's partition maintenance (it was made differently or is being detached); it is left alone and never dropped", name, t.Name)
 		}
 	}
 	return l, err
@@ -115,8 +117,11 @@ func readLayout(tx *gorm.DB, t Table) (l layout, unmanaged []string, err error) 
 		Plain bool   `gorm:"column:plain"`
 		Bound string `gorm:"column:bound"`
 	}
+	// inhdetachpending (a DETACH CONCURRENTLY not finished yet) is read
+	// through JSON because Postgres 13 does not have it.
 	if err := tx.Raw(`SELECT c.oid, c.relname AS name,
-		c.relkind = 'r' AND c.relnamespace = p.relnamespace AS plain,
+		c.relkind = 'r' AND c.relnamespace = p.relnamespace
+			AND NOT COALESCE((to_jsonb(i)->>'inhdetachpending')::bool, false) AS plain,
 		COALESCE(pg_get_expr(c.relpartbound, c.oid), '') AS bound
 		FROM pg_inherits i
 		JOIN pg_class c ON c.oid = i.inhrelid
@@ -181,6 +186,12 @@ func (m *Maintainer) drop(ctx context.Context, t Table, part managedPartition) e
 		}
 		return errors.New("it changed since it was inspected; not dropped")
 	})
+}
+
+// isLockTimeout reports whether err is a lock not granted within lockTimeout.
+func isLockTimeout(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == "55P03"
 }
 
 // qualified quotes schema.table.

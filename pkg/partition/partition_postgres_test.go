@@ -547,3 +547,179 @@ func TestEarlierClock_Postgres(t *testing.T) {
 	assert.WithinDuration(t, time.Now(), now, time.Minute)
 	assert.False(t, now.After(time.Now()))
 }
+
+// expired adds partitions of parent for the first n days of 2020.
+func (f *fixture) expired(parent string, n int) (names []string) {
+	f.t.Helper()
+	for d := 1; d <= n; d++ {
+		name := fmt.Sprintf("%s_p202001%02d", parent, d)
+		f.exec(fmt.Sprintf("CREATE TABLE %s PARTITION OF %s FOR VALUES FROM ('2020-01-%02d 00:00+00') TO ('2020-01-%02d 00:00+00')", name, parent, d, d+1))
+		names = append(names, name)
+	}
+	return names
+}
+
+// A reader that blocks one drop blocks them all, so the pass tries only one:
+// each attempt stalls the table's writers. Other tables go on.
+func TestLockTimeoutEndsTheTablesDrops_Postgres(t *testing.T) {
+	f := newFixture(t, "2027-01-10T12:00:00Z")
+	f.createParent("events")
+	names := f.expired("calls", 4)
+	f.expired("events", 1)
+	hooks := 0
+	f.days = 7
+	f.register(Table{Ahead: 1, PreDrop: func(context.Context, Partition) error { hooks++; return nil }})
+	f.register(Table{Name: "events", Ahead: 1})
+
+	// Today's partition, for the inserts below.
+	f.exec("CREATE TABLE calls_p20270110 PARTITION OF calls FOR VALUES FROM ('2027-01-10 00:00+00') TO ('2027-01-11 00:00+00')")
+	reader := f.db.Begin()
+	require.NoError(t, reader.Error)
+	defer reader.Rollback()
+	var n int64
+	require.NoError(t, reader.Table("calls").Count(&n).Error)
+	stop, stalled := make(chan struct{}), make(chan time.Duration, 1)
+	go func() {
+		var total time.Duration
+		for {
+			select {
+			case <-stop:
+				stalled <- total
+				return
+			default:
+			}
+			start := time.Now()
+			assert.NoError(t, f.insert("2027-01-10T12:00:00Z"))
+			if d := time.Since(start); d > 500*time.Millisecond {
+				total += d
+			}
+		}
+	}()
+	assert.ErrorContains(t, f.pass(), "lock timeout")
+	close(stop)
+	assert.Less(t, <-stalled, 3500*time.Millisecond, "inserts wait for one lock timeout, not one per partition")
+	assert.Equal(t, 1, hooks, "drops attempted")
+	assert.Subset(t, f.partitions("calls"), names)
+	assert.False(t, f.exists("events_p20200101"))
+
+	require.NoError(t, reader.Rollback().Error)
+	require.NoError(t, f.pass())
+	assert.NotContains(t, f.partitions("calls"), names[3])
+	assert.Equal(t, 5, hooks)
+}
+
+// While one table's hook hangs, every table already has its partitions.
+func TestHangingHookDoesNotHoldUpCreation_Postgres(t *testing.T) {
+	f := newFixture(t, "2027-01-10T12:00:00Z")
+	f.createParent("events")
+	f.expired("calls", 1)
+	f.days = 7
+	started, release := make(chan struct{}), make(chan struct{})
+	f.register(Table{Ahead: 1, PreDrop: func(context.Context, Partition) error {
+		close(started)
+		<-release
+		return nil
+	}})
+	f.register(Table{Name: "events", Ahead: 1})
+	done := make(chan error, 1)
+	go func() { done <- f.pass() }()
+	<-started
+	assert.Len(t, f.partitions("events"), 3)
+	close(release)
+	require.NoError(t, <-done)
+}
+
+// A hook past its deadline has failed even if it returns nil, and the
+// table's other partitions wait for the next pass.
+func TestPreDropDeadline_Postgres(t *testing.T) {
+	f := newFixture(t, "2027-01-10T12:00:00Z")
+	names := f.expired("calls", 2)
+	f.days = 7
+	f.m.hookTimeout = 100 * time.Millisecond
+	hooks := 0
+	f.register(Table{Ahead: 1, PreDrop: func(ctx context.Context, _ Partition) error {
+		hooks++
+		<-ctx.Done()
+		return nil
+	}})
+	assert.ErrorIs(t, f.pass(), errHookTimeout)
+	assert.Equal(t, 1, hooks)
+	assert.Subset(t, f.partitions("calls"), names)
+}
+
+// The retention is read again right before a table's drops: hooks of the
+// tables before it may have taken long.
+func TestRetentionRaisedByAnEarlierTablesHook_Postgres(t *testing.T) {
+	f := newFixture(t, "2027-01-10T12:00:00Z")
+	f.createParent("events")
+	f.expired("calls", 1)
+	f.expired("events", 1)
+	days := 7
+	f.days = 7
+	f.register(Table{Ahead: 1, PreDrop: func(context.Context, Partition) error { days = 0; return nil }})
+	f.register(Table{Name: "events", Ahead: 1, Retention: func(context.Context) (int, error) { return days, nil }})
+	require.NoError(t, f.pass())
+	assert.False(t, f.exists("calls_p20200101"))
+	assert.True(t, f.exists("events_p20200101"))
+}
+
+// untilGone leads until a table is gone.
+type untilGone struct {
+	fakeLeader
+	f     *fixture
+	table string
+}
+
+func (l *untilGone) IsLeader() bool { return l.f.exists(l.table) }
+
+// A lease lost between two drops ends the pass, also without a hook.
+func TestLeaseLostBetweenDrops_Postgres(t *testing.T) {
+	f := newFixture(t, "2027-01-10T12:00:00Z")
+	names := f.expired("calls", 3)
+	f.days = 7
+	f.m.leader = &untilGone{f: f, table: names[0]}
+	f.register(Table{Ahead: 1})
+	require.NoError(t, f.pass())
+	assert.False(t, f.exists(names[0]))
+	assert.True(t, f.exists(names[1]))
+	assert.True(t, f.exists(names[2]))
+}
+
+// A partition someone is detaching (DETACH CONCURRENTLY, interrupted) is
+// theirs, not ours to drop.
+func TestKeepsPartitionBeingDetached_Postgres(t *testing.T) {
+	f := newFixture(t, "2027-01-10T12:00:00Z")
+	var version int
+	require.NoError(t, f.db.Raw("SELECT current_setting('server_version_num')::int").Scan(&version).Error)
+	if version < 140000 {
+		t.Skip("DETACH CONCURRENTLY needs Postgres 14")
+	}
+	names := f.expired("calls", 2)
+
+	reader := f.db.Begin()
+	require.NoError(t, reader.Error)
+	defer reader.Rollback()
+	var n int64
+	require.NoError(t, reader.Table("calls").Count(&n).Error)
+	pool, err := f.db.DB()
+	require.NoError(t, err)
+	conn, err := pool.Conn(t.Context())
+	require.NoError(t, err)
+	defer conn.Close()
+	_, err = conn.ExecContext(t.Context(), "SET statement_timeout = '1s'")
+	require.NoError(t, err)
+	_, err = conn.ExecContext(t.Context(), "ALTER TABLE calls DETACH PARTITION "+names[0]+" CONCURRENTLY")
+	require.ErrorContains(t, err, "statement timeout")
+	_, err = conn.ExecContext(t.Context(), "RESET statement_timeout")
+	require.NoError(t, err)
+	require.NoError(t, reader.Rollback().Error)
+	var pending bool
+	require.NoError(t, f.db.Raw("SELECT inhdetachpending FROM pg_inherits WHERE inhrelid = ?::regclass", names[0]).Scan(&pending).Error)
+	require.True(t, pending)
+
+	f.days = 7
+	f.register(Table{Ahead: 1})
+	require.NoError(t, f.pass())
+	assert.True(t, f.exists(names[0]))
+	assert.False(t, f.exists(names[1]))
+}

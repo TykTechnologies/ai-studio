@@ -9,10 +9,10 @@
 // retention, after the table's pre-drop hook has succeeded.
 //
 // What it drops is decided from the catalog, never from names alone: a
-// partition must be attached to the registered parent, in the parent's
-// schema, an ordinary table, and carry both the name and the exact bounds
-// the Maintainer gives that period. Any other partition (a DEFAULT one, one
-// attached by hand) is left alone.
+// partition must be attached to the registered parent (and not being
+// detached), in the parent's schema, an ordinary table, and carry both the
+// name and the exact bounds the Maintainer gives that period. Any other
+// partition (a DEFAULT one, one attached by hand) is left alone.
 //
 // Writers must not send rows older than the retention: once a partition is
 // dropped Postgres refuses rows for its period, and a row written to an
@@ -41,6 +41,11 @@ const (
 	interval = 10 * time.Minute
 	// stopWait bounds how long Stop waits for the pass in flight.
 	stopWait = 10 * time.Second
+	// preDropTimeout is the deadline of a pre-drop hook, and retentionTimeout
+	// that of reading a retention: what they hold up is the next pass, which
+	// creates partitions.
+	preDropTimeout   = time.Hour
+	retentionTimeout = 30 * time.Second
 
 	defaultAheadDays   = 7
 	defaultAheadMonths = 2
@@ -62,12 +67,21 @@ type Table struct {
 	Ahead int
 	// Retention returns how many days rows are kept; 0 keeps everything.
 	// It is read at every pass, and again after PreDrop, so a changed
-	// setting applies without a restart. An error drops nothing.
+	// setting applies without a restart. An error drops nothing. It must
+	// return when ctx is done, which is after 30 seconds at the latest.
 	Retention func(ctx context.Context) (days int, err error)
 	// PreDrop, if set, runs before a partition is dropped, while it is
 	// still attached and readable. An error (or a panic) keeps the
-	// partition; the next pass tries again. It may run more than once for
-	// the same partition, so it must be idempotent.
+	// partition; the next pass tries again.
+	//
+	// It must return when ctx is done: no pass creates partitions while it
+	// runs. ctx has a deadline of one hour; past it the run counts as failed,
+	// whatever the hook returns, so work that takes longer has to carry on
+	// from where the last run stopped.
+	//
+	// It must be idempotent and safe to run twice at once: it may run again
+	// for the same partition, and losing the lease does not cancel it, so
+	// the new leader can start its own run beside it.
 	PreDrop func(ctx context.Context, p Partition) error
 }
 
@@ -100,6 +114,8 @@ func (t Table) validate() error {
 
 // retention reads and checks the table's retention.
 func (t Table) retention(ctx context.Context) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, retentionTimeout)
+	defer cancel()
 	days, err := t.Retention(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("read retention: %w", err)
@@ -111,9 +127,9 @@ func (t Table) retention(ctx context.Context) (int, error) {
 }
 
 // Leader is the leader lease the Maintainer works under. IsLeader must
-// answer false once the replica is stopping, so pass the lease itself
-// (pkg/cluster.Leadership) rather than pkg/replicas.IsLeader, which answers
-// true when no cluster is connected.
+// answer false once the replica is stopping, so adapt the lease itself
+// (pkg/cluster.Leadership, as pkg/studio's studioLeader does) rather than
+// use pkg/replicas.IsLeader, which answers true when no cluster is connected.
 type Leader interface {
 	IsLeader() bool
 	// OnLeading registers fn to run when this replica gains the lease.
@@ -126,6 +142,8 @@ type Maintainer struct {
 	leader Leader
 	// now is the time partitions are created and dropped by.
 	now func(ctx context.Context) (time.Time, error)
+	// hookTimeout is preDropTimeout, except in tests.
+	hookTimeout time.Duration
 
 	mu     sync.Mutex
 	tables []Table
@@ -145,7 +163,7 @@ func New(db *gorm.DB, leader Leader) (*Maintainer, error) {
 	if db.Dialector.Name() != "postgres" {
 		return nil, ErrPostgresOnly
 	}
-	m := &Maintainer{db: db, leader: leader, warned: map[string]bool{}}
+	m := &Maintainer{db: db, leader: leader, hookTimeout: preDropTimeout, warned: map[string]bool{}}
 	m.now = m.earlierClock
 	return m, nil
 }
@@ -240,80 +258,118 @@ func (m *Maintainer) Pass(ctx context.Context) error {
 		return fmt.Errorf("partition: read the database's clock: %w", err)
 	}
 	var errs []error
+	fail := func(t Table, step string, err error) {
+		metrics.RecordPartitionFailure(ctx, t.Name, step)
+		errs = append(errs, fmt.Errorf("table %s: %s: %w", t.Name, step, err))
+	}
+	// Every table gets its partitions before any hook or drop, which can
+	// take long: without a partition, inserts fail.
+	var healthy []Table
 	for _, t := range tables {
-		errs = append(errs, m.maintain(ctx, t, now)...)
+		if m.createMissing(ctx, t, now, fail) {
+			healthy = append(healthy, t)
+		}
+	}
+	for _, t := range healthy {
+		m.dropExpired(ctx, t, now, fail)
 	}
 	return errors.Join(errs...)
 }
 
-// maintain creates t's missing partitions and drops its expired ones.
-func (m *Maintainer) maintain(ctx context.Context, t Table, now time.Time) (errs []error) {
-	fail := func(step string, err error) {
-		metrics.RecordPartitionFailure(ctx, t.Name, step)
-		errs = append(errs, fmt.Errorf("table %s: %s: %w", t.Name, step, err))
-	}
+// failFunc reports a failed step on a table.
+type failFunc func(t Table, step string, err error)
+
+// active reports whether the pass may go on.
+func (m *Maintainer) active(ctx context.Context) bool {
+	return ctx.Err() == nil && m.leader.IsLeader()
+}
+
+// createMissing creates t's missing partitions. It returns false if the
+// table or its retention could not be read, so nothing of it may be dropped.
+func (m *Maintainer) createMissing(ctx context.Context, t Table, now time.Time, fail failFunc) (ok bool) {
 	have, err := m.inspect(ctx, t)
 	if err != nil {
-		fail("inspect", err)
-		return errs
+		fail(t, "inspect", err)
+		return false
 	}
-	days, retentionErr := t.retention(ctx)
-	if retentionErr != nil {
+	days, err := t.retention(ctx)
+	if ok = err == nil; !ok {
 		// Nothing is dropped, but new rows still need partitions.
-		fail("retention", retentionErr)
+		fail(t, "retention", err)
 	}
-
-	for _, p := range t.wanted(now, days, retentionErr == nil) {
+	for _, p := range t.wanted(now, days, ok) {
 		if have.covers(p) {
 			continue
 		}
-		if ctx.Err() != nil || !m.leader.IsLeader() {
-			return errs
+		if !m.active(ctx) {
+			return false
 		}
 		if err := m.create(ctx, t, p); err != nil {
-			fail("create", err)
+			fail(t, "create", err)
 			continue
 		}
 		metrics.RecordPartitionCreated(ctx, t.Name)
 		logger.Infof("Created partition %s", t.Granularity.partitionName(t.Name, p))
 	}
-	if retentionErr != nil {
-		return errs
-	}
+	return ok
+}
 
+// dropExpired drops t's expired partitions. It reads the table and its
+// retention anew, as other tables' hooks may have run since createMissing.
+func (m *Maintainer) dropExpired(ctx context.Context, t Table, now time.Time, fail failFunc) {
+	if !m.active(ctx) {
+		return
+	}
+	have, err := m.inspect(ctx, t)
+	if err != nil {
+		fail(t, "inspect", err)
+		return
+	}
+	days, err := t.retention(ctx)
+	if err != nil {
+		fail(t, "retention", err)
+		return
+	}
 	for _, part := range have.managed {
 		if !part.period.expired(now, days) {
 			continue
 		}
-		if ctx.Err() != nil || !m.leader.IsLeader() {
-			return errs
+		if !m.active(ctx) {
+			return
 		}
 		if t.PreDrop != nil {
-			if err := runPreDrop(ctx, t, have.schema, part); err != nil {
-				fail("pre_drop", fmt.Errorf("partition %s is kept: %w", part.Name, err))
+			if err := m.runPreDrop(ctx, t, have.schema, part); err != nil {
+				fail(t, "pre_drop", fmt.Errorf("partition %s is kept: %w", part.Name, err))
+				if errors.Is(err, errHookTimeout) {
+					return // the next one would likely hang as well
+				}
 				continue
 			}
 			// The hook can take long: the retention may have been raised
 			// and the lease lost meanwhile.
 			if days, err = t.retention(ctx); err != nil {
-				fail("retention", err)
-				return errs
+				fail(t, "retention", err)
+				return
 			}
 			if !part.period.expired(now, days) {
 				continue
 			}
-			if ctx.Err() != nil || !m.leader.IsLeader() {
-				return errs
+			if !m.active(ctx) {
+				return
 			}
 		}
 		if err := m.drop(ctx, t, part); err != nil {
-			fail("drop", fmt.Errorf("partition %s: %w", part.Name, err))
+			fail(t, "drop", fmt.Errorf("partition %s: %w", part.Name, err))
+			if isLockTimeout(err) {
+				// Reads and writes of the table queued behind the attempt;
+				// another one now would stall them again.
+				return
+			}
 			continue
 		}
 		metrics.RecordPartitionDropped(ctx, t.Name)
 		logger.Infof("Dropped partition %s: its rows are older than the retention of %d days", part.Name, days)
 	}
-	return errs
 }
 
 // wanted are the periods that need a partition at now: the previous one
@@ -333,14 +389,22 @@ func (t Table) wanted(now time.Time, days int, daysKnown bool) []period {
 	return out
 }
 
-// runPreDrop runs the hook; a panic counts as a failure.
-func runPreDrop(ctx context.Context, t Table, schema string, part managedPartition) error {
+var errHookTimeout = errors.New("the pre-drop hook ran past its deadline")
+
+// runPreDrop runs the hook; a panic counts as a failure, and so does running
+// past the deadline, as the hook may have stopped early without saying so.
+func (m *Maintainer) runPreDrop(ctx context.Context, t Table, schema string, part managedPartition) error {
+	hookCtx, cancel := context.WithTimeout(ctx, m.hookTimeout)
+	defer cancel()
 	err := errors.New("the pre-drop hook panicked")
 	safe.Call("partition pre-drop hook for "+t.Name, func() {
-		err = t.PreDrop(ctx, Partition{
+		err = t.PreDrop(hookCtx, Partition{
 			Table: t.Name, Schema: schema, Name: part.Name,
 			From: part.period.from, To: part.period.to,
 		})
 	})
+	if errors.Is(hookCtx.Err(), context.DeadlineExceeded) {
+		return errors.Join(errHookTimeout, err)
+	}
 	return err
 }
