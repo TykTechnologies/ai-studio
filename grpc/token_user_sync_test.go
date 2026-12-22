@@ -51,7 +51,7 @@ func (g *groupTokens) ValidateGroupsToken(_ context.Context, token string, issue
 	for _, v := range strings.Split(parts[2], ",") {
 		groups = append(groups, v)
 	}
-	claims := map[string]any{"groups": groups}
+	claims := map[string]any{"groups": groups, "email": parts[0] + "@jit.example.test"}
 	if iat, _ := strconv.ParseFloat(parts[1], 64); iat != 0 {
 		claims["iat"] = iat
 	}
@@ -175,6 +175,26 @@ func TestSyncTokenUser(t *testing.T) {
 	resp, err = f.sync(tokenAt(now, "eng"))
 	require.NoError(t, err)
 	assert.Equal(t, pb.SyncTokenUserResponse_INVALID_TOKEN, resp.Status, "a disabled issuer")
+}
+
+// It creates no user where just-in-time provisioning would: not for a
+// subject nobody is linked to, and not for one whose user is gone while the
+// link was left.
+func TestSyncTokenUser_CreatesNoUser(t *testing.T) {
+	f := newSyncFixture(t)
+	require.NoError(t, f.db.Model(f.issuer).UpdateColumn("jit_provisioning", true).Error)
+	require.NoError(t, f.db.Unscoped().Delete(f.user).Error)
+	users := func() (n int64) {
+		require.NoError(t, f.db.Model(&models.User{}).Count(&n).Error)
+		return n
+	}
+	before := users()
+	for _, subject := range []string{"bob", "alice"} {
+		resp, err := f.sync(subject + "|" + strconv.FormatInt(time.Now().Unix(), 10) + "|eng")
+		require.NoError(t, err)
+		assert.Equal(t, pb.SyncTokenUserResponse_REFUSED, resp.Status, subject)
+		assert.Equal(t, before, users(), subject)
+	}
 }
 
 // A hub that cannot decide answers with an error, so the edge has the

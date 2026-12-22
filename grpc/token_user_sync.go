@@ -83,8 +83,9 @@ func (s *ControlServer) SyncTokenUser(ctx context.Context, req *pb.SyncTokenUser
 		return nil, status.Error(codes.Unavailable, "too many requests")
 	}
 
+	db := s.db.WithContext(ctx)
 	var issuer models.TokenIssuer
-	if err := s.db.First(&issuer, req.IssuerId).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+	if err := db.First(&issuer, req.IssuerId).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 		return answer(pb.SyncTokenUserResponse_INVALID_TOKEN, "the issuer does not exist")
 	} else if err != nil {
 		return unavailable(err, "the issuer could not be read")
@@ -112,13 +113,9 @@ func (s *ControlServer) SyncTokenUser(ctx context.Context, req *pb.SyncTokenUser
 	if !ok {
 		return answer(pb.SyncTokenUserResponse_REFUSED, "the token has no verified user subject")
 	}
-	// ResolveTokenUser would create the user of an unlinked subject.
-	if _, err := models.FindExternalIdentity(s.db, issuer.ID, subject); errors.Is(err, gorm.ErrRecordNotFound) {
-		return answer(pb.SyncTokenUserResponse_REFUSED, "no user is linked to the subject")
-	} else if err != nil {
-		return unavailable(err, "the subject's link could not be read")
-	}
-	r, err := p.users.ResolveTokenUser(ctx, tokenUserRequest(&issuer, subject, res))
+	user := tokenUserRequest(&issuer, subject, res)
+	user.LinkedOnly = true
+	r, err := p.users.ResolveTokenUser(ctx, user)
 	if err != nil {
 		return unavailable(err, "the user's groups could not be updated")
 	}
@@ -131,11 +128,11 @@ func (s *ControlServer) SyncTokenUser(ctx context.Context, req *pb.SyncTokenUser
 	}
 
 	// Read afresh: the cached links are of before the change.
-	sources, err := readUserLinkSources(s.db, r.User.ID)
+	sources, err := readUserLinkSources(db, r.User.ID)
 	if err != nil {
 		return unavailable(err, "the user's links could not be read")
 	}
-	links, err := namespaceUserLinks(s.db, models.CanonicalNamespace(namespace), sources)
+	links, err := namespaceUserLinks(db, models.CanonicalNamespace(namespace), sources)
 	if err != nil {
 		return unavailable(err, "the user's links could not be read")
 	}

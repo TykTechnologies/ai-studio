@@ -53,6 +53,11 @@ const (
 	// userSyncRefusedTTL is how long a refusal is kept, so a client that
 	// keeps sending the token does not ask on every request.
 	userSyncRefusedTTL = 10 * time.Second
+	// userSyncAnsweredTTL is how long another answer is kept. It matters only
+	// for a token that this edge still takes for one of other groups after
+	// the answer: the control plane has other settings of the issuer, and may
+	// change them again without a word to this edge.
+	userSyncAnsweredTTL = time.Minute
 	// userSyncsMax bounds the answers kept.
 	userSyncsMax = 10000
 	// userSyncTries is how often one request asks when the user's links
@@ -73,13 +78,13 @@ type userSyncKey struct {
 }
 
 // userSyncAnswer is the control plane's answer. It stands while the user's
-// record is still groups: without this, a token whose groups the control
+// record is still groups, and until its time is up: without this, a token whose groups the control
 // plane maps differently (its settings are newer than this edge's) would be
 // taken to it on every request.
 type userSyncAnswer struct {
 	groups *UserGroups
-	err    error     // the refusal
-	until  time.Time // of a refusal; zero: no end
+	err    error // the refusal
+	until  time.Time
 }
 
 // userSyncs is the edge's side of SyncTokenUser.
@@ -113,7 +118,7 @@ func (u *userSyncs) answer(k userSyncKey, held *UserGroups, now time.Time) (user
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	a, ok := u.answers[k]
-	if !ok || !a.groups.equal(held) || (!a.until.IsZero() && now.After(a.until)) {
+	if !ok || !a.groups.equal(held) || now.After(a.until) {
 		return userSyncAnswer{}, false
 	}
 	return a, true
@@ -241,7 +246,7 @@ func (a *TokenAuthenticator) syncUser(ctx context.Context, res *tokenauth.Result
 		case status.Code(err) == codes.Unimplemented:
 			// A control plane that predates it: as before, the groups follow
 			// when Studio next resolves the user.
-			a.userSyncs.remember(key, userSyncAnswer{groups: link.Groups, until: time.Now().Add(tokenClientRefusedTTL)})
+			a.userSyncs.remember(key, userSyncAnswer{groups: link.Groups, until: time.Now().Add(userSyncAnsweredTTL)})
 			return current()
 		case err != nil:
 			// The control plane says why: its fault, or that it is a
@@ -259,7 +264,7 @@ func (a *TokenAuthenticator) syncUser(ctx context.Context, res *tokenauth.Result
 		}
 		if len(resp.UserLinks) == 0 {
 			// The issuer no longer decides the groups on the control plane.
-			a.userSyncs.remember(key, userSyncAnswer{groups: link.Groups})
+			a.userSyncs.remember(key, userSyncAnswer{groups: link.Groups, until: time.Now().Add(userSyncAnsweredTTL)})
 			return current()
 		}
 		if err := a.bindings.ReplaceUser(asked, resp.UserLinks); errors.Is(err, errUserLinksChanged) {
@@ -268,7 +273,7 @@ func (a *TokenAuthenticator) syncUser(ctx context.Context, res *tokenauth.Result
 		} else if err != nil {
 			log.Error().Err(err).Msg("Token auth: a token user's links are used, but a restart before the next change loads the previous ones")
 		}
-		a.userSyncs.remember(key, userSyncAnswer{groups: userGroups(resp.UserLinks[0].Groups)})
+		a.userSyncs.remember(key, userSyncAnswer{groups: userGroups(resp.UserLinks[0].Groups), until: time.Now().Add(userSyncAnsweredTTL)})
 		log.Debug().Msg("Token auth: the user's groups are up to date with the token")
 		return current()
 	}

@@ -272,6 +272,16 @@ func TestFollowGroups_AskedOnce(t *testing.T) {
 			installedIssuer(7).GroupMapping["ops"] = 13
 			require.NoError(t, f.auth("alice|cli|200|ops"))
 			assert.Equal(t, 2, f.hub.asked())
+			// The hub's settings may change without this edge's: no answer
+			// stands for ever.
+			for k, a := range f.a.userSyncs.answers {
+				a.until = a.until.Add(-userSyncAnsweredTTL)
+				f.a.userSyncs.answers[k] = a
+			}
+			f.hub.answer = synced(linkWithGroups(200, 13))
+			require.NoError(t, f.auth("alice|cli|200|ops"))
+			assert.Equal(t, 3, f.hub.asked())
+			assert.Equal(t, []uint{13}, f.llms(t))
 		})
 	}
 }

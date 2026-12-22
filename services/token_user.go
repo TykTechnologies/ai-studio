@@ -41,6 +41,9 @@ type TokenUserRequest struct {
 	// when it has none.
 	KeepGroups bool
 	IssuedAt   int64
+	// LinkedOnly resolves only a subject that has a user: no user is created
+	// for another one, whatever the issuer's just-in-time provisioning says.
+	LinkedOnly bool
 }
 
 // TokenUserStatus is what ResolveTokenUser decided.
@@ -125,6 +128,9 @@ func (s *Service) ResolveTokenUser(ctx context.Context, req TokenUserRequest) (*
 	}
 	created := false
 	if user == nil {
+		if req.LinkedOnly {
+			return &TokenUserResult{Status: TokenUserNotProvisioned, Reason: fmt.Sprintf("no user is linked to the subject of issuer %q", issuer.Slug)}, nil
+		}
 		if !issuer.JITProvisioning {
 			return &TokenUserResult{Status: TokenUserNotProvisioned, Reason: fmt.Sprintf("no user is linked to the subject of issuer %q and just-in-time provisioning is off", issuer.Slug)}, nil
 		}
