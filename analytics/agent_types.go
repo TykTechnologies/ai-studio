@@ -1,6 +1,7 @@
 package analytics
 
 import (
+	"context"
 	"slices"
 	"sync"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/dbhold"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -24,6 +26,9 @@ const (
 	// models.DiscoveredAgentTypeRetention, so that a type is not dropped for
 	// an edge's wrong clock as soon as it is listed.
 	maxSightingAge = 7 * 24 * time.Hour
+	// agentTypesFlushTime is how long a write to the catalog may take, waiting
+	// for locks included: the writer of the records does it.
+	agentTypesFlushTime = time.Second
 	// fullLogInterval is how often a full list is logged, and how often
 	// sightings there was no room for.
 	fullLogInterval = time.Hour
@@ -202,20 +207,12 @@ func (a *agentTypes) add(s models.AgentTypeSighting) {
 		a.pending[key] = &s
 		return
 	}
-	p.Requests += s.Requests
-	if s.FirstSeen.Before(p.FirstSeen) {
-		p.FirstSeen = s.FirstSeen
-	}
-	if !s.LastSeen.Before(p.LastSeen) {
-		p.LastSeen = s.LastSeen
-		if s.Version != "" {
-			p.Version = s.Version
-		}
-	}
+	p.Add(s)
 }
 
-// flush writes what was seen. What cannot be written is kept for the next
-// time.
+// flush writes what was seen. What cannot be written in agentTypesFlushTime is
+// kept for the next time. On SQLite a wait for the lock can take longer, but
+// there the records wait for the same lock.
 func (a *agentTypes) flush(h *DatabaseHandler) {
 	a.mu.Lock()
 	pending, dropped := a.pending, a.dropped
@@ -228,7 +225,10 @@ func (a *agentTypes) flush(h *DatabaseHandler) {
 	for _, s := range pending {
 		sightings = append(sightings, *s)
 	}
-	notListed, unrecorded, err := models.RecordAgentTypeSightings(a.db.WithContext(h.ctx), sightings, time.Now().UTC())
+	ctx, cancel := context.WithTimeout(h.ctx, agentTypesFlushTime)
+	defer cancel()
+	// Not held while the database is away: it is tried again anyway.
+	notListed, unrecorded, err := models.RecordAgentTypeSightings(dbhold.Unheld(a.db).WithContext(ctx), sightings, time.Now().UTC())
 	if err != nil {
 		if h.ctx.Err() == nil {
 			logger.Warnf("Seen agent types not written, trying again in %s: %s", agentTypesFlush, sanitizeError(err))

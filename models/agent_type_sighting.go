@@ -3,6 +3,7 @@ package models
 import (
 	"fmt"
 	"hash/fnv"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -51,30 +52,35 @@ func DiscoveredAgentTypeID(name string) string {
 	return string(id)
 }
 
-// RecordAgentTypeSightings adds sightings to the catalog, in id order so that
-// replicas do not deadlock. A name that is not listed becomes a discovered
-// type; when the list is full, those not seen for
+// Add adds a later or earlier sighting of the same type to s.
+func (s *AgentTypeSighting) Add(o AgentTypeSighting) {
+	s.Requests += o.Requests
+	if o.FirstSeen.Before(s.FirstSeen) {
+		s.FirstSeen = o.FirstSeen
+	}
+	if !o.LastSeen.Before(s.LastSeen) {
+		s.LastSeen = o.LastSeen
+		if o.Version != "" {
+			s.Version = o.Version
+		}
+	}
+}
+
+// RecordAgentTypeSightings adds sightings to the catalog. A name that is not
+// listed becomes a discovered type; when the list is full, those not seen for
 // DiscoveredAgentTypeRetention make room, and what still does not fit is
 // returned as notListed. It leaves updated_at alone, which is when an admin
 // changed the type.
 //
+// The names come from clients. However many there are, the number of
+// statements is fixed, and their size depends on the size of the catalog.
+//
 // On an error, unrecorded is what was not written and can be tried again.
 func RecordAgentTypeSightings(db *gorm.DB, sightings []AgentTypeSighting, now time.Time) (notListed []string, unrecorded []AgentTypeSighting, err error) {
-	sightings = slices.Clone(sightings)
-	slices.SortFunc(sightings, func(a, b AgentTypeSighting) int { return strings.Compare(a.ID, b.ID) })
 	var missing []AgentTypeSighting
-	err = db.Transaction(func(tx *gorm.DB) error {
-		missing = missing[:0]
-		for _, s := range sightings {
-			found, err := touchAgentType(tx, s)
-			if err != nil {
-				return err
-			}
-			if !found && !s.Known {
-				missing = append(missing, s)
-			}
-		}
-		return nil
+	err = db.Transaction(func(tx *gorm.DB) (err error) {
+		missing, _, err = countAgentTypes(tx, sightings)
+		return err
 	})
 	if err != nil {
 		return nil, sightings, fmt.Errorf("recording seen agent types: %w", err)
@@ -82,7 +88,7 @@ func RecordAgentTypeSightings(db *gorm.DB, sightings []AgentTypeSighting, now ti
 	if len(missing) == 0 {
 		return nil, nil, nil
 	}
-	err = db.Transaction(func(tx *gorm.DB) error {
+	err = db.Transaction(func(tx *gorm.DB) (err error) {
 		notListed, err = discoverAgentTypes(tx, missing, now)
 		return err
 	})
@@ -92,25 +98,75 @@ func RecordAgentTypeSightings(db *gorm.DB, sightings []AgentTypeSighting, now ti
 	return notListed, nil, nil
 }
 
-// touchAgentType adds a sighting to its row; found is false when there is
-// none.
-func touchAgentType(tx *gorm.DB, s AgentTypeSighting) (found bool, err error) {
-	set := map[string]any{
-		"request_count": gorm.Expr("request_count + ?", s.Requests),
-		"first_seen_at": gorm.Expr("CASE WHEN first_seen_at IS NULL OR first_seen_at > ? THEN ? ELSE first_seen_at END", s.FirstSeen, s.FirstSeen),
-		"last_seen_at":  gorm.Expr("CASE WHEN last_seen_at IS NULL OR last_seen_at < ? THEN ? ELSE last_seen_at END", s.LastSeen, s.LastSeen),
+// addSighting adds the sighting in a proposed row to the stored one. Records
+// can arrive late: the latest call decides on the version.
+var addSighting = clause.OnConflict{
+	Columns: []clause.Column{{Name: "id"}},
+	DoUpdates: clause.Assignments(map[string]any{
+		"request_count": gorm.Expr("agent_types.request_count + excluded.request_count"),
+		"first_seen_at": gorm.Expr("CASE WHEN agent_types.first_seen_at IS NULL OR agent_types.first_seen_at > excluded.first_seen_at" +
+			" THEN excluded.first_seen_at ELSE agent_types.first_seen_at END"),
+		"last_seen_at": gorm.Expr("CASE WHEN agent_types.last_seen_at IS NULL OR agent_types.last_seen_at < excluded.last_seen_at" +
+			" THEN excluded.last_seen_at ELSE agent_types.last_seen_at END"),
+		"last_seen_version": gorm.Expr("CASE WHEN excluded.last_seen_version <> '' AND (agent_types.last_seen_at IS NULL OR agent_types.last_seen_at <= excluded.last_seen_at)" +
+			" THEN excluded.last_seen_version ELSE agent_types.last_seen_version END"),
+	}),
+}
+
+// countAgentTypes adds the sightings of listed types to their rows. It returns
+// the names that could be discovered, and how many discovered types there are.
+func countAgentTypes(tx *gorm.DB, sightings []AgentTypeSighting) (missing []AgentTypeSighting, discovered int, err error) {
+	var catalog []CatalogAgentType
+	if err := tx.Select("id", "status").Find(&catalog).Error; err != nil {
+		return nil, 0, err
 	}
-	if s.Version != "" {
-		// Records can arrive late; the latest call decides.
-		set["last_seen_version"] = gorm.Expr("CASE WHEN last_seen_at IS NULL OR last_seen_at <= ? THEN ? ELSE last_seen_version END", s.LastSeen, clampString(s.Version, 64))
+	status := make(map[string]AgentTypeStatus, len(catalog))
+	for _, t := range catalog {
+		status[t.ID] = t.Status
+		if t.Status == AgentTypeStatusDiscovered {
+			discovered++
+		}
 	}
-	q := tx.Model(&CatalogAgentType{}).Where("id = ?", s.ID)
-	if !s.Known {
-		// A name in a header is no proof of a built-in or custom type.
-		q = q.Where("status = ?", AgentTypeStatusDiscovered)
+	seen := map[string]AgentTypeSighting{}
+	for _, s := range sightings {
+		switch st, listed := status[s.ID]; {
+		case !listed && !s.Known:
+			missing = append(missing, s)
+		case !listed, !s.Known && st != AgentTypeStatusDiscovered:
+			// Gone; or a name in a header, which is no proof of a built-in or
+			// custom type.
+		default:
+			if have, ok := seen[s.ID]; ok { // known, and by its name
+				have.Add(s)
+				s = have
+			}
+			seen[s.ID] = s
+		}
 	}
-	res := q.UpdateColumns(set)
-	return res.RowsAffected > 0, res.Error
+	if len(seen) == 0 {
+		return missing, discovered, nil
+	}
+
+	// The rows are locked in id order, so that replicas do not deadlock, and so
+	// that the upsert does not bring back one that was just deleted.
+	ids := slices.Sorted(maps.Keys(seen))
+	lock := tx
+	if tx.Dialector.Name() == "postgres" {
+		lock = tx.Clauses(clause.Locking{Strength: "NO KEY UPDATE"})
+	}
+	var rows []CatalogAgentType
+	if err := lock.Select("id", "kind", "name", "status").Where("id IN ?", ids).Order("id").Find(&rows).Error; err != nil || len(rows) == 0 {
+		return missing, discovered, err
+	}
+	for i := range rows {
+		rows[i].setSighting(seen[rows[i].ID])
+	}
+	return missing, discovered, tx.Clauses(addSighting).Create(&rows).Error
+}
+
+func (t *CatalogAgentType) setSighting(s AgentTypeSighting) {
+	t.FirstSeenAt, t.LastSeenAt = &s.FirstSeen, &s.LastSeen
+	t.LastSeenVersion, t.RequestCount = clampString(s.Version, 64), s.Requests
 }
 
 // discoverAgentTypes adds the missing ones to the discovered types, as far as
@@ -123,37 +179,12 @@ func discoverAgentTypes(tx *gorm.DB, missing []AgentTypeSighting, now time.Time)
 			return nil, err
 		}
 	}
-	ids := make([]string, len(missing))
-	for i, s := range missing {
-		ids[i] = s.ID
-	}
-	var listed []CatalogAgentType
-	if err := tx.Select("id", "status").Where("id IN ?", ids).Find(&listed).Error; err != nil {
+	// Another replica may have listed some just now.
+	fresh, discovered, err := countAgentTypes(tx, missing)
+	if err != nil || len(fresh) == 0 {
 		return nil, err
 	}
-	status := map[string]AgentTypeStatus{}
-	for _, t := range listed {
-		status[t.ID] = t.Status
-	}
-	var fresh []AgentTypeSighting
-	for _, s := range missing {
-		switch status[s.ID] {
-		case "":
-			fresh = append(fresh, s)
-		case AgentTypeStatusDiscovered: // by another replica, just now
-			if _, err := touchAgentType(tx, s); err != nil {
-				return nil, err
-			}
-		}
-	}
-	if len(fresh) == 0 {
-		return nil, nil
-	}
-	var n int64
-	if err := tx.Model(&CatalogAgentType{}).Where("status = ?", AgentTypeStatusDiscovered).Count(&n).Error; err != nil {
-		return nil, err
-	}
-	room := MaxDiscoveredAgentTypes - int(n)
+	room := max(MaxDiscoveredAgentTypes-discovered, 0)
 	if room < len(fresh) {
 		freed, err := dropStaleAgentTypes(tx, len(fresh)-room, now.Add(-DiscoveredAgentTypeRetention))
 		if err != nil {
@@ -161,20 +192,18 @@ func discoverAgentTypes(tx *gorm.DB, missing []AgentTypeSighting, now time.Time)
 		}
 		room += freed
 	}
-	room = max(room, 0)
-	for _, s := range fresh[min(room, len(fresh)):] {
+	slices.SortFunc(fresh, func(a, b AgentTypeSighting) int { return strings.Compare(a.ID, b.ID) })
+	room = min(room, len(fresh))
+	for _, s := range fresh[room:] {
 		notListed = append(notListed, s.ID)
 	}
-	fresh = fresh[:min(room, len(fresh))]
-	if len(fresh) == 0 {
+	if room == 0 {
 		return notListed, nil
 	}
-	rows := make([]CatalogAgentType, len(fresh))
-	for i, s := range fresh {
-		rows[i] = CatalogAgentType{
-			ID: s.ID, Kind: AgentTypeKindCodingAgent, Name: clampString(s.Name, 255), Status: AgentTypeStatusDiscovered,
-			FirstSeenAt: &s.FirstSeen, LastSeenAt: &s.LastSeen, LastSeenVersion: clampString(s.Version, 64), RequestCount: s.Requests,
-		}
+	rows := make([]CatalogAgentType, room)
+	for i, s := range fresh[:room] {
+		rows[i] = CatalogAgentType{ID: s.ID, Kind: AgentTypeKindCodingAgent, Name: clampString(s.Name, 255), Status: AgentTypeStatusDiscovered}
+		rows[i].setSighting(s)
 	}
 	// An admin may be adding the same id.
 	return notListed, tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error

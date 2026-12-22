@@ -117,6 +117,69 @@ func TestRecordAgentTypeSightings_Limit_Postgres(t *testing.T) {
 	})
 }
 
+// Clients make up names. However many there are, recording them costs the same
+// few statements, none of which names them all.
+func TestRecordAgentTypeSightings_Statements_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		require.NoError(t, models.EnsureAgentTypes(db))
+		now := time.Now().UTC()
+		names := func(prefix string, n int) (s []models.AgentTypeSighting) {
+			for i := range n {
+				s = append(s, sighting(fmt.Sprintf("%s-%04d", prefix, i), "1.0", 1, now))
+			}
+			return s
+		}
+		var statements, params int
+		count := func(tx *gorm.DB) {
+			statements++
+			params = max(params, len(tx.Statement.Vars))
+		}
+		require.NoError(t, db.Callback().Query().After("gorm:query").Register("count", count))
+		require.NoError(t, db.Callback().Create().After("gorm:create").Register("count", count))
+		require.NoError(t, db.Callback().Update().After("gorm:update").Register("count", count))
+		require.NoError(t, db.Callback().Delete().After("gorm:delete").Register("count", count))
+		require.NoError(t, db.Callback().Raw().After("gorm:raw").Register("count", count))
+		record := func(s []models.AgentTypeSighting) (notListed []string) {
+			t.Helper()
+			statements, params = 0, 0
+			notListed, _, err := models.RecordAgentTypeSightings(db, s, now)
+			require.NoError(t, err)
+			return notListed
+		}
+
+		// There is room for some of them.
+		all := names("listed", 1000)
+		assert.Len(t, record(all), 1000-models.MaxDiscoveredAgentTypes)
+		assert.LessOrEqual(t, statements, 6)
+		assert.EqualValues(t, models.MaxDiscoveredAgentTypes, discovered(t, db))
+
+		// The list is full.
+		assert.Len(t, record(names("new", 1)), 1)
+		one := statements
+		assert.Len(t, record(names("new", 1000)), 1000)
+		assert.Equal(t, one, statements)
+		assert.LessOrEqual(t, statements, 5)
+		assert.Less(t, params, 10)
+
+		// Every listed type is seen again, one of them under both kinds of key.
+		again := append(all[:models.MaxDiscoveredAgentTypes:models.MaxDiscoveredAgentTypes], names("new", 1000)...)
+		again = append(again, models.AgentTypeSighting{ID: all[0].ID, Known: true, Version: "2.0", Requests: 5, FirstSeen: now, LastSeen: now.Add(time.Second)})
+		assert.Len(t, record(again), 1000)
+		assert.LessOrEqual(t, statements, 7)
+		var rows []models.CatalogAgentType
+		require.NoError(t, db.Where("status = ?", models.AgentTypeStatusDiscovered).Order("id").Find(&rows).Error)
+		require.Len(t, rows, models.MaxDiscoveredAgentTypes)
+		for i, r := range rows {
+			want := "2 1.0"
+			if i == 0 {
+				want = "7 2.0"
+			}
+			assert.Equal(t, want, fmt.Sprint(r.RequestCount, " ", r.LastSeenVersion), r.ID)
+			assert.Equal(t, all[i].Name, r.Name)
+		}
+	})
+}
+
 // Replicas that see the same and different new names at once keep the limit
 // and lose no count.
 func TestRecordAgentTypeSightings_Concurrent_Postgres(t *testing.T) {

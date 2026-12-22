@@ -162,6 +162,50 @@ func TestAgentTypes_FlushFailureKeepsTheCounts(t *testing.T) {
 	assert.Equal(t, "1.1", got.LastSeenVersion)
 }
 
+// Another replica can hold the locks a write needs. The writer of the records
+// does not wait for them long, and what was seen is written later.
+func TestAgentTypes_FlushDoesNotWaitLong_Postgres(t *testing.T) {
+	db := postgresSchemaDB(t)
+	require.NoError(t, db.AutoMigrate(&models.CatalogAgentType{}, &models.AgentPolicyAssignment{}, &models.WorkUnit{}))
+	require.NoError(t, models.EnsureAgentTypes(db))
+	was := agentTypesFlush
+	agentTypesFlush = time.Hour
+	t.Cleanup(func() { agentTypesFlush = was })
+	h := edgeBatchHandler(t, db)
+	for name, tc := range map[string]struct {
+		rec  *models.LLMChatRecord
+		id   string
+		lock func(tx *gorm.DB) error
+	}{
+		"a row": {agentRecord(models.AgentTypeCodex, "", authidentity.AgentTypeDetected), models.AgentTypeCodex, func(tx *gorm.DB) error {
+			return tx.Exec("SELECT id FROM agent_types FOR UPDATE").Error
+		}},
+		"discovering": {clientRecord("acme/1.0"), "acme", func(tx *gorm.DB) error { // which one replica at a time does
+			_, _, err := models.RecordAgentTypeSightings(tx, []models.AgentTypeSighting{{ID: "other", Name: "other", Requests: 1, FirstSeen: time.Now(), LastSeen: time.Now()}}, time.Now())
+			return err
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			other := db.Begin()
+			require.NoError(t, other.Error)
+			defer other.Rollback()
+			require.NoError(t, tc.lock(other))
+			h.agentTypes.note(tc.rec)
+			start := time.Now()
+			h.agentTypes.flush(h)
+			assert.Less(t, time.Since(start), 5*agentTypesFlushTime)
+			assert.Len(t, h.agentTypes.pending, 1)
+
+			require.NoError(t, other.Rollback().Error)
+			h.agentTypes.flush(h)
+			assert.Empty(t, h.agentTypes.pending)
+			var n int64
+			require.NoError(t, db.Model(&models.CatalogAgentType{}).Where("id = ?", tc.id).Pluck("request_count", &n).Error)
+			assert.EqualValues(t, 1, n)
+		})
+	}
+}
+
 func TestAgentTypes_PendingIsBounded(t *testing.T) {
 	a := newAgentTypes(nil)
 	for i := range maxPendingAgentTypes + 5 {
