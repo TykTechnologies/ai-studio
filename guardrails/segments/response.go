@@ -20,7 +20,8 @@ const FormatOpenAIResponses = "openai_responses"
 //     function_call; Ollama: message.tool_calls (arguments an object);
 //   - Anthropic (and an Anthropic body on Bedrock InvokeModel): content[]
 //     tool_use, server_tool_use and mcp_tool_use blocks;
-//   - Google AI / Vertex: candidates[].content.parts[].functionCall;
+//   - Google AI / Vertex: candidates[].content.parts[].functionCall, in
+//     either spelling (a part with both holds two calls);
 //   - Bedrock Converse: output.message.content[].toolUse;
 //   - OpenAI Responses: output[] tool call items (ResponsesItemCalls).
 //
@@ -39,8 +40,8 @@ func ResponseToolCalls(format string, body []byte) ([]Unit, error) {
 	}
 	var calls []Unit
 	seen := map[callKey]bool{}
-	err = eachReading(repeating, func() error {
-		units, err := responseToolCalls(format, body, root)
+	eachReading(repeating, func() {
+		units := responseToolCalls(format, body, root)
 		for i := range units {
 			if k := keyOf(&units[i]); !seen[k] {
 				seen[k] = true
@@ -48,11 +49,7 @@ func ResponseToolCalls(format string, body []byte) ([]Unit, error) {
 				calls = append(calls, units[i])
 			}
 		}
-		return err
 	})
-	if err != nil {
-		return nil, err
-	}
 	return calls, nil
 }
 
@@ -61,7 +58,7 @@ type callKey struct{ path, id, name, text string }
 
 func keyOf(u *Unit) callKey { return callKey{u.Path, u.ToolCallID, u.ToolName, u.Text} }
 
-func responseToolCalls(format string, body []byte, root *node) ([]Unit, error) {
+func responseToolCalls(format string, body []byte, root *node) []Unit {
 	x := newExtraction(body)
 	x.opts.ToolCalls = true
 	x.enter(0)
@@ -94,13 +91,13 @@ func responseToolCalls(format string, body []byte, root *node) ([]Unit, error) {
 		for i, c := range root.get("candidates").elems() {
 			partsPath := pointer(pointer(pointerIndex("/candidates", i), "content"), "parts")
 			for k, part := range c.get("content").get("parts").elems() {
-				fc, key, err := x.alias(part, pointerIndex(partsPath, k), "functionCall", "function_call")
-				if err != nil {
-					return nil, err
-				}
-				if fc.is(nodeObject) {
-					path := pointer(pointerIndex(partsPath, k), key)
-					x.toolCall(fc.get("args"), pointer(path, "args"), fc.get("id"), fc.get("name"))
+				// Clients differ in the spelling they read, so a part with
+				// both is no reason to leave its calls unread.
+				for _, key := range []string{"functionCall", "function_call"} {
+					if fc := part.get(key); fc.is(nodeObject) {
+						path := pointer(pointerIndex(partsPath, k), key)
+						x.toolCall(fc.get("args"), pointer(path, "args"), fc.get("id"), fc.get("name"))
+					}
 				}
 			}
 		}
@@ -110,7 +107,7 @@ func responseToolCalls(format string, body []byte, root *node) ([]Unit, error) {
 		}
 	}
 	x.finish()
-	return x.result(), nil
+	return x.result()
 }
 
 // responsesCallArgs names the member that holds a Responses tool call's
@@ -166,7 +163,7 @@ func ResponsesItemCalls(event []byte) []ResponsesItemCall {
 		return nil
 	}
 	var calls []ResponsesItemCall
-	_ = eachReading(repeating, func() error { // the reading returns no error
+	eachReading(repeating, func() {
 		x := newExtraction(event)
 		x.opts.ToolCalls = true
 		x.enter(0)
@@ -175,10 +172,10 @@ func ResponsesItemCalls(event []byte) []ResponsesItemCall {
 		x.finish()
 		for _, u := range x.result() {
 			if len(calls) == 0 || keyOf(&u) != keyOf(&calls[0].Unit) {
+				u.Index = len(calls)
 				calls = append(calls, ResponsesItemCall{Unit: u, ItemID: x.str(item.get("id"))})
 			}
 		}
-		return nil
 	})
 	return calls
 }

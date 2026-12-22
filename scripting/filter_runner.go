@@ -1212,8 +1212,9 @@ func decodedJSON(text string) string {
 // addResponseToolCalls adds the tool calls of a buffered response
 // (input.ResponseBody, in input.ResponseFormat) as tool call segments, each
 // with the goal of the request that produced it (input.RequestBody), and
-// the decoded view of its arguments. A body that cannot be read adds none:
-// its text is screened as before.
+// the decoded view of its arguments. The only error is a body that is not a
+// JSON object. It adds none: its text could not be read either, and the
+// proxy has applied the fail mode to that before the filters run.
 func (sel *selection) addResponseToolCalls(input *ScriptInput, cfg guardrails.Config) {
 	units, err := segments.ResponseToolCalls(input.ResponseFormat, []byte(input.ResponseBody))
 	if err != nil || len(units) == 0 {

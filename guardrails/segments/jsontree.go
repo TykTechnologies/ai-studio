@@ -90,14 +90,18 @@ func parseResponseTree(body []byte) (root *node, repeating []*node, err error) {
 // eachReading calls read once, or twice when objects repeat a key: a JSON
 // parser keeps the last copy (JavaScript, Python, Go) or the first, so a
 // call is read as either client would see it.
-func eachReading(repeating []*node, read func() error) error {
-	if err := read(); err != nil || len(repeating) == 0 {
-		return err
+func eachReading(repeating []*node, read func()) {
+	read()
+	if len(repeating) == 0 {
+		return
 	}
 	for _, n := range repeating {
 		n.first = true
 	}
-	return read()
+	read()
+	for _, n := range repeating {
+		n.first = false
+	}
 }
 
 func (p *treeParser) parse() (*node, error) {

@@ -269,6 +269,7 @@ func TestResponseToolCalls(t *testing.T) {
 		{"a repeated list, the first with the call", FormatOpenAIResponses, `{"output":[{"type":"function_call","call_id":"a","name":"n","arguments":"x"}],"output":[]}`, []callShape{{"n", "a", "x", ""}}},
 		{"openai, repeated choices", FormatOpenAI, `{"choices":[],"choices":[{"message":{"tool_calls":[{"id":"a","function":{"name":"n","arguments":"x"}}]}}]}`, []callShape{{"n", "a", "x", ""}}},
 		{"openai, repeated arguments", FormatOpenAI, `{"choices":[{"message":{"tool_calls":[{"id":"a","function":{"name":"n","arguments":"x","arguments":"y"}}]}}]}`, []callShape{{"n", "a", "y", ""}, {"n", "a", "x", ""}}},
+		{"google, both spellings", FormatGoogleAI, `{"candidates":[{"content":{"parts":[{"functionCall":{"name":"n","args":{"a":1}},"function_call":{"name":"m","args":{"a":2}}}]}}]}`, []callShape{{"n", "", `{"a":1}`, ""}, {"m", "", `{"a":2}`, ""}}},
 		{"google, repeated parts", FormatGoogleAI, `{"candidates":[{"content":{"parts":[],"parts":[{"functionCall":{"name":"n","args":{"a":1}}}]}}]}`, []callShape{{"n", "", `{"a":1}`, ""}}},
 		{"nor in another format", FormatAnthropic, `{"content":[{"type":"tool_use","id":"t1","name":"send","input":{"to":"a","to":"b"}}]}`,
 			[]callShape{{"send", "t1", `{"to":"a","to":"b"}`, ""}}},

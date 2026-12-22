@@ -768,15 +768,15 @@ func (s *streamText) observe(ev streamEvent) string {
 	// event again, so it stops once text arrives).
 	if s.Len() == 0 && !s.nonText {
 		var e struct {
-			Type string                     `json:"type"`
-			Item map[string]json.RawMessage `json:"item"`
+			Type string `json:"type"`
+			Item struct {
+				Type string `json:"type"`
+			} `json:"item"`
 		}
 		_ = json.Unmarshal(data, &e)
-		var item string
-		_ = json.Unmarshal(e.Item["type"], &item)
-		// A Responses answer may be a tool call of any type and no text, as
-		// in a whole response.
-		if strings.HasPrefix(e.Type, "response.output_item.") && segments.ResponsesCallType(item) {
+		// A Responses answer may be a tool call of any type, or reasoning
+		// that is not shown, and no text, as in a whole response.
+		if strings.HasPrefix(e.Type, "response.output_item.") && (e.Item.Type == "reasoning" || segments.ResponsesCallType(e.Item.Type)) {
 			s.nonText = true
 		}
 		ops, _ := s.dialect.callOps(ev)

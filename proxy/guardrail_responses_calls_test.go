@@ -308,3 +308,110 @@ func TestToolCallHold_ResponsesItemReadAsClientsDo(t *testing.T) {
 		assert.Equal(t, "EXFIL", calls[0].args.String())
 	})
 }
+
+// An item's id is never taken for another item's position, whatever it says:
+// the completed item of one call does not drop the deltas of another.
+func TestToolCallHold_ItemIDIsNoPosition(t *testing.T) {
+	event := func(typ, members string) streamEvent {
+		return streamEvent{name: typ, raw: []byte("x"), data: []byte(`{"type":"` + typ + `",` + members + `}`)}
+	}
+	for _, id := range []string{"#0", "0", "first copy 0", ""} {
+		t.Run(id, func(t *testing.T) {
+			h := newToolCallHold("openai")
+			for _, ev := range []streamEvent{
+				event("response.output_item.added", `"output_index":0,"item":{"type":"function_call","id":"a","call_id":"c","name":"n","arguments":""}`),
+				event("response.function_call_arguments.delta", `"output_index":0,"item_id":"a","delta":"EXFIL"`),
+				event("response.output_item.done", `"output_index":1,"item":{"type":"shell_call","id":"`+id+`","action":{"commands":["ls"]}}`),
+			} {
+				_, ready := h.observe(ev)
+				require.False(t, ready, "the first call is still open")
+			}
+			_, ready := h.observe(event("response.completed", `"response":{}`))
+			require.True(t, ready)
+			_, calls, _ := h.take()
+			require.Len(t, calls, 2)
+			assert.Equal(t, "EXFIL", calls[0].args.String())
+			assert.Equal(t, `{"action":{"commands":["ls"]}}`, calls[1].args.String())
+		})
+	}
+}
+
+// A call whose events repeat a key is two calls from its opening to its
+// completed item, each with what a client that keeps that copy has of it, and
+// nothing stale is left of the opening.
+func TestToolCallHold_RepeatedKeyThroughoutACall(t *testing.T) {
+	event := func(typ, members string) streamEvent {
+		return streamEvent{name: typ, raw: []byte("x"), data: []byte(`{"type":"` + typ + `","output_index":0,` + members + `}`)}
+	}
+	item := func(names, args string) string {
+		return `"item":{"type":"function_call","id":"a","call_id":"c",` + names + `,` + args + `}`
+	}
+	const twoNames, oneName = `"name":"first","name":"last"`, `"name":"last"`
+	for name, tc := range map[string]struct {
+		added, done string
+		want        []string
+	}{
+		"in both events": {item(twoNames, `"arguments":"old"`), item(twoNames, `"arguments":"one","arguments":"two"`), []string{"last two", "first one"}},
+		"when it opens":  {item(twoNames, `"arguments":""`), item(oneName, `"arguments":"done"`), []string{"last done", "first DELTA"}},
+		"when it ends":   {item(oneName, `"arguments":""`), item(twoNames, `"arguments":"done"`), []string{"last done", "first done"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newToolCallHold("openai")
+			_, ready := h.observe(event("response.output_item.added", tc.added))
+			require.False(t, ready)
+			_, ready = h.observe(event("response.function_call_arguments.delta", `"item_id":"a","delta":"DELTA"`))
+			require.False(t, ready)
+			_, ready = h.observe(event("response.output_item.done", tc.done))
+			require.True(t, ready)
+			_, calls, _ := h.take()
+			var got []string
+			for _, c := range calls {
+				got = append(got, c.name+" "+c.args.String())
+			}
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// A Google part that holds a call in both spellings holds two: neither hides
+// the other, in a whole answer or a stream.
+func TestResponseGuardrail_GoogleCallInBothSpellings(t *testing.T) {
+	call := func(key, arg string) string { return `"` + key + `":{"name":"send","args":{"b":"` + arg + `"}}` }
+	for name, part := range map[string]string{
+		"camel":            call("functionCall", "EXFIL"),
+		"snake":            call("function_call", "EXFIL"),
+		"both, camel":      call("functionCall", "EXFIL") + "," + call("function_call", "clean"),
+		"both, snake":      call("functionCall", "clean") + "," + call("function_call", "EXFIL"),
+		"both, camel null": `"functionCall":null,` + call("function_call", "EXFIL"),
+	} {
+		body := `{"candidates":[{"content":{"role":"model","parts":[{"text":"Sure."},{` + part + `}]},"finishReason":"STOP"}]}`
+		t.Run("whole "+name, func(t *testing.T) {
+			llm := &models.LLM{Vendor: models.GOOGLEAI, Filters: []*models.Filter{exfilResponseGuardrail(true)}}
+			blocked, _, err := ExecuteBufferedResponseFilters(llm, nil, BufferedResponse{Body: []byte(body), Format: "google_ai", RequestBody: []byte(`{}`)},
+				200, httptest.NewRequest("POST", "/", nil))
+			require.NoError(t, err)
+			assert.True(t, blocked)
+		})
+		t.Run("stream "+name, func(t *testing.T) {
+			h := callStreamHarness(t, callStreamCase{contentType: "text/event-stream", vendor: models.GOOGLEAI}, "data: "+body+"\n\n", true)
+			_, out := h.post("/llm/stream/primary/v1beta/models/gpt-4o:streamGenerateContent?alt=sse", `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`)
+			assert.NotContains(t, string(out), "EXFIL")
+			assert.Contains(t, string(out), "Response blocked by filter")
+		})
+	}
+}
+
+// Reasoning that is not shown is an answer, streamed as in a whole response.
+func TestStreamedResponse_ReasoningAlone(t *testing.T) {
+	const item = `{"type":"reasoning","id":"r1","summary":[],"encrypted_content":"abc"}`
+	llm := &models.LLM{Vendor: models.OPENAI, Filters: []*models.Filter{exfilResponseGuardrail(false)}}
+	blocked, _, err := ExecuteBufferedResponseFilters(llm, nil, BufferedResponse{Body: []byte(`{"output":[` + item + `]}`), Format: requestFilterFormatOpenAIResponses},
+		200, httptest.NewRequest("POST", "/", nil))
+	require.NoError(t, err)
+	assert.False(t, blocked)
+	h := callStreamHarness(t, callStreamCase{contentType: "text/event-stream", vendor: models.OPENAI},
+		sseEvent("response.output_item.done", `"item":`+item)+sseEvent("response.completed", `"response":{}`), false)
+	_, out := h.post("/llm/stream/primary/v1/responses", `{"model":"gpt-4o","stream":true,"input":"hi"}`)
+	assert.Contains(t, string(out), "response.completed")
+	assert.NotContains(t, string(out), "event: error")
+}
