@@ -39031,6 +39031,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/api.OAuthErrorResponse"
                         }
                     },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
                     "404": {
                         "description": "Not Found",
                         "schema": {

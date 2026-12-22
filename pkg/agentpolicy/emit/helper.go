@@ -57,8 +57,8 @@ func TokenCommand(in Input) (Command, error) {
 	return Command{"tyk-ai", "token", "--agent", in.AgentSlug, "--studio", studio}, nil
 }
 
-// SignInPath is the path of Studio's sign-in routes, api's signInPrefix. The
-// agent type's slug follows it.
+// SignInPath is the path of Studio's sign-in routes, models.SignInPathPrefix.
+// The agent type's slug follows it.
 const SignInPath = "/x"
 
 // SignInURL returns in.SignInURL, checked and without a slash at the end.
