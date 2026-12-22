@@ -387,9 +387,9 @@ func (s *Service) syncTokenUserGroups(user *models.User, issuer *models.TokenIss
 	}
 
 	recorded, changed := false, false
-	if err := s.EntitlementsService().GuardUserChange(s.DB, func(tx *gorm.DB) error {
-		// First: it locks the user's record, so of two tokens the newer
-		// one's groups are written last.
+	if err := s.inUserChange(func(tx *gorm.DB) error {
+		// First: it locks the user's record until the transaction ends, so
+		// of two tokens the newer one's groups are written last.
 		var err error
 		if recorded, err = models.RecordUserTokenGroups(tx, next); err != nil || !recorded {
 			return err

@@ -57,6 +57,12 @@ func (g *groupTokens) ValidateGroupsToken(_ context.Context, token string, issue
 		Subject: &authidentity.Principal{ID: parts[0], Verification: authidentity.VerificationVerified}, Client: &authidentity.Client{ID: "cli"}}}, nil
 }
 
+type failingResolver struct{}
+
+func (failingResolver) ResolveTokenUser(context.Context, services.TokenUserRequest) (*services.TokenUserResult, error) {
+	return nil, errors.New("disk full")
+}
+
 type syncFixture struct {
 	server   *ControlServer
 	db       *gorm.DB
@@ -206,6 +212,12 @@ func TestSyncTokenUser_HubFaultsAreErrors(t *testing.T) {
 		f.server.SetEntitlements(newSlotEntitlements(0))
 		_, err := f.server.SyncTokenUser(tokenCtx(f.server, "team-b"), &pb.SyncTokenUserRequest{EdgeId: "e", EdgeNamespace: "team-b", IssuerId: uint32(f.issuer.ID), Token: tokenAt(now, "eng")})
 		assert.Equal(t, codes.FailedPrecondition, status.Code(err), "%v", err)
+	})
+	t.Run("the groups cannot be written", func(t *testing.T) {
+		f := newSyncFixture(t)
+		f.server.SetTokenUserResolver(failingResolver{}, f.tokens)
+		_, err := f.sync(tokenAt(now, "eng"))
+		assert.Equal(t, codes.Unavailable, status.Code(err), "%v", err)
 	})
 	t.Run("an Enterprise build that does not validate tokens for their groups", func(t *testing.T) {
 		f := newSyncFixture(t)

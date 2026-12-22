@@ -45,6 +45,11 @@ func testRecordUserTokenGroups(t *testing.T, db *gorm.DB) {
 	assert.True(t, record(1, now+1000, 5))
 	require.NoError(t, clearUserTokenGroups(db, user))
 	assert.Equal(t, now+1000, held().IssuedAt, "never moved back")
+
+	require.NoError(t, DeleteUserTokenGroups(db, user))
+	require.NoError(t, clearUserTokenGroups(db, user))
+	assert.InDelta(t, now-30, held().IssuedAt, 5, "noted for a user without a record too")
+	assert.False(t, record(1, now-300, 5))
 }
 
 func TestRecordUserTokenGroups(t *testing.T) { testRecordUserTokenGroups(t, setupTestDB(t)) }

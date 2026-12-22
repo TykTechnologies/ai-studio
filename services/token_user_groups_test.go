@@ -1,7 +1,10 @@
 package services_test
 
 import (
+	"context"
+	"errors"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -9,7 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // tokenGroupsFixture is a linked user of an issuer that maps the claim
@@ -181,6 +186,88 @@ func TestTokenUserGroups_CreatedByDelegatedToken(t *testing.T) {
 	assert.Equal(t, []string{models.DefaultGroupName}, groupNames(res.User))
 	req.KeepGroups, req.Groups, req.IssuedAt = false, []string{"eng"}, f.now-60
 	assert.Contains(t, groupNames(resolve(t, f.svc, req).User), "eng")
+}
+
+// The same when no token had set the groups before the login: a token from
+// before it does not bring back a team the login removed.
+func TestTokenUserGroups_SSOLoginFirst(t *testing.T) {
+	f := newTokenGroupsFixture(t)
+	require.Nil(t, f.record())
+	require.NoError(t, f.user.UpdateGroupMemberships(f.svc.DB, idText(f.teams["ops"])))
+	st, teams := f.use(200, nil, "eng")
+	assert.Equal(t, services.TokenUserResolved, st)
+	assert.Equal(t, []string{"ops"}, teams, "issued before the login")
+	_, teams = f.use(0, nil, "eng")
+	assert.Equal(t, []string{"eng"}, teams)
+}
+
+// The record and the groups are written together, also without a seat limit,
+// for which the entitlements service opens no transaction: a record without
+// its groups would tell edges that a removed team is gone.
+func TestTokenUserGroups_WrittenTogether(t *testing.T) {
+	f := newTokenGroupsFixture(t)
+	f.use(300, nil, "eng")
+	failed := errors.New("disk full")
+	require.NoError(t, f.svc.DB.Callback().Delete().Before("gorm:delete").Register("test:fail_groups", func(tx *gorm.DB) {
+		if tx.Statement.Table == "user_groups" {
+			_ = tx.AddError(failed)
+		}
+	}))
+	t.Cleanup(func() { _ = f.svc.DB.Callback().Delete().Remove("test:fail_groups") })
+	_, err := f.svc.ResolveTokenUser(context.Background(), services.TokenUserRequest{IssuerID: f.issuer.ID, Subject: "00u-ivy", IssuedAt: f.now})
+	require.ErrorIs(t, err, failed)
+	assert.Equal(t, []string{"eng"}, f.stored())
+	assert.Equal(t, f.now-300, f.record().IssuedAt)
+}
+
+// A newer token that another replica applies while an older one is being
+// applied: the older one then changes nothing.
+func TestTokenUserGroups_NewerTokenMeanwhile(t *testing.T) {
+	f := newTokenGroupsFixture(t)
+	f.use(300, nil, "eng")
+	var once sync.Once
+	require.NoError(t, f.svc.DB.Callback().Create().Before("gorm:create").Register("test:meanwhile", func(tx *gorm.DB) {
+		if tx.Statement.Table != (models.UserTokenGroups{}).TableName() {
+			return
+		}
+		once.Do(func() {
+			assert.NoError(t, tx.Session(&gorm.Session{NewDB: true}).Exec("UPDATE user_token_groups SET issued_at = ? WHERE user_id = ?", f.now-100, f.user.ID).Error)
+		})
+	}))
+	t.Cleanup(func() { _ = f.svc.DB.Callback().Create().Remove("test:meanwhile") })
+	st, teams := f.use(200, nil, "ops")
+	assert.Equal(t, services.TokenUserResolved, st)
+	assert.Equal(t, []string{"eng"}, teams)
+	assert.Equal(t, f.now-100, f.record().IssuedAt)
+}
+
+// Edges are told when the groups or the token they followed change, and only
+// then.
+func TestTokenUserGroups_EdgesAreTold(t *testing.T) {
+	f := newTokenGroupsFixture(t)
+	bus := eventbridge.NewBus()
+	f.svc.SystemEvents = services.NewSystemEventEmitter(bus, "test")
+	told := make(chan struct{}, 10)
+	sub := bus.Subscribe(services.TopicTokenUserLinksChanged, func(eventbridge.Event) { told <- struct{}{} })
+	t.Cleanup(func() { bus.Unsubscribe(sub) })
+	for _, step := range []struct {
+		age    int64
+		groups []string
+		told   bool
+	}{
+		{300, []string{"eng"}, true},
+		{200, []string{"eng"}, false},
+		{400, []string{"ops"}, false},
+		{100, nil, true},
+	} {
+		f.use(step.age, nil, step.groups...)
+		select {
+		case <-told:
+			assert.True(t, step.told, "%v", step)
+		case <-time.After(200 * time.Millisecond):
+			assert.False(t, step.told, "%v", step)
+		}
+	}
 }
 
 func idText(id uint) string { return strconv.FormatUint(uint64(id), 10) }

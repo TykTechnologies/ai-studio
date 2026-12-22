@@ -68,15 +68,15 @@ func RecordUserTokenGroups(db *gorm.DB, g UserTokenGroups) (bool, error) {
 const tokenGroupsSkew = 30 * time.Second
 
 // clearUserTokenGroups notes that another sign-in sets the user's groups
-// now: older tokens no longer change them, and a newer one does whatever
-// groups it carries.
+// now, whether or not a token had set them: older tokens no longer change
+// them, and a newer one does whatever groups it carries.
 func clearUserTokenGroups(db *gorm.DB, userID uint) error {
-	at := time.Now().Add(-tokenGroupsSkew).Unix()
-	return db.Model(&UserTokenGroups{}).Where("user_id = ?", userID).Updates(map[string]any{
-		"issuer_id": 0,
-		"groups":    "[]",
-		"issued_at": gorm.Expr("CASE WHEN issued_at > ? THEN issued_at ELSE ? END", at, at),
-	}).Error
+	return db.Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "user_id"}},
+		DoUpdates: append(clause.AssignmentColumns([]string{"issuer_id", "groups", "updated_at"}), clause.Assignment{
+			Column: clause.Column{Name: "issued_at"},
+			Value:  gorm.Expr("CASE WHEN user_token_groups.issued_at > excluded.issued_at THEN user_token_groups.issued_at ELSE excluded.issued_at END")}),
+	}).Create(&UserTokenGroups{UserID: userID, Groups: []uint{}, IssuedAt: time.Now().Add(-tokenGroupsSkew).Unix()}).Error
 }
 
 // DeleteUserTokenGroups deletes a user's record.
