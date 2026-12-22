@@ -76,7 +76,39 @@ func TestAgentsOnTheTokenBindingStream(t *testing.T) {
 		assert.Equal(t, first.Hash, delta.Hash, "%s: the table is unchanged", column)
 		require.True(t, delta.AgentsSet, column)
 		require.Len(t, delta.Agents, 2, column)
-		assert.Contains(t, []string{delta.Agents[0].MinAssurance, delta.Agents[0].Name, delta.Agents[0].AgentType}, value, column)
+		sent := delta.Agents[0]
+		require.EqualValues(t, bound.ID, sent.AppId, column)
+		assert.Equal(t, value, map[string]string{"min_assurance": sent.MinAssurance, "name": sent.Name, "agent_type": sent.AgentType}[column], column)
+	}
+
+	// Switched off: still sent, as suspended and with its binding, so that a
+	// token naming it is refused, and on the suspended list with the others.
+	require.NoError(t, db.Model(bound).UpdateColumn("is_active", false).Error)
+	server.tokenBindingsChanged()
+	n++
+	inactive := next(n)
+	require.Len(t, inactive.Agents, 2)
+	assert.EqualValues(t, bound.ID, inactive.Agents[0].AppId)
+	assert.Equal(t, models.AgentStatusSuspended, inactive.Agents[0].Status)
+	assert.Len(t, inactive.Agents[0].Bindings, 1)
+	assert.True(t, inactive.AgentStatusSet)
+	assert.ElementsMatch(t, []uint32{uint32(bound.ID), uint32(off.ID)}, inactive.SuspendedAgentApps)
+	require.NoError(t, db.Model(bound).UpdateColumn("is_active", true).Error)
+	server.tokenBindingsChanged()
+	n++
+	again := next(n)
+	assert.Equal(t, models.AgentStatusActive, again.Agents[0].Status)
+	assert.Equal(t, []uint32{uint32(off.ID)}, again.SuspendedAgentApps)
+
+	// A suspended one switched off and on again stays suspended; nothing it
+	// is sent as changes, so the edge is sent nothing.
+	for _, active := range []bool{false, true} {
+		require.NoError(t, db.Model(off).UpdateColumn("is_active", active).Error)
+		server.tokenBindingTables.invalidate()
+		table, err := server.readBindingState(models.CanonicalNamespace("default"))
+		require.NoError(t, err)
+		assert.Equal(t, models.AgentStatusSuspended, table.agentCfgs[1].Status, "is_active %v", active)
+		assert.Equal(t, []uint32{uint32(off.ID)}, table.agents, "is_active %v", active)
 	}
 
 	// A change to the table alone does not resend them.

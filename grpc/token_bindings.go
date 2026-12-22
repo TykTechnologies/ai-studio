@@ -369,14 +369,15 @@ func boundAgentApps(db *gorm.DB, table tokenbinding.Table) ([]uint32, error) {
 
 // suspendedAgentApps lists the agent Apps a canonical namespace's edges may
 // serve (global Apps and the namespace's own, not deleted) that are
-// suspended or revoked (TAS-124). Suspending one changes the token binding
-// table only when it has a token client, so the list travels with the
-// table on every push: edges refuse its key and tokens with agent_suspended
-// within a push, not at the next snapshot.
+// suspended or revoked (TAS-124), or switched off (edgeAgentStatus).
+// Suspending one changes the token binding table only when it has a token
+// client, so the list travels with the table on every push: edges refuse its
+// key and tokens with agent_suspended within a push, not at the next
+// snapshot.
 func suspendedAgentApps(db *gorm.DB, namespace string) ([]uint32, error) {
 	var ids []uint32
 	if err := db.Model(&models.App{}).
-		Where("kind = ? AND agent_status <> ?", models.AppKindAgent, models.AgentStatusActive).
+		Where("kind = ? AND (agent_status <> ? OR is_active = ?)", models.AppKindAgent, models.AgentStatusActive, false).
 		Where("(namespace = '' OR namespace = ?)", namespace).
 		Pluck("id", &ids).Error; err != nil {
 		return nil, err
