@@ -288,13 +288,6 @@ func parseInput(in Input) (*segments.Doc, error) {
 	return segments.Parse(in.Format, in.Body)
 }
 
-func btoi(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
-
 // editableServerTools are the vendor tool results a policy may compress
 // (compress_server_tool_results): those a live check (eac.56, 2026-10-21)
 // found the vendor accepts edited when replayed in history and the model
