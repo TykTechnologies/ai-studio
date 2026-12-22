@@ -1,0 +1,159 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
+	"github.com/TykTechnologies/midsommar/v2/config"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
+	"github.com/TykTechnologies/midsommar/v2/services/rbac"
+)
+
+func policyDoc(doc string) map[string]any { return map[string]any{"policy": json.RawMessage(doc)} }
+
+func TestPolicyPackAPI(t *testing.T) {
+	f := setupLifecycleAPI(t)
+	db := f.api.service.DB
+	require.NoError(t, models.EnsureAgentTypes(db))
+	p := models.Project{Name: "alpha", BudgetCode: "ALPHA", Status: models.ProjectStatusActive}
+	require.NoError(t, db.Create(&p).Error)
+	call := func(method, path string, body any, want int, out any) string {
+		t.Helper()
+		w := apitest.PerformAuthRequest(f.router, method, "/api/v1"+path, body, f.admin.APIKey)
+		require.Equal(t, want, w.Code, "%s %s: %s", method, path, w.Body.String())
+		if out != nil {
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &struct{ Data any }{out}))
+		}
+		return w.Body.String()
+	}
+
+	var pack models.PolicyPack
+	call("POST", "/policy-packs", map[string]any{"id": "eng", "name": "Engineering"}, http.StatusCreated, &pack)
+	assert.Equal(t, "eng", pack.ID)
+	call("POST", "/policy-packs", map[string]any{"id": "eng", "name": "Again"}, http.StatusConflict, nil)
+	call("POST", "/policy-packs", map[string]any{"id": "E N G", "name": "x"}, http.StatusBadRequest, nil)
+	call("PUT", "/policy-packs/eng", map[string]any{"name": "Eng", "description": "d"}, http.StatusOK, &pack)
+	assert.Equal(t, "d", pack.Description)
+	call("GET", "/policy-packs/nope", nil, http.StatusNotFound, nil)
+
+	var valid PolicyValidationResponse
+	call("POST", "/policy-packs/validate", policyDoc(`{"headers":{"hints":true},"schema_version":1}`), http.StatusOK, &valid)
+	assert.JSONEq(t, `{"schema_version":1,"headers":{"enforcement":"default","hints":true}}`, string(valid.Policy))
+
+	var v PolicyPackVersionResponse
+	call("POST", "/policy-packs/eng/versions", policyDoc(`{"schema_version":1,"headers":{"hints":true}}`), http.StatusCreated, &v)
+	assert.Equal(t, "1", v.Version)
+	assert.Equal(t, valid.Checksum, v.Checksum)
+	assert.Equal(t, f.admin.ID, v.PublishedBy)
+	call("POST", "/policy-packs/eng/versions", policyDoc(`{"schema_version":1}`), http.StatusCreated, nil)
+
+	// Every problem is its own error.
+	var problems ErrorResponse
+	body := call("POST", "/policy-packs/eng/versions", policyDoc(`{"schema_version":1,"permissions":{"deny":["nope","read:../x"]}}`), http.StatusBadRequest, nil)
+	require.NoError(t, json.Unmarshal([]byte(body), &problems))
+	assert.Len(t, problems.Errors, 2)
+	call("POST", "/policy-packs/eng/versions", map[string]any{}, http.StatusBadRequest, nil)
+	call("POST", "/policy-packs/eng/versions", policyDoc(`{"schema_version":1,"x":"`+strings.Repeat("a", 3*agentpolicy.MaxSize)+`"}`), http.StatusBadRequest, nil)
+	call("POST", "/policy-packs/nope/versions", policyDoc(`{"schema_version":1}`), http.StatusNotFound, nil)
+
+	lock := policyDoc(`{"schema_version":1,"headers":{"hints":true,"enforcement":"lock"}}`)
+	if config.IsEnterprise() {
+		call("POST", "/policy-packs/validate", lock, http.StatusOK, nil)
+	} else {
+		for _, path := range []string{"/policy-packs/validate", "/policy-packs/eng/versions"} {
+			assert.Contains(t, call("POST", path, lock, http.StatusPaymentRequired, nil), "Enterprise Edition")
+		}
+	}
+
+	var versions []PolicyPackVersionResponse
+	body = call("GET", "/policy-packs/eng/versions", nil, http.StatusOK, &versions)
+	require.Len(t, versions, 2)
+	assert.Equal(t, "2", versions[0].Version, "newest first")
+	assert.NotContains(t, body, `"policy"`)
+	call("GET", "/policy-packs/eng/versions/1", nil, http.StatusOK, &v)
+	assert.JSONEq(t, string(valid.Policy), string(v.Policy))
+	call("GET", "/policy-packs/eng/versions/9", nil, http.StatusNotFound, nil)
+
+	var a models.AgentPolicyAssignment
+	call("PUT", "/policy-assignments", map[string]any{"project_id": p.ID, "pack_id": "eng"}, http.StatusOK, &a)
+	assert.Equal(t, "2", a.PackVersion)
+	call("PUT", "/policy-assignments", map[string]any{"pack_id": "eng"}, http.StatusBadRequest, nil)
+	call("PUT", "/policy-assignments", map[string]any{"agent_type": "nope", "pack_id": "eng"}, http.StatusBadRequest, nil)
+	call("DELETE", "/policy-packs/eng", nil, http.StatusConflict, nil)
+
+	call("POST", "/policy-packs/eng/rollback", map[string]any{"version": "1"}, http.StatusOK, &v)
+	var as []models.AgentPolicyAssignment
+	call("GET", "/policy-assignments?pack_id=eng", nil, http.StatusOK, &as)
+	require.Len(t, as, 1)
+	assert.Equal(t, "1", as[0].PackVersion)
+	assert.Equal(t, valid.Checksum, as[0].Checksum)
+	call("POST", "/policy-packs/eng/rollback", map[string]any{"version": "9"}, http.StatusNotFound, nil)
+
+	assignment := "/policy-assignments/" + strconv.FormatUint(uint64(a.ID), 10)
+	call("DELETE", "/policy-assignments/x", nil, http.StatusNotFound, nil)
+	call("DELETE", assignment, nil, http.StatusNoContent, nil)
+	call("DELETE", assignment, nil, http.StatusNotFound, nil)
+	call("DELETE", "/policy-packs/eng", nil, http.StatusNoContent, nil)
+	var packs []models.PolicyPack
+	call("GET", "/policy-packs", nil, http.StatusOK, &packs)
+	assert.Empty(t, packs)
+}
+
+// Writing a pack is not enough to put it in force: that needs publish.
+func TestPolicyPackAPI_Permissions(t *testing.T) {
+	f := setupLifecycleAPI(t)
+	db := f.api.service.DB
+	user := func(name string, perms ...string) *models.User {
+		role := &models.Role{Name: name, Slug: name, Permissions: perms}
+		require.NoError(t, db.Create(role).Error)
+		u := models.NewUser()
+		u.Email, u.Name, u.Password, u.EmailVerified = name+"@tyk.io", name, "hash", true
+		require.NoError(t, u.Create(db))
+		require.NoError(t, db.Create(&models.RoleBinding{SubjectType: models.RoleBindingSubjectUser, SubjectID: u.ID, RoleID: role.ID, ScopeType: rbac.ScopeTypeGlobal}).Error)
+		return u
+	}
+	users := map[string]*models.User{
+		"read":    user("reader", "policy-packs:read"),
+		"write":   user("writer", "policy-packs:read", "policy-packs:write"),
+		"delete":  user("deleter", "policy-packs:read", "policy-packs:delete"),
+		"publish": user("publisher", "policy-packs:read", "policy-packs:publish"),
+	}
+	other := user("other", "projects:read", "projects:write", "users:write")
+
+	for _, r := range []struct{ method, path, needs string }{
+		{"GET", "/policy-packs", "read"},
+		{"POST", "/policy-packs", "write"},
+		{"POST", "/policy-packs/validate", "read"},
+		{"GET", "/policy-packs/x", "read"},
+		{"PUT", "/policy-packs/x", "write"},
+		{"DELETE", "/policy-packs/x", "delete"},
+		{"GET", "/policy-packs/x/versions", "read"},
+		{"GET", "/policy-packs/x/versions/1", "read"},
+		{"POST", "/policy-packs/x/versions", "publish"},
+		{"POST", "/policy-packs/x/rollback", "publish"},
+		{"GET", "/policy-assignments", "read"},
+		{"PUT", "/policy-assignments", "publish"},
+		{"DELETE", "/policy-assignments/1", "publish"},
+	} {
+		status := func(u *models.User) int {
+			return apitest.PerformAuthRequest(f.router, r.method, "/api/v1"+r.path, map[string]any{}, u.APIKey).Code
+		}
+		for _, u := range []*models.User{f.member, other} {
+			assert.Equal(t, http.StatusForbidden, status(u), "%s %s as %s", r.method, r.path, u.Name)
+		}
+		assert.NotEqual(t, http.StatusForbidden, status(f.admin), "%s %s as the administrator", r.method, r.path)
+		// Custom roles grant only in Enterprise.
+		for has, u := range users {
+			allowed := config.IsEnterprise() && (r.needs == "read" || r.needs == has)
+			assert.Equal(t, allowed, status(u) != http.StatusForbidden, "%s %s as %s", r.method, r.path, u.Name)
+		}
+	}
+}

@@ -522,6 +522,8 @@ func init() {
 	Register(Resource{Key: "compliance", Label: "Compliance", Group: "Governance", Actions: readOnly})
 	Register(Resource{Key: "metadata", Label: "Metadata schemas", Group: "Governance", Actions: crudp,
 		Description: "Governed metadata schemas and vocabularies. Publish activates a schema. Metadata on an object is governed by that object's permission."})
+	Register(Resource{Key: "policy-packs", Label: "Policy packs", Group: "Governance", Actions: crudp, Privileged: true,
+		Description: "Managed policies of coding agents. Publish puts a version in force, rolls back, and assigns packs to agent types and projects: it changes what agents may do, and the hooks they run, on developers' machines."})
 	Register(Resource{Key: "exports", Label: "Log exports", Group: "Governance", Sensitive: true,
 		Actions:     []Action{ActionRead, ActionWrite},
 		Description: "Bulk proxy log export jobs."})

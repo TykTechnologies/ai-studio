@@ -350,9 +350,21 @@ func TestSignInClients_ClaudeCodeFlow(t *testing.T) {
 	var p models.Project
 	require.NoError(t, f.db.First(&p, pID).Error)
 	svc := services.NewSignInClientService(f.db)
+	packs := services.NewPolicyPackService(f.db)
+	publish := func(id string) {
+		t.Helper()
+		_, err := packs.Publish(id, []byte(`{"schema_version":1}`), 1)
+		require.NoError(t, err)
+	}
+	for _, id := range []string{"acme-default", "acme-alpha"} {
+		_, err := packs.Create(id, id, "")
+		require.NoError(t, err)
+		publish(id)
+	}
+	publish("acme-alpha")
 	_, err := svc.AssignPolicy(models.AgentTypeClaudeCode, nil, "acme-default", "1")
 	require.NoError(t, err)
-	_, err = svc.AssignPolicy(models.AgentTypeClaudeCode, &p.ID, "acme-alpha", "3")
+	_, err = svc.AssignPolicy(models.AgentTypeClaudeCode, &p.ID, "acme-alpha", "2")
 	require.NoError(t, err)
 	ttl := 1800
 	_, err = svc.Update(models.AgentTypeClaudeCode, services.SignInClientUpdate{TokenTTLSeconds: &ttl})
@@ -377,23 +389,23 @@ func TestSignInClients_ClaudeCodeFlow(t *testing.T) {
 	require.NotNil(t, at.AppID)
 	assert.Equal(t, memberApp, *at.AppID, "the user's App in the project (znqr.171)")
 	assert.Equal(t, "acme-alpha", at.PolicyID, "the project's assignment overrides the Studio-wide one")
-	assert.Equal(t, "3", at.PolicyVersion)
+	assert.Equal(t, "2", at.PolicyVersion)
 	assert.WithinDuration(t, time.Now().Add(30*time.Minute), at.ExpiresAt, time.Minute)
 
-	// A refresh re-reads the assignment and keeps the project.
-	_, err = svc.AssignPolicy(models.AgentTypeClaudeCode, &p.ID, "acme-alpha", "4")
-	require.NoError(t, err)
+	// A refresh re-reads the assignment, which a publish moved along, and
+	// keeps the project.
+	publish("acme-alpha")
 	status, body = f.postForm("/x/claude-code/oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tok.RefreshToken}})
 	require.Equal(t, http.StatusOK, status, body)
 	var refreshed AccessTokenResponse
 	require.NoError(t, json.Unmarshal([]byte(body), &refreshed))
 	at = f.accessRow(t, refreshed.AccessToken)
-	assert.Equal(t, "4", at.PolicyVersion)
+	assert.Equal(t, "3", at.PolicyVersion)
 	assert.Equal(t, p.ID, *at.ProjectID)
 	assert.Equal(t, models.AgentTypeClaudeCode, at.AgentType)
 	var rt models.RefreshToken
 	require.NoError(t, f.db.Where("token_hash = ?", models.HashOAuthSecret(refreshed.RefreshToken)).First(&rt).Error)
-	assert.Equal(t, "4", rt.PolicyVersion)
+	assert.Equal(t, "3", rt.PolicyVersion)
 
 	// Removing the assignments leaves the next token without a policy.
 	_, err = svc.RemovePolicy(models.AgentTypeClaudeCode, &p.ID)

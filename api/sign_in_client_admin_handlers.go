@@ -189,7 +189,7 @@ func (a *API) updateSignInClient(c *gin.Context) {
 }
 
 // @Summary Assign a policy pack to an agent type
-// @Description Studio-wide (no project_id) or for one project, which overrides the Studio-wide one. The pack reference is not validated yet; tokens issued afterwards carry it.
+// @Description Studio-wide (no project_id) or for one project, which overrides the Studio-wide one. pack_version must be the pack's current version, which the assignment follows from then on; tokens issued afterwards carry it.
 // @Tags sign-in-clients
 // @Accept json
 // @Produce json

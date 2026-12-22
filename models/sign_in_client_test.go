@@ -131,6 +131,61 @@ func TestResolveAgentPolicy(t *testing.T) {
 	assert.ErrorIs(t, err, ErrAgentPolicyAssignmentNotFound)
 }
 
+// Project and agent type, then the project's own, then Studio-wide; every
+// combination of the three present, whatever order they were created in.
+func TestResolveAgentPolicyOrder(t *testing.T) {
+	p1, p2 := uint(1), uint(2)
+	rows := []AgentPolicyAssignment{
+		{AgentType: AgentTypeCodex, PackID: "studio-wide", PackVersion: "1"},
+		{ProjectID: &p1, PackID: "project", PackVersion: "1"},
+		{AgentType: AgentTypeCodex, ProjectID: &p1, PackID: "both", PackVersion: "1"},
+	}
+	for present := range 8 {
+		db := initModelsDB(t)
+		want := ""
+		for i := range rows {
+			if present&(1<<i) != 0 {
+				row := rows[i]
+				require.NoError(t, db.Create(&row).Error)
+				want = row.PackID
+			}
+		}
+		check := func(agentType string, project *uint, want string) {
+			t.Helper()
+			a, err := ResolveAgentPolicy(db, agentType, project)
+			if want == "" {
+				assert.ErrorIs(t, err, ErrAgentPolicyAssignmentNotFound, "present %03b", present)
+				return
+			}
+			require.NoError(t, err, "present %03b", present)
+			assert.Equal(t, want, a.PackID, "present %03b", present)
+		}
+		studioWide, project := "", ""
+		if present&1 != 0 {
+			studioWide = "studio-wide"
+		}
+		if present&2 != 0 {
+			project = "project"
+		}
+		check(AgentTypeCodex, &p1, want)
+		check(AgentTypeCodex, &p2, studioWide)
+		check(AgentTypeCodex, nil, studioWide)
+		check(AgentTypeClaudeCode, &p1, project)
+		check(AgentTypeClaudeCode, nil, "")
+		// Not a sign-in token: no policy, not even the project's.
+		check("", &p1, "")
+		check("", nil, "")
+	}
+}
+
+func TestAgentPolicyAssignmentTargets(t *testing.T) {
+	db := initModelsDB(t)
+	p1 := uint(1)
+	assert.ErrorIs(t, db.Create(&AgentPolicyAssignment{PackID: "x", PackVersion: "1"}).Error, ErrAgentPolicyAssignmentTarget)
+	require.NoError(t, db.Create(&AgentPolicyAssignment{ProjectID: &p1, PackID: "x", PackVersion: "1"}).Error)
+	assert.Error(t, db.Create(&AgentPolicyAssignment{ProjectID: &p1, PackID: "y", PackVersion: "1"}).Error, "one for the project")
+}
+
 func TestDefaultSignInProject(t *testing.T) {
 	one := []SignInProject{{ID: 4}}
 	two := []SignInProject{{ID: 4}, {ID: 7}}

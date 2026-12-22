@@ -11,6 +11,7 @@ import (
 
 	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/rbac"
 )
 
@@ -87,16 +88,29 @@ func TestSignInClientAdminAPI(t *testing.T) {
 		put := func(body map[string]any) int {
 			return performOAuthRequest(r, "PUT", "/sign-in-clients/claude-code/policies", body, nil).Code
 		}
+		packs := services.NewPolicyPackService(f.db)
+		for _, id := range []string{"acme", "alpha"} {
+			_, err := packs.Create(id, id, "")
+			require.NoError(t, err)
+			_, err = packs.Publish(id, []byte(`{"schema_version":1}`), 1)
+			require.NoError(t, err)
+		}
 		require.Equal(t, http.StatusOK, put(map[string]any{"pack_id": "acme", "pack_version": "1"}))
+		assert.Equal(t, http.StatusBadRequest, put(map[string]any{"pack_id": "acme", "pack_version": "2"}), "not published")
+		v2, err := packs.Publish("acme", []byte(`{"schema_version":1,"headers":{"hints":true}}`), 1)
+		require.NoError(t, err)
+		assert.Equal(t, http.StatusBadRequest, put(map[string]any{"pack_id": "acme", "pack_version": "1"}), "no longer current")
 		require.Equal(t, http.StatusOK, put(map[string]any{"pack_id": "acme", "pack_version": "2"}), "replaces")
 		require.Equal(t, http.StatusOK, put(map[string]any{"pack_id": "alpha", "pack_version": "1", "project_id": p.ID}))
 		assert.Equal(t, http.StatusBadRequest, put(map[string]any{"pack_id": "x", "pack_version": "1", "project_id": 999}))
+		assert.Equal(t, http.StatusBadRequest, put(map[string]any{"pack_id": "alpha", "pack_version": "1", "project_id": 999}))
+		assert.Equal(t, http.StatusBadRequest, put(map[string]any{"pack_id": "x", "pack_version": "1"}), "unknown pack")
 		assert.Equal(t, http.StatusBadRequest, put(map[string]any{"pack_id": "x"}))
 		got := get("/sign-in-clients/claude-code")
 		require.Len(t, got.Policies, 2)
 		assert.Nil(t, got.Policies[0].ProjectID, "Studio-wide first")
 		assert.Equal(t, "2", got.Policies[0].PackVersion)
-		assert.Empty(t, got.Policies[0].Checksum)
+		assert.Equal(t, v2.Checksum, got.Policies[0].Checksum)
 
 		assert.Equal(t, http.StatusNoContent, performOAuthRequest(r, "DELETE", "/sign-in-clients/claude-code/policies?project_id="+jsonID(p.ID), nil, nil).Code)
 		assert.Equal(t, http.StatusNotFound, performOAuthRequest(r, "DELETE", "/sign-in-clients/claude-code/policies?project_id="+jsonID(p.ID), nil, nil).Code)

@@ -93,8 +93,8 @@ func SignInClientID(agentType string) string {
 // authorization at approval and copied onto every access and refresh token
 // it issues. AgentType comes from the client (the /x/{agent-type}/ path it
 // signed in through); ProjectID from the user's choice at approval; PolicyID
-// and PolicyVersion from the policy pack assigned to the agent type (and
-// project) when the token was issued. A refresh re-reads the assignment.
+// and PolicyVersion from the policy pack that applied to the agent type and
+// project (ResolveAgentPolicy) when the token was issued. A refresh re-reads the assignment.
 // All empty on a token any other client was issued.
 type SignInBinding struct {
 	AgentType     string `json:"agent_type,omitempty" gorm:"type:varchar(64);not null;default:''"`
@@ -108,13 +108,15 @@ type SignInBinding struct {
 // binds nothing (the policy and project are only ever set with it).
 func (b SignInBinding) IsSet() bool { return b.AgentType != "" }
 
-// AgentPolicyAssignment assigns a managed policy pack to an agent type,
-// Studio-wide (ProjectID nil) or for one project, which overrides the
-// Studio-wide one. The reference is opaque here: the pack catalog (d5wx.21)
-// validates and backs it (midsommar-clean-z1yp). Checksum stays empty until
-// then. Admin only.
+// AgentPolicyAssignment assigns a policy pack (PolicyPack) to an agent type
+// Studio-wide (ProjectID nil), to a project (AgentType ""), or to one agent
+// type in one project. ResolveAgentPolicy picks the one that applies.
+// PackVersion and Checksum are always the pack's current version: a publish
+// or rollback moves them along (services.PolicyPackService, which also
+// checks that the references exist). Admin only.
 type AgentPolicyAssignment struct {
-	ID        uint   `json:"id" gorm:"primaryKey"`
+	ID uint `json:"id" gorm:"primaryKey"`
+	// AgentType "" is every agent type of the project.
 	AgentType string `json:"agent_type" gorm:"type:varchar(64);not null;index"`
 	// ProjectID nil is the Studio-wide assignment for the agent type.
 	ProjectID   *uint     `json:"project_id,omitempty" gorm:"column:project_id;index"`
@@ -130,23 +132,34 @@ func (AgentPolicyAssignment) TableName() string { return "agent_policy_assignmen
 // ErrAgentPolicyAssignmentNotFound is returned when no assignment applies.
 var ErrAgentPolicyAssignmentNotFound = errors.New("no policy pack is assigned to this agent type")
 
+// ErrAgentPolicyAssignmentTarget refuses an assignment without a target.
+var ErrAgentPolicyAssignmentTarget = errors.New("a policy pack is assigned to an agent type, a project or both")
+
+// BeforeCreate refuses a row that names neither an agent type nor a
+// project: it would look like a policy for everything and never apply.
+func (a *AgentPolicyAssignment) BeforeCreate(*gorm.DB) error {
+	if a.AgentType == "" && a.ProjectID == nil {
+		return ErrAgentPolicyAssignmentTarget
+	}
+	return nil
+}
+
 // ResolveAgentPolicy returns the pack assignment that applies to a token of
-// agentType in projectID: the project's own, else the Studio-wide one.
+// agentType in projectID, the most specific first: the agent type's in the
+// project, the project's for every agent type, the agent type's
+// Studio-wide. An empty agentType is not a sign-in token and never has one,
+// not even its project's.
 func ResolveAgentPolicy(db *gorm.DB, agentType string, projectID *uint) (*AgentPolicyAssignment, error) {
 	if agentType == "" {
 		return nil, ErrAgentPolicyAssignmentNotFound
 	}
-	var a AgentPolicyAssignment
+	q := db.Where("agent_type = ? AND project_id IS NULL", agentType)
 	if projectID != nil {
-		err := db.Where("agent_type = ? AND project_id = ?", agentType, *projectID).First(&a).Error
-		if err == nil {
-			return &a, nil
-		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, err
-		}
+		q = db.Where("(agent_type = ? AND project_id IS NULL) OR (agent_type IN (?, '') AND project_id = ?)", agentType, agentType, *projectID).
+			Order("CASE WHEN project_id IS NULL THEN 2 WHEN agent_type = '' THEN 1 ELSE 0 END")
 	}
-	err := db.Where("agent_type = ? AND project_id IS NULL", agentType).First(&a).Error
+	var a AgentPolicyAssignment
+	err := q.Take(&a).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrAgentPolicyAssignmentNotFound
 	}
@@ -157,8 +170,9 @@ func ResolveAgentPolicy(db *gorm.DB, agentType string, projectID *uint) (*AgentP
 }
 
 // ensureSignInIndexes creates the partial unique indexes: one sign-in client
-// per agent type, and one assignment per agent type and project (and one
-// Studio-wide).
+// per agent type, and one policy assignment per target: agent type and
+// project (agent type "" being the project's own), and agent type
+// Studio-wide.
 func ensureSignInIndexes(db *gorm.DB) error {
 	stmts := []struct{ name, sql string }{
 		{"idx_o_auth_clients_agent_type", "CREATE UNIQUE INDEX IF NOT EXISTS idx_o_auth_clients_agent_type ON o_auth_clients (agent_type) WHERE agent_type <> '' AND deleted_at IS NULL"},
