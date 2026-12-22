@@ -289,7 +289,11 @@ func TestParse_CanonicalFormIsAccepted(t *testing.T) {
 	for n := maxValues - 20; n <= maxValues; n++ {
 		p, err := Parse(doc(n))
 		if err != nil {
-			assert.ErrorContains(t, err, "more than 10000 values")
+			want := "invalid agent policy: with its defaults filled in, the document has more than 10000 values"
+			if n+7 > maxValues {
+				want = "invalid agent policy: the document has more than 10000 values"
+			}
+			assert.EqualError(t, err, want, "%d rules", n)
 			refused++
 			continue
 		}
@@ -309,4 +313,32 @@ func TestParse_CanonicalFormIsAccepted(t *testing.T) {
 	require.Len(t, long, MaxSize)
 	_, err := Parse(long)
 	assert.ErrorContains(t, err, "with its defaults filled in")
+}
+
+// Each limit holds exactly where it says.
+func TestScan_AtTheLimits(t *testing.T) {
+	lists := func(n int) string { return strings.Repeat("[", n) + strings.Repeat("]", n) }
+	objects := func(n int) string { return strings.Repeat(`{"k":`, n) + "1" + strings.Repeat("}", n) }
+	digits := func(n int) string { return strings.Repeat("9", n) }
+	for name, tc := range map[string]struct {
+		in      func(int) string
+		limit   int
+		problem string
+	}{
+		"lists":            {in: lists, limit: maxDepth, problem: "nested more than 16 levels"},
+		"objects":          {in: objects, limit: maxDepth, problem: "nested more than 16 levels"},
+		"digits":           {in: digits, limit: 18, problem: "at most 18 digits"},
+		"negative numbers": {in: func(n int) string { return "-" + digits(n) }, limit: 18, problem: "at most 18 digits"},
+		"values":           {in: func(n int) string { return "[1" + strings.Repeat(",1", n-2) + "]" }, limit: maxValues, problem: "more than 10000 values"},
+	} {
+		assert.Empty(t, scan([]byte(tc.in(tc.limit))), name)
+		assert.Contains(t, scan([]byte(tc.in(tc.limit+1))), tc.problem, name)
+	}
+}
+
+// scan lets nothing pass that it could not read to the end.
+func TestScan_InvalidJSON(t *testing.T) {
+	for _, doc := range []string{"", " ", "{", `{"a"`, `{"a":`, `{"a":1`, `{"a":1,`, `{"a":1,}`, `{"a" 1}`, "[1", "[1,", "[1 2]", "]", "1 2", "{} {}", "{}x", `{1:2}`, "nope"} {
+		assert.Equal(t, notJSON, scan([]byte(doc)), "%q", doc)
+	}
 }
