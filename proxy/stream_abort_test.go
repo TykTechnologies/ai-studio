@@ -90,16 +90,16 @@ func TestBrokenStream_BreaksTheClients(t *testing.T) {
 	t.Parallel()
 	for _, c := range brokenCalls() {
 		for _, filtered := range []bool{false, true} {
-			var filters []*models.Filter
-			if filtered {
-				filters = []*models.Filter{streamCallGuardrail(true)}
-			}
 			call := strings.Index(c.whole, "EXFIL") + len("EXFIL")
 			for name, start := range map[string]string{
 				"nothing sent": "", "after text": c.whole[:c.first], "in a tool call": c.whole[:call],
 			} {
 				t.Run(c.name+"/"+name+"/filtered="+strconv.FormatBool(filtered), func(t *testing.T) {
 					t.Parallel()
+					var filters []*models.Filter // each harness saves its own
+					if filtered {
+						filters = append(filters, streamCallGuardrail(true))
+					}
 					h := brokenHarness(t, c, start, filters...)
 					resp, got, err := h.postCut(http.DefaultClient, "", c.path, c.body)
 					assert.Equal(t, http.StatusOK, resp.StatusCode)
