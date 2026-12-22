@@ -293,6 +293,12 @@ func policyTarget(db *gorm.DB, agentType string, projectID *uint) *gorm.DB {
 // of a project (agentType ""), or of agentType in a project, replacing the
 // pack assigned there.
 func (s *PolicyPackService) Assign(agentType string, projectID *uint, packID string) (*models.AgentPolicyAssignment, error) {
+	return s.assign(agentType, projectID, packID, nil)
+}
+
+// assign is Assign. If version is set, the pack's current version must be
+// that one.
+func (s *PolicyPackService) assign(agentType string, projectID *uint, packID string, version *string) (*models.AgentPolicyAssignment, error) {
 	if agentType == "" && projectID == nil {
 		return nil, policyPackInvalid("%v", models.ErrAgentPolicyAssignmentTarget)
 	}
@@ -321,11 +327,19 @@ func (s *PolicyPackService) Assign(agentType string, projectID *uint, packID str
 		if err != nil {
 			return err
 		}
+		if version != nil && pack.CurrentVersion != *version {
+			return policyPackInvalid("version %q is not the current version of policy pack %q; publish it or roll back to it first", *version, packID)
+		}
 		if pack.CurrentVersion == "" {
 			return policyPackInvalid("policy pack %q has no published version", packID)
 		}
 		v, err := getPolicyPackVersion(tx, packID, pack.CurrentVersion)
 		if err != nil {
+			return err
+		}
+		// Where a version with locks is in force it stays so after a downgrade
+		// to Community, but it cannot be put in force anywhere else.
+		if _, _, err := ValidatePolicy([]byte(v.Content)); err != nil {
 			return err
 		}
 		var a models.AgentPolicyAssignment
