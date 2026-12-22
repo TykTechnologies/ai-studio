@@ -1,0 +1,214 @@
+// Package costmodel estimates what a recorded session costs, and what it
+// would have cost with its request bodies changed, without calling a vendor.
+//
+// Tokens are counted by an estimator. Which of them the vendor would serve
+// from its prompt cache follows from the prefix each request shares with the
+// one before it (TurnUsage), and the result is priced with the gateway's own
+// formula (models.ChatRecordCostTTL). Results are estimates: use them to
+// compare two versions of the same session, not as a bill.
+//
+// It is ported from the Prompt Compressor plugin (internal/eval and
+// compress/tokens.go in ai-studio-community-plugins) and gives the same
+// results on the plugin's session fixtures (testdata/README.md).
+package costmodel
+
+import (
+	"bytes"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+)
+
+// Usage is the billed token split of one or more requests, with the cache
+// tokens apart from the uncached input.
+type Usage struct {
+	Input      int `json:"input"`
+	Output     int `json:"output"`
+	CacheWrite int `json:"cache_write"`
+	// CacheWrite1h is the part of CacheWrite written with the 1 hour TTL.
+	// TurnUsage never sets it: it models every write as a 5 minute one.
+	CacheWrite1h int `json:"cache_write_1h"`
+	CacheRead    int `json:"cache_read"`
+}
+
+// Add returns u + o.
+func (u Usage) Add(o Usage) Usage {
+	return Usage{
+		Input:        u.Input + o.Input,
+		Output:       u.Output + o.Output,
+		CacheWrite:   u.CacheWrite + o.CacheWrite,
+		CacheWrite1h: u.CacheWrite1h + o.CacheWrite1h,
+		CacheRead:    u.CacheRead + o.CacheRead,
+	}
+}
+
+// PromptTotal is every input-side token: uncached, written and read.
+func (u Usage) PromptTotal() int { return u.Input + u.CacheWrite + u.CacheRead }
+
+// CacheReadShare is the share of input-side tokens served from cache.
+func (u Usage) CacheReadShare() float64 {
+	if u.PromptTotal() == 0 {
+		return 0
+	}
+	return float64(u.CacheRead) / float64(u.PromptTotal())
+}
+
+// Cost is what u costs at p, in units of p.Currency. It is what the gateway
+// records for the same usage, including its rule that an unset cache price
+// on OpenAI and Google bills at the input price.
+func Cost(p models.ModelPrice, u Usage) float64 {
+	return models.ChatRecordCostTTL(p.Vendor, p.CPT, p.CPIT, p.CacheWritePT, p.CacheWrite1hPT, p.CacheReadPT,
+		u.Input, u.Output, u.CacheWrite, u.CacheWrite1h, u.CacheRead) / 10000
+}
+
+// CacheRule is how a vendor's prompt cache treats a request.
+type CacheRule struct {
+	// MinTokens is the shortest prefix the vendor caches; 0 means it has no
+	// prompt cache.
+	MinTokens int
+	// Step rounds a cached prefix down (OpenAI caches in 128-token steps
+	// after the first 1024).
+	Step int
+	// Explicit vendors cache only up to client breakpoints (cache_control,
+	// cachePoint) and bill the newly written part as cache writes; implicit
+	// ones cache every long prefix automatically and charge no write.
+	Explicit bool
+}
+
+// CacheRuleFor is the rule for a request format (pkg/requestformat). A
+// format without a known prompt cache gets the zero rule: nothing is cached.
+func CacheRuleFor(format string) CacheRule {
+	switch format {
+	case "anthropic", "bedrock":
+		return CacheRule{MinTokens: 1024, Explicit: true}
+	case "openai", "openai_responses":
+		return CacheRule{MinTokens: 1024, Step: 128}
+	case "google_ai", "vertex":
+		return CacheRule{MinTokens: 1024}
+	}
+	return CacheRule{}
+}
+
+// TurnUsage models the usage of one request of a session: the vendor serves
+// from cache the longest prefix it shares byte for byte with the previous
+// request.
+//
+// tokens is the request's input token count and shared that of the prefix it
+// shares with the previous request (0 on the first). explicit says the body
+// carries cache breakpoints; an explicit vendor caches nothing without them.
+// For an explicit vendor the rest of the request is a cache write, which
+// slightly overstates writes when the last breakpoint sits before the end of
+// the body.
+func TurnUsage(rule CacheRule, tokens, shared int, explicit bool, output int) Usage {
+	u := Usage{Output: output}
+	if rule.MinTokens == 0 || (rule.Explicit && !explicit) {
+		u.Input = tokens
+		return u
+	}
+	read := 0
+	if shared >= rule.MinTokens {
+		read = shared
+		if rule.Step > 0 {
+			read = rule.MinTokens + (shared-rule.MinTokens)/rule.Step*rule.Step
+		}
+	}
+	read = min(read, tokens)
+	u.CacheRead = read
+	if rule.Explicit && tokens > read && tokens >= rule.MinTokens {
+		u.CacheWrite = tokens - read
+	} else {
+		u.Input = tokens - read
+	}
+	return u
+}
+
+// Tokenizer counts a text's tokens.
+type Tokenizer interface {
+	// Name says how the count is made, to show beside the results.
+	Name() string
+	Count(text string) int
+}
+
+// Turn is one request of a session.
+type Turn struct {
+	// Body is the request body as the client sent it.
+	Body []byte
+	// OutputTokens is the length of the response.
+	OutputTokens int
+}
+
+// Session is the requests of one conversation, oldest first.
+type Session struct {
+	// Format is the request format (pkg/requestformat).
+	Format string
+	// Chained: the vendor keeps the history (previous_response_id) and each
+	// request carries only the new items, so no prefix is shared.
+	Chained bool
+	Turns   []Turn
+}
+
+// Rewrite returns the body to send instead of body. It must be a pure
+// function of its input, as anything else would lose the prompt cache in
+// production too.
+type Rewrite func(body []byte) ([]byte, error)
+
+// Projection is what a session is estimated to use and cost.
+type Projection struct {
+	// TokensBefore and TokensAfter are the input tokens over all turns, as
+	// recorded and as rewritten.
+	TokensBefore int     `json:"tokens_before"`
+	TokensAfter  int     `json:"tokens_after"`
+	Usage        Usage   `json:"usage"`
+	Cost         float64 `json:"cost"`
+	// FailedTurns are the turns whose rewrite failed; they are counted with
+	// their recorded body.
+	FailedTurns int `json:"failed_turns"`
+}
+
+// Project estimates s at price p. rewrite changes each body first; nil
+// leaves them as recorded, which gives the baseline to compare with.
+func Project(s Session, p models.ModelPrice, tk Tokenizer, rewrite Rewrite) Projection {
+	var r Projection
+	rule := CacheRuleFor(s.Format)
+	var prev []byte
+	for i, turn := range s.Turns {
+		body := turn.Body
+		if rewrite != nil {
+			if out, err := rewrite(turn.Body); err == nil {
+				body = out
+			} else {
+				r.FailedTurns++
+			}
+		}
+		tokens := tk.Count(string(body))
+		before := tokens
+		if rewrite != nil {
+			before = tk.Count(string(turn.Body))
+		}
+		r.TokensBefore += before
+		r.TokensAfter += tokens
+		shared := 0
+		if i > 0 && !s.Chained {
+			shared = tk.Count(string(body[:commonPrefix(prev, body)]))
+		}
+		r.Usage = r.Usage.Add(TurnUsage(rule, tokens, shared, hasBreakpoint(body), turn.OutputTokens))
+		prev = body
+	}
+	r.Cost = Cost(p, r.Usage)
+	return r
+}
+
+// hasBreakpoint reports whether body carries a cache breakpoint (Anthropic
+// cache_control, Bedrock cachePoint).
+func hasBreakpoint(body []byte) bool {
+	return bytes.Contains(body, []byte(`"cache_control"`)) || bytes.Contains(body, []byte(`"cachePoint"`))
+}
+
+func commonPrefix(a, b []byte) int {
+	n := min(len(a), len(b))
+	for i := range n {
+		if a[i] != b[i] {
+			return i
+		}
+	}
+	return n
+}
