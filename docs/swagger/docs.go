@@ -31846,6 +31846,216 @@ const docTemplate = `{
                 }
             }
         },
+        "/token-auth/trust-domains": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Lists the SPIFFE trust domains whose JWT-SVIDs Microgateways accept (contract R10): a JWT-SVID from one, with one of its audiences, authenticates the Agent its SPIFFE ID is bound to. Trust domains apply to every endpoint with token authentication on. Full administrators; Enterprise (402 otherwise).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "token-auth"
+                ],
+                "summary": "List SPIFFE trust domains",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/api.SPIFFETrustDomainResponse"
+                            }
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The bundle is static (a SPIFFE bundle with at least one jwt-svid key) or fetched by each edge from an https bundle endpoint (https_web), refreshed and kept when unreachable as issuers' JWKS are (the JWKS cache TTL and max staleness settings). https_spiffe is refused (400): it comes with X.509-SVID support. Full administrators.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "token-auth"
+                ],
+                "summary": "Create a SPIFFE trust domain",
+                "parameters": [
+                    {
+                        "description": "Trust domain",
+                        "name": "trust_domain",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.SPIFFETrustDomainInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.SPIFFETrustDomainResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/token-auth/trust-domains/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "token-auth"
+                ],
+                "summary": "Get a SPIFFE trust domain",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Trust domain ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SPIFFETrustDomainResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Replaces every field. Full administrators.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "token-auth"
+                ],
+                "summary": "Replace a SPIFFE trust domain",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Trust domain ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Trust domain",
+                        "name": "trust_domain",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.SPIFFETrustDomainInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.SPIFFETrustDomainResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The SPIFFE bindings of its workloads stay; they authenticate nothing until a trust domain vouches for them again. Full administrators.",
+                "tags": [
+                    "token-auth"
+                ],
+                "summary": "Delete a SPIFFE trust domain",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Trust domain ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/tool-catalogues": {
             "get": {
                 "description": "Get a list of all tool catalogues",
@@ -45743,6 +45953,99 @@ const docTemplate = `{
         },
         "api.SecretInput": {
             "description": "Secret input model",
+        "api.SPIFFETrustDomainInput": {
+            "type": "object",
+            "properties": {
+                "audiences": {
+                    "description": "Audiences: a JWT-SVID's aud must include one of them; at least one.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "bundle_endpoint_url": {
+                    "description": "BundleEndpointURL is the trust domain's https SPIFFE bundle\nendpoint, fetched by each edge.",
+                    "type": "string"
+                },
+                "bundle_source": {
+                    "description": "BundleSource is static (StaticBundle) or https_web\n(BundleEndpointURL, CABundle). https_spiffe is not supported yet.",
+                    "type": "string",
+                    "enum": [
+                        "static",
+                        "https_web"
+                    ]
+                },
+                "ca_bundle": {
+                    "description": "CABundle is optional PEM certificates trusted for the bundle\nendpoint besides the system roots.",
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "static_bundle": {
+                    "description": "StaticBundle is the SPIFFE bundle (JWKS JSON) with at least one\njwt-svid key.",
+                    "type": "string"
+                },
+                "trust_domain": {
+                    "description": "TrustDomain is the trust domain name (example.org), without\nspiffe://; unique.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.SPIFFETrustDomainResponse": {
+            "type": "object",
+            "properties": {
+                "audiences": {
+                    "description": "Audiences: a JWT-SVID's aud must include one of them; at least one.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "bundle_endpoint_url": {
+                    "description": "BundleEndpointURL is the trust domain's https SPIFFE bundle\nendpoint, fetched by each edge.",
+                    "type": "string"
+                },
+                "bundle_source": {
+                    "description": "BundleSource is static (StaticBundle) or https_web\n(BundleEndpointURL, CABundle). https_spiffe is not supported yet.",
+                    "type": "string",
+                    "enum": [
+                        "static",
+                        "https_web"
+                    ]
+                },
+                "ca_bundle": {
+                    "description": "CABundle is optional PEM certificates trusted for the bundle\nendpoint besides the system roots.",
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "static_bundle": {
+                    "description": "StaticBundle is the SPIFFE bundle (JWKS JSON) with at least one\njwt-svid key.",
+                    "type": "string"
+                },
+                "trust_domain": {
+                    "description": "TrustDomain is the trust domain name (example.org), without\nspiffe://; unique.",
+                    "type": "string"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
             "type": "object",
             "properties": {
                 "data": {
