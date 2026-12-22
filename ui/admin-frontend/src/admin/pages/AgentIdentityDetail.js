@@ -222,10 +222,10 @@ const AgentIdentityDetail = () => {
         open={Boolean(pending)}
         title={pending ? ACTION_TEXT[pending].title : ""}
         message={
-          pending === "suspend" ? (
+          pending === "suspend" || pending === "revoke" ? (
             <>
-              {ACTION_TEXT.suspend.message}
-              <AgentMCPGovernanceNotice servers={app?.attributes?.mcp_servers} />
+              {ACTION_TEXT[pending].message}
+              <AgentMCPGovernanceNotice servers={app?.attributes?.mcp_servers} action={pending} />
             </>
           ) : pending ? (
             ACTION_TEXT[pending].message

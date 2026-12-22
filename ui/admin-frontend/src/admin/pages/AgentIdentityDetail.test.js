@@ -171,22 +171,23 @@ describe("AgentIdentityDetail", () => {
     expect(screen.queryByRole("button", { name: "Suspend" })).not.toBeInTheDocument();
   });
 
-  // znqr.46: suspension in Studio does not reach MCP servers an IdP or
-  // something outside Studio governs; the dialog says so and claims nothing.
-  it("the Suspend confirmation names the MCP servers suspension does not reach", async () => {
-    svc.getAgentApp.mockResolvedValue(
-      agent({
-        mcp_servers: [
-          { id: 1, name: "Key MCP", governance: { mode: "studio" } },
-          { id: 2, name: "IdP MCP", governance: { mode: "idp", issuers: ["https://login.example.com/tenant", "urn:corp"] } },
-          { id: 3, name: "Open MCP", governance: { mode: "external" } },
-        ],
-      })
-    );
+  // znqr.46: suspending or revoking in Studio does not reach MCP servers an
+  // IdP or something outside Studio governs; both dialogs say so, with the
+  // same text, and claim nothing.
+  const mixedServers = [
+    { id: 1, name: "Key MCP", governance: { mode: "studio" } },
+    { id: 2, name: "IdP MCP", governance: { mode: "idp", issuers: ["https://login.example.com/tenant", "urn:corp"] } },
+    { id: 3, name: "Open MCP", governance: { mode: "external" } },
+  ];
+  it.each([
+    ["Suspend", "Suspending"],
+    ["Revoke", "Revoking"],
+  ])("the %s confirmation names the MCP servers it does not reach", async (button, verb) => {
+    svc.getAgentApp.mockResolvedValue(agent({ mcp_servers: mixedServers }));
     renderDetail();
-    fireEvent.click(await screen.findByRole("button", { name: "Suspend" }));
+    fireEvent.click(await screen.findByRole("button", { name: button }));
     const notice = within(dialog()).getByTestId("agent-mcp-governance-notice");
-    expect(notice).toHaveTextContent("Suspending does not stop this agent's access to these MCP servers.");
+    expect(notice).toHaveTextContent(`${verb} does not stop this agent's access to these MCP servers.`);
     expect(within(notice).queryByTestId("agent-mcp-governance-1")).not.toBeInTheDocument();
     expect(within(notice).getByTestId("agent-mcp-governance-2")).toHaveTextContent(
       "IdP MCP: access is managed by your identity provider (https://login.example.com/tenant, urn:corp)."
@@ -197,20 +198,20 @@ describe("AgentIdentityDetail", () => {
     expect(notice).toHaveTextContent("Tokens already issued or exchanged stay valid at the gateway until they expire.");
     expect(notice).toHaveTextContent("The agent record stays in AI Studio for inventory and attribution.");
     // No enforcement claim for those servers.
-    expect(notice.textContent).not.toMatch(/refused|blocked|cut off|switched off|suspending stops/i);
+    expect(notice.textContent).not.toMatch(/refused|blocked|cut off|switched off|(suspending|revoking) stops/i);
   });
 
-  it("adds no MCP note when every server is governed by AI Studio, nor to other actions", async () => {
+  it("adds no MCP note when every server is governed by AI Studio, nor on Reactivate", async () => {
     svc.getAgentApp.mockResolvedValue(agent({ mcp_servers: [{ id: 1, name: "Key MCP", governance: { mode: "studio" } }] }));
     renderDetail();
-    fireEvent.click(await screen.findByRole("button", { name: "Suspend" }));
-    expect(within(dialog()).queryByTestId("agent-mcp-governance-notice")).not.toBeInTheDocument();
-    fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));
+    for (const button of ["Suspend", "Revoke"]) {
+      fireEvent.click(await screen.findByRole("button", { name: button }));
+      expect(within(dialog()).queryByTestId("agent-mcp-governance-notice")).not.toBeInTheDocument();
+      fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));
+    }
 
-    cleanupAndRender(() =>
-      svc.getAgentApp.mockResolvedValue(agent({ mcp_servers: [{ id: 2, name: "IdP MCP", governance: { mode: "idp" } }] }))
-    );
-    fireEvent.click(await screen.findByRole("button", { name: "Revoke" }));
+    cleanupAndRender(() => svc.getAgentApp.mockResolvedValue(agent({ agent_status: "suspended", mcp_servers: mixedServers })));
+    fireEvent.click(await screen.findByRole("button", { name: "Reactivate" }));
     expect(within(dialog()).queryByTestId("agent-mcp-governance-notice")).not.toBeInTheDocument();
   });
 
