@@ -11,6 +11,8 @@ On the portal **Agents** page, a user can now register an agent of their own (TA
 
 A standalone agent can reach no models, tools or data sources until an administrator grants them; approving it is not enough. SPIFFE IDs are not available yet. Until an agent is approved, the list and its page show it as **Awaiting approval**. Its owner, or a Lead of its project, can suspend and resume it. Resuming never approves an agent that is waiting.
 
+An owner cannot undo an administrator's suspension. When an administrator suspends a standalone agent, even one its owner already suspended, the portal says so, offers no **Resume**, and answers a resume request with 409. Only an administrator can reactivate it. On an agent its owner suspended, the admin agent page offers **Block resume** to do this. A project's agent follows its membership instead, so a Lead of the project can still resume it.
+
 The new routes are:
 
 - `POST /common/agent-identities` registers an agent.
