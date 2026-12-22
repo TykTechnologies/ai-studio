@@ -95,6 +95,7 @@ func startAgentEdge(t *testing.T, id string, fwd *forwarder, full bool, maxAge, 
 		e.list, err = services.NewCredentialSync(db, maxAge)
 		require.NoError(t, err)
 		h.SetCredentialSync(e.list)
+		e.auth.SetCredentialSync(e.list)
 		client.SyncCredentialsOnContact(e.list)
 	}
 	require.NoError(t, client.Start())
