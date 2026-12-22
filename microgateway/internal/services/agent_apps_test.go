@@ -15,7 +15,7 @@ import (
 // snapshot replaces it, so a suspension reaches the edge with the sync, and
 // a snapshot without agents leaves none.
 func TestEdgeSync_AgentApps(t *testing.T) {
-	t.Cleanup(func() { installAgentApps(nil) })
+	t.Cleanup(func() { installAgentApps("", nil) })
 	db := setupToolsSyncTestDB(t)
 	sync := NewEdgeSyncService(db, "")
 	snap := exceptionSnapshot()
@@ -66,12 +66,12 @@ func TestAgentStatusOverlay(t *testing.T) {
 		{AppId: 11, Status: models.AgentStatusSuspended},
 		{AppId: 12, Status: models.AgentStatusRevoked},
 	}
-	installAgentApps(snapshot)
+	holdSnapshotAgents(snapshot)
 	bot := agentregistry.Key{Kind: models.AppBindingTokenClient, IssuerID: 1, Value: "bot"}
 	assert.True(t, InstalledAgents().Bound(bot).Usable())
 	assert.Empty(t, AgentStatusHash())
 
-	InstallAgentStatus(true, []uint32{10, 12})
+	require.NoError(t, installAgentLists(suspendedList(10, 12)))
 	assert.False(t, InstalledAgents().Agent(10).Usable(), "suspended by the list")
 	assert.False(t, InstalledAgents().Bound(bot).Usable(), "and so is its token client")
 	assert.NotNil(t, suspendedAgentApp(10))
@@ -81,13 +81,13 @@ func TestAgentStatusOverlay(t *testing.T) {
 	require.NotEmpty(t, AgentStatusHash())
 
 	// The next snapshot (older than the list) keeps the list's statuses.
-	installAgentApps(snapshot)
+	holdSnapshotAgents(snapshot)
 	assert.False(t, InstalledAgents().Agent(10).Usable())
 	assert.True(t, InstalledAgents().Agent(11).Usable())
 
 	// An older control plane: the snapshot's statuses hold again, but its
 	// silence reactivates nobody (v8zi).
-	InstallAgentStatus(false, nil)
+	require.NoError(t, installAgentLists(noLists()))
 	assert.False(t, InstalledAgents().Agent(10).Usable())
 	assert.False(t, InstalledAgents().Agent(11).Usable())
 	assert.Empty(t, AgentStatusHash())

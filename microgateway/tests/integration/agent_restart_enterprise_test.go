@@ -157,8 +157,7 @@ func TestSuspendedAgentsAfterARestartWithoutTheHub(t *testing.T) {
 				suspended = append(suspended, a.AppId)
 			}
 		}
-		require.NoError(t, store.ApplyAgentStatus(true, suspended))
-		require.NoError(t, store.ApplyAgents(true, list))
+		require.NoError(t, store.ApplyAgentLists(&pb.TokenBindingTable{SuspendedAgentApps: suspended, AgentStatusSet: true, Agents: list, AgentsSet: true}))
 	}
 
 	push(models.AgentStatusActive)
@@ -169,8 +168,7 @@ func TestSuspendedAgentsAfterARestartWithoutTheHub(t *testing.T) {
 	expect("restarted without the hub", http.StatusForbidden, "agent_suspended")
 
 	// A hub too old to send the lists clears nothing, now or on disk.
-	require.NoError(t, store.ApplyAgentStatus(false, nil))
-	require.NoError(t, store.ApplyAgents(false, nil))
+	require.NoError(t, store.ApplyAgentLists(&pb.TokenBindingTable{Full: true}))
 	expect("an older hub", http.StatusForbidden, "agent_suspended")
 	restart()
 	expect("an older hub, then a restart", http.StatusForbidden, "agent_suspended")
@@ -194,7 +192,7 @@ func TestSuspendedAgentsAfterARestartWithoutTheHub(t *testing.T) {
 	// A minimum assurance raised after the last push of the configuration.
 	raised := bound(9, "", "")
 	raised.MinAssurance = "jwt"
-	require.NoError(t, store.ApplyAgents(true, []*pb.AgentAppConfig{raised}))
+	require.NoError(t, store.ApplyAgentLists(&pb.TokenBindingTable{Agents: []*pb.AgentAppConfig{raised}, AgentsSet: true}))
 	restart()
 	status, body, _ := send(agentAppKey, llm)
 	assert.Equal(t, http.StatusForbidden, status)

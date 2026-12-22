@@ -34,6 +34,24 @@ func agentCfg(id uint32, status, minAssurance string, clients ...string) *pb.Age
 	return c
 }
 
+// The messages a control plane sends its agent lists with: one of the two
+// (a delta), and a full table without either.
+func suspendedList(ids ...uint32) *pb.TokenBindingTable {
+	return &pb.TokenBindingTable{SuspendedAgentApps: ids, AgentStatusSet: true}
+}
+
+func agentsList(cfgs ...*pb.AgentAppConfig) *pb.TokenBindingTable {
+	return &pb.TokenBindingTable{Agents: cfgs, AgentsSet: true}
+}
+
+func noLists() *pb.TokenBindingTable { return &pb.TokenBindingTable{Full: true} }
+
+// holdSnapshotAgents applies a snapshot with cfgs; the same cfgs are the
+// same snapshot, applied again.
+func holdSnapshotAgents(cfgs []*pb.AgentAppConfig) {
+	installAgentApps(tokenbinding.AgentsHash(cfgs), cfgs)
+}
+
 func boundAgent(client string) *agentregistry.Agent {
 	return InstalledAgents().Bound(agentregistry.Key{Kind: models.AppBindingTokenClient, IssuerID: 1, Value: client})
 }
@@ -42,22 +60,22 @@ func boundAgent(client string) *agentregistry.Agent {
 // the snapshot's, App by App, so an agent is served with its minimum
 // assurance, or refused as suspended, before anybody pushes the
 // configuration; when the list is no longer sent (an older control plane) the
-// snapshot's hold, with the suspended list over them, and an agent only the
-// last list has stays one.
+// next snapshot's are used before it, with the suspended list over them, and
+// an agent only the last list has stays one.
 func TestPushedAgentsBeforeTheSnapshots(t *testing.T) {
 	resetAgents(t)
-	installAgentApps([]*pb.AgentAppConfig{
+	holdSnapshotAgents([]*pb.AgentAppConfig{
 		agentCfg(10, models.AgentStatusActive, "", "moved"),
 		agentCfg(11, models.AgentStatusActive, "", "eleven"),
 		agentCfg(12, models.AgentStatusActive, "", "twelve"),
 	})
-	InstallAgentStatus(true, []uint32{12})
+	require.NoError(t, installAgentLists(suspendedList(12)))
 	list := []*pb.AgentAppConfig{
 		agentCfg(10, models.AgentStatusActive, "jwt"),
 		agentCfg(11, models.AgentStatusSuspended, "", "eleven"),
 		agentCfg(20, models.AgentStatusActive, "delegated", "moved"),
 	}
-	installPushedAgents(true, list)
+	require.NoError(t, installAgentLists(agentsList(list...)))
 	r := InstalledAgents()
 	assert.EqualValues(t, "jwt", r.Agent(10).MinAssurance, "live, whatever the snapshot says")
 	assert.False(t, r.Agent(11).Usable(), "suspended by its own status, though not on the suspended list")
@@ -71,23 +89,33 @@ func TestPushedAgentsBeforeTheSnapshots(t *testing.T) {
 
 	// .318: the suspended list alone (a namespace no longer licensed)
 	// suspends a pushed agent and reactivates none.
-	InstallAgentStatus(true, []uint32{10, 12})
+	require.NoError(t, installAgentLists(suspendedList(10, 12)))
 	r = InstalledAgents()
 	assert.False(t, r.Agent(10).Usable(), "suspended by the list")
 	assert.False(t, r.Agent(11).Usable(), "not reactivated by it")
 	assert.True(t, r.Agent(20).Usable())
 	assert.Equal(t, models.AgentStatusActive, list[0].Status, "the list passed in is not changed")
-	InstallAgentStatus(true, []uint32{12})
+	require.NoError(t, installAgentLists(suspendedList(12)))
 	assert.True(t, InstalledAgents().Agent(10).Usable())
 
-	installPushedAgents(false, nil)
+	// Not sent any more: held, and used first until a snapshot is applied.
+	notSent := suspendedList(12)
+	notSent.Full = true
+	require.NoError(t, installAgentLists(notSent))
+	assert.Empty(t, AgentsHash())
+	assert.EqualValues(t, "jwt", InstalledAgents().Agent(10).MinAssurance, "newer than the snapshot")
+	assert.EqualValues(t, 20, boundAgent("moved").AppID)
+	holdSnapshotAgents([]*pb.AgentAppConfig{
+		agentCfg(10, models.AgentStatusActive, "delegated", "moved"),
+		agentCfg(11, models.AgentStatusActive, "", "eleven"),
+		agentCfg(12, models.AgentStatusActive, "", "twelve"),
+	})
 	r = InstalledAgents()
-	assert.Empty(t, r.Agent(10).MinAssurance)
+	assert.EqualValues(t, "delegated", r.Agent(10).MinAssurance)
 	assert.True(t, r.Agent(11).Usable())
 	assert.False(t, r.Agent(12).Usable())
 	assert.NotNil(t, r.Agent(20), "an agent only the last list has stays one")
 	assert.EqualValues(t, 10, boundAgent("moved").AppID)
-	assert.Empty(t, AgentsHash())
 }
 
 // An agent sent with its App (a client or key resolved before the table
@@ -95,8 +123,8 @@ func TestPushedAgentsBeforeTheSnapshots(t *testing.T) {
 // suspended list, and the list the control plane pushes next replaces it.
 func TestSentAgentUntilTheTableListsIt(t *testing.T) {
 	resetAgents(t)
-	InstallAgentStatus(true, nil)
-	installPushedAgents(true, nil)
+	require.NoError(t, installAgentLists(suspendedList()))
+	require.NoError(t, installAgentLists(agentsList()))
 	app := func(id uint32, a *pb.AgentAppConfig) *pb.AppConfig { return &pb.AppConfig{Id: id, Agent: a} }
 	noteSentAgents(app(10, agentCfg(10, models.AgentStatusActive, "jwt")), app(11, agentCfg(11, models.AgentStatusSuspended, "")), app(12, nil), nil)
 	r := InstalledAgents()
@@ -104,13 +132,13 @@ func TestSentAgentUntilTheTableListsIt(t *testing.T) {
 	assert.False(t, r.Agent(11).Usable())
 	assert.False(t, r.IsAgent(12))
 
-	installPushedAgents(true, []*pb.AgentAppConfig{agentCfg(10, models.AgentStatusActive, "delegated"), agentCfg(11, models.AgentStatusActive, "")})
+	require.NoError(t, installAgentLists(agentsList(agentCfg(10, models.AgentStatusActive, "delegated"), agentCfg(11, models.AgentStatusActive, ""))))
 	noteSentAgents(app(10, agentCfg(10, models.AgentStatusActive, "")))
 	r = InstalledAgents()
 	assert.EqualValues(t, "delegated", r.Agent(10).MinAssurance, "the table's entry wins")
 	assert.True(t, r.Agent(11).Usable(), "reactivated")
 
-	installPushedAgents(true, nil)
+	require.NoError(t, installAgentLists(agentsList()))
 	assert.False(t, InstalledAgents().IsAgent(10), "the table no longer lists it")
 }
 
@@ -157,7 +185,7 @@ func TestAgentFlagOutlivesARestart(t *testing.T) {
 
 		// The control plane is back: its table has the entries.
 		store := restartEdge(t, db)
-		require.NoError(t, store.ApplyAgents(true, []*pb.AgentAppConfig{agentCfg(10, models.AgentStatusActive, "jwt"), agentCfg(13, models.AgentStatusActive, "")}))
+		require.NoError(t, store.ApplyAgentLists(agentsList(agentCfg(10, models.AgentStatusActive, "jwt"), agentCfg(13, models.AgentStatusActive, ""))))
 		r = InstalledAgents()
 		assert.NotNil(t, r.Agent(10))
 		assert.False(t, r.IsAgent(11), "it says App 11 is no agent")
@@ -192,7 +220,7 @@ func TestAgentFlagKeptWithAnOlderControlPlane(t *testing.T) {
 		require.NoError(t, NewEdgeSyncService(db, "").SyncConfiguration(snap))
 		assert.True(t, agentFlag(t, db, 10), "snapshot")
 		store := restartEdge(t, db)
-		require.NoError(t, store.ApplyAgents(false, nil))
+		require.NoError(t, store.ApplyAgentLists(noLists()))
 		require.NoError(t, store.Apply(tokenbinding.Full(tokenbinding.Table{})))
 		assert.True(t, agentFlag(t, db, 10), "a full table without a list")
 		assert.True(t, InstalledAgents().Unresolved(10))
@@ -217,7 +245,7 @@ func TestAgentFlagSetOnRowsFromBeforeTheUpgrade(t *testing.T) {
 
 		before := seed()
 		store := restartEdge(t, db)
-		require.NoError(t, store.ApplyAgents(true, []*pb.AgentAppConfig{agentCfg(10, models.AgentStatusActive, "")}))
+		require.NoError(t, store.ApplyAgentLists(agentsList(agentCfg(10, models.AgentStatusActive, ""))))
 		assert.True(t, agentFlag(t, db, 10), "the first table")
 		assert.False(t, agentFlag(t, db, 11))
 		assert.True(t, before.Equal(readApp(t, db, 10).UpdatedAt))
@@ -286,11 +314,11 @@ func TestStoreAgentAppFlags_Batches(t *testing.T) {
 	}
 	require.NoError(t, db.CreateInBatches(apps, 100).Error)
 	store := restartEdge(t, db)
-	require.NoError(t, store.ApplyAgents(true, cfgs))
+	require.NoError(t, store.ApplyAgentLists(agentsList(cfgs...)))
 	flagged, err := loadAgentFlags(db)
 	require.NoError(t, err)
 	assert.Len(t, flagged, n)
-	require.NoError(t, store.ApplyAgents(true, cfgs[:2]))
+	require.NoError(t, store.ApplyAgentLists(agentsList(cfgs[:2]...)))
 	flagged, err = loadAgentFlags(db)
 	require.NoError(t, err)
 	slices.Sort(flagged)
@@ -306,6 +334,6 @@ func TestApplyAgents_UsedWhenNotStored(t *testing.T) {
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
 	require.NoError(t, sqlDB.Close())
-	require.Error(t, store.ApplyAgents(true, []*pb.AgentAppConfig{agentCfg(10, models.AgentStatusSuspended, "")}))
+	require.Error(t, store.ApplyAgentLists(agentsList(agentCfg(10, models.AgentStatusSuspended, ""))))
 	assert.NotNil(t, suspendedAgentApp(10))
 }

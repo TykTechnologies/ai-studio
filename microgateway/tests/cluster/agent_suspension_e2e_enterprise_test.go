@@ -310,7 +310,7 @@ func TestE2E_AgentStatusMissedPushRecoversByHeartbeat(t *testing.T) {
 		within(t, time.Now(), sdb.name+": before", nil, func(e *agentEdge) *string { return e.token(token) }, edge)
 
 		// The edge missed the reactivation: it still lists the agent.
-		services.InstallAgentStatus(true, []uint32{uint32(agent.ID)})
+		require.NoError(t, edge.store.ApplyAgentLists(&pb.TokenBindingTable{SuspendedAgentApps: []uint32{uint32(agent.ID)}, AgentStatusSet: true}))
 		suspended := authidentity.ErrAgentSuspended
 		require.Equal(t, show(&suspended), show(edge.token(token)), "the stale list refuses the agent")
 		start := time.Now()
@@ -330,8 +330,8 @@ func TestE2E_AgentStatusMissedPushRecoversByHeartbeat(t *testing.T) {
 		_, err := studioWriter(a).SetAgentStatus(agent.ID, models.AgentStatusSuspended, studio.admin.ID)
 		require.NoError(t, err)
 		require.True(t, assertEventually(func() bool { return !usable() }, 3*time.Second), "%s: suspended on the edge", sdb.name)
-		services.InstallAgentStatus(true, nil)
-		require.NoError(t, edge.store.ApplyAgents(true, []*pb.AgentAppConfig{{AppId: uint32(agent.ID), Status: models.AgentStatusActive}}))
+		require.NoError(t, edge.store.ApplyAgentLists(&pb.TokenBindingTable{AgentStatusSet: true,
+			Agents: []*pb.AgentAppConfig{{AppId: uint32(agent.ID), Status: models.AgentStatusActive}}, AgentsSet: true}))
 		require.True(t, usable(), "the stale list holds the agent usable")
 		start = time.Now()
 		require.True(t, assertEventually(func() bool { return !usable() }, 3*time.Second),

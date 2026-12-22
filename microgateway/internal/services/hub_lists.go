@@ -23,9 +23,10 @@ import (
 // an edge must still go by after a restart without it (TAS-84 v8zi): the
 // last one of each kind, stored whole (database.HubList).
 //
-// A list is stored before it takes effect in memory. One that cannot be
-// stored takes effect all the same (a suspension must not wait for disk
-// space), and is written again in the background until it is.
+// A list takes effect in memory first (a suspension must not wait for the
+// disk) and is stored right after. One that cannot be stored is written
+// again in the background until it is. An edge that stops before a list is
+// stored starts from the one before it.
 //
 // Gateway processes that share an edge database each store what they
 // receive, and the last writer wins. They receive the same lists, so the
@@ -45,8 +46,8 @@ const (
 
 const (
 	hubListInfo = "hub-list-v1"
-	// hubListWriteTimeout bounds a write, which a list waits for before it
-	// takes effect.
+	// hubListWriteTimeout ends a write. On a locked SQLite database it ends
+	// only after its busy timeout (pkg/sqlitedsn), if that is longer.
 	hubListWriteTimeout = 2 * time.Second
 	hubListRetryMax     = 30 * time.Second
 )
@@ -68,6 +69,7 @@ type hubLists struct {
 	want     map[string]wantedList
 	stored   map[string]string
 	retrying bool
+	wake     chan struct{} // ends the wait between background writes
 }
 
 type wantedList struct {
@@ -82,7 +84,7 @@ func newHubLists(db *gorm.DB) *hubLists {
 	if !ok {
 		return nil
 	}
-	l := &hubLists{db: db, sealer: sealer, want: map[string]wantedList{}, stored: map[string]string{}}
+	l := &hubLists{db: db, sealer: sealer, want: map[string]wantedList{}, stored: map[string]string{}, wake: make(chan struct{}, 1)}
 	l.stop, l.cancel = context.WithCancel(context.Background())
 	return l
 }
@@ -94,23 +96,42 @@ func (l *hubLists) close() {
 	}
 }
 
-// put stores msg as the latest list of its kind, unless the row has it
-// already. On an error it is written again in the background.
-func (l *hubLists) put(kind string, msg proto.Message) error {
+// put stores the latest lists by kind, unless the rows have them already. On
+// an error they are written again in the background; while that goes on it
+// takes these too, so a caller does not wait for the disk again.
+func (l *hubLists) put(lists map[string]proto.Message) error {
 	if l == nil {
 		return nil
 	}
-	if err := l.note(kind, msg); err != nil {
-		return err
+	for kind, msg := range lists {
+		if err := l.note(kind, msg); err != nil {
+			return err
+		}
+	}
+	l.mu.Lock()
+	settled, retrying := l.settledLocked(), l.retrying
+	l.mu.Unlock()
+	switch {
+	case settled:
+		return nil
+	case retrying:
+		l.wakeRetry()
+		return nil
 	}
 	ctx, cancel := context.WithTimeout(l.stop, hubListWriteTimeout)
 	defer cancel()
-	err := l.flush(ctx)
-	if err != nil {
+	if err := l.flush(ctx); err != nil {
 		l.retry()
-		return fmt.Errorf("store the control plane's list %q (it is used, and written again in the background): %w", kind, err)
+		return fmt.Errorf("store the control plane's lists (they are used, and written again in the background): %w", err)
 	}
 	return nil
+}
+
+func (l *hubLists) wakeRetry() {
+	select {
+	case l.wake <- struct{}{}:
+	default:
+	}
 }
 
 // putLater is put in the background, for a caller inside a transaction on
@@ -173,6 +194,7 @@ func (l *hubLists) retry() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.retrying {
+		l.wakeRetry()
 		return
 	}
 	l.retrying = true
@@ -192,6 +214,8 @@ func (l *hubLists) retry() {
 			case <-l.stop.Done():
 				return
 			case <-time.After(wait):
+			case <-l.wake:
+				continue // a newer list: at once
 			}
 			if wait *= 2; wait > hubListRetryMax {
 				wait = hubListRetryMax
@@ -204,15 +228,20 @@ func (l *hubLists) retry() {
 func (l *hubLists) settled(err error) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if err == nil {
-		for kind, w := range l.want {
-			if l.stored[kind] != w.hash {
-				return false
-			}
-		}
-		l.retrying = false
+	if err != nil || !l.settledLocked() {
+		return false
 	}
-	return err == nil
+	l.retrying = false
+	return true
+}
+
+func (l *hubLists) settledLocked() bool {
+	for kind, w := range l.want {
+		if l.stored[kind] != w.hash {
+			return false
+		}
+	}
+	return true
 }
 
 // load reads the stored list of kind into msg: false without an error when

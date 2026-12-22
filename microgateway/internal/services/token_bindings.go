@@ -114,19 +114,14 @@ func (s *TokenBindingStore) Version() uint64 {
 	return s.version
 }
 
-// ApplyAgentStatus holds the suspended agent Apps sent with a table
-// (grpc.AgentStatusSink, TAS-124): the edge's agent registry, which is
-// process-wide (InstallAgentStatus).
-func (s *TokenBindingStore) ApplyAgentStatus(set bool, suspended []uint32) error {
-	return InstallAgentStatus(set, suspended)
-}
-
-// ApplyAgents holds and stores the agent Apps sent with a table
-// (grpc.AgentsSink), and which stored Apps are agents. They are used even
-// when they cannot be stored, and the error returned.
-func (s *TokenBindingStore) ApplyAgents(set bool, agents []*pb.AgentAppConfig) error {
-	err := installPushedAgents(set, agents)
-	if !set {
+// ApplyAgentLists holds and stores the agent lists sent with a table
+// (grpc.AgentListsSink): the edge's agent registry, which is process-wide
+// (installAgentLists), and which stored Apps are agents. They are used
+// before they are stored, and also when they cannot be, with the error
+// returned.
+func (s *TokenBindingStore) ApplyAgentLists(msg *pb.TokenBindingTable) error {
+	err := installAgentLists(msg)
+	if !msg.AgentsSet {
 		return err
 	}
 	s.applyMu.Lock()

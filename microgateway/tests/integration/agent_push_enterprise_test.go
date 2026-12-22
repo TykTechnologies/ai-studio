@@ -63,16 +63,16 @@ func TestAgentAppsBeforeAPush(t *testing.T) {
 	credentials := map[string]string{"token client": token, "App key": agentAppKey}
 	push := func(status, minAssurance string) {
 		t.Helper()
-		require.NoError(t, edge.store.ApplyAgents(true, []*pb.AgentAppConfig{
+		require.NoError(t, edge.store.ApplyAgentLists(&pb.TokenBindingTable{AgentsSet: true, Agents: []*pb.AgentAppConfig{
 			{AppId: 7, Name: "token-agent", AgentType: "support", Status: status, MinAssurance: minAssurance, Bindings: []*pb.AgentBindingConfig{
 				{Kind: models.AppBindingTokenClient, IssuerId: 4, TenantId: "tenant-1", Value: "client-a"},
 			}},
 			{AppId: 9, Name: "key-agent", Status: status, MinAssurance: minAssurance},
-		}))
+		}}))
 	}
 
 	// An older control plane sends no list: as before, the Apps are served.
-	require.NoError(t, edge.store.ApplyAgents(false, nil))
+	require.NoError(t, edge.store.ApplyAgentLists(&pb.TokenBindingTable{Full: true}))
 	for name, credential := range credentials {
 		status, body, _ := send(credential)
 		require.Equal(t, http.StatusOK, status, "%s: %s", name, body)
