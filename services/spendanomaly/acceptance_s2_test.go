@@ -175,7 +175,7 @@ func TestS2SpikeDayOverItsBandHoldsTheResolveUntilTheNextDay_Postgres(t *testing
 				r.ID = 0
 				copies[i] = r
 			}
-			require.NoError(t, db.CreateInBatches(copies, 500).Error)
+			require.NoError(t, db.CreateInBatches(copies, 200).Error)
 		}
 		s.run(t)
 		var app []models.SpendAnomaly

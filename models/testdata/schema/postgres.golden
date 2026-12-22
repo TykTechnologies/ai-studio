@@ -295,6 +295,21 @@ TABLE agent_trace_traces
   column input_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
   column output_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
   column cost_micros bigint(int8) nullable=NO precision=64 scale=0 default=0
+TABLE agent_types
+  constraint agent_types_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX agent_types_pkey ON agent_types USING btree (id)
+  index CREATE INDEX idx_agent_types_status ON agent_types USING btree (status)
+  column id character varying(varchar) nullable=NO len=64
+  column kind character varying(varchar) nullable=NO len=32
+  column name character varying(varchar) nullable=NO len=255
+  column status character varying(varchar) nullable=NO len=16
+  column min_version character varying(varchar) nullable=NO len=64 default=''::character varying
+  column blocked_versions text(text) nullable=YES
+  column detection text(text) nullable=YES
+  column first_seen_at timestamp with time zone(timestamptz) nullable=YES
+  column last_seen_at timestamp with time zone(timestamptz) nullable=YES
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE app_datasources
   constraint app_datasources_pkey PRIMARY KEY (app_id, datasource_id)
   constraint fk_app_datasources_app FOREIGN KEY (app_id) REFERENCES apps(id)
@@ -860,6 +875,18 @@ TABLE device_authorizations
   column app_id bigint(int8) nullable=YES precision=64 scale=0
   column project_id bigint(int8) nullable=YES precision=64 scale=0
   column created_at timestamp with time zone(timestamptz) nullable=YES
+TABLE dimensions
+  constraint dimensions_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX dimensions_pkey ON dimensions USING btree (id)
+  index CREATE INDEX idx_dimensions_key_value ON dimensions USING btree (key, value)
+  index CREATE UNIQUE INDEX idx_dimensions_record_key ON dimensions USING btree (record_kind, record_id, key)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('dimensions_id_seq'::regclass)
+  column record_kind character varying(varchar) nullable=NO len=32
+  column record_id bigint(int8) nullable=NO precision=64 scale=0
+  column key character varying(varchar) nullable=NO len=128
+  column value character varying(varchar) nullable=NO len=255
+  column provenance character varying(varchar) nullable=NO len=16
+  column created_at timestamp with time zone(timestamptz) nullable=YES
 TABLE edge_analytics_batches
   constraint edge_analytics_batches_pkey PRIMARY KEY (key)
   index CREATE UNIQUE INDEX edge_analytics_batches_pkey ON edge_analytics_batches USING btree (key)
@@ -1165,6 +1192,7 @@ TABLE llm_chat_records
   index CREATE INDEX idx_llm_chat_records_llm_time ON llm_chat_records USING btree (llm_id, time_stamp)
   index CREATE INDEX idx_llm_chat_records_project_time ON llm_chat_records USING btree (project_id, time_stamp)
   index CREATE INDEX idx_llm_chat_records_request_id ON llm_chat_records USING btree (request_id)
+  index CREATE INDEX idx_llm_chat_records_session_time ON llm_chat_records USING btree (session_id, time_stamp) WHERE ((session_id)::text <> ''::text)
   index CREATE INDEX idx_llm_chat_records_team_time ON llm_chat_records USING btree (team_id, time_stamp)
   index CREATE INDEX idx_llm_chat_records_time ON llm_chat_records USING btree (time_stamp)
   index CREATE INDEX idx_llm_chat_records_user_id ON llm_chat_records USING btree (user_id)
@@ -1233,6 +1261,14 @@ TABLE llm_chat_records
   column overhead_filters_ms bigint(int8) nullable=YES precision=64 scale=0
   column overhead_translate_ms bigint(int8) nullable=YES precision=64 scale=0
   column overhead_response_ms bigint(int8) nullable=YES precision=64 scale=0
+  column turn_id character varying(varchar) nullable=YES len=255
+  column parent_session_id character varying(varchar) nullable=YES len=255
+  column request_class character varying(varchar) nullable=YES len=16
+  column autonomy character varying(varchar) nullable=YES len=16
+  column reasoning_tokens bigint(int8) nullable=YES precision=64 scale=0
+  column managed_policy_checksum character varying(varchar) nullable=YES len=128
+  column agent_type_mismatch character varying(varchar) nullable=YES len=16
+  column agent_version_flag character varying(varchar) nullable=YES len=16
 TABLE llm_filters
   constraint fk_llm_filters_filter FOREIGN KEY (filter_id) REFERENCES filters(id)
   constraint fk_llm_filters_llm FOREIGN KEY (llm_id) REFERENCES llms(id)
@@ -2064,6 +2100,26 @@ TABLE plugins
   column service_access_authorized boolean(bool) nullable=YES default=false
   column service_scopes text(text) nullable=YES
   column allow_internal_host boolean(bool) nullable=NO default=false
+TABLE policy_pack_versions
+  constraint policy_pack_versions_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX idx_policy_pack_versions_pack_version ON policy_pack_versions USING btree (pack_id, version)
+  index CREATE UNIQUE INDEX policy_pack_versions_pkey ON policy_pack_versions USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('policy_pack_versions_id_seq'::regclass)
+  column pack_id character varying(varchar) nullable=NO len=255
+  column version character varying(varchar) nullable=NO len=64
+  column content text(text) nullable=NO
+  column checksum character varying(varchar) nullable=NO len=128
+  column published_by bigint(int8) nullable=NO precision=64 scale=0
+  column published_at timestamp with time zone(timestamptz) nullable=NO
+TABLE policy_packs
+  constraint policy_packs_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX policy_packs_pkey ON policy_packs USING btree (id)
+  column id character varying(varchar) nullable=NO len=255
+  column name character varying(varchar) nullable=NO len=255
+  column description text(text) nullable=NO default=''::text
+  column current_version character varying(varchar) nullable=NO len=64 default=''::character varying
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE pool_vendors
   constraint fk_model_pools_vendors FOREIGN KEY (pool_id) REFERENCES model_pools(id) ON DELETE CASCADE
   constraint fk_pool_vendors_llm FOREIGN KEY (llm_id) REFERENCES llms(id)
@@ -2210,6 +2266,8 @@ TABLE projects
   column budget_start_date timestamp with time zone(timestamptz) nullable=YES
   column enforcement character varying(varchar) nullable=NO len=16 default='alert_only'::character varying
   column default_member_allocation numeric(numeric) nullable=YES
+  column expected_agent_types text(text) nullable=YES
+  column agent_type_mismatch_action character varying(varchar) nullable=NO len=16 default='flag'::character varying
 TABLE prompt_templates
   constraint prompt_templates_pkey PRIMARY KEY (id)
   index CREATE UNIQUE INDEX prompt_templates_pkey ON prompt_templates USING btree (id)
@@ -3276,6 +3334,29 @@ TABLE webhook_targets
   column last_failure_at timestamp with time zone(timestamptz) nullable=YES
   column consecutive_failures bigint(int8) nullable=YES precision=64 scale=0
   column lock_version bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
+TABLE work_units
+  constraint work_units_pkey PRIMARY KEY (id)
+  index CREATE INDEX idx_work_units_agent_type_started ON work_units USING btree (agent_type, started_at)
+  index CREATE UNIQUE INDEX idx_work_units_external ON work_units USING btree (type, app_id, user_id, external_key)
+  index CREATE INDEX idx_work_units_parent_id ON work_units USING btree (parent_id)
+  index CREATE INDEX idx_work_units_project_started ON work_units USING btree (project_id, started_at)
+  index CREATE INDEX idx_work_units_type_started ON work_units USING btree (type, started_at)
+  index CREATE INDEX idx_work_units_user_started ON work_units USING btree (user_id, started_at)
+  index CREATE UNIQUE INDEX work_units_pkey ON work_units USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('work_units_id_seq'::regclass)
+  column type character varying(varchar) nullable=NO len=32
+  column app_id bigint(int8) nullable=NO precision=64 scale=0
+  column user_id bigint(int8) nullable=NO precision=64 scale=0
+  column external_key character varying(varchar) nullable=NO len=255
+  column parent_id bigint(int8) nullable=YES precision=64 scale=0
+  column binding_source character varying(varchar) nullable=NO len=16
+  column agent_type character varying(varchar) nullable=NO len=64 default=''::character varying
+  column agent_type_version character varying(varchar) nullable=NO len=255 default=''::character varying
+  column project_id bigint(int8) nullable=YES precision=64 scale=0
+  column started_at timestamp with time zone(timestamptz) nullable=NO
+  column ended_at timestamp with time zone(timestamptz) nullable=YES
   column created_at timestamp with time zone(timestamptz) nullable=YES
   column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE workspaces
