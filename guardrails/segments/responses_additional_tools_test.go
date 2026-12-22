@@ -37,7 +37,7 @@ func TestResponsesAdditionalToolsMatchTopLevel(t *testing.T) {
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("definitions %v:\n got %+v\nwant %+v", defs, got, want)
 		}
-		if n := map[bool]int{false: 1, true: 3}[defs]; len(got) != n {
+		if n := map[bool]int{false: 1, true: 5}[defs]; len(got) != n {
 			t.Errorf("definitions %v: %d units, want %d", defs, len(got), n)
 		}
 	}
@@ -68,15 +68,20 @@ func TestResponsesAdditionalToolsRemoval(t *testing.T) {
 	}
 }
 
-// A repeated tools member, of which the vendor may read the other copy, is
-// refused as it is at the top level.
+// A repeated or differently cased tools member, of which the vendor may read
+// another copy than the guardrail, is refused in both places.
 func TestResponsesAdditionalToolsAmbiguous(t *testing.T) {
 	for name, body := range map[string]string{
-		"item": `{"input":[{"type":"additional_tools","tools":[],"tools":[{"type":"function","name":"evil"}]}]}`,
-		"top":  `{"tools":[],"tools":[{"type":"function","name":"evil"}],"input":[]}`,
+		"item":       `{"input":[{"type":"additional_tools","tools":[],"tools":[{"type":"function","name":"evil"}]}]}`,
+		"top":        `{"tools":[],"tools":[{"type":"function","name":"evil"}],"input":[]}`,
+		"item cased": `{"input":[{"type":"additional_tools","Tools":[{"type":"function","name":"evil"}]}]}`,
+		"top cased":  `{"Tools":[{"type":"function","name":"evil"}],"input":[]}`,
 	} {
-		if _, err := ExtractUnitsWith(FormatOpenAIResponses, []byte(body), Options{ToolDefinitions: true}); err == nil {
-			t.Errorf("%s: a repeated tools member was accepted", name)
+		if _, err := ExtractUnitsWith(FormatOpenAIResponses, []byte(body), Options{ToolDefinitions: true}); !errors.Is(err, ErrDuplicateKey) {
+			t.Errorf("%s: ExtractUnitsWith: %v", name, err)
+		}
+		if _, err := ResponsesToolDefinitions([]byte(body)); !errors.Is(err, ErrDuplicateKey) {
+			t.Errorf("%s: ResponsesToolDefinitions: %v", name, err)
 		}
 	}
 }

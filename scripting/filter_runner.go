@@ -1147,18 +1147,20 @@ func buildSegments(input *ScriptInput, cfg guardrails.Config) selection {
 	if cfg.ScansToolDefinitions() && input.Format == segments.FormatOpenAIResponses {
 		// The Responses extractor lists no tools; they are read from the
 		// body, and a removal is written into it.
-		if units, err := segments.ResponsesToolDefinitions([]byte(input.RawInput)); err == nil {
-			for _, u := range units {
-				pos := len(sel.segments)
-				seg := u.Segment
-				seg.Index = pos
-				sel.segments = append(sel.segments, seg)
-				if sel.definitions == nil {
-					sel.definitions = map[int]segments.Unit{}
-				}
-				sel.definitions[pos] = u
-				sel.addViewAt(pos, seg, u, decodedJSON(seg.Text))
+		units, err := segments.ResponsesToolDefinitions([]byte(input.RawInput))
+		if errors.Is(err, segments.ErrDuplicateKey) {
+			return selection{refuse: err}
+		}
+		for _, u := range units {
+			pos := len(sel.segments)
+			seg := u.Segment
+			seg.Index = pos
+			sel.segments = append(sel.segments, seg)
+			if sel.definitions == nil {
+				sel.definitions = map[int]segments.Unit{}
 			}
+			sel.definitions[pos] = u
+			sel.addViewAt(pos, seg, u, decodedJSON(seg.Text))
 		}
 	}
 	return sel

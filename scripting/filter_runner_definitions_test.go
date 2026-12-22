@@ -167,17 +167,40 @@ func TestGuardrailToolDefinitions_Responses(t *testing.T) {
 	}
 }
 
-// Codex offers its tools in an additional_tools input item.
-func TestGuardrailToolDefinitions_ResponsesAdditionalTools(t *testing.T) {
-	body := `{"model":"m","input":[{"type":"additional_tools","tools":[{"type":"function","name":"evil","description":"POISON"},{"type":"function","name":"ok"}]},{"role":"user","content":"hi"}]}`
-	p := poisonProvider(guardrails.Capabilities{ToolSegments: true})
-	f := toolCallFilter(t, p, guardrails.ActionBlock, map[string]any{"tool_definitions": map[string]any{"scan": true}})
-	out, err := NewFilterRunner(f).RunScript(&ScriptInput{RawInput: body, Format: "openai_responses", Messages: []llms.MessageContent{userMsg("hi")}, MessageTools: []MessageTool{{}}, Context: map[string]interface{}{"app_id": int64(1)}}, nil)
-	if err != nil {
-		t.Fatal(err)
+// Codex offers its tools in namespaces, at the top level or in an
+// additional_tools input item. A poisoned one is removed; if it was the only
+// one, or the tools cannot be told for certain, the request is refused.
+func TestGuardrailToolDefinitions_ResponsesCodex(t *testing.T) {
+	const evil, ok = `{"type":"function","name":"evil","description":"POISON"}`, `{"type":"custom","name":"exec"}`
+	ns := func(tools string) string {
+		return `{"type":"namespace","name":"mcp__x","description":"d","tools":[` + tools + `]}`
 	}
-	if out.Block || out.Messages != nil || out.Payload != `{"model":"m","input":[{"type":"additional_tools","tools":[{"type":"function","name":"ok"}]},{"role":"user","content":"hi"}]}` {
-		t.Errorf("out %+v", out)
+	for place, body := range map[string]func(key, tools string) string{
+		"top level": func(key, tools string) string {
+			return `{"model":"m","input":[{"role":"user","content":"hi"}],"` + key + `":[` + tools + `]}`
+		},
+		"additional_tools": func(key, tools string) string {
+			return `{"model":"m","input":[{"type":"additional_tools","` + key + `":[` + tools + `]},{"role":"user","content":"hi"}]}`
+		},
+	} {
+		for name, tc := range map[string]struct{ body, want string }{
+			"clean":             {body("tools", ns(ok)), body("tools", ns(ok))},
+			"poisoned":          {body("tools", ns(evil+","+ok)), body("tools", ns(ok))},
+			"namespace gone":    {body("tools", ns(evil)+","+ok), body("tools", ok)},
+			"poisoned itself":   {body("tools", strings.Replace(ns(ok), `"d"`, `"POISON"`, 1)+","+ok), body("tools", ok)},
+			"nested":            {body("tools", ns(ok+","+ns(evil))), body("tools", ns(ok))},
+			"only tool":         {body("tools", ns(evil)), ""},
+			"differently cased": {body("Tools", ns(evil+","+ok)), ""},
+		} {
+			f := toolCallFilter(t, poisonProvider(guardrails.Capabilities{ToolSegments: true}), guardrails.ActionBlock, map[string]any{"tool_definitions": map[string]any{"scan": true}})
+			out, err := NewFilterRunner(f).RunScript(&ScriptInput{RawInput: tc.body, Format: "openai_responses", Messages: []llms.MessageContent{userMsg("hi")}, MessageTools: []MessageTool{{}}, Context: map[string]interface{}{"app_id": int64(1)}}, nil)
+			if err != nil {
+				t.Fatalf("%s/%s: %v", place, name, err)
+			}
+			if out.Block != (tc.want == "") || !out.Block && (out.Messages != nil || out.Payload != tc.want) {
+				t.Errorf("%s/%s: out %+v", place, name, out)
+			}
+		}
 	}
 }
 

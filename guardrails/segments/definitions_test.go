@@ -1,6 +1,7 @@
 package segments
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -162,6 +163,14 @@ func FuzzToolDefinitions(f *testing.F) {
 			}
 		}
 	}
+	for i, format := range fuzzFormats {
+		if format == FormatOpenAIResponses {
+			for mask := range uint8(8) {
+				f.Add(uint8(i), []byte(additionalToolsBody), mask)
+				f.Add(uint8(i), []byte(`{"input":"hi","tools":[`+nsTool("a", `[`+nsEvil+`,`+nsWait+`]`)+`,`+nsPlain+`]}`), mask)
+			}
+		}
+	}
 	f.Fuzz(func(t *testing.T, fi uint8, body []byte, mask uint8) {
 		format := fuzzFormats[int(fi)%len(fuzzFormats)]
 		_, _ = ResponsesToolDefinitions(body)
@@ -205,7 +214,8 @@ func FuzzToolDefinitions(f *testing.F) {
 		if err != nil {
 			t.Fatalf("body unreadable after removal: %v", err)
 		}
-		if n := len(definitionNames(after)); n != len(defs)-len(drop) {
+		left := len(defs) - len(drop)
+		if n := len(definitionNames(after)); n != left && !(n < left && bytes.Contains(body, []byte("namespace"))) { // a namespace takes its tools along
 			t.Fatalf("%d definitions after removing %d of %d", n, len(drop), len(defs))
 		}
 	})
