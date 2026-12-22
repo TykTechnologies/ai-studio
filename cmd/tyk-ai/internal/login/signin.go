@@ -1,0 +1,212 @@
+package login
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/cliflags"
+	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/httpx"
+	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/secret"
+	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/userdir"
+)
+
+// browserTimeout is how long LoginBrowser waits for the user.
+const browserTimeout = 10 * time.Minute
+
+// call gives one request of a sign-in its own deadline.
+func call(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, httpx.Timeout)
+}
+
+// LoginDevice signs t in with a code the user approves in any browser
+// (RFC 8628), and stores the login.
+func (m *Manager) LoginDevice(ctx context.Context, t cliflags.Target) error {
+	var start struct {
+		DeviceCode string `json:"device_code"`
+		UserCode   string `json:"user_code"`
+		URI        string `json:"verification_uri"`
+		Complete   string `json:"verification_uri_complete"`
+		ExpiresIn  int    `json:"expires_in"`
+		Interval   int    `json:"interval"`
+	}
+	reqCtx, cancel := call(ctx)
+	err := m.post(reqCtx, t, "/oauth/device_authorization", url.Values{}, &start)
+	cancel()
+	if err != nil {
+		return err
+	}
+	if start.DeviceCode == "" || start.UserCode == "" || start.URI == "" || start.ExpiresIn <= 0 {
+		return &answerError{kind: ErrUnexpected, detail: "200 without a device code; check --studio"}
+	}
+	open := start.Complete
+	if open == "" {
+		open = start.URI
+	}
+	m.Message("To sign in, open this page in a browser:\n\n  " + printable(open) + "\n\nand check that it shows this code: " + printable(start.UserCode) + "\n\nWaiting for your approval...")
+
+	ctx, cancel = context.WithTimeout(ctx, time.Duration(start.ExpiresIn)*time.Second)
+	defer cancel()
+	interval := time.Duration(max(start.Interval, 1)) * time.Second
+	for {
+		select {
+		case <-ctx.Done():
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return errNotApproved("the code expired; run the command again")
+			}
+			return errNotApproved("interrupted")
+		case <-time.After(interval):
+		}
+		reqCtx, cancel := call(ctx)
+		tok, err := m.exchange(reqCtx, t, url.Values{"grant_type": {deviceGrant}, "device_code": {start.DeviceCode}})
+		cancel()
+		if err == nil {
+			return m.keep(ctx, t, tok)
+		}
+		switch code := oauthCode(err); {
+		case code == "authorization_pending", errors.Is(err, ErrUnavailable):
+		case code == "slow_down":
+			interval += 5 * time.Second
+		case code == "access_denied":
+			return errNotApproved("the request was denied")
+		case code == "expired_token":
+			return errNotApproved("the code expired; run the command again")
+		default:
+			return err
+		}
+	}
+}
+
+// callbackPath is the loopback path t's sign-in client registers
+// (models.signInRedirectPaths).
+func callbackPath(agent string) string {
+	if agent == "codex" {
+		return "/auth/callback"
+	}
+	return "/callback"
+}
+
+// LoginBrowser signs t in with an authorization code and PKCE on a loopback
+// port (RFC 8252), and stores the login. The browser must be on this machine.
+func (m *Manager) LoginBrowser(ctx context.Context, t cliflags.Target) error {
+	ctx, cancel := context.WithTimeout(ctx, browserTimeout)
+	defer cancel()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	state, verifier := random(), random()
+	challenge := sha256.Sum256([]byte(verifier))
+	redirect := "http://" + ln.Addr().String() + callbackPath(t.Agent)
+
+	type result struct{ code, refusal string }
+	got := make(chan result, 1)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+callbackPath(t.Agent), func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if subtle.ConstantTimeCompare([]byte(q.Get("state")), []byte(state)) != 1 {
+			http.Error(w, "This is not the sign-in tyk-ai started.", http.StatusBadRequest)
+			return
+		}
+		res := result{code: q.Get("code")}
+		text := "Signed in. You can close this page and go back to the terminal."
+		if res.code == "" {
+			res.refusal = printable(q.Get("error") + " " + q.Get("error_description"))
+			text = "Not signed in. See the terminal."
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		_, _ = fmt.Fprintln(w, text)
+		select {
+		case got <- res:
+		default:
+		}
+	})
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = srv.Serve(ln) }()
+	defer func() {
+		// Let the page finish.
+		stop, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = srv.Shutdown(stop)
+	}()
+
+	page := endpoint(t, "/oauth/authorize") + "?" + url.Values{
+		"response_type": {"code"}, "redirect_uri": {redirect}, "state": {state},
+		"code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])}, "code_challenge_method": {"S256"},
+	}.Encode()
+	m.Message("To sign in, use the page that opens in your browser, or open it yourself on this machine:\n\n  " + page + "\n\nWaiting for your approval...")
+	if m.OpenBrowser != nil {
+		if err := m.OpenBrowser(page); err != nil {
+			m.Message("The browser could not be opened: " + err.Error())
+		}
+	}
+	var res result
+	select {
+	case res = <-got:
+	case <-ctx.Done():
+		return errNotApproved("no answer from the browser")
+	}
+	if res.code == "" {
+		return errNotApproved(res.refusal)
+	}
+	reqCtx, cancelReq := call(ctx)
+	defer cancelReq()
+	tok, err := m.exchange(reqCtx, t, url.Values{"grant_type": {"authorization_code"}, "code": {res.code},
+		"redirect_uri": {redirect}, "code_verifier": {verifier}})
+	if err != nil {
+		return err
+	}
+	return m.keep(ctx, t, tok)
+}
+
+// keep stores a new login and ends the one it replaces.
+func (m *Manager) keep(ctx context.Context, t cliflags.Target, tok tokens) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), askTimeout)
+	defer cancel()
+	unlock, err := m.lock(ctx, userdir.Key(t.Agent, t.Studio), true)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	old, oldTok, oldErr := m.current(ctx, t)
+
+	rec := record{Studio: t.Studio, Agent: t.Agent, Store: secret.FileName}
+	if m.System != nil {
+		rec.Store = m.System.Name()
+	} else {
+		m.Message("Warning: there is no keychain here, so the sign-in is kept in a file that programs you run can read: " + m.Dir.Logins())
+	}
+	if err := m.save(ctx, &rec, tok); err != nil {
+		reqCtx, cancel := call(ctx)
+		defer cancel()
+		_ = m.revoke(reqCtx, t, tok)
+		return fmt.Errorf("the sign-in could not be saved: %w", err)
+	}
+	if oldErr == nil {
+		if old.Store != rec.Store {
+			if s, err := m.store(old); err == nil {
+				_ = s.Delete(ctx, old.key())
+			}
+		}
+		reqCtx, cancel := call(ctx)
+		defer cancel()
+		_ = m.revoke(reqCtx, t, oldTok)
+	}
+	return nil
+}
+
+func random() string {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b) // never fails (crypto/rand)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
