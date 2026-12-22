@@ -1212,12 +1212,11 @@ func (a *API) setupRoutes() error {
 	v1.GET("/sign-in-clients", authz.FullAdmin, sic, a.listSignInClients)
 	v1.GET("/sign-in-clients/:agentType", authz.FullAdmin, sic, a.getSignInClient)
 	v1.PUT("/sign-in-clients/:agentType", authz.FullAdmin, sic, a.updateSignInClient)
-	v1.PUT("/sign-in-clients/:agentType/policies", authz.FullAdmin, sic, a.assignSignInPolicy)
-	v1.DELETE("/sign-in-clients/:agentType/policies", authz.FullAdmin, sic, a.removeSignInPolicy)
+	v1.PUT("/sign-in-clients/:agentType/policies", policyAssignPermission, sic, a.assignSignInPolicy)
+	v1.DELETE("/sign-in-clients/:agentType/policies", policyAssignPermission, sic, a.removeSignInPolicy)
 
-	// Policy packs of coding agents (TAS-100). Publishing, rolling back and
-	// assigning change what runs on developers' machines, so they need
-	// publish.
+	// Policy packs of coding agents (TAS-100). Publishing and rolling back
+	// change what runs on developers' machines, so they need publish.
 	v1.GET("/policy-packs", authz.Read("policy-packs"), a.listPolicyPacks)
 	v1.POST("/policy-packs", authz.Write("policy-packs"), a.createPolicyPack)
 	v1.POST("/policy-packs/validate", authz.Read("policy-packs"), a.validatePolicy)
@@ -1229,8 +1228,8 @@ func (a *API) setupRoutes() error {
 	v1.POST("/policy-packs/:id/versions", authz.Publish("policy-packs"), a.publishPolicyPackVersion)
 	v1.POST("/policy-packs/:id/rollback", authz.Publish("policy-packs"), a.rollbackPolicyPack)
 	v1.GET("/policy-assignments", authz.Read("policy-packs"), a.listPolicyAssignments)
-	v1.PUT("/policy-assignments", authz.Publish("policy-packs"), a.assignPolicyPack)
-	v1.DELETE("/policy-assignments/:id", authz.Publish("policy-packs"), a.removePolicyAssignment)
+	v1.PUT("/policy-assignments", policyAssignPermission, a.assignPolicyPack)
+	v1.DELETE("/policy-assignments/:id", policyAssignPermission, a.removePolicyAssignment)
 
 	ta := a.requireTokenAuth
 	v1.GET("/token-auth/issuer-options", authz.AnyAdmin, ta, a.listTokenIssuerOptions)

@@ -19,6 +19,10 @@ import (
 // published versions, and what they are assigned to. Both editions have it;
 // the Community Edition refuses policies that lock settings.
 
+// policyAssignPermission is what assigning a pack or removing an assignment
+// takes, on /policy-assignments and on /sign-in-clients alike.
+const policyAssignPermission = authz.FullAdmin
+
 // PolicyPackCreateInput creates a pack. The id is fixed afterwards.
 type PolicyPackCreateInput struct {
 	ID          string `json:"id"`

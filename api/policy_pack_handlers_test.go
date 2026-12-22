@@ -144,8 +144,8 @@ func TestPolicyPackAPI_Permissions(t *testing.T) {
 		{"POST", "/policy-packs/x/versions", "publish"},
 		{"POST", "/policy-packs/x/rollback", "publish"},
 		{"GET", "/policy-assignments", "read"},
-		{"PUT", "/policy-assignments", "publish"},
-		{"DELETE", "/policy-assignments/1", "publish"},
+		{"PUT", "/policy-assignments", "assign"},
+		{"DELETE", "/policy-assignments/1", "assign"},
 	} {
 		status := func(u *models.User) int {
 			return apitest.PerformAuthRequest(f.router, r.method, "/api/v1"+r.path, map[string]any{}, u.APIKey).Code
@@ -156,7 +156,8 @@ func TestPolicyPackAPI_Permissions(t *testing.T) {
 		assert.NotEqual(t, http.StatusForbidden, status(f.admin), "%s %s as the administrator", r.method, r.path)
 		// Custom roles grant only in Enterprise.
 		for has, u := range users {
-			allowed := config.IsEnterprise() && (r.needs == "read" || r.needs == has)
+			allowed := config.IsEnterprise() && (r.needs == "read" || r.needs == has ||
+				r.needs == "assign" && string(policyAssignPermission) == "policy-packs:"+has)
 			assert.Equal(t, allowed, status(u) != http.StatusForbidden, "%s %s as %s", r.method, r.path, u.Name)
 		}
 	}

@@ -87,5 +87,14 @@ func TestPolicyPacks_SystemRolesOnlyRead(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, f.do("GET", "/api/v1/sign-in-clients", nil, f.editor).Code)
 
 	assert.Equal(t, http.StatusCreated, f.do("POST", "/api/v1/policy-packs/eng/versions", policy, publisher).Code)
-	assert.Equal(t, http.StatusForbidden, f.do("PUT", "/api/v1"+signIn, map[string]any{"pack_id": "eng", "pack_version": "2"}, publisher).Code)
+	// Both routes that assign follow the same rule.
+	mayAssign := policyAssignPermission == authz.Publish("policy-packs")
+	for path, body := range map[string]any{
+		signIn:                map[string]any{"pack_id": "eng", "pack_version": "2"},
+		"/policy-assignments": map[string]any{"agent_type": "claude_code", "pack_id": "eng"},
+	} {
+		w := f.do("PUT", "/api/v1"+path, body, publisher)
+		assert.Equal(t, mayAssign, w.Code < http.StatusBadRequest, "%s: %d %s", path, w.Code, w.Body.String())
+		assert.Equal(t, !mayAssign, w.Code == http.StatusForbidden, "%s: %d", path, w.Code)
+	}
 }
