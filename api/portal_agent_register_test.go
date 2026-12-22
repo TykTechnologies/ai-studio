@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/proxy"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
@@ -253,6 +255,38 @@ func TestRegisterMyAgent_ResumeDoesNotApprove(t *testing.T) {
 			assert.Equal(t, models.AgentStatusActive, body.Data.AgentStatus)
 		}
 	}
+}
+
+// A portal-registered agent's generated key always waits for an
+// administrator: the gateway refuses it until the key is activated, and
+// accepts it after.
+func TestRegisterMyAgent_KeyRefusedUntilApproved(t *testing.T) {
+	f := newMyAgentsFixture(t)
+	code, reg, raw := f.register(t, f.alice, keyAgent("Waiting"))
+	require.Equal(t, http.StatusCreated, code, raw)
+	require.NotNil(t, reg.Key)
+	assert.True(t, reg.AwaitingApproval)
+
+	// A tool granted, so an accepted key has something to reach.
+	db := f.a.service.DB
+	tool := &models.Tool{Name: "Waiting tool", Slug: "waiting-tool"}
+	require.NoError(t, db.Create(tool).Error)
+	require.NoError(t, db.Model(&models.App{ID: reg.Data.ID}).Association("Tools").Append(tool))
+
+	cv := proxy.NewCredentialValidator(f.a.service, nil)
+	check := func() bool {
+		ok, _ := cv.CheckAPICredential(reg.Key.Secret, "", "", "", tool.Slug, httptest.NewRequest(http.MethodGet, "/", nil))
+		return ok
+	}
+	assert.False(t, check(), "refused before an administrator approves it")
+	for _, verb := range []string{"suspend", "resume"} {
+		code, _, raw := f.setStatus(t, f.alice, reg.Data.ID, verb)
+		require.Equal(t, http.StatusOK, code, raw)
+	}
+	assert.False(t, check(), "the owner's resume is not an approval")
+
+	require.NoError(t, f.a.service.ActivateAppCredential(reg.Data.ID))
+	assert.True(t, check(), "accepted once an administrator activates the key")
 }
 
 func TestRegisterMyAgent_Refusals(t *testing.T) {

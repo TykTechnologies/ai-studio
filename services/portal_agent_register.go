@@ -16,9 +16,9 @@ import (
 // agent identity of their own, or one in a project they lead, with one
 // identity: a key generated for it (shown once) or an identity provider
 // client (an issuer's tenant and client id). Nothing registered here
-// serves before an administrator approves it (approvalRequiredFor), and an
-// identity claim always waits for one, whatever approvalRequiredFor says:
-// a user must never claim a client by naming it.
+// serves before an administrator approves it: a generated key waits as
+// every portal App's key does, and an identity claim waits because a user
+// must never claim a client by naming it. There is no setting to skip it.
 //
 // What waits where:
 //   - a standalone agent with a key: its key is off (as every portal App's
@@ -84,16 +84,6 @@ type PortalAgentRegistered struct {
 	// AwaitingApproval: the agent serves nothing until an administrator
 	// approves it.
 	AwaitingApproval bool
-}
-
-// approvalRequiredFor reports whether a portal-registered agent waits for
-// an administrator before it serves. Always, for now: where the rule comes
-// from (a setting, the project, the token auth approval setting) is still
-// to be decided, and an undecided rule fails closed. An identity claim
-// waits whatever this says.
-func approvalRequiredFor(app *models.App, projectID *uint) bool {
-	_, _ = app, projectID
-	return true
 }
 
 // validate trims and checks a registration.
@@ -227,21 +217,14 @@ func (s *Service) registerStandalonePortalAgent(user *models.User, in PortalAgen
 	if err != nil {
 		return nil, err
 	}
-	// A new App's key is off: an administrator switches it on, unless no
-	// approval is required (a key; an identity claim always waits).
+	// A new App's key is off, and stays off until an administrator
+	// activates it: a generated key always waits for approval.
 	if in.Identity.Kind == PortalAgentIdentityKey {
-		awaiting := approvalRequiredFor(app, nil)
-		if !awaiting {
-			if err := s.ActivateAppCredential(app.ID); err != nil {
-				s.discardPortalAgent(app.ID)
-				return nil, fmt.Errorf("activating the agent's key: %w", err)
-			}
-		}
 		if app, err = s.GetAppByID(app.ID); err != nil {
 			return nil, err
 		}
 		key := app.Credential
-		return &PortalAgentRegistered{App: app, Key: &key, AwaitingApproval: awaiting}, nil
+		return &PortalAgentRegistered{App: app, Key: &key, AwaitingApproval: true}, nil
 	}
 	// An IdP client: inactive and flagged before it holds the binding, so
 	// it is never live while pending, as an auto-provisioned App is.
