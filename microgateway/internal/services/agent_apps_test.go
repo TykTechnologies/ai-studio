@@ -55,11 +55,11 @@ func TestEdgeSync_AgentApps(t *testing.T) {
 // TAS-124: the suspended agent list pushed with the token binding table
 // overrides the snapshot's statuses (a suspension or reactivation within a
 // push, not at the next snapshot) and outlives a snapshot install; without
-// a list (an older control plane) the snapshot's statuses hold.
+// a list (an older control plane) the snapshot's statuses hold, and the
+// last list's suspensions.
 func TestAgentStatusOverlay(t *testing.T) {
 	t.Cleanup(func() {
-		InstallAgentStatus(false, nil)
-		installAgentApps(nil)
+		ForgetAgents()
 	})
 	snapshot := []*pb.AgentAppConfig{
 		{AppId: 10, Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingTokenClient, IssuerId: 1, Value: "bot"}}},
@@ -85,9 +85,10 @@ func TestAgentStatusOverlay(t *testing.T) {
 	assert.False(t, InstalledAgents().Agent(10).Usable())
 	assert.True(t, InstalledAgents().Agent(11).Usable())
 
-	// An older control plane: the snapshot's statuses hold again.
+	// An older control plane: the snapshot's statuses hold again, but its
+	// silence reactivates nobody (v8zi).
 	InstallAgentStatus(false, nil)
-	assert.True(t, InstalledAgents().Agent(10).Usable())
+	assert.False(t, InstalledAgents().Agent(10).Usable())
 	assert.False(t, InstalledAgents().Agent(11).Usable())
 	assert.Empty(t, AgentStatusHash())
 }

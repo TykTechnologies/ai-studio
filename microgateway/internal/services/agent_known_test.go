@@ -41,8 +41,9 @@ func boundAgent(client string) *agentregistry.Agent {
 // .299: the agent Apps pushed with the token binding table are used before
 // the snapshot's, App by App, so an agent is served with its minimum
 // assurance, or refused as suspended, before anybody pushes the
-// configuration; without a list (an older control plane) the snapshot's
-// hold, with the suspended list over them.
+// configuration; when the list is no longer sent (an older control plane) the
+// snapshot's hold, with the suspended list over them, and an agent only the
+// last list has stays one.
 func TestPushedAgentsBeforeTheSnapshots(t *testing.T) {
 	resetAgents(t)
 	installAgentApps([]*pb.AgentAppConfig{
@@ -84,7 +85,7 @@ func TestPushedAgentsBeforeTheSnapshots(t *testing.T) {
 	assert.Empty(t, r.Agent(10).MinAssurance)
 	assert.True(t, r.Agent(11).Usable())
 	assert.False(t, r.Agent(12).Usable())
-	assert.Nil(t, r.Agent(20))
+	assert.NotNil(t, r.Agent(20), "an agent only the last list has stays one")
 	assert.EqualValues(t, 10, boundAgent("moved").AppID)
 	assert.Empty(t, AgentsHash())
 }
@@ -127,6 +128,7 @@ func restartEdge(t *testing.T, db *gorm.DB) *TokenBindingStore {
 	ForgetAgents()
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	return store
 }
 

@@ -22,6 +22,7 @@ import (
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
@@ -102,12 +103,15 @@ func TestAgentAppsBeforeAPush(t *testing.T) {
 		assert.Contains(t, body, "agent_suspended", name)
 	}
 
-	// The edge restarts without its control plane: the lists are gone, the
+	// The edge restarts without its control plane, and never stored the
+	// lists (it has no snapshot store here): they are gone, the
 	// stored snapshot (which lists no agents) is applied again, and the
 	// store is opened again.
 	push(models.AgentStatusActive, "")
-	require.NoError(t, edge.store.ApplyAgents(false, nil))
-	require.NoError(t, services.NewEdgeSyncService(edge.db, "").SyncConfiguration(edge.snapshot))
+	services.ForgetAgents()
+	snapshot := proto.Clone(edge.snapshot).(*pb.ConfigurationSnapshot)
+	snapshot.Version = "restarted" // a process applies a snapshot once
+	require.NoError(t, services.NewEdgeSyncService(edge.db, "").SyncConfiguration(snapshot))
 	_, err := services.NewTokenBindingStore(edge.db)
 	require.NoError(t, err)
 	for name, credential := range credentials {

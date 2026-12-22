@@ -1,6 +1,7 @@
 package services
 
 import (
+	"errors"
 	"fmt"
 	"sync"
 
@@ -41,6 +42,8 @@ type TokenBindingStore struct {
 	// binding arrives. Both under mu.
 	agentApps      map[uint32]bool
 	resolvedAgents map[uint32]bool
+	// lists stores the agent lists (agentState).
+	lists *hubLists
 }
 
 // NewTokenBindingStore loads the stored table.
@@ -69,8 +72,13 @@ func NewTokenBindingStore(db *gorm.DB) (*TokenBindingStore, error) {
 		known = append(known, id)
 	}
 	noteKnownAgents(true, known...)
-	return &TokenBindingStore{db: db, table: t, hash: t.Hash(), users: users, agentApps: agents}, nil
+	lists := newHubLists(db)
+	restoreAgents(lists)
+	return &TokenBindingStore{db: db, table: t, hash: t.Hash(), users: users, agentApps: agents, lists: lists}, nil
 }
+
+// Close stops the store's background writes.
+func (s *TokenBindingStore) Close() { s.lists.close() }
 
 // AgentApp reports whether the App is known to be an agent from the
 // binding table or a resolved client.
@@ -109,24 +117,24 @@ func (s *TokenBindingStore) Version() uint64 {
 // ApplyAgentStatus holds the suspended agent Apps sent with a table
 // (grpc.AgentStatusSink, TAS-124): the edge's agent registry, which is
 // process-wide (InstallAgentStatus).
-func (s *TokenBindingStore) ApplyAgentStatus(set bool, suspended []uint32) {
-	InstallAgentStatus(set, suspended)
+func (s *TokenBindingStore) ApplyAgentStatus(set bool, suspended []uint32) error {
+	return InstallAgentStatus(set, suspended)
 }
 
-// ApplyAgents holds the agent Apps sent with a table (grpc.AgentsSink), and
-// stores which Apps are agents (not the entries, agentState). They are used
-// even when that cannot be stored, and the error returned.
+// ApplyAgents holds and stores the agent Apps sent with a table
+// (grpc.AgentsSink), and which stored Apps are agents. They are used even
+// when they cannot be stored, and the error returned.
 func (s *TokenBindingStore) ApplyAgents(set bool, agents []*pb.AgentAppConfig) error {
-	installPushedAgents(set, agents)
+	err := installPushedAgents(set, agents)
 	if !set {
-		return nil
+		return err
 	}
 	s.applyMu.Lock()
 	defer s.applyMu.Unlock()
-	if err := database.NoteWrite(database.WriteConfiguration, storeAgentAppFlags(s.db)); err != nil {
-		return fmt.Errorf("store which Apps are agents: %w", err)
+	if ferr := database.NoteWrite(database.WriteConfiguration, storeAgentAppFlags(s.db)); ferr != nil {
+		err = errors.Join(err, fmt.Errorf("store which Apps are agents: %w", ferr))
 	}
-	return nil
+	return err
 }
 
 // AgentsHash is the hash of the agent Apps held.

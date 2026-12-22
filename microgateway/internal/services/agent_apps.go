@@ -1,10 +1,14 @@
 package services
 
 import (
+	"errors"
 	"maps"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
+
+	"github.com/rs/zerolog/log"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -37,21 +41,36 @@ var installedAgents atomic.Pointer[agentregistry.Registry]
 // pushes. An older control plane pushes only which agents are suspended
 // (suspended, statusSet), which overrides the snapshot's statuses.
 //
-// These lists are in memory: an edge restarted without its control plane
-// has the stored snapshot only. known, which is stored (apps.agent, and
-// with the token bindings), then tells it which Apps are agents all the
-// same: one without an entry is refused as Unresolved, never served as an
-// ordinary App.
+// The lists are stored too (lists), so an edge restarted without its
+// control plane goes by the last ones it received, over its stored
+// snapshot. When they cannot be read (unchecked), agent Apps and tokens with
+// an actor are refused as Unresolved until the control plane sends one.
+// known, which is stored with the Apps (apps.agent) and the token bindings,
+// tells which Apps are agents all the same: one without an entry is refused
+// as Unresolved, never served as an ordinary App.
+//
+// A control plane that does not send a list (an older one; one that has the
+// namespace unlicensed) clears nothing: see installPushedAgents and
+// InstallAgentStatus.
 var agentState struct {
+	// applyMu is held over a change to the pushed or suspended list and its
+	// write, taken before mu, which is never held over a write: noteSentAgents
+	// takes it inside a transaction.
+	applyMu    sync.Mutex
 	mu         sync.Mutex
 	pushed     map[uint32]*pb.AgentAppConfig
-	pushedHash string // tokenbinding.AgentsHash of pushed; "" when none is held
+	pushedHash string // tokenbinding.AgentsHash of pushed; "" when the control plane sent none
+	// pushedHeld: the control plane does not send the list any more, and
+	// pushed is the last one it sent.
+	pushedHeld bool
 	sent       map[uint32]*pb.AgentAppConfig
 	snapshot   []*pb.AgentAppConfig
 	statusSet  bool
 	suspended  map[uint32]bool
 	statusHash string // tokenbinding.AgentStatusHash of the list; "" when none is held
 	known      map[uint32]bool
+	unchecked  bool
+	lists      *hubLists
 }
 
 // installAgentApps holds a snapshot's agent Apps.
@@ -64,24 +83,175 @@ func installAgentApps(cfgs []*pb.AgentAppConfig) {
 
 // installPushedAgents holds the agent Apps a token binding table lists
 // (TokenBindingTable.agents): every agent this edge may serve, so an App it
-// does not list is no agent (unless it was sent since). set false (a full
-// table from an older control plane) drops the list.
-func installPushedAgents(set bool, cfgs []*pb.AgentAppConfig) {
+// does not list is no agent (unless it was sent since). The list is stored
+// first; the error is that of the write, and the list is used all the same.
+//
+// set false (a full table without the list) keeps the last one: the
+// snapshot's entries are used before its entries, but an agent only it has
+// stays one, and one it has suspended stays so, until the control plane
+// says which are (InstallAgentStatus).
+func installPushedAgents(set bool, cfgs []*pb.AgentAppConfig) error {
+	st := &agentState
+	st.applyMu.Lock()
+	defer st.applyMu.Unlock()
+	if !set {
+		st.mu.Lock()
+		st.pushedHeld, st.pushedHash = st.pushed != nil, ""
+		follow := st.pushedHeld && st.statusSet
+		suspended := st.suspended
+		rebuildAgentsLocked()
+		st.mu.Unlock()
+		if follow {
+			return followStatus(suspended)
+		}
+		return nil
+	}
+	err := agentLists().put(hubListAgents, &pb.TokenBindingTable{Agents: cfgs, AgentsSet: true})
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	holdPushedLocked(cfgs)
+	st.unchecked = false
+	rebuildAgentsLocked()
+	return err
+}
+
+// holdPushedLocked makes cfgs the pushed list.
+func holdPushedLocked(cfgs []*pb.AgentAppConfig) {
+	st := &agentState
+	st.pushed, st.pushedHash, st.pushedHeld = make(map[uint32]*pb.AgentAppConfig, len(cfgs)), tokenbinding.AgentsHash(cfgs), false
+	st.known = make(map[uint32]bool, len(cfgs))
+	listed := false
+	for _, c := range cfgs {
+		if c == nil {
+			continue
+		}
+		st.pushed[c.AppId], st.known[c.AppId] = c, true
+		if st.sent[c.AppId] != nil {
+			delete(st.sent, c.AppId)
+			listed = true
+		}
+	}
+	for id := range st.sent {
+		st.known[id] = true
+	}
+	if listed {
+		storeSentLocked()
+	}
+}
+
+// agentLists is where the lists are stored.
+func agentLists() *hubLists {
 	agentState.mu.Lock()
 	defer agentState.mu.Unlock()
-	agentState.pushed, agentState.pushedHash = nil, ""
-	if set {
-		agentState.pushed, agentState.pushedHash = make(map[uint32]*pb.AgentAppConfig, len(cfgs)), tokenbinding.AgentsHash(cfgs)
-		agentState.known = make(map[uint32]bool, len(cfgs))
-		for _, c := range cfgs {
-			if c != nil {
-				agentState.pushed[c.AppId], agentState.known[c.AppId] = c, true
-				delete(agentState.sent, c.AppId)
-			}
+	return agentState.lists
+}
+
+// followStatus gives the entries of a pushed list that is no longer sent the
+// statuses of the suspended list, which is, stored before they are used.
+// Under applyMu.
+func followStatus(suspended map[uint32]bool) error {
+	st := &agentState
+	st.mu.Lock()
+	next, changed := withStatuses(st.pushed, suspended)
+	st.mu.Unlock()
+	if !changed {
+		return nil
+	}
+	err := agentLists().put(hubListAgents, &pb.TokenBindingTable{Agents: sortedAgents(next), AgentsSet: true})
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.pushed = next
+	rebuildAgentsLocked()
+	return err
+}
+
+// withStatuses is agents with the statuses of a suspended list (statusFrom),
+// and whether any changed. agents and its entries are left as they are.
+func withStatuses(agents map[uint32]*pb.AgentAppConfig, suspended map[uint32]bool) (map[uint32]*pb.AgentAppConfig, bool) {
+	next, changed := maps.Clone(agents), false
+	for id, c := range agents {
+		if status := statusFrom(c.Status, suspended[id], true); status != c.Status {
+			c = proto.Clone(c).(*pb.AgentAppConfig)
+			c.Status = status
+			next[id], changed = c, true
 		}
-		for id := range agentState.sent {
-			agentState.known[id] = true
+	}
+	return next, changed
+}
+
+// statusFrom is an entry's status when the suspended list has its App
+// (suspended; a revoked agent stays revoked) or, mayReactivate, does not.
+func statusFrom(status string, suspended, mayReactivate bool) string {
+	switch {
+	case suspended && status == models.AgentStatusActive:
+		return models.AgentStatusSuspended
+	case !suspended && mayReactivate:
+		return models.AgentStatusActive
+	}
+	return status
+}
+
+func sortedAgents(m map[uint32]*pb.AgentAppConfig) []*pb.AgentAppConfig {
+	out := make([]*pb.AgentAppConfig, 0, len(m))
+	for _, id := range slices.Sorted(maps.Keys(m)) {
+		out = append(out, m[id])
+	}
+	return out
+}
+
+// storeSentLocked stores the entries sent with an App, in the background:
+// noteSentAgents may run inside the transaction that stores the Apps, which
+// stores that they are agents.
+func storeSentLocked() {
+	agentState.lists.putLater(hubListSentAgents, &pb.TokenBindingTable{Agents: sortedAgents(agentState.sent), AgentsSet: true})
+}
+
+// restoreAgents starts from the lists stored in lists, which takes the
+// later ones.
+func restoreAgents(lists *hubLists) {
+	agentState.applyMu.Lock()
+	defer agentState.applyMu.Unlock()
+	agentState.mu.Lock()
+	defer agentState.mu.Unlock()
+	st := &agentState
+	st.lists, st.unchecked = lists, false
+	read := func(kind string) *pb.TokenBindingTable {
+		msg := &pb.TokenBindingTable{}
+		found, err := lists.load(kind, msg)
+		switch {
+		case err != nil:
+			// An App sent on request is known as an agent by its row.
+			st.unchecked = st.unchecked || kind != hubListSentAgents
+			log.Error().Err(err).Msg("Agent Apps, and tokens with an actor, are refused with 503 until the control plane sends its agents")
+		case found:
+			return msg
 		}
+		return nil
+	}
+	known := st.known
+	if msg := read(hubListSentAgents); msg != nil {
+		st.sent = make(map[uint32]*pb.AgentAppConfig, len(msg.Agents))
+		for _, c := range msg.Agents {
+			st.sent[c.AppId] = c
+		}
+	}
+	if msg := read(hubListAgents); msg != nil {
+		holdPushedLocked(msg.Agents)
+	}
+	if msg := read(hubListSuspendedAgents); msg != nil {
+		// Only its suspensions: the snapshot, or the agents list, which is
+		// stored after it, may be the newer.
+		st.suspended = make(map[uint32]bool, len(msg.SuspendedAgentApps))
+		for _, id := range msg.SuspendedAgentApps {
+			st.suspended[id] = true
+		}
+	}
+	if st.known == nil {
+		st.known = map[uint32]bool{}
+	}
+	maps.Copy(st.known, known)
+	for id := range st.sent {
+		st.known[id] = true
 	}
 	rebuildAgentsLocked()
 }
@@ -101,7 +271,8 @@ func noteSentAgents(apps ...*pb.AppConfig) {
 	defer agentState.mu.Unlock()
 	changed := false
 	for _, app := range apps {
-		if app == nil || app.Agent == nil || agentState.pushed[app.Id] != nil {
+		if app == nil || app.Agent == nil || agentState.pushed[app.Id] != nil && !agentState.pushedHeld ||
+			proto.Equal(agentState.sent[app.Id], app.Agent) {
 			continue
 		}
 		if agentState.sent == nil {
@@ -114,6 +285,7 @@ func noteSentAgents(apps ...*pb.AppConfig) {
 		changed = true
 	}
 	if changed {
+		storeSentLocked()
 		rebuildAgentsLocked()
 	}
 }
@@ -196,31 +368,47 @@ func setAgentAppFlags(tx *gorm.DB, ids []uint32, agent bool) error {
 // InstallAgentStatus holds the suspended agent Apps the control plane sent
 // with a token binding table (TokenBindingTable.suspended_agent_apps): an
 // agent App listed is refused with agent_suspended, and one not listed is
-// served, whatever the snapshot says. set false (a full table from an
-// older control plane) drops the list: the snapshot's statuses hold again.
-func InstallAgentStatus(set bool, suspended []uint32) {
-	agentState.mu.Lock()
-	defer agentState.mu.Unlock()
-	agentState.statusSet = set
-	agentState.suspended, agentState.statusHash = nil, ""
-	if set {
-		agentState.suspended = make(map[uint32]bool, len(suspended))
-		for _, id := range suspended {
-			agentState.suspended[id] = true
-		}
-		agentState.statusHash = tokenbinding.AgentStatusHash(suspended)
+// served, whatever the snapshot says. The list is stored first; the error is
+// that of the write, and the list is used all the same. set false (a full
+// table from an older control plane) keeps the suspensions of the last
+// list, and the snapshot's statuses hold for the other agents.
+func InstallAgentStatus(set bool, suspended []uint32) error {
+	st := &agentState
+	st.applyMu.Lock()
+	defer st.applyMu.Unlock()
+	if !set {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		st.statusSet, st.statusHash = false, ""
+		rebuildAgentsLocked()
+		return nil
 	}
+	err := agentLists().put(hubListSuspendedAgents, &pb.TokenBindingTable{SuspendedAgentApps: suspended, AgentStatusSet: true})
+	listed := make(map[uint32]bool, len(suspended))
+	for _, id := range suspended {
+		listed[id] = true
+	}
+	st.mu.Lock()
+	st.statusSet, st.suspended, st.statusHash, st.unchecked = true, listed, tokenbinding.AgentStatusHash(suspended), false
+	held := st.pushedHeld
 	rebuildAgentsLocked()
+	st.mu.Unlock()
+	if held {
+		err = errors.Join(err, followStatus(listed))
+	}
+	return err
 }
 
 // ForgetAgents drops every agent held in memory, as the end of the process
 // does. For tests, whose processes serve as several edges.
 func ForgetAgents() {
 	st := &agentState
+	st.applyMu.Lock()
+	defer st.applyMu.Unlock()
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	st.pushed, st.pushedHash, st.sent, st.snapshot = nil, "", nil, nil
-	st.statusSet, st.suspended, st.statusHash, st.known = false, nil, "", nil
+	st.pushed, st.pushedHash, st.pushedHeld, st.sent, st.snapshot = nil, "", false, nil, nil
+	st.statusSet, st.suspended, st.statusHash, st.known, st.unchecked, st.lists = false, nil, "", nil, false, nil
 	rebuildAgentsLocked()
 }
 
@@ -243,7 +431,11 @@ func rebuildAgentsLocked() {
 	}
 	claimed := map[binding]bool{}
 	key := func(b *pb.AgentBindingConfig) binding { return binding{b.Kind, b.TenantId, b.Value, b.IssuerId} }
-	for id, c := range st.pushed {
+	pushed := st.pushed
+	if st.pushedHeld {
+		pushed = nil // after the others, below
+	}
+	for id, c := range pushed {
 		if st.suspended[id] && c.Status == models.AgentStatusActive {
 			// The suspended list is newer when it came without the agents
 			// (to a namespace no longer licensed). It suspends a pushed
@@ -262,16 +454,12 @@ func rebuildAgentsLocked() {
 	// An entry that is not pushed: with the suspended list's status, and
 	// without the bindings a pushed agent has (one moved between agents).
 	add := func(c *pb.AgentAppConfig, bindings []*pb.AgentBindingConfig, mayReactivate bool) {
-		status := c.Status
-		if st.statusSet && st.suspended[c.AppId] != (status != models.AgentStatusActive) {
-			if st.suspended[c.AppId] {
-				status = models.AgentStatusSuspended
-			} else if mayReactivate {
-				status = models.AgentStatusActive
-			}
+		suspended := st.suspended[c.AppId]
+		if p := st.pushed[c.AppId]; p != nil && !st.statusSet && p.Status != models.AgentStatusActive {
+			suspended = true // the last list's, and nobody has said otherwise
 		}
 		listed[c.AppId] = true
-		e := &pb.AgentAppConfig{AppId: c.AppId, AgentType: c.AgentType, Status: status, MinAssurance: c.MinAssurance, Name: c.Name}
+		e := &pb.AgentAppConfig{AppId: c.AppId, AgentType: c.AgentType, Status: statusFrom(c.Status, suspended, st.statusSet && mayReactivate), MinAssurance: c.MinAssurance, Name: c.Name}
 		for _, b := range bindings {
 			if b != nil && !claimed[key(b)] {
 				e.Bindings = append(e.Bindings, b)
@@ -297,7 +485,34 @@ func rebuildAgentsLocked() {
 			add(c, c.Bindings, true)
 		}
 	}
-	installedAgents.Store(agentregistry.NewKnowing(out, st.known))
+	if st.pushedHeld {
+		// Last: what the entries above do not have. An agent only the last
+		// list has, and the bindings it adds to one the snapshot has.
+		byID := make(map[uint32]*pb.AgentAppConfig, len(out))
+		for _, c := range out {
+			byID[c.AppId] = c
+			for _, b := range c.Bindings {
+				claimed[key(b)] = true
+			}
+		}
+		for _, c := range sortedAgents(st.pushed) {
+			have := byID[c.AppId]
+			if have == nil {
+				add(c, c.Bindings, true)
+				continue
+			}
+			for _, b := range c.Bindings {
+				if b != nil && !claimed[key(b)] {
+					have.Bindings = append(have.Bindings, b)
+				}
+			}
+		}
+	}
+	build := agentregistry.NewKnowing
+	if st.unchecked {
+		build = agentregistry.NewUnchecked
+	}
+	installedAgents.Store(build(out, st.known))
 }
 
 // storeAgentAppsActive undoes, for the edge's own store, the hub's

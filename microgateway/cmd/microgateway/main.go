@@ -155,10 +155,15 @@ func main() {
 		// The token binding table (TAS-51): loaded from the database, so it
 		// is used before the control plane answers, and set before the
 		// stream opens, so the full table sent on it is applied.
+		// The control plane's lists are stored encrypted, as its snapshot
+		// is. A key they cannot be stored with is left for the service
+		// container to report.
+		_ = services.PersistAppliedSnapshots(db, cfg.Security.EncryptionKey)
 		tokenBindings, err = services.NewTokenBindingStore(db)
 		if err != nil {
 			log.Fatal().Err(err).Msg("Failed to load the token binding table")
 		}
+		defer tokenBindings.Close()
 		edgeClient.SetTokenBindings(tokenBindings)
 		lastKnownGood = mustStartEdgeClient(edgeClient, db)
 		if lastKnownGood == nil {
