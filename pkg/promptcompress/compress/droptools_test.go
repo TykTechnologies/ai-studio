@@ -133,24 +133,37 @@ func TestDropToolsInCompress(t *testing.T) {
 // and the tools array is the same every turn.
 func TestDropToolsCacheStable(t *testing.T) {
 	p := config.DefaultPolicy()
-	p.DropTools = []string{"deploy_*"}
+	p.DropTools, p.MinUnitTokens = []string{"deploy_*"}, 0
 	c := New(Options{})
 	tools := `[` + toolSpec("openai", "read_file") + `,` + toolSpec("openai", "deploy_prod") + `]`
 	var msgs []string
 	var prevTools string
+	var prev []json.RawMessage
 	for turn := 0; turn < 6; turn++ {
 		msgs = append(msgs, fmt.Sprintf(`{"role":"user","content":"turn %d"}`, turn),
 			fmt.Sprintf(`{"role":"assistant","tool_calls":[{"id":"c%d","type":"function","function":{"name":"read_file","arguments":"{}"}}]}`, turn),
 			fmt.Sprintf(`{"role":"tool","tool_call_id":"c%d","content":"%s"}`, turn, strings.Repeat(`line   \n\n`, 100)))
 		body := `{"model":"gpt-4o","messages":[` + strings.Join(msgs, ",") + `],"tools":` + tools + `}`
 		out, rep := c.Compress(Input{Format: "openai", Body: []byte(body), Policy: p})
-		if rep.Outcome != OutcomeCompressed {
-			t.Fatalf("turn %d: %s %s", turn, rep.Outcome, rep.Reason)
+		if rep.Outcome != OutcomeCompressed || rep.UnitsCompressed != turn+1 {
+			t.Fatalf("turn %d: %s %s, %d units", turn, rep.Outcome, rep.Reason, rep.UnitsCompressed)
 		}
 		var b struct {
-			Tools json.RawMessage `json:"tools"`
+			Messages []json.RawMessage `json:"messages"`
+			Tools    json.RawMessage   `json:"tools"`
 		}
-		_ = json.Unmarshal(out, &b)
+		if err := json.Unmarshal(out, &b); err != nil {
+			t.Fatalf("turn %d: %v", turn, err)
+		}
+		if len(b.Messages) != len(msgs) || len(b.Tools) == 0 || strings.Contains(string(b.Tools), "deploy_prod") {
+			t.Fatalf("turn %d: %d messages, tools %s", turn, len(b.Messages), b.Tools)
+		}
+		for i, m := range prev {
+			if string(b.Messages[i]) != string(m) {
+				t.Fatalf("turn %d: message %d changed", turn, i)
+			}
+		}
+		prev = b.Messages
 		if prevTools != "" && string(b.Tools) != prevTools {
 			t.Fatalf("turn %d: the tools changed", turn)
 		}

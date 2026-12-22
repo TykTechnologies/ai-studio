@@ -15,8 +15,9 @@ import (
 func TestCompressAllocationIsBounded(t *testing.T) {
 	if raceEnabled {
 		// The race detector defeats sync.Pool (regexp's machines among
-		// them), so allocations under it say nothing about production; CI
-		// runs this test again without it
+		// them), so allocations under it say nothing about production. The
+		// CI Gate tests run only with it: this runs in "go test" without
+		// -race and in the claude-review-tests workflow
 		t.Skip("allocation bounds need a build without -race")
 	}
 	// Load the tokenizer once: its tables are process-wide, not per call
