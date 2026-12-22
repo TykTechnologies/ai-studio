@@ -1,0 +1,155 @@
+package models_test
+
+import (
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+func TestDiscoveredAgentTypeID(t *testing.T) {
+	assert.Equal(t, "acme_agent_x", models.DiscoveredAgentTypeID("Acme-Agent.x"))
+	assert.Equal(t, strings.Repeat("a", 64), models.DiscoveredAgentTypeID(strings.Repeat("a", 100)))
+}
+
+func sighting(name, version string, n int64, at time.Time) models.AgentTypeSighting {
+	return models.AgentTypeSighting{ID: models.DiscoveredAgentTypeID(name), Name: name, Version: version, Requests: n, FirstSeen: at, LastSeen: at}
+}
+
+func discovered(t *testing.T, db *gorm.DB) int64 {
+	t.Helper()
+	var n int64
+	require.NoError(t, db.Model(&models.CatalogAgentType{}).Where("status = ?", models.AgentTypeStatusDiscovered).Count(&n).Error)
+	return n
+}
+
+func TestRecordAgentTypeSightings_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		require.NoError(t, models.EnsureAgentTypes(db))
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		get := func(id string) (r models.CatalogAgentType) {
+			t.Helper()
+			require.NoError(t, db.Where("id = ?", id).Take(&r).Error)
+			return r
+		}
+		record := func(s ...models.AgentTypeSighting) {
+			t.Helper()
+			notListed, unrecorded, err := models.RecordAgentTypeSightings(db, s, now)
+			require.NoError(t, err)
+			assert.Empty(t, notListed)
+			assert.Empty(t, unrecorded)
+		}
+		before := get(models.AgentTypeCodex)
+		known := func(id, v string, n int64, at time.Time) models.AgentTypeSighting {
+			return models.AgentTypeSighting{ID: id, Known: true, Version: v, Requests: n, FirstSeen: at, LastSeen: at}
+		}
+		record(known(models.AgentTypeCodex, "0.179.0", 3, now), known("gone", "1.0", 1, now), sighting("acme-agent", "1.2.0", 2, now))
+		// Late records move first_seen_at back, never last_seen_at.
+		record(known(models.AgentTypeCodex, "0.200.0", 1, now.Add(-time.Hour)), sighting("acme-agent", "", 5, now.Add(time.Minute)))
+
+		codex := get(models.AgentTypeCodex)
+		assert.EqualValues(t, 4, codex.RequestCount)
+		assert.Equal(t, "0.179.0", codex.LastSeenVersion, "the latest call, not the highest version")
+		assert.WithinDuration(t, now.Add(-time.Hour), *codex.FirstSeenAt, time.Millisecond)
+		assert.WithinDuration(t, now, *codex.LastSeenAt, time.Millisecond)
+		assert.True(t, before.UpdatedAt.Equal(codex.UpdatedAt), "updated_at is when an admin changed it")
+
+		acme := get("acme_agent")
+		assert.Equal(t, models.AgentTypeStatusDiscovered, acme.Status)
+		assert.Equal(t, "acme-agent", acme.Name)
+		assert.EqualValues(t, 7, acme.RequestCount)
+		assert.Equal(t, "1.2.0", acme.LastSeenVersion)
+		assert.EqualValues(t, 1, discovered(t, db), "an id only a verified or detected source gives is not discovered")
+
+		// A header name that maps to a listed type is no sighting of it.
+		record(sighting("claude-code", "9.9.9", 4, now))
+		assert.Zero(t, get(models.AgentTypeClaudeCode).RequestCount)
+	})
+}
+
+func TestRecordAgentTypeSightings_Limit_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		require.NoError(t, models.EnsureAgentTypes(db))
+		now := time.Now().UTC()
+		old := now.Add(-models.DiscoveredAgentTypeRetention - time.Hour)
+		// Old built-in and custom types never make room.
+		require.NoError(t, db.Model(&models.CatalogAgentType{}).Where("1 = 1").Update("last_seen_at", old).Error)
+		require.NoError(t, db.Create(&models.CatalogAgentType{ID: "mine", Kind: models.AgentTypeKindCodingAgent, Name: "Mine", Status: models.AgentTypeStatusCustom, LastSeenAt: &old}).Error)
+
+		var fill []models.AgentTypeSighting
+		for i := range models.MaxDiscoveredAgentTypes {
+			at := now
+			if i < 3 {
+				at = old.Add(time.Duration(i) * time.Minute)
+			}
+			fill = append(fill, sighting(fmt.Sprintf("agent-%03d", i), "1.0", 1, at))
+		}
+		notListed, _, err := models.RecordAgentTypeSightings(db, fill, now)
+		require.NoError(t, err)
+		require.Empty(t, notListed)
+		require.NoError(t, db.Create(&models.AgentPolicyAssignment{AgentType: "agent_000", PackID: "p", PackVersion: "1"}).Error)
+
+		// Two stale ones may go; the one with a policy pack stays.
+		notListed, _, err = models.RecordAgentTypeSightings(db, []models.AgentTypeSighting{
+			sighting("new-c", "", 1, now), sighting("new-a", "", 1, now), sighting("new-b", "", 1, now)}, now)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"new_c"}, notListed)
+		assert.EqualValues(t, models.MaxDiscoveredAgentTypes, discovered(t, db))
+		var ids []string
+		require.NoError(t, db.Model(&models.CatalogAgentType{}).Where("id IN ?", []string{"agent_000", "agent_001", "agent_002", "agent_003", "new_a", "new_b", "new_c", "mine", "codex"}).Order("id").Pluck("id", &ids).Error)
+		assert.Equal(t, []string{"agent_000", "agent_003", "codex", "mine", "new_a", "new_b"}, ids)
+
+		// A listed one is still counted while the list is full.
+		_, _, err = models.RecordAgentTypeSightings(db, []models.AgentTypeSighting{sighting("agent-003", "", 1, now)}, now)
+		require.NoError(t, err)
+		var n int64
+		require.NoError(t, db.Model(&models.CatalogAgentType{}).Where("id = ?", "agent_003").Pluck("request_count", &n).Error)
+		assert.EqualValues(t, 2, n)
+	})
+}
+
+// Replicas that see the same and different new names at once keep the limit
+// and lose no count.
+func TestRecordAgentTypeSightings_Concurrent_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		if e != pgtest.Postgres {
+			t.Skip("SQLite has one writer")
+		}
+		now := time.Now().UTC()
+		var wg sync.WaitGroup
+		for w := range 6 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				s := []models.AgentTypeSighting{sighting("shared", "", 1, now)}
+				for i := range 50 {
+					s = append(s, sighting(fmt.Sprintf("w%d-%d", w, i), "", 1, now))
+				}
+				_, _, err := models.RecordAgentTypeSightings(db, s, now)
+				assert.NoError(t, err)
+			}()
+		}
+		wg.Wait()
+		assert.EqualValues(t, models.MaxDiscoveredAgentTypes, discovered(t, db))
+		var n int64
+		require.NoError(t, db.Model(&models.CatalogAgentType{}).Where("id = ?", "shared").Pluck("request_count", &n).Error)
+		assert.EqualValues(t, 6, n)
+	})
+}
+
+func TestRecordAgentTypeSightings_ReturnsWhatFailed(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	require.NoError(t, db.Migrator().DropTable(&models.CatalogAgentType{}))
+	in := []models.AgentTypeSighting{sighting("a", "", 1, time.Now())}
+	_, unrecorded, err := models.RecordAgentTypeSightings(db, in, time.Now())
+	require.Error(t, err)
+	assert.Equal(t, in, unrecorded)
+}

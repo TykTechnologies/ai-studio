@@ -1,6 +1,7 @@
 package agentident
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -159,6 +160,20 @@ func ParseClient(s string) (c Client, ok bool) {
 		return Client{}, false
 	}
 	return Client{Product: name, Version: version}, true
+}
+
+type clientKey struct{}
+
+// WithClient returns ctx carrying an unrecognised client.
+func WithClient(ctx context.Context, c Client) context.Context {
+	return context.WithValue(ctx, clientKey{}, c)
+}
+
+// ClientFrom returns the request's unrecognised client; ok is false when
+// there is none, as for every recognised agent.
+func ClientFrom(ctx context.Context) (c Client, ok bool) {
+	c, ok = ctx.Value(clientKey{}).(Client)
+	return c, ok
 }
 
 // product is the first product in the User-Agent, in lower case, and its

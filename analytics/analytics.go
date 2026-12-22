@@ -96,6 +96,9 @@ func stampAgentCall(ctx context.Context, rec *models.LLMChatRecord) {
 	if p := id.ManagedPolicy; p != nil && p.ID != "" {
 		rec.ManagedPolicyChecksum = models.BoundPolicyChecksum(p.Checksum)
 	}
+	if client, ok := agentident.ClientFrom(ctx); ok && (id.AgentType == nil || id.AgentType.ID == "") {
+		rec.Client = client.String()
+	}
 	call := agentident.CallFrom(ctx)
 	if id.SessionID != "" {
 		rec.SessionBinding = models.WorkUnitAsserted // X-Tyk-Session-Id

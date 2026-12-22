@@ -109,6 +109,7 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 	}
 
 	h.teams.stampBatch(b.ChatRecords)
+	h.agentTypes.flag(b.ChatRecords...)
 	h.teams.stampLogs(b.ProxyLogs)
 	markOwnerVisible(b.ComplianceEvents)
 
@@ -170,6 +171,7 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 	if !sessions {
 		h.recordSessions(storedRecords(b.ChatRecords))
 	}
+	h.agentTypes.note(storedRecords(b.ChatRecords)...)
 
 	complianceEventsStored(b.ComplianceEvents)
 	for _, e := range b.ComplianceEvents {

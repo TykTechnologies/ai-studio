@@ -585,6 +585,19 @@ message ConfigurationSnapshot {
   // checksum. Unset when the clock could not be read, and by older control
   // planes.
   google.protobuf.Timestamp read_at = 29;
+
+  // How the custom agent types of the catalog are recognised (TAS-83).
+  // Empty when there are none. Detection is information only. Edges
+  // released before it ignore it and detect the built-in types.
+  repeated CustomAgentTypeConfig custom_agent_types = 30;
+}
+
+// CustomAgentTypeConfig is one custom agent type's detection.
+message CustomAgentTypeConfig {
+  string agent_type = 1;
+  // The User-Agent's product name, or its beginning followed by "*"
+  // (agentident.ParsePattern).
+  string user_agent_pattern = 2;
 }
 
 // AgentAppConfig is an agent App as edges resolve and enforce it.

@@ -34,6 +34,8 @@ type DatabaseHandler struct {
 	recMutex            sync.RWMutex
 	// teams attributes spend records to their team before they are written.
 	teams *teamStamper
+	// agentTypes keeps the agent type catalog up to date from the records.
+	agentTypes *agentTypes
 	ctx                 context.Context
 	cancel              context.CancelFunc
 	// workerDone is closed when the worker has returned.
@@ -95,6 +97,8 @@ func NewDatabaseHandler(ctx context.Context, db *gorm.DB) *DatabaseHandler {
 		ctx:    ctx,
 		cancel: cancel,
 		teams:  newTeamStamper(db),
+
+		agentTypes: newAgentTypes(db),
 	}
 
 	// Initialize and start the handler
@@ -201,6 +205,8 @@ func (h *DatabaseHandler) waitStopped(d time.Duration) {
 
 // startWorker runs the main worker loop for handling database writes
 func (h *DatabaseHandler) startWorker() {
+	seen := time.NewTicker(agentTypesFlush)
+	defer seen.Stop()
 	for {
 		// Stopping wins over buffered records: select picks among ready
 		// cases at random, so without this a stopped handler could go on
@@ -212,6 +218,7 @@ func (h *DatabaseHandler) startWorker() {
 		select {
 		case record := <-h.chatRecordChan:
 			h.teams.stamp(record)
+			h.agentTypes.flag(record)
 			err := h.createRecordWithRetry(func() error {
 				return h.db.Create(record).Error
 			})
@@ -223,6 +230,7 @@ func (h *DatabaseHandler) startWorker() {
 					Msg("Error creating chat record")
 			} else {
 				h.recordSessions([]*models.LLMChatRecord{record})
+				h.agentTypes.note(record)
 				logger.Log.Debug().
 					Str("model", record.Name).
 					Uint("app_id", record.AppID).
@@ -256,6 +264,7 @@ func (h *DatabaseHandler) startWorker() {
 			}
 		case records := <-h.chatRecordBatchChan:
 			h.teams.stampBatch(records)
+			h.agentTypes.flag(records...)
 			startTime := time.Now()
 			err := h.createRecordWithRetry(func() error {
 				return h.db.CreateInBatches(records, 100).Error
@@ -270,6 +279,7 @@ func (h *DatabaseHandler) startWorker() {
 					Msg("Error creating chat record batch")
 			} else {
 				h.recordSessions(records)
+				h.agentTypes.note(records...)
 				logger.Log.Debug().
 					Int("count", len(records)).
 					Int64("processing_time_ms", processingTime.Milliseconds()).
@@ -318,6 +328,8 @@ func (h *DatabaseHandler) startWorker() {
 			}
 		case b := <-h.captureBatchChan:
 			h.writeCaptureBatch(b)
+		case <-seen.C:
+			h.agentTypes.flush(h)
 		case <-h.ctx.Done():
 			h.shutdown()
 			return

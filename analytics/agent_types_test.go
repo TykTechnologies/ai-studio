@@ -1,0 +1,170 @@
+package analytics
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+func agentTypesHandler(t *testing.T) (*DatabaseHandler, *gorm.DB) {
+	t.Helper()
+	was := agentTypesFlush
+	agentTypesFlush = time.Hour // tests flush themselves
+	t.Cleanup(func() { agentTypesFlush = was })
+	db := edgeBatchSQLite(t)
+	require.NoError(t, db.AutoMigrate(&models.CatalogAgentType{}, &models.AgentPolicyAssignment{}, &models.WorkUnit{}))
+	require.NoError(t, models.EnsureAgentTypes(db))
+	return edgeBatchHandler(t, db), db
+}
+
+func agentRecord(id, version string, source authidentity.AgentTypeSource) *models.LLMChatRecord {
+	return &models.LLMChatRecord{Name: "m", TimeStamp: time.Now(),
+		AnalyticsIdentity: models.AnalyticsIdentity{AgentTypeID: id, AgentTypeVersion: version, AgentTypeSource: string(source)}}
+}
+
+func clientRecord(client string) *models.LLMChatRecord {
+	return &models.LLMChatRecord{Name: "m", TimeStamp: time.Now(), AgentCall: models.AgentCall{Client: client}}
+}
+
+func TestAgentTypes_VersionFlag(t *testing.T) {
+	h, db := agentTypesHandler(t)
+	require.NoError(t, db.Model(&models.CatalogAgentType{ID: models.AgentTypeClaudeCode}).
+		Select("min_version", "blocked_versions").
+		Updates(&models.CatalogAgentType{MinVersion: "2.1.100", BlockedVersions: []string{"2.1.200", "2.0.0"}}).Error)
+	const claude, detected = models.AgentTypeClaudeCode, authidentity.AgentTypeDetected
+	for _, tc := range []struct {
+		rec  *models.LLMChatRecord
+		want models.AgentVersionFlag
+	}{
+		{agentRecord(claude, "2.1.99", detected), models.AgentVersionBelowMin},
+		{agentRecord(claude, "2.1.99", authidentity.AgentTypeToken), models.AgentVersionBelowMin},
+		{agentRecord(claude, "2.1.99", authidentity.AgentTypeRegistry), models.AgentVersionBelowMin},
+		{agentRecord(claude, "2.1.100", detected), ""},
+		{agentRecord(claude, "2.1.200", detected), models.AgentVersionBlocked},
+		{agentRecord(claude, "2.0.0", detected), models.AgentVersionBlocked}, // too old as well
+		{agentRecord(claude, "", detected), ""},
+		{agentRecord(claude, "dev", detected), ""},
+		{agentRecord(models.AgentTypeCodex, "0.1.0", detected), ""},
+		{agentRecord("unheard_of", "0.1.0", authidentity.AgentTypeDeclared), ""},
+		{clientRecord("acme/0.1.0"), ""},
+	} {
+		h.agentTypes.flag(tc.rec)
+		assert.Equal(t, tc.want, tc.rec.AgentVersionFlag, "%s %s %s", tc.rec.AgentTypeID, tc.rec.AgentTypeVersion, tc.rec.AgentTypeSource)
+	}
+
+	// Every way in stores the flag.
+	SetHandler(h)
+	t.Cleanup(ResetHandler)
+	h.RecordChatRecord(context.Background(), agentRecord(claude, "2.1.1", detected))
+	h.RecordChatRecordsBatch(context.Background(), []*models.LLMChatRecord{agentRecord(claude, "2.1.2", detected)})
+	b := testEdgeBatch("k1")
+	b.ChatRecords = []*models.LLMChatRecord{agentRecord(claude, "2.1.3", detected)}
+	_, err := h.RecordEdgeBatch(context.Background(), b)
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		var n int64
+		db.Model(&models.LLMChatRecord{}).Where("agent_version_flag = ?", models.AgentVersionBelowMin).Count(&n)
+		return n == 3
+	}, 5*time.Second, 10*time.Millisecond)
+}
+
+func TestAgentTypes_Sightings(t *testing.T) {
+	h, db := agentTypesHandler(t)
+	b := testEdgeBatch("k1")
+	b.ChatRecords = []*models.LLMChatRecord{
+		agentRecord(models.AgentTypeCodex, "0.179.0", authidentity.AgentTypeDetected),
+		agentRecord(models.AgentTypeCodex, "0.179.0", authidentity.AgentTypeToken),
+		agentRecord("acme-cli", "", authidentity.AgentTypeDeclared),
+		agentRecord("internal_bot", "", authidentity.AgentTypeRegistry), // an admin's label
+		clientRecord("acme-cli/1.2.0"),                                  // the same client, not declaring itself
+		clientRecord("other/2.0"),
+		agentRecord(models.AgentTypeOpenCode, "<b>1.0</b>", authidentity.AgentTypeDetected),
+		agentRecord(models.AgentTypeOpenCode, "1.0-"+strings.Repeat("x", 100), authidentity.AgentTypeDetected),
+		clientRecord("Not A Client"),
+		{Name: "m", TimeStamp: time.Now()},
+		{Name: "m", TimeStamp: time.Now().Add(400 * 24 * time.Hour), AgentCall: models.AgentCall{Client: "future/1.0"}},
+	}
+	for range 2 { // a repeated batch counts once
+		_, err := h.RecordEdgeBatch(context.Background(), b)
+		require.NoError(t, err)
+	}
+	h.agentTypes.flush(h)
+	h.agentTypes.flush(h) // nothing left
+
+	var rows []models.CatalogAgentType
+	require.NoError(t, db.Where("request_count > 0").Order("id").Find(&rows).Error)
+	got := map[string]string{}
+	for _, r := range rows {
+		got[r.ID] = fmt.Sprintf("%s %d %s", r.Status, r.RequestCount, r.LastSeenVersion)
+		assert.False(t, r.LastSeenAt.After(time.Now()), "an edge's clock does not count")
+	}
+	assert.Equal(t, map[string]string{"codex": "builtin 2 0.179.0", "opencode": "builtin 2 ", "acme_cli": "discovered 2 1.2.0", "other": "discovered 1 2.0", "future": "discovered 1 1.0"}, got)
+}
+
+// What could not be written is written the next time.
+func TestAgentTypes_FlushFailureKeepsTheCounts(t *testing.T) {
+	h, db := agentTypesHandler(t)
+	h.agentTypes.note(clientRecord("acme/1.0"))
+	require.NoError(t, db.Exec("ALTER TABLE agent_types RENAME TO away").Error)
+	h.agentTypes.flush(h)
+	h.agentTypes.note(clientRecord("acme/1.1"))
+	require.NoError(t, db.Exec("ALTER TABLE away RENAME TO agent_types").Error)
+	h.agentTypes.flush(h)
+	var got models.CatalogAgentType
+	require.NoError(t, db.Where("id = ?", "acme").Take(&got).Error)
+	assert.EqualValues(t, 2, got.RequestCount)
+	assert.Equal(t, "1.1", got.LastSeenVersion)
+}
+
+func TestAgentTypes_PendingIsBounded(t *testing.T) {
+	a := newAgentTypes(nil)
+	for i := range maxPendingAgentTypes + 5 {
+		a.note(clientRecord(fmt.Sprintf("a%d/1.0", i)))
+	}
+	a.note(clientRecord("a0/1.0"))
+	assert.Len(t, a.pending, maxPendingAgentTypes)
+	assert.Equal(t, 5, a.dropped)
+	assert.EqualValues(t, 2, a.pending[agentTypeKey{"a0", false}].Requests)
+}
+
+// The worker writes on its own, with no later record needed.
+func TestAgentTypes_WorkerFlushes(t *testing.T) {
+	was := agentTypesFlush
+	agentTypesFlush = 20 * time.Millisecond
+	t.Cleanup(func() { agentTypesFlush = was })
+	db := edgeBatchSQLite(t)
+	require.NoError(t, db.AutoMigrate(&models.CatalogAgentType{}, &models.AgentPolicyAssignment{}, &models.WorkUnit{}))
+	h := edgeBatchHandler(t, db)
+	t.Cleanup(h.Stop) // before agentTypesFlush is set back
+	h.RecordChatRecord(context.Background(), clientRecord("acme/1.0"))
+	require.Eventually(t, func() bool {
+		var n int64
+		db.Model(&models.CatalogAgentType{}).Where("id = ?", "acme").Count(&n)
+		return n == 1
+	}, 5*time.Second, 10*time.Millisecond)
+}
+
+func TestStampIdentity_Client(t *testing.T) {
+	stamp := func(agentType *authidentity.AgentType) string {
+		id := &authidentity.Identity{IdentityContext: authidentity.IdentityContext{AppID: 1, AgentType: agentType}}
+		ctx := agentident.WithClient(authidentity.With(context.Background(), id), agentident.Client{Product: "acme", Version: "1.0"})
+		rec := &models.LLMChatRecord{}
+		stampIdentity(ctx, &models.ProxyLog{}, rec)
+		if agentType == nil {
+			assert.Empty(t, rec.AgentTypeID, "the client's name is not its agent type")
+		}
+		return rec.Client
+	}
+	assert.Equal(t, "acme/1.0", stamp(nil))
+	assert.Empty(t, stamp(&authidentity.AgentType{ID: "internal_bot", Source: authidentity.AgentTypeRegistry}), "the type is known")
+}
