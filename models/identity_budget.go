@@ -108,7 +108,8 @@ func (r *LLMChatRecord) BudgetIdentity() (userID uint, agentType string) {
 func IdentityBudgetRecords(scope string) (column, where string) {
 	const notJudge = " AND (interaction_type IS NULL OR interaction_type <> '" + string(GuardrailJudgeInteraction) + "')"
 	if scope == IdentityBudgetAgentType {
-		return "agent_type_id", "agent_type_id <> '' AND agent_type_source IN ('registry', 'token')" + notJudge
+		return "agent_type_id", "agent_type_id <> '' AND agent_type_source IN ('" +
+			string(authidentity.AgentTypeRegistry) + "', '" + string(authidentity.AgentTypeToken) + "')" + notJudge
 	}
-	return "identity_user_id", "identity_user_id IS NOT NULL AND subject_verification = 'verified'" + notJudge
+	return "identity_user_id", "identity_user_id IS NOT NULL AND subject_verification = '" + string(authidentity.VerificationVerified) + "'" + notJudge
 }

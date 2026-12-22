@@ -112,6 +112,8 @@ func (s *DatabaseBudgetService) llmBudgetSpend() *LLMBudgetSpend {
 // and per agent type (models.EdgeCapabilityIdentityBudgets).
 const IdentityBudgetsEnforced = true
 
+var _ identityBudgetService = (*DatabaseBudgetService)(nil)
+
 func (s *DatabaseBudgetService) identityBudgets() *IdentityBudgets {
 	if s.identity != nil {
 		return s.identity
