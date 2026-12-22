@@ -1063,6 +1063,16 @@ TABLE guardrail_exceptions
   column `source_event` integer
   index CREATE INDEX `idx_guardrail_exception_app_status` ON `guardrail_exceptions`(`app_id`,`status`)
   index CREATE INDEX `idx_guardrail_exceptions_filter_id` ON `guardrail_exceptions`(`filter_id`)
+TABLE identity_budgets
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `scope` text NOT NULL
+  column `identity_key` text NOT NULL
+  column `amount` real NOT NULL
+  column `budget_period` text NOT NULL DEFAULT ""
+  column `budget_start_date` datetime
+  column `created_at` datetime
+  column `updated_at` datetime
+  index CREATE UNIQUE INDEX `idx_identity_budgets_scope_key` ON `identity_budgets`(`scope`,`identity_key`)
 TABLE installed_plugin_versions
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime
@@ -1192,6 +1202,7 @@ TABLE llm_chat_records
   index CREATE INDEX `idx_llm_chat_records_time` ON `llm_chat_records`(`time_stamp`)
   index CREATE INDEX `idx_llm_chat_records_user_id` ON `llm_chat_records`(`user_id`)
   index CREATE INDEX idx_llm_chat_records_agent_time ON llm_chat_records (agent_id, time_stamp) WHERE agent_id IS NOT NULL
+  index CREATE INDEX idx_llm_chat_records_agent_type_time ON llm_chat_records (agent_type_id, time_stamp) WHERE agent_type_id <> ''
   index CREATE INDEX idx_llm_chat_records_identity_user_time ON llm_chat_records (identity_user_id, time_stamp) WHERE identity_user_id IS NOT NULL
   index CREATE INDEX idx_llm_chat_records_session_time ON llm_chat_records (session_id, time_stamp) WHERE session_id <> ''
 TABLE llm_filters

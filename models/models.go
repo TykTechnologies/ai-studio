@@ -163,6 +163,8 @@ func InitModels(db *gorm.DB) error {
 		// Team budgets (Enterprise; tables exist in CE for team cost reporting)
 		&TeamBudget{},         // Per-team budget, allocation pool and enforcement
 		&TeamBudgetSettings{}, // Global team budget switch
+		// Budgets per signed-in user and per agent type (Enterprise, TAS-121)
+		&IdentityBudget{},
 		// License limits and App quotas (services/entitlements; Enterprise,
 		// tables exist in CE, unused)
 		&LicensedNamespace{},   // Namespaces holding a licensed slot

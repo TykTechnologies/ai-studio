@@ -78,6 +78,7 @@ import AgentList from "./pages/AgentList";
 import AgentDetail from "./components/agents/AgentDetail";
 import AgentIdentities from "./pages/AgentIdentities";
 import AgentIdentityDetail from "./pages/AgentIdentityDetail";
+import IdentityBudgets from "./pages/IdentityBudgets";
 import AgentForm from "./components/agents/AgentForm";
 
 import Marketplace from "./components/marketplace/Marketplace";
@@ -165,6 +166,7 @@ const mainAdminRoutes = [
   { path: "users/:id/chat-log/:sessionId", element: <UserMessageLog />, permission: P.CHAT_HISTORY_READ },
   { path: "users/edit/:id", element: <UserForm />, permission: P.USERS_WRITE },
   { path: "users/new", element: <UserForm />, permission: P.USERS_WRITE },
+  { path: "identity-budgets", element: <IdentityBudgets />, permission: P.USERS_READ },
 
   { path: "llms", element: <LLMList />, permission: P.LLMS_READ },
   { path: "llms/:id", element: <LLMDetails />, permission: P.LLMS_READ },

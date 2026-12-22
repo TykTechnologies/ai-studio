@@ -173,6 +173,7 @@ func autoMigrate(db *gorm.DB) error {
 		&SyncedAppFingerprint{},
 		&BudgetBlock{},
 		&LLMBudgetBlock{},
+		&IdentityBudget{},
 		// Model Router models (Enterprise)
 		&ModelRouter{},
 		&ModelPool{},

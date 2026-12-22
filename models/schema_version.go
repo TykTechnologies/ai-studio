@@ -389,7 +389,12 @@ const (
 	//     session index; projects expected_agent_types
 	//     (nullable) and agent_type_mismatch_action (defaulted). Additive;
 	//     older code ignores them. 79 is allocated to TAS-84 (znqr.49).
-	SchemaVersion          = 80
+	// 83: identity_budgets (new table): budgets per signed-in user and per
+	//     agent type (midsommar-clean-znqr.28, TAS-121), and
+	//     idx_llm_chat_records_agent_type_time (partial,
+	//     models.ConcurrentIndexes). Additive. Older code ignores them and
+	//     sends edges no identity budgets: edges keep the last ones synced.
+	SchemaVersion          = 83
 	MinReaderSchemaVersion = 77
 )
 

@@ -59,6 +59,10 @@ func NewDatabaseBudgetService(db *gorm.DB, repo *database.Repository, pluginMana
 	}
 }
 
+// IdentityBudgetsEnforced: Community Edition enforces no budgets, those per
+// signed-in user and per agent type included.
+const IdentityBudgetsEnforced = false
+
 // CheckBudget always allows requests in Community Edition (no enforcement).
 // Enterprise Edition enforces budget limits here.
 func (s *CommunityBudgetService) CheckBudget(appID uint, llmID *uint, estimatedCost float64) error {

@@ -1,0 +1,227 @@
+//go:build enterprise
+// +build enterprise
+
+package services
+
+import (
+	"testing"
+	"time"
+
+	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/services/budget"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type identityBudgetTest struct {
+	t    *testing.T
+	svc  *DatabaseBudgetService
+	h    *BudgetSyncHandler
+	a    *MicrogatewaAnalyticsHandler
+	app  *database.App
+	seq  uint64
+	now  time.Time
+	from time.Time
+	to   time.Time
+}
+
+func newIdentityBudgetTest(t *testing.T) *identityBudgetTest {
+	svc, h, app := newLLMBudgetTestService(t)
+	x := &identityBudgetTest{t: t, svc: svc, h: h, app: app, now: time.Now()}
+	x.from = time.Date(x.now.Year(), x.now.Month(), 1, 0, 0, 0, 0, x.now.Location())
+	x.to = x.from.AddDate(0, 1, 0).Add(-time.Second)
+	svc.budgetBlocks = h.blocks
+	svc.identity = NewIdentityBudgets()
+	svc.identity.now = func() time.Time { return x.now }
+	h.identity = svc.identity
+	x.a = &MicrogatewaAnalyticsHandler{budgetService: svc}
+	return x
+}
+
+func (x *identityBudgetTest) data(scope, key string, limit, usage float64, block string) budget.IdentityBudgetData {
+	return budget.IdentityBudgetData{Scope: scope, Key: key, Limit: limit, Usage: usage, PeriodStart: x.from, PeriodEnd: x.to, Block: block}
+}
+
+func (x *identityBudgetTest) sync(p BudgetSyncPayload) {
+	x.t.Helper()
+	x.seq++
+	p.SequenceNumber, p.BlocksIncluded, p.LLMIncluded = x.seq, true, true
+	ev, err := eventbridge.NewEvent(BudgetSyncTopic, "control", eventbridge.DirDown, p)
+	require.NoError(x.t, err)
+	x.h.HandleBudgetSync(ev)
+}
+
+func (x *identityBudgetTest) syncBudgets(list ...budget.IdentityBudgetData) {
+	x.t.Helper()
+	x.sync(BudgetSyncPayload{IdentityBudgets: list, IdentityIncluded: true})
+}
+
+// record is a priced call through App appID, in dollars.
+func (x *identityBudgetTest) record(appID, userID uint, verification, agentType, source string, dollars float64) {
+	r := &models.LLMChatRecord{AppID: appID, LLMID: 1, Cost: dollars * 10000, TimeStamp: x.now}
+	if userID != 0 {
+		r.IdentityUserID = &userID
+	}
+	r.SubjectVerification, r.AgentTypeID, r.AgentTypeSource = verification, agentType, source
+	x.a.recordBudgetUsage(r)
+}
+
+// A user's budget blocks that user, whatever the App, and nobody else; an
+// agent type's budget blocks that type only.
+func TestIdentityBudgets_Enforced(t *testing.T) {
+	x := newIdentityBudgetTest(t)
+	x.syncBudgets(
+		x.data(models.IdentityBudgetUser, "5", 1, 0.5, ""),
+		x.data(models.IdentityBudgetUser, "6", 1, 0, ""),
+		x.data(models.IdentityBudgetAgentType, "codex", 1, 0, ""),
+	)
+	check := x.svc.CheckIdentityBudget
+	require.NoError(t, check(5, "codex"))
+
+	// What does not count: App keys, asserted subjects, declared types.
+	x.record(1, 0, "", "", "", 9)
+	x.record(1, 5, "asserted", "codex", "declared", 9)
+	require.NoError(t, check(5, "codex"))
+
+	x.record(1, 5, "verified", "", "", 0.6)
+	x.record(2, 5, "verified", "", "", 0.6) // another App
+	err := check(5, "")
+	require.Error(t, err)
+	assert.EqualError(t, err, "budget exceeded: user monthly budget exceeded")
+	require.NoError(t, check(6, ""), "another user")
+	require.NoError(t, check(0, ""), "an App key names no user")
+	require.NoError(t, check(6, "codex"))
+
+	x.record(1, 6, "verified", "codex", "token", 0.9)
+	require.NoError(t, check(6, "codex"))
+	x.record(1, 7, "verified", "codex", "registry", 0.2)
+	assert.EqualError(t, check(7, "codex"), "budget exceeded: agent type monthly budget exceeded")
+	require.NoError(t, check(7, "claude_code"))
+}
+
+// A budget of 0 refuses at once.
+func TestIdentityBudgets_Zero(t *testing.T) {
+	x := newIdentityBudgetTest(t)
+	x.syncBudgets(x.data(models.IdentityBudgetUser, "5", 0, 0, ""))
+	assert.EqualError(t, x.svc.CheckIdentityBudget(5, ""), "budget exceeded: user monthly budget exceeded (budget is 0)")
+}
+
+// Raising a budget, or deleting it, lifts a block in force; a sync that says
+// nothing about identity budgets (an older control plane, or one that could
+// not read them) changes nothing.
+func TestIdentityBudgets_SyncLiftsBlocks(t *testing.T) {
+	x := newIdentityBudgetTest(t)
+	spent := x.data(models.IdentityBudgetUser, "5", 1, 2, "user monthly budget exceeded")
+	x.syncBudgets(spent)
+	require.Error(t, x.svc.CheckIdentityBudget(5, ""))
+
+	x.sync(BudgetSyncPayload{})
+	require.Error(t, x.svc.CheckIdentityBudget(5, ""), "a sync without identity budgets keeps the set")
+
+	x.syncBudgets(x.data(models.IdentityBudgetUser, "5", 10, 2, ""))
+	require.NoError(t, x.svc.CheckIdentityBudget(5, ""), "raised")
+
+	x.syncBudgets(spent)
+	require.Error(t, x.svc.CheckIdentityBudget(5, ""))
+	x.syncBudgets()
+	require.NoError(t, x.svc.CheckIdentityBudget(5, ""), "deleted")
+	var n int64
+	require.NoError(t, x.svc.db.Model(&database.IdentityBudget{}).Count(&n).Error)
+	assert.Zero(t, n, "the stored set too")
+}
+
+// A restarted edge keeps refusing what it was last told to refuse.
+func TestIdentityBudgets_Restart(t *testing.T) {
+	x := newIdentityBudgetTest(t)
+	x.syncBudgets(
+		x.data(models.IdentityBudgetUser, "5", 1, 2, "user monthly budget exceeded"),
+		x.data(models.IdentityBudgetUser, "6", 0, 0, ""),
+		x.data(models.IdentityBudgetAgentType, "codex", 1, 0.5, ""),
+	)
+	old := edgeIdentityBudgets
+	t.Cleanup(func() { edgeIdentityBudgets = old })
+	edgeIdentityBudgets = NewIdentityBudgets()
+	NewBudgetSyncHandler(x.svc.db)
+	restarted := edgeIdentityBudgets
+	require.Error(t, restarted.Check(5, ""))
+	require.Error(t, restarted.Check(6, ""))
+	require.NoError(t, restarted.Check(7, "codex"))
+	restarted.Record(0, "codex", 1)
+	require.Error(t, restarted.Check(7, "codex"), "counts from what it records itself")
+}
+
+// What Studio and the other edges spent counts here too.
+func TestIdentityBudgets_ControlPlaneSpendCounts(t *testing.T) {
+	x := newIdentityBudgetTest(t)
+	x.syncBudgets(x.data(models.IdentityBudgetUser, "5", 1, 1.2, ""))
+	require.Error(t, x.svc.CheckIdentityBudget(5, ""))
+}
+
+// A set that could not be stored is stored with the next sync, though it did
+// not change again; an unchanged one is not rewritten.
+func TestIdentityBudgets_FailedStoreIsRetried(t *testing.T) {
+	x := newIdentityBudgetTest(t)
+	list := x.data(models.IdentityBudgetUser, "5", 1, 0, "")
+	stored := func() (n int64) {
+		require.NoError(t, x.svc.db.Model(&database.IdentityBudget{}).Count(&n).Error)
+		return n
+	}
+	require.NoError(t, x.svc.db.Migrator().RenameTable(&database.IdentityBudget{}, "away"))
+	x.syncBudgets(list)
+	require.NoError(t, x.svc.db.Migrator().RenameTable("away", &database.IdentityBudget{}))
+	require.Zero(t, stored())
+	x.syncBudgets(list)
+	require.EqualValues(t, 1, stored())
+
+	require.NoError(t, x.svc.db.Where("1 = 1").Delete(&database.IdentityBudget{}).Error)
+	x.syncBudgets(list)
+	require.Zero(t, stored(), "unchanged and stored: not written again")
+}
+
+// The period ends without a sync: the next one starts from nothing.
+func TestIdentityBudgets_PeriodRollover(t *testing.T) {
+	x := newIdentityBudgetTest(t)
+	x.syncBudgets(x.data(models.IdentityBudgetUser, "5", 1, 2, "user monthly budget exceeded"))
+	require.Error(t, x.svc.CheckIdentityBudget(5, ""))
+	x.now = x.to.Add(time.Minute)
+	require.NoError(t, x.svc.CheckIdentityBudget(5, ""))
+	x.record(1, 5, "verified", "", "", 1.5)
+	require.Error(t, x.svc.CheckIdentityBudget(5, ""))
+}
+
+// The control plane's figure already has what this edge reported: the larger
+// of the two counts, not their sum. After a price recalculation the control
+// plane's figure stands, even when lower.
+func TestIdentityBudgets_SpendIsNotCountedTwice(t *testing.T) {
+	x := newIdentityBudgetTest(t)
+	x.syncBudgets(x.data(models.IdentityBudgetUser, "5", 1, 0, ""))
+	x.record(1, 5, "verified", "", "", 0.6)
+	x.syncBudgets(x.data(models.IdentityBudgetUser, "5", 1, 0.6, ""))
+	require.NoError(t, x.svc.CheckIdentityBudget(5, ""))
+
+	x.record(1, 5, "verified", "", "", 0.6)
+	require.Error(t, x.svc.CheckIdentityBudget(5, ""))
+	x.sync(BudgetSyncPayload{IdentityBudgets: []budget.IdentityBudgetData{x.data(models.IdentityBudgetUser, "5", 1, 0.4, "")},
+		IdentityIncluded: true, SpendRecalculated: true})
+	require.NoError(t, x.svc.CheckIdentityBudget(5, ""))
+}
+
+// An agent's own budget is its App's: spent, it blocks that agent and not
+// another agent of the same type. (An agent is an ordinary App here; its kind
+// and type arrive in the agent registry.)
+func TestIdentityBudgets_AgentAppBudgetBlocksThatAgentOnly(t *testing.T) {
+	x := newIdentityBudgetTest(t)
+	agent := func(name string) *database.App {
+		a := &database.App{Name: name, IsActive: true, MonthlyBudget: 1}
+		require.NoError(t, x.svc.db.Create(a).Error)
+		return a
+	}
+	bot, other := agent("bot"), agent("other")
+	x.record(bot.ID, 0, "", "support", "registry", 1.5)
+	x.record(other.ID, 0, "", "support", "registry", 0.5)
+	require.Error(t, x.svc.CheckBudget(bot.ID, nil, 0))
+	require.NoError(t, x.svc.CheckBudget(other.ID, nil, 0))
+	require.NoError(t, x.svc.CheckIdentityBudget(0, "support"), "the type has no budget")
+}

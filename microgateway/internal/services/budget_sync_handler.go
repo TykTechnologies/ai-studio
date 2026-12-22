@@ -8,6 +8,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/rs/zerolog/log"
 )
@@ -71,6 +72,13 @@ type BudgetSyncPayload struct {
 	LLMBlocks   map[uint32]string        `json:"llm_blocks,omitempty"`
 	LLMIncluded bool                     `json:"llm_included,omitempty"`
 
+	// IdentityBudgets is every budget per signed-in user and per agent type
+	// with its spend; with IdentityIncluded it is the complete set. A control
+	// plane without them (before 2.4, or Community) sends neither, and the
+	// gateway's set is left alone.
+	IdentityBudgets  []budget.IdentityBudgetData `json:"identity_budgets,omitempty"`
+	IdentityIncluded bool                        `json:"identity_included,omitempty"`
+
 	// SpendRecalculated is set on the first sync after a price
 	// recalculation on the control plane rewrote stored costs: this sync's
 	// App and LLM figures are taken as they are, even when lower than ours,
@@ -101,6 +109,10 @@ type BudgetSyncHandler struct {
 	llmBlocks        *BudgetBlocks
 	llmSpend         *LLMBudgetSpend
 	llmBlocksUnsaved bool
+	// identity receives the user and agent type budgets; nil means the
+	// shared edge set. identityUnsaved is as blocksUnsaved.
+	identity        *IdentityBudgets
+	identityUnsaved bool
 	// ledger is raised with the control plane's figures; nil means the
 	// gateway's shared ledger.
 	ledger *BudgetLedger
@@ -127,6 +139,13 @@ func (h *BudgetSyncHandler) llmBudgetSpend() *LLMBudgetSpend {
 	return edgeLLMBudgetSpend
 }
 
+func (h *BudgetSyncHandler) identityBudgets() *IdentityBudgets {
+	if h.identity != nil {
+		return h.identity
+	}
+	return edgeIdentityBudgets
+}
+
 // NewBudgetSyncHandler creates a new budget sync handler.
 // It loads the last sequence number from the database to survive restarts.
 func NewBudgetSyncHandler(db *gorm.DB) *BudgetSyncHandler {
@@ -138,6 +157,7 @@ func NewBudgetSyncHandler(db *gorm.DB) *BudgetSyncHandler {
 	// A restarted edge keeps refusing what it was last told to refuse.
 	loadBudgetBlocks(db, handler.budgetBlocks())
 	loadLLMBudgetBlocks(db, handler.llmBudgetBlocks())
+	loadIdentityBudgets(db, handler.identityBudgets())
 	return handler
 }
 
@@ -264,6 +284,10 @@ func (h *BudgetSyncHandler) HandleBudgetSync(event eventbridge.Event) {
 			h.llmBudgetSpend().ResetLocal()
 		}
 		h.llmBudgetSpend().Sync(payload.LLMBudgets)
+	}
+
+	if payload.IdentityIncluded {
+		h.syncIdentityBudgets(payload.IdentityBudgets, payload.SpendRecalculated)
 	}
 
 	// Use new AppBudgets if available (supports per-app budget periods)

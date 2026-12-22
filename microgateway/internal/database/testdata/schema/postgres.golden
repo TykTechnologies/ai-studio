@@ -339,6 +339,18 @@ TABLE filters
   column kind text(text) nullable=YES default='script'::text
   column config text(text) nullable=YES
   column namespace text(text) nullable=YES default=''::text
+TABLE identity_budgets
+  constraint identity_budgets_pkey PRIMARY KEY (scope, identity_key)
+  index CREATE UNIQUE INDEX identity_budgets_pkey ON identity_budgets USING btree (scope, identity_key)
+  column scope character varying(varchar) nullable=NO len=16
+  column identity_key character varying(varchar) nullable=NO len=255
+  column limit_amount numeric(numeric) nullable=NO
+  column period character varying(varchar) nullable=YES len=16
+  column start_date timestamp with time zone(timestamptz) nullable=YES
+  column period_start timestamp with time zone(timestamptz) nullable=YES
+  column period_end timestamp with time zone(timestamptz) nullable=YES
+  column block character varying(varchar) nullable=YES len=255
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE llm_budget_blocks
   constraint llm_budget_blocks_pkey PRIMARY KEY (llm_id)
   index CREATE UNIQUE INDEX llm_budget_blocks_pkey ON llm_budget_blocks USING btree (llm_id)

@@ -1,0 +1,206 @@
+package services
+
+import (
+	"errors"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services/budget"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/rs/zerolog/log"
+)
+
+// IdentityBudgets holds the budgets per signed-in user and per agent type
+// (Enterprise, TAS-121) and their spend. The limits come from the budget
+// sync. The spend is the larger of the control plane's figure, which counts
+// Studio and every edge as of the sync, and what this gateway recorded in
+// the period since it started, as LLMBudgetSpend has it.
+//
+// Until the first sync a gateway enforces the budgets it stored: a limit of
+// 0 and a spent budget are refused, and the others count from what it
+// records itself. A gateway that never had a sync has none and refuses
+// nothing.
+type IdentityBudgets struct {
+	mu      sync.Mutex
+	entries map[identityBudgetKey]*identityBudget
+	now     func() time.Time
+}
+
+type identityBudgetKey struct{ scope, key string }
+
+// identityBudget is one budget and its spend, in dollars, in the period
+// [start, end].
+type identityBudget struct {
+	limit      float64
+	period     budget.PeriodKind
+	anchor     *time.Time
+	start, end time.Time
+	// block is why it is refused until end whatever the spend says.
+	block          string
+	control, local float64
+}
+
+// edgeIdentityBudgets is shared by the budget sync handler and the budget
+// service, like edgeLLMBudgetSpend.
+var edgeIdentityBudgets = NewIdentityBudgets()
+
+// NewIdentityBudgets returns an empty set.
+func NewIdentityBudgets() *IdentityBudgets {
+	return &IdentityBudgets{entries: map[identityBudgetKey]*identityBudget{}, now: time.Now}
+}
+
+// identityBudgetKeys are the budgets a request of the verified user and
+// agent type counts towards; 0 and "" are none.
+func identityBudgetKeys(userID uint, agentType string) []identityBudgetKey {
+	keys := make([]identityBudgetKey, 0, 2)
+	if userID != 0 {
+		keys = append(keys, identityBudgetKey{models.IdentityBudgetUser, strconv.FormatUint(uint64(userID), 10)})
+	}
+	if agentType != "" {
+		keys = append(keys, identityBudgetKey{models.IdentityBudgetAgentType, agentType})
+	}
+	return keys
+}
+
+// current returns the entry of k in the period at now, or nil without a
+// budget. An entry whose period has ended starts the next one. b.mu is held.
+func (b *IdentityBudgets) current(k identityBudgetKey, now time.Time) *identityBudget {
+	e := b.entries[k]
+	if e != nil && now.After(e.end) {
+		e.start, e.end = budget.SyncPeriod(e.period, e.anchor, now)
+		e.block, e.control, e.local = "", 0, 0
+	}
+	return e
+}
+
+// Check refuses a request of the verified user and agent type when either
+// has a budget that is spent, or 0. The error names the kind of budget, never
+// the user or the amounts.
+func (b *IdentityBudgets) Check(userID uint, agentType string) error {
+	keys := identityBudgetKeys(userID, agentType)
+	if len(keys) == 0 {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(b.entries) == 0 {
+		return nil
+	}
+	now := b.now()
+	for _, k := range keys {
+		e := b.current(k, now)
+		switch {
+		case e == nil:
+		case e.block != "":
+			return errors.New("budget exceeded: " + e.block)
+		case e.limit <= 0:
+			return errors.New("budget exceeded: " + budget.IdentityBudgetScopeText(k.scope, e.period) + " exceeded (budget is 0)")
+		case max(e.control, e.local) >= e.limit:
+			return errors.New("budget exceeded: " + budget.IdentityBudgetScopeText(k.scope, e.period) + " exceeded")
+		}
+	}
+	return nil
+}
+
+// Record adds a request's cost, in dollars, to the budgets of its verified
+// user and agent type.
+func (b *IdentityBudgets) Record(userID uint, agentType string, dollars float64) {
+	keys := identityBudgetKeys(userID, agentType)
+	if len(keys) == 0 {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	now := b.now()
+	for _, k := range keys {
+		if e := b.current(k, now); e != nil {
+			e.local += dollars
+		}
+	}
+}
+
+// Sync takes the control plane's complete set, and reports whether anything
+// but the spend changed. A budget it leaves out is gone, its block with it.
+// What this gateway recorded is kept while the period is the same, except
+// after a price recalculation (recalculated), when it was priced at the old
+// prices.
+func (b *IdentityBudgets) Sync(list []budget.IdentityBudgetData, recalculated bool) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	next := make(map[identityBudgetKey]*identityBudget, len(list))
+	changed := len(list) != len(b.entries)
+	for _, d := range list {
+		k := identityBudgetKey{d.Scope, d.Key}
+		e := &identityBudget{limit: d.Limit, period: d.Period, anchor: d.StartDate, start: d.PeriodStart, end: d.PeriodEnd,
+			block: d.Block, control: d.Usage}
+		old := b.entries[k]
+		if old != nil && old.start.Equal(e.start) && old.end.Equal(e.end) && !recalculated {
+			e.local = old.local
+		}
+		changed = changed || old == nil || !old.sameConfig(e)
+		next[k] = e
+	}
+	b.entries = next
+	return changed
+}
+
+// sameConfig reports whether e and o differ in nothing but spend.
+func (e *identityBudget) sameConfig(o *identityBudget) bool {
+	sameAnchor := e.anchor == nil && o.anchor == nil || e.anchor != nil && o.anchor != nil && e.anchor.Equal(*o.anchor)
+	return sameAnchor && e.limit == o.limit && e.period == o.period && e.block == o.block &&
+		e.start.Equal(o.start) && e.end.Equal(o.end)
+}
+
+// syncIdentityBudgets applies the synced set and stores it when its limits,
+// periods or blocks changed (or the last write failed).
+func (h *BudgetSyncHandler) syncIdentityBudgets(list []budget.IdentityBudgetData, recalculated bool) {
+	if !h.identityBudgets().Sync(list, recalculated) && !h.identityUnsaved {
+		return
+	}
+	err := database.NoteWrite(database.WriteBudgetBlocks, persistIdentityBudgets(h.db, list))
+	if err != nil && !database.IsStorageFull(err) {
+		log.Error().Err(err).Msg("Failed to persist user and agent type budgets")
+	}
+	h.identityUnsaved = err != nil
+}
+
+// identityBudgetBatch bounds one multi-row INSERT (SQLite allows 999
+// variables; a row binds 9).
+const identityBudgetBatch = 100
+
+// persistIdentityBudgets replaces the stored set.
+func persistIdentityBudgets(db *gorm.DB, list []budget.IdentityBudgetData) error {
+	now := time.Now()
+	rows := make([]database.IdentityBudget, len(list))
+	for i, d := range list {
+		rows[i] = database.IdentityBudget{Scope: d.Scope, IdentityKey: d.Key, LimitAmount: d.Limit, Period: string(d.Period),
+			StartDate: d.StartDate, PeriodStart: d.PeriodStart, PeriodEnd: d.PeriodEnd, Block: d.Block, UpdatedAt: now}
+	}
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("1 = 1").Delete(&database.IdentityBudget{}).Error; err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		return tx.CreateInBatches(rows, identityBudgetBatch).Error
+	})
+}
+
+// loadIdentityBudgets fills the set from the stored one.
+func loadIdentityBudgets(db *gorm.DB, into *IdentityBudgets) {
+	var rows []database.IdentityBudget
+	if err := db.Find(&rows).Error; err != nil {
+		log.Warn().Err(err).Msg("Failed to load persisted user and agent type budgets")
+		return
+	}
+	list := make([]budget.IdentityBudgetData, len(rows))
+	for i, r := range rows {
+		list[i] = budget.IdentityBudgetData{Scope: r.Scope, Key: r.IdentityKey, Limit: r.LimitAmount, Period: budget.PeriodKind(r.Period),
+			StartDate: r.StartDate, PeriodStart: r.PeriodStart, PeriodEnd: r.PeriodEnd, Block: r.Block}
+	}
+	into.Sync(list, false)
+}

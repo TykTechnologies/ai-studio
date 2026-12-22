@@ -1,0 +1,152 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/helpers"
+	"github.com/TykTechnologies/midsommar/v2/logger"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/budget"
+	"github.com/gin-gonic/gin"
+)
+
+// IdentityBudgetsResponse is every budget per signed-in user and per agent
+// type.
+type IdentityBudgetsResponse struct {
+	Data []services.IdentityBudgetView `json:"data"`
+	// SomeEdgesWithoutIdentityBudgets says that a connected Microgateway
+	// does not enforce these budgets, because it predates them or is a
+	// Community Edition build; null when it could not be checked.
+	SomeEdgesWithoutIdentityBudgets *bool `json:"some_edges_without_identity_budgets" extensions:"x-nullable"`
+	// EdgesWithoutIdentityBudgets lists those Microgateways, only for
+	// callers who may list Microgateways (edges:read, as GET /edges).
+	EdgesWithoutIdentityBudgets []services.OlderProjectEdge `json:"edges_without_identity_budgets,omitempty"`
+}
+
+// IdentityBudgetBody sets the budget of a user or agent type.
+type IdentityBudgetBody struct {
+	// Amount is the budget per period, 0 or more; 0 allows nothing.
+	Amount *float64 `json:"amount" binding:"required"`
+	// BudgetPeriod is monthly (the default), weekly or daily.
+	BudgetPeriod string `json:"budget_period"`
+	// BudgetStartDate anchors the period; null is the calendar one.
+	BudgetStartDate *time.Time `json:"budget_start_date" extensions:"x-nullable"`
+}
+
+func (a *API) registerIdentityBudgetRoutes(v1 *permRouter) {
+	v1.GET("/identity-budgets", authz.Read("users"), a.listIdentityBudgets)
+	// The key is the rest of the path: an agent type is free text and may
+	// hold a slash.
+	v1.PUT("/identity-budgets/:scope/*key", authz.Write("users"), a.setIdentityBudget)
+	v1.DELETE("/identity-budgets/:scope/*key", authz.Write("users"), a.deleteIdentityBudget)
+}
+
+// identityBudgetsLicensed answers 402 in the Community Edition.
+func identityBudgetsLicensed(c *gin.Context) bool {
+	if budget.IsEnterpriseAvailable() {
+		return true
+	}
+	helpers.SendErrorResponse(c, helpers.NewPaymentRequiredError("Budgets per user and per agent type are an Enterprise feature"))
+	return false
+}
+
+func identityBudgetError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, services.ErrInvalidIdentityBudget):
+		helpers.SendErrorResponse(c, helpers.NewBadRequestError(err.Error()))
+	case errors.Is(err, services.ErrIdentityBudgetNotFound):
+		helpers.SendErrorResponse(c, helpers.NewNotFoundError(err.Error()))
+	default:
+		logger.Errorf("identity budgets: %v", err)
+		helpers.SendErrorResponse(c, helpers.NewInternalServerError("Could not process the budget"))
+	}
+}
+
+// @Summary List budgets per user and per agent type
+// @Description Every budget of a signed-in user (across all Apps and projects) or an agent type, with its spend this period (Enterprise). Microgateways enforce them; Studio's embedded gateway does not. They count requests with a verified user or agent type: an App key names no user. An agent's own budget is its App's.
+// @Tags identity-budgets
+// @Produce json
+// @Success 200 {object} IdentityBudgetsResponse
+// @Failure 402 {object} ErrorResponse
+// @Router /identity-budgets [get]
+// @Security BearerAuth
+func (a *API) listIdentityBudgets(c *gin.Context) {
+	if !identityBudgetsLicensed(c) {
+		return
+	}
+	views, err := a.service.ListIdentityBudgets(c.Request.Context())
+	if err != nil {
+		identityBudgetError(c, err)
+		return
+	}
+	out := IdentityBudgetsResponse{Data: views}
+	edges, err := a.service.EdgeService.EdgesWithoutIdentityBudgets(c.Request.Context())
+	if err != nil {
+		logger.Errorf("identity budgets: listing Microgateways: %v", err)
+	} else {
+		some := len(edges) > 0
+		out.SomeEdgesWithoutIdentityBudgets = &some
+		if a.holds(c, authz.Read("edges")) {
+			out.EdgesWithoutIdentityBudgets = edges
+		}
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+// @Summary Set the budget of a user or agent type
+// @Description Creates or replaces the budget (Enterprise). Microgateways apply it, and lift a block it no longer justifies, with the next budget sync.
+// @Tags identity-budgets
+// @Accept json
+// @Produce json
+// @Param scope path string true "user or agent_type"
+// @Param key path string true "User id or agent type id"
+// @Param body body IdentityBudgetBody true "Budget"
+// @Success 200 {object} services.IdentityBudgetView
+// @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /identity-budgets/{scope}/{key} [put]
+// @Security BearerAuth
+func (a *API) setIdentityBudget(c *gin.Context) {
+	if !identityBudgetsLicensed(c) {
+		return
+	}
+	var body IdentityBudgetBody
+	if err := c.ShouldBindJSON(&body); err != nil {
+		helpers.SendErrorResponse(c, helpers.NewBadRequestError("malformed request body: "+err.Error()))
+		return
+	}
+	view, err := a.service.SetIdentityBudget(c.Request.Context(), c.Param("scope"), strings.TrimPrefix(c.Param("key"), "/"),
+		services.IdentityBudgetInput{Amount: *body.Amount, BudgetPeriod: body.BudgetPeriod, BudgetStartDate: body.BudgetStartDate})
+	if err != nil {
+		identityBudgetError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, view)
+}
+
+// @Summary Remove the budget of a user or agent type
+// @Description Microgateways stop applying it, and lift its block, with the next budget sync (Enterprise)
+// @Tags identity-budgets
+// @Param scope path string true "user or agent_type"
+// @Param key path string true "User id or agent type id"
+// @Success 204
+// @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /identity-budgets/{scope}/{key} [delete]
+// @Security BearerAuth
+func (a *API) deleteIdentityBudget(c *gin.Context) {
+	if !identityBudgetsLicensed(c) {
+		return
+	}
+	if err := a.service.DeleteIdentityBudget(c.Request.Context(), c.Param("scope"), strings.TrimPrefix(c.Param("key"), "/")); err != nil {
+		identityBudgetError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}

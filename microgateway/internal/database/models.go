@@ -650,6 +650,23 @@ type LLMBudgetBlock struct {
 	UpdatedAt time.Time
 }
 
+// IdentityBudget is the budget of a signed-in user or an agent type as the
+// last budget sync gave it (Enterprise): its limit, its period, and why it
+// must be refused until PeriodEnd, if it must. Written only when one of these
+// changes, never for spend alone, so a restarted edge keeps enforcing until
+// the next sync.
+type IdentityBudget struct {
+	Scope       string  `gorm:"primaryKey;size:16"`
+	IdentityKey string  `gorm:"primaryKey;size:255"`
+	LimitAmount float64 `gorm:"not null"`
+	Period      string  `gorm:"size:16"`
+	StartDate   *time.Time
+	PeriodStart time.Time
+	PeriodEnd   time.Time
+	Block       string `gorm:"size:255"`
+	UpdatedAt   time.Time
+}
+
 // ModelRouter represents a model router configuration (Enterprise)
 // Routes incoming requests to LLM vendors based on model name patterns
 type ModelRouter struct {

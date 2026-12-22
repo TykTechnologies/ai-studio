@@ -102,6 +102,8 @@ func adminNav(in navInputs) []NavItem {
 			[]NavItem{page("users", "Users", "/admin/users", r("users"))},
 			when(f("feature_groups") && (!f("feature_gateway") || f("feature_portal") || f("feature_chat")),
 				page("groups", "Teams", "/admin/groups", r("groups"))),
+			// Budgets per signed-in user and per agent type (TAS-121).
+			when(in.enterprise, page("identity-budgets", "Identity budgets", "/admin/identity-budgets", r("users"))),
 			when(f("feature_rbac"), page("roles", "Roles", "/admin/roles", r("roles"))),
 			when(f("feature_rbac"), page("workspaces", "Workspaces", "/admin/workspaces", r("workspaces"))),
 			// Projects (Enterprise): shown in every edition, so the

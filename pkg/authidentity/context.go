@@ -131,6 +131,22 @@ func (t *AgentType) Verified() bool {
 	return t != nil && t.ID != "" && (t.Source == AgentTypeRegistry || t.Source == AgentTypeToken)
 }
 
+// BudgetIdentity is who a request counts towards in budgets by identity: the
+// verified Studio user (0: none) and the verified agent type ("": none). An
+// asserted (R9) or declared value never counts.
+func (c *IdentityContext) BudgetIdentity() (userID uint, agentType string) {
+	if c == nil {
+		return 0, ""
+	}
+	if c.Subject.Verified() {
+		userID = c.UserID
+	}
+	if c.AgentType.Verified() {
+		agentType = c.AgentType.ID
+	}
+	return userID, agentType
+}
+
 // ManagedPolicy is the policy pack the client was set up with. It is
 // verified only when a gateway-issued token carries the binding (R13).
 type ManagedPolicy struct {
