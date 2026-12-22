@@ -1,0 +1,22 @@
+package compress
+
+import (
+	"fmt"
+
+	"github.com/TykTechnologies/midsommar/v2/pkg/costmodel"
+	"github.com/TykTechnologies/midsommar/v2/pkg/promptcompress/config"
+)
+
+// Rewrite is the compression of requests in format under policy, for
+// costmodel.Project. A body the policy does not change or cannot read stays
+// as it is; one whose rewrite failed the post-check is an error. The policy's
+// external engine is not called, so its savings are missing.
+func (c *Compressor) Rewrite(format string, policy *config.Policy) costmodel.Rewrite {
+	return func(body []byte) ([]byte, error) {
+		out, rep := c.Compress(Input{Format: format, Body: body, Policy: policy})
+		if rep.Outcome == OutcomeRejected {
+			return nil, fmt.Errorf("compress: %s", rep.Reason)
+		}
+		return out, nil
+	}
+}
