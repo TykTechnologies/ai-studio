@@ -59,6 +59,7 @@ func TestResponsesStream_OnlyPolicyBlocksAreFinal(t *testing.T) {
 			responsesSSE("response.function_call_arguments.delta", `"sequence_number":5,"item_id":"f1","delta":"{\"b\":\"`+args+`"`)
 	}
 	untypedError := "data: {\"error\":{\"code\":\"server_error\",\"message\":\"upstream broke\"}}\n\n"
+	wait := strings.Repeat(": wait\n\n", 50) // so that the client has the text by then
 	preamble := strings.Repeat(responsesSSE("response.queued", `"sequence_number":0,"response":{"id":"resp_other","note":"response.created"}`), 4)
 	unterminated := func(s string) string { return strings.TrimSuffix(s, "\n\n") }
 	atEnd := forbiddenResponseGuardrail()
@@ -84,7 +85,7 @@ func TestResponsesStream_OnlyPolicyBlocksAreFinal(t *testing.T) {
 		{"call, after text", created + text("safe ") + call + completed, streamCallGuardrail(true), true, true, true, true, 0},
 		{"call, alone", created + call + completed, streamCallGuardrail(true), false, true, true, true, 0},
 		{"call, stream cut", created + text("safe ") + call, streamCallGuardrail(true), true, true, true, true, 0},
-		{"unreadable event", created + text("safe ") + "data: {oops\n\n" + completed, forbiddenResponseGuardrail(), true, true, true, true, 0},
+		{"unreadable event", created + text("safe ") + wait + "data: {oops\n\n" + completed, forbiddenResponseGuardrail(), true, true, true, true, 0},
 		{"unreadable last event", created + "data: {oops", forbiddenResponseGuardrail(), false, true, true, true, 1},
 		{"unreadable last event, after text", created + text("safe ") + "data: {oops", forbiddenResponseGuardrail(), true, true, true, true, 5},
 		{"unreadable last event, after the end", created + completed + "data: {oops", forbiddenResponseGuardrail(), false, true, true, true, 10},
@@ -104,6 +105,7 @@ func TestResponsesStream_OnlyPolicyBlocksAreFinal(t *testing.T) {
 		{"upstream error event, done", created + upstreamError + "data: [DONE]\n\n", forbiddenResponseGuardrail(), false, false, false, false, 0},
 		{"half a call, then the upstream's failure", created + halfCall("EXFIL") + failed, streamCallGuardrail(true), false, true, true, true, 6},
 		{"half a clean call, then the upstream's failure", created + halfCall("hello") + failed, streamCallGuardrail(true), false, false, false, false, 0},
+		{"upstream failed, then answered nothing", created + failed + completed, forbiddenResponseGuardrail(), false, true, true, true, 10},
 		{"done, and no answer", created + "data: [DONE]\n\n", forbiddenResponseGuardrail(), false, true, false, false, 0},
 		{"upstream failed, done", created + failed + "data: [DONE]\n\n", forbiddenResponseGuardrail(), false, false, false, false, 0},
 		{"upstream error without a type, done", created + untypedError + "data: [DONE]\n\n", forbiddenResponseGuardrail(), false, false, false, false, 0},
@@ -248,6 +250,7 @@ data: {"response":{"created_at":1,"error":{"code":"rate_limit_exceeded","message
 		"output_text":          {failed(`"output_text":["FORBIDDEN"],`), failedWant},
 		"another member":       {failed(`"reasoning":{"summary":"FORBIDDEN"},`), failedWant},
 		"a known member":       {strings.Replace(failed(""), `"status":"failed"`, `"status":{"a":"FORBIDDEN"}`, 1), strings.Replace(failedWant, `,"status":"failed"`, "", 1)},
+		"a list for a status":  {strings.Replace(failed(""), `"status":"failed"`, `"status":["FORBIDDEN"]`, 1), strings.Replace(failedWant, `,"status":"failed"`, "", 1)},
 		"a comment":            {": FORBIDDEN\n" + failed(""), failedWant},
 		"after another error":  {withError + failed(""), failedWant},
 		"another error, alone": {withError, ""},
