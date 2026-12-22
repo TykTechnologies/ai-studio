@@ -75,7 +75,9 @@ An App's kind and owner cannot change after it is created.
 
 **Edit agent** on the agent's page changes its agent type and minimum assurance. You can also change them on its App's form, with everything else an App has. In the API, `PATCH /api/v1/apps/{id}` changes only the fields you send.
 
-You cannot edit a revoked agent on its page. An agent that is a member of a project is changed through the project.
+You cannot edit a revoked agent on its page.
+
+A project's member agent keeps the agent type and minimum assurance it was added with. To change them, remove the agent from the project and add a new one. Removing it revokes it for good. Its allocation and status are changed in the project.
 
 ### Before you set an agent's minimum assurance
 
