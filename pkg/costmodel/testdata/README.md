@@ -12,3 +12,5 @@ credentials.
   tokens a turn and its default prices. `recorded` is the bodies as they
   are; `truncated` has every tool result cut to 600 bytes. The tests hold this
   package to these numbers, so do not regenerate the file from this package.
+  The entry with `first_turns` is the start of a session, short enough for CI
+  to count with the real tokenizer.

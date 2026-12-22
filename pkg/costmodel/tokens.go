@@ -7,6 +7,7 @@ import (
 
 	"github.com/pkoukk/tiktoken-go"
 
+	"github.com/TykTechnologies/midsommar/v2/guardrails/segments"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tiktokenbpe"
 )
 
@@ -19,10 +20,10 @@ const (
 
 // charsPerToken is the ratio used for vendors without a public tokenizer.
 var charsPerToken = map[string]float64{
-	"anthropic": 3.5,
-	"bedrock":   3.5,
-	"google_ai": 4.0,
-	"vertex":    4.0,
+	segments.FormatAnthropic: 3.5,
+	segments.FormatBedrock:   3.5,
+	segments.FormatGoogleAI:  4.0,
+	segments.FormatVertex:    4.0,
 }
 
 const defaultCharsPerToken = 4.0
@@ -57,6 +58,7 @@ func (e *Estimator) Count(s string) int {
 // model may be empty. If the vocabulary cannot be loaded it falls back to
 // the character ratio, which Name shows.
 func EstimatorFor(format, model string) *Estimator {
+	format = strings.ToLower(format)
 	m := strings.ToLower(model)
 	if i := strings.LastIndexByte(m, '/'); i >= 0 {
 		m = m[i+1:]

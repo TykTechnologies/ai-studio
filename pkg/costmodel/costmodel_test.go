@@ -7,11 +7,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"unicode/utf8"
 
@@ -35,7 +37,9 @@ type goldenSession struct {
 	Name    string `json:"name"`
 	Format  string `json:"format"`
 	Chained bool   `json:"chained"`
-	Price   struct {
+	// FirstTurns limits the session to its first turns; 0 is all 30.
+	FirstTurns int `json:"first_turns"`
+	Price      struct {
 		Vendor       string  `json:"vendor"`
 		CPIT         float64 `json:"cpit"`
 		CPT          float64 `json:"cpt"`
@@ -57,7 +61,11 @@ func (g goldenSession) price() models.ModelPrice {
 func (g goldenSession) session(t *testing.T) Session {
 	t.Helper()
 	s := Session{Format: g.Format, Chained: g.Chained}
-	for _, b := range readBodies(t, g.Name) {
+	bodies := readBodies(t, g.Name)
+	if g.FirstTurns > 0 {
+		bodies = bodies[:g.FirstTurns]
+	}
+	for _, b := range bodies {
 		s.Turns = append(s.Turns, Turn{Body: b, OutputTokens: 400})
 	}
 	return s
@@ -69,7 +77,7 @@ func goldenSessions(t *testing.T) []goldenSession {
 	require.NoError(t, err)
 	var gs []goldenSession
 	require.NoError(t, json.Unmarshal(raw, &gs))
-	require.Len(t, gs, 5)
+	require.Len(t, gs, 6)
 	return gs
 }
 
@@ -152,14 +160,14 @@ func requireProjection(t *testing.T, want, got Projection) {
 func TestProjectMatchesPlugin(t *testing.T) {
 	t.Parallel()
 	for _, g := range goldenSessions(t) {
-		t.Run(g.Name, func(t *testing.T) {
+		t.Run(fmt.Sprintf("%s/%d", g.Name, g.FirstTurns), func(t *testing.T) {
 			t.Parallel()
 			s := g.session(t)
 			requireProjection(t, g.Projections["bytes/recorded"], project(t, s, g.price(), byteEstimate{}, nil))
 			requireProjection(t, g.Projections["bytes/truncated"], project(t, s, g.price(), byteEstimate{}, truncate(g.Format)))
 
 			tk := EstimatorFor(g.Format, "")
-			if testing.Short() && tk.Name() != EstimatorChars && !g.Chained {
+			if testing.Short() && tk.Name() != EstimatorChars && !g.Chained && g.FirstTurns == 0 {
 				t.Skip("BPE-encoding a full-history session takes a minute with -race")
 			}
 			requireProjection(t, g.Projections["estimator/recorded"], project(t, s, g.price(), tk, nil))
@@ -305,4 +313,49 @@ func TestProjectStopsBetweenTurns(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Zero(t, r)
 	assert.Equal(t, 2, turns)
+}
+
+// Only a real breakpoint turns caching on: not the same words in a prompt or
+// a tool's schema.
+func TestProjectCacheBreakpoints(t *testing.T) {
+	t.Parallel()
+	pad := strings.Repeat("x", 8000)
+	for _, c := range []struct {
+		name, format, body string
+		cached             bool
+	}{
+		{"content block", "anthropic", `{"messages":[{"role":"user","content":[{"type":"text","text":"` + pad + `","cache_control":{"type":"ephemeral"}}]}]}`, true},
+		{"format in capitals", "Anthropic", `{"messages":[{"role":"user","content":[{"type":"text","text":"` + pad + `","cache_control":{"type":"ephemeral"}}]}]}`, true},
+		{"bedrock", "bedrock", `{"messages":[{"role":"user","content":[{"text":"` + pad + `"},{"cachePoint":{"type":"default"}}]}]}`, true},
+		{"tool schema", "anthropic", `{"tools":[{"name":"t","input_schema":{"properties":{"cache_control":{"type":"object"}}}}],"messages":[{"role":"user","content":"` + pad + `"}]}`, false},
+		{"unreadable", "anthropic", `{"cache_control": ` + pad, false},
+	} {
+		s := Session{Format: c.format, Turns: []Turn{{Body: []byte(c.body)}, {Body: []byte(c.body)}}}
+		u := project(t, s, models.ModelPrice{}, byteEstimate{}, nil).Usage
+		assert.Equal(t, c.cached, u.CacheRead > 0, c.name)
+		assert.Equal(t, c.cached, u.CacheWrite > 0, c.name)
+	}
+}
+
+// countingTokenizer counts the calls.
+type countingTokenizer struct {
+	byteEstimate
+	calls int
+}
+
+func (c *countingTokenizer) Count(s string) int { c.calls++; return c.byteEstimate.Count(s) }
+
+// Counting is what takes the time, so nothing is counted twice or in vain.
+func TestProjectCountsOnlyWhatItNeeds(t *testing.T) {
+	t.Parallel()
+	same := func(b []byte) ([]byte, error) { return b, nil }
+	for format, want := range map[string]int{
+		"openai":    3, // both bodies and the shared prefix
+		"ollama":    2, // no cache
+		"anthropic": 2, // no breakpoint
+	} {
+		tk := &countingTokenizer{}
+		project(t, Session{Format: format, Turns: []Turn{{Body: []byte("{}")}, {Body: []byte("{}")}}}, models.ModelPrice{}, tk, same)
+		assert.Equal(t, want, tk.calls, format)
+	}
 }

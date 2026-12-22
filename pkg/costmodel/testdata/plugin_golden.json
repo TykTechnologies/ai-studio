@@ -318,5 +318,66 @@
       "gpt-4": 5939,
       "gpt-4o": 5949
     }
+  },
+  {
+    "name": "openai_agent_30",
+    "format": "openai",
+    "chained": false,
+    "price": {
+      "vendor": "openai",
+      "model": "gpt-4.1",
+      "cpit": 2e-06,
+      "cpt": 8e-06,
+      "cache_write_pt": 0,
+      "cache_read_pt": 5e-7
+    },
+    "projections": {
+      "bytes/recorded": {
+        "tokens_before": 12293,
+        "tokens_after": 12293,
+        "usage": {
+          "input": 6789,
+          "output": 1600,
+          "cache_write": 0,
+          "cache_read": 5504
+        },
+        "cost": 0.02913
+      },
+      "bytes/truncated": {
+        "tokens_before": 12293,
+        "tokens_after": 6355,
+        "usage": {
+          "input": 5331,
+          "output": 1600,
+          "cache_write": 0,
+          "cache_read": 1024
+        },
+        "cost": 0.023973999999999995
+      },
+      "estimator/recorded": {
+        "tokens_before": 17185,
+        "tokens_after": 17185,
+        "usage": {
+          "input": 8225,
+          "output": 1600,
+          "cache_write": 0,
+          "cache_read": 8960
+        },
+        "cost": 0.033729999999999996
+      },
+      "estimator/truncated": {
+        "tokens_before": 17185,
+        "tokens_after": 6898,
+        "usage": {
+          "input": 4594,
+          "output": 1600,
+          "cache_write": 0,
+          "cache_read": 2304
+        },
+        "cost": 0.02314
+      }
+    },
+    "last_turn_counts": {},
+    "first_turns": 4
   }
 ]

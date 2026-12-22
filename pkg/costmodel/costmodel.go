@@ -15,7 +15,9 @@ package costmodel
 import (
 	"bytes"
 	"context"
+	"strings"
 
+	"github.com/TykTechnologies/midsommar/v2/guardrails/segments"
 	"github.com/TykTechnologies/midsommar/v2/models"
 )
 
@@ -76,15 +78,15 @@ type CacheRule struct {
 	Explicit bool
 }
 
-// CacheRuleFor is the rule for a request format (pkg/requestformat). A
+// CacheRuleFor is the rule for a request format (segments.Format*). A
 // format without a known prompt cache gets the zero rule: nothing is cached.
 func CacheRuleFor(format string) CacheRule {
-	switch format {
-	case "anthropic", "bedrock":
+	switch strings.ToLower(format) {
+	case segments.FormatAnthropic, segments.FormatBedrock:
 		return CacheRule{MinTokens: 1024, Explicit: true}
-	case "openai", "openai_responses":
+	case segments.FormatOpenAI, segments.FormatOpenAIResponses:
 		return CacheRule{MinTokens: 1024, Step: 128}
-	case "google_ai", "vertex":
+	case segments.FormatGoogleAI, segments.FormatVertex:
 		return CacheRule{MinTokens: 1024}
 	}
 	return CacheRule{}
@@ -140,7 +142,7 @@ type Turn struct {
 
 // Session is the requests of one conversation, oldest first.
 type Session struct {
-	// Format is the request format (pkg/requestformat).
+	// Format is the request format (segments.Format*).
 	Format string
 	// Chained: the vendor keeps the history (previous_response_id) and each
 	// request carries only the new items, so no prefix is shared.
@@ -170,7 +172,8 @@ type Projection struct {
 // leaves them as recorded, which gives the baseline to compare with.
 //
 // A long session can take seconds. Project checks ctx before each turn and
-// returns its error with no projection once it is done.
+// returns its error with no projection once it is done. It sets no limit on
+// the size of a session: that is for the caller to do.
 func Project(ctx context.Context, s Session, p models.ModelPrice, tk Tokenizer, rewrite Rewrite) (Projection, error) {
 	var r Projection
 	rule := CacheRuleFor(s.Format)
@@ -189,26 +192,28 @@ func Project(ctx context.Context, s Session, p models.ModelPrice, tk Tokenizer, 
 		}
 		tokens := tk.Count(string(body))
 		before := tokens
-		if rewrite != nil {
+		if !bytes.Equal(body, turn.Body) {
 			before = tk.Count(string(turn.Body))
 		}
 		r.TokensBefore += before
 		r.TokensAfter += tokens
+		explicit := rule.Explicit && hasBreakpoint(s.Format, body)
 		shared := 0
-		if i > 0 && !s.Chained {
+		if i > 0 && !s.Chained && rule.MinTokens > 0 && explicit == rule.Explicit { // else TurnUsage ignores it
 			shared = tk.Count(string(body[:commonPrefix(prev, body)]))
 		}
-		r.Usage = r.Usage.Add(TurnUsage(rule, tokens, shared, hasBreakpoint(body), turn.OutputTokens))
+		r.Usage = r.Usage.Add(TurnUsage(rule, tokens, shared, explicit, turn.OutputTokens))
 		prev = body
 	}
 	r.Cost = Cost(p, r.Usage)
 	return r, nil
 }
 
-// hasBreakpoint reports whether body carries a cache breakpoint (Anthropic
-// cache_control, Bedrock cachePoint).
-func hasBreakpoint(body []byte) bool {
-	return bytes.Contains(body, []byte(`"cache_control"`)) || bytes.Contains(body, []byte(`"cachePoint"`))
+// hasBreakpoint reports whether body carries a cache breakpoint. A body that
+// cannot be read has none.
+func hasBreakpoint(format string, body []byte) bool {
+	bps, err := segments.CacheBreakpoints(format, body)
+	return err == nil && len(bps) > 0
 }
 
 func commonPrefix(a, b []byte) int {
