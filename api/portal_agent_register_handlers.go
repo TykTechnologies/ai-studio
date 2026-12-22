@@ -1,9 +1,12 @@
 package api
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/helpers"
 	"github.com/TykTechnologies/midsommar/v2/logger"
@@ -189,12 +192,22 @@ func (a *API) listMyAgentIssuers(c *gin.Context) {
 		return
 	}
 	out := []PortalAgentIssuer{}
-	if services.EnterpriseBindingsAvailable() {
-		if err := a.service.DB.WithContext(c.Request.Context()).Model(&models.TokenIssuer{}).
-			Select("id", "name").Where("enabled = ?", true).Order("name, id").Scan(&out).Error; err != nil {
+	// The register route's own conditions: the bindings' edition, and the
+	// token auth service it reads the issuer through.
+	if services.EnterpriseBindingsAvailable() && a.tokenAuth != nil {
+		issuers, err := a.tokenAuth.ListIssuers()
+		if err != nil {
 			simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading the identity providers failed")
 			return
 		}
+		for _, iss := range issuers {
+			if iss.Enabled {
+				out = append(out, PortalAgentIssuer{ID: iss.ID, Name: iss.Name})
+			}
+		}
+		slices.SortFunc(out, func(x, y PortalAgentIssuer) int {
+			return cmp.Or(strings.Compare(x.Name, y.Name), cmp.Compare(x.ID, y.ID))
+		})
 	}
 	c.JSON(http.StatusOK, PortalAgentIssuersBody{Data: out})
 }

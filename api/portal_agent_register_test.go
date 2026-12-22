@@ -134,6 +134,11 @@ func (s issuersOnly) GetIssuer(id uint) (*models.TokenIssuer, error) {
 	return &i, nil
 }
 
+func (s issuersOnly) ListIssuers() ([]models.TokenIssuer, error) {
+	var out []models.TokenIssuer
+	return out, s.db.Order("id DESC").Find(&out).Error
+}
+
 // withPendingAgents swaps the fixture's projects service for one with
 // pending agent members.
 func (f *myAgentsFixture) withPendingAgents() *pendingAgentsSpy {
@@ -517,6 +522,16 @@ func TestRegisterMyAgent_IdPClient(t *testing.T) {
 		w := apitest.PerformAuthRequest(f.a.router, "GET", "/common/agent-identity-issuers", nil, f.alice.APIKey)
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		assert.JSONEq(t, fmt.Sprintf(`{"data":[{"id":%d,"name":"IdP"}]}`, iss.ID), w.Body.String())
+	})
+
+	t.Run("no issuer is offered that registering would refuse", func(t *testing.T) {
+		defer func(prev tokenauth.Service) { f.a.tokenAuth = prev }(f.a.tokenAuth)
+		f.a.tokenAuth = nil
+		w := apitest.PerformAuthRequest(f.a.router, "GET", "/common/agent-identity-issuers", nil, f.alice.APIKey)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.JSONEq(t, `{"data":[]}`, w.Body.String())
+		code, _, raw := f.register(t, f.alice, idpAgent("x", iss.ID, "unoffered", nil))
+		assert.Equal(t, http.StatusPaymentRequired, code, raw)
 	})
 
 	t.Run("an issuer that does not exist", func(t *testing.T) {
