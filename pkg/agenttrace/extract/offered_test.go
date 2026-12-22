@@ -65,7 +65,7 @@ func TestBoundNames(t *testing.T) {
 }
 
 // A tool of a shape we do not know leaves the request's other extracts, and
-// an additional_tools item last in the input is no turn of the model's.
+// an additional_tools item is not the last message. Codex 0.179 puts it first.
 func TestParseRequest_OddToolKeepsTheRest(t *testing.T) {
 	r, err := ParseRequestExtracts(FormatOpenAIResponses, []byte(`{"previous_response_id":"resp_1","tools":[{"type":"function","name":"a","tools":"x"}],`+
 		`"input":[{"type":"function_call","call_id":"c1","name":"a"},{"type":"function_call_output","call_id":"c1","output":"ok"}]}`), testFP)
@@ -75,7 +75,15 @@ func TestParseRequest_OddToolKeepsTheRest(t *testing.T) {
 	require.Len(t, r.ToolResults, 1)
 	assert.Equal(t, "a", r.ToolResults[0].Name)
 
-	r, err = ParseRequestExtracts(FormatOpenAIResponses, []byte(`{"input":[{"role":"user","content":"hi"},{"type":"additional_tools","role":"developer","tools":[]}]}`), testFP)
-	require.NoError(t, err)
-	assert.Equal(t, "system", r.LastRole)
+	const item = `{"type":"additional_tools","role":"developer","tools":[]}`
+	for input, want := range map[string]string{
+		item + `,{"role":"user","content":"hi"}`:                              "user",
+		`{"role":"user","content":"hi"},` + item + `,` + item:                 "user",
+		`{"type":"function_call_output","call_id":"c","output":"ok"},` + item: "tool",
+		item: "",
+	} {
+		r, err = ParseRequestExtracts(FormatOpenAIResponses, []byte(`{"input":[`+input+`]}`), testFP)
+		require.NoError(t, err)
+		assert.Equal(t, want, r.LastRole, input)
+	}
 }

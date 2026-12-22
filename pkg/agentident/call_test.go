@@ -229,6 +229,7 @@ func TestCall_Malformed(t *testing.T) {
 		{"codex: not JSON", meta("{"), Call{Agent: Codex, Autonomy: AutonomyUnknown, Invalid: []string{"x-codex-turn-metadata"}}},
 		{"codex: a wrong type keeps nothing", meta(`{"root_turn_id":"` + id3 + `","request_kind":7}`),
 			Call{Agent: Codex, Autonomy: AutonomyUnknown, Invalid: []string{"x-codex-turn-metadata"}}},
+		{"codex: empty metadata", meta(" "), Call{Agent: Codex, Autonomy: AutonomyUnknown}},
 		{"codex: too long", meta(`{"turn_id":"` + id3 + `","workspaces":"` + strings.Repeat("x", maxTurnMetadata) + `"}`),
 			Call{Agent: Codex, Autonomy: AutonomyUnknown, Invalid: []string{"x-codex-turn-metadata"}}},
 		{"codex: a turn that is not an id", meta(`{"turn_id":"one","request_kind":"turn"}`),
