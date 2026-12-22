@@ -338,28 +338,31 @@ type responsesItem struct {
 	Output  json.RawMessage `json:"output"`
 	Error   json.RawMessage `json:"error"`
 	Content json.RawMessage `json:"content"`
+	Tools   json.RawMessage `json:"tools"`
 }
 
-// parseResponsesRequest reads an OpenAI Responses API request: input is a
-// string (one user message) or an array of items.
-func parseResponsesRequest(body []byte, fp agenttrace.Fingerprinter) (Request, error) {
-	var b struct {
-		PreviousResponseID string          `json:"previous_response_id"`
-		Input              json.RawMessage `json:"input"`
-		Tools              []struct {
-			Type        string `json:"type"`
-			Name        string `json:"name"`
-			ServerLabel string `json:"server_label"`
-		} `json:"tools"`
-	}
-	if err := unmarshal(body, &b); err != nil {
-		return Request{}, err
-	}
-	r := Request{PreviousResponseID: b.PreviousResponseID}
-	for _, t := range b.Tools {
-		// Function and custom tools are named; hosted tools (web_search,
-		// mcp, ...) by their type, an MCP server by its label.
+// responsesTool is a tool a Responses request offers.
+type responsesTool struct {
+	Type        string `json:"type"`
+	Name        string `json:"name"`
+	ServerLabel string `json:"server_label"`
+	Tools       []struct {
+		Name string `json:"name"`
+	} `json:"tools"` // of a namespace
+}
+
+// offerResponsesTools adds the tools' names: function and custom tools by
+// their name, a namespace's by their own names (as they are called), hosted
+// tools (web_search, mcp, ...) by their type, an MCP server by its label.
+func (r *Request) offerResponsesTools(tools []responsesTool) {
+	for _, t := range tools {
 		switch {
+		case t.Type == "namespace" && len(t.Tools) > 0:
+			for _, n := range t.Tools {
+				if n.Name != "" {
+					r.OfferedTools = append(r.OfferedTools, n.Name)
+				}
+			}
 		case t.Name != "":
 			r.OfferedTools = append(r.OfferedTools, t.Name)
 		case t.Type == "mcp" && t.ServerLabel != "":
@@ -368,6 +371,21 @@ func parseResponsesRequest(body []byte, fp agenttrace.Fingerprinter) (Request, e
 			r.OfferedTools = append(r.OfferedTools, t.Type)
 		}
 	}
+}
+
+// parseResponsesRequest reads an OpenAI Responses API request: input is a
+// string (one user message) or an array of items.
+func parseResponsesRequest(body []byte, fp agenttrace.Fingerprinter) (Request, error) {
+	var b struct {
+		PreviousResponseID string          `json:"previous_response_id"`
+		Input              json.RawMessage `json:"input"`
+		Tools              []responsesTool `json:"tools"`
+	}
+	if err := unmarshal(body, &b); err != nil {
+		return Request{}, err
+	}
+	r := Request{PreviousResponseID: b.PreviousResponseID}
+	r.offerResponsesTools(b.Tools)
 	in := strings.TrimSpace(string(b.Input))
 	if in == "" || in == "null" {
 		return r, nil
@@ -392,6 +410,12 @@ func parseResponsesRequest(body []byte, fp agenttrace.Fingerprinter) (Request, e
 	lastModel := -1
 	for i, it := range items {
 		switch it.Type {
+		case "additional_tools":
+			// Codex offers its tools here instead of in top-level tools.
+			var tools []responsesTool
+			if json.Unmarshal(it.Tools, &tools) == nil {
+				r.offerResponsesTools(tools)
+			}
 		case "function_call", "custom_tool_call":
 			names[it.CallID] = it.Name
 			lastModel = i
@@ -429,7 +453,7 @@ func parseResponsesRequest(body []byte, fp agenttrace.Fingerprinter) (Request, e
 	if n := len(items); n > 0 {
 		last := items[n-1]
 		switch last.Type {
-		case "", "message":
+		case "", "message", "additional_tools":
 			r.LastRole = last.Role
 			if r.LastRole == "developer" {
 				r.LastRole = guardrails.RoleSystem

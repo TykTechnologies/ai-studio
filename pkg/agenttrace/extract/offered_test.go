@@ -26,6 +26,13 @@ func TestParseRequest_OfferedTools(t *testing.T) {
 			[]string{"weather"}},
 		{FormatOpenAIResponses, `{"input":"hi","tools":[{"type":"function","name":"search"},{"type":"web_search"},{"type":"mcp","server_label":"crm"}]}`,
 			[]string{"search", "web_search", "mcp:crm"}},
+		// Codex offers its tools in an input item, inside a namespace.
+		{FormatOpenAIResponses, `{"input":[{"type":"additional_tools","role":"developer","tools":[{"type":"namespace","name":"functions","tools":[` +
+			`{"type":"custom","name":"exec"},{"type":"function","name":"wait"}]},{"type":"web_search"}]},{"role":"user","content":"hi"}],` +
+			`"tools":[{"type":"function","name":"search"}]}`,
+			[]string{"search", "exec", "wait", "web_search"}},
+		// Tools of a shape we do not know are left out, not an error.
+		{FormatOpenAIResponses, `{"input":[{"type":"additional_tools","tools":{"exec":{}}},{"type":"other","tools":"x"},{"role":"user","content":"hi"}]}`, nil},
 		{FormatOpenAI, `{"messages":[{"role":"user","content":"hi"}]}`, nil},
 	} {
 		t.Run(tc.format, func(t *testing.T) {

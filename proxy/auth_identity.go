@@ -11,6 +11,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
@@ -174,6 +175,37 @@ func applyIdentitySources(r *http.Request) {
 	markIdentityConflicts(r, id)
 }
 
+// withAgentCall puts where the request belongs in its coding agent's session
+// (agentident.CallFrom) on the context, and counts the agent's malformed
+// headers. A call handed off by the loopback is kept.
+func withAgentCall(r *http.Request) *http.Request {
+	if agentident.CallFrom(r.Context()) != nil {
+		return r
+	}
+	call := agentident.Detect(r.Header).Call(r.Header)
+	if call == nil {
+		return r
+	}
+	for _, header := range call.Invalid {
+		metrics.RecordAgentHeaderInvalid(r.Context(), call.Agent, header)
+	}
+	return r.WithContext(agentident.WithCall(r.Context(), call))
+}
+
+// withAgentCallHandoff restores the call the outer hop handed off. The
+// caller has checked that the hand-off is trusted (parseAuthHandoff).
+func withAgentCallHandoff(r *http.Request) *http.Request {
+	v := r.Header.Get(hdrAuthHandoffAgentCall)
+	if v == "" {
+		return r
+	}
+	call := &agentident.Call{}
+	if json.Unmarshal([]byte(v), call) != nil {
+		return r
+	}
+	return r.WithContext(agentident.WithCall(r.Context(), call))
+}
+
 // signInBindingKey is the context key of the binding of the sign-in token
 // that authenticated a request (withSignInBinding).
 type signInBindingKey struct{}
@@ -254,6 +286,9 @@ const (
 	// hdrAuthHandoffDelegated carries Identity.Delegated: the inner hop
 	// narrows to the user's entitlements as the outer hop did.
 	hdrAuthHandoffDelegated = "X-Tyk-Auth-Delegated"
+	// hdrAuthHandoffAgentCall carries the outer request's agentident.Call:
+	// the harness's own headers do not reach the inner hop.
+	hdrAuthHandoffAgentCall = "X-Tyk-Auth-Agent-Call"
 )
 
 // authHandoffHeaders adds the hand-off for the identity on ctx to h, and
@@ -277,6 +312,11 @@ func authHandoffHeaders(ctx context.Context, h http.Header) bool {
 	}
 	if id.Delegated {
 		h.Set(hdrAuthHandoffDelegated, "1")
+	}
+	if call := agentident.CallFrom(ctx); call != nil {
+		if b, err := json.Marshal(call); err == nil {
+			h.Set(hdrAuthHandoffAgentCall, string(b))
+		}
 	}
 	return true
 }
@@ -324,4 +364,5 @@ func stripAuthHandoffHeaders(h http.Header) {
 	h.Del("X-Tyk-Auth-Subject")
 	h.Del(hdrAuthHandoffClaims)
 	h.Del(hdrAuthHandoffDelegated)
+	h.Del(hdrAuthHandoffAgentCall)
 }
