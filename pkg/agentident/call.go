@@ -33,6 +33,8 @@ const maxTurnMetadata = 4096
 // never a gate.
 type Call struct {
 	Agent string `json:"agent"` // agent type id
+	// SessionID is the harness's own session id (Agent.SessionID).
+	SessionID string `json:"session_id,omitempty"`
 	// TurnID is the user prompt the call belongs to. A sub-agent's calls
 	// carry the turn of the prompt that led to it.
 	TurnID string `json:"turn_id,omitempty"`
@@ -59,6 +61,7 @@ func (a Agent) Call(h http.Header) *Call {
 	}
 	c := &Call{Agent: a.Type, Autonomy: AutonomyUnknown}
 	session, _ := a.Sessions(h, c.invalid)
+	c.SessionID = session
 	switch a.Type {
 	case ClaudeCode:
 		c.claudeCode(h)

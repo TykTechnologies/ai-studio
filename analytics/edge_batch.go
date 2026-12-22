@@ -140,6 +140,12 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 			refused += createRows(tx, b.ChatRecords, func(r *models.LLMChatRecord) { r.ID = 0 })
 			refused += createRows(tx, b.ComplianceEvents, func(e *models.ComplianceEvent) { e.ID = 0 })
 			refused += createRows(tx, b.ToolCalls, func(c *models.ToolCallRecord) { c.ID = 0 })
+			// Last, so the sessions' rows, which another replica may want
+			// too, are locked briefly; in a savepoint, so a failure never
+			// loses the spend.
+			if err := tx.Transaction(func(sp *gorm.DB) error { return models.RecordSessions(sp, b.ChatRecords) }); err != nil {
+				logger.Log.Warn().Str("error", sanitizeError(err)).Msg("Edge analytics batch: agent sessions not recorded")
+			}
 			stored = true
 			return nil
 		})

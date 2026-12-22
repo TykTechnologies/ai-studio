@@ -2843,8 +2843,12 @@ type AnalyticsEvent struct {
 	Autonomy          string  `protobuf:"bytes,72,opt,name=autonomy,proto3" json:"autonomy,omitempty"`                                              // interactive | supervised | autonomous | unknown
 	ReasoningTokens   *uint32 `protobuf:"varint,73,opt,name=reasoning_tokens,json=reasoningTokens,proto3,oneof" json:"reasoning_tokens,omitempty"`  // the part of response_tokens spent on reasoning
 	AgentTypeMismatch string  `protobuf:"bytes,74,opt,name=agent_type_mismatch,json=agentTypeMismatch,proto3" json:"agent_type_mismatch,omitempty"` // unexpected (not a type the project expects) | unknown (no agent type)
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// Where the session id in identity came from: inferred (the agent's own
+	// headers) | asserted (X-Tyk-Session-Id). Empty from older edges, which
+	// only ever took it from X-Tyk-Session-Id.
+	SessionBinding string `protobuf:"bytes,75,opt,name=session_binding,json=sessionBinding,proto3" json:"session_binding,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *AnalyticsEvent) Reset() {
@@ -3391,6 +3395,13 @@ func (x *AnalyticsEvent) GetReasoningTokens() uint32 {
 func (x *AnalyticsEvent) GetAgentTypeMismatch() string {
 	if x != nil {
 		return x.AgentTypeMismatch
+	}
+	return ""
+}
+
+func (x *AnalyticsEvent) GetSessionBinding() string {
+	if x != nil {
+		return x.SessionBinding
 	}
 	return ""
 }
@@ -6522,7 +6533,7 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\x0fmax_buffer_size\x18\x05 \x01(\rR\rmaxBufferSize\x126\n" +
 	"\x17include_proxy_summaries\x18\x06 \x01(\bR\x15includeProxySummaries\x120\n" +
 	"\x14edge_retention_hours\x18\a \x01(\rR\x12edgeRetentionHours\x12)\n" +
-	"\x10excluded_vendors\x18\b \x03(\tR\x0fexcludedVendors\"\xff\x18\n" +
+	"\x10excluded_vendors\x18\b \x03(\tR\x0fexcludedVendors\"\xa8\x19\n" +
 	"\x0eAnalyticsEvent\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x15\n" +
@@ -6611,7 +6622,8 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\rrequest_class\x18G \x01(\tR\frequestClass\x12\x1a\n" +
 	"\bautonomy\x18H \x01(\tR\bautonomy\x12.\n" +
 	"\x10reasoning_tokens\x18I \x01(\rH\x0fR\x0freasoningTokens\x88\x01\x01\x12.\n" +
-	"\x13agent_type_mismatch\x18J \x01(\tR\x11agentTypeMismatchB\x13\n" +
+	"\x13agent_type_mismatch\x18J \x01(\tR\x11agentTypeMismatch\x12'\n" +
+	"\x0fsession_binding\x18K \x01(\tR\x0esessionBindingB\x13\n" +
 	"\x11_price_multiplierB\n" +
 	"\n" +
 	"\b_blockedB\f\n" +

@@ -222,6 +222,7 @@ func (h *DatabaseHandler) startWorker() {
 					Time("timestamp", record.TimeStamp).
 					Msg("Error creating chat record")
 			} else {
+				h.recordSessions([]*models.LLMChatRecord{record})
 				logger.Log.Debug().
 					Str("model", record.Name).
 					Uint("app_id", record.AppID).
@@ -268,6 +269,7 @@ func (h *DatabaseHandler) startWorker() {
 					Int64("processing_time_ms", processingTime.Milliseconds()).
 					Msg("Error creating chat record batch")
 			} else {
+				h.recordSessions(records)
 				logger.Log.Debug().
 					Int("count", len(records)).
 					Int64("processing_time_ms", processingTime.Milliseconds()).
@@ -320,6 +322,18 @@ func (h *DatabaseHandler) startWorker() {
 			h.shutdown()
 			return
 		}
+	}
+}
+
+// recordSessions extends the work units of the sessions stored records belong
+// to. A failure is logged only: the spend is stored, and the session's next
+// call extends its unit again.
+func (h *DatabaseHandler) recordSessions(records []*models.LLMChatRecord) {
+	err := h.createRecordWithRetry(func() error {
+		return models.RecordSessions(h.db, records)
+	})
+	if err != nil {
+		logger.Warnf("Error recording agent sessions: %s", sanitizeError(err))
 	}
 }
 

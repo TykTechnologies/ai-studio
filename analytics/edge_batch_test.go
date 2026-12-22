@@ -333,3 +333,53 @@ func TestRecordEdgeBatch_HandlerForContext(t *testing.T) {
 	_, err = RecordEdgeBatch(WithHandler(context.Background(), &teeRecorder{}), testEdgeBatch("k2"))
 	assert.ErrorIs(t, err, ErrEdgeBatchUnsupported)
 }
+
+// The sessions of a batch's records are recorded with it, once.
+func testEdgeBatchRecordsSessions(t *testing.T, db *gorm.DB) {
+	require.NoError(t, db.AutoMigrate(&models.WorkUnit{}))
+	h := edgeBatchHandler(t, db)
+	batch := func() *EdgeBatch {
+		b := testEdgeBatch("k1")
+		r := b.ChatRecords[0]
+		r.SessionID, r.ParentSessionID, r.SessionBinding = "child", "root", models.WorkUnitInferred
+		return b
+	}
+	for _, want := range []bool{true, false} {
+		stored, err := h.RecordEdgeBatch(context.Background(), batch())
+		require.NoError(t, err)
+		require.Equal(t, want, stored)
+		var units []models.WorkUnit
+		require.NoError(t, db.Order("external_key").Find(&units).Error)
+		require.Len(t, units, 2)
+		assert.Equal(t, "root", units[1].ExternalKey)
+		require.NotNil(t, units[0].ParentID)
+		assert.Equal(t, units[1].ID, *units[0].ParentID)
+		assert.Equal(t, oneEdgeBatch, countEdgeBatchRows(t, db))
+	}
+}
+
+func TestRecordEdgeBatch_Sessions(t *testing.T) {
+	testEdgeBatchRecordsSessions(t, edgeBatchSQLite(t))
+}
+func TestRecordEdgeBatch_Sessions_Postgres(t *testing.T) {
+	testEdgeBatchRecordsSessions(t, postgresSchemaDB(t))
+}
+
+// A session that cannot be recorded (here its table is missing) costs no
+// spend: on Postgres a failed statement would otherwise abort the batch.
+func testEdgeBatchSessionFailure(t *testing.T, db *gorm.DB) {
+	h := edgeBatchHandler(t, db)
+	b := testEdgeBatch("k1")
+	b.ChatRecords[0].SessionID = "s"
+	stored, err := h.RecordEdgeBatch(context.Background(), b)
+	require.NoError(t, err)
+	require.True(t, stored)
+	assert.Equal(t, oneEdgeBatch, countEdgeBatchRows(t, db))
+}
+
+func TestRecordEdgeBatch_SessionFailureKeepsTheSpend(t *testing.T) {
+	testEdgeBatchSessionFailure(t, edgeBatchSQLite(t))
+}
+func TestRecordEdgeBatch_SessionFailureKeepsTheSpend_Postgres(t *testing.T) {
+	testEdgeBatchSessionFailure(t, postgresSchemaDB(t))
+}
