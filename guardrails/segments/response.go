@@ -99,9 +99,9 @@ var responsesCallArgs = map[string]string{
 }
 
 // responsesVendorCalls are the built-in tools OpenAI has run by the time the
-// item arrives. The client runs nothing, so refusing the answer would not
-// stop the call, and they are not read as tool calls. A type that is not
-// known here is.
+// item arrives. They are not read as tool calls, so a guardrail's
+// tool_calls.scan does not cover them: the client runs nothing, and refusing
+// the answer would not stop the call. A type that is not known here is read.
 var responsesVendorCalls = map[string]bool{
 	"web_search_call": true, "file_search_call": true,
 	"code_interpreter_call": true, "image_generation_call": true,
