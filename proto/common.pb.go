@@ -944,6 +944,12 @@ type AppConfig struct {
 	// from the first request. Unset in the snapshot, whose agent_apps lists
 	// them. An older control plane never sets it.
 	Agent *AgentAppConfig `protobuf:"bytes,32,opt,name=agent,proto3" json:"agent,omitempty"`
+	// The App's kind on the control plane: app, project_member or agent
+	// (models.AppKind*). A project member App's own key is its user's (rule
+	// R7 of the identity contract), so only project_member makes user_id a
+	// verified subject. An older control plane leaves it empty: unknown, no
+	// subject.
+	Kind string `protobuf:"bytes,33,opt,name=kind,proto3" json:"kind,omitempty"`
 	// The agent types (CatalogAgentType.ID) the App's project expects its LLM
 	// requests to come from, and what happens to a request of another type
 	// ("flag" or "refuse"). Both empty when the project expects none.
@@ -1205,6 +1211,13 @@ func (x *AppConfig) GetAgent() *AgentAppConfig {
 		return x.Agent
 	}
 	return nil
+}
+
+func (x *AppConfig) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
 }
 
 func (x *AppConfig) GetExpectedAgentTypes() []string {
@@ -5458,7 +5471,7 @@ const file_proto_common_proto_rawDesc = "" +
 	"\abackend\x18\x02 \x01(\tR\abackend\x12.\n" +
 	"\x13redis_url_encrypted\x18\x03 \x01(\tR\x11redisUrlEncrypted\x128\n" +
 	"\x18redis_password_encrypted\x18\x04 \x01(\tR\x16redisPasswordEncrypted\x12\x1b\n" +
-	"\tfail_open\x18\x05 \x01(\bR\bfailOpen\"\xcb\n" +
+	"\tfail_open\x18\x05 \x01(\bR\bfailOpen\"\xdf\n" +
 	"\n" +
 	"\tAppConfig\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x12\n" +
@@ -5498,7 +5511,8 @@ const file_proto_common_proto_rawDesc = "" +
 	"\fproject_code\x18\x1d \x01(\tR\vprojectCode\x12)\n" +
 	"\x10project_archived\x18\x1e \x01(\bR\x0fprojectArchived\x12,\n" +
 	"\x12managed_by_project\x18\x1f \x01(\bR\x10managedByProject\x122\n" +
-	"\x05agent\x18  \x01(\v2\x1c.microgateway.AgentAppConfigR\x05agent\x120\n" +
+	"\x05agent\x18  \x01(\v2\x1c.microgateway.AgentAppConfigR\x05agent\x12\x12\n" +
+	"\x04kind\x18! \x01(\tR\x04kind\x120\n" +
 	"\x14expected_agent_types\x18\" \x03(\tR\x12expectedAgentTypes\x12;\n" +
 	"\x1aagent_type_mismatch_action\x18# \x01(\tR\x17agentTypeMismatchAction\"\xe8\x02\n" +
 	"\vTokenConfig\x12\x0e\n" +

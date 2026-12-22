@@ -33,9 +33,14 @@ const (
 type AuthIdentity = authidentity.Identity
 
 // appKeyIdentity is the identity of a request authenticated by cred, an
-// App's secret or a user's personal key (rule R7). A shared App secret has no
-// subject; a personal key's subject is its owner, verified at the key level,
-// and the request is that user's.
+// App's secret or a user's personal key (rule R7). The subject of a personal
+// key, and of a project member App's secret, is the user it belongs to,
+// verified at the key level, and the request is that user's. The actor of an
+// agent App's secret is the agent. Any other App's secret is shared: no
+// subject and no actor.
+//
+// A Microgateway's App has the kind project_member or none: its agents are
+// known to the agent registry (AuthHooks.ResolveAgent, SetAgentKeyActor).
 func appKeyIdentity(app *models.App, cred *models.Credential) *AuthIdentity {
 	id := &AuthIdentity{Method: AuthMethodAppKey}
 	id.AppID = app.ID
@@ -44,8 +49,29 @@ func appKeyIdentity(app *models.App, cred *models.Credential) *AuthIdentity {
 		id.CredentialType = authidentity.CredentialAPIKey
 		id.UserID = *cred.UserID
 		id.Subject = studioUserSubject(*cred.UserID)
+		return id
+	}
+	switch app.Kind {
+	case models.AppKindProjectMember:
+		if user := app.OwnerUserID(); user != 0 {
+			id.UserID = user
+			id.Subject = studioUserSubject(user)
+		}
+	case models.AppKindAgent:
+		SetAgentKeyActor(id)
 	}
 	return id
+}
+
+// SetAgentKeyActor makes the App the verified actor of a request
+// authenticated with the App's own secret, for an App that is an agent (rule
+// R7). An agent's key has no subject. It does nothing for other credentials.
+func SetAgentKeyActor(id *AuthIdentity) {
+	if id.Method != AuthMethodAppKey || id.CredentialType != authidentity.CredentialAppSecret {
+		return
+	}
+	id.UserID, id.Subject = 0, nil
+	id.Actor = &authidentity.Principal{ID: strconv.FormatUint(uint64(id.AppID), 10), Verification: authidentity.VerificationVerified}
 }
 
 // oauthIdentity is the identity of a request authenticated by a Studio

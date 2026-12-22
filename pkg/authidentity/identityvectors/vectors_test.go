@@ -30,7 +30,7 @@ func deriveRequest(v Vector) (*authidentity.IdentityContext, error) {
 func TestContractVectors(t *testing.T) {
 	vectors, err := Contract()
 	require.NoError(t, err)
-	require.Len(t, vectors, 24)
+	require.Len(t, vectors, 28)
 	Run(t, vectors, map[string]Deriver{AdapterRequest: deriveRequest})
 }
 
@@ -66,6 +66,10 @@ func TestAdapterAndPending(t *testing.T) {
 		"r12-jit-needs-email":                               AdapterUser,
 		"r12-client-id-never-a-user":                        AdapterUser,
 		"r12-asserted-subject-never-resolved":               AdapterUser,
+		"r7-member-app-key":                                 AdapterAppKey,
+		"r7-agent-app-key":                                  AdapterAppKey,
+		"r7-shared-app-key":                                 AdapterAppKey,
+		"r7-unknown-kind-app-key":                           AdapterAppKey,
 	}, got)
 	assert.Contains(t, pending(AdapterGeneric), "znqr.22")
 	assert.Contains(t, pending(AdapterEntra), "znqr.23")

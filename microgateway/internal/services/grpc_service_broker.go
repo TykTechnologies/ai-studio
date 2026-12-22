@@ -354,6 +354,7 @@ func (s *MicrogatewayManagementServer) StoreApp(ctx context.Context, req *pb.Sto
 				"rate_limit_rpm":    app.RateLimitRPM,
 				"namespace":         app.Namespace,
 				"metadata":          app.Metadata,
+				"kind":              "", // a plugin's word does not make the key a user's
 				"updated_at":        app.UpdatedAt,
 				"deleted_at":        nil,
 			}).

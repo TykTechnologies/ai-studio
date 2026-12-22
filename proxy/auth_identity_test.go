@@ -12,10 +12,31 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity/identityvectors"
 )
 
 // Each credential the validator accepts builds its identity context by the
 // contract's rules.
+// The contract's App key vectors (R7), against the proxy's own derivation.
+func TestAppKeyVectors(t *testing.T) {
+	all, err := identityvectors.Contract()
+	require.NoError(t, err)
+	var keys []identityvectors.Vector
+	for _, v := range all {
+		if v.Adapter() == identityvectors.AdapterAppKey {
+			keys = append(keys, v)
+		}
+	}
+	require.Len(t, keys, 4)
+	identityvectors.Run(t, keys, map[string]identityvectors.Deriver{
+		identityvectors.AdapterAppKey: func(v identityvectors.Vector) (*authidentity.IdentityContext, error) {
+			a := v.Request.App
+			id := appKeyIdentity(&models.App{ID: a.ID, Kind: a.Kind, UserID: a.UserID}, &models.Credential{ID: 1})
+			return &id.IdentityContext, nil
+		},
+	})
+}
+
 func TestIdentityBuilders(t *testing.T) {
 	app := &models.App{ID: 9}
 
@@ -45,6 +66,42 @@ func TestIdentityBuilders(t *testing.T) {
 		id := appKeyIdentity(app, &models.Credential{ID: 3, Kind: models.CredentialKindPersonal})
 		assert.Nil(t, id.Subject)
 		assert.Zero(t, id.UserID)
+	})
+
+	t.Run("App secrets no user or agent stands behind (R7)", func(t *testing.T) {
+		for name, app := range map[string]*models.App{
+			"member App its project owns": {ID: 9, Kind: models.AppKindProjectMember, UserID: 118, OwnerType: models.AppOwnerProject},
+			"member App without a user":   {ID: 9, Kind: models.AppKindProjectMember},
+			"managed App of unknown kind": {ID: 9, UserID: 118, ManagedByProject: true},
+		} {
+			id := appKeyIdentity(app, &models.Credential{ID: 1})
+			assert.Nil(t, id.Subject, name)
+			assert.Nil(t, id.Actor, name)
+			assert.Zero(t, id.UserID, name)
+		}
+	})
+
+	t.Run("personal key on an agent's App stays its owner's", func(t *testing.T) {
+		uid := uint(118)
+		id := appKeyIdentity(&models.App{ID: 9, Kind: models.AppKindAgent}, &models.Credential{ID: 2, Kind: models.CredentialKindPersonal, UserID: &uid})
+		assert.Equal(t, uint(118), id.UserID)
+		assert.True(t, id.Subject.Verified())
+		assert.Nil(t, id.Actor)
+	})
+
+	t.Run("SetAgentKeyActor changes an App's own secret only", func(t *testing.T) {
+		id := appKeyIdentity(&models.App{ID: 9, Kind: models.AppKindProjectMember, UserID: 118}, &models.Credential{ID: 1})
+		SetAgentKeyActor(id)
+		assert.Nil(t, id.Subject, "the agent registry wins over the App's kind")
+		assert.Zero(t, id.UserID)
+		assert.Equal(t, &authidentity.Principal{ID: "9", Verification: authidentity.VerificationVerified}, id.Actor)
+
+		token, err := oauthIdentity(app, 118, "mcp-client", nil)
+		require.NoError(t, err)
+		SetAgentKeyActor(token)
+		assert.Equal(t, uint(118), token.UserID)
+		assert.True(t, token.Subject.Verified())
+		assert.Nil(t, token.Actor)
 	})
 
 	t.Run("Studio OAuth token: the consenting user and the client (R6)", func(t *testing.T) {

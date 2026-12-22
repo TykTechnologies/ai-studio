@@ -1096,6 +1096,11 @@ func (a *GatewayServiceAdapter) convertDatabaseAppToModel(dbApp *database.App) m
 	// A member App: a sign-in token's project binding is checked against
 	// it (models.SignInAppRefusal, znqr.171).
 	modelApp.ManagedByProject = dbApp.ManagedByProject
+	// Its key is its user's (proxy.appKeyIdentity). No other kind is passed
+	// on: an agent's status is the agent registry's, which this row lacks.
+	if dbApp.Kind == models.AppKindProjectMember && !dbApp.Agent {
+		modelApp.Kind = dbApp.Kind
+	}
 
 	log.Debug().
 		Uint("app_id", modelApp.ID).

@@ -26,6 +26,9 @@ func newResolveAgentHook(registry func() *agentregistry.Registry, issuerID func(
 		if err != nil {
 			return err
 		}
+		if agent != nil && agent.AppID == id.AppID {
+			proxy.SetAgentKeyActor(id) // whatever kind the App was stored with
+		}
 		agentregistry.Apply(id, agent, r.Header)
 		return nil
 	}

@@ -104,6 +104,15 @@ func TestVendorEndUser_Input(t *testing.T) {
 	clientOnly := &authidentity.Identity{}
 	clientOnly.Client = &authidentity.Client{ID: "client-1"}
 	assert.Equal(t, "|client-1", vendorEndUserInput(clientOnly), "no subject or actor: the client")
+
+	appKey := func(kind string) string {
+		return vendorEndUserInput(appKeyIdentity(&models.App{ID: 7, Kind: kind, UserID: 118}, &models.Credential{ID: 1}))
+	}
+	uid := uint(118)
+	personal := vendorEndUserInput(appKeyIdentity(&models.App{ID: 8}, &models.Credential{ID: 2, Kind: models.CredentialKindPersonal, UserID: &uid}))
+	assert.Equal(t, personal, appKey(models.AppKindProjectMember), "a member App's key is the same end user as the member's personal key")
+	assert.Equal(t, "|7", appKey(models.AppKindAgent), "an agent's key: the agent")
+	assert.Empty(t, appKey(models.AppKindApp), "a shared App key has none")
 }
 
 func TestVendorEndUser_Body(t *testing.T) {

@@ -805,6 +805,7 @@ func storePulledApp(db *gorm.DB, pbApp *pb.AppConfig) error {
 			AgentTypeMismatchAction: pbApp.AgentTypeMismatchAction,
 
 			Agent: pbApp.Agent != nil,
+			Kind:  pbApp.Kind,
 		}
 
 		// Handle budget start date if available
@@ -839,6 +840,7 @@ func storePulledApp(db *gorm.DB, pbApp *pb.AppConfig) error {
 			"project_archived":  app.ProjectArchived,
 
 			"managed_by_project": app.ManagedByProject,
+			"kind":               app.Kind,
 
 			"expected_agent_types":       app.ExpectedAgentTypes,
 			"agent_type_mismatch_action": app.AgentTypeMismatchAction,

@@ -2381,6 +2381,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			Metadata:            metadataJSON,
 			Namespace:           app.Namespace,
 			UserId:              uint32(app.OwnerUserID()), // Owner user ID: none for an App its project owns (models.App.OwnerUserID)
+			Kind:                app.Kind,
 			LlmIds:              llmIDs,
 			ToolIds:             toolIDs,
 			DatasourceIds:       datasourceIDs,
@@ -3973,6 +3974,7 @@ func (s *ControlServer) convertAppToProto(app *models.App) *pb.AppConfig {
 		Metadata:           metadataJSON,
 		Namespace:          app.Namespace,
 		UserId:             uint32(app.OwnerUserID()), // Owner user ID: none for an App its project owns (models.App.OwnerUserID)
+		Kind:               app.Kind,
 		LlmIds:             llmIDs,
 		ToolIds:            toolIDs,
 		DatasourceIds:      datasourceIDs,

@@ -172,6 +172,11 @@ type App struct {
 	// rather than serve it as an ordinary App (services.agentState).
 	Agent bool `gorm:"not null;default:false" json:"-"`
 
+	// Kind is the App's kind on the control plane (models.AppKind*); "" is
+	// unknown (an older control plane, or an App stored before this column).
+	// Only project_member is acted on: the App's key is its user's.
+	Kind string `gorm:"size:32;not null;default:''" json:"-"`
+
 	// Relationships
 	Credentials []Credential     `gorm:"foreignKey:AppID"`
 	Tokens      []APIToken       `gorm:"foreignKey:AppID"`

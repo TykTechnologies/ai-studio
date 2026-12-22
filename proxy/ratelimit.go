@@ -49,8 +49,9 @@ func rateLimitUserID(app *models.App) uint {
 // modelValidationMiddleware validated against the LLM's allowed models, never
 // the caller's raw string (a native call has none); the API key is the auth
 // claim, else the Authorization header, which the limiter hashes. The
-// signed-in user and the agent type are set only when verified: an App key
-// or an asserted subject (R9) counts towards no user, and a declared or
+// user and the agent type are set only when verified: a project member App's
+// key counts towards the member as their personal key does, a shared App key
+// or an asserted subject (R9) towards no user, and a declared or
 // detected agent type towards no agent type (an agent App's own key has the
 // registry's).
 func rateLimitRequest(r *http.Request, app *models.App) ratelimit.Request {

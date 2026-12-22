@@ -730,6 +730,7 @@ func (s *EdgeSyncService) syncApps(tx *gorm.DB, apps []*pb.AppConfig, kept []uin
 			AgentTypeMismatchAction: pbApp.AgentTypeMismatchAction,
 
 			Agent: wasAgent[pbApp.Id],
+			Kind:  pbApp.Kind,
 		}
 
 		// Handle JSON fields with proper conversion
