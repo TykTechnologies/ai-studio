@@ -1,0 +1,113 @@
+{
+  "schema_version": 1,
+  "gateway": {
+    "enforcement": "default",
+    "base_urls": {
+      "anthropic": "https://ai.example.com/x/claude-code"
+    }
+  },
+  "credential": {
+    "enforcement": "default",
+    "mode": "helper"
+  },
+  "models": {
+    "enforcement": "default",
+    "allow": [
+      "claude-opus-5-6",
+      "claude-haiku-5-5"
+    ],
+    "deny": [
+      "claude-opus-5-5"
+    ],
+    "default": "claude-opus-5-6"
+  },
+  "mcp": {
+    "enforcement": "default",
+    "allow": [
+      {
+        "url": "https://mcp.example.com/*"
+      },
+      {
+        "command": [
+          "npx",
+          "-y",
+          "server-files"
+        ]
+      }
+    ],
+    "deny": [
+      {
+        "name": "bad"
+      }
+    ],
+    "required": [
+      {
+        "name": "search",
+        "url": "https://search.example.com/mcp"
+      }
+    ]
+  },
+  "permissions": {
+    "enforcement": "default",
+    "allow": [
+      "shell:npm run *",
+      "read:docs/**",
+      "mcp:search/*"
+    ],
+    "ask": [
+      "shell:git push *"
+    ],
+    "deny": [
+      "read:**/.env",
+      "write:~/.ssh/**",
+      "read:/etc/shadow",
+      "shell:curl *"
+    ]
+  },
+  "hooks": {
+    "enforcement": "default",
+    "commands": [
+      {
+        "event": "session_start",
+        "command": "tyk-ai hook"
+      },
+      {
+        "event": "pre_tool_use",
+        "command": "tyk-ai hook",
+        "timeout_seconds": 10
+      },
+      {
+        "event": "pre_tool_use",
+        "command": "audit"
+      }
+    ]
+  },
+  "client_version": {
+    "enforcement": "default",
+    "min": "2.1.295",
+    "max": "2.9.0"
+  },
+  "telemetry": {
+    "enforcement": "default",
+    "enabled": true,
+    "endpoint": "https://otel.example.com"
+  },
+  "sandbox": {
+    "enforcement": "default",
+    "mode": "workspace_write",
+    "network": {
+      "allow": [
+        "*.npmjs.org"
+      ],
+      "deny": [
+        "evil.example.com"
+      ]
+    }
+  },
+  "headers": {
+    "enforcement": "default",
+    "hints": true,
+    "project": true,
+    "agent_type": true
+  }
+}
