@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"maps"
 	"strings"
 	"time"
 
@@ -29,11 +30,9 @@ type streamSoFar struct {
 	sequence int64
 	// answered: the upstream ended the answer, and not with a failure.
 	answered bool
-	// failure is the events of an upstream that ended the stream with a
-	// failure, as they came: an error event, a failed response, or both.
+	// failure is what an upstream that ended the stream with a failure said of
+	// it (failureEvent): an error event, a failed response, or both.
 	failure []byte
-	// withContent: one of them carries output of the model.
-	withContent bool
 	// ended: the client has the event that ends the answer, or the upstream's
 	// failure.
 	ended bool
@@ -59,10 +58,6 @@ func (d streamDialect) readSoFar(contentType string, body []byte, sent int) *str
 			Type           string          `json:"type"`
 			SequenceNumber int64           `json:"sequence_number"`
 			Error          json.RawMessage `json:"error"`
-			Response       struct {
-				Output     json.RawMessage `json:"output"`
-				OutputText string          `json:"output_text"`
-			} `json:"response"`
 		}
 		_ = json.Unmarshal(ev.data, &e) // an event that is not JSON has no type
 		s.sequence = max(s.sequence, e.SequenceNumber)
@@ -73,16 +68,11 @@ func (d streamDialect) readSoFar(contentType string, body []byte, sent int) *str
 			switch {
 			case e.Type == "error" || e.Type == "response.failed" || len(e.Error) > 0 && string(e.Error) != "null":
 				s.answered = false
-				s.failure = append(s.failure, ev.raw...)
-				var output []json.RawMessage
-				_ = json.Unmarshal(e.Response.Output, &output)
-				if len(output) > 0 || e.Response.OutputText != "" {
-					s.withContent = true
-				}
+				s.failure = append(s.failure, failureEvent(e.Type, ev)...)
 			case string(bytes.TrimSpace(ev.data)) == "[DONE]":
 				// The end of the stream, whichever way the answer ended.
 			default:
-				s.answered, s.failure, s.withContent = true, nil, false
+				s.answered, s.failure = true, nil
 			}
 			s.ended = s.ended || at <= sent
 		}
@@ -90,17 +80,68 @@ func (d streamDialect) readSoFar(contentType string, body []byte, sent int) *str
 	return s
 }
 
+// failureEvent builds an OpenAI Responses upstream's failure anew from the
+// members clients read it by: an error event, with or without a type, or a
+// failed response. Nothing else of the event is repeated, since no filter has
+// read it. It is nil for any other event, also when it has an error member.
+func failureEvent(typ string, ev streamEvent) []byte {
+	var m map[string]json.RawMessage
+	_ = json.Unmarshal(ev.data, &m)
+	const errorMembers = "type code message param"
+	out := scalars(m, "type sequence_number")
+	if e := object(m["error"]); e != nil {
+		out["error"] = scalars(e, errorMembers)
+	} else if v, ok := scalars(m, "error")["error"]; ok {
+		out["error"] = v
+	}
+	head := "event: " + typ + "\n"
+	switch typ {
+	case "error":
+		maps.Copy(out, scalars(m, errorMembers))
+	case "response.failed":
+		from := object(m["response"])
+		resp := scalars(from, "id object created_at model status")
+		resp["output"] = []any{}
+		resp["error"] = scalars(object(from["error"]), errorMembers)
+		out["response"] = resp
+	case "":
+		if head = ""; ev.name == "error" {
+			head = "event: error\n"
+		}
+	default:
+		return nil
+	}
+	b, _ := json.Marshal(out)
+	return []byte(head + "data: " + string(b) + "\n\n")
+}
+
+// object is raw as an object, or nil.
+func object(raw json.RawMessage) (m map[string]json.RawMessage) {
+	_ = json.Unmarshal(raw, &m)
+	return m
+}
+
+// scalars is the members of m named in keys that are no object or list.
+func scalars(m map[string]json.RawMessage, keys string) map[string]any {
+	out := map[string]any{}
+	for _, k := range strings.Fields(keys) {
+		if v := m[k]; len(v) > 0 && v[0] != '{' && v[0] != '[' {
+			out[k] = v
+		}
+	}
+	return out
+}
+
 // vendorFailure returns the events of an upstream failure that the client gets
 // in place of a block, or nil. cause is why the filters could not read the
 // answer. An answer that failed with nothing to read is no decision of the
 // guardrail: the client must learn of the failure, and wait before it asks
-// again as it does without the gateway. A failure that carries output of the
-// model, which no filter has read, is not passed on.
+// again as it does without the gateway.
 //
 // The other formats still get a block here.
 func (d streamDialect) vendorFailure(so *streamSoFar, cause error) []byte {
 	var nothing *switches.NoReadableContentError
-	if d != "openai_responses" || so == nil || so.withContent || !errors.As(cause, &nothing) {
+	if d != "openai_responses" || so == nil || !errors.As(cause, &nothing) {
 		return nil
 	}
 	return so.failure

@@ -60,7 +60,6 @@ func TestResponsesStream_OnlyPolicyBlocksAreFinal(t *testing.T) {
 	}
 	untypedError := "data: {\"error\":{\"code\":\"server_error\",\"message\":\"upstream broke\"}}\n\n"
 	preamble := strings.Repeat(responsesSSE("response.queued", `"sequence_number":0,"response":{"id":"resp_other","note":"response.created"}`), 4)
-	failedWithText := strings.Replace(failed, `"output":[]`, `"output":[{"type":"message","content":[{"type":"output_text","text":"FORBIDDEN"}]}]`, 1)
 	unterminated := func(s string) string { return strings.TrimSuffix(s, "\n\n") }
 	atEnd := forbiddenResponseGuardrail()
 	atEnd.Config["stream"] = map[string]any{"evaluate_every_chars": 100000}
@@ -96,7 +95,6 @@ func TestResponsesStream_OnlyPolicyBlocksAreFinal(t *testing.T) {
 
 		{"unreadable event run into the upstream's failure", created + "data: {oops\n" + failed, forbiddenResponseGuardrail(), false, true, true, true, 1},
 		{"unreadable event, then the upstream's failure", created + "data: {oops\n\n" + failed, forbiddenResponseGuardrail(), false, true, true, true, 0},
-		{"upstream failed with text nobody read", created + failedWithText, forbiddenResponseGuardrail(), false, true, false, false, 0},
 
 		{"upstream failed, nothing read", created + failed, forbiddenResponseGuardrail(), false, false, false, false, 0},
 		{"the same, unterminated", created + unterminated(failed), forbiddenResponseGuardrail(), false, false, false, false, 0},
@@ -226,6 +224,55 @@ func TestResponsesStream_UpstreamFailureIsNoBlock(t *testing.T) {
 			}
 			assert.Equal(t, tc.want, events)
 			assert.Contains(t, string(raw), "upstream broke")
+			assert.Zero(t, h.complianceEvents())
+		})
+	}
+}
+
+// The upstream's failure goes out with what says why it failed, and nothing
+// else that was in the event: no filter has read that.
+func TestResponsesStream_UpstreamFailureCarriesNoText(t *testing.T) {
+	created := responsesSSE("response.created", responsesCreated)
+	failed := func(extra string) string {
+		return responsesSSE("response.failed", `"sequence_number":3,"response":{"id":"resp_abc","object":"response","created_at":1,"model":"gpt-4o","status":"failed",`+extra+`"error":{"code":"rate_limit_exceeded","message":"slow down","note":"FORBIDDEN"}}`)
+	}
+	const failedWant = `event: response.failed
+data: {"response":{"created_at":1,"error":{"code":"rate_limit_exceeded","message":"slow down"},"id":"resp_abc","model":"gpt-4o","object":"response","output":[],"status":"failed"},"sequence_number":3,"type":"response.failed"}
+
+`
+	withError := responsesSSE("response.output_item.done", `"item":{"type":"hologram","body":"FORBIDDEN"},"error":{"message":"FORBIDDEN"}`)
+	for name, tc := range map[string]struct{ sse, want string }{
+		"an output list":       {failed(`"output":[{"type":"message","content":[{"type":"output_text","text":"FORBIDDEN"}]}],`), failedWant},
+		"output as a string":   {failed(`"output":"FORBIDDEN",`), failedWant},
+		"output as an object":  {failed(`"output":{"text":"FORBIDDEN"},`), failedWant},
+		"output_text":          {failed(`"output_text":["FORBIDDEN"],`), failedWant},
+		"another member":       {failed(`"reasoning":{"summary":"FORBIDDEN"},`), failedWant},
+		"a known member":       {strings.Replace(failed(""), `"status":"failed"`, `"status":{"a":"FORBIDDEN"}`, 1), strings.Replace(failedWant, `,"status":"failed"`, "", 1)},
+		"a comment":            {": FORBIDDEN\n" + failed(""), failedWant},
+		"after another error":  {withError + failed(""), failedWant},
+		"another error, alone": {withError, ""},
+		"an error event": {responsesSSE("error", `"sequence_number":2,"code":"server_error","message":"broke","param":null,"text":"FORBIDDEN","error":{"type":"server_error","code":500,"message":"broke","text":"FORBIDDEN"}`),
+			"event: error\ndata: {\"code\":\"server_error\",\"error\":{\"code\":500,\"message\":\"broke\",\"type\":\"server_error\"},\"message\":\"broke\",\"param\":null,\"sequence_number\":2,\"type\":\"error\"}\n\n"},
+		"an error without a type":     {"data: {\"text\":\"FORBIDDEN\",\"error\":{\"message\":\"broke\"}}\n\n", "data: {\"error\":{\"message\":\"broke\"}}\n\n"},
+		"the same, named":             {"event: error\ndata: {\"error\":\"broke\"}\n\n", "event: error\ndata: {\"error\":\"broke\"}\n\n"},
+		"the same, with another name": {"event: FORBIDDEN\ndata: {\"error\":\"broke\"}\n\n", "data: {\"error\":\"broke\"}\n\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newFailoverHarness(t, dribble("text/event-stream", created+tc.sse), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+				primary.Vendor = models.OPENAI
+				primary.Failover = models.LLMFailover{}
+				primary.Filters = []*models.Filter{forbiddenResponseGuardrail()}
+			})
+			_, raw := h.post("/llm/stream/primary/v1/responses", `{"model":"gpt-4o","stream":true,"input":"hi"}`)
+			// The gateway signs the response's id.
+			body := regexp.MustCompile(`resp_abc[^"]*`).ReplaceAllString(string(raw), "resp_abc")
+			assert.NotContains(t, body, "FORBIDDEN")
+			if tc.want == "" {
+				assert.Contains(t, body, "Response blocked by filter")
+				assert.NotContains(t, body, responsesFinalCode)
+				return
+			}
+			assert.Equal(t, tc.want, body)
 			assert.Zero(t, h.complianceEvents())
 		})
 	}
