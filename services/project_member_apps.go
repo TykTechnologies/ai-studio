@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -85,14 +86,10 @@ func splitMemberAppAssets(assets []projects.Asset) (memberAppAssets, error) {
 	return out, nil
 }
 
-// memberAppAssetSet is the asset set a member App gets: the project's,
-// without its chat-only tools, which no App can hold (projects.Asset.LeftOut
-// says so on the project).
-func memberAppAssetSet(db *gorm.DB, assets []projects.Asset) (memberAppAssets, error) {
-	set, err := splitMemberAppAssets(assets)
-	if err != nil {
-		return set, err
-	}
+// withoutChatOnly is the asset set a member App gets: the project's, without
+// its chat-only tools, which no App can hold (projects.Asset.LeftOut says so
+// on the project).
+func withoutChatOnly(db *gorm.DB, set memberAppAssets) (memberAppAssets, error) {
 	chatOnly, err := projects.ChatOnlyTools(db, set.tools)
 	if err != nil {
 		return set, err
@@ -107,23 +104,58 @@ func memberAppAssetSet(db *gorm.DB, assets []projects.Asset) (memberAppAssets, e
 	return set, nil
 }
 
+// requireLive refuses, with refusal and the asset, a set that holds a deleted
+// one: a project keeps the assets that were deleted since they joined it.
+// Plugin resources are the caller's to check.
+func (set memberAppAssets) requireLive(db *gorm.DB, refusal error) error {
+	for _, ref := range []struct {
+		assetType string
+		kind      ExternalKind
+		ids       []uint
+	}{
+		{models.ProjectAssetLLM, ExternalKindLLM, set.llms},
+		{models.ProjectAssetTool, ExternalKindTool, set.tools},
+		{models.ProjectAssetDatasource, ExternalKindDatasource, set.datasources},
+		{models.ProjectAssetMCPServer, "mcp_server", set.mcpServers},
+		{models.ProjectAssetModelRouter, "model_router", set.modelRouters},
+		{models.ProjectAssetSemanticRouter, "semantic_router", set.semanticRouters},
+	} {
+		if err := RequireLiveIDs(db, ref.kind, ref.ids); err != nil {
+			var unknown *ErrUnknownReferences
+			if errors.As(err, &unknown) {
+				return fmt.Errorf("%w: a member App cannot get the project's assets: %s %s no longer exists",
+					refusal, ref.assetType, strings.Join(unknown.Missing, ", "))
+			}
+			return err
+		}
+	}
+	return nil
+}
+
 // memberAppRefusal turns the App service's refusal of the project's asset
 // set (an asset that changed since it joined the project) into
 // projects.ErrConflict with the reason, so the caller answers it as a
 // refusal and not as a failure. Any other error is returned as it is.
 func memberAppRefusal(err error) error {
-	if errors.Is(err, ErrResourceNotAppGranted) || errors.Is(err, ERRPrivacyScoreMismatch) {
+	if errors.Is(err, ErrResourceNotAppGranted) || errors.Is(err, ERRPrivacyScoreMismatch) ||
+		errors.Is(err, ErrModelRouterNotVisible) || errors.Is(err, ErrSemanticRouterNotVisible) {
 		return fmt.Errorf("%w: a member App cannot get the project's assets: %w", projects.ErrConflict, err)
 	}
 	return err
 }
 
-// memberAppSet is memberAppAssetSet for one member App, refusing (as
-// memberAppRefusal does) a plugin resource whose type is gone with its
+// memberAppSet is the set one member App gets, refusing (as memberAppRefusal
+// does) a deleted asset, and a plugin resource whose type is gone with its
 // plugin.
 func (s *Service) memberAppSet(assets []projects.Asset) (memberAppAssets, error) {
-	set, err := memberAppAssetSet(s.DB, assets)
+	set, err := splitMemberAppAssets(assets)
 	if err != nil {
+		return set, err
+	}
+	if set, err = withoutChatOnly(s.DB, set); err != nil {
+		return set, err
+	}
+	if err := set.requireLive(s.DB, projects.ErrConflict); err != nil {
 		return set, err
 	}
 	for _, pr := range set.plugins {
@@ -158,7 +190,7 @@ func memberAppDescription(spec projects.MemberAppSpec) string {
 }
 
 // CreateMemberApp creates the member App of spec: in the project's
-// Workspace, with the project's assets (memberAppAssetSet), the member's
+// Workspace, with the project's assets (withoutChatOnly), the member's
 // allocation as its budget and the project's period, approved (credential
 // active). License limits apply (GuardAppCreate, never the self-service
 // quota: the project is administrator-made). A failure after the insert

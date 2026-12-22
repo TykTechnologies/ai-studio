@@ -61,27 +61,12 @@ func (s *Service) ApplyMemberAppAssets(_ context.Context, tx *gorm.DB, appIDs []
 	if err != nil {
 		return nil, err
 	}
-	joins := memberAppJoins(set)
-	granted, err := memberAppAssetSet(tx, assets)
-	if err != nil {
+	if err := set.requireLive(tx, projects.ErrValidation); err != nil {
 		return nil, err
 	}
-	tables := map[string]string{
-		"app_llms": "llms", "app_tools": "tools", "app_datasources": "datasources",
-		"app_mcp_servers": "mcp_servers", "app_model_routers": "model_routers", "app_semantic_routers": "semantic_routers",
-	}
-	for _, j := range joins {
-		want := uniqueUintIDs(j.ids)
-		if len(want) == 0 {
-			continue
-		}
-		var n int64
-		if err := tx.Table(tables[j.table]).Where("id IN ? AND deleted_at IS NULL", want).Count(&n).Error; err != nil {
-			return nil, err
-		}
-		if int(n) != len(want) {
-			return nil, fmt.Errorf("%w: an asset of the set (%s) no longer exists", projects.ErrValidation, tables[j.table])
-		}
+	granted, err := withoutChatOnly(tx, set)
+	if err != nil {
+		return nil, err
 	}
 	plugins := make([]memberAppPluginSet, 0, len(set.plugins))
 	for _, pr := range set.plugins {

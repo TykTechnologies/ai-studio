@@ -64,6 +64,29 @@ func TestMemberAppRefusalIsAConflict(t *testing.T) {
 	ctx := context.Background()
 	secret := createTestAppToolWithPrivacy(t, svc, "secret-tool", 90)
 	owner := createTestAppUser(t, svc, "new@example.test", "New")
+	gone := map[string]projects.Asset{}
+	deleted := createTestAppToolWithPrivacy(t, svc, "gone-tool", 5)
+	require.NoError(t, svc.DeleteTool(deleted.ID))
+	gone[models.ProjectAssetTool] = assetOf(models.ProjectAssetTool, deleted.ID)
+	for _, typ := range []string{models.ProjectAssetLLM, models.ProjectAssetDatasource, models.ProjectAssetMCPServer, models.ProjectAssetModelRouter, models.ProjectAssetSemanticRouter} {
+		gone[typ] = assetOf(typ, 9999)
+	}
+	for typ, a := range gone {
+		for _, err := range []error{
+			func() error {
+				_, err := svc.CreateMemberApp(ctx, projects.MemberAppSpec{ProjectID: p.ID, OwnerID: owner.ID, Name: "Apollo: New",
+					Assets: []projects.Asset{assetOf(models.ProjectAssetLLM, llm.ID), a}})
+				return err
+			}(),
+			svc.SyncMemberApp(ctx, appIDs[0], projects.MemberAppSpec{ProjectID: p.ID, OwnerID: owner.ID, Name: "Apollo: New",
+				Assets: []projects.Asset{assetOf(models.ProjectAssetLLM, llm.ID), a}}),
+		} {
+			assert.ErrorIs(t, err, projects.ErrConflict, typ)
+			assert.ErrorContains(t, err, typ+" "+a.ID+" no longer exists")
+		}
+	}
+	assert.ErrorIs(t, memberAppRefusal(ErrModelRouterNotVisible), projects.ErrConflict)
+	assert.ErrorIs(t, memberAppRefusal(ErrSemanticRouterNotVisible), projects.ErrConflict)
 	var before int64
 	require.NoError(t, svc.DB.Model(&models.App{}).Count(&before).Error)
 	for name, tc := range map[string]struct {
@@ -253,19 +276,30 @@ func TestMemberAppsFollowAnAppliedToolsAccess(t *testing.T) {
 	appID, tool := chatOnlyMember(t, svc)
 	extID := "tools/member-apps"
 	require.NoError(t, svc.DB.Model(&models.Tool{}).Where("id = ?", tool.ID).UpdateColumn("external_id", extID).Error)
-	apply := func(rest bool) {
+	apply := func(rest bool, filters ...models.Filter) error {
 		d, err := svc.GetToolByID(tool.ID)
 		require.NoError(t, err)
 		d.ID = 0
 		d.RESTAccessDisabled, d.MCPAccessDisabled = !rest, true
-		res, err := Apply(context.Background(), svc.DB, svc.ToolApplyAdapter(), extID, d, ApplyOptions[models.Tool]{ManagedBy: "tyk-operator"})
-		require.NoError(t, err)
-		require.Equal(t, tool.ID, res.Object.ID)
+		d.Filters = filters
+		_, err = svc.ApplyTool(context.Background(), extID, d, ApplyOptions[models.Tool]{ManagedBy: "tyk-operator"})
+		return err
 	}
-	apply(true)
+	require.NoError(t, apply(true))
 	assert.Equal(t, []uint{tool.ID}, memberTools(t, svc, appID))
-	apply(false)
+	require.NoError(t, apply(false))
 	assert.Empty(t, memberTools(t, svc, appID))
+
+	// An apply that fails after it stored the access leaves the Apps alone.
+	// Repeated without the cause it changes nothing on the tool, and brings
+	// the Apps in line.
+	require.Error(t, apply(true, models.Filter{ID: 9999}))
+	stored, err := svc.GetToolByID(tool.ID)
+	require.NoError(t, err)
+	require.False(t, stored.RESTAccessDisabled)
+	assert.Empty(t, memberTools(t, svc, appID))
+	require.NoError(t, apply(true))
+	assert.Equal(t, []uint{tool.ID}, memberTools(t, svc, appID))
 }
 
 // Every tool update asks which Apps are out of line: a constant number of
@@ -274,18 +308,21 @@ func TestToolUpdatedQueriesWhenNothingChanged(t *testing.T) {
 	svc, _ := setupAppTest(t)
 	_, tool := chatOnlyMember(t, svc)
 	var queries int
-	require.NoError(t, svc.DB.Callback().Query().After("gorm:query").Register("test:count", func(*gorm.DB) { queries++ }))
+	require.NoError(t, svc.DB.Callback().Query().After("gorm:query").Register("test:count", func(tx *gorm.DB) {
+		if !tx.DryRun { // a subquery is built with a dry run
+			queries++
+		}
+	}))
 	count := func() int {
 		queries = 0
 		svc.ToolUpdated(context.Background(), tool.ID, 0)
 		return queries
 	}
-	one := count()
-	require.NotZero(t, one)
+	require.Equal(t, 2, count(), "the tool, and the Apps out of line; no App is loaded")
 	for _, code := range []string{"B-1", "B-2", "B-3"} {
 		p := &models.Project{Name: code, BudgetCode: code, Status: models.ProjectStatusActive}
 		require.NoError(t, svc.DB.Create(p).Error)
 		require.NoError(t, svc.DB.Create(&models.ProjectAsset{ProjectID: p.ID, AssetType: models.ProjectAssetTool, AssetID: assetOf(models.ProjectAssetTool, tool.ID).ID}).Error)
 	}
-	assert.Equal(t, one, count())
+	assert.Equal(t, 2, count())
 }

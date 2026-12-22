@@ -139,7 +139,6 @@ func (s *Service) ToolApplyAdapter() ApplyAdapter[models.Tool] {
 			if err := stored.Update(s.DB); err != nil {
 				return nil, err
 			}
-			s.ToolUpdated(context.Background(), stored.ID, 0)
 			if err := s.setToolRelations(stored.ID, toolFilterIDs(d), toolDependencyIDs(d)); err != nil {
 				return nil, err
 			}
@@ -148,11 +147,27 @@ func (s *Service) ToolApplyAdapter() ApplyAdapter[models.Tool] {
 		AfterCommit: func(t *models.Tool, created bool) {
 			// CreateToolWithOptions emitted the created event; an update
 			// is announced once, with its filters and dependencies.
-			if !created && s.SystemEvents != nil {
+			if created {
+				return
+			}
+			s.ToolUpdated(context.Background(), t.ID, 0)
+			if s.SystemEvents != nil {
 				s.SystemEvents.EmitToolUpdated(t, t.ID, 0)
 			}
 		},
 	}
+}
+
+// ApplyTool is Apply for a tool. An apply that changes nothing brings the
+// member Apps in line too (a query when they are): an earlier one may have
+// stored the tool's access and then failed, or failed to reach the Apps, and
+// repeating it is how its caller retries.
+func (s *Service) ApplyTool(ctx context.Context, extID string, desired *models.Tool, opts ApplyOptions[models.Tool]) (ApplyResult[models.Tool], error) {
+	res, err := Apply(ctx, s.DB, s.ToolApplyAdapter(), extID, desired, opts)
+	if err == nil && !res.Changed {
+		s.ToolUpdated(ctx, res.Object.ID, 0)
+	}
+	return res, err
 }
 
 // checkToolDependencies refuses dependencies that name the tool itself or
