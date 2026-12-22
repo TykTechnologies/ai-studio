@@ -192,14 +192,7 @@ func TestPolicyLocksNeedEnterprise(t *testing.T) {
 	s, _ := policyFixture(t, db)
 	_, err := s.Create("eng", "Engineering", "")
 	require.NoError(t, err)
-	content, checksum, err := func() (string, string, error) {
-		p, err := agentpolicy.Parse([]byte(policyLock))
-		require.NoError(t, err)
-		c, sum, err := p.Canonical()
-		return string(c), sum, err
-	}()
-	require.NoError(t, err)
-	require.NoError(t, db.Create(&models.PolicyPackVersion{PackID: "eng", Version: "1", Content: content, Checksum: checksum}).Error)
+	insertLockedVersion(t, db, "eng")
 
 	_, publishErr := s.Publish("eng", []byte(policyLock), 1)
 	_, rollbackErr := s.Rollback("eng", "1")
@@ -220,6 +213,44 @@ func TestPolicyLocksNeedEnterprise(t *testing.T) {
 	assert.Empty(t, pack.CurrentVersion)
 	_, err = s.Publish("eng", []byte(policyHaiku), 1)
 	assert.NoError(t, err, "defaults are Community")
+}
+
+// insertLockedVersion adds version 1 with locks to a pack, as published while
+// the installation was Enterprise.
+func insertLockedVersion(t *testing.T, db *gorm.DB, packID string) *models.PolicyPackVersion {
+	t.Helper()
+	p, err := agentpolicy.Parse([]byte(policyLock))
+	require.NoError(t, err)
+	content, checksum, err := p.Canonical()
+	require.NoError(t, err)
+	v := &models.PolicyPackVersion{PackID: packID, Version: "1", Content: string(content), Checksum: checksum}
+	require.NoError(t, db.Create(v).Error)
+	return v
+}
+
+// A pack with locks that was in force before a downgrade to Community stays
+// in force there, and can still be unassigned and deleted.
+func TestPolicyLocksAfterDowngrade(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	s, project := policyFixture(t, db)
+	_, err := s.Create("eng", "Engineering", "")
+	require.NoError(t, err)
+	v := insertLockedVersion(t, db, "eng")
+	require.NoError(t, db.Model(&models.PolicyPack{}).Where("id = ?", "eng").Update("current_version", v.Version).Error)
+	a := &models.AgentPolicyAssignment{ProjectID: &project.ID, PackID: "eng", PackVersion: v.Version, Checksum: v.Checksum}
+	require.NoError(t, db.Create(a).Error)
+
+	got, err := models.ResolveAgentPolicy(db, models.AgentTypeClaudeCode, &project.ID)
+	require.NoError(t, err)
+	assert.Equal(t, v.Checksum, got.Checksum, "still in force")
+
+	assert.ErrorIs(t, s.Delete("eng"), ErrPolicyPackAssigned)
+	require.NoError(t, s.Unassign(a.ID))
+	_, err = models.ResolveAgentPolicy(db, models.AgentTypeClaudeCode, &project.ID)
+	assert.ErrorIs(t, err, models.ErrAgentPolicyAssignmentNotFound)
+	require.NoError(t, s.Delete("eng"))
+	_, err = s.Get("eng")
+	assert.ErrorIs(t, err, ErrPolicyPackNotFound)
 }
 
 // Publishing, assigning and deleting at the same time never leaves an

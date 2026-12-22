@@ -304,7 +304,13 @@ func (s *PolicyPackService) Assign(agentType string, projectID *uint, packID str
 			}
 		}
 		if projectID != nil {
-			if err := requireRow(tx, &models.Project{}, *projectID, "project %d does not exist"); err != nil {
+			// Locked, so that a delete of the project at the same time waits
+			// and removes this assignment too.
+			db := tx
+			if tx.Dialector.Name() == "postgres" {
+				db = tx.Clauses(clause.Locking{Strength: "KEY SHARE"})
+			}
+			if err := requireRow(db, &models.Project{}, *projectID, "project %d does not exist"); err != nil {
 				return err
 			}
 		}
@@ -345,11 +351,11 @@ func (s *PolicyPackService) Assign(agentType string, projectID *uint, packID str
 }
 
 func requireRow(tx *gorm.DB, model, id any, missing string) error {
-	var n int64
-	if err := tx.Model(model).Where("id = ?", id).Count(&n).Error; err != nil {
+	var found []string
+	if err := tx.Model(model).Where("id = ?", id).Limit(1).Pluck("id", &found).Error; err != nil {
 		return err
 	}
-	if n == 0 {
+	if len(found) == 0 {
 		return policyPackInvalid(missing, id)
 	}
 	return nil
