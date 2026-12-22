@@ -32,6 +32,12 @@ var ErrRefreshProjectMembershipEnded = errors.New("the user is no longer a membe
 // exchanged or revoked. Its family has been revoked. invalid_grant.
 var ErrRefreshTokenReused = errors.New("refresh token already used; its token family is revoked")
 
+// ErrRefreshTokenRevoked is the ErrRefreshTokenReused of a token whose family
+// had been revoked before (an earlier reuse, a sign-out, a disabled App), so
+// nothing was left to revoke. Of several requests with one used token, one
+// gets ErrRefreshTokenReused alone.
+var ErrRefreshTokenRevoked = fmt.Errorf("%w (before this request)", ErrRefreshTokenReused)
+
 // ErrSignInEnded is returned for a refresh token of a sign-in client whose
 // sign-in is older than the maximum lifetime (WithSignInLifetime). The user
 // signs in again; nothing is revoked. invalid_grant.
@@ -131,7 +137,8 @@ func (s *OAuthTokenService) RedeemAuthCode(codeValue string, authCode *models.Au
 // was presented again after it was redeemed (RFC 6749 section 4.1.2). A
 // code that is unknown, unused or carries no family revokes nothing.
 // It returns a refresh token of the family it revoked, for the log and the
-// audit trail; nil when it revoked none, as for a family revoked before.
+// audit trail; nil when it revoked none, as for a family revoked before. Of
+// several requests with one code, one gets the token.
 func (s *OAuthTokenService) RevokeReusedAuthCode(codeValue string) (*models.RefreshToken, error) {
 	var authCode models.AuthCode
 	err := s.db.Where("code = ?", models.HashOAuthSecret(codeValue)).First(&authCode).Error
@@ -144,14 +151,15 @@ func (s *OAuthTokenService) RevokeReusedAuthCode(codeValue string) (*models.Refr
 	if !authCode.Used || authCode.FamilyID == "" {
 		return nil, nil
 	}
-	var live []models.RefreshToken
-	if err := s.db.Where("family_id = ? AND revoked_at IS NULL", authCode.FamilyID).Order("id").Limit(1).Find(&live).Error; err != nil {
+	_, n, err := s.revoke("family_id = ?", authCode.FamilyID)
+	if err != nil || n == 0 {
 		return nil, err
 	}
-	if _, err := s.RevokeFamily(authCode.FamilyID); err != nil || len(live) == 0 {
+	var rt models.RefreshToken
+	if err := s.db.Where("family_id = ?", authCode.FamilyID).Order("id").Take(&rt).Error; err != nil {
 		return nil, err
 	}
-	return &live[0], nil
+	return &rt, nil
 }
 
 // FindRefreshToken returns the refresh token with value refreshValue,
@@ -254,10 +262,15 @@ func (s *OAuthTokenService) familyStart(familyID string) (time.Time, error) {
 }
 
 // reused revokes familyID after a reused refresh token and returns
-// ErrRefreshTokenReused, or the revocation's error.
+// ErrRefreshTokenReused, ErrRefreshTokenRevoked when it was revoked before, or
+// the revocation's error.
 func (s *OAuthTokenService) reused(familyID string) error {
-	if _, err := s.RevokeFamily(familyID); err != nil {
+	_, n, err := s.revoke("family_id = ?", familyID)
+	if err != nil {
 		return fmt.Errorf("revoking the token family of a reused refresh token: %w", err)
+	}
+	if n == 0 {
+		return ErrRefreshTokenRevoked
 	}
 	return ErrRefreshTokenReused
 }
@@ -332,7 +345,8 @@ func (s *OAuthTokenService) RevokeFamily(familyID string) ([]string, error) {
 	if familyID == "" {
 		return nil, nil
 	}
-	return s.revoke("family_id = ?", familyID)
+	hashes, _, err := s.revoke("family_id = ?", familyID)
+	return hashes, err
 }
 
 // RevokeApps revokes every token issued for the Apps appIDs, as
@@ -342,25 +356,39 @@ func (s *OAuthTokenService) RevokeApps(appIDs []uint) ([]string, error) {
 	if len(appIDs) == 0 {
 		return nil, nil
 	}
-	return s.revoke("app_id IN ?", appIDs)
+	hashes, _, err := s.revoke("app_id IN ?", appIDs)
+	return hashes, err
 }
 
 // RevokeUser revokes every token issued to userID, as RevokeFamily does
 // for one family: a disabled or deleted user's grants. Edges do not know a
 // user is disabled, so the tokens they hold must go.
 func (s *OAuthTokenService) RevokeUser(userID uint) ([]string, error) {
-	return s.revoke("user_id = ?", userID)
+	hashes, _, err := s.revoke("user_id = ?", userID)
+	return hashes, err
 }
 
 // revoke marks the refresh tokens matching where revoked and deletes the
-// matching access tokens, then tells the edges about the live ones.
-func (s *OAuthTokenService) revoke(where string, args ...interface{}) ([]string, error) {
+// matching access tokens, then tells the edges about the live ones. It
+// returns the hashes of the access tokens and how many refresh tokens it
+// revoked.
+func (s *OAuthTokenService) revoke(where string, args ...interface{}) ([]string, int64, error) {
 	var deleted []models.AccessToken
+	var refreshTokens int64
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Model(&models.RefreshToken{}).
-			Where(where, args...).Where("revoked_at IS NULL").
-			Update("revoked_at", time.Now()).Error; err != nil {
-			return err
+		// Until none is left: a refresh that commits while the update waits
+		// for it adds a token that the update does not see.
+		for {
+			res := tx.Model(&models.RefreshToken{}).
+				Where(where, args...).Where("revoked_at IS NULL").
+				Update("revoked_at", time.Now())
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected == 0 {
+				break
+			}
+			refreshTokens += res.RowsAffected
 		}
 		if err := tx.Unscoped().Select("token", "expires_at").
 			Where(where, args...).Find(&deleted).Error; err != nil {
@@ -369,7 +397,7 @@ func (s *OAuthTokenService) revoke(where string, args ...interface{}) ([]string,
 		return tx.Unscoped().Where(where, args...).Delete(&models.AccessToken{}).Error
 	})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	hashes := make([]string, 0, len(deleted))
 	var live []string
@@ -381,7 +409,7 @@ func (s *OAuthTokenService) revoke(where string, args ...interface{}) ([]string,
 		}
 	}
 	s.publishRevoked(live)
-	return hashes, nil
+	return hashes, refreshTokens, nil
 }
 
 // publishRevoked raises oauth.tokens.revoked for the edges. It is best

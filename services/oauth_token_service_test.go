@@ -1,6 +1,7 @@
 package services_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -246,11 +247,109 @@ func TestOAuthRefresh_ConcurrentReuseRevokesFamily_Postgres(t *testing.T) {
 			require.ErrorIs(t, err, services.ErrRefreshTokenReused)
 		}
 		require.Equal(t, 1, won, "exactly one concurrent exchange must succeed: %v", errs)
+		require.Equal(t, 1, reuses(errs), "one request reports the reuse: %v", errs)
 
 		access, live := familyState(t, db, rt.FamilyID)
 		require.Zero(t, access, "reuse revokes the family's access tokens")
 		require.Zero(t, live, "reuse revokes the family's refresh tokens")
 	})
+}
+
+// reuses counts the errors that report a reuse, as the token endpoint does
+// for the audit trail.
+func reuses(errs []error) (n int) {
+	for _, err := range errs {
+		if errors.Is(err, services.ErrRefreshTokenReused) && !errors.Is(err, services.ErrRefreshTokenRevoked) {
+			n++
+		}
+	}
+	return n
+}
+
+// jx61: a used refresh token or code that several requests present at the
+// same time is reported by one of them.
+func TestOAuthReuse_ReportedOnce_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		user := models.User{Email: "reuse-race@example.com", Name: "Race"}
+		require.NoError(t, db.Create(&user).Error)
+		appID := uint(7)
+		tokens := services.NewOAuthTokenService(db, time.Hour, time.Hour)
+		const n = 10
+		pgtest.WarmPool(t, db, n)
+		for range 10 {
+			code, row := newRedeemableCode(t, db, user.ID, &appID)
+			issued, err := tokens.RedeemAuthCode(code, row)
+			require.NoError(t, err)
+			rt, err := tokens.FindRefreshToken(issued.RefreshToken)
+			require.NoError(t, err)
+			_, err = tokens.Refresh(issued.RefreshToken, rt)
+			require.NoError(t, err)
+			used, err := tokens.FindRefreshToken(issued.RefreshToken)
+			require.NoError(t, err)
+			errs := pgtest.Concurrently(n, func(int) error {
+				_, err := tokens.Refresh(issued.RefreshToken, used)
+				return err
+			})
+			require.Equal(t, 1, reuses(errs), "%v", errs)
+
+			code, row = newRedeemableCode(t, db, user.ID, &appID)
+			_, err = tokens.RedeemAuthCode(code, row)
+			require.NoError(t, err)
+			reported := errors.New("reported")
+			errs = pgtest.Concurrently(n, func(int) error {
+				revoked, err := tokens.RevokeReusedAuthCode(code)
+				if err == nil && revoked != nil {
+					return reported
+				}
+				return err
+			})
+			got := 0
+			for _, err := range errs {
+				if err != nil {
+					require.ErrorIs(t, err, reported)
+					got++
+				}
+			}
+			require.Equal(t, 1, got)
+		}
+	})
+}
+
+// A refresh that commits while its family is being revoked does not leave
+// its new token behind.
+func TestRevokeFamily_DuringARefresh_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 10)
+	user := models.User{Email: "revoke-race@example.com", Name: "Race"}
+	require.NoError(t, db.Create(&user).Error)
+	appID := uint(7)
+	tokens := services.NewOAuthTokenService(db, time.Hour, time.Hour)
+	code, row := newRedeemableCode(t, db, user.ID, &appID)
+	issued, err := tokens.RedeemAuthCode(code, row)
+	require.NoError(t, err)
+	rt, err := tokens.FindRefreshToken(issued.RefreshToken)
+	require.NoError(t, err)
+
+	refresh := db.Begin()
+	defer refresh.Rollback()
+	require.NoError(t, refresh.Model(&models.RefreshToken{}).Where("id = ?", rt.ID).Update("used_at", time.Now()).Error)
+	next := *rt
+	next.ID, next.TokenHash = 0, "sha256:next"
+	require.NoError(t, refresh.Create(&next).Error)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := tokens.RevokeFamily(rt.FamilyID)
+		done <- err
+	}()
+	require.Eventually(t, func() bool {
+		var waiting int64
+		require.NoError(t, db.Raw("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%refresh_tokens%'").Scan(&waiting).Error)
+		return waiting > 0
+	}, 10*time.Second, 20*time.Millisecond, "the revocation waits for the refresh")
+	require.NoError(t, refresh.Commit().Error)
+	require.NoError(t, <-done)
+	_, live := familyState(t, db, rt.FamilyID)
+	require.Zero(t, live)
 }
 
 // Revoking a family tells the edges which of its access tokens to delete:

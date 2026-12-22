@@ -1587,9 +1587,9 @@ func (a *API) refreshOAuthToken(c *gin.Context, tokens *services.OAuthTokenServi
 	}
 	switch {
 	case errors.Is(err, services.ErrRefreshTokenReused):
-		// A token of a family that was revoked before (a sign-out, a
-		// disabled App) comes back without a reuse.
-		if rt.RevokedAt == nil {
+		// Once: a token of a family that was revoked before, by the first
+		// reuse or a sign-out, adds nothing.
+		if !errors.Is(err, services.ErrRefreshTokenRevoked) {
 			a.reportTokenReuse(c, services.ReusedRefreshToken, clientID, rt)
 		}
 		c.JSON(http.StatusBadRequest, invalid)
