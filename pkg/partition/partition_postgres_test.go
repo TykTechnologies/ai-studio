@@ -545,6 +545,9 @@ func TestLoop_Postgres(t *testing.T) {
 	default:
 		t.Error("Stop gave up waiting")
 	}
+	f.leader.mu.Lock()
+	assert.Nil(t, f.leader.fn, "still registered with the lease")
+	f.leader.mu.Unlock()
 	assert.True(t, f.exists("calls_p20260101"))
 	assert.Len(t, f.partitions("calls"), 4)
 }
