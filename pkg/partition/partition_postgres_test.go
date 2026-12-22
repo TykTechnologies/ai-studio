@@ -436,7 +436,7 @@ func TestDropChecksItIsTheSameTable_Postgres(t *testing.T) {
 	f.exec("DROP TABLE " + old.Name)
 	require.NoError(t, f.pass())
 	require.True(t, f.exists(old.Name))
-	assert.ErrorContains(t, f.m.drop(t.Context(), tbl, old), "changed")
+	assert.ErrorContains(t, f.m.drop(t.Context(), tbl, have.schema, old), "changed")
 	assert.True(t, f.exists(old.Name))
 }
 
@@ -534,7 +534,12 @@ func TestLoop_Postgres(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("no pass after gaining the lease")
 	}
-	require.NoError(t, pgtest.Within(t, stopWait, "Stop", func() error { f.m.Stop(); return nil }))
+	require.NoError(t, pgtest.Within(t, stopWait+5*time.Second, "Stop", func() error { f.m.Stop(); return nil }))
+	select {
+	case <-f.m.done:
+	default:
+		t.Error("Stop gave up waiting")
+	}
 	assert.True(t, f.exists("calls_p20260101"))
 	assert.Len(t, f.partitions("calls"), 4)
 }
@@ -559,53 +564,97 @@ func (f *fixture) expired(parent string, n int) (names []string) {
 	return names
 }
 
+// insertStalls inserts into calls until the returned function is called,
+// which says how long the inserts that had to wait took together. Call it
+// before anything locks calls: it creates the partition for them.
+func (f *fixture) insertStalls() func() time.Duration {
+	f.exec("CREATE TABLE calls_p20270110 PARTITION OF calls FOR VALUES FROM ('2027-01-10 00:00+00') TO ('2027-01-11 00:00+00')")
+	stop, total := make(chan struct{}), make(chan time.Duration, 1)
+	go func() {
+		var stalled time.Duration
+		for {
+			select {
+			case <-stop:
+				total <- stalled
+				return
+			default:
+			}
+			start := time.Now()
+			assert.NoError(f.t, f.insert("2027-01-10T12:00:00Z"))
+			if d := time.Since(start); d > lockTimeout/4 {
+				stalled += d
+			}
+		}
+	}()
+	return func() time.Duration { close(stop); return <-total }
+}
+
 // A reader that blocks one drop blocks them all, so the pass tries only one:
 // each attempt stalls the table's writers. Other tables go on.
 func TestLockTimeoutEndsTheTablesDrops_Postgres(t *testing.T) {
 	f := newFixture(t, "2027-01-10T12:00:00Z")
 	f.createParent("events")
-	names := f.expired("calls", 4)
+	names := f.expired("calls", 6)
 	f.expired("events", 1)
 	hooks := 0
 	f.days = 7
 	f.register(Table{Ahead: 1, PreDrop: func(context.Context, Partition) error { hooks++; return nil }})
 	f.register(Table{Name: "events", Ahead: 1})
 
-	// Today's partition, for the inserts below.
-	f.exec("CREATE TABLE calls_p20270110 PARTITION OF calls FOR VALUES FROM ('2027-01-10 00:00+00') TO ('2027-01-11 00:00+00')")
+	stalled := f.insertStalls()
 	reader := f.db.Begin()
 	require.NoError(t, reader.Error)
 	defer reader.Rollback()
 	var n int64
 	require.NoError(t, reader.Table("calls").Count(&n).Error)
-	stop, stalled := make(chan struct{}), make(chan time.Duration, 1)
-	go func() {
-		var total time.Duration
-		for {
-			select {
-			case <-stop:
-				stalled <- total
-				return
-			default:
-			}
-			start := time.Now()
-			assert.NoError(t, f.insert("2027-01-10T12:00:00Z"))
-			if d := time.Since(start); d > 500*time.Millisecond {
-				total += d
-			}
-		}
-	}()
 	assert.ErrorContains(t, f.pass(), "lock timeout")
-	close(stop)
-	assert.Less(t, <-stalled, 3500*time.Millisecond, "inserts wait for one lock timeout, not one per partition")
+	// One lock timeout, with room for a slow machine; one per partition
+	// would be six.
+	assert.Less(t, stalled(), 3*lockTimeout)
 	assert.Equal(t, 1, hooks, "drops attempted")
 	assert.Subset(t, f.partitions("calls"), names)
 	assert.False(t, f.exists("events_p20200101"))
 
 	require.NoError(t, reader.Rollback().Error)
 	require.NoError(t, f.pass())
-	assert.NotContains(t, f.partitions("calls"), names[3])
-	assert.Equal(t, 5, hooks)
+	assert.NotContains(t, f.partitions("calls"), names[5])
+	assert.Equal(t, 7, hooks)
+}
+
+// A partition someone reads directly is not waited for: the parent is locked
+// by then, and its writers with it.
+func TestDropDoesNotWaitForABusyPartition_Postgres(t *testing.T) {
+	f := newFixture(t, "2027-01-10T12:00:00Z")
+	names := f.expired("calls", 1)
+	f.days = 7
+	f.register(Table{Ahead: 1})
+	stalled := f.insertStalls()
+	reader := f.db.Begin()
+	require.NoError(t, reader.Error)
+	defer reader.Rollback()
+	var n int64
+	require.NoError(t, reader.Table(names[0]).Count(&n).Error)
+
+	assert.ErrorContains(t, f.pass(), "could not obtain lock")
+	assert.Less(t, stalled(), lockTimeout)
+	assert.True(t, f.exists(names[0]))
+
+	require.NoError(t, reader.Rollback().Error)
+	require.NoError(t, f.pass())
+	assert.False(t, f.exists(names[0]))
+}
+
+// A lease lost during one table's creates ends the pass for the others.
+func TestLeaseLostBetweenTables_Postgres(t *testing.T) {
+	f := newFixture(t, "2027-01-10T12:00:00Z")
+	f.createParent("events")
+	read := false
+	f.register(Table{Ahead: 1, Retention: func(context.Context) (int, error) { f.leader.leads.Store(false); return 0, nil }})
+	f.register(Table{Name: "events", Ahead: 1, Retention: func(context.Context) (int, error) { read = true; return 0, nil }})
+	require.NoError(t, f.pass())
+	assert.Empty(t, f.partitions("calls"))
+	assert.Empty(t, f.partitions("events"))
+	assert.False(t, read)
 }
 
 // While one table's hook hangs, every table already has its partitions.

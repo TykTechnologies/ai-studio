@@ -153,13 +153,18 @@ type Maintainer struct {
 	passMu sync.Mutex
 	warned map[string]bool
 
-	startOnce sync.Once
-	cancel    context.CancelFunc
-	done      chan struct{}
+	// lifeMu guards the fields below. cancel and done are set by Start.
+	lifeMu  sync.Mutex
+	stopped bool
+	cancel  context.CancelFunc
+	done    chan struct{}
 }
 
 // New returns a Maintainer on db. It does nothing until Start.
 func New(db *gorm.DB, leader Leader) (*Maintainer, error) {
+	if db == nil || leader == nil {
+		return nil, errors.New("partition: a database and a leader are required")
+	}
 	if db.Dialector.Name() != "postgres" {
 		return nil, ErrPostgresOnly
 	}
@@ -191,25 +196,30 @@ func (m *Maintainer) Register(t Table) error {
 }
 
 // Start runs a pass now, every interval, and whenever this replica gains
-// the lease, in the background until Stop.
+// the lease, in the background until Stop. It does nothing the second time,
+// or after Stop.
 func (m *Maintainer) Start() {
-	m.startOnce.Do(func() {
-		ctx, cancel := context.WithCancel(context.Background())
-		m.cancel, m.done = cancel, make(chan struct{})
-		wake := make(chan struct{}, 1)
-		// Registered before the first pass, so no change falls between.
-		remove := m.leader.OnLeading(func() {
-			select {
-			case wake <- struct{}{}:
-			default:
-			}
-		})
-		go func() {
-			defer close(m.done)
-			defer remove()
-			safe.Loop("partition maintainer", ctx.Done(), func() { m.loop(ctx, wake) })
-		}()
+	m.lifeMu.Lock()
+	defer m.lifeMu.Unlock()
+	if m.cancel != nil || m.stopped {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	m.cancel, m.done = cancel, done
+	wake := make(chan struct{}, 1)
+	// Registered before the first pass, so no change falls between.
+	remove := m.leader.OnLeading(func() {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
 	})
+	go func() {
+		defer close(done)
+		defer remove()
+		safe.Loop("partition maintainer", ctx.Done(), func() { m.loop(ctx, wake) })
+	}()
 }
 
 func (m *Maintainer) loop(ctx context.Context, wake <-chan struct{}) {
@@ -229,14 +239,19 @@ func (m *Maintainer) loop(ctx context.Context, wake <-chan struct{}) {
 }
 
 // Stop ends the loop, cancelling the pass in flight and waiting for it. Call
-// it before the lease is released.
+// it before the lease is released. A hook that ignores its context goes on
+// after Stop has returned, but its partition is not dropped.
 func (m *Maintainer) Stop() {
-	if m.cancel == nil {
+	m.lifeMu.Lock()
+	m.stopped = true
+	cancel, done := m.cancel, m.done
+	m.lifeMu.Unlock()
+	if cancel == nil {
 		return
 	}
-	m.cancel()
+	cancel()
 	select {
-	case <-m.done:
+	case <-done:
 	case <-time.After(stopWait):
 		logger.Warn("Partition maintenance did not stop in time")
 	}
@@ -287,6 +302,9 @@ func (m *Maintainer) active(ctx context.Context) bool {
 // createMissing creates t's missing partitions. It returns false if the
 // table or its retention could not be read, so nothing of it may be dropped.
 func (m *Maintainer) createMissing(ctx context.Context, t Table, now time.Time, fail failFunc) (ok bool) {
+	if !m.active(ctx) {
+		return false
+	}
 	have, err := m.inspect(ctx, t)
 	if err != nil {
 		fail(t, "inspect", err)
@@ -304,7 +322,7 @@ func (m *Maintainer) createMissing(ctx context.Context, t Table, now time.Time, 
 		if !m.active(ctx) {
 			return false
 		}
-		if err := m.create(ctx, t, p); err != nil {
+		if err := m.create(ctx, t, have.schema, p); err != nil {
 			fail(t, "create", err)
 			continue
 		}
@@ -358,7 +376,7 @@ func (m *Maintainer) dropExpired(ctx context.Context, t Table, now time.Time, fa
 				return
 			}
 		}
-		if err := m.drop(ctx, t, part); err != nil {
+		if err := m.drop(ctx, t, have.schema, part); err != nil {
 			fail(t, "drop", fmt.Errorf("partition %s: %w", part.Name, err))
 			if isLockTimeout(err) {
 				// Reads and writes of the table queued behind the attempt;
@@ -397,7 +415,7 @@ func (m *Maintainer) runPreDrop(ctx context.Context, t Table, schema string, par
 	hookCtx, cancel := context.WithTimeout(ctx, m.hookTimeout)
 	defer cancel()
 	err := errors.New("the pre-drop hook panicked")
-	safe.Call("partition pre-drop hook for "+t.Name, func() {
+	safe.CallRedacted("partition pre-drop hook for "+t.Name, func() {
 		err = t.PreDrop(hookCtx, Partition{
 			Table: t.Name, Schema: schema, Name: part.Name,
 			From: part.period.from, To: part.period.to,

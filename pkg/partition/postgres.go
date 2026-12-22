@@ -3,6 +3,7 @@ package partition
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -12,10 +13,10 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
-// lockTimeout bounds the wait for each table lock. While a DROP waits for
-// its lock on the parent, new reads and writes of the table queue behind
-// it, so it gives up soon and tries again at the next pass.
-const lockTimeout = "2s"
+// lockTimeout bounds the wait for each lock. While a drop waits for its lock
+// on the parent, new reads and writes of the table queue behind it, so it
+// gives up soon and tries again at the next pass.
+const lockTimeout = 2 * time.Second
 
 // managedPartition is an attached partition the Maintainer may drop.
 type managedPartition struct {
@@ -58,7 +59,7 @@ func (m *Maintainer) earlierClock(ctx context.Context) (time.Time, error) {
 func (m *Maintainer) inTx(ctx context.Context, fn func(tx *gorm.DB) error) error {
 	return m.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		for _, set := range []string{
-			"SET LOCAL lock_timeout = '" + lockTimeout + "'",
+			fmt.Sprintf("SET LOCAL lock_timeout = %d", lockTimeout.Milliseconds()),
 			"SET LOCAL TimeZone = 'UTC'",
 			"SET LOCAL DateStyle = 'ISO, MDY'",
 		} {
@@ -144,13 +145,9 @@ func readLayout(tx *gorm.DB, t Table) (l layout, unmanaged []string, err error) 
 // using CREATE TABLE ... PARTITION OF, which would lock out readers and
 // writers of the parent; ATTACH does not. The columns' identity is left out
 // of the copy: rows inserted through the parent take it from there.
-func (m *Maintainer) create(ctx context.Context, t Table, p period) error {
+func (m *Maintainer) create(ctx context.Context, t Table, schema string, p period) error {
 	return m.inTx(ctx, func(tx *gorm.DB) error {
-		l, _, err := readLayout(tx, t)
-		if err != nil {
-			return err
-		}
-		parent, name := qualified(l.schema, t.Name), qualified(l.schema, t.Granularity.partitionName(t.Name, p))
+		parent, name := qualified(schema, t.Name), qualified(schema, t.Granularity.partitionName(t.Name, p))
 		if err := tx.Exec("CREATE TABLE " + name + " (LIKE " + parent + " INCLUDING ALL EXCLUDING IDENTITY)").Error; err != nil {
 			return err
 		}
@@ -162,18 +159,19 @@ func (m *Maintainer) create(ctx context.Context, t Table, p period) error {
 // change and has read again that it is the same table, still attached to t
 // for the same period. Without CASCADE, so Postgres refuses when something
 // else (a view, a foreign key) depends on the partition.
-func (m *Maintainer) drop(ctx context.Context, t Table, part managedPartition) error {
+//
+// The table's reads and writes are held up for at most lockTimeout, plus the
+// catalog reads and the drop itself: with the parent locked, it does not
+// wait for a partition someone is using directly.
+func (m *Maintainer) drop(ctx context.Context, t Table, schema string, part managedPartition) error {
 	return m.inTx(ctx, func(tx *gorm.DB) error {
-		before, _, err := readLayout(tx, t)
-		if err != nil {
+		name := qualified(schema, part.Name)
+		// The parent first, the order writers lock in.
+		if err := tx.Exec("LOCK TABLE ONLY " + qualified(schema, t.Name) + " IN ACCESS EXCLUSIVE MODE").Error; err != nil {
 			return err
 		}
-		name := qualified(before.schema, part.Name)
-		// The parent first, the order writers lock in.
-		for _, table := range []string{qualified(before.schema, t.Name), name} {
-			if err := tx.Exec("LOCK TABLE ONLY " + table + " IN ACCESS EXCLUSIVE MODE").Error; err != nil {
-				return err
-			}
+		if err := tx.Exec("LOCK TABLE ONLY " + name + " IN ACCESS EXCLUSIVE MODE NOWAIT").Error; err != nil {
+			return err
 		}
 		locked, _, err := readLayout(tx, t)
 		if err != nil {
@@ -188,7 +186,7 @@ func (m *Maintainer) drop(ctx context.Context, t Table, part managedPartition) e
 	})
 }
 
-// isLockTimeout reports whether err is a lock not granted within lockTimeout.
+// isLockTimeout reports whether err is a lock not granted in time.
 func isLockTimeout(err error) bool {
 	var pg *pgconn.PgError
 	return errors.As(err, &pg) && pg.Code == "55P03"

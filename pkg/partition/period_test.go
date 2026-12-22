@@ -105,6 +105,11 @@ func TestRetentionIsChecked(t *testing.T) {
 }
 
 func TestNewNeedsPostgres(t *testing.T) {
-	_, err := New(pgtest.OpenSQLite(t), nil)
+	db := pgtest.OpenSQLite(t)
+	_, err := New(db, &fakeLeader{})
 	assert.ErrorIs(t, err, ErrPostgresOnly)
+	_, err = New(db, nil)
+	assert.ErrorContains(t, err, "leader")
+	_, err = New(nil, &fakeLeader{})
+	assert.ErrorContains(t, err, "database")
 }
