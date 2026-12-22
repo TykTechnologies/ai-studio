@@ -153,24 +153,25 @@ func noteLoopbackRefusal(ctx context.Context, h http.Header) {
 }
 
 // RefuseIdentity records an identity refusal of a plugin endpoint request
-// (captureIdentityRefusal). tracingOff is whether the App the credential
-// belongs to switched agent tracing off, or could not be read: nothing is
-// recorded then. Nor is a token that did not validate, or a refusal without
-// an App other than a verified subject's with no user.
-func (c PluginEndpointCapture) RefuseIdentity(ie *authidentity.Error, appID uint, id *authidentity.IdentityContext, tracingOff bool) {
+// (captureIdentityRefusal) under the App ie names (Error.ForApp). tracingOff
+// reports whether that App switched agent tracing off, or cannot be read:
+// nothing is recorded then. It is asked only about a refusal that would be
+// recorded, which a token that did not validate is not, nor is a refusal
+// without an App other than a verified subject's with no user.
+func (c PluginEndpointCapture) RefuseIdentity(ie *authidentity.Error, id *authidentity.IdentityContext, tracingOff func(appID uint) bool) {
 	if c.rec == nil || ie.Code == authidentity.ErrInvalidToken ||
-		(appID == 0 && ie.Code != authidentity.ErrSubjectNotProvisioned) {
+		(ie.AppID == 0 && ie.Code != authidentity.ErrSubjectNotProvisioned) {
 		return
 	}
-	if tracingOff {
+	if ie.AppID != 0 && tracingOff(ie.AppID) {
 		c.rec.Discard()
 		return
 	}
 	c.rec.Update(func(ev *agenttrace.Event) {
-		ev.Identity.AppID = appID
+		ev.Identity.AppID = ie.AppID
 		if id != nil {
 			ic := *id
-			ic.AppID = appID
+			ic.AppID = ie.AppID
 			ev.Identity.Context = &ic
 			full := authidentity.Identity{IdentityContext: ic}
 			ev.Identity.OnBehalfOf, ev.Identity.ActingAgent = full.OnBehalfOf(), full.ActingAgent()
@@ -178,6 +179,3 @@ func (c PluginEndpointCapture) RefuseIdentity(ie *authidentity.Error, appID uint
 	})
 	recordIdentityRefusal(c.rec, ie.Code)
 }
-
-// Active reports whether the request is being captured.
-func (c PluginEndpointCapture) Active() bool { return c.rec != nil }

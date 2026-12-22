@@ -302,20 +302,18 @@ func TestIdentityRefusal_VendorCannotFakeOne(t *testing.T) {
 					if want != 0 {
 						require.Equal(t, want, resp.StatusCode, string(answer))
 					}
-					outer := func() *agenttrace.Event {
-						for _, ev := range sink.llmEvents() {
-							if ev.AttemptOf.IsZero() {
-								return ev
-							}
-						}
-						return nil
+					hops := 2 // the client's request and the call to the vendor
+					if vendor == 503 {
+						hops = 3 // and the call to the next one
 					}
-					require.Eventually(t, func() bool { return outer() != nil }, 5*time.Second, 10*time.Millisecond)
-					h.proxy.waitForAnalyzers()
-					for _, ev := range sink.llmEvents() {
+					var evs []*agenttrace.Event
+					require.Eventually(t, func() bool { evs = sink.llmEvents(); return len(evs) == hops }, 5*time.Second, 10*time.Millisecond)
+					for _, ev := range evs {
 						assert.Empty(t, refusalOf(ev))
+						if ev.AttemptOf.IsZero() {
+							assert.NotEmpty(t, ev.Raw, "the content is kept")
+						}
 					}
-					assert.NotEmpty(t, outer().Raw, "the content is kept")
 				})
 			}
 		}
