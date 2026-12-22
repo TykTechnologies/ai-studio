@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>allowManagedHooksOnly</key>
+  <true/>
+  <key>allowedProviders</key>
+  <array>
+    <string>gateway</string>
+  </array>
+  <key>env</key>
+  <dict>
+    <key>ANTHROPIC_CUSTOM_HEADERS</key>
+    <string>X-Tyk-Project: ACME&#xA;X-Tyk-Agent-Type: claude_code</string>
+    <key>CLAUDE_CODE_ENABLE_TELEMETRY</key>
+    <string>1</string>
+    <key>NODE_TLS_REJECT_UNAUTHORIZED</key>
+    <string>1</string>
+    <key>OTEL_EXPORTER_OTLP_ENDPOINT</key>
+    <string>https://otel.example.com</string>
+    <key>OTEL_EXPORTER_OTLP_PROTOCOL</key>
+    <string>http/protobuf</string>
+    <key>OTEL_LOGS_EXPORTER</key>
+    <string>otlp</string>
+    <key>OTEL_LOG_USER_PROMPTS</key>
+    <string>0</string>
+    <key>OTEL_METRICS_EXPORTER</key>
+    <string>otlp</string>
+  </dict>
+  <key>forceLoginGatewayUrl</key>
+  <string>https://studio.corp.internal/x/claude-code</string>
+  <key>forceLoginMethod</key>
+  <string>gateway</string>
+  <key>hooks</key>
+  <dict>
+    <key>PreToolUse</key>
+    <array>
+      <dict>
+        <key>hooks</key>
+        <array>
+          <dict>
+            <key>command</key>
+            <string>tyk-ai hook</string>
+            <key>timeout</key>
+            <integer>10</integer>
+            <key>type</key>
+            <string>command</string>
+          </dict>
+        </array>
+      </dict>
+      <dict>
+        <key>hooks</key>
+        <array>
+          <dict>
+            <key>command</key>
+            <string>audit</string>
+            <key>type</key>
+            <string>command</string>
+          </dict>
+        </array>
+      </dict>
+    </array>
+    <key>SessionStart</key>
+    <array>
+      <dict>
+        <key>hooks</key>
+        <array>
+          <dict>
+            <key>command</key>
+            <string>tyk-ai hook</string>
+            <key>type</key>
+            <string>command</string>
+          </dict>
+        </array>
+      </dict>
+    </array>
+  </dict>
+</dict>
+</plist>

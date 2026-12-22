@@ -27,12 +27,15 @@ const (
 // the harness's session id, the session_id of its chat records. A client
 // declares that id, nothing verifies it, and not every harness makes it
 // unique (Goose counts per install and day), so it is unique only within
-// the authenticated App and resolved user: nobody joins another's session
-// by sending its id. For the same reason a parent always belongs to the
-// same App and user.
+// the authenticated App and resolved user: a caller cannot join the session
+// of another App or another resolved user by sending its id. For the same
+// reason a parent always belongs to the same App and user.
 //
-// Sessions that share all of these still merge: one user running two Goose
-// installs through one App, and callers of one App with no resolved user.
+// Within one App and user, the same id is the same session. So callers of
+// one App with no resolved user (UserID 0) that send the same id share one,
+// whoever they are: show a session with UserID 0 as one of an unknown user,
+// not as one person's. One user running two Goose installs through one App
+// can merge two sessions as well.
 type WorkUnit struct {
 	ID    uint         `json:"id" gorm:"primaryKey"`
 	Type  WorkUnitType `json:"type" gorm:"type:varchar(32);not null;uniqueIndex:idx_work_units_external,priority:1;index:idx_work_units_type_started,priority:1"`
@@ -50,6 +53,9 @@ type WorkUnit struct {
 	AgentTypeVersion string `json:"agent_type_version" gorm:"type:varchar(255);not null;default:''"`
 	ProjectID        *uint  `json:"project_id,omitempty" gorm:"index:idx_work_units_project_started,priority:1"`
 
+	// StartedAt and EndedAt are the first and last call seen so far. Nothing
+	// tells the gateway that a session is over. EndedAt is NULL for a session
+	// known only as another one's parent.
 	StartedAt time.Time  `json:"started_at" gorm:"not null;index:idx_work_units_type_started,priority:2;index:idx_work_units_agent_type_started,priority:2;index:idx_work_units_user_started,priority:2;index:idx_work_units_project_started,priority:2"`
 	EndedAt   *time.Time `json:"ended_at,omitempty"`
 	CreatedAt time.Time  `json:"created_at"`

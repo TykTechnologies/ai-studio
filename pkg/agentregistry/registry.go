@@ -6,6 +6,7 @@
 package agentregistry
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
@@ -43,7 +44,15 @@ type Key struct {
 type Registry struct {
 	agents   map[uint]*Agent
 	bindings map[Key]*Agent
+	// unresolved is the Apps known to be agents that agents does not hold.
+	unresolved map[uint]bool
 }
+
+// ErrUnresolved: the request's App is an agent, but its registry entry (its
+// status and minimum assurance) has not reached this gateway. The request
+// is refused as one that cannot be checked right now, never served as an
+// ordinary App's.
+var ErrUnresolved = errors.New("the App is an agent whose configuration has not reached this gateway")
 
 // New builds the registry of a snapshot's agent Apps. Entries without an
 // App id are left out, and a binding repeated across agents (the hub keeps
@@ -73,6 +82,29 @@ func New(cfgs []*pb.AgentAppConfig) *Registry {
 	}
 	return r
 }
+
+// NewKnowing is New for a gateway that also knows which Apps are agents: one
+// of known without an entry in cfgs is Unresolved.
+func NewKnowing(cfgs []*pb.AgentAppConfig, known map[uint32]bool) *Registry {
+	r := New(cfgs)
+	for id := range known {
+		if r.agents[uint(id)] != nil {
+			continue
+		}
+		if r.unresolved == nil {
+			r.unresolved = map[uint]bool{}
+		}
+		r.unresolved[uint(id)] = true
+	}
+	return r
+}
+
+// Unresolved reports whether appID is known to be an agent App that the
+// registry has no entry for (ErrUnresolved).
+func (r *Registry) Unresolved(appID uint) bool { return r != nil && r.unresolved[appID] }
+
+// IsAgent reports whether appID is an agent App, with an entry or not.
+func (r *Registry) IsAgent(appID uint) bool { return r.Agent(appID) != nil || r.Unresolved(appID) }
 
 // Agent returns the agent App with id appID, or nil when it is not one.
 func (r *Registry) Agent(appID uint) *Agent {
@@ -112,8 +144,8 @@ const (
 	ReasonSubjectIsAgent = "subject_is_agent"
 )
 
-// Resolve returns the request's Agent (nil when it has none) or the
-// refusal to answer with (*authidentity.Error).
+// Resolve returns the request's Agent (nil when it has none), the refusal
+// to answer with (*authidentity.Error), or ErrUnresolved.
 //
 // The Agent comes from the verified actor, else the client, else the App
 // the request authenticated as when that is an agent App (its own key,
@@ -153,6 +185,9 @@ func (r *Registry) Resolve(req Request) (*Agent, error) {
 	}
 	if agent != nil && !agent.Usable() {
 		return nil, authidentity.NewError(authidentity.ErrAgentSuspended, ReasonAgentSuspended+": agent "+strconv.FormatUint(uint64(agent.AppID), 10))
+	}
+	if r.Unresolved(id.AppID) {
+		return nil, ErrUnresolved
 	}
 	return agent, nil
 }

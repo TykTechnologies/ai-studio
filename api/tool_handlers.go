@@ -410,6 +410,13 @@ func (a *API) updateTool(c *gin.Context) {
 		tool.WorkspaceID = *moveTo
 	}
 	updated = true
+	if a.service != nil {
+		var actorID uint
+		if u := actingUser(c); u != nil {
+			actorID = u.ID
+		}
+		a.service.ToolUpdated(c.Request.Context(), tool.ID, actorID)
+	}
 	a.emitToolUpdated(tool)
 
 	meta := a.persistGovernedMetadata(c, models.GovernedObjectTypeTool, models.BuiltinObjectID(tool.ID), input.Data.Attributes.GovernedMetadata)

@@ -107,8 +107,9 @@ func TestResponseAsync(t *testing.T) {
 	u, ok, err := a.ObjectUsage(responseJSON(t, func(o map[string]any) { o["background"] = true }))
 	require.NoError(t, err)
 	require.True(t, ok)
+	reasoning := 5
 	assert.Equal(t, nativeapi.Usage{Model: "gpt-4o-2024-08-06", InputTokens: 100, OutputTokens: 20,
-		CacheReadInputTokens: 40, Tier: "", Billed: true}, u, `"default" is list price: recorded as no tier`)
+		CacheReadInputTokens: 40, ReasoningTokens: &reasoning, Tier: "", Billed: true}, u, `"default" is list price: recorded as no tier`)
 	assert.Equal(t, 1.0, u.PriceMultiplier(), "background responses are billed at the list price")
 
 	_, ok, err = a.ObjectUsage(responseJSON(t, func(o map[string]any) { o["status"] = "cancelled"; o["usage"] = nil }))
@@ -253,3 +254,31 @@ func TestSplitJoinConversationItems(t *testing.T) {
 		assert.ErrorIs(t, err, errConversationBody, b)
 	}
 }
+
+// A background response's usage says how much of the output was reasoning only
+// when the response does; a breakdown of another shape costs nothing else.
+func TestResponseObjectUsage_Reasoning(t *testing.T) {
+	for name, tc := range map[string]struct {
+		details any
+		want    *int
+	}{
+		"reported":      {map[string]any{"reasoning_tokens": 7}, intPtr(7)},
+		"zero":          {map[string]any{"reasoning_tokens": 0}, intPtr(0)},
+		"not reported":  {map[string]any{}, nil},
+		"null":          {nil, nil},
+		"another shape": {"none", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			u, ok, err := responseObjectUsage(responseJSON(t, func(o map[string]any) {
+				o["usage"].(map[string]any)["output_tokens_details"] = tc.details
+			}))
+			require.NoError(t, err)
+			require.True(t, ok)
+			assert.Equal(t, tc.want, u.ReasoningTokens)
+			assert.Equal(t, 100, u.InputTokens)
+			assert.Equal(t, 20, u.OutputTokens)
+		})
+	}
+}
+
+func intPtr(n int) *int { return &n }

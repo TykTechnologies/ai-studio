@@ -291,7 +291,8 @@ func SetCurrentPolicyVersions(db *gorm.DB, rows []AgentPolicyAssignment) error {
 	for _, a := range rows {
 		ids = append(ids, a.PackID)
 	}
-	current, err := currentPolicyVersions(db, ids)
+	slices.Sort(ids)
+	current, err := currentPolicyVersions(db, slices.Compact(ids))
 	if err != nil {
 		return err
 	}

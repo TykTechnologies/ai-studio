@@ -13,6 +13,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream"
 	"github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream/eventstreamapi"
 
+	"github.com/TykTechnologies/midsommar/v2/guardrails/segments"
 	"github.com/TykTechnologies/midsommar/v2/switches"
 )
 
@@ -619,7 +620,7 @@ func (d streamDialect) ends(ev streamEvent) bool {
 		"transcript.text.done", "image_generation.completed", "image_edit.completed":
 		return true
 	}
-	if e.Done || (len(e.Error) > 0 && string(e.Error) != "null") {
+	if e.Done || saysSomething(e.Error) {
 		return true
 	}
 	for _, c := range e.Choices {
@@ -635,13 +636,15 @@ func (d streamDialect) ends(ev streamEvent) bool {
 	return false
 }
 
-// blockEvent is the event that ends a blocked stream, in the vendor's own
-// error shape for the wire, so the vendor's SDK raises it: OpenAI an error
-// object then [DONE], Anthropic an error event, Responses an error event,
-// Google an error object (closing the array on the JSON array wire),
-// Ollama an error line. The message is the filter's block message.
-func (d streamDialect) blockEvent(f *eventFramer, msg string) []byte {
-	text := "Response blocked by filter: " + msg
+// errorEvent is the event that ends a stream with an error, in the vendor's
+// own error shape for the wire, so the vendor's SDK raises it: OpenAI an
+// error object then [DONE], Anthropic an error event, Responses an error
+// event, Google an error object (closing the array on the JSON array wire),
+// Ollama an error line. The message is the filter's block message. A final
+// error has a type that clients do not try again, where the format's own one
+// makes them.
+func (d streamDialect) errorEvent(f *eventFramer, msg string, final bool) []byte {
+	text := blockText(msg)
 	enc := func(v any) []byte {
 		b, _ := json.Marshal(v)
 		return b
@@ -677,6 +680,10 @@ func (d streamDialect) blockEvent(f *eventFramer, msg string) []byte {
 		}
 		return append(obj, ']')
 	}
+	typ := "policy_violation"
+	if final {
+		typ = "invalid_request_error"
+	}
 	switch d {
 	case "anthropic":
 		return []byte("event: error\ndata: " + string(enc(map[string]any{
@@ -685,7 +692,7 @@ func (d streamDialect) blockEvent(f *eventFramer, msg string) []byte {
 	case "openai_responses":
 		return []byte("event: error\ndata: " + string(enc(map[string]any{
 			"type": "error", "code": "policy_violation", "message": text, "param": nil,
-			"error": map[string]string{"type": "policy_violation", "code": "policy_violation", "message": text},
+			"error": map[string]string{"type": typ, "code": "policy_violation", "message": text},
 		})) + "\n\n")
 	case "google_ai", "vertex":
 		return []byte("data: " + string(enc(map[string]any{
@@ -693,7 +700,7 @@ func (d streamDialect) blockEvent(f *eventFramer, msg string) []byte {
 		})) + "\n\n")
 	}
 	return []byte("data: " + string(enc(map[string]any{
-		"error": map[string]string{"message": text, "type": "policy_violation", "code": "policy_violation"},
+		"error": map[string]string{"message": text, "type": typ, "code": "policy_violation"},
 	})) + "\n\ndata: [DONE]\n\n")
 }
 
@@ -768,8 +775,20 @@ func (s *streamText) observe(ev streamEvent) string {
 	if s.Len() == 0 && !s.nonText {
 		var e struct {
 			Type string `json:"type"`
+			Item struct {
+				Type string `json:"type"`
+			} `json:"item"`
 		}
 		_ = json.Unmarshal(data, &e)
+		// A Responses answer may be a tool call of any type and no text, as
+		// in a whole response. Reasoning that is not shown does not count: it
+		// comes first, so what follows it would no longer be held. An answer
+		// of such reasoning alone (cut at the token limit, say) is therefore
+		// unreadable when streamed, and passes when whole
+		// (responsesOutputText in switches), where all of it is known.
+		if strings.HasPrefix(e.Type, "response.output_item.") && segments.ResponsesCallType(e.Item.Type) {
+			s.nonText = true
+		}
 		ops, _ := s.dialect.callOps(ev)
 		for _, op := range ops {
 			// A block's stop alone is no call: a text block stops too.

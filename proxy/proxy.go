@@ -2508,6 +2508,29 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	clientGone := false
 	chunkIndex := 0
 	framer := newEventFramer(resp.Header.Get("Content-Type"))
+	// sent: how much of fullResponse the client has. blockEnding ends the
+	// stream it was written to; cause is why the filters could not read the
+	// answer, or nil (blockIsFinal).
+	sent := 0
+	// An error answer goes out as it came: it is no reply for the filters.
+	screened := hasResponseFilters && screenedStatus(resp.StatusCode)
+	soFar := sync.OnceValue(func() *streamSoFar {
+		return dialect.readSoFar(resp.Header.Get("Content-Type"), fullResponse.Bytes(), sent, screened)
+	})
+	blockEnding := func(msg string, cause error) []byte {
+		var so *streamSoFar
+		if cause != nil || framer.wire == wireSSE && !IsInternalHop(r) {
+			so = soFar()
+		}
+		final := blockIsFinal(so, cause)
+		if IsInternalHop(r) {
+			so = nil // the outer hop ends the client's stream
+		}
+		if sent == 0 {
+			framer.opened = false // the client has no part of a JSON array
+		}
+		return dialect.blockEvent(framer, msg, so, final)
+	}
 	// The text the response filters read, and what they could not.
 	textBuffer := newStreamText(dialect)
 	// A stream cut short is charged from what arrived (analyzeCutStream).
@@ -2549,6 +2572,9 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 				var release []byte
 				for _, ev := range events {
 					delta.WriteString(textBuffer.observe(ev))
+					if screened {
+						ev, _ = screenFailure(framer.wire, ev)
+					}
 					if hold == nil {
 						release = append(release, ev.raw...)
 						continue
@@ -2569,9 +2595,11 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 						recordPolicyBlock(r.Context(), "response_filter", "filter")
 						logger.Log.Warn().Ctx(r.Context()).
 							Msgf("Streamed tool call blocked by filter: %s", tcMsg)
-						w.Write(textBuffer.release(release))
+						release = textBuffer.release(release)
+						w.Write(release)
+						sent += len(release)
 						markStreamBlocked(w, r, tcMsg)
-						w.Write(dialect.blockEvent(framer, tcMsg))
+						w.Write(blockEnding(tcMsg, nil))
 						if f, ok := w.(http.Flusher); ok {
 							f.Flush()
 						}
@@ -2586,8 +2614,10 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 					release = append(release, held...)
 				}
 				blocked, blockMsg, filterErr := false, "", error(nil)
+				var unread error
 				if len(events) > 0 {
-					blocked, blockMsg, filterErr = ExecuteStreamTextFilters(llm, p.gatewayService, delta.String(), textBuffer.unreadableNow(), resp.StatusCode, chunkIndex, textBuffer.String(), r)
+					unread = textBuffer.unreadableNow()
+					blocked, blockMsg, filterErr = ExecuteStreamTextFilters(llm, p.gatewayService, delta.String(), unread, resp.StatusCode, chunkIndex, textBuffer.String(), r)
 				}
 				if filterErr != nil {
 					logger.Log.Error().Ctx(r.Context()).
@@ -2600,7 +2630,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 					logger.Log.Warn().Ctx(r.Context()).
 						Msgf("Streaming response blocked by filter at chunk %d: %s", chunkIndex, blockMsg)
 					markStreamBlocked(w, r, blockMsg)
-					w.Write(dialect.blockEvent(framer, blockMsg))
+					w.Write(blockEnding(blockMsg, unread))
 					if f, ok := w.(http.Flusher); ok {
 						f.Flush()
 					}
@@ -2624,6 +2654,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 					clientGone = true
 					break
 				}
+				sent += len(chunk)
 				if f, ok := w.(http.Flusher); ok {
 					f.Flush()
 				}
@@ -2664,9 +2695,13 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		if ev := framer.flush(); ev != nil {
 			landmarks.observeEvents([]streamEvent{*ev}, time.Now())
 			textBuffer.observe(*ev)
-			tail = ev.raw
+			last := *ev
+			if screened {
+				last, _ = screenFailure(framer.wire, last)
+			}
+			tail = last.raw
 			if hold != nil {
-				tail, _ = hold.observe(*ev)
+				tail, _ = hold.observe(last)
 			}
 		}
 	}
@@ -2683,7 +2718,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 				recordPolicyBlock(r.Context(), "response_filter", "filter")
 				if !clientGone {
 					markStreamBlocked(w, r, tcMsg)
-					w.Write(dialect.blockEvent(framer, tcMsg))
+					w.Write(blockEnding(tcMsg, nil))
 					if f, ok := w.(http.Flusher); ok {
 						f.Flush()
 					}
@@ -2699,7 +2734,21 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		}
 	}
 	if !isErr && hasResponseFilters {
-		blocked, blockMsg, filterErr := ExecuteFinalResponseFilters(llm, p.gatewayService, resp.StatusCode, chunkIndex, textBuffer.String(), textBuffer.unreadableAtEnd(), r)
+		unread := textBuffer.unreadableAtEnd()
+		if unread != nil && screened {
+			if failure := soFar().vendorFailure(unread); failure != nil {
+				// The upstream failed before it showed anything: its own
+				// error ends the stream, and nothing is blocked. What was
+				// held and not read stays back when a guardrail fails closed.
+				failsClosed := responseGuardrailFailsClosed(llm, resp.StatusCode, unread)
+				unread = nil
+				if failsClosed {
+					textBuffer.takeHeld()
+					tail = failure
+				}
+			}
+		}
+		blocked, blockMsg, filterErr := ExecuteFinalResponseFilters(llm, p.gatewayService, resp.StatusCode, chunkIndex, textBuffer.String(), unread, r)
 		if filterErr != nil {
 			logger.Log.Error().Ctx(r.Context()).
 				Msgf("Response filter execution error at end of stream: %v", filterErr)
@@ -2709,7 +2758,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 				Msgf("Streaming response blocked by filter at end of stream: %s", blockMsg)
 			if !clientGone {
 				markStreamBlocked(w, r, blockMsg)
-				w.Write(dialect.blockEvent(framer, blockMsg))
+				w.Write(blockEnding(blockMsg, unread))
 				if f, ok := w.(http.Flusher); ok {
 					f.Flush()
 				}
@@ -2770,7 +2819,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 // filter messages containing quotes cannot break the payload.
 func buildFilterBlockedErrorChunk(blockMsg string) []byte {
 	chunk, err := json.Marshal(map[string]string{
-		"error": "Response blocked by filter: " + blockMsg,
+		"error": blockText(blockMsg),
 	})
 	if err != nil {
 		return []byte(`{"error":"Response blocked by filter"}`)

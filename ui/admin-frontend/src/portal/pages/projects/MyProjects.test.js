@@ -57,6 +57,18 @@ describe("MyProjects", () => {
     expect(within(card).getByText(new Date("2026-12-20T00:00:00Z").toLocaleDateString())).toBeInTheDocument();
   });
 
+  it("leaves out an asset member Apps do not get", async () => {
+    const assets = [
+      { type: "tool", id: "9", name: "Weather" },
+      { type: "tool", id: "10", name: "Generative UI", left_out: "chat_only" },
+    ];
+    routes({ "/common/project-invites": [invite(5, 42, { assets })] });
+    renderPage();
+    const card = await screen.findByTestId("invite-5");
+    expect(card).toHaveTextContent("Weather");
+    expect(card).not.toHaveTextContent("Generative UI");
+  });
+
   it("says the project's default allocation when the invite sets none", async () => {
     routes({ "/common/project-invites": [invite(5, 42, { allocation: null })] });
     renderPage();

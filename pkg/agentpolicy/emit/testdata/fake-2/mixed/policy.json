@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "models": { "enforcement": "lock", "default": "opus", "allow": ["opus"] },
+  "permissions": { "enforcement": "lock", "deny": ["read:**/.env"] }
+}

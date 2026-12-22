@@ -36,19 +36,55 @@ type node struct {
 	// goroutine at a time.
 	str     string
 	decoded bool
+	// how is the way a response's tree is read; nil for a request's.
+	how *readings
 }
+
+// readings is how get reads the objects of a response's tree
+// (parseResponseTree). JSON parsers differ: of a repeated key most keep the
+// last copy (JavaScript, Python), some the first; Go's takes a key whatever
+// its case, and keeps the last.
+type readings struct {
+	now reading
+	// repeats: an object repeats a key. anyCase: get has passed a key that
+	// differs from the one it looked for in case only.
+	repeats, anyCase bool
+}
+
+type reading int
+
+const (
+	readLast reading = iota
+	readFirst
+	readAnyCase
+)
+
+// Readings is how many ways eachReading reads a response, at most.
+const Readings = int(readAnyCase) + 1
 
 // get returns the object member named key, or nil.
 func (n *node) get(key string) *node {
 	if n == nil || n.kind != nodeObject {
 		return nil
 	}
+	var v *node
 	for i, k := range n.keys {
-		if k == key {
-			return n.vals[i]
+		switch {
+		case k == key:
+			if n.how == nil {
+				return n.vals[i] // no key repeats
+			}
+			if v == nil || n.how.now != readFirst {
+				v = n.vals[i]
+			}
+		case n.how != nil && strings.EqualFold(k, key):
+			n.how.anyCase = true
+			if n.how.now == readAnyCase {
+				v = n.vals[i]
+			}
 		}
 	}
-	return nil
+	return v
 }
 
 // elems returns the elements of an array node, or nil for anything else.
@@ -69,10 +105,37 @@ func (n *node) is(k nodeKind) bool {
 // parsers disagree on which copy of a repeated key wins, so a guardrail could
 // scan one copy while the vendor reads the other.
 func parseTree(body []byte) (*node, error) {
-	if !json.Valid(body) {
+	return (&treeParser{b: body}).parse()
+}
+
+// parseResponseTree is parseTree for a model's response, where a repeated
+// key is no error: refusing the body would leave its tool calls unread. The
+// tree is read with eachReading.
+func parseResponseTree(body []byte) (*node, *readings, error) {
+	how := &readings{}
+	root, err := (&treeParser{b: body, how: how}).parse()
+	return root, how, err
+}
+
+// eachReading calls read for each way a client may read the tree (readings):
+// once, and again where the tree has keys that parsers read differently.
+func eachReading(how *readings, read func(reading)) {
+	defer func() { how.now = readLast }()
+	read(readLast)
+	if how.repeats {
+		how.now = readFirst
+		read(readFirst)
+	}
+	if how.anyCase {
+		how.now = readAnyCase
+		read(readAnyCase)
+	}
+}
+
+func (p *treeParser) parse() (*node, error) {
+	if !json.Valid(p.b) {
 		return nil, fmt.Errorf("%w: not valid JSON", ErrUnrecognisedBody)
 	}
-	p := &treeParser{b: body}
 	p.ws()
 	return p.value()
 }
@@ -84,6 +147,8 @@ type treeParser struct {
 	i int
 	// at is the path to the value being parsed, for errors.
 	at []pathToken
+	// how is set for a response's tree, which may repeat a key.
+	how *readings
 }
 
 // pathToken is an object key (isKey) or an array index.
@@ -159,7 +224,7 @@ func (p *treeParser) skipString() {
 const smallObject = 16
 
 func (p *treeParser) object() (*node, error) {
-	n := &node{kind: nodeObject, start: p.i}
+	n := &node{kind: nodeObject, start: p.i, how: p.how}
 	p.i++
 	p.ws()
 	var seen map[string]struct{}
@@ -167,8 +232,12 @@ func (p *treeParser) object() (*node, error) {
 		ks := p.i
 		p.skipString()
 		key := decodeString(p.b[ks:p.i])
-		if n.has(key, &seen) {
-			return nil, fmt.Errorf("%w: repeated key%s at %s", ErrDuplicateKey, keyName(key), maskPath(p.pointer()))
+		if (p.how == nil || !p.how.repeats) && n.has(key, &seen) {
+			if p.how != nil {
+				p.how.repeats = true
+			} else {
+				return nil, fmt.Errorf("%w: repeated key%s at %s", ErrDuplicateKey, keyName(key), maskPath(p.pointer()))
+			}
 		}
 		p.ws()
 		p.i++ // ':'
