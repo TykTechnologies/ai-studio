@@ -48,8 +48,10 @@ type streamSoFar struct {
 
 	// What the client has: the event that ends the answer or the upstream's
 	// failure, the announcement, text of the answer, a tool call or a part of
-	// one, and a Gemini call that is to go on.
-	ended, started, text, call, partial bool
+	// one.
+	ended, started, text, call bool
+	// partial is the Gemini calls the client has a part of, that are to go on.
+	partial []googleCall
 	// Of an Anthropic message the client has: the blocks not closed, by
 	// index, with their types, and the index of the next one.
 	open map[int]string
@@ -98,7 +100,7 @@ func (d streamDialect) readSoFar(contentType string, body []byte, sent int, scre
 		}
 		if failure || d.ends(ev) {
 			switch {
-			case failure || e.Type == "error" || e.Type == "response.failed" || len(e.Error) > 0 && string(e.Error) != "null":
+			case failure || e.Type == "error" || e.Type == "response.failed" || saysSomething(e.Error):
 				s.answered = false
 				if failure {
 					s.failure = append(s.failure, ev.raw...)
@@ -132,15 +134,81 @@ func (s *streamSoFar) sent(d streamDialect, ev streamEvent, typ string, index in
 	}
 	if ops, _ := d.callOps(ev); slices.ContainsFunc(ops, func(op callOp) bool { return op.start }) {
 		s.call = true
-		s.partial = bytes.Contains(ev.data, []byte(`"willContinue"`))
+	}
+	if d == "google_ai" || d == "vertex" {
+		s.googleCalls(ev.data)
 	}
 	switch typ {
 	case "content_block_start":
 		s.open[index], s.next = block, max(s.next, index+1)
+	case "content_block_delta":
+		if s.open[index] == "thinking" && bytes.Contains(ev.data, []byte("signature_delta")) {
+			s.open[index] = signedThinking
+		}
 	case "content_block_stop":
 		delete(s.open, index)
 	case "message_delta":
 		s.ended = true // the stop reason
+	}
+}
+
+// googleCall is a Gemini function call, or a part of one: a call that is to go
+// on says so, and the parts that follow name no function. The last one says no
+// more, or that the call does not go on.
+type googleCall struct {
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Args      json.RawMessage `json:"args"`
+	Continues bool            `json:"willContinue"`
+	Snake     bool            `json:"will_continue"`
+}
+
+// googleCalls notes which calls are to go on after an event. Members have two
+// spellings, and clients read both.
+func (s *streamSoFar) googleCalls(data []byte) {
+	var ev struct {
+		Candidates []struct {
+			Content struct {
+				Parts []struct {
+					Call  *googleCall `json:"functionCall"`
+					Snake *googleCall `json:"function_call"`
+				} `json:"parts"`
+			} `json:"content"`
+		} `json:"candidates"`
+	}
+	_ = json.Unmarshal(data, &ev)
+	for _, cand := range ev.Candidates {
+		for _, part := range cand.Content.Parts {
+			for _, c := range []*googleCall{part.Call, part.Snake} {
+				if c == nil {
+					continue
+				}
+				// Which open call it is a part of, the last one first. One that
+				// is far back is not found, and stays open.
+				i := len(s.partial) - 1
+				for first := i - 100; ; i-- {
+					if i < 0 || i < first {
+						i = -1
+						break
+					}
+					o := s.partial[i]
+					if c.ID != "" && o.ID != "" {
+						if c.ID == o.ID {
+							break
+						}
+					} else if c.Name == "" || c.Name == o.Name && c.Args == nil {
+						break
+					}
+				}
+				goesOn := c.Continues || c.Snake
+				switch {
+				case i < 0 && goesOn:
+					s.partial = append(s.partial, *c)
+				case i >= 0 && !goesOn:
+					s.partial = slices.Delete(s.partial, i, i+1)
+				}
+			}
+		}
 	}
 }
 
@@ -181,8 +249,11 @@ func screenFailure(wire streamWire, ev streamEvent) (_ streamEvent, failure bool
 			out["type"] = name // it says nothing a client reads
 		}
 	case typ == "":
-		if v := out["error"]; v == nil || isNull(v) {
+		if !saysSomething(m["error"]) {
 			return ev, false
+		}
+		if out["error"] == nil {
+			out["error"] = map[string]any{} // a list
 		}
 	default:
 		return ev, false
@@ -200,9 +271,32 @@ func screenFailure(wire streamWire, ev streamEvent) (_ streamEvent, failure bool
 	return ev, true
 }
 
-func isNull(v any) bool {
-	raw, ok := v.(json.RawMessage)
-	return ok && string(raw) == "null"
+// saysSomething says whether an event's error member reports an error. Some
+// servers write the member into every event, with nothing in it.
+func saysSomething(raw json.RawMessage) bool {
+	var v any
+	_ = json.Unmarshal(raw, &v)
+	var says func(v any) bool
+	says = func(v any) bool {
+		switch v := v.(type) {
+		case string:
+			return v != ""
+		case bool:
+			return v
+		case float64:
+			return v != 0
+		case []any:
+			return slices.ContainsFunc(v, says)
+		case map[string]any:
+			for _, m := range v {
+				if says(m) {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	return says(v)
 }
 
 // object is raw as an object, or nil.
@@ -283,7 +377,7 @@ func (d streamDialect) blockEvent(f *eventFramer, msg string, so *streamSoFar, f
 	case "anthropic":
 		return append(so.anthropicEnding(text), failed...)
 	case "google_ai", "vertex":
-		if so.typed || so.partial {
+		if so.typed || len(so.partial) > 0 {
 			return failed // another vendor's model on Vertex, or a call cut short
 		}
 		return append(failed, googleEnding(text)...)
@@ -346,17 +440,25 @@ func (s *streamSoFar) responsesEnding(text string) []byte {
 	return sseBlockEvent("response.failed", map[string]any{"type": "response.failed", "sequence_number": s.sequence + 1, "response": resp})
 }
 
+// signedThinking is, in streamSoFar.open, a thinking block with its signature.
+const signedThinking = "signed thinking"
+
 // anthropicEnding finishes a blocked Anthropic message, with the block message
 // as its last text: Claude Code asks again, without streaming, when a message
 // is not finished before the error event. It is none while a tool call is
-// open: closing it would hand the client a call cut short.
+// open: closing it would hand the client a call cut short. Thinking without
+// its signature stays open: Claude Code sends a closed block back with the next
+// prompt, and Anthropic refuses thinking that is not signed.
 func (s *streamSoFar) anthropicEnding(text string) []byte {
 	var indexes []int
 	for i, typ := range s.open {
-		if typ != "text" && typ != "thinking" && typ != "redacted_thinking" {
+		switch typ {
+		case "text", "redacted_thinking", signedThinking:
+			indexes = append(indexes, i)
+		case "thinking":
+		default:
 			return nil
 		}
-		indexes = append(indexes, i)
 	}
 	slices.Sort(indexes)
 	var start struct {

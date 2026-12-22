@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -358,4 +359,130 @@ func TestStreamFailure_CarriesNoTextInAnyFormat(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &elems), string(raw))
 	require.Len(t, elems, 1)
 	assert.Contains(t, elems[0], "error")
+}
+
+// The ending goes by what the client has at the block: it closes what is open,
+// but no tool call, and a Gemini call is open until a later part of it ends it.
+func TestStreamBlock_EndingFitsWhatTheClientHas(t *testing.T) {
+	ant := func(typ, members string) string { return `data: {"type":"` + typ + `"` + members + "}\n\n" }
+	block := func(index, typ string) string {
+		return ant("content_block_start", `,"index":`+index+`,"content_block":{"type":"`+typ+`"}`)
+	}
+	gem := func(parts string) string {
+		return `data: {"candidates":[{"content":{"role":"model","parts":[` + parts + `]},"index":0}]}` + "\n\n"
+	}
+	const open = `{"functionCall":{"name":"run","willContinue":true}}`
+	start := ant("message_start", `,"message":{"id":"msg_1","model":"m"}`)
+	for name, tc := range map[string]struct {
+		dialect streamDialect
+		has     string
+		ending  bool
+		want    string
+	}{
+		"text open":              {"anthropic", start + block("0", "text"), true, `"index":0,"type":"content_block_stop"`},
+		"next index":             {"anthropic", start + block("4", "text") + ant("content_block_stop", `,"index":4`) + block("1", "text"), true, `{"content_block":{"text":"","type":"text"},"index":5`},
+		"redacted thinking open": {"anthropic", start + block("0", "redacted_thinking"), true, `"index":0,"type":"content_block_stop"`},
+		"signed thinking open":   {"anthropic", start + block("0", "thinking") + ant("content_block_delta", `,"index":0,"delta":{"type":"signature_delta","signature":"s"}`), true, `"index":0,"type":"content_block_stop"`},
+		"thinking and tool call": {"anthropic", start + block("0", "thinking") + block("1", "tool_use"), false, ""},
+		"tool call open":         {"anthropic", start + block("0", "tool_use"), false, ""},
+		"stop reason":            {"anthropic", start + ant("message_delta", `,"delta":{"stop_reason":"end_turn"}`), false, ""},
+		"no call":                {"google_ai", gem(`{"text":"a"}`), true, "SAFETY"},
+		"events of another":      {"vertex", start + block("0", "text"), false, ""},
+		"an empty error":         {"google_ai", `data: {"candidates":[{"content":{"parts":[{"text":"a"}]}}],"error":{}}` + "\n\n", true, "SAFETY"},
+		"whole call":             {"google_ai", gem(`{"functionCall":{"name":"run","args":{}}}`), true, "SAFETY"},
+		"call that ends":         {"google_ai", gem(`{"functionCall":{"name":"run","willContinue":false}}`), true, "SAFETY"},
+		"open call":              {"google_ai", gem(open), false, ""},
+		"on Vertex":              {"vertex", gem(open), false, ""},
+		"other spelling":         {"google_ai", gem(`{"function_call":{"name":"run","will_continue":true}}`), false, ""},
+		"escaped key":            {"google_ai", gem(`{"functionCall":{"name":"run","will\u0043ontinue":true}}`), false, ""},
+		"then more of it":        {"google_ai", gem(open) + gem(`{"functionCall":{"partialArgs":[{"jsonPath":"$.a"}],"willContinue":true}}`), false, ""},
+		"then text":              {"google_ai", gem(open) + gem(`{"text":"a"}`), false, ""},
+		"then another call":      {"google_ai", gem(open) + gem(`{"functionCall":{"name":"other","args":{}}}`), false, ""},
+		"then the same again":    {"google_ai", gem(open) + gem(`{"functionCall":{"name":"run","args":{}}}`), false, ""},
+		"then a call by its id":  {"google_ai", gem(`{"functionCall":{"id":"1","name":"run","willContinue":true}}`) + gem(`{"functionCall":{"id":"2","name":"run"}}`), false, ""},
+		"ended by an empty one":  {"google_ai", gem(open) + gem(`{"functionCall":{}}`), true, "SAFETY"},
+		"ended by false":         {"google_ai", gem(open) + gem(`{"functionCall":{"willContinue":false}}`), true, "SAFETY"},
+		"ended by its id":        {"google_ai", gem(`{"functionCall":{"id":"1","name":"run","willContinue":true}}`) + gem(`{"functionCall":{"id":"1","name":"run"}}`), true, "SAFETY"},
+		"ended by its name":      {"google_ai", gem(open) + gem(`{"functionCall":{"name":"run","willContinue":false}}`), true, "SAFETY"},
+		"one of two ended":       {"google_ai", gem(open+`,{"functionCall":{"name":"two","willContinue":true}}`) + gem(`{"functionCall":{}}`), false, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			so := tc.dialect.readSoFar("text/event-stream", []byte(tc.has), len(tc.has), true)
+			f := newEventFramer("text/event-stream")
+			alone := string(tc.dialect.errorEvent(f, "no", true))
+			got := string(tc.dialect.blockEvent(f, "no", so, true))
+			assert.Contains(t, got, alone)
+			assert.Equal(t, tc.ending, got != alone, got)
+			assert.Contains(t, got, tc.want)
+		})
+	}
+	// Many open calls do not make reading them slow.
+	var many strings.Builder
+	for i := range 20000 {
+		many.WriteString(gem(fmt.Sprintf(`{"functionCall":{"name":"run%d","willContinue":true}}`, i)))
+	}
+	began := time.Now()
+	assert.Len(t, streamDialect("google_ai").readSoFar("text/event-stream", []byte(many.String()), many.Len(), true).partial, 20000)
+	t.Log(time.Since(began))
+	assert.Less(t, time.Since(began), 20*time.Second)
+
+	// Thinking without its signature stays open, and the message is finished.
+	has := start + block("0", "thinking") + ant("content_block_delta", `,"index":0,"delta":{"type":"thinking_delta","thinking":"hm"}`)
+	so := streamDialect("anthropic").readSoFar("text/event-stream", []byte(has), len(has), true)
+	got := string(so.anthropicEnding("no"))
+	assert.NotContains(t, got, `"index":0`)
+	assert.Contains(t, got, `{"content_block":{"text":"","type":"text"},"index":1,`)
+	assert.Contains(t, got, `"type":"message_stop"`)
+}
+
+// Some servers write an error member with nothing in it into every event: the
+// event is no failure, and goes out as it came.
+func TestStreamFailure_EmptyErrorIsNone(t *testing.T) {
+	t.Parallel()
+	chunk := func(text, err string) string {
+		return `data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"` + text + `"}}],"error":` + err + "}\n\n"
+	}
+	post := func(t *testing.T, path, sse string, vendor models.Vendor) string {
+		h := newFailoverHarness(t, func(w http.ResponseWriter, _ *http.Request) { serveParts(w, sse) }, serveOpenAIText("never"), func(primary, _ *models.LLM) {
+			primary.Vendor = vendor
+			primary.Failover = models.LLMFailover{}
+			primary.Filters = []*models.Filter{forbiddenResponseGuardrail()}
+		})
+		_, raw := h.post(path, failoverStreamBody)
+		return string(raw)
+	}
+	const native = "/llm/stream/primary/v1/chat/completions"
+	for _, none := range []string{`""`, `{}`, `false`, `0`, `[]`, `null`, `{"message":"","code":null}`} {
+		t.Run(none, func(t *testing.T) {
+			t.Parallel()
+			healthy := chunk("one ", none) + chunk("two ", none)
+			assert.Equal(t, healthy+"data: [DONE]\n\n", post(t, native, healthy+"data: [DONE]\n\n", models.OPENAI))
+			// Nor does it end the answer: the block that follows has its ending.
+			blocked := post(t, native, `data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant"}}],"error":`+none+"}\n\n"+pause+chunk("FORBIDDEN", none), models.OPENAI)
+			assert.Equal(t, 2, strings.Count(blocked, blockPrefix), blocked)
+		})
+	}
+	for some, want := range map[string]string{`"broke"`: `"broke"`, `true`: `true`, `["FORBIDDEN"]`: `{}`, `{"note":"FORBIDDEN"}`: `{}`} {
+		t.Run(some, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, `data: {"error":`+want+"}\n\n", post(t, native, `data: {"note":"FORBIDDEN","error":`+some+"}\n\n", models.OPENAI))
+		})
+	}
+	t.Run("escaped key", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, `data: {"error":{"message":"broke"}}`+"\n\n", post(t, native, `data: {"\u0065rr\u006fr":{"message":"broke"},"note":"FORBIDDEN"}`+"\n\n", models.OPENAI))
+	})
+	// The gateway's own hop behind /ai/ gets the error only: the outer one
+	// tells the client.
+	t.Run("internal hop", func(t *testing.T) {
+		t.Parallel()
+		f := blockFormats()[1]
+		require.Equal(t, models.ANTHROPIC, f.vendor)
+		text := func(s string) string { return strings.ReplaceAll(f.text, "{T}", s) }
+		for _, bad := range []string{text("FORBIDDEN"), "data: {oops\n\n"} {
+			raw := post(t, "/ai/primary/v1/chat/completions", f.start+text("safe ")+pause+bad+f.end, f.vendor)
+			assert.Contains(t, raw, "safe ")
+			assert.Equal(t, 1, strings.Count(raw, "Response blocked by policy"), raw)
+		}
+	})
 }

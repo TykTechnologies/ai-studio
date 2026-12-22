@@ -620,7 +620,7 @@ func (d streamDialect) ends(ev streamEvent) bool {
 		"transcript.text.done", "image_generation.completed", "image_edit.completed":
 		return true
 	}
-	if e.Done || (len(e.Error) > 0 && string(e.Error) != "null") {
+	if e.Done || saysSomething(e.Error) {
 		return true
 	}
 	for _, c := range e.Choices {
