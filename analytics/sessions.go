@@ -3,6 +3,7 @@ package analytics
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/dbhold"
+	"github.com/TykTechnologies/midsommar/v2/pkg/safe"
 )
 
 const (
@@ -22,20 +24,33 @@ const (
 	// maxPendingSessions bounds the sessions kept while the database fails,
 	// those being written included.
 	maxPendingSessions = 10_000
-	// sessionFlushTime bounds the last write of a stopped handler. It is less
-	// than stopWait.
+	// maxFailedSessionWrites is how many writes of one pass may fail before it
+	// ends. Finding one refused session among sessionWriteSize takes ten.
+	maxFailedSessionWrites = 40
+	// sessionFlushTime is how long a handler goes on writing sessions once it
+	// is stopped, and sessionFlushGrace how long after that it waits for a
+	// write to return. Together they are less than stopWait.
 	sessionFlushTime  = 4 * time.Second
+	sessionFlushGrace = 500 * time.Millisecond
 	sessionFlushRetry = 50 * time.Millisecond // doubled every time
 )
 
 // sessionQueue is the sessions of stored records whose work units are still
 // to be written.
 type sessionQueue struct {
+	flushTime time.Duration // sessionFlushTime, but for tests
+
 	mu      sync.Mutex
 	pending models.SessionBatch
-	writing int  // how many sessions take has given out
-	closed  bool // the last write has begun
-	failing bool // a passing error was logged; the session writer's own
+	// writing is what take has given out, and unwritten how many of its
+	// sessions are neither stored nor lost yet.
+	writing   models.SessionBatch
+	unwritten int
+	err       error // of the last write
+	closed    bool  // nothing is written any more
+	refusing  bool  // a warning about refused sessions was logged
+
+	failing bool // a warning about failed writes was logged; the session writer's own
 }
 
 // queueSessions leaves the sessions of stored records to the session writer.
@@ -49,44 +64,112 @@ func (h *DatabaseHandler) queueSessions(records []*models.LLMChatRecord) {
 		if !ok {
 			continue
 		}
-		if q.closed || (q.pending.Len()+q.writing >= maxPendingSessions && !q.pending.Has(key)) {
+		full := q.pending.Len()+q.writing.Len() >= maxPendingSessions
+		if q.closed || full && !q.pending.Has(key) && !q.writing.Has(key) {
 			refused[key] = true
 			continue
 		}
 		q.pending.Add(rec)
 	}
+	warn := len(refused) > 0 && !q.refusing
+	q.refusing = q.refusing || warn
 	q.mu.Unlock()
-	if len(refused) > 0 {
-		h.sessionsLost(len(refused), errors.New("too many sessions wait to be written, or recording has stopped"))
+	metrics.RecordAgentSessionsNotRecorded(h.ctx, len(refused))
+	if warn {
+		logger.Log.Warn().Int("sessions", len(refused)).
+			Msg("Agent sessions not recorded: too many wait to be written, or recording has stopped. Further ones are only counted")
 	}
 }
 
-// take empties the queue; last also closes it. The sessions it returns count
-// towards the limit until putBack.
-func (q *sessionQueue) take(last bool) *models.SessionBatch {
+// take empties the queue. The sessions it returns count towards the limit
+// until putBack.
+func (q *sessionQueue) take() *models.SessionBatch {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	b := q.pending
 	q.pending = models.SessionBatch{}
-	q.writing = b.Len()
-	q.closed = q.closed || last
+	q.writing, q.unwritten = b, b.Len()
 	return &b
 }
 
-// putBack ends a write that take began. left is the sessions that could not be
-// written yet.
-func (q *sessionQueue) putBack(left *models.SessionBatch) {
+// done notes that n of the sessions taken were stored or lost.
+func (q *sessionQueue) done(n int) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	q.unwritten -= n
+}
+
+// putBack ends a write that take began. left is the sessions to be written
+// again, because of err.
+func (q *sessionQueue) putBack(left *models.SessionBatch, err error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.writing, q.unwritten, q.err = models.SessionBatch{}, 0, err
+	if q.closed {
+		return // they are counted as lost already
+	}
+	if left.Len() == 0 {
+		q.refusing = false
+	}
 	left.Merge(&q.pending)
 	q.pending = *left
-	q.writing = 0
+}
+
+// drop gives up the sessions being written and, with all, those waiting too,
+// and takes no more. It returns how many.
+func (q *sessionQueue) drop(all bool) (sessions int, err error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	sessions = q.unwritten
+	q.writing, q.unwritten = models.SessionBatch{}, 0
+	if all {
+		sessions += q.pending.Len()
+		q.pending, q.closed = models.SessionBatch{}, true
+	}
+	return sessions, q.err
+}
+
+// startSessionWriter starts the writer of the queued sessions, which calls
+// stopped once it writes no more. It is a writer of its own, so a database that
+// refuses or blocks session rows does not delay the records.
+//
+// The handler's end also ends a write that is waiting for the database. What
+// is left by then has flushTime from that moment, however long that write
+// takes to return: SQLite waits for its lock all the same, but nothing is
+// committed after the deadline. Sessions not written by then are lost.
+func (h *DatabaseHandler) startSessionWriter(stopped func()) {
+	q := &h.sessions
+	q.flushTime = sessionFlushTime
+	flush, end := context.WithCancel(context.Background())
+	expired := make(chan struct{})
+	context.AfterFunc(h.ctx, func() {
+		time.AfterFunc(q.flushTime, func() {
+			end()
+			time.AfterFunc(sessionFlushGrace, func() { close(expired) })
+		})
+	})
+	written := make(chan struct{})
+	go func() {
+		defer close(written)
+		safe.Loop("agent session writer", h.ctx.Done(), h.sessionWorker, safe.AfterPanic(func() {
+			// Not tried again: they may be why it panicked.
+			lost, _ := q.drop(false)
+			h.sessionsLost(lost, errors.New("the session writer panicked"))
+		}))
+		safe.Call("agent session writer (last write)", func() { h.flushSessions(flush) })
+	}()
+	go func() {
+		defer stopped()
+		select {
+		case <-written:
+		case <-expired:
+		}
+		h.sessionsLost(q.drop(true))
+	}()
 }
 
 // sessionWorker writes the queued sessions every sessionWriteInterval until
-// the handler stops, which also ends a write that is waiting for the database;
-// flushSessions then writes the rest. It is a writer of its own, so a database
-// that refuses or blocks session rows does not delay the records.
+// the handler stops.
 func (h *DatabaseHandler) sessionWorker() {
 	t := time.NewTicker(sessionWriteInterval)
 	defer t.Stop()
@@ -96,9 +179,7 @@ func (h *DatabaseHandler) sessionWorker() {
 			return
 		case <-t.C:
 		}
-		left, err := h.writeSessions(h.ctx, h.sessions.take(false))
-		failed := left.Len()
-		h.sessions.putBack(left)
+		failed, err := h.writeQueued(h.ctx)
 		if failed > 0 && !h.sessions.failing {
 			logger.Log.Warn().Str("error", sanitizeError(err)).Int("sessions", failed).Msg("Agent sessions not recorded yet; trying again")
 		}
@@ -106,58 +187,77 @@ func (h *DatabaseHandler) sessionWorker() {
 	}
 }
 
-// flushSessions writes the last sessions of a stopped handler, once the
-// analytics writer has returned and can add no more.
-func (h *DatabaseHandler) flushSessions() {
-	ctx, cancel := context.WithTimeout(context.Background(), sessionFlushTime)
-	defer cancel()
+// flushSessions writes the last sessions of a stopped handler until ctx ends,
+// once the analytics writer has returned and can add no more.
+func (h *DatabaseHandler) flushSessions(ctx context.Context) {
 	select {
 	case <-h.recordsDone:
 	case <-ctx.Done():
 	}
-	left, err := h.writeSessions(ctx, h.sessions.take(true))
-	for delay := sessionFlushRetry; left.Len() > 0 && ctx.Err() == nil; delay *= 2 {
+	for delay := sessionFlushRetry; ctx.Err() == nil; delay *= 2 {
+		if left, _ := h.writeQueued(ctx); left == 0 {
+			return
+		}
 		select {
 		case <-time.After(delay):
-			left, err = h.writeSessions(ctx, left)
 		case <-ctx.Done():
 		}
 	}
-	if left.Len() > 0 {
-		h.sessionsLost(left.Len(), err)
-	}
 }
 
-// writeSessions writes b and returns the sessions to try again after a passing
-// error, with that error. A session the database refuses is lost by itself:
-// it is logged and counted. The spend is stored all the same, and the
-// session's next call makes its unit and link again, but one with no later
-// call stays out of the session list.
-func (h *DatabaseHandler) writeSessions(ctx context.Context, b *models.SessionBatch) (*models.SessionBatch, error) {
+// writeQueued writes the queued sessions once, and returns how many are to be
+// tried again and why.
+func (h *DatabaseHandler) writeQueued(ctx context.Context) (int, error) {
+	left, err := h.writeSessions(ctx, h.sessions.take())
+	n := left.Len()
+	h.sessions.putBack(left, err)
+	return n, err
+}
+
+// writeSessions writes b, which take returned, and returns the sessions to try
+// again later and the error they are left for.
+//
+// When a write may have failed because of a session in it, its halves are tried
+// at once, down to the one session, which is lost: it is logged and counted.
+// The spend is stored all the same, and the session's next call makes its unit
+// and link again, but one with no later call stays out of the session list. Any
+// other error ends the pass, as the next write would fail like it.
+func (h *DatabaseHandler) writeSessions(ctx context.Context, b *models.SessionBatch) (left *models.SessionBatch, err error) {
 	// Not held: this is a loop, which tries again.
 	db := dbhold.Unheld(h.db).WithContext(ctx)
-	left := &models.SessionBatch{}
 	parts := b.Split(sessionWriteSize)
-	lost := 0
+	lost, failed := 0, 0
 	var lostErr error
-	for i := 0; i < len(parts); i++ {
-		err := parts[i].Record(db)
-		switch {
-		case err == nil:
-		case passingError(err) || ctx.Err() != nil:
-			for _, p := range parts[i:] {
-				left.Merge(p)
-			}
-			h.sessionsLost(lost, lostErr)
-			return left, err
-		case parts[i].Len() > 1:
-			parts = append(parts, parts[i].Split(1)...)
-		default:
-			lost, lostErr = lost+1, err
+	defer func() { h.sessionsLost(lost, lostErr) }()
+	for len(parts) > 0 {
+		part := parts[0]
+		if err = part.Record(db); err == nil {
+			h.sessions.done(part.Len())
+			parts = parts[1:]
+			continue
+		}
+		if failed++; ctx.Err() != nil || !sessionMayBeWhy(err) || failed == maxFailedSessionWrites {
+			break
+		}
+		if part.Len() > 1 {
+			parts = append(part.Split((part.Len()+1)/2), parts[1:]...)
+			continue
+		}
+		h.sessions.done(1)
+		lost, lostErr = lost+1, err
+		parts = parts[1:]
+		if timedOut(err) {
+			break // the others may take as long
 		}
 	}
-	h.sessionsLost(lost, lostErr)
-	return left, nil
+	left = &models.SessionBatch{}
+	if len(parts) == 0 {
+		return left, nil
+	}
+	for _, p := range parts {
+		left.Merge(p)
+	}
+	return left, err
 }
 
 func (h *DatabaseHandler) sessionsLost(sessions int, err error) {
@@ -168,22 +268,32 @@ func (h *DatabaseHandler) sessionsLost(sessions int, err error) {
 	logger.Log.Warn().Str("error", sanitizeError(err)).Int("sessions", sessions).Msg("Agent sessions not recorded")
 }
 
-// passingError reports whether a write may succeed when it is tried again: the
-// database was unavailable or locked, or Postgres reports a deadlock or
-// serialization failure (class 40), a lock not available (55), resources (53)
-// or a server going away (57, but not a statement it cancelled for taking too
-// long).
-func passingError(err error) bool {
+// sessionMayBeWhy reports whether a write may have failed because of a session
+// in it, and not of the database or its schema. An unknown error may be one: a
+// session that fails every write must not hold up the others for good.
+func sessionMayBeWhy(err error) bool {
 	if dbhold.IsUnavailable(err) || isLockedError(err) {
-		return true
-	}
-	var pgErr *pgconn.PgError
-	if !errors.As(err, &pgErr) || pgErr.Code == "57014" {
 		return false
 	}
-	switch pgErr.Code[:min(2, len(pgErr.Code))] {
-	case "40", "53", "55", "57":
-		return true
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		switch pgErr.Code[:min(2, len(pgErr.Code))] {
+		case "22", "23", "54": // a value, a constraint, a size limit
+			return true
+		}
+		return timedOut(err)
 	}
-	return false
+	for _, s := range []string{"no such table", "no such column", "has no column named", "readonly database", "disk"} {
+		if strings.Contains(err.Error(), s) {
+			return false
+		}
+	}
+	return true
+}
+
+// timedOut reports whether Postgres cancelled a statement that took too long.
+// Fewer sessions may take less.
+func timedOut(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "57014"
 }

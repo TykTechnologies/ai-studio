@@ -2,7 +2,6 @@ package models
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -42,6 +41,9 @@ func SessionKeyOf(rec *LLMChatRecord) (key SessionKey, ok bool) {
 type SessionBatch struct {
 	units   map[SessionKey]*WorkUnit
 	parents map[SessionKey]string
+	// whole is the units of the batch this one was split from, nil for one
+	// that was not.
+	whole map[SessionKey]*WorkUnit
 }
 
 // Len is the number of sessions in b.
@@ -121,11 +123,16 @@ func (b *SessionBatch) merge(key SessionKey, u *WorkUnit, parent string) {
 }
 
 // Split returns b's sessions in batches of at most n, in the order they are
-// written. b must not be used afterwards.
+// written. A batch still knows the parents that are in another one, so they
+// can be recorded in any order. b must not be changed afterwards.
 func (b *SessionBatch) Split(n int) []*SessionBatch {
+	whole := b.whole
+	if whole == nil {
+		whole = b.units
+	}
 	var out []*SessionBatch
 	for keys := range slices.Chunk(sortedSessionKeys(b.units), n) {
-		part := &SessionBatch{}
+		part := &SessionBatch{whole: whole}
 		for _, k := range keys {
 			part.merge(k, b.units[k], b.parents[k])
 		}
@@ -164,7 +171,10 @@ func (b *SessionBatch) Record(db *gorm.DB) error {
 	}
 
 	// A parent whose own calls are not here gets its unit with the others, not
-	// when it is linked: every unit must be written in the one order below. It
+	// when it is linked: every unit must be written in the one order below. One
+	// whose calls are in another part of the batch is written as it is there,
+	// because the first agent type and project stored are never replaced. If
+	// the database refuses that row, this part goes with it. Any other parent
 	// started no later than its child, and has no end until its own calls come.
 	// Only the direct parent's start is widened; a grandparent has its own
 	// calls for that.
@@ -172,6 +182,10 @@ func (b *SessionBatch) Record(db *gorm.DB) error {
 		child, parentKey := units[k], k
 		if parentKey.SessionID = b.parents[k]; parentKey.SessionID == "" {
 			continue
+		}
+		if own := b.whole[parentKey]; units[parentKey] == nil && own != nil {
+			row := *own
+			units[parentKey] = &row
 		}
 		switch parent := units[parentKey]; {
 		case parent == nil:
@@ -353,16 +367,24 @@ func loadAncestors(db *gorm.DB, ids []uint, up map[uint]uint) error {
 func storedSessions(db *gorm.DB, keys []SessionKey) (map[SessionKey]*WorkUnit, error) {
 	out := make(map[SessionKey]*WorkUnit, len(keys))
 	for chunk := range slices.Chunk(keys, sessionChunk) {
-		apps, users, ids := map[uint]bool{}, map[uint]bool{}, map[string]bool{}
+		// Session ids are the clients' own, and many users have the same ones:
+		// name exactly the sessions wanted.
+		type owner struct{ app, user uint }
+		ids := map[owner][]string{}
 		for _, k := range chunk {
-			apps[k.AppID], users[k.UserID], ids[k.SessionID] = true, true, true
+			o := owner{k.AppID, k.UserID}
+			ids[o] = append(ids[o], k.SessionID)
+		}
+		var where []string
+		var args []any
+		for o, of := range ids {
+			// All of the unique index in every term, or SQLite reads every session.
+			where = append(where, "type = ? AND app_id = ? AND user_id = ? AND external_key IN ?")
+			args = append(args, WorkUnitSession, o.app, o.user, of)
 		}
 		var found []WorkUnit
-		// It may find other pairs of these Apps, users and ids too. They are
-		// kept under their own key and never looked up.
 		if err := db.Select("id", "parent_id", "app_id", "user_id", "external_key").
-			Where("type = ? AND app_id IN ? AND user_id IN ? AND external_key IN ?", WorkUnitSession,
-				slices.Collect(maps.Keys(apps)), slices.Collect(maps.Keys(users)), slices.Collect(maps.Keys(ids))).
+			Where("("+strings.Join(where, ") OR (")+")", args...).
 			Find(&found).Error; err != nil {
 			return nil, err
 		}

@@ -12,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
 var sessionT0 = time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
@@ -378,11 +379,16 @@ func TestRecordSessions_LinksRowsItHasLocked_Postgres(t *testing.T) {
 		checked := false
 		require.NoError(t, db.Callback().Update().Before("gorm:update").Register("other_replica", func(*gorm.DB) {
 			checked = true
-			var ids []uint
-			err := db.Session(&gorm.Session{NewDB: true}).
-				Raw("SELECT id FROM work_units ORDER BY id FOR UPDATE NOWAIT").Scan(&ids).Error
-			assert.NoError(t, err)
-			assert.Empty(t, ids, "another replica must not see the new rows yet")
+			// The new rows are not visible to another replica yet, but its
+			// insert of one must wait for this transaction.
+			err := db.Session(&gorm.Session{NewDB: true}).Transaction(func(other *gorm.DB) error {
+				if err := other.Exec("SET LOCAL lock_timeout = '100ms'").Error; err != nil {
+					return err
+				}
+				return other.Clauses(clause.OnConflict{DoNothing: true}).Create(&models.WorkUnit{Type: models.WorkUnitSession,
+					AppID: 1, UserID: 2, ExternalKey: "b", BindingSource: models.WorkUnitInferred, StartedAt: sessionT0}).Error
+			})
+			assert.ErrorContains(t, err, "55P03", "the upsert holds the new row")
 		}))
 		require.NoError(t, models.RecordSessions(db, []*models.LLMChatRecord{sessionCall(1, 2, "a", "r", 0), sessionCall(1, 2, "b", "r", 0)}))
 		assert.True(t, checked)
@@ -395,5 +401,65 @@ func TestRecordSessions_LinksRowsItHasLocked_Postgres(t *testing.T) {
 			assert.ErrorContains(t, err, "55P03", "the upsert holds the row")
 		}))
 		require.NoError(t, models.RecordSessions(db, []*models.LLMChatRecord{sessionCall(1, 2, "c", "r", 1)}))
+	})
+}
+
+// A session that is a parent in one part of a split batch and has its own
+// calls in another is stored with the values of its own calls, whichever part
+// is written first.
+func TestSessionBatch_SplitKeepsParents_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		project := uint(7)
+		for user, order := range map[uint][]int{2: {0, 1, 2}, 3: {2, 1, 0}} {
+			parent := sessionCall(1, user, "z", "", 10)
+			parent.AgentTypeID, parent.AgentTypeVersion, parent.ProjectID = models.AgentTypeCodex, "1.2", &project
+			var b models.SessionBatch
+			b.Add(sessionCall(1, user, "a", "z", 5), sessionCall(1, user, "b", "z", 20), parent)
+			// Split twice, as a write that fails is.
+			var parts []*models.SessionBatch
+			for _, half := range b.Split(2) {
+				parts = append(parts, half.Split(1)...)
+			}
+			require.Len(t, parts, 3)
+			for _, i := range order {
+				require.NoError(t, parts[i].Record(db))
+			}
+			z := sessionUnit(t, db, 1, user, "z")
+			assert.Equal(t, models.AgentTypeCodex+" 1.2", z.AgentType+" "+z.AgentTypeVersion, "user %d", user)
+			require.NotNil(t, z.ProjectID)
+			assert.Equal(t, project, *z.ProjectID)
+			assert.True(t, z.StartedAt.Equal(sessionT0.Add(5*time.Second)), "no later than its first child")
+			require.NotNil(t, z.EndedAt)
+			assert.True(t, z.EndedAt.Equal(sessionT0.Add(10*time.Second)), "its own last call")
+			for _, child := range []string{"a", "b"} {
+				c := sessionUnit(t, db, 1, user, child)
+				assert.Equal(t, models.AgentTypeOpenCode, c.AgentType)
+				require.NotNil(t, c.ParentID)
+				assert.Equal(t, z.ID, *c.ParentID)
+			}
+		}
+	})
+}
+
+// Many users have the same session ids. Only the sessions of the batch are
+// read, not every combination of its Apps, users and ids.
+func TestRecordSessions_ReadsOnlyItsSessions_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		var all []*models.LLMChatRecord
+		for app := uint(1); app <= 3; app++ {
+			for user := uint(1); user <= 3; user++ {
+				for _, id := range []string{"root", "default", "main"} {
+					all = append(all, sessionCall(app, user, id, "", 0))
+				}
+			}
+		}
+		require.NoError(t, models.RecordSessions(db, all))
+		var read int64
+		require.NoError(t, db.Callback().Query().After("gorm:query").Register("rows", func(tx *gorm.DB) { read += tx.RowsAffected }))
+		require.NoError(t, models.RecordSessions(db, []*models.LLMChatRecord{
+			sessionCall(1, 1, "main", "root", 1), sessionCall(2, 2, "default", "root", 1), sessionCall(3, 3, "main", "default", 1)}))
+		assert.EqualValues(t, 6, read)
+		assert.Equal(t, sessionUnit(t, db, 2, 2, "root").ID, *sessionUnit(t, db, 2, 2, "default").ParentID)
+		assert.Nil(t, sessionUnit(t, db, 2, 2, "main").ParentID)
 	})
 }

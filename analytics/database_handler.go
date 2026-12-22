@@ -169,11 +169,7 @@ func (h *DatabaseHandler) start() {
 		defer workers.Done()
 		safe.Loop("analytics MCP writer", h.ctx.Done(), h.mcpWorker)
 	}()
-	go func() {
-		defer workers.Done()
-		safe.Loop("agent session writer", h.ctx.Done(), h.sessionWorker)
-		safe.Call("agent session writer (last write)", h.flushSessions)
-	}()
+	h.startSessionWriter(workers.Done)
 	go func() {
 		workers.Wait()
 		close(h.workerDone)
