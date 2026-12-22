@@ -112,9 +112,10 @@ func TestE2E_IDJAGTokenOnTheEdge(t *testing.T) {
 	code, body = served(issue())
 	require.Equal(t, http.StatusOK, code, "a token issued after the snapshot is looked up on the hub: %s", body)
 
-	// Unbind the client: the Agent no longer accepts its ID-JAG tokens.
-	require.NoError(t, s.db.Delete(binding).Error)
-	s.push(t, e.id)
+	// Unbind the client: the Agent no longer accepts its ID-JAG tokens. The
+	// edge has it with the agent Apps on the token binding stream, before a
+	// push of the configuration.
+	require.NoError(t, s.svc.DeleteAppBinding(agent.ID, binding.ID, owner.ID))
 	assert.Eventually(t, func() bool { code, _ = served(inSnapshot); return code == http.StatusUnauthorized },
 		10*time.Second, 100*time.Millisecond, "an unbound client's token is refused")
 	code, body = served(issue())

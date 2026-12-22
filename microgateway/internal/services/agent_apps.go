@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -46,13 +47,27 @@ var agentState struct {
 	mu         sync.Mutex
 	pushed     map[uint32]*pb.AgentAppConfig
 	pushedHash string // tokenbinding.AgentsHash of pushed; "" when none is held
-	sent       map[uint32]*pb.AgentAppConfig
+	sent       map[uint32]sentAgent
 	snapshot   []*pb.AgentAppConfig
 	statusSet  bool
 	suspended  map[uint32]bool
 	statusHash string // tokenbinding.AgentStatusHash of the list; "" when none is held
 	known      map[uint32]bool
 }
+
+// sentAgent is an agent entry that came with its App, and when.
+type sentAgent struct {
+	cfg *pb.AgentAppConfig
+	at  time.Time
+}
+
+// sentAgentMinAge is how long an entry sent with an App outlives pushed
+// lists without it: such a list may have been read before the App was an
+// agent. The control plane reads a list at most 25 s before it sends it
+// (grpc.tokenBindingsCacheMaxAge); a minute leaves room for the way here.
+// An entry older than that is of an App the control plane has deleted, or
+// moved to another namespace, since.
+const sentAgentMinAge = time.Minute
 
 // installAgentApps holds a snapshot's agent Apps.
 func installAgentApps(cfgs []*pb.AgentAppConfig) {
@@ -64,7 +79,7 @@ func installAgentApps(cfgs []*pb.AgentAppConfig) {
 
 // installPushedAgents holds the agent Apps a token binding table lists
 // (TokenBindingTable.agents): every agent this edge may serve, so an App it
-// does not list is no agent (unless it was sent since). set false (a full
+// does not list is no agent (unless it was sent since, sentAgentMinAge). set false (a full
 // table from an older control plane) drops the list.
 func installPushedAgents(set bool, cfgs []*pb.AgentAppConfig) {
 	agentState.mu.Lock()
@@ -79,7 +94,11 @@ func installPushedAgents(set bool, cfgs []*pb.AgentAppConfig) {
 				delete(agentState.sent, c.AppId)
 			}
 		}
-		for id := range agentState.sent {
+		for id, a := range agentState.sent {
+			if time.Since(a.at) >= sentAgentMinAge {
+				delete(agentState.sent, id)
+				continue
+			}
 			agentState.known[id] = true
 		}
 	}
@@ -105,13 +124,13 @@ func noteSentAgents(apps ...*pb.AppConfig) {
 			continue
 		}
 		if agentState.sent == nil {
-			agentState.sent = map[uint32]*pb.AgentAppConfig{}
+			agentState.sent = map[uint32]sentAgent{}
 		}
 		if agentState.known == nil {
 			agentState.known = map[uint32]bool{}
 		}
-		agentState.sent[app.Id], agentState.known[app.Id] = app.Agent, true
-		changed = true
+		changed = changed || !agentState.known[app.Id] || !proto.Equal(agentState.sent[app.Id].cfg, app.Agent)
+		agentState.sent[app.Id], agentState.known[app.Id] = sentAgent{cfg: app.Agent, at: time.Now()}, true
 	}
 	if changed {
 		rebuildAgentsLocked()
@@ -285,8 +304,8 @@ func rebuildAgentsLocked() {
 			inSnapshot[c.AppId] = c
 		}
 	}
-	for id, c := range st.sent {
-		if !listed[id] {
+	for id, a := range st.sent {
+		if c := a.cfg; !listed[id] {
 			// Sent without its bindings. Newer than the suspended list, so
 			// a suspension it carries stands.
 			add(c, inSnapshot[id].GetBindings(), false)

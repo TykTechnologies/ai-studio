@@ -113,6 +113,64 @@ func TestSentAgentUntilTheTableListsIt(t *testing.T) {
 	assert.False(t, InstalledAgents().IsAgent(10), "the table no longer lists it")
 }
 
+// A list without an App that was sent with its entry: read before the App
+// was an agent while the entry is new, and after the App was deleted or
+// moved when it is not.
+func TestSentAgentThePushedListsLeaveOut(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		resetAgents(t)
+		store := restartEdge(t, db)
+		pull := func() {
+			t.Helper()
+			app := pbApp(10, "agent", true)
+			app.Agent = agentCfg(10, models.AgentStatusActive, "jwt")
+			require.NoError(t, storePulledApp(db, app))
+		}
+		age := func(by time.Duration) {
+			agentState.mu.Lock()
+			defer agentState.mu.Unlock()
+			a := agentState.sent[10]
+			require.NotNil(t, a.cfg)
+			a.at = a.at.Add(-by)
+			agentState.sent[10] = a
+		}
+		pull()
+		for range 2 { // two that were on their way
+			require.NoError(t, store.ApplyAgents(true, nil))
+			require.NotNil(t, InstalledAgents().Agent(10))
+			assert.EqualValues(t, "jwt", InstalledAgents().Agent(10).MinAssurance)
+			assert.True(t, agentFlag(t, db, 10))
+		}
+
+		age(sentAgentMinAge)
+		pull() // sent again: as new, though the entry is the same
+		require.NoError(t, store.ApplyAgents(true, nil))
+		assert.NotNil(t, InstalledAgents().Agent(10))
+
+		age(sentAgentMinAge)
+		require.NoError(t, store.ApplyAgents(false, nil))
+		assert.NotNil(t, InstalledAgents().Agent(10), "a control plane that sends no list says nothing about it")
+		require.NoError(t, store.ApplyAgents(true, nil))
+		assert.False(t, InstalledAgents().IsAgent(10))
+		assert.False(t, agentFlag(t, db, 10))
+	})
+}
+
+// The same entry sent again (with every credential sync, say) does not
+// rebuild the registry.
+func TestSentAgentAgainUnchanged(t *testing.T) {
+	resetAgents(t)
+	app := func() *pb.AppConfig { return &pb.AppConfig{Id: 10, Agent: agentCfg(10, models.AgentStatusActive, "jwt")} }
+	noteSentAgents(app())
+	before := InstalledAgents()
+	noteSentAgents(app())
+	assert.Same(t, before, InstalledAgents())
+	changed := app()
+	changed.Agent.MinAssurance = "delegated"
+	noteSentAgents(changed)
+	assert.EqualValues(t, "delegated", InstalledAgents().Agent(10).MinAssurance)
+}
+
 func agentFlag(t *testing.T, db *gorm.DB, id uint) bool {
 	t.Helper()
 	var app database.App
