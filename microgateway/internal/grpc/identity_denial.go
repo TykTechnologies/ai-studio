@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"encoding/json"
+	"errors"
 	"sync"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
@@ -14,11 +15,15 @@ import (
 // SendIdentityDenial reports a request this gateway refused for an identity
 // requirement to the control plane's audit trail (TAS-119). Like a user
 // provision request it is written on the control stream itself, never on
-// the event bus plugins see. Without a stream it is an error, and the
-// caller (identityaudit.Reporter) counts it in its next report. A report is sent
+// the event bus plugins see. Without a stream, or before the edge has
+// registered on it (the control plane skips what comes earlier), it is an
+// error, and the caller (identityaudit.Reporter) counts it in its next report. A report is sent
 // once, so one that is recorded is recorded once, whichever control plane
 // the edge moves to; one the stream may have lost is logged (denialReports).
 func (c *SimpleEdgeClient) SendIdentityDenial(d identityaudit.Denial) error {
+	if !c.connected.Load() {
+		return errors.New("not connected to the control plane")
+	}
 	payload, err := json.Marshal(d)
 	if err != nil {
 		return err
@@ -80,6 +85,15 @@ func (r *denialReports) heartbeatSent() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.heartbeats = append(r.heartbeats, r.sent)
+}
+
+// heartbeatNotSent takes back the last heartbeatSent: no answer will come.
+func (r *denialReports) heartbeatNotSent() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if n := len(r.heartbeats); n > 0 {
+		r.heartbeats = r.heartbeats[:n-1]
+	}
 }
 
 func (r *denialReports) heartbeatAnswered() {

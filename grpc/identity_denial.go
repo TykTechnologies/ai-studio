@@ -56,13 +56,13 @@ func (s *ControlServer) edgeIdentityDenials(edgeID, namespace string) *identitya
 // reports are dropped too.
 func (s *ControlServer) handleIdentityDenialFrame(conn *EdgeInstanceConnection, payload []byte) {
 	log := logger.Log.With().Str("edge_id", conn.EdgeID).Str("namespace", conn.Namespace).Logger()
-	if !s.namespaceLicensed(conn.Namespace) {
-		log.Warn().Msg("Identity refusal report from an edge in an unlicensed namespace; dropped")
+	var d identityaudit.Denial
+	if err := json.Unmarshal(payload, &d); err != nil || !services.BoundEdgeDenial(&d) {
+		log.Warn().Msg("Identity refusal report from an edge is not valid; dropped")
 		return
 	}
-	var d identityaudit.Denial
-	if err := json.Unmarshal(payload, &d); err != nil || !identityaudit.Audited(d.Code) || d.Suppressed < 0 {
-		log.Warn().Msg("Identity refusal report from an edge is not valid; dropped")
+	if !s.namespaceLicensed(conn.Namespace) {
+		log.Warn().Msg("Identity refusal report from an edge in an unlicensed namespace; dropped")
 		return
 	}
 	conn.identityDenials.Report(d)

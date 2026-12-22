@@ -1530,6 +1530,7 @@ func (c *SimpleEdgeClient) sendHeartbeatMessage() {
 
 	c.denialReports.heartbeatSent()
 	if err := c.send(heartbeat); err != nil {
+		c.denialReports.heartbeatNotSent()
 		if len(matched) > 0 {
 			matches.Requeue(matched)
 		}

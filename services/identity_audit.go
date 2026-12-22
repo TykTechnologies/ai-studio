@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"time"
 
@@ -262,6 +263,31 @@ var denialResourceTables = map[string]string{
 	"tool":            "tools",
 	"model_router":    "model_routers",
 	"semantic_router": "semantic_routers",
+}
+
+// BoundEdgeDenial prepares an edge's report for the rate limit, which holds
+// on to it: false when it cannot be recorded, otherwise its texts are cut to
+// what a record keeps.
+func BoundEdgeDenial(d *identityaudit.Denial) bool {
+	if _, ok := denialResourceTables[d.ResourceType]; !ok && d.ResourceType != "" {
+		return false
+	}
+	if !identityaudit.Audited(d.Code) || d.Suppressed < 0 {
+		return false
+	}
+	d.Suppressed = min(d.Suppressed, math.MaxInt32)
+	d.RequestID = models.BoundAuditText(d.RequestID, 64)
+	d.Detail = models.BoundAuditText(d.Detail, maxDenialDetail)
+	for _, id := range []*string{&d.ActorID, &d.SubjectID, &d.SubjectIssuer} {
+		*id = models.BoundTraceIdentity(*id)
+	}
+	if d.ActorVerification != "" {
+		d.ActorVerification = authidentity.Verification(auditVerification(d.ActorVerification))
+	}
+	if d.SubjectVerification != "" {
+		d.SubjectVerification = authidentity.Verification(auditVerification(d.SubjectVerification))
+	}
+	return true
 }
 
 // auditObject is what a record says about an App or a resource.

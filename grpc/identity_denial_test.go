@@ -3,6 +3,7 @@ package grpc
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -70,6 +71,7 @@ func TestEdgeIdentityDenialReports(t *testing.T) {
 	send(eventbridge.IdentityDenialTopic, []byte("{"))
 	report(identityaudit.Denial{Code: authidentity.ErrSubjectRequired, AppID: 1})
 	report(identityaudit.Denial{Code: authidentity.ErrDelegationDepthExceeded, AppID: 1, Suppressed: -5})
+	report(identityaudit.Denial{Code: authidentity.ErrDelegationDepthExceeded, AppID: 1, ResourceType: strings.Repeat("x", 1<<20)})
 	send(eventbridge.IdentityDenialTopic, []byte(`{"code":"delegation_depth_exceeded","app_id":7,"edge_id":"edge-other","namespace":"eu"}`))
 	for range 50 {
 		report(identityaudit.Denial{Code: authidentity.ErrDelegationDepthExceeded, AppID: 7})
@@ -83,9 +85,9 @@ func TestEdgeIdentityDenialReports(t *testing.T) {
 	require.Len(t, got, 2, "one per App: the burst is one record")
 	for _, r := range got {
 		assert.Equal(t, "edge-1", r.edge.EdgeID)
-		assert.NotEqual(t, "eu", r.edge.Namespace)
-		assert.Contains(t, []uint{7, 8}, r.d.AppID)
+		assert.Equal(t, "default", r.edge.Namespace)
 	}
+	assert.ElementsMatch(t, []uint{7, 8}, []uint{got[0].d.AppID, got[1].d.AppID})
 	_, seen := onBus.Load(eventbridge.IdentityDenialTopic)
 	assert.False(t, seen, "a report never reaches the event bus")
 }

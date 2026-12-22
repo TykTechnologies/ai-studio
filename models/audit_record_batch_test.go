@@ -75,6 +75,14 @@ func TestAuditRecords_RefusedRowCostsNoOther(t *testing.T) {
 		err := rs.CreateBatch(db, 3)
 		require.ErrorContains(t, err, "1 of 5 audit records not stored")
 		assert.ElementsMatch(t, []string{"stored", "0", "2", "3", "4"}, storedAuditIDs(t, db))
+
+		// Also inside a caller's transaction, which goes on.
+		require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+			err := AuditRecords{{RequestID: "5"}, {ID: 500, RequestID: "taken"}}.CreateBatch(tx, 100)
+			assert.ErrorContains(t, err, "1 of 2 audit records not stored")
+			return nil
+		}))
+		assert.ElementsMatch(t, []string{"stored", "0", "2", "3", "4", "5"}, storedAuditIDs(t, db))
 	})
 }
 

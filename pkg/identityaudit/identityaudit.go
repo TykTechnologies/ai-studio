@@ -272,7 +272,7 @@ func (r *Reporter) evict(now time.Time) bool {
 }
 
 func (r *Reporter) drop(d Denial, why string) {
-	n := r.dropped.Add(int64(1 + d.Suppressed))
+	n := r.dropped.Add(int64(addCounts(d.Suppressed, 1)))
 	log.Warn().Str("code", d.Code).Uint("app_id", d.AppID).Str("reason", why).Int64("dropped", n).
 		Msg("Identity refusal not recorded in the audit trail")
 }

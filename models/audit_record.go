@@ -134,7 +134,8 @@ type AuditRecords []AuditRecord
 // CreateBatch inserts the records in batches of batchSize, each text bounded
 // to its column first (bound). One record never costs the others: a batch the
 // database refuses is written row by row, and the error counts the rows that
-// are lost.
+// are lost. Each try is a transaction of its own, a savepoint when db is
+// one already, which a refusal then does not spoil on Postgres.
 func (rs AuditRecords) CreateBatch(db *gorm.DB, batchSize int) error {
 	if batchSize <= 0 {
 		batchSize = 100
@@ -149,7 +150,7 @@ func (rs AuditRecords) CreateBatch(db *gorm.DB, batchSize int) error {
 		for i := range batch {
 			ids[i] = batch[i].ID
 		}
-		err := db.Create(&batch).Error
+		err := db.Transaction(func(tx *gorm.DB) error { return tx.Create(&batch).Error })
 		if err == nil {
 			continue
 		}
@@ -161,7 +162,7 @@ func (rs AuditRecords) CreateBatch(db *gorm.DB, batchSize int) error {
 		}
 		for i := range batch {
 			batch[i].ID = ids[i]
-			if err := db.Create(&batch[i]).Error; err != nil {
+			if err := db.Transaction(func(tx *gorm.DB) error { return tx.Create(&batch[i]).Error }); err != nil {
 				lost++
 				errs = append(errs, fmt.Errorf("record %s: %w", batch[i].RequestID, err))
 			}

@@ -26,6 +26,9 @@ func TestSendIdentityDenial(t *testing.T) {
 
 	stream := &recordingStream{}
 	c.setStream(stream)
+	require.Error(t, c.SendIdentityDenial(d), "not registered on the stream yet")
+	require.Empty(t, stream.events())
+	c.connected.Store(true)
 	require.NoError(t, c.SendIdentityDenial(d))
 	require.Len(t, stream.events(), 1)
 	frame := stream.events()[0]
@@ -62,6 +65,15 @@ func TestDenialReports(t *testing.T) {
 	r.heartbeatAnswered()
 	assert.Equal(t, 1, r.streamEnded())
 
+	report()
+	r.heartbeatSent()
+	r.heartbeatAnswered()
+	assert.Zero(t, r.streamEnded())
+
+	// A heartbeat that was not sent gets no answer: the next answer is the
+	// next heartbeat's.
+	r.heartbeatSent()
+	r.heartbeatNotSent()
 	report()
 	r.heartbeatSent()
 	r.heartbeatAnswered()
