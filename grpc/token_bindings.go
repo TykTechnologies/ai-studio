@@ -63,6 +63,9 @@ type tokenBindingTables struct {
 	// reads coalesces concurrent reads of users and of a namespace's links
 	// (keyed by usersGen): a burst of heartbeats after a change reads once.
 	reads singleflight.Group
+	// beforeFlight, when set (tests only), is called with a flight's key
+	// after the cache was found empty and before the flight is joined.
+	beforeFlight func(key string)
 }
 
 // cachedUserLinks is a namespace's token user links and their hash.
@@ -211,7 +214,19 @@ func (s *ControlServer) namespaceLinks(ns string) (cachedUserLinks, error) {
 	}
 	gen := c.usersGen
 	c.mu.Unlock()
-	v, err, _ := c.reads.Do(fmt.Sprintf("links/%d/%s", gen, ns), func() (any, error) {
+	key := fmt.Sprintf("links/%d/%s", gen, ns)
+	if c.beforeFlight != nil {
+		c.beforeFlight(key)
+	}
+	v, err, _ := c.reads.Do(key, func() (any, error) {
+		// A flight for this key that ended between the check above and
+		// this call cached its links: use them rather than read again.
+		c.mu.Lock()
+		if l, ok := c.links[ns]; ok && time.Since(l.at) < tokenBindingsCacheMaxAge {
+			c.mu.Unlock()
+			return l, nil
+		}
+		c.mu.Unlock()
 		users, err := s.userLinkSources(gen)
 		if err != nil {
 			return nil, err
@@ -248,7 +263,20 @@ func (s *ControlServer) userLinkSources(gen uint64) (*userLinkSources, error) {
 		return u, nil
 	}
 	c.mu.Unlock()
-	v, err, _ := c.reads.Do(fmt.Sprintf("users/%d", gen), func() (any, error) {
+	key := fmt.Sprintf("users/%d", gen)
+	if c.beforeFlight != nil {
+		c.beforeFlight(key)
+	}
+	v, err, _ := c.reads.Do(key, func() (any, error) {
+		// A flight that ended between the check above and this call (a
+		// reader of another namespace) cached the users: one read per
+		// change, however the readers interleave (midsommar-clean-936b).
+		c.mu.Lock()
+		if u := c.users; u != nil && time.Since(u.at) < tokenBindingsCacheMaxAge {
+			c.mu.Unlock()
+			return u, nil
+		}
+		c.mu.Unlock()
 		u, err := readUserLinkSources(s.db)
 		if err != nil {
 			return nil, err

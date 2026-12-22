@@ -1,6 +1,7 @@
 package grpc
 
 import (
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -354,5 +355,82 @@ func TestResourceChangesRereadTheLinks(t *testing.T) {
 		require.NoError(t, db.Delete(llm).Error)
 		publish(topicLLMDeleted)
 		require.Eventually(t, func() bool { return len(llms()) == 0 }, 5*time.Second, 10*time.Millisecond, "deleted")
+	})
+}
+
+// A reader that found the cache empty and reaches the singleflight only
+// after another reader's flight for the same key has ended must use what
+// that flight cached, not read again (midsommar-clean-936b): one read per
+// change however readers interleave. The hook parks the first reader
+// between its cache check and the flight while a second reader runs the
+// flight to the end.
+func TestTokenStateFlightsReadOncePerChange(t *testing.T) {
+	db := setupTestDB(t)
+	var users, links atomic.Int32
+	require.NoError(t, db.Callback().Row().Before("gorm:row").Register("test:count_users_flight", func(tx *gorm.DB) {
+		if tx.Statement.Table == "user_external_identities" {
+			users.Add(1)
+		}
+	}))
+	require.NoError(t, db.Callback().Query().After("gorm:query").Register("test:count_links_flight", func(tx *gorm.DB) {
+		if strings.Contains(tx.Statement.SQL.String(), "managed_by_project") {
+			links.Add(1)
+		}
+	}))
+	server := tokenAuthServer(t, db)
+	t.Cleanup(server.Stop)
+	linkUser(t, db, bindingIssuer(t, db), "alice@example.test", "00u-alice")
+
+	// park makes the first flight whose key starts with prefix wait,
+	// after its cache check, until release is closed.
+	park := func(prefix string) (parked, release chan struct{}) {
+		parked, release = make(chan struct{}), make(chan struct{})
+		var once sync.Once
+		server.tokenBindingTables.beforeFlight = func(key string) {
+			if !strings.HasPrefix(key, prefix) {
+				return
+			}
+			first := false
+			once.Do(func() { first = true })
+			if first {
+				close(parked)
+				<-release
+			}
+		}
+		return parked, release
+	}
+	// race reads ns as A, parked at prefix, while B reads other to the end.
+	race := func(t *testing.T, prefix, ns, other string) {
+		t.Helper()
+		parked, release := park(prefix)
+		t.Cleanup(func() { server.tokenBindingTables.beforeFlight = nil })
+		done := make(chan error, 1)
+		go func() {
+			_, err := server.readTokenState(ns)
+			done <- err
+		}()
+		<-parked
+		_, err := server.readTokenState(other)
+		require.NoError(t, err)
+		close(release)
+		require.NoError(t, <-done)
+	}
+	for _, ns := range []string{"default", "eu"} {
+		_, err := server.readTokenState(ns)
+		require.NoError(t, err)
+	}
+
+	t.Run("the users, read by two namespaces' readers", func(t *testing.T) {
+		server.tokenBindingTables.invalidateUsers()
+		before := users.Load()
+		race(t, "users/", "default", "eu")
+		assert.Equal(t, before+1, users.Load(), "one read of the users for the change")
+	})
+
+	t.Run("a namespace's links, read by two of its readers", func(t *testing.T) {
+		server.tokenBindingTables.invalidateUsers()
+		before := links.Load()
+		race(t, "links/", "eu", "eu")
+		assert.Equal(t, before+1, links.Load(), "one read of the namespace's links for the change")
 	})
 }
