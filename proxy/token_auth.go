@@ -72,7 +72,8 @@ type TokenAuthResult struct {
 	// refusal whose Err is an *authidentity.Error is answered with its code
 	// (403 agent_suspended, subject_not_provisioned) instead of a 401, and
 	// one whose Err is a *projects.Error (a token acting as its user) with
-	// the project refusal.
+	// the project refusal; services.ErrCredentialCheckUnavailable is a
+	// retryable 503.
 	Err error
 }
 
@@ -139,6 +140,14 @@ func (cv *CredentialValidator) tokenAuth(w http.ResponseWriter, r *http.Request,
 		if pe, ok := projects.AsError(res.Err); ok {
 			tokenAuthSpan(r, res.IssuerSlug, "")
 			cv.refuseProject(w, r, pe)
+			return true
+		}
+		// The gateway cannot tell right now whether the user's membership
+		// is active (its credential list is not current): retryable, not a
+		// refusal.
+		if errors.Is(res.Err, services.ErrCredentialCheckUnavailable) {
+			tokenAuthSpan(r, res.IssuerSlug, "")
+			respondCredentialCheckUnavailable(w, res.Err)
 			return true
 		}
 		// An identity refusal (a client bound to a suspended or revoked

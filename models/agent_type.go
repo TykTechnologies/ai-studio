@@ -1,0 +1,83 @@
+package models
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
+)
+
+// AgentTypeGoose is the contract id of Block's Goose. It has no sign-in
+// client, so it is not in SignInAgentTypes.
+const AgentTypeGoose = "goose"
+
+// BuiltinAgentTypes are the agent types EnsureAgentTypes seeds: every one
+// with a sign-in client, so each id a token can carry has a catalog row,
+// and Goose.
+var BuiltinAgentTypes = append(append([]string{}, SignInAgentTypes...), AgentTypeGoose)
+
+// AgentTypeKind is what sort of software an agent type is.
+type AgentTypeKind string
+
+// AgentTypeKindCodingAgent is a coding agent (a harness such as Claude Code).
+const AgentTypeKindCodingAgent AgentTypeKind = "coding_agent"
+
+// AgentTypeStatus is how an agent type came to be in the catalog.
+type AgentTypeStatus string
+
+const (
+	AgentTypeStatusBuiltin AgentTypeStatus = "builtin" // seeded by Studio
+	AgentTypeStatusCustom  AgentTypeStatus = "custom"  // created by an admin
+	// AgentTypeStatusDiscovered was seen in traffic only. It is a sighting
+	// and never grants anything.
+	AgentTypeStatusDiscovered AgentTypeStatus = "discovered"
+)
+
+// AgentTypeDetection is how requests of a custom agent type are recognised.
+// Built-in types are recognised in code and leave it empty.
+type AgentTypeDetection struct {
+	UserAgentPattern string `json:"user_agent_pattern,omitempty"`
+}
+
+// CatalogAgentType is an entry of the agent type catalog: a class of agent
+// software, such as claude_code. ID is the identity contract's id, in its
+// underscore form (authidentity.AgentType.ID); analytics records, sign-in
+// bindings and policy assignments refer to it as a plain string.
+type CatalogAgentType struct {
+	ID     string          `json:"id" gorm:"primaryKey;type:varchar(64)"`
+	Kind   AgentTypeKind   `json:"kind" gorm:"type:varchar(32);not null"`
+	Name   string          `json:"name" gorm:"type:varchar(255);not null"`
+	Status AgentTypeStatus `json:"status" gorm:"type:varchar(16);not null;index"`
+	// MinVersion is the lowest version in good standing ("" for any), and
+	// BlockedVersions the exact versions that are not.
+	MinVersion      string             `json:"min_version" gorm:"type:varchar(64);not null;default:''"`
+	BlockedVersions []string           `json:"blocked_versions" gorm:"type:text;serializer:json"`
+	Detection       AgentTypeDetection `json:"detection" gorm:"type:text;serializer:json"`
+	// FirstSeenAt and LastSeenAt are nil until the type is seen in traffic.
+	FirstSeenAt *time.Time `json:"first_seen_at,omitempty"`
+	LastSeenAt  *time.Time `json:"last_seen_at,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+// TableName pins the table name.
+func (CatalogAgentType) TableName() string { return "agent_types" }
+
+// EnsureAgentTypes seeds the built-in agent types that are missing (runs on
+// every start, under the migration lock). It never changes an existing row:
+// an admin may have set its version floor.
+func EnsureAgentTypes(db *gorm.DB) error {
+	rows := make([]CatalogAgentType, 0, len(BuiltinAgentTypes))
+	for _, id := range BuiltinAgentTypes {
+		name := signInClientNames[id]
+		if id == AgentTypeGoose {
+			name = "Goose"
+		}
+		rows = append(rows, CatalogAgentType{ID: id, Kind: AgentTypeKindCodingAgent, Name: name, Status: AgentTypeStatusBuiltin})
+	}
+	if err := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error; err != nil {
+		return fmt.Errorf("seeding the built-in agent types: %w", err)
+	}
+	return nil
+}

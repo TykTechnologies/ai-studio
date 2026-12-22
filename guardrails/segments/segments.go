@@ -348,11 +348,16 @@ func Generic(body []byte) ([]Unit, error) {
 		return nil, err
 	}
 	x := newExtraction(body)
+	x.generic(root)
+	x.finish()
+	return x.result(), nil
+}
+
+// generic opens the unit of Generic.
+func (x *extraction) generic(root *node) {
 	x.enter(0)
 	u := x.open("", wholeLeaves, guardrails.Segment{Role: guardrails.RoleUser})
 	x.walk(u, root, "", true, nil)
-	x.finish()
-	return x.result(), nil
 }
 
 // Read returns the units of a request body in format the way a guardrail
@@ -449,6 +454,8 @@ type extraction struct {
 	units     []*Unit
 	// leaves are every unit's leaves in body order; finish numbers them.
 	leaves []Segment
+	// omit are the nodes walk passes over: they are units of their own.
+	omit map[*node]bool
 }
 
 func newExtraction(body []byte) *extraction {
@@ -540,9 +547,10 @@ func (x *extraction) decodedText(u *Unit, n *node) {
 
 // walk adds every string inside n to u, at any depth. With keys, object keys
 // are detection text too (tool output, where the keys are the tool's data).
-// skip names members that are not text a model reads.
+// skip names members that are not text a model reads; nodes in x.omit are
+// passed over.
 func (x *extraction) walk(u *Unit, n *node, path string, keys bool, skip func(string) bool) {
-	if n == nil {
+	if n == nil || x.omit[n] {
 		return
 	}
 	switch n.kind {

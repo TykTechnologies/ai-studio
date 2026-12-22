@@ -149,7 +149,7 @@ func (e *stressEnv) record(t *testing.T, mix []stressModel, day int) {
 			recs = append(recs, buildChatRecordFor(e.svc, e.llms[m.vendor], e.app, resp, m.requested, ts))
 		}
 	}
-	require.NoError(t, e.db.CreateInBatches(recs, 500).Error)
+	require.NoError(t, e.db.CreateInBatches(recs, 200).Error)
 }
 
 func (e *stressEnv) recordDays(t *testing.T, mix []stressModel, from, to int) {
@@ -422,14 +422,14 @@ func TestPricingRegression_RecalcVolume(t *testing.T) {
 		}
 		insert := func(r models.LLMChatRecord, n int) {
 			step := 180 * 24 * time.Hour / time.Duration(n)
-			// 500 rows: SQLite takes at most 32766 bound variables a
-			// statement, and a chat record has more than 32 columns.
-			batch := make([]models.LLMChatRecord, 0, 500)
+			// 200 rows: SQLite takes at most 32766 bound variables a
+			// statement, and a chat record has more than 65 columns.
+			batch := make([]models.LLMChatRecord, 0, 200)
 			for i := 0; i < n; i++ {
 				r.TimeStamp = env.day0.Add(time.Duration(i) * step)
 				batch = append(batch, r)
 				if len(batch) == cap(batch) || i == n-1 {
-					require.NoError(t, env.db.CreateInBatches(batch, 500).Error)
+					require.NoError(t, env.db.CreateInBatches(batch, 200).Error)
 					batch = batch[:0]
 				}
 			}
