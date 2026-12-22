@@ -49776,6 +49776,10 @@ const docTemplate = `{
                     "description": "ActorType is what the actor is: AuditActorUser,\nAuditActorServiceAccount or AuditActorAgent; empty where no actor is\nknown (failed logins, system records) and on rows from before it.",
                     "type": "string"
                 },
+                "actor_verification": {
+                    "description": "ActorVerification and OnBehalfOfVerification are how the actor and\nOnBehalfOf of a gateway's refusal were established: \"verified\",\n\"asserted\" (named by an agent allowed to) or \"declared\" (the caller's\nword, unchecked: not a fact). Empty on every other record.",
+                    "type": "string"
+                },
                 "auth_method": {
                     "description": "AuthMethod is how the actor authenticated: \"session\" (browser\ncookie) or \"api_key\" (user API key); empty for unauthenticated\nrequests such as failed logins.",
                     "type": "string"
@@ -49802,6 +49806,9 @@ const docTemplate = `{
                 },
                 "on_behalf_of": {
                     "description": "OnBehalfOf is the subject an agent acted for, by the id its identity\nprovider gave it. Never a token or a claim set. Both columns are\nindexed outside AutoMigrate (ConcurrentIndexes).",
+                    "type": "string"
+                },
+                "on_behalf_of_verification": {
                     "type": "string"
                 },
                 "req_id": {

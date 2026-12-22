@@ -197,13 +197,14 @@ describe("AuditTrail", () => {
     mockApi();
     const base = { ...records[0], user: "", user_id: 0, method: "SYSTEM" };
     const rows = [
-      { ...base, id: 3, action: "Identity assurance denied", user_name: "coder bot", actor_type: "agent", on_behalf_of: "00u-alice" },
+      { ...base, id: 3, action: "Identity assurance denied", user_name: "coder bot", actor_type: "agent", on_behalf_of: "00u-alice", actor_verification: "verified", on_behalf_of_verification: "verified" },
+      { ...base, id: 6, action: "Identity assurance denied", user_name: "says bot", actor_type: "agent", on_behalf_of: "says-bob", actor_verification: "declared", on_behalf_of_verification: "asserted" },
       { ...base, id: 4, action: "Agent suspended" },
       { ...base, id: 5, action: "Login", method: "POST" },
     ];
     const impl = apiClient.get.getMockImplementation();
     apiClient.get.mockImplementation((url) =>
-      url === "/audit/records" ? Promise.resolve({ data: { records: rows, total: 3 } }) : impl(url)
+      url === "/audit/records" ? Promise.resolve({ data: { records: rows, total: 4 } }) : impl(url)
     );
     renderPage();
 
@@ -211,6 +212,10 @@ describe("AuditTrail", () => {
     expect(denied.getByText("coder bot")).toBeInTheDocument();
     expect(denied.getByText("Agent")).toBeInTheDocument();
     expect(denied.getByText("on behalf of 00u-alice")).toBeInTheDocument();
+    expect(denied.queryByText(/verified/)).not.toBeInTheDocument();
+    const stated = within(screen.getByTestId("audit-row-6"));
+    expect(stated.getByText("(declared, not verified)")).toBeInTheDocument();
+    expect(stated.getByText("(asserted by the agent)")).toBeInTheDocument();
     expect(within(screen.getByTestId("audit-row-4")).getByText("not recorded")).toBeInTheDocument();
     expect(within(screen.getByTestId("audit-row-5")).getByText("anonymous")).toBeInTheDocument();
 

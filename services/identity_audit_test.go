@@ -167,7 +167,7 @@ func TestRecordIdentityDenial(t *testing.T) {
 	trail.take()
 
 	base := identityaudit.Denial{Code: authidentity.ErrInsufficientIdentityAssurance, Detail: `assurance "key" is below the minimum "jwt"`,
-		AppID: agent.ID, AgentID: agent.ID, SubjectID: "00u-alice", SubjectIssuer: "https://idp.example",
+		AppID: agent.ID, AgentID: agent.ID, SubjectID: "00u-alice", SubjectVerification: authidentity.VerificationVerified, SubjectIssuer: "https://idp.example",
 		ResourceType: "llm", ResourceID: llm.ID, RequestID: "tyai_1", Suppressed: 41}
 	record := func(edge *services.IdentityDenialEdge, mod func(*identityaudit.Denial)) *models.AuditRecord {
 		t.Helper()
@@ -185,6 +185,7 @@ func TestRecordIdentityDenial(t *testing.T) {
 	assert.Equal(t, models.AuditActorAgent, rec.ActorType)
 	assert.Equal(t, "coder", rec.UserName)
 	assert.Equal(t, "00u-alice", rec.OnBehalfOf)
+	assert.Equal(t, []string{"verified", "verified"}, []string{rec.ActorVerification, rec.OnBehalfOfVerification})
 	assert.Equal(t, []string{"llm", strconv.FormatUint(uint64(llm.ID), 10), "Claude"}, []string{rec.ResourceType, rec.ResourceID, rec.ResourceName})
 	assert.Equal(t, "tyai_1", rec.RequestID)
 	assert.Equal(t, `insufficient_identity_assurance: assurance "key" is below the minimum "jwt"`, rec.Error)
@@ -207,10 +208,26 @@ func TestRecordIdentityDenial(t *testing.T) {
 	})
 	assert.Equal(t, []string{models.AuditActorUser, "owner@example.com", ""}, []string{rec.ActorType, rec.UserEmail, rec.OnBehalfOf})
 	rec = record(nil, func(d *identityaudit.Denial) { d.AppID, d.AgentID, d.SubjectID = plain.ID, 0, "" })
-	assert.Empty(t, rec.ActorType+rec.UserEmail+rec.UserName+rec.OnBehalfOf)
+	assert.Empty(t, rec.ActorType+rec.UserEmail+rec.UserName+rec.OnBehalfOf+rec.ActorVerification+rec.OnBehalfOfVerification)
 	assert.Equal(t, "plain", diffOf(t, rec)["app"]["new"])
 	rec = record(nil, func(d *identityaudit.Denial) { d.AppID, d.AgentID, d.ActorID = plain.ID, 0, "other-bot" })
 	assert.Equal(t, []string{models.AuditActorAgent, "other-bot", "00u-alice"}, []string{rec.ActorType, rec.UserName, rec.OnBehalfOf})
+
+	// What the caller only stated is recorded as that, and what a gateway
+	// does not vouch for as declared.
+	for _, tc := range []struct {
+		actor, subject          authidentity.Verification
+		wantActor, wantOnBehalf string
+	}{
+		{authidentity.VerificationDeclared, authidentity.VerificationAsserted, "declared", "asserted"},
+		{authidentity.VerificationVerified, authidentity.VerificationDeclared, "verified", "declared"},
+		{"", "made-up", "declared", "declared"},
+	} {
+		rec = record(nil, func(d *identityaudit.Denial) {
+			d.AppID, d.AgentID, d.ActorID, d.ActorVerification, d.SubjectVerification = plain.ID, 0, "other-bot", tc.actor, tc.subject
+		})
+		assert.Equal(t, []string{tc.wantActor, tc.wantOnBehalf}, []string{rec.ActorVerification, rec.OnBehalfOfVerification})
+	}
 
 	// Values from a gateway are bounded to their columns.
 	rec = record(nil, func(d *identityaudit.Denial) {

@@ -24,6 +24,9 @@ func TestIdentityDeniedHook(t *testing.T) {
 	cv.p.datasources["docs"].ID = 5
 	person := &authidentity.Principal{ID: "00u-alice", Issuer: "https://idp.example", Verification: authidentity.VerificationVerified}
 	bot := &authidentity.Principal{ID: "bot-client", Verification: authidentity.VerificationVerified}
+	declared := authidentity.IdentityContext{CredentialType: authidentity.CredentialAPIKey, AgentID: "7",
+		Subject: &authidentity.Principal{ID: "says-alice", Verification: authidentity.VerificationAsserted},
+		Actor:   &authidentity.Principal{ID: "says-bot", Verification: authidentity.VerificationDeclared}}
 	key := authidentity.IdentityContext{CredentialType: authidentity.CredentialAPIKey, AgentID: "7"}
 	nested := authidentity.IdentityContext{CredentialType: authidentity.CredentialJWT, AgentID: "7", UserID: 12, Subject: person, Actor: bot,
 		PriorActors: []authidentity.Principal{{ID: "orchestrator"}}, TokenJTIHash: "jti-hash", SessionID: "session-1"}
@@ -42,7 +45,10 @@ func TestIdentityDeniedHook(t *testing.T) {
 			Code: authidentity.ErrInsufficientIdentityAssurance, AppID: 7, AgentID: 7, ResourceType: "datasource", ResourceID: 5}},
 		"depth, with the subject and actor": {"/llm/call/shallow", nested, "", &identityaudit.Denial{
 			Code: authidentity.ErrDelegationDepthExceeded, AppID: 7, AgentID: 7, UserID: 12, ActorID: "bot-client", SubjectID: "00u-alice",
-			SubjectIssuer: "https://idp.example", ResourceType: "llm", ResourceID: 4}},
+			ActorVerification: "verified", SubjectVerification: "verified", SubjectIssuer: "https://idp.example", ResourceType: "llm", ResourceID: 4}},
+		"identities the caller stated": {"/llm/call/delegated", declared, "", &identityaudit.Denial{
+			Code: authidentity.ErrInsufficientIdentityAssurance, AppID: 7, AgentID: 7, ActorID: "says-bot", ActorVerification: "declared",
+			SubjectID: "says-alice", SubjectVerification: "asserted", ResourceType: "llm", ResourceID: 3}},
 		"the agent's minimum on a slug that does not exist": {"/llm/call/made-up", key, authidentity.AssuranceJWT, &identityaudit.Denial{
 			Code: authidentity.ErrInsufficientIdentityAssurance, AppID: 7, AgentID: 7}},
 		"a missing subject is not audited": {"/llm/call/human", key, "", nil},
@@ -69,9 +75,8 @@ func TestIdentityDeniedHook(t *testing.T) {
 			require.Len(t, got, 1)
 			assert.Equal(t, http.StatusForbidden, w.Code)
 			assert.NotEmpty(t, got[0].Detail)
-			assert.False(t, got[0].Time.IsZero())
 			assert.Equal(t, "tyai_1", got[0].RequestID)
-			got[0].Detail, got[0].Time, got[0].RequestID = "", tc.want.Time, ""
+			got[0].Detail, got[0].RequestID = "", ""
 			assert.Equal(t, *tc.want, got[0])
 		})
 	}

@@ -200,24 +200,33 @@ func (s *IdentityDenialRecorder) RecordIdentityDenial(ctx context.Context, d ide
 	}
 	rec.URL = "gateway://" + rec.ResourceType + "/" + rec.ResourceID
 
-	// The actor: the agent, then a token's actor that is no agent here,
-	// then the user whose own credential it was. An App's shared key names
-	// nobody.
+	// The actor: the agent, which the gateway resolved from the credential,
+	// then an actor that is no agent here, then the user whose own
+	// credential it was. An App's shared key names nobody. An actor or
+	// subject the caller only declared is recorded as that. The edge is
+	// trusted for user_id, as for who authenticated at all: the record
+	// names the edge.
 	facts := map[string]any{"code": d.Code, "app_id": d.AppID, "app": app.Name}
 	subject := models.BoundTraceIdentity(d.SubjectID)
 	switch {
 	case d.AgentID != 0:
 		rec.ActorType, rec.UserName, rec.OnBehalfOf = models.AuditActorAgent, agent.Name, subject
+		rec.ActorVerification = string(authidentity.VerificationVerified)
 		facts["agent_id"] = d.AgentID
 	case d.ActorID != "":
 		rec.ActorType, rec.UserName, rec.OnBehalfOf = models.AuditActorAgent, models.BoundTraceIdentity(d.ActorID), subject
+		rec.ActorVerification = auditVerification(d.ActorVerification)
 	case d.UserID != 0:
 		setAuditUser(s.DB, rec, d.UserID)
+		rec.ActorVerification = auditVerification(d.SubjectVerification)
 	default:
 		rec.OnBehalfOf = subject
 	}
-	if rec.OnBehalfOf != "" && d.SubjectIssuer != "" {
-		facts["on_behalf_of_issuer"] = models.BoundTraceIdentity(d.SubjectIssuer)
+	if rec.OnBehalfOf != "" {
+		rec.OnBehalfOfVerification = auditVerification(d.SubjectVerification)
+		if d.SubjectIssuer != "" {
+			facts["on_behalf_of_issuer"] = models.BoundTraceIdentity(d.SubjectIssuer)
+		}
 	}
 	if d.Suppressed > 0 {
 		facts["suppressed_since_last_record"] = d.Suppressed
@@ -227,6 +236,16 @@ func (s *IdentityDenialRecorder) RecordIdentityDenial(ctx context.Context, d ide
 	}
 	setAuditDiff(rec, auditDetails(facts))
 	return a.Record(ctx, rec)
+}
+
+// auditVerification is how an identity was established, for a record. One
+// a gateway does not say, or says in a way unknown here, is declared.
+func auditVerification(v authidentity.Verification) string {
+	switch v {
+	case authidentity.VerificationVerified, authidentity.VerificationAsserted:
+		return string(v)
+	}
+	return string(authidentity.VerificationDeclared)
 }
 
 // denialResourceTables are the tables of the resources a refusal can name,

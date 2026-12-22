@@ -20,7 +20,8 @@ func TestSendIdentityDenial(t *testing.T) {
 	var mu sync.Mutex
 	onBus := 0
 	c.GetEventBus().SubscribeAll(func(eventbridge.Event) { mu.Lock(); onBus++; mu.Unlock() })
-	d := identityaudit.Denial{Code: "delegation_depth_exceeded", AppID: 7, Suppressed: 3}
+	d := identityaudit.Denial{Code: "delegation_depth_exceeded", AppID: 7, Suppressed: 3,
+		ActorID: "bot", ActorVerification: "declared", SubjectID: "alice", SubjectVerification: "asserted"}
 	require.Error(t, c.SendIdentityDenial(d))
 
 	stream := &recordingStream{}
@@ -68,4 +69,28 @@ func TestDenialReports(t *testing.T) {
 
 	require.Error(t, r.send(func() error { return errors.New("no stream") }))
 	assert.Zero(t, r.streamEnded(), "a failed send is the reporter's to count")
+}
+
+// The receive loop takes the lock too: a send that blocks must not hold it.
+// A report still being sent is not covered by a heartbeat, and one whose
+// stream ended meanwhile is not counted on the next.
+func TestDenialReports_BlockedSend(t *testing.T) {
+	var r denialReports
+	started, release, sent := make(chan struct{}), make(chan struct{}), make(chan error)
+	blocked := func() {
+		go func() { sent <- r.send(func() error { started <- struct{}{}; <-release; return nil }) }()
+		<-started
+	}
+	blocked()
+	r.heartbeatSent()
+	r.heartbeatAnswered()
+	release <- struct{}{}
+	require.NoError(t, <-sent)
+	assert.Equal(t, 1, r.streamEnded())
+
+	blocked()
+	assert.Zero(t, r.streamEnded())
+	release <- struct{}{}
+	require.NoError(t, <-sent)
+	assert.Zero(t, r.streamEnded())
 }

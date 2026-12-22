@@ -8243,6 +8243,13 @@ definitions:
           AuditActorServiceAccount or AuditActorAgent; empty where no actor is
           known (failed logins, system records) and on rows from before it.
         type: string
+      actor_verification:
+        description: |-
+          ActorVerification and OnBehalfOfVerification are how the actor and
+          OnBehalfOf of a gateway's refusal were established: "verified",
+          "asserted" (named by an agent allowed to) or "declared" (the caller's
+          word, unchecked: not a fact). Empty on every other record.
+        type: string
       auth_method:
         description: |-
           AuthMethod is how the actor authenticated: "session" (browser
@@ -8271,6 +8278,8 @@ definitions:
           OnBehalfOf is the subject an agent acted for, by the id its identity
           provider gave it. Never a token or a claim set. Both columns are
           indexed outside AutoMigrate (ConcurrentIndexes).
+        type: string
+      on_behalf_of_verification:
         type: string
       req_id:
         type: string

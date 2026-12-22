@@ -187,7 +187,9 @@ const RecordDetails = ({ record, full }) => {
           value={rec.auth_method === "api_key" ? "API key" : rec.auth_method === "session" ? "Browser session" : ""}
         />
         <Detail label="Actor type" value={actorTypeLabel(rec.actor_type)} />
+        <Detail label="Actor identity" value={verificationLabel(rec.actor_verification)} />
         <Detail label="On behalf of" value={rec.on_behalf_of} />
+        <Detail label="On behalf of identity" value={verificationLabel(rec.on_behalf_of_verification)} />
         <Detail label="User agent" value={rec.user_agent} />
         <Detail label="Duration" value={rec.duration_ms !== undefined ? `${rec.duration_ms} ms` : ""} />
         {rec.error && (
@@ -228,6 +230,23 @@ const RecordDetails = ({ record, full }) => {
   );
 };
 
+// How a gateway established an identity it refused. A declared one is the
+// caller's word, so it is marked wherever the name is shown.
+const VERIFICATION_LABELS = {
+  verified: "Verified",
+  asserted: "Asserted by the agent",
+  declared: "Declared, not verified",
+};
+
+const verificationLabel = (v) => VERIFICATION_LABELS[v] || v || "";
+
+const Unverified = ({ verification }) =>
+  verification && verification !== "verified" ? (
+    <Typography component="span" variant="caption" color="warning.main">
+      ({verificationLabel(verification).toLowerCase()})
+    </Typography>
+  ) : null;
+
 // Actor is who made a recorded action, what kind of actor it was unless a
 // person, and who an agent acted for. An event Studio recorded without a
 // request (method SYSTEM) and without an actor is not an anonymous caller.
@@ -244,10 +263,11 @@ const Actor = ({ rec }) => {
         {rec.actor_type && rec.actor_type !== "user" && (
           <Chip label={actorTypeLabel(rec.actor_type)} size="small" variant="outlined" />
         )}
+        <Unverified verification={rec.actor_verification} />
       </Box>
       {rec.on_behalf_of && (
         <Typography variant="caption" color="text.secondary" display="block">
-          on behalf of {rec.on_behalf_of}
+          on behalf of {rec.on_behalf_of} <Unverified verification={rec.on_behalf_of_verification} />
         </Typography>
       )}
     </>

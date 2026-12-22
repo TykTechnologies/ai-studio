@@ -501,6 +501,8 @@ TABLE audit_records
   column auth_method character varying(varchar) nullable=YES len=16
   column actor_type character varying(varchar) nullable=YES len=16
   column on_behalf_of character varying(varchar) nullable=YES len=255
+  column actor_verification character varying(varchar) nullable=YES len=16
+  column on_behalf_of_verification character varying(varchar) nullable=YES len=16
   column action character varying(varchar) nullable=YES len=128
   column method character varying(varchar) nullable=YES len=16
   column url character varying(varchar) nullable=YES len=2048

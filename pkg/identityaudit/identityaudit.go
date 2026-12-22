@@ -7,6 +7,7 @@
 package identityaudit
 
 import (
+	"math"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -20,6 +21,10 @@ import (
 // Interval is how often one agent's refusals with one code on one resource
 // are reported, at most.
 const Interval = time.Minute
+
+// retryAfter is how soon a like refusal is reported after a report that was
+// not delivered.
+const retryAfter = 10 * time.Second
 
 const (
 	// maxKeys bounds the agent, resource and code combinations a Reporter
@@ -40,18 +45,20 @@ type Denial struct {
 	AgentID uint `json:"agent_id,omitempty"`
 	// UserID is the Studio user the subject resolved to.
 	UserID uint `json:"user_id,omitempty"`
-	// ActorID is the token's actor, and SubjectID who the request was for.
-	ActorID       string `json:"actor_id,omitempty"`
-	SubjectID     string `json:"subject_id,omitempty"`
-	SubjectIssuer string `json:"subject_issuer,omitempty"`
+	// ActorID is the request's actor, and SubjectID who the request was
+	// for, each with how it was established.
+	ActorID             string                    `json:"actor_id,omitempty"`
+	ActorVerification   authidentity.Verification `json:"actor_verification,omitempty"`
+	SubjectID           string                    `json:"subject_id,omitempty"`
+	SubjectIssuer       string                    `json:"subject_issuer,omitempty"`
+	SubjectVerification authidentity.Verification `json:"subject_verification,omitempty"`
 	// ResourceType (proxy.AuthTarget*) and ResourceID are what the request
 	// addressed; empty when it named no resource.
-	ResourceType string    `json:"resource_type,omitempty"`
-	ResourceID   uint      `json:"resource_id,omitempty"`
-	RequestID    string    `json:"request_id,omitempty"`
-	Time         time.Time `json:"time"`
-	// Suppressed counts the like refusals since the last report that were
-	// not reported themselves.
+	ResourceType string `json:"resource_type,omitempty"`
+	ResourceID   uint   `json:"resource_id,omitempty"`
+	RequestID    string `json:"request_id,omitempty"`
+	// Suppressed counts the like refusals since the last report delivered
+	// that were not reported themselves, or whose report was not delivered.
 	Suppressed int `json:"suppressed,omitempty"`
 }
 
@@ -61,9 +68,9 @@ func Audited(code string) bool {
 	return code == authidentity.ErrInsufficientIdentityAssurance || code == authidentity.ErrDelegationDepthExceeded
 }
 
-// New is the denial for refusal e, now.
+// New is the denial for refusal e.
 func New(e *authidentity.Error) Denial {
-	return Denial{Code: e.Code, Detail: e.Detail, Time: time.Now().UTC()}
+	return Denial{Code: e.Code, Detail: e.Detail}
 }
 
 // SetIdentity fills the caller from the request's identity.
@@ -73,10 +80,10 @@ func (d *Denial) SetIdentity(c *authidentity.IdentityContext) {
 		d.AgentID = uint(n)
 	}
 	if c.Actor != nil {
-		d.ActorID = c.Actor.ID
+		d.ActorID, d.ActorVerification = c.Actor.ID, c.Actor.Verification
 	}
 	if c.Subject != nil {
-		d.SubjectID, d.SubjectIssuer = c.Subject.ID, c.Subject.Issuer
+		d.SubjectID, d.SubjectIssuer, d.SubjectVerification = c.Subject.ID, c.Subject.Issuer, c.Subject.Verification
 	}
 }
 
@@ -97,9 +104,20 @@ func (d *Denial) key() denialKey {
 	return denialKey{caller: caller, code: d.Code, resourceType: d.ResourceType, resourceID: d.ResourceID}
 }
 
+// window is what is known of like denials: when one was last passed on, and
+// how many were not since.
 type window struct {
 	reported   time.Time
 	suppressed int
+}
+
+// addCounts adds counts of refusals, which may come from an edge, without
+// overflow.
+func addCounts(a, b int) int {
+	if b > math.MaxInt32-a {
+		return math.MaxInt32
+	}
+	return a + b
 }
 
 // Reporter passes denials on, rate limited, without blocking the request
@@ -119,14 +137,16 @@ type Reporter struct {
 }
 
 // NewReporter reports to send at most once per agent, resource and code in
-// every. send runs on its own goroutine; a denial it fails on is dropped
-// and counted.
+// every. send runs on its own goroutine; a denial it fails on is not sent
+// again, but counts in the next like report, which may follow after
+// retryAfter.
 func NewReporter(every time.Duration, send func(Denial) error) *Reporter {
 	return &Reporter{every: every, send: send, now: time.Now, slots: make(chan struct{}, maxSends), seen: map[denialKey]*window{}}
 }
 
-// Dropped is how many denials were lost: not delivered, or over the bound on
-// combinations followed. Rate limited ones are not lost (Suppressed).
+// Dropped is how many denials were lost: no report delivered or still to
+// come counts them. Rate limited ones, and those whose report was not
+// delivered, are not lost while a later report can (Suppressed).
 func (r *Reporter) Dropped() int64 { return r.dropped.Load() }
 
 // closeWait bounds how long Close waits for the reports being delivered.
@@ -161,60 +181,80 @@ func (r *Reporter) Close() {
 	}
 }
 
-// lost logs n refusals the rate limit held back that no report will carry.
+// lost logs n refusals held back that no report will carry.
 func (r *Reporter) lost(n int) {
 	if n > 0 {
 		log.Warn().Int("lost", n).Int64("dropped", r.dropped.Add(int64(n))).
-			Msg("Identity refusals held back by the rate limit were not counted in the audit trail")
+			Msg("Identity refusals held back or not delivered were not counted in the audit trail")
 	}
 }
 
 // Report passes d on unless its like was reported within the interval; the
 // next one that is passed on carries the count.
 func (r *Reporter) Report(d Denial) {
-	if !r.admit(&d) {
+	at, ok := r.admit(&d)
+	if !ok {
 		return
 	}
 	select {
 	case r.slots <- struct{}{}:
 	default:
-		r.drop(d, "too many reports in flight")
+		r.undelivered(d, at, "too many reports in flight")
 		return
 	}
 	go func() {
 		defer func() { <-r.slots }()
 		if err := r.send(d); err != nil {
-			r.drop(d, err.Error())
+			r.undelivered(d, at, err.Error())
 		}
 	}()
 }
 
-// admit applies the rate limit, and sets d.Suppressed when d passes.
-func (r *Reporter) admit(d *Denial) bool {
+// undelivered puts d, passed on at at, back on its window: the next like
+// report counts it, and need not wait the whole interval.
+func (r *Reporter) undelivered(d Denial, at time.Time, why string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	w := r.seen[d.key()]
+	if r.closed || w == nil {
+		r.drop(d, why)
+		return
+	}
+	w.suppressed = addCounts(w.suppressed, addCounts(d.Suppressed, 1))
+	if w.reported.Equal(at) {
+		w.reported = at.Add(min(retryAfter, r.every) - r.every)
+	}
+	log.Warn().Str("code", d.Code).Uint("app_id", d.AppID).Str("reason", why).
+		Msg("Identity refusal not recorded in the audit trail; the next like it will count it")
+}
+
+// admit applies the rate limit. When d passes it sets d.Suppressed, and
+// returns when that was.
+func (r *Reporter) admit(d *Denial) (time.Time, bool) {
 	now, key := r.now(), d.key()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
 		r.drop(*d, "shutting down")
-		return false
+		return now, false
 	}
 	w := r.seen[key]
 	if w == nil {
 		if len(r.seen) >= maxKeys && !r.evict(now) {
 			r.drop(*d, "too many different denials")
-			return false
+			return now, false
 		}
 		r.seen[key] = &window{reported: now}
-		return true
+		return now, true
 	}
 	if now.Sub(w.reported) < r.every {
 		// A denial from an edge stands for those the edge held back.
-		w.suppressed += 1 + d.Suppressed
-		return false
+		w.suppressed = addCounts(w.suppressed, addCounts(d.Suppressed, 1))
+		return now, false
 	}
-	d.Suppressed += w.suppressed
+	d.Suppressed = addCounts(d.Suppressed, w.suppressed)
 	*w = window{reported: now}
-	return true
+	return now, true
 }
 
 // evict forgets the combinations whose interval is over, and reports

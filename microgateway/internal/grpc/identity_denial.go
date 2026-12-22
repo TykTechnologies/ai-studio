@@ -46,18 +46,34 @@ type denialReports struct {
 	// as it was at each heartbeat not answered yet, oldest first.
 	sent, confirmed int
 	heartbeats      []int
+	// stream numbers the streams.
+	stream int
 }
 
-// send runs f, which writes one report on the stream. No heartbeat is
-// counted while it runs, so sent never includes a report still being sent.
+// send runs f, which writes one report on the stream. The report is counted
+// once f has returned, so a heartbeat never covers one still being sent. The
+// lock is not held over f, which can block: the receive loop takes it.
 func (r *denialReports) send(f func() error) error {
 	r.mu.Lock()
-	defer r.mu.Unlock()
+	stream := r.stream
+	r.mu.Unlock()
 	if err := f(); err != nil {
 		return err
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stream != stream {
+		// Which of the two streams took it is not known.
+		logUnconfirmed(1)
+		return nil
+	}
 	r.sent++
 	return nil
+}
+
+func logUnconfirmed(n int) {
+	log.Warn().Int("reports", n).
+		Msg("The control stream ended before the control plane confirmed these identity refusal reports; they may be missing from the audit trail")
 }
 
 func (r *denialReports) heartbeatSent() {
@@ -81,9 +97,9 @@ func (r *denialReports) streamEnded() int {
 	defer r.mu.Unlock()
 	n := r.sent - r.confirmed
 	r.sent, r.confirmed, r.heartbeats = 0, 0, nil
+	r.stream++
 	if n > 0 {
-		log.Warn().Int("reports", n).
-			Msg("The control stream ended before the control plane confirmed these identity refusal reports; they may be missing from the audit trail")
+		logUnconfirmed(n)
 	}
 	return n
 }
