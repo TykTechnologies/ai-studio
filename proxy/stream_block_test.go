@@ -3,6 +3,7 @@ package proxy
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -78,9 +79,10 @@ func (f blockFormat) ending(t *testing.T, body string) (names []string) {
 			continue
 		}
 		var e struct {
-			Type  string
-			Error map[string]any
-			Delta struct {
+			Type    string
+			Message any
+			Error   map[string]any
+			Delta   struct {
 				Text       string
 				StopReason string `json:"stop_reason"`
 			}
@@ -102,7 +104,10 @@ func (f blockFormat) ending(t *testing.T, body string) (names []string) {
 			}
 			names = append(names, strings.TrimSpace(kind+" "+strings.TrimSpace(s)))
 		}
+		message, _ := e.Message.(string)
 		switch {
+		case message != "":
+			add("error", message)
 		case e.Error != nil:
 			msg, _ := e.Error["message"].(string)
 			add("error", msg)
@@ -200,6 +205,8 @@ func TestStreamBlock_FinalInEveryFormat(t *testing.T) {
 			"upstream cut, after text":       {"text safe"},
 		},
 	}
+	// An error by its SSE name only, as some vendors send it.
+	const namedError = "event: error\ndata: {\"code\":\"server_error\",\"message\":\"upstream broke\",\"text\":\"FORBIDDEN\"}\n\n"
 	for _, f := range blockFormats() {
 		text := func(s string) string { return strings.ReplaceAll(f.text, "{T}", s) }
 		atEnd := forbiddenResponseGuardrail()
@@ -218,10 +225,15 @@ func TestStreamBlock_FinalInEveryFormat(t *testing.T) {
 			"block, unreadable, then failed": {f.start + "data: {oops\n" + f.failed, forbiddenResponseGuardrail(), true},
 			"upstream failure, before text":  {f.start + f.failed, forbiddenResponseGuardrail(), false},
 			"the same, then done":            {f.start + f.failed + "data: [DONE]\n\n", forbiddenResponseGuardrail(), false},
+			"named error, before text":       {f.start + namedError, forbiddenResponseGuardrail(), false},
+			"named error, after text":        {f.start + text("safe ") + namedError, forbiddenResponseGuardrail(), false},
 			"upstream cut, before text":      {f.start, forbiddenResponseGuardrail(), true},
 			"upstream failure, after text":   {f.start + text("safe ") + f.failed, forbiddenResponseGuardrail(), false},
 			"upstream cut, after text":       {f.start + text("safe "), forbiddenResponseGuardrail(), false},
 		} {
+			if strings.HasPrefix(name, "named error") {
+				want[f.name][name] = slices.Clone(want[f.name][strings.Replace(name, "named error", "upstream failure", 1)])
+			}
 			if want[f.name][name] == nil {
 				continue // Anthropic has no [DONE]
 			}

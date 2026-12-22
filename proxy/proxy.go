@@ -2512,8 +2512,16 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	// stream it was written to; cause is why the filters could not read the
 	// answer, or nil (blockIsFinal).
 	sent := 0
+	// An error answer goes out as it came: it is no reply for the filters.
+	screened := hasResponseFilters && screenedStatus(resp.StatusCode)
+	soFar := sync.OnceValue(func() *streamSoFar {
+		return dialect.readSoFar(resp.Header.Get("Content-Type"), fullResponse.Bytes(), sent, screened)
+	})
 	blockEnding := func(msg string, cause error) []byte {
-		so := dialect.readSoFar(resp.Header.Get("Content-Type"), fullResponse.Bytes(), sent)
+		var so *streamSoFar
+		if cause != nil || framer.wire == wireSSE && !IsInternalHop(r) {
+			so = soFar()
+		}
 		final := blockIsFinal(so, cause)
 		if IsInternalHop(r) {
 			so = nil // the outer hop ends the client's stream
@@ -2564,7 +2572,9 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 				var release []byte
 				for _, ev := range events {
 					delta.WriteString(textBuffer.observe(ev))
-					ev, _ = screenFailure(framer.wire, ev)
+					if screened {
+						ev, _ = screenFailure(framer.wire, ev)
+					}
 					if hold == nil {
 						release = append(release, ev.raw...)
 						continue
@@ -2685,7 +2695,10 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		if ev := framer.flush(); ev != nil {
 			landmarks.observeEvents([]streamEvent{*ev}, time.Now())
 			textBuffer.observe(*ev)
-			last, _ := screenFailure(framer.wire, *ev)
+			last := *ev
+			if screened {
+				last, _ = screenFailure(framer.wire, last)
+			}
 			tail = last.raw
 			if hold != nil {
 				tail, _ = hold.observe(last)
@@ -2722,14 +2735,14 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	}
 	if !isErr && hasResponseFilters {
 		unread := textBuffer.unreadableAtEnd()
-		if unread != nil {
-			so := dialect.readSoFar(resp.Header.Get("Content-Type"), fullResponse.Bytes(), sent)
-			if failure := so.vendorFailure(unread); failure != nil {
+		if unread != nil && screened {
+			if failure := soFar().vendorFailure(unread); failure != nil {
 				// The upstream failed before it showed anything: its own
 				// error ends the stream, and nothing is blocked. What was
 				// held and not read stays back when a guardrail fails closed.
+				failsClosed := responseGuardrailFailsClosed(llm, resp.StatusCode, unread)
 				unread = nil
-				if responseGuardrailFailsClosed(llm) {
+				if failsClosed {
 					textBuffer.takeHeld()
 					tail = failure
 				}

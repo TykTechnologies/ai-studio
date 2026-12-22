@@ -260,7 +260,16 @@ data: {"response":{"created_at":1,"error":{"code":"rate_limit_exceeded","message
 		"another error, alone": {withError, ""},
 		"an error event": {responsesSSE("error", `"sequence_number":2,"code":"server_error","message":"broke","param":null,"text":"FORBIDDEN","error":{"type":"server_error","code":500,"message":"broke","text":"FORBIDDEN"}`),
 			"event: error\ndata: {\"code\":\"server_error\",\"error\":{\"code\":500,\"message\":\"broke\",\"type\":\"server_error\"},\"message\":\"broke\",\"param\":null,\"sequence_number\":2,\"type\":\"error\"}\n\n"},
-		"an error without a type":     {"data: {\"text\":\"FORBIDDEN\",\"error\":{\"message\":\"broke\"}}\n\n", "data: {\"error\":{\"message\":\"broke\"}}\n\n"},
+		"an error without a type": {"data: {\"text\":\"FORBIDDEN\",\"error\":{\"message\":\"broke\"}}\n\n", "data: {\"error\":{\"message\":\"broke\"}}\n\n"},
+		"an error only by its name": {"event: error\ndata: {\"code\":\"server_error\",\"message\":\"broke\",\"text\":\"FORBIDDEN\"}\n\n",
+			"event: error\ndata: {\"code\":\"server_error\",\"message\":\"broke\"}\n\n"},
+		"the same, of another type": {"event: error\ndata: {\"type\":\"server_error\",\"message\":\"broke\",\"text\":\"FORBIDDEN\"}\n\n",
+			"event: error\ndata: {\"message\":\"broke\",\"type\":\"server_error\"}\n\n"},
+		"the same, of no string type": {"event: error\ndata: {\"type\":5,\"message\":\"broke\",\"text\":\"FORBIDDEN\"}\n\n",
+			"event: error\ndata: {\"message\":\"broke\",\"type\":5}\n\n"},
+		"the same, saying nothing": {"event: error\ndata: {\"text\":\"FORBIDDEN\"}\n\n", "event: error\ndata: {\"type\":\"error\"}\n\n"},
+		"values too long to copy": {strings.Replace(failed(""), `"code":"rate_limit_exceeded"`, `"code":"`+strings.Repeat("FORBIDDEN", 30)+`"`, 1),
+			strings.Replace(failedWant, `"code":"rate_limit_exceeded",`, "", 1)},
 		"the same, named":             {"event: error\ndata: {\"error\":\"broke\"}\n\n", "event: error\ndata: {\"error\":\"broke\"}\n\n"},
 		"the same, with another name": {"event: FORBIDDEN\ndata: {\"error\":\"broke\"}\n\n", "data: {\"error\":\"broke\"}\n\n"},
 	} {
@@ -283,4 +292,59 @@ data: {"response":{"created_at":1,"error":{"code":"rate_limit_exceeded","message
 			assert.Zero(t, h.complianceEvents())
 		})
 	}
+}
+
+// Whether a block is final when the stream has no events, or is no event
+// stream: only a stream that broke off with nothing to read may be asked for
+// again. An error answer is no reply: it goes out as it came. What the gateway
+// copies from the upstream's events into its own has limits.
+func TestStreamBlock_OddStreams(t *testing.T) {
+	const responses, chat = "/llm/stream/primary/v1/responses", "/llm/stream/primary/v1/chat/completions"
+	long := strings.Repeat("x", 300)
+	created := func(model, seq string) string {
+		return responsesSSE("response.created", `"sequence_number":`+seq+`,"response":{"id":"resp_abc","object":"response","created_at":1,"model":"`+model+`","status":"in_progress","output":[]}`)
+	}
+	completed := responsesSSE("response.completed", `"response":{"id":"resp_abc","status":"completed","output":[]}`)
+	chunk := `data: {"id":"` + long + `","object":"chat.completion.chunk","model":"` + long + `","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n"
+	errorAnswer := `data: {"error":{"message":"no such model","details":["one"]}}` + "\n\n"
+	for name, tc := range map[string]struct {
+		path              string
+		status            int
+		contentType, body string
+		blocked, final    bool
+		has, hasNot       string
+	}{
+		"empty":                       {responses, 200, "text/event-stream", "", true, false, "", ""},
+		"empty chat":                  {chat, 200, "text/event-stream", "", true, false, "", ""},
+		"empty, no event stream":      {chat, 200, "application/octet-stream", "", true, false, "", ""},
+		"no events, only text":        {chat, 200, "application/octet-stream", "hello", true, false, "", "hello"},
+		"an error answer":             {chat, 404, "text/event-stream", errorAnswer, false, false, errorAnswer, ""},
+		"the highest sequence number": {responses, 200, "text/event-stream", created("gpt-4o", "9223372036854775807") + completed, true, true, `"sequence_number":9223372036854775807`, `"sequence_number":-`},
+		"a model too long":            {responses, 200, "text/event-stream", created(long, "0") + completed, true, true, "response.failed", long},
+		"a chunk's id too long":       {chat, 200, "text/event-stream", chunk, true, true, "chat.completion.chunk", long},
+	} {
+		t.Run(name, func(t *testing.T) {
+			serve := func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", tc.contentType)
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}
+			h := newFailoverHarness(t, serve, serveOpenAIText("never"), func(primary, _ *models.LLM) {
+				primary.Vendor = models.OPENAI
+				primary.Failover = models.LLMFailover{}
+				primary.Filters = []*models.Filter{forbiddenResponseGuardrail()}
+			})
+			resp, raw := h.post(tc.path, `{"model":"gpt-4o","stream":true,"input":"hi","messages":[{"role":"user","content":"hi"}]}`)
+			body := string(raw)
+			assert.Equal(t, tc.status, resp.StatusCode)
+			assert.Equal(t, tc.blocked, strings.Contains(body, blockPrefix), body)
+			assert.Equal(t, tc.final, strings.Contains(body, "invalid_request_error"), body)
+			assert.Equal(t, map[bool]int64{true: 1}[tc.blocked], h.complianceEvents())
+			assert.Contains(t, body, tc.has)
+			if tc.hasNot != "" {
+				assert.NotContains(t, body, tc.hasNot)
+			}
+		})
+	}
+	assert.Empty(t, sseBlockEvent("error", func() {}), "no event without data")
 }

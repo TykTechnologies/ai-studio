@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -55,19 +56,24 @@ type streamSoFar struct {
 	next int
 }
 
-// readSoFar reads a stream's body. sent is how much of it the client has,
-// counted in the bytes it got (screenFailure). It is read once, at the block,
-// so a stream that is not blocked costs nothing.
-func (d streamDialect) readSoFar(contentType string, body []byte, sent int) *streamSoFar {
+// readSoFar reads a stream's body, in place. sent is how much of it the client
+// has, counted in the bytes it got; screened says that it got the upstream's
+// failures through screenFailure. It is only read for a stream that is blocked
+// or had nothing to read, so any other costs nothing.
+func (d streamDialect) readSoFar(contentType string, body []byte, sent int, screened bool) *streamSoFar {
 	f := newEventFramer(contentType)
-	events := f.feed(body)
+	events, n := f.feedView(body)
+	f.buf = body[n:]
 	if ev := f.flush(); ev != nil {
 		events = append(events, *ev)
 	}
 	s := &streamSoFar{sse: f.wire == wireSSE, open: map[int]string{}}
 	at := 0
 	for i := range events {
-		ev, failure := screenFailure(f.wire, events[i])
+		ev, failure := events[i], false
+		if screened {
+			ev, failure = screenFailure(f.wire, ev)
+		}
 		at += len(ev.raw)
 		has := at <= sent
 		var e struct {
@@ -81,7 +87,8 @@ func (d streamDialect) readSoFar(contentType string, body []byte, sent int) *str
 			} `json:"content_block"`
 		}
 		_ = json.Unmarshal(ev.data, &e) // an event that is not JSON has no type
-		s.sequence = max(s.sequence, e.SequenceNumber)
+		// The ending's number is one more.
+		s.sequence = max(s.sequence, min(e.SequenceNumber, math.MaxInt64-1))
 		s.typed = s.typed || e.Type != ""
 		if e.Type == "response.created" || e.Type == "message_start" || e.Object == "chat.completion.chunk" {
 			if s.first == nil {
@@ -89,9 +96,9 @@ func (d streamDialect) readSoFar(contentType string, body []byte, sent int) *str
 			}
 			s.started = s.started || has
 		}
-		if d.ends(ev) {
+		if failure || d.ends(ev) {
 			switch {
-			case e.Type == "error" || e.Type == "response.failed" || len(e.Error) > 0 && string(e.Error) != "null":
+			case failure || e.Type == "error" || e.Type == "response.failed" || len(e.Error) > 0 && string(e.Error) != "null":
 				s.answered = false
 				if failure {
 					s.failure = append(s.failure, ev.raw...)
@@ -139,18 +146,19 @@ func (s *streamSoFar) sent(d streamDialect, ev streamEvent, typ string, index in
 
 // screenFailure returns ev as the client gets it while a response filter is
 // on. An event in which the upstream reports a failure is built anew from the
-// members clients read it by: an error event, with or without a type, or a
-// failed OpenAI Responses response. Nothing else of it is repeated, since no
+// members clients read it by: an error event, by its SSE name, its type or its
+// error member, or a failed OpenAI Responses response. Nothing else of it is repeated, since no
 // filter reads it there. Any other event is as it came, also when it has an
 // error member. failure says which it is.
 func screenFailure(wire streamWire, ev streamEvent) (_ streamEvent, failure bool) {
 	// Most events are neither, and are not parsed for it.
-	if wire == wireEventStream || !bytes.Contains(ev.data, []byte("error")) && !bytes.Contains(ev.data, []byte("failed")) && !bytes.Contains(ev.data, []byte(`\u00`)) {
+	named := wire == wireSSE && ev.name == "error"
+	if wire == wireEventStream || !named && !bytes.Contains(ev.data, []byte("error")) && !bytes.Contains(ev.data, []byte("failed")) && !bytes.Contains(ev.data, []byte(`\u00`)) {
 		return ev, false
 	}
 	m := object(ev.data)
 	var typ string
-	if raw, ok := m["type"]; ok && json.Unmarshal(raw, &typ) != nil {
+	if raw, ok := m["type"]; m == nil || ok && json.Unmarshal(raw, &typ) != nil && !named {
 		return ev, false
 	}
 	const errorMembers = "type code status message param"
@@ -159,21 +167,22 @@ func screenFailure(wire streamWire, ev streamEvent) (_ streamEvent, failure bool
 		out["error"] = scalars(e, errorMembers)
 	}
 	name := typ
-	switch typ {
-	case "error":
-		maps.Copy(out, scalars(m, errorMembers))
-	case "response.failed":
+	switch {
+	case typ == "response.failed":
 		from := object(m["response"])
 		resp := scalars(from, "id object created_at model status")
 		resp["output"] = []any{}
 		resp["error"] = scalars(object(from["error"]), errorMembers)
 		out["response"] = resp
-	case "":
+	case named || typ == "error":
+		name = "error"
+		maps.Copy(out, scalars(m, errorMembers))
+		if len(out) == 0 {
+			out["type"] = name // it says nothing a client reads
+		}
+	case typ == "":
 		if v := out["error"]; v == nil || isNull(v) {
 			return ev, false
-		}
-		if ev.name == "error" {
-			name = ev.name
 		}
 	default:
 		return ev, false
@@ -182,7 +191,11 @@ func screenFailure(wire streamWire, ev streamEvent) (_ streamEvent, failure bool
 		ev.raw = sseBlockEvent(name, out)
 		return ev, true
 	}
-	b, _ := json.Marshal(out)
+	b, err := json.Marshal(out)
+	if err != nil {
+		ev.raw = nil // nothing, rather than what no filter has read
+		return ev, true
+	}
 	ev.raw = bytes.Replace(ev.raw, ev.data, b, 1) // between the wire's separators
 	return ev, true
 }
@@ -198,11 +211,25 @@ func object(raw json.RawMessage) (m map[string]json.RawMessage) {
 	return m
 }
 
-// scalars is the members of m named in keys that are no object or list.
+// maxCopied is the longest value the gateway copies from an upstream's event
+// into its own, other than an error's message: ids, model names, codes.
+const maxCopied = 256
+
+// short is s, or nothing when it is too long to copy.
+func short[T ~string](s T) T {
+	if len(s) > maxCopied {
+		return ""
+	}
+	return s
+}
+
+// scalars is the members of m named in keys that are no object or list, and
+// not too long. An error's message is as long as it is, and so is the param
+// that names what the message is about.
 func scalars(m map[string]json.RawMessage, keys string) map[string]any {
 	out := map[string]any{}
 	for _, k := range strings.Fields(keys) {
-		if v := m[k]; len(v) > 0 && v[0] != '{' && v[0] != '[' {
+		if v := m[k]; len(v) > 0 && v[0] != '{' && v[0] != '[' && (len(v) <= maxCopied || k == "error" || k == "message" || k == "param") {
 			out[k] = v
 		}
 	}
@@ -231,12 +258,13 @@ func (s *streamSoFar) vendorFailure(cause error) []byte {
 //     followed, since it may come again each time;
 //   - nothing to read, in an answer the upstream ended: final, since that is
 //     its answer;
-//   - nothing to read, and the stream broke off: not final, since it is the
-//     upstream's failure. When the upstream named the failure, the client gets
-//     that and no block (vendorFailure).
+//   - nothing to read, and no end of an answer: the stream broke off, was empty
+//     or is not one the gateway knows. Not final, since it is the upstream's
+//     failure. When the upstream named the failure, the client gets that and no
+//     block (vendorFailure).
 func blockIsFinal(so *streamSoFar, cause error) bool {
 	var nothing *switches.NoReadableContentError
-	return !errors.As(cause, &nothing) || so == nil || so.answered
+	return !errors.As(cause, &nothing) || so != nil && so.answered
 }
 
 // blockEvent ends a stream the gateway blocked: errorEvent, and when the block
@@ -263,8 +291,12 @@ func (d streamDialect) blockEvent(f *eventFramer, msg string, so *streamSoFar, f
 	return append(so.chatEnding(text), failed...)
 }
 
+// sseBlockEvent is v as an event, or nothing if it has no JSON.
 func sseBlockEvent(name string, v any) []byte {
-	b, _ := json.Marshal(v)
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil
+	}
 	if name != "" {
 		name = "event: " + name + "\n"
 	}
@@ -295,6 +327,8 @@ func (s *streamSoFar) responsesEnding(text string) []byte {
 		} `json:"response"`
 	}
 	_ = json.Unmarshal(s.first, &created)
+	created.Response.ID, created.Response.Model = short(created.Response.ID), short(created.Response.Model)
+	created.Response.CreatedAt = short(created.Response.CreatedAt)
 	resp := map[string]any{
 		"id": created.Response.ID, "object": "response", "created_at": created.Response.CreatedAt,
 		"status": "failed", "output": []any{},
@@ -336,6 +370,7 @@ func (s *streamSoFar) anthropicEnding(text string) []byte {
 		} `json:"message"`
 	}
 	_ = json.Unmarshal(s.first, &start)
+	start.Message.ID, start.Message.Model = short(start.Message.ID), short(start.Message.Model)
 	var out bytes.Buffer
 	add := func(typ string, v map[string]any) {
 		v["type"] = typ
@@ -387,6 +422,7 @@ func (s *streamSoFar) chatEnding(text string) []byte {
 	if s.text || s.call || json.Unmarshal(s.first, &chunk) != nil || chunk.Object == "" {
 		return nil // or not a chat completion: a text completion, an image
 	}
+	chunk.ID, chunk.Model = short(chunk.ID), short(chunk.Model)
 	return sseBlockEvent("", map[string]any{
 		"id": chunk.ID, "object": chunk.Object, "created": chunk.Created, "model": chunk.Model,
 		"choices": []any{map[string]any{"index": 0, "delta": map[string]string{"role": "assistant", "content": text}, "finish_reason": nil}},
