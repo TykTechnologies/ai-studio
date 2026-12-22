@@ -1,6 +1,7 @@
 package models
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -48,34 +49,19 @@ func TestMCPGovernanceMode(t *testing.T) {
 		{"custom", MCPAuthCustom, false, MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceExternal}},
 		{"unknown", "something-new", true, MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceExternal}},
 		{"empty", "", false, MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceExternal}},
-		// Mixed: an IdP scheme always reads idp (suspension does not stop
-		// that path); otherwise a key scheme is studio only when brokerable.
-		{"mixed key and idp, brokerable", MCPAuthMixed, true, MCPAuthDetails{
-			Schemes: scheme(MCPAuthToken, MCPAuthJWT),
-			PRM:     &MCPProtectedResourceMetadata{AuthorizationServers: []string{"https://prm.example"}},
-		}, MCPGovernance{Mode: MCPGovernanceIdP, Issuers: []string{"https://prm.example"}}},
-		{"mixed idp before key, brokerable", MCPAuthMixed, true, MCPAuthDetails{Schemes: scheme(MCPAuthOAuth21, MCPAuthBasic)}, MCPGovernance{Mode: MCPGovernanceIdP}},
-		// Visor #1708: a key next to any non-key scheme reads external, as
-		// that path does not stop with the key.
-		{"mixed keys only, brokerable", MCPAuthMixed, true, MCPAuthDetails{Schemes: scheme(MCPAuthBasic, MCPAuthToken)}, MCPGovernance{Mode: MCPGovernanceStudio}},
-		{"mixed keys only, not brokerable", MCPAuthMixed, false, MCPAuthDetails{Schemes: scheme(MCPAuthBasic, MCPAuthToken)}, MCPGovernance{Mode: MCPGovernanceExternal}},
-		{"mixed key and mtls, brokerable", MCPAuthMixed, true, MCPAuthDetails{Schemes: scheme(MCPAuthMTLS, MCPAuthBasic)}, MCPGovernance{Mode: MCPGovernanceExternal}},
-		{"mixed key and hmac, brokerable", MCPAuthMixed, true, MCPAuthDetails{Schemes: scheme(MCPAuthToken, MCPAuthHMAC)}, MCPGovernance{Mode: MCPGovernanceExternal}},
-		{"mixed key and tyk oauth, brokerable", MCPAuthMixed, true, MCPAuthDetails{Schemes: scheme(MCPAuthToken, MCPAuthOAuthTyk)}, MCPGovernance{Mode: MCPGovernanceExternal}},
-		{"mixed key and custom, brokerable", MCPAuthMixed, true, MCPAuthDetails{Schemes: scheme(MCPAuthToken, MCPAuthCustom)}, MCPGovernance{Mode: MCPGovernanceExternal}},
-		{"mixed key and keyless, brokerable", MCPAuthMixed, true, MCPAuthDetails{Schemes: scheme(MCPAuthKeyless, MCPAuthToken)}, MCPGovernance{Mode: MCPGovernanceExternal}},
-		{"mixed key and an unknown scheme, brokerable", MCPAuthMixed, true, MCPAuthDetails{Schemes: scheme(MCPAuthToken, "something-new")}, MCPGovernance{Mode: MCPGovernanceExternal}},
-		{"mixed key and mtls, not brokerable", MCPAuthMixed, false, MCPAuthDetails{Schemes: scheme(MCPAuthMTLS, MCPAuthToken)}, MCPGovernance{Mode: MCPGovernanceExternal}},
-		{"mixed key and idp, not brokerable", MCPAuthMixed, false, MCPAuthDetails{
+		// Schemes, when there are any, decide, not AuthMode; with none,
+		// "mixed" is an unknown scheme.
+		{"key auth mode, idp scheme listed", MCPAuthToken, true, MCPAuthDetails{
 			Schemes:         scheme(MCPAuthToken, MCPAuthOAuth21),
 			TokenValidation: &MCPTokenValidation{Issuers: []string{"https://idp.example"}},
 		}, MCPGovernance{Mode: MCPGovernanceIdP, Issuers: []string{"https://idp.example"}}},
-		{"mixed idp and external schemes", MCPAuthMixed, false, MCPAuthDetails{
-			Schemes:         scheme(MCPAuthHMAC, MCPAuthOAuth21, MCPAuthMTLS),
-			TokenValidation: &MCPTokenValidation{Issuers: []string{"https://idp.example"}},
-		}, MCPGovernance{Mode: MCPGovernanceIdP, Issuers: []string{"https://idp.example"}}},
-		{"mixed external schemes only", MCPAuthMixed, true, MCPAuthDetails{Schemes: scheme(MCPAuthHMAC, MCPAuthMTLS)}, MCPGovernance{Mode: MCPGovernanceExternal}},
+		{"key auth mode, keyless scheme listed", MCPAuthToken, true, MCPAuthDetails{Schemes: scheme(MCPAuthKeyless)}, MCPGovernance{Mode: MCPGovernanceExternal}},
 		{"mixed with no schemes", MCPAuthMixed, true, MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceExternal}},
+		{"mixed key and idp falls back to the advertised servers", MCPAuthMixed, true, MCPAuthDetails{
+			Schemes: scheme(MCPAuthToken, MCPAuthJWT),
+			PRM:     &MCPProtectedResourceMetadata{AuthorizationServers: []string{"https://prm.example"}},
+		}, MCPGovernance{Mode: MCPGovernanceIdP, Issuers: []string{"https://prm.example"}}},
+		{"oauth21 folded with its jwt validation", MCPAuthOAuth21, false, MCPAuthDetails{Schemes: scheme(MCPAuthOAuth21, MCPAuthJWT)}, MCPGovernance{Mode: MCPGovernanceIdP}},
 		{"issuers only for idp", MCPAuthToken, true, MCPAuthDetails{
 			TokenValidation: &MCPTokenValidation{Issuers: []string{"https://idp.example"}},
 		}, MCPGovernance{Mode: MCPGovernanceStudio}},
@@ -88,6 +74,54 @@ func TestMCPGovernanceMode(t *testing.T) {
 		})
 	}
 	assert.Equal(t, MCPGovernance{Mode: MCPGovernanceExternal}, MCPGovernanceMode(nil))
+}
+
+// Every scheme alone, every ordered pair, and every ordered triple, each
+// brokerable and not: the server is as weakly governed as its weakest scheme.
+func TestMCPGovernanceMode_WeakestSchemeDecides(t *testing.T) {
+	// 0 external, 1 idp, 2 studio; a key is studio only when brokerable.
+	keys := []string{MCPAuthToken, MCPAuthBasic}
+	idps := []string{MCPAuthJWT, MCPAuthOAuthExternal, MCPAuthOAuth21}
+	others := []string{MCPAuthKeyless, MCPAuthOAuthTyk, MCPAuthMTLS, MCPAuthHMAC, MCPAuthCustom, "something-new", ""}
+	modes := []string{MCPGovernanceExternal, MCPGovernanceIdP, MCPGovernanceStudio}
+	rank := func(scheme string, brokerable bool) int {
+		if slices.Contains(idps, scheme) {
+			return 1
+		}
+		if slices.Contains(keys, scheme) && brokerable {
+			return 2
+		}
+		return 0
+	}
+	all := slices.Concat(keys, idps, others)
+	issuers := []string{"https://idp.example"}
+
+	check := func(authMode string, brokerable bool, schemes ...string) {
+		weakest := 2
+		details := MCPAuthDetails{TokenValidation: &MCPTokenValidation{Issuers: issuers}}
+		for _, s := range schemes {
+			weakest = min(weakest, rank(s, brokerable))
+			details.Schemes = append(details.Schemes, MCPAuthScheme{Name: s, Type: s})
+		}
+		want := MCPGovernance{Mode: modes[weakest]}
+		if want.Mode == MCPGovernanceIdP {
+			want.Issuers = issuers
+		}
+		srv := &MCPServer{AuthMode: authMode, Brokerable: brokerable}
+		srv.SetAuthDetails(details)
+		assert.Equal(t, want, MCPGovernanceMode(srv), "auth_mode=%s brokerable=%v schemes=%q", authMode, brokerable, schemes)
+	}
+	for _, brokerable := range []bool{true, false} {
+		for _, a := range all {
+			check(a, brokerable, a)
+			for _, b := range all {
+				check(MCPAuthMixed, brokerable, a, b)
+				for _, c := range all {
+					check(MCPAuthMixed, brokerable, a, b, c)
+				}
+			}
+		}
+	}
 }
 
 // The administrator response carries the derived mode.

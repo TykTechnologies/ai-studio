@@ -13,6 +13,11 @@ export const GOVERNANCE_LABELS = {
   [GOVERNANCE_EXTERNAL]: "Access managed outside AI Studio",
 };
 
+const UNKNOWN_LABEL = "AI Studio cannot tell how access to this server is managed";
+
+/** What the mode says, for a missing or unknown one too. */
+export const governanceLabel = (governance) => GOVERNANCE_LABELS[governance?.mode] || UNKNOWN_LABEL;
+
 const issuerText = (issuers) => (issuers?.length ? ` Issuer: ${issuers.join(", ")}.` : "");
 
 export const governanceHelp = (governance) => {
@@ -20,11 +25,11 @@ export const governanceHelp = (governance) => {
     case GOVERNANCE_STUDIO:
       return "The gateway accepts keys AI Studio issues for Apps.";
     case GOVERNANCE_IDP:
-      return `The gateway accepts tokens from an identity provider. Access is granted and revoked there, not in AI Studio.${issuerText(governance.issuers)}`;
+      return `The gateway accepts tokens from an identity provider. Those tokens are granted and revoked there, not in AI Studio. If the server also accepts keys AI Studio issues, those are revoked in AI Studio.${issuerText(governance.issuers)}`;
     case GOVERNANCE_EXTERNAL:
-      return "The gateway authenticates callers by means AI Studio neither issues nor revokes (for example keyless, mTLS, HMAC or a custom plugin).";
+      return "At least one way in is controlled neither by AI Studio nor by your identity provider (for example no authentication, mTLS, HMAC, a custom plugin, or a key AI Studio does not issue).";
     default:
-      return "";
+      return `${UNKNOWN_LABEL}.`;
   }
 };
 

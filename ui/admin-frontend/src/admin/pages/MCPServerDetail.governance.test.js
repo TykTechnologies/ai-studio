@@ -77,13 +77,19 @@ describe("MCPServerDetail governance", () => {
 
   it.each([
     ["studio", { mode: "studio" }, "Access managed by AI Studio", /keys AI Studio issues/],
-    ["idp", { mode: "idp", issuers: ["https://login.example.com"] }, "Access managed by your identity provider", /granted and revoked there, not in AI Studio\. Issuer: https:\/\/login\.example\.com\./],
-    ["external", { mode: "external" }, "Access managed outside AI Studio", /neither issues nor revokes/],
+    ["idp", { mode: "idp", issuers: ["https://login.example.com"] }, "Access managed by your identity provider", /granted and revoked there, not in AI Studio\. If the server also accepts keys AI Studio issues, those are revoked in AI Studio\. Issuer: https:\/\/login\.example\.com\./],
+    ["external", { mode: "external" }, "Access managed outside AI Studio", /At least one way in is controlled neither by AI Studio nor by your identity provider/],
   ])("shows the %s mode", async (mode, governance, label, help) => {
     mockGets(server({ governance }));
     renderDetail();
     expect(await screen.findByTestId(`governance-${mode}`)).toHaveTextContent(label);
     expect(screen.getByTestId("governance-help")).toHaveTextContent(help);
+  });
+
+  it("says it cannot tell for a mode this page does not know", async () => {
+    mockGets(server({ governance: { mode: "something-new" } }));
+    renderDetail();
+    expect(await screen.findByTestId("governance-help")).toHaveTextContent("AI Studio cannot tell how access to this server is managed.");
   });
 
   it("shows no mode when the server reports none", async () => {
