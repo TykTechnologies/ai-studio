@@ -160,8 +160,43 @@ func writeAgentStatus(tx *gorm.DB, app *models.App, status string, admin bool) e
 	return saveGovernanceFlags(tx, app)
 }
 
+// AgentStatusError is a status change that failed for a reason other than a
+// refusal. Outcome says where that left the agent; it is safe to show to
+// the agent's owner. The cause is wrapped.
+type AgentStatusError struct {
+	Outcome string
+	cause   error
+}
+
+func (e *AgentStatusError) Error() string { return e.Outcome + ": " + e.cause.Error() }
+
+func (e *AgentStatusError) Unwrap() error { return e.cause }
+
+// agentStatusFailure tells what a failed change to status left, from the
+// stored status: a commit whose answer was lost may still have been made.
+func (s *Service) agentStatusFailure(appID uint, status string, cause error) error {
+	var now models.App
+	if err := s.DB.Select("id", "agent_status").First(&now, appID).Error; err != nil {
+		return &AgentStatusError{"the change could not be confirmed; check the agent's status and try again", cause}
+	}
+	if now.AgentStatus == status {
+		return &AgentStatusError{fmt.Sprintf("the agent is %s, but not everything that follows from it was done; repeat the change to complete it", status), cause}
+	}
+	return &AgentStatusError{fmt.Sprintf("nothing was changed and the agent is still %s; try again", now.AgentStatus), cause}
+}
+
+// agentStatusRefused reports whether err refuses the change, rather than
+// being a failure to make it.
+func agentStatusRefused(err error) bool {
+	return errors.Is(err, ErrAgentAdminHold) || errors.Is(err, models.ErrAgentRevoked) ||
+		errors.Is(err, models.ErrInvalidAppKind) || errors.Is(err, projects.ErrProjectRequired) ||
+		errors.Is(err, gorm.ErrRecordNotFound)
+}
+
 // setAgentStatus stores the status, the hold and the key's switch and
-// reason together (changeAppKey).
+// reason together (changeAppKey). Everything outside the database (the Tyk
+// MCP integration, events) follows the commit, so nothing waits for it
+// with the App locked.
 func (s *Service) setAgentStatus(appID uint, status string, userID uint, admin bool) (*models.App, error) {
 	app, err := s.GetAppByID(appID)
 	if err != nil {
@@ -190,8 +225,11 @@ func (s *Service) setAgentStatus(appID uint, status string, userID uint, admin b
 		}
 		return nil, nil
 	})
-	if err != nil {
+	if agentStatusRefused(err) {
 		return nil, err
+	}
+	if err != nil {
+		return nil, s.agentStatusFailure(appID, status, err)
 	}
 	switch {
 	case resumed:
@@ -208,7 +246,7 @@ func (s *Service) setAgentStatus(appID uint, status string, userID uint, admin b
 		s.SystemEvents.EmitAppUpdated(stored, appID, userID)
 	}
 	if err = errors.Join(err, lerr); err != nil {
-		return nil, err
+		return nil, s.agentStatusFailure(appID, status, err)
 	}
 	return stored, nil
 }

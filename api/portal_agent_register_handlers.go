@@ -136,7 +136,12 @@ func writePortalAgentError(c *gin.Context, err error) {
 			helpers.SendErrorResponse(c, he)
 			return
 		}
-		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "the request could not be completed")
+		detail := "the request could not be completed"
+		var se *services.AgentStatusError
+		if errors.As(err, &se) {
+			detail = se.Outcome
+		}
+		simpleError(c, http.StatusInternalServerError, "Internal Server Error", detail)
 	}
 }
 

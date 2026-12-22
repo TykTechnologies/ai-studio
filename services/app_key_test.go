@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
+	"github.com/TykTechnologies/midsommar/v2/services/tykmcp"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -193,6 +195,83 @@ func TestAppKey_NeverOnForAnInactiveAgent(t *testing.T) {
 	})
 	assert.ErrorIs(t, err, ErrAgentSuspended)
 	assert.Equal(t, want, readAgentKeyState(t, s, agent.ID))
+}
+
+// A failed change tells what it left: the agent as it was, or changed with
+// something left to do.
+func TestAgentStatus_FailureSaysWhatItLeft(t *testing.T) {
+	outcomes := map[string]int{}
+	for n := 1; ; n++ {
+		s, agent := adminHoldAgent(t)
+		stop := failStatement(t, s.DB, n)
+		_, err := s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, 0)
+		reached := stop()
+		if !reached {
+			require.NoError(t, err)
+			break
+		}
+		if err == nil {
+			continue // a best-effort read after the commit
+		}
+		var failure *AgentStatusError
+		if !errors.As(err, &failure) {
+			// Before the change began.
+			require.Equal(t, models.AgentStatusActive, readAgentKeyState(t, s, agent.ID).Status)
+			continue
+		}
+		outcomes[failure.Outcome]++
+		if readAgentKeyState(t, s, agent.ID).Status == models.AgentStatusActive {
+			assert.Contains(t, err.Error(), "nothing was changed and the agent is still active", "statement %d", n)
+		} else {
+			assert.Contains(t, err.Error(), "the agent is suspended, but", "statement %d", n)
+		}
+	}
+	assert.Len(t, outcomes, 2, "%v", outcomes)
+}
+
+// lockProbeMCP is a Tyk MCP integration that writes to the App when it is
+// asked to sync, which blocks or fails while a status change still has the
+// App locked.
+type lockProbeMCP struct {
+	tykmcp.Service
+	db    *gorm.DB
+	calls int
+	errs  []error
+	saw   []string
+}
+
+func (p *lockProbeMCP) SyncAppGrants(ctx context.Context, appID uint) error {
+	p.calls++
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	db := p.db.WithContext(ctx)
+	p.errs = append(p.errs, db.Model(&models.App{}).Where("id = ?", appID).UpdateColumn("description", "synced").Error)
+	var app models.App
+	p.errs = append(p.errs, db.Select("id", "agent_status").First(&app, appID).Error)
+	p.saw = append(p.saw, app.AgentStatus)
+	return nil
+}
+
+// Tyk is only asked once the change is committed and the App unlocked, so a
+// slow Tyk never holds the transaction.
+func TestAgentStatus_TykIsAskedAfterTheCommit_Postgres(t *testing.T) {
+	s := setupIsolatedPostgresService(t)
+	user := &models.User{Email: "after-commit@example.com", Name: "Owner"}
+	require.NoError(t, user.Create(s.DB))
+	agent, err := s.CreateApp("agent", "", user.ID, nil, nil, nil, nil, nil, nil, WithAgent(AgentSpec{}))
+	require.NoError(t, err)
+	require.NoError(t, s.ActivateAppCredential(agent.ID))
+	probe := &lockProbeMCP{Service: tykmcp.NewCommunityService(), db: s.DB}
+	s.TykMCP = probe
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, 0)
+	require.NoError(t, err)
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusActive, 0)
+	require.NoError(t, err)
+	assert.Equal(t, 2, probe.calls)
+	for _, err := range probe.errs {
+		assert.NoError(t, err)
+	}
+	assert.Equal(t, []string{models.AgentStatusSuspended, models.AgentStatusActive}, probe.saw)
 }
 
 // Every pair of changes made at the same moment leaves a key on only for an
