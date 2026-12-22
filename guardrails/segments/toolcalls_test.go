@@ -258,6 +258,18 @@ func TestResponseToolCalls(t *testing.T) {
 			{"type":"shell_call","call_id":"h1","action":{"commands":["one"]},"action":{"commands":["two"]}}]}`,
 			[]callShape{{"tool_search", "s1", `{"query":"one","query":"two"}`, ""},
 				{"shell", "h1", `{"action":{"commands":["one"]},"action":{"commands":["two"]}}`, ""}}},
+		{"the copies of a repeated key that a client may use", FormatOpenAIResponses, `{"output":[
+			{"type":"function_call","call_id":"a","name":"n","arguments":"clean","arguments":"last"},
+			{"type":"web_search_call","type":"function_call","call_id":"b","name":"n","arguments":"last type"},
+			{"type":"function_call","type":"message","call_id":"c","name":"n","arguments":"first type"},
+			{"type":"function_call","Type":"message","call_id":"d","name":"n","arguments":"exact key"},
+			{"type":"function_call","call_id":"e","name":"n","arguments":"e","status":"x","status":"x"}]}`,
+			[]callShape{{"n", "a", "last", ""}, {"n", "b", "last type", ""}, {"n", "d", "exact key", ""}, {"n", "e", "e", ""}, {"n", "a", "clean", ""}, {"n", "c", "first type", ""}}},
+		{"a repeated list, the last with the call", FormatOpenAIResponses, `{"output":[],"output":[{"type":"function_call","call_id":"a","name":"n","arguments":"x"}]}`, []callShape{{"n", "a", "x", ""}}},
+		{"a repeated list, the first with the call", FormatOpenAIResponses, `{"output":[{"type":"function_call","call_id":"a","name":"n","arguments":"x"}],"output":[]}`, []callShape{{"n", "a", "x", ""}}},
+		{"openai, repeated choices", FormatOpenAI, `{"choices":[],"choices":[{"message":{"tool_calls":[{"id":"a","function":{"name":"n","arguments":"x"}}]}}]}`, []callShape{{"n", "a", "x", ""}}},
+		{"openai, repeated arguments", FormatOpenAI, `{"choices":[{"message":{"tool_calls":[{"id":"a","function":{"name":"n","arguments":"x","arguments":"y"}}]}}]}`, []callShape{{"n", "a", "y", ""}, {"n", "a", "x", ""}}},
+		{"google, repeated parts", FormatGoogleAI, `{"candidates":[{"content":{"parts":[],"parts":[{"functionCall":{"name":"n","args":{"a":1}}}]}}]}`, []callShape{{"n", "", `{"a":1}`, ""}}},
 		{"nor in another format", FormatAnthropic, `{"content":[{"type":"tool_use","id":"t1","name":"send","input":{"to":"a","to":"b"}}]}`,
 			[]callShape{{"send", "t1", `{"to":"a","to":"b"}`, ""}}},
 		{"no calls", FormatOpenAI, `{"choices":[{"message":{"content":"hello"}}]}`, nil},
@@ -280,7 +292,7 @@ func TestResponseToolCalls(t *testing.T) {
 
 // One item reads the same alone (a streamed item) as in the whole body, for
 // every item of the Responses cases above and any type at all.
-func TestResponsesCall(t *testing.T) {
+func TestResponsesItemCalls(t *testing.T) {
 	for _, typ := range []string{
 		"function_call", "custom_tool_call", "mcp_call", "mcp_approval_request", "tool_search_call", "local_shell_call",
 		"shell_call", "apply_patch_call", "computer_call", "teleport_call", "web_search_call", "message", "reasoning", "",
@@ -290,18 +302,24 @@ func TestResponsesCall(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		u, ok := ResponsesCall([]byte(item))
+		calls := ResponsesItemCalls([]byte(`{"item":` + item + `}`))
+		ok := len(calls) == 1
 		if ok != ResponsesScannedCall(typ) || ok != (len(units) == 1) {
 			t.Errorf("%q: read alone %v, in a body %d, scanned %v", typ, ok, len(units), ResponsesScannedCall(typ))
 			continue
 		}
-		if ok && (u.Text != units[0].Text || u.ToolName != units[0].ToolName || u.ToolCallID != units[0].ToolCallID || u.Kind != units[0].Kind) {
-			t.Errorf("%q: alone %+v, in a body %+v", typ, u.Segment, units[0].Segment)
+		if !ok {
+			continue
+		}
+		if u := calls[0]; u.Text != units[0].Text || u.ToolName != units[0].ToolName || u.ToolCallID != units[0].ToolCallID || u.Kind != units[0].Kind || u.ItemID != "i" {
+			t.Errorf("%q: alone %+v, in a body %+v", typ, u, units[0].Segment)
 		}
 	}
 	for _, bad := range []string{"", "null", "[]", `"function_call"`, `{"type":1}`, `{"type":"shell_call"`} {
-		if _, ok := ResponsesCall([]byte(bad)); ok {
-			t.Errorf("%s read as a call", bad)
+		for _, event := range []string{bad, `{"item":` + bad + `}`} {
+			if len(ResponsesItemCalls([]byte(event))) > 0 {
+				t.Errorf("%s read as a call", event)
+			}
 		}
 	}
 }

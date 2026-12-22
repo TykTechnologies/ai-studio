@@ -22,19 +22,46 @@ const FormatOpenAIResponses = "openai_responses"
 //     tool_use, server_tool_use and mcp_tool_use blocks;
 //   - Google AI / Vertex: candidates[].content.parts[].functionCall;
 //   - Bedrock Converse: output.message.content[].toolUse;
-//   - OpenAI Responses: output[] tool call items (ResponsesCall).
+//   - OpenAI Responses: output[] tool call items (ResponsesItemCalls).
 //
-// An object that repeats a key is read, not refused (parseResponseTree).
+// An object that repeats a key is read, not refused (parseResponseTree); a
+// call that reads differently by the first copy is returned both ways, the
+// second after all others.
 // A body that is not a JSON object is ErrUnrecognisedBody; a format with no
 // tool calls (or one this package does not know) returns none.
 func ResponseToolCalls(format string, body []byte) ([]Unit, error) {
-	root, err := parseResponseTree(body)
+	root, repeating, err := parseResponseTree(body)
 	if err != nil {
 		return nil, err
 	}
 	if root.kind != nodeObject {
 		return nil, fmt.Errorf("%w: not a JSON object", ErrUnrecognisedBody)
 	}
+	var calls []Unit
+	seen := map[callKey]bool{}
+	err = eachReading(repeating, func() error {
+		units, err := responseToolCalls(format, body, root)
+		for i := range units {
+			if k := keyOf(&units[i]); !seen[k] {
+				seen[k] = true
+				units[i].Index = len(calls)
+				calls = append(calls, units[i])
+			}
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return calls, nil
+}
+
+// callKey is what tells two readings of a tool call apart (eachReading).
+type callKey struct{ path, id, name, text string }
+
+func keyOf(u *Unit) callKey { return callKey{u.Path, u.ToolCallID, u.ToolName, u.Text} }
+
+func responseToolCalls(format string, body []byte, root *node) ([]Unit, error) {
 	x := newExtraction(body)
 	x.opts.ToolCalls = true
 	x.enter(0)
@@ -122,24 +149,38 @@ func ResponsesScannedCall(typ string) bool {
 	return ResponsesCallType(typ) && !responsesVendorCalls[typ]
 }
 
-// ResponsesCall is the tool call in one item of a Responses output, as
-// ResponseToolCalls reads it from the whole body; ok is false for an item
-// that is not a scanned call (ResponsesScannedCall).
-func ResponsesCall(item []byte) (u Unit, ok bool) {
-	root, err := parseResponseTree(item)
+// ResponsesItemCall is a tool call read from an item of a Responses output.
+type ResponsesItemCall struct {
+	Unit
+	// ItemID is the item's own id, by which a stream's events name it.
+	ItemID string
+}
+
+// ResponsesItemCalls returns the tool call in the output item of a streamed
+// Responses event, as ResponseToolCalls reads it from the whole body: none
+// for an item that is not a scanned call (ResponsesScannedCall), two when a
+// repeated key makes it read differently by its first copy.
+func ResponsesItemCalls(event []byte) []ResponsesItemCall {
+	root, repeating, err := parseResponseTree(event)
 	if err != nil {
-		return Unit{}, false
+		return nil
 	}
-	x := newExtraction(item)
-	x.opts.ToolCalls = true
-	x.enter(0)
-	x.responsesOutputCall(root, "")
-	x.finish()
-	units := x.result()
-	if len(units) == 0 {
-		return Unit{}, false
-	}
-	return units[0], true
+	var calls []ResponsesItemCall
+	_ = eachReading(repeating, func() error { // the reading returns no error
+		x := newExtraction(event)
+		x.opts.ToolCalls = true
+		x.enter(0)
+		item := root.get("item")
+		x.responsesOutputCall(item, "/item")
+		x.finish()
+		for _, u := range x.result() {
+			if len(calls) == 0 || keyOf(&u) != keyOf(&calls[0].Unit) {
+				calls = append(calls, ResponsesItemCall{Unit: u, ItemID: x.str(item.get("id"))})
+			}
+		}
+		return nil
+	})
+	return calls
 }
 
 // responsesOutputCall adds the tool call in an item of a Responses output,

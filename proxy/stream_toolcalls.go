@@ -105,10 +105,15 @@ func (h *toolCallHold) observe(ev streamEvent) (release []byte, ready bool) {
 		if op.name != "" {
 			c.name = op.name
 		}
-		if op.whole {
+		switch {
+		case op.whole && op.args == "{}" && c.args.Len() > 0:
+			// Completed without arguments: those that came in deltas count.
+		case op.whole:
 			c.args.Reset()
+			fallthrough
+		default:
+			c.args.WriteString(op.args)
 		}
-		c.args.WriteString(op.args)
 		if c.args.Len() > maxHeldCallBytes {
 			h.overflow = "size"
 		}
@@ -182,9 +187,7 @@ func (d streamDialect) callOps(ev streamEvent) (ops []callOp, closeAll bool) {
 		at := string(m["output_index"])
 		switch typ {
 		case "response.output_item.added", "response.output_item.done":
-			if op, ok := responsesCallOp(m["item"], typ == "response.output_item.done"); ok {
-				ops = append(ops, responsesKeyed(op, at))
-			}
+			ops = append(ops, responsesCallOps(ev.data, typ == "response.output_item.done", at)...)
 		case "response.completed", "response.incomplete", "response.failed":
 			return ops, true
 		default:
@@ -331,27 +334,25 @@ func responsesKeyed(op callOp, at string) callOp {
 	return op
 }
 
-// responsesCallOp reads the tool call in an output item that opens or, when
-// done, completes it; ok is false when the item is not a call the guardrails
-// read. A completed item is a whole call, held even when nothing opened it.
-func responsesCallOp(item json.RawMessage, done bool) (op callOp, ok bool) {
-	var it struct {
-		ID   string `json:"id"`
-		Type string `json:"type"`
+// responsesCallOps reads the tool call in the output item an event opens or,
+// when done, completes; none when the item is not a call the guardrails read.
+// A completed item is a whole call, held even when nothing opened it. One that
+// repeats a key may read as two calls (segments.ResponsesItemCalls): the
+// second is held as a call of its own.
+func responsesCallOps(event []byte, done bool, at string) (ops []callOp) {
+	for i, c := range segments.ResponsesItemCalls(event) {
+		op := callOp{key: c.ItemID, id: c.ToolCallID, name: c.ToolName, args: c.Text, start: true, whole: done, stop: done}
+		if !done && op.args == "{}" {
+			op.args = "" // no arguments yet: they follow in deltas or in the completed item
+		}
+		if i == 0 {
+			ops = append(ops, responsesKeyed(op, at))
+			continue
+		}
+		op.key, op.stop = "first copy "+firstNonEmpty(at, c.ItemID), true
+		ops = append(ops, op)
 	}
-	_ = json.Unmarshal(item, &it)
-	if !segments.ResponsesScannedCall(it.Type) {
-		return callOp{}, false
-	}
-	u, ok := segments.ResponsesCall(item)
-	if !ok {
-		return callOp{}, false
-	}
-	op = callOp{key: it.ID, id: u.ToolCallID, name: u.ToolName, args: u.Text, start: true, whole: done, stop: done}
-	if !done && op.args == "{}" {
-		op.args = "" // no arguments yet: they follow in deltas or in the completed item
-	}
-	return op, true
+	return ops
 }
 
 // bedrockCallOps reads a Converse stream event (named by its event type):

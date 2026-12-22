@@ -36,19 +36,25 @@ type node struct {
 	// goroutine at a time.
 	str     string
 	decoded bool
+	// first makes get return the first copy of a repeated key, not the last.
+	first bool
 }
 
-// get returns the object member named key, or nil.
+// get returns the object member named key, or nil. Only a response's tree can
+// repeat a key (parseResponseTree); its last copy counts, unless n.first.
 func (n *node) get(key string) *node {
 	if n == nil || n.kind != nodeObject {
 		return nil
 	}
+	var v *node
 	for i, k := range n.keys {
 		if k == key {
-			return n.vals[i]
+			if v = n.vals[i]; n.first {
+				break
+			}
 		}
 	}
-	return nil
+	return v
 }
 
 // elems returns the elements of an array node, or nil for anything else.
@@ -73,10 +79,25 @@ func parseTree(body []byte) (*node, error) {
 }
 
 // parseResponseTree is parseTree for a model's response, where a repeated
-// key is no error: refusing the body would leave its tool calls unread, and
-// a call's arguments are read as sent, with every copy of a key.
-func parseResponseTree(body []byte) (*node, error) {
-	return (&treeParser{b: body, repeats: true}).parse()
+// key is no error: refusing the body would leave its tool calls unread. It
+// also returns the objects that repeat a key (eachReading).
+func parseResponseTree(body []byte) (root *node, repeating []*node, err error) {
+	p := &treeParser{b: body, repeats: true}
+	root, err = p.parse()
+	return root, p.repeating, err
+}
+
+// eachReading calls read once, or twice when objects repeat a key: a JSON
+// parser keeps the last copy (JavaScript, Python, Go) or the first, so a
+// call is read as either client would see it.
+func eachReading(repeating []*node, read func() error) error {
+	if err := read(); err != nil || len(repeating) == 0 {
+		return err
+	}
+	for _, n := range repeating {
+		n.first = true
+	}
+	return read()
 }
 
 func (p *treeParser) parse() (*node, error) {
@@ -94,8 +115,10 @@ type treeParser struct {
 	i int
 	// at is the path to the value being parsed, for errors.
 	at []pathToken
-	// repeats accepts an object that repeats a key.
-	repeats bool
+	// repeats accepts an object that repeats a key, and lists it in
+	// repeating.
+	repeats   bool
+	repeating []*node
 }
 
 // pathToken is an object key (isKey) or an array index.
@@ -175,12 +198,17 @@ func (p *treeParser) object() (*node, error) {
 	p.i++
 	p.ws()
 	var seen map[string]struct{}
+	repeats := false
 	for p.b[p.i] != '}' {
 		ks := p.i
 		p.skipString()
 		key := decodeString(p.b[ks:p.i])
-		if !p.repeats && n.has(key, &seen) {
-			return nil, fmt.Errorf("%w: repeated key%s at %s", ErrDuplicateKey, keyName(key), maskPath(p.pointer()))
+		if !repeats && n.has(key, &seen) {
+			if repeats = p.repeats; repeats {
+				p.repeating = append(p.repeating, n)
+			} else {
+				return nil, fmt.Errorf("%w: repeated key%s at %s", ErrDuplicateKey, keyName(key), maskPath(p.pointer()))
+			}
 		}
 		p.ws()
 		p.i++ // ':'

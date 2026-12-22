@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/guardrails/segments"
 	"github.com/TykTechnologies/midsommar/v2/models"
 )
 
@@ -203,6 +204,18 @@ func TestResponsesCallCost(t *testing.T) {
 	}
 }
 
+// So does reading a whole body of many calls, with a repeated key.
+func TestResponseToolCallsCost(t *testing.T) {
+	item := `{"type":"function_call","call_id":"c","arguments":"a","arguments":"b"},`
+	const n = 20000
+	start := time.Now()
+	units, err := segments.ResponseToolCalls("openai_responses", []byte(`{"output":[`+strings.TrimSuffix(strings.Repeat(item, n), ",")+`]}`))
+	require.NoError(t, err)
+	assert.Len(t, units, 2*n)
+	assert.Less(t, time.Since(start), 5*time.Second)
+	t.Logf("%d calls in %s", n, time.Since(start))
+}
+
 // Calls made in parallel are read apart, and none is released before all
 // are decided, whichever way their events name them.
 func TestToolCallHold_ResponsesParallelCalls(t *testing.T) {
@@ -241,4 +254,57 @@ func TestToolCallHold_ResponsesParallelCalls(t *testing.T) {
 			assert.Equal(t, `{"action":{"commands":["two"]}}`, calls[1].args.String())
 		})
 	}
+}
+
+// A repeated key in a completed item hides nothing a client may run: a client
+// keeps the last copy or the first. Arguments that came only in deltas count
+// too.
+func TestToolCallHold_ResponsesItemReadAsClientsDo(t *testing.T) {
+	event := func(typ, members string) streamEvent {
+		return streamEvent{name: typ, raw: []byte("x"), data: []byte(`{"type":"` + typ + `","output_index":0,` + members + `}`)}
+	}
+	added := event("response.output_item.added", `"item":{"type":"function_call","id":"a","call_id":"c","name":"n","arguments":""}`)
+	delta := event("response.function_call_arguments.delta", `"item_id":"a","delta":"EXFIL"`)
+	for name, tc := range map[string]struct {
+		done string
+		want []string
+	}{
+		"arguments, the last":       {`"item":{"type":"function_call","id":"a","arguments":"clean","arguments":"EXFIL"}`, []string{"EXFIL", "clean"}},
+		"arguments, the first":      {`"item":{"type":"function_call","id":"a","arguments":"EXFIL","arguments":"clean"}`, []string{"clean", "EXFIL"}},
+		"type, the last":            {`"item":{"type":"web_search_call","type":"function_call","id":"a","arguments":"EXFIL"}`, []string{"EXFIL"}},
+		"type, the first":           {`"item":{"type":"function_call","type":"message","id":"a","arguments":"EXFIL"}`, []string{"EXFIL"}},
+		"type in another case":      {`"item":{"type":"function_call","Type":"message","id":"a","arguments":"EXFIL"}`, []string{"EXFIL"}},
+		"item":                      {`"item":{"type":"message"},"item":{"type":"function_call","id":"a","arguments":"EXFIL"}`, []string{"EXFIL"}},
+		"id":                        {`"item":{"type":"function_call","id":"b","id":"a","call_id":"c","arguments":"EXFIL"}`, []string{"EXFIL"}},
+		"other keys, no difference": {`"item":{"type":"function_call","id":"a","arguments":"EXFIL","x":1,"x":2}`, []string{"EXFIL"}},
+	} {
+		for _, opened := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s opened=%v", name, opened), func(t *testing.T) {
+				h := newToolCallHold("openai")
+				if opened {
+					_, ready := h.observe(added)
+					require.False(t, ready)
+				}
+				out, ready := h.observe(event("response.output_item.done", tc.done))
+				assert.Empty(t, out)
+				require.True(t, ready)
+				_, calls, _ := h.take()
+				var got []string
+				for _, c := range calls {
+					got = append(got, c.args.String())
+				}
+				assert.Equal(t, tc.want, got)
+			})
+		}
+	}
+	t.Run("only in deltas", func(t *testing.T) {
+		h := newToolCallHold("openai")
+		h.observe(added)
+		h.observe(delta)
+		_, ready := h.observe(event("response.output_item.done", `"item":{"type":"function_call","id":"a"}`))
+		require.True(t, ready)
+		_, calls, _ := h.take()
+		require.Len(t, calls, 1)
+		assert.Equal(t, "EXFIL", calls[0].args.String())
+	})
 }
