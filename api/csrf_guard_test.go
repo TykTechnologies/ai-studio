@@ -1,15 +1,23 @@
 package api
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/csrf"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services"
 )
 
 // The CSRF middleware is disabled wholesale under TestMode, so nothing in the
@@ -466,4 +474,81 @@ func TestCSRFGuard_SignInOAuthEndpointsAreExempt(t *testing.T) {
 			assert.Equal(t, want, w.Code, "%s, cookies %t", path, withCookies)
 		}
 	}
+}
+
+// Both sides on Studio's own router with the guard on: a coding agent's calls
+// need no CSRF token, and the user's approval, which the session cookie
+// authenticates, is refused without one.
+func TestCSRFGuard_SignInPassesAndApprovalIsGuarded(t *testing.T) {
+	withDeviceGrant(t, true)
+	db := apitest.SetupTestDB(t)
+	require.NoError(t, models.EnsureSignInClients(db))
+	service := apitest.SetupTestService(db)
+	cfg := apitest.SetupTestAuthConfig(db, service)
+	cfg.TestMode = false // the guard and the session check are off with it
+	authService := apitest.SetupTestAuthService(db, service)
+	authService.Config.TestMode = false
+	frontend := fstest.MapFS{"index.html": {Data: []byte("<html></html>")}, "static/x.js": {}, "logos/logo.png": {}}
+	router := NewAPI(service, true, authService, cfg, nil, frontend, nil).router
+
+	const password = "Aa1!aa-long-password"
+	hash, err := models.HashPassword(password)
+	require.NoError(t, err)
+	user := &models.User{Email: "approver@example.com", Name: "Approver", Password: hash, EmailVerified: true, ShowPortal: true}
+	require.NoError(t, user.Create(db))
+	cred := &models.Credential{Secret: "approver-secret", Active: true}
+	require.NoError(t, db.Create(cred).Error)
+	app := &models.App{Name: "Approver App", UserID: user.ID, CredentialID: cred.ID, IsActive: true}
+	require.NoError(t, db.Create(app).Error)
+
+	jar := map[string]*http.Cookie{}
+	send := func(method, path, contentType, body, csrfToken string, cookies bool) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", contentType)
+		if csrfToken != "" {
+			req.Header.Set("X-CSRF-Token", csrfToken)
+		}
+		if cookies {
+			for _, c := range jar {
+				req.AddCookie(c)
+			}
+		}
+		router.ServeHTTP(w, req)
+		if cookies {
+			for _, c := range w.Result().Cookies() {
+				jar[c.Name] = c
+			}
+		}
+		return w
+	}
+	const form, asJSON = "application/x-www-form-urlencoded", "application/json"
+	token := send("GET", "/csrf-token", asJSON, "", "", true).Header().Get("X-CSRF-Token")
+	require.NotEmpty(t, token)
+	w := send("POST", "/auth/login", asJSON, `{"data":{"type":"login","attributes":{"email":"approver@example.com","password":"`+password+`"}}}`, token, true)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	// The agent: no cookie, no CSRF token.
+	w = send("POST", "/x/claude-code/oauth/device_authorization", form, "surface=claude_code", "", false)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var start DeviceAuthorizationResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &start))
+
+	// The user's browser: signed in, but the approval needs the token too.
+	approval := fmt.Sprintf(`{"user_code":%q,"decision":"approve","app_id":%d}`, start.UserCode, app.ID)
+	w = send("POST", "/auth/device_decision", asJSON, approval, "", true)
+	assert.Equal(t, http.StatusForbidden, w.Code, "an approval without a CSRF token: %s", w.Body.String())
+	var row models.DeviceAuthorization
+	require.NoError(t, db.First(&row).Error)
+	assert.Equal(t, models.DeviceAuthPending, row.Status, "nothing was approved")
+	w = send("POST", "/auth/device_decision", asJSON, approval, token, true)
+	require.Equal(t, http.StatusNoContent, w.Code, "with it: %s", w.Body.String())
+
+	w = send("POST", "/x/claude-code/oauth/token", form,
+		url.Values{"grant_type": {services.DeviceCodeGrantType}, "device_code": {start.DeviceCode}}.Encode(), "", false)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var tok AccessTokenResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &tok))
+	w = send("POST", "/x/claude-code/oauth/revoke", form, url.Values{"token": {tok.AccessToken}}.Encode(), "", false)
+	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
 }
