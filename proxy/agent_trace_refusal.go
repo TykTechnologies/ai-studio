@@ -155,9 +155,11 @@ func noteLoopbackRefusal(ctx context.Context, h http.Header) {
 // RefuseIdentity records an identity refusal of a plugin endpoint request
 // (captureIdentityRefusal). tracingOff is whether the App the credential
 // belongs to switched agent tracing off, or could not be read: nothing is
-// recorded then.
+// recorded then. Nor is a token that did not validate, or a refusal without
+// an App other than a verified subject's with no user.
 func (c PluginEndpointCapture) RefuseIdentity(ie *authidentity.Error, appID uint, id *authidentity.IdentityContext, tracingOff bool) {
-	if c.rec == nil {
+	if c.rec == nil || ie.Code == authidentity.ErrInvalidToken ||
+		(appID == 0 && ie.Code != authidentity.ErrSubjectNotProvisioned) {
 		return
 	}
 	if tracingOff {

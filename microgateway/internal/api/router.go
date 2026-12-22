@@ -17,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/overload"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/microgateway/plugins"
+	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
 	"github.com/TykTechnologies/midsommar/v2/pkg/aigateway"
@@ -96,8 +97,13 @@ func appTracingOff(raw []byte) bool {
 
 // endpointTracingOff reports whether a plugin endpoint request refused for
 // its identity must not be recorded: its App switched agent tracing off, or
-// cannot be read. It reads the App on a refusal only, while tracing is on.
+// cannot be read. It reads the App on a refusal only, while tracing is on. A
+// refusal without an App has no setting (PluginEndpointCapture.RefuseIdentity
+// decides whether it is recorded).
 func endpointTracingOff(config *RouterConfig, appID uint) bool {
+	if appID == 0 {
+		return false
+	}
 	if config.Services == nil || config.Services.Management == nil {
 		return true
 	}
@@ -659,6 +665,12 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 						}
 						if ch := ie.Challenge(); ch != "" {
 							c.Header("WWW-Authenticate", ch)
+						}
+						capture.RefuseIdentity(ie, res.AppID, res.Identity, capture.Active() && endpointTracingOff(config, res.AppID))
+						// A refused JWT-SVID has a token refusal's reason
+						// too, and counts as one.
+						if res.Reason != "" {
+							metrics.RecordTokenAuthRefusal(c.Request.Context(), string(res.Reason), res.IssuerSlug)
 						}
 						c.JSON(ie.Status(), gin.H{"error": ie.Code})
 						return
