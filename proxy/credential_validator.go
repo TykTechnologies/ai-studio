@@ -1007,9 +1007,19 @@ func apiKeyTargetDenied(t gatewayTarget) *apiKeyDenial {
 	return &apiKeyDenial{status: http.StatusForbidden, message: targetDeniedMessage(t)}
 }
 
+// errEmptyCredential is the answer for a request that presents no secret.
+var errEmptyCredential = errors.New("empty credential")
+
 // credentialBySecret looks up the credential for secret, passing ctx (the
 // request's) when the service takes it (services.CredentialBySecretContext).
+// A bearer header with no token names no credential, so it is refused without
+// a lookup, which on a Microgateway asks the control plane. It arrives as ""
+// or, with the header's trailing space trimmed, as the word Bearer itself.
+// Claude Code sends several when its key helper fails.
 func (cv *CredentialValidator) credentialBySecret(ctx context.Context, secret string) (*models.Credential, error) {
+	if s := strings.TrimSpace(secret); s == "" || strings.EqualFold(s, "Bearer") {
+		return nil, errEmptyCredential
+	}
 	if s, ok := cv.service.(services.CredentialBySecretContext); ok {
 		return s.GetCredentialBySecretContext(ctx, secret)
 	}
