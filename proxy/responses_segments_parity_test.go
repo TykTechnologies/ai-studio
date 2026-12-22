@@ -54,7 +54,7 @@ func TestResponsesSegmenterSeesWhatTheExtractorScreens(t *testing.T) {
 		map[string]any{"type": "custom_tool_call", "name": "p", "call_id": "c2", "input": "MARK-custom-input"},
 		map[string]any{"type": "custom_tool_call_output", "call_id": "c2", "output": []any{map[string]any{"type": "input_text", "text": "MARK-custom-output"}}},
 	}
-	items = append(items, map[string]any{"type": "tool_search_call", "call_id": "c3", "arguments": map[string]any{"query": "MARK-search", "limit": 5, "more": []any{"MARK-search-deep"}}})
+	items = append(items, map[string]any{"type": "tool_search_call", "call_id": "c3", "arguments": map[string]any{"MARK-key": "MARK-search", "type": "MARK-search-type", "more": []any{"MARK-search-deep"}}})
 	for _, typ := range types {
 		item := map[string]any{"type": typ, "id": typ + "_1"}
 		for i, f := range responsesItemTextFields[typ] {

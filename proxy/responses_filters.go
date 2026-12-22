@@ -20,12 +20,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
-	"slices"
 	"sort"
 	"strings"
 
+	"github.com/TykTechnologies/midsommar/v2/guardrails/segments"
+	"github.com/TykTechnologies/midsommar/v2/pkg/nativeapi"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestformat"
 	"github.com/TykTechnologies/midsommar/v2/scripting"
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/llms"
@@ -46,6 +46,9 @@ type responsesSlot struct {
 	tool scripting.MessageTool
 	// owner is the object holding the text, for an item's text fields.
 	owner map[string]any
+	// json: text is the JSON of a value that is not a string, and a rewrite
+	// must be JSON too.
+	json bool
 }
 
 // responsesTextPartTypes are the content part types whose "text" is prompt
@@ -197,14 +200,24 @@ func responsesItemSlots(item map[string]any, names map[string]string) ([]respons
 			return nil, fmt.Errorf("%s must be a string", field)
 		}
 	case typ == "tool_search_call":
-		// The model's search for deferred tools; the client that runs it
-		// defines the arguments, an object.
-		id, _ := item["call_id"].(string)
-		slots := responsesStringSlots(item["arguments"], func(v any) { item["arguments"] = v })
-		for i := range slots {
-			slots[i].tool = scripting.MessageTool{Name: "tool_search", CallID: id, Call: true}
+		// The model's search for deferred tools. Its arguments are JSON of
+		// the client's own design, so they are screened as JSON, keys too.
+		args, ok := item["arguments"]
+		if !ok || args == nil {
+			return nil, nil
 		}
-		return slots, nil
+		id, _ := item["call_id"].(string)
+		slot := responsesSlot{role: llms.ChatMessageTypeAI, tool: scripting.MessageTool{Name: "tool_search", CallID: id, Call: true}}
+		if text, ok := args.(string); ok {
+			slot.text, slot.set = text, func(s string) { item["arguments"] = s }
+			return []responsesSlot{slot}, nil
+		}
+		text, err := segments.EncodeJSON(args)
+		if err != nil {
+			return nil, fmt.Errorf("arguments: %w", err)
+		}
+		slot.text, slot.json, slot.set = text, true, func(s string) { item["arguments"] = json.RawMessage(s) }
+		return []responsesSlot{slot}, nil
 	}
 	fields, known := responsesItemTextFields[typ]
 	if !known {
@@ -236,25 +249,6 @@ func responsesItemSlots(item map[string]any, names map[string]string) ([]respons
 		slots = append(slots, s...)
 	}
 	return slots, nil
-}
-
-// responsesStringSlots lists every string in v, in key order, as the model's
-// own text. set replaces v.
-func responsesStringSlots(v any, set func(any)) []responsesSlot {
-	var slots []responsesSlot
-	switch v := v.(type) {
-	case string:
-		return []responsesSlot{{role: llms.ChatMessageTypeAI, text: v, set: func(s string) { set(s) }}}
-	case []any:
-		for i, el := range v {
-			slots = append(slots, responsesStringSlots(el, func(n any) { v[i] = n })...)
-		}
-	case map[string]any:
-		for _, k := range slices.Sorted(maps.Keys(v)) {
-			slots = append(slots, responsesStringSlots(v[k], func(n any) { v[k] = n })...)
-		}
-	}
-	return slots
 }
 
 // responsesCall names a tool call item's tool and id (idField: call_id for
@@ -540,6 +534,12 @@ func (r *OpenAIResponsesMessageReconstructor) Reconstruct(messages []map[string]
 			return nil, fmt.Errorf("message %d has no text content", i)
 		}
 		if content != slots[i].text {
+			if slots[i].json {
+				// A key redacted into another key's name would lose a value.
+				if err := nativeapi.CheckJSONKeys([]byte(content)); err != nil {
+					return nil, fmt.Errorf("a filter's rewrite of message %d can't be written back as JSON: %w", i, err)
+				}
+			}
 			slots[i].set(content)
 		}
 	}
