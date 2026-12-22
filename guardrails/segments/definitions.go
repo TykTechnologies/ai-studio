@@ -146,27 +146,34 @@ func GenericResponses(body []byte) ([]Unit, error) {
 }
 
 func (x *extraction) responsesDefinitions(root *node) error {
-	if err := x.strict(root, "", "tools"); err != nil {
+	if err := x.strict(root, "", "input", "tools"); err != nil {
 		return err
 	}
-	x.responsesTools(root.get("tools"), "/tools")
+	if err := x.responsesTools(root.get("tools"), "/tools"); err != nil {
+		return err
+	}
 	for i, item := range root.get("input").elems() {
+		path := pointerIndex("/input", i)
+		if err := x.strict(item, path, "type", "tools"); err != nil {
+			return err
+		}
 		if x.str(item.get("type")) != responsesAdditionalTools {
 			continue
 		}
-		path := pointerIndex("/input", i)
-		if err := x.strict(item, path, "tools"); err != nil {
+		if err := x.responsesTools(item.get("tools"), pointer(path, "tools")); err != nil {
 			return err
 		}
-		x.responsesTools(item.get("tools"), pointer(path, "tools"))
 	}
 	return nil
 }
 
 // responsesTools opens units for the function, custom and namespace tools of
 // the array tools at path.
-func (x *extraction) responsesTools(tools *node, path string) {
+func (x *extraction) responsesTools(tools *node, path string) error {
 	for i, t := range tools.elems() {
+		if err := x.strict(t, pointerIndex(path, i), "type"); err != nil {
+			return err
+		}
 		switch x.str(t.get("type")) {
 		case "function", "custom":
 			x.definition(t, path, i, x.str(t.get("name")))
@@ -179,6 +186,7 @@ func (x *extraction) responsesTools(tools *node, path string) {
 			x.omit[t] = true
 		}
 	}
+	return nil
 }
 
 // toolNamespace is the type of a Responses tool that holds other tools.

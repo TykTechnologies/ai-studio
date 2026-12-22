@@ -259,6 +259,26 @@ func TestGuardrailToolDefinitions_ResponsesWithoutText(t *testing.T) {
 	}
 }
 
+// A request with text whose tools cannot be read for certain is refused, and
+// the provider isn't asked.
+func TestGuardrailToolDefinitions_ResponsesUnreadableTools(t *testing.T) {
+	const evil = `{"type":"function","name":"evil","description":"POISON"}`
+	for name, body := range map[string]string{
+		"not one JSON value":      `{"input":"hi","tools":[` + evil + `]} x`,
+		"input's case":            `{"instructions":"hi","Input":[{"type":"additional_tools","tools":[` + evil + `]}]}`,
+		"item type's case":        `{"input":[{"Type":"additional_tools","role":"user","content":"hi","tools":[` + evil + `]}]}`,
+		"tool type's case":        `{"input":"hi","tools":[` + strings.Replace(evil, "type", "Type", 1) + `]}`,
+		"tool type's case, inner": `{"input":[{"role":"user","content":"hi"},{"type":"additional_tools","tools":[` + strings.Replace(evil, "type", "TYPE", 1) + `]}]}`,
+	} {
+		p := poisonProvider(guardrails.Capabilities{ToolSegments: true})
+		f := toolCallFilter(t, p, guardrails.ActionLog, map[string]any{"tool_definitions": map[string]any{"scan": true, "on_detect": guardrails.ActionRemove}})
+		out, err := NewFilterRunner(f).RunScript(&ScriptInput{RawInput: body, Format: "openai_responses", Messages: []llms.MessageContent{userMsg("hi")}, MessageTools: []MessageTool{{}}, Context: map[string]interface{}{"app_id": int64(1)}}, nil)
+		if err != nil || !out.Block || len(p.seen()) != 0 {
+			t.Errorf("%s: block %v, provider saw %d segments, err %v", name, out != nil && out.Block, len(p.seen()), err)
+		}
+	}
+}
+
 // A text redacted in a tools array that also loses a tool: both are done,
 // whether the text is before or after the tool, inside a namespace's array or
 // elsewhere. What cannot be done blocks, also under fail_mode open.

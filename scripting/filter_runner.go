@@ -1172,9 +1172,10 @@ func buildSegments(input *ScriptInput, cfg guardrails.Config) selection {
 	}
 	if cfg.ScansToolDefinitions() && strings.EqualFold(input.Format, segments.FormatOpenAIResponses) {
 		// The Responses extractor lists no tools; they are read from the
-		// body, and a removal is written into it.
+		// body, and a removal is written into it. A body they cannot be
+		// read from is refused, as they would go unscanned.
 		units, err := segments.ResponsesToolDefinitions([]byte(input.RawInput))
-		if errors.Is(err, segments.ErrDuplicateKey) {
+		if err != nil {
 			return selection{refuse: err}
 		}
 		for _, u := range units {
