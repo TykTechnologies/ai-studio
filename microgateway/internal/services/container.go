@@ -60,6 +60,9 @@ type ServiceContainer struct {
 	// control stream, never on the edge's event bus: the request carries
 	// the user's token, and gateway plugins subscribe to the bus.
 	UserProvision func(tokenauth.UserProvisionRequest)
+	// TokenUsers has the control plane give a user the groups of a token
+	// (TAS-84 znqr.312); nil off an edge.
+	TokenUsers TokenUserSyncer
 	// AccessTokens asks the control plane about MCP OAuth access tokens
 	// minted after the edge's last snapshot (C-H1); nil off an edge.
 	AccessTokens AccessTokenResolver

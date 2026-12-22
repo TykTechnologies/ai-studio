@@ -439,7 +439,17 @@ func (u *Users) CountActive(db *gorm.DB) (int64, error) {
 	return count, err
 }
 
+// UpdateGroupMemberships sets the user's groups at an SSO login. Tokens
+// issued before it no longer change them (UserTokenGroups).
 func (u *User) UpdateGroupMemberships(db *gorm.DB, groupIDs ...string) error {
+	if err := clearUserTokenGroups(db, u.ID); err != nil {
+		return fmt.Errorf("failed to update user group memberships: %w", err)
+	}
+	return u.SetGroupMemberships(db, groupIDs...)
+}
+
+// SetGroupMemberships replaces the user's groups.
+func (u *User) SetGroupMemberships(db *gorm.DB, groupIDs ...string) error {
 	if u.IsServiceAccount() && len(groupIDs) > 0 {
 		return ErrServiceAccountTeams
 	}

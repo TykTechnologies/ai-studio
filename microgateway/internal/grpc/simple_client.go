@@ -541,6 +541,9 @@ type UserLinksSink interface {
 	ApplyUserLinksFrom(set, withEntitlements bool, links []*pb.TokenUserLink) error
 	// UserLinksHash is the hash of the links held, "" when none were sent.
 	UserLinksHash() string
+	// UserGroupsHash is the hash of the groups the links carry, "" when no
+	// links were sent.
+	UserGroupsHash() string
 }
 
 // SetTokenBindings makes the edge keep sink's token binding table current:
@@ -723,6 +726,18 @@ func (c *SimpleEdgeClient) ProvisionTokenClient(ctx context.Context, req *pb.Pro
 	req.EdgeId = c.config.HubSpoke.EdgeID
 	req.EdgeNamespace = c.config.HubSpoke.EdgeNamespace
 	return client.ProvisionTokenClient(c.createAuthContext(ctx), req)
+}
+
+// SyncTokenUser has the control plane give a token's user the groups of the
+// token (TAS-84 znqr.312). ctx bounds the call.
+func (c *SimpleEdgeClient) SyncTokenUser(ctx context.Context, req *pb.SyncTokenUserRequest) (*pb.SyncTokenUserResponse, error) {
+	_, client := c.connection()
+	if client == nil {
+		return nil, fmt.Errorf("not connected to control instance")
+	}
+	req.EdgeId = c.config.HubSpoke.EdgeID
+	req.EdgeNamespace = c.config.HubSpoke.EdgeNamespace
+	return client.SyncTokenUser(c.createAuthContext(ctx), req)
 }
 
 // maxHeldReloads bounds the pushes held while no reload handler is set.
@@ -1228,8 +1243,9 @@ func (c *SimpleEdgeClient) handleHeartbeatResponse(resp *pb.HeartbeatResponse) e
 		}
 		// And the token user links (TAS-84 znqr.27).
 		linksDiffer := false
-		if us, ok := sink.(UserLinksSink); ok && resp.UserLinksHash != "" && resp.UserLinksHash != us.UserLinksHash() {
-			linksDiffer = true
+		if us, ok := sink.(UserLinksSink); ok {
+			linksDiffer = (resp.UserLinksHash != "" && resp.UserLinksHash != us.UserLinksHash()) ||
+				(resp.UserGroupsHash != "" && resp.UserGroupsHash != us.UserGroupsHash())
 		}
 		if tableDiffers || agentsDiffer || linksDiffer {
 			log.Info().Str("expected", resp.TokenBindingHash).Str("held", sink.Hash()).Bool("agent_status_differs", agentsDiffer).

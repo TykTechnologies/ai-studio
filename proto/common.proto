@@ -627,6 +627,16 @@ message TokenIssuerConfig {
   // which the hub validates itself). Set only while it is on, so an issuer
   // without it keeps its checksum.
   bool jit_provisioning = 17;
+  // The groups of the issuer's users follow its tokens' groups claim
+  // (identity contract R12, TAS-84 znqr.312): the claim, the Studio group of
+  // each value, and the group of a user with no mapped value (0: none). An
+  // edge compares a token's groups with the ones its user was last given
+  // (TokenUserLink.groups) and has the hub apply newer ones (SyncTokenUser).
+  // Set only with a groups claim, so an issuer without one keeps its
+  // checksum.
+  string groups_claim = 18;
+  map<string, uint32> group_mapping = 19;
+  uint32 default_group_id = 20;
 }
 
 // TokenAuthSettingsConfig is the validation and provisioning settings

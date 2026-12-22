@@ -1015,6 +1015,7 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 								TokenBindingHash: s.tokenBindingHash(edgeConnection.Namespace),
 								AgentStatusHash:  s.agentStatusHash(edgeConnection.Namespace),
 								UserLinksHash:    s.userLinksHash(edgeConnection.Namespace),
+								UserGroupsHash:   s.userGroupsHash(edgeConnection.Namespace),
 							},
 						},
 					}

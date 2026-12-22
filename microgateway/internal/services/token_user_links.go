@@ -3,6 +3,8 @@ package services
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/pkg/delegation"
@@ -34,6 +36,33 @@ type UserLink struct {
 	// HasMemberApp: the user has a project member App this edge may
 	// serve, so a token can act as the user (R12).
 	HasMemberApp bool
+	// Groups is the last token the user's groups followed (znqr.312); nil
+	// when none has. Shared: never modified.
+	Groups *UserGroups
+}
+
+// UserGroups is the last token a user's groups followed (TokenUserGroups):
+// its issuer (0: another sign-in has set the groups since), the groups its
+// claim mapped to, sorted, and when it was issued.
+type UserGroups struct {
+	IssuerID uint32   `json:"issuer_id"`
+	GroupIDs []uint32 `json:"group_ids"`
+	IssuedAt int64    `json:"issued_at"`
+}
+
+func (g *UserGroups) equal(o *UserGroups) bool {
+	if g == nil || o == nil {
+		return g == o
+	}
+	return g.IssuerID == o.IssuerID && g.IssuedAt == o.IssuedAt && slices.Equal(g.GroupIDs, o.GroupIDs)
+}
+
+// userGroups is g as held.
+func userGroups(g *pb.TokenUserGroups) *UserGroups {
+	if g == nil {
+		return nil
+	}
+	return &UserGroups{IssuerID: g.IssuerId, GroupIDs: g.GroupIds, IssuedAt: g.IssuedAt}
 }
 
 // userLinks is the links held, and their hash ("" when none were ever
@@ -43,6 +72,8 @@ type userLinks struct {
 	// entitlements is each linked user's entitlements.
 	entitlements map[uint]*delegation.Entitlements
 	hash         string
+	// groupsHash is the hash of the groups the links carry, "" like hash.
+	groupsHash string
 	// legacy: the control plane sent no entitlements
 	// (TokenBindingTable.entitlements_set false). Its links are the users
 	// with a member App, and no user's entitlements are known.
@@ -62,7 +93,7 @@ func loadUserLinks(db *gorm.DB) (userLinks, error) {
 	legacy := false
 	for _, r := range rows {
 		pbs = append(pbs, &pb.TokenUserLink{IssuerId: r.IssuerID, IssuerKey: r.IssuerKey, Subject: r.Subject, UserId: r.UserID, DefaultProjectId: r.DefaultProjectID,
-			HasMemberApp: r.HasMemberApp, Entitlements: decodeEntitlements(r.Entitlements)})
+			HasMemberApp: r.HasMemberApp, Entitlements: decodeEntitlements(r.Entitlements), Groups: decodeUserGroups(r.Groups)})
 		if !r.EntitlementsSet {
 			legacy = true
 		}
@@ -92,6 +123,28 @@ func encodeEntitlements(e *delegation.Entitlements) string {
 	return string(b)
 }
 
+// decodeUserGroups reads a stored record; one that does not decode is none,
+// so the user's next token is taken to the control plane.
+func decodeUserGroups(s string) *pb.TokenUserGroups {
+	var g UserGroups
+	if s == "" || json.Unmarshal([]byte(s), &g) != nil {
+		return nil
+	}
+	return &pb.TokenUserGroups{IssuerId: g.IssuerID, GroupIds: g.GroupIDs, IssuedAt: g.IssuedAt}
+}
+
+// encodeUserGroups is g as stored.
+func encodeUserGroups(g *UserGroups) string {
+	if g == nil {
+		return ""
+	}
+	b, err := json.Marshal(g)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
 // newUserLinks holds links; legacy: from a control plane that sent no
 // entitlements, whose links are the users with a member App (as it
 // filtered them), hashed as it hashes them.
@@ -101,15 +154,15 @@ func newUserLinks(links []*pb.TokenUserLink, legacy bool) userLinks {
 	ents := make(map[uint]*delegation.Entitlements, len(links))
 	for _, l := range links {
 		m[userLinkKey{l.IssuerId, l.Subject}] = UserLink{IssuerKey: l.IssuerKey, UserID: uint(l.UserId), DefaultProjectID: uint(l.DefaultProjectId),
-			HasMemberApp: l.HasMemberApp || legacy}
+			HasMemberApp: l.HasMemberApp || legacy, Groups: userGroups(l.Groups)}
 		if _, ok := ents[uint(l.UserId)]; !ok && !legacy {
 			ents[uint(l.UserId)] = tokenbinding.Entitlements(l.Entitlements)
 		}
 	}
 	if legacy {
-		return userLinks{links: m, entitlements: ents, hash: tokenbinding.LegacyUserLinksHash(links), legacy: true}
+		return userLinks{links: m, entitlements: ents, hash: tokenbinding.LegacyUserLinksHash(links), groupsHash: tokenbinding.UserGroupsHash(links), legacy: true}
 	}
-	return userLinks{links: m, entitlements: ents, hash: tokenbinding.UserLinksHash(links)}
+	return userLinks{links: m, entitlements: ents, hash: tokenbinding.UserLinksHash(links), groupsHash: tokenbinding.UserGroupsHash(links)}
 }
 
 // ApplyUserLinks holds the token user links sent with a table
@@ -140,23 +193,80 @@ func (s *TokenBindingStore) ApplyUserLinksFrom(set, withEntitlements bool, links
 		if len(next.links) == 0 {
 			return nil
 		}
-		rows := make([]database.TokenUserLink, 0, len(next.links))
-		encoded := make(map[uint]string, len(next.entitlements)) // once per user, not per link
-		for k, l := range next.links {
-			e, ok := encoded[l.UserID]
-			if !ok {
-				e = encodeEntitlements(next.entitlements[l.UserID])
-				encoded[l.UserID] = e
-			}
-			rows = append(rows, database.TokenUserLink{IssuerID: k.issuerID, Subject: k.subject, IssuerKey: l.IssuerKey, UserID: uint32(l.UserID), DefaultProjectID: uint32(l.DefaultProjectID),
-				HasMemberApp: l.HasMemberApp, Entitlements: e, EntitlementsSet: !next.legacy})
-		}
-		return tx.CreateInBatches(rows, 100).Error
+		return tx.CreateInBatches(next.rows(), 100).Error
 	})
 	if err = database.NoteWrite(database.WriteConfiguration, err); err != nil {
 		return fmt.Errorf("store the token user links (they are used, but a restart before the next change loads the previous ones): %w", err)
 	}
 	return nil
+}
+
+// rows is the links as stored.
+func (u userLinks) rows() []database.TokenUserLink {
+	rows := make([]database.TokenUserLink, 0, len(u.links))
+	encoded := make(map[uint]string, len(u.entitlements)) // once per user, not per link
+	for k, l := range u.links {
+		e, ok := encoded[l.UserID]
+		if !ok {
+			e = encodeEntitlements(u.entitlements[l.UserID])
+			encoded[l.UserID] = e
+		}
+		rows = append(rows, database.TokenUserLink{IssuerID: k.issuerID, Subject: k.subject, IssuerKey: l.IssuerKey, UserID: uint32(l.UserID), DefaultProjectID: uint32(l.DefaultProjectID),
+			HasMemberApp: l.HasMemberApp, Entitlements: e, EntitlementsSet: !u.legacy, Groups: encodeUserGroups(l.Groups)})
+	}
+	return rows
+}
+
+// ReplaceUser holds links, every link of one user as the control plane has
+// just read them (SyncTokenUser), in place of those held for that user and
+// for the same subjects. The hashes held stay those of the last message, so
+// the push or the heartbeat that follows brings the whole list. As in
+// ApplyUserLinksFrom, a failed store is returned and the links are used.
+func (s *TokenBindingStore) ReplaceUser(links []*pb.TokenUserLink) error {
+	s.applyMu.Lock()
+	defer s.applyMu.Unlock()
+	next := newUserLinks(links, false)
+	s.mu.Lock()
+	next.legacy = s.users.legacy
+	for k, l := range s.users.links {
+		if _, ok := next.entitlements[l.UserID]; ok {
+			delete(s.users.links, k)
+		}
+	}
+	if s.users.links == nil {
+		s.users.links, s.users.entitlements = map[userLinkKey]UserLink{}, map[uint]*delegation.Entitlements{}
+	}
+	maps.Copy(s.users.links, next.links)
+	maps.Copy(s.users.entitlements, next.entitlements)
+	s.mu.Unlock()
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		for id := range next.entitlements {
+			if err := tx.Where("user_id = ?", id).Delete(&database.TokenUserLink{}).Error; err != nil {
+				return err
+			}
+		}
+		for k := range next.links {
+			if err := tx.Where("issuer_id = ? AND subject = ?", k.issuerID, k.subject).Delete(&database.TokenUserLink{}).Error; err != nil {
+				return err
+			}
+		}
+		if len(next.links) == 0 {
+			return nil
+		}
+		return tx.CreateInBatches(next.rows(), 100).Error
+	})
+	if err = database.NoteWrite(database.WriteConfiguration, err); err != nil {
+		return fmt.Errorf("store a token user's links: %w", err)
+	}
+	return nil
+}
+
+// UserGroupsHash is the hash of the groups the links held carry ("" when no
+// links were ever sent), compared with HeartbeatResponse.user_groups_hash.
+func (s *TokenBindingStore) UserGroupsHash() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.users.groupsHash
 }
 
 // UserLinksHash is the hash of the token user links held ("" when none

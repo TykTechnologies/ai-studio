@@ -1,0 +1,272 @@
+package grpc
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+// groupTokens validates tokens of the form <subject>|<iat>|<group>,...
+// (no iat: 0). Another token gives err, or a bad signature. before runs
+// first, when set.
+type groupTokens struct {
+	err    error
+	before func()
+}
+
+func (g *groupTokens) ValidateUserToken(context.Context, string, uint) (*tokenauth.Result, error) {
+	return nil, errors.New("not the validator of groups")
+}
+
+func (g *groupTokens) ValidateGroupsToken(_ context.Context, token string, issuerID uint) (*tokenauth.Result, error) {
+	if g.before != nil {
+		g.before()
+	}
+	parts := strings.Split(token, "|")
+	if len(parts) != 3 {
+		if g.err != nil {
+			return nil, g.err
+		}
+		return nil, &tokenauth.RefusalError{Reason: tokenauth.ReasonBadSignature}
+	}
+	groups := []any{}
+	for _, v := range strings.Split(parts[2], ",") {
+		groups = append(groups, v)
+	}
+	claims := map[string]any{"groups": groups}
+	if iat, _ := strconv.ParseFloat(parts[1], 64); iat != 0 {
+		claims["iat"] = iat
+	}
+	return &tokenauth.Result{IssuerID: issuerID, ClientID: "cli", Claims: claims, Identity: &authidentity.IdentityContext{
+		Subject: &authidentity.Principal{ID: parts[0], Verification: authidentity.VerificationVerified}, Client: &authidentity.Client{ID: "cli"}}}, nil
+}
+
+type syncFixture struct {
+	server   *ControlServer
+	db       *gorm.DB
+	issuer   *models.TokenIssuer
+	user     *models.User
+	eng, ops uint
+	tokens   *groupTokens
+}
+
+func newSyncFixture(t *testing.T) *syncFixture {
+	t.Helper()
+	server, db := setupTestServer(t, nil)
+	t.Cleanup(server.Stop)
+	issuer := bindingIssuer(t, db)
+	eng, ops := &models.Group{Name: "Eng"}, &models.Group{Name: "Ops"}
+	require.NoError(t, db.Create(eng).Error)
+	require.NoError(t, db.Create(ops).Error)
+	issuer.GroupsClaim, issuer.GroupMapping = "groups", map[string]uint{"eng": eng.ID, "ops": ops.ID}
+	require.NoError(t, db.Save(issuer).Error)
+	f := &syncFixture{server: server, db: db, issuer: issuer, eng: eng.ID, ops: ops.ID, tokens: &groupTokens{}}
+	f.user = linkUser(t, db, issuer, "alice@example.test", "alice")
+	server.SetTokenUserResolver(services.NewService(db), f.tokens)
+	return f
+}
+
+func (f *syncFixture) sync(token string) (*pb.SyncTokenUserResponse, error) {
+	return f.server.SyncTokenUser(tokenCtx(f.server, ""), &pb.SyncTokenUserRequest{EdgeId: "e", IssuerId: uint32(f.issuer.ID), Token: token})
+}
+
+// groups is the user's groups other than Default.
+func (f *syncFixture) groups(t *testing.T) []uint {
+	t.Helper()
+	var ids []uint
+	require.NoError(t, f.db.Table("user_groups").Where("user_id = ? AND group_id IN ?", f.user.ID, []uint{f.eng, f.ops}).Order("group_id").Pluck("group_id", &ids).Error)
+	return ids
+}
+
+func tokenAt(iat int64, groups string) string {
+	return "alice|" + strconv.FormatInt(iat, 10) + "|" + groups
+}
+
+// znqr.312: the user of a token gets the groups the token carries, and the
+// answer has the user's links with the token they followed. An older token
+// changes nothing; one that does not say when it was issued is refused.
+func TestSyncTokenUser(t *testing.T) {
+	f := newSyncFixture(t)
+	now := time.Now().Unix()
+
+	resp, err := f.sync(tokenAt(now-60, "eng,ops"))
+	require.NoError(t, err)
+	require.Equal(t, pb.SyncTokenUserResponse_SYNCED, resp.Status)
+	assert.Equal(t, []uint{f.eng, f.ops}, f.groups(t), "added")
+	require.Len(t, resp.UserLinks, 1)
+	l := resp.UserLinks[0]
+	assert.Equal(t, "alice", l.Subject)
+	assert.NotNil(t, l.Entitlements)
+	require.NotNil(t, l.Groups)
+	assert.Equal(t, []uint32{uint32(f.eng), uint32(f.ops)}, l.Groups.GroupIds)
+	assert.Equal(t, now-60, l.Groups.IssuedAt)
+	assert.EqualValues(t, f.issuer.ID, l.Groups.IssuerId)
+
+	resp, err = f.sync(tokenAt(now-30, "ops"))
+	require.NoError(t, err)
+	assert.Equal(t, pb.SyncTokenUserResponse_SYNCED, resp.Status)
+	assert.Equal(t, []uint{f.ops}, f.groups(t), "removed")
+
+	resp, err = f.sync(tokenAt(now-60, "eng,ops"))
+	require.NoError(t, err)
+	assert.Equal(t, pb.SyncTokenUserResponse_SYNCED, resp.Status)
+	assert.Equal(t, []uint{f.ops}, f.groups(t), "an older token gives nothing back")
+	assert.Equal(t, now-30, resp.UserLinks[0].Groups.IssuedAt)
+
+	for name, token := range map[string]string{
+		"no iat":            tokenAt(0, "eng"),
+		"iat in the future": tokenAt(now+3600, "eng"),
+		"forged":            "forged",
+	} {
+		resp, err = f.sync(token)
+		require.NoError(t, err, name)
+		assert.Equal(t, pb.SyncTokenUserResponse_INVALID_TOKEN, resp.Status, name)
+	}
+	assert.Equal(t, []uint{f.ops}, f.groups(t))
+
+	resp, err = f.sync("bob|" + strconv.FormatInt(now, 10) + "|eng")
+	require.NoError(t, err)
+	assert.Equal(t, pb.SyncTokenUserResponse_REFUSED, resp.Status, "no user is linked, and none is created")
+	require.NoError(t, f.db.Model(f.user).UpdateColumn("disabled", true).Error)
+	resp, err = f.sync(tokenAt(now, "eng"))
+	require.NoError(t, err)
+	assert.Equal(t, pb.SyncTokenUserResponse_REFUSED, resp.Status, "a disabled user")
+	require.NoError(t, f.db.Model(f.user).UpdateColumn("disabled", false).Error)
+
+	// Nor does just-in-time provisioning alone, for which the validator
+	// accepts the token too.
+	for _, jit := range []bool{false, true} {
+		require.NoError(t, f.db.Model(f.issuer).UpdateColumns(map[string]any{"groups_claim": "", "jit_provisioning": jit}).Error)
+		resp, err = f.sync(tokenAt(now, "eng"))
+		require.NoError(t, err)
+		assert.Equal(t, pb.SyncTokenUserResponse_SYNCED, resp.Status)
+		assert.Empty(t, resp.UserLinks, "the issuer no longer decides the groups")
+	}
+	assert.Equal(t, []uint{f.ops}, f.groups(t))
+
+	require.NoError(t, f.db.Model(f.issuer).UpdateColumns(map[string]any{"groups_claim": "groups", "enabled": false}).Error)
+	resp, err = f.sync(tokenAt(now, "eng"))
+	require.NoError(t, err)
+	assert.Equal(t, pb.SyncTokenUserResponse_INVALID_TOKEN, resp.Status, "a disabled issuer")
+}
+
+// A hub that cannot decide answers with an error, so the edge has the
+// client retry: its own faults never refuse a token.
+func TestSyncTokenUser_HubFaultsAreErrors(t *testing.T) {
+	now := time.Now().Unix()
+	closeDB := func(t *testing.T, f *syncFixture) {
+		sqlDB, err := f.db.DB()
+		require.NoError(t, err)
+		require.NoError(t, sqlDB.Close())
+	}
+	t.Run("the database fails before the call", func(t *testing.T) {
+		f := newSyncFixture(t)
+		closeDB(t, f)
+		_, err := f.sync(tokenAt(now, "eng"))
+		assert.Equal(t, codes.Unavailable, status.Code(err), "%v", err)
+	})
+	t.Run("the database fails during the call", func(t *testing.T) {
+		f := newSyncFixture(t)
+		f.tokens.before = func() { closeDB(t, f) }
+		_, err := f.sync(tokenAt(now, "eng"))
+		assert.Equal(t, codes.Unavailable, status.Code(err), "%v", err)
+	})
+	t.Run("the token cannot be checked", func(t *testing.T) {
+		f := newSyncFixture(t)
+		for _, fault := range []error{
+			errors.New("database is gone"),
+			&tokenauth.RefusalError{Reason: tokenauth.ReasonJWKSUnavailable},
+			&tokenauth.RefusalError{Reason: tokenauth.ReasonIssuerUnusable},
+		} {
+			f.tokens.err = fault
+			_, err := f.sync("x")
+			assert.Equal(t, codes.Unavailable, status.Code(err), "%v", fault)
+		}
+		assert.Empty(t, f.groups(t))
+	})
+	t.Run("the namespace reads as unlicensed", func(t *testing.T) {
+		f := newSyncFixture(t)
+		f.server.edgeManagementService = passthroughNamespaces{}
+		f.server.SetEntitlements(newSlotEntitlements(0))
+		_, err := f.server.SyncTokenUser(tokenCtx(f.server, "team-b"), &pb.SyncTokenUserRequest{EdgeId: "e", EdgeNamespace: "team-b", IssuerId: uint32(f.issuer.ID), Token: tokenAt(now, "eng")})
+		assert.Equal(t, codes.FailedPrecondition, status.Code(err), "%v", err)
+	})
+	t.Run("an Enterprise build that does not validate tokens for their groups", func(t *testing.T) {
+		f := newSyncFixture(t)
+		f.server.SetTokenUserResolver(services.NewService(f.db), &fakeUserTokens{})
+		_, err := f.sync(tokenAt(now, "eng"))
+		assert.Equal(t, codes.Unimplemented, status.Code(err), "the edge goes on as before: %v", err)
+		assert.Empty(t, f.groups(t))
+	})
+	t.Run("a hub without token users", func(t *testing.T) {
+		f := newSyncFixture(t)
+		f.server.SetTokenUserResolver(nil, nil)
+		_, err := f.sync(tokenAt(now, "eng"))
+		assert.Equal(t, codes.Unimplemented, status.Code(err), "%v", err)
+	})
+}
+
+// The links carry the token each user's groups followed. A change of it
+// alone changes the groups' hash and not the links' hash, which older edges
+// compare; the links are sent again.
+func TestTokenUserLinksCarryTheGroups(t *testing.T) {
+	f := newSyncFixture(t)
+	now := time.Now().Unix()
+	before, err := tokenUserLinks(f.db, models.DefaultNamespace)
+	require.NoError(t, err)
+	require.Len(t, before, 1)
+	assert.Nil(t, before[0].Groups, "no token has set them")
+	assert.NotEqual(t, "", tokenbinding.UserGroupsHash(nil))
+
+	stream := newFakeEdgeStream()
+	edge := &EdgeInstanceConnection{EdgeID: "e", Namespace: models.DefaultNamespace, Stream: stream}
+	require.NoError(t, f.server.sendTokenBindings(edge, stream, false, nil))
+	links, groups := f.server.userLinksHash(""), f.server.userGroupsHash("")
+
+	_, err = f.sync(tokenAt(now, "none-mapped"))
+	require.NoError(t, err)
+	f.server.tokenBindingTables.invalidateUsers()
+	assert.Equal(t, links, f.server.userLinksHash(""))
+	assert.NotEqual(t, groups, f.server.userGroupsHash(""))
+	require.NoError(t, f.server.sendTokenBindings(edge, stream, false, nil))
+	msgs := tokenBindingMessages(stream)
+	require.Len(t, msgs, 2)
+	require.True(t, msgs[1].UserLinksSet)
+	assert.Equal(t, now, msgs[1].UserLinks[0].Groups.IssuedAt)
+	require.NoError(t, f.server.sendTokenBindings(edge, stream, false, nil))
+	assert.Len(t, tokenBindingMessages(stream), 2, "nothing changed since")
+}
+
+// An issuer that decides its users' groups tells edges how; one without a
+// groups claim sends nothing new, so its checksum is the one it had.
+func TestSnapshotTokenIssuersGroups(t *testing.T) {
+	f := newSyncFixture(t)
+	require.NoError(t, f.db.Model(f.issuer).UpdateColumn("default_group_id", f.ops).Error)
+	plain := &models.TokenIssuer{Name: "Plain", Slug: "plain", IssuerURL: "https://plain.example.com", Enabled: true}
+	require.NoError(t, f.db.Create(plain).Error)
+	issuers, err := f.server.snapshotTokenIssuers()
+	require.NoError(t, err)
+	require.Len(t, issuers, 2)
+	assert.Equal(t, "groups", issuers[0].GroupsClaim)
+	assert.Equal(t, map[string]uint32{"eng": uint32(f.eng), "ops": uint32(f.ops)}, issuers[0].GroupMapping)
+	assert.EqualValues(t, f.ops, issuers[0].DefaultGroupId)
+	assert.Empty(t, issuers[1].GroupsClaim)
+	assert.Nil(t, issuers[1].GroupMapping)
+	assert.Zero(t, issuers[1].DefaultGroupId)
+}

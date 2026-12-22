@@ -612,6 +612,10 @@ func (s *Service) DeleteUser(user *models.User) error {
 
 	// So do the token subjects linked to the user (contract R12): a
 	// subject never resolves to a deleted user.
+	if err := models.DeleteUserTokenGroups(tx, user.ID); err != nil {
+		tx.Rollback()
+		return err
+	}
 	if err := models.DeleteUserExternalIdentities(tx, user.ID); err != nil {
 		tx.Rollback()
 		return err

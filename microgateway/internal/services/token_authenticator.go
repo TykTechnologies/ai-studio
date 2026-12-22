@@ -62,6 +62,9 @@ type TokenAuthenticator struct {
 	// it is not asked. userAsks rate-limits it per subject.
 	requestUser func(tokenauth.UserProvisionRequest)
 	userAsks    userProvisionAsks
+	// userSyncs brings a user's groups up to date with a token
+	// (token_user_groups.go).
+	userSyncs userSyncs
 
 	// credentials is the edge's synced credential list, which says whether
 	// a user's membership is active (token_users.go); nil on an edge
@@ -191,7 +194,7 @@ func (a *TokenAuthenticator) AuthenticateRequest(ctx context.Context, credential
 			return nil, err
 		}
 		if held {
-			return a.bound(res, appID, credential)
+			return a.bound(ctx, res, appID, credential)
 		}
 	}
 	// Not bound: a token whose verified subject is linked to a user with a
@@ -201,6 +204,9 @@ func (a *TokenAuthenticator) AuthenticateRequest(ctx context.Context, credential
 	// provisioned here.
 	subject, link, isUser := a.tokenUser(res)
 	if !ok && isUser && link.HasMemberApp {
+		if link, err = a.followGroups(ctx, res, subject, link, credential); err != nil {
+			return nil, err
+		}
 		return a.authenticateUser(ctx, res, link, project)
 	}
 	// Not bound here (auto-provisioning), or bound to an App this edge
@@ -214,7 +220,7 @@ func (a *TokenAuthenticator) AuthenticateRequest(ctx context.Context, credential
 		}
 		return nil, err
 	}
-	return a.bound(res, appID, credential)
+	return a.bound(ctx, res, appID, credential)
 }
 
 // feed gives the validator the installed issuers and settings when they

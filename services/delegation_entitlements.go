@@ -230,6 +230,9 @@ type EdgeTokenUserLink struct {
 	Subject          string
 	UserID           uint
 	DefaultProjectID *uint
+	// Groups is the last token the user's groups followed; nil when none
+	// has (models.UserTokenGroups).
+	Groups *models.UserTokenGroups
 }
 
 // EdgeTokenUserLinks returns the token identities an edge can resolve, of
@@ -249,7 +252,13 @@ func EdgeTokenUserLinks(db *gorm.DB, userIDs ...uint) ([]EdgeTokenUserLink, erro
 	if len(userIDs) > 0 {
 		q = q.Where("user_external_identities.user_id IN ?", userIDs)
 	}
-	var rows []EdgeTokenUserLink
+	var rows []struct {
+		IssuerID         uint
+		IssuerKey        string
+		Subject          string
+		UserID           uint
+		DefaultProjectID *uint
+	}
 	if err := q.Select("user_external_identities.issuer_id", "user_external_identities.issuer_key", "user_external_identities.subject",
 		"user_external_identities.user_id", "users.default_project_id").
 		Scan(&rows).Error; err != nil {
@@ -266,11 +275,34 @@ func EdgeTokenUserLinks(db *gorm.DB, userIDs ...uint) ([]EdgeTokenUserLink, erro
 	for i := range issuers {
 		keys[issuers[i].ID] = issuers[i].LinkKey()
 	}
-	out := rows[:0]
+	groups, err := userTokenGroups(db, userIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]EdgeTokenUserLink, 0, len(rows))
 	for _, r := range rows {
 		if k := keys[r.IssuerID]; k != "" && k == r.IssuerKey {
-			out = append(out, r)
+			out = append(out, EdgeTokenUserLink{IssuerID: r.IssuerID, IssuerKey: r.IssuerKey, Subject: r.Subject,
+				UserID: r.UserID, DefaultProjectID: r.DefaultProjectID, Groups: groups[r.UserID]})
 		}
+	}
+	return out, nil
+}
+
+// userTokenGroups reads the last tokens the groups of userIDs (every user
+// when none are given) followed, by user.
+func userTokenGroups(db *gorm.DB, userIDs []uint) (map[uint]*models.UserTokenGroups, error) {
+	q := db.Model(&models.UserTokenGroups{})
+	if len(userIDs) > 0 {
+		q = q.Where("user_id IN ?", userIDs)
+	}
+	var rows []models.UserTokenGroups
+	if err := q.Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := make(map[uint]*models.UserTokenGroups, len(rows))
+	for i := range rows {
+		out[rows[i].UserID] = &rows[i]
 	}
 	return out, nil
 }

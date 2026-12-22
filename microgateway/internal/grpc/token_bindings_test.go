@@ -262,6 +262,12 @@ func TestEdgeClient_TokenUserLinks(t *testing.T) {
 	assert.Empty(t, stream.tableRequests(), "the same links: no request")
 	require.NoError(t, c.handleHeartbeatResponse(&pb.HeartbeatResponse{Acknowledged: true, TokenBindingHash: store.Hash(), UserLinksHash: tokenbinding.UserLinksHash(nil)}))
 	assert.Equal(t, []string{store.Hash()}, stream.tableRequests(), "other links: the full table is asked for")
+	// The groups the links carry are announced apart (znqr.312).
+	require.NoError(t, c.handleHeartbeatResponse(&pb.HeartbeatResponse{Acknowledged: true, UserLinksHash: held, UserGroupsHash: store.UserGroupsHash()}))
+	assert.Len(t, stream.tableRequests(), 1, "the same groups: no request")
+	require.NoError(t, c.handleHeartbeatResponse(&pb.HeartbeatResponse{Acknowledged: true, UserLinksHash: held,
+		UserGroupsHash: tokenbinding.UserGroupsHash([]*pb.TokenUserLink{{IssuerId: 1, Subject: "alice", Groups: &pb.TokenUserGroups{IssuedAt: 5}}})}))
+	assert.Len(t, stream.tableRequests(), 2, "other groups")
 
 	// A control plane from before delegation sends links without
 	// entitlements: they are held as legacy links, under the old hash.

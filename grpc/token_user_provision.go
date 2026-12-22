@@ -40,6 +40,9 @@ type tokenUserProvisioner struct {
 	users  TokenUserResolver
 	tokens TokenUserValidator
 	slots  chan struct{}
+	// syncs bounds SyncTokenUser's requests, on which edges wait: apart
+	// from slots, which a slow identity provider may fill.
+	syncs chan struct{}
 	// running holds the subjects being provisioned, so the requests of
 	// several edges for one subject run once.
 	running sync.Map
@@ -55,7 +58,8 @@ func (s *ControlServer) SetTokenUserResolver(users TokenUserResolver, tokens Tok
 		s.tokenUserProvision.Store(nil)
 		return
 	}
-	s.tokenUserProvision.Store(&tokenUserProvisioner{users: users, tokens: tokens, slots: make(chan struct{}, tokenUserProvisionsMax)})
+	s.tokenUserProvision.Store(&tokenUserProvisioner{users: users, tokens: tokens, slots: make(chan struct{}, tokenUserProvisionsMax),
+		syncs: make(chan struct{}, tokenUserSyncsMax)})
 }
 
 // handleTokenUserProvisionFrame handles an edge's request to provision a
@@ -152,13 +156,7 @@ func (s *ControlServer) provisionTokenUser(p *tokenUserProvisioner, edgeID strin
 		return
 	}
 	issuer.ApplyDefaults()
-	r, err := p.users.ResolveTokenUser(ctx, services.TokenUserRequest{
-		IssuerID: req.IssuerID,
-		Subject:  subject,
-		Email:    strings.TrimSpace(tokenauth.ClaimText(res.Claims, issuer.EmailClaim)),
-		Name:     strings.TrimSpace(tokenauth.ClaimText(res.Claims, issuer.NameClaim)),
-		Groups:   tokenauth.ClaimTexts(res.Claims, issuer.GroupsClaim),
-	})
+	r, err := p.users.ResolveTokenUser(ctx, tokenUserRequest(&issuer, subject, res))
 	switch {
 	case err != nil:
 		log.Error().Err(err).Msg("Token user provisioning failed")
@@ -166,5 +164,20 @@ func (s *ControlServer) provisionTokenUser(p *tokenUserProvisioner, edgeID strin
 		log.Info().Uint("user_id", r.User.ID).Msg("Token user provisioned at an edge's request")
 	case r.Status != services.TokenUserResolved:
 		log.Info().Str("reason", r.Reason).Msg("Token user not provisioned at an edge's request")
+	}
+}
+
+// tokenUserRequest is the request to resolve subject from a token of issuer
+// (its defaults applied) that the hub has validated.
+func tokenUserRequest(issuer *models.TokenIssuer, subject string, res *tokenauth.Result) services.TokenUserRequest {
+	groups := tokenauth.GroupsOf(res, issuer.GroupsClaim)
+	return services.TokenUserRequest{
+		IssuerID:   issuer.ID,
+		Subject:    subject,
+		Email:      strings.TrimSpace(tokenauth.ClaimText(res.Claims, issuer.EmailClaim)),
+		Name:       strings.TrimSpace(tokenauth.ClaimText(res.Claims, issuer.NameClaim)),
+		Groups:     groups.Values,
+		KeepGroups: groups.Keep,
+		IssuedAt:   groups.IssuedAt,
 	}
 }

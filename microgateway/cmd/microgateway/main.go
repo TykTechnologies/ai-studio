@@ -189,6 +189,7 @@ func main() {
 		serviceContainer.TokenBindings = tokenBindings
 		if edgeClient != nil {
 			serviceContainer.TokenClients = edgeClient
+			serviceContainer.TokenUsers = edgeClient
 			serviceContainer.AccessTokens = edgeClient
 			// Users for verified token subjects are provisioned on the
 			// hub, which this edge asks on its control stream, never on

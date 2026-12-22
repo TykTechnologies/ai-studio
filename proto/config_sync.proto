@@ -56,6 +56,43 @@ service ConfigurationSyncService {
   // edge sends the token's SHA-256, never the token. An older control plane
   // answers Unimplemented.
   rpc ValidateAccessToken(AccessTokenValidationRequest) returns (AccessTokenValidationResponse);
+
+  // SyncTokenUser gives a linked user the groups of a token whose groups
+  // claim differs from the groups the user was last given (TAS-84 znqr.312),
+  // and answers with the user's links, which carry the entitlements that
+  // follow. The edge waits for it before it serves the token. The control
+  // plane validates the token itself. An error means that it could not
+  // decide: the edge answers a retryable 503. An older control plane answers
+  // Unimplemented, and the user's groups stay as they are.
+  rpc SyncTokenUser(SyncTokenUserRequest) returns (SyncTokenUserResponse);
+}
+
+// SyncTokenUserRequest carries a token the edge validated. The control
+// plane takes nothing else about the user from the edge.
+message SyncTokenUserRequest {
+  string edge_id = 1;
+  string edge_namespace = 2;
+  uint32 issuer_id = 3;
+  string token = 4;
+}
+
+// SyncTokenUserResponse says what the edge does with the token.
+message SyncTokenUserResponse {
+  enum Status {
+    STATUS_UNSPECIFIED = 0;
+    // The user's groups are up to date: serve the token with user_links.
+    SYNCED = 1;
+    // The subject has no user that this edge may serve.
+    REFUSED = 2;
+    // The control plane does not accept the token (invalid_token).
+    INVALID_TOKEN = 3;
+  }
+  Status status = 1;
+  string reason = 2;  // for the edge's log
+  // SYNCED: every link of the user, as in TokenBindingTable.user_links; they
+  // replace those the edge holds for the user. Empty: the issuer no longer
+  // decides its users' groups, and the edge keeps what it holds.
+  repeated TokenUserLink user_links = 3;
 }
 
 // ProvisionTokenClientRequest names a client whose token validated on the
@@ -196,6 +233,12 @@ message HeartbeatResponse {
   // znqr.27). An edge holding another asks for the full table. Empty from
   // an older control plane.
   string user_links_hash = 9;
+  // The hash of the groups the linked users were last given by a token
+  // (TokenUserLink.groups, tokenbinding.UserGroupsHash; TAS-84 znqr.312),
+  // apart from user_links_hash, which edges that predate it compare. An
+  // edge holding others asks for the full table. Empty from an older
+  // control plane.
+  string user_groups_hash = 10;
 }
 
 // TokenBinding maps an issuer's client to the App it authenticates as
@@ -272,6 +315,17 @@ message TokenUserLink {
   // narrow what an agent acting for the user, or the user's own token,
   // may reach. Absent: entitled to nothing.
   UserEntitlements entitlements = 7;
+  // The groups a token last gave the user. Absent: no token has.
+  TokenUserGroups groups = 8;
+}
+
+// TokenUserGroups is the last token a user's groups followed
+// (models.UserTokenGroups, TAS-84 znqr.312): a token whose groups claim maps
+// to other groups, or of another issuer, changes them unless it is older.
+message TokenUserGroups {
+  uint32 issuer_id = 1;  // 0: another sign-in (SSO) has set the groups since
+  repeated uint32 group_ids = 2;  // what the claim mapped to, sorted
+  int64 issued_at = 3;  // the token's iat, Unix seconds
 }
 
 // UserEntitlements is what a user's groups entitle the user to, through

@@ -66,6 +66,9 @@ type TokenUserLink struct {
 	// entitlements (TokenBindingTable.entitlements_set). False: one that
 	// predates them, whose links are the users with a member App.
 	EntitlementsSet bool `gorm:"not null;default:false" json:"entitlements_set"`
+	// Groups is the last token the user's groups followed, as JSON
+	// (services.UserGroups, TAS-84 znqr.312); "" when none has.
+	Groups string `gorm:"type:text;not null;default:''" json:"groups"`
 }
 
 func (TokenUserLink) TableName() string { return "token_user_links" }

@@ -97,7 +97,8 @@ type TokenIssuer struct {
 	NameClaim       string `json:"name_claim" gorm:"size:255;not null;default:''"`
 	// GroupsClaim names the claim (dot path) listing the user's groups at
 	// the identity provider. Set, the user's Studio groups (teams) follow
-	// it on every request, as at SSO login (TokenUserGroups): each value
+	// it on every request, as at SSO login (TokenUserGroups; UserTokenGroups
+	// keeps an older token from undoing a newer one): each value
 	// in GroupMapping gives its group; with none matched the user gets
 	// DefaultGroupID, if set; every user keeps the Default group. Empty,
 	// the user's groups are left to Studio's administration.
@@ -134,17 +135,11 @@ func (i *TokenIssuer) TokenUserGroups(values []string) []uint {
 	if !i.ManagesGroups() {
 		return nil
 	}
-	ids := []uint{}
-	for _, v := range values {
-		if id, ok := i.GroupMapping[strings.TrimSpace(v)]; ok {
-			ids = append(ids, id)
-		}
+	var fallback uint
+	if i.DefaultGroupID != nil {
+		fallback = *i.DefaultGroupID
 	}
-	if len(ids) == 0 && i.DefaultGroupID != nil {
-		ids = append(ids, *i.DefaultGroupID)
-	}
-	slices.Sort(ids)
-	return slices.Compact(ids)
+	return tokenauth.MapGroups(values, i.GroupMapping, fallback)
 }
 
 // TokenUserGroupIDs lists every group id the issuer's group settings name

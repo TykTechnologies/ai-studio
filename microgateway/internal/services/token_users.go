@@ -281,7 +281,7 @@ func (a *TokenAuthenticator) agentApp(appID uint32) bool {
 // the agent App's, narrowed to the user's entitlements. A token with no
 // verified user subject (the agent's own, or one whose subject is only
 // asserted, R12) is the agent App's own access.
-func (a *TokenAuthenticator) bound(res *tokenauth.Result, appID uint32, credential string) (*TokenAuthentication, error) {
+func (a *TokenAuthenticator) bound(ctx context.Context, res *tokenauth.Result, appID uint32, credential string) (*TokenAuthentication, error) {
 	auth := &TokenAuthentication{AppID: uint(appID), Result: res}
 	if !a.agentApp(appID) {
 		return auth, nil
@@ -293,6 +293,10 @@ func (a *TokenAuthenticator) bound(res *tokenauth.Result, appID uint32, credenti
 	if !ok {
 		return nil, &BoundRefusal{ClientID: res.ClientID, AppID: uint(appID), IssuerSlug: res.IssuerSlug,
 			Err: a.notProvisioned(res, subject, credential)}
+	}
+	link, err := a.followGroups(ctx, res, subject, link, credential)
+	if err != nil {
+		return nil, &BoundRefusal{ClientID: res.ClientID, AppID: uint(appID), IssuerSlug: res.IssuerSlug, Err: err}
 	}
 	auth.ForUserID = link.UserID
 	return auth, nil
