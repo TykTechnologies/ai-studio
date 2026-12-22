@@ -110,7 +110,8 @@ func parseAuditQuery(c *gin.Context) (audit.Query, error) {
 	q.RequestID = strings.TrimSpace(c.Query("req_id"))
 	q.AuthMethod = strings.TrimSpace(c.Query("auth_method"))
 	q.ActorType = strings.TrimSpace(c.Query("actor_type"))
-	q.OnBehalfOf = strings.TrimSpace(c.Query("on_behalf_of"))
+	// Records hold a long subject cut (BoundTraceIdentity): so is the filter.
+	q.OnBehalfOf = models.BoundTraceIdentity(strings.TrimSpace(c.Query("on_behalf_of")))
 	q.Search = strings.TrimSpace(c.Query("search"))
 
 	for _, field := range []struct {
@@ -121,7 +122,7 @@ func parseAuditQuery(c *gin.Context) (audit.Query, error) {
 		{"user", &q.UserEmail, 255}, {"action", &q.Action, 128}, {"resource_type", &q.ResourceType, 64},
 		{"resource_id", &q.ResourceID, 255}, {"method", &q.Method, 16}, {"ip", &q.IP, 64},
 		{"req_id", &q.RequestID, 64}, {"auth_method", &q.AuthMethod, 16}, {"actor_type", &q.ActorType, 16},
-		{"on_behalf_of", &q.OnBehalfOf, 255}, {"search", &q.Search, 255},
+		{"search", &q.Search, 255},
 	} {
 		if len(*field.val) > field.max {
 			return q, fmt.Errorf("%s is too long", field.name)

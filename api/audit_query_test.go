@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services/audit"
 )
 
@@ -26,6 +27,8 @@ func TestParseAuditQuery_ActorTypeAndOnBehalfOf(t *testing.T) {
 
 	_, err = parse(url.Values{"actor_type": {strings.Repeat("a", 17)}})
 	assert.EqualError(t, err, "actor_type is too long")
-	_, err = parse(url.Values{"on_behalf_of": {strings.Repeat("a", 256)}})
-	assert.EqualError(t, err, "on_behalf_of is too long")
+	long := strings.Repeat("a", 300)
+	q, err = parse(url.Values{"on_behalf_of": {long}})
+	require.NoError(t, err)
+	assert.Equal(t, models.BoundTraceIdentity(long), q.OnBehalfOf, "as records hold it")
 }
