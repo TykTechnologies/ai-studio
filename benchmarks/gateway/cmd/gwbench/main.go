@@ -121,6 +121,8 @@ func cmdRun(ctx context.Context, args []string) error {
 	metricsToken := fs.String("metrics-token", env("GWBENCH_METRICS_TOKEN", ""), "bearer token for the metrics endpoint")
 	noSample := fs.Bool("no-sample", false, "do not sample gateway resources")
 	noAnalytics := fs.Bool("no-analytics-check", false, "skip the analytics completeness check")
+	gateway2 := fs.String("gateway-2", env("GWBENCH_GATEWAY2_URL", ""), "second edge gateway, for scenarios with a "+run.SecondEdge+" arm (GWBENCH_GATEWAY2_URL)")
+	databaseURL := fs.String("database-url", env("GWBENCH_DATABASE_URL", ""), "Studio's Postgres, to sample rows and table sizes during the run (GWBENCH_DATABASE_URL)")
 	vendors := fs.Bool("vendors", false, "configure direct OpenAI/Anthropic targets from test-secrets/vendors.env")
 	rateScale := fs.Float64("rate-scale", 1, "multiply every open-loop rate (size spike/soak runs from the ramp's knee)")
 	_ = fs.Parse(args)
@@ -135,6 +137,9 @@ func cmdRun(ctx context.Context, args []string) error {
 	targets := map[string]scenario.Target{
 		"gateway": {BaseURL: c.gateway, Headers: map[string]string{"Authorization": "Bearer " + st.AppSecret}},
 		"mock":    {BaseURL: c.mock},
+	}
+	if *gateway2 != "" {
+		targets[run.SecondEdge] = scenario.Target{BaseURL: *gateway2, Headers: targets["gateway"].Headers}
 	}
 	if st.MinimalAppSecret != "" {
 		targets["gateway-minimal"] = scenario.Target{BaseURL: c.gateway, Headers: map[string]string{"Authorization": "Bearer " + st.MinimalAppSecret}}
@@ -189,7 +194,7 @@ func cmdRun(ctx context.Context, args []string) error {
 		logf("scenario %s: %s", sc.Name, sc.Title)
 		dir, err := run.Run(ctx, run.Options{
 			Scenario: sc, Env: scenario.Env{Targets: targets, State: st}, OutRoot: *out, Quick: *quick,
-			Label: *label, Sampler: samp, AnalyticsCount: analytics, Log: logf,
+			Label: *label, Sampler: samp, HubDSN: *databaseURL, AnalyticsCount: analytics, Log: logf,
 		})
 		if dir != "" {
 			dirs = append(dirs, dir)

@@ -98,3 +98,19 @@ func TestFillerSize(t *testing.T) {
 		t.Fatalf("filler length %d", n)
 	}
 }
+
+func TestDoSendsRequestHeadersAndRecordsBlocks(t *testing.T) {
+	var got http.Header
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = r.Header }))
+	defer srv.Close()
+	res := Do(context.Background(), srv.Client(),
+		Target{URL: srv.URL, Headers: map[string]string{"Authorization": "Bearer app"}},
+		Request{Body: []byte(`{}`), Blocks: 9, NewBlocks: 4,
+			Headers: map[string]string{"User-Agent": "claude-cli/2", "Authorization": "Bearer other"}}, time.Now())
+	if got.Get("User-Agent") != "claude-cli/2" || got.Get("Authorization") != "Bearer app" {
+		t.Fatalf("headers sent: %v", got)
+	}
+	if res.ReqBytes != 2 || res.Blocks != 9 || res.NewBlocks != 4 {
+		t.Fatalf("recorded %+v", res)
+	}
+}

@@ -37,11 +37,17 @@ type Target struct {
 	Headers map[string]string `json:"-"` // may hold credentials; never serialised
 }
 
-// Request is a prepared, reusable request: the body is built once per cell.
+// Request is a prepared, reusable request: the body is built once per cell,
+// except in coding cells, which build one per request.
 type Request struct {
 	Format Format
 	Stream bool
 	Body   []byte
+	// Headers are this request's own; the target's headers win over them.
+	Headers map[string]string
+	// Blocks and NewBlocks describe a coding session's request (package
+	// coding) and are copied to its Result.
+	Blocks, NewBlocks int
 }
 
 // Result is one request's measurements. Durations are milliseconds.
@@ -64,6 +70,12 @@ type Result struct {
 	Reused bool               `json:"conn_reused"`
 	Timing map[string]float64 `json:"server_timing,omitempty"`
 	ConnGw string             `json:"gw_conn,omitempty"` // gateway->upstream conn: reused/new
+
+	// Coding cells only: the size of the request, and how many content
+	// blocks it had and added to its session.
+	ReqBytes  int `json:"req_bytes,omitempty"`
+	Blocks    int `json:"blocks,omitempty"`
+	NewBlocks int `json:"new_blocks,omitempty"`
 }
 
 // OK reports whether the request succeeded end to end.
@@ -74,6 +86,9 @@ func (r *Result) OK() bool { return r.Err == "" && r.Status >= 200 && r.Status <
 func Do(ctx context.Context, client *http.Client, t Target, req Request, intended time.Time) Result {
 	var res Result
 	res.Intended = intended.UnixNano()
+	if req.Blocks > 0 {
+		res.ReqBytes, res.Blocks, res.NewBlocks = len(req.Body), req.Blocks, req.NewBlocks
+	}
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, t.URL, bytes.NewReader(req.Body))
 	if err != nil {
@@ -83,6 +98,9 @@ func Do(ctx context.Context, client *http.Client, t Target, req Request, intende
 	httpReq.Header.Set("Content-Type", "application/json")
 	if req.Stream {
 		httpReq.Header.Set("Accept", "text/event-stream")
+	}
+	for k, v := range req.Headers {
+		httpReq.Header.Set(k, v)
 	}
 	for k, v := range t.Headers {
 		httpReq.Header.Set(k, v)

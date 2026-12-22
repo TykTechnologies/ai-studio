@@ -1,0 +1,38 @@
+name: s9b-coding-ingest
+title: "S9b · Coding-agent sessions at peak rate, small blocks"
+description: >
+  The sessions of S9 at the peak rate the context ledger is designed for: 400
+  calls a second at about four new blocks each ask for 2,000 ledger rows a
+  second. The blocks are as many as in S9 but small, so that two edges and one
+  load generator can reach the rate. Use it for the hub: rows per second, table
+  sizes and how long the last rows take to arrive. Its edge latency and CPU say
+  nothing about real requests; S9 measures those. -rate-scale 2 is the headroom
+  run; sessions then take their turns twice as often.
+mode: open
+baseline: direct
+timeout: 60s
+open:
+  arrival: poisson
+  rate: {kind: constant, rps: 420, duration: 10m}
+  warmup: 60s
+  max_lag_ms: 5
+cells:
+  - name: sessions
+    body: {model: mock-model}
+    coding:
+      sessions: 6000
+      min_blocks: 60
+      max_blocks: 900
+      tools: 30
+      static_bytes: 6000
+      text_bytes: 40
+      result_bytes: 80
+      parallel_share: 0.19
+      parallel_max: 8
+      turn_share: 0.1
+      subagent_share: 0.2
+      opencode_share: 0.3
+    arms:
+      - {name: gateway, target: gateway, path: /llm/call/mock-anthropic/v1/messages, weight: 1, headers: {anthropic-version: "2023-06-01"}}
+      - {name: gateway-2, target: gateway-2, path: /llm/call/mock-anthropic/v1/messages, weight: 1, headers: {anthropic-version: "2023-06-01"}}
+      - {name: direct, target: mock, path: "{mock:fast}/v1/messages", weight: 0.1, headers: {anthropic-version: "2023-06-01"}}

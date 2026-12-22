@@ -33,6 +33,10 @@ type Arm struct {
 	// Request, when set, replaces the cell's request for this arm (e.g. a
 	// different model string on the unified endpoint).
 	Request *probe.Request
+	// Next, when set, makes this arm's next request (coding sessions); open
+	// loop only. It is called by the releasing goroutine alone, before the
+	// request is due, so making it does not count as latency.
+	Next func() probe.Request
 }
 
 // Cell is one measured configuration.
@@ -135,11 +139,15 @@ func RunOpen(ctx context.Context, cell Cell, o OpenOptions, sink Sink) {
 			}
 		}
 		intended := next
+		arm := picker.pick()
+		if arm.Next != nil {
+			req := arm.Next()
+			arm.Request = &req
+		}
 		if d := time.Until(intended); d > 0 {
 			sleepCtx(ctx, d)
 		}
 
-		arm := picker.pick()
 		seq++
 		warm := elapsed < o.Warmup
 		if inflight.Load() >= int64(o.MaxInFlight) {

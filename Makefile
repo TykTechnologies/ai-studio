@@ -1237,12 +1237,15 @@ BENCH_ENV_FILE     ?= dev/.env.secrets
 BENCH_VENDORS_DIR  ?= $(CURDIR)/test-secrets
 # PC_PLUGIN_DIR (a directory holding a Linux prompt-compressor binary, see
 # bench-plugin-compressor) mounts the plugin for the S8 compressor scenarios.
+# BENCH_REPLICAS=2 adds a second Studio replica and a second edge, which the
+# coding-session scenarios need; set it for every target on that stack.
 BENCH_COMPOSE       = GWBENCH_GIT_SHA=$$(git rev-parse HEAD) \
 	GWBENCH_GIT_DIRTY=$$(test -n "$$(git status --porcelain --untracked-files=no)" && echo true || echo false) \
 	VENDORS_ENV_DIR=$(BENCH_VENDORS_DIR) \
 	$(if $(PC_PLUGIN_DIR),PC_PLUGIN_DIR=$(abspath $(PC_PLUGIN_DIR))) \
 	docker compose --env-file $(BENCH_ENV_FILE) -f $(BENCH_DIR)/compose/docker-compose.yml \
-	$(if $(PC_PLUGIN_DIR),-f $(BENCH_DIR)/compose/prompt-compressor.yaml)
+	$(if $(PC_PLUGIN_DIR),-f $(BENCH_DIR)/compose/prompt-compressor.yaml) \
+	$(if $(filter 2,$(BENCH_REPLICAS)),-f $(BENCH_DIR)/compose/two-replicas.yaml)
 BENCH_RUN           = $(BENCH_COMPOSE) run --rm gwbench
 BENCH_SCENARIOS     = /bench/$(BENCH_DIR)/scenarios
 
@@ -1256,7 +1259,7 @@ bench-down: ## Stop the benchmark stack and delete its data
 	$(BENCH_COMPOSE) --profile tools down -v
 
 bench-seed: ## Configure Studio + edge for benchmarking (mock LLMs only)
-	$(BENCH_RUN) seed
+	$(BENCH_RUN) seed $(if $(filter 2,$(BENCH_REPLICAS)),-min-edges 2)
 
 bench-seed-vendors: ## Configure Studio + edge including real OpenAI/Anthropic LLMs
 	$(BENCH_RUN) seed -vendors
@@ -1279,6 +1282,14 @@ bench-spike: ## S6 burst (size with BENCH_RATE_SCALE=<S4 sustained rps / 200>)
 bench-soak: ## S7 one-hour soak (size with BENCH_RATE_SCALE=<S4 sustained rps / 200>)
 	$(BENCH_RUN) run -rate-scale $(or $(BENCH_RATE_SCALE),1) $(BENCH_SCENARIOS)/s7-soak.yaml
 
+bench-coding: ## S9 full-size coding sessions, for the edges (BENCH_REPLICAS=2)
+	@test "$(BENCH_REPLICAS)" = 2 || { echo "set BENCH_REPLICAS=2 for bench-up, bench-seed and $@"; exit 1; }
+	$(BENCH_RUN) run -rate-scale $(or $(BENCH_RATE_SCALE),1) $(BENCH_SCENARIOS)/s9-coding-sessions.yaml
+
+bench-coding-ingest: ## S9b coding sessions at peak rate, for the hub (BENCH_REPLICAS=2; BENCH_RATE_SCALE=2 for headroom)
+	@test "$(BENCH_REPLICAS)" = 2 || { echo "set BENCH_REPLICAS=2 for bench-up, bench-seed and $@"; exit 1; }
+	$(BENCH_RUN) run -rate-scale $(or $(BENCH_RATE_SCALE),1) $(BENCH_SCENARIOS)/s9b-coding-ingest.yaml
+
 bench-plugin-compressor: ## Build the Prompt Compressor for the bench stack into PC_PLUGIN_DIR (default .state/plugins)
 	cd community/plugins/prompt-compressor && GOOS=linux GOARCH=$$(go env GOARCH) CGO_ENABLED=0 GOWORK=off \
 		go build -o $(abspath $(or $(PC_PLUGIN_DIR),$(BENCH_DIR)/.state/plugins))/prompt-compressor .
@@ -1294,7 +1305,7 @@ bench-build-gateway: ## Build an edge image from another checkout: make bench-bu
 
 bench-swap: ## Run the edge from another image and re-seed: make bench-swap TAG=<tag>
 	@test -n "$(TAG)" || { echo "usage: make bench-swap TAG=<tag> (an image gwbench-microgateway:<tag>)"; exit 1; }
-	GATEWAY_IMAGE=gwbench-microgateway:$(TAG) $(BENCH_COMPOSE) up -d --no-build --force-recreate --wait gateway
+	GATEWAY_IMAGE=gwbench-microgateway:$(TAG) $(BENCH_COMPOSE) up -d --no-build --force-recreate --wait gateway $(if $(filter 2,$(BENCH_REPLICAS)),gateway-2)
 	$(BENCH_RUN) seed
 
 bench-report: ## Regenerate reports: make bench-report RUN=<results dir name>
@@ -1302,7 +1313,7 @@ bench-report: ## Regenerate reports: make bench-report RUN=<results dir name>
 
 .PHONY: bench-up bench-down bench-seed bench-seed-vendors bench-smoke bench-overhead bench-real \
 	bench-stress bench-spike bench-soak bench-report bench-unit bench-build-gateway bench-swap \
-	bench-plugin-compressor bench-compressor
+	bench-plugin-compressor bench-compressor bench-coding bench-coding-ingest
 
 bench-unit: ## Unit tests for the benchmark tooling and Server-Timing
 	go test ./benchmarks/... ./pkg/testinfra/mockllm/ ./metrics/

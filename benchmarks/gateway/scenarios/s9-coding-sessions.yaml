@@ -1,0 +1,41 @@
+name: s9-coding-sessions
+title: "S9 · Coding-agent sessions, full-size requests"
+description: >
+  Synthetic coding-agent sessions (Claude Code and OpenCode headers, Anthropic
+  Messages, streaming) through two edges to a two-replica hub. Each request
+  resends its session's history, about 200 blocks on average and up to 900, and
+  adds about four. The rate is the daily average of 10,000 developers making
+  500 calls a day (58/s). Use it for the edge: latency against the direct
+  baseline, and CPU per call. To price one edge feature, run it on builds with
+  and without the feature (make bench-swap) and compare. The volumes are the
+  context ledger's design assumptions, not measured traffic.
+mode: open
+baseline: direct
+timeout: 60s
+open:
+  arrival: poisson
+  rate: {kind: constant, rps: 64, duration: 10m}
+  # Longer than one round of the sessions: a session's first request is new to
+  # the edge in full, which must not be measured as normal traffic.
+  warmup: 60s
+  max_lag_ms: 5
+cells:
+  - name: sessions
+    body: {model: mock-model}
+    coding:
+      sessions: 600
+      min_blocks: 60
+      max_blocks: 900
+      tools: 30
+      static_bytes: 90000
+      text_bytes: 300
+      result_bytes: 6000
+      parallel_share: 0.19
+      parallel_max: 8
+      turn_share: 0.1
+      subagent_share: 0.2
+      opencode_share: 0.3
+    arms:
+      - {name: gateway, target: gateway, path: /llm/call/mock-anthropic/v1/messages, weight: 1, headers: {anthropic-version: "2023-06-01"}}
+      - {name: gateway-2, target: gateway-2, path: /llm/call/mock-anthropic/v1/messages, weight: 1, headers: {anthropic-version: "2023-06-01"}}
+      - {name: direct, target: mock, path: "{mock:fast}/v1/messages", weight: 0.2, headers: {anthropic-version: "2023-06-01"}}

@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/hubdb"
 	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/probe"
 	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/sampler"
 	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/scenario"
@@ -34,15 +35,21 @@ type Options struct {
 	// Label is free text recorded in the manifest (e.g. "cloud c7i.2xlarge").
 	Label   string
 	Sampler *sampler.Config
+	// HubDSN, when set, samples Studio's Postgres into hub.jsonl.
+	HubDSN string
 	// AnalyticsCount, when set, returns how many proxy-log rows Studio holds
 	// for the benchmark app. It is read before and after the run to check
 	// that the gateway recorded every request it answered.
 	AnalyticsCount func(context.Context) (int, error)
 	// AnalyticsArm is the arm whose requests reach the gateway (default
-	// "gateway").
+	// "gateway"). An arm on the second edge (SecondEdge) counts as well.
 	AnalyticsArm string
 	Log          func(string, ...any)
 }
+
+// SecondEdge is the target name of the optional second edge
+// (compose/two-replicas.yaml). It serves the same app as "gateway".
+const SecondEdge = "gateway-2"
 
 // Analytics is the before/after proxy-log count.
 type Analytics struct {
@@ -51,8 +58,10 @@ type Analytics struct {
 	// Expected is how many requests the gateway answered (any HTTP status).
 	Expected int `json:"expected"`
 	// Settled is false if the count was still changing when we gave up.
-	Settled bool   `json:"settled"`
-	Err     string `json:"err,omitempty"`
+	Settled bool `json:"settled"`
+	// DrainS is how long after the load ended the last rows arrived.
+	DrainS float64 `json:"drain_s"`
+	Err    string  `json:"err,omitempty"`
 }
 
 // Manifest describes a run well enough to reproduce or challenge it.
@@ -154,6 +163,25 @@ func Run(ctx context.Context, o Options) (string, error) {
 		}
 	}
 
+	if o.HubDSN != "" {
+		stopHub, err := hubdb.Start(ctx, hubdb.Config{DSN: o.HubDSN, Gauges: sc.HubGauges, Settle: hubdb.StatsSettle},
+			filepath.Join(dir, "hub.jsonl"), o.Log)
+		if err != nil {
+			return "", err
+		}
+		// Runs until the analytics have arrived, to see the hub catch up.
+		defer stopHub()
+	}
+
+	secondEdge := map[string]bool{}
+	for _, c := range sc.Cells {
+		for _, a := range c.Arms {
+			if a.Target == SecondEdge {
+				secondEdge[c.Name+"/"+a.Name] = true
+			}
+		}
+	}
+
 	for _, cell := range cells {
 		if ctx.Err() != nil {
 			break
@@ -168,7 +196,7 @@ func Run(ctx context.Context, o Options) (string, error) {
 		sink := func(r probe.Result) {
 			w.write(r)
 			live.add(r)
-			if r.Arm == analyticsArm && r.Status > 0 {
+			if (r.Arm == analyticsArm || secondEdge[r.Cell+"/"+r.Arm]) && r.Status > 0 {
 				answered.Add(1)
 			}
 		}
@@ -224,8 +252,9 @@ func Run(ctx context.Context, o Options) (string, error) {
 // so they lag the traffic by up to one pulse interval plus a batch write.
 func waitForAnalytics(ctx context.Context, o Options, a *Analytics) {
 	o.Log("waiting for analytics to reach Studio (%d requests answered by the gateway)...", a.Expected)
-	deadline := time.Now().Add(5 * time.Minute)
-	last, lastChange := -1, time.Now()
+	start := time.Now()
+	deadline := start.Add(5 * time.Minute)
+	last, lastChange := -1, start
 	for {
 		n, err := o.AnalyticsCount(ctx)
 		if err != nil {
@@ -233,12 +262,13 @@ func waitForAnalytics(ctx context.Context, o Options, a *Analytics) {
 			return
 		}
 		a.After = n
+		if n != last {
+			last, lastChange = n, time.Now()
+			a.DrainS = lastChange.Sub(start).Seconds()
+		}
 		if n-a.Before >= a.Expected {
 			a.Settled = true
 			return
-		}
-		if n != last {
-			last, lastChange = n, time.Now()
 		}
 		if time.Since(lastChange) > 30*time.Second || time.Now().After(deadline) || ctx.Err() != nil {
 			a.Settled = time.Since(lastChange) > 30*time.Second

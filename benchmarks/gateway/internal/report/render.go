@@ -247,6 +247,9 @@ func build(s *Summary) *document {
 				"wholly above the SLO); latency is judged only from %d or more samples.", kneeMinSamples)
 			d.add(heading{3, "Capacity"}, para{txt})
 		}
+		if c.Sessions != nil {
+			addSessionLoad(d, c.Sessions)
+		}
 		if r := c.Resources; r != nil {
 			d.add(heading{3, "Gateway resources"})
 			rows := [][]string{
@@ -270,6 +273,9 @@ func build(s *Summary) *document {
 				d.add(chart{"Gateway RSS", "seconds", "MB", []series{rs}}, chart{"Gateway goroutines", "seconds", "count", []series{gs}})
 			}
 		}
+	}
+	if s.Hub != nil {
+		addHub(d, s.Hub, s.Analytics)
 	}
 	return d
 }
