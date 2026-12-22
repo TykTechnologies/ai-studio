@@ -272,6 +272,7 @@ func responseObjectUsage(obj []byte) (nativeapi.Usage, bool, error) {
 		InputTokens:          r.Usage.InputTokens,
 		OutputTokens:         r.Usage.OutputTokens,
 		CacheReadInputTokens: r.Usage.InputTokensDetails.CachedTokens,
+		ReasoningTokens:      r.Usage.OutputTokensDetails.ReasoningTokens,
 		Tier:                 normalizeServiceTier(r.ServiceTier),
 		Billed:               true,
 	}, true, nil
