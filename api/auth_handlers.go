@@ -1787,8 +1787,8 @@ func (a *API) authenticateOAuthClient(c *gin.Context, where, clientID, clientSec
 
 	// A private_key_jwt client authenticates with an assertion and nothing
 	// else, and only it may send one. It has no secret, so the public
-	// client path below must never see it: older code (schema < 80) does
-	// let one through with empty Basic credentials, hence MinReader 80.
+	// client path below must never see it: older code (schema < 82) does
+	// let one through with empty Basic credentials, hence MinReader 82.
 	pkJWT := authMethod == oauthcimd.AuthMethodPrivateKeyJWT
 	if pkJWT != (client.TokenEndpointAuthMethod == oauthcimd.AuthMethodPrivateKeyJWT) {
 		log.Printf(where+": client %s authenticated with %s, registered %s", clientID, authMethod, client.TokenEndpointAuthMethod)
