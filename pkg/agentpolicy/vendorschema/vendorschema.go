@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"regexp"
 	"slices"
 	"strconv"
@@ -64,6 +65,10 @@ func Validate(id string, doc []byte, unpublished []string) error {
 	}
 	if settings == nil {
 		return errors.New("a settings document must be a JSON object, not null")
+	}
+	// Only the last one would be checked.
+	if key := repeatedKey(json.NewDecoder(bytes.NewReader(doc))); key != "" {
+		return fmt.Errorf("the key %q is set twice in one object", key)
 	}
 	e := &ValidationError{Schema: id}
 	for _, k := range unpublished {
@@ -172,6 +177,65 @@ func compileSchema(id string, raw []byte) (*compiled, error) {
 	return c, nil
 }
 
+// repeatedKey reads one value and returns a key that an object in it has
+// twice, or "".
+func repeatedKey(dec *json.Decoder) string {
+	t, _ := dec.Token()
+	open, ok := t.(json.Delim)
+	if !ok {
+		return ""
+	}
+	keys := map[string]bool{}
+	for dec.More() {
+		if open == '{' {
+			t, _ := dec.Token()
+			key, _ := t.(string)
+			if keys[key] {
+				return key
+			}
+			keys[key] = true
+		}
+		if key := repeatedKey(dec); key != "" {
+			return key
+		}
+	}
+	_, _ = dec.Token() // the end of the object or list
+	return ""
+}
+
+// integerFormats are the ranges of the integer formats in the vendors'
+// schemas. The library checks formats of strings only.
+var integerFormats = map[string][2]string{
+	"int8":   {"-128", "127"},
+	"int16":  {"-32768", "32767"},
+	"int32":  {"-2147483648", "2147483647"},
+	"int64":  {"-9223372036854775808", "9223372036854775807"},
+	"uint8":  {"0", "255"},
+	"uint16": {"0", "65535"},
+	"uint32": {"0", "4294967295"},
+	"uint64": {"0", "18446744073709551615"},
+	"uint":   {"0", "18446744073709551615"}, // on 64-bit machines
+}
+
+// addRange puts the range of an integer format on schema node n, where n has
+// no narrower one.
+func addRange(n map[string]any, limits [2]string) error {
+	for i, keyword := range []string{"minimum", "maximum"} {
+		limit, _ := new(big.Rat).SetString(limits[i])
+		if has, ok := n[keyword]; ok {
+			old, valid := new(big.Rat).SetString(fmt.Sprint(has))
+			if !valid {
+				return fmt.Errorf("%s %v is not a number", keyword, has)
+			}
+			if narrower := old.Cmp(limit); i == 0 && narrower >= 0 || i == 1 && narrower <= 0 {
+				continue
+			}
+		}
+		n[keyword] = json.Number(limits[i])
+	}
+	return nil
+}
+
 // newKeywords are the constraints of drafts after 7, which the library
 // ignores.
 var newKeywords = []string{
@@ -180,9 +244,9 @@ var newKeywords = []string{
 }
 
 // prepare makes the schema node, which is at path, usable for the library. It
-// removes the patterns that Go's regexp does not support (lookarounds), and
-// returns what is not checked. A reference to another schema is an error,
-// because the library would fetch it.
+// removes the patterns that Go's regexp does not support (lookarounds), writes
+// integer formats as ranges, and returns what is not checked. A reference to
+// another schema is an error, because the library would fetch it.
 func prepare(node any, path string) ([]string, error) {
 	n, ok := node.(map[string]any)
 	if !ok {
@@ -199,6 +263,15 @@ func prepare(node any, path string) ([]string, error) {
 		if _, err := regexp.Compile(p); err != nil {
 			delete(n, "pattern")
 			out = append(out, at(path)+": the pattern "+p)
+		}
+	}
+	if f, ok := n["format"].(string); ok {
+		if limits, ok := integerFormats[f]; ok {
+			if err := addRange(n, limits); err != nil {
+				return nil, fmt.Errorf("%s: %w", at(path), err)
+			}
+		} else if f != "double" && !gojsonschema.FormatCheckers.Has(f) { // any number is a double
+			out = append(out, at(path)+": the format "+f)
 		}
 	}
 	for _, k := range newKeywords {

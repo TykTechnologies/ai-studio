@@ -98,6 +98,9 @@ const (
 	WarnAlwaysLocked WarningCode = "always_locked"
 	// WarnPartial: part of a field's value has no equivalent.
 	WarnPartial WarningCode = "partial"
+	// WarnNotWritten: the agent has the setting, but nothing of the field's
+	// value has an equivalent.
+	WarnNotWritten WarningCode = "not_written"
 )
 
 // Warning is a difference between the policy and what the agent will do.
@@ -128,7 +131,7 @@ type Document struct {
 // File is a finished settings file.
 type File struct {
 	Name    string `json:"name"`
-	Content []byte `json:"content"`
+	Content string `json:"content"`
 	// Unchecked says why Content was not checked against a vendor schema, or
 	// which parts of the schema were not. It is "" after a full check.
 	Unchecked string `json:"unchecked,omitempty"`
@@ -161,13 +164,17 @@ func (o *Output) Set(fields ...Field) { o.mark(agentpolicy.Default, fields) }
 func (o *Output) Lock(fields ...Field) { o.mark(agentpolicy.Lock, fields) }
 
 func (o *Output) mark(e agentpolicy.Enforcement, fields []Field) {
+	if o.marks == nil {
+		o.marks = map[Field]agentpolicy.Enforcement{}
+	}
 	for _, f := range fields {
 		o.marks[f] = e
 	}
 }
 
 // Partial warns that part of f's value, which message names, has no
-// equivalent in the agent. If nothing of it has, f is not marked either.
+// equivalent in the agent. If nothing of it has, f is not marked either, and
+// the warning becomes WarnNotWritten.
 func (o *Output) Partial(f Field, message string) {
 	o.warnings = append(o.warnings, Warning{Code: WarnPartial, Field: f, Message: message})
 }
@@ -203,6 +210,9 @@ func NewRegistry(emitters ...Emitter) (*Registry, error) {
 			return nil, fmt.Errorf("emitter name %q is empty or used twice", e.Name())
 		}
 		names[e.Name()] = true
+		if e.AgentType() == "" {
+			return nil, fmt.Errorf("emitter %s has no agent type", e.Name())
+		}
 		if err := checkEmitter(e); err != nil {
 			return nil, fmt.Errorf("emitter %s: %w", e.Name(), err)
 		}
@@ -282,9 +292,11 @@ func (r *Registry) Matrices(agentType string) []Matrix {
 }
 
 // Support is what one version of an agent does with a field:
-// UnsupportedVersion when no emitter covers it.
+// UnsupportedVersion when no emitter covers it. For a section, it is what the
+// version does with a locked section that sets no field.
 func (r *Registry) Support(agentType, version string, f Field) (Support, error) {
-	if !slices.Contains(fields, f) {
+	isSection := slices.ContainsFunc(fields, func(other Field) bool { return other.Section() == string(f) })
+	if !isSection && !slices.Contains(fields, f) {
 		return "", fmt.Errorf("the policy has no field %q", f)
 	}
 	v, err := Exactly(version)
@@ -298,7 +310,11 @@ func (r *Registry) Support(agentType, version string, f Field) (Support, error) 
 		if !covers(e.Versions(), version) {
 			continue
 		}
-		return effective(e.Capabilities()[f], v), nil
+		caps := e.Capabilities()
+		if isSection {
+			return effective(sectionCapability(caps, f), v), nil
+		}
+		return effective(caps[f], v), nil
 	}
 	return UnsupportedVersion, nil
 }
@@ -356,7 +372,7 @@ func compile(e Emitter, in Input) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := &Output{marks: map[Field]agentpolicy.Enforcement{}}
+	out := &Output{}
 	if err := e.Emit(in, out); err != nil {
 		return nil, err
 	}
@@ -386,6 +402,11 @@ func compile(e Emitter, in Input) (*Result, error) {
 		case !marked:
 			if !partial[f] {
 				return nil, fmt.Errorf("%s is set in the policy and was neither written nor warned about", f)
+			}
+			for i, w := range warnings {
+				if w.Field == f && w.Code == WarnPartial {
+					warnings[i].Code = WarnNotWritten
+				}
 			}
 		case mark != expected(support, enforcement[f]):
 			return nil, fmt.Errorf("%s must be written with enforcement %s, not %s", f, expected(support, enforcement[f]), mark)
@@ -537,8 +558,10 @@ func (d Document) file() (File, error) {
 			unchecked = "The vendor's schema was applied without: " + strings.Join(skipped, "; ")
 		}
 		var settings map[string]json.RawMessage
-		if err := json.Unmarshal(buf.Bytes(), &settings); err != nil {
-			return File{}, err
+		if len(d.Unpublished) > 0 {
+			if err := json.Unmarshal(buf.Bytes(), &settings); err != nil {
+				return File{}, err
+			}
 		}
 		for _, name := range d.Unpublished {
 			if _, ok := settings[name]; ok {
@@ -546,5 +569,5 @@ func (d Document) file() (File, error) {
 			}
 		}
 	}
-	return File{Name: d.Name, Content: buf.Bytes(), Unchecked: unchecked, Uncovered: uncovered}, nil
+	return File{Name: d.Name, Content: buf.String(), Unchecked: unchecked, Uncovered: uncovered}, nil
 }
