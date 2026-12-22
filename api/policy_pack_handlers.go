@@ -12,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/audit"
 	"github.com/gin-gonic/gin"
 )
 
@@ -360,6 +361,7 @@ func (a *API) listPolicyAssignments(c *gin.Context) {
 // @Param input body PolicyAssignmentInput true "Assignment"
 // @Success 200 {object} map[string]models.AgentPolicyAssignment
 // @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse
 // @Failure 409 {object} ErrorResponse
 // @Router /policy-assignments [put]
 // @Security BearerAuth
@@ -368,12 +370,26 @@ func (a *API) assignPolicyPack(c *gin.Context) {
 	if !bindPolicyInput(c, &in) {
 		return
 	}
-	out, err := a.policyPacks().Assign(in.AgentType, in.ProjectID, in.PackID)
+	change, err := a.policyPacks().Replace(in.AgentType, in.ProjectID, in.PackID, nil)
 	if err != nil {
 		respondPolicyPackError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": out})
+	reportPolicyChange(c, change)
+	c.JSON(http.StatusOK, gin.H{"data": change.New})
+}
+
+// reportPolicyChange puts a changed assignment on the audit record. Only the
+// transaction that changed it knows which pack was in force before.
+func reportPolicyChange(c *gin.Context, change services.PolicyAssignmentChange) {
+	var out audit.Change
+	if change.Old != nil {
+		out.ID, out.Old = strconv.FormatUint(uint64(change.Old.ID), 10), change.Old
+	}
+	if change.New != nil {
+		out.ID, out.New = strconv.FormatUint(uint64(change.New.ID), 10), change.New
+	}
+	audit.ReportChange(c, out)
 }
 
 // @Summary Remove a policy pack assignment

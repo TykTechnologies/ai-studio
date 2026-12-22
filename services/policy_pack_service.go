@@ -103,10 +103,15 @@ func getPolicyPack(db *gorm.DB, id string) (*models.PolicyPack, error) {
 // lockPolicyPack reads a pack and locks its row for the rest of tx on
 // PostgreSQL (SQLite serializes writers already).
 func lockPolicyPack(tx *gorm.DB, id string) (*models.PolicyPack, error) {
+	return getPolicyPack(lockRows(tx), id)
+}
+
+// lockRows makes a query of tx lock the rows it finds until tx ends.
+func lockRows(tx *gorm.DB) *gorm.DB {
 	if tx.Dialector.Name() == "postgres" {
-		return getPolicyPack(tx.Clauses(clause.Locking{Strength: "UPDATE"}), id)
+		return tx.Clauses(clause.Locking{Strength: "UPDATE"})
 	}
-	return getPolicyPack(tx, id)
+	return tx
 }
 
 func checkPolicyPackText(name, description string) (string, string, error) {
@@ -309,16 +314,22 @@ func policyTarget(db *gorm.DB, agentType string, projectID *uint) *gorm.DB {
 // of a project (agentType ""), or of agentType in a project, replacing the
 // pack assigned there.
 func (s *PolicyPackService) Assign(agentType string, projectID *uint, packID string) (*models.AgentPolicyAssignment, error) {
-	return s.assign(agentType, projectID, packID, nil)
+	change, err := s.Replace(agentType, projectID, packID, nil)
+	return change.New, err
 }
 
-// assign is Assign. If version is set, the pack's current version must be
-// that one.
-func (s *PolicyPackService) assign(agentType string, projectID *uint, packID string, version *string) (*models.AgentPolicyAssignment, error) {
+// PolicyAssignmentChange is an assignment before and after a change. Old is
+// nil for a new one, and New for one that was removed.
+type PolicyAssignmentChange struct{ Old, New *models.AgentPolicyAssignment }
+
+// Replace is Assign, and also returns the assignment it replaced. If version
+// is set, the pack's current version must be that one.
+func (s *PolicyPackService) Replace(agentType string, projectID *uint, packID string, version *string) (PolicyAssignmentChange, error) {
+	var none PolicyAssignmentChange
 	if agentType == "" && projectID == nil {
-		return nil, policyPackInvalid("%v", models.ErrAgentPolicyAssignmentTarget)
+		return none, policyPackInvalid("%v", models.ErrAgentPolicyAssignmentTarget)
 	}
-	var out *models.AgentPolicyAssignment
+	var out PolicyAssignmentChange
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if agentType != "" {
 			if err := requireRow(tx, &models.CatalogAgentType{}, agentType, "agent type %q does not exist"); err != nil {
@@ -359,15 +370,18 @@ func (s *PolicyPackService) assign(agentType string, projectID *uint, packID str
 			return err
 		}
 		var a models.AgentPolicyAssignment
-		err = policyTarget(tx, agentType, projectID).Take(&a).Error
+		err = policyTarget(lockRows(tx), agentType, projectID).Take(&a).Error
 		switch {
+		case err == nil:
+			old := a
+			out.Old = &old
 		case errors.Is(err, gorm.ErrRecordNotFound):
 			a = models.AgentPolicyAssignment{AgentType: agentType, ProjectID: projectID}
 		case err != nil:
 			return err
 		}
 		a.PackID, a.PackVersion, a.Checksum = packID, v.Version, v.Checksum
-		out = &a
+		out.New = &a
 		err = tx.Save(&a).Error
 		if models.IsUniqueViolation(err) {
 			return ErrPolicyAssignmentConflict
@@ -375,7 +389,7 @@ func (s *PolicyPackService) assign(agentType string, projectID *uint, packID str
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return none, err
 	}
 	return out, nil
 }
