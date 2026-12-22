@@ -101,10 +101,14 @@ type cachedTokenBindings struct {
 	linkHash string
 	at       time.Time
 	// readAt is the database's clock after the last row was read, zero when
-	// it could not be read (TokenBindingTable.read_at). After, where a
-	// snapshot's is before: one counts as newer only when it was read
-	// entirely after the table. The other way round is corrected by the next
-	// heartbeat's hash; a table wrongly set aside would not be.
+	// it could not be read (TokenBindingTable.read_at). A snapshot's
+	// (ConfigurationSnapshot.read_at) is taken before its first row. Keep the
+	// two different: a snapshot then counts as newer only when it was read
+	// entirely after the table. When the two were read at the same time the
+	// table wins; if it is the older after all, the next read has another
+	// hash and is sent, within about 55 s (tokenBindingsCacheMaxAge and a
+	// heartbeat). A table wrongly set aside for a snapshot would never be
+	// sent again, as its hash is the one the edge holds.
 	readAt time.Time
 }
 
