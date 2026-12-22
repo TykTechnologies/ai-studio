@@ -58,7 +58,10 @@ type stack struct {
 	studioD string // Studio's database file
 	edgeD   string // the Microgateway's
 
-	stopStudio func()
+	probeEmail, probePassword string
+
+	startStudio func() // again, with the same settings and database
+	stopStudio  func()
 }
 
 func env(name, def string) string {
@@ -102,7 +105,7 @@ func newStack(t *testing.T, agentType string, tokenTTL time.Duration) *stack {
 
 	encKey, grpcToken := random(t)[:32], random(t)
 	s.studioD = filepath.Join(s.dir, "studio.db")
-	s.stopStudio = s.run(t, "studio", studioBin, []string{
+	studioEnv := []string{
 		"SERVER_PORT=" + studioPort,
 		"SITE_URL=" + s.front.url, "AUTH_SERVER_URL=" + s.front.url,
 		"CSRF_TRUSTED_ORIGINS=" + s.front.host,
@@ -114,8 +117,12 @@ func newStack(t *testing.T, agentType string, tokenTTL time.Duration) *stack {
 		"GATEWAY_MODE=control", "GRPC_HOST=127.0.0.1", "GRPC_PORT=" + grpcPort,
 		"GRPC_TLS_INSECURE=true", "GRPC_AUTH_TOKEN=" + grpcToken,
 		"ALLOW_INTERNAL_NETWORK_ACCESS=true", "LOG_LEVEL=info",
-	})
-	waitHTTP(t, s.studio+"/ready")
+	}
+	s.startStudio = func() {
+		s.stopStudio = s.run(t, "studio", studioBin, studioEnv)
+		waitHTTP(t, s.studio+"/ready")
+	}
+	s.startStudio()
 	s.seed(t, agentType, key, endpoint, tokenTTL)
 
 	s.edgeD = filepath.Join(s.dir, "edge.db")
@@ -179,7 +186,7 @@ func (s *stack) run(t *testing.T, name, bin string, environ []string) (stop func
 	envFile := filepath.Join(dir, "empty.env")
 	require.NoError(t, os.WriteFile(envFile, nil, 0o600))
 	logPath := filepath.Join(s.dir, name+".log")
-	out, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	out, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	require.NoError(t, err)
 
 	cmd := exec.Command(bin, "-env="+envFile)
@@ -239,13 +246,24 @@ func (s *stack) seed(t *testing.T, agentType, vendorKey, vendorEndpoint string, 
 	admin.do("PUT", "/api/v1/sign-in-clients/"+agentType, map[string]any{
 		"token_ttl_seconds": int(tokenTTL.Seconds())}, http.StatusOK, nil)
 
+	s.probeEmail, s.probePassword = "probe@signin.example", password
 	s.probe = newSession(t, s.front)
-	s.probe.login("probe@signin.example", password)
+	s.probe.login(s.probeEmail, s.probePassword)
 }
 
-// approve does what the probe user does on Studio's approval page.
+// approve does what the probe user does on Studio's approval page: over its
+// API or, with SIGNIN_BROWSER_NODE_PATH, in a real browser (approve.cjs).
 func (s *stack) approve(t *testing.T, userCode string) {
 	t.Helper()
+	if modules := os.Getenv("SIGNIN_BROWSER_NODE_PATH"); modules != "" {
+		cmd := exec.Command("node", "approve.cjs", filepath.Join(s.dir, "approval"))
+		cmd.Env = append(os.Environ(), "NODE_PATH="+modules, "SIGNIN_URL="+s.front.url+"/oauth/device?user_code="+url.QueryEscape(userCode),
+			"SIGNIN_EMAIL="+s.probeEmail, "SIGNIN_PASSWORD="+s.probePassword)
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "approval page: %s", out)
+		t.Logf("approved in a browser: %s", bytes.TrimSpace(out))
+		return
+	}
 	var details struct {
 		AgentType string `json:"agent_type"`
 		Apps      []struct {

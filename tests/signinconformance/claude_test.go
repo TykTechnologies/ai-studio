@@ -139,6 +139,13 @@ func TestClaudeCodeStudioDown(t *testing.T) {
 		assert.NotEqual(t, http.StatusOK, c.Status, "served with an expired token: %s", c)
 	}
 	require.Equal(t, http.StatusUnauthorized, s.models(t, held))
+
+	// Studio is back: does the session recover, or does it need /login?
+	s.startStudio()
+	term.typeLine("Studio is back, please try again.")
+	recovered := term.waitReply(s.reply(), 4, 90*time.Second)
+	t.Logf("recovered by itself: %t; refreshes that worked: %d; screen:\n%s", recovered,
+		len(s.front.seen(tokenGrant("refresh_token", http.StatusOK))), term.screen())
 }
 
 const prompt = "Reply with the word pineapple in capital letters and nothing else."
@@ -389,6 +396,15 @@ func (c *terminal) choose(option string) {
 func (c *terminal) ask(prompt, reply string, n int) {
 	c.t.Helper()
 	c.typeLine(prompt)
-	require.Eventually(c.t, func() bool { return strings.Count(c.screen(), "● "+reply) >= n },
-		90*time.Second, 500*time.Millisecond, "no reply to %q", prompt)
+	require.True(c.t, c.waitReply(reply, n, 90*time.Second), "no reply to %q", prompt)
+}
+
+func (c *terminal) waitReply(reply string, n int, limit time.Duration) bool {
+	c.t.Helper()
+	for deadline := time.Now().Add(limit); time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
+		if strings.Count(c.screen(), "● "+reply) >= n {
+			return true
+		}
+	}
+	return false
 }

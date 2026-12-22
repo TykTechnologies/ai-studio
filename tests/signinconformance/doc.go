@@ -26,5 +26,7 @@
 //	SIGNIN_FRONT_NAME                      host name for that address (default: the address)
 //	SIGNIN_VENDOR=anthropic                call Anthropic (VT_ANTHROPIC_API_KEY,
 //	                                       VT_ANTHROPIC_MODEL_LATEST); spends money
+//	SIGNIN_BROWSER_NODE_PATH               approve in Chromium on Studio's own page: a node_modules with
+//	                                       playwright; the Studio binary must be built with its UI
 //	SIGNIN_KEEP_DIR                        keep logs, databases and screens here
 package signinconformance
