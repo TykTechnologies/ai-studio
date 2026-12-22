@@ -389,10 +389,10 @@ const (
 	//     session index; projects expected_agent_types
 	//     (nullable) and agent_type_mismatch_action (defaulted). Additive;
 	//     older code ignores them. 79 is allocated to TAS-84 (znqr.49).
-	// 84: agent type catalog (TAS-83, midsommar-clean-d5wx.17): agent_types
+	// 81: agent type catalog (TAS-83, midsommar-clean-d5wx.17): agent_types
 	//     last_seen_version and request_count (defaulted); an index on
 	//     agent_policy_assignments.pack_id. Additive.
-	SchemaVersion          = 84
+	SchemaVersion          = 81
 	MinReaderSchemaVersion = 77
 )
 
