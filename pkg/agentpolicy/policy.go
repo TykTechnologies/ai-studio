@@ -37,6 +37,8 @@ const (
 	maxDepth = 16
 	// maxValues is how many values objects and lists may have in total.
 	maxValues = 10_000
+	// maxKey is how long a key may be, in bytes. The longest in SchemaV1 has 17.
+	maxKey = 64
 )
 
 // SchemaV1 is the JSON Schema of a policy document.
@@ -292,6 +294,9 @@ func scan(doc []byte) string {
 				return ""
 			}
 			key, _ := t.(string)
+			if len(key) > maxKey {
+				return fmt.Sprintf("a key is longer than %d bytes", maxKey)
+			}
 			path = strings.TrimPrefix(stack[n-1].path+"."+key, ".")
 			if stack[n-1].keys[key] {
 				return path + ": the key is set twice"

@@ -222,6 +222,7 @@ func TestParse_Limits(t *testing.T) {
 		tooDeep   = "nested more than 16 levels"
 		tooMany   = "more than 10000 values"
 		badNumber = "whole numbers"
+		longKey   = "a key is longer than 64 bytes"
 	)
 	key := strings.Repeat("k", 19)
 	nested := func(levels int) string {
@@ -231,10 +232,21 @@ func TestParse_Limits(t *testing.T) {
 	for i := range 2000 {
 		fmt.Fprintf(&wide, `,"s%d":{"a":{"b":1,"c":{}},"d":{"e":{}},"f":{}}`, i)
 	}
+	// An object with n keys, itself under a key of the given length.
+	under := func(length, n int) []byte {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, `,"%d":1`, i)
+		}
+		return fmt.Appendf(nil, `{"%s":{%s}}`, strings.Repeat("k", length), b.String()[1:])
+	}
 	for name, tc := range map[string]struct {
 		doc  []byte
 		want string
 	}{
+		"keys under a long key": {under(150_000, 9_900), longKey},
+		"a key over the limit":  {under(maxKey+1, 1), longKey},
+		"a key at the limit":    {under(maxKey, 1), "schema_version is required"},
 		"repeated items":        {items(denyRules, `"shell:a"`, 25_000), tooMany},
 		"nested objects":        {[]byte(nested(9_990)), tooDeep},
 		"nested lists":          {[]byte(strings.Repeat("[", 9_990) + strings.Repeat("]", 9_990)), tooDeep},
