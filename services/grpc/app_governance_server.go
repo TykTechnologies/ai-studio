@@ -42,9 +42,6 @@ func (s *AIStudioManagementServer) SetAppGovernanceState(ctx context.Context, re
 		if name == "" || len(name) > 64 || strings.ContainsAny(name, " \t\n") || len(value) > 256 {
 			return nil, status.Errorf(codes.InvalidArgument, "invalid flag %q", name)
 		}
-		if name == services.AgentAdminHoldFlag {
-			return nil, status.Errorf(codes.InvalidArgument, "flag %q is set only by suspending or reactivating the agent", name)
-		}
 	}
 	reason := strings.TrimSpace(req.GetReason())
 	if len(reason) > 1024 {
@@ -60,6 +57,9 @@ func (s *AIStudioManagementServer) SetAppGovernanceState(ctx context.Context, re
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, status.Errorf(codes.NotFound, "app %d not found", req.GetAppId())
+		}
+		if errors.Is(err, services.ErrReservedGovernanceFlag) {
+			return nil, status.Error(codes.InvalidArgument, err.Error())
 		}
 		return nil, status.Errorf(codes.Internal, "failed to update app: %v", err)
 	}

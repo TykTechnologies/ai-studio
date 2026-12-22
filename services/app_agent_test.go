@@ -355,6 +355,32 @@ func TestAgentAdminHold_StaleAppSaveKeepsIt(t *testing.T) {
 	assert.Equal(t, map[string]interface{}{"team": "ops"}, map[string]interface{}(app.Metadata))
 }
 
+// SetAppGovernanceState neither places nor clears a hold, and a call naming
+// it writes nothing else either.
+func TestAgentAdminHold_NotAGovernanceFlagToSet(t *testing.T) {
+	s, agent := adminHoldAgent(t)
+	inactive := false
+	set := func(value string) error {
+		_, _, err := s.SetAppGovernanceState(agent.ID, &inactive, map[string]string{AgentAdminHoldFlag: value, "other": "x"}, "r", "plugin:1")
+		return err
+	}
+	unchanged := func(held bool) {
+		t.Helper()
+		app, err := s.GetAppByID(agent.ID)
+		require.NoError(t, err)
+		assert.Equal(t, held, AgentUnderAdminHold(app))
+		assert.True(t, app.IsActive)
+		flags, _ := app.Metadata[AppGovernanceFlagsKey].(map[string]interface{})
+		assert.NotContains(t, flags, "other")
+	}
+	require.ErrorIs(t, set("true"), ErrReservedGovernanceFlag)
+	unchanged(false)
+	_, err := s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, 0)
+	require.NoError(t, err)
+	require.ErrorIs(t, set(""), ErrReservedGovernanceFlag)
+	unchanged(true)
+}
+
 // Placing, lifting and revoking a hold write the flag and the status, and
 // nothing else of the App; revoking leaves no hold behind.
 func TestAgentAdminHold_RevokeClearsItAndOnlyTheFlagIsWritten(t *testing.T) {
