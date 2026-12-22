@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -31,11 +32,15 @@ type RateLimitRuleInput struct {
 	WindowSeconds int `json:"window_seconds"`
 	// Models the rule covers by requested model name; empty is every model.
 	Models []string `json:"models"`
-	// Match conditions (app_id, user_id, api_key, llm_slug, model), all of
-	// which must hold.
+	// Match conditions (app_id, user_id, identity_user_id, agent_type,
+	// api_key, llm_slug, model), all of which must hold.
 	Match map[string]string `json:"match"`
-	// Dimensions bucket the counters (app_id, user_id, api_key, global,
-	// llm_slug, model).
+	// Dimensions bucket the counters (app_id, user_id, identity_user_id,
+	// agent_type, api_key, global, llm_slug, model). user_id is the App's
+	// owner. identity_user_id is the Studio user the request is made for and
+	// agent_type the caller's agent type, both only when verified: a request
+	// without one is not counted by the rule. An App key is for no user, and
+	// has an agent type only when the App is an agent with one.
 	Dimensions []string `json:"dimensions"`
 }
 
@@ -74,6 +79,10 @@ type RateLimitRulesResponse struct {
 	LLMID   uint                    `json:"llm_id"`
 	Version int64                   `json:"version"`
 	Rules   []RateLimitRuleResponse `json:"rules"`
+	// EdgesWithoutIdentityLimits lists the Microgateways that serve this LLM
+	// but skip a rule using identity_user_id or agent_type, because they
+	// predate those dimensions. It is listed whatever the rules use.
+	EdgesWithoutIdentityLimits []services.OlderProjectEdge `json:"edges_without_identity_limits"`
 }
 
 func serializeRateLimitRules(llmID uint, set *services.LLMRateLimitRules) RateLimitRulesResponse {
@@ -97,6 +106,25 @@ func serializeRateLimitRules(llmID uint, set *services.LLMRateLimitRules) RateLi
 		}
 	}
 	return out
+}
+
+// respondRateLimitRules answers with an LLM's rule set and the Microgateways
+// that would skip its identity rules. Failing to list those does not fail
+// the request, which may have saved the rules already.
+func (a *API) respondRateLimitRules(c *gin.Context, llmID uint, set *services.LLMRateLimitRules) {
+	out := serializeRateLimitRules(llmID, set)
+	out.EdgesWithoutIdentityLimits = []services.OlderProjectEdge{}
+	llm, err := a.service.GetLLMByID(llmID)
+	if err == nil {
+		var edges []services.OlderProjectEdge
+		if edges, err = a.service.EdgeService.EdgesWithoutIdentityRateLimits(c.Request.Context(), llm.Namespace); err == nil {
+			out.EdgesWithoutIdentityLimits = edges
+		}
+	}
+	if err != nil {
+		logger.Errorf("rate limit rules: listing older Microgateways: %v", err)
+	}
+	c.JSON(http.StatusOK, gin.H{"data": out})
 }
 
 func rateLimitError(c *gin.Context, err error) {
@@ -140,7 +168,7 @@ func (a *API) getLLMRateLimitRules(c *gin.Context) {
 		rateLimitError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": serializeRateLimitRules(llmID, set)})
+	a.respondRateLimitRules(c, llmID, set)
 }
 
 // @Summary Replace an LLM's rate-limit rules
@@ -179,7 +207,7 @@ func (a *API) replaceLLMRateLimitRules(c *gin.Context) {
 		rateLimitError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": serializeRateLimitRules(llmID, set)})
+	a.respondRateLimitRules(c, llmID, set)
 }
 
 // RateLimitSettingsInput stores a namespace's settings.

@@ -211,3 +211,42 @@ func TestRateLimitSettings_SecretReferenceNeedsSecretsRead(t *testing.T) {
 	assert.Equal(t, http.StatusOK, put(with, "$SECRET/EU_REDIS"))
 	assert.Equal(t, http.StatusOK, put(without, "$SECRET/EU_REDIS"), "keeping the stored reference needs nothing")
 }
+
+// The rule set names the Microgateways that serve the LLM but predate the
+// identity dimensions (they skip such rules), on read and on save (znqr.29).
+func TestLLMRateLimitRules_IdentityDimensionsAndOlderEdges(t *testing.T) {
+	api, db := setupTestAPI(t)
+	llm := &models.LLM{Name: "By identity", Vendor: models.OPENAI, Active: true, Namespace: "eu"}
+	require.NoError(t, llm.Create(db))
+	path := fmt.Sprintf("/api/v1/llms/%d/rate-limit-rules", llm.ID)
+
+	edge := func(id, namespace, status, caps string) {
+		require.NoError(t, db.Create(&models.EdgeInstance{EdgeID: id, Namespace: namespace, Status: status,
+			Metadata: map[string]interface{}{models.EdgeMetadataCapabilities: caps}}).Error)
+	}
+	older := models.EdgeCapabilityProjects + "," + models.EdgeCapabilityIdentityRequirements
+	edge("old-eu", "eu", models.EdgeStatusConnected, older)
+	edge("new-eu", "eu", models.EdgeStatusConnected, older+","+models.EdgeCapabilityIdentityRateLimits)
+	edge("gone-eu", "eu", models.EdgeStatusDisconnected, older)
+	edge("old-us", "us", models.EdgeStatusConnected, older)
+
+	check := func(w *httptest.ResponseRecorder) RateLimitRulesResponse {
+		t.Helper()
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		got := decodeRateLimitRules(t, w.Body.Bytes())
+		require.Len(t, got.EdgesWithoutIdentityLimits, 1)
+		assert.Equal(t, "old-eu", got.EdgesWithoutIdentityLimits[0].EdgeID)
+		return got
+	}
+	check(performRequest(api.router, http.MethodGet, path, nil))
+	got := check(performRequest(api.router, http.MethodPut, path, map[string]any{"version": 0, "rules": []any{map[string]any{
+		"name": "per user", "enabled": true, "limit_type": "requests", "limit_value": 5,
+		"dimensions": []string{"identity_user_id"}, "match": map[string]string{"agent_type": "claude_code"}}}}))
+	require.Len(t, got.Rules, 1)
+	assert.Equal(t, []string{"identity_user_id"}, got.Rules[0].Dimensions)
+	assert.Equal(t, map[string]string{"agent_type": "claude_code"}, got.Rules[0].Match)
+
+	require.NoError(t, db.Where("edge_id = ?", "old-eu").Delete(&models.EdgeInstance{}).Error)
+	w := performRequest(api.router, http.MethodGet, path, nil)
+	assert.Contains(t, w.Body.String(), `"edges_without_identity_limits":[]`)
+}

@@ -27,10 +27,19 @@ import {
   DIMENSIONS,
   LIMIT_TYPES,
   MATCH_KEYS,
+  identityNotes,
   ruleWarnings,
   toggleDimension,
   validateRule,
 } from "./rateLimitRules";
+
+// What the value of a match condition is, where the label does not say.
+const MATCH_HELP = {
+  api_key:
+    "The SHA-256 hex of the credential (the text after Bearer), or the api_key_id an auth plugin sets; never the key itself",
+  identity_user_id: "The Studio user's id",
+  agent_type: "The agent type's id, for example claude_code",
+};
 
 /**
  * Add or edit one rate-limit rule (form shape: rateLimitRules.toFormRule).
@@ -54,6 +63,7 @@ const RateLimitRuleForm = ({ open, rule, modelOptions = [], llm, onSave, onCance
   // on rules that already have it (imported from the plugin).
   const dimensions = DIMENSIONS.filter((d) => d.value !== "llm_slug" || rule?.dimensions?.includes("llm_slug"));
   const warnings = ruleWarnings(draft, llm);
+  const notes = identityNotes(draft);
   const setMatch = (i, field, value) =>
     set("match", draft.match.map((m, j) => (j === i ? { ...m, [field]: value } : m)));
 
@@ -184,11 +194,7 @@ const RateLimitRuleForm = ({ open, rule, modelOptions = [], llm, onSave, onCance
                   value={m.value}
                   onChange={(e) => setMatch(i, "value", e.target.value)}
                   inputProps={{ "aria-label": `Condition ${i + 1} value` }}
-                  helperText={
-                    m.key === "api_key"
-                      ? "The SHA-256 hex of the credential (the text after Bearer), or the api_key_id an auth plugin sets; never the key itself"
-                      : undefined
-                  }
+                  helperText={MATCH_HELP[m.key]}
                   sx={{ flex: 1 }}
                 />
                 <IconButton aria-label={`Remove condition ${i + 1}`} onClick={() => set("match", draft.match.filter((_, j) => j !== i))}>
@@ -201,6 +207,11 @@ const RateLimitRuleForm = ({ open, rule, modelOptions = [], llm, onSave, onCance
               Add condition
             </Button>
           </Box>
+          {notes.map((n) => (
+            <Alert severity="info" key={n}>
+              {n}
+            </Alert>
+          ))}
           {warnings.map((w) => (
             <Alert severity="warning" key={w}>
               {w}

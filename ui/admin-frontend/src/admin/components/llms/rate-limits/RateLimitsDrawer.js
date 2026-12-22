@@ -27,7 +27,7 @@ import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import apiClient from "../../../utils/apiClient";
 import RateLimitRuleForm from "./RateLimitRuleForm";
-import { describeLimit, fromFormRule, move, newRule, toFormRule, toPayload } from "./rateLimitRules";
+import { describeLimit, fromFormRule, move, newRule, toFormRule, toPayload, usesIdentity } from "./rateLimitRules";
 
 let draftKeys = 0;
 // Rules not saved yet have no id; key keeps them apart in the list.
@@ -60,6 +60,7 @@ const RateLimitsDrawer = ({
   onRulesRef.current = onRules;
   const [rules, setRules] = useState([]);
   const [version, setVersion] = useState(0);
+  const [olderEdges, setOlderEdges] = useState([]); // Microgateways that skip rules by identity
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -87,6 +88,7 @@ const RateLimitsDrawer = ({
       const data = res.data?.data || {};
       setRules((data.rules || []).map(withKey));
       setVersion(data.version || 0);
+      setOlderEdges(data.edges_without_identity_limits || []);
       setDirty(false);
       onRulesRef.current?.(data.rules || []);
       if (pendingAdd.current) {
@@ -126,6 +128,7 @@ const RateLimitsDrawer = ({
       const data = res.data?.data || {};
       setRules((data.rules || []).map(withKey));
       setVersion(data.version || 0);
+      setOlderEdges(data.edges_without_identity_limits || []);
       setDirty(false);
       onRulesRef.current?.(data.rules || []);
     } catch (err) {
@@ -179,6 +182,12 @@ const RateLimitsDrawer = ({
           Enforced by Microgateways, in this order: the first enforce rule a request breaches refuses it with
           429. Studio's embedded gateway does not apply them.
         </Typography>
+        {olderEdges.length > 0 && rules.some((r) => r.enabled && usesIdentity(r)) && (
+          <Alert severity="warning" sx={{ mb: 2 }}>
+            These Microgateways are too old to limit by signed-in user or agent type, and skip those rules:{" "}
+            {olderEdges.map((e) => e.edge_id).join(", ")}. Upgrade them to enforce the rules everywhere.
+          </Alert>
+        )}
         {conflict && (
           <Alert
             severity="warning"
