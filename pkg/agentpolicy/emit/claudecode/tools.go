@@ -19,26 +19,26 @@ func (c *compiler) mcp() {
 	if m == nil {
 		return
 	}
-	if c.locks(m.Section) && m.Allow == nil && m.Deny == nil && m.Required == nil {
-		c.out.Partial("mcp", nothingSet)
+	if c.Locks(m.Section) && m.Allow == nil && m.Deny == nil && m.Required == nil {
+		c.NothingSet("mcp")
 	}
 	if m.Allow != nil {
 		entries := c.matches("mcp.allow", m.Allow)
 		c.main["allowedMcpServers"] = entries
-		if c.locks(m.Section) {
+		if c.Locks(m.Section) {
 			c.main["allowManagedMcpServersOnly"] = true
 		}
-		c.wrote("mcp.allow", m.Enforcement)
+		c.Wrote("mcp.allow", m.Enforcement)
 		c.warnNames(m.Allow)
 	}
 	if m.Deny != nil {
 		denied := c.matches("mcp.deny", m.Deny)
 		c.main["deniedMcpServers"] = denied
 		if len(denied) > 0 || len(m.Deny) == 0 {
-			c.wrote("mcp.deny", m.Enforcement)
+			c.Wrote("mcp.deny", m.Enforcement)
 		}
 	}
-	if m.Required != nil && c.managed {
+	if m.Required != nil && c.Managed() {
 		servers := settings{}
 		denied := emit.MatchServers(anyPath(m.Deny))
 		for _, s := range m.Required {
@@ -57,7 +57,7 @@ func (c *compiler) mcp() {
 			c.main["managedMcpServers"] = servers
 		}
 		if len(servers) > 0 || len(m.Required) == 0 {
-			c.wrote("mcp.required", m.Enforcement)
+			c.Wrote("mcp.required", m.Enforcement)
 		}
 	}
 }
@@ -159,13 +159,13 @@ func (c *compiler) permissions() {
 			perms[l.name] = rules
 		}
 		if rules != nil || len(l.rules) == 0 {
-			c.wrote(field, p.Enforcement)
+			c.Wrote(field, p.Enforcement)
 		}
-		if c.managed && !c.locks(p.Section) && l.name != "allow" && rules != nil {
+		if c.Managed() && !c.Locks(p.Section) && l.name != "allow" && rules != nil {
 			c.out.Warn(emit.WarnAlwaysLocked, field, "The policy lets the user change this, but no rule of the user's can lift these.")
 		}
 	}
-	if c.locks(p.Section) {
+	if c.Locks(p.Section) {
 		c.main["allowManagedPermissionRulesOnly"] = true
 		// That mode skips the ask rules.
 		perms["disableBypassPermissionsMode"] = "disable"

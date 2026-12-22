@@ -1,0 +1,107 @@
+[
+  {
+    "code": "unsupported",
+    "field": "client_version.min",
+    "message": "The agent has no such setting. OpenCode has no limit on its version."
+  },
+  {
+    "code": "requires",
+    "field": "gateway.base_urls.anthropic",
+    "message": "OpenCode's gateway setting can be overridden by user and project config, so limit the hosts that developer machines can reach."
+  },
+  {
+    "code": "requires",
+    "field": "gateway.base_urls.openai_responses",
+    "message": "OpenCode's gateway setting can be overridden by user and project config, so limit the hosts that developer machines can reach."
+  },
+  {
+    "code": "unsupported",
+    "field": "headers.hints",
+    "message": "The agent has no such setting. OpenCode always sends its session headers, and has no others."
+  },
+  {
+    "code": "unsupported",
+    "field": "hooks.commands",
+    "message": "The agent has no such setting. OpenCode has no hooks that run commands."
+  },
+  {
+    "code": "partial",
+    "field": "mcp.allow",
+    "message": "The server wiki is allowed with any URL or command: OpenCode only checks its name."
+  },
+  {
+    "code": "always_locked",
+    "field": "mcp.allow",
+    "message": "The policy lets the user change this, but the agent only takes it as locked."
+  },
+  {
+    "code": "always_locked",
+    "field": "mcp.deny",
+    "message": "The policy lets the user change this, but the agent only takes it as locked."
+  },
+  {
+    "code": "partial",
+    "field": "models.allow",
+    "message": "The policy does not say which wire format a model needs. Models whose name starts with claude are offered in the Anthropic format, the others in an OpenAI one."
+  },
+  {
+    "code": "unsupported",
+    "field": "models.allow",
+    "message": "The agent has no such setting. OpenCode offers these models, but the user can add others. The gateway enforces its own model list."
+  },
+  {
+    "code": "requires",
+    "field": "permissions.ask",
+    "message": "OpenCode compares the text of a command. It does not see the commands that a script or another shell runs."
+  },
+  {
+    "code": "requires",
+    "field": "permissions.deny",
+    "message": "OpenCode compares the text of a command. It does not see the commands that a script or another shell runs."
+  },
+  {
+    "code": "requires",
+    "field": "permissions.deny",
+    "message": "OpenCode applies file rules to its file tools only. Searches and shell commands can still reach the files."
+  },
+  {
+    "code": "partial",
+    "field": "permissions.deny",
+    "message": "OpenCode joins the names of an MCP server and its tool with a _. A rule for the server jira also matches a server whose name starts with jira_, if the rest fits."
+  },
+  {
+    "code": "requires",
+    "field": "permissions.deny",
+    "message": "OpenCode compares a file in the folder it was started in by its path from there. A rule for another folder does not match if the user starts OpenCode below or inside that folder."
+  },
+  {
+    "code": "unsupported",
+    "field": "sandbox.mode",
+    "message": "The agent has no such setting. OpenCode has no sandbox."
+  },
+  {
+    "code": "unsupported",
+    "field": "sandbox.network.allow",
+    "message": "The agent has no such setting. OpenCode has no sandbox."
+  },
+  {
+    "code": "unsupported",
+    "field": "sandbox.network.deny",
+    "message": "The agent has no such setting. OpenCode has no sandbox."
+  },
+  {
+    "code": "unsupported",
+    "field": "telemetry.enabled",
+    "message": "The agent has no such setting. OpenCode has no telemetry settings."
+  },
+  {
+    "code": "unsupported",
+    "field": "telemetry.endpoint",
+    "message": "The agent has no such setting. OpenCode has no telemetry settings."
+  },
+  {
+    "code": "unsupported",
+    "field": "telemetry.log_prompts",
+    "message": "The agent has no such setting. OpenCode has no telemetry settings."
+  }
+]

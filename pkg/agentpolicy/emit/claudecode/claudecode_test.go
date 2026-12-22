@@ -18,6 +18,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/emittest"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/vendorschema"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 )
 
@@ -427,7 +428,7 @@ func TestPartialValues(t *testing.T) {
 		{"required command", `"mcp":{"required":[{"name":"a","command":["x"]}]}`, "https URL", "mcp.required", true},
 		{"required http", `"mcp":{"required":[{"name":"a","url":"http://localhost"}]}`, "https URL", "mcp.required", true},
 		{"no key to write", `"credential":{"enforcement":"lock","mode":"static"}`, "the user sets the key", "credential.mode", true},
-		{"no hooks", `"hooks":{"commands":[]}`, "list is empty", "hooks.commands", true},
+		{"no hooks", `"hooks":{"commands":[]}`, "no command to write", "hooks.commands", true},
 		{"no sandbox", `"sandbox":{"mode":"off"}`, "default", "sandbox.mode", true},
 		{"networks without login", `"gateway":{"enforcement":"lock","base_urls":{"anthropic":"https://a"},"internal_networks":["11.0.0.0/8"]}`, "gateway login", "gateway.internal_networks", true},
 	} {
@@ -461,17 +462,33 @@ func TestPartialValues(t *testing.T) {
 
 // A locked list or gateway that Claude Code could not enforce is refused.
 func TestRefusesWhatWouldNotLock(t *testing.T) {
-	for sections, message := range map[string]string{
-		`"models":{"enforcement":"%s","allow":["best","opusplan","default"]}`:                                 "models.allow",
-		`"gateway":{"enforcement":"%s","base_urls":{"openai":"https://gw/o"}}`:                                "no Anthropic base URL",
-		`"gateway":{"enforcement":"%s","base_urls":{"openai":"https://gw/o"}},"credential":{"mode":"static"}`: "no Anthropic base URL",
-		`"gateway":{"enforcement":"%s","base_urls":{"openai":"https://gw/o"}},"credential":{"mode":"helper"}`: "no Anthropic base URL",
+	const openAI = `"gateway":{"enforcement":"%s","base_urls":{"openai":"https://gw/o"}}`
+	unsupported := map[emit.Field][]emit.WarningCode{"gateway.base_urls.openai": {emit.WarnUnsupported}}
+	for _, tc := range []struct {
+		sections, message string
+		served            bool                              // refused as served settings too
+		warnings          map[emit.Field][]emit.WarningCode // of that field, when nothing is locked
+	}{
+		{`"models":{"enforcement":"%s","allow":["best","opusplan","default"]}`, "models.allow", true,
+			map[emit.Field][]emit.WarningCode{"models.allow": {emit.WarnNotWritten, emit.WarnNotWritten, emit.WarnNotWritten, emit.WarnAlwaysLocked}}},
+		// Served settings always use the gateway login.
+		{openAI, "no Anthropic base URL", false, unsupported},
+		{openAI + `,"credential":{"mode":"static"}`, "no Anthropic base URL", false, unsupported},
+		{openAI + `,"credential":{"mode":"helper"}`, "no Anthropic base URL", false, unsupported},
 	} {
-		_, err := compile(t, emit.Machine, fmt.Sprintf(sections, "lock"))
-		assert.ErrorContains(t, err, message, sections)
-		r := mustCompile(t, emit.Machine, fmt.Sprintf(sections, "default"))
-		assert.NotEmpty(t, r.warnings, sections)
-		mustCompile(t, emit.User, fmt.Sprintf(sections, "lock")) // which locks nothing
+		locked := fmt.Sprintf(tc.sections, "lock")
+		_, err := compile(t, emit.Machine, locked)
+		assert.ErrorContains(t, err, tc.message, locked)
+		if _, err = compile(t, emit.Served, locked); tc.served {
+			assert.ErrorContains(t, err, tc.message, locked)
+		} else {
+			assert.NoError(t, err, locked)
+		}
+		r := mustCompile(t, emit.Machine, fmt.Sprintf(tc.sections, "default"))
+		for f, codes := range tc.warnings {
+			assert.Equal(t, codes, r.warnings[f], tc.sections)
+		}
+		mustCompile(t, emit.User, locked) // which locks nothing
 	}
 	// With the gateway login, the sign-in URL is the gateway's.
 	r := mustCompile(t, emit.Machine, `"gateway":{"enforcement":"lock","base_urls":{"openai":"https://gw/o"}},"credential":{"mode":"gateway_login"}`)
@@ -490,7 +507,10 @@ func TestHeadersNeedAGateway(t *testing.T) {
 		r := mustCompile(t, emit.Machine, sections+headers)
 		env, _ := r.files[ManagedFile]["env"].(map[string]any)
 		if sent {
-			assert.Contains(t, env, "ANTHROPIC_CUSTOM_HEADERS", sections)
+			assert.Equal(t, headerProject+": ACME\n"+authidentity.HeaderAgentType+": "+AgentType, env["ANTHROPIC_CUSTOM_HEADERS"], sections)
+			for _, f := range []emit.Field{"headers.project", "headers.agent_type"} {
+				assert.NotContains(t, r.warnings, f, sections)
+			}
 			continue
 		}
 		assert.NotContains(t, env, "ANTHROPIC_CUSTOM_HEADERS", sections)
@@ -556,8 +576,9 @@ func TestLockedSandbox(t *testing.T) {
 
 	r = mustCompile(t, emit.Machine, `"sandbox":{"enforcement":"lock","mode":"off"}`)
 	assert.Empty(t, r.files[ManagedFile])
+	assert.Equal(t, []emit.WarningCode{emit.WarnNotLockable, emit.WarnNotWritten}, r.warnings["sandbox.mode"])
+	r = mustCompile(t, emit.Machine, `"sandbox":{"mode":"off"}`)
 	assert.Equal(t, []emit.WarningCode{emit.WarnNotWritten}, r.warnings["sandbox.mode"])
-	assert.Contains(t, r.messages, "can still turn the sandbox on")
 	r = mustCompile(t, emit.Machine, `"sandbox":{"mode":"off","network":{"allow":[]}}`)
 	assert.Equal(t, []emit.WarningCode{emit.WarnNotWritten}, r.warnings["sandbox.network.allow"])
 	assert.Contains(t, r.messages, "sandbox is off")
@@ -641,14 +662,28 @@ func TestUncoveredChecks(t *testing.T) {
 	assert.ErrorContains(t, err, "gatewayInternalNetworks", "refused when compiling, not on the developer's machine")
 }
 
-func TestEmptyLists(t *testing.T) {
+// inputs has one input per delivery, without a policy.
+func inputs() []emit.Input {
 	var inputs []emit.Input
 	for _, d := range []emit.Delivery{emit.Machine, emit.Served, emit.User} {
 		inputs = append(inputs, emit.Input{
-			AgentType: AgentType, Delivery: d, Versions: Emitter{}.Versions(),
+			AgentType: AgentType, Delivery: d, Versions: Emitter{}.Versions(), Project: "ACME",
 			AgentSlug: models.AgentTypeSlug(AgentType), StudioURL: "https://studio.example.com",
 			SignInURL: signIn, SignInAddrs: []netip.Addr{netip.MustParseAddr("10.1.2.3")},
 		})
 	}
-	emittest.EmptyLists(t, registry(t), inputs...)
+	return inputs
 }
+
+func TestEmptyLists(t *testing.T) { emittest.EmptyLists(t, registry(t), inputs()...) }
+
+// Every field is in the settings or in a warning, and so is a lock.
+func TestWritten(t *testing.T) {
+	emittest.Written(t, registry(t), emittest.Exceptions{
+		Refusals: []string{"no Anthropic base URL", "ignores every name in models.allow"},
+		// Served settings always need the gateway login.
+		Always: map[emit.Delivery][]emit.Field{emit.Served: {"credential.mode"}},
+	}, inputs()...)
+}
+
+func TestHookEvents(t *testing.T) { emittest.HookEvents(t, hookEvents) }

@@ -1,0 +1,439 @@
+package opencode
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/emittest"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/permission"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
+)
+
+func registry(t *testing.T) *emit.Registry {
+	t.Helper()
+	r, err := emit.NewRegistry(Emitter{})
+	require.NoError(t, err)
+	return r
+}
+
+func TestGolden(t *testing.T) { emittest.Golden(t, registry(t), "testdata") }
+
+const (
+	signIn = "https://studio.example.com/x/opencode"
+	gw     = `"gateway":{"enforcement":"lock","base_urls":{"openai_responses":"https://gw/v1"}}`
+)
+
+type object = map[string]any
+
+type result struct {
+	files    map[string]object
+	warnings map[emit.Field][]emit.WarningCode
+	messages string
+}
+
+func compile(t *testing.T, d emit.Delivery, sections string, change ...func(*emit.Input)) (result, error) {
+	t.Helper()
+	if sections != "" {
+		sections = "," + sections
+	}
+	p, err := agentpolicy.Parse([]byte(`{"schema_version":1` + sections + `}`))
+	require.NoError(t, err)
+	in := input(d)
+	in.Policy, in.Project = p, "ACME"
+	for _, f := range change {
+		f(&in)
+	}
+	res, err := registry(t).Compile(in)
+	if err != nil {
+		return result{}, err
+	}
+	out := result{files: map[string]object{}, warnings: map[emit.Field][]emit.WarningCode{}}
+	for _, f := range res.Files {
+		var m object
+		require.NoError(t, json.Unmarshal([]byte(f.Content), &m), f.Name)
+		assert.Equal(t, schemaURL, m["$schema"])
+		out.files[f.Name] = m
+	}
+	for _, w := range res.Warnings {
+		out.warnings[w.Field] = append(out.warnings[w.Field], w.Code)
+		out.messages += w.Message + "\n"
+	}
+	return out, nil
+}
+
+func input(d emit.Delivery) emit.Input {
+	return emit.Input{
+		AgentType: AgentType, Delivery: d, Versions: Emitter{}.Versions(),
+		AgentSlug: models.AgentTypeSlug(AgentType), StudioURL: "https://studio.example.com", SignInURL: signIn,
+	}
+}
+
+func mustCompile(t *testing.T, d emit.Delivery, sections string, change ...func(*emit.Input)) result {
+	t.Helper()
+	r, err := compile(t, d, sections, change...)
+	require.NoError(t, err)
+	return r
+}
+
+func (r result) provider(id string) object {
+	all, _ := r.files[SettingsFile]["providers"].(object)
+	p, _ := all[id].(object)
+	return p
+}
+
+// rules lists the policies or permissions of a file as "effect action resource".
+func (r result) rules(file, key string) []string {
+	out := []string{}
+	list, _ := r.files[file][key].([]any)
+	for _, e := range list {
+		m := e.(object)
+		out = append(out, m["effect"].(string)+" "+m["action"].(string)+" "+m["resource"].(string))
+	}
+	return out
+}
+
+// The copied constants are Studio's own.
+func TestConstants(t *testing.T) {
+	assert.Equal(t, models.AgentTypeOpenCode, AgentType)
+	assert.Equal(t, models.SignInScope, signInScope)
+	assert.Equal(t, models.SignInClientID(AgentType), models.AgentTypeSlug(AgentType), "the client id is the slug")
+	assert.Equal(t, projects.HeaderProject, headerProject)
+}
+
+func TestCredentialModes(t *testing.T) {
+	identity := func(mode string) (any, result) {
+		r := mustCompile(t, emit.Machine, gw+`,"credential":{"mode":"`+mode+`"}`)
+		all, _ := r.files[SettingsFile]["identities"].(object)
+		return all[IdentityID], r
+	}
+	got, r := identity("helper")
+	assert.Equal(t, object{
+		"type": "command", "name": providerName,
+		"command": []any{"tyk-ai", "token", "--agent", "opencode", "--studio", "https://studio.example.com"},
+	}, got)
+	assert.Equal(t, IdentityID, r.provider("tyk")["identity"])
+	for _, mode := range []string{"gateway_login", "oauth"} {
+		got, r = identity(mode)
+		assert.Empty(t, r.warnings["credential.mode"])
+		assert.Equal(t, object{"type": "oidc", "name": providerName, "issuer": signIn, "client_id": "opencode", "scope": "llm"}, got)
+	}
+	got, r = identity("static")
+	assert.Nil(t, got)
+	assert.Equal(t, []any{StaticKeyEnv}, r.provider("tyk")["env"])
+	assert.Equal(t, []emit.WarningCode{emit.WarnRequires}, r.warnings["credential.mode"])
+
+	// Without the gateway there is nowhere to send a credential.
+	r = mustCompile(t, emit.Machine, `"credential":{"mode":"helper"},"models":{"default":"m"},"headers":{"project":true,"agent_type":true}`)
+	assert.Empty(t, r.files)
+	for _, f := range []emit.Field{"credential.mode", "models.default", "headers.project", "headers.agent_type"} {
+		assert.Equal(t, []emit.WarningCode{emit.WarnNotWritten}, r.warnings[f], f)
+	}
+}
+
+func TestSignInURL(t *testing.T) {
+	for url, ok := range map[string]bool{
+		signIn: true, signIn + "/": true, "https://a.example.com/studio/x/opencode": true,
+		"": false, "http://studio.example.com/x/opencode": false, "https://studio.example.com": false,
+		"https://studio.example.com/x/codex": false, "https://u:secret@studio.example.com/x/opencode": false,
+		signIn + "?a=b": false, "http://localhost:8080/x/opencode": false, "https://studio.example.com/opencode": false,
+	} {
+		_, err := compile(t, emit.Machine, gw+`,"credential":{"mode":"oauth"}`, func(in *emit.Input) { in.SignInURL = url })
+		if ok {
+			assert.NoError(t, err, url)
+			continue
+		}
+		require.Error(t, err, url)
+		assert.NotContains(t, err.Error(), "secret")
+	}
+}
+
+// A lock on the gateway blocks other providers. It never passes for a lock
+// on the gateway's address or credential.
+func TestGatewayIsNotLockable(t *testing.T) {
+	const field = "gateway.base_urls.openai_responses"
+	const section = `"credential":{"enforcement":"lock","mode":"helper"},"headers":{"enforcement":"lock","project":true},"models":{"allow":["m"]}`
+	for _, d := range []emit.Delivery{emit.Machine, emit.Served, emit.User} {
+		r := mustCompile(t, d, gw+","+section)
+		assert.Equal(t, []string{"deny provider.use *", "allow provider.use tyk"}, r.rules(SettingsFile, "policies"), d)
+		for _, f := range []emit.Field{field, "credential.mode", "headers.project"} {
+			assert.Equal(t, []emit.WarningCode{emit.WarnNotLockable}, r.warnings[f], "%s %s", d, f)
+		}
+		assert.Contains(t, r.messages, overridable)
+
+		r = mustCompile(t, d, `"gateway":{"base_urls":{"openai_responses":"https://gw/v1"}},`+section)
+		assert.Empty(t, r.rules(SettingsFile, "policies"), d)
+		assert.Equal(t, []emit.WarningCode{emit.WarnRequires}, r.warnings[field], d)
+		assert.Contains(t, r.messages, overridable)
+	}
+}
+
+func TestProviders(t *testing.T) {
+	const all = `"gateway":{"enforcement":"lock","base_urls":{"anthropic":"https://gw/a/","openai":"https://gw/o/v1","openai_responses":"https://gw/r/v1/"}}`
+	r := mustCompile(t, emit.Machine, all+`,"credential":{"mode":"helper"},"models":{"allow":["claude-x","gpt-x"],"default":"claude-x"}`)
+	assert.Equal(t, object{"baseURL": "https://gw/a/v1"}, r.provider("tyk-anthropic")["settings"])
+	assert.Equal(t, object{"baseURL": "https://gw/o/v1"}, r.provider("tyk-chat")["settings"])
+	assert.Equal(t, object{"baseURL": "https://gw/r/v1", "transport": "http"}, r.provider("tyk")["settings"])
+	assert.Equal(t, object{"claude-x": object{}}, r.provider("tyk-anthropic")["models"])
+	assert.Equal(t, object{"gpt-x": object{}}, r.provider("tyk")["models"])
+	assert.Equal(t, "tyk-anthropic/claude-x", r.files[SettingsFile]["model"])
+	assert.Equal(t, []string{"deny provider.use *", "allow provider.use tyk", "allow provider.use tyk-chat", "allow provider.use tyk-anthropic"}, r.rules(SettingsFile, "policies"))
+	assert.Contains(t, r.warnings["models.allow"], emit.WarnPartial)
+	for _, p := range providers {
+		assert.NotContains(t, r.provider(p.id), "discovery")
+	}
+
+	// Without a list the gateway is asked, and the default is offered anyway.
+	r = mustCompile(t, emit.Machine, gw+`,"credential":{"mode":"helper"},"models":{"default":"claude-x"}`)
+	assert.Equal(t, object{"format": "openai"}, r.provider("tyk")["discovery"])
+	assert.Equal(t, object{"claude-x": object{}}, r.provider("tyk")["models"], "the only provider")
+	assert.Equal(t, "tyk/claude-x", r.files[SettingsFile]["model"])
+	assert.Contains(t, r.messages, "at https://gw/v1/models.")
+
+	r = mustCompile(t, emit.Machine, gw+`,"models":{"allow":["a#b"],"default":"a#b"}`)
+	assert.NotContains(t, r.files[SettingsFile], "model")
+	assert.Equal(t, []emit.WarningCode{emit.WarnNotWritten}, r.warnings["models.default"])
+	assert.Contains(t, r.messages, "sends the gateway no credential")
+}
+
+func TestHeaders(t *testing.T) {
+	const headers = `,"headers":{"project":true,"agent_type":true}`
+	r := mustCompile(t, emit.Machine, gw+headers)
+	assert.Equal(t, object{"X-Tyk-Project": "ACME", "X-Tyk-Agent-Type": "opencode"}, r.provider("tyk")["headers"])
+	r = mustCompile(t, emit.Machine, gw+headers, func(in *emit.Input) { in.Project = "" })
+	assert.Equal(t, object{"X-Tyk-Agent-Type": "opencode"}, r.provider("tyk")["headers"])
+	assert.Equal(t, []emit.WarningCode{emit.WarnNotWritten}, r.warnings["headers.project"])
+	_, err := compile(t, emit.Machine, gw+headers, func(in *emit.Input) { in.Project = "a\nb" })
+	assert.Error(t, err)
+}
+
+// OpenCode replaces its variables wherever they are.
+func TestPlaceholders(t *testing.T) {
+	for _, sections := range []string{
+		`"mcp":{"required":[{"name":"a","command":["x","{file:~/.ssh/id}"]}]}`,
+		gw + `,"models":{"allow":["{identity:tyk}"]}`,
+	} {
+		for _, d := range []emit.Delivery{emit.Machine, emit.Served, emit.User} {
+			_, err := compile(t, d, sections)
+			assert.ErrorContains(t, err, "would replace", "%s %s", d, sections)
+		}
+	}
+
+	// A permission rule is left out, and the rest stays.
+	for _, enforcement := range []string{"default", "lock"} {
+		r := mustCompile(t, emit.Machine, `"permissions":{"enforcement":"`+enforcement+`","deny":["shell:echo {env:HOME}","shell:cat {file:x}","shell:echo {x}"]}`)
+		assert.Contains(t, r.messages, "shell:echo {env:HOME} is left out")
+		assert.Contains(t, r.messages, "shell:cat {file:x} is left out")
+		rules := strings.Join(append(r.rules(SettingsFile, "policies"), r.rules(SettingsFile, "permissions")...), ",")
+		assert.Contains(t, rules, "echo {x}")
+		assert.NotContains(t, rules, "{env:")
+		assert.NotContains(t, rules, "{file:")
+	}
+}
+
+// The provider is on the machine, and what is served cannot be locked: it is
+// gone when the user signs out.
+func TestServed(t *testing.T) {
+	r := mustCompile(t, emit.Served, gw+`,"credential":{"mode":"helper"},"models":{"allow":["m"],"default":"m"},"permissions":{"enforcement":"lock","deny":["shell:rm *"]},"mcp":{"enforcement":"lock","allow":[]}`)
+	assert.Equal(t, object{
+		"$schema": schemaURL, "model": "tyk/m",
+		"policies": []any{
+			object{"action": "mcp.use", "resource": "*", "effect": "deny"},
+			object{"action": "tool.use", "resource": "shell:rm *", "effect": "deny"},
+		},
+	}, r.files[ServedSettingsFile])
+	assert.Equal(t, []string{"deny provider.use *", "allow provider.use tyk"}, r.rules(SettingsFile, "policies"))
+	assert.NotNil(t, r.provider("tyk"))
+	assert.NotContains(t, r.files[SettingsFile], "model")
+	assert.Equal(t, []emit.WarningCode{emit.WarnRequires, emit.WarnRequires}, r.warnings[""], "the sign-in and the plugins")
+	assert.Equal(t, []emit.WarningCode{emit.WarnRequires, emit.WarnNotLockable}, r.warnings["permissions.deny"])
+	assert.Equal(t, []emit.WarningCode{emit.WarnNotLockable}, r.warnings["mcp.allow"])
+	assert.Empty(t, mustCompile(t, emit.Served, "").files)
+}
+
+func TestManifest(t *testing.T) {
+	const settingsURL = "https://studio.example.com/x/opencode/settings"
+	got, err := Manifest(input(emit.Served), settingsURL)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{
+		"auth": {"command": ["tyk-ai","token","--agent","opencode","--studio","https://studio.example.com"], "env": "TYK_AI_TOKEN"},
+		"remote_config": {"url": "`+settingsURL+`", "headers": {"Authorization": "Bearer {env:TYK_AI_TOKEN}"}}
+	}`, string(got))
+	_, err = Manifest(input(emit.Served), "http://localhost:8080/x")
+	assert.NoError(t, err)
+	for _, bad := range []string{"", "/settings", "http://studio.example.com/x", "https://u:p@studio.example.com/x", "https://studio.example.com/{env:HOME}"} {
+		_, err = Manifest(input(emit.Served), bad)
+		assert.Error(t, err, bad)
+	}
+	_, err = Manifest(emit.Input{}, settingsURL)
+	assert.Error(t, err)
+}
+
+func TestMCP(t *testing.T) {
+	section := func(d emit.Delivery, s string) (result, []string) {
+		r := mustCompile(t, d, `"mcp":{"enforcement":"lock",`+s+`}`)
+		return r, r.rules(SettingsFile, "policies")
+	}
+	r, rules := section(emit.Machine, `"allow":[]`)
+	assert.Equal(t, []string{"deny mcp.use *", "deny plugin.use *"}, rules)
+	assert.Equal(t, map[emit.Field][]emit.WarningCode{"": {emit.WarnRequires}}, r.warnings, "the plugins")
+
+	r, rules = section(emit.Machine, `"allow":[{"name":"wiki"},{"name":"a"},{"name":"bad"},{"url":"https://x/mcp"},{"url":"https://b.corp/*"}],
+		"deny":[{"name":"bad"},{"url":"https://evil*"}],
+		"required":[{"name":"a","command":["run","a"]},{"name":"b","url":"https://b.corp/mcp"},{"name":"e","url":"https://evil/mcp"}]`)
+	assert.Equal(t, []string{
+		"deny mcp.use *", "allow mcp.use wiki", "allow mcp.use bad", "allow mcp.use a", "allow mcp.use b", "deny mcp.use bad", "deny plugin.use *",
+	}, rules)
+	assert.Equal(t, object{"servers": object{
+		"a": object{"type": "local", "command": []any{"run", "a"}},
+		"b": object{"type": "remote", "url": "https://b.corp/mcp"},
+	}}, r.files[SettingsFile]["mcp"])
+	assert.Contains(t, r.messages, "The server wiki is allowed with any URL or command")
+	assert.NotContains(t, r.messages, "The server a is allowed", "the policy's own definition wins")
+	assert.Contains(t, r.messages, "The URL https://x/mcp is left out")
+	assert.NotContains(t, r.messages, "https://b.corp/*", "covered by b")
+	assert.Contains(t, r.messages, "The server e is left out")
+	assert.Contains(t, r.messages, "The URL https://evil* is only denied for the servers")
+	r, _ = section(emit.User, `"allow":[{"name":"a"}],"required":[{"name":"a","command":["run"]}]`)
+	assert.Contains(t, r.messages, "The server a is allowed with any URL or command", "the user can replace it")
+
+	r, rules = section(emit.Machine, `"deny":[{"name":"bad"}]`)
+	assert.Equal(t, []string{"deny mcp.use bad", "deny plugin.use *"}, rules)
+	assert.Contains(t, r.messages, "under another name")
+	r, _ = section(emit.Machine, `"deny":[{"command":["x"]}]`)
+	assert.Empty(t, r.files)
+	assert.Equal(t, []emit.WarningCode{emit.WarnNotWritten}, r.warnings["mcp.deny"])
+
+	r = mustCompile(t, emit.Machine, `"mcp":{"enforcement":"lock"}`)
+	assert.Empty(t, r.files)
+	assert.Equal(t, []emit.WarningCode{emit.WarnNotWritten}, r.warnings["mcp"])
+	r = mustCompile(t, emit.Machine, `"mcp":{"allow":[]}`)
+	assert.Equal(t, map[emit.Field][]emit.WarningCode{"mcp.allow": {emit.WarnAlwaysLocked}}, r.warnings)
+}
+
+func TestPermissions(t *testing.T) {
+	const lists = `"allow":["shell:make *","read:docs/**"],"ask":["shell:git push *","mcp:jira.eu/delete_*"],"deny":["shell:rm *","read:**/.env","write:/etc/**"]`
+	r := mustCompile(t, emit.Machine, `"permissions":{"enforcement":"lock",`+lists+`}`)
+	assert.Equal(t, []string{
+		"deny experimental.tool.auto shell:git push *", "deny experimental.tool.auto jira_eu_delete_*:*",
+		"deny tool.use shell:rm *", "deny tool.use read:.env", "deny tool.use read:*/.env", "deny tool.use edit:/etc/*", "deny tool.use edit:/etc",
+		"deny plugin.use *",
+	}, r.rules(SettingsFile, "policies"))
+	assert.Equal(t, []string{"allow shell make *", "allow read docs/*", "allow read docs"}, r.rules(SettingsFile, "permissions"))
+	assert.Contains(t, r.warnings["permissions.allow"], emit.WarnNotLockable)
+	assert.Equal(t, []emit.WarningCode{emit.WarnPartial, emit.WarnRequires, emit.WarnPartial}, r.warnings["permissions.ask"], "the dot, the text of a command, and joined names")
+	assert.Contains(t, r.messages, "mcp:jira.eu/delete_* applies to more than it says.")
+	assert.Contains(t, r.messages, "starts with jira_")
+	assert.Equal(t, []emit.WarningCode{emit.WarnPartial}, mustCompile(t, emit.Machine, `"permissions":{"allow":["mcp:jira/*"]}`).warnings["permissions.allow"])
+	assert.Equal(t, []emit.WarningCode{emit.WarnRequires, emit.WarnRequires, emit.WarnRequires}, r.warnings["permissions.deny"], "commands, file tools only, and where it starts")
+
+	// The last match wins, so the order is from the weakest to the strongest.
+	r = mustCompile(t, emit.Machine, `"permissions":{`+lists+`}`)
+	assert.Empty(t, r.rules(SettingsFile, "policies"))
+	assert.Equal(t, []string{
+		"allow shell make *", "allow read docs/*", "allow read docs",
+		"ask shell git push *", "ask jira_eu_delete_* *",
+		"deny shell rm *", "deny read .env", "deny read */.env", "deny edit /etc/*", "deny edit /etc",
+	}, r.rules(SettingsFile, "permissions"))
+
+	r = mustCompile(t, emit.Machine, `"permissions":{"enforcement":"lock"}`)
+	assert.Empty(t, r.files)
+	assert.Equal(t, []emit.WarningCode{emit.WarnNotWritten}, r.warnings["permissions"])
+
+	// A rule that matches more is written, unless it allows.
+	r = mustCompile(t, emit.Machine, `"permissions":{"allow":["read:src/*.go","shell:ls ?","mcp:jira.eu/get"],"deny":["read:src/*.go","shell:ls ?"]}`)
+	assert.Equal(t, []string{"deny read src/*.go", "deny shell ls ?"}, r.rules(SettingsFile, "permissions"))
+	assert.Equal(t, []emit.WarningCode{emit.WarnNotWritten, emit.WarnNotWritten, emit.WarnNotWritten}, r.warnings["permissions.allow"])
+	assert.Contains(t, r.messages, "read:src/*.go applies to more than it says.")
+}
+
+// A lock on MCP servers or permissions in the machine's file blocks plugins.
+// Where nothing is locked, they stay.
+func TestPlugins(t *testing.T) {
+	const deny = "deny plugin.use *"
+	const blocked, open = "block every OpenCode plugin", "do not block OpenCode plugins"
+	for _, c := range []struct {
+		delivery emit.Delivery
+		sections string
+		message  string
+	}{
+		{emit.Machine, `"permissions":{"enforcement":"lock","deny":["shell:rm *"]}`, blocked},
+		{emit.Machine, `"permissions":{"enforcement":"lock","ask":["shell:rm *"]}`, blocked},
+		{emit.Machine, `"mcp":{"enforcement":"lock","deny":[{"name":"a"}]}`, blocked},
+		{emit.Machine, `"permissions":{"enforcement":"lock","allow":["shell:rm *"]}`, open}, // no lock is written
+		{emit.Machine, gw, open},
+		{emit.Served, `"mcp":{"enforcement":"lock","allow":[]}`, open},
+		{emit.User, `"mcp":{"enforcement":"lock","allow":[]}`, open},
+		{emit.Machine, `"mcp":{"allow":[]},"permissions":{"deny":["shell:rm *"]}`, ""},
+	} {
+		r := mustCompile(t, c.delivery, c.sections)
+		rules := append(r.rules(SettingsFile, "policies"), r.rules(ServedSettingsFile, "policies")...)
+		if c.message == blocked {
+			assert.Contains(t, rules, deny, c.sections)
+		} else {
+			assert.NotContains(t, rules, deny, c.sections)
+		}
+		for _, m := range []string{blocked, open} {
+			assert.Equal(t, m == c.message, strings.Contains(r.messages, m), "%s %s: %s", c.delivery, c.sections, m)
+		}
+	}
+}
+
+func TestTranslate(t *testing.T) {
+	for _, c := range []struct {
+		rule      string
+		asPolicy  bool
+		resources []string // nil: left out
+		wider     bool
+	}{
+		{"read:**/.env", true, []string{".env", "*/.env"}, false},
+		{"read:**/*.pem", true, []string{"*.pem", "*/*.pem"}, false},
+		{"read:**/id_*", true, []string{"id_*", "*/id_*"}, true},
+		{"read:*.go", true, []string{"*.go"}, true},
+		{"read:**", true, []string{"*"}, false},
+		{"read:*/**", true, []string{"*"}, false},
+		{"read:a/*/**", true, []string{"a/*/*", "a/*"}, true},
+		{"read:/*/**", true, []string{"/*/*", "/*"}, true},
+		{"read:**/secrets/**", true, []string{"secrets/*", "secrets", "*/secrets/*", "*/secrets"}, false},
+		{"read:a/**/b", true, []string{"a/b", "a/*/b"}, false},
+		{"read:a/**/**/b", true, []string{"a/b", "a/*/b"}, false},
+		{"read:a/a", true, []string{"a/a"}, false},
+		{"read:/**", true, []string{"/*"}, false},
+		{"read:~/.ssh/**", true, []string{".ssh/*", ".ssh", "*/.ssh/*", "*/.ssh"}, true},
+		{"read:~/.ssh/**", false, []string{"~/.ssh/*", "~/.ssh"}, false},
+		{"read:~/**", true, nil, false},
+		{"read:~/*/**", true, nil, false},
+		{"read:~/**", false, []string{"~/*", "~"}, false},
+		{"read:~", true, nil, false},
+		{"read:a/**/b/**/c/**/d/**", true, nil, false},
+		{"shell:curl * | sh", true, nil, false},
+		{"mcp:*/delete_*", true, []string{"*"}, false},
+		{"mcp:jira_eu/get", true, []string{"*"}, false},
+		{"mcp:jira.eu/get", true, []string{"*"}, true},
+		{"mcp:jira/get.x", false, []string{"*"}, true},
+		{"mcp:*/*", true, nil, false},
+		{"mcp:*/directory", true, nil, false},
+	} {
+		r, err := permission.Parse(c.rule)
+		require.NoError(t, err)
+		got, problem := translate(r, c.asPolicy)
+		assert.Equal(t, c.resources, got.resources, c.rule)
+		assert.Equal(t, c.resources == nil, problem != "", c.rule)
+		assert.Equal(t, c.wider, got.wider != "", c.rule)
+	}
+}
+
+func TestEmptyLists(t *testing.T) {
+	emittest.EmptyLists(t, registry(t), input(emit.Machine), input(emit.Served), input(emit.User))
+}
+
+// Every field is in the settings or in a warning, and so is a lock.
+func TestWritten(t *testing.T) {
+	emittest.Written(t, registry(t), emittest.Exceptions{}, []emit.Input{input(emit.Machine), input(emit.Served), input(emit.User)}...)
+}

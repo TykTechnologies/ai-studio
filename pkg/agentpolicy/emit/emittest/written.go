@@ -86,8 +86,8 @@ type Exceptions struct {
 
 // Written requires of each section, locked and as a default, alone and next
 // to a gateway that is not locked, that every field it sets is in the
-// settings or in a warning, and that a lock changes the settings or is in a
-// warning. inputs are as for EmptyLists.
+// settings or in a warning that says it is not, and that a lock changes the
+// settings or is in a warning. inputs are as for EmptyLists.
 func Written(t *testing.T, r *emit.Registry, but Exceptions, inputs ...emit.Input) {
 	t.Helper()
 	require.NotEmpty(t, inputs)
@@ -112,6 +112,13 @@ func Written(t *testing.T, r *emit.Registry, but Exceptions, inputs ...emit.Inpu
 	}
 	warned := func(res *emit.Result, match func(emit.Field) bool) bool {
 		return slices.ContainsFunc(res.Warnings, func(w emit.Warning) bool { return match(w.Field) })
+	}
+	// left reports whether a warning says that f is not written, or not all
+	// of it.
+	left := func(res *emit.Result, f emit.Field) bool {
+		return slices.ContainsFunc(res.Warnings, func(w emit.Warning) bool {
+			return w.Field == f && slices.Contains([]emit.WarningCode{emit.WarnUnsupported, emit.WarnIgnored, emit.WarnPartial, emit.WarnNotWritten}, w.Code)
+		})
 	}
 	for _, in := range inputs {
 		for beside, gateway := range gateways {
@@ -138,7 +145,7 @@ func Written(t *testing.T, r *emit.Registry, but Exceptions, inputs ...emit.Inpu
 							}
 							results[enforcement] = res
 							for _, f := range fieldsOf(policy(enforcement), section) {
-								if slices.Contains(but.Always[in.Delivery], f) || warned(res, func(w emit.Field) bool { return w == f }) {
+								if slices.Contains(but.Always[in.Delivery], f) || left(res, f) {
 									continue
 								}
 								without := policy(enforcement)
@@ -200,4 +207,30 @@ func remove(doc map[string]any, f emit.Field) {
 	if _, err := agentpolicy.Parse(raw); err != nil {
 		delete(doc, f.Section())
 	}
+}
+
+// HookEvents requires names to have an agent's name for every event that a
+// policy can have a hook for.
+func HookEvents(t *testing.T, names map[string]string) {
+	t.Helper()
+	var schema struct {
+		Properties struct {
+			Hooks struct {
+				Properties struct {
+					Commands struct {
+						Items struct {
+							Properties struct{ Event struct{ Enum []string } }
+						}
+					}
+				}
+			}
+		}
+	}
+	require.NoError(t, json.Unmarshal(agentpolicy.SchemaV1, &schema))
+	events := schema.Properties.Hooks.Properties.Commands.Items.Properties.Event.Enum
+	require.NotEmpty(t, events)
+	for _, e := range events {
+		assert.NotEmpty(t, names[e], e)
+	}
+	assert.Len(t, names, len(events))
 }
