@@ -94,3 +94,29 @@ func TestAgentAccess_SuspendIn(t *testing.T) {
 		assert.Empty(t, got.MCPServers)
 	})
 }
+
+// An LLM's default model is listed when a gateway accepts it: when there is
+// no list of allowed models, or one that matches it.
+func TestAgentAccess_LLMModels(t *testing.T) {
+	for name, tc := range map[string]struct {
+		allowed []string
+		want    []string
+		anyM    bool
+	}{
+		"no list":          {nil, []string{"large-1"}, true},
+		"matches the list": {[]string{"^large-", "small"}, []string{"^large-", "small", "large-1"}, false},
+		"not in the list":  {[]string{"small"}, []string{"small"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := setupTestDB(t)
+			app := &models.App{Name: "agent", Kind: models.AppKindAgent, LLMs: []models.LLM{
+				{Name: "LLM", Active: true, AllowedModels: tc.allowed, DefaultModel: "large-1"}}}
+			require.NoError(t, db.Create(app).Error)
+			got, err := AgentAccessOf(db, app.ID)
+			require.NoError(t, err)
+			require.Len(t, got.Models, 1)
+			assert.Equal(t, tc.want, got.Models[0].Models)
+			assert.Equal(t, tc.anyM, got.Models[0].AnyModel)
+		})
+	}
+}

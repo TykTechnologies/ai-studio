@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/modelmatch"
 	sr "github.com/TykTechnologies/midsommar/v2/pkg/semanticrouting"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -40,7 +41,8 @@ type AgentModelRoute struct {
 	Name string `json:"name"`
 	Slug string `json:"slug"`
 	// Models are the model names the route lists: an LLM's allowed models
-	// (patterns included) and its default, or what a router advertises.
+	// (patterns included) and its default if they allow it, or what a router
+	// advertises.
 	Models []string `json:"models"`
 	// AnyModel is true for an LLM without a list of allowed models.
 	AnyModel bool `json:"any_model"`
@@ -102,8 +104,12 @@ func AgentAccessOf(db *gorm.DB, appID uint) (*AgentAccess, error) {
 		if !served(l.Active, l.Namespace) {
 			continue
 		}
+		names := slices.Clone(l.AllowedModels)
+		if modelmatch.Allowed(l.AllowedModels, l.DefaultModel) { // the gateways refuse it otherwise
+			names = append(names, l.DefaultModel)
+		}
 		out.Models = append(out.Models, AgentModelRoute{Kind: AgentRouteLLM, ID: l.ID, Name: l.Name, Slug: models.LLMRouteSlug(l.Name),
-			Models: distinct(append(slices.Clone(l.AllowedModels), l.DefaultModel)), AnyModel: len(l.AllowedModels) == 0})
+			Models: distinct(names), AnyModel: len(l.AllowedModels) == 0})
 	}
 	for i := range app.ModelRouters {
 		if r := &app.ModelRouters[i]; served(r.Active, r.Namespace) {

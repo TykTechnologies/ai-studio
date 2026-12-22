@@ -54271,7 +54271,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "models": {
-                    "description": "Models are the model names the route lists: an LLM's allowed models\n(patterns included) and its default, or what a router advertises.",
+                    "description": "Models are the model names the route lists: an LLM's allowed models\n(patterns included) and its default if they allow it, or what a router\nadvertises.",
                     "type": "array",
                     "items": {
                         "type": "string"

@@ -1,7 +1,7 @@
 import React from "react";
 import { Alert, Box, Chip, Table, TableBody, TableCell, TableHead, TableRow, Typography } from "@mui/material";
-import MCPGovernanceChip, { GOVERNANCE_IDP, governanceLabel } from "../../../admin/components/mcp/MCPGovernanceChip";
-import { Issuers } from "../../../admin/components/agent-identities/AgentMCPGovernanceNotice";
+import MCPGovernanceChip, { GOVERNANCE_IDP, governanceLabel, governedOutsideStudio } from "../../../admin/components/mcp/MCPGovernanceChip";
+import AgentMCPGovernanceNotice, { Issuers } from "../../../admin/components/agent-identities/AgentMCPGovernanceNotice";
 
 // What one of my agents can reach (znqr.71): `access` of the agent's
 // detail, the resources the gateways serve to it (services.AgentAccessOf).
@@ -43,7 +43,8 @@ const issuersOf = (servers) => [...new Set(servers.flatMap((s) => s.governance?.
 /**
  * Where to suspend an agent that AI Studio cannot stop: everything it
  * reaches is governed by an identity provider (suspend_in idp). Shown to
- * whoever could suspend it otherwise.
+ * whoever could suspend it otherwise. For an agent that is not active,
+ * NotStopped says so to everybody.
  */
 export const SuspendAtProviderNotice = ({ agent }) => {
   if (agent.suspend_in !== "idp" || !agent.can_manage || agent.agent_status !== "active") return null;
@@ -62,9 +63,32 @@ export const SuspendAtProviderNotice = ({ agent }) => {
   );
 };
 
+/** The MCP servers a suspended or revoked agent, or one with its key off, may still reach. */
+export const NotStopped = ({ agent, action }) => {
+  const servers = agent.access?.mcp_servers || [];
+  if (!servers.some((s) => governedOutsideStudio(s.governance))) return null;
+  return (
+    <Alert severity="warning" sx={{ mb: 2 }} data-testid="my-agent-not-stopped">
+      <AgentMCPGovernanceNotice servers={servers} action={action} />
+    </Alert>
+  );
+};
+
+// The gateways named here are AI Studio's own: a Tyk Gateway decides for
+// itself about an MCP server that AI Studio does not govern (NotStopped).
+const introText = (status) => {
+  switch (status) {
+    case "active":
+      return "A call can still be refused, for example over the agent's budget or for how it signed in.";
+    case "revoked":
+      return "The agent is revoked for good, so AI Studio's gateways refuse its calls. This is what it was given.";
+    default:
+      return `The agent is ${status}, so AI Studio's gateways refuse its calls. This is what it can reach when it is active.`;
+  }
+};
+
 const MyAgentAccess = ({ agent }) => {
-  const { access } = agent;
-  const off = agent.agent_status !== "active";
+  const { access, agent_status: status } = agent;
   return (
     <Box sx={{ mb: 3 }}>
       <Typography variant="h6" gutterBottom>
@@ -77,10 +101,9 @@ const MyAgentAccess = ({ agent }) => {
       ) : (
         <>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }} data-testid="my-agent-access-intro">
-            {off
-              ? `The agent is ${agent.agent_status}, so AI Studio's gateways refuse its calls. When it is active it can reach these.`
-              : "A call can still be refused, for example over the agent's budget or for how it signed in."}
+            {introText(status)}
           </Typography>
+          {status !== "active" && <NotStopped agent={agent} action={status === "revoked" ? "revoke" : "suspend"} />}
           <Section
             title="Models"
             testId="my-agent-models"

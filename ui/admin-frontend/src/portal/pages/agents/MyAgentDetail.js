@@ -15,7 +15,7 @@ import {
   TableRow,
   Typography,
 } from "@mui/material";
-import MyAgentAccess, { SuspendAtProviderNotice } from "./MyAgentAccess";
+import MyAgentAccess, { NotStopped, SuspendAtProviderNotice } from "./MyAgentAccess";
 import { MyAgentStatusChip } from "./MyAgents";
 import {
   BINDING_KIND_LABELS,
@@ -107,9 +107,12 @@ const MyAgentDetail = () => {
         </Typography>
       )}
       {!agent.key_active && agent.agent_status === "active" && (
-        <Alert severity="info" sx={{ mb: 2 }}>
-          This agent's key is switched off, so its calls are refused.
-        </Alert>
+        <>
+          <Alert severity="info" sx={{ mb: 2 }}>
+            This agent's key is switched off, so AI Studio's gateways refuse its calls.
+          </Alert>
+          <NotStopped agent={agent} action="key_off" />
+        </>
       )}
       <SuspendAtProviderNotice agent={agent} />
       <Grid container spacing={2} sx={{ mb: 3 }}>

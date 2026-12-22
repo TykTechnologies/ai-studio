@@ -162,7 +162,7 @@ describe("MyAgentDetail", () => {
     expect(screen.queryByTestId("my-agent-suspend-at-provider")).not.toBeInTheDocument();
   });
 
-  it("says that a suspended agent reaches none of it now, and when it cannot tell", async () => {
+  it("says that AI Studio refuses a suspended agent, and when it cannot tell", async () => {
     answer({ data: agent(2, { agent_status: "suspended", access: access() }), spend_tracked: true });
     const { unmount } = renderAt();
     expect(await screen.findByTestId("my-agent-access-intro")).toHaveTextContent("The agent is suspended");
@@ -172,6 +172,46 @@ describe("MyAgentDetail", () => {
     answer({ data: agent(2, { suspend_in: "studio" }), spend_tracked: true });
     renderAt();
     expect(await screen.findByTestId("my-agent-access-unknown")).toBeInTheDocument();
+  });
+
+  const IDP_SERVER = { id: 6, name: "Tickets", slug: "tickets", governance: IDP };
+  const EXTERNAL_SERVER = { id: 7, name: "Open", slug: "open", governance: { mode: "external" } };
+  const STUDIO_SERVER = { id: 5, name: "Weather", slug: "weather", governance: STUDIO };
+
+  describe.each([
+    ["suspended", { agent_status: "suspended" }, /^Suspending does not stop/],
+    ["revoked", { agent_status: "revoked" }, /^Revoking does not stop/],
+    ["key off", { key_active: false }, /^Switching the key off does not stop/],
+  ])("%s", (_, state, stops) => {
+    it.each([
+      ["an identity provider's", [IDP_SERVER], "idp", ["Tickets"], ["by your identity provider, revoke"], ["outside AI Studio, or"]],
+      ["an externally governed", [EXTERNAL_SERVER], "studio", ["Open"], ["outside AI Studio, or"], ["by your identity provider, revoke"]],
+      ["a mix", [STUDIO_SERVER, IDP_SERVER, EXTERNAL_SERVER], "studio", ["Tickets", "Open"], ["by your identity provider, revoke", "outside AI Studio, or"], ["Weather"]],
+    ])("names the servers it does not stop: %s", async (_name, servers, suspendIn, names, says, not) => {
+      // Also to somebody who cannot manage the agent.
+      answer({ data: agent(2, { ...state, can_manage: false, suspend_in: suspendIn, access: access({ mcp_servers: servers }) }), spend_tracked: true });
+      renderAt();
+      const notice = await screen.findByTestId("my-agent-not-stopped");
+      expect(within(notice).getByText(stops)).toBeInTheDocument();
+      [...names, ...says].forEach((text) => expect(notice).toHaveTextContent(new RegExp(text)));
+      not.forEach((text) => expect(notice).not.toHaveTextContent(text));
+      expect(screen.queryByText(/its calls are refused/)).not.toBeInTheDocument();
+    });
+
+    it("says nothing of the kind when AI Studio governs every server", async () => {
+      answer({ data: agent(2, { ...state, suspend_in: "studio", access: access({ mcp_servers: [STUDIO_SERVER] }) }), spend_tracked: true });
+      renderAt();
+      expect(await screen.findByTestId("my-agent-mcp-servers")).toBeInTheDocument();
+      expect(screen.queryByTestId("my-agent-not-stopped")).not.toBeInTheDocument();
+    });
+  });
+
+  it("does not suggest that a revoked agent comes back", async () => {
+    answer({ data: agent(2, { agent_status: "revoked", access: access() }), spend_tracked: true });
+    renderAt();
+    const intro = await screen.findByTestId("my-agent-access-intro");
+    expect(intro).toHaveTextContent("revoked for good");
+    expect(intro).not.toHaveTextContent("when it is active");
   });
 
   it("answers an agent that is not mine as not found", async () => {
