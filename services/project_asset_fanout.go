@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -238,25 +239,48 @@ func memberAppsOutOfLine(tx *gorm.DB, toolID uint, projectIDs ...uint) (apps []m
 	return apps, grant, err
 }
 
-// validateMemberAssets runs ValidateProjectAssets on what a new member of a
-// project would get: its assets without those member Apps leave out, and
-// without deleted ones (no name), which the project keeps.
-func (s *Service) validateMemberAssets(ctx context.Context, projectID uint) error {
+// memberAssets is what a new member of a project would get: its assets
+// without those member Apps leave out, and without deleted ones (no name),
+// which the project keeps.
+func memberAssets(db *gorm.DB, projectID uint) (workspaceID uint, set []projects.Asset, err error) {
 	var p models.Project
-	if err := s.DB.WithContext(ctx).Select("id", "workspace_id").First(&p, projectID).Error; err != nil {
-		return err
+	if err := db.Select("id", "workspace_id").First(&p, projectID).Error; err != nil {
+		return 0, nil, err
 	}
-	sets, err := projects.ReadAssets(s.DB.WithContext(ctx), []uint{projectID})
+	sets, err := projects.ReadAssets(db, []uint{projectID})
 	if err != nil {
-		return err
+		return 0, nil, err
 	}
-	var set []projects.Asset
 	for _, a := range sets[projectID] {
 		if a.LeftOut == "" && a.Name != "" {
 			set = append(set, a)
 		}
 	}
-	return s.ValidateProjectAssets(ctx, p.WorkspaceID, set)
+	return p.WorkspaceID, set, nil
+}
+
+// validateMemberAssets runs ValidateProjectAssets on memberAssets. It may ask
+// a plugin, so it is not for a transaction.
+func (s *Service) validateMemberAssets(ctx context.Context, projectID uint) error {
+	workspaceID, set, err := memberAssets(s.DB.WithContext(ctx), projectID)
+	if err != nil {
+		return err
+	}
+	return s.ValidateProjectAssets(ctx, workspaceID, set)
+}
+
+// revalidateMemberAssets repeats, in tx, what validateMemberAssets checks in
+// the database, for what changed since. The plugin resources, which only
+// their plugins can check, are left to it.
+func revalidateMemberAssets(ctx context.Context, tx *gorm.DB, projectID uint) error {
+	workspaceID, set, err := memberAssets(tx, projectID)
+	if err != nil {
+		return err
+	}
+	set = slices.DeleteFunc(set, func(a projects.Asset) bool { return a.Type == models.ProjectAssetPluginResource })
+	// A Service of the transaction alone: every read of the check is in it,
+	// and there is no plugin manager to call.
+	return (&Service{DB: tx}).ValidateProjectAssets(ctx, workspaceID, set)
 }
 
 // syncProjectTool is syncMemberAppTool for one project. mayGrant: the tool was
@@ -274,15 +298,23 @@ func (s *Service) syncProjectTool(ctx context.Context, projectID, toolID uint, m
 	err := s.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// The lock an asset change takes: the tool may leave the project
 		// meanwhile, and its access is read under the lock.
-		q := tx.Select("id")
-		if tx.Dialector.Name() == "postgres" {
-			q = q.Clauses(clause.Locking{Strength: "UPDATE"})
+		lock := func(strength string) *gorm.DB {
+			q := tx.Select("id")
+			if tx.Dialector.Name() == "postgres" {
+				q = q.Clauses(clause.Locking{Strength: strength})
+			}
+			return q
 		}
 		var p models.Project
-		if err := q.First(&p, projectID).Error; err != nil {
+		if err := lock("UPDATE").First(&p, projectID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return nil
 			}
+			return err
+		}
+		// Nor does the tool change (its access, its privacy score) before the
+		// grant is written.
+		if err := lock("SHARE").First(&models.Tool{}, toolID).Error; err != nil {
 			return err
 		}
 		apps, grant, err := memberAppsOutOfLine(tx, toolID, projectID)
@@ -292,6 +324,11 @@ func (s *Service) syncProjectTool(ctx context.Context, projectID, toolID uint, m
 		if grant && !mayGrant {
 			// Turned on since the check: that update's own call follows.
 			return nil
+		}
+		if grant {
+			if err := revalidateMemberAssets(ctx, tx, projectID); err != nil {
+				return fmt.Errorf("its member Apps do not get the tool: %w", err)
+			}
 		}
 		ids := make([]uint, 0, len(apps))
 		rows := make([]map[string]interface{}, 0, len(apps))

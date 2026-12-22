@@ -242,6 +242,40 @@ func toolAccessOnIsChecked(t *testing.T, svc *Service) {
 	assert.Equal(t, []uint{tool.ID}, memberTools(t, svc, appID))
 }
 
+// A privacy score raised between the check and the grant refuses the grant:
+// the update that raised it would not take the tool away again.
+func TestToolAccessOnIsCheckedUnderTheLock(t *testing.T) {
+	svc, _ := setupAppTest(t)
+	toolAccessOnUnderTheLock(t, svc)
+}
+
+func TestToolAccessOnIsCheckedUnderTheLock_Postgres(t *testing.T) {
+	toolAccessOnUnderTheLock(t, setupPostgresServiceTest(t))
+}
+
+func toolAccessOnUnderTheLock(t *testing.T, svc *Service) {
+	appID, tool := chatOnlyMember(t, svc)
+	setToolAccess(t, svc, tool.ID, true)
+	raised := false
+	require.NoError(t, svc.DB.Callback().Query().Before("gorm:query").Register("test:raise", func(q *gorm.DB) {
+		if _, inTx := q.Statement.ConnPool.(gorm.TxCommitter); !inTx || raised || q.Statement.Table != "projects" {
+			return
+		}
+		raised = true // the transaction's first statement, the project's lock
+		conn := svc.DB
+		if q.Dialector.Name() != "postgres" { // one writer: the same connection
+			conn = q.Session(&gorm.Session{NewDB: true})
+		}
+		assert.NoError(t, conn.Exec("UPDATE tools SET privacy_score = 90 WHERE id = ?", tool.ID).Error)
+	}))
+	t.Cleanup(func() { _ = svc.DB.Callback().Query().Remove("test:raise") })
+	err := svc.syncMemberAppTool(context.Background(), tool.ID, 0)
+	require.True(t, raised)
+	assert.ErrorIs(t, err, projects.ErrValidation)
+	assert.ErrorIs(t, err, ERRPrivacyScoreMismatch)
+	assert.Empty(t, memberTools(t, svc, appID))
+}
+
 // Each project's Apps follow its own check: a project that passes it gets the
 // tool for its members only, not for those of one that was refused.
 func TestToolAccessOnIsCheckedPerProject(t *testing.T) {
