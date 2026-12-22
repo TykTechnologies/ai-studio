@@ -408,7 +408,7 @@ func (cv *CredentialValidator) Middleware(next http.Handler) http.Handler {
 	authenticate := cv.authenticate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Every way in (App key, personal key, token client, auth plugin,
 		// the loopback hand-off) has put the App in the context by now.
-		applyIdentitySources(r)
+		r = withAgentCall(r, applyIdentitySources(r))
 		r, refused := cv.resolveProject(w, r)
 		if refused {
 			return
