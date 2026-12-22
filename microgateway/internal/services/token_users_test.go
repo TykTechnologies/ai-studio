@@ -1,6 +1,7 @@
 package services
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/microgateway/internal/config"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
@@ -19,8 +21,12 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
+	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/caarlos0/env/v9"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -68,6 +74,16 @@ func installUserIssuer(t *testing.T, jit bool) {
 	installTokenAuth([]*pb.TokenIssuerConfig{is}, nil)
 	installProjectSettings(&pb.ProjectSettingsConfig{PersonalKeysEnabled: true})
 	t.Cleanup(func() { installTokenAuth(nil, nil); installProjectSettings(nil) })
+}
+
+// currentCredentialList is a synced credential list that may answer, as on
+// an edge with full credential sync, over the rows the test put in db.
+func currentCredentialList(t *testing.T, db *gorm.DB) *CredentialSync {
+	t.Helper()
+	list, err := NewCredentialSync(db, time.Hour)
+	require.NoError(t, err)
+	list.lastSuccess.Store(time.Now().UnixNano())
+	return list
 }
 
 // tokenUserLink links subject to user under issuer 7's key: a user with a
@@ -159,6 +175,7 @@ func TestTokenAuthenticator_TokenUsers(t *testing.T) {
 		tokenUserLink("cli", edgeUser, 1), // the client id, linked as a subject
 	}))
 	a := NewTokenAuthenticator(db, tokenFakeDecrypt, store)
+	a.SetCredentialSync(currentCredentialList(t, db))
 	asks := &provisionRequests{}
 	a.SetUserProvisionRequester(asks.publish)
 	auth := func(token, project string) (*TokenAuthentication, error) {
@@ -281,6 +298,8 @@ func TestUserProvisionAsks(t *testing.T) {
 type tokenUsersEdge struct {
 	db      *gorm.DB
 	store   *TokenBindingStore
+	tokens  *TokenAuthenticator
+	list    *CredentialSync
 	reached *models.App
 	who     *proxy.AuthIdentity
 	call    func(token, project string) (int, string, http.Header)
@@ -319,6 +338,8 @@ func tokenUsersGateway(t *testing.T, links func(*TokenBindingStore)) *tokenUsers
 	require.NoError(t, store.Apply(bindings))
 	links(store)
 	tokens := NewTokenAuthenticator(db, tokenFakeDecrypt, store)
+	e.list.lastSuccess.Store(time.Now().UnixNano())
+	tokens.SetCredentialSync(e.list)
 
 	repo := database.NewRepository(db)
 	adapter := NewGatewayServiceAdapter(e.h, NewManagementService(db, repo, &noopCryptoService{}), nil, &noopCryptoService{},
@@ -342,7 +363,7 @@ func tokenUsersGateway(t *testing.T, links func(*TokenBindingStore)) *tokenUsers
 			ClientID: auth.ClientID, Subject: auth.Subject, Identity: auth.Identity, UserID: auth.UserID, Project: auth.Project,
 			ForUserID: auth.ForUserID}
 	}})
-	g := &tokenUsersEdge{db: db, store: store}
+	g := &tokenUsersEdge{db: db, store: store, tokens: tokens, list: e.list}
 	h := cv.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		g.reached, _ = r.Context().Value("app").(*models.App)
 		g.who = proxy.AuthIdentityFromContext(r.Context())
@@ -407,6 +428,144 @@ func TestEdgeGateway_TokenUsers(t *testing.T) {
 	assert.Nil(t, g.reached)
 }
 
+// TAS-84 znqr.313: an edge that cannot tell whether a user's membership is
+// active says so, never that it is suspended. Without full credential sync
+// that is 403 user_tokens_unavailable (naming the setting, and logged); a
+// list that is past its max age, or has not synced yet, is a retryable 503.
+// A membership that is suspended, on a current list, keeps its own code.
+// The own access of clients and agents does not depend on the list.
+func TestEdgeGateway_TokenUsersNeedACurrentCredentialList(t *testing.T) {
+	g := tokenUsersGateway(t, func(store *TokenBindingStore) {
+		require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{tokenUserLink("alice", edgeUser, 1)}))
+	})
+	const userToken = "user:alice:cli-x"
+	served := func(t *testing.T, token string) {
+		t.Helper()
+		status, errCode, _ := g.call(token, "")
+		assert.Equal(t, http.StatusOK, status, errCode)
+	}
+	refused := func(t *testing.T, wantStatus int, wantCode string) http.Header {
+		t.Helper()
+		status, errCode, hdr := g.call(userToken, "")
+		assert.Equal(t, wantStatus, status)
+		assert.Equal(t, wantCode, errCode)
+		assert.Nil(t, g.reached)
+		served(t, "user:alice:agent-cli")
+		return hdr
+	}
+	reset := func() {
+		g.tokens.SetCredentialSync(g.list)
+		g.list.Reset()
+		g.list.lastSuccess.Store(time.Now().UnixNano())
+	}
+	logged := func(t *testing.T) *bytes.Buffer {
+		var buf bytes.Buffer
+		prev := log.Logger
+		log.Logger = zerolog.New(&buf)
+		t.Cleanup(func() { log.Logger = prev })
+		return &buf
+	}
+
+	t.Run("a current list serves", func(t *testing.T) { served(t, userToken) })
+	t.Run("no full credential sync", func(t *testing.T) {
+		defer reset()
+		g.tokens.SetCredentialSync(nil)
+		// As on such an edge: no row says anything about the membership.
+		require.NoError(t, g.db.Model(&database.SyncedCredential{}).Where("app_id = ?", 1).Update("active", false).Error)
+		defer func() {
+			require.NoError(t, g.db.Model(&database.SyncedCredential{}).Where("app_id = ?", 1).Update("active", true).Error)
+		}()
+		buf := logged(t)
+		refused(t, http.StatusForbidden, "user_tokens_unavailable")
+		refused(t, http.StatusForbidden, "user_tokens_unavailable")
+		assert.Equal(t, 1, strings.Count(buf.String(), "set EDGE_CREDENTIAL_SYNC=full"), "the edge's log names the setting, once for many requests: %s", buf)
+	})
+	t.Run("a control plane that does not offer the sync", func(t *testing.T) {
+		defer reset()
+		g.list.lastSuccess.Store(0)
+		g.list.unavailable.Store(true)
+		buf := logged(t)
+		refused(t, http.StatusForbidden, "user_tokens_unavailable")
+		assert.Contains(t, buf.String(), "the control plane does not offer credential sync")
+	})
+	t.Run("a current list serves although the control plane stopped offering the sync", func(t *testing.T) {
+		defer reset()
+		g.list.unavailable.Store(true)
+		served(t, userToken)
+	})
+	t.Run("a list past its max age, then synced again", func(t *testing.T) {
+		defer reset()
+		g.list.lastSuccess.Store(time.Now().Add(-2 * time.Hour).UnixNano())
+		buf := logged(t)
+		hdr := refused(t, http.StatusServiceUnavailable, "credential_check_unavailable")
+		assert.NotEmpty(t, hdr.Get("Retry-After"))
+		assert.Contains(t, buf.String(), "EDGE_CREDENTIAL_SYNC_MAX_AGE")
+		g.list.lastSuccess.Store(time.Now().UnixNano())
+		served(t, userToken)
+	})
+	t.Run("a list that has not synced yet", func(t *testing.T) {
+		defer reset()
+		g.list.lastSuccess.Store(0)
+		hdr := refused(t, http.StatusServiceUnavailable, "credential_check_unavailable")
+		assert.NotEmpty(t, hdr.Get("Retry-After"))
+	})
+	t.Run("a suspended membership keeps its code", func(t *testing.T) {
+		require.NoError(t, g.db.Model(&database.SyncedCredential{}).Where("app_id = ?", 1).Update("active", false).Error)
+		refused(t, http.StatusForbidden, "membership_suspended")
+	})
+}
+
+// With every control plane down, tokens acting as their user are served for
+// as long as App keys are: until the list is EDGE_CREDENTIAL_SYNC_MAX_AGE
+// old (24 hours by default), also by an edge restarted during the outage,
+// which reads the list's age from its database (TAS-84 znqr.313).
+func TestTokenAuthenticator_TokenUsersDuringAnOutage(t *testing.T) {
+	resetInstalledTokenAuth(t)
+	db := setupEdgeSyncTestDB(t)
+	require.NoError(t, database.EnsureConfigGenerationCallbacks(db))
+	newEdgeProjectsFixture(t, db, 1)
+	installUserIssuer(t, true)
+	tokenauth.Register(func() tokenauth.Validator { return userValidator{} })
+	t.Cleanup(func() { tokenauth.Register(nil) })
+	store, err := NewTokenBindingStore(db)
+	require.NoError(t, err)
+	require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{tokenUserLink("alice", edgeUser, 1)}))
+	var hs config.HubSpokeConfig
+	require.NoError(t, env.Parse(&hs))
+	require.Equal(t, 24*time.Hour, hs.CredentialSyncMaxAge, "the default")
+
+	lastSync := time.Now().UTC().Truncate(time.Second)
+	require.NoError(t, db.Create(&database.SyncState{Topic: credentialSyncTopic, SequenceNumber: 1, LastSyncAt: lastSync}).Error)
+	// start is an edge process started on db: everything it knows is there.
+	start := func() *TokenAuthenticator {
+		list, err := NewCredentialSync(db, hs.CredentialSyncMaxAge)
+		require.NoError(t, err)
+		bindings, err := NewTokenBindingStore(db)
+		require.NoError(t, err)
+		a := NewTokenAuthenticator(db, tokenFakeDecrypt, bindings)
+		a.SetCredentialSync(list)
+		return a
+	}
+	running := start()
+	for _, tc := range []struct {
+		down   time.Duration
+		served bool
+	}{{10 * time.Minute, true}, {50 * time.Minute, true}, {time.Hour, true}, {24 * time.Hour, true}, {24*time.Hour + time.Second, false}} {
+		for name, a := range map[string]*TokenAuthenticator{"running": running, "restarted": start()} {
+			a.now = func() time.Time { return lastSync.Add(tc.down) }
+			got, err := a.AuthenticateRequest(context.Background(), "Bearer user:alice:cli-x", EndpointTokenAuthSetting{}, "")
+			if !tc.served {
+				assert.ErrorIs(t, err, coresvc.ErrCredentialCheckUnavailable, "%s after %s", name, tc.down)
+				continue
+			}
+			if assert.NoError(t, err, "%s after %s", name, tc.down) {
+				assert.EqualValues(t, 1, got.AppID)
+				assert.EqualValues(t, edgeUser, got.UserID)
+			}
+		}
+	}
+}
+
 // A control plane that predates delegation (TokenBindingTable
 // entitlements_set false) sends only the users with a member App, without
 // has_member_app or entitlements. An edge ahead of it compares the hub's
@@ -443,6 +602,7 @@ func TestUserLinksFromAHubBeforeDelegation(t *testing.T) {
 	check := func(store *TokenBindingStore, what string) {
 		t.Helper()
 		a := NewTokenAuthenticator(db, tokenFakeDecrypt, store)
+		a.SetCredentialSync(currentCredentialList(t, db))
 		got, err := a.AuthenticateRequest(context.Background(), "Bearer user:alice:cli-x", EndpointTokenAuthSetting{}, "")
 		require.NoError(t, err, "%s: the user's own token resolves to the member App", what)
 		assert.EqualValues(t, 1, got.AppID, what)
