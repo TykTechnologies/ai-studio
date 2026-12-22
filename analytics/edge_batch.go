@@ -144,7 +144,7 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 			// Last, so the sessions' rows, which another replica may want
 			// too, are locked briefly; in a savepoint, so a failure never
 			// loses the spend.
-			err = tx.Transaction(func(sp *gorm.DB) error { return models.RecordSessions(sp, b.ChatRecords) })
+			err = tx.Transaction(func(sp *gorm.DB) error { return models.RecordSessions(sp, storedRecords(b.ChatRecords)) })
 			sessions = err == nil
 			if err != nil {
 				logger.Log.Debug().Str("error", sanitizeError(err)).Msg("Edge analytics batch: agent sessions are tried again after the commit")
@@ -168,7 +168,7 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 	}
 
 	if !sessions {
-		h.recordSessions(b.ChatRecords)
+		h.recordSessions(storedRecords(b.ChatRecords))
 	}
 
 	complianceEventsStored(b.ComplianceEvents)
@@ -180,6 +180,18 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 	}
 	h.pruneEdgeBatches(now)
 	return true, nil
+}
+
+// storedRecords leaves out the records the database refused (createRows),
+// which have no id: a call that is not stored is not part of a session.
+func storedRecords(records []*models.LLMChatRecord) []*models.LLMChatRecord {
+	stored := make([]*models.LLMChatRecord, 0, len(records))
+	for _, r := range records {
+		if r.ID != 0 {
+			stored = append(stored, r)
+		}
+	}
+	return stored
 }
 
 // createRows inserts rows inside tx and returns how many the database
