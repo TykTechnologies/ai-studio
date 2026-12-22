@@ -39,12 +39,19 @@ const DefaultSignInTokenTTLSeconds = 3600
 
 // signInRedirectPaths are the loopback callback paths each agent's own login
 // uses. The port is free (RFC 8252 section 7.3, oauthredirect.LoopbackMatch);
-// an admin can change the list per client.
+// an admin can change the list per client. Codex's is that of its gateway
+// login; /auth/callback is its ChatGPT login's, which does not talk to Studio.
 var signInRedirectPaths = map[string][]string{
 	AgentTypeClaudeCode: {"/callback"},
-	AgentTypeCodex:      {"/auth/callback"},
+	AgentTypeCodex:      {"/callback"},
 	AgentTypeOpenCode:   {"/callback", "/mcp/oauth/callback"},
 	AgentTypeGeneric:    {"/callback"},
+}
+
+// signInRedirectPathsBefore are the paths earlier builds seeded, by agent
+// type, that its login does not use (updateSignInRedirects).
+var signInRedirectPathsBefore = map[string][]string{
+	AgentTypeCodex: {"/auth/callback"},
 }
 
 // signInClientNames are the names the consent and device pages show.
@@ -323,8 +330,9 @@ func BackfillSelfRegistered(db *gorm.DB) error {
 }
 
 // EnsureSignInClients seeds the sign-in client of every agent type that has
-// none (runs on every start, under the migration lock). It never changes an
-// existing one: an admin may have edited it. A row already holding the
+// none (runs on every start, under the migration lock). It does not change an
+// existing one, which an admin may have edited, except for redirect URIs that
+// are exactly an earlier build's default (updateSignInRedirects). A row already holding the
 // client_id or the agent type, a soft-deleted one included, is left as it
 // is (ON CONFLICT DO NOTHING), so the start never fails on it.
 func EnsureSignInClients(db *gorm.DB) error {
@@ -340,18 +348,39 @@ func EnsureSignInClients(db *gorm.DB) error {
 			return fmt.Errorf("seeding the %s sign-in client: %w", t, err)
 		}
 	}
+	return updateSignInRedirects(db)
+}
+
+// updateSignInRedirects gives the sign-in clients whose redirect URIs are
+// exactly what an earlier build seeded today's. Any other list is an admin's
+// and stays. One conditional update per agent type, so it is idempotent and
+// replicas starting together do not disturb each other.
+func updateSignInRedirects(db *gorm.DB) error {
+	for t, paths := range signInRedirectPathsBefore {
+		if err := db.Model(&OAuthClient{}).
+			Where("agent_type = ? AND redirect_uris = ?", t, loopbackRedirects(paths)).
+			Update("redirect_uris", loopbackRedirects(signInRedirectPaths[t])).Error; err != nil {
+			return fmt.Errorf("updating the %s sign-in client's redirect URIs: %w", t, err)
+		}
+	}
 	return nil
+}
+
+// loopbackRedirects is paths on both loopback hosts, as RedirectURIs holds
+// them.
+func loopbackRedirects(paths []string) string {
+	var uris []string
+	for _, host := range []string{"127.0.0.1", "localhost"} {
+		for _, p := range paths {
+			uris = append(uris, "http://"+host+p)
+		}
+	}
+	return strings.Join(uris, ",")
 }
 
 // NewSignInClient is the seeded sign-in client of agentType: public (no
 // secret, auth method none), loopback redirects, the llm scope.
 func NewSignInClient(agentType string) *OAuthClient {
-	var uris []string
-	for _, host := range []string{"127.0.0.1", "localhost"} {
-		for _, p := range signInRedirectPaths[agentType] {
-			uris = append(uris, "http://"+host+p)
-		}
-	}
 	name := signInClientNames[agentType]
 	if name == "" {
 		name = agentType
@@ -359,7 +388,7 @@ func NewSignInClient(agentType string) *OAuthClient {
 	return &OAuthClient{
 		ClientID:                SignInClientID(agentType),
 		ClientName:              name,
-		RedirectURIs:            strings.Join(uris, ","),
+		RedirectURIs:            loopbackRedirects(signInRedirectPaths[agentType]),
 		Scope:                   SignInScope,
 		TokenEndpointAuthMethod: "none",
 		GrantTypes:              strings.Join(SignInGrantTypes, " "),

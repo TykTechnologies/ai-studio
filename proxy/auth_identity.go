@@ -12,6 +12,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 )
 
@@ -149,11 +150,11 @@ func studioUserSubject(userID uint) *authidentity.Principal {
 }
 
 // applyIdentitySources fills the authenticated request's agent_type,
-// managed_policy and session_id (authidentity.Sources): today from the
-// X-Tyk-Agent-Type, X-Tyk-Policy and X-Tyk-Session-Id headers, declared.
-// The registry, token-binding, detected and harness-session inputs are
-// filled by the Agent registry, sign-in tokens (midsommar-clean-znqr.32)
-// and TAS-83's detection and extractors as they land. A conflict between a
+// managed_policy and session_id (authidentity.Sources): from the sign-in
+// token's binding (midsommar-clean-znqr.32), from the X-Tyk-Agent-Type,
+// X-Tyk-Policy and X-Tyk-Session-Id headers, declared, and from the headers
+// a coding agent sends by itself (agentident), detected. The Agent registry
+// adds its own source. It reads headers only, never the body. A conflict between a
 // verified value and a declared one is marked on the auth span (only when
 // true); the full tyk.identity.* span set is midsommar-clean-znqr.17.
 func applyIdentitySources(r *http.Request) {
@@ -162,6 +163,10 @@ func applyIdentitySources(r *http.Request) {
 		return
 	}
 	src := authidentity.Sources{Header: r.Header}
+	if agent := agentident.Detect(r.Header); agent.Type != "" {
+		src.Detected = &authidentity.AgentType{ID: agent.Type, Version: agent.Version}
+		src.HarnessSessionID = agent.SessionID(r.Header)
+	}
 	if b, ok := r.Context().Value(signInBindingKey{}).(models.SignInBinding); ok {
 		src.Token, src.TokenPolicy = signInSources(b)
 	}

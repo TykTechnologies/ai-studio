@@ -11,10 +11,13 @@ import (
 	"testing"
 
 	"github.com/gosimple/slug"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/warnlimit"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
@@ -181,6 +184,14 @@ func TestCredentialCheckUnavailableIsRetryable503(t *testing.T) {
 		{"llm rest anthropic, x-api-key", "/llm/rest/" + f.anthSlug + "/v1/messages", xAPIKey("status-secret")},
 		{"anthropic bridge, x-api-key", "/anthropic/" + f.bedrockSlug + "/v1/messages", xAPIKey("status-secret")},
 	}
+	credentialCheckWarnings = &warnlimit.Limiter{}
+	var logs lockedBuffer
+	prev := log.Logger
+	log.Logger = zerolog.New(&logs)
+	t.Cleanup(func() { log.Logger = prev })
+	defer func() {
+		assert.Equal(t, 1, strings.Count(logs.String(), "answering 503"), "every request is answered, one is logged")
+	}()
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			code, hdr, body := f.do(t, tc.path, tc.auth)

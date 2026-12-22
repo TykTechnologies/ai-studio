@@ -208,7 +208,7 @@ func (x *Extractor) compat(h http.Header, ua string, c *collector) {
 	// OpenCode sends X-Session-Id, the OpenRouter header (bead jyx.59):
 	// group it the same way but label it as OpenCode.
 	openRouterSource := "openrouter"
-	if harnessUA(ua, "opencode/") != "" {
+	if strings.HasPrefix(ua, "opencode/") {
 		openRouterSource = HarnessOpenCode
 	}
 	sessionHeader(FamilyOpenRouter, "X-Session-Id", openRouterSource)

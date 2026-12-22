@@ -28,6 +28,7 @@ func TestAgentTypesSeeded_Postgres(t *testing.T) {
 		assert.Nil(t, claude.FirstSeenAt)
 
 		claude.MinVersion, claude.BlockedVersions = "2.1.300", []string{"2.1.301"}
+		claude.Detection.UserAgentPattern = "claude-cli/*"
 		require.NoError(t, db.Save(&claude).Error)
 		require.NoError(t, db.Delete(&models.CatalogAgentType{}, "id = ?", models.AgentTypeGoose).Error)
 
@@ -38,6 +39,7 @@ func TestAgentTypesSeeded_Postgres(t *testing.T) {
 		require.Len(t, all, 5, "the missing row is seeded again, the others once")
 		assert.Equal(t, "2.1.300", all[0].MinVersion)
 		assert.Equal(t, []string{"2.1.301"}, all[0].BlockedVersions)
+		assert.Equal(t, models.AgentTypeDetection{UserAgentPattern: "claude-cli/*"}, all[0].Detection)
 		for _, a := range all {
 			assert.NotEmpty(t, a.Name, a.ID)
 		}
@@ -55,6 +57,7 @@ func TestWorkUnitUniquePerAppAndUser_Postgres(t *testing.T) {
 		}
 		require.NoError(t, create(models.WorkUnitSession, 1, 1, "20261222_1"))
 		require.NoError(t, create(models.WorkUnitSession, 1, 2, "20261222_1"), "another user of the App")
+		require.NoError(t, create(models.WorkUnitSession, 1, 1, "20261222_2"), "another session")
 		require.NoError(t, create(models.WorkUnitSession, 2, 1, "20261222_1"), "another App")
 		require.NoError(t, create(models.WorkUnitTurn, 1, 1, "20261222_1"), "another type")
 		require.NoError(t, create(models.WorkUnitSession, 0, 0, "20261222_1"), "no App or user")
