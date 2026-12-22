@@ -58,6 +58,7 @@ func validAnswer(hash string, appID uint32) *pb.AccessTokenValidationResponse {
 
 func newLookupAdapter(t *testing.T, hub *fakeTokenHub) *GatewayServiceAdapter {
 	t.Helper()
+	revokedTokens = newRevokedAccessTokens() // the tests reuse tokens
 	db, _ := openCountingDB(t)
 	a := newCachingAdapter(db)
 	a.SetAccessTokenResolver(hub)
@@ -265,9 +266,7 @@ func TestAccessTokenLookup_ConcurrentLookupsShareOneCall(t *testing.T) {
 // oauth.tokens.revoked deletes the named tokens and nothing else; a token
 // deleted so is refused (the control plane no longer knows it).
 func TestOAuthTokensRevokedHandler(t *testing.T) {
-	hub := &fakeTokenHub{answer: func(string) (*pb.AccessTokenValidationResponse, error) {
-		return &pb.AccessTokenValidationResponse{NotFound: true}, nil
-	}}
+	hub := &fakeTokenHub{answer: accepted}
 	a := newLookupAdapter(t, hub)
 	revokedToken, keptToken := mintedToken(10), mintedToken(11)
 	for i, tok := range []string{revokedToken, keptToken} {
@@ -287,6 +286,12 @@ func TestOAuthTokensRevokedHandler(t *testing.T) {
 
 	payload, err := json.Marshal(eventbridge.OAuthTokensRevoked{Hashes: []string{tokenHashOf(revokedToken)}})
 	require.NoError(t, err)
+	hub.answer = func(hash string) (*pb.AccessTokenValidationResponse, error) {
+		if hash == tokenHashOf(revokedToken) {
+			return &pb.AccessTokenValidationResponse{NotFound: true}, nil
+		}
+		return accepted(hash)
+	}
 	handle(eventbridge.Event{ID: "ok", Payload: payload})
 
 	_, err = a.GetValidAccessTokenByToken(revokedToken)

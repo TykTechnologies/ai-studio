@@ -24,6 +24,8 @@ import (
 // @Param app body AppInput true "App information"
 // @Success 201 {object} AppResponse
 // @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse "min_assurance is Enterprise"
+// @Failure 409 {object} IdentityRequirementsEdgesError "min_assurance: Microgateways that would receive the App cannot enforce it"
 // @Failure 500 {object} ErrorResponse
 // @Router /apps [post]
 // @Security BearerAuth
@@ -167,6 +169,15 @@ func (a *API) createAppCore(c *gin.Context, input *AppInput, ref models.External
 	// Every referenced id exists before anything is written; checked
 	// after the permission gates, so a refused caller learns nothing.
 	if !a.requireAppReferencesExist(c, input) {
+		return nil, false
+	}
+	// An App created with plugin resources is stored without its namespace
+	// (CreateAppWithResources), so every edge gets it.
+	namespace := input.Data.Attributes.Namespace
+	if len(pluginResources) > 0 {
+		namespace = ""
+	}
+	if !a.checkAgentMinAssuranceWrite(c, input.Data.Attributes.MinAssurance, nil, namespace) {
 		return nil, false
 	}
 
@@ -327,6 +338,8 @@ func (a *API) getApp(c *gin.Context) {
 // @Param app body AppInput true "Updated app information"
 // @Success 200 {object} AppResponse
 // @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse "min_assurance is Enterprise"
+// @Failure 409 {object} IdentityRequirementsEdgesError "min_assurance: Microgateways that would receive the App cannot enforce it"
 // @Failure 500 {object} ErrorResponse
 // @Router /apps/{id} [patch]
 // @Security BearerAuth
@@ -522,6 +535,9 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 	// A member App's project-owned fields change only through its project;
 	// refused here, before anything is written.
 	if !a.checkMemberAppUpdate(c, stored, moveTo, input, pluginResources) {
+		return nil, false
+	}
+	if !a.checkAgentMinAssuranceWrite(c, input.Data.Attributes.MinAssurance, stored, stored.Namespace) {
 		return nil, false
 	}
 

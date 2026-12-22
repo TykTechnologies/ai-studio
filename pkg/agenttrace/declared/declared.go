@@ -183,7 +183,7 @@ func (x *Extractor) Headers(h http.Header, bodyKind string, body []byte) Result 
 	bag := parseBaggage(h.Values("Baggage"), &c)
 	x.baggage(bag, &c)
 	c.level = levelHarness
-	x.harnesses(h, ua, &c)
+	x.harnesses(h, &c)
 
 	if bodyKind == BodyMCP {
 		r.MCPMethod, r.MCPName = mcp.method, mcp.name

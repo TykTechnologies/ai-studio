@@ -1,9 +1,11 @@
 package segments
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
@@ -151,9 +153,14 @@ func TestToolDefinitionsReorderAndDuplicates(t *testing.T) {
 	}
 }
 
+// nestedBody has tools three namespaces deep: a (0) holds b (1), which holds
+// c (2) with evil (3), and wait (4); beside a are plain (5) and exec (6).
+var nestedBody = `{"input":"a namespace","tools":[` + nsTool("a", `[`+nsTool("b", `[`+nsTool("c", `[`+nsEvil+`]`)+`,`+nsWait+`]`)+`]`) + `,` + nsPlain + `,` + nsExec + `]}`
+
 // FuzzToolDefinitions: reading definitions never panics or changes the
 // other units, and removing any definitions either is refused or yields
-// valid JSON in which the removed tools are gone and the rest are kept.
+// JSON in which exactly the removed tools, and the namespaces this empties,
+// are gone.
 func FuzzToolDefinitions(f *testing.F) {
 	for _, tc := range definitionBodies {
 		for i, format := range fuzzFormats {
@@ -162,9 +169,25 @@ func FuzzToolDefinitions(f *testing.F) {
 			}
 		}
 	}
+	for i, format := range fuzzFormats {
+		if format == FormatOpenAIResponses {
+			for mask := range uint8(8) {
+				f.Add(uint8(i), []byte(additionalToolsBody), mask)
+				f.Add(uint8(i), []byte(`{"input":"hi","tools":[`+nsTool("a", `[`+nsEvil+`,`+nsWait+`]`)+`,`+nsPlain+`]}`), mask)
+			}
+			for mask := range 256 {
+				f.Add(uint8(i), []byte(nestedBody), uint8(mask))
+				if mask < 128 {
+					f.Add(uint8(i), []byte(strings.Replace(nestedBody, `"input"`, `"tool_choice":{"type":"function","name":"wait"},"input"`, 1)), uint8(mask))
+				}
+				f.Add(uint8(i), []byte(strings.Replace(nestedBody, `"input":"a namespace","tools":`, `"input":[{"type":"tool_search_output","tools":`, 1)+`]}`), uint8(mask))
+			}
+		}
+	}
 	f.Fuzz(func(t *testing.T, fi uint8, body []byte, mask uint8) {
 		format := fuzzFormats[int(fi)%len(fuzzFormats)]
 		_, _ = ResponsesToolDefinitions(body)
+		_, _ = GenericResponses(body)
 		units, err := ExtractUnitsWith(format, body, Options{ToolDefinitions: true})
 		if err != nil {
 			return
@@ -187,28 +210,187 @@ func FuzzToolDefinitions(f *testing.F) {
 				drop = append(drop, d)
 			}
 		}
-		if len(drop) == 0 {
-			return
-		}
-		edits, err := RemovalEdits(format, body, drop)
-		if err != nil {
-			if !errors.Is(err, ErrUnremovable) {
-				t.Fatalf("RemovalEdits: %v", err)
+		checkRemoval(t, format, body, drop)
+		if format == FormatOpenAIResponses {
+			// The reader takes a namespace in a namespace as one unit; drop
+			// from every depth too.
+			var deep []Unit
+			for i, d := range nestedTools(t, body) {
+				if mask&(1<<(i%8)) != 0 {
+					deep = append(deep, d)
+				}
 			}
-			return
-		}
-		out, err := Apply(body, edits)
-		if err != nil || !json.Valid(out) {
-			t.Fatalf("removal produced %s (%v)", out, err)
-		}
-		after, err := ExtractUnitsWith(format, out, Options{ToolDefinitions: true})
-		if err != nil {
-			t.Fatalf("body unreadable after removal: %v", err)
-		}
-		if n := len(definitionNames(after)); n != len(defs)-len(drop) {
-			t.Fatalf("%d definitions after removing %d of %d", n, len(drop), len(defs))
+			checkRemoval(t, format, body, deep)
 		}
 	})
+}
+
+// checkRemoval removes drop from body and compares the result, or the refusal,
+// with prune's. It repeats the removal, which walks maps.
+func checkRemoval(t *testing.T, format string, body []byte, drop []Unit) {
+	t.Helper()
+	if len(drop) == 0 {
+		return
+	}
+	p := pruner{drop: map[string]bool{}, removed: map[string]bool{}}
+	for _, u := range drop {
+		p.drop[pointerIndex(u.removeArray, u.removeElem)] = true
+		p.removed[u.ToolName] = true
+	}
+	decoded := decodeNumbers(t, body)
+	want, _ := p.prune(decoded, "")
+	forced := decodedForcedTool(format, decoded)
+	refuse := p.unremovable || forced != "" && p.removed[forced]
+	for range 3 {
+		edits, err := RemovalEdits(format, body, drop)
+		if err != nil && !errors.Is(err, ErrUnremovable) {
+			t.Fatalf("RemovalEdits: %v", err)
+		}
+		if refuse != (err != nil) {
+			t.Fatalf("removing %v from %s: refused %v (%v), want %v", p.drop, body, err != nil, err, refuse)
+		}
+		if err != nil {
+			continue
+		}
+		out, err := Apply(body, edits)
+		if err != nil {
+			t.Fatalf("removing %v from %s: %v", p.drop, body, err)
+		}
+		if got := decodeNumbers(t, out); !reflect.DeepEqual(got, want) {
+			t.Fatalf("removing %v from %s\n got %s\nwant %v", p.drop, body, out, want)
+		}
+	}
+}
+
+// decodedForcedTool is forcedTool on the decoded body.
+func decodedForcedTool(format string, body any) string {
+	name := func(v any, path ...string) string {
+		for _, k := range path {
+			m, _ := v.(map[string]any)
+			v = m[k]
+		}
+		s, _ := v.(string)
+		return s
+	}
+	if s := name(body, "tool_choice", "function", "name"); s != "" {
+		return s
+	}
+	if s := name(body, "tool_choice", "name"); s != "" {
+		return s
+	}
+	if format == FormatBedrock {
+		return name(body, "toolConfig", "toolChoice", "tool", "name")
+	}
+	return ""
+}
+
+func decodeNumbers(t *testing.T, body []byte) any {
+	t.Helper()
+	d := json.NewDecoder(bytes.NewReader(body))
+	d.UseNumber()
+	var v any
+	if err := d.Decode(&v); err != nil {
+		t.Fatalf("%v in %s", err, body)
+	}
+	return v
+}
+
+// pruner says what a removal must do to decoded JSON.
+type pruner struct {
+	drop map[string]bool // the paths of the elements to remove
+	// removed gets the names of the tools in every namespace that goes.
+	removed map[string]bool
+	// unremovable is set when an array other than a namespace's or a tool
+	// search's is left empty.
+	unremovable bool
+}
+
+// prune is what must be left of v at path: the elements at drop are gone, and
+// so is each namespace this leaves without tools (gone reports that for v).
+func (p *pruner) prune(v any, path string) (out any, gone bool) {
+	switch v := v.(type) {
+	case []any:
+		kept := []any{}
+		for i, e := range v {
+			at := pointerIndex(path, i)
+			if p.drop[at] {
+				p.names(e)
+				continue
+			}
+			left, gone := p.prune(e, at)
+			if gone {
+				p.names(e)
+				continue
+			}
+			kept = append(kept, left)
+		}
+		return kept, len(v) > 0 && len(kept) == 0
+	case map[string]any:
+		m := map[string]any{}
+		for k, e := range v {
+			left, emptied := p.prune(e, pointer(path, k))
+			if emptied {
+				switch {
+				case k == "tools" && v["type"] == toolNamespace:
+					gone = true
+				case k == "tools" && v["type"] == responsesToolSearchOutput:
+					// A search may find nothing.
+				default:
+					p.unremovable = true
+				}
+			}
+			m[k] = left
+		}
+		return m, gone
+	}
+	return v, false
+}
+
+func (p *pruner) names(tool any) {
+	m, _ := tool.(map[string]any)
+	if m["type"] != toolNamespace {
+		return
+	}
+	name, _ := m["name"].(string)
+	p.removed[name] = true
+	tools, _ := m["tools"].([]any)
+	for _, e := range tools {
+		if m, ok := e.(map[string]any); ok {
+			name, _ := m["name"].(string)
+			p.removed[name] = true
+		}
+		p.names(e)
+	}
+}
+
+// nestedTools is a unit for each tool of a Responses body, namespaces and the
+// tools in them included, at any depth.
+func nestedTools(t *testing.T, body []byte) []Unit {
+	t.Helper()
+	root, err := parseTree(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := newExtraction(body)
+	var out []Unit
+	var add func(tools *node, path string)
+	add = func(tools *node, path string) {
+		for i, e := range tools.elems() {
+			u := Unit{removeArray: path, removeElem: i}
+			u.ToolName = x.str(e.get("name"))
+			out = append(out, u)
+			if x.str(e.get("type")) == toolNamespace {
+				add(e.get("tools"), pointer(pointerIndex(path, i), "tools"))
+			}
+		}
+	}
+	add(root.get("tools"), "/tools")
+	for i, item := range root.get("input").elems() {
+		if typ := x.str(item.get("type")); typ == responsesAdditionalTools || typ == responsesToolSearchOutput {
+			add(item.get("tools"), pointer(pointerIndex("/input", i), "tools"))
+		}
+	}
+	return out
 }
 
 func TestResponsesToolDefinitions(t *testing.T) {

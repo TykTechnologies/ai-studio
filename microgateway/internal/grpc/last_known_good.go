@@ -193,6 +193,17 @@ func (c *SimpleEdgeClient) AddRegisteredHook(fn func()) {
 	}
 }
 
+// AddStreamReadyHook has fn called once for each stream opened to a control
+// plane, when it acknowledges the first heartbeat on it. The control plane
+// set the stream up for events before it read that heartbeat, so an event
+// raised from then on arrives; one raised earlier may have been missed, also
+// when it is later than the registration's snapshot.
+func (c *SimpleEdgeClient) AddStreamReadyHook(fn func()) {
+	if fn != nil {
+		c.onStreamReady.add(fn)
+	}
+}
+
 // RecordControlContactsIn records each contact with a control plane in db
 // (services.RecordControlContact), so that a later start without one knows
 // how long the edge has been on its own. It adds to the client's hooks.

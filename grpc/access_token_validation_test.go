@@ -88,6 +88,7 @@ func TestControlServer_ValidateAccessToken(t *testing.T) {
 		t.Helper()
 		assert.False(t, resp.Valid)
 		assert.True(t, resp.NotFound, resp.ErrorMessage)
+		assert.False(t, resp.TokenRefused)
 		assert.Nil(t, resp.Token)
 		assert.Nil(t, resp.App)
 	}
@@ -95,6 +96,7 @@ func TestControlServer_ValidateAccessToken(t *testing.T) {
 		t.Helper()
 		assert.False(t, resp.Valid)
 		assert.False(t, resp.NotFound, "a refusal of an existing token is not not_found")
+		assert.True(t, resp.TokenRefused)
 		assert.Contains(t, resp.ErrorMessage, msg)
 		assert.Nil(t, resp.Token)
 	}
@@ -213,7 +215,10 @@ func TestControlServer_ValidateAccessToken(t *testing.T) {
 
 	t.Run("unlicensed namespace", func(t *testing.T) {
 		issued, _ := w.mint(t, globalApp.ID)
-		requireRefused(t, validate(t, edgeHash(issued.AccessToken), "edge-b"), "not licensed")
+		resp := validate(t, edgeHash(issued.AccessToken), "edge-b")
+		assert.False(t, resp.Valid)
+		assert.Contains(t, resp.ErrorMessage, "not licensed")
+		assert.False(t, resp.NotFound || resp.TokenRefused, "says nothing about the token: an edge keeps one it holds")
 	})
 
 	t.Run("inactive app", func(t *testing.T) {

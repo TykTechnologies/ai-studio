@@ -759,10 +759,26 @@ func (o *outcome) apply(out *ScriptOutput, input *ScriptInput, sel selection, cf
 		}
 		edits = append(edits, unitEdits...)
 	}
-	edits = append(edits, removalEdits...)
-	body, err := segments.Apply([]byte(input.RawInput), edits)
-	if err != nil {
-		return err
+	body := []byte(input.RawInput)
+	if len(edits) > 0 {
+		var err error
+		if body, err = segments.Apply(body, edits); err != nil {
+			return err
+		}
+		if len(removals) > 0 {
+			// A text may be in an array a removal writes again (a tool that
+			// is not scanned as a definition), so the removals are worked
+			// out on the rewritten body, where every path still holds.
+			if removalEdits, err = segments.RemovalEdits(input.Format, body, removals); err != nil {
+				return err
+			}
+		}
+	}
+	if len(removalEdits) > 0 {
+		var err error
+		if body, err = segments.Apply(body, removalEdits); err != nil {
+			return err
+		}
 	}
 	out.Payload = string(body)
 	return nil
@@ -1064,11 +1080,21 @@ func buildSegments(input *ScriptInput, cfg guardrails.Config) selection {
 	// has a segmenter too (for body rewriters), but its guardrails keep
 	// the extractor, which refuses item types it does not know.
 	if input.Format != "" && (segmentedForGuardrails(input.Format) || !anyMessageText(input.Messages)) {
-		format := input.Format
-		if !segmentedForGuardrails(format) {
-			format = "" // no text found by the extractor: read every string, as Generic
+		var units []segments.Unit
+		var err error
+		switch {
+		case segmentedForGuardrails(input.Format):
+			units, err = segments.ReadWith(input.Format, []byte(input.RawInput), segments.Options{ToolCalls: cfg.ScansToolCalls(), ToolDefinitions: cfg.ScansToolDefinitions()})
+		case cfg.ScansToolDefinitions() && strings.EqualFold(input.Format, segments.FormatOpenAIResponses):
+			// No text found by the extractor, but there may be tools (with
+			// previous_response_id, or an input of additional_tools only):
+			// they are screened as definitions, every other string as
+			// Generic.
+			units, err = segments.GenericResponses([]byte(input.RawInput))
+		default:
+			// No text found by the extractor: read every string.
+			units, err = segments.Generic([]byte(input.RawInput))
 		}
-		units, err := segments.ReadWith(format, []byte(input.RawInput), segments.Options{ToolCalls: cfg.ScansToolCalls(), ToolDefinitions: cfg.ScansToolDefinitions()})
 		switch {
 		case errors.Is(err, segments.ErrDuplicateKey):
 			return selection{refuse: err}
@@ -1144,21 +1170,24 @@ func buildSegments(input *ScriptInput, cfg guardrails.Config) selection {
 			sel.addViewAt(pos, seg, segments.Unit{Segment: seg}, decodedJSON(text))
 		}
 	}
-	if cfg.ScansToolDefinitions() && input.Format == segments.FormatOpenAIResponses {
+	if cfg.ScansToolDefinitions() && strings.EqualFold(input.Format, segments.FormatOpenAIResponses) {
 		// The Responses extractor lists no tools; they are read from the
-		// body, and a removal is written into it.
-		if units, err := segments.ResponsesToolDefinitions([]byte(input.RawInput)); err == nil {
-			for _, u := range units {
-				pos := len(sel.segments)
-				seg := u.Segment
-				seg.Index = pos
-				sel.segments = append(sel.segments, seg)
-				if sel.definitions == nil {
-					sel.definitions = map[int]segments.Unit{}
-				}
-				sel.definitions[pos] = u
-				sel.addViewAt(pos, seg, u, decodedJSON(seg.Text))
+		// body, and a removal is written into it. A body they cannot be
+		// read from is refused, as they would go unscanned.
+		units, err := segments.ResponsesToolDefinitions([]byte(input.RawInput))
+		if err != nil {
+			return selection{refuse: err}
+		}
+		for _, u := range units {
+			pos := len(sel.segments)
+			seg := u.Segment
+			seg.Index = pos
+			sel.segments = append(sel.segments, seg)
+			if sel.definitions == nil {
+				sel.definitions = map[int]segments.Unit{}
 			}
+			sel.definitions[pos] = u
+			sel.addViewAt(pos, seg, u, decodedJSON(seg.Text))
 		}
 	}
 	return sel

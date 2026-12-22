@@ -119,8 +119,11 @@ func (v *Vertex) ProxySetAuthHeader(r *http.Request, llm *models.LLM) error {
 // JSON over HTTPS, and a :streamGenerateContent path is a stream, so it
 // belongs on /llm/stream and every other path on /llm/rest, as for Google AI.
 // The path after /llm/{rest|stream}/{slug} must name only the LLM's own
-// project and location (CheckNativePath).
+// project and location (CheckNativePath). The Interactions API is refused.
 func (v *Vertex) ProxyScreenRequest(llm *models.LLM, r *http.Request, isStreamingChannel bool) error {
+	if err := googleaiVendor.CheckInteractionsPath(r.URL.Path); err != nil {
+		return err
+	}
 	isStream := strings.Contains(strings.ToLower(r.URL.Path), ":streamgeneratecontent")
 	if isStreamingChannel && !isStream {
 		return fmt.Errorf("streaming is required for this endpoint")

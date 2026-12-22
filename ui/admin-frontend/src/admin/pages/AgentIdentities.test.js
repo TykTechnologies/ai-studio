@@ -207,4 +207,17 @@ describe("AgentIdentities", () => {
     expect(screen.queryByText("Last seen")).not.toBeInTheDocument();
     expect(getAppActivity).not.toHaveBeenCalled();
   });
+
+  it("offers Add agent to callers who may write Apps", async () => {
+    listAgentApps.mockReturnValue(page([agent(1)]));
+    const { unmount } = renderList();
+    fireEvent.click(await screen.findByRole("button", { name: "Add agent" }));
+    expect(mockNavigate).toHaveBeenCalledWith("/admin/agent-identities/new");
+    unmount();
+
+    mockGranted = (p) => p !== P.APPS_WRITE;
+    renderList();
+    await screen.findByText("agent-1");
+    expect(screen.queryByRole("button", { name: "Add agent" })).not.toBeInTheDocument();
+  });
 });

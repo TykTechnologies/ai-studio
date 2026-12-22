@@ -408,6 +408,14 @@ func (a *GatewayServiceAdapter) GetValidAccessTokenByToken(token string) (*model
 	if found && !dbToken.ExpiresAt.After(time.Now()) {
 		return nil, errAccessTokenInvalid
 	}
+	// Asked after the row is read, so that a revocation is never missed.
+	if revokedTokens.has(tokenHash) {
+		return nil, errAccessTokenInvalid
+	}
+	// Once per event stream: a revocation before it opened may be missed.
+	if found && a.accessTokens != nil && !a.accessTokens.confirm(tokenHash, dbToken.ExpiresAt) {
+		return nil, errAccessTokenInvalid
+	}
 	if !found {
 		// A token minted after this edge's last snapshot is not here yet:
 		// ask the control plane. Only minted tokens are asked about, so app

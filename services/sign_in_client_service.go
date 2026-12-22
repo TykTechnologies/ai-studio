@@ -146,71 +146,50 @@ func (s *SignInClientService) requireProject(id uint) error {
 	return nil
 }
 
-// Policies lists the policy pack assignments of agentType (every agent
-// type when empty): the Studio-wide one first, then per project.
+// Policies lists the policy pack assignments that concern agentType (every
+// agent type when empty): its own, and those of a project for every agent
+// type (AgentType "").
 func (s *SignInClientService) Policies(agentType string) ([]models.AgentPolicyAssignment, error) {
 	q := s.db.Order("agent_type, project_id IS NOT NULL, project_id")
 	if agentType != "" {
-		q = q.Where("agent_type = ?", agentType)
+		q = q.Where("agent_type IN (?, '')", agentType)
 	}
 	var out []models.AgentPolicyAssignment
-	return out, q.Find(&out).Error
+	if err := q.Find(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, models.SetCurrentPolicyVersions(s.db, out)
 }
 
-// AssignPolicy sets the policy pack of agentType, Studio-wide (projectID
-// nil) or for one project. The reference is opaque until the pack catalog
-// validates it (midsommar-clean-z1yp); the checksum stays empty.
+// AssignPolicy assigns a policy pack to agentType, Studio-wide (projectID
+// nil) or in one project. packVersion must be the pack's current version,
+// which is what an assignment follows (PolicyPackService).
 func (s *SignInClientService) AssignPolicy(agentType string, projectID *uint, packID, packVersion string) (*models.AgentPolicyAssignment, error) {
 	if _, err := s.Get(agentType); err != nil {
 		return nil, err
 	}
-	packID, packVersion = strings.TrimSpace(packID), strings.TrimSpace(packVersion)
-	if packID == "" || len(packID) > 255 {
-		return nil, signInInvalid("pack_id must be 1 to 255 characters")
+	packs := NewPolicyPackService(s.db)
+	pack, err := packs.Get(packID)
+	if errors.Is(err, ErrPolicyPackNotFound) {
+		return nil, signInInvalid("policy pack %q does not exist", packID)
 	}
-	if packVersion == "" || len(packVersion) > 64 {
-		return nil, signInInvalid("pack_version must be 1 to 64 characters")
+	if err != nil {
+		return nil, err
 	}
-	if projectID != nil {
-		if err := s.requireProject(*projectID); err != nil {
-			return nil, err
-		}
+	if pack.CurrentVersion != packVersion {
+		return nil, signInInvalid("version %q is not the current version of policy pack %q; publish it or roll back to it first", packVersion, packID)
 	}
-	var out *models.AgentPolicyAssignment
-	err := s.db.Transaction(func(tx *gorm.DB) error {
-		var a models.AgentPolicyAssignment
-		q := tx.Where("agent_type = ?", agentType)
-		if projectID == nil {
-			q = q.Where("project_id IS NULL")
-		} else {
-			q = q.Where("project_id = ?", *projectID)
-		}
-		err := q.First(&a).Error
-		switch {
-		case errors.Is(err, gorm.ErrRecordNotFound):
-			a = models.AgentPolicyAssignment{AgentType: agentType, ProjectID: projectID}
-		case err != nil:
-			return err
-		}
-		a.PackID, a.PackVersion, a.Checksum = packID, packVersion, ""
-		if err := tx.Save(&a).Error; err != nil {
-			return err
-		}
-		out = &a
-		return nil
-	})
-	return out, err
+	a, err := packs.Assign(agentType, projectID, packID)
+	var invalid *PolicyPackInputError
+	if errors.As(err, &invalid) {
+		return nil, signInInvalid("%s", invalid.Msg)
+	}
+	return a, err
 }
 
 // RemovePolicy removes the assignment of agentType for projectID (nil: the
 // Studio-wide one). It reports whether there was one.
 func (s *SignInClientService) RemovePolicy(agentType string, projectID *uint) (bool, error) {
-	q := s.db.Where("agent_type = ?", agentType)
-	if projectID == nil {
-		q = q.Where("project_id IS NULL")
-	} else {
-		q = q.Where("project_id = ?", *projectID)
-	}
-	res := q.Delete(&models.AgentPolicyAssignment{})
+	res := policyTarget(s.db, agentType, projectID).Delete(&models.AgentPolicyAssignment{})
 	return res.RowsAffected > 0, res.Error
 }

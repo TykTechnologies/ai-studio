@@ -71,6 +71,10 @@ type SimpleEdgeClient struct {
 	lastContact   atomic.Int64
 	onContact     hookList[func(time.Time)]
 	onRegistered  hookList[func()]
+	// onStreamReady is AddStreamReadyHook's; streamOpened is set until the
+	// stream's first heartbeat is acknowledged.
+	onStreamReady hookList[func()]
+	streamOpened  atomic.Bool
 	// startupDeadline and startupMinAttempt are set while StartWithin runs
 	// (main goroutine only): a registration then has until the deadline,
 	// and at least startupMinAttempt, to be answered.
@@ -352,9 +356,11 @@ func (c *SimpleEdgeClient) registerWithControl() error {
 // full on an Enterprise build) reports it. Every edge reports
 // identity_requirements_enforced: it refuses a request that falls short of a
 // resource's identity requirements, or, without the Enterprise enforcement,
-// every request to a resource that has any.
+// every request to a resource that has any. Every edge also reports
+// identity_rate_limits_v1: it counts rate limits by signed-in user and by
+// agent type.
 func edgeCapabilities(cfg *config.Config) string {
-	caps := []string{models.EdgeCapabilityProjects, models.EdgeCapabilityIdentityRequirements}
+	caps := []string{models.EdgeCapabilityProjects, models.EdgeCapabilityIdentityRequirements, models.EdgeCapabilityIdentityRateLimits}
 	if cfg != nil && services.FullCredentialSyncConfigured(cfg.HubSpoke) {
 		caps = append(caps, models.EdgeCapabilityPersonalKeys)
 	}
@@ -696,14 +702,18 @@ func (c *SimpleEdgeClient) ValidateTokenOnDemandContext(ctx context.Context, tok
 }
 
 // ValidateAccessToken asks the control plane about an MCP OAuth access
-// token this edge does not hold, by its SHA-256 (C-H1). ctx's values are
-// carried, not its cancellation; the call has the token validation timeout.
+// token, by its SHA-256 (C-H1). ctx's values and deadline are carried, not its
+// cancellation; the call has the token validation timeout at most.
 func (c *SimpleEdgeClient) ValidateAccessToken(ctx context.Context, req *pb.AccessTokenValidationRequest) (*pb.AccessTokenValidationResponse, error) {
 	_, client := c.connection()
 	if client == nil {
 		return nil, fmt.Errorf("not connected to control instance")
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tokenValidationTimeout)
+	timeout := tokenValidationTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		timeout = min(timeout, time.Until(deadline))
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	req.EdgeId = c.config.HubSpoke.EdgeID
 	req.EdgeNamespace = c.config.HubSpoke.EdgeNamespace
@@ -877,6 +887,7 @@ func (c *SimpleEdgeClient) establishStream() error {
 	}
 
 	c.setStream(stream)
+	c.streamOpened.Store(true)
 	// A new stream may be to another control plane: let the budget sync
 	// handler report a sequence that went backwards once more.
 	if h, ok := c.budgetSyncHandler.(interface{ StreamStarted() }); ok {
@@ -1202,6 +1213,9 @@ func (c *SimpleEdgeClient) handleHeartbeatResponse(resp *pb.HeartbeatResponse) e
 
 	if resp.Acknowledged {
 		c.controlContact()
+		if c.streamOpened.Swap(false) {
+			c.onStreamReady.each(func(fn func()) { fn() })
+		}
 	}
 
 	// Log sync status warning if out of sync

@@ -23,8 +23,10 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/middleware"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
+	"github.com/TykTechnologies/midsommar/v2/pkg/warnlimit"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
+	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
@@ -508,6 +510,9 @@ func registerGatewayRoutes(router *gin.Engine, config *RouterConfig) {
 // handlePluginEndpoint dispatches HTTP requests to the appropriate plugin's custom endpoint handler.
 // URL format: /plugins/{pluginName}/{subPath...}
 func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
+	// Limits the warnings of refusals that repeat on every request, per
+	// refusal and plugin.
+	refusalWarnings := &warnlimit.Limiter{}
 	return func(c *gin.Context) {
 		fullPath := c.Request.URL.Path
 
@@ -619,6 +624,37 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 					c.JSON(http.StatusServiceUnavailable, gin.H{"error": proxy.TokenAuthUnavailableMessage})
 					return
 				case proxy.TokenAuthRefused:
+					// A refusal that is not an invalid credential says what it
+					// is, classified as on the other routes
+					// (proxy/token_auth.go): a project refusal of a token
+					// acting as its user, a credential list that cannot vouch
+					// for the user right now, an identity refusal.
+					if pe, ok := projects.AsError(res.Err); ok {
+						if refusalWarnings.Allow(fmt.Sprintf("%s/%d", pe.Code, route.PluginID)) {
+							log.Warn().Str("code", string(pe.Code)).Uint("plugin_id", route.PluginID).Msg("project refusal")
+						}
+						c.JSON(pe.Status, gin.H{"error": string(pe.Code)})
+						return
+					}
+					if errors.Is(res.Err, coresvc.ErrCredentialCheckUnavailable) {
+						if refusalWarnings.Allow(fmt.Sprintf("credential-check/%d", route.PluginID)) {
+							log.Warn().Err(res.Err).Uint("plugin_id", route.PluginID).Msg("Credential could not be checked; answering 503 on the plugin endpoint")
+						}
+						proxy.WriteCredentialCheckUnavailable(c.Writer)
+						return
+					}
+					var ie *authidentity.Error
+					if errors.As(res.Err, &ie) {
+						if refusalWarnings.Allow(fmt.Sprintf("%s/%d/%d", ie.Code, route.PluginID, res.AppID)) {
+							log.Warn().Str("code", ie.Code).Str("reason", ie.Detail).Str("issuer", res.IssuerSlug).Str("client_id", res.ClientID).
+								Uint("app_id", res.AppID).Uint("plugin_id", route.PluginID).Msg("identity refusal")
+						}
+						if ch := ie.Challenge(); ch != "" {
+							c.Header("WWW-Authenticate", ch)
+						}
+						c.JSON(ie.Status(), gin.H{"error": ie.Code})
+						return
+					}
 					proxy.RecordTokenAuthRefusal(c.Request, target, res.IssuerSlug, res.Reason, res.Err)
 					c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credential"})
 					return

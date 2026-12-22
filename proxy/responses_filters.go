@@ -24,6 +24,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/TykTechnologies/midsommar/v2/guardrails/segments"
+	"github.com/TykTechnologies/midsommar/v2/pkg/nativeapi"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestformat"
 	"github.com/TykTechnologies/midsommar/v2/scripting"
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/llms"
@@ -44,6 +46,9 @@ type responsesSlot struct {
 	tool scripting.MessageTool
 	// owner is the object holding the text, for an item's text fields.
 	owner map[string]any
+	// json: text is the JSON of a value that is not a string, and a rewrite
+	// must be JSON too.
+	json bool
 }
 
 // responsesTextPartTypes are the content part types whose "text" is prompt
@@ -194,6 +199,25 @@ func responsesItemSlots(item map[string]any, names map[string]string) ([]respons
 		default:
 			return nil, fmt.Errorf("%s must be a string", field)
 		}
+	case typ == "tool_search_call":
+		// The model's search for deferred tools. Its arguments are JSON of
+		// the client's own design, so they are screened as JSON, keys too.
+		args, ok := item["arguments"]
+		if !ok || args == nil {
+			return nil, nil
+		}
+		id, _ := item["call_id"].(string)
+		slot := responsesSlot{role: llms.ChatMessageTypeAI, tool: scripting.MessageTool{Name: "tool_search", CallID: id, Call: true}}
+		if text, ok := args.(string); ok {
+			slot.text, slot.set = text, func(s string) { item["arguments"] = s }
+			return []responsesSlot{slot}, nil
+		}
+		text, err := segments.EncodeJSON(args)
+		if err != nil {
+			return nil, fmt.Errorf("arguments: %w", err)
+		}
+		slot.text, slot.json, slot.set = text, true, func(s string) { item["arguments"] = json.RawMessage(s) }
+		return []responsesSlot{slot}, nil
 	}
 	fields, known := responsesItemTextFields[typ]
 	if !known {
@@ -264,11 +288,16 @@ type responsesTextField struct {
 // responsesItemTextFields lists, for every other input item type the
 // extractor knows, the fields the model reads: what the model produced as
 // assistant text, tool and server results as tool text. Types with no entry
-// fields (item_reference, image_generation_call) carry no prompt text. A type
-// missing from the map is refused.
+// fields (item_reference, image_generation_call) carry no prompt text;
+// additional_tools and tool_search_output (Codex) hold tool definitions, which
+// are not messages here, like the request's top-level tools: a guardrail
+// reads them all through segments.ResponsesToolDefinitions. A type missing
+// from the map is refused.
 var responsesItemTextFields = map[string][]responsesTextField{
 	"item_reference":        nil,
 	"image_generation_call": nil,
+	"additional_tools":      nil,
+	"tool_search_output":    nil,
 	"reasoning": {
 		{"summary[].text", llms.ChatMessageTypeAI},
 		{"content[].text", llms.ChatMessageTypeAI},
@@ -505,6 +534,12 @@ func (r *OpenAIResponsesMessageReconstructor) Reconstruct(messages []map[string]
 			return nil, fmt.Errorf("message %d has no text content", i)
 		}
 		if content != slots[i].text {
+			if slots[i].json {
+				// A key redacted into another key's name would lose a value.
+				if err := nativeapi.CheckJSONKeys([]byte(content)); err != nil {
+					return nil, fmt.Errorf("a filter's rewrite of message %d can't be written back as JSON: %w", i, err)
+				}
+			}
 			slots[i].set(content)
 		}
 	}

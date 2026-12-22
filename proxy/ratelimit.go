@@ -48,7 +48,11 @@ func rateLimitUserID(app *models.App) uint {
 // rateLimitRequest identifies r for the rate limiter. The model is the one
 // modelValidationMiddleware validated against the LLM's allowed models, never
 // the caller's raw string (a native call has none); the API key is the auth
-// claim, else the Authorization header, which the limiter hashes.
+// claim, else the Authorization header, which the limiter hashes. The
+// signed-in user and the agent type are set only when verified: an App key
+// or an asserted subject (R9) counts towards no user, and a declared or
+// detected agent type towards no agent type (an agent App's own key has the
+// registry's).
 func rateLimitRequest(r *http.Request, app *models.App) ratelimit.Request {
 	req := ratelimit.Request{
 		Authorization: r.Header.Get("Authorization"),
@@ -60,6 +64,12 @@ func rateLimitRequest(r *http.Request, app *models.App) ratelimit.Request {
 	req.Model, _ = r.Context().Value("model_name").(string)
 	if ident := AuthIdentityFromContext(r.Context()); ident != nil {
 		req.APIKeyID = ident.Claims["api_key_id"]
+		if ident.Subject.Verified() {
+			req.IdentityUserID = ident.UserID
+		}
+		if ident.AgentType.Verified() {
+			req.AgentType = ident.AgentType.ID
+		}
 	}
 	return req
 }

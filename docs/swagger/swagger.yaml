@@ -574,7 +574,9 @@ definitions:
                 description: |-
                   AgentType and MinAssurance are an agent App's fields
                   (omitted = unchanged on update). min_assurance is key, jwt,
-                  delegated, attested or "" (none).
+                  delegated, attested or "" (none). Setting it is Enterprise,
+                  and refused while a Microgateway that would receive the App
+                  cannot enforce it.
                 type: string
               budget_period:
                 description: '"monthly", "weekly", "daily" or "" (unset: the team''s
@@ -703,6 +705,12 @@ definitions:
         type: integer
       endpoint_url:
         type: string
+      governance:
+        allOf:
+        - $ref: '#/definitions/models.MCPGovernance'
+        description: |-
+          Governance says who governs access to the server (studio, idp or
+          external), from models.MCPGovernanceMode.
       id:
         type: integer
       name:
@@ -1305,6 +1313,12 @@ definitions:
         items:
           type: string
         type: array
+      governance:
+        allOf:
+        - $ref: '#/definitions/models.MCPGovernance'
+        description: |-
+          Governance says who governs access to the server (studio, idp or
+          external), from models.MCPGovernanceMode.
       kind:
         description: |-
           Kind is the type-specific sub-classification: the vendor code of an LLM
@@ -4786,8 +4800,12 @@ definitions:
         type: string
       dimensions:
         description: |-
-          Dimensions bucket the counters (app_id, user_id, api_key, global,
-          llm_slug, model).
+          Dimensions bucket the counters (app_id, user_id, identity_user_id,
+          agent_type, api_key, global, llm_slug, model). user_id is the App's
+          owner. identity_user_id is the Studio user the request is made for and
+          agent_type the caller's agent type, both only when verified: a request
+          without one is not counted by the rule. An App key is for no user, and
+          has an agent type only when the App is an agent with one.
         items:
           type: string
         type: array
@@ -4804,8 +4822,8 @@ definitions:
         additionalProperties:
           type: string
         description: |-
-          Match conditions (app_id, user_id, api_key, llm_slug, model), all of
-          which must hold.
+          Match conditions (app_id, user_id, identity_user_id, agent_type,
+          api_key, llm_slug, model), all of which must hold.
         type: object
       models:
         description: Models the rule covers by requested model name; empty is every
@@ -4873,12 +4891,27 @@ definitions:
     type: object
   api.RateLimitRulesResponse:
     properties:
+      edges_without_identity_limits:
+        description: |-
+          EdgesWithoutIdentityLimits lists those Microgateways, only for callers
+          who may list Microgateways (edges:read, as GET /edges).
+        items:
+          $ref: '#/definitions/services.OlderProjectEdge'
+        type: array
       llm_id:
         type: integer
       rules:
         items:
           $ref: '#/definitions/api.RateLimitRuleResponse'
         type: array
+      some_edges_without_identity_limits:
+        description: |-
+          SomeEdgesWithoutIdentityLimits says that a connected Microgateway
+          serves this LLM but skips a rule using identity_user_id or agent_type,
+          because it predates those dimensions. It is set whatever the rules
+          use, and null when it could not be checked.
+        type: boolean
+        x-nullable: true
       version:
         type: integer
     type: object
@@ -8601,6 +8634,19 @@ definitions:
           type: string
         type: array
     type: object
+  models.MCPGovernance:
+    properties:
+      issuers:
+        description: |-
+          Issuers are the identity providers whose tokens the proxy accepts
+          (idp only): the validated JWT issuers, else the advertised
+          authorization servers. Empty when the definition names none.
+        items:
+          type: string
+        type: array
+      mode:
+        type: string
+    type: object
   models.MCPKeyAccess:
     properties:
       allowed_tools:
@@ -8743,6 +8789,8 @@ definitions:
         type: boolean
       gateway_tags:
         $ref: '#/definitions/models.MCPGatewayTags'
+      governance:
+        $ref: '#/definitions/models.MCPGovernance'
       id:
         type: integer
       is_active:
@@ -11429,6 +11477,12 @@ definitions:
         additionalProperties:
           type: string
         type: object
+      governance:
+        allOf:
+        - $ref: '#/definitions/models.MCPGovernance'
+        description: |-
+          Governance says who governs access to the server (studio, idp or
+          external), from models.MCPGovernanceMode.
       grant_kind:
         type: string
       grant_open:
@@ -14840,6 +14894,15 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: min_assurance is Enterprise
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: 'min_assurance: Microgateways that would receive the App cannot
+            enforce it'
+          schema:
+            $ref: '#/definitions/api.IdentityRequirementsEdgesError'
         "500":
           description: Internal Server Error
           schema:
@@ -14941,6 +15004,15 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: min_assurance is Enterprise
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: 'min_assurance: Microgateways that would receive the App cannot
+            enforce it'
+          schema:
+            $ref: '#/definitions/api.IdentityRequirementsEdgesError'
         "500":
           description: Internal Server Error
           schema:
@@ -16262,6 +16334,10 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: min_assurance is Enterprise
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
         "403":
           description: Forbidden
           schema:
@@ -16271,9 +16347,10 @@ paths:
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "409":
-          description: Conflict
+          description: A conflict; for min_assurance, edges lists the Microgateways
+            that would receive the App and cannot enforce it
           schema:
-            $ref: '#/definitions/api.ErrorResponse'
+            $ref: '#/definitions/api.IdentityRequirementsEdgesError'
         "422":
           description: Unprocessable Entity
           schema:
@@ -30288,9 +30365,10 @@ paths:
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "409":
-          description: Conflict
+          description: A conflict; for min_assurance, edges lists the Microgateways
+            that would receive the App and cannot enforce it
           schema:
-            $ref: '#/definitions/api.ErrorResponse'
+            $ref: '#/definitions/api.IdentityRequirementsEdgesError'
       security:
       - BearerAuth: []
       summary: Add an agent member to a project

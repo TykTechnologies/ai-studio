@@ -143,6 +143,9 @@ type CatalogItemAttributes struct {
 	GatewayTags  []string                             `json:"gateway_tags,omitempty"`
 	Brokerable   *bool                                `json:"brokerable,omitempty"`
 	OAuth        *models.MCPProtectedResourceMetadata `json:"oauth,omitempty"`
+	// Governance says who governs access to the server (studio, idp or
+	// external), from models.MCPGovernanceMode.
+	Governance *models.MCPGovernance `json:"governance,omitempty"`
 
 	// Model Routers: the slug, the "{slug}/{model}" strings a client sends
 	// to the unified ingress, and (detail only) the LLMs it can route to.

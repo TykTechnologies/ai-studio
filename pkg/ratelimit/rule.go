@@ -49,6 +49,14 @@ const (
 	DimGlobal  = "global" // one counter for every request; not a match condition
 	DimLLMSlug = "llm_slug"
 	DimModel   = "model" // the model name the caller asked for
+
+	// DimUserID is the App's owner. DimIdentityUserID is the Studio user a
+	// request is made for, and DimAgentType the caller's agent type, both
+	// only when verified: a request without one is not counted by a rule on
+	// that dimension. A Microgateway that predates them skips such a rule
+	// (models.EdgeCapabilityIdentityRateLimits).
+	DimIdentityUserID = "identity_user_id"
+	DimAgentType      = "agent_type"
 )
 
 // Window limits, in seconds.
@@ -66,6 +74,9 @@ var ValidDimensions = map[string]bool{
 	DimGlobal:  true,
 	DimLLMSlug: true,
 	DimModel:   true,
+
+	DimIdentityUserID: true,
+	DimAgentType:      true,
 }
 
 // Rule is one rate limit rule of an LLM.
@@ -173,6 +184,11 @@ type Request struct {
 	LLMSlug       string
 	// Model is the model name the caller asked for.
 	Model string
+	// IdentityUserID is the Studio user the request is made for, and
+	// AgentType the caller's agent type. The caller of the limiter sets them
+	// only when they are verified.
+	IdentityUserID uint
+	AgentType      string
 
 	// authHash is Authorization's hash for the api_key dimension, computed
 	// once per request (withAPIKeyHash).
@@ -234,6 +250,13 @@ func (q Request) dimension(dim string) (string, bool) {
 		return q.LLMSlug, q.LLMSlug != ""
 	case DimModel:
 		return q.Model, q.Model != ""
+	case DimIdentityUserID:
+		if q.IdentityUserID == 0 {
+			return "", false
+		}
+		return strconv.FormatUint(uint64(q.IdentityUserID), 10), true
+	case DimAgentType:
+		return q.AgentType, q.AgentType != ""
 	}
 	return "", false
 }
