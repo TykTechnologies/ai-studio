@@ -142,7 +142,9 @@ func TestPulseSpill_DuringTheRetriesKeepsTheOrder(t *testing.T) {
 	ids := bufferEvents(p, "a", 5, 0) // the batch that will be in flight
 	done := make(chan struct{})
 	go func() { defer close(done); p.sendPulse() }()
-	<-hub.called // its first attempt has failed; the retry waits
+	<-hub.called
+	// The hub was called; full batches spill once that attempt has failed.
+	require.Eventually(t, p.attemptFailed.Load, 5*time.Second, time.Millisecond)
 
 	ids = append(ids, record(t, p, "b", 25)...) // 2 full batches and 5
 	require.Eventually(t, func() bool { return p.spilledBatches.Load() == 2 && !p.spillQueued.Load() }, 5*time.Second, time.Millisecond)
@@ -252,4 +254,45 @@ func TestPulseSpill_BacklogOffIsUnchanged(t *testing.T) {
 	assert.Zero(t, p.spilledBatches.Load())
 	assert.Empty(t, backlogSeqs(p))
 	assert.Positive(t, PulseDroppedRecords()["over_cap"]-before, "trimmed to max_buffer_size, as before")
+}
+
+// A record that fills the buffer as a pulse ends, after the pulse has looked
+// for more and before the flush is over, is sent at once and does not wait for
+// the interval.
+func TestPulseFlush_BufferFullAsThePulseEnds(t *testing.T) {
+	hub := &gateHub{gate: make(chan struct{}), called: make(chan struct{}, 10)}
+	p := newSpillPlugin(hub, PulsePluginConfig{MaxBufferSize: 1})
+	defer p.stopTimer()
+
+	ids := record(t, p, "a", 1)
+	<-hub.called // the pulse is in flight
+	// The flush schedules the next pulse after this one. Holding the timer
+	// keeps it there.
+	p.timerMu.Lock()
+	close(hub.gate)
+	require.Eventually(t, func() bool { return !p.sending.Load() }, 5*time.Second, time.Millisecond)
+	ids = append(ids, record(t, p, "b", 1)...)
+	p.timerMu.Unlock()
+
+	require.Eventually(t, func() bool { got, _ := hub.delivered(); return len(got) == 2 }, 5*time.Second, time.Millisecond)
+	settle(t, p)
+	got, seqs := hub.delivered()
+	assert.Equal(t, ids, got)
+	assertUnique(t, seqs)
+}
+
+// The same when that pulse failed: the full buffer waits out the backoff.
+func TestPulseFlush_BufferFullAsThePulseFails(t *testing.T) {
+	hub := &gateHub{failing: true, called: make(chan struct{}, 10)}
+	p := newSpillPlugin(hub, PulsePluginConfig{MaxBufferSize: 1})
+	p.retryInterval = time.Hour
+	defer p.stopTimer()
+
+	record(t, p, "a", 1)
+	settle(t, p)
+	record(t, p, "b", 1)
+	settle(t, p)
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	assert.Equal(t, 1, hub.calls, "no pulse after pulse at a hub that has just failed")
 }
