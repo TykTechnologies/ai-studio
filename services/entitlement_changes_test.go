@@ -173,7 +173,10 @@ func TestEntitlementChangesRegisteredOnce(t *testing.T) {
 	watchEntitlementChanges(db, NewSystemEventEmitter(busB, "b"))
 	close(stop)
 	<-done
-	time.Sleep(2 * entitlementsEmitDelay) // the deletes' event, through either bus
+	// The deletes' event, through either bus, is published before the
+	// counts are taken: a trailing debounce under load would otherwise
+	// land after them.
+	(&Service{DB: db}).FlushEntitlementEvents()
 
 	before := last.Load()
 	firstBefore := first.Load()
