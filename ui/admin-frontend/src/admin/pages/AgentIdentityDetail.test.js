@@ -15,6 +15,7 @@ jest.mock("../services/agentIdentityService", () => ({
   ...jest.requireActual("../services/agentIdentityService"),
   getAgentApp: jest.fn(),
   setAgentStatus: jest.fn(),
+  updateAgent: jest.fn(),
   getBudgetUsage: jest.fn(),
   getLastSeen: jest.fn(),
   listBindings: jest.fn(),
@@ -295,6 +296,87 @@ describe("AgentIdentityDetail", () => {
     renderDetail();
     expect(await screen.findByText("Payments (owns this agent)")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Traces" })).toHaveAttribute("href", "/admin/agent-sessions?app=9");
+  });
+
+  describe("editing the type and minimum assurance", () => {
+    const openEdit = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Edit agent" }));
+      return screen.getByTestId("agent-edit-dialog");
+    };
+    const pickAssurance = async (name) => {
+      fireEvent.mouseDown(screen.getByTestId("agent-assurance"));
+      fireEvent.click(await screen.findByRole("option", { name }));
+    };
+
+    it("sends only what changed and shows the saved agent", async () => {
+      mockEnterprise = true;
+      svc.updateAgent.mockResolvedValue(agent({ agent_type: "support" }));
+      renderDetail();
+      const dlg = await openEdit();
+      const save = within(dlg).getByRole("button", { name: "Save" });
+      expect(save).toBeDisabled();
+      fireEvent.change(screen.getByTestId("agent-type"), { target: { value: " support " } });
+      fireEvent.click(save);
+      await waitFor(() => expect(svc.updateAgent).toHaveBeenCalledWith("9", { agent_type: "support" }));
+      expect(await screen.findByText("support")).toBeInTheDocument();
+      expect(await screen.findByText("Agent updated")).toBeInTheDocument();
+      await waitFor(() => expect(screen.queryByTestId("agent-edit-dialog")).not.toBeInTheDocument());
+    });
+
+    it("changes the minimum assurance and keeps the Microgateways that refuse it on screen", async () => {
+      mockEnterprise = true;
+      const detail = "These Microgateways would receive this resource but do not enforce identity requirements: edge-old.";
+      svc.updateAgent.mockRejectedValue({ response: { status: 409, data: { errors: [{ detail }], edges: [{ edge_id: "edge-old" }] } } });
+      renderDetail();
+      const dlg = await openEdit();
+      await pickAssurance("Attested");
+      fireEvent.click(within(dlg).getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(svc.updateAgent).toHaveBeenCalledWith("9", { min_assurance: "attested" }));
+      expect(await within(dlg).findByText(detail)).toBeInTheDocument();
+      expect(within(dlg).getByRole("button", { name: "Save" })).toBeEnabled();
+    });
+
+    it("cannot set a minimum assurance in the Community Edition", async () => {
+      svc.getAgentApp.mockResolvedValue(agent({ min_assurance: undefined }));
+      renderDetail();
+      await openEdit();
+      expect(screen.getByTestId("agent-assurance")).toHaveAttribute("aria-disabled", "true");
+      expect(screen.getByText("Minimum assurance is an Enterprise feature.")).toBeInTheDocument();
+    });
+
+    it("can only clear a stored minimum assurance in the Community Edition, and shows a 402", async () => {
+      svc.updateAgent.mockRejectedValue({
+        response: { status: 402, data: { errors: [{ detail: "Identity requirements need the Enterprise Edition" }] } },
+      });
+      renderDetail();
+      const dlg = await openEdit();
+      fireEvent.mouseDown(screen.getByTestId("agent-assurance"));
+      expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["None", "JWT"]);
+      fireEvent.click(screen.getByRole("option", { name: "None" }));
+      fireEvent.click(within(dlg).getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(svc.updateAgent).toHaveBeenCalledWith("9", { min_assurance: "" }));
+      expect(await within(dlg).findByText("Identity requirements need the Enterprise Edition")).toBeInTheDocument();
+    });
+
+    it("is not offered without apps:write or on a revoked agent", async () => {
+      mockGranted = (p) => p !== "apps:write";
+      renderDetail();
+      await screen.findByText("release-bot");
+      expect(screen.queryByRole("button", { name: "Edit agent" })).not.toBeInTheDocument();
+      cleanupAndRender(() => {
+        mockGranted = () => true;
+        svc.getAgentApp.mockResolvedValue(agent({ agent_status: "revoked" }));
+      });
+      await screen.findByText("release-bot");
+      expect(screen.queryByRole("button", { name: "Edit agent" })).not.toBeInTheDocument();
+    });
+
+    it("is not offered for a project's member agent, which changes through its project", async () => {
+      svc.getAgentApp.mockResolvedValue(agent({ project_id: 4, owner_type: "project", managed_by_project: true, budget_code: "PAY-1" }));
+      renderDetail();
+      expect(await screen.findByTestId("managed-by-project-link")).toHaveAttribute("href", "/admin/projects/4");
+      expect(screen.queryByRole("button", { name: "Edit agent" })).not.toBeInTheDocument();
+    });
   });
 
   describe("bindings", () => {

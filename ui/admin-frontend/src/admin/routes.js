@@ -222,6 +222,7 @@ const mainAdminRoutes = [
   // Agent identities: agent Apps (TAS-118), not the Managed Agents plugin
   // feature under agents/.
   { path: "agent-identities", element: <AgentIdentities />, permission: P.APPS_READ },
+  { path: "agent-identities/new", element: <AppForm key="agent" kind="agent" />, permission: P.APPS_WRITE },
   { path: "agent-identities/:id", element: <AgentIdentityDetail />, permission: P.APPS_READ },
 
   { path: "edge-gateways/*", element: <EdgeGatewaysPage />, permission: P.EDGES_READ },
