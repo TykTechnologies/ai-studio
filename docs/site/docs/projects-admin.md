@@ -98,6 +98,20 @@ A removed member needs a new invite to come back. Rejoining reactivates the same
 
 When a user is disabled or deleted, their memberships end and their personal key goes with them.
 
+### Agent members
+
+An [agent](./agent-identity.md) can be a member too. The **Members** tab lists agents apart from people. Add one with a name and, if you like, an agent type, a minimum assurance and an allocation. AI Studio creates an App for the agent, owned by the project, with the project's assets and period. No invite is needed.
+
+- **Suspend** refuses the agent's calls (403 `agent_suspended`) and switches its key off. **Reactivate** undoes it.
+- **Remove** revokes the agent for good. Its App and history stay for reports. To replace it, add a new agent.
+- Coordinators can add agents on the default allocation. Setting an allocation needs a Lead or `projects` write.
+
+Add the agent's identity bindings on its own page, under **Agents**.
+
+**Agents awaiting approval.** A [token authentication](./token-authentication.md#auto-provisioning-and-approval) mapping can name a project instead of a template App. An unknown client that matches it joins the project as a pending agent. Its key is off and its tokens are refused until someone approves it. Rejecting it revokes the agent, and that client is not provisioned again.
+
+In the API: `GET` and `POST /api/v1/projects/{id}/members/agents`, and `PATCH` and `DELETE /api/v1/projects/{id}/members/agents/{app_id}`.
+
 ## Assets and pushing to edges
 
 The **Assets** tab shows what members can use. Administrators and Leads edit it; Coordinators see it read-only.
