@@ -757,9 +757,13 @@ func (x *extraction) toolCall(args *node, path string, id, name *node) {
 	if !x.opts.ToolCalls {
 		return
 	}
+	x.namedToolCall(args, path, x.str(id), x.str(name))
+}
+
+func (x *extraction) namedToolCall(args *node, path, id, name string) {
 	u := x.open(path, wholeNone, guardrails.Segment{
 		Role: guardrails.RoleAssistant, Kind: guardrails.KindToolCall,
-		ToolName: x.str(name), ToolCallID: x.str(id),
+		ToolName: name, ToolCallID: id,
 	})
 	switch {
 	case args.is(nodeString) && x.str(args) != "":
