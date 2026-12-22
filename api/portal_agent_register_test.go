@@ -381,9 +381,6 @@ func TestRegisterMyAgent_Refusals(t *testing.T) {
 	assert.Equal(t, before, f.appCount(t), "a refused registration leaves no App")
 }
 
-// An identity provider client: the agent waits in the token approvals
-// (inactive, flagged, its binding pending), and a client bound to any App
-// is refused without naming it or leaving an App behind.
 // A minimum assurance is checked as on every other write of it (znqr.288):
 // Enterprise only, and refused while a connected Microgateway would ignore
 // it. A refused registration leaves nothing behind.
@@ -449,6 +446,9 @@ func TestRegisterMyAgent_MinAssurance(t *testing.T) {
 	}
 }
 
+// An identity provider client: the agent waits in the token approvals
+// (inactive, flagged, its binding pending), and a client bound to any App
+// is refused without naming it or leaving an App behind.
 func TestRegisterMyAgent_IdPClient(t *testing.T) {
 	defer func(prev func() bool) { services.EnterpriseBindingsAvailable = prev }(services.EnterpriseBindingsAvailable)
 	services.EnterpriseBindingsAvailable = func() bool { return true }
