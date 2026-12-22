@@ -370,6 +370,13 @@ describe("AgentIdentityDetail", () => {
       await screen.findByText("release-bot");
       expect(screen.queryByRole("button", { name: "Edit agent" })).not.toBeInTheDocument();
     });
+
+    it("is not offered for a project's member agent, which changes through its project", async () => {
+      svc.getAgentApp.mockResolvedValue(agent({ project_id: 4, owner_type: "project", managed_by_project: true, budget_code: "PAY-1" }));
+      renderDetail();
+      expect(await screen.findByTestId("managed-by-project-link")).toHaveAttribute("href", "/admin/projects/4");
+      expect(screen.queryByRole("button", { name: "Edit agent" })).not.toBeInTheDocument();
+    });
   });
 
   describe("bindings", () => {

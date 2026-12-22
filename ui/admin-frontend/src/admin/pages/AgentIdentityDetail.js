@@ -8,6 +8,7 @@ import ConfirmationDialog from "../components/common/ConfirmationDialog";
 import { ManagedBadge, ManagedLock, useManagedDetail } from "../components/common/ExternallyManaged";
 import FeedbackSnackbar, { useFeedbackSnackbar } from "../components/common/FeedbackSnackbar";
 import EditAgentDialog from "../components/agent-identities/EditAgentDialog";
+import { ManagedByProjectBanner, isMemberApp } from "../components/apps/AppProject";
 import AgentBindings from "../components/agent-identities/AgentBindings";
 import AgentEffectivePermissions from "../components/agent-identities/AgentEffectivePermissions";
 import AgentMCPGovernanceNotice from "../components/agent-identities/AgentMCPGovernanceNotice";
@@ -161,7 +162,8 @@ const AgentIdentityDetail = () => {
           <ManagedBadge managedBy={managedBy} />
         </Box>
         <Box sx={{ display: "flex", gap: 1 }}>
-          {canWrite && at.agent_status !== "revoked" && (
+          {/* A project's member agent changes only through its project. */}
+          {canWrite && at.agent_status !== "revoked" && !isMemberApp(at) && (
             <ManagedLock locked={managedLocked} managedBy={managedBy}>
               <SecondaryOutlineButton startIcon={<EditIcon />} onClick={() => setEditing(true)}>
                 Edit agent
@@ -188,6 +190,7 @@ const AgentIdentityDetail = () => {
             {error}
           </Alert>
         )}
+        <ManagedByProjectBanner attributes={at} />
         <Grid container spacing={2} sx={{ mb: 3 }}>
           <Field label="Owner">{owner || `User ${at.user_id}`}</Field>
           {isEnterprise && (

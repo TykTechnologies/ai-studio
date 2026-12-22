@@ -768,6 +768,7 @@ const AppForm = ({ kind = "app" }) => {
                   storedAssurance={storedAssurance}
                   onChange={(change) => setApp((prev) => ({ ...prev, ...change }))}
                   isEnterprise={isEnterprise}
+                  disabled={memberApp}
                   sx={{ "&:not(:last-of-type)": { mb: 3 } }}
                 />
               </Grid>

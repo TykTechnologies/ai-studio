@@ -722,6 +722,15 @@ describe("AppForm for an agent", () => {
     expect(attributes).not.toHaveProperty("kind");
   });
 
+  it("does not offer to change a project's member agent", async () => {
+    mockParams = { id: "5" };
+    loaded = loadAgent({ agent_type: "coding", min_assurance: "jwt", project_id: 4, managed_by_project: true });
+    renderForm();
+    await screen.findByDisplayValue("Sales bot");
+    expect(screen.getByTestId("agent-type")).toBeDisabled();
+    expect(screen.getByTestId("agent-assurance")).toHaveAttribute("aria-disabled", "true");
+  });
+
   it("shows and sends no agent fields for an ordinary App", async () => {
     mockParams = { id: "5" };
     loaded = appPayload();
