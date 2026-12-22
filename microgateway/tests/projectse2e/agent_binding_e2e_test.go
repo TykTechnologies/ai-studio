@@ -46,6 +46,26 @@ func TestE2E_AgentBindingOnTheEdge(t *testing.T) {
 	b = bind()
 	s.push(t, e.id)
 	require.Eventually(t, bound, 10*time.Second, 50*time.Millisecond, "a push")
+
+	// Back to what the hub's last list says, so the hub sends nothing by
+	// itself: the edge asks for it with a heartbeat (.346).
+	require.NoError(t, s.svc.DeleteAppBinding(agent.ID, b.ID, owner.ID))
+	assert.Eventually(t, func() bool { return !bound() }, 10*time.Second, 50*time.Millisecond, "unbound again, without a push")
+	usable := func() bool {
+		a := services.InstalledAgents().Agent(agent.ID)
+		return a != nil && a.Usable()
+	}
+	require.True(t, usable())
+	require.NoError(t, s.db.Model(&models.App{}).Where("id = ?", agent.ID).UpdateColumn("agent_status", models.AgentStatusSuspended).Error)
+	s.push(t, e.id)
+	require.Eventually(t, func() bool { return !usable() }, 10*time.Second, 50*time.Millisecond, "suspended by a push")
+	_, err = s.svc.SetAgentStatus(agent.ID, models.AgentStatusActive, owner.ID)
+	require.NoError(t, err)
+	assert.Eventually(t, usable, 10*time.Second, 50*time.Millisecond, "resumed, without a push")
+
+	b = bind()
+	s.push(t, e.id)
+	require.Eventually(t, bound, 10*time.Second, 50*time.Millisecond)
 	e.stop()
 	services.ForgetAgents()
 
