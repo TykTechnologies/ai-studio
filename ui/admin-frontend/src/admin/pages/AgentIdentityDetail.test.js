@@ -178,6 +178,8 @@ describe("AgentIdentityDetail", () => {
     { id: 1, name: "Key MCP", governance: { mode: "studio" } },
     { id: 2, name: "IdP MCP", governance: { mode: "idp", issuers: ["https://login.example.com/tenant", "urn:corp"] } },
     { id: 3, name: "Open MCP", governance: { mode: "external" } },
+    // .280: an API key Studio does not mint reads external, so it is listed.
+    { id: 4, name: "Platform key MCP", auth_mode: "auth_token", brokerable: false, governance: { mode: "external" } },
   ];
   it.each([
     ["Suspend", "Suspending"],
@@ -195,6 +197,7 @@ describe("AgentIdentityDetail", () => {
     expect(within(notice).getByRole("link", { name: "https://login.example.com/tenant" })).toHaveAttribute("href", "https://login.example.com/tenant");
     expect(within(notice).queryByRole("link", { name: "urn:corp" })).not.toBeInTheDocument();
     expect(within(notice).getByTestId("agent-mcp-governance-3")).toHaveTextContent("Open MCP: access is managed outside AI Studio.");
+    expect(within(notice).getByTestId("agent-mcp-governance-4")).toHaveTextContent("Platform key MCP: access is managed outside AI Studio.");
     expect(notice).toHaveTextContent("Tokens already issued or exchanged stay valid at the gateway until they expire.");
     expect(notice).toHaveTextContent("The agent record stays in AI Studio for inventory and attribution.");
     // No enforcement claim for those servers.

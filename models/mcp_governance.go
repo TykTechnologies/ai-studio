@@ -28,36 +28,46 @@ type MCPGovernance struct {
 // MCPGovernanceMode derives the governance mode of an MCP server from its
 // consumer authentication. It is the single place this rule lives.
 //
-// auth_token and basic are studio; jwt, oauth_external and oauth21 are idp;
-// mixed is studio when any enabled scheme takes a Studio key, else idp when
-// any scheme takes an IdP token, else external; everything else is external.
+// It fails closed: studio only when AI Studio issues the key the proxy
+// takes and so can switch it off, which is MCPServer.Brokerable (a broker
+// connection, active on the Dashboard, a key scheme, an access policy
+// pinned). A catalogue connection, a proxy found on a gateway Studio does
+// not mint on, or any other non-brokerable server is never studio.
+//
+//   - idp: the proxy takes an identity provider's token (jwt,
+//     oauth_external, oauth21), alone or as one scheme of a mixed proxy:
+//     suspending in Studio does not stop that path, so a mixed proxy with
+//     a key and an IdP scheme is idp too.
+//   - studio: a key scheme (auth_token, basic, or one in a mixed proxy)
+//     on a brokerable server, with no IdP scheme.
+//   - external: everything else.
 func MCPGovernanceMode(m *MCPServer) MCPGovernance {
 	if m == nil {
 		return MCPGovernance{Mode: MCPGovernanceExternal}
 	}
 	details := m.AuthDetails()
-	mode := governanceForAuth(m.AuthMode)
+	// The schemes the proxy accepts: each enabled one for a mixed proxy.
+	kinds := []string{governanceForAuth(m.AuthMode)}
 	if m.AuthMode == MCPAuthMixed {
-		mode = MCPGovernanceExternal
+		kinds = nil
 		for _, s := range details.Schemes {
-			switch governanceForAuth(s.Type) {
-			case MCPGovernanceStudio:
-				mode = MCPGovernanceStudio
-			case MCPGovernanceIdP:
-				mode = MCPGovernanceIdP
-			}
-			if mode == MCPGovernanceStudio {
-				break
-			}
+			kinds = append(kinds, governanceForAuth(s.Type))
 		}
 	}
-	g := MCPGovernance{Mode: mode}
-	if mode == MCPGovernanceIdP {
-		g.Issuers = governanceIssuers(details)
+	mode := MCPGovernanceExternal
+	for _, k := range kinds {
+		if k == MCPGovernanceIdP {
+			return MCPGovernance{Mode: MCPGovernanceIdP, Issuers: governanceIssuers(details)}
+		}
+		if k == MCPGovernanceStudio && m.Brokerable {
+			mode = MCPGovernanceStudio
+		}
 	}
-	return g
+	return MCPGovernance{Mode: mode}
 }
 
+// governanceForAuth classifies one auth scheme: a key Studio could issue
+// (studio, subject to Brokerable), an IdP token (idp), or other (external).
 func governanceForAuth(authMode string) string {
 	switch authMode {
 	case MCPAuthToken, MCPAuthBasic:

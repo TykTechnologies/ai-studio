@@ -15,49 +15,65 @@ func TestMCPGovernanceMode(t *testing.T) {
 		return out
 	}
 	cases := []struct {
-		name    string
-		mode    string
-		details MCPAuthDetails
-		want    MCPGovernance
+		name       string
+		mode       string
+		brokerable bool
+		details    MCPAuthDetails
+		want       MCPGovernance
 	}{
-		{"auth token", MCPAuthToken, MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceStudio}},
-		{"basic", MCPAuthBasic, MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceStudio}},
-		{"jwt without issuers", MCPAuthJWT, MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceIdP}},
-		{"oauth external", MCPAuthOAuthExternal, MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceIdP}},
-		{"oauth21 with validated issuers", MCPAuthOAuth21, MCPAuthDetails{
+		{"auth token, brokerable", MCPAuthToken, true, MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceStudio}},
+		{"basic, brokerable", MCPAuthBasic, true, MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceStudio}},
+		// .280: Studio cuts a key off only where it mints it. A catalogue
+		// connection (keys minted by the platform team), a proxy found on a
+		// gateway Studio does not mint on, or no access policy pinned yet:
+		// all are not brokerable, and read as outside Studio.
+		{"auth token on a catalogue connection", MCPAuthToken, false, MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceExternal}},
+		{"basic found on a gateway", MCPAuthBasic, false, MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceExternal}},
+		{"auth token with no policy pinned", MCPAuthToken, false, MCPAuthDetails{HeaderName: "Authorization"}, MCPGovernance{Mode: MCPGovernanceExternal}},
+		{"jwt without issuers", MCPAuthJWT, false, MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceIdP}},
+		{"oauth external", MCPAuthOAuthExternal, false, MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceIdP}},
+		{"oauth21 with validated issuers", MCPAuthOAuth21, false, MCPAuthDetails{
 			TokenValidation: &MCPTokenValidation{Issuers: []string{" https://idp.example ", "", "https://idp.example", "https://b.example"}},
 			PRM:             &MCPProtectedResourceMetadata{AuthorizationServers: []string{"https://prm.example"}},
 		}, MCPGovernance{Mode: MCPGovernanceIdP, Issuers: []string{"https://idp.example", "https://b.example"}}},
-		{"oauth21 falls back to the advertised servers", MCPAuthOAuth21, MCPAuthDetails{
+		{"oauth21 falls back to the advertised servers", MCPAuthOAuth21, false, MCPAuthDetails{
 			TokenValidation: &MCPTokenValidation{Issuers: []string{" "}},
 			PRM:             &MCPProtectedResourceMetadata{AuthorizationServers: []string{"https://prm.example"}},
 		}, MCPGovernance{Mode: MCPGovernanceIdP, Issuers: []string{"https://prm.example"}}},
-		{"keyless", MCPAuthKeyless, MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceExternal}},
-		{"tyk oauth", MCPAuthOAuthTyk, MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceExternal}},
-		{"mtls", MCPAuthMTLS, MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceExternal}},
-		{"hmac", MCPAuthHMAC, MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceExternal}},
-		{"custom", MCPAuthCustom, MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceExternal}},
-		{"unknown", "something-new", MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceExternal}},
-		{"empty", "", MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceExternal}},
-		{"mixed with a key scheme after an idp one", MCPAuthMixed, MCPAuthDetails{
-			Schemes: scheme(MCPAuthJWT, MCPAuthToken),
+		{"keyless", MCPAuthKeyless, false, MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceExternal}},
+		{"keyless marked brokerable", MCPAuthKeyless, true, MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceExternal}},
+		{"tyk oauth", MCPAuthOAuthTyk, false, MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceExternal}},
+		{"mtls", MCPAuthMTLS, false, MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceExternal}},
+		{"hmac", MCPAuthHMAC, false, MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceExternal}},
+		{"custom", MCPAuthCustom, false, MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceExternal}},
+		{"unknown", "something-new", true, MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceExternal}},
+		{"empty", "", false, MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceExternal}},
+		// Mixed: an IdP scheme always reads idp (suspension does not stop
+		// that path); otherwise a key scheme is studio only when brokerable.
+		{"mixed key and idp, brokerable", MCPAuthMixed, true, MCPAuthDetails{
+			Schemes: scheme(MCPAuthToken, MCPAuthJWT),
 			PRM:     &MCPProtectedResourceMetadata{AuthorizationServers: []string{"https://prm.example"}},
-		}, MCPGovernance{Mode: MCPGovernanceStudio}},
-		{"mixed with a key scheme before an idp one", MCPAuthMixed, MCPAuthDetails{Schemes: scheme(MCPAuthToken, MCPAuthOAuth21)}, MCPGovernance{Mode: MCPGovernanceStudio}},
-		{"mixed with basic and mtls", MCPAuthMixed, MCPAuthDetails{Schemes: scheme(MCPAuthMTLS, MCPAuthBasic)}, MCPGovernance{Mode: MCPGovernanceStudio}},
-		{"mixed with idp and external schemes", MCPAuthMixed, MCPAuthDetails{
+		}, MCPGovernance{Mode: MCPGovernanceIdP, Issuers: []string{"https://prm.example"}}},
+		{"mixed idp before key, brokerable", MCPAuthMixed, true, MCPAuthDetails{Schemes: scheme(MCPAuthOAuth21, MCPAuthBasic)}, MCPGovernance{Mode: MCPGovernanceIdP}},
+		{"mixed key and mtls, brokerable", MCPAuthMixed, true, MCPAuthDetails{Schemes: scheme(MCPAuthMTLS, MCPAuthBasic)}, MCPGovernance{Mode: MCPGovernanceStudio}},
+		{"mixed key and mtls, not brokerable", MCPAuthMixed, false, MCPAuthDetails{Schemes: scheme(MCPAuthMTLS, MCPAuthToken)}, MCPGovernance{Mode: MCPGovernanceExternal}},
+		{"mixed key and idp, not brokerable", MCPAuthMixed, false, MCPAuthDetails{
+			Schemes:         scheme(MCPAuthToken, MCPAuthOAuth21),
+			TokenValidation: &MCPTokenValidation{Issuers: []string{"https://idp.example"}},
+		}, MCPGovernance{Mode: MCPGovernanceIdP, Issuers: []string{"https://idp.example"}}},
+		{"mixed idp and external schemes", MCPAuthMixed, false, MCPAuthDetails{
 			Schemes:         scheme(MCPAuthHMAC, MCPAuthOAuth21, MCPAuthMTLS),
 			TokenValidation: &MCPTokenValidation{Issuers: []string{"https://idp.example"}},
 		}, MCPGovernance{Mode: MCPGovernanceIdP, Issuers: []string{"https://idp.example"}}},
-		{"mixed with external schemes only", MCPAuthMixed, MCPAuthDetails{Schemes: scheme(MCPAuthHMAC, MCPAuthMTLS)}, MCPGovernance{Mode: MCPGovernanceExternal}},
-		{"mixed with no schemes", MCPAuthMixed, MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceExternal}},
-		{"issuers only for idp", MCPAuthToken, MCPAuthDetails{
+		{"mixed external schemes only", MCPAuthMixed, true, MCPAuthDetails{Schemes: scheme(MCPAuthHMAC, MCPAuthMTLS)}, MCPGovernance{Mode: MCPGovernanceExternal}},
+		{"mixed with no schemes", MCPAuthMixed, true, MCPAuthDetails{}, MCPGovernance{Mode: MCPGovernanceExternal}},
+		{"issuers only for idp", MCPAuthToken, true, MCPAuthDetails{
 			TokenValidation: &MCPTokenValidation{Issuers: []string{"https://idp.example"}},
 		}, MCPGovernance{Mode: MCPGovernanceStudio}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			srv := &MCPServer{AuthMode: tc.mode}
+			srv := &MCPServer{AuthMode: tc.mode, Brokerable: tc.brokerable}
 			srv.SetAuthDetails(tc.details)
 			assert.Equal(t, tc.want, MCPGovernanceMode(srv))
 		})
