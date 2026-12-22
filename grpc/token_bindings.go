@@ -151,8 +151,9 @@ func (s *ControlServer) namespaceTokenState(namespace string) (cachedTokenBindin
 		// sent, so a change to the withheld list sends nothing.
 		e.table, e.hash, e.agentApps, e.agentAppsHash = tokenbinding.Table{}, emptyTokenBindingsHash, nil, tokenbinding.AgentStatusHash(nil)
 		e.links, e.linkHash = nil, emptyUserLinksHash
-		// Configuration: none is sent, and the edge goes by the snapshot it
-		// has and the suspended list.
+		// Configuration: none is sent. The edge keeps the entries it has
+		// (after a full table, its snapshot's), and the suspended list
+		// suspends any of them.
 		e.agentCfgs, e.agentCfgsHash = nil, ""
 		return e, nil
 	}

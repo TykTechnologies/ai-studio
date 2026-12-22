@@ -22,16 +22,8 @@ import (
 // now and when the test ends.
 func resetAgents(t *testing.T) {
 	t.Helper()
-	forgetAgents()
-	t.Cleanup(forgetAgents)
-}
-
-func forgetAgents() {
-	agentState.mu.Lock()
-	defer agentState.mu.Unlock()
-	agentState.pushed, agentState.pushedHash, agentState.sent, agentState.snapshot = nil, "", nil, nil
-	agentState.statusSet, agentState.suspended, agentState.statusHash, agentState.known = false, nil, "", nil
-	rebuildAgentsLocked()
+	ForgetAgents()
+	t.Cleanup(ForgetAgents)
 }
 
 func agentCfg(id uint32, status, minAssurance string, clients ...string) *pb.AgentAppConfig {
@@ -67,7 +59,7 @@ func TestPushedAgentsBeforeTheSnapshots(t *testing.T) {
 	installPushedAgents(true, list)
 	r := InstalledAgents()
 	assert.EqualValues(t, "jwt", r.Agent(10).MinAssurance, "live, whatever the snapshot says")
-	assert.False(t, r.Agent(11).Usable(), "its own status decides, not the suspended list")
+	assert.False(t, r.Agent(11).Usable(), "suspended by its own status, though not on the suspended list")
 	assert.NotNil(t, suspendedAgentApp(11))
 	require.NotNil(t, r.Agent(20), "not in the snapshot")
 	assert.EqualValues(t, "delegated", r.Agent(20).MinAssurance)
@@ -75,6 +67,17 @@ func TestPushedAgentsBeforeTheSnapshots(t *testing.T) {
 	assert.EqualValues(t, 20, boundAgent("moved").AppID, "a binding moved to another agent")
 	assert.False(t, r.Agent(12).Usable(), "not pushed: the snapshot's entry, with the suspended list")
 	assert.Equal(t, tokenbinding.AgentsHash(list), AgentsHash())
+
+	// .318: the suspended list alone (a namespace no longer licensed)
+	// suspends a pushed agent and reactivates none.
+	InstallAgentStatus(true, []uint32{10, 12})
+	r = InstalledAgents()
+	assert.False(t, r.Agent(10).Usable(), "suspended by the list")
+	assert.False(t, r.Agent(11).Usable(), "not reactivated by it")
+	assert.True(t, r.Agent(20).Usable())
+	assert.Equal(t, models.AgentStatusActive, list[0].Status, "the list passed in is not changed")
+	InstallAgentStatus(true, []uint32{12})
+	assert.True(t, InstalledAgents().Agent(10).Usable())
 
 	installPushedAgents(false, nil)
 	r = InstalledAgents()
@@ -121,7 +124,7 @@ func agentFlag(t *testing.T, db *gorm.DB, id uint) bool {
 // binding store, as the gateway opens it.
 func restartEdge(t *testing.T, db *gorm.DB) *TokenBindingStore {
 	t.Helper()
-	forgetAgents()
+	ForgetAgents()
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
 	return store

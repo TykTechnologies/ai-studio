@@ -34,11 +34,7 @@ func TestAgentAppsBeforeAPush(t *testing.T) {
 	edge := setupTokenAuthEdge(t, idp, func(s *pb.ConfigurationSnapshot) {
 		s.Apps = append(s.Apps, &pb.AppConfig{Id: 9, Name: "agent-key-app", IsActive: true, LlmIds: []uint32{2}, CreatedAt: created, UpdatedAt: created})
 	})
-	t.Cleanup(func() {
-		_ = edge.store.ApplyAgents(true, nil)
-		_ = edge.store.ApplyAgents(false, nil)
-		services.InstallAgentStatus(false, nil)
-	})
+	t.Cleanup(services.ForgetAgents)
 	require.NoError(t, edge.db.Create(&mgwdb.APIToken{Token: agentAppKey, Name: "agent-key", AppID: 9, IsActive: true}).Error)
 
 	token := idp.token(t, map[string]any{"sub": "client-a"}) // the client acting as itself

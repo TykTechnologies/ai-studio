@@ -213,6 +213,17 @@ func InstallAgentStatus(set bool, suspended []uint32) {
 	rebuildAgentsLocked()
 }
 
+// ForgetAgents drops every agent held in memory, as the end of the process
+// does. For tests, whose processes serve as several edges.
+func ForgetAgents() {
+	st := &agentState
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.pushed, st.pushedHash, st.sent, st.snapshot = nil, "", nil, nil
+	st.statusSet, st.suspended, st.statusHash, st.known = false, nil, "", nil
+	rebuildAgentsLocked()
+}
+
 // AgentStatusHash is the hash of the suspended agent list held ("" when
 // none is), compared with HeartbeatResponse.agent_status_hash.
 func AgentStatusHash() string {
@@ -233,6 +244,13 @@ func rebuildAgentsLocked() {
 	claimed := map[binding]bool{}
 	key := func(b *pb.AgentBindingConfig) binding { return binding{b.Kind, b.TenantId, b.Value, b.IssuerId} }
 	for id, c := range st.pushed {
+		if st.suspended[id] && c.Status == models.AgentStatusActive {
+			// The suspended list is newer when it came without the agents
+			// (to a namespace no longer licensed). It suspends a pushed
+			// entry and never reactivates one.
+			c = proto.Clone(c).(*pb.AgentAppConfig)
+			c.Status = models.AgentStatusSuspended
+		}
 		listed[id] = true
 		for _, b := range c.Bindings {
 			if b != nil {

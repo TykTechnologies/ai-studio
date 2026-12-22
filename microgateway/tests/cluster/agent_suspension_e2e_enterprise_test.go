@@ -59,6 +59,7 @@ type agentEdge struct {
 	h      *services.HybridGatewayService
 	auth   *services.TokenAuthenticator
 	list   *services.CredentialSync
+	store  *services.TokenBindingStore
 }
 
 func startAgentEdge(t *testing.T, id string, fwd *forwarder, full bool, maxAge, heartbeat time.Duration) *agentEdge {
@@ -88,7 +89,7 @@ func startAgentEdge(t *testing.T, id string, fwd *forwarder, full bool, maxAge, 
 	hasher, err := credhash.New(encryptionKey)
 	require.NoError(t, err)
 	h := services.NewHybridGatewayService(db, database.NewRepository(db), "", hs, hasher)
-	e := &agentEdge{id: id, client: client, h: h,
+	e := &agentEdge{id: id, client: client, h: h, store: store,
 		auth: services.NewTokenAuthenticator(db, services.NewCryptoService(encryptionKey).Decrypt, store)}
 	ctx, cancel := context.WithCancel(context.Background())
 	if full {
@@ -207,7 +208,7 @@ func TestE2E_AgentSuspensionReachesEdgesWithin30s(t *testing.T) {
 		agentMember := hubKey(t, a.db, "agent-member", key(8), true)
 		require.NoError(t, a.db.Model(agentMember).UpdateColumns(map[string]any{"kind": models.AppKindAgent, "agent_status": models.AgentStatusActive, "managed_by_project": true}).Error)
 
-		t.Cleanup(func() { services.InstallAgentStatus(false, nil) })
+		t.Cleanup(services.ForgetAgents)
 		fwd1 := newForwarder(t, a.addr)
 		onDemand := startAgentEdge(t, "edge-1", fwd1, false, 0, 30*time.Second)
 		cut := newForwarder(t, a.addr)
@@ -296,7 +297,7 @@ func TestE2E_AgentStatusMissedPushRecoversByHeartbeat(t *testing.T) {
 	forEachStudioDB(t, func(t *testing.T, sdb studioDB) {
 		coresvc.SetEdgeCredentialHasher(encryptionKey)
 		t.Cleanup(func() { coresvc.SetEdgeCredentialHasher("") })
-		t.Cleanup(func() { services.InstallAgentStatus(false, nil) })
+		t.Cleanup(services.ForgetAgents)
 		idp := newRevocationIDP(t)
 		a := startReplica(t, sdb, "node-a")
 		studio := newRevocationStudio(t, a.db, idp)
@@ -318,7 +319,7 @@ func TestE2E_AgentStatusMissedPushRecoversByHeartbeat(t *testing.T) {
 		t.Logf("%s: repaired %s after the missed push", sdb.name, time.Since(start).Round(time.Millisecond))
 
 		// The fail-open direction: the agent is suspended, and the edge
-		// then loses the list, as if it missed that push. The registry is
+		// then holds the lists from before, as if it missed that push. The registry is
 		// checked, not a credential: the token's binding leaves the table
 		// with the suspension, and the hub evicts and refuses the key, so
 		// those stay refused without the list.
@@ -330,6 +331,7 @@ func TestE2E_AgentStatusMissedPushRecoversByHeartbeat(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, assertEventually(func() bool { return !usable() }, 3*time.Second), "%s: suspended on the edge", sdb.name)
 		services.InstallAgentStatus(true, nil)
+		require.NoError(t, edge.store.ApplyAgents(true, []*pb.AgentAppConfig{{AppId: uint32(agent.ID), Status: models.AgentStatusActive}}))
 		require.True(t, usable(), "the stale list holds the agent usable")
 		start = time.Now()
 		require.True(t, assertEventually(func() bool { return !usable() }, 3*time.Second),

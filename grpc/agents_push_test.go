@@ -136,3 +136,38 @@ func TestAppSentOnDemandCarriesItsAgentEntry(t *testing.T) {
 
 	assert.Nil(t, server.convertAppToProto(&models.App{Name: "ordinary"}).Agent)
 }
+
+// .318: a namespace that loses its license slot while its edge is connected
+// gets a delta without the agents (agents_set false, so the edge keeps its
+// entries), and one suspended after that is on the suspended list the delta
+// carries, which suspends it there.
+func TestAgentSuspendedAfterItsNamespaceLosesItsSlot(t *testing.T) {
+	server, db, ent := licensedTestServerWith(t, 1)
+	t.Cleanup(server.Stop)
+	admitted, err := server.entitlementsService().AdmitNamespace(db, "team-a")
+	require.NoError(t, err)
+	require.True(t, admitted)
+	agent := &models.App{Name: "agent-a", Namespace: "team-a", IsActive: true, Kind: models.AppKindAgent}
+	require.NoError(t, db.Create(agent).Error)
+	stream := newFakeEdgeStream()
+	server.edgeMutex.Lock()
+	server.edgeConnections["a"] = &EdgeInstanceConnection{EdgeID: "a", Namespace: "team-a", Stream: stream, LastHeartbeat: time.Now()}
+	server.edgeMutex.Unlock()
+	<-server.pushTokenBindings()
+	require.Len(t, tokenBindingMessages(stream), 1)
+	require.True(t, tokenBindingMessages(stream)[0].AgentsSet)
+
+	ent.mu.Lock()
+	delete(ent.slots, "team-a")
+	ent.mu.Unlock()
+	require.False(t, server.namespaceLicensed("team-a"))
+	require.NoError(t, models.SetAgentStatus(db, agent.ID, models.AgentStatusSuspended))
+	server.tokenBindingsChanged()
+	<-server.pushTokenBindings()
+	msgs := tokenBindingMessages(stream)
+	last := msgs[len(msgs)-1]
+	assert.False(t, last.Full)
+	assert.False(t, last.AgentsSet)
+	assert.True(t, last.AgentStatusSet)
+	assert.Equal(t, []uint32{uint32(agent.ID)}, last.SuspendedAgentApps)
+}

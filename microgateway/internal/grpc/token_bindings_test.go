@@ -194,7 +194,7 @@ func TestEdgeClient_AwaitTokenBindings(t *testing.T) {
 // full table from an older control plane (no list) drops the list, and the
 // snapshot's statuses hold again.
 func TestEdgeClient_SuspendedAgentApps(t *testing.T) {
-	t.Cleanup(func() { services.InstallAgentStatus(false, nil) })
+	t.Cleanup(services.ForgetAgents)
 	c, store, stream := edgeWithTokenBindings(t)
 	table := tokenbinding.Table{{IssuerID: 1, ClientID: "a"}: 1}
 	full := tokenbinding.Full(table)
@@ -236,9 +236,8 @@ func TestEdgeClient_SuspendedAgentApps(t *testing.T) {
 // a full table from an older control plane; a heartbeat announcing another
 // list asks for the full table.
 func TestEdgeClient_Agents(t *testing.T) {
-	t.Cleanup(func() { services.InstallAgentStatus(false, nil) })
+	t.Cleanup(services.ForgetAgents)
 	c, store, stream := edgeWithTokenBindings(t)
-	t.Cleanup(func() { _ = store.ApplyAgents(false, nil) })
 	agent := func(minAssurance string) []*pb.AgentAppConfig {
 		return []*pb.AgentAppConfig{{AppId: 1, Name: "bot", Status: "active", MinAssurance: minAssurance}}
 	}
