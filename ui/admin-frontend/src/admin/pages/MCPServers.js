@@ -16,6 +16,7 @@ import { TitleBox, ContentBox, PrimaryButton, PrimaryOutlineButton } from "../st
 import { apiErrorDetail, formatTime } from "./webhookShared";
 import { TykUpsell, TykDisabledNotice } from "./tykShared";
 import { MCP_SERVERS_SEE_TOOLS } from "../components/tools/toolsVsMcpServers";
+import MCPGovernanceChip from "../components/mcp/MCPGovernanceChip";
 import {
   useWorkspaceColumn,
   useWorkspaceFilter,
@@ -172,6 +173,7 @@ const MCPServers = () => {
       { field: "connection_name", headerName: "Connection", renderCell: (s) => s.connection_name || s.connection_id },
       { field: "kind", headerName: "Kind", renderCell: (s) => <KindChip kind={s.kind} /> },
       { field: "auth_mode", headerName: "Auth", renderCell: (s) => AUTH_MODE_LABELS[s.auth_mode] || s.auth_mode },
+      { field: "governance", headerName: "Access", renderCell: (s) => <MCPGovernanceChip governance={s.governance} /> },
       { field: "dashboard_state", headerName: "Dashboard", renderCell: (s) => <DashboardStateChip state={s.dashboard_state} /> },
       {
         field: "is_active",

@@ -58,6 +58,7 @@ func validAnswer(hash string, appID uint32) *pb.AccessTokenValidationResponse {
 
 func newLookupAdapter(t *testing.T, hub *fakeTokenHub) *GatewayServiceAdapter {
 	t.Helper()
+	revokedTokens = newRevokedAccessTokens() // the tests reuse tokens
 	db, _ := openCountingDB(t)
 	a := newCachingAdapter(db)
 	a.SetAccessTokenResolver(hub)

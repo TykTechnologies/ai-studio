@@ -380,11 +380,20 @@ const (
 	//     true: that App awaits approval too. The window left is an admin
 	//     editing the mapping in an older UI during a rollback, who can set
 	//     it false; that takes an admin's action, so it is accepted.
-	// 79: spiffe_trust_domains (new table): the SPIFFE trust domains whose
+	// 80: coding-agent governance contract (TAS-99, midsommar-clean-d5wx.11):
+	//     agent_types (seeded with the built-in types), work_units,
+	//     dimensions, policy_packs and policy_pack_versions (new tables);
+	//     llm_chat_records turn_id, parent_session_id, request_class,
+	//     autonomy, reasoning_tokens, managed_policy_checksum,
+	//     agent_type_mismatch and agent_version_flag (nullable) and its
+	//     session index; projects expected_agent_types
+	//     (nullable) and agent_type_mismatch_action (defaulted). Additive;
+	//     older code ignores them. 79 was never used.
+	// 81: spiffe_trust_domains (new table): the SPIFFE trust domains whose
 	//     JWT-SVIDs authenticate Agents on Microgateways (contract R10,
 	//     midsommar-clean-znqr.49). Additive; the minimum reader stays 77:
 	//     older code ignores the table and accepts no JWT-SVIDs.
-	SchemaVersion          = 79
+	SchemaVersion          = 81
 	MinReaderSchemaVersion = 77
 )
 

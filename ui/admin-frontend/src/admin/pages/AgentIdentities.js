@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Box, Chip, MenuItem, TextField, Typography } from "@mui/material";
+import AddIcon from "@mui/icons-material/Add";
 import apiClient from "../utils/apiClient";
 import DataTable from "../components/common/DataTable";
+import Can from "../components/rbac/Can";
 import EmptyStateWidget from "../components/common/EmptyStateWidget";
 import useListQuery from "../hooks/useListQuery";
 import { useIsEnterprise } from "../context/EditionContext";
-import { TitleBox, ContentBox } from "../styles/sharedStyles";
+import { TitleBox, ContentBox, PrimaryButton } from "../styles/sharedStyles";
 import { listProjects } from "../services/projectsService";
 import { AGENT_STATUSES, ASSURANCE_LEVELS, LAST_SEEN_DAYS, getAppActivity, listAgentApps } from "../services/agentIdentityService";
 import { lastSeenText, money, spendAmount, spendPercent } from "../components/agent-identities/agentFormat";
@@ -195,6 +197,11 @@ const AgentIdentities = () => {
     <>
       <TitleBox top="var(--studio-header-height)">
         <Typography variant="headingXLarge">Agents</Typography>
+        <Can permission={P.APPS_WRITE} anywhere>
+          <PrimaryButton variant="contained" startIcon={<AddIcon />} onClick={() => navigate("/admin/agent-identities/new")}>
+            Add agent
+          </PrimaryButton>
+        </Can>
       </TitleBox>
       <Box sx={{ p: 3 }}>
         <Typography variant="bodyLargeDefault" color="text.defaultSubdued">
@@ -280,7 +287,7 @@ const AgentIdentities = () => {
             !searchTerm && !anyFilter ? (
               <EmptyStateWidget
                 title="No agents yet"
-                description="Create an App of kind agent to give an automated client its own identity, budget and status."
+                description="Add an agent to give an automated client its own identity, budget and status."
               />
             ) : undefined
           }
