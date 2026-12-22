@@ -239,7 +239,8 @@ func memberAppsOutOfLine(tx *gorm.DB, toolID uint, projectIDs ...uint) (apps []m
 }
 
 // validateMemberAssets runs ValidateProjectAssets on what a new member of a
-// project would get: its assets without those member Apps leave out.
+// project would get: its assets without those member Apps leave out, and
+// without deleted ones (no name), which the project keeps.
 func (s *Service) validateMemberAssets(ctx context.Context, projectID uint) error {
 	var p models.Project
 	if err := s.DB.WithContext(ctx).Select("id", "workspace_id").First(&p, projectID).Error; err != nil {
@@ -251,7 +252,7 @@ func (s *Service) validateMemberAssets(ctx context.Context, projectID uint) erro
 	}
 	var set []projects.Asset
 	for _, a := range sets[projectID] {
-		if a.LeftOut == "" {
+		if a.LeftOut == "" && a.Name != "" {
 			set = append(set, a)
 		}
 	}

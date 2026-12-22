@@ -105,8 +105,9 @@ func withoutChatOnly(db *gorm.DB, set memberAppAssets) (memberAppAssets, error) 
 }
 
 // requireLive refuses, with refusal and the asset, a set that holds a deleted
-// one: a project keeps the assets that were deleted since they joined it.
-// Plugin resources are the caller's to check.
+// one. The projects service leaves the assets that are already deleted out of
+// a new member's set, so there this catches one deleted since it read the
+// set. Plugin resources are the caller's to check.
 func (set memberAppAssets) requireLive(db *gorm.DB, refusal error) error {
 	for _, ref := range []struct {
 		assetType string

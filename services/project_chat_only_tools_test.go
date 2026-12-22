@@ -231,6 +231,15 @@ func toolAccessOnIsChecked(t *testing.T, svc *Service) {
 		AssetID: assetOf(models.ProjectAssetTool, other.ID).ID}).Error)
 	save(true, 5)
 	assert.Equal(t, []uint{tool.ID}, memberTools(t, svc, appID))
+
+	// Nor is a deleted one, which the project keeps.
+	save(false, 5)
+	gone := createTestAppToolWithPrivacy(t, svc, "gone "+tool.Name, 5)
+	require.NoError(t, svc.DB.Create(&models.ProjectAsset{ProjectID: *app.ProjectID, AssetType: models.ProjectAssetTool,
+		AssetID: assetOf(models.ProjectAssetTool, gone.ID).ID}).Error)
+	require.NoError(t, svc.DeleteTool(gone.ID))
+	save(true, 5)
+	assert.Equal(t, []uint{tool.ID}, memberTools(t, svc, appID))
 }
 
 // Each project's Apps follow its own check: a project that passes it gets the
