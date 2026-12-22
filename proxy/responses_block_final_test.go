@@ -61,29 +61,30 @@ func TestResponsesStream_OnlyPolicyBlocksAreFinal(t *testing.T) {
 		filter    *models.Filter
 		text      bool // "safe " reaches the client
 		blocked   bool // the gateway's message is sent, and recorded
-		final     bool
+		final     bool // the failed response is sent
+		policy    bool // the error event says not to try again
 	}{
-		{"text, after text", created + text("safe ") + text("FORBIDDEN") + completed, forbiddenResponseGuardrail(), true, true, true},
-		{"text, first", created + text("FORBIDDEN") + completed, forbiddenResponseGuardrail(), false, true, true},
-		{"text, not announced", text("FORBIDDEN") + completed, forbiddenResponseGuardrail(), false, true, true},
-		{"text at the end, stream cut", created + text("safe ") + text("FORBIDDEN"), atEnd, true, true, true},
-		{"text at the end, end not sent", created + text("safe ") + text("FORBIDDEN") + unterminated(completed), atEnd, true, true, true},
-		{"call, after text", created + text("safe ") + call + completed, streamCallGuardrail(true), true, true, true},
-		{"call, alone", created + call + completed, streamCallGuardrail(true), false, true, true},
-		{"call, stream cut", created + text("safe ") + call, streamCallGuardrail(true), true, true, true},
-		{"unreadable event", created + text("safe ") + "data: {oops\n\n" + completed, forbiddenResponseGuardrail(), true, true, true},
-		{"an answer with nothing to read", created + completed, forbiddenResponseGuardrail(), false, true, true},
-		{"the same, last event unterminated", created + unterminated(completed), forbiddenResponseGuardrail(), false, true, true},
+		{"text, after text", created + text("safe ") + text("FORBIDDEN") + completed, forbiddenResponseGuardrail(), true, true, true, true},
+		{"text, first", created + text("FORBIDDEN") + completed, forbiddenResponseGuardrail(), false, true, true, true},
+		{"text, not announced", text("FORBIDDEN") + completed, forbiddenResponseGuardrail(), false, true, true, true},
+		{"text at the end, stream cut", created + text("safe ") + text("FORBIDDEN"), atEnd, true, true, true, true},
+		{"text at the end, end not sent", created + text("safe ") + text("FORBIDDEN") + unterminated(completed), atEnd, true, true, true, true},
+		{"call, after text", created + text("safe ") + call + completed, streamCallGuardrail(true), true, true, true, true},
+		{"call, alone", created + call + completed, streamCallGuardrail(true), false, true, true, true},
+		{"call, stream cut", created + text("safe ") + call, streamCallGuardrail(true), true, true, true, true},
+		{"unreadable event", created + text("safe ") + "data: {oops\n\n" + completed, forbiddenResponseGuardrail(), true, true, true, true},
+		{"an answer with nothing to read", created + completed, forbiddenResponseGuardrail(), false, true, true, true},
+		{"the same, last event unterminated", created + unterminated(completed), forbiddenResponseGuardrail(), false, true, true, true},
 
-		{"upstream failed, nothing read", created + failed, forbiddenResponseGuardrail(), false, true, false},
-		{"upstream error event", created + responsesSSE("error", `"sequence_number":3,"code":"server_error","message":"upstream broke"`), forbiddenResponseGuardrail(), false, true, false},
-		{"upstream cut, nothing read", created, forbiddenResponseGuardrail(), false, true, false},
-		{"upstream sent nothing", ": hello\n\n", forbiddenResponseGuardrail(), false, true, false},
-		{"text at the end, end sent", created + text("safe ") + text("FORBIDDEN") + completed, atEnd, true, true, false},
-		{"text at the end, upstream failed", created + text("safe ") + text("FORBIDDEN") + failed, atEnd, true, true, false},
-		{"upstream cut after text", created + text("safe "), forbiddenResponseGuardrail(), true, false, false},
-		{"upstream failed after text", created + text("safe ") + failed, forbiddenResponseGuardrail(), true, false, false},
-		{"no block", created + text("safe ") + completed, forbiddenResponseGuardrail(), true, false, false},
+		{"upstream failed, nothing read", created + failed, forbiddenResponseGuardrail(), false, true, false, false},
+		{"upstream error event", created + responsesSSE("error", `"sequence_number":3,"code":"server_error","message":"upstream broke"`), forbiddenResponseGuardrail(), false, true, false, false},
+		{"upstream cut, nothing read", created, forbiddenResponseGuardrail(), false, true, false, false},
+		{"upstream sent nothing", ": hello\n\n", forbiddenResponseGuardrail(), false, true, false, false},
+		{"text at the end, end sent", created + text("safe ") + text("FORBIDDEN") + completed, atEnd, true, true, false, true},
+		{"text at the end, upstream failed", created + text("safe ") + text("FORBIDDEN") + failed, atEnd, true, true, false, true},
+		{"upstream cut after text", created + text("safe "), forbiddenResponseGuardrail(), true, false, false, false},
+		{"upstream failed after text", created + text("safe ") + failed, forbiddenResponseGuardrail(), true, false, false, false},
+		{"no block", created + text("safe ") + completed, forbiddenResponseGuardrail(), true, false, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
@@ -128,6 +129,10 @@ func TestResponsesStream_OnlyPolicyBlocksAreFinal(t *testing.T) {
 			require.NotNil(t, errEvent, body)
 			msg := errEvent["message"].(string)
 			assert.True(t, strings.HasPrefix(msg, "Response blocked by filter: "), msg)
+			assert.Equal(t, "policy_violation", errEvent["code"])
+			inner := errEvent["error"].(map[string]any)
+			assert.Equal(t, "policy_violation", inner["code"])
+			assert.Equal(t, map[bool]string{true: "invalid_request_error", false: "policy_violation"}[tc.policy], inner["type"])
 			if !tc.final {
 				if end != nil {
 					assert.Equal(t, "server_error", end["response"].(map[string]any)["error"].(map[string]any)["code"], "the upstream's")
@@ -140,6 +145,9 @@ func TestResponsesStream_OnlyPolicyBlocksAreFinal(t *testing.T) {
 			assert.True(t, strings.HasSuffix(body, "}\n\n"))
 			assert.Greater(t, end["sequence_number"].(float64), float64(0))
 			r := end["response"].(map[string]any)
+			for k := range r {
+				assert.Contains(t, []string{"id", "object", "created_at", "model", "status", "output", "error"}, k)
+			}
 			assert.Equal(t, "failed", r["status"])
 			assert.Equal(t, []any{}, r["output"])
 			assert.Equal(t, map[string]any{"code": responsesFinalCode, "message": msg}, r["error"])
@@ -147,8 +155,6 @@ func TestResponsesStream_OnlyPolicyBlocksAreFinal(t *testing.T) {
 			if strings.Contains(tc.sse, "response.created") {
 				assert.Equal(t, "gpt-4o", r["model"])
 				assert.InDelta(t, 1766400000, r["created_at"], 0)
-				assert.NotContains(t, r, "output_text")
-				assert.NotContains(t, r, "instructions")
 				if c := sseData(t, body, "response.created"); c != nil {
 					assert.Equal(t, c["response"].(map[string]any)["id"], r["id"], "the ID the client knows")
 				}
