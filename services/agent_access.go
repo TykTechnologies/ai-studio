@@ -95,9 +95,10 @@ func AgentAccessOf(db *gorm.DB, appID uint) (*AgentAccess, error) {
 	if err := db.Model(&models.AppPluginResource{}).Where("app_id = ?", appID).Count(&pluginResources).Error; err != nil {
 		return nil, err
 	}
-	// A gateway in some namespace holds both the App and the object.
+	// A gateway in some namespace holds both the App and the object, by the
+	// rule of the configuration snapshots.
 	served := func(active bool, namespace string) bool {
-		return active && (app.Namespace == "" || namespace == "" || namespace == app.Namespace)
+		return active && models.ServedTogether(app.Namespace, namespace)
 	}
 	out := &AgentAccess{Models: []AgentModelRoute{}, Tools: []AgentTool{}, Datasources: []AgentDatasource{}, MCPServers: []AgentMCPServer{}}
 	for _, l := range app.LLMs {
@@ -153,13 +154,14 @@ func AgentAccessOf(db *gorm.DB, appID uint) (*AgentAccess, error) {
 	slices.SortFunc(out.Datasources, func(a, b AgentDatasource) int { return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID)) })
 	slices.SortFunc(out.MCPServers, func(a, b AgentMCPServer) int { return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID)) })
 
-	// Everything the App holds counts here, served at the moment or not: a
-	// suspension also keeps it off what comes back. A server that takes an
+	// Everything the App holds counts for studio, served at the moment or
+	// not: a suspension also keeps it off what comes back. For idp the agent
+	// has to reach a server now, whose provider the list names. A server that takes an
 	// identity provider's tokens as well as keys Studio issues (Brokerable)
 	// counts too: a suspension switches the agent's key off.
 	out.SuspendIn = AgentSuspendInStudio
 	held := len(app.LLMs) + len(app.ModelRouters) + len(app.SemanticRouters) + len(app.Tools) + len(app.Datasources) + int(pluginResources)
-	if held == 0 && len(app.MCPServers) > 0 && !slices.ContainsFunc(app.MCPServers, func(m models.MCPServer) bool {
+	if held == 0 && len(out.MCPServers) > 0 && !slices.ContainsFunc(app.MCPServers, func(m models.MCPServer) bool {
 		return m.Brokerable || models.MCPGovernanceMode(&m).Mode != models.MCPGovernanceIdP
 	}) {
 		out.SuspendIn = AgentSuspendInIdP
@@ -167,11 +169,13 @@ func AgentAccessOf(db *gorm.DB, appID uint) (*AgentAccess, error) {
 	return out, nil
 }
 
-// distinct returns the non-empty values once each, in order.
+// distinct returns the non-empty values once each, trimmed, in order.
 func distinct(in []string) []string {
 	out := make([]string, 0, len(in))
+	seen := make(map[string]bool, len(in))
 	for _, v := range in {
-		if v != "" && !slices.Contains(out, v) {
+		if v = strings.TrimSpace(v); v != "" && !seen[v] {
+			seen[v] = true
 			out = append(out, v)
 		}
 	}

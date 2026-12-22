@@ -3747,12 +3747,7 @@ func (s *ControlServer) namespacesToRecompute() []string {
 // - App has global namespace (empty string) - syncs to all edges
 // - App's namespace matches the requesting edge's namespace
 func (s *ControlServer) shouldIncludeAppInResponse(appNamespace, edgeNamespace string) bool {
-	// Global apps (empty namespace) sync to all edges
-	if appNamespace == "" {
-		return true
-	}
-	// Namespaced apps sync only to matching edges
-	return appNamespace == edgeNamespace
+	return models.ServedInNamespace(appNamespace, edgeNamespace)
 }
 
 // appModelRouterIDs lists the Model Routers an App was granted.

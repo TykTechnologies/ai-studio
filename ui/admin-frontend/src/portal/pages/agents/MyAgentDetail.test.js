@@ -196,7 +196,8 @@ describe("MyAgentDetail", () => {
       expect(within(notice).getByText(stops)).toBeInTheDocument();
       [...names, ...says].forEach((text) => expect(notice).toHaveTextContent(new RegExp(text)));
       not.forEach((text) => expect(notice).not.toHaveTextContent(text));
-      expect(screen.queryByText(/its calls are refused/)).not.toBeInTheDocument();
+      // Whose gateways refuse its calls, once: not that all of them do.
+      expect(screen.getAllByText(/AI Studio's gateways refuse its calls/)).toHaveLength(1);
       unmount();
 
       // Once: the notice where to suspend it would repeat it.

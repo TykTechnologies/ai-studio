@@ -73,7 +73,7 @@ func TestAgentAccess_SuspendIn(t *testing.T) {
 		db := setupTestDB(t)
 		app := &models.App{Name: "agent", Kind: models.AppKindAgent, Tools: []models.Tool{
 			{Name: "Chat only", Slug: "chat-only", Active: true, RESTAccessDisabled: true, MCPAccessDisabled: true},
-			{Name: "MCP only", Slug: "mcp-only", Active: true, RESTAccessDisabled: true},
+			{Name: "MCP only", Slug: "mcp-only", Active: true, RESTAccessDisabled: true, AvailableOperations: "getThing, listThings,getThing "},
 		}}
 		require.NoError(t, db.Create(app).Error)
 		got, err := AgentAccessOf(db, app.ID)
@@ -82,6 +82,7 @@ func TestAgentAccess_SuspendIn(t *testing.T) {
 		assert.Equal(t, "MCP only", got.Tools[0].Name)
 		assert.True(t, got.Tools[0].MCPAccessEnabled)
 		assert.False(t, got.Tools[0].RESTAccessEnabled)
+		assert.Equal(t, []string{"getThing", "listThings"}, got.Tools[0].Operations)
 	})
 	t.Run("a server gone from Tyk is not reached", func(t *testing.T) {
 		db := setupTestDB(t)
@@ -92,6 +93,22 @@ func TestAgentAccess_SuspendIn(t *testing.T) {
 		got, err := AgentAccessOf(db, app.ID)
 		require.NoError(t, err)
 		assert.Empty(t, got.MCPServers)
+		assert.Equal(t, AgentSuspendInStudio, got.SuspendIn, "no provider to name")
+
+		// Next to one it reaches, whose provider the list names; a server
+		// Studio governs counts gone or not.
+		require.NoError(t, db.Model(app).Association("MCPServers").Append(server("here", false, jwt...)))
+		got, err = AgentAccessOf(db, app.ID)
+		require.NoError(t, err)
+		require.Len(t, got.MCPServers, 1)
+		assert.Equal(t, AgentSuspendInIdP, got.SuspendIn)
+		ours := server("ours", true, key...)
+		ours.DashboardState = models.MCPDashboardMissing
+		require.NoError(t, db.Model(app).Association("MCPServers").Append(ours))
+		got, err = AgentAccessOf(db, app.ID)
+		require.NoError(t, err)
+		require.Len(t, got.MCPServers, 1)
+		assert.Equal(t, AgentSuspendInStudio, got.SuspendIn)
 	})
 }
 

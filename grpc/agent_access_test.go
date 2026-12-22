@@ -3,6 +3,7 @@ package grpc
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -16,7 +17,7 @@ import (
 // some edge serves to that agent: the grants the hub sends for its App that
 // name an object in the same snapshot. For an agent in every namespace and
 // one in one, with objects on and off, global, in its namespace and in
-// another.
+// another, and under both spellings of the default namespace a row can have.
 func TestAgentAccess_IsWhatTheEdgesServe(t *testing.T) {
 	server, db := setupTestServer(t, nil)
 	t.Cleanup(server.Stop)
@@ -28,7 +29,7 @@ func TestAgentAccess_IsWhatTheEdgesServe(t *testing.T) {
 		models_ []models.ModelRouter
 		sems    []models.SemanticRouter
 	)
-	for _, ns := range []string{"", "eu", "us"} {
+	for _, ns := range []string{"", "eu", "us", "default", "global"} {
 		for _, on := range []bool{true, false} {
 			n := fmt.Sprintf("x%s-%t", ns, on)
 			llms = append(llms, models.LLM{Name: "LLM " + n, Vendor: models.OPENAI, APIKey: "k", APIEndpoint: "https://api.example.com/v1", DefaultModel: "m", Active: on, Namespace: ns})
@@ -42,11 +43,12 @@ func TestAgentAccess_IsWhatTheEdgesServe(t *testing.T) {
 		require.NoError(t, db.Create(rows).Error)
 	}
 	// Create writes the column defaults over a false.
-	for i := range tools {
-		require.NoError(t, db.Model(&models.Tool{}).Where("id = ?", tools[i].ID).UpdateColumn("active", i%2 == 0).Error)
+	for _, tool := range tools {
+		require.NoError(t, db.Model(&models.Tool{}).Where("id = ?", tool.ID).UpdateColumn("active", strings.HasSuffix(tool.Name, "-true")).Error)
 	}
 
-	for _, ns := range []string{"", "eu"} {
+	// How many of each kind: a row under "global" is sent to no edge.
+	for ns, want := range map[string]int{"": 4, "eu": 2, "default": 2, "global": 0} {
 		t.Run("agent in namespace "+fmt.Sprintf("%q", ns), func(t *testing.T) {
 			app := &models.App{Name: "agent " + ns, Kind: models.AppKindAgent, AgentStatus: models.AgentStatusActive, IsActive: true, Namespace: ns,
 				LLMs: llms, Tools: tools, Datasources: sources, ModelRouters: models_, SemanticRouters: sems}
@@ -96,10 +98,6 @@ func TestAgentAccess_IsWhatTheEdgesServe(t *testing.T) {
 			}
 			for _, o := range access.Datasources {
 				said["datasource"] = append(said["datasource"], uint32(o.ID))
-			}
-			want := 3 // "": global, eu and us
-			if ns != "" {
-				want = 2 // global and its own
 			}
 			for _, kind := range []string{"llm", "tool", "datasource", "model_router", "semantic_router"} {
 				assert.Len(t, served[kind], want, kind)

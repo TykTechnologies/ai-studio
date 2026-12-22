@@ -1,6 +1,6 @@
 import React from "react";
 import { Alert, Box, Chip, Table, TableBody, TableCell, TableHead, TableRow, Typography } from "@mui/material";
-import MCPGovernanceChip, { GOVERNANCE_IDP, governanceLabel, governedOutsideStudio } from "../../../admin/components/mcp/MCPGovernanceChip";
+import MCPGovernanceChip, { GOVERNANCE_IDP, GOVERNANCE_LABELS, governanceLabel, governedOutsideStudio } from "../../../admin/components/mcp/MCPGovernanceChip";
 import AgentMCPGovernanceNotice, { Issuers } from "../../../admin/components/agent-identities/AgentMCPGovernanceNotice";
 
 // What one of my agents can reach (znqr.71): `access` of the agent's
@@ -140,7 +140,7 @@ const MyAgentAccess = ({ agent }) => {
                 <TableCell>{s.name}</TableCell>
                 <TableCell>
                   <MCPGovernanceChip governance={s.governance} />
-                  {!["studio", "idp", "external"].includes(s.governance?.mode) && governanceLabel(s.governance)}
+                  {!GOVERNANCE_LABELS[s.governance?.mode] && governanceLabel(s.governance)}
                 </TableCell>
                 <TableCell sx={{ wordBreak: "break-all" }}>
                   {s.governance?.mode === GOVERNANCE_IDP && s.governance.issuers?.length ? <Issuers issuers={s.governance.issuers} /> : "—"}
