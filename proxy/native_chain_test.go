@@ -159,7 +159,8 @@ func (f *fakeResponsesAPI) complete(id string) {
 func responsesUsage() map[string]any {
 	return map[string]any{
 		"input_tokens": 10, "output_tokens": 5, "total_tokens": 15,
-		"input_tokens_details": map[string]any{"cached_tokens": 2},
+		"input_tokens_details":  map[string]any{"cached_tokens": 2},
+		"output_tokens_details": map[string]any{"reasoning_tokens": 3},
 	}
 }
 
@@ -532,6 +533,8 @@ func TestResponsesChain_BackgroundAccountedOnceByReconciler(t *testing.T) {
 	assert.Equal(t, 5, recs[0].ResponseTokens)
 	assert.InDelta(t, models.ChatRecordCost(string(models.OPENAI), 2, 1, 0, 0.5, 8, 5, 0, 2), recs[0].Cost, 1e-9,
 		"background responses are billed at the list price")
+	require.NotNil(t, recs[0].ReasoningTokens)
+	assert.Equal(t, 3, *recs[0].ReasoningTokens)
 	row, err = store.GetByOwner(ctx, h.primary.ID, h.appC.ID, openaiVendor.ResourceResponse, "resp_1")
 	require.NoError(t, err)
 	assert.Equal(t, models.NativeAccountingAccounted, row.AccountingState)

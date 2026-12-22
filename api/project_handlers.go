@@ -534,7 +534,7 @@ func (a *API) archiveProject(c *gin.Context) { a.setProjectArchived(true)(c) }
 func (a *API) unarchiveProject(c *gin.Context) { a.setProjectArchived(false)(c) }
 
 // @Summary Get a project's assets
-// @Description The asset set every member App holds (type: llm, tool, datasource, mcp_server, model_router, semantic_router, plugin_resource with id plugin_id:slug:instance_id). Enterprise.
+// @Description The asset set every member App holds (type: llm, tool, datasource, mcp_server, model_router, semantic_router, plugin_resource with id plugin_id:slug:instance_id), except those with left_out: chat_only is a tool with REST and MCP access off, which no App can hold. Enterprise.
 // @Tags projects
 // @Produce json
 // @Param id path int true "Project ID"

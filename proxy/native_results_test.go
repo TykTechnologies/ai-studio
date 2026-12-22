@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/nativeapi"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	anthropicVendor "github.com/TykTechnologies/midsommar/v2/vendors/anthropic"
 )
@@ -435,4 +436,40 @@ func TestNativeUsageAggregation(t *testing.T) {
 	assert.Equal(t, 3, m1.usage.OutputTokens)
 	assert.Equal(t, 2, m1.requests)
 	assert.Equal(t, 0.5, m1.usage.PriceMultiplier())
+}
+
+// The reasoning total sums the results that report it, each at most its own
+// output, and stays nil when none does. The token totals never change.
+func TestNativeUsageAggregation_Reasoning(t *testing.T) {
+	n := func(v int) *int { return &v }
+	for name, tc := range map[string]struct {
+		results []*int
+		want    *int
+	}{
+		"none":        {[]*int{nil, nil}, nil},
+		"some":        {[]*int{nil, n(3), nil, n(4)}, n(7)},
+		"zero":        {[]*int{n(0), nil}, n(0)},
+		"over output": {[]*int{n(50), n(1)}, n(11)},
+		"below zero":  {[]*int{n(-5), n(2)}, n(2)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			u := newNativeUsage()
+			for _, r := range tc.results {
+				u.add(nativeapi.Usage{Model: "m", InputTokens: 5, OutputTokens: 10, ReasoningTokens: r, Billed: true})
+			}
+			require.Len(t, u.order, 1)
+			got := u.byKey[u.order[0]].usage
+			assert.Equal(t, tc.want, got.ReasoningTokens)
+			assert.Equal(t, 5*len(tc.results), got.InputTokens)
+			assert.Equal(t, 10*len(tc.results), got.OutputTokens)
+		})
+	}
+
+	// The vendor's own count is read, never written to.
+	first := 3
+	u := newNativeUsage()
+	u.add(nativeapi.Usage{Model: "m", OutputTokens: 10, ReasoningTokens: &first, Billed: true})
+	u.add(nativeapi.Usage{Model: "m", OutputTokens: 10, ReasoningTokens: &first, Billed: true})
+	assert.Equal(t, 3, first)
+	assert.Equal(t, 6, *u.byKey[u.order[0]].usage.ReasoningTokens)
 }

@@ -195,6 +195,14 @@ message AppConfig {
   // its project is archived (project_archived), as the hub does; other
   // Apps pinned to an archived project keep working.
   bool managed_by_project = 31;
+
+  // The App's agent registry entry, when it is an agent App: set where the
+  // control plane sends one App on demand (a token client's or key's
+  // resolution, the credential sync), so an edge that gets an agent before
+  // TokenBindingTable.agents lists it enforces its min_assurance and status
+  // from the first request. Unset in the snapshot, whose agent_apps lists
+  // them. An older control plane never sets it.
+  AgentAppConfig agent = 32;
 }
 
 // TokenConfig represents an API token configuration
@@ -569,6 +577,14 @@ message ConfigurationSnapshot {
   // of its pseudonyms. Absent (a Community Edition hub, mode off, or an
   // older hub): edges send no user.id. Edges released before it ignore it.
   SpanUserIDPolicy span_user_id = 27;
+
+  // read_at: the database's clock before the control plane read any of
+  // this. An edge compares it with TokenBindingTable.read_at to tell which
+  // has the newer agents; snapshot_time is the clock of the replica that
+  // took the snapshot, for Apps' creation times. Excluded from the
+  // checksum. Unset when the clock could not be read, and by older control
+  // planes.
+  google.protobuf.Timestamp read_at = 29;
 }
 
 // AgentAppConfig is an agent App as edges resolve and enforce it.

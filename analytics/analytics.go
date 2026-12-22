@@ -11,6 +11,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
@@ -77,7 +78,38 @@ func stampIdentity(ctx context.Context, log *models.ProxyLog, rec *models.LLMCha
 		}
 		rec.OnBehalfOf = models.BoundTraceIdentity(rec.OnBehalfOf)
 		rec.ActingAgent = models.BoundTraceIdentity(rec.ActingAgent)
+		if log != nil {
+			stampAgentCall(ctx, rec)
+		}
 	}
+}
+
+// stampAgentCall records on a proxied call's chat record where the call sits
+// in its coding agent's session (agentident.Call), and the policy checksum
+// the identity carries. A guardrail judge's call has no proxy log and is not
+// the agent's own, so it is not stamped.
+func stampAgentCall(ctx context.Context, rec *models.LLMChatRecord) {
+	id := authidentity.From(ctx)
+	if id == nil {
+		return
+	}
+	if p := id.ManagedPolicy; p != nil && p.ID != "" {
+		rec.ManagedPolicyChecksum = models.BoundPolicyChecksum(p.Checksum)
+	}
+	call := agentident.CallFrom(ctx)
+	if id.SessionID != "" {
+		rec.SessionBinding = models.WorkUnitAsserted // X-Tyk-Session-Id
+		if call != nil && call.SessionID == id.SessionID {
+			rec.SessionBinding = models.WorkUnitInferred
+		}
+	}
+	if call == nil {
+		return
+	}
+	rec.TurnID = models.BoundTraceIdentity(call.TurnID)
+	rec.ParentSessionID = models.BoundTraceIdentity(call.ParentSessionID)
+	rec.RequestClass = models.RequestClass(call.RequestClass)
+	rec.Autonomy = models.Autonomy(call.Autonomy)
 }
 
 // stampToolCallIdentity records on a tool call record the calling request's

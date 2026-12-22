@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/replicas"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // Member Apps (DESIGN D5, section 6): the App a user gets on joining a
@@ -84,6 +86,91 @@ func splitMemberAppAssets(assets []projects.Asset) (memberAppAssets, error) {
 	return out, nil
 }
 
+// withoutChatOnly is the asset set a member App gets: the project's, without
+// its chat-only tools, which no App can hold (projects.Asset.LeftOut says so
+// on the project).
+func withoutChatOnly(db *gorm.DB, set memberAppAssets) (memberAppAssets, error) {
+	chatOnly, err := projects.ChatOnlyTools(db, set.tools)
+	if err != nil {
+		return set, err
+	}
+	tools := make([]uint, 0, len(set.tools))
+	for _, id := range set.tools {
+		if !chatOnly[id] {
+			tools = append(tools, id)
+		}
+	}
+	set.tools = tools
+	return set, nil
+}
+
+// requireLive refuses, with refusal and the asset, a set that holds a deleted
+// one. The projects service leaves the assets that are already deleted out of
+// a new member's set, so there this catches one deleted since it read the
+// set. Plugin resources are the caller's to check.
+func (set memberAppAssets) requireLive(db *gorm.DB, refusal error) error {
+	for _, ref := range []struct {
+		assetType string
+		kind      ExternalKind
+		ids       []uint
+	}{
+		{models.ProjectAssetLLM, ExternalKindLLM, set.llms},
+		{models.ProjectAssetTool, ExternalKindTool, set.tools},
+		{models.ProjectAssetDatasource, ExternalKindDatasource, set.datasources},
+		{models.ProjectAssetMCPServer, "mcp_server", set.mcpServers},
+		{models.ProjectAssetModelRouter, "model_router", set.modelRouters},
+		{models.ProjectAssetSemanticRouter, "semantic_router", set.semanticRouters},
+	} {
+		if err := RequireLiveIDs(db, ref.kind, ref.ids); err != nil {
+			var unknown *ErrUnknownReferences
+			if errors.As(err, &unknown) {
+				return fmt.Errorf("%w: a member App cannot get the project's assets: %s %s no longer exists",
+					refusal, ref.assetType, strings.Join(unknown.Missing, ", "))
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+// memberAppRefusal turns the App service's refusal of the project's asset
+// set (an asset that changed since it joined the project) into
+// projects.ErrConflict with the reason, so the caller answers it as a
+// refusal and not as a failure. Any other error is returned as it is.
+func memberAppRefusal(err error) error {
+	if errors.Is(err, ErrResourceNotAppGranted) || errors.Is(err, ERRPrivacyScoreMismatch) ||
+		errors.Is(err, ErrModelRouterNotVisible) || errors.Is(err, ErrSemanticRouterNotVisible) {
+		return fmt.Errorf("%w: a member App cannot get the project's assets: %w", projects.ErrConflict, err)
+	}
+	return err
+}
+
+// memberAppSet is the set one member App gets, refusing (as memberAppRefusal
+// does) a deleted asset, and a plugin resource whose type is gone with its
+// plugin.
+func (s *Service) memberAppSet(assets []projects.Asset) (memberAppAssets, error) {
+	set, err := splitMemberAppAssets(assets)
+	if err != nil {
+		return set, err
+	}
+	if set, err = withoutChatOnly(s.DB, set); err != nil {
+		return set, err
+	}
+	if err := set.requireLive(s.DB, projects.ErrConflict); err != nil {
+		return set, err
+	}
+	for _, pr := range set.plugins {
+		if _, err := s.GetPluginResourceTypeByPluginAndSlug(pr.PluginID, pr.ResourceTypeSlug); err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return set, fmt.Errorf("%w: a member App cannot get the project's assets: resource type %q of plugin %d no longer exists",
+					projects.ErrConflict, pr.ResourceTypeSlug, pr.PluginID)
+			}
+			return set, err
+		}
+	}
+	return set, nil
+}
+
 func memberAppOptions(spec projects.MemberAppSpec, set memberAppAssets) ([]AppOption, error) {
 	period, err := budget.ParsePeriodKind(spec.BudgetPeriod)
 	if err != nil {
@@ -104,13 +191,13 @@ func memberAppDescription(spec projects.MemberAppSpec) string {
 }
 
 // CreateMemberApp creates the member App of spec: in the project's
-// Workspace, with the project's assets, the member's allocation as its
-// budget and the project's period, approved (credential active). License
-// limits apply (GuardAppCreate, never the self-service quota: the project
-// is administrator-made). A failure after the insert removes the App
-// again.
+// Workspace, with the project's assets (withoutChatOnly), the member's
+// allocation as its budget and the project's period, approved (credential
+// active). License limits apply (GuardAppCreate, never the self-service
+// quota: the project is administrator-made). A failure after the insert
+// removes the App again.
 func (s *Service) CreateMemberApp(_ context.Context, spec projects.MemberAppSpec) (*models.App, error) {
-	set, err := splitMemberAppAssets(spec.Assets)
+	set, err := s.memberAppSet(spec.Assets)
 	if err != nil {
 		return nil, err
 	}
@@ -126,7 +213,7 @@ func (s *Service) CreateMemberApp(_ context.Context, spec projects.MemberAppSpec
 	app, err := s.CreateAppWithResources(spec.Name, memberAppDescription(spec), spec.OwnerID,
 		set.datasources, set.llms, set.tools, spec.MonthlyBudget, spec.BudgetStartDate, nil, set.plugins, opts...)
 	if err != nil {
-		return nil, err
+		return nil, memberAppRefusal(err)
 	}
 	undo := func(cause error) (*models.App, error) {
 		if derr := s.deleteApp(app.ID, false, true); derr != nil {
@@ -156,7 +243,7 @@ func (s *Service) SyncMemberApp(_ context.Context, appID uint, spec projects.Mem
 	if !app.ManagedByProject {
 		return fmt.Errorf("%w: App %d is not a member App", projects.ErrConflict, appID)
 	}
-	set, err := splitMemberAppAssets(spec.Assets)
+	set, err := s.memberAppSet(spec.Assets)
 	if err != nil {
 		return err
 	}
@@ -167,7 +254,7 @@ func (s *Service) SyncMemberApp(_ context.Context, appID uint, spec projects.Mem
 	opts = append(opts, asProjectHost())
 	if _, err := s.UpdateAppWithResources(appID, spec.Name, app.Description, spec.OwnerID,
 		set.datasources, set.llms, set.tools, spec.MonthlyBudget, spec.BudgetStartDate, app.Metadata, set.plugins, opts...); err != nil {
-		return err
+		return memberAppRefusal(err)
 	}
 	keep := map[uint]bool{}
 	for _, pr := range set.plugins {

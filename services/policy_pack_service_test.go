@@ -2,7 +2,9 @@ package services
 
 import (
 	"errors"
+	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -106,8 +108,19 @@ func TestPolicyPackLifecycle_Postgres(t *testing.T) {
 		require.NoError(t, s.Unassign(ids[2]))
 		require.NoError(t, s.Delete("eng"))
 		_, err = s.Version("eng", "1")
-		assert.ErrorIs(t, err, ErrPolicyPackVersionNotFound)
+		assert.ErrorIs(t, err, ErrPolicyPackNotFound)
 		assert.ErrorIs(t, s.Delete("eng"), ErrPolicyPackNotFound)
+
+		// Tokens and usage records may name eng@1, so it stays what it was.
+		_, err = s.Create("eng", "Other", "")
+		assert.ErrorIs(t, err, ErrPolicyPackIDUsed)
+		_, err = s.Get("eng")
+		assert.ErrorIs(t, err, ErrPolicyPackNotFound, "nothing was created")
+		_, err = s.Create("draft", "Draft", "")
+		require.NoError(t, err)
+		require.NoError(t, s.Delete("draft"))
+		_, err = s.Create("draft", "Draft", "")
+		assert.NoError(t, err, "never published")
 	})
 }
 
@@ -244,6 +257,15 @@ func TestPolicyLocksAfterDowngrade(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, v.Checksum, got.Checksum, "still in force")
 
+	_, err = s.Assign(models.AgentTypeCodex, nil, "eng")
+	if config.IsEnterprise() {
+		require.NoError(t, err)
+		require.NoError(t, db.Where("agent_type = ?", models.AgentTypeCodex).Delete(&models.AgentPolicyAssignment{}).Error)
+	} else {
+		var locked *PolicyLockError
+		assert.ErrorAs(t, err, &locked, "not in force anywhere else")
+	}
+
 	assert.ErrorIs(t, s.Delete("eng"), ErrPolicyPackAssigned)
 	require.NoError(t, s.Unassign(a.ID))
 	_, err = models.ResolveAgentPolicy(db, models.AgentTypeClaudeCode, &project.ID)
@@ -301,4 +323,86 @@ func TestPolicyPackConcurrentWrites_Postgres(t *testing.T) {
 		assert.Equal(t, v.Version, a.PackVersion)
 		assert.Equal(t, v.Checksum, a.Checksum)
 	}
+}
+
+// An assignment that names a version gets that one or fails, also when
+// another one is published at the same time.
+func TestSignInAssignPolicyVersion_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 30)
+	s, _ := policyFixture(t, db)
+	require.NoError(t, models.EnsureSignInClients(db))
+	_, err := s.Create("eng", "Engineering", "")
+	require.NoError(t, err)
+	_, err = s.Publish("eng", []byte(policyHaiku), 1)
+	require.NoError(t, err)
+	pgtest.WarmPool(t, db, 30)
+	tried := make(chan struct{}) // nothing is published before the first assignment
+	var once sync.Once
+	var assigned atomic.Int32
+	for _, err := range pgtest.Concurrently(30, func(i int) error {
+		if i%2 == 0 {
+			<-tried
+			_, err := s.Publish("eng", []byte(policyOpus), 1)
+			return err
+		}
+		change, err := NewSignInClientService(db).AssignPolicy(models.AgentTypeClaudeCode, nil, "eng", "1")
+		once.Do(func() { close(tried) })
+		var refused *SignInValidationError
+		if errors.As(err, &refused) || errors.Is(err, ErrPolicyAssignmentConflict) {
+			return nil
+		}
+		if err == nil && change.New.PackVersion != "1" {
+			return fmt.Errorf("version %s was assigned", change.New.PackVersion)
+		}
+		if err == nil {
+			assigned.Add(1)
+		}
+		return err
+	}) {
+		assert.NoError(t, err)
+	}
+	assert.Positive(t, assigned.Load())
+}
+
+// Changes of one assignment at the same time form a chain: each one names the
+// pack that the change before it put in force.
+func TestPolicyAssignmentChanges_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s, _ := policyFixture(t, db)
+		const n = 24
+		for i := range n + 1 {
+			id := fmt.Sprintf("p%d", i)
+			_, err := s.Create(id, id, "")
+			require.NoError(t, err)
+			_, err = s.Publish(id, []byte(policyHaiku), 1)
+			require.NoError(t, err)
+		}
+		claude := models.AgentTypeClaudeCode
+		first, err := s.Replace(claude, nil, "p0", nil)
+		require.NoError(t, err)
+		require.Nil(t, first.Old)
+
+		pgtest.WarmPool(t, db, n)
+		replaced := make([]string, n)
+		for _, err := range pgtest.Concurrently(n, func(i int) error {
+			change, err := s.Replace(claude, nil, fmt.Sprintf("p%d", i+1), nil)
+			if err == nil {
+				replaced[i] = change.Old.PackID
+			}
+			return err
+		}) {
+			require.NoError(t, err)
+		}
+		removed, err := NewSignInClientService(db).RemovePolicy(claude, nil)
+		require.NoError(t, err)
+		require.NotNil(t, removed)
+		seen := map[string]bool{}
+		for _, id := range append(replaced, removed.PackID) {
+			assert.False(t, seen[id], "%s was replaced twice", id)
+			seen[id] = true
+		}
+		again, err := NewSignInClientService(db).RemovePolicy(claude, nil)
+		require.NoError(t, err)
+		assert.Nil(t, again)
+	})
 }

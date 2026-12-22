@@ -222,6 +222,7 @@ func (h *DatabaseHandler) startWorker() {
 					Time("timestamp", record.TimeStamp).
 					Msg("Error creating chat record")
 			} else {
+				h.recordSessions([]*models.LLMChatRecord{record})
 				logger.Log.Debug().
 					Str("model", record.Name).
 					Uint("app_id", record.AppID).
@@ -268,6 +269,7 @@ func (h *DatabaseHandler) startWorker() {
 					Int64("processing_time_ms", processingTime.Milliseconds()).
 					Msg("Error creating chat record batch")
 			} else {
+				h.recordSessions(records)
 				logger.Log.Debug().
 					Int("count", len(records)).
 					Int64("processing_time_ms", processingTime.Milliseconds()).

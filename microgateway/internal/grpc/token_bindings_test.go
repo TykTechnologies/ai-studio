@@ -194,7 +194,7 @@ func TestEdgeClient_AwaitTokenBindings(t *testing.T) {
 // full table from an older control plane (no list) drops the list, and the
 // snapshot's statuses hold again.
 func TestEdgeClient_SuspendedAgentApps(t *testing.T) {
-	t.Cleanup(func() { services.InstallAgentStatus(false, nil) })
+	t.Cleanup(services.ForgetAgents)
 	c, store, stream := edgeWithTokenBindings(t)
 	table := tokenbinding.Table{{IssuerID: 1, ClientID: "a"}: 1}
 	full := tokenbinding.Full(table)
@@ -228,6 +228,44 @@ func TestEdgeClient_SuspendedAgentApps(t *testing.T) {
 	require.NoError(t, c.processControlMessage(bindingsMessage(tokenbinding.Full(table))))
 	assert.Empty(t, store.AgentStatusHash(), "the list is dropped")
 	require.NoError(t, c.handleHeartbeatResponse(&pb.HeartbeatResponse{Acknowledged: true, TokenBindingHash: store.Hash()}))
+	assert.Len(t, stream.tableRequests(), 1, "no hash: nothing asked")
+}
+
+// .299: the agent Apps sent with the table: held from a full table and from
+// a delta that carries them, kept by a delta that does not, and dropped by
+// a full table from an older control plane; a heartbeat announcing another
+// list asks for the full table.
+func TestEdgeClient_Agents(t *testing.T) {
+	t.Cleanup(services.ForgetAgents)
+	c, store, stream := edgeWithTokenBindings(t)
+	agent := func(minAssurance string) []*pb.AgentAppConfig {
+		return []*pb.AgentAppConfig{{AppId: 1, Name: "bot", Status: "active", MinAssurance: minAssurance}}
+	}
+	table := tokenbinding.Table{{IssuerID: 1, ClientID: "a"}: 1}
+	full := tokenbinding.Full(table)
+	full.Agents, full.AgentsSet = agent(""), true
+	require.NoError(t, c.processControlMessage(bindingsMessage(full)))
+	require.NotNil(t, services.InstalledAgents().Agent(1))
+	assert.Equal(t, tokenbinding.AgentsHash(agent("")), store.AgentsHash())
+
+	delta := tokenbinding.Delta(table, table.Hash(), table)
+	delta.Agents, delta.AgentsSet = agent("jwt"), true
+	require.NoError(t, c.processControlMessage(bindingsMessage(delta)))
+	require.NoError(t, c.processControlMessage(bindingsMessage(tokenbinding.Delta(table, table.Hash(), table))))
+	assert.EqualValues(t, "jwt", services.InstalledAgents().Agent(1).MinAssurance)
+
+	beat := func(hash string) {
+		t.Helper()
+		require.NoError(t, c.handleHeartbeatResponse(&pb.HeartbeatResponse{Acknowledged: true, TokenBindingHash: store.Hash(), AgentsHash: hash}))
+	}
+	beat(tokenbinding.AgentsHash(agent("jwt")))
+	assert.Empty(t, stream.tableRequests(), "the same list: no request")
+	beat(tokenbinding.AgentsHash(agent("delegated")))
+	assert.Len(t, stream.tableRequests(), 1, "another list: the full table is asked for")
+
+	require.NoError(t, c.processControlMessage(bindingsMessage(tokenbinding.Full(table))))
+	assert.Empty(t, store.AgentsHash(), "an older control plane: dropped")
+	beat("")
 	assert.Len(t, stream.tableRequests(), 1, "no hash: nothing asked")
 }
 

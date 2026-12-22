@@ -783,6 +783,7 @@ func storeApps(tx *gorm.DB, apps []*pb.AppConfig) error {
 	if len(apps) == 0 {
 		return nil
 	}
+	noteSentAgents(apps...)
 	prints := make(map[uint32]string, len(apps))
 	ids := make([]uint32, 0, len(apps))
 	for _, app := range apps {
@@ -860,7 +861,7 @@ func storeApps(tx *gorm.DB, apps []*pb.AppConfig) error {
 		fps = append(fps, database.SyncedAppFingerprint{AppID: uint(app.Id), Fingerprint: prints[app.Id], AppUpdatedAt: now})
 	}
 	if len(changed) == 0 {
-		return nil
+		return storeAgentFlagsOf(tx, apps)
 	}
 	for i := 0; i < len(rows); i += appBatch {
 		if err := tx.Table("apps").Clauses(clause.OnConflict{
@@ -882,10 +883,29 @@ func storeApps(tx *gorm.DB, apps []*pb.AppConfig) error {
 			return fmt.Errorf("store app_llms: %w", err)
 		}
 	}
+	if err := storeAgentFlagsOf(tx, apps); err != nil {
+		return err
+	}
 	return tx.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "app_id"}},
 		DoUpdates: clause.AssignmentColumns([]string{"fingerprint", "app_updated_at"}),
 	}).CreateInBatches(fps, credentialBatch).Error
+}
+
+// storeAgentFlagsOf marks the stored Apps the control plane says are agents,
+// unchanged Apps included (only a flag that differs is written): an edge
+// that had no such column stored the App, and its fingerprint, without it.
+func storeAgentFlagsOf(tx *gorm.DB, apps []*pb.AppConfig) error {
+	var agents []uint32
+	for _, app := range apps {
+		if app.Agent != nil {
+			agents = append(agents, app.Id)
+		}
+	}
+	if err := setAgentAppFlags(tx, agents, true); err != nil {
+		return fmt.Errorf("store which apps are agents: %w", err)
+	}
+	return nil
 }
 
 // appBatch is how many Apps one statement of storeApps carries (16 columns

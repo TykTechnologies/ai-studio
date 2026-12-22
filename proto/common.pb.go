@@ -937,8 +937,15 @@ type AppConfig struct {
 	// its project is archived (project_archived), as the hub does; other
 	// Apps pinned to an archived project keep working.
 	ManagedByProject bool `protobuf:"varint,31,opt,name=managed_by_project,json=managedByProject,proto3" json:"managed_by_project,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// The App's agent registry entry, when it is an agent App: set where the
+	// control plane sends one App on demand (a token client's or key's
+	// resolution, the credential sync), so an edge that gets an agent before
+	// TokenBindingTable.agents lists it enforces its min_assurance and status
+	// from the first request. Unset in the snapshot, whose agent_apps lists
+	// them. An older control plane never sets it.
+	Agent         *AgentAppConfig `protobuf:"bytes,32,opt,name=agent,proto3" json:"agent,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AppConfig) Reset() {
@@ -1186,6 +1193,13 @@ func (x *AppConfig) GetManagedByProject() bool {
 		return x.ManagedByProject
 	}
 	return false
+}
+
+func (x *AppConfig) GetAgent() *AgentAppConfig {
+	if x != nil {
+		return x.Agent
+	}
+	return nil
 }
 
 // TokenConfig represents an API token configuration
@@ -3180,7 +3194,14 @@ type ConfigurationSnapshot struct {
 	// one: its AGENT_TRACING_EXPORT_USER_ID_MODE, and in hashed mode the key
 	// of its pseudonyms. Absent (a Community Edition hub, mode off, or an
 	// older hub): edges send no user.id. Edges released before it ignore it.
-	SpanUserId    *SpanUserIDPolicy `protobuf:"bytes,27,opt,name=span_user_id,json=spanUserId,proto3" json:"span_user_id,omitempty"`
+	SpanUserId *SpanUserIDPolicy `protobuf:"bytes,27,opt,name=span_user_id,json=spanUserId,proto3" json:"span_user_id,omitempty"`
+	// read_at: the database's clock before the control plane read any of
+	// this. An edge compares it with TokenBindingTable.read_at to tell which
+	// has the newer agents; snapshot_time is the clock of the replica that
+	// took the snapshot, for Apps' creation times. Excluded from the
+	// checksum. Unset when the clock could not be read, and by older control
+	// planes.
+	ReadAt        *timestamppb.Timestamp `protobuf:"bytes,29,opt,name=read_at,json=readAt,proto3" json:"read_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3400,6 +3421,13 @@ func (x *ConfigurationSnapshot) GetAgentApps() []*AgentAppConfig {
 func (x *ConfigurationSnapshot) GetSpanUserId() *SpanUserIDPolicy {
 	if x != nil {
 		return x.SpanUserId
+	}
+	return nil
+}
+
+func (x *ConfigurationSnapshot) GetReadAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ReadAt
 	}
 	return nil
 }
@@ -4913,7 +4941,7 @@ const file_proto_common_proto_rawDesc = "" +
 	"\abackend\x18\x02 \x01(\tR\abackend\x12.\n" +
 	"\x13redis_url_encrypted\x18\x03 \x01(\tR\x11redisUrlEncrypted\x128\n" +
 	"\x18redis_password_encrypted\x18\x04 \x01(\tR\x16redisPasswordEncrypted\x12\x1b\n" +
-	"\tfail_open\x18\x05 \x01(\bR\bfailOpen\"\xa8\t\n" +
+	"\tfail_open\x18\x05 \x01(\bR\bfailOpen\"\xdc\t\n" +
 	"\tAppConfig\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
@@ -4951,7 +4979,8 @@ const file_proto_common_proto_rawDesc = "" +
 	"project_id\x18\x1c \x01(\rR\tprojectId\x12!\n" +
 	"\fproject_code\x18\x1d \x01(\tR\vprojectCode\x12)\n" +
 	"\x10project_archived\x18\x1e \x01(\bR\x0fprojectArchived\x12,\n" +
-	"\x12managed_by_project\x18\x1f \x01(\bR\x10managedByProject\"\xe8\x02\n" +
+	"\x12managed_by_project\x18\x1f \x01(\bR\x10managedByProject\x122\n" +
+	"\x05agent\x18  \x01(\v2\x1c.microgateway.AgentAppConfigR\x05agent\"\xe8\x02\n" +
 	"\vTokenConfig\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\x12\x12\n" +
@@ -5186,7 +5215,7 @@ const file_proto_common_proto_rawDesc = "" +
 	"\n" +
 	"project_id\x18\x02 \x01(\rR\tprojectId\x12\x1b\n" +
 	"\tpolicy_id\x18\x03 \x01(\tR\bpolicyId\x12%\n" +
-	"\x0epolicy_version\x18\x04 \x01(\tR\rpolicyVersion\"\xfc\r\n" +
+	"\x0epolicy_version\x18\x04 \x01(\tR\rpolicyVersion\"\xb1\x0e\n" +
 	"\x15ConfigurationSnapshot\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12+\n" +
 	"\x04llms\x18\x02 \x03(\v2\x17.microgateway.LLMConfigR\x04llms\x12+\n" +
@@ -5217,7 +5246,8 @@ const file_proto_common_proto_rawDesc = "" +
 	"\n" +
 	"agent_apps\x18\x1a \x03(\v2\x1c.microgateway.AgentAppConfigR\tagentApps\x12@\n" +
 	"\fspan_user_id\x18\x1b \x01(\v2\x1e.microgateway.SpanUserIDPolicyR\n" +
-	"spanUserId\"\xd5\x01\n" +
+	"spanUserId\x123\n" +
+	"\aread_at\x18\x1d \x01(\v2\x1a.google.protobuf.TimestampR\x06readAt\"\xd5\x01\n" +
 	"\x0eAgentAppConfig\x12\x15\n" +
 	"\x06app_id\x18\x01 \x01(\rR\x05appId\x12\x1d\n" +
 	"\n" +
@@ -5457,78 +5487,80 @@ var file_proto_common_proto_depIdxs = []int32{
 	47, // 8: microgateway.AppConfig.created_at:type_name -> google.protobuf.Timestamp
 	47, // 9: microgateway.AppConfig.updated_at:type_name -> google.protobuf.Timestamp
 	38, // 10: microgateway.AppConfig.plugin_resources:type_name -> microgateway.PluginResourceAssociation
-	47, // 11: microgateway.TokenConfig.created_at:type_name -> google.protobuf.Timestamp
-	47, // 12: microgateway.TokenConfig.updated_at:type_name -> google.protobuf.Timestamp
-	47, // 13: microgateway.ModelPriceConfig.created_at:type_name -> google.protobuf.Timestamp
-	47, // 14: microgateway.ModelPriceConfig.updated_at:type_name -> google.protobuf.Timestamp
-	47, // 15: microgateway.FilterConfig.created_at:type_name -> google.protobuf.Timestamp
-	47, // 16: microgateway.FilterConfig.updated_at:type_name -> google.protobuf.Timestamp
-	47, // 17: microgateway.PluginConfig.created_at:type_name -> google.protobuf.Timestamp
-	47, // 18: microgateway.PluginConfig.updated_at:type_name -> google.protobuf.Timestamp
-	42, // 19: microgateway.PluginConfig.config_secrets_encrypted:type_name -> microgateway.PluginConfig.ConfigSecretsEncryptedEntry
-	28, // 20: microgateway.PluginConfig.token_auth:type_name -> microgateway.EndpointTokenAuthConfig
-	14, // 21: microgateway.ModelRouterConfig.pools:type_name -> microgateway.ModelPoolConfig
-	47, // 22: microgateway.ModelRouterConfig.created_at:type_name -> google.protobuf.Timestamp
-	47, // 23: microgateway.ModelRouterConfig.updated_at:type_name -> google.protobuf.Timestamp
-	28, // 24: microgateway.ModelRouterConfig.token_auth:type_name -> microgateway.EndpointTokenAuthConfig
-	47, // 25: microgateway.SemanticRouterConfig.created_at:type_name -> google.protobuf.Timestamp
-	47, // 26: microgateway.SemanticRouterConfig.updated_at:type_name -> google.protobuf.Timestamp
-	28, // 27: microgateway.SemanticRouterConfig.token_auth:type_name -> microgateway.EndpointTokenAuthConfig
-	15, // 28: microgateway.ModelPoolConfig.vendors:type_name -> microgateway.PoolVendorConfig
-	16, // 29: microgateway.PoolVendorConfig.mappings:type_name -> microgateway.ModelMappingConfig
-	47, // 30: microgateway.ToolConfig.created_at:type_name -> google.protobuf.Timestamp
-	47, // 31: microgateway.ToolConfig.updated_at:type_name -> google.protobuf.Timestamp
-	28, // 32: microgateway.ToolConfig.token_auth:type_name -> microgateway.EndpointTokenAuthConfig
-	47, // 33: microgateway.DatasourceConfig.created_at:type_name -> google.protobuf.Timestamp
-	47, // 34: microgateway.DatasourceConfig.updated_at:type_name -> google.protobuf.Timestamp
-	28, // 35: microgateway.DatasourceConfig.token_auth:type_name -> microgateway.EndpointTokenAuthConfig
-	4,  // 36: microgateway.DatasourceConfig.identity_requirements:type_name -> microgateway.IdentityRequirements
-	47, // 37: microgateway.OAuthClientConfig.created_at:type_name -> google.protobuf.Timestamp
-	47, // 38: microgateway.OAuthClientConfig.updated_at:type_name -> google.protobuf.Timestamp
-	47, // 39: microgateway.AccessTokenConfig.expires_at:type_name -> google.protobuf.Timestamp
-	47, // 40: microgateway.AccessTokenConfig.created_at:type_name -> google.protobuf.Timestamp
-	47, // 41: microgateway.AccessTokenConfig.updated_at:type_name -> google.protobuf.Timestamp
-	21, // 42: microgateway.AccessTokenConfig.sign_in:type_name -> microgateway.SignInBinding
-	3,  // 43: microgateway.ConfigurationSnapshot.llms:type_name -> microgateway.LLMConfig
-	7,  // 44: microgateway.ConfigurationSnapshot.apps:type_name -> microgateway.AppConfig
-	9,  // 45: microgateway.ConfigurationSnapshot.model_prices:type_name -> microgateway.ModelPriceConfig
-	10, // 46: microgateway.ConfigurationSnapshot.filters:type_name -> microgateway.FilterConfig
-	11, // 47: microgateway.ConfigurationSnapshot.plugins:type_name -> microgateway.PluginConfig
-	47, // 48: microgateway.ConfigurationSnapshot.snapshot_time:type_name -> google.protobuf.Timestamp
-	12, // 49: microgateway.ConfigurationSnapshot.model_routers:type_name -> microgateway.ModelRouterConfig
-	17, // 50: microgateway.ConfigurationSnapshot.tools:type_name -> microgateway.ToolConfig
-	18, // 51: microgateway.ConfigurationSnapshot.datasources:type_name -> microgateway.DatasourceConfig
-	19, // 52: microgateway.ConfigurationSnapshot.oauth_clients:type_name -> microgateway.OAuthClientConfig
-	20, // 53: microgateway.ConfigurationSnapshot.access_tokens:type_name -> microgateway.AccessTokenConfig
-	13, // 54: microgateway.ConfigurationSnapshot.semantic_routers:type_name -> microgateway.SemanticRouterConfig
-	35, // 55: microgateway.ConfigurationSnapshot.agent_tracing_keys:type_name -> microgateway.AgentTracingKeys
-	33, // 56: microgateway.ConfigurationSnapshot.agent_tracing_content_policy:type_name -> microgateway.AgentTracingContentPolicy
-	31, // 57: microgateway.ConfigurationSnapshot.prompt_templates:type_name -> microgateway.PromptTemplateConfig
-	30, // 58: microgateway.ConfigurationSnapshot.guardrail_exceptions:type_name -> microgateway.GuardrailExceptionConfig
-	29, // 59: microgateway.ConfigurationSnapshot.guardrail_capabilities:type_name -> microgateway.AppGuardrailCapabilityConfig
-	6,  // 60: microgateway.ConfigurationSnapshot.rate_limit_settings:type_name -> microgateway.RateLimitSettings
-	26, // 61: microgateway.ConfigurationSnapshot.token_issuers:type_name -> microgateway.TokenIssuerConfig
-	27, // 62: microgateway.ConfigurationSnapshot.token_auth_settings:type_name -> microgateway.TokenAuthSettingsConfig
-	25, // 63: microgateway.ConfigurationSnapshot.project_settings:type_name -> microgateway.ProjectSettingsConfig
-	23, // 64: microgateway.ConfigurationSnapshot.agent_apps:type_name -> microgateway.AgentAppConfig
-	34, // 65: microgateway.ConfigurationSnapshot.span_user_id:type_name -> microgateway.SpanUserIDPolicy
-	24, // 66: microgateway.AgentAppConfig.bindings:type_name -> microgateway.AgentBindingConfig
-	43, // 67: microgateway.TokenIssuerConfig.additional_claims:type_name -> microgateway.TokenIssuerConfig.AdditionalClaimsEntry
-	44, // 68: microgateway.TokenIssuerConfig.request_headers_encrypted:type_name -> microgateway.TokenIssuerConfig.RequestHeadersEncryptedEntry
-	45, // 69: microgateway.TokenIssuerConfig.group_mapping:type_name -> microgateway.TokenIssuerConfig.GroupMappingEntry
-	32, // 70: microgateway.PromptTemplateConfig.parts:type_name -> microgateway.PromptTemplatePart
-	0,  // 71: microgateway.ConfigurationChange.change_type:type_name -> microgateway.ConfigurationChange.ChangeType
-	1,  // 72: microgateway.ConfigurationChange.entity_type:type_name -> microgateway.ConfigurationChange.EntityType
-	47, // 73: microgateway.ConfigurationChange.timestamp:type_name -> google.protobuf.Timestamp
-	2,  // 74: microgateway.HealthStatus.status:type_name -> microgateway.HealthStatus.Status
-	47, // 75: microgateway.HealthStatus.timestamp:type_name -> google.protobuf.Timestamp
-	46, // 76: microgateway.HealthStatus.metrics:type_name -> microgateway.HealthStatus.MetricsEntry
-	39, // 77: microgateway.PluginResourceAssociation.instances:type_name -> microgateway.ResourceInstanceSnapshot
-	78, // [78:78] is the sub-list for method output_type
-	78, // [78:78] is the sub-list for method input_type
-	78, // [78:78] is the sub-list for extension type_name
-	78, // [78:78] is the sub-list for extension extendee
-	0,  // [0:78] is the sub-list for field type_name
+	23, // 11: microgateway.AppConfig.agent:type_name -> microgateway.AgentAppConfig
+	47, // 12: microgateway.TokenConfig.created_at:type_name -> google.protobuf.Timestamp
+	47, // 13: microgateway.TokenConfig.updated_at:type_name -> google.protobuf.Timestamp
+	47, // 14: microgateway.ModelPriceConfig.created_at:type_name -> google.protobuf.Timestamp
+	47, // 15: microgateway.ModelPriceConfig.updated_at:type_name -> google.protobuf.Timestamp
+	47, // 16: microgateway.FilterConfig.created_at:type_name -> google.protobuf.Timestamp
+	47, // 17: microgateway.FilterConfig.updated_at:type_name -> google.protobuf.Timestamp
+	47, // 18: microgateway.PluginConfig.created_at:type_name -> google.protobuf.Timestamp
+	47, // 19: microgateway.PluginConfig.updated_at:type_name -> google.protobuf.Timestamp
+	42, // 20: microgateway.PluginConfig.config_secrets_encrypted:type_name -> microgateway.PluginConfig.ConfigSecretsEncryptedEntry
+	28, // 21: microgateway.PluginConfig.token_auth:type_name -> microgateway.EndpointTokenAuthConfig
+	14, // 22: microgateway.ModelRouterConfig.pools:type_name -> microgateway.ModelPoolConfig
+	47, // 23: microgateway.ModelRouterConfig.created_at:type_name -> google.protobuf.Timestamp
+	47, // 24: microgateway.ModelRouterConfig.updated_at:type_name -> google.protobuf.Timestamp
+	28, // 25: microgateway.ModelRouterConfig.token_auth:type_name -> microgateway.EndpointTokenAuthConfig
+	47, // 26: microgateway.SemanticRouterConfig.created_at:type_name -> google.protobuf.Timestamp
+	47, // 27: microgateway.SemanticRouterConfig.updated_at:type_name -> google.protobuf.Timestamp
+	28, // 28: microgateway.SemanticRouterConfig.token_auth:type_name -> microgateway.EndpointTokenAuthConfig
+	15, // 29: microgateway.ModelPoolConfig.vendors:type_name -> microgateway.PoolVendorConfig
+	16, // 30: microgateway.PoolVendorConfig.mappings:type_name -> microgateway.ModelMappingConfig
+	47, // 31: microgateway.ToolConfig.created_at:type_name -> google.protobuf.Timestamp
+	47, // 32: microgateway.ToolConfig.updated_at:type_name -> google.protobuf.Timestamp
+	28, // 33: microgateway.ToolConfig.token_auth:type_name -> microgateway.EndpointTokenAuthConfig
+	47, // 34: microgateway.DatasourceConfig.created_at:type_name -> google.protobuf.Timestamp
+	47, // 35: microgateway.DatasourceConfig.updated_at:type_name -> google.protobuf.Timestamp
+	28, // 36: microgateway.DatasourceConfig.token_auth:type_name -> microgateway.EndpointTokenAuthConfig
+	4,  // 37: microgateway.DatasourceConfig.identity_requirements:type_name -> microgateway.IdentityRequirements
+	47, // 38: microgateway.OAuthClientConfig.created_at:type_name -> google.protobuf.Timestamp
+	47, // 39: microgateway.OAuthClientConfig.updated_at:type_name -> google.protobuf.Timestamp
+	47, // 40: microgateway.AccessTokenConfig.expires_at:type_name -> google.protobuf.Timestamp
+	47, // 41: microgateway.AccessTokenConfig.created_at:type_name -> google.protobuf.Timestamp
+	47, // 42: microgateway.AccessTokenConfig.updated_at:type_name -> google.protobuf.Timestamp
+	21, // 43: microgateway.AccessTokenConfig.sign_in:type_name -> microgateway.SignInBinding
+	3,  // 44: microgateway.ConfigurationSnapshot.llms:type_name -> microgateway.LLMConfig
+	7,  // 45: microgateway.ConfigurationSnapshot.apps:type_name -> microgateway.AppConfig
+	9,  // 46: microgateway.ConfigurationSnapshot.model_prices:type_name -> microgateway.ModelPriceConfig
+	10, // 47: microgateway.ConfigurationSnapshot.filters:type_name -> microgateway.FilterConfig
+	11, // 48: microgateway.ConfigurationSnapshot.plugins:type_name -> microgateway.PluginConfig
+	47, // 49: microgateway.ConfigurationSnapshot.snapshot_time:type_name -> google.protobuf.Timestamp
+	12, // 50: microgateway.ConfigurationSnapshot.model_routers:type_name -> microgateway.ModelRouterConfig
+	17, // 51: microgateway.ConfigurationSnapshot.tools:type_name -> microgateway.ToolConfig
+	18, // 52: microgateway.ConfigurationSnapshot.datasources:type_name -> microgateway.DatasourceConfig
+	19, // 53: microgateway.ConfigurationSnapshot.oauth_clients:type_name -> microgateway.OAuthClientConfig
+	20, // 54: microgateway.ConfigurationSnapshot.access_tokens:type_name -> microgateway.AccessTokenConfig
+	13, // 55: microgateway.ConfigurationSnapshot.semantic_routers:type_name -> microgateway.SemanticRouterConfig
+	35, // 56: microgateway.ConfigurationSnapshot.agent_tracing_keys:type_name -> microgateway.AgentTracingKeys
+	33, // 57: microgateway.ConfigurationSnapshot.agent_tracing_content_policy:type_name -> microgateway.AgentTracingContentPolicy
+	31, // 58: microgateway.ConfigurationSnapshot.prompt_templates:type_name -> microgateway.PromptTemplateConfig
+	30, // 59: microgateway.ConfigurationSnapshot.guardrail_exceptions:type_name -> microgateway.GuardrailExceptionConfig
+	29, // 60: microgateway.ConfigurationSnapshot.guardrail_capabilities:type_name -> microgateway.AppGuardrailCapabilityConfig
+	6,  // 61: microgateway.ConfigurationSnapshot.rate_limit_settings:type_name -> microgateway.RateLimitSettings
+	26, // 62: microgateway.ConfigurationSnapshot.token_issuers:type_name -> microgateway.TokenIssuerConfig
+	27, // 63: microgateway.ConfigurationSnapshot.token_auth_settings:type_name -> microgateway.TokenAuthSettingsConfig
+	25, // 64: microgateway.ConfigurationSnapshot.project_settings:type_name -> microgateway.ProjectSettingsConfig
+	23, // 65: microgateway.ConfigurationSnapshot.agent_apps:type_name -> microgateway.AgentAppConfig
+	34, // 66: microgateway.ConfigurationSnapshot.span_user_id:type_name -> microgateway.SpanUserIDPolicy
+	47, // 67: microgateway.ConfigurationSnapshot.read_at:type_name -> google.protobuf.Timestamp
+	24, // 68: microgateway.AgentAppConfig.bindings:type_name -> microgateway.AgentBindingConfig
+	43, // 69: microgateway.TokenIssuerConfig.additional_claims:type_name -> microgateway.TokenIssuerConfig.AdditionalClaimsEntry
+	44, // 70: microgateway.TokenIssuerConfig.request_headers_encrypted:type_name -> microgateway.TokenIssuerConfig.RequestHeadersEncryptedEntry
+	45, // 71: microgateway.TokenIssuerConfig.group_mapping:type_name -> microgateway.TokenIssuerConfig.GroupMappingEntry
+	32, // 72: microgateway.PromptTemplateConfig.parts:type_name -> microgateway.PromptTemplatePart
+	0,  // 73: microgateway.ConfigurationChange.change_type:type_name -> microgateway.ConfigurationChange.ChangeType
+	1,  // 74: microgateway.ConfigurationChange.entity_type:type_name -> microgateway.ConfigurationChange.EntityType
+	47, // 75: microgateway.ConfigurationChange.timestamp:type_name -> google.protobuf.Timestamp
+	2,  // 76: microgateway.HealthStatus.status:type_name -> microgateway.HealthStatus.Status
+	47, // 77: microgateway.HealthStatus.timestamp:type_name -> google.protobuf.Timestamp
+	46, // 78: microgateway.HealthStatus.metrics:type_name -> microgateway.HealthStatus.MetricsEntry
+	39, // 79: microgateway.PluginResourceAssociation.instances:type_name -> microgateway.ResourceInstanceSnapshot
+	80, // [80:80] is the sub-list for method output_type
+	80, // [80:80] is the sub-list for method input_type
+	80, // [80:80] is the sub-list for extension type_name
+	80, // [80:80] is the sub-list for extension extendee
+	0,  // [0:80] is the sub-list for field type_name
 }
 
 func init() { file_proto_common_proto_init() }

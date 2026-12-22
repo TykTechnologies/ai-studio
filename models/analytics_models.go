@@ -17,5 +17,7 @@ func AnalyticsModels() []interface{} {
 		// Which edge analytics batches were stored, written with their
 		// records so one sent again is not stored twice.
 		&EdgeAnalyticsBatch{},
+		// The sessions of the records above, extended as they are written.
+		&WorkUnit{},
 	}, AgentTraceModels()...)
 }

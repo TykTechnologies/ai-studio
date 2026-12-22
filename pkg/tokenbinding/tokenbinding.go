@@ -174,6 +174,28 @@ func AgentStatusHash(ids []uint32) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// AgentsHash is the hash of a namespace's agent Apps
+// (HeartbeatResponse.agents_hash), in the order the control plane sends
+// them (by App id, each App's bindings sorted), which the edge keeps. It is
+// never empty: an edge that holds none has "", which differs from every
+// hash.
+func AgentsHash(agents []*pb.AgentAppConfig) string {
+	h := sha256.New()
+	h.Write([]byte("agent-apps\n"))
+	for _, a := range agents {
+		if a == nil {
+			continue
+		}
+		fmt.Fprintf(h, "%d %q %q %q %q\n", a.AppId, a.Name, a.AgentType, a.Status, a.MinAssurance)
+		for _, b := range a.Bindings {
+			if b != nil {
+				fmt.Fprintf(h, " %q %d %q %q\n", b.Kind, b.IssuerId, b.TenantId, b.Value)
+			}
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
 // UserLinks sorts a namespace's token user links
 // (TokenBindingTable.user_links, TAS-84 znqr.27) by issuer and subject,
 // dropping nil entries and repeats of an issuer's subject (the first

@@ -4,7 +4,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -167,4 +169,176 @@ func TestParseNeverQuotesURLCredentials(t *testing.T) {
 	_, err := Parse([]byte(`{"schema_version":1,"telemetry":{"enabled":true,"endpoint":"https://u:hunter2@otel.example.com"}}`))
 	require.ErrorContains(t, err, "must not contain credentials")
 	assert.NotContains(t, err.Error(), "hunter2")
+}
+
+// allocated parses doc, which must be refused, and returns the bytes that
+// took. It stands for the work done, which time on a busy machine does not.
+func allocated(t *testing.T, name string, doc []byte) (uint64, *ValidationError) {
+	t.Helper()
+	require.LessOrEqual(t, len(doc), MaxSize, name)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := Parse(doc)
+	runtime.ReadMemStats(&after)
+	var invalid *ValidationError
+	require.ErrorAs(t, err, &invalid, name)
+	return after.TotalAlloc - before.TotalAlloc, invalid
+}
+
+// items is a policy with item n times where format has its %s.
+func items(format, item string, n int) []byte {
+	return fmt.Appendf(nil, format, strings.TrimSuffix(strings.Repeat(item+",", n), ","))
+}
+
+const denyRules = `{"schema_version":1,"permissions":{"deny":[%s]}}`
+
+// Within the limits, refusing a document takes work in proportion to its
+// size, and the error stays short.
+func TestParse_RefusingIsLinear(t *testing.T) {
+	for name, c := range map[string]struct{ format, item string }{
+		"one rule repeated":   {denyRules, `"shell:a"`},
+		"one model repeated":  {`{"schema_version":1,"models":{"allow":[%s]}}`, `"a"`},
+		"one host repeated":   {`{"schema_version":1,"sandbox":{"mode":"off","network":{"deny":[%s]}}}`, `"a.b"`},
+		"wrong type":          {denyRules, `1`},
+		"empty hooks":         {`{"schema_version":1,"hooks":{"commands":[%s]}}`, `{}`},
+		"one server repeated": {`{"schema_version":1,"mcp":{"required":[%s]}}`, `{"name":"a","url":"https://a"}`},
+	} {
+		work := func(n int) uint64 {
+			w, invalid := allocated(t, name, items(c.format, c.item, n))
+			assert.Len(t, invalid.Problems, maxProblems+1, name)
+			assert.Regexp(t, `^and \d+ more$`, invalid.Problems[maxProblems], name)
+			return w
+		}
+		work(10 * maxProblems) // fills the library's caches
+		small, large := work(500), work(2000)
+		assert.Less(t, large, 8*small, "%s: four times the size took %d times the work", name, large/small)
+	}
+}
+
+// The largest documents of every shape are refused cheaply, and the error
+// names the limit.
+func TestParse_Limits(t *testing.T) {
+	const (
+		tooDeep   = "nested more than 16 levels"
+		tooMany   = "more than 10000 values"
+		badNumber = "whole numbers"
+		longKey   = "a key is longer than 64 bytes"
+	)
+	key := strings.Repeat("k", 19)
+	nested := func(levels int) string {
+		return strings.Repeat(`{"`+key+`":`, levels) + "1" + strings.Repeat("}", levels)
+	}
+	var wide strings.Builder // unknown sections, each an object of objects
+	for i := range 2000 {
+		fmt.Fprintf(&wide, `,"s%d":{"a":{"b":1,"c":{}},"d":{"e":{}},"f":{}}`, i)
+	}
+	// An object with n keys, itself under a key of the given length.
+	under := func(length, n int) []byte {
+		var b strings.Builder
+		for i := range n {
+			fmt.Fprintf(&b, `,"%d":1`, i)
+		}
+		return fmt.Appendf(nil, `{"%s":{%s}}`, strings.Repeat("k", length), b.String()[1:])
+	}
+	for name, tc := range map[string]struct {
+		doc  []byte
+		want string
+	}{
+		"keys under a long key": {under(150_000, 9_900), longKey},
+		"a key over the limit":  {under(maxKey+1, 1), longKey},
+		"a key at the limit":    {under(maxKey, 1), "schema_version is required"},
+		"repeated items":        {items(denyRules, `"shell:a"`, 25_000), tooMany},
+		"nested objects":        {[]byte(nested(9_990)), tooDeep},
+		"nested lists":          {[]byte(strings.Repeat("[", 9_990) + strings.Repeat("]", 9_990)), tooDeep},
+		"wide nested objects":   {[]byte(`{"schema_version":1` + wide.String() + `}`), tooMany},
+		"nested in every item":  {items(denyRules, nested(20), 400), tooDeep},
+		"empty objects":         {items(`{"schema_version":1,"hooks":{"commands":[%s]}}`, `{}`, 80_000), tooMany},
+		"numbers":               {items(denyRules, `1e999999`, 28_000), badNumber},
+		"numbers, negative":     {items(denyRules, `1e-999999`, 25_000), badNumber},
+		"one long number":       {items(denyRules, strings.Repeat("9", 200_000), 1), badNumber},
+		"a number that panics":  {[]byte(`{"schema_version":1e9999}`), badNumber},
+		"a fraction":            {[]byte(`{"schema_version":1.0}`), badNumber},
+		"just within the limit": {items(denyRules, `"shell:a"`, maxValues-10), "must be unique"},
+	} {
+		w, invalid := allocated(t, name, tc.doc)
+		assert.Contains(t, invalid.Problems[0], tc.want, name)
+		assert.Less(t, w, uint64(32<<20), "%s: bytes allocated", name)
+	}
+
+	// Real policies are far below the limits. This is one of 5000 rules.
+	var rules strings.Builder
+	for i := range 5000 {
+		fmt.Fprintf(&rules, `,"read:src/%d/**"`, i)
+	}
+	p, err := Parse(fmt.Appendf(nil, denyRules, rules.String()[1:]))
+	require.NoError(t, err)
+	assert.Len(t, p.Permissions.Deny, 5000)
+	assert.Empty(t, scan([]byte(full)))
+}
+
+// What Parse accepts it also accepts in canonical form, which is stored.
+func TestParse_CanonicalFormIsAccepted(t *testing.T) {
+	doc := func(rules int) []byte {
+		var b strings.Builder
+		for i := range rules {
+			fmt.Fprintf(&b, `,"r:%d"`, i)
+		}
+		return fmt.Appendf(nil, `{"schema_version":1,"headers":{},"telemetry":{"enabled":true},"models":{"allow":[%s]}}`, b.String()[1:])
+	}
+	accepted, refused := 0, 0
+	for n := maxValues - 20; n <= maxValues; n++ {
+		p, err := Parse(doc(n))
+		if err != nil {
+			want := "invalid agent policy: with its defaults filled in, the document has more than 10000 values"
+			if n+7 > maxValues {
+				want = "invalid agent policy: the document has more than 10000 values"
+			}
+			assert.EqualError(t, err, want, "%d rules", n)
+			refused++
+			continue
+		}
+		accepted++
+		content, _, err := p.Canonical()
+		require.NoError(t, err)
+		_, err = Parse(content)
+		assert.NoError(t, err, "%d rules", n)
+	}
+	assert.Positive(t, accepted)
+	assert.Positive(t, refused)
+
+	// Written without its defaults it is within MaxSize, with them it is not.
+	long := items(`{"schema_version":1,"hooks":{"commands":[%s]}}`, `{"event":"stop","command":"`+strings.Repeat("a", 4000)+`"}`, 65)
+	last := `{"event":"stop","command":"` + strings.Repeat("a", MaxSize-len(long)-len(`,{"event":"stop","command":""}`)) + `"}`
+	long = append(long[:len(long)-3], ","+last+"]}}"...)
+	require.Len(t, long, MaxSize)
+	_, err := Parse(long)
+	assert.ErrorContains(t, err, "with its defaults filled in")
+}
+
+// Each limit holds exactly where it says.
+func TestScan_AtTheLimits(t *testing.T) {
+	lists := func(n int) string { return strings.Repeat("[", n) + strings.Repeat("]", n) }
+	objects := func(n int) string { return strings.Repeat(`{"k":`, n) + "1" + strings.Repeat("}", n) }
+	digits := func(n int) string { return strings.Repeat("9", n) }
+	for name, tc := range map[string]struct {
+		in      func(int) string
+		limit   int
+		problem string
+	}{
+		"lists":            {in: lists, limit: maxDepth, problem: "nested more than 16 levels"},
+		"objects":          {in: objects, limit: maxDepth, problem: "nested more than 16 levels"},
+		"digits":           {in: digits, limit: 18, problem: "at most 18 digits"},
+		"negative numbers": {in: func(n int) string { return "-" + digits(n) }, limit: 18, problem: "at most 18 digits"},
+		"values":           {in: func(n int) string { return "[1" + strings.Repeat(",1", n-2) + "]" }, limit: maxValues, problem: "more than 10000 values"},
+	} {
+		assert.Empty(t, scan([]byte(tc.in(tc.limit))), name)
+		assert.Contains(t, scan([]byte(tc.in(tc.limit+1))), tc.problem, name)
+	}
+}
+
+// scan lets nothing pass that it could not read to the end.
+func TestScan_InvalidJSON(t *testing.T) {
+	for _, doc := range []string{"", " ", "{", `{"a"`, `{"a":`, `{"a":1`, `{"a":1,`, `{"a":1,}`, `{"a" 1}`, "[1", "[1,", "[1 2]", "]", "1 2", "{} {}", "{}x", `{1:2}`, "nope"} {
+		assert.Equal(t, notJSON, scan([]byte(doc)), "%q", doc)
+	}
 }

@@ -205,3 +205,45 @@ func TestApply(t *testing.T) {
 	Apply(id, nil, nil)
 	assert.Equal(t, "15", id.AgentID)
 }
+
+// .299: an App known to be an agent whose entry is missing is neither
+// resolved nor passed as an ordinary App; a refusal of the request's actor
+// comes first, and an App nobody calls an agent is served as before.
+func TestNewKnowing_Unresolved(t *testing.T) {
+	r := NewKnowing([]*pb.AgentAppConfig{
+		{AppId: 10, Status: models.AgentStatusActive},
+		{AppId: 13, Status: models.AgentStatusSuspended, Bindings: []*pb.AgentBindingConfig{binding(models.AppBindingSPIFFE, 0, "", "spiffe://x/off")}},
+		{AppId: 14, Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{binding(models.AppBindingSPIFFE, 0, "", "spiffe://x/on")}},
+	}, map[uint32]bool{10: true, 20: true})
+
+	assert.True(t, r.IsAgent(10))
+	assert.False(t, r.Unresolved(10), "it has an entry")
+	assert.True(t, r.IsAgent(20))
+	assert.True(t, r.Unresolved(20))
+	assert.False(t, r.IsAgent(99))
+
+	resolve := func(app uint, actor string) (*Agent, error) {
+		id := &authidentity.IdentityContext{AppID: app, CredentialType: authidentity.CredentialSVIDJWT}
+		if actor != "" {
+			id.Actor = verified(actor)
+		}
+		return r.Resolve(Request{Identity: id})
+	}
+	agent, err := resolve(20, "")
+	assert.Nil(t, agent)
+	assert.ErrorIs(t, err, ErrUnresolved)
+	_, err = resolve(20, "spiffe://x/on")
+	assert.ErrorIs(t, err, ErrUnresolved, "a resolved actor does not stand in for the App's own entry")
+	_, err = resolve(20, "spiffe://x/off")
+	assert.Equal(t, authidentity.ErrAgentSuspended, code(err), "a suspended actor is refused as such")
+	agent, err = resolve(10, "")
+	require.NoError(t, err)
+	assert.EqualValues(t, 10, agent.AppID)
+	agent, err = resolve(99, "")
+	assert.NoError(t, err)
+	assert.Nil(t, agent)
+
+	var none *Registry
+	assert.False(t, none.IsAgent(20))
+	assert.False(t, none.Unresolved(20))
+}

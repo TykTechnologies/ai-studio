@@ -162,8 +162,8 @@ type AccessRow struct {
 	// PrivacyScore of an LLM, tool or datasource (nil for other types or an
 	// asset deleted since).
 	PrivacyScore *int `json:"privacy_score"`
-	// Members is how many active members hold it (every active member's
-	// App carries the project's assets).
+	// Members is how many active members hold it: every active member's App
+	// carries the project's assets, except one with LeftOut, which none does.
 	Members int64 `json:"members"`
 	// Since is when the asset entered the project's set as it is now.
 	Since time.Time `json:"since"`
@@ -649,6 +649,9 @@ func ReadAccess(db *gorm.DB, projectID uint) ([]AccessRow, error) {
 	out := make([]AccessRow, 0, len(sets[projectID]))
 	for _, a := range sets[projectID] {
 		row := AccessRow{Asset: a, Members: active, Since: sinceOf[Asset{Type: a.Type, ID: a.ID}].UTC()}
+		if a.LeftOut != "" {
+			row.Members = 0
+		}
 		if s, ok := scores[Asset{Type: a.Type, ID: a.ID}]; ok {
 			row.PrivacyScore = &s
 		}

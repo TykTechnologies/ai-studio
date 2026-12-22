@@ -31,6 +31,10 @@ var _ models.IPriceAdjustedResponse = tieredResponse{}
 func (t tieredResponse) ServiceTier() string      { return t.tier }
 func (t tieredResponse) PriceMultiplier() float64 { return 1 }
 
+// GetReasoningTokens passes on what the wrapped reply reports, which the
+// embedded interface hides.
+func (t tieredResponse) GetReasoningTokens() *int { return models.ReasoningTokens(t.ITokenResponse) }
+
 // withServiceTier attaches the reply's service tier to r; a reply at list
 // price is returned as is.
 func withServiceTier(r models.ITokenResponse, raw string) models.ITokenResponse {

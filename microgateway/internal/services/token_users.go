@@ -269,7 +269,7 @@ func (a *TokenAuthenticator) agentApp(appID uint32) bool {
 	if a.bindings != nil && a.bindings.AgentApp(appID) {
 		return true
 	}
-	return InstalledAgents().Agent(uint(appID)) != nil
+	return InstalledAgents().IsAgent(uint(appID))
 }
 
 // bound serves a token whose client is bound to appID. When that App is

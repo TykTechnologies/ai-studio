@@ -12,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/audit"
 	"github.com/gin-gonic/gin"
 )
 
@@ -88,7 +89,7 @@ func respondPolicyPackError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, services.ErrPolicyPackNotFound), errors.Is(err, services.ErrPolicyPackVersionNotFound), errors.Is(err, services.ErrPolicyAssignmentNotFound):
 		jsonError(c, http.StatusNotFound, "Not Found", err.Error())
-	case errors.Is(err, services.ErrPolicyPackExists), errors.Is(err, services.ErrPolicyPackAssigned), errors.Is(err, services.ErrPolicyAssignmentConflict):
+	case errors.Is(err, services.ErrPolicyPackExists), errors.Is(err, services.ErrPolicyPackIDUsed), errors.Is(err, services.ErrPolicyPackAssigned), errors.Is(err, services.ErrPolicyAssignmentConflict):
 		jsonError(c, http.StatusConflict, "Conflict", err.Error())
 	case errors.As(err, &input):
 		jsonError(c, http.StatusBadRequest, "Bad Request", input.Msg)
@@ -156,7 +157,7 @@ func (a *API) getPolicyPack(c *gin.Context) {
 }
 
 // @Summary Create a policy pack
-// @Description The pack has no version yet; publish one before assigning it. The id cannot be changed.
+// @Description The pack has no version yet; publish one before assigning it. The id cannot be changed, and that of a deleted pack that had versions cannot be used again.
 // @Tags policy-packs
 // @Accept json
 // @Produce json
@@ -205,7 +206,7 @@ func (a *API) updatePolicyPack(c *gin.Context) {
 }
 
 // @Summary Delete a policy pack
-// @Description With all its versions. Refused while it is assigned.
+// @Description Refused while it is assigned. If it had versions, its id cannot be used again.
 // @Tags policy-packs
 // @Param id path string true "Pack ID"
 // @Success 204
@@ -360,6 +361,7 @@ func (a *API) listPolicyAssignments(c *gin.Context) {
 // @Param input body PolicyAssignmentInput true "Assignment"
 // @Success 200 {object} map[string]models.AgentPolicyAssignment
 // @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse
 // @Failure 409 {object} ErrorResponse
 // @Router /policy-assignments [put]
 // @Security BearerAuth
@@ -368,12 +370,26 @@ func (a *API) assignPolicyPack(c *gin.Context) {
 	if !bindPolicyInput(c, &in) {
 		return
 	}
-	out, err := a.policyPacks().Assign(in.AgentType, in.ProjectID, in.PackID)
+	change, err := a.policyPacks().Replace(in.AgentType, in.ProjectID, in.PackID, nil)
 	if err != nil {
 		respondPolicyPackError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": out})
+	reportPolicyChange(c, change)
+	c.JSON(http.StatusOK, gin.H{"data": change.New})
+}
+
+// reportPolicyChange puts a changed assignment on the audit record. Only the
+// transaction that changed it knows which pack was in force before.
+func reportPolicyChange(c *gin.Context, change services.PolicyAssignmentChange) {
+	var out audit.Change
+	if change.Old != nil {
+		out.ID, out.Old = strconv.FormatUint(uint64(change.Old.ID), 10), change.Old
+	}
+	if change.New != nil {
+		out.ID, out.New = strconv.FormatUint(uint64(change.New.ID), 10), change.New
+	}
+	audit.ReportChange(c, out)
 }
 
 // @Summary Remove a policy pack assignment

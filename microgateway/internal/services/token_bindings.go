@@ -3,6 +3,7 @@ package services
 import (
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
@@ -66,6 +67,14 @@ func NewTokenBindingStore(db *gorm.DB) (*TokenBindingStore, error) {
 	if err != nil {
 		return nil, err
 	}
+	known, err := loadAgentFlags(db)
+	if err != nil {
+		return nil, fmt.Errorf("load the agent Apps: %w", err)
+	}
+	for id := range agents {
+		known = append(known, id)
+	}
+	noteKnownAgents(true, known...)
 	return &TokenBindingStore{db: db, table: t, hash: t.Hash(), users: users, agentApps: agents}, nil
 }
 
@@ -86,6 +95,7 @@ func (s *TokenBindingStore) noteAgentApp(appID uint32) {
 		s.resolvedAgents = map[uint32]bool{}
 	}
 	s.resolvedAgents[appID] = true
+	noteKnownAgents(false, appID)
 }
 
 // Hash is the hash of the table held.
@@ -105,9 +115,28 @@ func (s *TokenBindingStore) Version() uint64 {
 // ApplyAgentStatus holds the suspended agent Apps sent with a table
 // (grpc.AgentStatusSink, TAS-124): the edge's agent registry, which is
 // process-wide (InstallAgentStatus).
-func (s *TokenBindingStore) ApplyAgentStatus(set bool, suspended []uint32) {
-	InstallAgentStatus(set, suspended)
+func (s *TokenBindingStore) ApplyAgentStatus(set bool, suspended []uint32, readAt time.Time) {
+	InstallAgentStatus(set, suspended, readAt)
 }
+
+// ApplyAgents holds the agent Apps sent with a table (grpc.AgentsSink), and
+// stores which Apps are agents (not the entries, agentState). They are used
+// even when that cannot be stored, and the error returned.
+func (s *TokenBindingStore) ApplyAgents(set bool, agents []*pb.AgentAppConfig, readAt time.Time) error {
+	installPushedAgents(set, agents, readAt)
+	if !set {
+		return nil
+	}
+	s.applyMu.Lock()
+	defer s.applyMu.Unlock()
+	if err := database.NoteWrite(database.WriteConfiguration, storeAgentAppFlags(s.db)); err != nil {
+		return fmt.Errorf("store which Apps are agents: %w", err)
+	}
+	return nil
+}
+
+// AgentsHash is the hash of the agent Apps held.
+func (s *TokenBindingStore) AgentsHash() string { return AgentsHash() }
 
 // AgentStatusHash is the hash of the suspended agent Apps held.
 func (s *TokenBindingStore) AgentStatusHash() string { return AgentStatusHash() }
@@ -160,6 +189,7 @@ func (s *TokenBindingStore) Apply(msg *pb.TokenBindingTable) error {
 				demoted = append(demoted, id)
 			}
 		}
+		noteKnownAgents(false, msg.AgentApps...)
 		s.agentApps = listed
 		// A resolved client's App is the hub's to say once a binding to
 		// it is in the table: the list decides from then on, so a demoted
