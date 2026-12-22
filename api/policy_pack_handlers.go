@@ -88,7 +88,7 @@ func respondPolicyPackError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, services.ErrPolicyPackNotFound), errors.Is(err, services.ErrPolicyPackVersionNotFound), errors.Is(err, services.ErrPolicyAssignmentNotFound):
 		jsonError(c, http.StatusNotFound, "Not Found", err.Error())
-	case errors.Is(err, services.ErrPolicyPackExists), errors.Is(err, services.ErrPolicyPackAssigned), errors.Is(err, services.ErrPolicyAssignmentConflict):
+	case errors.Is(err, services.ErrPolicyPackExists), errors.Is(err, services.ErrPolicyPackIDUsed), errors.Is(err, services.ErrPolicyPackAssigned), errors.Is(err, services.ErrPolicyAssignmentConflict):
 		jsonError(c, http.StatusConflict, "Conflict", err.Error())
 	case errors.As(err, &input):
 		jsonError(c, http.StatusBadRequest, "Bad Request", input.Msg)
@@ -156,7 +156,7 @@ func (a *API) getPolicyPack(c *gin.Context) {
 }
 
 // @Summary Create a policy pack
-// @Description The pack has no version yet; publish one before assigning it. The id cannot be changed.
+// @Description The pack has no version yet; publish one before assigning it. The id cannot be changed, and that of a deleted pack that had versions cannot be used again.
 // @Tags policy-packs
 // @Accept json
 // @Produce json
@@ -205,7 +205,7 @@ func (a *API) updatePolicyPack(c *gin.Context) {
 }
 
 // @Summary Delete a policy pack
-// @Description With all its versions. Refused while it is assigned.
+// @Description Refused while it is assigned. If it had versions, its id cannot be used again.
 // @Tags policy-packs
 // @Param id path string true "Pack ID"
 // @Success 204

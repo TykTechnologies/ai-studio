@@ -156,8 +156,8 @@ func TestPolicyPackAPI_Permissions(t *testing.T) {
 		assert.NotEqual(t, http.StatusForbidden, status(f.admin), "%s %s as the administrator", r.method, r.path)
 		// Custom roles grant only in Enterprise.
 		for has, u := range users {
-			allowed := config.IsEnterprise() && (r.needs == "read" || r.needs == has ||
-				r.needs == "assign" && string(policyAssignPermission) == "policy-packs:"+has)
+			// No role may assign, only full administrators.
+			allowed := config.IsEnterprise() && (r.needs == "read" || r.needs == has)
 			assert.Equal(t, allowed, status(u) != http.StatusForbidden, "%s %s as %s", r.method, r.path, u.Name)
 		}
 	}

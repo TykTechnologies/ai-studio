@@ -35,6 +35,7 @@ var (
 	ErrPolicyPackNotFound        = errors.New("policy pack not found")
 	ErrPolicyPackVersionNotFound = errors.New("policy pack version not found")
 	ErrPolicyPackExists          = errors.New("a policy pack with this id already exists")
+	ErrPolicyPackIDUsed          = errors.New("a deleted policy pack had this id, and records may still name it; use another id")
 	ErrPolicyPackAssigned        = errors.New("the policy pack is still assigned; remove its assignments first")
 	ErrPolicyAssignmentConflict  = errors.New("someone else assigned a policy pack there at the same time; try again")
 	ErrPolicyAssignmentNotFound  = errors.New("policy pack assignment not found")
@@ -120,7 +121,8 @@ func checkPolicyPackText(name, description string) (string, string, error) {
 }
 
 // Create adds a pack without a version. It can be assigned once a version
-// is published.
+// is published. The id of a deleted pack that had versions is refused, because
+// tokens and usage records still name it.
 func (s *PolicyPackService) Create(id, name, description string) (*models.PolicyPack, error) {
 	if !policyPackIDPattern.MatchString(id) {
 		return nil, policyPackInvalid("id must be 1 to 128 lowercase letters, digits, '.', '_' or '-', starting and ending with a letter or digit")
@@ -130,10 +132,23 @@ func (s *PolicyPackService) Create(id, name, description string) (*models.Policy
 		return nil, err
 	}
 	p := &models.PolicyPack{ID: id, Name: name, Description: description}
-	if err := s.db.Create(p).Error; err != nil {
-		if models.IsUniqueViolation(err) {
-			return nil, ErrPolicyPackExists
+	err = s.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(p).Error; err != nil {
+			if models.IsUniqueViolation(err) {
+				return ErrPolicyPackExists
+			}
+			return err
 		}
+		var n int64
+		if err := tx.Model(&models.PolicyPackVersion{}).Where("pack_id = ?", id).Count(&n).Error; err != nil {
+			return err
+		}
+		if n > 0 {
+			return ErrPolicyPackIDUsed
+		}
+		return nil
+	})
+	if err != nil {
 		return nil, err
 	}
 	return p, nil
@@ -153,8 +168,9 @@ func (s *PolicyPackService) Update(id, name, description string) (*models.Policy
 	return s.Get(id)
 }
 
-// Delete removes a pack and its versions. An assigned pack is refused, so
-// that no assignment ever names a pack that is gone.
+// Delete removes a pack. Its versions stay in the database, which reserves
+// the id (Create). An assigned pack is refused, so that no assignment ever
+// names a pack that is gone.
 func (s *PolicyPackService) Delete(id string) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		if _, err := lockPolicyPack(tx, id); err != nil {
@@ -166,9 +182,6 @@ func (s *PolicyPackService) Delete(id string) error {
 		}
 		if n > 0 {
 			return ErrPolicyPackAssigned
-		}
-		if err := tx.Where("pack_id = ?", id).Delete(&models.PolicyPackVersion{}).Error; err != nil {
-			return err
 		}
 		return tx.Where("id = ?", id).Delete(&models.PolicyPack{}).Error
 	})
@@ -185,6 +198,9 @@ func (s *PolicyPackService) Versions(id string) ([]models.PolicyPackVersion, err
 
 // Version returns one version of a pack.
 func (s *PolicyPackService) Version(id, version string) (*models.PolicyPackVersion, error) {
+	if _, err := s.Get(id); err != nil {
+		return nil, err
+	}
 	return getPolicyPackVersion(s.db, id, version)
 }
 
@@ -212,8 +228,8 @@ func (s *PolicyPackService) Publish(id string, doc []byte, publishedBy uint) (*m
 		if _, err := lockPolicyPack(tx, id); err != nil {
 			return err
 		}
-		// Versions are only ever deleted with their pack, so the count
-		// is the last number given out.
+		// Versions are never deleted, so the count is the last number given
+		// out.
 		var n int64
 		if err := tx.Model(&models.PolicyPackVersion{}).Where("pack_id = ?", id).Count(&n).Error; err != nil {
 			return err
@@ -293,6 +309,12 @@ func policyTarget(db *gorm.DB, agentType string, projectID *uint) *gorm.DB {
 // of a project (agentType ""), or of agentType in a project, replacing the
 // pack assigned there.
 func (s *PolicyPackService) Assign(agentType string, projectID *uint, packID string) (*models.AgentPolicyAssignment, error) {
+	return s.assign(agentType, projectID, packID, nil)
+}
+
+// assign is Assign. If version is set, the pack's current version must be
+// that one.
+func (s *PolicyPackService) assign(agentType string, projectID *uint, packID string, version *string) (*models.AgentPolicyAssignment, error) {
 	if agentType == "" && projectID == nil {
 		return nil, policyPackInvalid("%v", models.ErrAgentPolicyAssignmentTarget)
 	}
@@ -321,11 +343,19 @@ func (s *PolicyPackService) Assign(agentType string, projectID *uint, packID str
 		if err != nil {
 			return err
 		}
+		if version != nil && pack.CurrentVersion != *version {
+			return policyPackInvalid("version %q is not the current version of policy pack %q; publish it or roll back to it first", *version, packID)
+		}
 		if pack.CurrentVersion == "" {
 			return policyPackInvalid("policy pack %q has no published version", packID)
 		}
 		v, err := getPolicyPackVersion(tx, packID, pack.CurrentVersion)
 		if err != nil {
+			return err
+		}
+		// Where a version with locks is in force it stays so after a downgrade
+		// to Community, but it cannot be put in force anywhere else.
+		if _, _, err := ValidatePolicy([]byte(v.Content)); err != nil {
 			return err
 		}
 		var a models.AgentPolicyAssignment

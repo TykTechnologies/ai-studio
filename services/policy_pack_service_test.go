@@ -2,6 +2,7 @@ package services
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -106,8 +107,19 @@ func TestPolicyPackLifecycle_Postgres(t *testing.T) {
 		require.NoError(t, s.Unassign(ids[2]))
 		require.NoError(t, s.Delete("eng"))
 		_, err = s.Version("eng", "1")
-		assert.ErrorIs(t, err, ErrPolicyPackVersionNotFound)
+		assert.ErrorIs(t, err, ErrPolicyPackNotFound)
 		assert.ErrorIs(t, s.Delete("eng"), ErrPolicyPackNotFound)
+
+		// Tokens and usage records may name eng@1, so it stays what it was.
+		_, err = s.Create("eng", "Other", "")
+		assert.ErrorIs(t, err, ErrPolicyPackIDUsed)
+		_, err = s.Get("eng")
+		assert.ErrorIs(t, err, ErrPolicyPackNotFound, "nothing was created")
+		_, err = s.Create("draft", "Draft", "")
+		require.NoError(t, err)
+		require.NoError(t, s.Delete("draft"))
+		_, err = s.Create("draft", "Draft", "")
+		assert.NoError(t, err, "never published")
 	})
 }
 
@@ -244,6 +256,15 @@ func TestPolicyLocksAfterDowngrade(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, v.Checksum, got.Checksum, "still in force")
 
+	_, err = s.Assign(models.AgentTypeCodex, nil, "eng")
+	if config.IsEnterprise() {
+		require.NoError(t, err)
+		require.NoError(t, db.Where("agent_type = ?", models.AgentTypeCodex).Delete(&models.AgentPolicyAssignment{}).Error)
+	} else {
+		var locked *PolicyLockError
+		assert.ErrorAs(t, err, &locked, "not in force anywhere else")
+	}
+
 	assert.ErrorIs(t, s.Delete("eng"), ErrPolicyPackAssigned)
 	require.NoError(t, s.Unassign(a.ID))
 	_, err = models.ResolveAgentPolicy(db, models.AgentTypeClaudeCode, &project.ID)
@@ -300,5 +321,35 @@ func TestPolicyPackConcurrentWrites_Postgres(t *testing.T) {
 	for _, a := range as {
 		assert.Equal(t, v.Version, a.PackVersion)
 		assert.Equal(t, v.Checksum, a.Checksum)
+	}
+}
+
+// An assignment that names a version gets that one or fails, also when
+// another one is published at the same time.
+func TestSignInAssignPolicyVersion_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 30)
+	s, _ := policyFixture(t, db)
+	require.NoError(t, models.EnsureSignInClients(db))
+	_, err := s.Create("eng", "Engineering", "")
+	require.NoError(t, err)
+	_, err = s.Publish("eng", []byte(policyHaiku), 1)
+	require.NoError(t, err)
+	pgtest.WarmPool(t, db, 30)
+	for _, err := range pgtest.Concurrently(30, func(i int) error {
+		if i%2 == 0 {
+			_, err := s.Publish("eng", []byte(policyOpus), 1)
+			return err
+		}
+		a, err := NewSignInClientService(db).AssignPolicy(models.AgentTypeClaudeCode, nil, "eng", "1")
+		var refused *SignInValidationError
+		if errors.As(err, &refused) || errors.Is(err, ErrPolicyAssignmentConflict) {
+			return nil
+		}
+		if err == nil && a.PackVersion != "1" {
+			return fmt.Errorf("version %s was assigned", a.PackVersion)
+		}
+		return err
+	}) {
+		assert.NoError(t, err)
 	}
 }

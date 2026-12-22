@@ -168,18 +168,7 @@ func (s *SignInClientService) AssignPolicy(agentType string, projectID *uint, pa
 	if _, err := s.Get(agentType); err != nil {
 		return nil, err
 	}
-	packs := NewPolicyPackService(s.db)
-	pack, err := packs.Get(packID)
-	if errors.Is(err, ErrPolicyPackNotFound) {
-		return nil, signInInvalid("policy pack %q does not exist", packID)
-	}
-	if err != nil {
-		return nil, err
-	}
-	if pack.CurrentVersion != packVersion {
-		return nil, signInInvalid("version %q is not the current version of policy pack %q; publish it or roll back to it first", packVersion, packID)
-	}
-	a, err := packs.Assign(agentType, projectID, packID)
+	a, err := NewPolicyPackService(s.db).assign(agentType, projectID, packID, &packVersion)
 	var invalid *PolicyPackInputError
 	if errors.As(err, &invalid) {
 		return nil, signInInvalid("%s", invalid.Msg)
