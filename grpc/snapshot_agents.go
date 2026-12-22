@@ -54,22 +54,34 @@ func snapshotAgentApps(db *gorm.DB, apps []models.App) ([]*pb.AgentAppConfig, er
 	return out, nil
 }
 
+// edgeAgentStatus is an agent App's status as edges receive it: one switched
+// off (is_active) is sent suspended rather than left out, so that the edge
+// keeps its identity bindings and refuses it by them. Only edges are told
+// so: the stored status, which Studio shows, is unchanged.
+func edgeAgentStatus(app *models.App) string {
+	if !app.IsActive && app.AgentUsable() {
+		return models.AgentStatusSuspended
+	}
+	return app.AgentStatus
+}
+
 // agentAppConfig is an agent App's registry entry without its identity
 // bindings, nil for an App that is not an agent.
 func agentAppConfig(app *models.App) *pb.AgentAppConfig {
 	if !app.IsAgent() {
 		return nil
 	}
-	return &pb.AgentAppConfig{AppId: uint32(app.ID), Name: app.Name, AgentType: app.AgentType, Status: app.AgentStatus, MinAssurance: app.MinAssurance}
+	return &pb.AgentAppConfig{AppId: uint32(app.ID), Name: app.Name, AgentType: app.AgentType, Status: edgeAgentStatus(app), MinAssurance: app.MinAssurance}
 }
 
 // namespaceAgentApps is the agent registry of a canonical namespace, as
 // snapshotAgentApps gives it for the Apps of the snapshot, for the token
 // binding stream (TokenBindingTable.agents): the edges have it within a
-// push of the table, not at the next push of the configuration.
+// push of the table, not at the next push of the configuration. It has the
+// inactive ones too, which a snapshot leaves out (edgeAgentStatus).
 func namespaceAgentApps(db *gorm.DB, namespace string) ([]*pb.AgentAppConfig, error) {
 	var apps []models.App
-	if err := db.Select("id", "name", "kind", "agent_type", "agent_status", "min_assurance").
+	if err := db.Select("id", "name", "kind", "is_active", "agent_type", "agent_status", "min_assurance").
 		Where("kind = ? AND (namespace = '' OR namespace = ?)", models.AppKindAgent, namespace).
 		Order("id").Find(&apps).Error; err != nil {
 		return nil, err

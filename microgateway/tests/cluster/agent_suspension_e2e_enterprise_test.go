@@ -16,6 +16,7 @@ import (
 	edgegrpc "github.com/TykTechnologies/midsommar/microgateway/internal/grpc"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/credhash"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
@@ -347,4 +348,121 @@ func TestE2E_AgentStatusMissedPushRecoversByHeartbeat(t *testing.T) {
 func agentTokensOnly(t *testing.T, db *gorm.DB, studio *revocationStudio) {
 	t.Helper()
 	require.NoError(t, db.Model(studio.issuer).Update("subject_mode", tokenauth.SubjectModeNever).Error)
+}
+
+// An agent App switched off with its is_active flag, its status still
+// active, is refused like a suspended one: by its own key and token, and as
+// the actor or the subject of a token of another App's client, which only
+// the edge's registry knows it by. Within a push, and after the next
+// snapshot, which leaves the App out. The edge then asks for the lists
+// until they are newer than that snapshot, not forever.
+func TestE2E_DeactivatedAgentApp(t *testing.T) {
+	t.Setenv(netguard.EnvAllowInternal, "true")
+	require.True(t, tokenauth.Available(), "the enterprise token validator is registered")
+	forEachStudioDB(t, func(t *testing.T, sdb studioDB) {
+		coresvc.SetEdgeCredentialHasher(encryptionKey)
+		t.Cleanup(func() { coresvc.SetEdgeCredentialHasher("") })
+		t.Cleanup(services.ForgetAgents)
+		idp := newRevocationIDP(t)
+		a := startReplica(t, sdb, "node-a")
+		studio := newRevocationStudio(t, a.db, idp)
+		agentTokensOnly(t, a.db, studio)
+		svc := studioWriter(a)
+		carrier, _ := studio.bind(t, "carrier")
+		agent, _ := studio.bind(t, "agent")
+		require.NoError(t, a.db.Model(agent).UpdateColumns(map[string]any{"kind": models.AppKindAgent, "agent_status": models.AgentStatusActive}).Error)
+		require.NoError(t, a.db.Create(&models.AppTokenBinding{AppID: agent.ID, Kind: models.AppBindingTokenSubject, IssuerID: studio.issuer.ID, TenantID: "t",
+			ClientID: "agent-subject", ApprovalStatus: models.TokenBindingApproved}).Error)
+
+		edge := startAgentEdge(t, "edge-1", newForwarder(t, a.addr), false, 0, 300*time.Millisecond)
+		waitOwner(t, a.db, "edge-1", "node-a")
+		own := idp.token(t, "agent")
+		// resolve is what the gateway does with a token of carrier's client
+		// once it is validated (api.newResolveAgentHook).
+		resolve := func(subject, actor string) *string {
+			id := &authidentity.IdentityContext{AppID: carrier.ID, CredentialType: authidentity.CredentialJWT,
+				Client:  &authidentity.Client{ID: "carrier"},
+				Subject: &authidentity.Principal{ID: subject, Verification: authidentity.VerificationVerified}}
+			if actor != "" {
+				id.Actor = &authidentity.Principal{ID: actor, Verification: authidentity.VerificationVerified}
+			}
+			got, err := services.InstalledAgents().Resolve(agentregistry.Request{Identity: id, IssuerID: studio.issuer.ID, TenantID: "t"})
+			if r := refusal(err); r != nil {
+				return r
+			}
+			if got == nil {
+				none := "served, as no agent"
+				return &none
+			}
+			return nil
+		}
+		checks := map[string]func(*agentEdge) *string{
+			"own token":  func(e *agentEdge) *string { return e.token(own) },
+			"own key":    func(e *agentEdge) *string { return e.key("agent-secret-0123456789abcdef0123456789abcdef") },
+			"as actor":   func(*agentEdge) *string { return resolve("alice", "agent-subject") },
+			"as subject": func(*agentEdge) *string { return resolve("agent-subject", "") },
+		}
+		for name, check := range checks {
+			if name != "as subject" {
+				within(t, time.Now(), sdb.name+": active, "+name, nil, check, edge)
+			}
+		}
+		ownKey := "invalid token: app is inactive" // the hub's answer for the key
+		refused := func(when string) {
+			t.Helper()
+			for name, check := range checks {
+				w := authidentity.ErrAgentSuspended
+				switch name {
+				case "as subject":
+					w = authidentity.ErrInvalidToken // as while it was active
+				case "own key":
+					w = ownKey
+				}
+				within(t, time.Now(), sdb.name+": "+when+", "+name, &w, check, edge)
+			}
+		}
+		_, err := svc.SetAppActive(agent.ID, false, studio.admin.ID)
+		require.NoError(t, err)
+		refused("deactivated")
+
+		// The next snapshot: it does not have the App.
+		require.NotEmpty(t, services.AgentsHash())
+		require.NoError(t, edge.client.RequestFullSync())
+		require.True(t, assertEventually(func() bool { return services.AgentsHash() == "" }, 5*time.Second), "the snapshot is newer than the lists and leaves the agent out")
+		refused("after the snapshot")
+
+		// The lists read after the snapshot: the hub reuses one for 25 s.
+		require.True(t, assertEventually(func() bool { return services.AgentsHash() != "" && services.AgentStatusHash() != "" }, 35*time.Second),
+			"the edge keeps asking for the full table")
+		refused("with newer lists")
+		require.NotEmpty(t, services.AgentsHash())
+		var stored models.App
+		require.NoError(t, a.db.Select("agent_status").First(&stored, agent.ID).Error)
+		require.Equal(t, models.AgentStatusActive, stored.AgentStatus, "only edges are told it is suspended")
+
+		_, err = svc.SetAppActive(agent.ID, true, studio.admin.ID)
+		require.NoError(t, err)
+		for name, check := range checks {
+			if name != "as subject" {
+				within(t, time.Now(), sdb.name+": active again, "+name, nil, check, edge)
+			}
+		}
+
+		// Suspended and switched off: switching the App on alone leaves it
+		// suspended.
+		_, err = svc.SetAgentStatus(agent.ID, models.AgentStatusSuspended, studio.admin.ID)
+		require.NoError(t, err)
+		_, err = svc.SetAppActive(agent.ID, false, studio.admin.ID)
+		require.NoError(t, err)
+		_, err = svc.SetAppActive(agent.ID, true, studio.admin.ID)
+		require.NoError(t, err)
+		ownKey = authidentity.ErrAgentSuspended
+		time.Sleep(time.Second) // several heartbeats and a push
+		refused("suspended, switched off and on")
+		_, err = svc.SetAgentStatus(agent.ID, models.AgentStatusActive, studio.admin.ID)
+		require.NoError(t, err)
+		for _, name := range []string{"as actor", "own key", "own token"} {
+			within(t, time.Now(), sdb.name+": resumed, "+name, nil, checks[name], edge)
+		}
+	})
 }
