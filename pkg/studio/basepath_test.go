@@ -141,3 +141,39 @@ func cookieNamed(cookies []*http.Cookie, name string) *http.Cookie {
 	}
 	return nil
 }
+
+// A host that mounts only Studio's own discovery path, without the paths
+// below it, keeps everything it has. Only the RFC 8414 paths of the coding
+// agents' sign-in clients are missing: the host answers those itself.
+func TestStudioBasePath_HostWithoutTheAgentsMetadataMount(t *testing.T) {
+	opts := newTestOptions(t)
+	opts.Config.BasePath = "/ai-studio"
+	s, err := New(opts)
+	require.NoError(t, err)
+	defer stopStudio(t, s)
+	opts.Config.AuthServerURL = "https://host.example.test/ai-studio"
+
+	const wellKnown = "/.well-known/oauth-authorization-server"
+	host := http.NewServeMux()
+	host.Handle("/ai-studio/", s.HTTPHandler())
+	host.Handle(wellKnown+"/ai-studio", s.OAuthMetadataHandler())
+	host.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "the host's own 404", http.StatusNotFound) })
+	get := func(path string) (int, string) {
+		rr := httptest.NewRecorder()
+		host.ServeHTTP(rr, httptest.NewRequest("GET", path, nil))
+		return rr.Code, rr.Body.String()
+	}
+
+	code, body := get(wellKnown + "/ai-studio")
+	assert.Equal(t, http.StatusOK, code)
+	assert.Contains(t, body, `"issuer":"https://host.example.test/ai-studio"`)
+	code, body = get("/ai-studio" + wellKnown)
+	assert.Equal(t, http.StatusOK, code)
+	assert.Contains(t, body, `"issuer":"https://host.example.test/ai-studio"`)
+	code, body = get("/ai-studio/x/opencode" + wellKnown)
+	assert.Equal(t, http.StatusPaymentRequired, code, "Studio answers under /x/ (Community Edition): %s", body)
+
+	code, body = get(wellKnown + "/ai-studio/x/opencode")
+	assert.Equal(t, http.StatusNotFound, code)
+	assert.Contains(t, body, "the host's own 404")
+}
