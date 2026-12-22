@@ -1,11 +1,18 @@
-// Recording reverse proxy for the harness session-id capture (jyx.52). Copy it
-// to main.go in a scratch dir outside the repo to build it. Forwards
-// /anthropic/* and /openai/* to the vendors and appends one JSON line per
-// request with redacted headers and a content-stripped body skeleton.
+// Recording reverse proxy for the harness captures (jyx.52, d5wx.5). Copy it to
+// main.go in a scratch dir outside the repo to build it. Forwards
+// [/L/<label>]/{anthropic,openai,bedrock,google}/* to the vendors and appends one JSON
+// line per request with redacted headers, a content-stripped body skeleton and
+// the usage the vendor reported.
+//
+// The proxy holds the vendor keys and replaces whatever credential the harness
+// sent, so harnesses run with a dummy key. The label in the path keeps parallel
+// runs apart; it is removed from the recorded path.
 package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -15,14 +22,18 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 )
 
 var secretHeaders = map[string]bool{
 	"authorization": true, "x-api-key": true, "api-key": true, "cookie": true,
-	"openai-organization": true, "openai-project": true, "chatgpt-account-id": true,
+	"x-goog-api-key": true, "proxy-authorization": true, "openai-organization": true, "openai-project": true, "chatgpt-account-id": true,
 }
 
 // keepKeys are body keys whose string values are kept verbatim (ids,
@@ -36,11 +47,13 @@ var keepKeys = map[string]bool{
 	"cache_control": true, "ttl": true, "effort": true, "reasoning": true,
 	"service_tier": true, "truncation": true, "finish_reason": true, "stop_reason": true,
 	"media_type": true, "format": true, "summary": true,
+	"thread_id": true, "turn_id": true, "parent_thread_id": true,
 }
 
 var (
 	mu  sync.Mutex
 	out *os.File
+	raw *os.File
 	seq int
 )
 
@@ -116,26 +129,31 @@ func redactHeaders(h http.Header) map[string]string {
 func main() {
 	addr := flag.String("addr", "127.0.0.1:47911", "listen address")
 	file := flag.String("out", "capture.jsonl", "output file")
-	label := flag.String("label", "", "default run label (overridden by /label)")
+	rawFile := flag.String("raw", "", "optional file for full request bodies (synthetic prompts only; never commit it)")
 	flag.Parse()
 	var err error
 	out, err = os.OpenFile(*file, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		log.Fatal(err)
 	}
-	cur := *label
+	if *rawFile != "" {
+		if raw, err = os.OpenFile(*rawFile, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err != nil {
+			log.Fatal(err)
+		}
+	}
 
 	targets := map[string]*url.URL{
 		"/anthropic": mustURL("https://api.anthropic.com"),
 		"/openai":    mustURL("https://api.openai.com"),
+		"/google":    mustURL("https://generativelanguage.googleapis.com"),
+		"/bedrock":   mustURL("https://bedrock-mantle." + os.Getenv("VT_BEDROCK_REGION") + ".api.aws"),
 	}
-	http.HandleFunc("/__label", func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		cur = r.URL.Query().Get("l")
-		mu.Unlock()
-		fmt.Fprintln(w, "ok")
-	})
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		cur := ""
+		if rest, ok := strings.CutPrefix(r.URL.Path, "/L/"); ok {
+			cur, rest, _ = strings.Cut(rest, "/")
+			r.URL.Path, r.URL.RawPath = "/"+rest, ""
+		}
 		var prefix string
 		var target *url.URL
 		for p, u := range targets {
@@ -153,7 +171,7 @@ func main() {
 			"t":       time.Now().UTC().Format(time.RFC3339Nano),
 			"method":  r.Method,
 			"path":    r.URL.Path,
-			"query":   r.URL.RawQuery,
+			"query":   keyParam.ReplaceAllString(r.URL.RawQuery, "${1}key=<redacted>"),
 			"headers": redactHeaders(r.Header),
 			"bytes":   len(body),
 		}
@@ -161,12 +179,22 @@ func main() {
 		if json.Unmarshal(body, &parsed) == nil {
 			rec["body"] = skeleton(parsed, "", 0)
 		}
+		upstream := body
+		if prefix == "/bedrock" {
+			if b, dropped := functionToolsOnly(body); dropped > 0 {
+				upstream, rec["upstream_tools_dropped"] = b, dropped
+			}
+			r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(upstream)), int64(len(upstream))
+		}
+		var respBody bytes.Buffer
 		proxy := &httputil.ReverseProxy{
 			Director: func(req *http.Request) {
 				req.URL.Scheme = target.Scheme
 				req.URL.Host = target.Host
 				req.URL.Path = strings.TrimPrefix(req.URL.Path, prefix)
 				req.Host = target.Host
+				req.Header.Del("Accept-Encoding") // the usage is read from the response
+				setCredential(req, prefix, upstream)
 			},
 			FlushInterval: -1,
 			ModifyResponse: func(resp *http.Response) error {
@@ -178,20 +206,150 @@ func main() {
 					}
 				}
 				rec["resp_headers"] = rh
+				if resp.StatusCode == http.StatusSwitchingProtocols {
+					return nil // WebSocket: the handshake is recorded, the frames are not
+				}
+				resp.Body = &tee{ReadCloser: resp.Body, buf: &respBody}
 				return nil
 			},
 		}
-		proxy.ServeHTTP(w, r)
+		func() {
+			// A client that goes away panics with http.ErrAbortHandler; the
+			// request still has to be recorded.
+			defer func() {
+				if e := recover(); e != nil {
+					rec["aborted"] = true
+				}
+			}()
+			proxy.ServeHTTP(w, r)
+		}()
+		if u := usage(respBody.Bytes()); u != nil {
+			rec["usage"] = u
+		}
 		mu.Lock()
 		seq++
 		rec["seq"] = seq
 		rec["label"] = cur
 		b, _ := json.Marshal(rec)
 		out.Write(append(b, '\n'))
+		if raw != nil {
+			rb, _ := json.Marshal(map[string]interface{}{"seq": seq, "label": cur, "path": r.URL.Path, "status": rec["status"], "usage": rec["usage"], "request": string(body), "response": respBody.String()})
+			raw.Write(append(rb, '\n'))
+		}
 		mu.Unlock()
 	})
 	log.Printf("listening on %s", *addr)
 	log.Fatal(http.ListenAndServe(*addr, nil))
+}
+
+// keyParam is a Google API key sent in the query.
+var keyParam = regexp.MustCompile(`(^|&)key=[^&]*`)
+
+type tee struct {
+	io.ReadCloser
+	buf *bytes.Buffer
+}
+
+func (t *tee) Read(p []byte) (int, error) {
+	n, err := t.ReadCloser.Read(p)
+	t.buf.Write(p[:n])
+	return n, err
+}
+
+// setCredential replaces the harness's dummy credential with the vendor key.
+func setCredential(req *http.Request, prefix string, body []byte) {
+	for _, h := range []string{"Authorization", "X-Api-Key", "Api-Key", "X-Goog-Api-Key"} {
+		req.Header.Del(h)
+	}
+	switch prefix {
+	case "/anthropic":
+		req.Header.Set("X-Api-Key", os.Getenv("VT_ANTHROPIC_API_KEY"))
+	case "/openai":
+		req.Header.Set("Authorization", "Bearer "+os.Getenv("VT_OPENAI_API_KEY"))
+	case "/google":
+		q := req.URL.Query()
+		q.Del("key")
+		req.URL.RawQuery = q.Encode()
+		req.Header.Set("X-Goog-Api-Key", os.Getenv("VT_GOOGLEAI_API_KEY"))
+	case "/bedrock":
+		sum := sha256.Sum256(body)
+		// Sign a bare request: the harness's own headers stay unsigned.
+		bare, _ := http.NewRequest(req.Method, req.URL.String(), nil)
+		bare.ContentLength = int64(len(body))
+		err := v4.NewSigner().SignHTTP(req.Context(), aws.Credentials{
+			AccessKeyID:     os.Getenv("VT_BEDROCK_ACCESS_KEY_ID"),
+			SecretAccessKey: os.Getenv("VT_BEDROCK_SECRET_ACCESS_KEY"),
+			SessionToken:    os.Getenv("VT_BEDROCK_SESSION_TOKEN"),
+		}, bare, hex.EncodeToString(sum[:]), "bedrock-mantle", os.Getenv("VT_BEDROCK_REGION"), time.Now())
+		if err != nil {
+			log.Printf("sign: %v", err)
+		}
+		for k, v := range bare.Header {
+			req.Header[k] = v
+		}
+	}
+}
+
+// functionToolsOnly drops the tool types Bedrock's Responses API refuses (Codex
+// sends namespace and web_search tools), so that a session can get past its
+// first request. The recorded body is always the one the harness sent.
+func functionToolsOnly(body []byte) ([]byte, int) {
+	var doc map[string]json.RawMessage
+	var tools []json.RawMessage
+	if json.Unmarshal(body, &doc) != nil || json.Unmarshal(doc["tools"], &tools) != nil {
+		return body, 0
+	}
+	kept := []json.RawMessage{}
+	for _, t := range tools {
+		var k struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(t, &k) == nil && k.Type == "function" {
+			kept = append(kept, t)
+		}
+	}
+	if len(kept) == len(tools) {
+		return body, 0
+	}
+	doc["tools"], _ = json.Marshal(kept)
+	out, err := json.Marshal(doc)
+	if err != nil {
+		return body, 0
+	}
+	return out, len(tools) - len(kept)
+}
+
+// usage merges the usage objects of a JSON or SSE response; later events win.
+func usage(b []byte) map[string]interface{} {
+	var m map[string]interface{}
+	merge := func(doc []byte) {
+		var d map[string]interface{}
+		if json.Unmarshal(doc, &d) != nil {
+			return
+		}
+		for _, holder := range []interface{}{d, d["message"], d["response"], d["interaction"]} {
+			h, _ := holder.(map[string]interface{})
+			for _, key := range []string{"usage", "usageMetadata"} {
+				u, _ := h[key].(map[string]interface{})
+				for k, v := range u {
+					if m == nil {
+						m = map[string]interface{}{}
+					}
+					m[k] = v
+				}
+			}
+		}
+	}
+	if t := bytes.TrimSpace(b); len(t) > 0 && t[0] == '{' {
+		merge(t)
+		return m
+	}
+	for _, line := range bytes.Split(b, []byte("\n")) {
+		if d, ok := bytes.CutPrefix(line, []byte("data:")); ok {
+			merge(bytes.TrimSpace(d))
+		}
+	}
+	return m
 }
 
 func mustURL(s string) *url.URL {

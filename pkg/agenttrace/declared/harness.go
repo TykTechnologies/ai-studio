@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"regexp"
-	"strconv"
 	"strings"
+
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
 )
 
-// Coding-harness extractors (§4.2 priority 5, bead jyx.52). Each reads only
+// Coding-harness extractors (§4.2 priority 5, bead jyx.52). agentident
+// recognises the harness and its version. Each extractor reads only
 // the signals verified against recorded traffic in
 // testdata/agent_tracing/harness/ and only from the verified version
 // onwards; an older version is ignored and counted. Harness ids are
@@ -24,25 +26,22 @@ var (
 	openCodeSID = regexp.MustCompile(`^ses_[0-9A-Za-z]{8,64}$`)
 )
 
-// Minimum verified versions.
-var (
-	minClaudeCode = [3]int{2, 1, 0}   // verified 2.1.304
-	minCodexCLI   = [3]int{0, 160, 0} // verified 0.160.1
-	minOpenCode   = [3]int{1, 18, 0}  // verified 1.18.23
-)
-
 // maxTurnMetadata bounds the Codex turn-metadata header we parse.
 const maxTurnMetadata = 4096
 
-func (x *Extractor) harnesses(h http.Header, ua string, c *collector) {
+// harnessNames maps the agent types tracing extracts ids for to their
+// tracing names, which AGENT_TRACING_HARNESS_SESSION_HEADERS and stored
+// traces use. Codex is codex_cli here and codex as an agent type.
+var harnessNames = map[string]string{
+	agentident.ClaudeCode: HarnessClaudeCode,
+	agentident.Codex:      HarnessCodexCLI,
+	agentident.OpenCode:   HarnessOpenCode,
+}
+
+func (x *Extractor) harnesses(h http.Header, c *collector) {
 	r := c.r
-	switch {
-	case x.harness[HarnessClaudeCode] && harnessUA(ua, "claude-cli/") != "":
-		v := harnessUA(ua, "claude-cli/")
-		if !x.versionOK(HarnessClaudeCode, v, minClaudeCode, c) {
-			break
-		}
-		r.Harness.Name, r.Harness.Version = HarnessClaudeCode, v
+	switch x.detect(h, c) {
+	case HarnessClaudeCode:
 		if s, ok := single(h, "X-Claude-Code-Session-Id", c); ok {
 			if uuidRe.MatchString(s) {
 				c.session(strings.ToLower(s), HarnessClaudeCode)
@@ -58,12 +57,7 @@ func (x *Extractor) harnesses(h http.Header, ua string, c *collector) {
 			}
 		}
 
-	case x.harness[HarnessCodexCLI] && codexClient(h, ua):
-		v := harnessVersionAfterSlash(ua)
-		if !x.versionOK(HarnessCodexCLI, v, minCodexCLI, c) {
-			break
-		}
-		r.Harness.Name, r.Harness.Version = HarnessCodexCLI, v
+	case HarnessCodexCLI:
 		for _, key := range []string{"Session-Id", "Thread-Id"} {
 			if s, ok := single(h, key, c); ok {
 				if uuidRe.MatchString(s) {
@@ -83,12 +77,7 @@ func (x *Extractor) harnesses(h http.Header, ua string, c *collector) {
 			r.Harness.TurnID = turn
 		}
 
-	case x.harness[HarnessOpenCode] && harnessUA(ua, "opencode/") != "":
-		v := harnessUA(ua, "opencode/")
-		if !x.versionOK(HarnessOpenCode, v, minOpenCode, c) {
-			break
-		}
-		r.Harness.Name, r.Harness.Version = HarnessOpenCode, v
+	case HarnessOpenCode:
 		for _, key := range []string{"X-Session-Id", "Session-Id", "X-Session-Affinity"} {
 			if s, ok := single(h, key, c); ok {
 				if openCodeSID.MatchString(s) {
@@ -111,72 +100,21 @@ func (x *Extractor) harnesses(h http.Header, ua string, c *collector) {
 	}
 }
 
-func (x *Extractor) versionOK(name, v string, min [3]int, c *collector) bool {
-	got, ok := parseVersion(v)
-	if !ok || less(got, min) {
+// detect names the request's harness when its extractor is enabled, and
+// records it with its version. A version that is not verified is counted and
+// ignored.
+func (x *Extractor) detect(h http.Header, c *collector) string {
+	a := agentident.Detect(h)
+	name := harnessNames[a.Type]
+	if name == "" || !x.harness[name] {
+		return ""
+	}
+	if !a.SignalsVerified {
 		c.invalid(name, "unverified_version")
-		return false
-	}
-	return true
-}
-
-// harnessUA returns the version after prefix when the User-Agent starts
-// with it ("claude-cli/2.1.304 (external, sdk-cli)" -> "2.1.304").
-func harnessUA(ua, prefix string) string {
-	if !strings.HasPrefix(ua, prefix) {
 		return ""
 	}
-	v := ua[len(prefix):]
-	if i := strings.IndexAny(v, " ;("); i >= 0 {
-		v = v[:i]
-	}
-	if v == "" {
-		return "unknown"
-	}
-	return v
-}
-
-// codexClient recognises Codex CLI by its Originator header or User-Agent
-// product (codex_exec, codex_cli_rs, ...).
-func codexClient(h http.Header, ua string) bool {
-	return strings.HasPrefix(h.Get("Originator"), "codex") || strings.HasPrefix(ua, "codex")
-}
-
-func harnessVersionAfterSlash(ua string) string {
-	i := strings.IndexByte(ua, '/')
-	if i < 0 {
-		return ""
-	}
-	return harnessUA(ua, ua[:i+1])
-}
-
-func parseVersion(v string) ([3]int, bool) {
-	var out [3]int
-	parts := strings.SplitN(v, ".", 3)
-	if len(parts) < 2 {
-		return out, false
-	}
-	for i, p := range parts {
-		// Drop a pre-release or build suffix: 2.1.304-beta.1
-		if j := strings.IndexAny(p, "-+"); j >= 0 {
-			p = p[:j]
-		}
-		n, err := strconv.Atoi(p)
-		if err != nil || n < 0 {
-			return out, false
-		}
-		out[i] = n
-	}
-	return out, true
-}
-
-func less(a, b [3]int) bool {
-	for i := range a {
-		if a[i] != b[i] {
-			return a[i] < b[i]
-		}
-	}
-	return false
+	c.r.Harness.Name, c.r.Harness.Version = name, a.Version
+	return name
 }
 
 // claudeMetadataSession reads the session_id inside Claude Code's
