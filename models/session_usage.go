@@ -25,7 +25,7 @@ type SessionUsage struct {
 
 // sessionTreeSQL is the sessions under each root (root_id), the root itself
 // included, at any depth. It never leaves the root's App and user, and ends
-// on a loop: UNION drops rows already seen.
+// on a loop: UNION drops rows already seen. 'session' is WorkUnitSession.
 const sessionTreeSQL = `WITH RECURSIVE tree(root_id, id, app_id, user_id, external_key) AS (
 	SELECT id, id, app_id, user_id, external_key FROM work_units WHERE id IN ? AND type = 'session'
 	UNION
@@ -39,6 +39,9 @@ const sessionTreeSQL = `WITH RECURSIVE tree(root_id, id, app_id, user_id, extern
 // session's total always includes its child sessions, at any depth, so every
 // per-session total must come from here: a sum over llm_chat_records by
 // session_id misses them. A child listed next to its parent counts in both.
+//
+// It does not check who asks: the caller passes only sessions the user may
+// see.
 func SessionUsages(db *gorm.DB, workUnitIDs []uint) ([]SessionUsage, error) {
 	out := []SessionUsage{}
 	if len(workUnitIDs) == 0 {

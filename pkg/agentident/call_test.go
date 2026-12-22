@@ -187,7 +187,7 @@ func TestCall_OpenCodeRecorded(t *testing.T) {
 
 func TestCall_GooseRecorded(t *testing.T) {
 	for _, c := range recordedCalls(t, "goose-1.64.0/anthropic-messages.jsonl", "gs-ant-D1-subagent") {
-		assert.NotEmpty(t, c.SessionID)
+		assert.Regexp(t, `^\d{8}_\d+$`, c.SessionID)
 		assert.Equal(t, &Call{Agent: Goose, SessionID: c.SessionID, Autonomy: AutonomyUnknown}, c)
 	}
 }
@@ -247,12 +247,14 @@ func TestCall_Malformed(t *testing.T) {
 		{"opencode: malformed ids", hdr("User-Agent", oc, "X-Opencode-Session-Id", "ses_1", "X-Opencode-Parent-Session-Id", "ses_!!!!!!!!!"),
 			Call{Agent: OpenCode, Autonomy: AutonomyUnknown, Invalid: []string{"x-opencode-session-id", "x-opencode-parent-session-id"}}},
 		{"opencode: its own parent", hdr("User-Agent", oc, "X-Opencode-Session-Id", "ses_12345678", "X-Opencode-Parent-Session-Id", "ses_12345678"),
-			Call{Agent: OpenCode, Autonomy: AutonomyUnknown}},
+			Call{Agent: OpenCode, SessionID: "ses_12345678", Autonomy: AutonomyUnknown}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := Detect(tc.h).Call(tc.h)
 			require.NotNil(t, got)
-			tc.want.SessionID = Detect(tc.h).SessionID(tc.h)
+			if tc.want.Agent == Codex {
+				tc.want.SessionID = id1 // every codex case sends it
+			}
 			assert.Equal(t, tc.want, *got)
 		})
 	}

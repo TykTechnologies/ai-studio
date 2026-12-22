@@ -138,7 +138,8 @@ type AnalyticsData struct {
 
 	// AgentCall is where the call sits in a coding agent's session, and
 	// ReasoningTokens how many of ResponseTokens were spent on reasoning;
-	// each is nil when unknown.
+	// each is nil when unknown. Like Identity and Performance, only built-in
+	// collectors get them, not plugins in a process of their own.
 	AgentCall       *AgentCall `json:"agent_call,omitempty"`
 	ReasoningTokens *int       `json:"reasoning_tokens,omitempty"`
 }

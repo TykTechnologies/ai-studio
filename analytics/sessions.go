@@ -59,7 +59,10 @@ func (h *DatabaseHandler) sessionsLost(records []*models.LLMChatRecord, err erro
 
 // passingError reports whether a Postgres error may be gone on the next try:
 // a deadlock or serialization failure (class 40), a lock not available (55),
-// resources (53), a server going away (57), or the connection.
+// resources (53), a server going away (57), or the connection. The server's
+// own errors always come as a PgError (gorm does not translate them here), so
+// anything else counts as the connection's; the few retries bound the cost of
+// a wrong guess.
 func (h *DatabaseHandler) passingError(err error) bool {
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {

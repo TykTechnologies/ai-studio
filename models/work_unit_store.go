@@ -91,6 +91,8 @@ func RecordSessions(db *gorm.DB, recs []*LLMChatRecord) error {
 	// A parent whose own calls are not here gets its unit with the others, not
 	// when it is linked: every unit must be written in the one order below. It
 	// started no later than its child, and has no end until its own calls come.
+	// Only the direct parent's start is widened; a grandparent has its own
+	// calls for that.
 	for _, k := range sortedSessionKeys(units) {
 		child, parentKey := units[k], k
 		if parentKey.SessionID = parents[k]; parentKey.SessionID == "" {
