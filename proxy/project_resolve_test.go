@@ -571,6 +571,11 @@ func TestProjectHeader_PluginCannotMoveAUsersRequest(t *testing.T) {
 			hooks := &AuthHooks{}
 			h.apiKey = s.key
 			if credential == "user token" {
+				// The delegation policy also asks for the user's own access.
+				user, err := svc.GetUserByID(appA.UserID)
+				require.NoError(t, err)
+				require.NoError(t, h.db.Create(&models.Group{Name: "Members", Users: []models.User{*user},
+					Catalogues: []models.Catalogue{{Name: "Models", LLMs: appA.LLMs}}}).Error)
 				// The authenticator resolved the user to APL-A's App.
 				tokens := newFakeTokenAuth().enable(AuthTargetLLM, "primary")
 				tokens.results["Bearer idp-token"] = TokenAuthResult{Outcome: TokenAuthAccepted, AppID: appA.ID, IssuerSlug: "idp",
