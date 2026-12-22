@@ -252,6 +252,46 @@ func TestSnapshotTakenAfterThePushedListWasRead(t *testing.T) {
 	})
 }
 
+// While a newer snapshot is used before a list, the edge reports the list's
+// hash only when the two say the same (.346).
+func TestAgentHashesWhileTheSnapshotIsNewer(t *testing.T) {
+	resetAgents(t)
+	active, suspended := models.AgentStatusActive, models.AgentStatusSuspended
+	at := time.Now()
+	list := []*pb.AgentAppConfig{agentCfg(10, active, "", "bot"), agentCfg(11, suspended, "")}
+	push := func(at time.Time) {
+		InstallAgentStatus(true, []uint32{11}, at)
+		installPushedAgents(true, list, at)
+	}
+	push(at)
+	agentsHash, statusHash := AgentsHash(), AgentStatusHash()
+	require.NotEmpty(t, agentsHash)
+	check := func(when, wantAgents, wantStatus string) {
+		t.Helper()
+		assert.Equal(t, wantAgents, AgentsHash(), when)
+		assert.Equal(t, wantStatus, AgentStatusHash(), when)
+	}
+	installAgentApps(list, at.Add(time.Second))
+	check("the same agents", agentsHash, statusHash)
+	installAgentApps([]*pb.AgentAppConfig{agentCfg(10, active, ""), agentCfg(11, suspended, "")}, at.Add(time.Second))
+	check("another binding", "", statusHash)
+	installAgentApps([]*pb.AgentAppConfig{agentCfg(10, suspended, "", "bot"), agentCfg(11, suspended, "")}, at.Add(time.Second))
+	check("another suspended", "", "")
+	push(at.Add(500 * time.Millisecond))
+	check("a list read before the snapshot", "", "")
+	push(at.Add(2 * time.Second))
+	check("a list read after it", agentsHash, statusHash)
+	assert.True(t, InstalledAgents().Agent(10).Usable())
+
+	// A list that does not say when it was read (an older replica, during an
+	// upgrade) is used first.
+	push(time.Time{})
+	installAgentApps([]*pb.AgentAppConfig{agentCfg(10, suspended, "")}, at.Add(time.Hour))
+	check("no read time", agentsHash, statusHash)
+	assert.True(t, InstalledAgents().Agent(10).Usable())
+	assert.NotNil(t, boundAgent("bot"))
+}
+
 // The replica that took the snapshot has its clock 5 s ahead: the snapshot
 // still has a binding that a list read after it has not. Only the
 // database's times count, so the binding is gone, and stays gone, though the

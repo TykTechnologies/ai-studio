@@ -130,10 +130,16 @@ func installPushedAgents(set bool, cfgs []*pb.AgentAppConfig, readAt time.Time) 
 }
 
 // AgentsHash is the hash of the agent Apps last pushed ("" when none were),
-// compared with HeartbeatResponse.agents_hash.
+// compared with HeartbeatResponse.agents_hash. Also "" while a newer
+// snapshot with other agents is used before them: the control plane does
+// not send a list again that it sent last, so when the agents are back to
+// what it says, only this has the edge ask for it (znqr.346).
 func AgentsHash() string {
 	agentState.mu.Lock()
 	defer agentState.mu.Unlock()
+	if snapshotAfterLocked(agentState.pushedAt) && tokenbinding.AgentsHash(agentState.snapshot) != agentState.pushedHash {
+		return ""
+	}
 	return agentState.pushedHash
 }
 
@@ -269,10 +275,22 @@ func ForgetAgents() {
 }
 
 // AgentStatusHash is the hash of the suspended agent list held ("" when
-// none is), compared with HeartbeatResponse.agent_status_hash.
+// none is), compared with HeartbeatResponse.agent_status_hash. Also "" while
+// a newer snapshot has others suspended, as in AgentsHash.
 func AgentStatusHash() string {
 	agentState.mu.Lock()
 	defer agentState.mu.Unlock()
+	if snapshotAfterLocked(agentState.statusAt) {
+		var suspended []uint32
+		for _, c := range agentState.snapshot {
+			if c != nil && c.Status != models.AgentStatusActive {
+				suspended = append(suspended, c.AppId)
+			}
+		}
+		if tokenbinding.AgentStatusHash(suspended) != agentState.statusHash {
+			return ""
+		}
+	}
 	return agentState.statusHash
 }
 
