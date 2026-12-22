@@ -230,6 +230,26 @@ func TestAgentFlagSetOnRowsFromBeforeTheUpgrade(t *testing.T) {
 	})
 }
 
+// The control plane upgraded before the edge: the older edge stored the App
+// and a fingerprint of all that was sent, but had no column for the flag.
+// The upgraded edge's next sync sets it, though the App has not changed.
+func TestAgentFlagSetOnAnAppTheSyncHasNotSeenChange(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		resetAgents(t)
+		app := pbApp(10, "agent", true)
+		app.Agent = agentCfg(10, models.AgentStatusActive, "")
+		require.NoError(t, storeApps(db, []*pb.AppConfig{app}))
+		require.NoError(t, setAgentAppFlags(db, []uint32{10}, false)) // as the older edge left it
+		before := readApp(t, db, 10)
+		restartEdge(t, db)
+		require.NoError(t, storeApps(db, []*pb.AppConfig{proto.Clone(app).(*pb.AppConfig)}))
+		assert.True(t, agentFlag(t, db, 10))
+		assert.Equal(t, before, readApp(t, db, 10), "nothing else is written")
+		restartEdge(t, db)
+		assert.True(t, InstalledAgents().Unresolved(10), "known after a restart without the control plane")
+	})
+}
+
 // More agents than one statement carries.
 func TestStoreAgentAppFlags_Batches(t *testing.T) {
 	resetAgents(t)
