@@ -8,6 +8,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/gin-gonic/gin"
 )
@@ -94,6 +95,8 @@ func signInAgentType(c *gin.Context) (string, bool) {
 
 func respondSignInError(c *gin.Context, err error) {
 	var invalid *services.SignInValidationError
+	var policy *agentpolicy.ValidationError
+	var locked *services.PolicyLockError
 	switch {
 	case errors.Is(err, services.ErrSignInClientNotFound):
 		jsonError(c, http.StatusNotFound, "Not Found", err.Error())
@@ -101,6 +104,8 @@ func respondSignInError(c *gin.Context, err error) {
 		jsonError(c, http.StatusConflict, "Conflict", err.Error())
 	case errors.As(err, &invalid):
 		jsonError(c, http.StatusBadRequest, "Bad Request", invalid.Msg)
+	case errors.As(err, &policy), errors.As(err, &locked):
+		respondPolicyPackError(c, err)
 	default:
 		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Could not process the sign-in client")
 	}
@@ -205,6 +210,7 @@ func (a *API) updateSignInClient(c *gin.Context) {
 // @Param input body AgentPolicyInput true "Assignment"
 // @Success 200 {object} map[string]SignInClientResponse
 // @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse
 // @Failure 404 {object} ErrorResponse
 // @Failure 409 {object} ErrorResponse
 // @Router /sign-in-clients/{agentType}/policies [put]

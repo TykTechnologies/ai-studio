@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -335,12 +336,17 @@ func TestSignInAssignPolicyVersion_Postgres(t *testing.T) {
 	_, err = s.Publish("eng", []byte(policyHaiku), 1)
 	require.NoError(t, err)
 	pgtest.WarmPool(t, db, 30)
+	tried := make(chan struct{}) // nothing is published before the first assignment
+	var once sync.Once
+	var assigned atomic.Int32
 	for _, err := range pgtest.Concurrently(30, func(i int) error {
 		if i%2 == 0 {
+			<-tried
 			_, err := s.Publish("eng", []byte(policyOpus), 1)
 			return err
 		}
 		change, err := NewSignInClientService(db).AssignPolicy(models.AgentTypeClaudeCode, nil, "eng", "1")
+		once.Do(func() { close(tried) })
 		var refused *SignInValidationError
 		if errors.As(err, &refused) || errors.Is(err, ErrPolicyAssignmentConflict) {
 			return nil
@@ -348,10 +354,14 @@ func TestSignInAssignPolicyVersion_Postgres(t *testing.T) {
 		if err == nil && change.New.PackVersion != "1" {
 			return fmt.Errorf("version %s was assigned", change.New.PackVersion)
 		}
+		if err == nil {
+			assigned.Add(1)
+		}
 		return err
 	}) {
 		assert.NoError(t, err)
 	}
+	assert.Positive(t, assigned.Load())
 }
 
 // Changes of one assignment at the same time form a chain: each one names the

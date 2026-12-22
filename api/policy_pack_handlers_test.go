@@ -113,6 +113,47 @@ func TestPolicyPackAPI(t *testing.T) {
 	var packs []models.PolicyPack
 	call("GET", "/policy-packs", nil, http.StatusOK, &packs)
 	assert.Empty(t, packs)
+	body = call("POST", "/policy-packs", map[string]any{"id": "eng", "name": "Again"}, http.StatusConflict, nil)
+	assert.Contains(t, body, services.ErrPolicyPackIDUsed.Error(), "its versions are still there")
+}
+
+// Both routes that assign a pack refuse a version that needs Enterprise or is
+// no longer valid in the same way.
+func TestPolicyAssignment_RefusedVersions(t *testing.T) {
+	f := setupLifecycleAPI(t)
+	db := f.api.service.DB
+	require.NoError(t, models.EnsureAgentTypes(db))
+	require.NoError(t, models.EnsureSignInClients(db))
+	for id, content := range map[string]string{
+		"locked":  `{"schema_version":1,"headers":{"enforcement":"lock","hints":true}}`,
+		"invalid": `{"schema_version":2}`,
+	} {
+		_, err := services.NewPolicyPackService(db).Create(id, id, "")
+		require.NoError(t, err)
+		require.NoError(t, db.Create(&models.PolicyPackVersion{PackID: id, Version: "1", Content: content, Checksum: id}).Error)
+		require.NoError(t, db.Model(&models.PolicyPack{}).Where("id = ?", id).Update("current_version", "1").Error)
+	}
+	r := gin.New()
+	r.PUT("/policy-assignments", f.api.assignPolicyPack)
+	r.PUT("/sign-in-clients/:agentType/policies", f.api.assignSignInPolicy)
+	for _, path := range []string{"/policy-assignments", "/sign-in-clients/claude-code/policies"} {
+		put := func(id string) *httptest.ResponseRecorder {
+			w := httptest.NewRecorder()
+			body := `{"agent_type":"claude_code","pack_id":"` + id + `","pack_version":"1"}`
+			r.ServeHTTP(w, httptest.NewRequest("PUT", path, strings.NewReader(body)))
+			return w
+		}
+		w := put("invalid")
+		assert.Equal(t, http.StatusBadRequest, w.Code, path)
+		assert.Contains(t, w.Body.String(), "schema_version", path)
+		w = put("locked")
+		if config.IsEnterprise() {
+			assert.Equal(t, http.StatusOK, w.Code, path)
+			continue
+		}
+		assert.Equal(t, http.StatusPaymentRequired, w.Code, path)
+		assert.Contains(t, w.Body.String(), "Enterprise Edition", path)
+	}
 }
 
 // Writing a pack is not enough to put it in force: that needs publish.

@@ -361,6 +361,7 @@ func (a *API) listPolicyAssignments(c *gin.Context) {
 // @Param input body PolicyAssignmentInput true "Assignment"
 // @Success 200 {object} map[string]models.AgentPolicyAssignment
 // @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse
 // @Failure 409 {object} ErrorResponse
 // @Router /policy-assignments [put]
 // @Security BearerAuth
