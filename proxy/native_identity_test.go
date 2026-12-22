@@ -113,13 +113,12 @@ func TestIdentityBudget_RefusesNativeCreates(t *testing.T) {
 	t.Parallel()
 	const response = `{"model":"gpt-4o","input":"hi","background":true}`
 	for name, tc := range map[string]struct {
-		budgets identityBudgetStub
+		budgets *identityBudgetStub
 		reason  string
 	}{
-		"user":       {identityBudgetStub{users: map[uint]bool{501: true}}, "user monthly budget exceeded"},
-		"agent type": {identityBudgetStub{types: map[string]bool{"codex": true}}, "agent type monthly budget exceeded"},
+		"user":       {&identityBudgetStub{users: map[uint]bool{501: true}}, "user monthly budget exceeded"},
+		"agent type": {&identityBudgetStub{types: map[string]bool{"codex": true}}, "agent type monthly budget exceeded"},
 	} {
-		budgets := &identityBudgetStub{users: tc.budgets.users, types: tc.budgets.types}
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			h := newResponsesHarness(t)
@@ -133,7 +132,7 @@ func TestIdentityBudget_RefusesNativeCreates(t *testing.T) {
 				{h.appC, "primary", "/llm/rest/primary/v1/responses", response, func() int { return len(h.api.recorded()) }},
 			} {
 				h.proxy.SetAuthHooks(&AuthHooks{TokenAuth: asyncIdentityTokens(c.app, c.slug).hook})
-				h.proxy.budgetService = budgets
+				h.proxy.budgetService = tc.budgets
 				resp, out := h.do("alice", http.MethodPost, c.path, c.body, "anthropic-version", "2023-06-01")
 				assert.Equal(t, http.StatusForbidden, resp.StatusCode, "%s: %s", c.path, out)
 				assert.Contains(t, string(out), tc.reason, c.path)
