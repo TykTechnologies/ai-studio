@@ -224,6 +224,37 @@ func TestStreamCutShort_RestIsChecked(t *testing.T) {
 	}
 }
 
+// A client that has the whole answer gets a normal end when the vendor breaks
+// off after it, also a JSON array, whose closing bracket is not an event. Text
+// the guardrail has not read is still checked.
+func TestStreamBrokenAfterItsEnd_RestIsChecked(t *testing.T) {
+	t.Parallel()
+	const stop = `"finishReason":"STOP"}]}`
+	for name, c := range map[string]struct{ path, contentType, start, end string }{
+		"json array": {"streamGenerateContent", "application/json", "[", "\n]"},
+		"sse":        {"streamGenerateContent?alt=sse", "text/event-stream", "data: ", "\n\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			mark := networkMark("FORBIDDEN " + t.Name())
+			whole := c.start + `{"candidates":[{"content":{"role":"model","parts":[{"text":"` + mark + `"}]},` + stop + c.end
+			h := newFailoverHarness(t, brokenStream(c.contentType, []byte(whole)), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+				primary.Vendor = models.GOOGLEAI
+				primary.Failover = models.LLMFailover{}
+				primary.Filters = []*models.Filter{networkResponseGuardrail()}
+			})
+			_, got, err := h.postCut(http.DefaultClient, "", "/llm/stream/primary/v1beta/models/gpt-4o:"+c.path, `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`)
+			require.NoError(t, err)
+			assert.Equal(t, whole, got)
+			waitForProxyLog(t, h.db, h.app.ID, http.StatusBadGateway)
+			h.proxy.waitForAnalyzers()
+			assert.Len(t, h.proxyLogs(), 1)
+			assert.Equal(t, []string{"guardrail.forbidden"}, h.eventTypes())
+			assert.Len(t, networkChecksOf(mark), 1)
+		})
+	}
+}
+
 const (
 	clientLeaves = "client leaves"
 	vendorBreaks = "vendor breaks"
