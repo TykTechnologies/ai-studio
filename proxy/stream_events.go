@@ -774,9 +774,13 @@ func (s *streamText) observe(ev streamEvent) string {
 			} `json:"item"`
 		}
 		_ = json.Unmarshal(data, &e)
-		// A Responses answer may be a tool call of any type, or reasoning
-		// that is not shown, and no text, as in a whole response.
-		if strings.HasPrefix(e.Type, "response.output_item.") && (e.Item.Type == "reasoning" || segments.ResponsesCallType(e.Item.Type)) {
+		// A Responses answer may be a tool call of any type and no text, as
+		// in a whole response. Reasoning that is not shown does not count: it
+		// comes first, so what follows it would no longer be held. An answer
+		// of such reasoning alone (cut at the token limit, say) is therefore
+		// unreadable when streamed, and passes when whole
+		// (responsesOutputText in switches), where all of it is known.
+		if strings.HasPrefix(e.Type, "response.output_item.") && segments.ResponsesCallType(e.Item.Type) {
 			s.nonText = true
 		}
 		ops, _ := s.dialect.callOps(ev)

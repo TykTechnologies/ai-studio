@@ -401,17 +401,51 @@ func TestResponseGuardrail_GoogleCallInBothSpellings(t *testing.T) {
 	}
 }
 
-// Reasoning that is not shown is an answer, streamed as in a whole response.
-func TestStreamedResponse_ReasoningAlone(t *testing.T) {
-	const item = `{"type":"reasoning","id":"r1","summary":[],"encrypted_content":"abc"}`
-	llm := &models.LLM{Vendor: models.OPENAI, Filters: []*models.Filter{exfilResponseGuardrail(false)}}
-	blocked, _, err := ExecuteBufferedResponseFilters(llm, nil, BufferedResponse{Body: []byte(`{"output":[` + item + `]}`), Format: requestFilterFormatOpenAIResponses},
-		200, httptest.NewRequest("POST", "/", nil))
-	require.NoError(t, err)
-	assert.False(t, blocked)
-	h := callStreamHarness(t, callStreamCase{contentType: "text/event-stream", vendor: models.OPENAI},
-		sseEvent("response.output_item.done", `"item":`+item)+sseEvent("response.completed", `"response":{}`), false)
-	_, out := h.post("/llm/stream/primary/v1/responses", `{"model":"gpt-4o","stream":true,"input":"hi"}`)
-	assert.Contains(t, string(out), "response.completed")
-	assert.NotContains(t, string(out), "event: error")
+// Reasoning that is not shown does not vouch for what comes with it: an item
+// or a part the gateway does not know is refused, streamed and whole, as it is
+// alone. What it can read decides as usual.
+func TestResponsesReasoning_HidesNothing(t *testing.T) {
+	const (
+		reasoning = `{"type":"reasoning","id":"r1","summary":[],"encrypted_content":"abc"}`
+		unknown   = `{"type":"hologram","text":"UNREAD"}`
+		part      = `{"type":"message","content":[{"type":"new_text","text":"UNREAD"}]}`
+		text      = `{"type":"message","content":[{"type":"output_text","text":"Sure."}]}`
+		call      = `{"type":"shell_call","id":"i1","action":{"commands":["ls"]}}`
+		badCall   = `{"type":"shell_call","id":"i1","action":{"commands":["EXFIL"]}}`
+	)
+	delta := sseEvent("response.output_text.delta", `"delta":"Sure."`)
+	for name, tc := range map[string]struct {
+		items         []string
+		delta         string
+		stream, whole bool // blocked
+	}{
+		"then an unknown item": {[]string{reasoning, unknown}, "", true, true},
+		"then an unknown part": {[]string{reasoning, part}, "", true, true},
+		"after an unknown one": {[]string{unknown, reasoning}, "", true, true},
+		"then text":            {[]string{reasoning, text}, delta, false, false},
+		"then a clean call":    {[]string{reasoning, call}, "", false, false},
+		"then a flagged call":  {[]string{reasoning, badCall}, "", true, true},
+		// As before: see the comment in streamText.observe.
+		"alone":                  {[]string{reasoning}, "", true, false},
+		"with the list of tools": {[]string{`{"type":"mcp_list_tools","id":"l","tools":[]}`, reasoning}, "", true, false},
+		"then an empty message":  {[]string{reasoning, `{"type":"message","content":[]}`}, "", true, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			llm := &models.LLM{Vendor: models.OPENAI, Filters: []*models.Filter{exfilResponseGuardrail(true)}}
+			blocked, _, err := ExecuteBufferedResponseFilters(llm, nil, BufferedResponse{
+				Body: []byte(`{"output":[` + strings.Join(tc.items, ",") + `]}`), Format: requestFilterFormatOpenAIResponses,
+			}, 200, httptest.NewRequest("POST", "/", nil))
+			require.NoError(t, err)
+			assert.Equal(t, tc.whole, blocked, "whole")
+
+			sse := ""
+			for i, item := range tc.items {
+				sse += sseEvent("response.output_item.done", fmt.Sprintf(`"output_index":%d,"item":%s`, i, item))
+			}
+			h := callStreamHarness(t, callStreamCase{contentType: "text/event-stream", vendor: models.OPENAI}, tc.delta+sse+sseEvent("response.completed", `"response":{}`), true)
+			_, raw := h.post("/llm/stream/primary/v1/responses", `{"model":"gpt-4o","stream":true,"input":"hi"}`)
+			assert.Equal(t, tc.stream, strings.Contains(string(raw), "event: error"), string(raw))
+			assert.NotContains(t, string(raw), "UNREAD")
+		})
+	}
 }
