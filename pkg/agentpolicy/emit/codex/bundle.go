@@ -28,7 +28,7 @@ func Bundle(id, name string, files []emit.File) ([]byte, error) {
 	out.Config.EnterpriseManaged = []fragment{}
 	out.Requirements.EnterpriseManaged = []fragment{}
 	for _, f := range files {
-		part := fragment{ID: id, Name: name, Contents: string(f.Content)}
+		part := fragment{ID: id, Name: name, Contents: f.Content}
 		switch f.Name {
 		case ServedConfigFile:
 			out.Config.EnterpriseManaged = append(out.Config.EnterpriseManaged, part)
