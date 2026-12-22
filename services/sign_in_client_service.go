@@ -146,18 +146,19 @@ func (s *SignInClientService) requireProject(id uint) error {
 	return nil
 }
 
-// Policies lists the policy pack assignments of agentType (every agent
-// type when empty): the Studio-wide one first, then per project.
+// Policies lists the policy pack assignments that concern agentType (every
+// agent type when empty): its own, and those of a project for every agent
+// type (AgentType "").
 func (s *SignInClientService) Policies(agentType string) ([]models.AgentPolicyAssignment, error) {
 	q := s.db.Order("agent_type, project_id IS NOT NULL, project_id")
 	if agentType != "" {
-		q = q.Where("agent_type = ?", agentType)
+		q = q.Where("agent_type IN (?, '')", agentType)
 	}
 	var out []models.AgentPolicyAssignment
 	if err := q.Find(&out).Error; err != nil {
 		return nil, err
 	}
-	return out, models.MarkInvalidPolicyAssignments(s.db, out)
+	return out, models.SetCurrentPolicyVersions(s.db, out)
 }
 
 // AssignPolicy assigns a policy pack to agentType, Studio-wide (projectID

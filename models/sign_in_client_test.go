@@ -188,6 +188,28 @@ func TestResolveAgentPolicyOrder(t *testing.T) {
 		// Not a sign-in token: no policy, not even the project's.
 		check("", &p1, "")
 		check("", nil, "")
+
+		// The list an admin sees agrees with sign-in, project by project.
+		var all []AgentPolicyAssignment
+		require.NoError(t, db.Find(&all).Error)
+		for _, agentType := range []string{AgentTypeCodex, AgentTypeClaudeCode} {
+			listed := map[uint]string{}
+			for _, e := range EffectiveAgentPolicies(all, agentType) {
+				id := uint(0)
+				if e.ProjectID != nil {
+					id = *e.ProjectID
+				}
+				listed[id] = e.Assignment.PackID
+			}
+			for _, project := range []*uint{nil, &p1, &p2} {
+				got := listed[0]
+				if project != nil && listed[*project] != "" {
+					got = listed[*project]
+				}
+				check(agentType, project, got)
+			}
+		}
+		assert.Empty(t, EffectiveAgentPolicies(all, ""))
 	}
 }
 
@@ -216,9 +238,10 @@ func TestResolveAgentPolicyNotPublished(t *testing.T) {
 
 	var rows []AgentPolicyAssignment
 	require.NoError(t, db.Order("id").Find(&rows).Error)
-	require.NoError(t, MarkInvalidPolicyAssignments(db, rows))
+	require.NoError(t, SetCurrentPolicyVersions(db, rows))
 	assert.False(t, rows[0].Invalid)
 	assert.True(t, rows[1].Invalid)
+	assert.Equal(t, "2", rows[0].PackVersion, "the pack's current one")
 }
 
 func TestAgentPolicyAssignmentTargets(t *testing.T) {

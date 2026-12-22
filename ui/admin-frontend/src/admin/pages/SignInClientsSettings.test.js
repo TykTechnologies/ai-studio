@@ -19,9 +19,11 @@ const client = (over = {}) => ({
   grant_types: ["refresh_token"],
   token_ttl_seconds: 3600,
   default_project_id: null,
-  policies: [],
+  effective_policies: [],
   ...over,
 });
+
+const policy = (over) => ({ project_id: over.project_id, assignment: { agent_type: "claude_code", ...over } });
 
 const PACKS = [
   { id: "acme", name: "Acme", current_version: "5" },
@@ -52,9 +54,9 @@ describe("SignInClientsSettings", () => {
     respond([
       client({
         default_project_id: 3,
-        policies: [
-          { id: 1, agent_type: "claude_code", pack_id: "acme", pack_version: "2" },
-          { id: 2, agent_type: "claude_code", project_id: 3, pack_id: "alpha", pack_version: "1" },
+        effective_policies: [
+          policy({ id: 1, pack_id: "acme", pack_version: "2" }),
+          policy({ id: 2, project_id: 3, pack_id: "alpha", pack_version: "1" }),
         ],
       }),
       client({ agent_type: "codex", slug: "codex", client_id: "codex", client_name: "Codex", gateway_url: "https://studio.example/x/codex" }),
@@ -64,7 +66,7 @@ describe("SignInClientsSettings", () => {
     const cc = await screen.findByTestId("sign-in-client-claude-code");
     expect(within(cc).getByTestId("sign-in-client-gateway-url")).toHaveTextContent("https://studio.example/x/claude-code");
     expect(within(cc).getByText("acme@2")).toBeInTheDocument();
-    expect(within(cc).getByText("All projects")).toBeInTheDocument();
+    expect(within(cc).getByText("All other projects")).toBeInTheDocument();
     expect(within(cc).getAllByText("Alpha").length).toBeGreaterThan(0);
     expect(within(screen.getByTestId("sign-in-client-codex")).getByTestId("sign-in-client-no-policy")).toBeInTheDocument();
   });
@@ -90,7 +92,7 @@ describe("SignInClientsSettings", () => {
   });
 
   test("assigns and removes a policy pack", async () => {
-    respond([client({ policies: [{ id: 2, agent_type: "claude_code", project_id: 3, pack_id: "alpha", pack_version: "1" }] })]);
+    respond([client({ effective_policies: [policy({ id: 2, project_id: 3, pack_id: "alpha", pack_version: "1" })] })]);
     apiClient.put.mockResolvedValue({});
     apiClient.delete.mockResolvedValue({});
     renderPage();
@@ -128,16 +130,32 @@ describe("SignInClientsSettings", () => {
   test("marks an assignment without a published pack as invalid", async () => {
     respond([
       client({
-        policies: [
-          { id: 1, agent_type: "claude_code", pack_id: "acme", pack_version: "5" },
-          { id: 2, agent_type: "claude_code", project_id: 3, pack_id: "gone", pack_version: "1", invalid: true },
+        effective_policies: [
+          policy({ id: 1, pack_id: "acme", pack_version: "5" }),
+          policy({ id: 2, project_id: 3, pack_id: "gone", pack_version: "1", invalid: true }),
         ],
       }),
     ]);
     renderPage();
-    const row = (await screen.findByText(/gone@1/)).closest("tr");
+    const row = await screen.findByRole("row", { name: /gone@1/ });
     expect(within(row).getByText(/^Invalid:/)).toBeInTheDocument();
     expect(screen.getAllByText(/^Invalid:/)).toHaveLength(1);
+  });
+
+  test("shows the pack a project sets for every agent type, without a remove button", async () => {
+    respond([
+      client({
+        effective_policies: [
+          policy({ id: 1, pack_id: "acme", pack_version: "5" }),
+          policy({ id: 2, agent_type: "", project_id: 3, pack_id: "alpha", pack_version: "1" }),
+        ],
+      }),
+    ]);
+    renderPage();
+    const row = await screen.findByRole("row", { name: /alpha@1/ });
+    expect(within(row).getByText("The project, for every agent type")).toBeInTheDocument();
+    expect(within(row).queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(1);
   });
 
   test("shows a load error", async () => {

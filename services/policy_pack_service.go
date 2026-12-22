@@ -276,7 +276,7 @@ func (s *PolicyPackService) Assignments(packID string) ([]models.AgentPolicyAssi
 	if err := q.Find(&out).Error; err != nil {
 		return nil, err
 	}
-	return out, models.MarkInvalidPolicyAssignments(s.db, out)
+	return out, models.SetCurrentPolicyVersions(s.db, out)
 }
 
 // policyTarget selects the assignment of exactly agentType and projectID.

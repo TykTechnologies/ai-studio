@@ -112,6 +112,28 @@ func TestSignInClientAdminAPI(t *testing.T) {
 		assert.Equal(t, "2", got.Policies[0].PackVersion)
 		assert.Equal(t, v2.Checksum, got.Policies[0].Checksum)
 
+		// A project's pack for every agent type beats the Studio-wide one
+		// there: the page has to show it, on both routes.
+		beta := models.Project{Name: "beta", BudgetCode: "BETA", Status: models.ProjectStatusActive}
+		require.NoError(t, f.db.Create(&beta).Error)
+		for _, id := range []uint{p.ID, beta.ID} {
+			_, err = packs.Assign("", &id, "acme")
+			require.NoError(t, err)
+		}
+		w := performOAuthRequest(r, "GET", "/sign-in-clients", nil, nil)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
+		for _, cl := range []SignInClientResponse{get("/sign-in-clients/claude-code"), list.Data[0]} {
+			assert.Len(t, cl.Policies, 2, "its own only")
+			require.Len(t, cl.EffectivePolicies, 3)
+			assert.Nil(t, cl.EffectivePolicies[0].ProjectID)
+			assert.Equal(t, "alpha", cl.EffectivePolicies[1].Assignment.PackID, "the agent type's own wins")
+			assert.Equal(t, beta.ID, *cl.EffectivePolicies[2].ProjectID)
+			assert.Equal(t, "acme", cl.EffectivePolicies[2].Assignment.PackID)
+			assert.Empty(t, cl.EffectivePolicies[2].Assignment.AgentType, "from the project")
+		}
+		assert.Len(t, get("/sign-in-clients/codex").EffectivePolicies, 2, "the projects' only")
+
 		assert.Equal(t, http.StatusNoContent, performOAuthRequest(r, "DELETE", "/sign-in-clients/claude-code/policies?project_id="+jsonID(p.ID), nil, nil).Code)
 		assert.Equal(t, http.StatusNotFound, performOAuthRequest(r, "DELETE", "/sign-in-clients/claude-code/policies?project_id="+jsonID(p.ID), nil, nil).Code)
 		assert.Equal(t, http.StatusNoContent, performOAuthRequest(r, "DELETE", "/sign-in-clients/claude-code/policies", nil, nil).Code)

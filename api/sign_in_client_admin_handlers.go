@@ -33,6 +33,11 @@ type SignInClientResponse struct {
 	// Policies are the pack assignments of the agent type: the
 	// Studio-wide one (no project_id) and the per-project overrides.
 	Policies []models.AgentPolicyAssignment `json:"policies"`
+	// EffectivePolicies is what sign-in uses: the assignment in force for
+	// projects in general (no project_id) and in each project with one of
+	// its own. It includes packs assigned to a project for every agent type
+	// (assignment.agent_type ""), which are not in Policies.
+	EffectivePolicies []models.EffectiveAgentPolicy `json:"effective_policies"`
 }
 
 // SignInClientUpdateInput changes a sign-in client; omitted fields are kept.
@@ -66,6 +71,7 @@ func (a *API) serializeSignInClient(c models.OAuthClient, policies []models.Agen
 		ClientID: c.ClientID, ClientName: c.ClientName, RedirectURIs: strings.Split(c.RedirectURIs, ","),
 		Scope: c.Scope, GrantTypes: strings.Fields(c.GrantTypes), TokenTTLSeconds: ttl,
 		DefaultProjectID: c.DefaultProjectID, Policies: []models.AgentPolicyAssignment{},
+		EffectivePolicies: models.EffectiveAgentPolicies(policies, c.AgentType),
 	}
 	for _, p := range policies {
 		if p.AgentType == c.AgentType {
@@ -189,7 +195,7 @@ func (a *API) updateSignInClient(c *gin.Context) {
 }
 
 // @Summary Assign a policy pack to an agent type
-// @Description Studio-wide (no project_id) or for one project, which overrides the Studio-wide one. pack_version must be the pack's current version, which the assignment follows from then on; tokens issued afterwards carry it.
+// @Description Studio-wide (no project_id) or for one project. In a project, the agent type's own assignment applies first, then the project's assignment for every agent type (PUT /policy-assignments), then the Studio-wide one. pack_version must be the pack's current version, which the assignment follows from then on; tokens issued afterwards carry it.
 // @Tags sign-in-clients
 // @Accept json
 // @Produce json
@@ -218,7 +224,7 @@ func (a *API) assignSignInPolicy(c *gin.Context) {
 }
 
 // @Summary Remove a policy pack assignment
-// @Description The Studio-wide one without project_id, else the project's.
+// @Description The Studio-wide one without project_id, else the one of this agent type in the project. A project's assignment for every agent type is removed with DELETE /policy-assignments/{id}.
 // @Tags sign-in-clients
 // @Param agentType path string true "Agent type"
 // @Param project_id query int false "Project ID"

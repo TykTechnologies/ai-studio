@@ -3,6 +3,8 @@ package models
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -129,7 +131,7 @@ type AgentPolicyAssignment struct {
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 	// Invalid is set in lists when PackID names no published pack
-	// (MarkInvalidPolicyAssignments). Not stored.
+	// (SetCurrentPolicyVersions). Not stored.
 	Invalid bool `json:"invalid,omitempty" gorm:"-"`
 }
 
@@ -171,27 +173,82 @@ func ResolveAgentPolicy(db *gorm.DB, agentType string, projectID *uint) (*AgentP
 	}
 	q := db.Where("agent_type = ? AND project_id IS NULL", agentType)
 	if projectID != nil {
-		q = db.Where("(agent_type = ? AND project_id IS NULL) OR (agent_type IN (?, '') AND project_id = ?)", agentType, agentType, *projectID).
-			Order("CASE WHEN project_id IS NULL THEN 2 WHEN agent_type = '' THEN 1 ELSE 0 END")
+		q = db.Where("(agent_type = ? AND project_id IS NULL) OR (agent_type IN (?, '') AND project_id = ?)", agentType, agentType, *projectID)
 	}
-	var a AgentPolicyAssignment
-	err := q.Take(&a).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	var rows []AgentPolicyAssignment
+	if err := q.Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	a := applicablePolicy(rows, agentType, projectID)
+	if a == nil {
 		return nil, ErrAgentPolicyAssignmentNotFound
 	}
-	if err != nil {
+	one := []AgentPolicyAssignment{*a}
+	if err := SetCurrentPolicyVersions(db, one); err != nil {
 		return nil, err
 	}
-	current, err := currentPolicyVersions(db, []string{a.PackID})
-	if err != nil {
-		return nil, err
-	}
-	v, ok := current[a.PackID]
-	if !ok {
+	if one[0].Invalid {
 		return nil, fmt.Errorf("%w (assignment %d, pack %q)", ErrAgentPolicyNotPublished, a.ID, a.PackID)
 	}
-	a.PackVersion, a.Checksum = v.Version, v.Checksum
-	return &a, nil
+	return &one[0], nil
+}
+
+// applicablePolicy picks the row that applies to agentType in projectID
+// (nil: outside any project), nil if none does. This is the one place that
+// knows the order.
+func applicablePolicy(rows []AgentPolicyAssignment, agentType string, projectID *uint) *AgentPolicyAssignment {
+	var best *AgentPolicyAssignment
+	bestRank := 0
+	for i := range rows {
+		r := &rows[i]
+		inProject := r.ProjectID != nil && projectID != nil && *r.ProjectID == *projectID
+		rank := 0
+		switch {
+		case r.AgentType == agentType && inProject:
+			rank = 3
+		case r.AgentType == "" && inProject:
+			rank = 2
+		case r.AgentType == agentType && r.ProjectID == nil:
+			rank = 1
+		}
+		if rank > bestRank {
+			best, bestRank = r, rank
+		}
+	}
+	return best
+}
+
+// EffectiveAgentPolicy is the assignment in force for an agent type in one
+// project. The assignment's own AgentType and ProjectID say where it comes
+// from.
+type EffectiveAgentPolicy struct {
+	// ProjectID nil is every project without an entry of its own.
+	ProjectID  *uint                 `json:"project_id,omitempty"`
+	Assignment AgentPolicyAssignment `json:"assignment"`
+}
+
+// EffectiveAgentPolicies lists what applies to agentType, by the same order
+// as ResolveAgentPolicy: first for projects in general, if anything does,
+// then for each project with an assignment of its own. rows are the
+// assignments of agentType and of the projects; others are ignored.
+func EffectiveAgentPolicies(rows []AgentPolicyAssignment, agentType string) []EffectiveAgentPolicy {
+	out := []EffectiveAgentPolicy{}
+	if agentType == "" {
+		return out
+	}
+	if a := applicablePolicy(rows, agentType, nil); a != nil {
+		out = append(out, EffectiveAgentPolicy{Assignment: *a})
+	}
+	projects := map[uint]bool{}
+	for _, r := range rows {
+		if r.ProjectID != nil && (r.AgentType == agentType || r.AgentType == "") {
+			projects[*r.ProjectID] = true
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(projects)) {
+		out = append(out, EffectiveAgentPolicy{ProjectID: &id, Assignment: *applicablePolicy(rows, agentType, &id)})
+	}
+	return out
 }
 
 // currentPolicyVersions returns the current version, without its content,
@@ -212,9 +269,9 @@ func currentPolicyVersions(db *gorm.DB, packIDs []string) (map[string]PolicyPack
 	return out, nil
 }
 
-// MarkInvalidPolicyAssignments sets Invalid on the rows that name no
-// published pack.
-func MarkInvalidPolicyAssignments(db *gorm.DB, rows []AgentPolicyAssignment) error {
+// SetCurrentPolicyVersions sets PackVersion and Checksum of the rows to the
+// current version of their pack, or Invalid when it has none.
+func SetCurrentPolicyVersions(db *gorm.DB, rows []AgentPolicyAssignment) error {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -227,8 +284,11 @@ func MarkInvalidPolicyAssignments(db *gorm.DB, rows []AgentPolicyAssignment) err
 		return err
 	}
 	for i := range rows {
-		_, ok := current[rows[i].PackID]
+		v, ok := current[rows[i].PackID]
 		rows[i].Invalid = !ok
+		if ok {
+			rows[i].PackVersion, rows[i].Checksum = v.Version, v.Checksum
+		}
 	}
 	return nil
 }
