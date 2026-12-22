@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -206,6 +207,44 @@ func toolAccessOnIsChecked(t *testing.T, svc *Service) {
 		AssetID: assetOf(models.ProjectAssetTool, other.ID).ID}).Error)
 	save(true, 5)
 	assert.Equal(t, []uint{tool.ID}, memberTools(t, svc, appID))
+}
+
+// Each project's Apps follow its own check: a project that passes it gets the
+// tool for its members only, not for those of one that was refused.
+func TestToolAccessOnIsCheckedPerProject(t *testing.T) {
+	svc, _ := setupAppTest(t)
+	toolAccessOnPerProject(t, svc)
+}
+
+func TestToolAccessOnIsCheckedPerProject_Postgres(t *testing.T) {
+	toolAccessOnPerProject(t, setupPostgresServiceTest(t))
+}
+
+func toolAccessOnPerProject(t *testing.T, svc *Service) {
+	passes, tool := chatOnlyMember(t, svc)
+	var first models.App
+	require.NoError(t, svc.DB.First(&first, passes).Error)
+
+	// The same project with a provider the tool's privacy score is too high for.
+	low := &models.LLM{Name: "low " + tool.Name, Vendor: models.OPENAI, PrivacyScore: 1, Active: true}
+	require.NoError(t, svc.DB.Create(low).Error)
+	p := &models.Project{Name: "refused " + tool.Name, BudgetCode: "refused-" + tool.Name, Status: models.ProjectStatusActive}
+	require.NoError(t, svc.DB.Create(p).Error)
+	app, err := svc.CreateMemberApp(context.Background(), projects.MemberAppSpec{ProjectID: p.ID, OwnerID: first.UserID, Name: "refused " + tool.Name,
+		Assets: []projects.Asset{assetOf(models.ProjectAssetLLM, low.ID)}})
+	require.NoError(t, err)
+	for _, a := range []projects.Asset{assetOf(models.ProjectAssetLLM, low.ID), assetOf(models.ProjectAssetTool, tool.ID)} {
+		require.NoError(t, svc.DB.Create(&models.ProjectAsset{ProjectID: p.ID, AssetType: a.Type, AssetID: a.ID}).Error)
+	}
+	require.NoError(t, svc.DB.Create(&models.ProjectMember{ProjectID: p.ID, Kind: models.ProjectMemberKindAgent,
+		Status: models.ProjectMemberActive, AppID: &app.ID, JoinedAt: time.Now()}).Error)
+
+	setToolAccess(t, svc, tool.ID, true)
+	err = svc.syncMemberAppTool(context.Background(), tool.ID, 0)
+	assert.ErrorIs(t, err, projects.ErrValidation)
+	assert.ErrorContains(t, err, fmt.Sprintf("project %d:", p.ID))
+	assert.Equal(t, []uint{tool.ID}, memberTools(t, svc, passes))
+	assert.Empty(t, memberTools(t, svc, app.ID))
 }
 
 // A tool applied by external id reaches the member Apps as an update does.
