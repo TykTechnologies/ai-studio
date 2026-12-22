@@ -23,10 +23,22 @@ const (
 // recordedCalls are the calls of one recorded run, in order.
 func recordedCalls(t *testing.T, file, run string) []*Call {
 	t.Helper()
+	var out []*Call
+	for _, h := range recordedRun(t, file, run) {
+		c := Detect(h).Call(h)
+		require.NotNil(t, c)
+		out = append(out, c)
+	}
+	return out
+}
+
+// recordedRun are the headers of one recorded run's requests, in order.
+func recordedRun(t *testing.T, file, run string) []http.Header {
+	t.Helper()
 	f, err := os.Open(filepath.Join("../../testdata/agent_tracing/harness", file))
 	require.NoError(t, err)
 	defer f.Close()
-	var out []*Call
+	var out []http.Header
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1<<20), 16<<20)
 	for sc.Scan() {
@@ -42,9 +54,7 @@ func recordedCalls(t *testing.T, file, run string) []*Call {
 		for k, v := range rec.Headers {
 			h.Set(k, v)
 		}
-		c := Detect(h).Call(h)
-		require.NotNil(t, c)
-		out = append(out, c)
+		out = append(out, h)
 	}
 	require.NoError(t, sc.Err())
 	require.NotEmpty(t, out, "%s has no run %s", file, run)
@@ -71,6 +81,7 @@ func classes(calls []*Call) string {
 func TestCall_RecordedTrafficIsValid(t *testing.T) {
 	files, err := filepath.Glob("../../testdata/agent_tracing/harness/*/*.jsonl")
 	require.NoError(t, err)
+	require.NotEmpty(t, files, "no recordings")
 	for _, file := range files {
 		for i, h := range recordedHeaders(t, file) {
 			c := Detect(h).Call(h)
@@ -152,13 +163,22 @@ func TestCall_OpenCodeRecorded(t *testing.T) {
 		"opencode-2.6.6/anthropic-messages.jsonl":  "oc-v2-ant-D1-subagent",
 		"opencode-2.6.6/openai-responses.jsonl":    "oc-v2-oai-D1-subagent",
 	} {
+		// The run starts in the main session.
+		headers := recordedRun(t, file, run)
+		main := Detect(headers[0]).SessionID(headers[0])
+		require.NotEmpty(t, main, run)
 		children := 0
-		for _, c := range recordedCalls(t, file, run) {
+		for _, h := range headers {
+			c := Detect(h).Call(h)
+			require.NotNil(t, c, run)
 			assert.Empty(t, c.TurnID)
 			assert.Equal(t, AutonomyUnknown, c.Autonomy)
 			assert.Equal(t, c.ParentSessionID != "", c.RequestClass == ClassSubagent)
-			if c.ParentSessionID != "" {
+			if own := Detect(h).SessionID(h); own != main {
+				assert.Equal(t, main, c.ParentSessionID, run)
 				children++
+			} else {
+				assert.Empty(t, c.ParentSessionID, run)
 			}
 		}
 		assert.Positive(t, children, run)
@@ -198,6 +218,10 @@ func TestCall_Malformed(t *testing.T) {
 			Call{Agent: ClaudeCode, SubagentID: "a1", RequestClass: ClassSubagent, Autonomy: AutonomyInteractive, Invalid: []string{"x-claude-code-request-class"}}},
 		{"claude: its own parent", hdr("User-Agent", claude, "X-Claude-Code-Agent-Id", "a1", "X-Claude-Code-Parent-Agent-Id", "a1"),
 			Call{Agent: ClaudeCode, SubagentID: "a1", RequestClass: ClassSubagent, Autonomy: AutonomyInteractive}},
+		{"claude: a parent without a sub-agent", hdr("User-Agent", claude, "X-Claude-Code-Parent-Agent-Id", "a1"),
+			Call{Agent: ClaudeCode, Autonomy: AutonomyInteractive}},
+		{"claude: a compaction without a class", hdr("User-Agent", claude, "X-Claude-Code-Compaction", "auto"),
+			Call{Agent: ClaudeCode, RequestClass: ClassCompaction, Compaction: "auto", Autonomy: AutonomyInteractive}},
 		{"claude: another entry point", hdr("User-Agent", "claude-cli/2.1.355 (external, sdk-ts, agent-sdk/0.3)"),
 			Call{Agent: ClaudeCode, Autonomy: AutonomyUnknown}},
 		{"claude: no comment", hdr("User-Agent", "claude-cli/2.1.355"), Call{Agent: ClaudeCode, Autonomy: AutonomyUnknown}},
@@ -205,6 +229,9 @@ func TestCall_Malformed(t *testing.T) {
 		{"codex: a wrong type keeps nothing", meta(`{"root_turn_id":"` + id3 + `","request_kind":7}`),
 			Call{Agent: Codex, Autonomy: AutonomyUnknown, Invalid: []string{"x-codex-turn-metadata"}}},
 		{"codex: too long", meta(`{"turn_id":"` + id3 + `","workspaces":"` + strings.Repeat("x", maxTurnMetadata) + `"}`),
+			Call{Agent: Codex, Autonomy: AutonomyUnknown, Invalid: []string{"x-codex-turn-metadata"}}},
+		{"codex: sent twice", hdr("User-Agent", codex, "Session-Id", id1, "Thread-Id", id1, "X-Codex-Turn-Metadata", `{"turn_id":"`+id3+`"}`,
+			"X-Codex-Turn-Metadata", `{"turn_id":"`+id2+`"}`),
 			Call{Agent: Codex, Autonomy: AutonomyUnknown, Invalid: []string{"x-codex-turn-metadata"}}},
 		{"codex: a turn that is not an id", meta(`{"turn_id":"one","request_kind":"turn"}`),
 			Call{Agent: Codex, RequestClass: ClassMain, Autonomy: AutonomyUnknown, Invalid: []string{"x-codex-turn-metadata"}}},

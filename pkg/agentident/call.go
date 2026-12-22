@@ -78,7 +78,7 @@ func (c *Call) claudeCode(h http.Header) {
 	c.TurnID = c.read(h, "X-Claude-Code-Prompt-Id", uuid)
 	c.SubagentID = c.read(h, "X-Claude-Code-Agent-Id", claudeAgentID)
 	c.ParentSubagentID = c.read(h, "X-Claude-Code-Parent-Agent-Id", claudeAgentID)
-	if c.ParentSubagentID == c.SubagentID {
+	if c.SubagentID == "" || c.ParentSubagentID == c.SubagentID {
 		c.ParentSubagentID = ""
 	}
 	c.Compaction = c.read(h, "X-Claude-Code-Compaction", compactionTrigger)

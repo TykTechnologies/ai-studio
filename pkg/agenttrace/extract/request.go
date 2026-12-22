@@ -346,23 +346,39 @@ type responsesTool struct {
 	Type        string `json:"type"`
 	Name        string `json:"name"`
 	ServerLabel string `json:"server_label"`
-	Tools       []struct {
-		Name string `json:"name"`
-	} `json:"tools"` // of a namespace
+	// Tools are a namespace's. Another tool's member of that name can be
+	// anything, so it is read only for a namespace.
+	Tools json.RawMessage `json:"tools"`
 }
 
-// offerResponsesTools adds the tools' names: function and custom tools by
-// their name, a namespace's by their own names (as they are called), hosted
-// tools (web_search, mcp, ...) by their type, an MCP server by its label.
-func (r *Request) offerResponsesTools(tools []responsesTool) {
-	for _, t := range tools {
+// eachResponsesTool calls fn for every tool in raw. A tool of a shape we do
+// not know costs only itself, never the rest of the request's extracts.
+func eachResponsesTool(raw json.RawMessage, fn func(responsesTool)) {
+	var tools []json.RawMessage
+	if json.Unmarshal(raw, &tools) != nil {
+		return
+	}
+	for _, one := range tools {
+		var t responsesTool
+		if json.Unmarshal(one, &t) == nil {
+			fn(t)
+		}
+	}
+}
+
+// offerResponsesTools adds the names of the tools in raw, a list: function
+// and custom tools by their name, a namespace's by their own names (as they
+// are called; the namespace itself is no tool), hosted tools (web_search,
+// mcp, ...) by their type, an MCP server by its label.
+func (r *Request) offerResponsesTools(raw json.RawMessage) {
+	eachResponsesTool(raw, func(t responsesTool) {
 		switch {
-		case t.Type == "namespace" && len(t.Tools) > 0:
-			for _, n := range t.Tools {
+		case t.Type == "namespace":
+			eachResponsesTool(t.Tools, func(n responsesTool) {
 				if n.Name != "" {
 					r.OfferedTools = append(r.OfferedTools, n.Name)
 				}
-			}
+			})
 		case t.Name != "":
 			r.OfferedTools = append(r.OfferedTools, t.Name)
 		case t.Type == "mcp" && t.ServerLabel != "":
@@ -370,7 +386,7 @@ func (r *Request) offerResponsesTools(tools []responsesTool) {
 		case t.Type != "":
 			r.OfferedTools = append(r.OfferedTools, t.Type)
 		}
-	}
+	})
 }
 
 // parseResponsesRequest reads an OpenAI Responses API request: input is a
@@ -379,7 +395,7 @@ func parseResponsesRequest(body []byte, fp agenttrace.Fingerprinter) (Request, e
 	var b struct {
 		PreviousResponseID string          `json:"previous_response_id"`
 		Input              json.RawMessage `json:"input"`
-		Tools              []responsesTool `json:"tools"`
+		Tools              json.RawMessage `json:"tools"`
 	}
 	if err := unmarshal(body, &b); err != nil {
 		return Request{}, err
@@ -412,10 +428,7 @@ func parseResponsesRequest(body []byte, fp agenttrace.Fingerprinter) (Request, e
 		switch it.Type {
 		case "additional_tools":
 			// Codex offers its tools here instead of in top-level tools.
-			var tools []responsesTool
-			if json.Unmarshal(it.Tools, &tools) == nil {
-				r.offerResponsesTools(tools)
-			}
+			r.offerResponsesTools(it.Tools)
 		case "function_call", "custom_tool_call":
 			names[it.CallID] = it.Name
 			lastModel = i

@@ -158,13 +158,16 @@ func studioUserSubject(userID uint) *authidentity.Principal {
 // adds its own source. It reads headers only, never the body. A conflict between a
 // verified value and a declared one is marked on the auth span (only when
 // true); the full tyk.identity.* span set is midsommar-clean-znqr.17.
-func applyIdentitySources(r *http.Request) {
+//
+// It returns the coding agent it detected.
+func applyIdentitySources(r *http.Request) agentident.Agent {
 	id := AuthIdentityFromContext(r.Context())
 	if id == nil {
-		return
+		return agentident.Agent{}
 	}
 	src := authidentity.Sources{Header: r.Header}
-	if agent := agentident.Detect(r.Header); agent.Type != "" {
+	agent := agentident.Detect(r.Header)
+	if agent.Type != "" {
 		src.Detected = &authidentity.AgentType{ID: agent.Type, Version: agent.Version}
 		src.HarnessSessionID = agent.SessionID(r.Header)
 	}
@@ -173,16 +176,21 @@ func applyIdentitySources(r *http.Request) {
 	}
 	id.ApplySources(src)
 	markIdentityConflicts(r, id)
+	return agent
 }
 
 // withAgentCall puts where the request belongs in its coding agent's session
 // (agentident.CallFrom) on the context, and counts the agent's malformed
-// headers. A call handed off by the loopback is kept.
-func withAgentCall(r *http.Request) *http.Request {
-	if agentident.CallFrom(r.Context()) != nil {
-		return r
+// headers. agent is the one detected for the request. A call handed off by the
+// loopback wins.
+//
+// It runs after authentication, so on every way in, the inner hop included,
+// the pre-auth, auth and post-auth hooks do not see the call.
+func withAgentCall(r *http.Request, agent agentident.Agent) *http.Request {
+	if call, ok := r.Context().Value(handedOffCallKey{}).(*agentident.Call); ok {
+		return r.WithContext(agentident.WithCall(r.Context(), call))
 	}
-	call := agentident.Detect(r.Header).Call(r.Header)
+	call := agent.Call(r.Header)
 	if call == nil {
 		return r
 	}
@@ -192,7 +200,12 @@ func withAgentCall(r *http.Request) *http.Request {
 	return r.WithContext(agentident.WithCall(r.Context(), call))
 }
 
-// withAgentCallHandoff restores the call the outer hop handed off. The
+// handedOffCallKey is the context key of the call the outer hop handed off,
+// until withAgentCall makes it the request's.
+type handedOffCallKey struct{}
+
+// withAgentCallHandoff keeps the call the outer hop handed off for
+// withAgentCall. The
 // caller has checked that the hand-off is trusted (parseAuthHandoff).
 func withAgentCallHandoff(r *http.Request) *http.Request {
 	v := r.Header.Get(hdrAuthHandoffAgentCall)
@@ -203,7 +216,7 @@ func withAgentCallHandoff(r *http.Request) *http.Request {
 	if json.Unmarshal([]byte(v), call) != nil {
 		return r
 	}
-	return r.WithContext(agentident.WithCall(r.Context(), call))
+	return r.WithContext(context.WithValue(r.Context(), handedOffCallKey{}, call))
 }
 
 // signInBindingKey is the context key of the binding of the sign-in token

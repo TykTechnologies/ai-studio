@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -74,31 +75,42 @@ func TestAgentCall_CrossesTheLoopback(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/llm/call/x", nil)
 	require.True(t, authHandoffHeaders(ctx, r.Header))
 
-	inner := withAgentCall(withAgentCallHandoff(r))
+	handed := withAgentCallHandoff(r)
+	assert.Nil(t, agentident.CallFrom(handed.Context()), "not before authentication is over")
+	inner := withAgentCall(handed, agentident.Agent{})
 	assert.Equal(t, want, agentident.CallFrom(inner.Context()))
 
 	stripAuthHandoffHeaders(r.Header)
 	assert.Empty(t, r.Header.Get(hdrAuthHandoffAgentCall))
 }
 
-// The same over a real /ai/ request, for a Codex sub-agent: the inner hop's
-// post-auth hook is the first to see the handed-off call.
+// The same over a real /ai/ request, for a Codex sub-agent: both hops have
+// the call once authentication is over, and neither's post-auth hook sees it.
 func TestAgentCall_AIRoute(t *testing.T) {
 	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
 	calls := make(chan *agentident.Call, 4)
-	h.proxy.credValidator.SetAuthHooks(&AuthHooks{PostAuth: func(_ http.ResponseWriter, r *http.Request, _ uint) bool {
-		if strings.HasPrefix(r.URL.Path, "/llm/call/") {
+	var postAuth atomic.Int32
+	h.proxy.credValidator.SetAuthHooks(&AuthHooks{
+		PostAuth: func(_ http.ResponseWriter, r *http.Request, _ uint) bool {
+			postAuth.Add(1)
+			assert.Nil(t, agentident.CallFrom(r.Context()), r.URL.Path)
+			return false
+		},
+		ResolveAgent: func(r *http.Request, _ *AuthIdentity) error {
 			calls <- agentident.CallFrom(r.Context())
-		}
-		return false
-	}})
+			return nil
+		},
+	})
 	resp, body := h.post("/ai/primary/v1/chat/completions", failoverChatBody,
 		"User-Agent", "codex_exec/0.179.0", "Originator", "codex_exec", "Session-Id", callSession, "Thread-Id", callTurn,
 		"X-Codex-Turn-Metadata", `{"turn_id":"`+callTurn+`","request_kind":"turn","workspaces":{"/secret":{}}}`)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-	require.Len(t, calls, 1)
-	assert.Equal(t, &agentident.Call{Agent: agentident.Codex, TurnID: callTurn, SubagentID: callTurn,
-		RequestClass: agentident.ClassSubagent, Autonomy: agentident.AutonomyAutonomous}, <-calls)
+	assert.EqualValues(t, 2, postAuth.Load())
+	require.Len(t, calls, 2)
+	want := &agentident.Call{Agent: agentident.Codex, TurnID: callTurn, SubagentID: callTurn,
+		RequestClass: agentident.ClassSubagent, Autonomy: agentident.AutonomyAutonomous}
+	assert.Equal(t, want, <-calls, "outer hop")
+	assert.Equal(t, want, <-calls, "inner hop")
 }
 
 // Without the loopback's trust, a client cannot hand in a call.
