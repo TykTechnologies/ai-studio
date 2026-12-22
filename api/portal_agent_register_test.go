@@ -28,10 +28,11 @@ import (
 // Enterprise service does (owned by the project, key off for approval).
 type pendingAgentsSpy struct {
 	*agentProjectsSpy
-	f        *myAgentsFixture
-	added    []uint // actor ids
-	rejected []uint // App ids
-	updated  []string
+	f          *myAgentsFixture
+	added      []uint // actor ids
+	rejected   []uint // App ids
+	pendingErr error  // PendingAgentApp fails with it
+	updated    []string
 }
 
 var (
@@ -61,6 +62,9 @@ func (s *pendingAgentsSpy) AddPendingAgentMember(_ context.Context, actor *model
 }
 
 func (s *pendingAgentsSpy) PendingAgentApp(_ context.Context, appID uint) (bool, error) {
+	if s.pendingErr != nil {
+		return false, s.pendingErr
+	}
 	var n int64
 	err := s.f.a.service.DB.Model(&models.ProjectMember{}).
 		Where("kind = ? AND app_id = ? AND status = ?", models.ProjectMemberKindAgent, appID, models.ProjectMemberPending).Count(&n).Error
@@ -618,6 +622,26 @@ func TestMyAgents_SuspendResume(t *testing.T) {
 		assert.Equal(t, models.AgentStatusSuspended, body.Data.AgentStatus)
 		code, _, raw = f.setStatus(t, f.alice, f.bobMember.ID, "resume")
 		require.Equal(t, http.StatusOK, code, raw)
+	})
+
+	t.Run("a project's agent awaiting approval is left alone", func(t *testing.T) {
+		spy := f.withPendingAgents()
+		defer func() { f.a.service.Projects = f.spy }()
+		f.setRoles(t, f.alice, map[uint]string{f.apollo.ID: authz.ProjectLead})
+		m, err := spy.AddPendingAgentMember(context.Background(), f.alice, f.apollo.ID, projects.AgentMemberInput{Name: "Apollo: waiting"})
+		require.NoError(t, err)
+		for _, op := range []string{"resume", "suspend"} {
+			code, _, raw := f.setStatus(t, f.alice, *m.AppID, op)
+			assert.Equal(t, http.StatusConflict, code, raw)
+			assert.Contains(t, raw, "awaits an administrator's approval")
+		}
+		spy.pendingErr = fmt.Errorf("secret detail")
+		for _, op := range []string{"resume", "suspend"} {
+			code, _, raw := f.setStatus(t, f.alice, f.apolloAgent.ID, op)
+			assert.Equal(t, http.StatusInternalServerError, code, "not known to be approved: refused")
+			assert.NotContains(t, raw, "secret detail")
+		}
+		assert.Empty(t, spy.updated, "the membership is never touched")
 	})
 
 	t.Run("a Lead of another project manages nothing here", func(t *testing.T) {

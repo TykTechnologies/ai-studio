@@ -317,6 +317,20 @@ func (a *API) setMyAgentStatus(c *gin.Context, status string) {
 			simpleError(c, http.StatusForbidden, "Forbidden", "only a Lead of the agent's project can suspend or resume it")
 			return
 		}
+		// One awaiting approval moves only through approve and reject. The
+		// Enterprise service refuses it too; a service without pending
+		// agents has none.
+		if pm, err := projects.PendingAgentMembersOf(a.service.ProjectsService()); err == nil {
+			pending, err := pm.PendingAgentApp(c.Request.Context(), app.ID)
+			if err != nil {
+				simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading the agent's approval failed")
+				return
+			}
+			if pending {
+				simpleError(c, http.StatusConflict, "Conflict", "the agent awaits an administrator's approval")
+				return
+			}
+		}
 		am, err := projects.AgentMembersOf(a.service.ProjectsService())
 		if err != nil {
 			writeProjectError(c, err)

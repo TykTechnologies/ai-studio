@@ -177,6 +177,14 @@ describe("MyAgentDetail", () => {
       expect(screen.getByTestId("my-agent-awaiting-2")).toHaveTextContent("Awaiting admin approval");
     });
 
+    it.each(["active", "suspended"])("offers no Suspend or Resume while a %s agent awaits approval", async (agent_status) => {
+      answer({ data: agent(2, { agent_status, awaiting_approval: true }), spend_tracked: true });
+      renderAt();
+      await screen.findByTestId("my-agent-awaiting");
+      expect(screen.queryByTestId("my-agent-suspend")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("my-agent-resume")).not.toBeInTheDocument();
+    });
+
     it("says nothing of approval for an approved agent", async () => {
       answer({ data: agent(2, { name: "old-bot", awaiting_approval: false }), spend_tracked: true });
       renderAt();

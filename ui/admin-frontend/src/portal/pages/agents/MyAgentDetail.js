@@ -96,7 +96,8 @@ const MyAgentDetail = () => {
   const agent = body.data;
   const bindings = agent.bindings || [];
 
-  // Suspend or resume (znqr.70): the owner, or the project's Lead.
+  // Suspend or resume (znqr.70): the owner, or the project's Lead; not
+  // before an administrator has approved the agent.
   const changeStatus = async (suspend) => {
     setChanging(true);
     setActionError(null);
@@ -118,7 +119,7 @@ const MyAgentDetail = () => {
         <AwaitingApprovalChip agent={agent} />
         <AdminSuspendedChip agent={agent} />
         {!agent.can_manage && <Chip size="small" label="Read-only" />}
-        {agent.can_manage && agent.agent_status === "active" && (
+        {agent.can_manage && !agent.awaiting_approval && agent.agent_status === "active" && (
           <Button
             size="small"
             variant="outlined"
@@ -130,7 +131,7 @@ const MyAgentDetail = () => {
             Suspend
           </Button>
         )}
-        {agent.can_manage && agent.agent_status === "suspended" && !agent.suspended_by_admin && (
+        {agent.can_manage && !agent.awaiting_approval && agent.agent_status === "suspended" && !agent.suspended_by_admin && (
           <Button
             size="small"
             variant="outlined"
