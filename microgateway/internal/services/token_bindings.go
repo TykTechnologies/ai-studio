@@ -48,6 +48,12 @@ type TokenBindingStore struct {
 
 // NewTokenBindingStore loads the stored table.
 func NewTokenBindingStore(db *gorm.DB) (*TokenBindingStore, error) {
+	return NewNamespaceTokenBindingStore(db, "")
+}
+
+// NewNamespaceTokenBindingStore is NewTokenBindingStore for an edge of a
+// namespace: the control plane's lists stored for another one are not used.
+func NewNamespaceTokenBindingStore(db *gorm.DB, namespace string) (*TokenBindingStore, error) {
 	var rows []database.TokenBinding
 	if err := db.Find(&rows).Error; err != nil {
 		return nil, fmt.Errorf("load the token binding table: %w", err)
@@ -72,7 +78,7 @@ func NewTokenBindingStore(db *gorm.DB) (*TokenBindingStore, error) {
 		known = append(known, id)
 	}
 	noteKnownAgents(true, known...)
-	lists := newHubLists(db)
+	lists := newHubLists(db, namespace)
 	restoreAgents(lists)
 	return &TokenBindingStore{db: db, table: t, hash: t.Hash(), users: users, agentApps: agents, lists: lists}, nil
 }

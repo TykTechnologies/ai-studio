@@ -597,8 +597,10 @@ type AppliedSnapshot struct {
 type HubList struct {
 	Kind string `gorm:"primaryKey;size:64"`
 	// Hash is the SHA-256 of the list, in hex.
-	Hash     string `gorm:"size:64"`
-	StoredAt time.Time
+	Hash string `gorm:"size:64"`
+	// Namespace is the edge's. A list of another namespace is not used.
+	Namespace string `gorm:"size:255"`
+	StoredAt  time.Time
 	// Data is the list's protobuf message, encrypted as
 	// AppliedSnapshot.Snapshot is.
 	Data []byte

@@ -30,7 +30,7 @@ func keepLists(t *testing.T, db *gorm.DB) *hubLists {
 	sqlDB.SetMaxOpenConns(1) // a :memory: database is one connection's, and writes run in the background
 	require.NoError(t, PersistAppliedSnapshots(db, snapshotTestKey))
 	t.Cleanup(func() { snapshotSealers.Delete(dbKey(db)) })
-	l := newHubLists(db)
+	l := newHubLists(db, "")
 	require.NotNil(t, l)
 	t.Cleanup(l.close)
 	return l
@@ -78,7 +78,7 @@ func TestHubLists_StoredAndLoaded(t *testing.T) {
 		require.NoError(t, l.put(map[string]proto.Message{hubListAgents: &pb.TokenBindingTable{AgentsSet: true}}))
 		assert.Equal(t, 2, writes(), "an unchanged list is not written again; a row per kind")
 
-		again := newHubLists(db)
+		again := newHubLists(db, "")
 		t.Cleanup(again.close)
 		assert.Equal(t, []uint32{7, 9}, storedSuspended(t, again))
 		require.NoError(t, again.put(map[string]proto.Message{hubListSuspendedAgents: list}))
@@ -87,7 +87,7 @@ func TestHubLists_StoredAndLoaded(t *testing.T) {
 		var row database.HubList
 		require.NoError(t, db.First(&row, "kind = ?", hubListSuspendedAgents).Error)
 		for name, change := range map[string]map[string]any{
-			"data": {"data": append([]byte{1}, row.Data[1:]...)}, "time": {"stored_at": row.StoredAt.Add(-time.Hour)}, "hash": {"hash": "x"},
+			"data": {"data": append([]byte{row.Data[0] ^ 1}, row.Data[1:]...)}, "time": {"stored_at": row.StoredAt.Add(-time.Hour)}, "hash": {"hash": "x"},
 		} {
 			require.NoError(t, db.Model(&database.HubList{}).Where("kind = ?", row.Kind).Updates(change).Error)
 			_, err := again.load(hubListSuspendedAgents, &pb.TokenBindingTable{})
@@ -103,8 +103,23 @@ func TestHubLists_StoredAndLoaded(t *testing.T) {
 		assert.Error(t, err)
 		require.NoError(t, db.Save(&row).Error)
 
+		// Another namespace's list is none, and gives way to this one's. Its
+		// row passed off as this one's does not decrypt.
+		eu := newHubLists(db, "eu")
+		t.Cleanup(eu.close)
+		found, err = eu.load(hubListSuspendedAgents, &pb.TokenBindingTable{})
+		require.NoError(t, err)
+		assert.False(t, found, "another namespace's list")
+		require.NoError(t, db.Model(&database.HubList{}).Where("kind = ?", row.Kind).Update("namespace", "eu").Error)
+		_, err = eu.load(hubListSuspendedAgents, &pb.TokenBindingTable{})
+		assert.Error(t, err, "the namespace changed in the database")
+		require.NoError(t, db.Save(&row).Error)
+		require.NoError(t, eu.put(map[string]proto.Message{hubListSuspendedAgents: list}))
+		assert.Equal(t, []uint32{7, 9}, storedSuspended(t, eu), "the same list, stored for this namespace")
+		require.NoError(t, db.Save(&row).Error)
+
 		require.NoError(t, PersistAppliedSnapshots(db, "another-key-another-key-another!"))
-		other := newHubLists(db)
+		other := newHubLists(db, "")
 		t.Cleanup(other.close)
 		_, err = other.load(hubListSuspendedAgents, &pb.TokenBindingTable{})
 		assert.ErrorContains(t, err, "ENCRYPTION_KEY")
@@ -131,7 +146,7 @@ func TestHubLists_FailedWriteIsRepeated(t *testing.T) {
 	before := writes()
 	require.Eventually(t, func() bool { return writes() > before }, 5*time.Second, 5*time.Millisecond, "repeated without a new list")
 	recover()
-	read := newHubLists(db)
+	read := newHubLists(db, "")
 	t.Cleanup(read.close)
 	require.Eventually(t, func() bool {
 		s := storedSuspended(t, read)
@@ -171,7 +186,7 @@ func TestAgentsRestoredAfterARestart(t *testing.T) {
 		require.NoError(t, storePulledApp(db, sent))
 		// The next suspension is stored in the first list only.
 		require.NoError(t, store.lists.put(map[string]proto.Message{hubListSuspendedAgents: suspendedList(10, 11)}))
-		read := newHubLists(db)
+		read := newHubLists(db, "")
 		t.Cleanup(read.close)
 		require.Eventually(t, func() bool {
 			found, err := read.load(hubListSentAgents, &pb.TokenBindingTable{})
@@ -545,4 +560,25 @@ func TestUnreadableAgentLists(t *testing.T) {
 			require.NoError(t, db.Where("1 = 1").Delete(&database.HubList{}).Error)
 		}
 	})
+}
+
+// An edge whose EDGE_NAMESPACE changed starts without the lists of the
+// namespace it was in.
+func TestAgentListsOfAnotherNamespace(t *testing.T) {
+	resetAgents(t)
+	db := setupEdgeSyncTestDB(t)
+	keepLists(t, db)
+	store := restartEdge(t, db)
+	require.NoError(t, store.ApplyAgentLists(suspendedList(7)))
+	store.Close()
+
+	for ns, suspended := range map[string]bool{"eu": false, "": true} {
+		resetAgents(t)
+		again, err := NewNamespaceTokenBindingStore(db, ns)
+		require.NoError(t, err)
+		t.Cleanup(again.Close)
+		holdSnapshotAgents([]*pb.AgentAppConfig{agentCfg(7, models.AgentStatusActive, "")})
+		assert.Equal(t, suspended, suspendedAgentApp(7) != nil, "namespace %q", ns)
+		assert.False(t, agentState.unchecked, "nothing is unreadable")
+	}
 }

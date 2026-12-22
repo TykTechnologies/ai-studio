@@ -59,8 +59,10 @@ var hubListRetryMin = time.Second
 type hubLists struct {
 	db     *gorm.DB
 	sealer *snapshotSealer
-	stop   context.Context
-	cancel context.CancelFunc
+	// namespace is the edge's: a row of another one counts as none.
+	namespace string
+	stop      context.Context
+	cancel    context.CancelFunc
 
 	// writeMu is held over a write, mu over the maps only.
 	writeMu sync.Mutex
@@ -79,12 +81,12 @@ type wantedList struct {
 
 // newHubLists is nil, which stores and loads nothing, on a database without
 // a snapshot store (a gateway that is no edge).
-func newHubLists(db *gorm.DB) *hubLists {
+func newHubLists(db *gorm.DB, namespace string) *hubLists {
 	sealer, ok := sealerOf(db, "the lists of the control plane (suspended agents)")
 	if !ok {
 		return nil
 	}
-	l := &hubLists{db: db, sealer: sealer, want: map[string]wantedList{}, stored: map[string]string{}, wake: make(chan struct{}, 1)}
+	l := &hubLists{db: db, sealer: sealer, namespace: namespace, want: map[string]wantedList{}, stored: map[string]string{}, wake: make(chan struct{}, 1)}
 	l.stop, l.cancel = context.WithCancel(context.Background())
 	return l
 }
@@ -169,7 +171,7 @@ func (l *hubLists) flush(ctx context.Context) error {
 	now := time.Now().UTC().Truncate(time.Second)
 	for kind, w := range l.want {
 		if l.stored[kind] != w.hash {
-			rows = append(rows, database.HubList{Kind: kind, Hash: w.hash, StoredAt: now, Data: w.data})
+			rows = append(rows, database.HubList{Kind: kind, Hash: w.hash, Namespace: l.namespace, StoredAt: now, Data: w.data})
 		}
 	}
 	l.mu.Unlock()
@@ -245,7 +247,7 @@ func (l *hubLists) settledLocked() bool {
 }
 
 // load reads the stored list of kind into msg: false without an error when
-// none is stored, an error when it cannot be read.
+// none is stored for this edge's namespace, an error when it cannot be read.
 func (l *hubLists) load(kind string, msg proto.Message) (bool, error) {
 	if l == nil {
 		return false, nil
@@ -256,6 +258,11 @@ func (l *hubLists) load(kind string, msg proto.Message) (bool, error) {
 		return false, fmt.Errorf("read the stored list %q: %w", kind, res.Error)
 	}
 	if res.RowsAffected == 0 {
+		return false, nil
+	}
+	if row.Namespace != l.namespace {
+		log.Warn().Str("list", kind).Str("stored_for", row.Namespace).Str("namespace", l.namespace).
+			Msg("The stored list of the control plane is for another EDGE_NAMESPACE; not used")
 		return false, nil
 	}
 	data, err := l.sealer.aead.Open(nil, nil, row.Data, hubListAAD(&row))
@@ -274,7 +281,7 @@ func (l *hubLists) load(kind string, msg proto.Message) (bool, error) {
 // hubListAAD binds a row's columns to its ciphertext (appliedSnapshotAAD).
 func hubListAAD(row *database.HubList) []byte {
 	var aad []byte
-	for _, f := range []string{hubListInfo, row.Kind, row.Hash, strconv.FormatInt(row.StoredAt.UTC().Unix(), 10)} {
+	for _, f := range []string{hubListInfo, row.Kind, row.Hash, row.Namespace, strconv.FormatInt(row.StoredAt.UTC().Unix(), 10)} {
 		aad = binary.BigEndian.AppendUint64(aad, uint64(len(f)))
 		aad = append(aad, f...)
 	}
