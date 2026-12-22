@@ -12,12 +12,15 @@ export const ASSET_TYPE_LABELS = {
 };
 
 // groupAssets lists the assets by type, in the order of ASSET_TYPE_LABELS.
+// The assets a member can use: without those member Apps do not get.
+export const usableAssets = (assets) => (assets || []).filter((a) => !a.left_out);
+
 export const groupAssets = (assets = []) =>
   Object.entries(ASSET_TYPE_LABELS)
     .map(([type, label]) => ({
       type,
       label,
-      items: assets.filter((a) => a.type === type),
+      items: usableAssets(assets).filter((a) => a.type === type),
     }))
     .filter((g) => g.items.length > 0);
 

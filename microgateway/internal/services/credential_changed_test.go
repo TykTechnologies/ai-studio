@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/logger"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -241,6 +242,52 @@ func fullSyncEdgeSyncsAtOnce(t *testing.T, db *gorm.DB) {
 	_, found, err := e.list.Lookup(e.hash(keyC))
 	require.NoError(t, err)
 	assert.False(t, found, "nothing is added from the payload")
+}
+
+// An event that arrives while the edge's database is locked cannot be
+// matched against the list: the edge syncs anyway, once for any number of
+// events, so a revoked key is refused without waiting for a heartbeat.
+func TestCredentialChanged_SyncsWhenTheListCannotBeRead(t *testing.T) {
+	open := func(path string) *gorm.DB {
+		db, err := gorm.Open(sqlite.Open(path+"?_busy_timeout=50"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+		require.NoError(t, err)
+		t.Cleanup(func() { database.Close(db) })
+		return db
+	}
+	path := filepath.Join(t.TempDir(), "edge.db")
+	db, other := open(path), open(path)
+	require.NoError(t, database.Migrate(db))
+	e := newSyncedEdge(t, db, 24*time.Hour)
+	e.hub.apps[1] = pbApp(1, "app", true)
+	e.hub.set(SyncedCredentialUpdate{CredentialID: 11, SecretHash: e.hash(keyA), AppID: 1, Active: true, UpdatedAt: time.Now()})
+	require.NoError(t, e.list.Sync(context.Background(), e.hub))
+	_, err := e.h.ValidateAPIToken(keyA)
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go e.list.Run(ctx, e.hub, time.Minute)
+	e.hub.set(SyncedCredentialUpdate{CredentialID: 11, SecretHash: e.hash(keyA), AppID: 1, Active: false, UpdatedAt: time.Now()})
+
+	// The sync runs two seconds from now, after the lock is gone.
+	e.list.eventSyncMinInterval = 2 * time.Second
+	e.list.lastEventKick = time.Now()
+	require.NoError(t, other.Connection(func(conn *gorm.DB) error {
+		if err := conn.Exec("BEGIN EXCLUSIVE").Error; err != nil {
+			return err
+		}
+		defer conn.Exec("ROLLBACK")
+		e.h.HandleCredentialChanged(credentialChanged(t, e.h, keyA, false, false))
+		_, _, lookupErr := e.list.Lookup(e.hash(keyA))
+		assert.ErrorContains(t, lookupErr, "database is locked")
+		e.h.HandleCredentialChanged(credentialChanged(t, e.h, keyC, false, false))
+		return nil
+	}))
+	require.Eventually(t, func() bool {
+		_, err := e.h.ValidateAPIToken(keyA)
+		return err != nil && !errors.Is(err, coresvc.ErrCredentialCheckUnavailable)
+	}, 5*time.Second, 10*time.Millisecond, "refused from the list after the sync the event started")
+	assert.EqualValues(t, 1, e.list.SyncCalls()[SyncTriggerEvent], "one sync for both events")
+	assert.False(t, e.list.KickForChange(e.hash(keyC)), "a readable list without the key: no sync")
 }
 
 // Under a stream of 100 events a second for 10 seconds, all for a key the

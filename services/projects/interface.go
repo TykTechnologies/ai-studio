@@ -81,7 +81,14 @@ type Asset struct {
 	ID   string `json:"id"`
 	// Name is filled on reads; ignored on writes.
 	Name string `json:"name,omitempty"`
+	// LeftOut is filled on reads (ignored on writes) when member Apps do not
+	// get this asset, with the reason: AssetLeftOutChatOnly.
+	LeftOut string `json:"left_out,omitempty"`
 }
+
+// AssetLeftOutChatOnly is the LeftOut of a tool with REST and MCP access
+// both off: it works in chat only, and no App can hold it.
+const AssetLeftOutChatOnly = "chat_only"
 
 // AssetImpact is the preview of an asset change: the member Apps it would
 // update and the edges that would need a push.

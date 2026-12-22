@@ -1,6 +1,7 @@
 package grpc
 
 import (
+	"context"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -145,6 +146,42 @@ func TestFullCredentialSync_StartsFromLastKnownGoodAfterALongRun(t *testing.T) {
 	require.NoError(t, err, "the last contact is recent: the edge must not refuse")
 	require.NotNil(t, lkg)
 	assert.Equal(t, "stable", lkg.Checksum)
+}
+
+// ValidateAccessToken answers nothing until the caller gives up.
+func (a *ackingControl) ValidateAccessToken(ctx context.Context, _ *pb.AccessTokenValidationRequest) (*pb.AccessTokenValidationResponse, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// The stream-ready hooks are called once per stream, at its first
+// acknowledged heartbeat, not at the registration's contact.
+func TestEdgeClientHooks_StreamReady(t *testing.T) {
+	cp := &ackingControl{}
+	cp.name = "a"
+	cp.snapshot.Store(lkgSnapshot("live"))
+	addr, _ := cp.serveAcking(t)
+	client := lkgClient(t, lkgEdgeDB(t, filepath.Join(t.TempDir(), "edge.db")), nil, addr)
+	var ready, contacts atomic.Int64
+	client.AddStreamReadyHook(func() { ready.Add(1) })
+	client.AddControlContactHook(func(time.Time) {
+		if contacts.Add(1) == 1 {
+			assert.Zero(t, ready.Load(), "the registration opens no stream")
+		}
+	})
+	require.NoError(t, client.Start())
+	require.Eventually(t, func() bool { return contacts.Load() > 5 }, 5*time.Second, 5*time.Millisecond)
+	assert.EqualValues(t, 1, ready.Load())
+
+	client.streamCancel()
+	require.Eventually(t, func() bool { return ready.Load() == 2 }, 10*time.Second, 5*time.Millisecond, "again on the next stream")
+
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := client.ValidateAccessToken(ctx, &pb.AccessTokenValidationRequest{})
+	assert.Error(t, err)
+	assert.Less(t, time.Since(start), 2*time.Second, "the caller's deadline holds")
 }
 
 // Hooks may be added while contacts and registrations fire on other

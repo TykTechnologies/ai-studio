@@ -10,8 +10,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -353,7 +355,7 @@ func (p *Policy) check() []string {
 		}
 	}
 	if g := p.Gateway; g != nil {
-		for _, f := range []string{"anthropic", "openai", "openai_responses"} {
+		for _, f := range slices.Sorted(maps.Keys(g.BaseURLs)) {
 			checkURL("gateway.base_urls."+f, g.BaseURLs[f])
 		}
 		for _, n := range g.InternalNetworks {

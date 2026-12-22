@@ -2286,6 +2286,8 @@ definitions:
             type: string
           last_sync_ack:
             type: string
+          license_state:
+            type: string
           loaded_checksum:
             type: string
           loaded_version:
@@ -2294,7 +2296,6 @@ definitions:
             additionalProperties: true
             type: object
           namespace:
-            description: Always "default" in CE
             type: string
           owner_label:
             description: |-
@@ -9913,6 +9914,11 @@ definitions:
     properties:
       id:
         type: string
+      left_out:
+        description: |-
+          LeftOut is filled on reads (ignored on writes) when member Apps do not
+          get this asset, with the reason: AssetLeftOutChatOnly.
+        type: string
       members:
         description: |-
           Members is how many active members hold it (every active member's
@@ -9996,6 +10002,11 @@ definitions:
   projects.Asset:
     properties:
       id:
+        type: string
+      left_out:
+        description: |-
+          LeftOut is filled on reads (ignored on writes) when member Apps do not
+          get this asset, with the reason: AssetLeftOutChatOnly.
         type: string
       name:
         description: Name is filled on reads; ignored on writes.
@@ -29983,8 +29994,9 @@ paths:
   /projects/{id}/assets:
     get:
       description: 'The asset set every member App holds (type: llm, tool, datasource,
-        mcp_server, model_router, semantic_router, plugin_resource with id plugin_id:slug:instance_id).
-        Enterprise.'
+        mcp_server, model_router, semantic_router, plugin_resource with id plugin_id:slug:instance_id),
+        except those with left_out: chat_only is a tool with REST and MCP access off,
+        which no App can hold. Enterprise.'
       parameters:
       - description: Project ID
         in: path
@@ -30046,7 +30058,9 @@ paths:
       description: 'What PUT /projects/{id}/assets with this set would change, without
         changing anything: the assets added and removed, the member Apps it updates
         (active and suspended members), and those of them that reach edges, with the
-        edge namespaces that will show Pending until an administrator pushes. Enterprise.'
+        edge namespaces that will show Pending until an administrator pushes. An added
+        asset member Apps do not get carries left_out with the reason (chat_only:
+        a tool with REST and MCP access off). Enterprise.'
       parameters:
       - description: Project ID
         in: path

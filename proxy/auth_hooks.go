@@ -47,6 +47,9 @@ type AuthHooks struct {
 	// context also carries "user", "oauthClient" and "scope", and its
 	// AuthIdentity is authidentity.MethodOAuth with the token's agent type and
 	// policy. Not called for tool (MCP) requests.
+	// Like PreAuth, it runs before the request's place in a coding agent's
+	// session (agentident.CallFrom) is on the context, on the inner hop of
+	// the /ai/ loopback too.
 	// Receives the authenticated app ID.
 	// Return true to block the request.
 	PostAuth func(w http.ResponseWriter, r *http.Request, appID uint) bool
