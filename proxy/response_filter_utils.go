@@ -116,9 +116,7 @@ func ExecuteBufferedResponseFilters(
 // is not in shadow mode has fail_mode closed; otherwise the caller goes on
 // as before. Script filters have no fail mode and are not consulted.
 func unreadableResponse(llm *models.LLM, r *http.Request, statusCode int, extractErr error) (bool, string) {
-	// A body that parsed but has no text (tool calls only) is not
-	// unreadable, and an upstream error answer is not screened as a reply.
-	if errors.Is(extractErr, switches.ErrNoResponseText) || statusCode < 200 || statusCode > 299 {
+	if !isUnreadable(statusCode, extractErr) {
 		return false, ""
 	}
 	for _, f := range llm.Filters {
@@ -131,6 +129,18 @@ func unreadableResponse(llm *models.LLM, r *http.Request, statusCode int, extrac
 	}
 	return false, ""
 }
+
+// isUnreadable reports whether extractErr leaves an answer the response
+// guardrails had to read unread. A body that parsed but has no text (tool
+// calls only) is not unreadable, and an upstream error answer is not screened
+// as a reply.
+func isUnreadable(statusCode int, extractErr error) bool {
+	return extractErr != nil && !errors.Is(extractErr, switches.ErrNoResponseText) && screenedStatus(statusCode)
+}
+
+// screenedStatus reports whether an answer with this status is a reply, which
+// the guardrails read, and not an upstream's error answer.
+func screenedStatus(statusCode int) bool { return statusCode >= 200 && statusCode <= 299 }
 
 // responseFailMode reads response guardrail f's fail mode: whether a response
 // it could not evaluate is blocked (block) and with which message.
@@ -153,9 +163,12 @@ func responseFailMode(f *models.Filter) (provider, failMode, blockMsg string, bl
 	return provider, failMode, blockMsg, failMode == guardrails.FailClosed && !shadow
 }
 
-// responseGuardrailFailsClosed reports whether a response that cannot be read
-// is blocked by one of llm's guardrails.
-func responseGuardrailFailsClosed(llm *models.LLM) bool {
+// responseGuardrailFailsClosed reports whether unreadableResponse blocks an
+// answer it is given with extractErr.
+func responseGuardrailFailsClosed(llm *models.LLM, statusCode int, extractErr error) bool {
+	if !isUnreadable(statusCode, extractErr) {
+		return false
+	}
 	for _, f := range llm.Filters {
 		if f.ResponseFilter && f.IsGuardrail() {
 			if _, _, _, block := responseFailMode(f); block {

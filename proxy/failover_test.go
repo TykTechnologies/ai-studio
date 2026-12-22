@@ -340,10 +340,11 @@ func (h *failoverHarness) complianceEvents() int64 {
 	h.t.Helper()
 	h.proxy.waitForAnalyzers()
 	const marker = "test.marker"
+	var before, markers, events int64
+	require.NoError(h.t, h.db.Model(&models.ComplianceEvent{}).Where("event_type = ?", marker).Count(&before).Error)
 	h.recorder.RecordComplianceEvents(context.Background(), []*models.ComplianceEvent{{EventType: marker, TimeStamp: time.Now()}})
-	var markers, events int64
 	require.Eventually(h.t, func() bool {
-		return h.db.Model(&models.ComplianceEvent{}).Where("event_type = ?", marker).Count(&markers).Error == nil && markers == 1
+		return h.db.Model(&models.ComplianceEvent{}).Where("event_type = ?", marker).Count(&markers).Error == nil && markers > before
 	}, 10*time.Second, 5*time.Millisecond)
 	require.NoError(h.t, h.db.Model(&models.ComplianceEvent{}).Where("event_type <> ?", marker).Count(&events).Error)
 	return events
