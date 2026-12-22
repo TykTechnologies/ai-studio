@@ -51,6 +51,15 @@ func TestWithEstimatedUsage(t *testing.T) {
 	assert.Positive(t, got.GetResponseTokens())
 	assert.Equal(t, "m", got.GetModel())
 
+	// Reasoning tokens the vendor reported are kept with its completion
+	// count, and dropped with an estimated one.
+	seven := 7
+	got, est = withEstimatedUsage(&responses.GenericResponse{CompletionTokens: 9, ReasoningTokens: &seven}, req, "")
+	require.True(t, est)
+	assert.Equal(t, &seven, models.ReasoningTokens(got))
+	got, _ = withEstimatedUsage(&responses.GenericResponse{ReasoningTokens: &seven}, req, "Once")
+	assert.Nil(t, models.ReasoningTokens(got))
+
 	// Full usage: unchanged.
 	full := &responses.GenericResponse{PromptTokens: 5, CompletionTokens: 7}
 	got, est = withEstimatedUsage(full, req, "text")

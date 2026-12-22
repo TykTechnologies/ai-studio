@@ -463,10 +463,15 @@ func parseResponsesRequest(body []byte, fp agenttrace.Fingerprinter) (Request, e
 			})
 		}
 	}
-	if n := len(items); n > 0 {
+	// A list of tools is no message, wherever it is.
+	n := len(items)
+	for n > 0 && items[n-1].Type == "additional_tools" {
+		n--
+	}
+	if n > 0 {
 		last := items[n-1]
 		switch last.Type {
-		case "", "message", "additional_tools":
+		case "", "message":
 			r.LastRole = last.Role
 			if r.LastRole == "developer" {
 				r.LastRole = guardrails.RoleSystem

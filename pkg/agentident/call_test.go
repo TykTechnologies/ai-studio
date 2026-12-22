@@ -187,7 +187,8 @@ func TestCall_OpenCodeRecorded(t *testing.T) {
 
 func TestCall_GooseRecorded(t *testing.T) {
 	for _, c := range recordedCalls(t, "goose-1.64.0/anthropic-messages.jsonl", "gs-ant-D1-subagent") {
-		assert.Equal(t, &Call{Agent: Goose, Autonomy: AutonomyUnknown}, c)
+		assert.Regexp(t, `^\d{8}_\d+$`, c.SessionID)
+		assert.Equal(t, &Call{Agent: Goose, SessionID: c.SessionID, Autonomy: AutonomyUnknown}, c)
 	}
 }
 
@@ -228,26 +229,32 @@ func TestCall_Malformed(t *testing.T) {
 		{"codex: not JSON", meta("{"), Call{Agent: Codex, Autonomy: AutonomyUnknown, Invalid: []string{"x-codex-turn-metadata"}}},
 		{"codex: a wrong type keeps nothing", meta(`{"root_turn_id":"` + id3 + `","request_kind":7}`),
 			Call{Agent: Codex, Autonomy: AutonomyUnknown, Invalid: []string{"x-codex-turn-metadata"}}},
+		{"codex: empty metadata", meta(" "), Call{Agent: Codex, Autonomy: AutonomyUnknown}},
 		{"codex: too long", meta(`{"turn_id":"` + id3 + `","workspaces":"` + strings.Repeat("x", maxTurnMetadata) + `"}`),
-			Call{Agent: Codex, Autonomy: AutonomyUnknown, Invalid: []string{"x-codex-turn-metadata"}}},
-		{"codex: sent twice", hdr("User-Agent", codex, "Session-Id", id1, "Thread-Id", id1, "X-Codex-Turn-Metadata", `{"turn_id":"`+id3+`"}`,
-			"X-Codex-Turn-Metadata", `{"turn_id":"`+id2+`"}`),
 			Call{Agent: Codex, Autonomy: AutonomyUnknown, Invalid: []string{"x-codex-turn-metadata"}}},
 		{"codex: a turn that is not an id", meta(`{"turn_id":"one","request_kind":"turn"}`),
 			Call{Agent: Codex, RequestClass: ClassMain, Autonomy: AutonomyUnknown, Invalid: []string{"x-codex-turn-metadata"}}},
 		{"codex: no root turn", meta(`{"turn_id":"` + id3 + `","request_kind":"something_new"}`),
 			Call{Agent: Codex, TurnID: id3, Autonomy: AutonomyUnknown}},
+		{"codex: metadata sent twice", hdr("User-Agent", codex, "Session-Id", id1, "Thread-Id", id1,
+			"X-Codex-Turn-Metadata", `{"turn_id":"`+id3+`"}`, "X-Codex-Turn-Metadata", `{"turn_id":"`+id2+`"}`),
+			Call{Agent: Codex, Autonomy: AutonomyUnknown, Invalid: []string{"x-codex-turn-metadata"}}},
+		{"codex: its own parent", hdr("User-Agent", codex, "Session-Id", id1, "Thread-Id", id2, "X-Codex-Parent-Thread-Id", id2),
+			Call{Agent: Codex, SubagentID: id2, RequestClass: ClassSubagent, Autonomy: AutonomyUnknown}},
 		{"codex: a nested sub-agent compacting", hdr("User-Agent", codex, "Session-Id", id1, "Thread-Id", id2, "X-Codex-Parent-Thread-Id", id3,
 			"X-Codex-Turn-Metadata", `{"request_kind":"compaction","compaction":{"trigger":"manual"}}`),
 			Call{Agent: Codex, SubagentID: id2, ParentSubagentID: id3, RequestClass: ClassCompaction, Compaction: "manual", Autonomy: AutonomyUnknown}},
 		{"opencode: malformed ids", hdr("User-Agent", oc, "X-Opencode-Session-Id", "ses_1", "X-Opencode-Parent-Session-Id", "ses_!!!!!!!!!"),
 			Call{Agent: OpenCode, Autonomy: AutonomyUnknown, Invalid: []string{"x-opencode-session-id", "x-opencode-parent-session-id"}}},
 		{"opencode: its own parent", hdr("User-Agent", oc, "X-Opencode-Session-Id", "ses_12345678", "X-Opencode-Parent-Session-Id", "ses_12345678"),
-			Call{Agent: OpenCode, Autonomy: AutonomyUnknown}},
+			Call{Agent: OpenCode, SessionID: "ses_12345678", Autonomy: AutonomyUnknown}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := Detect(tc.h).Call(tc.h)
 			require.NotNil(t, got)
+			if tc.want.Agent == Codex {
+				tc.want.SessionID = id1 // every codex case sends it
+			}
 			assert.Equal(t, tc.want, *got)
 		})
 	}

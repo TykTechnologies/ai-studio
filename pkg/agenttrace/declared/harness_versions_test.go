@@ -67,3 +67,12 @@ func TestSessionMatchesIdentity(t *testing.T) {
 		}
 	}
 }
+
+// An OpenCode v2 sub-agent's call is grouped under the root session its other
+// headers name, also when only X-Session-Affinity carries it.
+func TestExtract_OpenCodeSubagentGroup(t *testing.T) {
+	h := hdr("User-Agent", "opencode/2.6.6", "X-Opencode-Session-Id", "ses_child12345678", "X-Session-Affinity", "ses_root123456789")
+	if got := defaultExtractor().Extract(h, "", nil).Declared.SessionID; got != "ses_root123456789" {
+		t.Errorf("grouped under %q", got)
+	}
+}

@@ -205,8 +205,8 @@ func withAgentCall(r *http.Request, agent agentident.Agent) *http.Request {
 type handedOffCallKey struct{}
 
 // withAgentCallHandoff keeps the call the outer hop handed off for
-// withAgentCall. The
-// caller has checked that the hand-off is trusted (parseAuthHandoff).
+// withAgentCall. The caller has checked that the hand-off is trusted
+// (parseAuthHandoff).
 func withAgentCallHandoff(r *http.Request) *http.Request {
 	v := r.Header.Get(hdrAuthHandoffAgentCall)
 	if v == "" {

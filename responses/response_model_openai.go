@@ -148,25 +148,26 @@ type PromptTokensDetails struct {
 	CacheWriteTokens int `json:"cache_write_tokens"`
 }
 
+// CompletionTokensDetails breaks a chat completion's completion_tokens down.
+type CompletionTokensDetails struct {
+	ReasoningTokens *int `json:"reasoning_tokens"` // nil when not reported
+}
+
 // ChatUsage is the usage of a chat completion request.
 type ChatUsage struct {
-	PromptTokens            int `json:"prompt_tokens"`
-	CompletionTokens        int `json:"completion_tokens"`
-	TotalTokens             int `json:"total_tokens"`
-	CompletionTokensDetails struct {
-		ReasoningTokens int `json:"reasoning_tokens"`
-	} `json:"completion_tokens_details"`
-	PromptTokensDetails PromptTokensDetails `json:"prompt_tokens_details"`
+	PromptTokens            int                     `json:"prompt_tokens"`
+	CompletionTokens        int                     `json:"completion_tokens"`
+	TotalTokens             int                     `json:"total_tokens"`
+	CompletionTokensDetails CompletionTokensDetails `json:"completion_tokens_details"`
+	PromptTokensDetails     PromptTokensDetails     `json:"prompt_tokens_details"`
 }
 
 type Usage struct {
-	PromptTokens            int `json:"prompt_tokens"`
-	CompletionTokens        int `json:"completion_tokens"`
-	TotalTokens             int `json:"total_tokens"`
-	CompletionTokensDetails struct {
-		ReasoningTokens int `json:"reasoning_tokens"`
-	} `json:"completion_tokens_details"`
-	PromptTokensDetails PromptTokensDetails `json:"prompt_tokens_details"`
+	PromptTokens            int                     `json:"prompt_tokens"`
+	CompletionTokens        int                     `json:"completion_tokens"`
+	TotalTokens             int                     `json:"total_tokens"`
+	CompletionTokensDetails CompletionTokensDetails `json:"completion_tokens_details"`
+	PromptTokensDetails     PromptTokensDetails     `json:"prompt_tokens_details"`
 }
 
 func (o *OpenAIResponse) GetPromptTokens() int {
@@ -202,6 +203,10 @@ func (o *OpenAIResponse) GetCacheReadPromptTokens() int {
 	return o.Usage.PromptTokensDetails.CachedTokens
 }
 
+func (o *OpenAIResponse) GetReasoningTokens() *int {
+	return o.Usage.CompletionTokensDetails.ReasoningTokens
+}
+
 type OpenAIStreamingResponse struct {
 	ID                string `json:"id"`
 	Object            string `json:"object"`
@@ -218,10 +223,11 @@ type OpenAIStreamingResponse struct {
 }
 
 type OAIUsage struct {
-	CompletionTokens    int                 `json:"completion_tokens"`
-	PromptTokens        int                 `json:"prompt_tokens"`
-	TotalTokens         int                 `json:"total_tokens"`
-	PromptTokensDetails PromptTokensDetails `json:"prompt_tokens_details"`
+	CompletionTokens        int                     `json:"completion_tokens"`
+	PromptTokens            int                     `json:"prompt_tokens"`
+	TotalTokens             int                     `json:"total_tokens"`
+	PromptTokensDetails     PromptTokensDetails     `json:"prompt_tokens_details"`
+	CompletionTokensDetails CompletionTokensDetails `json:"completion_tokens_details"`
 }
 
 func (o *OpenAIStreamingResponse) GetPromptTokens() int {

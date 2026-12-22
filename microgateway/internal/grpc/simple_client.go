@@ -358,9 +358,11 @@ func (c *SimpleEdgeClient) registerWithControl() error {
 // resource's identity requirements, or, without the Enterprise enforcement,
 // every request to a resource that has any. Every edge also reports
 // identity_rate_limits_v1: it counts rate limits by signed-in user and by
-// agent type.
+// agent type, and agent_identity_v1: it recognises coding agents and reports
+// their sessions.
 func edgeCapabilities(cfg *config.Config) string {
-	caps := []string{models.EdgeCapabilityProjects, models.EdgeCapabilityIdentityRequirements, models.EdgeCapabilityIdentityRateLimits}
+	caps := []string{models.EdgeCapabilityProjects, models.EdgeCapabilityIdentityRequirements, models.EdgeCapabilityIdentityRateLimits,
+		models.EdgeCapabilityAgentIdentity}
 	if cfg != nil && services.FullCredentialSyncConfigured(cfg.HubSpoke) {
 		caps = append(caps, models.EdgeCapabilityPersonalKeys)
 	}

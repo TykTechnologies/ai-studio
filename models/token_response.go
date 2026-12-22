@@ -52,3 +52,26 @@ func CacheWrite1hPromptTokens(r ITokenResponse) int {
 	}
 	return min(max(tr.GetCacheWrite1hPromptTokens(), 0), max(r.GetCacheWritePromptTokens(), 0))
 }
+
+// IReasoningResponse is a token response whose vendor says how much of the
+// completion was reasoning. GetReasoningTokens is part of GetResponseTokens,
+// never on top of it; nil when the vendor did not say.
+type IReasoningResponse interface {
+	ITokenResponse
+	GetReasoningTokens() *int
+}
+
+// ReasoningTokens returns a response's reasoning tokens, between 0 and its
+// response tokens, or nil when the vendor did not report them.
+func ReasoningTokens(r ITokenResponse) *int {
+	rr, ok := r.(IReasoningResponse)
+	if !ok {
+		return nil
+	}
+	n := rr.GetReasoningTokens()
+	if n == nil {
+		return nil
+	}
+	v := min(max(*n, 0), max(r.GetResponseTokens(), 0))
+	return &v
+}
