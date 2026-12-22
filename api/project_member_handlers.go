@@ -344,6 +344,10 @@ func (a *API) addProjectAgentMember(c *gin.Context) {
 	if !ok {
 		return
 	}
+	// A member App has no namespace: every edge gets it.
+	if !a.checkAgentMinAssuranceWrite(c, &body.Data.MinAssurance, nil, "") {
+		return
+	}
 	m, err := am.AddAgentMember(c.Request.Context(), actingUser(c), p.ID, body.Data)
 	if writeAgentError(c, err) {
 		return
