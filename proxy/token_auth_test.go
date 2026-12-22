@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -23,6 +24,8 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -126,6 +129,33 @@ func TestTokenAuth_RefusalMetric(t *testing.T) {
 	assert.Contains(t, string(body), authidentity.ErrInvalidToken)
 	assert.NotContains(t, string(body), "untrusted")
 	assert.Equal(t, 1.0, scrapeMetric(t, "aistudio_token_auth_refusals_total", "reason", reason)-before)
+	assert.Empty(t, h.primaryVendor.calls())
+}
+
+// A token acting as its user that the gateway cannot check right now is a
+// retryable 503, not a 401; one it cannot serve at all is its 403 code
+// (TAS-84 znqr.313). Neither reaches the vendor or counts as a refused token.
+func TestTokenAuth_UserTokensUnavailable(t *testing.T) {
+	t.Parallel()
+	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	tokens := newFakeTokenAuth().enable(AuthTargetLLM, "primary")
+	tokens.results["Bearer stale"] = TokenAuthResult{Outcome: TokenAuthRefused, Err: fmt.Errorf("user token: %w: stale list", services.ErrCredentialCheckUnavailable)}
+	tokens.results["Bearer on-demand"] = TokenAuthResult{Outcome: TokenAuthRefused, Err: projects.ErrUserTokensUnavailable}
+	h.proxy.credValidator.SetAuthHooks(&AuthHooks{TokenAuth: tokens.hook})
+
+	for _, path := range []string{"/llm/call/primary/v1/chat/completions", "/ai/primary/v1/chat/completions"} {
+		resp, body := h.post(path, failoverChatBody, "Authorization", "Bearer stale")
+		assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, "%s body: %s", path, body)
+		assert.NotEmpty(t, resp.Header.Get("Retry-After"), path)
+		assert.Contains(t, string(body), "credential_check_unavailable", path)
+		assert.NotContains(t, string(body), "stale list", "the detail is for the log")
+
+		resp, body = h.post(path, failoverChatBody, "Authorization", "Bearer on-demand")
+		assert.Equal(t, http.StatusForbidden, resp.StatusCode, "%s body: %s", path, body)
+		assert.Empty(t, resp.Header.Get("Retry-After"), path)
+		assert.Contains(t, string(body), `"code":"user_tokens_unavailable"`, path)
+		assert.Contains(t, string(body), "EDGE_CREDENTIAL_SYNC=full", path)
+	}
 	assert.Empty(t, h.primaryVendor.calls())
 }
 
