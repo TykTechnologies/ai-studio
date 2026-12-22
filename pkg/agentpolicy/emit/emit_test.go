@@ -17,14 +17,15 @@ import (
 
 // fake writes models.default and permissions.deny as Claude Code settings.
 type fake struct {
-	name     string
-	versions emit.Range
-	caps     map[emit.Field]emit.Capability
-	emit     func(emit.Input, *emit.Output) error
+	name      string
+	agentType string
+	versions  emit.Range
+	caps      map[emit.Field]emit.Capability
+	emit      func(emit.Input, *emit.Output) error
 }
 
 func (f *fake) Name() string                                 { return f.name }
-func (f *fake) AgentType() string                            { return "fake" }
+func (f *fake) AgentType() string                            { return f.agentType }
 func (f *fake) Versions() emit.Range                         { return f.versions }
 func (f *fake) Capabilities() map[emit.Field]emit.Capability { return f.caps }
 func (f *fake) Emit(in emit.Input, out *emit.Output) error   { return f.emit(in, out) }
@@ -39,7 +40,7 @@ func newFake() *fake {
 	caps["permissions.deny"] = emit.Capability{Support: emit.Lockable, Since: "2.5.0", Before: emit.Ignored}
 	caps["sandbox.mode"] = emit.Capability{Support: emit.LockOnly}
 	caps["headers.hints"] = emit.Capability{Support: emit.Ignored}
-	return &fake{name: "fake-2", versions: emit.Range{Min: "2.0.0"}, caps: caps, emit: func(in emit.Input, out *emit.Output) error {
+	return &fake{name: "fake-2", agentType: "fake", versions: emit.Range{Min: "2.0.0"}, caps: caps, emit: func(in emit.Input, out *emit.Output) error {
 		settings := map[string]any{}
 		if m := in.Policy.Models; m != nil && m.Default != "" {
 			settings["model"] = m.Default
@@ -225,6 +226,19 @@ func TestCompile_Warnings(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []warning{{emit.WarnUnsupported, "permissions", emit.Range{Min: "2.1.0", Max: "2.3.0"}}}, summary(res.Warnings))
 
+	// The agent has the setting, and nothing of this value fits it.
+	f = newFake()
+	f.emit = func(_ emit.Input, out *emit.Output) error {
+		out.Partial("permissions.deny", "x")
+		out.Partial("sandbox.mode", "y")
+		out.Lock("sandbox.mode")
+		out.Add(emit.Document{Name: "s.json", NoSchema: "test"})
+		return nil
+	}
+	res, err = registry(t, f).Compile(input(t, `{"schema_version":1,"permissions":{"deny":["read:x"]},"sandbox":{"enforcement":"lock","mode":"off"}}`, since))
+	require.NoError(t, err)
+	assert.Equal(t, []warning{{emit.WarnNotWritten, "permissions.deny", emit.Range{}}, {emit.WarnPartial, "sandbox.mode", emit.Range{}}}, summary(res.Warnings))
+
 	res, err = registry(t, newFake()).Compile(input(t, `{"schema_version":1,"models":{"allow":["opus"]}}`, since))
 	require.NoError(t, err)
 	assert.Contains(t, res.Warnings[0].Message, "The gateway enforces it.")
@@ -347,6 +361,17 @@ func TestVersions(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, want, got, version)
 	}
+	// Of a section: what happens to its lock when it sets nothing.
+	for version, want := range map[string]map[emit.Field]emit.Support{
+		"2.4.9": {"permissions": emit.Ignored, "sandbox": emit.LockOnly, "mcp": emit.Unsupported},
+		"2.5.0": {"permissions": emit.Lockable, "sandbox": emit.LockOnly, "mcp": emit.Unsupported},
+	} {
+		for section, support := range want {
+			got, err := r.Support("fake", version, section)
+			require.NoError(t, err)
+			assert.Equal(t, support, got, "%s %s", version, section)
+		}
+	}
 	_, err := r.Support("fake", "2.0", "permissions.deny")
 	assert.Error(t, err)
 	for _, version := range []string{"2.0.0", "1.0.0"} {
@@ -400,6 +425,21 @@ func TestVersions(t *testing.T) {
 		assert.Equal(t, want, got, version)
 	}
 
+	v2.caps["permissions.deny"] = emit.Capability{Support: emit.Lockable, Since: "2.4.10-beta", Before: emit.Ignored}
+	got, err := r.Support("fake", "2.4.9", "permissions.deny")
+	require.NoError(t, err)
+	assert.Equal(t, emit.Ignored, got, "2.4.9 does not include a prerelease of 2.4.10")
+
+	// An emitter without a first version is the oldest.
+	first := newFake()
+	first.name, first.versions = "fake-1", emit.Range{Max: "2.0.0"}
+	first.caps["permissions.deny"] = emit.Capability{Support: emit.Lockable}
+	for _, emitters := range [][]emit.Emitter{{first, newFake()}, {newFake(), first}} {
+		res, err = registry(t, emitters...).Compile(input(t, policy, emit.Range{}))
+		require.NoError(t, err)
+		assert.Equal(t, "fake-2", res.Emitter)
+	}
+
 	in := input(t, policy, emit.Range{Min: "3.0.0", Max: "2.0.0"})
 	_, err = r.Compile(in)
 	assert.ErrorContains(t, err, "empty")
@@ -424,6 +464,7 @@ func TestNewRegistryRefuses(t *testing.T) {
 		"a bad version":  func(f *fake) { f.versions.Min = "2" },
 		"an empty range": func(f *fake) { f.versions.Max = "2.0.0" },
 		"no name":        func(f *fake) { f.name = "" },
+		"no agent type":  func(f *fake) { f.agentType = "" },
 	} {
 		f := newFake()
 		change(f)
@@ -446,6 +487,10 @@ func TestGolden(t *testing.T) { emittest.Golden(t, registry(t, newFake()), "test
 func TestResultJSON(t *testing.T) {
 	b, err := json.Marshal(emit.Warning{Code: emit.WarnIgnored, Field: "gateway.base_urls.openai", Versions: emit.Range{Max: "0.174.0"}, Message: "m"})
 	require.NoError(t, err)
+	// A file's content is readable text there, not base64.
+	f, err := json.Marshal(emit.File{Name: "a", Content: "{}\n"})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"name":"a","content":"{}\n"}`, string(f))
 	assert.JSONEq(t, `{"code":"ignored","field":"gateway.base_urls.openai","versions":{"max":"0.174.0"},"message":"m"}`, string(b))
 }
 
@@ -474,4 +519,13 @@ func TestEmptyLists(t *testing.T) {
 	assert.Equal(t, []agentpolicy.Hook{}, got.Hooks.Commands)
 	assert.Equal(t, &agentpolicy.Network{Allow: []string{}}, got.Sandbox.Network)
 	assert.NotNil(t, in.Policy.Permissions.Deny, "the caller's policy is not changed")
+}
+
+// An emitter can be tested without a registry.
+func TestOutput_ZeroValue(t *testing.T) {
+	var out emit.Output
+	out.Set("models.default")
+	out.Lock("permissions.deny")
+	out.Partial("permissions.deny", "x")
+	out.Add(emit.Document{})
 }
