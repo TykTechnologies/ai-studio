@@ -26310,7 +26310,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "The asset set every member App holds (type: llm, tool, datasource, mcp_server, model_router, semantic_router, plugin_resource with id plugin_id:slug:instance_id). Enterprise.",
+                "description": "The asset set every member App holds (type: llm, tool, datasource, mcp_server, model_router, semantic_router, plugin_resource with id plugin_id:slug:instance_id), except those with left_out: chat_only is a tool with REST and MCP access off, which no App can hold. Enterprise.",
                 "produces": [
                     "application/json"
                 ],
@@ -26394,7 +26394,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "What PUT /projects/{id}/assets with this set would change, without changing anything: the assets added and removed, the member Apps it updates (active and suspended members), and those of them that reach edges, with the edge namespaces that will show Pending until an administrator pushes. Enterprise.",
+                "description": "What PUT /projects/{id}/assets with this set would change, without changing anything: the assets added and removed, the member Apps it updates (active and suspended members), and those of them that reach edges, with the edge namespaces that will show Pending until an administrator pushes. An added asset member Apps do not get carries left_out with the reason (chat_only: a tool with REST and MCP access off). Enterprise.",
                 "consumes": [
                     "application/json"
                 ],
@@ -41567,6 +41567,9 @@ const docTemplate = `{
                         "last_sync_ack": {
                             "type": "string"
                         },
+                        "license_state": {
+                            "type": "string"
+                        },
                         "loaded_checksum": {
                             "type": "string"
                         },
@@ -41578,7 +41581,6 @@ const docTemplate = `{
                             "additionalProperties": true
                         },
                         "namespace": {
-                            "description": "Always \"default\" in CE",
                             "type": "string"
                         },
                         "owner_label": {
@@ -52089,6 +52091,10 @@ const docTemplate = `{
                 "id": {
                     "type": "string"
                 },
+                "left_out": {
+                    "description": "LeftOut is filled on reads (ignored on writes) when member Apps do not\nget this asset, with the reason: AssetLeftOutChatOnly.",
+                    "type": "string"
+                },
                 "members": {
                     "description": "Members is how many active members hold it (every active member's\nApp carries the project's assets).",
                     "type": "integer"
@@ -52196,6 +52202,10 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "id": {
+                    "type": "string"
+                },
+                "left_out": {
+                    "description": "LeftOut is filled on reads (ignored on writes) when member Apps do not\nget this asset, with the reason: AssetLeftOutChatOnly.",
                     "type": "string"
                 },
                 "name": {

@@ -13,6 +13,22 @@ describe('AssetImpactDialog', () => {
     );
   });
 
+  it('names the added assets member Apps do not get', () => {
+    render(
+      <ThemeProvider theme={adminTheme}>
+        <AssetImpactDialog
+          open
+          impact={{ member_apps: 2, edge_apps: 0, added: [{ type: 'tool', id: '1', name: 'Generative UI', left_out: 'chat_only' }], removed: [] }}
+          onConfirm={jest.fn()}
+          onCancel={jest.fn()}
+        />
+      </ThemeProvider>
+    );
+    expect(screen.getByTestId('asset-impact-left-out')).toHaveTextContent(
+      'Member Apps do not get Generative UI (chat only: REST and MCP access are off).'
+    );
+  });
+
   it('lists the added and removed assets and confirms', () => {
     const onConfirm = jest.fn();
     render(
@@ -33,6 +49,7 @@ describe('AssetImpactDialog', () => {
     expect(screen.getByTestId('asset-impact-summary')).toHaveTextContent('updates 2 member Apps');
     expect(screen.getByTestId('asset-impact-added')).toHaveTextContent('GPT (model provider)');
     expect(screen.getByTestId('asset-impact-removed')).toHaveTextContent('Search (tool)');
+    expect(screen.queryByTestId('asset-impact-left-out')).toBeNull();
     fireEvent.click(screen.getByTestId('asset-impact-confirm'));
     expect(onConfirm).toHaveBeenCalled();
   });

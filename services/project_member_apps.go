@@ -10,6 +10,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/replicas"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // Member Apps (DESIGN D5, section 6): the App a user gets on joining a
@@ -84,6 +85,59 @@ func splitMemberAppAssets(assets []projects.Asset) (memberAppAssets, error) {
 	return out, nil
 }
 
+// memberAppAssetSet is the asset set a member App gets: the project's,
+// without its chat-only tools, which no App can hold (projects.Asset.LeftOut
+// says so on the project).
+func memberAppAssetSet(db *gorm.DB, assets []projects.Asset) (memberAppAssets, error) {
+	set, err := splitMemberAppAssets(assets)
+	if err != nil {
+		return set, err
+	}
+	chatOnly, err := projects.ChatOnlyTools(db, set.tools)
+	if err != nil {
+		return set, err
+	}
+	tools := make([]uint, 0, len(set.tools))
+	for _, id := range set.tools {
+		if !chatOnly[id] {
+			tools = append(tools, id)
+		}
+	}
+	set.tools = tools
+	return set, nil
+}
+
+// memberAppRefusal turns the App service's refusal of the project's asset
+// set (an asset that changed since it joined the project) into
+// projects.ErrConflict with the reason, so the caller answers it as a
+// refusal and not as a failure. Any other error is returned as it is.
+func memberAppRefusal(err error) error {
+	if errors.Is(err, ErrResourceNotAppGranted) || errors.Is(err, ERRPrivacyScoreMismatch) {
+		return fmt.Errorf("%w: a member App cannot get the project's assets: %w", projects.ErrConflict, err)
+	}
+	return err
+}
+
+// memberAppSet is memberAppAssetSet for one member App, refusing (as
+// memberAppRefusal does) a plugin resource whose type is gone with its
+// plugin.
+func (s *Service) memberAppSet(assets []projects.Asset) (memberAppAssets, error) {
+	set, err := memberAppAssetSet(s.DB, assets)
+	if err != nil {
+		return set, err
+	}
+	for _, pr := range set.plugins {
+		if _, err := s.GetPluginResourceTypeByPluginAndSlug(pr.PluginID, pr.ResourceTypeSlug); err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return set, fmt.Errorf("%w: a member App cannot get the project's assets: resource type %q of plugin %d no longer exists",
+					projects.ErrConflict, pr.ResourceTypeSlug, pr.PluginID)
+			}
+			return set, err
+		}
+	}
+	return set, nil
+}
+
 func memberAppOptions(spec projects.MemberAppSpec, set memberAppAssets) ([]AppOption, error) {
 	period, err := budget.ParsePeriodKind(spec.BudgetPeriod)
 	if err != nil {
@@ -104,13 +158,13 @@ func memberAppDescription(spec projects.MemberAppSpec) string {
 }
 
 // CreateMemberApp creates the member App of spec: in the project's
-// Workspace, with the project's assets, the member's allocation as its
-// budget and the project's period, approved (credential active). License
-// limits apply (GuardAppCreate, never the self-service quota: the project
-// is administrator-made). A failure after the insert removes the App
-// again.
+// Workspace, with the project's assets (memberAppAssetSet), the member's
+// allocation as its budget and the project's period, approved (credential
+// active). License limits apply (GuardAppCreate, never the self-service
+// quota: the project is administrator-made). A failure after the insert
+// removes the App again.
 func (s *Service) CreateMemberApp(_ context.Context, spec projects.MemberAppSpec) (*models.App, error) {
-	set, err := splitMemberAppAssets(spec.Assets)
+	set, err := s.memberAppSet(spec.Assets)
 	if err != nil {
 		return nil, err
 	}
@@ -126,7 +180,7 @@ func (s *Service) CreateMemberApp(_ context.Context, spec projects.MemberAppSpec
 	app, err := s.CreateAppWithResources(spec.Name, memberAppDescription(spec), spec.OwnerID,
 		set.datasources, set.llms, set.tools, spec.MonthlyBudget, spec.BudgetStartDate, nil, set.plugins, opts...)
 	if err != nil {
-		return nil, err
+		return nil, memberAppRefusal(err)
 	}
 	undo := func(cause error) (*models.App, error) {
 		if derr := s.deleteApp(app.ID, false, true); derr != nil {
@@ -156,7 +210,7 @@ func (s *Service) SyncMemberApp(_ context.Context, appID uint, spec projects.Mem
 	if !app.ManagedByProject {
 		return fmt.Errorf("%w: App %d is not a member App", projects.ErrConflict, appID)
 	}
-	set, err := splitMemberAppAssets(spec.Assets)
+	set, err := s.memberAppSet(spec.Assets)
 	if err != nil {
 		return err
 	}
@@ -167,7 +221,7 @@ func (s *Service) SyncMemberApp(_ context.Context, appID uint, spec projects.Mem
 	opts = append(opts, asProjectHost())
 	if _, err := s.UpdateAppWithResources(appID, spec.Name, app.Description, spec.OwnerID,
 		set.datasources, set.llms, set.tools, spec.MonthlyBudget, spec.BudgetStartDate, app.Metadata, set.plugins, opts...); err != nil {
-		return err
+		return memberAppRefusal(err)
 	}
 	keep := map[uint]bool{}
 	for _, pr := range set.plugins {

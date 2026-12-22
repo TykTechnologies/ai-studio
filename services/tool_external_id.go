@@ -139,6 +139,7 @@ func (s *Service) ToolApplyAdapter() ApplyAdapter[models.Tool] {
 			if err := stored.Update(s.DB); err != nil {
 				return nil, err
 			}
+			s.ToolUpdated(context.Background(), stored.ID, 0)
 			if err := s.setToolRelations(stored.ID, toolFilterIDs(d), toolDependencyIDs(d)); err != nil {
 				return nil, err
 			}

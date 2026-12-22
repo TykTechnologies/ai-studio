@@ -2,13 +2,17 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
 // Asset fan-out (DESIGN D6, section 6): a project's asset change reaches
@@ -41,8 +45,8 @@ type memberAppPluginSet struct {
 	details   map[string]instanceDetail
 }
 
-// ApplyMemberAppAssets gives every listed member App exactly the asset set,
-// through tx (projects.MemberApps). The set was validated as the project's
+// ApplyMemberAppAssets gives every listed member App exactly the asset set
+// (without its chat-only tools), through tx (projects.MemberApps). The set was validated as the project's
 // (Deps.ValidateAssets); here every asset must still exist. The join rows
 // are replaced directly rather than through UpdateApp, whose writes do not
 // take a transaction, so one failure leaves every App as it was. An
@@ -58,6 +62,10 @@ func (s *Service) ApplyMemberAppAssets(_ context.Context, tx *gorm.DB, appIDs []
 		return nil, err
 	}
 	joins := memberAppJoins(set)
+	granted, err := memberAppAssetSet(tx, assets)
+	if err != nil {
+		return nil, err
+	}
 	tables := map[string]string{
 		"app_llms": "llms", "app_tools": "tools", "app_datasources": "datasources",
 		"app_mcp_servers": "mcp_servers", "app_model_routers": "model_routers", "app_semantic_routers": "semantic_routers",
@@ -94,7 +102,7 @@ func (s *Service) ApplyMemberAppAssets(_ context.Context, tx *gorm.DB, appIDs []
 		return nil, fmt.Errorf("%w: %d of %d Apps are not live member Apps", projects.ErrConflict, len(ids)-len(apps), len(ids))
 	}
 
-	for _, j := range joins {
+	for _, j := range memberAppJoins(granted) {
 		if err := tx.Exec("DELETE FROM "+j.table+" WHERE app_id IN ?", ids).Error; err != nil {
 			return nil, fmt.Errorf("asset fan-out: clear %s: %w", j.table, err)
 		}
@@ -133,6 +141,17 @@ func (s *Service) ApplyMemberAppAssets(_ context.Context, tx *gorm.DB, appIDs []
 		}
 	}
 
+	return s.memberAppsChanged(tx, apps, actorID, len(plugins) > 0)
+}
+
+// memberAppsChanged marks member Apps whose assets changed in tx (apps with
+// id, user_id and guardrail_capability loaded) and returns what must wait
+// for the commit.
+func (s *Service) memberAppsChanged(tx *gorm.DB, apps []models.App, actorID uint, pluginResources bool) (func(), error) {
+	ids := make([]uint, 0, len(apps))
+	for _, a := range apps {
+		ids = append(ids, a.ID)
+	}
 	now := time.Now()
 	// updated_at puts the Apps in pending changes (and on edges as Pending
 	// once the snapshot is recomputed). UpdateColumn: no hooks, no
@@ -174,12 +193,106 @@ func (s *Service) ApplyMemberAppAssets(_ context.Context, tx *gorm.DB, appIDs []
 				if app, err := s.GetAppByID(a.ID); err == nil {
 					s.SystemEvents.EmitAppUpdated(app, a.ID, actorID)
 				}
-				if len(plugins) > 0 {
+				if pluginResources {
 					s.SystemEvents.EmitAppPluginResourcesChanged(a.ID, a.UserID)
 				}
 			}
 		}
 	}, nil
+}
+
+// syncMemberAppTool brings the member Apps of the projects holding a tool in
+// line with its access methods, after a change to them: a tool that became
+// chat only leaves the Apps, and one that got REST or MCP access joins them.
+// It changes only Apps that are out of line, so it may be called after any
+// tool update. Removed members' Apps are brought up to date by a rejoin.
+func (s *Service) syncMemberAppTool(ctx context.Context, toolID, actorID uint) error {
+	db := s.DB.WithContext(ctx)
+	assetID := strconv.FormatUint(uint64(toolID), 10)
+	var projectIDs []uint
+	if err := db.Model(&models.ProjectAsset{}).
+		Where("asset_type = ? AND asset_id = ?", models.ProjectAssetTool, assetID).
+		Order("project_id").Pluck("project_id", &projectIDs).Error; err != nil {
+		return err
+	}
+	var errs []error
+	for _, pid := range projectIDs {
+		if err := s.syncProjectTool(db, pid, toolID, assetID, actorID); err != nil {
+			errs = append(errs, fmt.Errorf("project %d: %w", pid, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (s *Service) syncProjectTool(db *gorm.DB, projectID, toolID uint, assetID string, actorID uint) error {
+	after := func() {}
+	err := db.Transaction(func(tx *gorm.DB) error {
+		// The lock an asset change takes: the tool may leave the project
+		// meanwhile, and its access is read under the lock.
+		q := tx.Select("id")
+		if tx.Dialector.Name() == "postgres" {
+			q = q.Clauses(clause.Locking{Strength: "UPDATE"})
+		}
+		var p models.Project
+		if err := q.First(&p, projectID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil
+			}
+			return err
+		}
+		var held int64
+		if err := tx.Model(&models.ProjectAsset{}).Where("project_id = ? AND asset_type = ? AND asset_id = ?",
+			projectID, models.ProjectAssetTool, assetID).Count(&held).Error; err != nil || held == 0 {
+			return err
+		}
+		var tool models.Tool
+		if err := tx.Select("id", "tool_type", "rest_access_disabled", "mcp_access_disabled").First(&tool, toolID).Error; err != nil {
+			return err
+		}
+		has := "EXISTS (SELECT 1 FROM app_tools WHERE app_tools.app_id = apps.id AND app_tools.tool_id = ?)"
+		if tool.AppGrantable() {
+			has = "NOT " + has
+		}
+		var apps []models.App
+		if err := tx.Select("id", "user_id", "guardrail_capability").
+			Where("managed_by_project = ? AND id IN (?)", true,
+				tx.Model(&models.ProjectMember{}).Select("app_id").
+					Where("project_id = ? AND status <> ? AND app_id IS NOT NULL", projectID, models.ProjectMemberRemoved)).
+			Where(has, toolID).Order("id").Find(&apps).Error; err != nil || len(apps) == 0 {
+			return err
+		}
+		ids := make([]uint, 0, len(apps))
+		rows := make([]map[string]interface{}, 0, len(apps))
+		for _, a := range apps {
+			ids = append(ids, a.ID)
+			rows = append(rows, map[string]interface{}{"app_id": a.ID, "tool_id": toolID})
+		}
+		var err error
+		if tool.AppGrantable() {
+			err = tx.Table("app_tools").Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(rows, 200).Error
+		} else {
+			err = tx.Exec("DELETE FROM app_tools WHERE tool_id = ? AND app_id IN ?", toolID, ids).Error
+		}
+		if err != nil {
+			return err
+		}
+		after, err = s.memberAppsChanged(tx, apps, actorID, false)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	after()
+	return nil
+}
+
+// ToolUpdated follows a stored tool update into the member Apps. The update
+// stands if it fails: a gateway refuses a chat-only tool whatever the App
+// lists, and the next tool update or member sync tries again.
+func (s *Service) ToolUpdated(ctx context.Context, toolID, actorID uint) {
+	if err := s.syncMemberAppTool(context.WithoutCancel(ctx), toolID, actorID); err != nil {
+		logger.Warn(fmt.Sprintf("projects: member Apps do not follow the access change of tool %d: %v", toolID, err))
+	}
 }
 
 // edgeNamespaces lists the canonical namespaces of the registered edges.
