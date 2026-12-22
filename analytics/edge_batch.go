@@ -142,9 +142,9 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 			refused += createRows(tx, b.ComplianceEvents, func(e *models.ComplianceEvent) { e.ID = 0 })
 			refused += createRows(tx, b.ToolCalls, func(c *models.ToolCallRecord) { c.ID = 0 })
 			// Last, so the sessions' rows, which another replica may want
-			// too, are locked briefly; in a savepoint, so a failure never
-			// loses the spend.
-			err = tx.Transaction(func(sp *gorm.DB) error { return models.RecordSessions(sp, storedRecords(b.ChatRecords)) })
+			// too, are locked briefly; RecordSessions has a savepoint of its
+			// own, so a failure never loses the spend.
+			err = models.RecordSessions(tx, storedRecords(b.ChatRecords))
 			sessions = err == nil
 			if err != nil {
 				logger.Log.Debug().Str("error", sanitizeError(err)).Msg("Edge analytics batch: agent sessions are tried again after the commit")
@@ -168,7 +168,7 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 	}
 
 	if !sessions {
-		h.recordSessions(storedRecords(b.ChatRecords))
+		h.queueSessions(storedRecords(b.ChatRecords))
 	}
 
 	complianceEventsStored(b.ComplianceEvents)

@@ -255,11 +255,12 @@ func TestRecordSessions_HostileParents_Postgres(t *testing.T) {
 	})
 }
 
-// A batch looks its links up with one query, however many sessions name a
-// parent; only new links cost more.
-func TestRecordSessions_StoredLinksCostOneQuery_Postgres(t *testing.T) {
+// A batch looks its links up and stores them with a fixed number of
+// statements, however many sessions name a parent.
+func TestRecordSessions_LinksCostAFewStatements_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
-		queries := 0
+		queries, updates := 0, 0
+		require.NoError(t, db.Callback().Update().Before("gorm:update").Register("count", func(*gorm.DB) { updates++ }))
 		require.NoError(t, db.Callback().Query().Before("gorm:query").Register("count", func(*gorm.DB) { queries++ }))
 		require.NoError(t, db.Callback().Row().Before("gorm:row").Register("count", func(*gorm.DB) { queries++ })) // Raw
 		var calls []*models.LLMChatRecord
@@ -274,10 +275,12 @@ func TestRecordSessions_StoredLinksCostOneQuery_Postgres(t *testing.T) {
 
 		queries = 0
 		require.NoError(t, models.RecordSessions(db, calls))
-		assert.Equal(t, 1+2*children+1, queries, "one lookup, and a loop check for each new link")
-		queries = 0
+		assert.Equal(t, 1, queries, "no parent has a stored parent of its own")
+		assert.Equal(t, 1, updates)
+		queries, updates = 0, 0
 		require.NoError(t, models.RecordSessions(db, calls))
 		assert.Equal(t, 1, queries, "every link is stored")
+		assert.Zero(t, updates)
 		queries = 0
 		require.NoError(t, models.RecordSessions(db, calls[len(calls)-1:]))
 		assert.Zero(t, queries, "no session names a parent")
@@ -291,5 +294,106 @@ func TestRecordSessions_StoredLinksCostOneQuery_Postgres(t *testing.T) {
 			}
 		}
 		assert.Equal(t, sessionUnit(t, db, 1, 2, "c00").ID, *sessionUnit(t, db, 1, 2, "grandchild").ParentID)
+
+		// New sessions under parents that have parents: one climb for all.
+		more := []*models.LLMChatRecord{sessionCall(1, 2, "x1", "c01", 40), sessionCall(1, 2, "x2", "c02", 40), sessionCall(1, 3, "x3", "c01", 40)}
+		queries, updates = 0, 0
+		require.NoError(t, models.RecordSessions(db, more))
+		assert.Equal(t, 2, queries)
+		assert.Equal(t, 1, updates)
+		assert.Equal(t, sessionUnit(t, db, 1, 3, "c01").ID, *sessionUnit(t, db, 1, 3, "x3").ParentID)
+	})
+}
+
+// A loop is refused wherever its links are: all stored, all in the batch, or
+// some of each.
+func TestRecordSessions_LoopAcrossBatches_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		// Stored: a > b > c > d. New: d > e, e > a.
+		storeCalls(t, db, sessionCall(1, 2, "a", "b", 0), sessionCall(1, 2, "b", "c", 0), sessionCall(1, 2, "c", "d", 0))
+		storeCalls(t, db, sessionCall(1, 2, "d", "e", 0), sessionCall(1, 2, "e", "a", 0))
+		assert.Equal(t, sessionUnit(t, db, 1, 2, "e").ID, *sessionUnit(t, db, 1, 2, "d").ParentID)
+		assert.Nil(t, sessionUnit(t, db, 1, 2, "e").ParentID)
+		storeCalls(t, db, sessionCall(1, 2, "e", "a", 1))
+		assert.Nil(t, sessionUnit(t, db, 1, 2, "e").ParentID)
+	})
+}
+
+// Sessions collected over several rounds, merged and split again end up as if
+// their calls had been recorded one by one, and a batch can be recorded twice.
+func TestSessionBatch_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		project := uint(7)
+		calls := func(user uint) []*models.LLMChatRecord {
+			first := sessionCall(1, user, "s", "", 10)
+			first.AgentTypeID, first.AgentTypeVersion = "", ""
+			second := sessionCall(1, user, "s", "p", 5)
+			second.SessionBinding, second.ProjectID = models.WorkUnitAsserted, &project
+			third := sessionCall(1, user, "s", "other", 20)
+			third.AgentTypeVersion = "9"
+			return []*models.LLMChatRecord{first, second, third, sessionCall(1, user, "t", "s", 1)}
+		}
+		for _, c := range calls(2) {
+			require.NoError(t, models.RecordSessions(db, []*models.LLMChatRecord{c}))
+		}
+		var older, newer models.SessionBatch
+		c := calls(3)
+		older.Add(c[0])
+		newer.Add(c[1:]...)
+		older.Merge(&newer)
+		assert.Equal(t, 2, older.Len())
+		assert.True(t, older.Has(models.SessionKey{AppID: 1, UserID: 3, SessionID: "t"}))
+		parts := older.Split(1)
+		require.Len(t, parts, 2)
+		for range 2 {
+			for _, p := range parts {
+				require.NoError(t, p.Record(db))
+			}
+		}
+
+		for _, id := range []string{"s", "t", "p"} {
+			want, got := sessionUnit(t, db, 1, 2, id), sessionUnit(t, db, 1, 3, id)
+			assert.True(t, want.StartedAt.Equal(got.StartedAt), "%s: %s, %s", id, want.StartedAt, got.StartedAt)
+			assert.Equal(t, want.EndedAt == nil, got.EndedAt == nil, id)
+			if want.EndedAt != nil && got.EndedAt != nil {
+				assert.True(t, want.EndedAt.Equal(*got.EndedAt), id)
+			}
+			assert.Equal(t, want.BindingSource, got.BindingSource, id)
+			assert.Equal(t, want.AgentType+want.AgentTypeVersion, got.AgentType+got.AgentTypeVersion, id)
+			assert.Equal(t, want.ProjectID, got.ProjectID, id)
+		}
+		assert.Equal(t, sessionUnit(t, db, 1, 3, "p").ID, *sessionUnit(t, db, 1, 3, "s").ParentID, "the parent first named")
+		assert.Equal(t, sessionUnit(t, db, 1, 3, "s").ID, *sessionUnit(t, db, 1, 3, "t").ParentID)
+	})
+}
+
+// The links are written in one statement, in no particular row order. The
+// rows must still be locked by the upsert then, or two replicas that link the
+// same sessions could deadlock.
+func TestRecordSessions_LinksRowsItHasLocked_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		if e == pgtest.SQLite {
+			t.Skip("SQLite has one writer at a time")
+		}
+		checked := false
+		require.NoError(t, db.Callback().Update().Before("gorm:update").Register("other_replica", func(*gorm.DB) {
+			checked = true
+			var ids []uint
+			err := db.Session(&gorm.Session{NewDB: true}).
+				Raw("SELECT id FROM work_units ORDER BY id FOR UPDATE NOWAIT").Scan(&ids).Error
+			assert.NoError(t, err)
+			assert.Empty(t, ids, "another replica must not see the new rows yet")
+		}))
+		require.NoError(t, models.RecordSessions(db, []*models.LLMChatRecord{sessionCall(1, 2, "a", "r", 0), sessionCall(1, 2, "b", "r", 0)}))
+		assert.True(t, checked)
+
+		// The same for rows that are stored already.
+		require.NoError(t, db.Callback().Update().Replace("other_replica", func(*gorm.DB) {
+			var ids []uint
+			err := db.Session(&gorm.Session{NewDB: true}).
+				Raw("SELECT id FROM work_units WHERE external_key = 'r' FOR UPDATE NOWAIT").Scan(&ids).Error
+			assert.ErrorContains(t, err, "55P03", "the upsert holds the row")
+		}))
+		require.NoError(t, models.RecordSessions(db, []*models.LLMChatRecord{sessionCall(1, 2, "c", "r", 1)}))
 	})
 }

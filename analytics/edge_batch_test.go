@@ -390,6 +390,7 @@ func TestRecordEdgeBatch_RefusedRecordHasNoSession_Postgres(t *testing.T) {
 		stored, err := h.RecordEdgeBatch(context.Background(), b)
 		require.NoError(t, err)
 		require.True(t, stored)
+		h.Stop() // writes the sessions that are tried again
 		var units []models.WorkUnit
 		require.NoError(t, db.Find(&units).Error)
 		require.Len(t, units, 1)
@@ -461,6 +462,7 @@ func TestRecordSessions_RetriesAPassingError_Postgres(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, stored)
 		assert.Equal(t, oneEdgeBatch, countEdgeBatchRows(t, db))
+		h.Stop()
 		assert.EqualValues(t, 2, countSessions(t, db))
 		assert.Equal(t, before, lost())
 	})
@@ -468,8 +470,8 @@ func TestRecordSessions_RetriesAPassingError_Postgres(t *testing.T) {
 		db := postgresSchemaDB(t)
 		sessionsFailFirst(t, db, 3)
 		h := edgeBatchHandler(t, db)
-		h.recordSessions(batch().ChatRecords)
-		assert.EqualValues(t, 2, countSessions(t, db))
+		h.queueSessions(batch().ChatRecords)
+		assert.Eventually(t, func() bool { return countSessions(t, db) == 2 }, 20*time.Second, 50*time.Millisecond)
 	})
 	t.Run("lasting", func(t *testing.T) {
 		db := postgresSchemaDB(t)
@@ -480,12 +482,16 @@ func TestRecordSessions_RetriesAPassingError_Postgres(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, stored)
 		assert.Equal(t, oneEdgeBatch, countEdgeBatchRows(t, db))
+		assert.Equal(t, before, lost(), "it is tried again until the handler stops")
+		h.Stop()
 		assert.Zero(t, countSessions(t, db))
 		assert.NotEqual(t, before, lost())
 
 		// The session's next call makes the row and the link after all.
 		require.NoError(t, db.Exec(`DROP TRIGGER wu_fail ON work_units`).Error)
-		h.recordSessions(batch().ChatRecords)
+		h = edgeBatchHandler(t, db)
+		h.queueSessions(batch().ChatRecords)
+		h.Stop()
 		assert.EqualValues(t, 2, countSessions(t, db))
 		var child models.WorkUnit
 		require.NoError(t, db.First(&child, "external_key = ?", "child").Error)
