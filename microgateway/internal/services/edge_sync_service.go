@@ -208,7 +208,7 @@ func (s *EdgeSyncService) SyncConfigurationReport(raw *pb.ConfigurationSnapshot)
 	installRateLimitSettings(config.RateLimitSettings)
 	installTokenAuth(config.TokenIssuers, config.TokenAuthSettings)
 	installProjectSettings(config.ProjectSettings)
-	installAgentApps(config.AgentApps)
+	installAgentApps(config.AgentApps, snapshotCutoff(config))
 	for _, line := range skipped {
 		log.Error().Str("version", config.Version).Str("namespace", s.namespace).
 			Msg("Configuration entry not applied: " + line)

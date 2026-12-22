@@ -67,11 +67,11 @@ func TestAgentAppsBeforeAPush(t *testing.T) {
 				{Kind: models.AppBindingTokenClient, IssuerId: 4, TenantId: "tenant-1", Value: "client-a"},
 			}},
 			{AppId: 9, Name: "key-agent", Status: status, MinAssurance: minAssurance},
-		}))
+		}, time.Time{}))
 	}
 
 	// An older control plane sends no list: as before, the Apps are served.
-	require.NoError(t, edge.store.ApplyAgents(false, nil))
+	require.NoError(t, edge.store.ApplyAgents(false, nil, time.Time{}))
 	for name, credential := range credentials {
 		status, body, _ := send(credential)
 		require.Equal(t, http.StatusOK, status, "%s: %s", name, body)
@@ -106,7 +106,7 @@ func TestAgentAppsBeforeAPush(t *testing.T) {
 	// stored snapshot (which lists no agents) is applied again, and the
 	// store is opened again.
 	push(models.AgentStatusActive, "")
-	require.NoError(t, edge.store.ApplyAgents(false, nil))
+	require.NoError(t, edge.store.ApplyAgents(false, nil, time.Time{}))
 	require.NoError(t, services.NewEdgeSyncService(edge.db, "").SyncConfiguration(edge.snapshot))
 	_, err := services.NewTokenBindingStore(edge.db)
 	require.NoError(t, err)

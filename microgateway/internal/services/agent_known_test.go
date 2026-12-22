@@ -1,6 +1,7 @@
 package services
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 	"time"
@@ -49,14 +50,14 @@ func TestPushedAgentsBeforeTheSnapshots(t *testing.T) {
 		agentCfg(10, models.AgentStatusActive, "", "moved"),
 		agentCfg(11, models.AgentStatusActive, "", "eleven"),
 		agentCfg(12, models.AgentStatusActive, "", "twelve"),
-	})
-	InstallAgentStatus(true, []uint32{12})
+	}, time.Time{})
+	InstallAgentStatus(true, []uint32{12}, time.Time{})
 	list := []*pb.AgentAppConfig{
 		agentCfg(10, models.AgentStatusActive, "jwt"),
 		agentCfg(11, models.AgentStatusSuspended, "", "eleven"),
 		agentCfg(20, models.AgentStatusActive, "delegated", "moved"),
 	}
-	installPushedAgents(true, list)
+	installPushedAgents(true, list, time.Time{})
 	r := InstalledAgents()
 	assert.EqualValues(t, "jwt", r.Agent(10).MinAssurance, "live, whatever the snapshot says")
 	assert.False(t, r.Agent(11).Usable(), "suspended by its own status, though not on the suspended list")
@@ -70,16 +71,16 @@ func TestPushedAgentsBeforeTheSnapshots(t *testing.T) {
 
 	// .318: the suspended list alone (a namespace no longer licensed)
 	// suspends a pushed agent and reactivates none.
-	InstallAgentStatus(true, []uint32{10, 12})
+	InstallAgentStatus(true, []uint32{10, 12}, time.Time{})
 	r = InstalledAgents()
 	assert.False(t, r.Agent(10).Usable(), "suspended by the list")
 	assert.False(t, r.Agent(11).Usable(), "not reactivated by it")
 	assert.True(t, r.Agent(20).Usable())
 	assert.Equal(t, models.AgentStatusActive, list[0].Status, "the list passed in is not changed")
-	InstallAgentStatus(true, []uint32{12})
+	InstallAgentStatus(true, []uint32{12}, time.Time{})
 	assert.True(t, InstalledAgents().Agent(10).Usable())
 
-	installPushedAgents(false, nil)
+	installPushedAgents(false, nil, time.Time{})
 	r = InstalledAgents()
 	assert.Empty(t, r.Agent(10).MinAssurance)
 	assert.True(t, r.Agent(11).Usable())
@@ -94,8 +95,8 @@ func TestPushedAgentsBeforeTheSnapshots(t *testing.T) {
 // suspended list, and the list the control plane pushes next replaces it.
 func TestSentAgentUntilTheTableListsIt(t *testing.T) {
 	resetAgents(t)
-	InstallAgentStatus(true, nil)
-	installPushedAgents(true, nil)
+	InstallAgentStatus(true, nil, time.Time{})
+	installPushedAgents(true, nil, time.Time{})
 	app := func(id uint32, a *pb.AgentAppConfig) *pb.AppConfig { return &pb.AppConfig{Id: id, Agent: a} }
 	noteSentAgents(app(10, agentCfg(10, models.AgentStatusActive, "jwt")), app(11, agentCfg(11, models.AgentStatusSuspended, "")), app(12, nil), nil)
 	r := InstalledAgents()
@@ -103,13 +104,13 @@ func TestSentAgentUntilTheTableListsIt(t *testing.T) {
 	assert.False(t, r.Agent(11).Usable())
 	assert.False(t, r.IsAgent(12))
 
-	installPushedAgents(true, []*pb.AgentAppConfig{agentCfg(10, models.AgentStatusActive, "delegated"), agentCfg(11, models.AgentStatusActive, "")})
+	installPushedAgents(true, []*pb.AgentAppConfig{agentCfg(10, models.AgentStatusActive, "delegated"), agentCfg(11, models.AgentStatusActive, "")}, time.Time{})
 	noteSentAgents(app(10, agentCfg(10, models.AgentStatusActive, "")))
 	r = InstalledAgents()
 	assert.EqualValues(t, "delegated", r.Agent(10).MinAssurance, "the table's entry wins")
 	assert.True(t, r.Agent(11).Usable(), "reactivated")
 
-	installPushedAgents(true, nil)
+	installPushedAgents(true, nil, time.Time{})
 	assert.False(t, InstalledAgents().IsAgent(10), "the table no longer lists it")
 }
 
@@ -136,7 +137,7 @@ func TestSentAgentThePushedListsLeaveOut(t *testing.T) {
 		}
 		pull()
 		for range 2 { // two that were on their way
-			require.NoError(t, store.ApplyAgents(true, nil))
+			require.NoError(t, store.ApplyAgents(true, nil, time.Time{}))
 			require.NotNil(t, InstalledAgents().Agent(10))
 			assert.EqualValues(t, "jwt", InstalledAgents().Agent(10).MinAssurance)
 			assert.True(t, agentFlag(t, db, 10))
@@ -144,13 +145,13 @@ func TestSentAgentThePushedListsLeaveOut(t *testing.T) {
 
 		age(sentAgentMinAge)
 		pull() // sent again: as new, though the entry is the same
-		require.NoError(t, store.ApplyAgents(true, nil))
+		require.NoError(t, store.ApplyAgents(true, nil, time.Time{}))
 		assert.NotNil(t, InstalledAgents().Agent(10))
 
 		age(sentAgentMinAge)
-		require.NoError(t, store.ApplyAgents(false, nil))
+		require.NoError(t, store.ApplyAgents(false, nil, time.Time{}))
 		assert.NotNil(t, InstalledAgents().Agent(10), "a control plane that sends no list says nothing about it")
-		require.NoError(t, store.ApplyAgents(true, nil))
+		require.NoError(t, store.ApplyAgents(true, nil, time.Time{}))
 		assert.False(t, InstalledAgents().IsAgent(10))
 		assert.False(t, agentFlag(t, db, 10))
 	})
@@ -160,7 +161,9 @@ func TestSentAgentThePushedListsLeaveOut(t *testing.T) {
 // rebuild the registry.
 func TestSentAgentAgainUnchanged(t *testing.T) {
 	resetAgents(t)
-	app := func() *pb.AppConfig { return &pb.AppConfig{Id: 10, Agent: agentCfg(10, models.AgentStatusActive, "jwt")} }
+	app := func() *pb.AppConfig {
+		return &pb.AppConfig{Id: 10, Agent: agentCfg(10, models.AgentStatusActive, "jwt")}
+	}
 	noteSentAgents(app())
 	before := InstalledAgents()
 	noteSentAgents(app())
@@ -169,6 +172,84 @@ func TestSentAgentAgainUnchanged(t *testing.T) {
 	changed.Agent.MinAssurance = "delegated"
 	noteSentAgents(changed)
 	assert.EqualValues(t, "delegated", InstalledAgents().Agent(10).MinAssurance)
+}
+
+// The control plane may push a list it read before the snapshot the edge
+// has: the snapshot is the newer then, whichever came last. The suspended
+// list still suspends, and a list read after the snapshot is used first.
+func TestSnapshotTakenAfterThePushedListWasRead(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		active, suspended := models.AgentStatusActive, models.AgentStatusSuspended
+		read := time.Now().Add(-time.Minute)
+		list := []*pb.AgentAppConfig{
+			agentCfg(10, active, "", "unbound", "moved", "kept"),
+			agentCfg(11, active, ""),
+			agentCfg(12, active, ""),
+			agentCfg(20, active, "jwt", "only-listed", "taken"),
+		}
+		for _, order := range []string{"list first", "snapshot first"} {
+			for _, newer := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s, snapshot newer %t", order, newer), func(t *testing.T) {
+					resetAgents(t)
+					store := restartEdge(t, db)
+					snap := exceptionSnapshot()
+					snap.Version = t.Name() // applied, not skipped as the last one
+					snap.SnapshotTime = timestamppb.New(read.Add(-time.Second))
+					if newer {
+						snap.SnapshotTime = timestamppb.New(read.Add(time.Second))
+					}
+					for _, id := range []uint32{10, 11, 12, 13} {
+						snap.Apps = append(snap.Apps, pbApp(id, "agent", true))
+					}
+					snap.AgentApps = []*pb.AgentAppConfig{
+						agentCfg(10, active, "attested", "kept"),
+						agentCfg(11, suspended, "", "moved", "taken"),
+						agentCfg(12, active, ""),
+						agentCfg(13, active, ""),
+					}
+					steps := []func(){
+						func() {
+							store.ApplyAgentStatus(true, []uint32{12}, read)
+							require.NoError(t, store.ApplyAgents(true, list, read))
+						},
+						func() { require.NoError(t, NewEdgeSyncService(db, "").SyncConfiguration(snap)) },
+					}
+					if order == "snapshot first" {
+						slices.Reverse(steps)
+					}
+					for _, step := range steps {
+						step()
+					}
+					r := InstalledAgents()
+					assert.False(t, r.Agent(12).Usable(), "the suspended list suspends either way")
+					require.NotNil(t, r.Agent(20))
+					assert.EqualValues(t, 20, boundAgent("only-listed").AppID)
+					require.NotNil(t, r.Agent(13), "an agent only the snapshot has")
+					if !newer {
+						assert.Empty(t, r.Agent(10).MinAssurance)
+						assert.True(t, r.Agent(11).Usable())
+						assert.EqualValues(t, 10, boundAgent("unbound").AppID)
+						assert.EqualValues(t, 10, boundAgent("moved").AppID)
+						return
+					}
+					assert.EqualValues(t, "attested", r.Agent(10).MinAssurance)
+					assert.False(t, r.Agent(11).Usable(), "suspended since the list was read")
+					assert.Nil(t, boundAgent("unbound"))
+					assert.EqualValues(t, 11, boundAgent("moved").AppID)
+					assert.EqualValues(t, 11, boundAgent("taken").AppID)
+					assert.EqualValues(t, 10, boundAgent("kept").AppID)
+					assert.True(t, agentFlag(t, db, 13), "a list from before it was an agent")
+
+					// The next list is the newer again.
+					store.ApplyAgentStatus(true, nil, read.Add(2*time.Second))
+					require.NoError(t, store.ApplyAgents(true, list, read.Add(2*time.Second)))
+					assert.Empty(t, InstalledAgents().Agent(10).MinAssurance)
+					assert.True(t, InstalledAgents().Agent(12).Usable())
+					assert.EqualValues(t, 10, boundAgent("moved").AppID)
+				})
+			}
+		}
+	})
 }
 
 func agentFlag(t *testing.T, db *gorm.DB, id uint) bool {
@@ -213,7 +294,7 @@ func TestAgentFlagOutlivesARestart(t *testing.T) {
 
 		// The control plane is back: its table has the entries.
 		store := restartEdge(t, db)
-		require.NoError(t, store.ApplyAgents(true, []*pb.AgentAppConfig{agentCfg(10, models.AgentStatusActive, "jwt"), agentCfg(13, models.AgentStatusActive, "")}))
+		require.NoError(t, store.ApplyAgents(true, []*pb.AgentAppConfig{agentCfg(10, models.AgentStatusActive, "jwt"), agentCfg(13, models.AgentStatusActive, "")}, time.Time{}))
 		r = InstalledAgents()
 		assert.NotNil(t, r.Agent(10))
 		assert.False(t, r.IsAgent(11), "it says App 11 is no agent")
@@ -248,7 +329,7 @@ func TestAgentFlagKeptWithAnOlderControlPlane(t *testing.T) {
 		require.NoError(t, NewEdgeSyncService(db, "").SyncConfiguration(snap))
 		assert.True(t, agentFlag(t, db, 10), "snapshot")
 		store := restartEdge(t, db)
-		require.NoError(t, store.ApplyAgents(false, nil))
+		require.NoError(t, store.ApplyAgents(false, nil, time.Time{}))
 		require.NoError(t, store.Apply(tokenbinding.Full(tokenbinding.Table{})))
 		assert.True(t, agentFlag(t, db, 10), "a full table without a list")
 		assert.True(t, InstalledAgents().Unresolved(10))
@@ -273,7 +354,7 @@ func TestAgentFlagSetOnRowsFromBeforeTheUpgrade(t *testing.T) {
 
 		before := seed()
 		store := restartEdge(t, db)
-		require.NoError(t, store.ApplyAgents(true, []*pb.AgentAppConfig{agentCfg(10, models.AgentStatusActive, "")}))
+		require.NoError(t, store.ApplyAgents(true, []*pb.AgentAppConfig{agentCfg(10, models.AgentStatusActive, "")}, time.Time{}))
 		assert.True(t, agentFlag(t, db, 10), "the first table")
 		assert.False(t, agentFlag(t, db, 11))
 		assert.True(t, before.Equal(readApp(t, db, 10).UpdatedAt))
@@ -342,11 +423,11 @@ func TestStoreAgentAppFlags_Batches(t *testing.T) {
 	}
 	require.NoError(t, db.CreateInBatches(apps, 100).Error)
 	store := restartEdge(t, db)
-	require.NoError(t, store.ApplyAgents(true, cfgs))
+	require.NoError(t, store.ApplyAgents(true, cfgs, time.Time{}))
 	flagged, err := loadAgentFlags(db)
 	require.NoError(t, err)
 	assert.Len(t, flagged, n)
-	require.NoError(t, store.ApplyAgents(true, cfgs[:2]))
+	require.NoError(t, store.ApplyAgents(true, cfgs[:2], time.Time{}))
 	flagged, err = loadAgentFlags(db)
 	require.NoError(t, err)
 	slices.Sort(flagged)
@@ -362,6 +443,6 @@ func TestApplyAgents_UsedWhenNotStored(t *testing.T) {
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
 	require.NoError(t, sqlDB.Close())
-	require.Error(t, store.ApplyAgents(true, []*pb.AgentAppConfig{agentCfg(10, models.AgentStatusSuspended, "")}))
+	require.Error(t, store.ApplyAgents(true, []*pb.AgentAppConfig{agentCfg(10, models.AgentStatusSuspended, "")}, time.Time{}))
 	assert.NotNil(t, suspendedAgentApp(10))
 }

@@ -3,6 +3,7 @@ package services
 import (
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
@@ -109,15 +110,15 @@ func (s *TokenBindingStore) Version() uint64 {
 // ApplyAgentStatus holds the suspended agent Apps sent with a table
 // (grpc.AgentStatusSink, TAS-124): the edge's agent registry, which is
 // process-wide (InstallAgentStatus).
-func (s *TokenBindingStore) ApplyAgentStatus(set bool, suspended []uint32) {
-	InstallAgentStatus(set, suspended)
+func (s *TokenBindingStore) ApplyAgentStatus(set bool, suspended []uint32, readAt time.Time) {
+	InstallAgentStatus(set, suspended, readAt)
 }
 
 // ApplyAgents holds the agent Apps sent with a table (grpc.AgentsSink), and
 // stores which Apps are agents (not the entries, agentState). They are used
 // even when that cannot be stored, and the error returned.
-func (s *TokenBindingStore) ApplyAgents(set bool, agents []*pb.AgentAppConfig) error {
-	installPushedAgents(set, agents)
+func (s *TokenBindingStore) ApplyAgents(set bool, agents []*pb.AgentAppConfig, readAt time.Time) error {
+	installPushedAgents(set, agents, readAt)
 	if !set {
 		return nil
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"golang.org/x/sync/singleflight"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // The token binding table (TAS-51): which issuer
@@ -98,6 +99,8 @@ type cachedTokenBindings struct {
 	links    []*pb.TokenUserLink
 	linkHash string
 	at       time.Time
+	// readAt is before the first row was read (TokenBindingTable.read_at).
+	readAt time.Time
 }
 
 // invalidate drops the cached tables and token user links.
@@ -187,6 +190,7 @@ func (s *ControlServer) readBindingState(ns string) (cachedTokenBindings, error)
 	gen := c.gen
 	c.mu.Unlock()
 
+	readAt := time.Now()
 	table, err := liveTokenBindings(s.db, ns)
 	if err != nil {
 		return cachedTokenBindings{}, err
@@ -204,7 +208,7 @@ func (s *ControlServer) readBindingState(ns string) (cachedTokenBindings, error)
 		return cachedTokenBindings{}, err
 	}
 	e := cachedTokenBindings{table: table, hash: table.Hash(), agents: agents, agentHash: tokenbinding.AgentStatusHash(agents), agentApps: agentApps,
-		agentAppsHash: tokenbinding.AgentStatusHash(agentApps), agentCfgs: agentCfgs, agentCfgsHash: tokenbinding.AgentsHash(agentCfgs), at: time.Now()}
+		agentAppsHash: tokenbinding.AgentStatusHash(agentApps), agentCfgs: agentCfgs, agentCfgsHash: tokenbinding.AgentsHash(agentCfgs), at: time.Now(), readAt: readAt}
 	c.mu.Lock()
 	if c.gen == gen {
 		if c.tables == nil {
@@ -662,6 +666,7 @@ func (s *ControlServer) sendTokenBindings(edge *EdgeInstanceConnection, stream p
 			// empty delta.
 			m = tokenbinding.Delta(tb.sent, tb.hash, table)
 		}
+		m.ReadAt = timestamppb.New(state.readAt)
 		m.SuspendedAgentApps, m.AgentStatusSet = state.agents, true
 		m.AgentApps, m.AgentAppsSet = state.agentApps, true
 		if key.links != "" {

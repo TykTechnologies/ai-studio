@@ -259,12 +259,18 @@ message TokenBindingTable {
   // without waiting for a push of the configuration. Whole on every full
   // table, and on a delta when it changed since the table this replica last
   // sent the edge (agents_set); absent from a delta otherwise, and the edge
-  // keeps what it holds. An edge uses it before the snapshot's entries, App
-  // by App. Not part of hash (agents_hash on the heartbeat covers it), so
+  // keeps what it holds. An edge uses it before the entries of an older
+  // snapshot, App by App (read_at). Not part of hash (agents_hash on the heartbeat covers it), so
   // older edges ignore it and go by the snapshot and
   // suspended_agent_apps.
   repeated AgentAppConfig agents = 13;
   bool agents_set = 14;
+  // read_at: when the control plane read what this message carries, before
+  // it read any of it, as ConfigurationSnapshot.snapshot_time is taken. An
+  // edge does not use agents before the entries of a snapshot taken later
+  // (the control plane sends what it read up to 25 s ago when no event told
+  // it of a change). Unset by control planes that send no agents.
+  google.protobuf.Timestamp read_at = 15;
 }
 
 // TokenUserLink is a verified token subject linked to a Studio user

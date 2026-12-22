@@ -90,6 +90,34 @@ func TestAgentsOnTheTokenBindingStream(t *testing.T) {
 	assert.Empty(t, delta.Agents)
 }
 
+// A message says when what it carries was read, which is before the change
+// when a cached list is sent: a snapshot taken after it is the newer.
+func TestTokenBindingsSayWhenTheyWereRead(t *testing.T) {
+	db := setupTestDB(t)
+	server := tokenAuthServer(t, db)
+	t.Cleanup(server.Stop)
+	server.pushReadyGrace = 0
+	before := time.Now()
+	require.NoError(t, db.Create(&models.App{Name: "agent", IsActive: true, Kind: models.AppKindAgent}).Error)
+	for _, id := range []string{"edge-1", "edge-2"} {
+		require.NoError(t, db.Create(&models.EdgeInstance{EdgeID: id, Namespace: "default", Status: models.EdgeStatusRegistered}).Error)
+	}
+	first := func(id string) *pb.TokenBindingTable {
+		t.Helper()
+		stream, stop := connect(t, server, id, "default")
+		t.Cleanup(stop)
+		require.Eventually(t, func() bool { return len(tokenBindingMessages(stream)) > 0 }, 5*time.Second, 10*time.Millisecond)
+		return tokenBindingMessages(stream)[0]
+	}
+	one := first("edge-1")
+	require.True(t, one.ReadAt.AsTime().After(before))
+	snapshot, err := server.getConfigurationSnapshot("default")
+	require.NoError(t, err)
+	two := first("edge-2") // from the cache
+	assert.True(t, two.ReadAt.AsTime().Equal(one.ReadAt.AsTime()))
+	assert.True(t, snapshot.SnapshotTime.AsTime().After(two.ReadAt.AsTime()))
+}
+
 // An unlicensed namespace's edges get no agent Apps (configuration), said
 // as an older control plane does: nothing set and no hash, so the edge goes
 // by the snapshot it has and the suspended list, and asks for nothing.
