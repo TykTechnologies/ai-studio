@@ -6,15 +6,18 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unicode"
 
 	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/cliflags"
+	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/httpx"
 )
 
 const deviceGrant = "urn:ietf:params:oauth:grant-type:device_code"
@@ -26,7 +29,9 @@ type answerError struct {
 	code string
 	// unknown: Studio may have done what was asked all the same.
 	unknown bool
-	detail  string
+	// silent: the request ran into its deadline.
+	silent bool
+	detail string
 }
 
 func (e *answerError) Error() string { return e.kind.Error() + ": " + e.detail }
@@ -37,11 +42,54 @@ func (e *answerError) Unwrap() error { return e.kind }
 // answer: a token goes to the Studio it is from.
 func endpoint(t cliflags.Target, p string) string { return t.Studio + "/x/" + t.Agent + p }
 
+// answerTimeout is how long a refresh waits for its answer once it is sent.
+var answerTimeout = httpx.Timeout
+
+// untilSent returns a context that ends with ctx until sent is called, and
+// from then on only answerTimeout later: a request Studio may be acting on is
+// not given up because its caller is out of time.
+func untilSent(ctx context.Context) (_ context.Context, sent func(), stop func()) {
+	own, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
+	var mu sync.Mutex
+	var timer *time.Timer
+	unwatch := context.AfterFunc(ctx, func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if timer == nil {
+			cancel(context.Cause(ctx))
+		}
+	})
+	sent = func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if timer == nil {
+			timer = time.AfterFunc(answerTimeout, func() { cancel(context.DeadlineExceeded) })
+		}
+	}
+	return own, sent, func() {
+		unwatch()
+		mu.Lock()
+		defer mu.Unlock()
+		if timer != nil {
+			timer.Stop()
+		}
+		cancel(nil)
+	}
+}
+
 // post sends form to one of t's endpoints and decodes a 200 answer into out
-// (nil: any body).
-func (m *Manager) post(ctx context.Context, t cliflags.Target, p string, form url.Values, out any) error {
+// (nil: any body). With seeThrough, ctx bounds it only until the request is
+// sent (untilSent).
+func (m *Manager) post(ctx context.Context, t cliflags.Target, p string, form url.Values, out any, seeThrough bool) error {
 	var sent atomic.Bool
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { sent.Store(true) }})
+	onSent := func() {}
+	if seeThrough {
+		var stop func()
+		ctx, onSent, stop = untilSent(ctx)
+		defer stop()
+	}
+	// The connection is up, TLS included: the request goes out now.
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { sent.Store(true); onSent() }})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint(t, p), strings.NewReader(form.Encode()))
 	if err != nil {
 		return err
@@ -54,16 +102,17 @@ func (m *Manager) post(ctx context.Context, t cliflags.Target, p string, form ur
 		if errors.As(err, &ue) {
 			err = ue.Err
 		}
-		detail := err.Error()
-		if errors.Is(err, context.DeadlineExceeded) {
-			detail = "no answer in time"
+		silent := ctx.Err() != nil
+		var ne net.Error
+		if silent = silent || (errors.As(err, &ne) && ne.Timeout()); silent {
+			err = errors.New("no answer in time")
 		}
-		return &answerError{kind: ErrUnavailable, unknown: sent.Load(), detail: detail}
+		return &answerError{kind: ErrUnavailable, unknown: sent.Load(), silent: silent, detail: err.Error()}
 	}
 	defer res.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if err != nil {
-		return &answerError{kind: ErrUnavailable, unknown: true, detail: "the answer broke off"}
+		return &answerError{kind: ErrUnavailable, unknown: true, silent: ctx.Err() != nil, detail: "the answer broke off"}
 	}
 	if res.StatusCode == http.StatusOK {
 		if out != nil && json.Unmarshal(body, out) != nil {
@@ -118,8 +167,8 @@ func refreshForm(token string) url.Values {
 	return url.Values{"grant_type": {"refresh_token"}, "refresh_token": {token}}
 }
 
-// exchange asks the token endpoint for tokens.
-func (m *Manager) exchange(ctx context.Context, t cliflags.Target, form url.Values) (tokens, error) {
+// exchange asks the token endpoint for tokens. seeThrough is post's.
+func (m *Manager) exchange(ctx context.Context, t cliflags.Target, form url.Values, seeThrough bool) (tokens, error) {
 	// Counted from before the request: never later than Studio's expiry.
 	asked := m.Now()
 	var res struct {
@@ -127,7 +176,7 @@ func (m *Manager) exchange(ctx context.Context, t cliflags.Target, form url.Valu
 		RefreshToken string `json:"refresh_token"`
 		ExpiresIn    int    `json:"expires_in"`
 	}
-	if err := m.post(ctx, t, "/oauth/token", form, &res); err != nil {
+	if err := m.post(ctx, t, "/oauth/token", form, &res, seeThrough); err != nil {
 		return tokens{}, err
 	}
 	if res.AccessToken == "" || res.ExpiresIn <= 0 || strings.ContainsFunc(res.AccessToken, func(r rune) bool { return r <= ' ' || r > '~' }) {
@@ -143,7 +192,7 @@ func (m *Manager) revoke(ctx context.Context, t cliflags.Target, tok tokens) err
 	if token == "" {
 		token, hint = tok.Access, "access_token"
 	}
-	return m.post(ctx, t, "/oauth/revoke", url.Values{"token": {token}, "token_type_hint": {hint}}, nil)
+	return m.post(ctx, t, "/oauth/revoke", url.Values{"token": {token}, "token_type_hint": {hint}}, nil, false)
 }
 
 func oauthCode(err error) string {

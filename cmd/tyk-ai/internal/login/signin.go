@@ -39,7 +39,7 @@ func (m *Manager) LoginDevice(ctx context.Context, t cliflags.Target) error {
 		Interval   int    `json:"interval"`
 	}
 	reqCtx, cancel := call(ctx)
-	err := m.post(reqCtx, t, "/oauth/device_authorization", url.Values{}, &start)
+	err := m.post(reqCtx, t, "/oauth/device_authorization", url.Values{}, &start, false)
 	cancel()
 	if err != nil {
 		return err
@@ -66,7 +66,7 @@ func (m *Manager) LoginDevice(ctx context.Context, t cliflags.Target) error {
 		case <-time.After(interval):
 		}
 		reqCtx, cancel := call(ctx)
-		tok, err := m.exchange(reqCtx, t, url.Values{"grant_type": {deviceGrant}, "device_code": {start.DeviceCode}})
+		tok, err := m.exchange(reqCtx, t, url.Values{"grant_type": {deviceGrant}, "device_code": {start.DeviceCode}}, false)
 		cancel()
 		if err == nil {
 			return m.keep(ctx, t, tok)
@@ -162,7 +162,7 @@ func (m *Manager) LoginBrowser(ctx context.Context, t cliflags.Target) error {
 	reqCtx, cancelReq := call(ctx)
 	defer cancelReq()
 	tok, err := m.exchange(reqCtx, t, url.Values{"grant_type": {"authorization_code"}, "code": {res.code},
-		"redirect_uri": {redirect}, "code_verifier": {verifier}})
+		"redirect_uri": {redirect}, "code_verifier": {verifier}}, false)
 	if err != nil {
 		return err
 	}

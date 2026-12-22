@@ -78,6 +78,15 @@ type record struct {
 	RefreshSent string `json:"refresh_sent,omitempty"`
 	// RetryAfter is when an early refresh may be tried again.
 	RetryAfter time.Time `json:"retry_after,omitzero"`
+	// Silent: Studio ran into the time limit of that refresh, so one of an
+	// expired token waits for RetryAfter too.
+	Silent bool `json:"silent,omitempty"`
+}
+
+// paused reports whether a refresh has just failed.
+func (r record) paused(now time.Time) bool {
+	left := r.RetryAfter.Sub(now)
+	return left > 0 && left <= retryPause // more: the clock was turned back
 }
 
 // tokens is what the secret store holds: one value, so it is never half new.
@@ -289,9 +298,15 @@ func (m *Manager) lock(ctx context.Context, key string, wait bool) (unlock func(
 
 // Token returns a valid access token for t, refreshing it when little of its
 // life is left: at least atLeast when that is set and the token's life allows.
+// A token that is still valid is returned whatever goes wrong with its refresh,
+// except when Studio says the login has ended. It never signs in.
+//
 // ctx's deadline (10 s when it has none) covers the lock, the secret store and
-// Studio. A token that is still valid is returned whatever goes wrong with its
-// refresh, except when Studio says the login has ended. It never signs in.
+// connecting to Studio. Only when a refresh is in flight can a call take longer:
+// once the request is sent, its answer has 10 s of its own and saving the new
+// tokens 5 s, whatever ctx says. Studio may have replaced the refresh token by
+// then, and giving up would lose the new one: the old one, sent again, ends the
+// login.
 func (m *Manager) Token(ctx context.Context, t cliflags.Target, atLeast time.Duration) (string, error) {
 	ctx, cancel := httpx.WithDeadline(ctx)
 	defer cancel()
@@ -323,8 +338,15 @@ func (m *Manager) Token(ctx context.Context, t cliflags.Target, atLeast time.Dur
 	if tok.fresh(m.Now(), atLeast) {
 		return tok.Access, nil
 	}
-	if tok.left(m.Now()) > lastChance && (rec.RefreshSent == fingerprint(tok.Refresh) || m.Now().Before(rec.RetryAfter)) {
+	now := m.Now()
+	if tok.left(now) > lastChance && (rec.RefreshSent == fingerprint(tok.Refresh) || rec.paused(now)) {
 		return tok.Access, nil
+	}
+	if rec.Silent && rec.paused(now) {
+		if tok.left(now) > 0 {
+			return tok.Access, nil
+		}
+		return "", fmt.Errorf("%w: it did not answer a moment ago; try again in %d seconds", ErrUnavailable, int(rec.RetryAfter.Sub(now).Seconds())+1)
 	}
 	return m.refresh(ctx, rec, tok)
 }
@@ -358,7 +380,7 @@ func (m *Manager) refresh(ctx context.Context, rec record, tok tokens) (string, 
 	if err := m.saveRecord(rec); err != nil && tok.left(m.Now()) > 0 {
 		return tok.Access, nil // a new token could not be kept either
 	}
-	next, err := m.exchange(ctx, rec.target(), refreshForm(tok.Refresh))
+	next, err := m.exchange(ctx, rec.target(), refreshForm(tok.Refresh), true)
 	var refused *answerError
 	if errors.As(err, &refused) {
 		if refused.code == "invalid_grant" {
@@ -368,11 +390,10 @@ func (m *Manager) refresh(ctx context.Context, rec record, tok tokens) (string, 
 			return "", loginEnded(rec.target())
 		}
 		if !refused.unknown {
-			// Studio did not use the refresh token.
-			rec.RefreshSent = ""
-			rec.RetryAfter = m.Now().Add(retryPause)
-			_ = m.saveRecord(rec)
+			rec.RefreshSent = "" // Studio did not use the refresh token
 		}
+		rec.RetryAfter, rec.Silent = m.Now().Add(retryPause), refused.silent
+		_ = m.saveRecord(rec)
 	}
 	if err != nil {
 		return orCurrent(err)
@@ -380,7 +401,7 @@ func (m *Manager) refresh(ctx context.Context, rec record, tok tokens) (string, 
 	if next.Refresh == "" {
 		next.Refresh = tok.Refresh
 	}
-	rec.RefreshSent, rec.RetryAfter = "", time.Time{}
+	rec.RefreshSent, rec.RetryAfter, rec.Silent = "", time.Time{}, false
 	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
 	defer cancel()
 	if err := m.save(saveCtx, &rec, next); err != nil {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -210,7 +211,7 @@ func signedIn(t *testing.T) *fixture {
 // signIn is LoginDevice without its wait for the user.
 func signIn(t *testing.T, m *Manager, target cliflags.Target) {
 	t.Helper()
-	tok, err := m.exchange(t.Context(), target, url.Values{"grant_type": {deviceGrant}})
+	tok, err := m.exchange(t.Context(), target, url.Values{"grant_type": {deviceGrant}}, false)
 	require.NoError(t, err)
 	require.NoError(t, m.keep(t.Context(), target, tok))
 }
@@ -480,20 +481,74 @@ func TestToken_LockHeld(t *testing.T) {
 	assert.Equal(t, "mcpat_secret-2", f.token(t))
 }
 
-// A Studio that never answers costs the caller's deadline, no more.
-func TestToken_Deadline(t *testing.T) {
+func within(t *testing.T, d time.Duration) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), d)
+	t.Cleanup(cancel)
+	return ctx
+}
+
+// Studio replaces the refresh token at once and answers after the caller's
+// deadline: the call sees it through, and the login lives.
+func TestToken_SlowAnswerOutlivesTheDeadline(t *testing.T) {
+	f := signedIn(t)
+	f.studio.setAfter(func(http.ResponseWriter) bool { time.Sleep(2 * time.Second); return false })
+	f.clock.add(2 * time.Hour)
+	tok, err := f.Token(within(t, time.Second), f.target, 0)
+	require.NoError(t, err)
+	assert.Equal(t, "mcpat_secret-2", tok)
+	f.studio.setAfter(nil)
+	f.clock.add(2 * time.Hour)
+	assert.Equal(t, "mcpat_secret-3", f.token(t), "the new refresh token was saved")
+	assert.False(t, f.studio.ended)
+}
+
+// A Studio that takes the request and never answers costs answerTimeout, and
+// the next calls nothing until the pause is over.
+func TestToken_NeverAnswers(t *testing.T) {
+	assert.Equal(t, 10*time.Second, answerTimeout)
+	defer func(d time.Duration) { answerTimeout = d }(answerTimeout)
+	answerTimeout = 1500 * time.Millisecond
 	f := signedIn(t)
 	release := make(chan struct{})
 	defer close(release)
 	f.studio.setBefore(func(http.ResponseWriter, *http.Request) bool { <-release; return true })
 	f.clock.add(2 * time.Hour)
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
-	defer cancel()
 	start := time.Now()
-	_, err := f.Token(ctx, f.target, 0)
+	_, err := f.Token(within(t, 300*time.Millisecond), f.target, 0)
 	require.ErrorIs(t, err, ErrUnavailable)
 	assert.ErrorContains(t, err, "no answer in time")
-	assert.Less(t, time.Since(start), 3*time.Second)
+	assert.InDelta(t, 1.5, time.Since(start).Seconds(), 1)
+
+	start = time.Now()
+	for range 3 {
+		_, err = f.Token(t.Context(), f.target, 0)
+		require.ErrorIs(t, err, ErrUnavailable)
+	}
+	assert.Less(t, time.Since(start), time.Second)
+	assert.Equal(t, 1, f.studio.grants("refresh_token"))
+	f.studio.setBefore(nil)
+	f.clock.add(31 * time.Second)
+	assert.Equal(t, "mcpat_secret-2", f.token(t))
+}
+
+// Until the request is sent, the caller's deadline holds: here the connection
+// is accepted, but its TLS handshake never ends.
+func TestToken_UnreachableKeepsTheDeadline(t *testing.T) {
+	f := signedIn(t)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer ln.Close()
+	target := cliflags.Target{Agent: "claude-code", Studio: "https://" + ln.Addr().String()}
+	rec := record{Studio: target.Studio, Agent: target.Agent, Store: f.store.Name()}
+	require.NoError(t, f.save(t.Context(), &rec, tokens{Access: "mcpat_old", Refresh: "mcprt_old", Lifetime: 3600, ExpiresAt: f.clock.now().Add(-time.Hour)}))
+	start := time.Now()
+	_, err = f.Token(within(t, 300*time.Millisecond), target, 0)
+	require.ErrorIs(t, err, ErrUnavailable)
+	assert.Less(t, time.Since(start), 2*time.Second)
+	rec, err = f.find(target)
+	require.NoError(t, err)
+	assert.Empty(t, rec.RefreshSent, "the refresh token was not sent")
 }
 
 const helperVar = "TYK_AI_LOGIN_TEST_HELPER"
