@@ -25,3 +25,44 @@ func TestPortalAgentApps_UserZeroOwnsNothing(t *testing.T) {
 	assert.Empty(t, got)
 	assert.Zero(t, total)
 }
+
+// A key switched off is "awaiting approval" only when nothing else lets the
+// agent serve: a token of its approved client works whatever the key's
+// state (the gateways check the App, not its key).
+func TestAgentsAwaitingApproval(t *testing.T) {
+	db := setupTestDB(t)
+	agent := func(name, reason string, active bool, bindings ...AppTokenBinding) App {
+		a := App{Name: name, UserID: 1, Kind: AppKindAgent, AgentStatus: AgentStatusActive}
+		require.NoError(t, a.Create(db))
+		require.NoError(t, db.Model(&Credential{}).Where("id = ?", a.CredentialID).
+			Updates(map[string]interface{}{"active": active, "suspended_reason": reason}).Error)
+		for _, b := range bindings {
+			b.AppID = a.ID
+			require.NoError(t, db.Create(&b).Error)
+		}
+		return a
+	}
+	client := func(id, status string) AppTokenBinding {
+		return AppTokenBinding{Kind: AppBindingTokenClient, IssuerID: 1, TenantID: "t1", ClientID: id, ApprovalStatus: status}
+	}
+	for _, tc := range []struct {
+		app  App
+		want bool
+	}{
+		{agent("key on", "", true), false},
+		{agent("key never switched on", "", false), true},
+		{agent("key off, client approved", "", false, client("c1", TokenBindingApproved)), false},
+		{agent("key off, client pending", "", false, client("c2", TokenBindingPending)), true},
+		{agent("key off, client rejected", "", false, client("c3", TokenBindingRejected)), true},
+		{agent("key off, only its own binding", "", false, AppTokenBinding{Kind: AppBindingKey, ClientID: "k4", ApprovalStatus: TokenBindingApproved}), true},
+		{agent("held for approval, client approved", CredentialSuspendedPendingApproval, false, client("c5", TokenBindingApproved)), true},
+		{agent("being approved, client approved", CredentialSuspendedApproving, false, client("c6", TokenBindingApproved)), true},
+		{agent("suspended", CredentialSuspendedAgent, false), false},
+	} {
+		t.Run(tc.app.Name, func(t *testing.T) {
+			got, err := AgentsAwaitingApproval(db, []App{tc.app})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got[tc.app.ID])
+		})
+	}
+}

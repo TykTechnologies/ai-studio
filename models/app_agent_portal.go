@@ -148,7 +148,8 @@ func AgentMemberProjects(db *gorm.DB, appIDs []uint) (map[uint][]uint, error) {
 // administrator approves it, and an agent member awaiting approval holds
 // its key off for it). A revoked agent awaits nothing. A key an
 // administrator switched off reads the same as one never switched on, as
-// the portal's Apps show it.
+// the portal's Apps show it, unless the agent has another approved
+// identity: that one serves whatever its key's state.
 func AgentsAwaitingApproval(db *gorm.DB, apps []App) (map[uint]bool, error) {
 	out := map[uint]bool{}
 	if len(apps) == 0 {
@@ -171,25 +172,37 @@ func AgentsAwaitingApproval(db *gorm.DB, apps []App) (map[uint]bool, error) {
 	for _, id := range pending {
 		pendingSet[id] = true
 	}
+	var approved []uint
+	if err := db.Model(&AppTokenBinding{}).Where("app_id IN ? AND kind <> ? AND approval_status = ?", ids, AppBindingKey, TokenBindingApproved).
+		Distinct().Pluck("app_id", &approved).Error; err != nil {
+		return nil, err
+	}
+	serves := make(map[uint]bool, len(approved))
+	for _, id := range approved {
+		serves[id] = true
+	}
 	var creds []Credential
 	if len(credIDs) > 0 {
 		if err := db.Select("id", "active", "suspended_reason").Where("id IN ?", credIDs).Find(&creds).Error; err != nil {
 			return nil, err
 		}
 	}
-	keyOff := make(map[uint]bool, len(creds))
+	keyOff := make(map[uint]bool, len(creds))  // off, for no recorded reason
+	keyHeld := make(map[uint]bool, len(creds)) // off until the agent is approved
 	for _, c := range creds {
 		switch {
 		case c.Active:
-		case c.SuspendedReason == "", c.SuspendedReason == CredentialSuspendedPendingApproval, c.SuspendedReason == CredentialSuspendedApproving:
+		case c.SuspendedReason == "":
 			keyOff[c.ID] = true
+		case c.SuspendedReason == CredentialSuspendedPendingApproval, c.SuspendedReason == CredentialSuspendedApproving:
+			keyHeld[c.ID] = true
 		}
 	}
 	for _, a := range apps {
 		if a.AgentStatus == AgentStatusRevoked {
 			continue
 		}
-		if pendingSet[a.ID] || keyOff[a.CredentialID] {
+		if pendingSet[a.ID] || keyHeld[a.CredentialID] || (keyOff[a.CredentialID] && !serves[a.ID]) {
 			out[a.ID] = true
 		}
 	}

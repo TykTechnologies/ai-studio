@@ -185,6 +185,24 @@ describe("MyAgentDetail", () => {
       expect(screen.queryByTestId("my-agent-resume")).not.toBeInTheDocument();
     });
 
+    it("with its key off and an approved client, says only the key is refused and still offers Suspend", async () => {
+      const bindings = [
+        { id: 5, kind: "key", value: "17", approval_status: "approved" },
+        { id: 6, kind: "token_client", issuer_id: 3, tenant_id: "contoso", value: "client-abc", approval_status: "approved" },
+      ];
+      answer({ data: agent(2, { key_active: false, bindings }), spend_tracked: true });
+      const { unmount } = renderAt();
+      expect(await screen.findByText(/calls with the key are refused. Its other identities still work/)).toBeInTheDocument();
+      expect(screen.queryByText(/so its calls are refused/)).not.toBeInTheDocument();
+      expect(screen.getByTestId("my-agent-suspend")).toBeInTheDocument();
+      unmount();
+
+      // A client that is not approved does not serve.
+      answer({ data: agent(2, { key_active: false, bindings: [bindings[0], { ...bindings[1], approval_status: "rejected" }] }), spend_tracked: true });
+      renderAt();
+      expect(await screen.findByText(/so its calls are refused/)).toBeInTheDocument();
+    });
+
     it("says nothing of approval for an approved agent", async () => {
       answer({ data: agent(2, { name: "old-bot", awaiting_approval: false }), spend_tracked: true });
       renderAt();

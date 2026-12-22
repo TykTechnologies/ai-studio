@@ -95,6 +95,8 @@ const MyAgentDetail = () => {
   }
   const agent = body.data;
   const bindings = agent.bindings || [];
+  // An approved identity other than the key serves whatever the key's state.
+  const hasOtherIdentity = bindings.some((b) => b.kind !== "key" && b.approval_status === "approved");
 
   // Suspend or resume (znqr.70): the owner, or the project's Lead; not
   // before an administrator has approved the agent.
@@ -166,7 +168,9 @@ const MyAgentDetail = () => {
         !agent.key_active &&
         agent.agent_status === "active" && (
           <Alert severity="info" sx={{ mb: 2 }}>
-            This agent's key is switched off, so its calls are refused.
+            {hasOtherIdentity
+              ? "This agent's key is switched off, so calls with the key are refused. Its other identities still work."
+              : "This agent's key is switched off, so its calls are refused."}
           </Alert>
         )
       )}
