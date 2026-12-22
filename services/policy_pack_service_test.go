@@ -101,11 +101,19 @@ func TestPolicyPackLifecycle_Postgres(t *testing.T) {
 		allAt(v3)
 
 		assert.ErrorIs(t, s.Delete("eng"), ErrPolicyPackAssigned)
-		require.NoError(t, s.Unassign(ids[0]))
-		require.NoError(t, s.Unassign(ids[1]))
-		assert.ErrorIs(t, s.Unassign(ids[1]), ErrPolicyAssignmentNotFound)
+		unassign := func(id uint) error {
+			removed, err := s.Unassign(id)
+			if err == nil {
+				assert.Equal(t, id, removed.ID)
+				assert.Equal(t, v3.Version, removed.PackVersion)
+			}
+			return err
+		}
+		require.NoError(t, unassign(ids[0]))
+		require.NoError(t, unassign(ids[1]))
+		assert.ErrorIs(t, unassign(ids[1]), ErrPolicyAssignmentNotFound)
 		assert.ErrorIs(t, s.Delete("eng"), ErrPolicyPackAssigned, "one is left")
-		require.NoError(t, s.Unassign(ids[2]))
+		require.NoError(t, unassign(ids[2]))
 		require.NoError(t, s.Delete("eng"))
 		_, err = s.Version("eng", "1")
 		assert.ErrorIs(t, err, ErrPolicyPackNotFound)
@@ -267,7 +275,8 @@ func TestPolicyLocksAfterDowngrade(t *testing.T) {
 	}
 
 	assert.ErrorIs(t, s.Delete("eng"), ErrPolicyPackAssigned)
-	require.NoError(t, s.Unassign(a.ID))
+	_, err = s.Unassign(a.ID)
+	require.NoError(t, err)
 	_, err = models.ResolveAgentPolicy(db, models.AgentTypeClaudeCode, &project.ID)
 	assert.ErrorIs(t, err, models.ErrAgentPolicyAssignmentNotFound)
 	require.NoError(t, s.Delete("eng"))
@@ -393,16 +402,46 @@ func TestPolicyAssignmentChanges_Postgres(t *testing.T) {
 		}) {
 			require.NoError(t, err)
 		}
+		next := map[string]string{}
+		for i, id := range replaced {
+			next[id] = fmt.Sprintf("p%d", i+1)
+		}
+		last := "p0"
+		for range n {
+			require.NotEmpty(t, next[last], "nothing replaced %s: %v", last, next)
+			last = next[last]
+		}
 		removed, err := NewSignInClientService(db).RemovePolicy(claude, nil)
 		require.NoError(t, err)
 		require.NotNil(t, removed)
-		seen := map[string]bool{}
-		for _, id := range append(replaced, removed.PackID) {
-			assert.False(t, seen[id], "%s was replaced twice", id)
-			seen[id] = true
-		}
+		assert.Equal(t, last, removed.PackID)
 		again, err := NewSignInClientService(db).RemovePolicy(claude, nil)
 		require.NoError(t, err)
 		assert.Nil(t, again)
+
+		// A removal by id names the pack that was in force when it happened.
+		for range 20 {
+			start, err := s.Replace(claude, nil, "p0", nil)
+			require.NoError(t, err)
+			var change PolicyAssignmentChange
+			var gone *models.AgentPolicyAssignment
+			for _, err := range pgtest.Concurrently(2, func(i int) (err error) {
+				if i == 0 {
+					change, err = s.Replace(claude, nil, "p1", nil)
+				} else {
+					gone, err = s.Unassign(start.New.ID)
+				}
+				return err
+			}) {
+				require.NoError(t, err)
+			}
+			if change.Old == nil {
+				assert.Equal(t, "p0", gone.PackID, "removed first")
+			} else {
+				assert.Equal(t, "p1", gone.PackID, "replaced first")
+			}
+			_, err = NewSignInClientService(db).RemovePolicy(claude, nil)
+			require.NoError(t, err)
+		}
 	})
 }
