@@ -516,3 +516,48 @@ func TestStripFailoverHeaders_ProjectHeader(t *testing.T) {
 	stripFailoverHeaders(h)
 	assert.Equal(t, http.Header{"X-Tyk-Projects": {"kept"}}, h)
 }
+
+// ikhf: the project check runs after the post-auth hook, on the request as
+// the hook leaves it. The Microgateway's hook hides the client's
+// X-Tyk-Project from post_auth plugins but keeps it on the request, so a
+// client's mismatched code is still refused whatever the plugin returned,
+// and a code a plugin sets is checked the same way.
+func TestProjectHeader_CheckedAfterPostAuth(t *testing.T) {
+	t.Parallel()
+	h := newFailoverHarness(t, serveOpenAIText("answer"), serveStatus(500), noFailover)
+	svc := h.proxy.gatewayService.(*services.Service)
+	f := &fakeProjects{Service: svc.ProjectsService(), svc: svc, members: map[string]uint{}, codes: map[uint]string{}}
+	svc.Projects = f
+	p := &models.Project{Name: "B", BudgetCode: "APL-B", CodeKey: "apl-b"}
+	require.NoError(t, h.db.Create(p).Error)
+	require.NoError(t, models.SetAppProject(h.db, h.app.ID, &p.ID))
+	f.codes[p.ID] = "APL-B"
+	path := "/llm/rest/primary/v1/chat/completions"
+
+	var ran int
+	post := func(postAuth func(r *http.Request), project string) (*http.Response, []byte) {
+		h.proxy.SetAuthHooks(&AuthHooks{PostAuth: func(_ http.ResponseWriter, r *http.Request, _ uint) bool {
+			ran++
+			postAuth(r)
+			return false
+		}})
+		return h.post(path, failoverChatBody, projects.HeaderProject, project)
+	}
+	noHeaders := func(*http.Request) {}
+	otherHeaders := func(r *http.Request) { r.Header.Set("X-Plugin", "1") }
+
+	for name, hook := range map[string]func(*http.Request){"no headers": noHeaders, "other headers": otherHeaders} {
+		resp, out := post(hook, "APL-A")
+		require.Equal(t, http.StatusForbidden, resp.StatusCode, "%s: %s", name, out)
+		assert.Contains(t, string(out), `"code":"project_mismatch"`, name)
+		resp, out = post(hook, "apl-b")
+		require.Equal(t, http.StatusOK, resp.StatusCode, "%s: %s", name, out)
+		assert.Equal(t, "APL-B", resp.Header.Get(projects.HeaderProject), name)
+	}
+	// A code the plugin sets replaces the client's and is checked.
+	resp, out := post(func(r *http.Request) { r.Header.Set(projects.HeaderProject, "APL-A") }, "apl-b")
+	require.Equal(t, http.StatusForbidden, resp.StatusCode, string(out))
+	assert.Contains(t, string(out), `"code":"project_mismatch"`)
+	assert.Equal(t, 5, ran, "every request ran the post-auth hook")
+	assert.Len(t, h.primaryVendor.calls(), 2, "refusals never reach the vendor")
+}
