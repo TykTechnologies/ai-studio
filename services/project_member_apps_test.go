@@ -6,10 +6,13 @@ import (
 	"errors"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
@@ -474,4 +477,58 @@ func TestMemberKeyStaysOffWithTheAccount(t *testing.T) {
 		require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, true, ""))
 		assert.True(t, keyOn(t, svc, app.ID))
 	})
+}
+
+// A member App created while its owner's account is being disabled or
+// deleted: the new App may come after that has listed the user's Apps, so
+// the last check waits for the outcome.
+func TestMemberKeyWaitsForTheAccountChange_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 10)
+	svc := NewService(db)
+	ctx := context.Background()
+	for name, end := range map[string]func(*models.User) error{
+		"disabled": func(u *models.User) error { _, err := svc.SetUserDisabled(u.ID+1000, u.ID, true); return err },
+		"deleted":  svc.DeleteUser,
+	} {
+		t.Run(name, func(t *testing.T) {
+			owner := createTestAppUser(t, svc, name+"@example.test", "Mia")
+			p := &models.Project{Name: "Apollo " + name, BudgetCode: "APL-" + name, Status: models.ProjectStatusActive}
+			require.NoError(t, db.Create(p).Error)
+
+			created := make(chan error, 1)
+			var listed atomic.Bool // not sync.Once: the member App lists Apps too
+			const hook = "test:apps_listed"
+			require.NoError(t, db.Callback().Query().After("gorm:query").Register(hook, func(tx *gorm.DB) {
+				if tx.Statement.Table != "apps" || !listed.CompareAndSwap(false, true) {
+					return
+				}
+				go func() {
+					_, err := svc.CreateMemberApp(ctx, projects.MemberAppSpec{ProjectID: p.ID, OwnerID: owner.ID, Name: "Apollo: Mia"})
+					created <- err
+				}()
+				select {
+				case err := <-created:
+					t.Errorf("the member App did not wait for the account: %v", err)
+					created <- err
+				case <-time.After(2 * time.Second):
+				}
+			}))
+			require.NoError(t, end(owner))
+			var err error
+			select {
+			case err = <-created:
+			case <-time.After(30 * time.Second):
+				t.Fatal("the member App still waits after the account's change")
+			}
+			// Only now: the member App's queries read the callbacks.
+			require.NoError(t, db.Callback().Query().Remove(hook))
+			require.ErrorIs(t, err, projects.ErrConflict)
+			assert.ErrorContains(t, err, "is "+name)
+			var on int64
+			require.NoError(t, db.Table("credentials").
+				Joins("JOIN apps ON apps.credential_id = credentials.id").
+				Where("apps.user_id = ? AND credentials.active", owner.ID).Count(&on).Error)
+			assert.Zero(t, on)
+		})
+	}
 }

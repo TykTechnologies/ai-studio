@@ -12,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
 // Member Apps (DESIGN D5, section 6): the App a user gets on joining a
@@ -244,13 +245,19 @@ func (s *Service) CreateMemberApp(_ context.Context, spec projects.MemberAppSpec
 // active. An agent's key does not follow its owner's account.
 //
 // It is called before the key is switched on and again afterwards, for an
-// account disabled in between.
+// account disabled in between. On Postgres it waits for a transaction that
+// is disabling or deleting the account (both lock its row first): one that
+// starts after this check finds the key and switches it off.
 func (s *Service) refuseMemberKeyWithoutAccount(app *models.App) error {
 	if app.Kind != models.AppKindProjectMember {
 		return nil
 	}
+	q := s.DB
+	if q.Dialector.Name() == "postgres" {
+		q = q.Clauses(clause.Locking{Strength: "SHARE"})
+	}
 	var users []models.User
-	if err := s.DB.Unscoped().Select("id", "name", "email", "disabled", "deleted_at").
+	if err := q.Unscoped().Select("id", "name", "email", "disabled", "deleted_at").
 		Where("id = ?", app.UserID).Limit(1).Find(&users).Error; err != nil {
 		return err
 	}
