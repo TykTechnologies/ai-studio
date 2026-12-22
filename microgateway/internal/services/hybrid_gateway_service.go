@@ -798,6 +798,7 @@ func storePulledApp(db *gorm.DB, pbApp *pb.AppConfig) error {
 	if db == nil {
 		return errNoAppStore
 	}
+	noteSentAgents(pbApp)
 	return db.Transaction(func(tx *gorm.DB) error {
 		// Build App record from proto
 		app := &database.App{
@@ -821,6 +822,8 @@ func storePulledApp(db *gorm.DB, pbApp *pb.AppConfig) error {
 			ProjectArchived: pbApp.ProjectArchived,
 
 			ManagedByProject: pbApp.ManagedByProject,
+
+			Agent: pbApp.Agent != nil,
 		}
 
 		// Handle budget start date if available
@@ -838,27 +841,33 @@ func storePulledApp(db *gorm.DB, pbApp *pb.AppConfig) error {
 		// Upsert: Create if not exists, Update if exists
 		// Use Clauses for proper upsert with all fields. Unscoped: a sync may
 		// have retired (soft-deleted) the App; the hub says it is back.
-		if err := tx.Unscoped().Where("id = ?", pbApp.Id).
-			Assign(map[string]interface{}{
-				"name":              app.Name,
-				"description":       app.Description,
-				"owner_email":       app.OwnerEmail,
-				"user_id":           app.UserID,
-				"is_active":         app.IsActive,
-				"monthly_budget":    app.MonthlyBudget,
-				"budget_start_date": app.BudgetStartDate,
-				"budget_period":     app.BudgetPeriod,
-				"rate_limit_rpm":    app.RateLimitRPM,
-				"namespace":         app.Namespace,
-				"metadata":          app.Metadata,
-				"project_id":        app.ProjectID,
-				"project_code":      app.ProjectCode,
-				"project_archived":  app.ProjectArchived,
+		values := map[string]interface{}{
+			"name":              app.Name,
+			"description":       app.Description,
+			"owner_email":       app.OwnerEmail,
+			"user_id":           app.UserID,
+			"is_active":         app.IsActive,
+			"monthly_budget":    app.MonthlyBudget,
+			"budget_start_date": app.BudgetStartDate,
+			"budget_period":     app.BudgetPeriod,
+			"rate_limit_rpm":    app.RateLimitRPM,
+			"namespace":         app.Namespace,
+			"metadata":          app.Metadata,
+			"project_id":        app.ProjectID,
+			"project_code":      app.ProjectCode,
+			"project_archived":  app.ProjectArchived,
 
-				"managed_by_project": app.ManagedByProject,
-				"updated_at":        time.Now(),
-				"deleted_at":        nil,
-			}).
+			"managed_by_project": app.ManagedByProject,
+			"updated_at":        time.Now(),
+			"deleted_at":        nil,
+		}
+		if app.Agent {
+			// Only ever set here: an older control plane does not say
+			// whether an App is an agent.
+			values["agent"] = true
+		}
+		if err := tx.Unscoped().Where("id = ?", pbApp.Id).
+			Assign(values).
 			FirstOrCreate(app).Error; err != nil {
 			return fmt.Errorf("failed to upsert app: %w", err)
 		}

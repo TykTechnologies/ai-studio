@@ -528,6 +528,17 @@ type AgentStatusSink interface {
 	AgentStatusHash() string
 }
 
+// AgentsSink is a TokenBindingSink that also holds the agent Apps the
+// control plane sends with the table (TokenBindingTable.agents,
+// services.TokenBindingStore).
+type AgentsSink interface {
+	// ApplyAgents holds the agent Apps of a table message (set false: a
+	// full table from a control plane that sends none).
+	ApplyAgents(set bool, agents []*pb.AgentAppConfig) error
+	// AgentsHash is the hash of the agent Apps held, "" when none were sent.
+	AgentsHash() string
+}
+
 // UserLinksSink is a TokenBindingSink that also holds the token user links
 // the control plane sends with the table (TAS-84 znqr.27,
 // services.TokenBindingStore).
@@ -568,6 +579,13 @@ func (c *SimpleEdgeClient) handleTokenBindings(msg *pb.TokenBindingTable) error 
 	// from an older control plane: the snapshot's statuses hold again.
 	if as, ok := sink.(AgentStatusSink); ok && (msg.AgentStatusSet || msg.Full) {
 		as.ApplyAgentStatus(msg.AgentStatusSet, msg.SuspendedAgentApps)
+	}
+	// The agent Apps, before the table: a client it binds to a new agent is
+	// never served without the agent's entry.
+	if as, ok := sink.(AgentsSink); ok && (msg.AgentsSet || msg.Full) {
+		if err := as.ApplyAgents(msg.AgentsSet, msg.Agents); err != nil {
+			log.Error().Err(err).Msg("Agent Apps from the control plane")
+		}
 	}
 	// The token user links come whole when they changed, and in every full
 	// table; a delta without them leaves those held.
@@ -1224,15 +1242,18 @@ func (c *SimpleEdgeClient) handleHeartbeatResponse(resp *pb.HeartbeatResponse) e
 		if as, ok := sink.(AgentStatusSink); ok && resp.AgentStatusHash != "" && resp.AgentStatusHash != as.AgentStatusHash() {
 			agentsDiffer = true
 		}
+		if as, ok := sink.(AgentsSink); ok && resp.AgentsHash != "" && resp.AgentsHash != as.AgentsHash() {
+			agentsDiffer = true
+		}
 		// And the token user links (TAS-84 znqr.27).
 		linksDiffer := false
 		if us, ok := sink.(UserLinksSink); ok && resp.UserLinksHash != "" && resp.UserLinksHash != us.UserLinksHash() {
 			linksDiffer = true
 		}
 		if tableDiffers || agentsDiffer || linksDiffer {
-			log.Info().Str("expected", resp.TokenBindingHash).Str("held", sink.Hash()).Bool("agent_status_differs", agentsDiffer).
+			log.Info().Str("expected", resp.TokenBindingHash).Str("held", sink.Hash()).Bool("agents_differ", agentsDiffer).
 				Bool("user_links_differ", linksDiffer).
-				Msg("Token binding table, suspended agents or token user links differ from the control plane's; asking for the full table")
+				Msg("Token binding table, agents or token user links differ from the control plane's; asking for the full table")
 			if err := c.requestTokenBindings(sink.Hash()); err != nil {
 				log.Warn().Err(err).Msg("Failed to ask for the token binding table; asking again at the next heartbeat")
 			}

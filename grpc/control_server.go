@@ -1015,6 +1015,7 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 								TokenBindingHash: s.tokenBindingHash(edgeConnection.Namespace),
 								AgentStatusHash:  s.agentStatusHash(edgeConnection.Namespace),
 								UserLinksHash:    s.userLinksHash(edgeConnection.Namespace),
+								AgentsHash:       s.agentsHash(edgeConnection.Namespace),
 							},
 						},
 					}
@@ -3836,6 +3837,8 @@ func (s *ControlServer) convertAppToProto(app *models.App) *pb.AppConfig {
 		Tracing:            app.Tracing.EdgeJSON(),
 		CreatedAt:          timestamppb.New(app.CreatedAt),
 		UpdatedAt:          timestamppb.New(app.UpdatedAt),
+		// Its bindings come with the token binding table.
+		Agent: agentAppConfig(app),
 	}
 	s.setAppProject(out, app)
 	return out

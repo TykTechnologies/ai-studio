@@ -160,6 +160,12 @@ type App struct {
 	// is archived (project_archived); other pinned Apps are not.
 	ManagedByProject bool `gorm:"not null;default:false" json:"managed_by_project"`
 
+	// Agent: the App is an agent (an App of kind agent on the control
+	// plane). Only the fact is stored, so that an edge restarted without its
+	// control plane refuses an agent whose registry entry it does not have,
+	// rather than serve it as an ordinary App (services.agentState).
+	Agent bool `gorm:"not null;default:false" json:"-"`
+
 	// Relationships
 	Credentials []Credential     `gorm:"foreignKey:AppID"`
 	Tokens      []APIToken       `gorm:"foreignKey:AppID"`

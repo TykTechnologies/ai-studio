@@ -779,6 +779,7 @@ func storeApps(tx *gorm.DB, apps []*pb.AppConfig) error {
 	if len(apps) == 0 {
 		return nil
 	}
+	noteSentAgents(apps...)
 	prints := make(map[uint32]string, len(apps))
 	ids := make([]uint32, 0, len(apps))
 	for _, app := range apps {
@@ -877,6 +878,15 @@ func storeApps(tx *gorm.DB, apps []*pb.AppConfig) error {
 		if err := tx.CreateInBatches(grants, credentialBatch).Error; err != nil {
 			return fmt.Errorf("store app_llms: %w", err)
 		}
+	}
+	var agents []uint32
+	for _, app := range apps {
+		if app.Agent != nil && !unchanged[app.Id] {
+			agents = append(agents, app.Id)
+		}
+	}
+	if err := setAgentAppFlags(tx, agents, true); err != nil {
+		return fmt.Errorf("store which apps are agents: %w", err)
 	}
 	return tx.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "app_id"}},

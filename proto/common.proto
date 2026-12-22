@@ -195,6 +195,14 @@ message AppConfig {
   // its project is archived (project_archived), as the hub does; other
   // Apps pinned to an archived project keep working.
   bool managed_by_project = 31;
+
+  // The App's agent registry entry, when it is an agent App: set where the
+  // control plane sends one App on demand (a token client's or key's
+  // resolution, the credential sync), so an edge that gets an agent before
+  // TokenBindingTable.agents lists it enforces its min_assurance and status
+  // from the first request. Unset in the snapshot, whose agent_apps lists
+  // them. An older control plane never sets it.
+  AgentAppConfig agent = 32;
 }
 
 // TokenConfig represents an API token configuration

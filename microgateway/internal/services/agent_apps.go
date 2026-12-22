@@ -1,15 +1,18 @@
 package services
 
 import (
+	"maps"
 	"strconv"
 	"sync"
 	"sync/atomic"
 
+	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -18,24 +21,37 @@ import (
 // installed after each apply (an edge restarted without a control plane
 // applies its stored snapshot again, which installs it again).
 
-// installedAgents is the agent registry of the snapshot last applied, with
-// the statuses of the suspended agent list last pushed (TAS-124) when there
-// is one.
+// installedAgents is the agent registry requests are resolved with
+// (agentState).
 var installedAgents atomic.Pointer[agentregistry.Registry]
 
-// agentState is what the installed registry is built from: the snapshot's
-// agent Apps, and the suspended agent Apps the control plane pushes with
-// the token binding table (statusSet false: none pushed, or an older
-// control plane, and the snapshot's statuses hold). The list comes within
-// about a second of a change, the snapshot only with the next push of the
-// configuration, so the list's statuses win and outlive a snapshot
-// install. Process-wide, like the registry.
+// agentState is what the installed registry is built from. Process-wide,
+// like the registry.
+//
+// The control plane sends an agent App three ways, and the first that has
+// it is used, App by App: with the token binding table (pushed), within
+// about a second of a change; with the App itself, when this edge asked for
+// it (sent), until the table lists it; in the snapshot, only with the next
+// push of the configuration. So an agent just created is served, with its
+// minimum assurance, and one just suspended is refused, before anybody
+// pushes. An older control plane pushes only which agents are suspended
+// (suspended, statusSet), which overrides the snapshot's statuses.
+//
+// These lists are in memory: an edge restarted without its control plane
+// has the stored snapshot only. known, which is stored (apps.agent, and
+// with the token bindings), then tells it which Apps are agents all the
+// same: one without an entry is refused as Unresolved, never served as an
+// ordinary App.
 var agentState struct {
 	mu         sync.Mutex
+	pushed     map[uint32]*pb.AgentAppConfig
+	pushedHash string // tokenbinding.AgentsHash of pushed; "" when none is held
+	sent       map[uint32]*pb.AgentAppConfig
 	snapshot   []*pb.AgentAppConfig
 	statusSet  bool
 	suspended  map[uint32]bool
 	statusHash string // tokenbinding.AgentStatusHash of the list; "" when none is held
+	known      map[uint32]bool
 }
 
 // installAgentApps holds a snapshot's agent Apps.
@@ -44,6 +60,137 @@ func installAgentApps(cfgs []*pb.AgentAppConfig) {
 	defer agentState.mu.Unlock()
 	agentState.snapshot = cfgs
 	rebuildAgentsLocked()
+}
+
+// installPushedAgents holds the agent Apps a token binding table lists
+// (TokenBindingTable.agents): every agent this edge may serve, so an App it
+// does not list is no agent (unless it was sent since). set false (a full
+// table from an older control plane) drops the list.
+func installPushedAgents(set bool, cfgs []*pb.AgentAppConfig) {
+	agentState.mu.Lock()
+	defer agentState.mu.Unlock()
+	agentState.pushed, agentState.pushedHash = nil, ""
+	if set {
+		agentState.pushed, agentState.pushedHash = make(map[uint32]*pb.AgentAppConfig, len(cfgs)), tokenbinding.AgentsHash(cfgs)
+		agentState.known = make(map[uint32]bool, len(cfgs))
+		for _, c := range cfgs {
+			if c != nil {
+				agentState.pushed[c.AppId], agentState.known[c.AppId] = c, true
+				delete(agentState.sent, c.AppId)
+			}
+		}
+		for id := range agentState.sent {
+			agentState.known[id] = true
+		}
+	}
+	rebuildAgentsLocked()
+}
+
+// AgentsHash is the hash of the agent Apps last pushed ("" when none were),
+// compared with HeartbeatResponse.agents_hash.
+func AgentsHash() string {
+	agentState.mu.Lock()
+	defer agentState.mu.Unlock()
+	return agentState.pushedHash
+}
+
+// noteSentAgents holds the agent entries of Apps the control plane sent on
+// request (AppConfig.agent), before the Apps are stored and can be served.
+func noteSentAgents(apps ...*pb.AppConfig) {
+	agentState.mu.Lock()
+	defer agentState.mu.Unlock()
+	changed := false
+	for _, app := range apps {
+		if app == nil || app.Agent == nil || agentState.pushed[app.Id] != nil {
+			continue
+		}
+		if agentState.sent == nil {
+			agentState.sent = map[uint32]*pb.AgentAppConfig{}
+		}
+		if agentState.known == nil {
+			agentState.known = map[uint32]bool{}
+		}
+		agentState.sent[app.Id], agentState.known[app.Id] = app.Agent, true
+		changed = true
+	}
+	if changed {
+		rebuildAgentsLocked()
+	}
+}
+
+// noteKnownAgents adds Apps known to be agents. reset forgets the others
+// first: what this edge stored is loaded.
+func noteKnownAgents(reset bool, ids ...uint32) {
+	agentState.mu.Lock()
+	defer agentState.mu.Unlock()
+	changed := reset
+	if reset || agentState.known == nil {
+		agentState.known = map[uint32]bool{}
+	}
+	for _, id := range ids {
+		if !agentState.known[id] {
+			agentState.known[id] = true
+			changed = true
+		}
+	}
+	if changed {
+		rebuildAgentsLocked()
+	}
+}
+
+// loadAgentFlags lists the Apps stored as agents (database.App.Agent).
+func loadAgentFlags(db *gorm.DB) ([]uint32, error) {
+	var ids []uint32
+	err := db.Unscoped().Model(&database.App{}).Where("agent = ?", true).Pluck("id", &ids).Error
+	return ids, err
+}
+
+// storeAgentAppFlags makes the stored Apps' agent flags those of known, the
+// agents a pushed list left (installPushedAgents). Apps stored later bring
+// their own.
+func storeAgentAppFlags(db *gorm.DB) error {
+	return db.Transaction(func(tx *gorm.DB) error {
+		stored, err := loadAgentFlags(tx)
+		if err != nil {
+			return err
+		}
+		// Read after the flags: an App is noted before it is stored, so one
+		// stored meanwhile is not taken for one the list dropped.
+		agentState.mu.Lock()
+		known := maps.Clone(agentState.known)
+		agentState.mu.Unlock()
+		held := make(map[uint32]bool, len(stored))
+		var demoted []uint32
+		for _, id := range stored {
+			held[id] = true
+			if !known[id] {
+				demoted = append(demoted, id)
+			}
+		}
+		var promoted []uint32
+		for id := range known {
+			if !held[id] {
+				promoted = append(promoted, id)
+			}
+		}
+		if err := setAgentAppFlags(tx, promoted, true); err != nil {
+			return err
+		}
+		return setAgentAppFlags(tx, demoted, false)
+	})
+}
+
+// setAgentAppFlags sets the agent flag of the stored Apps of ids.
+func setAgentAppFlags(tx *gorm.DB, ids []uint32, agent bool) error {
+	for start := 0; start < len(ids); start += agentFlagBatch {
+		end := min(start+agentFlagBatch, len(ids))
+		// UpdateColumn: updated_at is what the credential sync compares.
+		if err := tx.Unscoped().Model(&database.App{}).Where("id IN ? AND agent <> ?", ids[start:end], agent).
+			UpdateColumn("agent", agent).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // InstallAgentStatus holds the suspended agent Apps the control plane sent
@@ -76,28 +223,63 @@ func AgentStatusHash() string {
 
 // rebuildAgentsLocked installs the registry of agentState.
 func rebuildAgentsLocked() {
-	cfgs := agentState.snapshot
-	if agentState.statusSet {
-		cfgs = make([]*pb.AgentAppConfig, 0, len(agentState.snapshot))
-		for _, c := range agentState.snapshot {
-			if c == nil {
-				continue
+	st := &agentState
+	out := make([]*pb.AgentAppConfig, 0, len(st.pushed)+len(st.sent)+len(st.snapshot))
+	listed := map[uint32]bool{}
+	type binding struct {
+		kind, tenant, value string
+		issuer              uint32
+	}
+	claimed := map[binding]bool{}
+	key := func(b *pb.AgentBindingConfig) binding { return binding{b.Kind, b.TenantId, b.Value, b.IssuerId} }
+	for id, c := range st.pushed {
+		listed[id] = true
+		for _, b := range c.Bindings {
+			if b != nil {
+				claimed[key(b)] = true
 			}
-			suspended := agentState.suspended[c.AppId]
-			if suspended == (c.Status != models.AgentStatusActive) {
-				cfgs = append(cfgs, c)
-				continue
+		}
+		out = append(out, c)
+	}
+	// An entry that is not pushed: with the suspended list's status, and
+	// without the bindings a pushed agent has (one moved between agents).
+	add := func(c *pb.AgentAppConfig, bindings []*pb.AgentBindingConfig, mayReactivate bool) {
+		status := c.Status
+		if st.statusSet && st.suspended[c.AppId] != (status != models.AgentStatusActive) {
+			if st.suspended[c.AppId] {
+				status = models.AgentStatusSuspended
+			} else if mayReactivate {
+				status = models.AgentStatusActive
 			}
-			c = proto.Clone(c).(*pb.AgentAppConfig)
-			if suspended {
-				c.Status = models.AgentStatusSuspended
-			} else {
-				c.Status = models.AgentStatusActive
+		}
+		listed[c.AppId] = true
+		e := &pb.AgentAppConfig{AppId: c.AppId, AgentType: c.AgentType, Status: status, MinAssurance: c.MinAssurance, Name: c.Name}
+		for _, b := range bindings {
+			if b != nil && !claimed[key(b)] {
+				e.Bindings = append(e.Bindings, b)
 			}
-			cfgs = append(cfgs, c)
+		}
+		out = append(out, e)
+	}
+	inSnapshot := make(map[uint32]*pb.AgentAppConfig, len(st.snapshot))
+	for _, c := range st.snapshot {
+		if c != nil {
+			inSnapshot[c.AppId] = c
 		}
 	}
-	installedAgents.Store(agentregistry.New(cfgs))
+	for id, c := range st.sent {
+		if !listed[id] {
+			// Sent without its bindings. Newer than the suspended list, so
+			// a suspension it carries stands.
+			add(c, inSnapshot[id].GetBindings(), false)
+		}
+	}
+	for _, c := range st.snapshot {
+		if c != nil && !listed[c.AppId] {
+			add(c, c.Bindings, true)
+		}
+	}
+	installedAgents.Store(agentregistry.NewKnowing(out, st.known))
 }
 
 // storeAgentAppsActive undoes, for the edge's own store, the hub's
@@ -131,8 +313,8 @@ func storeAgentAppsActive(config *pb.ConfigurationSnapshot) *pb.ConfigurationSna
 	return out
 }
 
-// InstalledAgents returns the agent registry of the snapshot last applied:
-// empty before the first.
+// InstalledAgents returns the agent registry (agentState): empty before the
+// control plane sent an agent.
 func InstalledAgents() *agentregistry.Registry {
 	if r := installedAgents.Load(); r != nil {
 		return r
