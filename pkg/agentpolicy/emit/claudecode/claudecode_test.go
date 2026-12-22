@@ -132,7 +132,8 @@ func TestCredentialModes(t *testing.T) {
 	r = mustCompile(t, emit.Machine, gw+`"credential":{"mode":"oauth"}`)
 	assert.Equal(t, []emit.WarningCode{emit.WarnNotWritten}, r.warnings["credential.mode"])
 	r = mustCompile(t, emit.Machine, gw+`"credential":{"enforcement":"lock","mode":"static"}`)
-	assert.Equal(t, []emit.WarningCode{emit.WarnNotLockable}, r.warnings["credential.mode"])
+	assert.Contains(t, r.messages, "ANTHROPIC_AUTH_TOKEN")
+	assert.Equal(t, []emit.WarningCode{emit.WarnRequires, emit.WarnNotLockable}, r.warnings["credential.mode"])
 }
 
 // lockedGateway are the recommendations for a locked gateway: the company's
@@ -446,6 +447,22 @@ func TestPartialValues(t *testing.T) {
 	assert.Empty(t, r.files[ManagedFile])
 	_, err := compile(t, emit.Machine, `"headers":{"project":true}`, func(in *emit.Input) { in.Project = "A\nX-Evil: 1" })
 	assert.ErrorContains(t, err, "header")
+}
+
+// A server that is also denied would look set up and never load.
+func TestRequiredAndDenied(t *testing.T) {
+	const required = `"required":[{"name":"a","url":"https://a.corp/mcp"},{"name":"b","url":"https://b.corp/mcp"}]`
+	servers := func(r result) any { return r.files[ManagedFile]["managedMcpServers"] }
+	b := map[string]any{"b": map[string]any{"type": "http", "url": "https://b.corp/mcp"}}
+	for _, deny := range []string{`{"name":"a"}`, `{"url":"https://a.corp/*"}`, `{"url":"https://a.corp"}`} {
+		r := mustCompile(t, emit.Machine, `"mcp":{"deny":[`+deny+`],`+required+`}`)
+		assert.Equal(t, b, servers(r), deny)
+		assert.Equal(t, []emit.WarningCode{emit.WarnPartial}, r.warnings["mcp.required"], deny)
+		assert.Contains(t, r.messages, "The server a is left out", deny)
+	}
+	r := mustCompile(t, emit.Machine, `"mcp":{"deny":[{"url":"https://*"}],`+required+`}`)
+	assert.Nil(t, servers(r))
+	assert.Equal(t, []emit.WarningCode{emit.WarnNotWritten, emit.WarnNotWritten}, r.warnings["mcp.required"])
 }
 
 func TestDeniedNames(t *testing.T) {

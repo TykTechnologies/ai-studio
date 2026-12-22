@@ -3,6 +3,7 @@ package claudecode
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
@@ -40,8 +41,11 @@ func (c *compiler) mcp() {
 	}
 	if m.Required != nil && c.managed {
 		servers := settings{}
+		denied := emit.MatchServers(anyPath(m.Deny))
 		for _, s := range m.Required {
 			switch {
+			case denied(s):
+				c.out.Partial("mcp.required", fmt.Sprintf(emit.DeniedServer, s.Name))
 			case !serverName.MatchString(s.Name):
 				c.out.Partial("mcp.required", fmt.Sprintf("%s is left out: Claude Code allows no dot in a server's name.", s.Name))
 			case !strings.HasPrefix(s.URL, "https://") || strings.Contains(s.URL, "${"):
@@ -57,6 +61,18 @@ func (c *compiler) mcp() {
 			c.wrote("mcp.required", m.Enforcement)
 		}
 	}
+}
+
+// anyPath adds what a URL without a path also matches in Claude Code: every
+// path (https://code.claude.com/docs/en/managed-mcp#how-serverurl-entries-match).
+func anyPath(list []agentpolicy.MCPMatch) []agentpolicy.MCPMatch {
+	out := slices.Clone(list)
+	for _, m := range list {
+		if _, rest, _ := strings.Cut(m.URL, "://"); m.URL != "" && !strings.Contains(rest, "/") {
+			out = append(out, agentpolicy.MCPMatch{URL: m.URL + "/*"})
+		}
+	}
+	return out
 }
 
 // matches never returns nil: an empty allowlist allows no server.

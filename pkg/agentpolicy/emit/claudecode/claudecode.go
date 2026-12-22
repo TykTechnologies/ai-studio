@@ -335,6 +335,9 @@ func (c *compiler) gateway() error {
 	case agentpolicy.CredentialStatic:
 		// The user brings the key, so there is nothing to write.
 		c.wrote(credField, cred.Enforcement)
+		if baseURL != "" {
+			c.out.Warn(emit.WarnRequires, credField, "The user must set the environment variable ANTHROPIC_AUTH_TOKEN to their key.")
+		}
 		if c.locks(cred.Section) {
 			c.out.Warn(emit.WarnNotLockable, credField, "The policy locks this, but Claude Code cannot require a key the user sets.")
 		}
