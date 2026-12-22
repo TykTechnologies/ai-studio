@@ -1,6 +1,7 @@
 package compress
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -44,4 +45,53 @@ func TestEngineNotRun(t *testing.T) {
 	assert.Equal(t, string(without), string(with))
 	got.EngineNotRun, got.PolicyHash = "", rep.PolicyHash
 	assert.Equal(t, rep, got)
+}
+
+// A rewrite follows the config it is made for: max_body_bytes, smaller and
+// larger than the default.
+func TestRewriteMaxBodyBytes(t *testing.T) {
+	small := agentBody(4, 8192)
+	large := agentBody(4, config.DefaultMaxBodyBytes+(1<<20))
+	require.Greater(t, len(large), config.DefaultMaxBodyBytes)
+	for _, tc := range []struct {
+		name       string
+		body       []byte
+		limit      string
+		compressed bool
+	}{
+		{"default", small, "", true},
+		{"over a small limit", small, `"max_body_bytes": 1024,`, false},
+		{"over the default", large, "", false},
+		{"under a large limit", large, `"max_body_bytes": 8388608,`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := config.ParseJSON([]byte(`{` + tc.limit + `"policies": {"p": {"level": 1, "min_unit_tokens": 0, "protect_recent_turns": 0}}}`))
+			require.NoError(t, err)
+			p, ok := cfg.Policy("p")
+			require.True(t, ok)
+			out, err := New(Options{}).Rewrite("openai", cfg, p, false)(tc.body)
+			require.NoError(t, err)
+			assert.Equal(t, tc.compressed, len(out) < len(tc.body))
+		})
+	}
+}
+
+// Level 3 is lowered to 2 only for an LLM with request filters under a
+// config that does not allow lossy levels there.
+func TestRewriteCapsLossyLevels(t *testing.T) {
+	body := agentBody(4, 65536)
+	at := func(level int, allow, filters bool) string {
+		cfg, err := config.ParseJSON(fmt.Appendf(nil, `{"lossy_with_request_filters": %v, "policies": {"p": {"level": %d, "min_unit_tokens": 0, "protect_recent_turns": 0, "max_unit_tokens": 500}}}`, allow, level))
+		require.NoError(t, err)
+		p, ok := cfg.Policy("p")
+		require.True(t, ok)
+		out, err := New(Options{}).Rewrite("openai", cfg, p, filters)(body)
+		require.NoError(t, err)
+		return string(out)
+	}
+	level2, level3 := at(2, false, false), at(3, false, false)
+	require.NotEqual(t, level2, level3)
+	assert.Equal(t, level2, at(3, false, true), "capped")
+	assert.Equal(t, level3, at(3, true, true), "allowed by the config")
+	assert.Equal(t, level3, at(3, true, false), "no request filters")
 }

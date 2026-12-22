@@ -255,9 +255,10 @@ func TestMaskBoundaryMatchesPlugin(t *testing.T) {
 		units := make([]segments.Unit, r.Intn(60))
 		for i := range units {
 			u := &units[i]
-			u.Turn, u.Text, u.Leaves = r.Intn(lastTurn+1), strings.Repeat("a", r.Intn(400)), make([]segments.Segment, 1+r.Intn(5)/4)
+			u.Turn, u.Text, u.Leaves = r.Intn(lastTurn+3)-1, strings.Repeat("a", r.Intn(400)), make([]segments.Segment, 1+r.Intn(5)/4)
 			if r.Intn(3) > 0 {
 				u.Kind, u.Text = guardrails.KindToolResult, strings.Repeat("a", r.Intn(4000))
+				u.ServerTool = r.Intn(4) == 0
 			}
 		}
 		want := pluginMaskBoundary(units, lastTurn, p)
@@ -276,9 +277,12 @@ func pluginMaskBoundary(units []segments.Unit, lastTurn int, p *config.Policy) i
 	}
 	maskable, all := make([]int, eligible), make([]int, lastTurn+1)
 	for _, u := range units {
+		if u.Turn < 0 || u.Turn > lastTurn {
+			continue
+		}
 		n := selectionTokens(u.Text)
 		all[u.Turn] += n
-		if u.Kind == guardrails.KindToolResult && len(u.Leaves) == 1 && u.Turn < eligible {
+		if u.Kind == guardrails.KindToolResult && !u.ServerTool && len(u.Leaves) == 1 && u.Turn < eligible {
 			maskable[u.Turn] += n
 		}
 	}

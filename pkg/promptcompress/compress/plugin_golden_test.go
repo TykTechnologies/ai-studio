@@ -121,7 +121,7 @@ func TestRewriteProjectionMatchesPlugin(t *testing.T) {
 				for _, b := range s.Bodies() {
 					sess.Turns = append(sess.Turns, costmodel.Turn{Body: b, OutputTokens: 400})
 				}
-				got, err := costmodel.Project(context.Background(), sess, pluginPrices[s.Format], bytesPerFour{}, c.Rewrite(s.Format, p))
+				got, err := costmodel.Project(context.Background(), sess, pluginPrices[s.Format], bytesPerFour{}, c.Rewrite(s.Format, cfg, p, false))
 				require.NoError(t, err)
 				assert.Zero(t, got.FailedTurns)
 				assert.Equal(t, w.TokensBefore, got.TokensBefore)
@@ -145,7 +145,7 @@ func TestRewriteKeepsWhatItCannotCompress(t *testing.T) {
 	for _, body := range []string{`{not json`, `{"messages":[]}`} {
 		for _, p := range []*config.Policy{nil, config.DefaultPolicy()} {
 			for _, format := range []string{"openai", "unknown"} {
-				out, err := c.Rewrite(format, p)([]byte(body))
+				out, err := c.Rewrite(format, config.Default(), p, false)([]byte(body))
 				require.NoError(t, err)
 				assert.Equal(t, body, string(out))
 			}
