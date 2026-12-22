@@ -96,19 +96,26 @@ func (s *AccessTokenService) CreateAccessToken(args CreateAccessTokenArgs) (*mod
 	return accessToken, tokenValue, nil
 }
 
+// What GetValidAccessTokenByToken returns for a token that is not valid. Any
+// other error means that the lookup failed.
+var (
+	ErrAccessTokenNotFound = errors.New("access token not found")
+	ErrAccessTokenExpired  = errors.New("access token has expired")
+)
+
 // GetValidAccessTokenByToken retrieves an access token by its value and checks if it's valid (not expired).
 func (s *AccessTokenService) GetValidAccessTokenByToken(tokenValue string) (*models.AccessToken, error) {
 	var accessToken models.AccessToken
 	err := s.db.Where("token = ?", models.HashOAuthSecret(tokenValue)).First(&accessToken).Error
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, errors.New("access token not found")
+			return nil, ErrAccessTokenNotFound
 		}
 		return nil, err
 	}
 
 	if time.Now().After(accessToken.ExpiresAt) {
-		return nil, errors.New("access token has expired")
+		return nil, ErrAccessTokenExpired
 	}
 
 	return &accessToken, nil

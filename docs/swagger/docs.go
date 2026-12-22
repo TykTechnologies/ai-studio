@@ -26124,7 +26124,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "To an agent type Studio-wide, to a project, or to an agent type in a project, replacing the pack assigned there. The most specific assignment applies: agent type in the project, then the project, then the agent type Studio-wide. It follows the pack's current version.",
+                "description": "To an agent type Studio-wide, to a project, or to an agent type in a project, replacing the pack assigned there. The most specific assignment applies: agent type in the project, then the project, then the agent type Studio-wide. It follows the pack's current version. A policy that the agent type cannot use is refused (400).",
                 "consumes": [
                     "application/json"
                 ],
@@ -26301,7 +26301,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Checks a policy document as publishing it would, and returns its canonical form and checksum. Nothing is stored.",
+                "description": "Checks the policy document alone, and returns its canonical form and checksum. Whether the agent types that a pack is assigned to can use it is checked when it is published or assigned. Nothing is stored.",
                 "consumes": [
                     "application/json"
                 ],
@@ -26494,7 +26494,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Makes an existing version current again, wherever the pack is assigned.",
+                "description": "Makes an existing version current again, wherever the pack is assigned. A policy that an agent type there cannot use is refused (400).",
                 "consumes": [
                     "application/json"
                 ],
@@ -26531,6 +26531,12 @@ const docTemplate = `{
                             "additionalProperties": {
                                 "$ref": "#/definitions/api.PolicyPackVersionResponse"
                             }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
                         }
                     },
                     "402": {
@@ -26599,7 +26605,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Stores the policy as the next version and makes it current, which also applies it wherever the pack is assigned. A version never changes. Policies that lock settings need the Enterprise Edition (402).",
+                "description": "Stores the policy as the next version and makes it current, which also applies it wherever the pack is assigned. A policy that an agent type there cannot use is refused (400). A version never changes. Policies that lock settings need the Enterprise Edition (402).",
                 "consumes": [
                     "application/json"
                 ],
@@ -39728,6 +39734,71 @@ const docTemplate = `{
                     }
                 }
             }
+        },
+        "/x/{agentType}/managed/settings": {
+            "get": {
+                "description": "The settings of the policy pack in force for the project and agent type of the sign-in token (Enterprise). 204 when none is assigned.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "oauth"
+                ],
+                "summary": "Managed settings for Claude Code",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "claude-code",
+                        "name": "agentType",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "ETag of the settings the client has",
+                        "name": "If-None-Match",
+                        "in": "header"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ManagedSettingsResponse"
+                        }
+                    },
+                    "204": {
+                        "description": "No policy is assigned"
+                    },
+                    "304": {
+                        "description": "The client has the current settings"
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    }
+                }
+            }
         }
     },
     "definitions": {
@@ -42985,6 +43056,9 @@ const docTemplate = `{
                         "last_sync_ack": {
                             "type": "string"
                         },
+                        "license_state": {
+                            "type": "string"
+                        },
                         "loaded_checksum": {
                             "type": "string"
                         },
@@ -42996,7 +43070,6 @@ const docTemplate = `{
                             "additionalProperties": true
                         },
                         "namespace": {
-                            "description": "Always \"default\" in CE",
                             "type": "string"
                         },
                         "owner_label": {
@@ -44602,6 +44675,20 @@ const docTemplate = `{
                 },
                 "meta": {
                     "$ref": "#/definitions/api.MCPPageMeta"
+                }
+            }
+        },
+        "api.ManagedSettingsResponse": {
+            "type": "object",
+            "properties": {
+                "checksum": {
+                    "type": "string"
+                },
+                "settings": {
+                    "type": "object"
+                },
+                "uuid": {
+                    "type": "string"
                 }
             }
         },

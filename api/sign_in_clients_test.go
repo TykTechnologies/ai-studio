@@ -81,10 +81,8 @@ func TestSignInClients_Metadata(t *testing.T) {
 	assert.Equal(t, http.StatusPaymentRequired, w.Code, "Community Edition")
 }
 
-// A path under /x/ that nothing serves is a JSON 404, never the SPA: Claude
-// Code asks {gateway URL}/managed/settings at every start, runs without
-// managed settings on a 404, and refuses to run on a 200 it cannot read
-// (seen on 2.1.355).
+// A path under /x/ that nothing serves is a JSON 404, never the SPA: a coding
+// agent that asks for one cannot read a page.
 func TestSignInClients_UnknownPathIsNotTheSPA(t *testing.T) {
 	withDeviceGrant(t, true)
 	db := apitest.SetupTestDB(t)
@@ -99,7 +97,7 @@ func TestSignInClients_UnknownPathIsNotTheSPA(t *testing.T) {
 	}
 	r := NewAPI(service, true, authService, authConfig, nil, frontend, nil).router
 
-	for _, path := range []string{"/x/claude-code/managed/settings", "/x/claude-code/v1/models", "/x/claude-code", "/x/nope/anything", "/x"} {
+	for _, path := range []string{"/x/claude-code/managed", "/x/claude-code/v1/models", "/x/claude-code", "/x/nope/anything", "/x"} {
 		w := apitest.PerformRequest(r, "GET", path, nil)
 		assert.Equal(t, http.StatusNotFound, w.Code, path)
 		assert.JSONEq(t, `{"error":"not_found"}`, w.Body.String(), path)

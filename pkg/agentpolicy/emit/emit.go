@@ -279,6 +279,16 @@ type Registry struct {
 	byType map[string][]Emitter
 }
 
+// CompileError is why an emitter has no settings for a policy.
+type CompileError struct {
+	Emitter string
+	Err     error
+}
+
+func (e *CompileError) Error() string { return fmt.Sprintf("emitter %s: %v", e.Emitter, e.Err) }
+
+func (e *CompileError) Unwrap() error { return e.Err }
+
 // NewRegistry checks the emitters: every field declared, no two for the same
 // version.
 func NewRegistry(emitters ...Emitter) (*Registry, error) {
@@ -458,7 +468,7 @@ func (r *Registry) Compile(in Input) (*Result, error) {
 	}
 	res, err := compile(emitters[i], in)
 	if err != nil {
-		return nil, fmt.Errorf("emitter %s: %w", emitters[i].Name(), err)
+		return nil, &CompileError{Emitter: emitters[i].Name(), Err: err}
 	}
 	return res, nil
 }
