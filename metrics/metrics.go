@@ -198,6 +198,7 @@ func registerInstruments(m otelmetric.Meter) {
 	initAgentMetrics(meter)
 	initDatabase(meter)
 	initSpendAnomaly(meter)
+	initPartition(meter)
 	initUsageAccounting(meter)
 
 	// Register counters

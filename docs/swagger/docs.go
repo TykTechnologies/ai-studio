@@ -3647,6 +3647,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
                     },
+                    "402": {
+                        "description": "min_assurance is Enterprise",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
                     "403": {
                         "description": "Forbidden",
                         "schema": {
@@ -3660,9 +3666,9 @@ const docTemplate = `{
                         }
                     },
                     "409": {
-                        "description": "Conflict",
+                        "description": "A conflict; for min_assurance, edges lists the Microgateways that would receive the App and cannot enforce it",
                         "schema": {
-                            "$ref": "#/definitions/api.ErrorResponse"
+                            "$ref": "#/definitions/api.IdentityRequirementsEdgesError"
                         }
                     },
                     "422": {
@@ -26815,9 +26821,9 @@ const docTemplate = `{
                         }
                     },
                     "409": {
-                        "description": "Conflict",
+                        "description": "A conflict; for min_assurance, edges lists the Microgateways that would receive the App and cannot enforce it",
                         "schema": {
-                            "$ref": "#/definitions/api.ErrorResponse"
+                            "$ref": "#/definitions/api.IdentityRequirementsEdgesError"
                         }
                     }
                 }

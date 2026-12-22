@@ -108,6 +108,10 @@ func TestAgentMinAssurance_RefusedForOlderEdges(t *testing.T) {
 
 	w := do(http.MethodPost, "/api/v1/apps", map[string]any{"min_assurance": "jwt", "namespace": "us"})
 	assert.Equal(t, http.StatusCreated, w.Code, "another namespace's edge does not block: "+w.Body.String())
+	us, usStored := storedAgent(t, api, w)
+	w = do(http.MethodPatch, us, map[string]any{"min_assurance": "delegated"})
+	assert.Equal(t, http.StatusOK, w.Code, "nor on an update: "+w.Body.String())
+	assert.Equal(t, "delegated", usStored().MinAssurance)
 	w = do(http.MethodPatch, path, map[string]any{"min_assurance": "jwt", "agent_type": "coding"})
 	assert.Equal(t, http.StatusOK, w.Code, "an unchanged one is not checked: "+w.Body.String())
 	w = do(http.MethodPatch, path, map[string]any{"min_assurance": ""})
@@ -186,4 +190,9 @@ func TestAgentFields_PUTByExternalIDWritesAChange(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Equal(t, "support", stored().AgentType)
 	assert.Equal(t, "delegated", stored().MinAssurance, "omitted: kept")
+
+	before := stored()
+	w = do(http.MethodPut, byExt, map[string]any{"agent_type": "support", "min_assurance": "delegated"})
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, before.UpdatedAt, stored().UpdatedAt, "the same fields again: nothing is written")
 }

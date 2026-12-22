@@ -330,6 +330,14 @@ func (s *EdgeSyncService) apply(config *pb.ConfigurationSnapshot, beforeCommit f
 	// before this commit. Bump again so no request-path cache keeps an entry
 	// that was read from the pre-sync data in between.
 	database.BumpConfigGeneration()
+	// A snapshot taken before a revocation brings the token back.
+	var revoked []string
+	for _, t := range config.AccessTokens {
+		if revokedTokens.has(t.TokenHash) {
+			revoked = append(revoked, t.TokenHash)
+		}
+	}
+	revokedTokens.remove(s.db, revoked)
 	if ledger := edgeBudgetLedger.Load(); ledger != nil {
 		for _, r := range raised {
 			ledger.Reconcile(r.appID, r.start, r.cost)

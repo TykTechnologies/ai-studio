@@ -176,3 +176,44 @@ func TestEnsureSignInClients_SoftDeletedAndTakenClientID(t *testing.T) {
 		assert.False(t, c.IsSignInClient())
 	})
 }
+
+// Codex's gateway login redirects to /callback; earlier builds registered
+// /auth/callback. Only a list that is exactly that default is replaced.
+func TestEnsureSignInClients_CodexRedirects(t *testing.T) {
+	const old = "http://127.0.0.1/auth/callback,http://localhost/auth/callback"
+	const now = "http://127.0.0.1/callback,http://localhost/callback"
+	appKindDBs(t, func(t *testing.T, db *gorm.DB) {
+		redirects := func(agentType string) string {
+			var c OAuthClient
+			require.NoError(t, db.Unscoped().Where("agent_type = ?", agentType).First(&c).Error)
+			return c.RedirectURIs
+		}
+		require.NoError(t, EnsureSignInClients(db))
+		assert.Equal(t, now, redirects(AgentTypeCodex), "a new client")
+
+		for _, tc := range []struct{ name, stored, want string }{
+			{"the old default", old, now},
+			{"a path added", old + ",http://127.0.0.1/other", old + ",http://127.0.0.1/other"},
+			{"a host removed", "http://127.0.0.1/auth/callback", "http://127.0.0.1/auth/callback"},
+			{"reordered", "http://localhost/auth/callback,http://127.0.0.1/auth/callback", "http://localhost/auth/callback,http://127.0.0.1/auth/callback"},
+		} {
+			require.NoError(t, db.Model(&OAuthClient{}).Where("agent_type = ?", AgentTypeCodex).Update("redirect_uris", tc.stored).Error)
+			for range 2 {
+				require.NoError(t, EnsureSignInClients(db))
+				assert.Equal(t, tc.want, redirects(AgentTypeCodex), tc.name)
+			}
+		}
+
+		// Another agent type's client is not Codex's, whatever it lists.
+		require.NoError(t, db.Model(&OAuthClient{}).Where("agent_type = ?", AgentTypeGeneric).Update("redirect_uris", old).Error)
+		// A removed client stays removed, and as it was.
+		require.NoError(t, db.Model(&OAuthClient{}).Where("agent_type = ?", AgentTypeCodex).Update("redirect_uris", old).Error)
+		require.NoError(t, db.Where("agent_type = ?", AgentTypeCodex).Delete(&OAuthClient{}).Error)
+		require.NoError(t, EnsureSignInClients(db))
+		assert.Equal(t, old, redirects(AgentTypeGeneric))
+		assert.Equal(t, old, redirects(AgentTypeCodex))
+		var n int64
+		require.NoError(t, db.Model(&OAuthClient{}).Where("agent_type = ?", AgentTypeCodex).Count(&n).Error)
+		assert.Zero(t, n)
+	})
+}

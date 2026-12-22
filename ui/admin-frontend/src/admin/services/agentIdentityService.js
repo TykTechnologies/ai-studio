@@ -42,6 +42,10 @@ export const listAgentApps = async (params) => {
 
 export const getAgentApp = async (id) => (await apiClient.get(`/apps/${id}`)).data.data;
 
+/** Changes an agent App's agent_type or min_assurance; returns the updated App. */
+export const updateAgent = async (id, attributes) =>
+  (await apiClient.patch(`/apps/${id}`, { data: { type: "apps", attributes } })).data.data;
+
 /** Suspend, reactivate or revoke an agent App; returns the updated App. */
 export const setAgentStatus = async (id, action) => {
   if (!STATUS_ACTIONS[action]) throw new Error(`unknown agent action ${action}`);

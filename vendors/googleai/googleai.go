@@ -186,6 +186,10 @@ func (v *GoogleAI) ProxySetAuthHeader(r *http.Request, llm *models.LLM) error {
 }
 
 func (v *GoogleAI) ProxyScreenRequest(llm *models.LLM, r *http.Request, isStreamingChannel bool) error {
+	if err := CheckInteractionsPath(r.URL.Path); err != nil {
+		return err
+	}
+
 	isStream := false
 	if strings.Contains(strings.ToLower(r.URL.Path), ":streamgeneratecontent") {
 		isStream = true

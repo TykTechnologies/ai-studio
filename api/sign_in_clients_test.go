@@ -434,7 +434,7 @@ func TestSignInClients_CodexAuthorizationCode(t *testing.T) {
 		ids = append(ids, id)
 		memberApps = append(memberApps, app)
 	}
-	redirect := "http://127.0.0.1:43127/auth/callback"
+	redirect := "http://127.0.0.1:43127/callback"
 	q := url.Values{"response_type": {"code"}, "redirect_uri": {redirect}, "code_challenge": {testPKCEChallenge},
 		"code_challenge_method": {"S256"}, "state": {"s"}}
 	authorize := func() string {
@@ -723,7 +723,7 @@ func TestSignInClients_ApprovalUsesTheProjectsApp(t *testing.T) {
 	})
 
 	t.Run("consent: the project's App, and a different one refused", func(t *testing.T) {
-		redirect := "http://127.0.0.1:43127/auth/callback"
+		redirect := "http://127.0.0.1:43127/callback"
 		q := url.Values{"response_type": {"code"}, "redirect_uri": {redirect}, "code_challenge": {testPKCEChallenge},
 			"code_challenge_method": {"S256"}, "state": {"s"}}
 		submit := func(appID uint) *url.URL {

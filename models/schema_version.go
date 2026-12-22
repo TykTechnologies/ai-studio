@@ -380,11 +380,20 @@ const (
 	//     true: that App awaits approval too. The window left is an admin
 	//     editing the mapping in an older UI during a rollback, who can set
 	//     it false; that takes an admin's action, so it is accepted.
-	// 83: audit_records gains actor_type and on_behalf_of (nullable,
+	// 80: coding-agent governance contract (TAS-99, midsommar-clean-d5wx.11):
+	//     agent_types (seeded with the built-in types), work_units,
+	//     dimensions, policy_packs and policy_pack_versions (new tables);
+	//     llm_chat_records turn_id, parent_session_id, request_class,
+	//     autonomy, reasoning_tokens, managed_policy_checksum,
+	//     agent_type_mismatch and agent_version_flag (nullable) and its
+	//     session index; projects expected_agent_types
+	//     (nullable) and agent_type_mismatch_action (defaulted). Additive;
+	//     older code ignores them. 79 is allocated to TAS-84 (znqr.49).
+	// 81: audit_records gains actor_type and on_behalf_of (nullable,
 	//     additive; TAS-119, midsommar-clean-znqr.18), with
 	//     idx_audit_actor_type_time and idx_audit_on_behalf_of_time
 	//     (models.ConcurrentIndexes). Older code ignores them.
-	SchemaVersion          = 83
+	SchemaVersion          = 81
 	MinReaderSchemaVersion = 77
 )
 

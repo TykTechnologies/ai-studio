@@ -8,7 +8,6 @@ import {
   DialogContent,
   DialogTitle,
   FormControlLabel,
-  MenuItem,
   Switch,
   Table,
   TableBody,
@@ -28,7 +27,7 @@ import {
   removeProjectAgentMember,
   updateProjectAgentMember,
 } from '../../services/projectsService';
-import { ASSURANCE_LEVELS } from '../../services/agentIdentityService';
+import AgentFields from '../agent-identities/AgentFields';
 import { isEnterpriseFeature } from '../../utils/apiErrors';
 
 const STATUS_LABELS = {
@@ -38,13 +37,6 @@ const STATUS_LABELS = {
   removed: 'Removed',
 };
 const STATUS_COLORS = { active: 'success', suspended: 'warning', pending: 'info' };
-
-// The identity assurance a call as the agent must carry (models.ValidateMinAssurance).
-const ASSURANCE_LABELS = { key: 'Key', jwt: 'JWT', delegated: 'Delegated', attested: 'Attested' };
-export const ASSURANCE_OPTIONS = [
-  { value: '', label: 'None' },
-  ...ASSURANCE_LEVELS.map((value) => ({ value, label: ASSURANCE_LABELS[value] || value })),
-];
 
 const hasAmount = (v) => v !== null && v !== undefined;
 const emptyAgent = { name: '', agent_type: '', min_assurance: '', allocation: null };
@@ -324,31 +316,14 @@ const ProjectAgentMembersSection = ({ projectId, canManage = false, canAllocate 
               inputProps={{ 'data-testid': 'agent-member-name' }}
               sx={{ mb: 2 }}
             />
-            <TextField
-              fullWidth
-              label="Agent type"
-              helperText='A label for the kind of agent, such as "coding" or "support".'
-              value={adding.agent_type}
-              onChange={(e) => setAdding({ ...adding, agent_type: e.target.value })}
-              inputProps={{ 'data-testid': 'agent-member-type' }}
-              sx={{ mb: 2 }}
+            {/* The section is not shown in the Community Edition. */}
+            <AgentFields
+              agentType={adding.agent_type}
+              minAssurance={adding.min_assurance}
+              onChange={(change) => setAdding({ ...adding, ...change })}
+              isEnterprise
+              testIdPrefix="agent-member"
             />
-            <TextField
-              select
-              fullWidth
-              label="Minimum assurance"
-              helperText="The least identity assurance a call as the agent must carry."
-              value={adding.min_assurance}
-              onChange={(e) => setAdding({ ...adding, min_assurance: e.target.value })}
-              SelectProps={{ SelectDisplayProps: { 'data-testid': 'agent-member-assurance' } }}
-              sx={{ mb: 2 }}
-            >
-              {ASSURANCE_OPTIONS.map((o) => (
-                <MenuItem key={o.value || 'none'} value={o.value}>
-                  {o.label}
-                </MenuItem>
-              ))}
-            </TextField>
             {canAllocate ? (
               <BudgetField
                 label="Allocation"

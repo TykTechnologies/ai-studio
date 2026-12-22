@@ -72,6 +72,12 @@ func InitModels(db *gorm.DB) error {
 		&PendingOAuthRequest{},
 		&DeviceAuthorization{},   // RFC 8628 device grant (hashes only)
 		&AgentPolicyAssignment{}, // Policy packs of sign-in agent types (znqr.32)
+		// Coding-agent governance (TAS-83)
+		&CatalogAgentType{},  // Agent type catalog
+		&WorkUnit{},          // Agent sessions and turns
+		&Dimension{},         // Open key/value attribution of records
+		&PolicyPack{},        // Managed policies
+		&PolicyPackVersion{}, // Their published versions (immutable)
 		// Hub-and-Spoke Models
 		&EdgeInstance{},       // Edge instance tracking
 		&EdgeToken{},          // Namespace-bound edge credentials (hash only)
@@ -227,6 +233,9 @@ func InitModels(db *gorm.DB) error {
 		return err
 	}
 	if err := ensureSignInIndexes(db); err != nil {
+		return err
+	}
+	if err := EnsureAgentTypes(db); err != nil {
 		return err
 	}
 	// Sign-in clients are Enterprise: Community Edition seeds none.
