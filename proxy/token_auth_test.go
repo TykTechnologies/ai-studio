@@ -115,6 +115,17 @@ func TestTokenAuth_RefusalMetric(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, resp.StatusCode, "body: %s", body)
 	assert.NotContains(t, string(body), "expired")
 	assert.Equal(t, 1.0, scrapeMetric(t, "aistudio_token_auth_refusals_total", "reason", "expired", "issuer", "metric-idp")-before)
+
+	// So is a refused JWT-SVID, which has an identity error code to answer.
+	tokens.results["Bearer svid"] = TokenAuthResult{Outcome: TokenAuthRefused, Reason: tokenauth.ReasonUntrustedDomain,
+		Err: authidentity.NewError(authidentity.ErrInvalidToken, "untrusted")}
+	reason := string(tokenauth.ReasonUntrustedDomain)
+	before = scrapeMetric(t, "aistudio_token_auth_refusals_total", "reason", reason)
+	resp, body = h.post("/llm/call/primary/v1/chat/completions", failoverChatBody, "Authorization", "Bearer svid")
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode, "body: %s", body)
+	assert.Contains(t, string(body), authidentity.ErrInvalidToken)
+	assert.NotContains(t, string(body), "untrusted")
+	assert.Equal(t, 1.0, scrapeMetric(t, "aistudio_token_auth_refusals_total", "reason", reason)-before)
 	assert.Empty(t, h.primaryVendor.calls())
 }
 

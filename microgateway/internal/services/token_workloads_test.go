@@ -55,7 +55,7 @@ func TestTokenAuthenticator_Workloads(t *testing.T) {
 
 	_, err = auth("svid:spiffe://example.org/stranger")
 	assert.Equal(t, authidentity.ErrInvalidToken, code(t, err), "unbound SPIFFE ID")
-	assert.Contains(t, err.Error(), "unbound_spiffe_id")
+	assert.Equal(t, tokenauth.ReasonUnboundSPIFFEID, tokenauth.ReasonOf(err), "the reason, for the span and the metric")
 
 	_, err = auth("svid:" + absent)
 	assert.Equal(t, authidentity.ErrInvalidToken, code(t, err), "an agent App this edge does not hold")
@@ -66,6 +66,7 @@ func TestTokenAuthenticator_Workloads(t *testing.T) {
 	_, err = auth("svid-refused")
 	assert.Equal(t, authidentity.ErrInvalidToken, code(t, err), "a refused JWT-SVID")
 	assert.Contains(t, err.Error(), "untrusted_trust_domain", "the reason, for the log")
+	assert.Equal(t, tokenauth.ReasonUntrustedDomain, tokenauth.ReasonOf(err))
 
 	_, err = auth("bad")
 	assert.Equal(t, tokenauth.ReasonUnknownIssuer, tokenauth.ReasonOf(err), "other refusals are unchanged")
