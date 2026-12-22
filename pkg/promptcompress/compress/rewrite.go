@@ -13,10 +13,13 @@ import (
 // external engine is not called, so its savings are missing.
 func (c *Compressor) Rewrite(format string, policy *config.Policy) costmodel.Rewrite {
 	return func(body []byte) ([]byte, error) {
-		out, rep := c.Compress(Input{Format: format, Body: body, Policy: policy})
-		if rep.Outcome == OutcomeRejected {
-			return nil, fmt.Errorf("compress: %s", rep.Reason)
-		}
-		return out, nil
+		return rewritten(c.Compress(Input{Format: format, Body: body, Policy: policy}))
 	}
+}
+
+func rewritten(body []byte, rep Report) ([]byte, error) {
+	if rep.Outcome == OutcomeRejected {
+		return nil, fmt.Errorf("compress: %s", rep.Reason)
+	}
+	return body, nil
 }

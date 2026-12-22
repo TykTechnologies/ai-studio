@@ -6,8 +6,8 @@
 //
 // Everything is synthetic and deterministic: each entry is seeded from its
 // name. The generator is the Prompt Compressor plugin's (internal/corpus),
-// without its files: compress/testdata/plugin_golden.json holds the hash of
-// every body as the plugin generates it.
+// without its files: compress/testdata/plugin_golden.json.gz holds the hash
+// of every body as the plugin generates it.
 package corpus
 
 // ManifestVersion is bumped when the manifest's fields change meaning.

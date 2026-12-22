@@ -9,7 +9,7 @@ import (
 	"github.com/xeipuuv/gojsonschema"
 )
 
-// The schema is served by GetConfigSchema from the plugin root.
+// A copy of the plugin's config.schema.json.
 const schemaPath = "testdata/config.schema.json"
 
 func loadSchema(t *testing.T) (*gojsonschema.Schema, map[string]interface{}) {
