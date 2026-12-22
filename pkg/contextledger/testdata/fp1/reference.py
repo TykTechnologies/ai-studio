@@ -35,6 +35,7 @@ SETTINGS = {
                   "generationConfig.responseJsonSchema", "generationConfig.responseMimeType"],
 }
 MAX_DEPTH = 512
+MAX_NAME = 255
 sys.setrecursionlimit(20000)
 
 
@@ -209,6 +210,8 @@ class Reader:
 
     def add(self, static, kind, role, name, body, raw, found=(), tool_id=""):
         form, body = body
+        if len(name.encode()) > MAX_NAME or "\0" in name:
+            raise NotCovered("a name that cannot be stored")
         if kind in ("text", "reasoning") and form == "text" and body == "":
             return
         blocks, part = (self.static, "static") if static else (self.messages, "messages")
@@ -273,6 +276,8 @@ class Reader:
             add("tool_call", name, value(e.get("input")), tool_id=call_id)
         elif t == "tool_search_call":
             add("tool_call", "tool_search", value(e.get("arguments")), tool_id=call_id)
+        elif t == "image_generation_call" and not string(e, "result") and not self.response:
+            raise NotCovered("an image the vendor stores")
         elif t.endswith("_call"):
             add("tool_call", name or t, ("json", encode(bare(out))), tool_id=call_id)
         elif t == "tool_search_output":
@@ -363,6 +368,8 @@ class Reader:
     def items(self, items):
         for i in objects(items):
             t, role = string(i, "type"), ROLES.get(string(i, "role"), "user")
+            if not t and not string(i, "role"):
+                raise NotCovered("an item the vendor stores")
             if t == "additional_tools":
                 self.tools(member(i, "tools", list), role, self.leading)
                 continue

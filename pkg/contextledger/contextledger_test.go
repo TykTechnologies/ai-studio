@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -166,6 +167,7 @@ func TestVectorsRelate(t *testing.T) {
 		"mcp_servers":              "ab",
 		"google_function_response": "abb",
 		"arguments_any_type":       "abcabcdefc",
+		"images_by_result":         "aab",
 	} {
 		got, seen := "", map[string]byte{}
 		for _, fp := range fps(name) {
@@ -247,5 +249,37 @@ func TestStarterCategories(t *testing.T) {
 			assert.Equal(t, parent, byID[c.Parent].Key, "the parent of %s comes before it", c.Key)
 		}
 		keys[c.Key], byID[c.ID] = true, c
+	}
+}
+
+// A caller chooses the body, so what reading it allocates must not grow
+// faster than its size.
+func TestReadRequestAllocatesLinearly(t *testing.T) {
+	many := func(n int, s string) string { return strings.TrimSuffix(strings.Repeat(s+",", n), ",") }
+	allocated := func(body string) (bytes uint64) {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_, _ = ReadRequest(FormatOpenAIResponses, []byte(body))
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	for name, body := range map[string]func(size int) string{
+		"a long namespace name": func(size int) string {
+			return `{"tools":[{"type":"namespace","name":"` + strings.Repeat("n", size/2) + `","tools":[` + many(size/24, `{"name":"a"}`) + `]}]}`
+		},
+		"the longest namespace name": func(size int) string {
+			return `{"tools":[{"type":"namespace","name":"` + strings.Repeat("n", 250) + `","tools":[` + many(size/12, `{"name":"a"}`) + `]}]}`
+		},
+		"many namespaces": func(size int) string {
+			return `{"tools":[` + many(size/60, `{"type":"namespace","name":"a","tools":[{"name":"a"}]}`) + `]}`
+		},
+		"long names of calls": func(size int) string {
+			return `{"input":[` + many(8, `{"type":"function_call","name":"`+strings.Repeat("n", size/8)+`"}`) + `]}`
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			small, large := allocated(body(20_000)), allocated(body(160_000))
+			assert.Less(t, large, 12*small, "8 times the body: %d and %d bytes", small, large)
+		})
 	}
 }

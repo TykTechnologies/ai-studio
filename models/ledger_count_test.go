@@ -26,7 +26,14 @@ type ledgerEdge struct {
 	session string
 	at      time.Time
 	calls   int
-	threads map[string][]contextledger.Hash
+	threads map[string]ledgerThread
+}
+
+// ledgerThread is what an edge knows of a thread: its last call, that call's
+// chain hashes, and the call with the static rows.
+type ledgerThread struct {
+	chain                []contextledger.Hash
+	lastCall, staticCall []byte
 }
 
 func newLedgerEdge(t *testing.T, db *gorm.DB, session string) *ledgerEdge {
@@ -39,11 +46,11 @@ func newLedgerEdge(t *testing.T, db *gorm.DB, session string) *ledgerEdge {
 func (e *ledgerEdge) restart(keyID uint32) {
 	key, err := contextledger.NewKey(keyID, []byte(strings.Repeat(string(rune('a'+keyID)), contextledger.KeySize)))
 	require.NoError(e.t, err)
-	e.key, e.threads = key, map[string][]contextledger.Hash{}
+	e.key, e.threads = key, map[string]ledgerThread{}
 }
 
-// send stores a call with these user texts as its messages.
-func (e *ledgerEdge) send(thread string, texts ...string) {
+// send stores a call with these user texts as its messages, and returns its id.
+func (e *ledgerEdge) send(thread string, texts ...string) []byte {
 	e.t.Helper()
 	var elems []map[string]string
 	for _, text := range texts {
@@ -65,7 +72,9 @@ func (e *ledgerEdge) send(thread string, texts ...string) {
 	}
 	var rows []models.LedgerBlock
 	last, known := e.threads[thread]
+	call.Delta, call.ParentCallID, call.StaticCallID = contextledger.DeltaAppend, last.lastCall, last.staticCall
 	if !known {
+		call.Delta, call.StaticCallID = contextledger.DeltaFirst, call.CallID
 		for i, b := range req.Static {
 			rows = append(rows, row(contextledger.PartStatic, i, b, nil))
 		}
@@ -75,15 +84,23 @@ func (e *ledgerEdge) send(thread string, texts ...string) {
 	for i, b := range req.Messages {
 		chain = e.key.Chain(chain, e.key.Fingerprint(b))
 		chains = append(chains, chain)
-		if i >= len(last) || last[i] != chain {
+		if i >= len(last.chain) || last.chain[i] != chain {
 			sum := chain
 			rows = append(rows, row(contextledger.PartInput, i, b, sum[:]))
 		}
 	}
-	e.threads[thread] = chains
+	e.threads[thread] = ledgerThread{chains, call.CallID, call.StaticCallID}
 	rows = append(rows, row(contextledger.PartOutput, 0, contextledger.Block{Kind: contextledger.KindText, Role: contextledger.RoleAssistant, Body: "ok"}, nil))
 	require.NoError(e.t, e.db.Create(call).Error)
 	require.NoError(e.t, e.db.Create(&rows).Error)
+	return call.CallID
+}
+
+// lose removes a call, as if its batch had not arrived.
+func (e *ledgerEdge) lose(call []byte) {
+	e.t.Helper()
+	require.NoError(e.t, e.db.Where("call_id = ?", call).Delete(&models.LedgerBlock{}).Error)
+	require.NoError(e.t, e.db.Where("call_id = ?", call).Delete(&models.LedgerCall{}).Error)
 }
 
 func TestSessionLedgerBlocks_Postgres(t *testing.T) {
@@ -130,6 +147,34 @@ func TestSessionLedgerBlocks_Postgres(t *testing.T) {
 			e.restart(2)
 			e.send("", "a", "b")
 		}, 3, 3, 2},
+		// "b" is stored, but behind a call that is not. Nothing is known of
+		// what "c" was added to, either.
+		{"a lost call", func(e *ledgerEdge) {
+			lost := e.send("", "a")
+			e.send("", "a", "b")
+			e.send("", "a", "b", "c")
+			e.lose(lost)
+		}, 2, 0, 0},
+		{"a lost call in the middle", func(e *ledgerEdge) {
+			e.send("", "a")
+			lost := e.send("", "a", "b")
+			e.send("", "a", "b", "c")
+			e.lose(lost)
+		}, 2, 1, 1},
+		{"a first call after a lost one", func(e *ledgerEdge) {
+			lost := e.send("", "a")
+			e.send("", "a", "b")
+			e.lose(lost)
+			e.restart(1)
+			e.send("", "a", "b", "c")
+		}, 4, 3, 1},
+		{"a lost call of another thread", func(e *ledgerEdge) {
+			e.send("", "a")
+			lost := e.send("agent-1", "task")
+			e.send("agent-1", "task", "x")
+			e.send("", "a", "b")
+			e.lose(lost)
+		}, 3, 2, 1},
 	}
 	pgtest.ForEachEngine(t, func(t *testing.T, engine pgtest.Engine, db *gorm.DB) {
 		if engine == pgtest.Postgres {
@@ -154,7 +199,9 @@ func TestSessionLedgerBlocks_Postgres(t *testing.T) {
 						assert.False(t, b.CalledAt.Before(blocks[i-1].CalledAt), "in the order sent")
 					}
 				}
-				assert.Equal(t, map[contextledger.Part]int{contextledger.PartStatic: c.static, contextledger.PartInput: c.messages}, counted)
+				assert.Equal(t, c.static, counted[contextledger.PartStatic], "static")
+				assert.Equal(t, c.messages, counted[contextledger.PartInput], "messages")
+				assert.Zero(t, counted[contextledger.PartOutput])
 
 				other, err := models.SessionLedgerBlocks(db, 1, 3, e.session)
 				require.NoError(t, err)

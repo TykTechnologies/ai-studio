@@ -30,14 +30,19 @@ import (
 //
 //   - its body refers to context the vendor stores, which the gateway cannot
 //     see: a Responses previous_response_id, conversation or prompt, an
-//     item_reference, or a reasoning item with neither encrypted_content nor
-//     content; an audio of an earlier chat message; Google's cachedContent.
+//     item_reference, an item with neither a type nor a role (an
+//     item_reference may leave out its type), a reasoning item with neither
+//     encrypted_content nor content, or an image_generation_call without a
+//     result; an audio of an earlier chat message; Google's cachedContent.
 //     Anthropic has no such member. A Bedrock prompt named in place of the
 //     model is one too, but is not in the body: the gateway checks for it.
 //     (Codex sends none of these over HTTP; it sends the whole context.)
 //   - its body is not a JSON object in UTF-8, is nested more than 512 deep, or
 //     has a member read here of another type than the vendor documents. A
 //     null member is an absent one.
+//   - the name of one of its blocks, in full as below, is longer than
+//     MaxNameBytes in UTF-8 or has a U+0000. Names are stored, and Postgres
+//     takes neither.
 //   - it names no session, or is a call to another API.
 //
 // Some context stays unseen in covered calls, and its tokens are shared out
@@ -104,7 +109,9 @@ import (
 // The blocks of a response are those its message has when it is sent back:
 // Anthropic's content, the message of every choice, the output items, the
 // content of every candidate. A streamed response is assembled first.
-// Reasoning with only an id is allowed there.
+// Reasoning and an image_generation_call with only an id are allowed there. A
+// call is not covered when its response cannot be read, for one of the other
+// reasons above.
 //
 // Cache markers are cache_control and prompt_cache_breakpoint. They are
 // removed, and counted, only where a vendor accepts one: on the Anthropic
@@ -158,6 +165,9 @@ import (
 // client_meta block when its parent had none or another one, whichever call
 // holds the rows of the other static blocks.
 const FPVersion = 1
+
+// MaxNameBytes is the longest Block.Name; LedgerBlock.Name has room for it.
+const MaxNameBytes = 255
 
 // CacheSettings are the request members of each format, by path, that the
 // settings digest covers: those the vendors document as changing the cached

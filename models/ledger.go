@@ -28,6 +28,14 @@ import (
 // session id, or one of an edge that writes no ledger. It counts in Calls and
 // not in CoveredCalls, and is never shown as zero tokens or as a first call.
 //
+// A call with a row is covered only when the calls it builds on have theirs:
+// its ParentCallID and that one's, back to a first call, and the StaticCallID.
+// One can be missing because its batch was lost or its rows were left out (see
+// below). What the kept blocks were is then unknown, so the call counts in
+// Calls only, and none of its rows count. The next first call of the thread is
+// covered again. As rollups are recomputed, so is the call when the missing
+// rows still arrive.
+//
 // A guardrail judge's call (GuardrailJudgeInteraction) is not one of the
 // agent's calls, although its chat record has the user, agent type and session
 // id of the request it judged. It never gets a ledger row, and counts neither
@@ -50,32 +58,40 @@ import (
 //   - a static block once per fingerprint, for all threads together;
 //   - output blocks not at all: they count when they come back as input.
 //
-// The first row, by CalledAt and CallID, is the one that counts, with its
-// category and in its turn; later rows are carried content. Two cases count
-// content again on purpose, because it was sent again behind another prefix,
-// where the vendor's cache does not have it: the messages kept after a
-// compaction, and history a sub-agent starts with. A new fingerprint key does
-// the same to every session that is running.
+// The first row of a covered call, by CalledAt and CallID, is the one that
+// counts, with its category and in its turn; later rows are carried content.
+// Two cases count content again on purpose, because it was sent again behind
+// another prefix, where the vendor's cache does not have it: the messages kept
+// after a compaction, and history a sub-agent starts with. A new fingerprint
+// key does the same to every session that is running.
 //
 // # When rollups become final
 //
 // What a call's context was made of is known only while every raw row of its
-// session exists, and sessions can last longer than the retention. So before
-// the first raw day of a session is dropped, on day D (UTC), the pre-drop hook
-// of whichever raw table comes first
+// session exists, and sessions can last longer than the retention. So before a
+// partition is dropped, on day D (UTC), the pre-drop hook of whichever raw
+// table comes first does this, in one transaction, for every session that has
+// rows in it and no RawExpiredOn yet:
 //
-//  1. computes the session, its turns and its user's days before D a last time,
-//  2. sets the session's RawExpiredOn to D,
+//  1. It computes the session, its turns, and the days of its App and user a
+//     last time, from the calls before D only. Days that are already final are
+//     left as they are: another session's rows of that day may be gone.
+//  2. It sets the session's RawExpiredOn to D.
 //
-// and only then lets the partition go. From then on
+// Only then does the partition go. A session that has a RawExpiredOn is left
+// alone, so when the drop fails and runs again on a later day, the first D
+// stays. From then on
 //
 //   - the breakdown, CoveredCalls and amounts of the session and its turns
 //     are final. Its calls on D and later count in Calls only, in every rollup;
-//   - a user's day X is final when a session with calls on X has RawExpiredOn
-//     after X. A call that arrives later than that changes nothing.
+//   - day X of an App and user is final when one of their sessions with calls on
+//     X has a RawExpiredOn after X. A call of X that arrives later changes
+//     nothing in it. Days of other Apps are not affected, also for UserID 0,
+//     which stands for the unresolved users of every App.
 //
-// RawExpiredOn is a whole day so that computing D again gives the same result,
-// also when the retention is lowered in the middle of a day.
+// RawExpiredOn is a whole day, and step 1 stops before it, so that the session
+// and the day D agree on which calls are covered: also when the retention is
+// lowered in the middle of D, after calls that were covered until then.
 //
 // Hashes are contextledger.Hash (16 bytes, keyed): two are comparable only
 // when FPVersion and KeyID agree. Costs are whole nano units (1e-9) of the
@@ -83,8 +99,9 @@ import (
 // LLMChatRecord.Cost is 100,000 of them.
 
 // LedgerCall is one model call. Each successful call to a covered API has
-// one; a call without a row is not covered, which is neither zero tokens nor
-// a first call. A batch from an edge is stored once (EdgeAnalyticsBatch).
+// one; a call without a row is not covered (see "Coverage"), which is neither
+// zero tokens nor a first call. A batch from an edge is stored once
+// (EdgeAnalyticsBatch).
 type LedgerCall struct {
 	// CallID is a UUIDv7 the gateway makes, and CalledAt when it received the
 	// request (UTC), the partition key.
@@ -198,20 +215,74 @@ func (LedgerBlock) TableName() string { return "ledger_blocks" }
 
 // SessionLedgerBlocks returns the rows of a session's blocks that count in
 // Blocks and Bytes, sub-agents included, in the order they were sent: one per
-// message block and thread, and one per static block.
+// message block and thread, and one per static block, of covered calls.
 func SessionLedgerBlocks(db *gorm.DB, appID, userID uint, sessionID string) ([]LedgerBlock, error) {
-	input := contextledger.PartInput
+	var calls []LedgerCall
+	err := db.Select("call_id", "thread_id", "fp_version", "key_id", "parent_call_id", "static_call_id").
+		Where("app_id = ? AND user_id = ? AND session_id = ?", appID, userID, sessionID).Find(&calls).Error
+	if err != nil {
+		return nil, err
+	}
+	covered := coveredLedgerCalls(calls)
+
+	var rows []LedgerBlock
+	err = db.Raw(`SELECT b.* FROM ledger_calls c JOIN ledger_blocks b ON b.call_id = c.call_id AND b.called_at = c.called_at
+		WHERE c.app_id = ? AND c.user_id = ? AND c.session_id = ? AND b.part IN (?, ?)
+		ORDER BY b.called_at, b.call_id, b.part, b.ordinal`,
+		appID, userID, sessionID, contextledger.PartStatic, contextledger.PartInput).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	type content struct {
+		fpVersion int16
+		keyID     int32
+		part      contextledger.Part
+		thread    string
+		hash      string
+	}
+	seen := map[content]bool{}
 	var out []LedgerBlock
-	err := db.Raw(`SELECT * FROM (
-			SELECT b.*, ROW_NUMBER() OVER (
-				PARTITION BY c.fp_version, c.key_id, b.part, CASE WHEN b.part = ? THEN c.thread_id ELSE '' END,
-					CASE WHEN b.part = ? THEN b.chain_hash ELSE b.fingerprint END
-				ORDER BY b.called_at, b.call_id, b.ordinal) AS copy
-			FROM ledger_calls c JOIN ledger_blocks b ON b.call_id = c.call_id AND b.called_at = c.called_at
-			WHERE c.app_id = ? AND c.user_id = ? AND c.session_id = ? AND b.part IN (?, ?)
-		) AS rows_of_session WHERE copy = 1 ORDER BY called_at, call_id, part, ordinal`,
-		input, input, appID, userID, sessionID, contextledger.PartStatic, input).Scan(&out).Error
-	return out, err
+	for _, row := range rows {
+		call := covered[string(row.CallID)]
+		if call == nil {
+			continue
+		}
+		c := content{call.FPVersion, call.KeyID, row.Part, "", string(row.Fingerprint)}
+		if row.Part == contextledger.PartInput {
+			c.thread, c.hash = call.ThreadID, string(row.ChainHash)
+		}
+		if !seen[c] {
+			seen[c] = true
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
+// coveredLedgerCalls returns, by CallID, the calls of a session that build
+// only on calls that are stored too.
+func coveredLedgerCalls(calls []LedgerCall) map[string]*LedgerCall {
+	stored, children := make(map[string]*LedgerCall, len(calls)), map[string][]*LedgerCall{}
+	for i := range calls {
+		stored[string(calls[i].CallID)] = &calls[i]
+	}
+	var next []*LedgerCall
+	for _, c := range stored {
+		switch {
+		case stored[string(c.StaticCallID)] == nil:
+		case len(c.ParentCallID) == 0:
+			next = append(next, c)
+		default:
+			children[string(c.ParentCallID)] = append(children[string(c.ParentCallID)], c)
+		}
+	}
+	covered := make(map[string]*LedgerCall, len(calls))
+	for len(next) > 0 {
+		c := next[len(next)-1]
+		covered[string(c.CallID)] = c
+		next = append(next[:len(next)-1], children[string(c.CallID)]...)
+	}
+	return covered
 }
 
 // LedgerKey is a fingerprint key of the installation. The one with the
@@ -293,8 +364,8 @@ type LedgerAmounts struct {
 
 // LedgerTotals are the totals of a turn or a session.
 type LedgerTotals struct {
-	// Calls are all its chat records and CoveredCalls those with a ledger
-	// row. The breakdown is of the covered ones only.
+	// Calls and CoveredCalls are as under "Coverage" above: judge calls are in
+	// neither. The breakdown is of the covered ones only.
 	Calls        int64 `gorm:"not null;default:0"`
 	CoveredCalls int64 `gorm:"not null;default:0"`
 	LedgerAmounts
@@ -353,8 +424,9 @@ type LedgerSessionRollup struct {
 // TableName pins the table name.
 func (LedgerSessionRollup) TableName() string { return "ledger_session_rollups" }
 
-// LedgerDailyRollup is one user's usage of a category on a UTC day. A day is
-// recomputed as a whole for a user, and its old rows deleted.
+// LedgerDailyRollup is the usage of a category by one user of an App on a UTC
+// day. A day is recomputed as a whole for an App and user, and its old rows
+// deleted, until it is final (see above).
 //
 // The rows with contextledger.CategoryNone hold the calls: Calls and
 // CoveredCalls, with no tool and no amounts. In all other rows those two are 0,

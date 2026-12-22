@@ -1891,12 +1891,84 @@
    }
   },
   {
+   "name": "not_covered_item_reference_no_type",
+   "note": "The type of an item reference is optional.",
+   "format": "openai_responses",
+   "body": "{\"model\": \"m\", \"input\": [{\"id\": \"msg_1\"}]}",
+   "want": {
+    "not_covered": true
+   }
+  },
+  {
+   "name": "not_covered_item_reference_null_type",
+   "note": "As without a type.",
+   "format": "openai_responses",
+   "body": "{\"model\": \"m\", \"input\": [{\"type\": null, \"id\": \"msg_1\"}]}",
+   "want": {
+    "not_covered": true
+   }
+  },
+  {
    "name": "not_covered_stored_reasoning",
    "note": "The vendor looks it up by id.",
    "format": "openai_responses",
    "body": "{\"model\": \"m\", \"input\": [{\"type\": \"reasoning\", \"id\": \"rs_1\", \"summary\": [{\"type\": \"summary_text\", \"text\": \"S\"}], \"content\": []}]}",
    "want": {
     "not_covered": true
+   }
+  },
+  {
+   "name": "not_covered_stored_image",
+   "note": "An image named only by its id.",
+   "format": "openai_responses",
+   "body": "{\"model\": \"m\", \"input\": [{\"type\": \"image_generation_call\", \"id\": \"ig_1\", \"status\": \"completed\", \"result\": null}]}",
+   "want": {
+    "not_covered": true
+   }
+  },
+  {
+   "name": "images_by_result",
+   "note": "Two images with their data are two blocks; the id does not count.",
+   "format": "openai_responses",
+   "body": "{\"model\": \"m\", \"input\": [{\"type\": \"image_generation_call\", \"id\": \"ig_1\", \"result\": \"AAAA\"}, {\"type\": \"image_generation_call\", \"id\": \"ig_2\", \"result\": \"AAAA\"}, {\"type\": \"image_generation_call\", \"id\": \"ig_1\", \"result\": \"BBBB\"}]}",
+   "want": {
+    "static": [],
+    "messages": [
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "image_generation_call",
+      "form": "json",
+      "body": "{\"result\":\"AAAA\",\"type\":\"image_generation_call\"}",
+      "fp": "a7c135291a74524bee865ae7498e16e8"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "image_generation_call",
+      "form": "json",
+      "body": "{\"result\":\"AAAA\",\"type\":\"image_generation_call\"}",
+      "fp": "a7c135291a74524bee865ae7498e16e8"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "image_generation_call",
+      "form": "json",
+      "body": "{\"result\":\"BBBB\",\"type\":\"image_generation_call\"}",
+      "fp": "c75bf5b5d30f02f0590d861502036a5e"
+     }
+    ],
+    "static_set": "f69052c884120d79eaa2eebd8d6d2d5f",
+    "static_digest": "382e06e701df797183ba643295a7289a",
+    "chain": [
+     "3aec7a90e7fb9fbec0b42c0e38f8ffb9",
+     "96548b02352f7271b1049c45e2aebea4",
+     "6ffc154f892bc1ab41e1494b86eca32a"
+    ],
+    "markers": [],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
    }
   },
   {
@@ -3255,6 +3327,68 @@
    }
   },
   {
+   "name": "name_255_bytes",
+   "note": "The longest name: 100 letters, \"/\" and 77 letters of 2 bytes.",
+   "format": "openai_responses",
+   "body": "{\"model\": \"m\", \"tools\": [{\"type\": \"namespace\", \"name\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"tools\": [{\"type\": \"function\", \"name\": \"\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\"}]}], \"input\": \"hi\"}",
+   "want": {
+    "static": [
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "form": "json",
+      "body": "{\"name\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"type\":\"namespace\"}",
+      "fp": "1964583016be4418797307fdb831064b"
+     },
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+      "form": "json",
+      "body": "{\"name\":\"ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\",\"type\":\"function\"}",
+      "fp": "f1b9028810e6c58711b9fad6191498ac"
+     }
+    ],
+    "messages": [
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "form": "text",
+      "body": "hi",
+      "fp": "8cc8a55dd37fa2107909637d05eec0b9"
+     }
+    ],
+    "static_set": "b68a62a997beed8d1264ea1cab6bd633",
+    "static_digest": "11b72bd1e2ee743acbe7290a9faca916",
+    "chain": [
+     "1ef58bbe12315f1a7d6ddae51605ab3b"
+    ],
+    "markers": [],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
+   "name": "not_covered_name_256_bytes",
+   "note": "One byte more, in 179 characters.",
+   "format": "openai_responses",
+   "body": "{\"model\": \"m\", \"tools\": [{\"type\": \"namespace\", \"name\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"tools\": [{\"type\": \"function\", \"name\": \"\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\"}]}], \"input\": \"hi\"}",
+   "want": {
+    "not_covered": true
+   }
+  },
+  {
+   "name": "not_covered_name_with_nul",
+   "note": "Postgres stores no U+0000.",
+   "format": "anthropic",
+   "body": "{\"model\": \"m\", \"messages\": [{\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"t\", \"name\": \"a\\u0000b\", \"input\": {}}]}]}",
+   "want": {
+    "not_covered": true
+   }
+  },
+  {
    "name": "response_anthropic",
    "note": "The blocks the next request has for this message.",
    "format": "anthropic",
@@ -3366,6 +3500,25 @@
       "body": "{}",
       "tool_id": "x",
       "fp": "a8581ab8f3dc213b5abca0a4148bcc8c"
+     }
+    ]
+   }
+  },
+  {
+   "name": "response_stored_image",
+   "note": "An image with only an id is allowed here.",
+   "format": "openai_responses",
+   "response": true,
+   "body": "{\"output\": [{\"type\": \"image_generation_call\", \"id\": \"ig_1\", \"result\": null}]}",
+   "want": {
+    "output": [
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "image_generation_call",
+      "form": "json",
+      "body": "{\"result\":null,\"type\":\"image_generation_call\"}",
+      "fp": "7665a513f407e02bf69b1f7be2865c4a"
      }
     ]
    }

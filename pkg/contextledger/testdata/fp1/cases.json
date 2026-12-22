@@ -155,10 +155,34 @@
    "body": "{\"model\": \"m\", \"input\": [{\"type\": \"item_reference\", \"id\": \"msg_1\"}]}"
   },
   {
+   "name": "not_covered_item_reference_no_type",
+   "note": "The type of an item reference is optional.",
+   "format": "openai_responses",
+   "body": "{\"model\": \"m\", \"input\": [{\"id\": \"msg_1\"}]}"
+  },
+  {
+   "name": "not_covered_item_reference_null_type",
+   "note": "As without a type.",
+   "format": "openai_responses",
+   "body": "{\"model\": \"m\", \"input\": [{\"type\": null, \"id\": \"msg_1\"}]}"
+  },
+  {
    "name": "not_covered_stored_reasoning",
    "note": "The vendor looks it up by id.",
    "format": "openai_responses",
    "body": "{\"model\": \"m\", \"input\": [{\"type\": \"reasoning\", \"id\": \"rs_1\", \"summary\": [{\"type\": \"summary_text\", \"text\": \"S\"}], \"content\": []}]}"
+  },
+  {
+   "name": "not_covered_stored_image",
+   "note": "An image named only by its id.",
+   "format": "openai_responses",
+   "body": "{\"model\": \"m\", \"input\": [{\"type\": \"image_generation_call\", \"id\": \"ig_1\", \"status\": \"completed\", \"result\": null}]}"
+  },
+  {
+   "name": "images_by_result",
+   "note": "Two images with their data are two blocks; the id does not count.",
+   "format": "openai_responses",
+   "body": "{\"model\": \"m\", \"input\": [{\"type\": \"image_generation_call\", \"id\": \"ig_1\", \"result\": \"AAAA\"}, {\"type\": \"image_generation_call\", \"id\": \"ig_2\", \"result\": \"AAAA\"}, {\"type\": \"image_generation_call\", \"id\": \"ig_1\", \"result\": \"BBBB\"}]}"
   },
   {
    "name": "not_covered_stored_audio",
@@ -365,6 +389,24 @@
    "body": "{\"model\": \"m\", \"input\": [], \"tools\": [{\"type\": \"namespace\", \"name\": \"a\", \"tools\": [{\"type\": \"namespace\", \"name\": \"b\", \"tools\": [{\"type\": \"function\", \"name\": \"c\", \"prompt_cache_breakpoint\": {}}]}]}, {\"type\": \"namespace\", \"name\": \"d\"}, {\"type\": \"web_search\"}]}"
   },
   {
+   "name": "name_255_bytes",
+   "note": "The longest name: 100 letters, \"/\" and 77 letters of 2 bytes.",
+   "format": "openai_responses",
+   "body": "{\"model\": \"m\", \"tools\": [{\"type\": \"namespace\", \"name\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"tools\": [{\"type\": \"function\", \"name\": \"\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\"}]}], \"input\": \"hi\"}"
+  },
+  {
+   "name": "not_covered_name_256_bytes",
+   "note": "One byte more, in 179 characters.",
+   "format": "openai_responses",
+   "body": "{\"model\": \"m\", \"tools\": [{\"type\": \"namespace\", \"name\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", \"tools\": [{\"type\": \"function\", \"name\": \"\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\\u00e9\"}]}], \"input\": \"hi\"}"
+  },
+  {
+   "name": "not_covered_name_with_nul",
+   "note": "Postgres stores no U+0000.",
+   "format": "anthropic",
+   "body": "{\"model\": \"m\", \"messages\": [{\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"t\", \"name\": \"a\\u0000b\", \"input\": {}}]}]}"
+  },
+  {
    "name": "response_anthropic",
    "note": "The blocks the next request has for this message.",
    "format": "anthropic",
@@ -384,6 +426,13 @@
    "format": "openai_responses",
    "response": true,
    "body": "{\"output\": [{\"type\": \"reasoning\", \"id\": \"rs_1\", \"summary\": []}, {\"type\": \"message\", \"id\": \"m\", \"role\": \"assistant\", \"content\": [{\"type\": \"output_text\", \"text\": \"a\", \"annotations\": []}]}, {\"type\": \"function_call\", \"call_id\": \"x\", \"name\": \"f\", \"arguments\": \"{}\"}]}"
+  },
+  {
+   "name": "response_stored_image",
+   "note": "An image with only an id is allowed here.",
+   "format": "openai_responses",
+   "response": true,
+   "body": "{\"output\": [{\"type\": \"image_generation_call\", \"id\": \"ig_1\", \"result\": null}]}"
   },
   {
    "name": "response_google",

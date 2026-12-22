@@ -299,6 +299,10 @@ func newReader(format string, body []byte) (*reader, *object) {
 // add adds a block, unless it is an empty text. raw is the element for the
 // static digest, and ttls are those of its markers.
 func (r *reader) add(static bool, b Block, body blockBody, raw *object, ttls []int) {
+	// A namespace passes here before its tools, so what they repeat is short.
+	if len(b.Name) > MaxNameBytes || strings.Contains(b.Name, "\x00") {
+		refuse("a name that cannot be stored")
+	}
 	b.Form, b.Body = body.form, body.body
 	if (b.Kind == KindText || b.Kind == KindReasoning) && b.Form == FormText && b.Body == "" {
 		return
@@ -416,6 +420,9 @@ func (r *reader) element(role Role, e *object) {
 	case typ == "tool_search_call":
 		add(KindToolCall, "tool_search", value(e.get("arguments")), callID)
 	case strings.HasSuffix(typ, "_call"):
+		if typ == "image_generation_call" && str(e, "result") == "" && !r.response {
+			refuse("an image the vendor stores")
+		}
 		if name == "" {
 			name = typ
 		}
@@ -548,6 +555,9 @@ func (r *reader) responses(q *object) {
 func (r *reader) items(items []any) {
 	for _, i := range objects(items) {
 		typ, role := str(i, "type"), roleOf(i)
+		if typ == "" && str(i, "role") == "" {
+			refuse("an item the vendor stores")
+		}
 		isMessage := typ == "" || typ == "message"
 		switch {
 		case typ == "additional_tools":

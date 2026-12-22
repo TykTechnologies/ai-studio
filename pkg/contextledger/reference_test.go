@@ -135,7 +135,8 @@ func TestReferenceAgrees(t *testing.T) {
 	key, vs := loadVectors(t)
 	m := newMutator(vs, 1)
 	// What makes a body not covered. No vector mutated has them.
-	for _, body := range []string{`{"type":"item_reference"}`, `{"type":"reasoning"}`, `{"previous_response_id":"a"}`, `{"cached_content":"a"}`, `{"audio":{}}`} {
+	for _, body := range []string{`{"type":"item_reference"}`, `{"type":"reasoning"}`, `{"previous_response_id":"a"}`, `{"cached_content":"a"}`, `{"audio":{}}`,
+		`{"type":"image_generation_call","id":"a"}`, `{"name":"` + strings.Repeat("é", 128) + `"}`, `{"name":"a\u0000"}`} {
 		o := parseJSON([]byte(body)).(*object)
 		m.keys, m.values = append(m.keys, o.members[0].key), append(m.values, o, o.members[0].value)
 	}
