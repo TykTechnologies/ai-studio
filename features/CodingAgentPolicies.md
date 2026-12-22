@@ -45,7 +45,8 @@ The agent's sign-in token decides the project and agent type. The status codes m
 
 - Never answer Claude Code with 404 or an empty object while a policy may be in force: it would drop the policy it has.
 - Claude Code asks at every start and about once an hour. Codex keeps a copy for one hour and does not ask before it expires.
-- A compiled version is cached in memory per URL, because a version never changes. What an agent does not follow is logged once, when a version is first served.
+- The assignment is looked up for the token's project on every request. The compiled version is cached in memory by agent type, pack, version, checksum, and the Studio and sign-in URLs, because a version never changes. What an agent does not follow is logged once, when a version is first served.
+- The pinned certificate check (`NODE_TLS_REJECT_UNAUTHORIZED`) is only in the machine file. In served settings it makes Claude Code ask the user to approve them before an interactive session starts.
 - Every sign-in URL in a managed file carries `BASE_PATH`. Codex does not find the OAuth metadata under a base path, so its file always names the OAuth URLs.
 
 ## Tests

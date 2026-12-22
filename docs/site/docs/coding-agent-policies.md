@@ -123,10 +123,10 @@ In the Enterprise Edition, the audit trail records each publish, rollback and as
 
 **In review.** There are two ways, and they can be used together:
 
-- **Served.** The agent signs its user in to AI Studio and fetches the settings of the assigned pack. This is Enterprise, and works for Claude Code and Codex. The machine needs one small file that points the agent at AI Studio.
+- **Served.** The agent signs its user in to AI Studio and fetches the settings of the assigned pack. This is Enterprise, and works for Claude Code and Codex. The machine still needs a small file of its own, which points the agent at AI Studio.
 - **Machine file.** You place the settings on each machine with your device management. The user cannot change them, and they apply without a sign-in.
 
-The machine file is the stronger lock. Some settings, such as the gateway's address, only ever come from it.
+The machine file is the stronger lock. Some settings, such as the gateway's address and the certificate check, only ever come from it, so served settings need the machine file as well.
 
 ### How long a change takes
 
@@ -147,7 +147,7 @@ Agents that get their settings from AI Studio depend on it. Run several AI Studi
 
 If AI Studio cannot translate or load the assigned policy, agents see the same as in an outage, on purpose: an agent must not run ungoverned because of a mistake.
 
-A sign-in token lasts one hour by default (`token_ttl_seconds` of the sign-in client, 300 to 86400). Don't go below 15 minutes: Claude Code refreshes a token in its last five minutes, so a very short one is refreshed before almost every request.
+A sign-in token lasts one hour by default. You can shorten that for each sign-in client (`token_ttl_seconds`, 300 to 86400). Agents then refresh their tokens more often, and open sessions stop sooner in an AI Studio outage. Don't go below 15 minutes: Claude Code refreshes a token in its last five minutes, so a very short one is refreshed before almost every request.
 
 ## Set up Claude Code
 
@@ -166,7 +166,9 @@ Place this file on the machine:
 
 ```json
 {
+  "allowManagedHooksOnly": true,
   "allowedProviders": ["gateway"],
+  "env": {"NODE_TLS_REJECT_UNAUTHORIZED": "1"},
   "forceLoginMethod": "gateway",
   "forceLoginGatewayUrl": "https://studio.corp.internal/x/claude-code"
 }
@@ -178,7 +180,13 @@ Place this file on the machine:
 | macOS | `/Library/Application Support/ClaudeCode/managed-settings.json` |
 | Windows | `C:\Program Files\ClaudeCode\managed-settings.json` |
 
-The user then runs `/login` once in Claude Code and approves the sign-in in AI Studio. Requests use the company's LLM credentials, not the developer's own subscription.
+With `allowManagedHooksOnly`, only hooks from managed settings run. Users' own hooks and those of a project stop, and so do [a few features that work like hooks](https://code.claude.com/docs/en/settings-reference#what-runs-under-allowmanagedhooksonly).
+
+Also set your company's proxy and certificate settings, such as `HTTPS_PROXY` and `NODE_EXTRA_CA_CERTS`, in the `env` block of this file, as [Anthropic recommends](https://code.claude.com/docs/en/settings-reference#endpoints-that-need-a-pin-in-managed-env).
+
+The user then runs `/login` once in Claude Code and approves the sign-in in AI Studio. Sign in from a folder you trust. Requests use the company's LLM credentials, not the developer's own subscription.
+
+The gateway lock and the certificate setting were tested with Claude Code 2.1.355 on Linux. macOS and Windows have not been tested.
 
 ## Set up Codex
 
@@ -224,11 +232,19 @@ Settings from a server were tested with Codex 0.179.0 and 0.173.0 on Linux. macO
 If AI Studio runs under a path such as `https://example.com/ai-studio` (`BASE_PATH`), put the path in front of `/x/codex` in every URL that points at AI Studio:
 
 ```toml
+[config_server]
+base_url = 'https://example.com/ai-studio/x/codex'
+
+# The same three URLs in [model_providers.tyk.gateway_oauth].
+[config_server.oauth]
+client_id = 'codex'
+scopes = ['llm']
 authorization_url = 'https://example.com/ai-studio/x/codex/oauth/authorize'
 token_url = 'https://example.com/ai-studio/x/codex/oauth/token'
+device_authorization_url = 'https://example.com/ai-studio/x/codex/oauth/device_authorization'
 ```
 
-**Always name both URLs.** With only a client id, Codex looks for the sign-in at the root of the host. Under a base path that is another site, and `codex login` fails with `OAuth metadata unavailable`.
+**Always name the sign-in URLs.** `codex login --device-auth` uses the last one. With only a client id, Codex looks for the sign-in at the root of the host. Under a base path that is another site, and `codex login` fails with `OAuth metadata unavailable`.
 
 This was tried with Codex 0.179.0. Claude Code under a base path has not been tried yet.
 
@@ -246,9 +262,13 @@ This was tried with Codex 0.179.0. Claude Code under a base path has not been tr
 
    ```json
    {
+     "allowManagedHooksOnly": true,
      "allowedProviders": ["customEndpoint"],
      "apiKeyHelper": "tyk-ai token --agent claude-code --studio \"https://studio.example.com\"",
-     "env": {"ANTHROPIC_BASE_URL": "https://gateway.example.com/llm/call/anthropic"}
+     "env": {
+       "ANTHROPIC_BASE_URL": "https://gateway.example.com/llm/call/anthropic",
+       "NODE_TLS_REJECT_UNAUTHORIZED": "1"
+     }
    }
    ```
 
@@ -260,7 +280,7 @@ This was tried with Codex 0.179.0. Claude Code under a base path has not been tr
    args = ['token', '--agent', 'codex', '--studio', 'https://studio.example.com']
    ```
 
-> **Put the helper in the machine file**, also in CI.
+> **Put the gateway URL and the helper in the machine file, and lock the gateway**, also in CI. For Claude Code, `allowedProviders` is the lock. Set your company's proxy and certificate settings, such as `HTTPS_PROXY` and `NODE_EXTRA_CA_CERTS`, in the same `env` block, as [Anthropic recommends](https://code.claude.com/docs/en/settings-reference#endpoints-that-need-a-pin-in-managed-env).
 
 `tyk-ai` has only been run on Linux. The helper has been tested with Claude Code, not yet with Codex.
 
