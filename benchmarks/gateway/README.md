@@ -147,7 +147,7 @@ publishable numbers.
 | S6 | base → 3× for 30s → base | mock, realistic | `/llm/call` streaming | burst absorption and recovery |
 | S7 | 1h constant at ~70% of S4 | mock, realistic | `/llm/call` streaming | latency drift, memory and goroutine growth, analytics loss |
 | S8, S8b | 1 request at a time | mock, instant | `/llm/rest`, `/llm/stream` with the Prompt Compressor attached | plugin cost per level and body size (see below) |
-| S9, S9b | Poisson, 64/s and 490/s | mock, instant | `/llm/call` Anthropic streaming, two edges | coding-agent sessions: edge CPU per call, hub rows per second (see below) |
+| S9, S9b | Poisson, 64/s and 420/s | mock, instant | `/llm/call` Anthropic streaming, two edges | coding-agent sessions: edge CPU per call, hub rows per second (see below) |
 
 Scenario files live in `scenarios/`. They are plain YAML; `{mock:<profile>}`
 expands to the mock upstream's profile path and `{model:<vendor>}` to the seeded
@@ -214,8 +214,10 @@ make bench-coding-ingest BENCH_RATE_SCALE=2
   **CPU cores** in the report: a full edge caps what reaches the hub.
 
 The session sizes are design assumptions, listed in the scenario files, not
-measured traffic. The **Coding sessions offered** table shows what a run
-really sent. A session's calls come `sessions` divided by the arm's rate apart;
+measured traffic. The mock answers with the tool calls and texts the session's
+next request resends. The **Coding sessions offered** table shows what a run
+really sent, with the calls per second and the ledger rows per call and per
+second. A session's calls come `sessions` divided by the arm's rate apart;
 keep the warmup longer than that, because an edge sees each session's whole
 history as new the first time. The seed changes with every run and is in the
 manifest; set `seed` in the scenario to repeat the sessions on a fresh stack.

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/mockllm"
 )
 
 func testSpec() Spec {
@@ -43,19 +44,23 @@ type body struct {
 // resend the history byte for byte, with headers the gateway recognises.
 func TestSessionsResendTheirHistory(t *testing.T) {
 	g := newGen(t, testSpec(), "gateway")
+	answers := map[string]int{} // thread -> blocks of the last answer
 	last := map[string][]byte{} // thread -> previous messages, without the closing brackets
 	classes := map[string]int{}
-	appends, appended, rewrites := 0, 0, 0
+	appends, appended, rewrites, answered := 0, 0, 0, 0
 	for i := 0; i < 8000; i++ {
 		c := g.Next()
 		var b body
 		if err := json.Unmarshal(c.Body, &b); err != nil {
 			t.Fatalf("call %d: %v", i, err)
 		}
-		n, open := 0, map[string]bool{}
+		n, open, resent := 0, map[string]bool{}, 0
 		for m, msg := range b.Msgs {
 			if want := []string{"user", "assistant"}[m%2]; msg.Role != want {
 				t.Fatalf("call %d: message %d has role %s", i, m, msg.Role)
+			}
+			if m == len(b.Msgs)-2 {
+				resent = len(msg.Content)
 			}
 			for _, bl := range msg.Content {
 				n++
@@ -96,6 +101,9 @@ func TestSessionsResendTheirHistory(t *testing.T) {
 		key := a.SessionID(h) + "/" + call.SubagentID
 		if prev, ok := last[key]; ok {
 			if bytes.HasPrefix(msgs, prev) {
+				if resent != answers[key] {
+					t.Fatalf("call %d: resends an answer of %d blocks, the last one had %d", i, resent, answers[key])
+				}
 				if call.RequestClass != agentident.ClassCompaction {
 					appends++
 					appended += c.NewBlocks
@@ -106,7 +114,12 @@ func TestSessionsResendTheirHistory(t *testing.T) {
 		} else if c.NewBlocks != c.Blocks {
 			t.Fatalf("call %d: a first call says %d of %d blocks are new", i, c.NewBlocks, c.Blocks)
 		}
-		last[key] = bytes.Clone(msgs)
+		last[key], answers[key] = bytes.Clone(msgs), c.AnswerBlocks
+		p, err := mockllm.ParseProfile(mockllm.DefaultProfile(), c.Header[mockllm.ProfileHeader])
+		if err != nil || c.AnswerBlocks < 1 || p.NoText != (p.ToolCalls == c.AnswerBlocks) {
+			t.Fatalf("call %d: asks for %+v (%v), says %d blocks", i, p, err, c.AnswerBlocks)
+		}
+		answered += c.AnswerBlocks
 	}
 	for _, want := range []string{"main", "subagent", "compaction", "child session"} {
 		if classes[want] == 0 {
@@ -119,6 +132,9 @@ func TestSessionsResendTheirHistory(t *testing.T) {
 	// The design assumes about 4 new blocks per call.
 	if mean := float64(appended) / float64(appends); mean < 3.4 || mean > 4.2 {
 		t.Errorf("%.2f new blocks per append", mean)
+	}
+	if mean := float64(answered) / 8000; mean < 1.8 || mean > 2.4 {
+		t.Errorf("%.2f blocks per answer", mean)
 	}
 }
 

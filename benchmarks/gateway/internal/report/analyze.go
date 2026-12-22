@@ -37,7 +37,7 @@ type rec struct {
 	gw, gwPre, gwTTFB, upstream float64
 	gwConn                      string
 	// Coding cells only.
-	reqBytes, blocks, newBlocks int
+	reqBytes, blocks, newBlocks, answerBlocks int
 }
 
 // Summary is the machine-readable result of a run.
@@ -333,7 +333,7 @@ func readResults(path string) (map[string][]rec, error) {
 			arm: r.Arm, seq: r.Seq, intended: r.Intended, ok: r.OK(), status: r.Status, err: r.Err,
 			ttfb: r.TTFB, ttft: r.TTFT, total: r.Total, lag: r.Lag,
 			gw: t("gw"), gwPre: t("gw-pre"), gwTTFB: t("gw-ttfb"), upstream: t("upstream"), gwConn: r.ConnGw,
-			reqBytes: r.ReqBytes, blocks: r.Blocks, newBlocks: r.NewBlocks,
+			reqBytes: r.ReqBytes, blocks: r.Blocks, newBlocks: r.NewBlocks, answerBlocks: r.AnswerBlocks,
 		})
 	}
 	return out, sc.Err()

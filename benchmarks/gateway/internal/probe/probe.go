@@ -76,6 +76,8 @@ type Result struct {
 	ReqBytes  int `json:"req_bytes,omitempty"`
 	Blocks    int `json:"blocks,omitempty"`
 	NewBlocks int `json:"new_blocks,omitempty"`
+	// AnswerBlocks is how many content blocks the streamed answer had.
+	AnswerBlocks int `json:"answer_blocks,omitempty"`
 }
 
 // OK reports whether the request succeeded end to end.
@@ -130,7 +132,11 @@ func Do(ctx context.Context, client *http.Client, t Target, req Request, intende
 
 	var firstToken time.Time
 	if req.Stream && resp.StatusCode == http.StatusOK {
-		firstToken, res.Tokens, res.Bytes, err = readStream(resp.Body, req.Format)
+		var blocks int
+		firstToken, res.Tokens, blocks, res.Bytes, err = readStream(resp.Body, req.Format)
+		if req.Blocks > 0 {
+			res.AnswerBlocks = blocks
+		}
 	} else {
 		var n int64
 		n, err = io.Copy(io.Discard, resp.Body)
@@ -173,15 +179,19 @@ func Do(ctx context.Context, client *http.Client, t Target, req Request, intende
 }
 
 // readStream reads an SSE body to the end and returns when the first content
-// token arrived, how many content deltas there were, and the byte count.
-func readStream(body io.Reader, format Format) (time.Time, int, int64, error) {
+// token arrived, how many content deltas and (Anthropic) content blocks there
+// were, and the byte count.
+func readStream(body io.Reader, format Format) (time.Time, int, int, int64, error) {
 	br := bufio.NewReaderSize(body, 64*1024)
 	var first time.Time
-	var tokens int
+	var tokens, blocks int
 	var n int64
 	for {
 		line, err := br.ReadSlice('\n')
 		n += int64(len(line))
+		if format == FormatAnthropic && bytes.HasPrefix(line, blockStart) {
+			blocks++
+		}
 		if len(line) > 0 && hasContent(line, format) {
 			if first.IsZero() {
 				first = time.Now()
@@ -196,17 +206,21 @@ func readStream(body io.Reader, format Format) (time.Time, int, int64, error) {
 			}
 		}
 		if err == io.EOF {
-			return first, tokens, n, nil
+			return first, tokens, blocks, n, nil
 		}
 		if err != nil {
-			return first, tokens, n, err
+			return first, tokens, blocks, n, err
 		}
 	}
 }
 
-var dataPrefix = []byte("data:")
+var (
+	dataPrefix = []byte("data:")
+	blockStart = []byte("event: content_block_start")
+)
 
-// hasContent reports whether an SSE line carries a non-empty text delta.
+// hasContent reports whether an SSE line carries a non-empty text or tool
+// call delta.
 // Parsing every frame as JSON would make the load generator the bottleneck at
 // high rates, so this decodes only frames that could carry text.
 func hasContent(line []byte, format Format) bool {
@@ -217,15 +231,16 @@ func hasContent(line []byte, format Format) bool {
 	data := bytes.TrimSpace(line[len(dataPrefix):])
 	switch format {
 	case FormatAnthropic:
-		if !bytes.Contains(data, []byte(`"text_delta"`)) {
+		if !bytes.Contains(data, []byte(`"text_delta"`)) && !bytes.Contains(data, []byte(`"input_json_delta"`)) {
 			return false
 		}
 		var ev struct {
 			Delta struct {
-				Text string `json:"text"`
+				Text        string `json:"text"`
+				PartialJSON string `json:"partial_json"`
 			} `json:"delta"`
 		}
-		return json.Unmarshal(data, &ev) == nil && ev.Delta.Text != ""
+		return json.Unmarshal(data, &ev) == nil && ev.Delta.Text+ev.Delta.PartialJSON != ""
 	default:
 		if !bytes.Contains(data, []byte(`"content"`)) {
 			return false

@@ -17,6 +17,8 @@ import (
 	"math/rand/v2"
 	"strconv"
 	"sync"
+
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/mockllm"
 )
 
 // Spec sizes the sessions. Nothing is defaulted except Seed, so a scenario
@@ -101,6 +103,9 @@ type Call struct {
 	// Blocks is every block in the request, NewBlocks those that no earlier
 	// call of the thread sent. A thread's first call counts them all.
 	Blocks, NewBlocks int
+	// AnswerBlocks is how many blocks the mock is asked to answer with; the
+	// thread's next call resends as many, unless its history is replaced.
+	AnswerBlocks int
 }
 
 type kind uint8
@@ -126,6 +131,25 @@ type thread struct {
 	blocks                         []block
 	sent                           int  // blocks the previous call had; 0 before the first
 	compacting                     bool // the previous call was the compaction
+	answer                         answer
+}
+
+// answer is the response to a thread's latest call.
+type answer struct {
+	text  bool
+	tools int
+}
+
+func (a answer) blocks() int {
+	if a.text {
+		return a.tools + 1
+	}
+	return a.tools
+}
+
+// profile makes the mock give this answer.
+func (a answer) profile() string {
+	return fmt.Sprintf("tool_calls=%d,no_text=%t", a.tools, !a.text)
 }
 
 func (t *thread) subagent() bool { return t.agent != "" || t.parent != "" }
@@ -199,13 +223,16 @@ func (g *Generator) Next() Call {
 		t.compacting, t.sent = false, 0
 		t.history, t.limit = g.rng.Uint64(), g.limit(t)
 		t.blocks = append(t.blocks[:0], g.text(true, summaryText*g.spec.TextBytes))
+		t.answer = g.answer()
 		c := g.render(t, class)
 		c.NewBlocks -= g.nStatic // the tools and system prompt did not change
 		return c
 	case len(t.blocks) >= t.limit:
 		t.compacting = true
 		class = "compaction"
+		g.step(t)
 		t.blocks = append(t.blocks, g.text(true, g.spec.TextBytes))
+		t.answer = answer{text: true} // the summary
 	default:
 		g.step(t)
 	}
@@ -236,6 +263,7 @@ func (g *Generator) open() *thread {
 	}
 	t.limit = g.limit(t)
 	t.blocks = append(t.blocks, g.text(true, g.spec.TextBytes))
+	t.answer = g.answer()
 	return t
 }
 
@@ -255,27 +283,38 @@ func (g *Generator) limit(t *thread) int {
 // step appends the previous response and the client's answer to it: tool
 // calls and their results, or a final text and the next prompt.
 func (g *Generator) step(t *thread) {
-	if g.rng.Float64() < g.spec.TurnShare {
+	a := t.answer
+	t.answer = g.answer()
+	if a.tools == 0 {
 		t.blocks = append(t.blocks, g.text(false, g.spec.TextBytes), g.text(true, g.spec.TextBytes))
 		if !t.subagent() {
 			t.prompt = g.uuid()
 		}
 		return
 	}
-	if g.rng.IntN(2) == 0 {
+	if a.text {
 		t.blocks = append(t.blocks, g.text(false, g.spec.TextBytes))
 	}
-	n := 1
-	if g.rng.Float64() < g.spec.ParallelShare {
-		n = 2 + g.rng.IntN(g.spec.ParallelMax-1)
-	}
 	first := len(t.blocks)
-	for range n {
+	for range a.tools {
 		t.blocks = append(t.blocks, block{kind: toolUse, size: g.size(g.spec.TextBytes)})
 	}
-	for i := range n {
+	for i := range a.tools {
 		t.blocks = append(t.blocks, block{kind: toolResult, user: true, size: g.size(g.spec.ResultBytes), ref: int32(first + i)})
 	}
+}
+
+// answer draws the response to a call: a final text, or tool calls with or
+// without a text before them.
+func (g *Generator) answer() answer {
+	if g.rng.Float64() < g.spec.TurnShare {
+		return answer{text: true}
+	}
+	a := answer{text: g.rng.IntN(2) == 0, tools: 1}
+	if g.rng.Float64() < g.spec.ParallelShare {
+		a.tools = 2 + g.rng.IntN(g.spec.ParallelMax-1)
+	}
+	return a
 }
 
 func (g *Generator) text(user bool, mean int) block {
@@ -315,7 +354,8 @@ func (g *Generator) render(t *thread, class string) Call {
 	}
 	b = append(b, `]}]}`...)
 
-	c := Call{Body: b, Header: header(t, class), Blocks: g.nStatic + len(t.blocks)}
+	c := Call{Body: b, Header: header(t, class), Blocks: g.nStatic + len(t.blocks), AnswerBlocks: t.answer.blocks()}
+	c.Header[mockllm.ProfileHeader] = t.answer.profile()
 	c.NewBlocks = len(t.blocks) - t.sent
 	if t.sent == 0 {
 		c.NewBlocks = c.Blocks

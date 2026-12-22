@@ -29,16 +29,16 @@ type SessionLoad struct {
 	Blocks    stats.Summary `json:"blocks"`
 	// NewBlocksPerCall includes a new session's whole first request.
 	NewBlocksPerCall float64 `json:"new_blocks_per_call"`
-	// LedgerRowsPerS is one row per call, per new block and per block of the
-	// answer, the context ledger's design; it is offered load, not a
-	// measurement.
-	LedgerRowsPerS float64 `json:"ledger_rows_per_s"`
+	// AnswerBlocksPerCall is counted in the answers received.
+	AnswerBlocksPerCall float64 `json:"answer_blocks_per_call"`
+	// LedgerRowsPerCall is what the context ledger's contract stores: the
+	// call, its new blocks and its answer's blocks. It is offered load, not a
+	// measurement, and LedgerRowsPerS is CallsPerS times it.
+	LedgerRowsPerCall float64 `json:"ledger_rows_per_call"`
+	LedgerRowsPerS    float64 `json:"ledger_rows_per_s"`
 	// EdgeCPUMsPerCall is the first edge's whole CPU time over its calls.
 	EdgeCPUMsPerCall float64 `json:"edge_cpu_ms_per_call"`
 }
-
-// answerBlocks is how many blocks the mock answers with: always one text.
-const answerBlocks = 1
 
 func sessionLoad(sc *scenario.Scenario, cell run.CellRecord, recs []rec, samples []sampler.Sample) *SessionLoad {
 	target := map[string]string{}
@@ -58,7 +58,7 @@ func sessionLoad(sc *scenario.Scenario, cell run.CellRecord, recs []rec, samples
 	dur := cell.Finished.Sub(from).Seconds()
 	l := &SessionLoad{}
 	var kb, blocks []float64
-	added, firstEdge := 0, 0
+	added, answered, firstEdge := 0, 0, 0
 	for _, r := range recs {
 		t := target[r.arm]
 		if t != run.FirstEdge && t != run.SecondEdge {
@@ -73,6 +73,7 @@ func sessionLoad(sc *scenario.Scenario, cell run.CellRecord, recs []rec, samples
 		}
 		l.Calls++
 		added += r.newBlocks
+		answered += r.answerBlocks
 		kb = append(kb, float64(r.reqBytes)/1000)
 		blocks = append(blocks, float64(r.blocks))
 	}
@@ -80,7 +81,9 @@ func sessionLoad(sc *scenario.Scenario, cell run.CellRecord, recs []rec, samples
 	if l.Calls > 0 && dur > 0 {
 		l.CallsPerS = float64(l.Calls) / dur
 		l.NewBlocksPerCall = float64(added) / float64(l.Calls)
-		l.LedgerRowsPerS = l.CallsPerS * (1 + l.NewBlocksPerCall + answerBlocks)
+		l.AnswerBlocksPerCall = float64(answered) / float64(l.Calls)
+		l.LedgerRowsPerCall = 1 + l.NewBlocksPerCall + l.AnswerBlocksPerCall
+		l.LedgerRowsPerS = l.CallsPerS * l.LedgerRowsPerCall
 	}
 	var first, last float64
 	var firstT, lastT int64
@@ -220,9 +223,10 @@ func addSessionLoad(d *document, l *SessionLoad) {
 		{"Request body KB mean / p50 / p99", fmt.Sprintf("%s / %s / %s", f0(l.BodyKB.Mean), f0(l.BodyKB.P50), f0(l.BodyKB.P99))},
 		{"Blocks per request mean / p50 / p99", fmt.Sprintf("%s / %s / %s", f0(l.Blocks.Mean), f0(l.Blocks.P50), f0(l.Blocks.P99))},
 		{"New blocks per call", f2(l.NewBlocksPerCall)},
-		{"Context ledger rows per second this asks for", f0(l.LedgerRowsPerS)},
+		{"Blocks per answer", f2(l.AnswerBlocksPerCall)},
+		{"Context ledger rows this asks for, per call / per second", fmt.Sprintf("%s / %s", f2(l.LedgerRowsPerCall), f0(l.LedgerRowsPerS))},
 		{"First edge: CPU ms per call", f2(l.EdgeCPUMsPerCall)},
-	}}, para{"Ledger rows are one per call, one per new block and one for the mock's answer, computed from the requests; what the hub stored is in " +
+	}}, para{"Ledger rows are one per call, per new block and per block of the answer, computed from the traffic; what the hub stored is in " +
 		"the hub database section. CPU per call is everything the edge process did. To price one feature, compare runs " +
 		"of this scenario on edge builds with and without it."})
 }

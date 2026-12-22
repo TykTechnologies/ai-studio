@@ -28,7 +28,7 @@ func TestSessionLoadCountsBothEdgesButPricesTheFirst(t *testing.T) {
 	cell := run.CellRecord{Name: "c", Started: start, Finished: start.Add(110 * time.Second)}
 	var recs []rec
 	for i := 0; i < 1000; i++ {
-		recs = append(recs, rec{arm: "a", reqBytes: 2000, blocks: 10, newBlocks: 4}, rec{arm: "b", reqBytes: 4000, blocks: 30, newBlocks: 2},
+		recs = append(recs, rec{arm: "a", reqBytes: 2000, blocks: 10, newBlocks: 4, answerBlocks: 1}, rec{arm: "b", reqBytes: 4000, blocks: 30, newBlocks: 2, answerBlocks: 3},
 			rec{arm: "direct", reqBytes: 1e6, blocks: 900, newBlocks: 900})
 		if i%10 == 0 {
 			recs = append(recs, rec{arm: "a", err: sched.Overflow}, rec{arm: "b", err: sched.Overflow})
@@ -45,7 +45,7 @@ func TestSessionLoadCountsBothEdgesButPricesTheFirst(t *testing.T) {
 	}
 	l := sessionLoad(sc, cell, recs, samples)
 	if l == nil || l.Calls != 2000 || l.NotSent != 200 || !near(l.CallsPerS, 20) || !near(l.BodyKB.Mean, 3) || !near(l.Blocks.Mean, 20) ||
-		!near(l.NewBlocksPerCall, 3) || !near(l.LedgerRowsPerS, 100) {
+		!near(l.NewBlocksPerCall, 3) || !near(l.AnswerBlocksPerCall, 2) || !near(l.LedgerRowsPerCall, 6) || !near(l.LedgerRowsPerS, 120) {
 		t.Fatalf("%+v", l)
 	}
 	// 0.05 cores for 100s over the first edge's 1000 calls.
@@ -77,7 +77,11 @@ func TestHubGrowth(t *testing.T) {
 	if s, err := Write(dir); err != nil || s.Hub != nil {
 		t.Fatalf("a run without samples: hub %+v, err %v", s.Hub, err)
 	}
-	start := time.Now().Add(-61 * time.Second).UnixNano() // the load ends with sample 12
+	var m run.Manifest
+	if b, err := os.ReadFile(filepath.Join(dir, "manifest.json")); err != nil || json.Unmarshal(b, &m) != nil {
+		t.Fatal("no manifest", err)
+	}
+	start := m.FinishedAt.Add(-time.Minute).UnixNano() // the load ends with sample 12
 	f, err := os.Create(filepath.Join(dir, "hub.jsonl"))
 	if err != nil {
 		t.Fatal(err)
