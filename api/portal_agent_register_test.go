@@ -635,3 +635,31 @@ func TestMyAgents_AwaitingApproval(t *testing.T) {
 	require.NoError(t, models.SetAgentStatus(f.a.service.DB, gone.ID, models.AgentStatusRevoked))
 	assert.False(t, awaiting()[gone.ID])
 }
+
+// No portal route shows an agent's key again once its registration
+// returned it: not the tool's Apps list either (znqr.277), which still
+// shows a non-agent App's key to its owner.
+func TestRegisterMyAgent_KeyNotOnToolApps(t *testing.T) {
+	f := newMyAgentsFixture(t)
+	db := f.a.service.DB
+	code, reg, raw := f.register(t, f.alice, keyAgent("Tool agent"))
+	require.Equal(t, http.StatusCreated, code, raw)
+	tool := &models.Tool{Name: "fetch"}
+	require.NoError(t, db.Create(tool).Error)
+	for _, id := range []uint{reg.Data.ID, f.aliceApp.ID} {
+		require.NoError(t, db.Exec("INSERT INTO app_tools (app_id, tool_id) VALUES (?, ?)", id, tool.ID).Error)
+	}
+	// An administrator approves the agent: its key works now.
+	require.NoError(t, f.a.service.ActivateAppCredential(reg.Data.ID))
+
+	w := apitest.PerformAuthRequest(f.a.router, "GET", fmt.Sprintf("/common/tools/%d/user-apps", tool.ID), nil, f.alice.APIKey)
+	if w.Code == http.StatusPaymentRequired {
+		t.Skip("the tool catalogue is Enterprise: checked in the ENT run")
+	}
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "Tool agent", "the agent is listed")
+	assert.NotContains(t, w.Body.String(), reg.Key.Secret, "the agent's key is not shown again")
+	var cred models.Credential
+	require.NoError(t, db.First(&cred, f.aliceApp.CredentialID).Error)
+	assert.Contains(t, w.Body.String(), cred.Secret, "a non-agent App's key is shown to its owner, as before")
+}
