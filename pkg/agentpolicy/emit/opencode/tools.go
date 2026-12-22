@@ -45,6 +45,9 @@ func (c *compiler) mcp() {
 		c.wrote(requiredField, m.Enforcement)
 	}
 
+	// open: the user can set up a server of their own. Only on the machine
+	// does the policy's definition of a name win over theirs.
+	open := m.Allow == nil || len(names) > 0 && c.in.Delivery != emit.Machine
 	if m.Allow != nil {
 		c.main.rule("mcp.use", "*", "deny")
 		for _, a := range m.Allow {
@@ -55,6 +58,7 @@ func (c *compiler) mcp() {
 				}
 				// On the machine, the policy's own definition wins.
 				if c.in.Delivery != emit.Machine || !slices.Contains(names, a.Name) {
+					open = true
 					c.out.Partial(allowField, fmt.Sprintf("The server %s is allowed with any URL or command: OpenCode only checks its name.", a.Name))
 				}
 			case !slices.ContainsFunc(m.Required, emit.MatchServers([]agentpolicy.MCPMatch{a})):
@@ -73,7 +77,11 @@ func (c *compiler) mcp() {
 			byName = true
 			continue
 		}
-		c.out.Partial(denyField, fmt.Sprintf("%s is only denied for the servers the policy sets up: OpenCode denies a server by its name, and this entry has none.", describe(d)))
+		if open {
+			c.out.Warn(emit.WarnNotEnforced, denyField, fmt.Sprintf("%s is only denied for the servers the policy sets up: OpenCode denies a server by its name only, so the user can still add one that this entry forbids.", describe(d)))
+			continue
+		}
+		c.out.Partial(denyField, fmt.Sprintf("%s is only denied for the servers the policy sets up. The user can add no others.", describe(d)))
 	}
 	if byName {
 		c.wrote(denyField, m.Enforcement)
@@ -145,7 +153,7 @@ func (c *compiler) permissions() error {
 				problem = "in OpenCode it would allow more. " + t.wider
 			}
 			if problem != "" {
-				c.out.Partial(l.field, fmt.Sprintf("%s is left out: %s", raw, problem))
+				c.out.Unenforced(l.field, fmt.Sprintf("%s is left out: %s", raw, problem))
 				continue
 			}
 			if t.wider != "" {

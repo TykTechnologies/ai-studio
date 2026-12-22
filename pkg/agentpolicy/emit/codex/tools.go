@@ -79,12 +79,17 @@ func (c *compiler) mcp() {
 		}
 		allowed[s.Name] = settings{"identity": identity(s)}
 	}
+	open := false
 	slices.Sort(byName)
 	names := strings.Join(slices.Compact(byName), ", ")
 	for _, d := range m.Deny {
 		if d.URL != "" && len(byName) > 0 {
-			c.out.Partial("mcp.deny", fmt.Sprintf("The URL %s is not denied for servers the policy allows by name only: %s.", d.URL, names))
+			open = true
+			c.out.Warn(emit.WarnNotEnforced, "mcp.deny", fmt.Sprintf("The user can still add the URL %s, which this entry forbids, under a name the policy allows: %s.", d.URL, names))
 		}
+	}
+	if !open {
+		c.out.Blocked("mcp.deny")
 	}
 	// Empty, it blocks every server.
 	c.main.requirements["mcp_servers"] = allowed
@@ -134,7 +139,15 @@ func (c *compiler) permissions() {
 			if err != nil {
 				continue // a parsed policy has none
 			}
-			skip := func(why string) { c.out.Partial(l.field, fmt.Sprintf("%s is left out: %s", raw, why)) }
+			// Codex has no rules of this kind.
+			none := func(what string) {
+				can := "do what this rule forbids"
+				if l.decision == "prompt" {
+					can = "do this without asking"
+				}
+				c.out.Warn(emit.WarnNotEnforced, l.field, fmt.Sprintf("%s has no effect: Codex has no managed rules %s the agent can still %s.", raw, what, can))
+			}
+			skip := func(why string) { c.out.Unenforced(l.field, fmt.Sprintf("%s is left out: %s", raw, why)) }
 			switch {
 			case r.Kind == permission.Shell:
 				words, exact, ok := prefix(r.Pattern)
@@ -165,10 +178,13 @@ func (c *compiler) permissions() {
 					unreadable = append(unreadable, path)
 				}
 			case r.Kind == permission.MCP:
-				skip("Codex has no managed rules for the tools of MCP servers.")
+				none("for the tools of MCP servers, so")
+				continue
+			case r.Kind == permission.Write:
+				none("for writing files. Unless its sandbox prevents it,")
 				continue
 			default:
-				skip("Codex has no managed rule for it.")
+				none("that ask before it reads a file, so")
 				continue
 			}
 			written++

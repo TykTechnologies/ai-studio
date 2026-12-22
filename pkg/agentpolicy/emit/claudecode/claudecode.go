@@ -125,9 +125,7 @@ func (e Emitter) Emit(in emit.Input, out *emit.Output) error {
 	if err := c.gateway(); err != nil {
 		return err
 	}
-	if err := c.models(); err != nil {
-		return err
-	}
+	c.models()
 	c.mcp()
 	c.permissions()
 	c.hooks()
@@ -380,10 +378,10 @@ func (c *compiler) reachable(a netip.Addr) bool {
 	})
 }
 
-func (c *compiler) models() error {
+func (c *compiler) models() {
 	m := c.policy.Models
 	if m == nil {
-		return nil
+		return
 	}
 	if c.Locks(m.Section) && m.Allow == nil && m.Deny == nil && m.Default == "" {
 		c.NothingSet("models")
@@ -391,18 +389,19 @@ func (c *compiler) models() error {
 	// The client skips these names in both lists. As the default, they select
 	// a model of the client's choice.
 	alias := func(n string) bool { return n == "best" || n == "opusplan" || n == "default" }
-	usable := func(f emit.Field, names []string) []string {
+	usable := func(f emit.Field, names []string, ignored func(emit.Field, string)) []string {
 		var out []string
 		for _, n := range names {
 			if alias(n) {
-				c.out.Partial(f, fmt.Sprintf("Claude Code ignores the entry %q.", n))
+				ignored(f, fmt.Sprintf("Claude Code ignores the entry %q.", n))
 				continue
 			}
 			out = append(out, n)
 		}
 		return out
 	}
-	if allow := usable("models.allow", m.Allow); len(allow) > 0 {
+	allow := usable("models.allow", m.Allow, c.out.Partial)
+	if len(allow) > 0 {
 		c.main["availableModels"] = allow
 		if c.Managed() {
 			c.main["enforceAvailableModels"] = true
@@ -410,12 +409,16 @@ func (c *compiler) models() error {
 			c.main["availableModelsMatch"] = "exact"
 		}
 		c.Wrote("models.allow", m.Enforcement)
-	} else if len(m.Allow) > 0 && c.Locks(m.Section) {
+	} else if len(m.Allow) > 0 {
 		// An empty list would still allow the client's default model.
-		return errors.New("the policy locks the allowed models, but Claude Code ignores every name in models.allow: add a model's own name")
+		c.out.Unenforced("models.allow", fmt.Sprintf("Claude Code ignores every name in it (%s), so any model would be allowed. Add a model's own name.", strings.Join(m.Allow, ", ")))
 	}
 	if c.Managed() {
-		if deny := usable("models.deny", m.Deny); len(deny) > 0 {
+		ignored := c.out.Unenforced
+		if len(allow) > 0 {
+			ignored = c.out.Partial // a name outside the list is blocked anyway
+		}
+		if deny := usable("models.deny", m.Deny, ignored); len(deny) > 0 {
 			c.main["deniedModels"] = deny
 			c.Wrote("models.deny", m.Enforcement)
 			c.warnBlocked(m.Allow, deny)
@@ -429,7 +432,6 @@ func (c *compiler) models() error {
 		c.main["model"] = m.Default
 		c.Wrote("models.default", m.Enforcement)
 	}
-	return nil
 }
 
 // warnBlocked warns about each allowed model of which a denied one is the

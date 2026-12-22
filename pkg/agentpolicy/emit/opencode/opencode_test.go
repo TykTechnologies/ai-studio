@@ -2,6 +2,7 @@ package opencode
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -277,16 +278,15 @@ func TestPlaceholders(t *testing.T) {
 	_, err = placeholder(settings{"a": func() {}})
 	assert.Error(t, err, "a type that cannot be checked")
 
-	// A permission rule is left out, and the rest stays.
-	for _, enforcement := range []string{"default", "lock"} {
-		r := mustCompile(t, emit.Machine, `"permissions":{"enforcement":"`+enforcement+`","deny":["shell:echo {env:HOME}","shell:cat {file:x}","shell:echo {x}"]}`)
-		assert.Contains(t, r.messages, "shell:echo {env:HOME} is left out")
-		assert.Contains(t, r.messages, "shell:cat {file:x} is left out")
-		rules := strings.Join(append(r.rules(SettingsFile, "policies"), r.rules(SettingsFile, "permissions")...), ",")
-		assert.Contains(t, rules, "echo {x}")
-		assert.NotContains(t, rules, "{env:")
-		assert.NotContains(t, rules, "{file:")
+	// A permission rule is left out, and the rest stays. Locked, it is refused.
+	const deny = `"permissions":{"enforcement":"%s","deny":["shell:echo {env:HOME}","shell:cat {file:x}","shell:echo {x}"]}`
+	r := mustCompile(t, emit.Machine, fmt.Sprintf(deny, "default"))
+	_, err = compile(t, emit.Machine, fmt.Sprintf(deny, "lock"))
+	for _, rule := range []string{"shell:echo {env:HOME}", "shell:cat {file:x}"} {
+		assert.Contains(t, r.messages, rule+" is left out")
+		assert.ErrorContains(t, err, "permissions.deny: "+rule+" is left out")
 	}
+	assert.Equal(t, []string{"deny shell echo {x}"}, r.rules(SettingsFile, "permissions"))
 }
 
 // The provider is on the machine, and what is served cannot be locked: it is
@@ -371,7 +371,17 @@ func TestMCP(t *testing.T) {
 	assert.Contains(t, r.messages, "under another name")
 	r, _ = section(emit.Machine, `"deny":[{"command":["x"]}]`)
 	assert.Empty(t, r.files)
-	assert.Equal(t, []emit.WarningCode{emit.WarnNotWritten}, r.warnings["mcp.deny"])
+	assert.Equal(t, []emit.WarningCode{emit.WarnNotEnforced}, r.warnings["mcp.deny"])
+	r, _ = section(emit.Machine, `"allow":[],"deny":[{"command":["x"]}]`)
+	assert.Equal(t, []emit.WarningCode{emit.WarnNotWritten}, r.warnings["mcp.deny"], "the user can add no server")
+	// The user can set up a server of that name themselves, but not where the
+	// policy is on the machine.
+	for d, code := range map[emit.Delivery]emit.WarningCode{emit.Machine: emit.WarnNotWritten, emit.Served: emit.WarnNotEnforced} {
+		for _, allow := range []string{`[]`, `[{"name":"wiki"}]`, `[{"url":"https://wiki.corp/*"}]`} {
+			r, _ = section(d, `"allow":`+allow+`,"required":[{"name":"wiki","url":"https://wiki.corp/mcp"}],"deny":[{"url":"https://evil/*"}]`)
+			assert.Contains(t, r.warnings["mcp.deny"], code, "%s %s", d, allow)
+		}
+	}
 
 	r = mustCompile(t, emit.Machine, `"mcp":{"enforcement":"lock"}`)
 	assert.Empty(t, r.files)
@@ -578,5 +588,5 @@ func TestEmptyLists(t *testing.T) {
 
 // Every field is in the settings or in a warning, and so is a lock.
 func TestWritten(t *testing.T) {
-	emittest.Written(t, registry(t), emittest.Exceptions{}, []emit.Input{input(emit.Machine), input(emit.Served), input(emit.User)}...)
+	emittest.Written(t, registry(t), emittest.Exceptions{Refusals: []string{emittest.Unenforced}}, []emit.Input{input(emit.Machine), input(emit.Served), input(emit.User)}...)
 }
