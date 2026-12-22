@@ -70,3 +70,46 @@ func TestTokenAuthenticator_Workloads(t *testing.T) {
 	_, err = auth("bad")
 	assert.Equal(t, tokenauth.ReasonUnknownIssuer, tokenauth.ReasonOf(err), "other refusals are unchanged")
 }
+
+// attestedWorkload is the identity the validator gives a JWT-SVID.
+func attestedWorkload(spiffeID string) *authidentity.IdentityContext {
+	return &authidentity.IdentityContext{
+		CredentialType: authidentity.CredentialSVIDJWT,
+		Actor:          &authidentity.Principal{Issuer: "spiffe://example.org", ID: spiffeID, Verification: authidentity.VerificationVerified},
+	}
+}
+
+// A result that names a SPIFFE ID without its attested actor is refused: it
+// must not run as the agent at a lower assurance.
+func TestAuthenticateWorkload_NeedsTheAttestedIdentity(t *testing.T) {
+	db := setupEdgeSyncTestDB(t)
+	t.Cleanup(func() { installAgentApps(nil) })
+	a := NewTokenAuthenticator(db, tokenFakeDecrypt, nil)
+	held := &database.App{Name: "bot", IsActive: true}
+	require.NoError(t, db.Create(held).Error)
+	const bot = "spiffe://example.org/bot"
+	installAgentApps([]*pb.AgentAppConfig{{AppId: uint32(held.ID), Status: models.AgentStatusActive,
+		Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingSPIFFE, Value: bot}}}})
+
+	got, err := a.authenticateWorkload(&tokenauth.Result{SPIFFEID: bot, Identity: attestedWorkload(bot)})
+	require.NoError(t, err)
+	assert.Equal(t, authidentity.AssuranceAttested, got.Identity.Assurance())
+
+	for name, change := range map[string]func(*tokenauth.Result){
+		"no identity":    func(r *tokenauth.Result) { r.Identity = nil },
+		"a plain JWT":    func(r *tokenauth.Result) { r.Identity.CredentialType = authidentity.CredentialJWT },
+		"no actor":       func(r *tokenauth.Result) { r.Identity.Actor = nil },
+		"another actor":  func(r *tokenauth.Result) { r.Identity.Actor.ID = bot + "-2" },
+		"declared actor": func(r *tokenauth.Result) { r.Identity.Actor.Verification = authidentity.VerificationDeclared },
+		"with a subject": func(r *tokenauth.Result) { r.Identity.Subject = &authidentity.Principal{ID: "alice"} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			res := &tokenauth.Result{SPIFFEID: bot, Actor: bot, Identity: attestedWorkload(bot)}
+			change(res)
+			_, err := a.authenticateWorkload(res)
+			var e *authidentity.Error
+			require.ErrorAs(t, err, &e)
+			assert.Equal(t, authidentity.ErrInvalidToken, e.Code)
+		})
+	}
+}

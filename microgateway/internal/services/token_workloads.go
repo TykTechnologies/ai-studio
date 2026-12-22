@@ -27,6 +27,12 @@ import (
 
 // authenticateWorkload resolves a JWT-SVID's agent App.
 func (a *TokenAuthenticator) authenticateWorkload(res *tokenauth.Result) (*TokenAuthentication, error) {
+	// The validator says who the workload is. Anything but an attested SPIFFE
+	// actor is refused, not run as the agent at a lower assurance.
+	if id := res.Identity; id == nil || id.CredentialType != authidentity.CredentialSVIDJWT || id.Subject != nil ||
+		id.Actor == nil || id.Actor.ID != res.SPIFFEID || id.Actor.Verification != authidentity.VerificationVerified {
+		return nil, authidentity.NewError(authidentity.ErrInvalidToken, "the validator returned no attested identity for the SPIFFE ID")
+	}
 	agent := InstalledAgents().Bound(agentregistry.Key{Kind: models.AppBindingSPIFFE, Value: res.SPIFFEID})
 	if agent == nil {
 		return nil, authidentity.NewError(authidentity.ErrInvalidToken, string(tokenauth.ReasonUnboundSPIFFEID)+": no Agent is bound to the SPIFFE ID")

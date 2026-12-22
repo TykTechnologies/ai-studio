@@ -304,7 +304,7 @@ func (v *stubValidator) Validate(_ context.Context, credential string, issuerIDs
 	// svid:<SPIFFE ID> is a JWT-SVID a trust domain vouched for;
 	// svid-refused one it refused (znqr.49).
 	if id, ok := strings.CutPrefix(c, "svid:"); ok {
-		return &tokenauth.Result{TrustDomainID: 3, SPIFFEID: id, Actor: id}, nil
+		return &tokenauth.Result{TrustDomainID: 3, SPIFFEID: id, Actor: id, Identity: attestedWorkload(id)}, nil
 	}
 	if c == "svid-refused" {
 		return nil, &tokenauth.RefusalError{Reason: tokenauth.ReasonUntrustedDomain, SPIFFE: true}
