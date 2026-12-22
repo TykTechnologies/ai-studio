@@ -188,14 +188,22 @@ describe("MyAgentDetail", () => {
       ["an externally governed", [EXTERNAL_SERVER], "studio", ["Open"], ["outside AI Studio, or"], ["by your identity provider, revoke"]],
       ["a mix", [STUDIO_SERVER, IDP_SERVER, EXTERNAL_SERVER], "studio", ["Tickets", "Open"], ["by your identity provider, revoke", "outside AI Studio, or"], ["Weather"]],
     ])("names the servers it does not stop: %s", async (_name, servers, suspendIn, names, says, not) => {
+      const data = agent(2, { ...state, suspend_in: suspendIn, access: access({ mcp_servers: servers }) });
       // Also to somebody who cannot manage the agent.
-      answer({ data: agent(2, { ...state, can_manage: false, suspend_in: suspendIn, access: access({ mcp_servers: servers }) }), spend_tracked: true });
-      renderAt();
+      answer({ data: { ...data, can_manage: false }, spend_tracked: true });
+      const { unmount } = renderAt();
       const notice = await screen.findByTestId("my-agent-not-stopped");
       expect(within(notice).getByText(stops)).toBeInTheDocument();
       [...names, ...says].forEach((text) => expect(notice).toHaveTextContent(new RegExp(text)));
       not.forEach((text) => expect(notice).not.toHaveTextContent(text));
       expect(screen.queryByText(/its calls are refused/)).not.toBeInTheDocument();
+      unmount();
+
+      // Once: the notice where to suspend it would repeat it.
+      answer({ data, spend_tracked: true });
+      renderAt();
+      expect(await screen.findByTestId("my-agent-not-stopped")).toBeInTheDocument();
+      expect(screen.queryByTestId("my-agent-suspend-at-provider")).not.toBeInTheDocument();
     });
 
     it("says nothing of the kind when AI Studio governs every server", async () => {

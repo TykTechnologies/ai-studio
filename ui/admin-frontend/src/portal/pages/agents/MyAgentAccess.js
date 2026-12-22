@@ -43,11 +43,11 @@ const issuersOf = (servers) => [...new Set(servers.flatMap((s) => s.governance?.
 /**
  * Where to suspend an agent that AI Studio cannot stop: everything it
  * reaches is governed by an identity provider (suspend_in idp). Shown to
- * whoever could suspend it otherwise. For an agent that is not active,
- * NotStopped says so to everybody.
+ * whoever could suspend it otherwise. For an agent that is not active or has
+ * its key off, NotStopped says so to everybody.
  */
 export const SuspendAtProviderNotice = ({ agent }) => {
-  if (agent.suspend_in !== "idp" || !agent.can_manage || agent.agent_status !== "active") return null;
+  if (agent.suspend_in !== "idp" || !agent.can_manage || agent.agent_status !== "active" || !agent.key_active) return null;
   const issuers = issuersOf(agent.access?.mcp_servers || []);
   return (
     <Alert severity="info" sx={{ mb: 2 }} data-testid="my-agent-suspend-at-provider">
