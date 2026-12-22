@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -481,24 +480,10 @@ func recordChatRecordMetrics(ctx context.Context, record *models.LLMChatRecord) 
 	}
 }
 
-// recordAgentTokenMetrics counts the tokens of a call with an agent type.
-// Only a built-in type has a label of its own, so the series stay few: a
-// client can declare any type, and a registered agent's type is free text its
-// owner sets. The label is not verified: a client that declares a built-in
-// type is counted under it. The analytics records keep every type's own id
-// and source.
+// recordAgentTokenMetrics counts the tokens of a call with an agent type. The
+// label is not verified: a client that declares a built-in type is counted
+// under it. The analytics records keep every type's own id and source.
 func recordAgentTokenMetrics(ctx context.Context, record *models.LLMChatRecord) {
-	agentType := record.AgentTypeID
-	if agentType == "" {
-		return
-	}
-	if !slices.Contains(models.BuiltinAgentTypes, agentType) {
-		agentType = "other"
-	}
-	class := record.RequestClass
-	if !class.Known() {
-		class = "unknown"
-	}
 	for _, n := range [...]struct {
 		tokenType string
 		count     int
@@ -506,7 +491,7 @@ func recordAgentTokenMetrics(ctx context.Context, record *models.LLMChatRecord) 
 		{"prompt", record.PromptTokens}, {"completion", record.ResponseTokens},
 		{"cache_read", record.CacheReadPromptTokens}, {"cache_write", record.CacheWritePromptTokens},
 	} {
-		metrics.RecordAgentTokens(ctx, agentType, string(class), record.Vendor, record.Name, n.tokenType, n.count)
+		metrics.RecordAgentTokens(ctx, record.AgentTypeID, string(record.RequestClass), record.Vendor, n.tokenType, n.count)
 	}
 }
 

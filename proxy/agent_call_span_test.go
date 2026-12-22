@@ -64,12 +64,14 @@ func TestAgentSpan_RecordedHarnesses(t *testing.T) {
 	files, err := filepath.Glob("../testdata/agent_tracing/harness/*/*.jsonl")
 	require.NoError(t, err)
 
-	agents := map[string]string{"claude-code": agentident.ClaudeCode, "codex-cli": agentident.Codex, "opencode": agentident.OpenCode, "goose": agentident.Goose}
+	agents := map[string]string{"claude-code": agentident.ClaudeCode, "codex-cli": agentident.Codex, "opencode": agentident.OpenCode, "goose": agentident.Goose,
+		"copilot-cli": ""} // not an agent type
 	seen := map[string]map[string]int{} // agent type: attribute: requests
 	opencodeV2Subagents := 0
 	for _, file := range files {
 		dir := filepath.Base(filepath.Dir(file))
-		agent := agents[dir[:strings.LastIndex(dir, "-")]]
+		agent, known := agents[strings.TrimRight(dir, "0123456789.-")]
+		require.True(t, known, "%s: say in agents which agent type it is", dir)
 		f, err := os.Open(file)
 		require.NoError(t, err)
 		sc := bufio.NewScanner(f)
@@ -85,7 +87,7 @@ func TestAgentSpan_RecordedHarnesses(t *testing.T) {
 			}
 			got, trace := liveAgentSpan(t, h.proxy.credValidator, h.apiKey, hdr)
 			at := fmt.Sprintf("%s:%d", file, n)
-			if agent == "" { // Copilot: not an agent type
+			if agent == "" {
 				assert.NotContains(t, got, identityspan.AttrAgentTypeID, at)
 				for _, name := range agentSpanNames {
 					assert.NotContains(t, got, name, at)

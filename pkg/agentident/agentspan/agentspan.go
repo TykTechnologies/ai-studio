@@ -49,12 +49,10 @@ func Attributes(c *agentident.Call) []attribute.KeyValue {
 	id(AttrTurnID, c.TurnID)
 	id(AttrParentSessionID, c.ParentSessionID)
 	id(AttrSubagentID, c.SubagentID)
-	switch c.RequestClass {
-	case agentident.ClassMain, agentident.ClassSubagent, agentident.ClassCompaction, agentident.ClassAuxiliary:
+	if agentident.KnownClass(c.RequestClass) {
 		out = append(out, attribute.String(AttrRequestClass, c.RequestClass))
 	}
-	switch c.Autonomy {
-	case agentident.AutonomyInteractive, agentident.AutonomyAutonomous:
+	if agentident.KnownAutonomy(c.Autonomy) {
 		out = append(out, attribute.String(AttrAutonomy, c.Autonomy))
 	}
 	return out

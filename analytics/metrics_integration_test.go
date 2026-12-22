@@ -526,10 +526,11 @@ func TestRecordChatRecord_DecisionQuestionsOnlyForAnsweredCalls(t *testing.T) {
 	}
 }
 
-// seriesOf are the series of model in a scrape, without their values.
-func seriesOf(body, model string) (out []string) {
+// seriesOf are the series with name as a label in a scrape, without their
+// values.
+func seriesOf(body, name string) (out []string) {
 	for _, line := range strings.Split(body, "\n") {
-		if strings.HasPrefix(line, "#") || !strings.Contains(line, `="`+model+`"`) {
+		if strings.HasPrefix(line, "#") || !strings.Contains(line, `="`+name+`"`) {
 			continue
 		}
 		out = append(out, line[:strings.LastIndex(line, " ")])
@@ -555,9 +556,10 @@ func TestAgentTokenMetric(t *testing.T) {
 		authidentity.From(ctx).AgentType = &authidentity.AgentType{ID: id, Version: "9.8.7", Source: source}
 		return ctx
 	}
-	record := func(ctx context.Context, model string) {
-		RecordExchange(ctx, &models.ProxyLog{AppID: 1, Vendor: "openai", ModelName: model, ResponseCode: 200},
-			&models.LLMChatRecord{AppID: 1, Vendor: "openai", Name: model, PromptTokens: 5, ResponseTokens: 7,
+	// The vendor, which the agent metric has, tells the cases apart.
+	record := func(ctx context.Context, name string) {
+		RecordExchange(ctx, &models.ProxyLog{AppID: 1, Vendor: name, ModelName: name, ResponseCode: 200},
+			&models.LLMChatRecord{AppID: 1, Vendor: name, Name: name, PromptTokens: 5, ResponseTokens: 7,
 				CacheReadPromptTokens: 2, CacheWritePromptTokens: 3, Cost: 1})
 	}
 	record(context.Background(), "m-plain")
@@ -568,6 +570,9 @@ func TestAgentTokenMetric(t *testing.T) {
 	for i := range 20 { // a registered type is free text: no series of its own
 		record(agent(fmt.Sprintf("made-up-registered-%d", i), authidentity.AgentTypeRegistry, nil), "m-registry")
 	}
+	for _, id := range models.BuiltinAgentTypes {
+		record(agent(id, authidentity.AgentTypeToken, nil), "m-all-builtin")
+	}
 
 	body := scrapeMetrics(t)
 	const metric = "aistudio_agent_tokens_total"
@@ -576,11 +581,11 @@ func TestAgentTokenMetric(t *testing.T) {
 		t.Fatal("no series without an agent")
 	}
 	for model, want := range map[string]string{
-		"m-builtin":          `agent_type="opencode",model="m-builtin",request_class="subagent"`,
-		"m-token":            `agent_type="claude_code",model="m-token",request_class="unknown"`,
-		"m-declared":         `agent_type="other",model="m-declared",request_class="unknown"`,
-		"m-declared-builtin": `agent_type="claude_code",model="m-declared-builtin",request_class="unknown"`,
-		"m-registry":         `agent_type="other",model="m-registry",request_class="unknown"`,
+		"m-builtin":          `agent_type="opencode",request_class="subagent"`,
+		"m-token":            `agent_type="claude_code",request_class="unknown"`,
+		"m-declared":         `agent_type="other",request_class="unknown"`,
+		"m-declared-builtin": `agent_type="claude_code",request_class="unknown"`,
+		"m-registry":         `agent_type="other",request_class="unknown"`,
 	} {
 		var others, tokens []string
 		for _, s := range seriesOf(body, model) {
@@ -601,9 +606,17 @@ func TestAgentTokenMetric(t *testing.T) {
 			if !strings.Contains(labels, want) {
 				t.Errorf("%s: want %s", s, want)
 			}
-			if strings.Contains(s, "app_id") {
-				t.Errorf("%s has an App", s)
+			if strings.Contains(s, "app_id=") || strings.Contains(s, "model=") {
+				t.Errorf("%s has an App or a model", s)
 			}
+		}
+	}
+
+	for _, id := range models.BuiltinAgentTypes {
+		if !slices.ContainsFunc(seriesOf(body, "m-all-builtin"), func(s string) bool {
+			return strings.HasPrefix(s, metric+"{") && strings.Contains(s, `agent_type="`+id+`"`)
+		}) {
+			t.Errorf("built-in type %s has no series of its own", id)
 		}
 	}
 

@@ -28,6 +28,7 @@ func TestAttributes(t *testing.T) {
 		"tyk.session.autonomy":           "autonomous",
 	}, attrs(&agentident.Call{Agent: agentident.OpenCode, TurnID: "t-1", ParentSessionID: "ses_parent01", SubagentID: "a_1",
 		RequestClass: agentident.ClassSubagent, Autonomy: agentident.AutonomyAutonomous}))
+	assert.Equal(t, map[string]string{"tyk.session.autonomy": "supervised"}, attrs(&agentident.Call{Autonomy: agentident.AutonomySupervised}))
 }
 
 func TestAttributes_BadValuesAreLeftOut(t *testing.T) {
