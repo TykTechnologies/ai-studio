@@ -14,7 +14,10 @@ import (
 // that a configured SPIFFE trust domain vouched for (the validator checks
 // its signature against the trust domain's bundle, its times and its
 // audience) authenticates the Agent its SPIFFE ID is bound to
-// (models.AppBindingSPIFFE, in the snapshot's agent Apps): the request
+// (models.AppBindingSPIFFE, in the agent registry), while the control plane
+// lists that binding as live (TokenBindingStore.liveSPIFFEBinding): the
+// agent registry alone may be as old as the last push of the configuration,
+// from before the agent was deleted or its trust domain disabled. The request
 // runs as that agent App, its actor the SPIFFE ID, verified, at the
 // attested assurance level. An endpoint with token auth
 // on accepts every trust domain when it names no issuers; one that names
@@ -41,6 +44,13 @@ func (a *TokenAuthenticator) authenticateWorkload(res *tokenauth.Result) (*Token
 	}
 	if !agent.Usable() {
 		return nil, agentSuspended(agent.AppID)
+	}
+	live, err := a.bindings.liveSPIFFEBinding(res.SPIFFEID, uint32(agent.AppID))
+	if err != nil {
+		return nil, err
+	}
+	if !live {
+		return nil, refuseWorkload(tokenauth.ReasonUnboundSPIFFEID, "the control plane does not list the SPIFFE ID as live for agent App "+strconv.FormatUint(uint64(agent.AppID), 10))
 	}
 	held, err := a.hasApp(uint32(agent.AppID))
 	if err != nil {

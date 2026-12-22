@@ -540,6 +540,18 @@ type AgentListsSink interface {
 	AgentsHash() string
 }
 
+// SPIFFEBindingsSink is a TokenBindingSink that also holds the live SPIFFE
+// bindings the control plane sends with the table
+// (TokenBindingTable.spiffe_bindings, TAS-84 znqr.401;
+// services.TokenBindingStore).
+type SPIFFEBindingsSink interface {
+	// ApplySPIFFEBindings holds the bindings of a table message: those it
+	// has, or none for a full table without them.
+	ApplySPIFFEBindings(*pb.TokenBindingTable) error
+	// SPIFFEBindingsHash is the hash of the bindings held.
+	SPIFFEBindingsHash() string
+}
+
 // UserLinksSink is a TokenBindingSink that also holds the token user links
 // the control plane sends with the table (TAS-84 znqr.27,
 // services.TokenBindingStore).
@@ -584,6 +596,13 @@ func (c *SimpleEdgeClient) handleTokenBindings(msg *pb.TokenBindingTable) error 
 			log.Error().Err(err).Msg("Agent Apps from the control plane")
 		}
 	}
+	// So do the SPIFFE bindings, after the agents: a workload is never let in
+	// before its agent's entry is there.
+	if ss, ok := sink.(SPIFFEBindingsSink); ok {
+		if err := ss.ApplySPIFFEBindings(msg); err != nil {
+			log.Error().Err(err).Msg("SPIFFE bindings from the control plane")
+		}
+	}
 	// The token user links come whole when they changed, and in every full
 	// table; a delta without them leaves those held.
 	if us, ok := sink.(UserLinksSink); ok && (msg.UserLinksSet || msg.Full) {
@@ -607,14 +626,14 @@ func (c *SimpleEdgeClient) handleTokenBindings(msg *pb.TokenBindingTable) error 
 
 // awaitTokenBindings holds the first start-up until the control plane's
 // token binding table has been applied, when token auth is in use (the
-// configuration has token issuers): the table stored on this edge may be
-// older than a revocation made while it was down, and must not serve the
-// first requests. The wait is bounded by EDGE_SYNC_TIMEOUT; a control plane
-// that sends no table (an older one) has no token issuers either. Stop
+// configuration has token issuers or SPIFFE trust domains): the table
+// stored on this edge may be older than a revocation made while it was down,
+// and must not serve the first requests. The wait is bounded by EDGE_SYNC_TIMEOUT; a control plane
+// that sends no table (an older one) has neither. Stop
 // ends the wait at once.
 func (c *SimpleEdgeClient) awaitTokenBindings() {
 	cfg := c.GetCurrentConfiguration()
-	if c.tokenBindingSink() == nil || cfg == nil || len(cfg.TokenIssuers) == 0 {
+	if c.tokenBindingSink() == nil || cfg == nil || len(cfg.TokenIssuers) == 0 && len(cfg.SpiffeTrustDomains) == 0 {
 		return
 	}
 	timeout := 10 * time.Second
@@ -1253,10 +1272,15 @@ func (c *SimpleEdgeClient) handleHeartbeatResponse(resp *pb.HeartbeatResponse) e
 		if us, ok := sink.(UserLinksSink); ok && resp.UserLinksHash != "" && resp.UserLinksHash != us.UserLinksHash() {
 			linksDiffer = true
 		}
-		if tableDiffers || agentsDiffer || linksDiffer {
+		// And the SPIFFE bindings (TAS-84 znqr.401).
+		spiffeDiffers := false
+		if ss, ok := sink.(SPIFFEBindingsSink); ok && resp.SpiffeBindingsHash != "" && resp.SpiffeBindingsHash != ss.SPIFFEBindingsHash() {
+			spiffeDiffers = true
+		}
+		if tableDiffers || agentsDiffer || linksDiffer || spiffeDiffers {
 			log.Info().Str("expected", resp.TokenBindingHash).Str("held", sink.Hash()).Bool("agents_differ", agentsDiffer).
-				Bool("user_links_differ", linksDiffer).
-				Msg("Token binding table, agents or token user links differ from the control plane's; asking for the full table")
+				Bool("user_links_differ", linksDiffer).Bool("spiffe_bindings_differ", spiffeDiffers).
+				Msg("Token binding table, agents, SPIFFE bindings or token user links differ from the control plane's; asking for the full table")
 			if err := c.requestTokenBindings(sink.Hash()); err != nil {
 				log.Warn().Err(err).Msg("Failed to ask for the token binding table; asking again at the next heartbeat")
 			}

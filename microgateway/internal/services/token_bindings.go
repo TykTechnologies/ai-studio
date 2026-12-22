@@ -42,7 +42,9 @@ type TokenBindingStore struct {
 	// binding arrives. Both under mu.
 	agentApps      map[uint32]bool
 	resolvedAgents map[uint32]bool
-	// lists stores the agent lists (agentState).
+	// spiffe is the live SPIFFE bindings (spiffe_bindings.go), under mu.
+	spiffe spiffeBindings
+	// lists stores the agent lists (agentState) and the SPIFFE bindings.
 	lists *hubLists
 }
 
@@ -74,7 +76,7 @@ func NewTokenBindingStore(db *gorm.DB) (*TokenBindingStore, error) {
 	noteKnownAgents(true, known...)
 	lists := newHubLists(db)
 	restoreAgents(lists)
-	return &TokenBindingStore{db: db, table: t, hash: t.Hash(), users: users, agentApps: agents, lists: lists}, nil
+	return &TokenBindingStore{db: db, table: t, hash: t.Hash(), users: users, agentApps: agents, spiffe: loadSPIFFEBindings(lists), lists: lists}, nil
 }
 
 // Close stops the store's background writes.

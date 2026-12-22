@@ -42,6 +42,8 @@ const (
 	// hubListSentAgents is the agent Apps sent on request
 	// (AppConfig.agent) that the agents list does not have yet.
 	hubListSentAgents = "sent_agents"
+	// hubListSPIFFEBindings is TokenBindingTable.spiffe_bindings.
+	hubListSPIFFEBindings = "spiffe_bindings"
 )
 
 const (

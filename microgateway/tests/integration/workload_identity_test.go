@@ -53,8 +53,13 @@ func TestEdge_WorkloadIdentityOnLLMRoutes(t *testing.T) {
 		snap.Version, snap.SnapshotTime = fmt.Sprint(time.Now().UnixNano()), timestamppb.Now()
 		require.NoError(t, services.NewEdgeSyncService(db, "").SyncConfiguration(snap))
 	}
-	baseURL, backend := setupTrafficTestSeeded(t, config.GatewayConfig{}, func(d *gorm.DB, llm *mgwdb.LLM, _ *mgwdb.App) {
+	baseURL, backend := setupTrafficTestContainer(t, config.GatewayConfig{}, func(c *services.ServiceContainer, d *gorm.DB, llm *mgwdb.LLM, _ *mgwdb.App) {
 		db = d
+		store, err := services.NewTokenBindingStore(d)
+		require.NoError(t, err)
+		require.NoError(t, store.ApplySPIFFEBindings(&pb.TokenBindingTable{SpiffeBindings: &pb.SPIFFEBindings{
+			Bindings: []*pb.SPIFFEBinding{{SpiffeId: workloadID, AppId: 21}}}}))
+		c.TokenBindings = store
 		created := timestamppb.New(time.Now().Add(-time.Hour))
 		endpoint := func(id uint32, slug string, issuers ...uint32) *pb.LLMConfig {
 			return &pb.LLMConfig{Id: id, Name: slug, Slug: slug, Vendor: "openai", Endpoint: llm.Endpoint, DefaultModel: "gpt-4",

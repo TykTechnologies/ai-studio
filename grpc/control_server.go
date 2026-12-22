@@ -1007,15 +1007,16 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 					response := &pb.ControlMessage{
 						Message: &pb.ControlMessage_HeartbeatResponse{
 							HeartbeatResponse: &pb.HeartbeatResponse{
-								Acknowledged:     true,
-								Message:          "Heartbeat received by AI Studio",
-								ExpectedChecksum: expectedChecksum,
-								IsInSync:         isInSync,
-								RequestFullSync:  requestFullSync,
-								TokenBindingHash: s.tokenBindingHash(edgeConnection.Namespace),
-								AgentStatusHash:  s.agentStatusHash(edgeConnection.Namespace),
-								UserLinksHash:    s.userLinksHash(edgeConnection.Namespace),
-								AgentsHash:       s.agentsHash(edgeConnection.Namespace),
+								Acknowledged:       true,
+								Message:            "Heartbeat received by AI Studio",
+								ExpectedChecksum:   expectedChecksum,
+								IsInSync:           isInSync,
+								RequestFullSync:    requestFullSync,
+								TokenBindingHash:   s.tokenBindingHash(edgeConnection.Namespace),
+								AgentStatusHash:    s.agentStatusHash(edgeConnection.Namespace),
+								UserLinksHash:      s.userLinksHash(edgeConnection.Namespace),
+								AgentsHash:         s.agentsHash(edgeConnection.Namespace),
+								SpiffeBindingsHash: s.spiffeBindingsHash(edgeConnection.Namespace),
 							},
 						},
 					}

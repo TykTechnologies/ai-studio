@@ -55,6 +55,17 @@ func setupTrafficTestWithGateway(t *testing.T, gwCfg config.GatewayConfig) (stri
 // database, its LLM and its App before the gateway starts.
 func setupTrafficTestSeeded(t *testing.T, gwCfg config.GatewayConfig, seed func(db *gorm.DB, llm *mgwdb.LLM, app *mgwdb.App)) (string, *mockllm.MockLLMBackend) {
 	t.Helper()
+	return setupTrafficTestContainer(t, gwCfg, func(_ *services.ServiceContainer, db *gorm.DB, llm *mgwdb.LLM, app *mgwdb.App) {
+		if seed != nil {
+			seed(db, llm, app)
+		}
+	})
+}
+
+// setupTrafficTestContainer is setupTrafficTestSeeded for a seed that also
+// sets up the gateway's services.
+func setupTrafficTestContainer(t *testing.T, gwCfg config.GatewayConfig, seed func(c *services.ServiceContainer, db *gorm.DB, llm *mgwdb.LLM, app *mgwdb.App)) (string, *mockllm.MockLLMBackend) {
+	t.Helper()
 
 	// Shared-cache named in-memory DB: the server handles requests concurrently,
 	// so every pooled connection must see the same database.
@@ -137,9 +148,7 @@ func setupTrafficTestSeeded(t *testing.T, gwCfg config.GatewayConfig, seed func(
 		AppID:    app.ID,
 		IsActive: true,
 	}).Error)
-	if seed != nil {
-		seed(db, llm, app)
-	}
+	seed(serviceContainer, db, llm, app)
 
 	srv, err := server.New(cfg, serviceContainer, "test", "test", "test")
 	require.NoError(t, err)
