@@ -341,6 +341,42 @@ func (f *deviceFixture) accessRow(t *testing.T, value string) models.AccessToken
 	return at
 }
 
+// An assignment that names no published pack does not stop sign-in: tokens
+// are issued and refreshed without a policy. Any other failure to read the
+// policy fails the request.
+func TestSignInClients_UnpublishedPolicy(t *testing.T) {
+	withDeviceGrant(t, true)
+	f := newDeviceFixture(t)
+	f.joinProject(t, "alpha")
+	require.NoError(t, f.db.Create(&models.AgentPolicyAssignment{AgentType: models.AgentTypeClaudeCode, PackID: "nowhere", PackVersion: "7"}).Error)
+
+	code, start, oe := f.startAt(t, "/x/claude-code/oauth/device_authorization", url.Values{"surface": {"claude_code"}})
+	require.Equal(t, http.StatusOK, code, oe.ErrorDescription)
+	w := performOAuthRequest(f.router, "POST", "/auth/device_decision", map[string]any{"user_code": start.UserCode, "decision": "approve"}, nil)
+	require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
+
+	grant := url.Values{"grant_type": {services.DeviceCodeGrantType}, "device_code": {start.DeviceCode}}
+	for _, step := range []string{"issue", "refresh"} {
+		status, body := f.postForm("/x/claude-code/oauth/token", grant)
+		require.Equal(t, http.StatusOK, status, "%s: %s", step, body)
+		var tok AccessTokenResponse
+		require.NoError(t, json.Unmarshal([]byte(body), &tok))
+		at := f.accessRow(t, tok.AccessToken)
+		assert.Equal(t, models.AgentTypeClaudeCode, at.AgentType, step)
+		assert.Empty(t, at.PolicyID, step)
+		assert.Empty(t, at.PolicyVersion, step)
+		var rt models.RefreshToken
+		require.NoError(t, f.db.Where("token_hash = ?", models.HashOAuthSecret(tok.RefreshToken)).First(&rt).Error)
+		assert.Empty(t, rt.PolicyID, step)
+		assert.Empty(t, rt.PolicyVersion, step)
+		grant = url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tok.RefreshToken}}
+	}
+
+	require.NoError(t, f.db.Migrator().DropTable(&models.PolicyPackVersion{}))
+	status, body := f.postForm("/x/claude-code/oauth/token", grant)
+	assert.Equal(t, http.StatusInternalServerError, status, body)
+}
+
 // Claude Code's gateway login, as the spike captured it: every request under
 // /x/claude-code, none naming the client.
 func TestSignInClients_ClaudeCodeFlow(t *testing.T) {

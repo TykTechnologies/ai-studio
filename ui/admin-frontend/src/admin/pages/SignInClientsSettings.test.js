@@ -23,12 +23,20 @@ const client = (over = {}) => ({
   ...over,
 });
 
-const respond = (clients) =>
-  apiClient.get.mockImplementation((path) =>
-    path === "/projects"
-      ? Promise.resolve({ data: { data: [{ id: "3", attributes: { name: "Alpha" } }] } })
-      : Promise.resolve({ data: { data: clients } }),
-  );
+const PACKS = [
+  { id: "acme", name: "Acme", current_version: "5" },
+  { id: "draft", name: "Draft", current_version: "" },
+];
+
+const respond = (clients, packs = PACKS) =>
+  apiClient.get.mockImplementation((path) => {
+    const data = {
+      "/projects": [{ id: "3", attributes: { name: "Alpha" } }],
+      "/policy-packs": packs,
+      "/sign-in-clients": clients,
+    }[path];
+    return data instanceof Error ? Promise.reject(data) : Promise.resolve({ data: { data } });
+  });
 
 const renderPage = () =>
   render(
@@ -88,8 +96,12 @@ describe("SignInClientsSettings", () => {
     renderPage();
 
     fireEvent.click(await screen.findByRole("button", { name: "Assign policy pack" }));
-    fireEvent.change(screen.getByLabelText("Pack ID"), { target: { value: "acme" } });
-    fireEvent.change(screen.getByLabelText("Pack version"), { target: { value: "5" } });
+    expect(screen.getByRole("button", { name: "Assign" })).toBeDisabled();
+    const picker = screen.getByLabelText("Policy pack");
+    await waitFor(() => expect(picker).not.toHaveAttribute("aria-disabled"));
+    fireEvent.mouseDown(picker);
+    expect(screen.queryByRole("option", { name: /Draft/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("option", { name: "Acme (acme@5)" }));
     fireEvent.click(screen.getByRole("button", { name: "Assign" }));
     await waitFor(() =>
       expect(apiClient.put).toHaveBeenCalledWith("/sign-in-clients/claude_code/policies", { pack_id: "acme", pack_version: "5" }),
@@ -97,6 +109,35 @@ describe("SignInClientsSettings", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
     await waitFor(() => expect(apiClient.delete).toHaveBeenCalledWith("/sign-in-clients/claude_code/policies?project_id=3"));
+  });
+
+  test("says when no pack is published or the packs cannot be loaded", async () => {
+    respond([client()], [PACKS[1]]);
+    const { unmount } = renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Assign policy pack" }));
+    expect(await screen.findByText("No policy pack has a published version yet.")).toBeInTheDocument();
+    unmount();
+
+    respond([client()], new Error("down"));
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Assign policy pack" }));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Assign" })).toBeDisabled();
+  });
+
+  test("marks an assignment without a published pack as invalid", async () => {
+    respond([
+      client({
+        policies: [
+          { id: 1, agent_type: "claude_code", pack_id: "acme", pack_version: "5" },
+          { id: 2, agent_type: "claude_code", project_id: 3, pack_id: "gone", pack_version: "1", invalid: true },
+        ],
+      }),
+    ]);
+    renderPage();
+    const row = (await screen.findByText(/gone@1/)).closest("tr");
+    expect(within(row).getByText(/^Invalid:/)).toBeInTheDocument();
+    expect(screen.getAllByText(/^Invalid:/)).toHaveLength(1);
   });
 
   test("shows a load error", async () => {

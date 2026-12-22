@@ -2,6 +2,7 @@ package models
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -107,8 +108,17 @@ func TestSignInClientPerAgentType(t *testing.T) {
 	assert.Zero(t, n)
 }
 
+// publishPack stores a pack whose current version is version.
+func publishPack(t *testing.T, db *gorm.DB, id, version string) {
+	t.Helper()
+	require.NoError(t, db.Create(&PolicyPack{ID: id, Name: id, CurrentVersion: version}).Error)
+	require.NoError(t, db.Create(&PolicyPackVersion{PackID: id, Version: version, Content: "{}", Checksum: "sum-" + version, PublishedAt: time.Now()}).Error)
+}
+
 func TestResolveAgentPolicy(t *testing.T) {
 	db := initModelsDB(t)
+	publishPack(t, db, "base", "1")
+	publishPack(t, db, "p1", "2")
 	p1, p2 := uint(1), uint(2)
 	_, err := ResolveAgentPolicy(db, AgentTypeCodex, &p1)
 	assert.ErrorIs(t, err, ErrAgentPolicyAssignmentNotFound)
@@ -142,6 +152,9 @@ func TestResolveAgentPolicyOrder(t *testing.T) {
 	}
 	for present := range 8 {
 		db := initModelsDB(t)
+		for i := range rows {
+			publishPack(t, db, rows[i].PackID, "1")
+		}
 		want := ""
 		for i := range rows {
 			if present&(1<<i) != 0 {
@@ -176,6 +189,36 @@ func TestResolveAgentPolicyOrder(t *testing.T) {
 		check("", &p1, "")
 		check("", nil, "")
 	}
+}
+
+// An assignment without a published pack is its own error, and does not fall
+// back to a less specific one; a valid one gives the pack's current version,
+// whatever the row says.
+func TestResolveAgentPolicyNotPublished(t *testing.T) {
+	db := initModelsDB(t)
+	p1 := uint(1)
+	publishPack(t, db, "real", "2")
+	require.NoError(t, db.Create(&PolicyPack{ID: "draft", Name: "draft"}).Error)
+	require.NoError(t, db.Create(&AgentPolicyAssignment{AgentType: AgentTypeCodex, PackID: "real", PackVersion: "1"}).Error)
+	row := AgentPolicyAssignment{AgentType: AgentTypeCodex, ProjectID: &p1, PackID: "free text", PackVersion: "x"}
+	require.NoError(t, db.Create(&row).Error)
+
+	for _, pack := range []string{"free text", "draft"} {
+		require.NoError(t, db.Model(&row).Update("pack_id", pack).Error)
+		_, err := ResolveAgentPolicy(db, AgentTypeCodex, &p1)
+		assert.ErrorIs(t, err, ErrAgentPolicyNotPublished, pack)
+		assert.NotErrorIs(t, err, ErrAgentPolicyAssignmentNotFound, pack)
+	}
+	a, err := ResolveAgentPolicy(db, AgentTypeCodex, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "2", a.PackVersion)
+	assert.Equal(t, "sum-2", a.Checksum)
+
+	var rows []AgentPolicyAssignment
+	require.NoError(t, db.Order("id").Find(&rows).Error)
+	require.NoError(t, MarkInvalidPolicyAssignments(db, rows))
+	assert.False(t, rows[0].Invalid)
+	assert.True(t, rows[1].Invalid)
 }
 
 func TestAgentPolicyAssignmentTargets(t *testing.T) {

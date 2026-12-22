@@ -115,15 +115,28 @@ const ClientDialog = ({ client, projects, onClose, onSaved }) => {
 const PolicyDialog = ({ client, projects, onClose, onSaved }) => {
   const [projectId, setProjectId] = useState(0);
   const [packId, setPackId] = useState("");
-  const [packVersion, setPackVersion] = useState("");
+  const [packs, setPacks] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  // Read when the dialog opens: the assignment needs the current version.
+  useEffect(() => {
+    let current = true;
+    apiClient
+      .get("/policy-packs")
+      .then((res) => current && setPacks((res.data?.data || []).filter((p) => p.current_version)))
+      .catch((err) => current && setError(apiErrorText(err, "The policy packs could not be loaded.")));
+    return () => {
+      current = false;
+    };
+  }, []);
+  const pack = (packs || []).find((p) => p.id === packId);
 
   const save = async () => {
     setBusy(true);
     setError("");
     try {
-      const body = { pack_id: packId.trim(), pack_version: packVersion.trim() };
+      const body = { pack_id: pack.id, pack_version: pack.current_version };
       if (Number(projectId)) body.project_id = Number(projectId);
       await apiClient.put(`/sign-in-clients/${client.agent_type}/policies`, body);
       onSaved();
@@ -148,17 +161,30 @@ const PolicyDialog = ({ client, projects, onClose, onSaved }) => {
               </MenuItem>
             ))}
           </TextField>
-          <TextField label="Pack ID" value={packId} onChange={(e) => setPackId(e.target.value)} />
-          <TextField label="Pack version" value={packVersion} onChange={(e) => setPackVersion(e.target.value)} />
+          <TextField
+            select
+            id="sign-in-policy-pack"
+            label="Policy pack"
+            value={packId}
+            onChange={(e) => setPackId(e.target.value)}
+            disabled={!packs?.length}
+            helperText={packs?.length === 0 ? "No policy pack has a published version yet." : "Published packs, at their current version."}
+          >
+            {(packs || []).map((p) => (
+              <MenuItem key={p.id} value={p.id}>
+                {`${p.name} (${p.id}@${p.current_version})`}
+              </MenuItem>
+            ))}
+          </TextField>
           <Typography variant="body2" color="text.secondary">
-            Replaces the pack already assigned to the same scope. Tokens issued from now on, refreshes included, carry
-            it.
+            Replaces the pack already assigned to the same scope, and follows the pack when a new version is published.
+            Tokens issued from now on, refreshes included, carry it.
           </Typography>
         </Stack>
       </DialogContent>
       <DialogActions>
         <Button onClick={onClose}>Cancel</Button>
-        <PrimaryButton onClick={save} disabled={busy || !packId.trim() || !packVersion.trim()}>
+        <PrimaryButton onClick={save} disabled={busy || !pack}>
           Assign
         </PrimaryButton>
       </DialogActions>
@@ -285,7 +311,15 @@ const SignInClientsSettings = () => {
                     {client.policies.map((policy) => (
                       <TableRow key={policy.id}>
                         <TableCell>{policy.project_id ? projectName(projects, policy.project_id) : "All projects"}</TableCell>
-                        <TableCell>{packLabel(policy)}</TableCell>
+                        <TableCell>
+                          {packLabel(policy)}
+                          {policy.invalid && (
+                            <Alert severity="warning" sx={{ mt: 1 }}>
+                              Invalid: this pack does not exist or has no published version. No policy is in force here.
+                              Assign a published pack or remove this one.
+                            </Alert>
+                          )}
+                        </TableCell>
                         <TableCell align="right">
                           <Button size="small" color="error" onClick={() => removePolicy(client, policy)}>
                             Remove

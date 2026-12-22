@@ -114,6 +114,9 @@ func (b SignInBinding) IsSet() bool { return b.AgentType != "" }
 // PackVersion and Checksum are always the pack's current version: a publish
 // or rollback moves them along (services.PolicyPackService, which also
 // checks that the references exist). Admin only.
+//
+// A row whose pack is missing or has no published version is broken, not
+// absent: ResolveAgentPolicy returns ErrAgentPolicyNotPublished for it.
 type AgentPolicyAssignment struct {
 	ID uint `json:"id" gorm:"primaryKey"`
 	// AgentType "" is every agent type of the project.
@@ -125,12 +128,20 @@ type AgentPolicyAssignment struct {
 	Checksum    string    `json:"checksum" gorm:"type:varchar(128);not null;default:''"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
+	// Invalid is set in lists when PackID names no published pack
+	// (MarkInvalidPolicyAssignments). Not stored.
+	Invalid bool `json:"invalid,omitempty" gorm:"-"`
 }
 
 func (AgentPolicyAssignment) TableName() string { return "agent_policy_assignments" }
 
 // ErrAgentPolicyAssignmentNotFound is returned when no assignment applies.
 var ErrAgentPolicyAssignmentNotFound = errors.New("no policy pack is assigned to this agent type")
+
+// ErrAgentPolicyNotPublished is returned when the assignment that applies
+// names no published policy pack. It is not "no assignment": a policy is
+// meant to be in force and cannot be served.
+var ErrAgentPolicyNotPublished = errors.New("the policy pack assigned to this agent type does not exist or has no published version")
 
 // ErrAgentPolicyAssignmentTarget refuses an assignment without a target.
 var ErrAgentPolicyAssignmentTarget = errors.New("a policy pack is assigned to an agent type, a project or both")
@@ -149,6 +160,11 @@ func (a *AgentPolicyAssignment) BeforeCreate(*gorm.DB) error {
 // project, the project's for every agent type, the agent type's
 // Studio-wide. An empty agentType is not a sign-in token and never has one,
 // not even its project's.
+//
+// PackVersion and Checksum of the result are read from the pack, so they
+// are its current version. When the assignment names no published pack the
+// error is ErrAgentPolicyNotPublished, also if a less specific assignment
+// is fine: falling back would hide the mistake.
 func ResolveAgentPolicy(db *gorm.DB, agentType string, projectID *uint) (*AgentPolicyAssignment, error) {
 	if agentType == "" {
 		return nil, ErrAgentPolicyAssignmentNotFound
@@ -166,7 +182,55 @@ func ResolveAgentPolicy(db *gorm.DB, agentType string, projectID *uint) (*AgentP
 	if err != nil {
 		return nil, err
 	}
+	current, err := currentPolicyVersions(db, []string{a.PackID})
+	if err != nil {
+		return nil, err
+	}
+	v, ok := current[a.PackID]
+	if !ok {
+		return nil, fmt.Errorf("%w (assignment %d, pack %q)", ErrAgentPolicyNotPublished, a.ID, a.PackID)
+	}
+	a.PackVersion, a.Checksum = v.Version, v.Checksum
 	return &a, nil
+}
+
+// currentPolicyVersions returns the current version, without its content,
+// of each of the packs that has one.
+func currentPolicyVersions(db *gorm.DB, packIDs []string) (map[string]PolicyPackVersion, error) {
+	var rows []PolicyPackVersion
+	err := db.Model(&PolicyPackVersion{}).
+		Select("policy_pack_versions.pack_id, policy_pack_versions.version, policy_pack_versions.checksum").
+		Joins("JOIN policy_packs ON policy_packs.id = policy_pack_versions.pack_id AND policy_packs.current_version = policy_pack_versions.version").
+		Where("policy_pack_versions.pack_id IN ?", packIDs).Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]PolicyPackVersion, len(rows))
+	for _, v := range rows {
+		out[v.PackID] = v
+	}
+	return out, nil
+}
+
+// MarkInvalidPolicyAssignments sets Invalid on the rows that name no
+// published pack.
+func MarkInvalidPolicyAssignments(db *gorm.DB, rows []AgentPolicyAssignment) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(rows))
+	for _, a := range rows {
+		ids = append(ids, a.PackID)
+	}
+	current, err := currentPolicyVersions(db, ids)
+	if err != nil {
+		return err
+	}
+	for i := range rows {
+		_, ok := current[rows[i].PackID]
+		rows[i].Invalid = !ok
+	}
+	return nil
 }
 
 // ensureSignInIndexes creates the partial unique indexes: one sign-in client

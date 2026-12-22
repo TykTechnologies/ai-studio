@@ -154,7 +154,10 @@ func (s *SignInClientService) Policies(agentType string) ([]models.AgentPolicyAs
 		q = q.Where("agent_type = ?", agentType)
 	}
 	var out []models.AgentPolicyAssignment
-	return out, q.Find(&out).Error
+	if err := q.Find(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, models.MarkInvalidPolicyAssignments(s.db, out)
 }
 
 // AssignPolicy assigns a policy pack to agentType, Studio-wide (projectID
