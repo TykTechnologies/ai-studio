@@ -250,6 +250,28 @@ func TestAgentFlagSetOnAnAppTheSyncHasNotSeenChange(t *testing.T) {
 	})
 }
 
+// An agent App stored on demand or by the credential sync has its entry at
+// once, without a table: it is held to its minimum assurance, not served
+// as an ordinary App.
+func TestStoredAgentAppHasItsEntryAtOnce(t *testing.T) {
+	for name, store := range map[string]func(*gorm.DB, *pb.AppConfig) error{
+		"pulled": storePulledApp,
+		"synced": func(db *gorm.DB, app *pb.AppConfig) error { return storeApps(db, []*pb.AppConfig{app}) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			resetAgents(t)
+			db := setupEdgeSyncTestDB(t)
+			app := pbApp(10, "agent", true)
+			app.Agent = agentCfg(10, models.AgentStatusActive, "jwt")
+			require.NoError(t, store(db, app))
+			got := InstalledAgents().Agent(10)
+			require.NotNil(t, got)
+			assert.EqualValues(t, "jwt", got.MinAssurance)
+			assert.False(t, InstalledAgents().Unresolved(10))
+		})
+	}
+}
+
 // More agents than one statement carries.
 func TestStoreAgentAppFlags_Batches(t *testing.T) {
 	resetAgents(t)
