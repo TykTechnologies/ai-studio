@@ -1,6 +1,7 @@
 package services
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -198,6 +199,11 @@ func memberAppDescription(spec projects.MemberAppSpec) string {
 // quota: the project is administrator-made). A failure after the insert
 // removes the App again.
 func (s *Service) CreateMemberApp(_ context.Context, spec projects.MemberAppSpec) (*models.App, error) {
+	if spec.Agent == nil {
+		if err := s.refuseWithoutAccount(spec.OwnerID); err != nil {
+			return nil, err
+		}
+	}
 	set, err := s.memberAppSet(spec.Assets)
 	if err != nil {
 		return nil, err
@@ -227,9 +233,6 @@ func (s *Service) CreateMemberApp(_ context.Context, spec projects.MemberAppSpec
 			return undo(err)
 		}
 	}
-	if err := s.refuseMemberKeyWithoutAccount(app); err != nil {
-		return undo(err)
-	}
 	if err := s.activateAppCredential(app.ID, true); err != nil {
 		return undo(err)
 	}
@@ -252,18 +255,23 @@ func (s *Service) refuseMemberKeyWithoutAccount(app *models.App) error {
 	if app.Kind != models.AppKindProjectMember {
 		return nil
 	}
+	return s.refuseWithoutAccount(app.UserID)
+}
+
+// refuseWithoutAccount is refuseMemberKeyWithoutAccount for the member userID.
+func (s *Service) refuseWithoutAccount(userID uint) error {
 	q := s.DB
 	if q.Dialector.Name() == "postgres" {
 		q = q.Clauses(clause.Locking{Strength: "SHARE"})
 	}
 	var users []models.User
 	if err := q.Unscoped().Select("id", "name", "email", "disabled", "deleted_at").
-		Where("id = ?", app.UserID).Limit(1).Find(&users).Error; err != nil {
+		Where("id = ?", userID).Limit(1).Find(&users).Error; err != nil {
 		return err
 	}
 	if len(users) == 0 {
 		return fmt.Errorf("%w: the account of user %d no longer exists, so their key stays off: remove them from the project",
-			projects.ErrConflict, app.UserID)
+			projects.ErrConflict, userID)
 	}
 	u := users[0]
 	name := u.Name
@@ -401,7 +409,8 @@ func (s *Service) SetMemberAppActive(_ context.Context, appID uint, active bool,
 			return err
 		}
 		if err := s.refuseMemberKeyWithoutAccount(app); err != nil {
-			return errors.Join(err, s.suspendAppCredential(app, models.CredentialSuspendedMembershipRemoved, true))
+			// Off again, with the reason it had before.
+			return errors.Join(err, s.suspendAppCredential(app, cmp.Or(prevReason, models.CredentialSuspendedMembershipRemoved), true))
 		}
 		if !agent {
 			return nil

@@ -429,8 +429,17 @@ func TestMemberKeyStaysOffWithTheAccount(t *testing.T) {
 		assert.ErrorContains(t, err, "the account of Mia (user "+strconv.FormatUint(uint64(owner.ID), 10)+") is disabled")
 		assert.ErrorContains(t, err, "remove them from the project or enable the account")
 		assert.False(t, keyOn(t, svc, app.ID))
+		var made atomic.Int32
+		const inserts = "test:apps_inserted"
+		require.NoError(t, svc.DB.Callback().Create().Before("gorm:create").Register(inserts, func(tx *gorm.DB) {
+			if tx.Statement.Table == "apps" {
+				made.Add(1)
+			}
+		}))
 		_, err = svc.CreateMemberApp(ctx, projects.MemberAppSpec{ProjectID: *app.ProjectID, OwnerID: owner.ID, Name: "Late"})
+		require.NoError(t, svc.DB.Callback().Create().Remove(inserts))
 		require.ErrorIs(t, err, projects.ErrConflict, "an accept that overlaps the disabling")
+		assert.Zero(t, made.Load(), "refused before an App exists")
 
 		_, err = svc.SetUserDisabled(owner.ID+1000, owner.ID, false)
 		require.NoError(t, err)
@@ -468,6 +477,28 @@ func TestMemberKeyStaysOffWithTheAccount(t *testing.T) {
 		require.NoError(t, svc.DB.Callback().Update().Remove(name))
 		require.ErrorIs(t, err, projects.ErrConflict)
 		assert.False(t, keyOn(t, svc, app.ID))
+		got, err := svc.GetAppByID(app.ID)
+		require.NoError(t, err)
+		assert.Equal(t, models.CredentialSuspendedMembership, got.Credential.SuspendedReason, "with the reason it had")
+	})
+	t.Run("disabled while the App is created", func(t *testing.T) {
+		svc, app, owner, _ := memberAppFixture(t)
+		var once sync.Once
+		const name = "test:disable_during_create"
+		require.NoError(t, svc.DB.Callback().Create().Before("gorm:create").Register(name, func(tx *gorm.DB) {
+			if tx.Statement.Table != "apps" {
+				return
+			}
+			once.Do(func() {
+				assert.NoError(t, tx.Session(&gorm.Session{NewDB: true}).Exec("UPDATE users SET disabled = ? WHERE id = ?", true, owner.ID).Error)
+			})
+		}))
+		_, err := svc.CreateMemberApp(ctx, projects.MemberAppSpec{ProjectID: *app.ProjectID, OwnerID: owner.ID, Name: "Overlap"})
+		require.NoError(t, svc.DB.Callback().Create().Remove(name))
+		require.ErrorIs(t, err, projects.ErrConflict)
+		var n int64
+		require.NoError(t, svc.DB.Model(&models.App{}).Where("name = ?", "Overlap").Count(&n).Error)
+		assert.Zero(t, n, "the App is removed again")
 	})
 	t.Run("an agent's key does not follow its owner's account", func(t *testing.T) {
 		svc, _ := setupAppTest(t)
