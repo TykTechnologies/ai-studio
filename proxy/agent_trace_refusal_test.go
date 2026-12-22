@@ -1,7 +1,9 @@
 package proxy
 
 import (
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -42,6 +44,7 @@ type refusalCase struct {
 	token   *TokenAuthResult // what native token auth says; nil: the App's key
 	agent   *authidentity.Error
 	suspend bool // the App is a suspended agent
+	plugin  bool // an auth plugin names the App
 	llm     func(llm *models.LLM)
 	bearer  string // "": the App's key
 	status  int
@@ -90,6 +93,13 @@ func runRefusalCase(t *testing.T, tc refusalCase, tracingOff bool) (*failoverHar
 		hooks.TokenAuth = tokens.hook
 		tc.bearer = "a-token"
 	}
+	if tc.plugin {
+		plugins := newFakeAuthPlugins().attach(AuthTargetLLM, "primary")
+		plugins.accept["plugin-credential"] = h.app.ID
+		plugins.subject = "dana"
+		hooks.CustomAuth = plugins.hook
+		tc.bearer = "plugin-credential"
+	}
 	if tc.agent != nil {
 		hooks.ResolveAgent = func(*http.Request, *AuthIdentity) error { return tc.agent }
 	}
@@ -126,6 +136,8 @@ func TestIdentityRefusal_Recorded(t *testing.T) {
 			status: 403, code: authidentity.ErrAgentSuspended, appID: true},
 		{name: "agent suspended, App key", suspend: true,
 			status: 403, code: authidentity.ErrAgentSuspended, appID: true},
+		{name: "agent suspended, named by an auth plugin", suspend: true, plugin: true,
+			status: 403, code: authidentity.ErrAgentSuspended, appID: true},
 		{name: "agent suspended, resolved agent", agent: authidentity.NewError(authidentity.ErrAgentSuspended, "the detail"),
 			status: 403, code: authidentity.ErrAgentSuspended, appID: true},
 		{name: "assurance too low", llm: func(l *models.LLM) { l.IdentityRequirements.MinAssurance = "delegated" },
@@ -149,6 +161,9 @@ func TestIdentityRefusal_Recorded(t *testing.T) {
 			if tc.token != nil {
 				assert.Equal(t, "alice", ev.Identity.Context.Subject.ID)
 				assert.Equal(t, "alice", ev.Identity.OnBehalfOf)
+			}
+			if tc.plugin {
+				assert.Equal(t, "dana", ev.Identity.Context.Subject.ID)
 			}
 			assertNoContent(t, ev)
 		})
@@ -184,6 +199,7 @@ func TestIdentityRefusal_NotRecorded(t *testing.T) {
 		{name: "malformed act chain", token: refused(authidentity.NewError(authidentity.ErrInvalidToken, "act"), ""), status: 401},
 		{name: "invalid token found by the registry", agent: authidentity.NewError(authidentity.ErrInvalidToken, "subject_is_agent"), status: 401},
 		{name: "suspended agent, App not named", token: refused(authidentity.NewError(authidentity.ErrAgentSuspended, ""), ""), status: 403},
+		{name: "subject not provisioned, bound App not held here", token: refused(authidentity.NewError(authidentity.ErrSubjectNotProvisioned, "").ForApp(987654), ""), status: 403},
 		{name: "suspended agent, App not held here", token: refused(authidentity.NewError(authidentity.ErrAgentSuspended, "").ForApp(987654), ""), status: 403},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -191,6 +207,37 @@ func TestIdentityRefusal_NotRecorded(t *testing.T) {
 			assert.Empty(t, evs)
 		})
 	}
+}
+
+// A Microgateway refuses a suspended agent's own key while it looks the key
+// up, so nothing names the App but the error: the App is read for its
+// tracing setting, and the event carries the agent's identity.
+func TestIdentityRefusal_FromCredentialLookup(t *testing.T) {
+	withAgentTracing(t, true)
+	off := false
+	f := newDelegationFixture(t)
+	f.cv.service = &appService{entitlementsService: f.svc, apps: map[uint]*models.App{
+		9:  {ID: 9, IsActive: true},
+		10: {ID: 10, IsActive: true, Tracing: models.AppTracingSettings{Enabled: &off}},
+	}}
+	refuse := func(appID uint) (*agenttrace.Recorder, agenttrace.Event) {
+		ctx, rec := agenttrace.Begin(t.Context())
+		r := httptest.NewRequest(http.MethodPost, "/llm/rest/fast/v1/chat/completions", nil).WithContext(ctx)
+		w := httptest.NewRecorder()
+		require.True(t, f.cv.respondCredentialLookupError(w, r,
+			fmt.Errorf("invalid token: %w", authidentity.NewError(authidentity.ErrAgentSuspended, "").ForApp(appID))))
+		require.Equal(t, http.StatusForbidden, w.Code)
+		var got agenttrace.Event
+		rec.Update(func(ev *agenttrace.Event) { got = *ev })
+		return agenttrace.From(ctx), got
+	}
+	_, ev := refuse(9)
+	assert.Equal(t, authidentity.ErrAgentSuspended, refusalOf(&ev))
+	assert.EqualValues(t, 9, ev.Identity.AppID)
+	require.NotNil(t, ev.Identity.Context)
+	assert.Equal(t, authidentity.CredentialAppSecret, ev.Identity.Context.CredentialType)
+	rec, _ := refuse(10)
+	assert.Nil(t, rec, "tracing off: the capture is discarded")
 }
 
 // The LLM an /ai/ call falls over to refuses the caller on the inner hop:

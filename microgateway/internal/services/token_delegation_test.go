@@ -119,6 +119,20 @@ func TestTokenAuthenticator_AgentsActForUsers(t *testing.T) {
 	assert.False(t, ents.HasLLM(2))
 	_, ok = store.EntitlementsOf(99)
 	assert.False(t, ok, "a user with no link: no entitlements")
+
+	// Suspended: the refusal names the agent App and who was verified.
+	installAgentApps([]*pb.AgentAppConfig{{AppId: 20, Status: models.AgentStatusSuspended,
+		Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingTokenClient, IssuerId: 7, TenantId: "t", Value: "agent-cli"}}}})
+	_, err = auth("user:alice:agent-cli")
+	assert.Equal(t, authidentity.ErrAgentSuspended, identityCode(t, err))
+	bound = nil
+	require.ErrorAs(t, err, &bound)
+	assert.EqualValues(t, 20, bound.AppID)
+	require.NotNil(t, bound.Identity)
+	assert.Equal(t, "alice", bound.Identity.Subject.ID)
+	var ie *authidentity.Error
+	require.ErrorAs(t, err, &ie)
+	assert.EqualValues(t, 20, ie.AppID)
 }
 
 // The binding says its App is an agent (TokenBindingTable.agent_apps), so
