@@ -121,6 +121,39 @@ func TestBudgetSyncService_IdentityBudgets(t *testing.T) {
 	assert.Empty(t, got)
 }
 
+// A guardrail's judge call has the judged request's identity but counts
+// towards the judge LLM only. A row with no interaction type is not one.
+func TestBudgetSyncService_IdentityBudgetsLeaveOutJudgeCalls(t *testing.T) {
+	s := newIdentitySyncTest(t)
+	at := s.now.Add(-time.Hour)
+	s.set(models.IdentityBudgetUser, "5", 1, "")
+	s.set(models.IdentityBudgetAgentType, "codex", 1, "")
+	add := func(cost float64) {
+		untyped := identityRecord(1, 5, "verified", "codex", "token", cost, at)
+		require.NoError(t, s.db.Create(&untyped).Error)
+		require.NoError(t, s.db.Model(&untyped).Update("interaction_type", nil).Error)
+		request := identityRecord(1, 5, "verified", "codex", "token", cost, at)
+		request.InteractionType = models.ProxyInteraction
+		s.add(request)
+		judge := identityRecord(0, 5, "verified", "codex", "token", 90000, at)
+		judge.InteractionType = models.GuardrailJudgeInteraction
+		s.add(judge)
+	}
+	add(2000)
+	want := 0.4
+	for cycle := 0; cycle <= budgetSettleCycles+1; cycle++ {
+		if cycle == 1 { // summed as recent rows first, then settled
+			add(500)
+			want = 0.5
+		}
+		_, got := s.sync()
+		for _, k := range []string{"user:5", "agent_type:codex"} {
+			assert.InDelta(t, want, got[k].Usage, 1e-9, "%s, cycle %d", k, cycle)
+			assert.Empty(t, got[k].Block, "%s, cycle %d", k, cycle)
+		}
+	}
+}
+
 // A new period starts from nothing.
 func TestBudgetSyncService_IdentityBudgetPeriodRollover(t *testing.T) {
 	s := newIdentitySyncTest(t)

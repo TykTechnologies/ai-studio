@@ -611,7 +611,7 @@ func (h *MicrogatewaAnalyticsHandler) recordBudgetUsage(record *models.LLMChatRe
 		return
 	}
 	if s, ok := h.budgetService.(identityBudgetService); ok {
-		userID, agentType := record.AnalyticsIdentity.BudgetIdentity()
+		userID, agentType := record.BudgetIdentity()
 		s.RecordIdentityUsage(userID, agentType, record.Cost/10000.0)
 	}
 	if err := h.budgetService.RecordUsage(

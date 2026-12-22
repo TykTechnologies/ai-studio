@@ -84,25 +84,31 @@ func DeleteUserIdentityBudget(db *gorm.DB, userID uint) error {
 // BudgetIdentity is who a record counts towards in identity budgets: the
 // verified Studio user (0: none) and the verified agent type ("": none). An
 // App key names no user, and an asserted or declared subject or agent type
-// never counts.
-func (f *AnalyticsIdentity) BudgetIdentity() (userID uint, agentType string) {
-	if f.IdentityUserID != nil && f.SubjectVerification == string(authidentity.VerificationVerified) {
-		userID = *f.IdentityUserID
+// never counts. Nor does a guardrail's judge call, which has the identity of
+// the request it judged but counts towards the judge LLM only.
+func (r *LLMChatRecord) BudgetIdentity() (userID uint, agentType string) {
+	if r.InteractionType == GuardrailJudgeInteraction {
+		return 0, ""
 	}
-	switch authidentity.AgentTypeSource(f.AgentTypeSource) {
+	if r.IdentityUserID != nil && r.SubjectVerification == string(authidentity.VerificationVerified) {
+		userID = *r.IdentityUserID
+	}
+	switch authidentity.AgentTypeSource(r.AgentTypeSource) {
 	case authidentity.AgentTypeRegistry, authidentity.AgentTypeToken:
-		agentType = f.AgentTypeID
+		agentType = r.AgentTypeID
 	}
 	return userID, agentType
 }
 
 // IdentityBudgetRecords are the conditions of the llm_chat_records rows that
 // count towards budgets of scope, and the column holding their key: the rows
-// BudgetIdentity gives a user or agent type for. The agent type condition is
-// also the predicate of ChatRecordAgentTypeIndex.
+// BudgetIdentity gives a user or agent type for. The first condition is also
+// the predicate of the scope's index (ChatRecordIdentityUserIndex,
+// ChatRecordAgentTypeIndex).
 func IdentityBudgetRecords(scope string) (column, where string) {
+	const notJudge = " AND (interaction_type IS NULL OR interaction_type <> '" + string(GuardrailJudgeInteraction) + "')"
 	if scope == IdentityBudgetAgentType {
-		return "agent_type_id", "agent_type_id <> '' AND agent_type_source IN ('registry', 'token')"
+		return "agent_type_id", "agent_type_id <> '' AND agent_type_source IN ('registry', 'token')" + notJudge
 	}
-	return "identity_user_id", "identity_user_id IS NOT NULL AND subject_verification = 'verified'"
+	return "identity_user_id", "identity_user_id IS NOT NULL AND subject_verification = 'verified'" + notJudge
 }

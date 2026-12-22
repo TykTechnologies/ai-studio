@@ -40,7 +40,7 @@ func assertAsyncIdentity(t *testing.T, h *nativeHarness, app *models.App, userID
 	assert.Equal(t, userID, *rec.IdentityUserID)
 	assert.Equal(t, string(v), rec.SubjectVerification)
 	assert.Equal(t, "codex", rec.AgentTypeID)
-	u, at := rec.AnalyticsIdentity.BudgetIdentity()
+	u, at := rec.BudgetIdentity()
 	assert.Equal(t, budgetUser, u)
 	assert.Equal(t, budgetType, at)
 

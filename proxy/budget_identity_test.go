@@ -115,7 +115,7 @@ func TestIdentityBudget_FailoverChargedOnce(t *testing.T) {
 			continue
 		}
 		charged++
-		userID, agentType := r.AnalyticsIdentity.BudgetIdentity()
+		userID, agentType := r.BudgetIdentity()
 		assert.Equal(t, at.UserID, userID)
 		assert.Equal(t, models.AgentTypeClaudeCode, agentType)
 	}

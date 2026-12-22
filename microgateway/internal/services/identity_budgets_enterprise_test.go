@@ -101,6 +101,27 @@ func TestIdentityBudgets_Enforced(t *testing.T) {
 	require.NoError(t, check(7, "claude_code"))
 }
 
+// A guardrail's judge call counts towards the judge LLM, not towards the user
+// and agent type of the request it judged.
+func TestIdentityBudgets_JudgeCallNotCharged(t *testing.T) {
+	x := newIdentityBudgetTest(t)
+	x.syncBudgets(x.data(models.IdentityBudgetUser, "5", 1, 0, ""), x.data(models.IdentityBudgetAgentType, "codex", 1, 0, ""))
+	user := uint(5)
+	call := func(typ models.InteractionType, dollars float64) {
+		r := &models.LLMChatRecord{LLMID: 1, Cost: dollars * 10000, TimeStamp: x.now, InteractionType: typ}
+		r.IdentityUserID, r.SubjectVerification = &user, "verified"
+		r.AgentTypeID, r.AgentTypeSource = "codex", "token"
+		x.a.recordBudgetUsage(r)
+	}
+	call(models.ProxyInteraction, 0.5)
+	call(models.GuardrailJudgeInteraction, 9)
+	require.NoError(t, x.svc.CheckIdentityBudget(5, "codex"))
+	assert.InDelta(t, 9.5, x.svc.llmBudgetSpend().Spent(1, budgetPeriodConfig{}), 1e-9, "both count towards the LLM")
+	call(models.ProxyInteraction, 0.6)
+	require.Error(t, x.svc.CheckIdentityBudget(5, ""))
+	require.Error(t, x.svc.CheckIdentityBudget(0, "codex"))
+}
+
 // A budget of 0 refuses at once.
 func TestIdentityBudgets_Zero(t *testing.T) {
 	x := newIdentityBudgetTest(t)
