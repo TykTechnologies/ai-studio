@@ -1154,7 +1154,7 @@ func buildSegments(input *ScriptInput, cfg guardrails.Config) selection {
 			sel.addViewAt(pos, seg, segments.Unit{Segment: seg}, decodedJSON(text))
 		}
 	}
-	if cfg.ScansToolDefinitions() && input.Format == segments.FormatOpenAIResponses {
+	if cfg.ScansToolDefinitions() && strings.EqualFold(input.Format, segments.FormatOpenAIResponses) {
 		// The Responses extractor lists no tools; they are read from the
 		// body, and a removal is written into it.
 		units, err := segments.ResponsesToolDefinitions([]byte(input.RawInput))

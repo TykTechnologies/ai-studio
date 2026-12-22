@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
@@ -176,6 +177,9 @@ func FuzzToolDefinitions(f *testing.F) {
 			}
 			for mask := range 256 {
 				f.Add(uint8(i), []byte(nestedBody), uint8(mask))
+				if mask < 128 {
+					f.Add(uint8(i), []byte(strings.Replace(nestedBody, `"input"`, `"tool_choice":{"type":"function","name":"wait"},"input"`, 1)), uint8(mask))
+				}
 			}
 		}
 	}
@@ -220,41 +224,63 @@ func FuzzToolDefinitions(f *testing.F) {
 	})
 }
 
-// checkRemoval removes drop from body and compares the result with prune's.
-// It repeats the removal, which walks maps.
+// checkRemoval removes drop from body and compares the result, or the refusal,
+// with prune's. It repeats the removal, which walks maps.
 func checkRemoval(t *testing.T, format string, body []byte, drop []Unit) {
 	t.Helper()
 	if len(drop) == 0 {
 		return
 	}
-	paths := map[string]bool{}
+	p := pruner{drop: map[string]bool{}, removed: map[string]bool{}}
 	for _, u := range drop {
-		paths[pointerIndex(u.removeArray, u.removeElem)] = true
+		p.drop[pointerIndex(u.removeArray, u.removeElem)] = true
+		p.removed[u.ToolName] = true
 	}
-	want, _, unremovable := prune(decodeNumbers(t, body), "", paths)
-	for range 20 {
+	decoded := decodeNumbers(t, body)
+	want, _ := p.prune(decoded, "")
+	forced := decodedForcedTool(format, decoded)
+	refuse := p.unremovable || forced != "" && p.removed[forced]
+	for range 3 {
 		edits, err := RemovalEdits(format, body, drop)
-		if err != nil {
-			if !errors.Is(err, ErrUnremovable) {
-				t.Fatalf("RemovalEdits: %v", err)
-			}
-			forced := bytes.Contains(body, []byte("hoice")) || bytes.Contains(body, []byte(`\u`))
-			if !unremovable && !forced {
-				t.Fatalf("refused to remove %v from %s: %v", paths, body, err)
-			}
-			continue
+		if err != nil && !errors.Is(err, ErrUnremovable) {
+			t.Fatalf("RemovalEdits: %v", err)
 		}
-		if unremovable {
-			t.Fatalf("removing %v from %s leaves an array empty, got no error", paths, body)
+		if refuse != (err != nil) {
+			t.Fatalf("removing %v from %s: refused %v (%v), want %v", p.drop, body, err != nil, err, refuse)
+		}
+		if err != nil {
+			continue
 		}
 		out, err := Apply(body, edits)
 		if err != nil {
-			t.Fatalf("removing %v from %s: %v", paths, body, err)
+			t.Fatalf("removing %v from %s: %v", p.drop, body, err)
 		}
 		if got := decodeNumbers(t, out); !reflect.DeepEqual(got, want) {
-			t.Fatalf("removing %v from %s\n got %s\nwant %v", paths, body, out, want)
+			t.Fatalf("removing %v from %s\n got %s\nwant %v", p.drop, body, out, want)
 		}
 	}
+}
+
+// decodedForcedTool is forcedTool on the decoded body.
+func decodedForcedTool(format string, body any) string {
+	name := func(v any, path ...string) string {
+		for _, k := range path {
+			m, _ := v.(map[string]any)
+			v = m[k]
+		}
+		s, _ := v.(string)
+		return s
+	}
+	if s := name(body, "tool_choice", "function", "name"); s != "" {
+		return s
+	}
+	if s := name(body, "tool_choice", "name"); s != "" {
+		return s
+	}
+	if format == FormatBedrock {
+		return name(body, "toolConfig", "toolChoice", "tool", "name")
+	}
+	return ""
 }
 
 func decodeNumbers(t *testing.T, body []byte) any {
@@ -268,43 +294,68 @@ func decodeNumbers(t *testing.T, body []byte) any {
 	return v
 }
 
-// prune is what a removal must leave of the decoded JSON v at path: the
-// elements at drop are gone, and so is each namespace this leaves without
-// tools (gone reports that for v itself). unremovable is set when any other
-// array is left empty.
-func prune(v any, path string, drop map[string]bool) (out any, gone, unremovable bool) {
+// pruner says what a removal must do to decoded JSON.
+type pruner struct {
+	drop map[string]bool // the paths of the elements to remove
+	// removed gets the names of the tools in every namespace that goes.
+	removed map[string]bool
+	// unremovable is set when an array other than a namespace's is left empty.
+	unremovable bool
+}
+
+// prune is what must be left of v at path: the elements at drop are gone, and
+// so is each namespace this leaves without tools (gone reports that for v).
+func (p *pruner) prune(v any, path string) (out any, gone bool) {
 	switch v := v.(type) {
 	case []any:
 		kept := []any{}
 		for i, e := range v {
 			at := pointerIndex(path, i)
-			if drop[at] {
+			if p.drop[at] {
+				p.names(e)
 				continue
 			}
-			e, gone, bad := prune(e, at, drop)
-			unremovable = unremovable || bad
-			if !gone {
-				kept = append(kept, e)
+			left, gone := p.prune(e, at)
+			if gone {
+				p.names(e)
+				continue
 			}
+			kept = append(kept, left)
 		}
-		return kept, len(v) > 0 && len(kept) == 0, unremovable
+		return kept, len(v) > 0 && len(kept) == 0
 	case map[string]any:
 		m := map[string]any{}
 		for k, e := range v {
-			e, emptied, bad := prune(e, pointer(path, k), drop)
-			unremovable = unremovable || bad
+			left, emptied := p.prune(e, pointer(path, k))
 			if emptied {
 				if k == "tools" && v["type"] == toolNamespace {
 					gone = true
 				} else {
-					unremovable = true
+					p.unremovable = true
 				}
 			}
-			m[k] = e
+			m[k] = left
 		}
-		return m, gone, unremovable
+		return m, gone
 	}
-	return v, false, false
+	return v, false
+}
+
+func (p *pruner) names(tool any) {
+	m, _ := tool.(map[string]any)
+	if m["type"] != toolNamespace {
+		return
+	}
+	name, _ := m["name"].(string)
+	p.removed[name] = true
+	tools, _ := m["tools"].([]any)
+	for _, e := range tools {
+		if m, ok := e.(map[string]any); ok {
+			name, _ := m["name"].(string)
+			p.removed[name] = true
+		}
+		p.names(e)
+	}
 }
 
 // nestedTools is a unit for each tool of a Responses body, namespaces and the

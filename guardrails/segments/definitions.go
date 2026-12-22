@@ -3,6 +3,7 @@ package segments
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -135,12 +136,9 @@ func GenericResponses(body []byte) ([]Unit, error) {
 	}
 	x := newExtraction(body)
 	x.opts.ToolDefinitions = true
+	x.omit = map[*node]bool{}
 	if err := x.responsesDefinitions(root); err != nil {
 		return nil, err
-	}
-	x.omit = map[*node]bool{}
-	for _, u := range x.units {
-		x.omit[root.resolve(u.Path)] = true
 	}
 	x.generic(root)
 	x.finish()
@@ -174,6 +172,11 @@ func (x *extraction) responsesTools(tools *node, path string) {
 			x.definition(t, path, i, x.str(t.get("name")))
 		case toolNamespace:
 			x.namespace(t, path, i)
+		default:
+			continue
+		}
+		if x.omit != nil {
+			x.omit[t] = true
 		}
 	}
 }
@@ -213,118 +216,189 @@ func (x *extraction) namespace(ns *node, arrayPath string, elem int) {
 // arrays in body (format names the request format, for tool_choice). A
 // namespace left without tools goes as a whole, as OpenAI refuses an empty
 // one. It returns ErrUnremovable when a removal would leave any other array
-// empty or the request forces a removed tool.
+// empty or the request forces a removed tool, alone or in a namespace.
 func RemovalEdits(format string, body []byte, units []Unit) ([]Edit, error) {
 	root, err := parseTree(body)
 	if err != nil {
 		return nil, err
 	}
-	drop := map[string]map[int]bool{}
+	drop := &removal{}
 	removed := map[string]bool{}
 	for _, u := range units {
 		if u.removeArray == "" {
 			return nil, fmt.Errorf("%w: unit %d is not a tool definition", ErrUnremovable, u.Index)
 		}
-		if drop[u.removeArray] == nil {
-			drop[u.removeArray] = map[int]bool{}
-		}
-		drop[u.removeArray][u.removeElem] = true
+		drop.at(u.removeArray).elem(u.removeElem).gone = true
 		removed[u.ToolName] = true
 	}
+	x := &extraction{body: body}
+	if _, err := drop.settle(x, root); err != nil {
+		return nil, err
+	}
+	drop.names(x, removed)
 	if forced := forcedTool(format, root, body); forced != "" && removed[forced] {
 		return nil, fmt.Errorf("%w: tool_choice forces a removed tool", ErrUnremovable)
 	}
-	paths := make([]string, 0, len(drop))
-	for path := range drop {
-		if !root.resolve(path).is(nodeArray) {
-			return nil, fmt.Errorf("%w: %s is not an array", ErrUnremovable, maskPath(path))
-		}
-		paths = append(paths, path)
-	}
-	for _, path := range paths {
-		dropEmptied(root, path, drop, body)
-	}
-	var edits []Edit
-	for path := range drop {
-		if insideDropped(root, path, drop, body) {
-			continue // written with the outer array
-		}
-		value, _ := keptTools(root.resolve(path), path, drop, body)
-		if value == "[]" {
-			return nil, fmt.Errorf("%w: it would leave %s empty", ErrUnremovable, maskPath(path))
-		}
-		edits = append(edits, Edit{Path: path, Value: []byte(value)})
-	}
-	return edits, nil
+	return drop.edits(body, nil), nil
 }
 
-// dropEmptied adds to drop the namespace whose tools array is at path when
-// drop leaves that array empty, and then the namespace around it, outwards.
-func dropEmptied(root *node, path string, drop map[string]map[int]bool, body []byte) {
-	for len(drop[path]) == len(root.resolve(path).vals) {
-		outer, elem, ok := namespaceTools(root, path, body)
-		if !ok {
-			return
+// removal is a node of the body on the way to an element to remove, or that
+// element (gone). Only such nodes have one, so every walk below costs what
+// the removals and the changed arrays do, whatever else the body holds.
+type removal struct {
+	gone bool
+	path string // JSON Pointer
+	kids map[string]*removal
+	// node and order (kids in body order) are set by settle.
+	node  *node
+	order []*removal
+}
+
+// at is the removal for the node at path below r, the root.
+func (r *removal) at(path string) *removal {
+	for i := 0; i < len(path); {
+		end := i + 1
+		for end < len(path) && path[end] != '/' {
+			end++
 		}
-		if drop[outer] == nil {
-			drop[outer] = map[int]bool{}
+		r = r.kid(path[i+1:end], path[:end])
+		i = end
+	}
+	return r
+}
+
+func (r *removal) elem(i int) *removal {
+	return r.kid(strconv.Itoa(i), r.path)
+}
+
+func (r *removal) kid(token, path string) *removal {
+	k := r.kids[token]
+	if k == nil {
+		if r.kids == nil {
+			r.kids = map[string]*removal{}
 		}
-		drop[outer][elem] = true
-		path = outer
+		k = &removal{path: path}
+		r.kids[token] = k
+	}
+	return k
+}
+
+// settle finds the nodes of r and the removals below it, from the inside out,
+// and marks the namespaces left without tools as gone. emptied reports that n
+// is an array that loses all its elements, or a namespace that loses all its
+// tools.
+func (r *removal) settle(x *extraction, n *node) (emptied bool, err error) {
+	r.node = n
+	if r.gone || len(r.kids) == 0 {
+		return false, nil
+	}
+	gone := 0
+	for token, k := range r.kids {
+		var child *node
+		if i, ok := arrayIndex(token); ok && n.is(nodeArray) && i < len(n.vals) {
+			child = n.vals[i]
+		} else if !k.gone {
+			child = n.get(strings.ReplaceAll(strings.ReplaceAll(token, "~1", "/"), "~0", "~"))
+		}
+		if child == nil {
+			return false, fmt.Errorf("%w: %s is not an array with that element", ErrUnremovable, maskPath(r.path))
+		}
+		kidEmptied, err := k.settle(x, child)
+		if err != nil {
+			return false, err
+		}
+		switch {
+		case !kidEmptied:
+		case n.is(nodeArray) && child.is(nodeObject):
+			k.gone = true
+		case token == "tools" && x.str(n.get("type")) == toolNamespace:
+			emptied = true
+		default:
+			return false, fmt.Errorf("%w: it would leave %s empty", ErrUnremovable, maskPath(k.path))
+		}
+		if k.gone {
+			gone++
+		}
+		r.order = append(r.order, k)
+	}
+	slices.SortFunc(r.order, func(a, b *removal) int { return a.node.start - b.node.start })
+	return emptied || n.is(nodeArray) && gone == len(n.vals), nil
+}
+
+// names adds the names of the namespaces that are gone, and of every tool in
+// them, to removed.
+func (r *removal) names(x *extraction, removed map[string]bool) {
+	if r.gone {
+		namespaceNames(x, r.node, removed)
+		return
+	}
+	for _, k := range r.order {
+		k.names(x, removed)
 	}
 }
 
-// insideDropped reports whether the array at path lies in a namespace, at any
-// depth, of another array drop changes.
-func insideDropped(root *node, path string, drop map[string]map[int]bool, body []byte) bool {
-	for {
-		outer, _, ok := namespaceTools(root, path, body)
-		if !ok {
-			return false
-		}
-		if drop[outer] != nil {
-			return true
-		}
-		path = outer
+func namespaceNames(x *extraction, tool *node, removed map[string]bool) {
+	if x.str(tool.get("type")) != toolNamespace {
+		return
+	}
+	removed[x.str(tool.get("name"))] = true
+	for _, t := range tool.get("tools").elems() {
+		removed[x.str(t.get("name"))] = true
+		namespaceNames(x, t, removed)
 	}
 }
 
-// keptTools is the array arr at path without the elements drop names, in it
-// and in the namespaces it keeps, at any depth. changed is false when drop
-// names none.
-func keptTools(arr *node, path string, drop map[string]map[int]bool, body []byte) (value string, changed bool) {
-	var kept []string
-	for i, v := range arr.vals {
-		if drop[path][i] {
-			changed = true
+// edits appends one edit for each outermost array that loses an element.
+func (r *removal) edits(body []byte, edits []Edit) []Edit {
+	if r.losesElement() {
+		var b strings.Builder
+		r.write(&b, body)
+		return append(edits, Edit{Path: r.path, Value: []byte(b.String())})
+	}
+	for _, k := range r.order {
+		edits = k.edits(body, edits)
+	}
+	return edits
+}
+
+func (r *removal) losesElement() bool {
+	return slices.ContainsFunc(r.order, func(k *removal) bool { return k.gone })
+}
+
+// write writes the node of r without what is gone, everything else as in body.
+func (r *removal) write(b *strings.Builder, body []byte) {
+	kids := r.order
+	if !r.losesElement() {
+		at := r.node.start
+		for _, k := range kids {
+			b.Write(body[at:k.node.start])
+			k.write(b, body)
+			at = k.node.end
+		}
+		b.Write(body[at:r.node.end])
+		return
+	}
+	b.WriteByte('[')
+	first := true
+	for _, v := range r.node.vals {
+		var k *removal
+		if len(kids) > 0 && kids[0].node == v {
+			k, kids = kids[0], kids[1:]
+		}
+		if k != nil && k.gone {
 			continue
 		}
-		text := string(body[v.start:v.end])
-		if tools := v.get("tools"); tools.is(nodeArray) {
-			inner, innerChanged := keptTools(tools, pointer(pointerIndex(path, i), "tools"), drop, body)
-			if innerChanged {
-				changed = true
-				text = string(body[v.start:tools.start]) + inner + string(body[tools.end:v.end])
-			}
+		if !first {
+			b.WriteByte(',')
 		}
-		kept = append(kept, text)
+		first = false
+		if k != nil {
+			k.write(b, body)
+		} else {
+			b.Write(body[v.start:v.end])
+		}
 	}
-	return "[" + strings.Join(kept, ",") + "]", changed
-}
-
-// namespaceTools reports whether path is the tools array of a namespace, and
-// where that namespace is: element elem of the array at outer.
-func namespaceTools(root *node, path string, body []byte) (outer string, elem int, ok bool) {
-	entry, found := strings.CutSuffix(path, "/tools")
-	if !found || entry == "" {
-		return "", 0, false
-	}
-	if typ, _ := root.resolve(entry).get("type").text(body); typ != toolNamespace {
-		return "", 0, false
-	}
-	i := strings.LastIndexByte(entry, '/')
-	elem, err := strconv.Atoi(entry[i+1:])
-	return entry[:i], elem, err == nil
+	b.WriteByte(']')
 }
 
 // forcedTool is the tool a request forces the model to call, if any:

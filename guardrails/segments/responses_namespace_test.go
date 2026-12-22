@@ -3,10 +3,14 @@ package segments
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"math"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // inBothPlaces calls f with body builders that offer the tools array at the
@@ -172,4 +176,122 @@ func TestResponsesNestedNamespaceRemoval(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A forced tool is found in a namespace that goes, whether the namespace was
+// removed itself, lost its last tool or is in another namespace.
+func TestResponsesNamespaceRemovalForcedTool(t *testing.T) {
+	tools := `[` + nsTool("a", `[`+nsEvil+`,`+nsTool("b", `[`+nsWait+`]`)+`]`) + `,` + nsTool("c", `[`+nsExec+`]`) + `,` + nsPlain + `]`
+	inBothPlaces(t, func(t *testing.T, body func(string) string) {
+		for name, tc := range map[string]struct {
+			forced string
+			drop   []string
+			refuse bool
+		}{
+			"in the removed namespace":       {"evil", []string{"a"}, true},
+			"in a namespace inside it":       {"wait", []string{"a"}, true},
+			"in the removed inner namespace": {"wait", []string{"b"}, true},
+			"in an emptied namespace":        {"exec", []string{"exec"}, true},
+			"the emptied namespace itself":   {"c", []string{"exec"}, true},
+			"in a namespace that is kept":    {"exec", []string{"a"}, false},
+			"beside the removed namespace":   {"plain", []string{"a"}, false},
+			"in a namespace that is changed": {"wait", []string{"evil"}, false},
+		} {
+			src := []byte(strings.Replace(body(tools), `"tool_choice":"auto"`, `"tool_choice":{"type":"function","name":"`+tc.forced+`"}`, 1))
+			units, err := ResponsesToolDefinitions(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := RemovalEdits(FormatOpenAIResponses, src, definitionUnits(units, tc.drop...)); errors.Is(err, ErrUnremovable) != tc.refuse || err != nil && !tc.refuse {
+				t.Errorf("%s: err = %v, want a refusal: %v", name, err, tc.refuse)
+			}
+		}
+	})
+}
+
+// nestedRemoval is a body with one tool to remove beside a chain of tools
+// arrays, and the unit to remove. With deep, that unit is at the chain's end.
+func nestedRemoval(depth, padding int, deep bool) ([]byte, []Unit) {
+	open := `{"type":"namespace","name":"n","tools":[`
+	body := `{"input":"hi","tools":[` + nsEvil + `,` + strings.Repeat(open, depth) + nsEvil + `,{"type":"function","name":"p","description":"` + strings.Repeat("x", padding) + `"}` + strings.Repeat(`]}`, depth) + `]}`
+	if deep {
+		return []byte(body), []Unit{{removeArray: "/tools/1/tools" + strings.Repeat("/0/tools", depth-1)}}
+	}
+	return []byte(body), []Unit{{removeArray: "/tools"}}
+}
+
+// The cost of a removal follows the size of the body, not that times its
+// nesting depth.
+func TestRemovalEditsCost(t *testing.T) {
+	for _, deep := range []bool{false, true} {
+		body, drop := nestedRemoval(3000, 100_000, deep)
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		edits, err := RemovalEdits(FormatOpenAIResponses, body, drop)
+		runtime.ReadMemStats(&after)
+		if err != nil || len(edits) != 1 {
+			t.Fatalf("%d edits, %v", len(edits), err)
+		}
+		if n, limit := after.TotalAlloc-before.TotalAlloc, uint64(40*len(body)); n > limit {
+			t.Errorf("deep %v: %d bytes allocated for a body of %d, limit %d", deep, n, len(body), limit)
+		}
+	}
+}
+
+func BenchmarkRemovalEdits(b *testing.B) {
+	for _, deep := range []bool{false, true} {
+		for _, depth := range []int{1, 1000, 3000} {
+			body, drop := nestedRemoval(depth, 100_000, deep)
+			b.Run(fmt.Sprintf("deep=%v/depth=%d", deep, depth), func(b *testing.B) {
+				b.ReportAllocs()
+				b.SetBytes(int64(len(body)))
+				for b.Loop() {
+					if _, err := RemovalEdits(FormatOpenAIResponses, body, drop); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+		}
+	}
+}
+
+// Neither reading nor removing looks a tool up from the root again, which
+// would cost the number of tools times that of the request's keys. Lookups
+// allocate nothing, so the bound is relative: a few times parsing the body.
+func TestToolLookupsAreNotRepeated(t *testing.T) {
+	const n = 20000
+	var keys, tools strings.Builder
+	for i := range n {
+		fmt.Fprintf(&keys, `"k%d":0,`, i)
+		fmt.Fprintf(&tools, `{"type":"namespace","name":"n%d","tools":[%s,%s]},`, i, nsEvil, nsPlain)
+	}
+	body := []byte(`{` + keys.String() + `"tools":[` + tools.String() + nsPlain + `]}`)
+	units, err := GenericResponses(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evil := definitionUnits(units, "evil")
+	timed := func(f func() error) time.Duration {
+		start := time.Now()
+		if err := f(); err != nil {
+			t.Fatal(err)
+		}
+		return time.Since(start)
+	}
+	for name, f := range map[string]func() error{
+		"GenericResponses": func() error { _, err := GenericResponses(body); return err },
+		"RemovalEdits":     func() error { _, err := RemovalEdits(FormatOpenAIResponses, body, evil); return err },
+	} {
+		best := math.Inf(1)
+		for range 5 { // the best of a few, as the machine may be busy
+			parse := timed(func() error { _, err := parseTree(body); return err })
+			if best = min(best, float64(timed(f))/float64(parse)); best < 12 {
+				break
+			}
+		}
+		t.Logf("%s: %.1f times parsing", name, best)
+		if best >= 12 {
+			t.Errorf("%s takes %.0f times as long as parsing the body", name, best)
+		}
+	}
 }
