@@ -53,6 +53,14 @@ type AuditRecord struct {
 	// cookie) or "api_key" (user API key); empty for unauthenticated
 	// requests such as failed logins.
 	AuthMethod string `gorm:"size:16;index:idx_audit_auth_method" json:"auth_method,omitempty"`
+	// ActorType is what the actor is: AuditActorUser,
+	// AuditActorServiceAccount or AuditActorAgent; empty where no actor is
+	// known (failed logins, system records) and on rows from before it.
+	ActorType string `gorm:"size:16" json:"actor_type,omitempty"`
+	// OnBehalfOf is the subject an agent acted for, by the id its identity
+	// provider gave it. Never a token or a claim set. Both columns are
+	// indexed outside AutoMigrate (ConcurrentIndexes).
+	OnBehalfOf string `gorm:"size:255" json:"on_behalf_of,omitempty"`
 
 	// What happened
 	Action string `gorm:"size:128;index:idx_audit_action" json:"action"`
@@ -79,6 +87,24 @@ type AuditRecord struct {
 	DurationMs int64  `json:"duration_ms"`
 }
 
+// Actor types of an audit record (AuditRecord.ActorType).
+const (
+	AuditActorUser           = "user"
+	AuditActorServiceAccount = "service_account"
+	AuditActorAgent          = "agent"
+)
+
+// AuditActorType is the user's actor type in an audit record.
+func (u *User) AuditActorType() string {
+	switch {
+	case u == nil:
+		return ""
+	case u.IsServiceAccount():
+		return AuditActorServiceAccount
+	}
+	return AuditActorUser
+}
+
 // TableName matches the Tyk Dashboard audit collection name.
 func (AuditRecord) TableName() string {
 	return "audit_records"
@@ -102,3 +128,7 @@ func (rs AuditRecords) CreateBatch(db *gorm.DB, batchSize int) error {
 	}
 	return db.CreateInBatches(rs, batchSize).Error
 }
+
+// BoundAuditText is s as valid text without NUL bytes, cut to n bytes, for a
+// column of an audit record.
+func BoundAuditText(s string, n int) string { return clampString(s, n) }

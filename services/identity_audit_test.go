@@ -1,0 +1,280 @@
+package services_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
+	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/audit"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
+)
+
+func (r *tokenUserAudit) take() []*models.AuditRecord {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := r.recs
+	r.recs = nil
+	return out
+}
+
+func identityAuditService(t *testing.T) (*services.Service, *tokenUserAudit) {
+	t.Helper()
+	svc := services.NewService(apitest.SetupTestDB(t))
+	trail := &tokenUserAudit{}
+	svc.SetAuditService(trail)
+	return svc, trail
+}
+
+func diffOf(t *testing.T, rec *models.AuditRecord) map[string]map[string]any {
+	t.Helper()
+	out := map[string]map[string]any{}
+	require.NoError(t, json.Unmarshal([]byte(rec.Diff), &out))
+	return out
+}
+
+// TAS-119 (znqr.18): each change of an agent's status is one record, with
+// who changed it and which agent; a call that changes nothing is none.
+func TestAgentStatusAudit(t *testing.T) {
+	svc, trail := identityAuditService(t)
+	owner := newTokenUser(t, svc, "owner@example.com")
+	robot := newTokenUser(t, svc, "robot@example.com")
+	require.NoError(t, svc.DB.Model(robot).Update("account_type", models.AccountTypeService).Error)
+	agent, err := svc.CreateApp("coder", "", owner.ID, nil, nil, nil, nil, nil, nil, services.WithAgent(services.AgentSpec{}))
+	require.NoError(t, err)
+	trail.take()
+
+	for _, step := range []struct {
+		status    string
+		by        *models.User
+		actorType string
+		old       string
+		action    string // empty: nothing changed
+	}{
+		{models.AgentStatusActive, owner, "", "", ""},
+		{models.AgentStatusSuspended, owner, models.AuditActorUser, "active", "Agent suspended"},
+		{models.AgentStatusSuspended, owner, "", "", ""},
+		{models.AgentStatusActive, robot, models.AuditActorServiceAccount, "suspended", "Agent reactivated"},
+		{models.AgentStatusRevoked, owner, models.AuditActorUser, "active", "Agent revoked"},
+		{models.AgentStatusRevoked, owner, "", "", ""},
+	} {
+		_, err := svc.SetAgentStatus(agent.ID, step.status, step.by.ID)
+		require.NoError(t, err)
+		recs := trail.take()
+		if step.action == "" {
+			assert.Empty(t, recs, "%s changed nothing", step.status)
+			continue
+		}
+		require.Len(t, recs, 1)
+		rec := recs[0]
+		assert.Equal(t, step.action, rec.Action)
+		assert.Equal(t, step.by.ID, rec.UserID)
+		assert.Equal(t, step.by.Email, rec.UserEmail)
+		assert.Equal(t, step.actorType, rec.ActorType)
+		assert.Equal(t, "agent", rec.ResourceType)
+		assert.Equal(t, strconv.FormatUint(uint64(agent.ID), 10), rec.ResourceID)
+		assert.Equal(t, "coder", rec.ResourceName)
+		assert.NotEmpty(t, rec.RequestID)
+		assert.Equal(t, map[string]map[string]any{"agent_status": {"old": step.old, "new": step.status}}, diffOf(t, rec))
+	}
+	_, err = svc.SetAgentStatus(agent.ID, models.AgentStatusActive, owner.ID)
+	require.ErrorIs(t, err, models.ErrAgentRevoked)
+	assert.Empty(t, trail.take(), "a refused change is not a change")
+}
+
+// An agent member's status follows its membership, where the user is not
+// known: no actor (never "system"), how the change came, and the request's
+// audit id. An agent switched off while it waits for approval was never on.
+func TestAgentStatusAudit_ThroughMembership(t *testing.T) {
+	svc, trail := identityAuditService(t)
+	owner := newTokenUser(t, svc, "owner@example.com")
+	p := &models.Project{Name: "Fleet", BudgetCode: "FLT-18", Status: models.ProjectStatusActive}
+	require.NoError(t, svc.DB.Create(p).Error)
+	ctx := audit.WithRequestID(context.Background(), "req-18")
+	member := func(name string) uint {
+		app, err := svc.CreateMemberApp(ctx, projects.MemberAppSpec{ProjectID: p.ID, OwnerID: owner.ID, Name: name, Agent: &projects.MemberAgent{AgentType: "coding"}})
+		require.NoError(t, err)
+		return app.ID
+	}
+	id := member("bot")
+	trail.take()
+
+	require.NoError(t, svc.SetMemberAppActive(ctx, id, false, models.CredentialSuspendedMembership))
+	require.NoError(t, svc.SetMemberAppActive(ctx, id, false, models.CredentialSuspendedMembership))
+	require.NoError(t, svc.SetMemberAppActive(ctx, id, true, ""))
+	require.NoError(t, svc.RevokeMemberAgent(ctx, id))
+	recs := trail.take()
+	require.Len(t, recs, 3)
+	for i, action := range []string{"Agent suspended", "Agent reactivated", "Agent revoked"} {
+		rec := recs[i]
+		assert.Equal(t, action, rec.Action)
+		assert.Zero(t, rec.UserID)
+		assert.Empty(t, rec.UserEmail+rec.UserName+rec.ActorType, "no actor is claimed")
+		assert.Equal(t, "req-18", rec.RequestID)
+		assert.Equal(t, strconv.FormatUint(uint64(id), 10), rec.ResourceID)
+		d := diffOf(t, rec)
+		assert.Equal(t, "project membership", d["changed_through"]["new"])
+		assert.EqualValues(t, p.ID, d["project_id"]["new"])
+	}
+
+	pending := member("pending bot")
+	trail.take()
+	require.NoError(t, svc.SetMemberAppActive(ctx, pending, false, models.CredentialSuspendedPendingApproval))
+	assert.Empty(t, trail.take())
+}
+
+// Two callers suspending an agent at once make one change and one record.
+func TestAgentStatusAudit_ConcurrentCallersRecordOnce(t *testing.T) {
+	svc, trail := identityAuditService(t)
+	owner := newTokenUser(t, svc, "owner@example.com")
+	agent, err := svc.CreateApp("coder", "", owner.ID, nil, nil, nil, nil, nil, nil, services.WithAgent(services.AgentSpec{}))
+	require.NoError(t, err)
+	trail.take()
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _ = svc.SetAgentStatus(agent.ID, models.AgentStatusSuspended, owner.ID)
+		}()
+	}
+	wg.Wait()
+	assert.Len(t, trail.take(), 1)
+}
+
+// A refused request is recorded with its actor, its subject and the
+// resource, named from this database, and nothing secret.
+func TestRecordIdentityDenial(t *testing.T) {
+	svc, trail := identityAuditService(t)
+	owner := newTokenUser(t, svc, "owner@example.com")
+	agent, err := svc.CreateApp("coder", "", owner.ID, nil, nil, nil, nil, nil, nil, services.WithAgent(services.AgentSpec{}))
+	require.NoError(t, err)
+	plain, err := svc.CreateApp("plain", "", owner.ID, nil, nil, nil, nil, nil, nil)
+	require.NoError(t, err)
+	llm := &models.LLM{Name: "Claude", Vendor: models.ANTHROPIC, Active: true}
+	require.NoError(t, svc.DB.Create(llm).Error)
+	trail.take()
+
+	base := identityaudit.Denial{Code: authidentity.ErrInsufficientIdentityAssurance, Detail: `assurance "key" is below the minimum "jwt"`,
+		AppID: agent.ID, AgentID: agent.ID, SubjectID: "00u-alice", SubjectIssuer: "https://idp.example",
+		ResourceType: "llm", ResourceID: llm.ID, RequestID: "tyai_1", Suppressed: 41}
+	record := func(edge *services.IdentityDenialEdge, mod func(*identityaudit.Denial)) *models.AuditRecord {
+		t.Helper()
+		d := base
+		mod(&d)
+		require.NoError(t, svc.RecordIdentityDenial(context.Background(), d, edge))
+		recs := trail.take()
+		require.Len(t, recs, 1)
+		return recs[0]
+	}
+
+	rec := record(nil, func(*identityaudit.Denial) {})
+	assert.Equal(t, "Identity assurance denied", rec.Action)
+	assert.Equal(t, 403, rec.Status)
+	assert.Equal(t, models.AuditActorAgent, rec.ActorType)
+	assert.Equal(t, "coder", rec.UserName)
+	assert.Equal(t, "00u-alice", rec.OnBehalfOf)
+	assert.Equal(t, []string{"llm", strconv.FormatUint(uint64(llm.ID), 10), "Claude"}, []string{rec.ResourceType, rec.ResourceID, rec.ResourceName})
+	assert.Equal(t, "tyai_1", rec.RequestID)
+	assert.Equal(t, `insufficient_identity_assurance: assurance "key" is below the minimum "jwt"`, rec.Error)
+	d := diffOf(t, rec)
+	assert.EqualValues(t, 41, d["suppressed_since_last_record"]["new"])
+	assert.Equal(t, "https://idp.example", d["on_behalf_of_issuer"]["new"])
+	assert.NotContains(t, d, "edge_id")
+
+	rec = record(&services.IdentityDenialEdge{EdgeID: "edge-1", Namespace: "eu"}, func(d *identityaudit.Denial) {
+		d.Code, d.ResourceType, d.ResourceID = authidentity.ErrDelegationDepthExceeded, "", 0
+	})
+	assert.Equal(t, "Delegation depth denied", rec.Action)
+	assert.Equal(t, []string{"agent", "coder"}, []string{rec.ResourceType, rec.ResourceName}, "no resource: the agent itself")
+	assert.Equal(t, "edge-1", diffOf(t, rec)["edge_id"]["new"])
+	assert.Equal(t, "eu", diffOf(t, rec)["edge_namespace"]["new"])
+
+	// A person's own key, a shared App key and an actor that is no agent here.
+	rec = record(nil, func(d *identityaudit.Denial) {
+		d.AppID, d.AgentID, d.UserID, d.SubjectID = plain.ID, 0, owner.ID, strconv.Itoa(int(owner.ID))
+	})
+	assert.Equal(t, []string{models.AuditActorUser, "owner@example.com", ""}, []string{rec.ActorType, rec.UserEmail, rec.OnBehalfOf})
+	rec = record(nil, func(d *identityaudit.Denial) { d.AppID, d.AgentID, d.SubjectID = plain.ID, 0, "" })
+	assert.Empty(t, rec.ActorType+rec.UserEmail+rec.UserName+rec.OnBehalfOf)
+	assert.Equal(t, "plain", diffOf(t, rec)["app"]["new"])
+	rec = record(nil, func(d *identityaudit.Denial) { d.AppID, d.AgentID, d.ActorID = plain.ID, 0, "other-bot" })
+	assert.Equal(t, []string{models.AuditActorAgent, "other-bot", "00u-alice"}, []string{rec.ActorType, rec.UserName, rec.OnBehalfOf})
+
+	// Values from a gateway are bounded to their columns.
+	rec = record(nil, func(d *identityaudit.Denial) {
+		d.SubjectID, d.RequestID, d.Detail = strings.Repeat("s", 4000), strings.Repeat("r", 4000), "bad\x00"+strings.Repeat("d", 4000)
+	})
+	assert.LessOrEqual(t, len(rec.OnBehalfOf), 255)
+	assert.LessOrEqual(t, len(rec.RequestID), 64)
+	assert.LessOrEqual(t, len(rec.Error), 1024)
+	assert.NotContains(t, rec.Error, "\x00")
+}
+
+// An edge can put in the trail only refusals of Apps on resources it
+// serves: they must exist, and be global or in its namespace.
+func TestRecordIdentityDenial_EdgeReportsAreChecked(t *testing.T) {
+	svc, trail := identityAuditService(t)
+	owner := newTokenUser(t, svc, "owner@example.com")
+	agent, err := svc.CreateApp("coder", "", owner.ID, nil, nil, nil, nil, nil, nil, services.WithAgent(services.AgentSpec{}))
+	require.NoError(t, err)
+	us := &models.App{Name: "us", UserID: owner.ID, Namespace: "us"}
+	require.NoError(t, svc.DB.Create(us).Error)
+	llm := &models.LLM{Name: "Claude", Vendor: models.ANTHROPIC, Active: true, Namespace: "eu"}
+	require.NoError(t, svc.DB.Create(llm).Error)
+	trail.take()
+	ok := identityaudit.Denial{Code: authidentity.ErrInsufficientIdentityAssurance, AppID: agent.ID, AgentID: agent.ID, ResourceType: "llm", ResourceID: llm.ID}
+	eu := &services.IdentityDenialEdge{EdgeID: "e", Namespace: "eu"}
+
+	for name, tc := range map[string]struct {
+		edge *services.IdentityDenialEdge
+		mod  func(*identityaudit.Denial)
+	}{
+		"unknown App":                  {eu, func(d *identityaudit.Denial) { d.AppID = 9999 }},
+		"another namespace's App":      {eu, func(d *identityaudit.Denial) { d.AppID = us.ID }},
+		"unknown agent":                {eu, func(d *identityaudit.Denial) { d.AgentID = 9999 }},
+		"an agent that is not one":     {&services.IdentityDenialEdge{Namespace: "us"}, func(d *identityaudit.Denial) { d.AgentID = us.ID }},
+		"unknown resource":             {eu, func(d *identityaudit.Denial) { d.ResourceID = 9999 }},
+		"unknown kind of resource":     {eu, func(d *identityaudit.Denial) { d.ResourceType = "users" }},
+		"another namespace's resource": {&services.IdentityDenialEdge{Namespace: "us"}, func(*identityaudit.Denial) {}},
+		"a code that is not audited":   {eu, func(d *identityaudit.Denial) { d.Code = authidentity.ErrSubjectRequired }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := ok
+			tc.mod(&d)
+			assert.ErrorIs(t, svc.RecordIdentityDenial(context.Background(), d, tc.edge), services.ErrIdentityDenialRefused)
+			assert.Empty(t, trail.take())
+		})
+	}
+	require.NoError(t, svc.RecordIdentityDenial(context.Background(), ok, eu))
+	assert.Len(t, trail.take(), 1)
+}
+
+type failingAudit struct{ audit.Service }
+
+func (failingAudit) Record(context.Context, *models.AuditRecord) error {
+	return errors.New("queue full")
+}
+
+// A failed audit write does not fail the status change.
+func TestAgentStatusAudit_FailedWriteIsNotFatal(t *testing.T) {
+	svc, _ := identityAuditService(t)
+	owner := newTokenUser(t, svc, "owner@example.com")
+	agent, err := svc.CreateApp("coder", "", owner.ID, nil, nil, nil, nil, nil, nil, services.WithAgent(services.AgentSpec{}))
+	require.NoError(t, err)
+	svc.SetAuditService(failingAudit{})
+	got, err := svc.SetAgentStatus(agent.ID, models.AgentStatusSuspended, owner.ID)
+	require.NoError(t, err)
+	assert.Equal(t, models.AgentStatusSuspended, got.AgentStatus)
+}

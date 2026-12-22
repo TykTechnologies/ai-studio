@@ -45,7 +45,17 @@ var ConcurrentIndexes = []ConcurrentIndex{
 	// contract section 9); only rows that have one.
 	{Name: ChatRecordAgentIndex, On: "ON llm_chat_records (agent_id, time_stamp) WHERE agent_id IS NOT NULL"},
 	{Name: ChatRecordIdentityUserIndex, On: "ON llm_chat_records (identity_user_id, time_stamp) WHERE identity_user_id IS NOT NULL"},
+	// The audit trail by kind of actor and by subject (TAS-119).
+	{Name: AuditActorTypeIndex, On: "ON audit_records (actor_type, timestamp)"},
+	{Name: AuditOnBehalfOfIndex, On: "ON audit_records (on_behalf_of, timestamp)"},
 }
+
+// AuditActorTypeIndex and AuditOnBehalfOfIndex index the actor_type and
+// on_behalf_of columns of audit_records (AuditRecord).
+const (
+	AuditActorTypeIndex  = "idx_audit_actor_type_time"
+	AuditOnBehalfOfIndex = "idx_audit_on_behalf_of_time"
+)
 
 // ChatRecordAgentIndex and ChatRecordIdentityUserIndex index the agent_id
 // and identity_user_id columns of llm_chat_records (AnalyticsIdentity).

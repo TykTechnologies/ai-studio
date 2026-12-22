@@ -463,9 +463,11 @@ TABLE audit_records
   constraint audit_records_pkey PRIMARY KEY (id)
   index CREATE UNIQUE INDEX audit_records_pkey ON audit_records USING btree (id)
   index CREATE INDEX idx_audit_action ON audit_records USING btree (action)
+  index CREATE INDEX idx_audit_actor_type_time ON audit_records USING btree (actor_type, "timestamp")
   index CREATE INDEX idx_audit_auth_method ON audit_records USING btree (auth_method)
   index CREATE INDEX idx_audit_ip ON audit_records USING btree (ip)
   index CREATE INDEX idx_audit_method ON audit_records USING btree (method)
+  index CREATE INDEX idx_audit_on_behalf_of_time ON audit_records USING btree (on_behalf_of, "timestamp")
   index CREATE INDEX idx_audit_req_id ON audit_records USING btree (request_id)
   index CREATE INDEX idx_audit_resource ON audit_records USING btree (resource_type, resource_id)
   index CREATE INDEX idx_audit_route ON audit_records USING btree (route)
@@ -482,6 +484,8 @@ TABLE audit_records
   column user_name character varying(varchar) nullable=YES len=255
   column user_agent character varying(varchar) nullable=YES len=512
   column auth_method character varying(varchar) nullable=YES len=16
+  column actor_type character varying(varchar) nullable=YES len=16
+  column on_behalf_of character varying(varchar) nullable=YES len=255
   column action character varying(varchar) nullable=YES len=128
   column method character varying(varchar) nullable=YES len=16
   column url character varying(varchar) nullable=YES len=2048

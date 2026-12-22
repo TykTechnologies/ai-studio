@@ -22,6 +22,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/providers"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/server"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
+	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/filterscript"
@@ -168,6 +169,9 @@ func main() {
 
 	// Initialize hub-spoke service container based on gateway mode
 	var serviceContainer *services.ServiceContainer
+	// identityDenials reports identity refusals to the control plane; nil
+	// off an edge.
+	var identityDenials *identityaudit.Reporter
 	var hubSpokeContainer *services.HubSpokeServiceContainer
 	var edgeReloadHandler *services.EdgeReloadHandler // For setting gateway reloader after server creation
 	// gatewayReloader refreshes the AI Gateway's in-memory LLMs; set once the
@@ -195,6 +199,8 @@ func main() {
 			// the event bus plugins see: the request carries the token
 			// (TAS-84 znqr.27).
 			serviceContainer.UserProvision = edgeClient.RequestUserProvision
+			identityDenials = identityaudit.NewReporter(identityaudit.Interval, edgeClient.SendIdentityDenial)
+			serviceContainer.IdentityDenied = identityDenials.Report
 		}
 		wirePluginLicensing(serviceContainer.PluginManager, licensingService)
 		
@@ -594,7 +600,12 @@ func main() {
 		steps.stopControlServer = controlServer.Stop
 	}
 	if edgeClient != nil {
-		steps.stopEdgeClient = func() { edgeClient.Stop() }
+		steps.stopEdgeClient = func() {
+			if identityDenials != nil {
+				identityDenials.Close()
+			}
+			edgeClient.Stop()
+		}
 	}
 	if hubSpokeContainer != nil {
 		steps.stopHubSpoke = hubSpokeContainer.StopHubSpokeServices

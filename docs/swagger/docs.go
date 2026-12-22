@@ -5886,6 +5886,18 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
+                        "description": "Kind of actor: user, service_account or agent",
+                        "name": "actor_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Exact subject an agent acted for",
+                        "name": "on_behalf_of",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
                         "description": "Free text over action, URL, user, resource name, IP, request ID",
                         "name": "search",
                         "in": "query"
@@ -49691,6 +49703,10 @@ const docTemplate = `{
                     "description": "What happened",
                     "type": "string"
                 },
+                "actor_type": {
+                    "description": "ActorType is what the actor is: AuditActorUser,\nAuditActorServiceAccount or AuditActorAgent; empty where no actor is\nknown (failed logins, system records) and on rows from before it.",
+                    "type": "string"
+                },
                 "auth_method": {
                     "description": "AuthMethod is how the actor authenticated: \"session\" (browser\ncookie) or \"api_key\" (user API key); empty for unauthenticated\nrequests such as failed logins.",
                     "type": "string"
@@ -49713,6 +49729,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "method": {
+                    "type": "string"
+                },
+                "on_behalf_of": {
+                    "description": "OnBehalfOf is the subject an agent acted for, by the id its identity\nprovider gave it. Never a token or a claim set. Both columns are\nindexed outside AutoMigrate (ConcurrentIndexes).",
                     "type": "string"
                 },
                 "req_id": {

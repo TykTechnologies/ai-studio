@@ -4,6 +4,8 @@ import (
 	"net/http"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
+	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 	"github.com/rs/zerolog/log"
 )
 
@@ -39,11 +41,30 @@ func (cv *CredentialValidator) enforceIdentityRequirements(w http.ResponseWriter
 				ev = ev.Uint("app_id", id.AppID)
 			}
 			ev.Msg("identity requirements refused the request")
+			cv.reportIdentityDenial(r, id, ie)
 			respondIdentityError(w, r, ie)
 			return true
 		}
 	}
 	return false
+}
+
+// reportIdentityDenial tells AuthHooks.IdentityDenied of a refusal the audit
+// trail records (identityaudit.Audited). A path that names no resource this
+// gateway has is reported without one: the caller chose it.
+func (cv *CredentialValidator) reportIdentityDenial(r *http.Request, id *AuthIdentity, ie *authidentity.Error) {
+	if cv.authHooks == nil || cv.authHooks.IdentityDenied == nil || !identityaudit.Audited(ie.Code) {
+		return
+	}
+	d := identityaudit.New(ie)
+	d.RequestID = requestid.FromContext(r.Context())
+	if id != nil {
+		d.SetIdentity(&id.IdentityContext)
+	}
+	if t, ok := cv.authTarget(r); ok {
+		d.ResourceType, d.ResourceID = t.Kind, t.ID
+	}
+	cv.authHooks.IdentityDenied(d)
 }
 
 // targetRequirements are the identity requirements of the LLM or datasource

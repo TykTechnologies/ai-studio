@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -105,9 +106,11 @@ func (s *Service) SetAgentStatus(appID uint, status string, userID uint) (*model
 	}
 	// The status goes first (fail closed: if the key switch fails, the
 	// token client is already refused).
-	if err := models.SetAgentStatus(s.DB, appID, status); err != nil {
+	previous, err := models.ChangeAgentStatus(s.DB, appID, status)
+	if err != nil {
 		return nil, err
 	}
+	s.auditAgentStatus(context.Background(), appID, previous, status, userID, false)
 	app, err := s.GetAppByID(appID)
 	if err != nil {
 		return nil, err

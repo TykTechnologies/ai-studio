@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import { MemoryRouter } from "react-router-dom";
@@ -189,6 +189,38 @@ describe("AuditTrail", () => {
       const last = calls[calls.length - 1];
       expect(last[1].params).toEqual(
         expect.objectContaining({ user: "admin", search: "llms", page: 1 })
+      );
+    });
+  });
+
+  it("shows and filters by the kind of actor and the subject", async () => {
+    mockApi();
+    const base = { ...records[0], user: "", user_id: 0, method: "SYSTEM" };
+    const rows = [
+      { ...base, id: 3, action: "Identity assurance denied", user_name: "coder bot", actor_type: "agent", on_behalf_of: "00u-alice" },
+      { ...base, id: 4, action: "Agent suspended" },
+      { ...base, id: 5, action: "Login", method: "POST" },
+    ];
+    const impl = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((url) =>
+      url === "/audit/records" ? Promise.resolve({ data: { records: rows, total: 3 } }) : impl(url)
+    );
+    renderPage();
+
+    const denied = within(await screen.findByTestId("audit-row-3"));
+    expect(denied.getByText("coder bot")).toBeInTheDocument();
+    expect(denied.getByText("Agent")).toBeInTheDocument();
+    expect(denied.getByText("on behalf of 00u-alice")).toBeInTheDocument();
+    expect(within(screen.getByTestId("audit-row-4")).getByText("not recorded")).toBeInTheDocument();
+    expect(within(screen.getByTestId("audit-row-5")).getByText("anonymous")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByTestId("audit-filter-actor-type"), { target: { value: "agent" } });
+    fireEvent.change(screen.getByLabelText("On behalf of"), { target: { value: "00u-alice" } });
+    fireEvent.click(screen.getByRole("button", { name: "Apply filters" }));
+    await waitFor(() => {
+      const calls = apiClient.get.mock.calls.filter((c) => c[0] === "/audit/records");
+      expect(calls[calls.length - 1][1].params).toEqual(
+        expect.objectContaining({ actor_type: "agent", on_behalf_of: "00u-alice" })
       );
     });
   });

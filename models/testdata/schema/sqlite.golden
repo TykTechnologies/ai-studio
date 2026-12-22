@@ -447,6 +447,8 @@ TABLE audit_records
   column `user_name` text
   column `user_agent` text
   column `auth_method` text
+  column `actor_type` text
+  column `on_behalf_of` text
   column `action` text
   column `method` text
   column `url` text
@@ -471,6 +473,8 @@ TABLE audit_records
   index CREATE INDEX `idx_audit_ts` ON `audit_records`(`timestamp`)
   index CREATE INDEX `idx_audit_user_email` ON `audit_records`(`user_email`)
   index CREATE INDEX `idx_audit_user_id` ON `audit_records`(`user_id`)
+  index CREATE INDEX idx_audit_actor_type_time ON audit_records (actor_type, timestamp)
+  index CREATE INDEX idx_audit_on_behalf_of_time ON audit_records (on_behalf_of, timestamp)
 TABLE auth_codes
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime

@@ -1,0 +1,266 @@
+package services
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/logger"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
+	"github.com/TykTechnologies/midsommar/v2/services/audit"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+// The audit events of the identity contract's section 9 (TAS-119). They are
+// no-ops in the Community Edition, like the rest of the audit trail.
+
+// agentAuditActions names a change to each agent status.
+var agentAuditActions = map[string]string{
+	models.AgentStatusActive:    "Agent reactivated",
+	models.AgentStatusSuspended: "Agent suspended",
+	models.AgentStatusRevoked:   "Agent revoked",
+}
+
+// auditDetails is an audit record's Diff holding facts rather than changes:
+// each value is shown as the field's new one.
+func auditDetails(facts map[string]any) map[string]any {
+	out := make(map[string]any, len(facts))
+	for k, v := range facts {
+		out[k] = map[string]any{"new": v}
+	}
+	return out
+}
+
+// setAuditDiff stores diff on rec.
+func setAuditDiff(rec *models.AuditRecord, diff map[string]any) {
+	if b, err := json.Marshal(diff); err == nil {
+		rec.Diff = models.RawJSON(b)
+	}
+}
+
+// auditAgentStatus records that an agent's status changed from previous to
+// status; nothing when it did not. userID is who changed it. A change that
+// came through a project membership (viaMembership) reaches here without
+// its user: the record then has no actor and says how the change came, and
+// carries the request's audit id when ctx has it, which leads to the user.
+func (s *Service) auditAgentStatus(ctx context.Context, appID uint, previous, status string, userID uint, viaMembership bool) {
+	a := s.Audit()
+	if a == nil || previous == status {
+		return
+	}
+	id := strconv.FormatUint(uint64(appID), 10)
+	now := time.Now().UTC()
+	rec := &models.AuditRecord{
+		RequestID:    audit.RequestIDFrom(ctx),
+		Timestamp:    now,
+		Action:       agentAuditActions[status],
+		Method:       "SYSTEM",
+		URL:          "agent://" + id + "/status",
+		Route:        "agent/status",
+		Status:       200,
+		ResourceType: "agent",
+		ResourceID:   id,
+	}
+	if rec.RequestID == "" {
+		rec.RequestID = fmt.Sprintf("agent-status-%d-%d", appID, now.UnixNano())
+	}
+	diff := map[string]any{"agent_status": map[string]any{"old": previous, "new": status}}
+	var app models.App
+	if err := s.DB.Select("id", "name", "project_id").First(&app, appID).Error; err == nil {
+		rec.ResourceName = app.Name
+		if viaMembership && app.ProjectID != nil {
+			diff["project_id"] = map[string]any{"new": *app.ProjectID}
+		}
+	}
+	if viaMembership {
+		diff["changed_through"] = map[string]any{"new": "project membership"}
+	}
+	setAuditUser(s.DB, rec, userID)
+	setAuditDiff(rec, diff)
+	if err := a.Record(ctx, rec); err != nil {
+		logger.Warnf("Agent App %d: audit record of its status change to %s dropped: %v", appID, status, err)
+	}
+}
+
+// setAuditUser makes the user the record's actor. One that cannot be read
+// is recorded by id alone.
+func setAuditUser(db *gorm.DB, rec *models.AuditRecord, userID uint) {
+	if userID == 0 {
+		return
+	}
+	rec.UserID = userID
+	var u models.User
+	if err := db.Select("id", "email", "name", "account_type").First(&u, userID).Error; err != nil {
+		return
+	}
+	rec.UserEmail, rec.UserName, rec.ActorType = u.Email, u.Name, u.AuditActorType()
+}
+
+// IdentityDenialEdge is the edge that reported a refusal, as its connection
+// authenticated it.
+type IdentityDenialEdge struct {
+	EdgeID    string
+	Namespace string
+}
+
+// ErrIdentityDenialRefused is returned for an edge's report that names an
+// App or resource the edge does not serve, or a code that is not audited.
+var ErrIdentityDenialRefused = errors.New("the report does not match this control plane's objects")
+
+// identityDenialActions names the audited refusals.
+var identityDenialActions = map[string]string{
+	authidentity.ErrInsufficientIdentityAssurance: "Identity assurance denied",
+	authidentity.ErrDelegationDepthExceeded:       "Delegation depth denied",
+}
+
+// maxDenialDetail bounds a refusal's reason, which may come from an edge.
+const maxDenialDetail = 512
+
+// IdentityDenialRecorder writes refused requests to the audit trail. A
+// headless control plane, which has no Service, builds its own.
+type IdentityDenialRecorder struct {
+	DB *gorm.DB
+	// Audit is the audit trail; nil, or returning nil, records nothing.
+	Audit func() audit.Service
+}
+
+// RecordIdentityDenial is IdentityDenialRecorder.RecordIdentityDenial with
+// this service's database and audit trail.
+func (s *Service) RecordIdentityDenial(ctx context.Context, d identityaudit.Denial, edge *IdentityDenialEdge) error {
+	return (&IdentityDenialRecorder{DB: s.DB, Audit: s.Audit}).RecordIdentityDenial(ctx, d, edge)
+}
+
+// RecordIdentityDenial writes a refused request to the audit trail
+// (contract section 9). edge is nil for Studio's own gateway; for a
+// Microgateway's report, the App and the resource must exist and be served
+// in its namespace, and the names in the record are read here.
+func (s *IdentityDenialRecorder) RecordIdentityDenial(ctx context.Context, d identityaudit.Denial, edge *IdentityDenialEdge) error {
+	if s.Audit == nil {
+		return nil
+	}
+	a := s.Audit()
+	if a == nil {
+		return nil
+	}
+	action, ok := identityDenialActions[d.Code]
+	if !ok {
+		return ErrIdentityDenialRefused
+	}
+	app, err := s.denialObject("apps", d.AppID, edge)
+	if err != nil {
+		return err
+	}
+	agent := auditObject{}
+	if d.AgentID != 0 {
+		if agent, err = s.denialObject("apps", d.AgentID, edge); err != nil {
+			return err
+		}
+		if agent.Kind != models.AppKindAgent {
+			return ErrIdentityDenialRefused
+		}
+	}
+	now := time.Now().UTC()
+	rec := &models.AuditRecord{
+		RequestID: models.BoundAuditText(d.RequestID, 64),
+		Timestamp: now,
+		Action:    action,
+		Method:    "SYSTEM",
+		Route:     "gateway/identity-denial",
+		Status:    authidentity.NewError(d.Code, "").Status(),
+		Error:     d.Code,
+	}
+	if rec.RequestID == "" {
+		rec.RequestID = fmt.Sprintf("identity-denial-%d-%d", d.AppID, now.UnixNano())
+	}
+	if detail := models.BoundAuditText(d.Detail, maxDenialDetail); detail != "" {
+		rec.Error += ": " + detail
+	}
+
+	// The resource; the caller's App when the request named none.
+	switch {
+	case d.ResourceType != "":
+		table, ok := denialResourceTables[d.ResourceType]
+		if !ok {
+			return ErrIdentityDenialRefused
+		}
+		res, err := s.denialObject(table, d.ResourceID, edge)
+		if err != nil {
+			return err
+		}
+		rec.ResourceType, rec.ResourceID, rec.ResourceName = d.ResourceType, strconv.FormatUint(uint64(d.ResourceID), 10), res.Name
+	case d.AgentID != 0:
+		rec.ResourceType, rec.ResourceID, rec.ResourceName = "agent", strconv.FormatUint(uint64(d.AgentID), 10), agent.Name
+	default:
+		rec.ResourceType, rec.ResourceID, rec.ResourceName = "app", strconv.FormatUint(uint64(d.AppID), 10), app.Name
+	}
+	rec.URL = "gateway://" + rec.ResourceType + "/" + rec.ResourceID
+
+	// The actor: the agent, then a token's actor that is no agent here,
+	// then the user whose own credential it was. An App's shared key names
+	// nobody.
+	facts := map[string]any{"code": d.Code, "app_id": d.AppID, "app": app.Name}
+	subject := models.BoundTraceIdentity(d.SubjectID)
+	switch {
+	case d.AgentID != 0:
+		rec.ActorType, rec.UserName, rec.OnBehalfOf = models.AuditActorAgent, agent.Name, subject
+		facts["agent_id"] = d.AgentID
+	case d.ActorID != "":
+		rec.ActorType, rec.UserName, rec.OnBehalfOf = models.AuditActorAgent, models.BoundTraceIdentity(d.ActorID), subject
+	case d.UserID != 0:
+		setAuditUser(s.DB, rec, d.UserID)
+	default:
+		rec.OnBehalfOf = subject
+	}
+	if rec.OnBehalfOf != "" && d.SubjectIssuer != "" {
+		facts["on_behalf_of_issuer"] = models.BoundTraceIdentity(d.SubjectIssuer)
+	}
+	if d.Suppressed > 0 {
+		facts["suppressed_since_last_record"] = d.Suppressed
+	}
+	if edge != nil {
+		facts["edge_id"], facts["edge_namespace"] = edge.EdgeID, edge.Namespace
+	}
+	setAuditDiff(rec, auditDetails(facts))
+	return a.Record(ctx, rec)
+}
+
+// denialResourceTables are the tables of the resources a refusal can name,
+// by the type the proxy gives them (proxy.AuthTarget*).
+var denialResourceTables = map[string]string{
+	"llm":             "llms",
+	"datasource":      "datasources",
+	"tool":            "tools",
+	"model_router":    "model_routers",
+	"semantic_router": "semantic_routers",
+}
+
+// auditObject is what a record says about an App or a resource.
+type auditObject struct {
+	Name, Namespace, Kind string
+}
+
+// denialObject reads the object a refusal names from table. An edge may
+// name only one it serves: global, or in its namespace.
+func (s *IdentityDenialRecorder) denialObject(table string, id uint, edge *IdentityDenialEdge) (auditObject, error) {
+	var o auditObject
+	cols := []string{"name", "namespace"}
+	if table == "apps" {
+		cols = append(cols, "kind")
+	}
+	err := s.DB.Table(table).Select(cols).Where("id = ? AND deleted_at IS NULL", id).Take(&o).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return o, ErrIdentityDenialRefused
+	}
+	if err != nil {
+		return o, err
+	}
+	if edge != nil && o.Namespace != "" && models.CanonicalNamespace(o.Namespace) != models.CanonicalNamespace(edge.Namespace) {
+		return o, ErrIdentityDenialRefused
+	}
+	return o, nil
+}

@@ -8197,6 +8197,12 @@ definitions:
       action:
         description: What happened
         type: string
+      actor_type:
+        description: |-
+          ActorType is what the actor is: AuditActorUser,
+          AuditActorServiceAccount or AuditActorAgent; empty where no actor is
+          known (failed logins, system records) and on rows from before it.
+        type: string
       auth_method:
         description: |-
           AuthMethod is how the actor authenticated: "session" (browser
@@ -8219,6 +8225,12 @@ definitions:
         description: Actor
         type: string
       method:
+        type: string
+      on_behalf_of:
+        description: |-
+          OnBehalfOf is the subject an agent acted for, by the id its identity
+          provider gave it. Never a token or a claim set. Both columns are
+          indexed outside AutoMigrate (ConcurrentIndexes).
         type: string
       req_id:
         type: string
@@ -16460,6 +16472,14 @@ paths:
       - description: Request ID
         in: query
         name: req_id
+        type: string
+      - description: 'Kind of actor: user, service_account or agent'
+        in: query
+        name: actor_type
+        type: string
+      - description: Exact subject an agent acted for
+        in: query
+        name: on_behalf_of
         type: string
       - description: Free text over action, URL, user, resource name, IP, request
           ID

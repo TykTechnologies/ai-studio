@@ -49,6 +49,8 @@ type Query struct {
 	IP           string // exact match
 	RequestID    string // exact match
 	AuthMethod   string // exact match: "session" or "api_key"
+	ActorType    string // exact match: "user", "service_account" or "agent"
+	OnBehalfOf   string // exact match: the subject an agent acted for
 	Search       string // case-insensitive substring over action, url, user, resource name, ip
 
 	Page     int // 1-based

@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/dbhold"
@@ -97,6 +98,10 @@ type EdgeInstanceConnection struct {
 
 	// tokenBindings is the token binding table last sent (token_bindings.go).
 	tokenBindings edgeTokenBindings
+
+	// identityDenials records the refusals the edge reports
+	// (identity_denial.go).
+	identityDenials *identityaudit.Reporter
 }
 
 // ControlServer implements the ConfigurationSyncService for AI Studio control instances
@@ -190,6 +195,9 @@ type ControlServer struct {
 	// tokenUserProvision provisions the users edges ask for for verified
 	// token subjects (TAS-84 znqr.27); nil drops their requests.
 	tokenUserProvision atomic.Pointer[tokenUserProvisioner]
+	// identityDenialRecorder audits the refusals edges report
+	// (SetIdentityDenialRecorder).
+	identityDenialRecorder atomic.Pointer[IdentityDenialRecorder]
 
 	// Budget sync service for multi-edge budget synchronization
 	budgetSyncService *BudgetSyncService
@@ -874,6 +882,8 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 						eventBridge:   bridge,
 						bridgeCtx:     bridgeCtx,
 						bridgeCancel:  bridgeCancel,
+
+						identityDenials: s.edgeIdentityDenials(edgeID, normalizedNamespace),
 					}
 					s.edgeConnections[edgeID] = edgeConnection
 					s.edgeMutex.Unlock()
@@ -1082,9 +1092,13 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 					// A request to provision a user carries a bearer token:
 					// it is handled here and never reaches the event bus
 					// (its plugins, webhooks and the other replicas).
-					if m.Event.Topic == tokenauth.UserProvisionTopic {
+					switch m.Event.Topic {
+					case tokenauth.UserProvisionTopic:
 						s.handleTokenUserProvisionFrame(edgeID, edgeConnection.Namespace, m.Event.Payload)
-					} else {
+					case eventbridge.IdentityDenialTopic:
+						// For the audit trail only, as this connection's edge.
+						s.handleIdentityDenialFrame(edgeConnection, m.Event.Payload)
+					default:
 						// Enqueue the event for the bridge to process
 						edgeConnection.streamAdapter.EnqueueProtoEvent(m.Event)
 					}
@@ -1121,6 +1135,8 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 
 	// Cleanup when stream closes
 	if edgeConnection != nil {
+		edgeConnection.identityDenials.Close()
+
 		// Stop event bridge for this connection
 		if edgeConnection.bridgeCancel != nil {
 			edgeConnection.bridgeCancel()

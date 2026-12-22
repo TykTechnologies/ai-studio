@@ -1,0 +1,89 @@
+package grpc
+
+import (
+	"encoding/json"
+	"sync"
+
+	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/google/uuid"
+	"github.com/rs/zerolog/log"
+)
+
+// SendIdentityDenial reports a request this gateway refused for an identity
+// requirement to the control plane's audit trail (TAS-119). Like a user
+// provision request it is written on the control stream itself, never on
+// the event bus plugins see. Without a stream it is an error, and the
+// caller (identityaudit.Reporter) counts it as dropped. A report is sent
+// once, so one that is recorded is recorded once, whichever control plane
+// the edge moves to; one the stream may have lost is logged (denialReports).
+func (c *SimpleEdgeClient) SendIdentityDenial(d identityaudit.Denial) error {
+	payload, err := json.Marshal(d)
+	if err != nil {
+		return err
+	}
+	return c.denialReports.send(func() error {
+		return c.send(&pb.EdgeMessage{Message: &pb.EdgeMessage_Event{Event: &pb.EventFrame{
+			Id:      uuid.NewString(),
+			Topic:   eventbridge.IdentityDenialTopic,
+			Origin:  c.config.HubSpoke.EdgeID,
+			Dir:     int32(eventbridge.DirUp),
+			Payload: payload,
+		}}})
+	})
+}
+
+// denialReports tells which reports the control plane has. A send on a
+// stream succeeds before the message has arrived, and there is no answer to
+// a report; but the control plane reads the stream in order and answers
+// each heartbeat, so an answer covers every report sent before that
+// heartbeat. What is uncovered when the stream ends may be lost, and is
+// logged: a report is not sent again, which could record it twice.
+type denialReports struct {
+	mu sync.Mutex
+	// sent and confirmed count this stream's reports; heartbeats holds sent
+	// as it was at each heartbeat not answered yet, oldest first.
+	sent, confirmed int
+	heartbeats      []int
+}
+
+// send runs f, which writes one report on the stream. No heartbeat is
+// counted while it runs, so sent never includes a report still being sent.
+func (r *denialReports) send(f func() error) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := f(); err != nil {
+		return err
+	}
+	r.sent++
+	return nil
+}
+
+func (r *denialReports) heartbeatSent() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.heartbeats = append(r.heartbeats, r.sent)
+}
+
+func (r *denialReports) heartbeatAnswered() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.heartbeats) > 0 {
+		r.confirmed, r.heartbeats = r.heartbeats[0], r.heartbeats[1:]
+	}
+}
+
+// streamEnded logs the reports that may not have arrived, and starts over
+// for the next stream. It returns how many there were.
+func (r *denialReports) streamEnded() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := r.sent - r.confirmed
+	r.sent, r.confirmed, r.heartbeats = 0, 0, nil
+	if n > 0 {
+		log.Warn().Int("reports", n).
+			Msg("The control stream ended before the control plane confirmed these identity refusal reports; they may be missing from the audit trail")
+	}
+	return n
+}

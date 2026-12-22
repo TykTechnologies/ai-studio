@@ -55,6 +55,8 @@ func CreateAuthHooks(serviceContainer *services.ServiceContainer, pluginManager 
 		// A sign-in token on an agent's App (zcgh): the same registry
 		// says which Apps are agents', as the gateway's carry no kind.
 		AgentApp: newAgentAppHook(services.InstalledAgents),
+		// Identity refusals go to the control plane's audit trail (TAS-119).
+		IdentityDenied: serviceContainer.IdentityDenied,
 	}
 }
 

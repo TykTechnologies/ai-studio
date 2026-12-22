@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
 )
 
 // AuthHooks provides extension points in the authentication lifecycle.
@@ -77,6 +78,12 @@ type AuthHooks struct {
 	// (models.SignInAppRefusal; zcgh). Only the Microgateway sets it, from
 	// its agent registry; where it is nil, the App's own kind answers.
 	AgentApp func(appID uint) bool
+
+	// IdentityDenied is told of a request refused by an assurance or
+	// delegation depth requirement (contract section 9), for the audit
+	// trail, after the refusal was decided and before it is answered. It
+	// must not block and cannot change the outcome.
+	IdentityDenied func(identityaudit.Denial)
 }
 
 // Kinds of endpoint an auth plugin can be attached to (AuthTarget.Kind).

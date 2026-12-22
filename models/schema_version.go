@@ -380,7 +380,11 @@ const (
 	//     true: that App awaits approval too. The window left is an admin
 	//     editing the mapping in an older UI during a rollback, who can set
 	//     it false; that takes an admin's action, so it is accepted.
-	SchemaVersion          = 78
+	// 83: audit_records gains actor_type and on_behalf_of (nullable,
+	//     additive; TAS-119, midsommar-clean-znqr.18), with
+	//     idx_audit_actor_type_time and idx_audit_on_behalf_of_time
+	//     (models.ConcurrentIndexes). Older code ignores them.
+	SchemaVersion          = 83
 	MinReaderSchemaVersion = 77
 )
 
