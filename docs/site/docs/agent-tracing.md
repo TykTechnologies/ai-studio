@@ -754,7 +754,23 @@ The table gives the Prometheus names. Over OTLP the same instruments arrive unde
   - captured content after the payload retention: the global value, or the App's **Keep captured content**.
 - **Sampling.** `AGENT_TRACING_STORE_SAMPLE_RATE` stores a share of sessions, decided per session. Unsampled sessions keep their summary row, with counts and cost, but no spans or content.
 - **Purge a session.** `DELETE /api/v1/agent-tracing/sessions/{id}` removes its spans, links, content and correlation keys, and the captures still waiting to be assembled for a declared session. An inferred session's waiting captures carry no session id, so they are not deleted: the call that completes the session may re-create it. A purge never races the assembler: calls it already read are not written back.
-- **Erase an end user.** `POST /api/v1/agent-tracing/purge` with `{"end_user": "..."}` removes every session declared for that end user or with a call made on their behalf (`on_behalf_of`), and their captures still waiting to be assembled. This is the complete path for a data subject. The audit trail records the session ids and an HMAC of the end user, not the value itself.
+- **Erase an end user.** `POST /api/v1/agent-tracing/purge` with `{"end_user": "..."}` removes the calls declared for that end user or made on their behalf (`on_behalf_of`), with everything captured for them, including captures still waiting to be assembled. See [Erasing one end user](#erasing-one-end-user) for sessions that several people share and for the limits. The audit trail records the session ids and an HMAC of the end user, not the value itself.
+
+### Erasing one end user
+
+A session can have calls for more than one end user.
+
+- **A session with only that person's calls** is deleted whole.
+- **In a shared session**, the person's calls are deleted. Other people's calls stay, with their usage, cost and links, and the session's totals are reduced to match.
+- **Other people's calls can lose their captured content.** An agent repeats the earlier conversation in each request, so later calls can contain the erased person's text. From the person's first call in that session on, the captured content of everybody's calls is deleted. Calls before it keep theirs.
+- **The result says how many.** `other_calls_content_deleted`, in the response and in the audit entry, is the number of other people's calls that lost their content. It names nobody.
+
+**Sessions recorded before the upgrade to 2.4.** Earlier versions stored the end user only on the session, which names the first person it saw, and not on each call. For those calls:
+
+- If the session names the person, the whole session is deleted, including any calls by others.
+- If the session names somebody else, an erasure can't find the person's calls by `end_user`. It still finds calls made on their behalf (`on_behalf_of`). If you know the session, delete it by its id.
+
+These sessions expire with the normal retention: 30 days after their last activity by default (`AGENT_TRACING_METADATA_RETENTION_DAYS`), and their content after 7 days (`AGENT_TRACING_PAYLOAD_RETENTION_DAYS`).
 
 ### Privacy and erasure
 
