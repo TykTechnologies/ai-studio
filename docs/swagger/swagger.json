@@ -32000,6 +32000,12 @@
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
+                    },
+                    "503": {
+                        "description": "SPIFFE trust domains are not available in this build",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
                     }
                 }
             },
@@ -32056,6 +32062,12 @@
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
+                    },
+                    "503": {
+                        "description": "SPIFFE trust domains are not available in this build",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
                     }
                 }
             },
@@ -32085,6 +32097,12 @@
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "SPIFFE trust domains are not available in this build",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -46015,8 +46033,6 @@
                 }
             }
         },
-        "api.SecretInput": {
-            "description": "Secret input model",
         "api.SPIFFETrustDomainInput": {
             "type": "object",
             "properties": {
@@ -46110,6 +46126,8 @@
                 }
             }
         },
+        "api.SecretInput": {
+            "description": "Secret input model",
             "type": "object",
             "properties": {
                 "data": {

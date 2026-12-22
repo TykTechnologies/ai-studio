@@ -5297,7 +5297,6 @@ definitions:
           Omitted: 720 (30 days). 0 revokes it at once. At most 8760.
         type: integer
     type: object
-  api.SecretInput:
   api.SPIFFETrustDomainInput:
     properties:
       audiences:
@@ -5386,6 +5385,7 @@ definitions:
       updated_at:
         type: string
     type: object
+  api.SecretInput:
     description: Secret input model
     properties:
       data:
@@ -33821,7 +33821,6 @@ paths:
       summary: Replace a token authentication template mapping
       tags:
       - token-auth
-  /tool-catalogues:
   /token-auth/trust-domains:
     get:
       description: 'Lists the SPIFFE trust domains whose JWT-SVIDs Microgateways accept
@@ -33906,6 +33905,10 @@ paths:
           description: Not Found
           schema:
             $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: SPIFFE trust domains are not available in this build
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
       security:
       - BearerAuth: []
       summary: Delete a SPIFFE trust domain
@@ -33927,6 +33930,10 @@ paths:
             $ref: '#/definitions/api.SPIFFETrustDomainResponse'
         "404":
           description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: SPIFFE trust domains are not available in this build
           schema:
             $ref: '#/definitions/api.ErrorResponse'
       security:
@@ -33965,11 +33972,16 @@ paths:
           description: Not Found
           schema:
             $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: SPIFFE trust domains are not available in this build
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
       security:
       - BearerAuth: []
       summary: Replace a SPIFFE trust domain
       tags:
       - token-auth
+  /tool-catalogues:
     get:
       description: Get a list of all tool catalogues
       parameters:
