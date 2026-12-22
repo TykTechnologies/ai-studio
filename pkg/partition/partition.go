@@ -31,6 +31,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
+	"github.com/TykTechnologies/midsommar/v2/pkg/dbhold"
 	"github.com/TykTechnologies/midsommar/v2/pkg/safe"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -62,8 +63,8 @@ type Table struct {
 	// Name is the parent table, in the connection's current schema.
 	Name        string
 	Granularity Granularity
-	// Ahead is how many periods after the current one have a partition
-	// (default 7 days or 2 months).
+	// Ahead is how many periods after the current one have a partition; 0
+	// is the default, 7 days or 2 months.
 	Ahead int
 	// Retention returns how many days rows are kept; 0 keeps everything.
 	// It is read at every pass, and again after PreDrop, so a changed
@@ -153,11 +154,12 @@ type Maintainer struct {
 	passMu sync.Mutex
 	warned map[string]bool
 
-	// lifeMu guards the fields below. cancel and done are set by Start.
-	lifeMu  sync.Mutex
-	stopped bool
-	cancel  context.CancelFunc
-	done    chan struct{}
+	// lifeMu guards the fields below; Start sets the last three.
+	lifeMu      sync.Mutex
+	stopped     bool
+	stopLeading func()
+	cancel      context.CancelFunc
+	done        chan struct{}
 }
 
 // New returns a Maintainer on db. It does nothing until Start.
@@ -168,7 +170,9 @@ func New(db *gorm.DB, leader Leader) (*Maintainer, error) {
 	if db.Dialector.Name() != "postgres" {
 		return nil, ErrPostgresOnly
 	}
-	m := &Maintainer{db: db, leader: leader, hookTimeout: preDropTimeout, warned: map[string]bool{}}
+	// Unheld: during an outage a pass fails and is tried again; waiting it
+	// out could outlast the lease.
+	m := &Maintainer{db: dbhold.Unheld(db), leader: leader, hookTimeout: preDropTimeout, warned: map[string]bool{}}
 	m.now = m.earlierClock
 	return m, nil
 }
@@ -209,7 +213,7 @@ func (m *Maintainer) Start() {
 	m.cancel, m.done = cancel, done
 	wake := make(chan struct{}, 1)
 	// Registered before the first pass, so no change falls between.
-	remove := m.leader.OnLeading(func() {
+	m.stopLeading = m.leader.OnLeading(func() {
 		select {
 		case wake <- struct{}{}:
 		default:
@@ -217,7 +221,6 @@ func (m *Maintainer) Start() {
 	})
 	go func() {
 		defer close(done)
-		defer remove()
 		safe.Loop("partition maintainer", ctx.Done(), func() { m.loop(ctx, wake) })
 	}()
 }
@@ -244,11 +247,12 @@ func (m *Maintainer) loop(ctx context.Context, wake <-chan struct{}) {
 func (m *Maintainer) Stop() {
 	m.lifeMu.Lock()
 	m.stopped = true
-	cancel, done := m.cancel, m.done
+	cancel, done, stopLeading := m.cancel, m.done, m.stopLeading
 	m.lifeMu.Unlock()
 	if cancel == nil {
 		return
 	}
+	stopLeading()
 	cancel()
 	select {
 	case <-done:
@@ -274,7 +278,9 @@ func (m *Maintainer) Pass(ctx context.Context) error {
 	}
 	var errs []error
 	fail := func(t Table, step string, err error) {
-		metrics.RecordPartitionFailure(ctx, t.Name, step)
+		if ctx.Err() == nil { // not what Stop interrupted
+			metrics.RecordPartitionFailure(ctx, t.Name, step)
+		}
 		errs = append(errs, fmt.Errorf("table %s: %s: %w", t.Name, step, err))
 	}
 	// Every table gets its partitions before any hook or drop, which can

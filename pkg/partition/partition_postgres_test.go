@@ -15,6 +15,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/cluster"
+	"github.com/TykTechnologies/midsommar/v2/pkg/dbhold"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/postgres"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -25,7 +26,7 @@ import (
 type fakeLeader struct {
 	leads atomic.Bool
 	mu    sync.Mutex
-	fn    func()
+	fn    func() // nil when nothing is registered
 }
 
 func (l *fakeLeader) IsLeader() bool { return l.leads.Load() }
@@ -34,7 +35,11 @@ func (l *fakeLeader) OnLeading(fn func()) func() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.fn = fn
-	return func() {}
+	return func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.fn = nil
+	}
 }
 
 func (l *fakeLeader) gain() {
@@ -771,4 +776,19 @@ func TestKeepsPartitionBeingDetached_Postgres(t *testing.T) {
 	require.NoError(t, f.pass())
 	assert.True(t, f.exists(names[0]))
 	assert.False(t, f.exists(names[1]))
+}
+
+// During an outage the loop's statements fail at once; they do not wait it
+// out in the write hold, past the lease's term.
+func TestStatementsAreNotHeld_Postgres(t *testing.T) {
+	db := openSchema(t)
+	pool, err := db.DB()
+	require.NoError(t, err)
+	held := dbhold.New(pool, time.Minute, nil, 0)
+	db.ConnPool, db.Statement.ConnPool = held, held
+	m, err := New(db, &fakeLeader{})
+	require.NoError(t, err)
+	assert.NotSame(t, held, m.db.ConnPool)
+	assert.NotSame(t, held, m.db.Statement.ConnPool)
+	assert.Same(t, held, db.Statement.ConnPool, "the caller's own db stays held")
 }

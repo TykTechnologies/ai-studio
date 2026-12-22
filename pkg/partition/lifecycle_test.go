@@ -19,11 +19,13 @@ func TestStopBeforeStart(t *testing.T) {
 
 func TestStopWhileStarting(t *testing.T) {
 	for range 200 {
-		m := &Maintainer{leader: &fakeLeader{}}
+		leader := &fakeLeader{}
+		m := &Maintainer{leader: leader}
 		var wg sync.WaitGroup
 		wg.Go(m.Start)
 		wg.Go(m.Stop)
 		wg.Wait()
+		assert.Nil(t, leader.fn, "still registered with the lease")
 		if m.done == nil {
 			continue // Stop came first
 		}
