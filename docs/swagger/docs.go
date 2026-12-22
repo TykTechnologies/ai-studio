@@ -5178,7 +5178,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). Revoked is final (409 afterwards). 400 for an App that is not an agent.",
+                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). An agent suspended here, its owner's suspension included, can be resumed only here: the portal's resume answers 409. Revoked is final (409 afterwards). 400 for an App that is not an agent.",
                 "produces": [
                     "application/json"
                 ],
@@ -5276,7 +5276,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). Revoked is final (409 afterwards). 400 for an App that is not an agent.",
+                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). An agent suspended here, its owner's suspension included, can be resumed only here: the portal's resume answers 409. Revoked is final (409 afterwards). 400 for an App that is not an agent.",
                 "produces": [
                     "application/json"
                 ],
@@ -5328,7 +5328,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). Revoked is final (409 afterwards). 400 for an App that is not an agent.",
+                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). An agent suspended here, its owner's suspension included, can be resumed only here: the portal's resume answers 409. Revoked is final (409 afterwards). 400 for an App that is not an agent.",
                 "produces": [
                     "application/json"
                 ],
@@ -8438,7 +8438,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Reactivates a suspended agent the caller owns, or one in a project the caller leads; a key an administrator switched off stays off. 403 for an agent the caller only sees; 404 for one they do not; 409 for a revoked agent or one awaiting approval.",
+                "description": "Reactivates a suspended agent the caller owns, or one in a project the caller leads; a key an administrator switched off, or one never approved, stays off. 403 for an agent the caller only sees; 404 for one they do not; 409 for an agent an administrator suspended (suspended_by_admin: only an administrator resumes it), a revoked one, and an agent member awaiting approval.",
                 "produces": [
                     "application/json"
                 ],
@@ -8496,7 +8496,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Suspends an agent the caller owns, or one in a project the caller leads: its status becomes suspended and its key stops working. An agent member is suspended through its membership. 403 for an agent the caller only sees; 404 for one they do not; 409 for a revoked agent or one awaiting approval.",
+                "description": "Suspends an agent the caller owns, or one in a project the caller leads: its status becomes suspended and its key stops working. An agent member is suspended through its membership. 403 for an agent the caller only sees; 404 for one they do not; 409 for a revoked agent, and for an agent member awaiting approval.",
                 "produces": [
                     "application/json"
                 ],
@@ -44565,6 +44565,10 @@ const docTemplate = `{
                 },
                 "project_name": {
                     "type": "string"
+                },
+                "suspended_by_admin": {
+                    "description": "SuspendedByAdmin: an administrator suspended the agent, so only an\nadministrator resumes it.",
+                    "type": "boolean"
                 },
                 "usage": {
                     "description": "Usage is spend this period against the agent's allocation (its\nbudget) and 30-day LLM requests, from its analytics records.",
