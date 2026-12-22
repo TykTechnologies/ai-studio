@@ -2509,6 +2509,8 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	// upstreamBroke is set when the upstream's connection failed in the middle
 	// of the stream. The client's then ends the same way (abortStream).
 	upstreamBroke := false
+	// rewritten is how much longer the events are that were built anew.
+	rewritten := 0
 	chunkIndex := 0
 	framer := newEventFramer(resp.Header.Get("Content-Type"))
 	// sent: how much of fullResponse the client has. blockEnding ends the
@@ -2576,7 +2578,9 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 				for _, ev := range events {
 					delta.WriteString(textBuffer.observe(ev))
 					if screened {
+						was := len(ev.raw)
 						ev, _ = screenFailure(framer.wire, ev)
+						rewritten += len(ev.raw) - was
 					}
 					if hold == nil {
 						release = append(release, ev.raw...)
@@ -2823,7 +2827,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		// A client that has the whole answer, its end included, has lost
 		// nothing. A JSON array it has may still lack its closing bracket.
 		body := fullResponse.Bytes()
-		hasAll := sent == len(body) && dialect.marksItsEnd() && !bytes.HasPrefix(bytes.TrimSpace(body), []byte("[")) &&
+		hasAll := sent == len(body)+rewritten && dialect.marksItsEnd() && !bytes.HasPrefix(bytes.TrimSpace(body), []byte("[")) &&
 			streamEnded(body, cut)
 		if !hasAll {
 			abortStream(w, r)

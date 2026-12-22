@@ -120,6 +120,30 @@ func TestBrokenStream_BreaksTheClients(t *testing.T) {
 	}
 }
 
+// A failure the vendor reported before its connection broke is the stream's
+// end too, also when the gateway builds the event anew.
+func TestBrokenStream_AfterAReportedFailure(t *testing.T) {
+	t.Parallel()
+	const path, body = "/llm/stream/primary/v1/responses", `{"model":"gpt-4o","stream":true,"input":"hi"}`
+	whole := responsesSSE("response.output_text.delta", `"delta":"Sure."`) +
+		responsesSSE("response.failed", `"response":{"id":"resp_abc","status":"failed","error":{"code":"server_error","message":"try again"},"other":"EXTRA"}`)
+	for _, filtered := range []bool{false, true} {
+		t.Run("filtered="+strconv.FormatBool(filtered), func(t *testing.T) {
+			t.Parallel()
+			h := newFailoverHarness(t, brokenStream("text/event-stream", []byte(whole)), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+				primary.Failover = models.LLMFailover{}
+				if filtered {
+					primary.Filters = []*models.Filter{forbiddenResponseGuardrail()}
+				}
+			})
+			_, got, err := h.postCut(http.DefaultClient, "", path, body)
+			require.NoError(t, err)
+			assert.Contains(t, got, "try again")
+			assert.Equal(t, !filtered, strings.Contains(got, "EXTRA"))
+		})
+	}
+}
+
 // The end of a Google JSON array is its closing bracket, not the last event.
 func TestBrokenStream_JSONArrayWithoutItsEnd(t *testing.T) {
 	t.Parallel()
