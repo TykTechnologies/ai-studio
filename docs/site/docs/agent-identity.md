@@ -71,10 +71,11 @@ An App's kind and owner cannot change after it is created.
 
 ### Before you set an agent's minimum assurance
 
-AI Studio does not check your Microgateways when you save this field:
+The rules are those of [identity requirements](#identity-requirements-enterprise):
 
-- **A Community Edition Microgateway refuses every call as the agent**, whatever the level, because it cannot check it. Leave the field empty there.
-- **An older Microgateway ignores it** and serves the agent. Upgrade your Microgateways first.
+- **It needs the Enterprise Edition.** In the Community Edition, saving a level is refused with 402. You can still clear one that is stored.
+- **Upgrade Microgateways first.** An older one ignores the level and serves the agent, so setting or changing it is refused with 409 while one that would receive the agent is connected. The answer lists them. An older Microgateway that connects later is not checked.
+- **A Community Edition Microgateway refuses every call as an agent that has a level**, because it cannot check it.
 
 ### Identity bindings
 
