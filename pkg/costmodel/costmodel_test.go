@@ -212,6 +212,11 @@ func TestEstimatorFor(t *testing.T) {
 	}
 }
 
+func TestZeroEstimatorCounts(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, 2, new(Estimator).Count("12345678"))
+}
+
 // A rewrite that changes the start of every body loses the prompt cache, so
 // it costs more than leaving the session alone.
 func TestProjectUnstableRewriteLosesCache(t *testing.T) {

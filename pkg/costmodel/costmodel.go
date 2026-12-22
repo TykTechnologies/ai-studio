@@ -78,7 +78,8 @@ type CacheRule struct {
 	Explicit bool
 }
 
-// CacheRuleFor is the rule for a request format (segments.Format*). A
+// CacheRuleFor is the rule for a request format (segments.Format*), the same
+// for all its models, though vendors set some models' minimum higher. A
 // format without a known prompt cache gets the zero rule: nothing is cached.
 func CacheRuleFor(format string) CacheRule {
 	switch strings.ToLower(format) {
@@ -92,16 +93,20 @@ func CacheRuleFor(format string) CacheRule {
 	return CacheRule{}
 }
 
-// TurnUsage models the usage of one request of a session: the vendor serves
-// from cache the longest prefix it shares byte for byte with the previous
-// request.
+// TurnUsage models the usage of one request of a session: the whole prefix it
+// shares byte for byte with the previous request counts as read from cache.
 //
 // tokens is the request's input token count and shared that of the prefix it
 // shares with the previous request (0 on the first). explicit says the body
 // carries cache breakpoints; an explicit vendor caches nothing without them.
-// For an explicit vendor the rest of the request is a cache write, which
-// slightly overstates writes when the last breakpoint sits before the end of
-// the body.
+// For an explicit vendor the rest of the request counts as a cache write.
+//
+// Where the breakpoints are makes no difference, only whether there are any.
+// That fits clients that move the last one to the newest message every turn.
+// The vendor caches only up to the last breakpoint, so for a session marked
+// on the system prompt alone both reads and writes come out too high: the
+// history after it is really uncached input every turn. Nor does it know when
+// cache entries expire.
 func TurnUsage(rule CacheRule, tokens, shared int, explicit bool, output int) Usage {
 	u := Usage{Output: output}
 	if rule.MinTokens == 0 || (rule.Explicit && !explicit) {
@@ -142,7 +147,9 @@ type Turn struct {
 
 // Session is the requests of one conversation, oldest first.
 type Session struct {
-	// Format is the request format (segments.Format*).
+	// Format is the request format (segments.Format*). It picks the cache
+	// rule. To project onto another vendor, set that vendor's format and
+	// leave the bodies as they are.
 	Format string
 	// Chained: the vendor keeps the history (previous_response_id) and each
 	// request carries only the new items, so no prefix is shared.
@@ -164,12 +171,16 @@ type Projection struct {
 	Usage        Usage   `json:"usage"`
 	Cost         float64 `json:"cost"`
 	// FailedTurns are the turns whose rewrite failed; they are counted with
-	// their recorded body.
+	// their recorded body, so with any the projection is not the rewrite's
+	// alone.
 	FailedTurns int `json:"failed_turns"`
 }
 
 // Project estimates s at price p. rewrite changes each body first; nil
 // leaves them as recorded, which gives the baseline to compare with.
+//
+// It counts the whole JSON body as text, so inline images and files count for
+// far more than the vendor bills.
 //
 // A long session can take seconds. Project checks ctx before each turn and
 // returns its error with no projection once it is done. It sets no limit on

@@ -1,6 +1,7 @@
 package costmodel
 
 import (
+	"cmp"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -51,7 +52,7 @@ func (e *Estimator) Count(s string) int {
 	if e.enc != nil {
 		return len(e.enc.EncodeOrdinary(s))
 	}
-	return max(int(float64(utf8.RuneCountInString(s))/e.ratio+0.5), 1)
+	return max(int(float64(utf8.RuneCountInString(s))/cmp.Or(e.ratio, defaultCharsPerToken)+0.5), 1)
 }
 
 // EstimatorFor picks the estimator for a request in format to model. The
