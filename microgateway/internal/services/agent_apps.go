@@ -141,6 +141,17 @@ func snapshotAfterAgentsLocked(readAt time.Time) bool {
 	return !readAt.IsZero() && snapshotTimeLocked().After(readAt)
 }
 
+// snapshotAfterSentLocked is snapshotAfterAgentsLocked for the entries sent
+// with an App. Those that came while there was no snapshot are older than any
+// there is.
+func snapshotAfterSentLocked() bool {
+	st := &agentState
+	if (st.pushed == nil || st.pushedHeld) && len(st.sent) > 0 && st.sentOver.IsZero() {
+		return !snapshotTimeLocked().IsZero()
+	}
+	return snapshotAfterAgentsLocked(st.sentOver)
+}
+
 // readAgainLocked is the time of a list that was read at readAt and is the
 // one held, read at held: still held, so that it is not written again,
 // unless the snapshot is newer than that.
@@ -397,7 +408,7 @@ func noteSentAgents(apps ...*pb.AppConfig) {
 	st := &agentState
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	changed, newer := false, snapshotAfterAgentsLocked(st.sentOver)
+	changed, newer := false, snapshotAfterSentLocked()
 	for _, app := range apps {
 		if app == nil || app.Agent == nil || st.pushed[app.Id] != nil && !st.pushedHeld {
 			continue
@@ -571,7 +582,7 @@ func rebuildAgentsLocked() {
 	// An App sent since the list is newer than the entry of a held one, and
 	// older than a snapshot after it.
 	sent := maps.Clone(st.sent)
-	if (st.pushed == nil || st.pushedHeld) && snapshotAfterAgentsLocked(st.sentOver) {
+	if (st.pushed == nil || st.pushedHeld) && snapshotAfterSentLocked() {
 		maps.DeleteFunc(sent, func(id uint32, _ sentAgent) bool { return inSnapshot[id] != nil })
 	}
 	for id, c := range st.pushed {

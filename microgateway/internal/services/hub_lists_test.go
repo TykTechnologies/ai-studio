@@ -425,6 +425,47 @@ func TestSnapshotOfAnOlderControlPlane(t *testing.T) {
 	})
 }
 
+// An agent entry that came with its App before this edge had any snapshot is
+// older than the first one, from a control plane that sends no agents list;
+// also after a restart, and with another entry since.
+func TestAgentSentBeforeTheFirstSnapshot(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		resetAgents(t)
+		keepLists(t, db)
+		store := restartEdge(t, db)
+		send := func(id uint32) {
+			t.Helper()
+			require.NoError(t, storePulledApp(db, &pb.AppConfig{Id: id, Name: "sent", IsActive: true, Agent: agentCfg(id, models.AgentStatusActive, "")}))
+		}
+		check := func(when string) {
+			t.Helper()
+			a := InstalledAgents().Agent(11)
+			require.NotNil(t, a, when)
+			assert.False(t, a.Usable(), when)
+			assert.EqualValues(t, "jwt", a.MinAssurance, when)
+		}
+		send(11)
+		require.True(t, InstalledAgents().Agent(11).Usable())
+		require.Eventually(t, func() bool {
+			found, err := store.lists.load(hubListSentAgents, &pb.TokenBindingTable{})
+			return err == nil && found
+		}, 5*time.Second, 10*time.Millisecond)
+
+		taken := nextHubTime()
+		install := func() {
+			installAgentApps([]*pb.AgentAppConfig{agentCfg(11, models.AgentStatusSuspended, "jwt")}, taken, taken)
+		}
+		install()
+		check("the first snapshot")
+		restartEdge(t, db)
+		install()
+		check("restarted")
+		send(12)
+		check("another App sent")
+		assert.True(t, InstalledAgents().Agent(12).Usable())
+	})
+}
+
 // A held list is written once, not with every message; one that never came
 // is not written.
 func TestHeldAgentListsWrittenOnce(t *testing.T) {
