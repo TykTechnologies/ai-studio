@@ -15863,8 +15863,8 @@ paths:
     post:
       consumes:
       - application/json
-      description: Activate the credential associated with an app. 409 for a revoked
-        agent App (revoked is final).
+      description: Activate the credential associated with an app. 409 for an agent
+        App that is suspended (resume the agent instead) or revoked (final).
       parameters:
       - description: App ID
         in: path
@@ -21795,7 +21795,8 @@ paths:
       consumes:
       - application/json
       description: Update an existing credential's information. 409 when active is
-        true for a revoked agent App's key (revoked is final).
+        true for the key of an agent App that is suspended (resume the agent instead)
+        or revoked (final).
       parameters:
       - description: Credential ID
         in: path
@@ -21836,8 +21837,8 @@ paths:
     post:
       consumes:
       - application/json
-      description: Activate a credential by its ID. 409 for a revoked agent App's
-        key (revoked is final).
+      description: Activate a credential by its ID. 409 for the key of an agent App
+        that is suspended (resume the agent instead) or revoked (final).
       parameters:
       - description: Credential ID
         in: path

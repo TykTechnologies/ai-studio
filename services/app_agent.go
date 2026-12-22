@@ -131,94 +131,86 @@ func AgentUnderAdminHold(app *models.App) bool {
 	return held && app.AgentStatus == models.AgentStatusSuspended
 }
 
-// writeAgentStatus writes the status and the administrator's hold in one
-// transaction with the App's row locked, so an owner's resume and an
+// writeAgentStatus writes the status and the administrator's hold in tx, on
+// an App read with its row locked (lockApp), so an owner's resume and an
 // administrator's suspension are ordered: whichever is second sees the
 // first.
-func (s *Service) writeAgentStatus(appID uint, status string, admin bool) error {
-	return s.DB.Transaction(func(tx *gorm.DB) error {
-		app, err := lockApp(tx, appID)
-		if err != nil {
-			return err
-		}
-		if !admin && status == models.AgentStatusActive && AgentUnderAdminHold(app) {
-			return ErrAgentAdminHold
-		}
-		if err := models.SetAgentStatus(tx, appID, status); err != nil {
-			return err
-		}
-		// Only an administrator places or lifts a hold; revoking ends it,
-		// since a revoked agent is never resumed.
-		if !admin && status != models.AgentStatusRevoked {
-			return nil
-		}
-		flags, _ := app.Metadata[AppGovernanceFlagsKey].(map[string]interface{})
-		if _, held := flags[AgentAdminHoldFlag]; held == (status == models.AgentStatusSuspended) {
-			return nil
-		}
-		hold := "" // reactivated or revoked: cleared
-		if status == models.AgentStatusSuspended {
-			hold = agentAdminHoldValue
-		}
-		writeGovernanceFlag(app, AgentAdminHoldFlag, hold, "Suspended by an administrator; only an administrator can resume it", agentAdminHoldSetter)
-		return saveGovernanceFlags(tx, app)
-	})
+func writeAgentStatus(tx *gorm.DB, app *models.App, status string, admin bool) error {
+	if !admin && status == models.AgentStatusActive && AgentUnderAdminHold(app) {
+		return ErrAgentAdminHold
+	}
+	if err := models.SetAgentStatus(tx, app.ID, status); err != nil {
+		return err
+	}
+	app.AgentStatus = status
+	// Only an administrator places or lifts a hold; revoking ends it,
+	// since a revoked agent is never resumed.
+	if !admin && status != models.AgentStatusRevoked {
+		return nil
+	}
+	flags, _ := app.Metadata[AppGovernanceFlagsKey].(map[string]interface{})
+	if _, held := flags[AgentAdminHoldFlag]; held == (status == models.AgentStatusSuspended) {
+		return nil
+	}
+	hold := "" // reactivated or revoked: cleared
+	if status == models.AgentStatusSuspended {
+		hold = agentAdminHoldValue
+	}
+	writeGovernanceFlag(app, AgentAdminHoldFlag, hold, "Suspended by an administrator; only an administrator can resume it", agentAdminHoldSetter)
+	return saveGovernanceFlags(tx, app)
 }
 
+// setAgentStatus stores the status, the hold and the key's switch and
+// reason together (changeAppKey).
 func (s *Service) setAgentStatus(appID uint, status string, userID uint, admin bool) (*models.App, error) {
-	var stored models.App
-	if err := s.DB.Select("id", "managed_by_project").First(&stored, appID).Error; err != nil {
-		return nil, err
-	}
-	if stored.ManagedByProject {
-		return nil, errAgentMemberStatus
-	}
-	// The status goes first (fail closed: if the key switch fails, the
-	// token client is already refused).
-	if err := s.writeAgentStatus(appID, status, admin); err != nil {
-		return nil, err
-	}
 	app, err := s.GetAppByID(appID)
 	if err != nil {
 		return nil, err
 	}
-	cred := app.Credential
-	switched := false
-	switch {
-	case app.CredentialID == 0 || cred.ID == 0:
-	case status != models.AgentStatusActive && cred.Active:
-		if err := s.suspendAppCredential(app, models.CredentialSuspendedAgent, false); err != nil {
+	if app.ManagedByProject {
+		return nil, errAgentMemberStatus
+	}
+	// Read before the transaction: it asks the projects service.
+	pinErr := s.requireAppProject(app)
+	resumed := false
+	err = s.changeAppKey(appID, func(tx *gorm.DB, app *models.App, key *models.Credential) (*appKeyState, error) {
+		if err := writeAgentStatus(tx, app, status, admin); err != nil {
 			return nil, err
 		}
-		switched = true
-	case status == models.AgentStatusActive && !cred.Active && cred.SuspendedReason == models.CredentialSuspendedAgent:
-		if err := s.resumeAppCredential(app, false); err != nil {
-			return nil, err
-		}
-		switched = true
-		// Suspended again meanwhile: that change found the key still off,
-		// so it is switched off here.
-		var now models.App
-		if err := s.DB.Select("id", "agent_status").First(&now, appID).Error; err != nil {
-			return nil, err
-		}
-		if now.AgentStatus != models.AgentStatusActive {
-			if err := s.suspendAppCredential(app, models.CredentialSuspendedAgent, false); err != nil {
-				return nil, err
+		switch {
+		case key == nil:
+		case status != models.AgentStatusActive && key.Active:
+			return &appKeyState{reason: models.CredentialSuspendedAgent}, nil
+		case status == models.AgentStatusActive && !key.Active && key.SuspendedReason == models.CredentialSuspendedAgent:
+			if pinErr != nil {
+				return nil, pinErr
 			}
-			app.AgentStatus = now.AgentStatus
+			resumed = true
+			return &appKeyState{active: true}, nil
 		}
+		return nil, nil
+	})
+	if err != nil {
+		return nil, err
 	}
-	if switched {
-		// The event carries the key's new state.
-		if err := s.DB.First(&app.Credential, app.CredentialID).Error; err != nil {
-			return nil, err
-		}
+	switch {
+	case resumed:
+		err = s.appActivated(appID)
+	case status != models.AgentStatusActive:
+		// Also when the key was off already: suspending again completes a
+		// suspension that stopped after its commit.
+		err = s.afterAppKeyChange(app, true)
 	}
-	if s.SystemEvents != nil {
-		s.SystemEvents.EmitAppUpdated(app, app.ID, userID)
+	// The status is stored even if ending the App's tokens failed: the
+	// event is sent either way, and it and the caller get the stored state.
+	stored, lerr := s.GetAppByID(appID)
+	if lerr == nil && s.SystemEvents != nil {
+		s.SystemEvents.EmitAppUpdated(stored, appID, userID)
 	}
-	return app, nil
+	if err = errors.Join(err, lerr); err != nil {
+		return nil, err
+	}
+	return stored, nil
 }
 
 // BindingEditionError refuses an Enterprise binding kind in the Community

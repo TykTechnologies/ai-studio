@@ -77,7 +77,8 @@ func writeAgentError(c *gin.Context, err error) bool {
 	case errors.As(err, &ee):
 		jsonError(c, ee.Status(), "Enterprise Feature", ee.Error())
 	case errors.Is(err, models.ErrAgentRevoked), errors.Is(err, models.ErrProjectOwnedAgent), errors.Is(err, models.ErrBindingTaken),
-		errors.Is(err, models.ErrTokenClientRoute), errors.Is(err, services.ErrAgentAdminHold):
+		errors.Is(err, models.ErrTokenClientRoute), errors.Is(err, services.ErrAgentAdminHold),
+		errors.Is(err, services.ErrAgentSuspended):
 		jsonError(c, http.StatusConflict, "Conflict", err.Error())
 	case errors.Is(err, models.ErrBindingNotOwner):
 		jsonError(c, http.StatusForbidden, "Forbidden", err.Error())

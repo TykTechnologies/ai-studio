@@ -105,7 +105,7 @@ func (a *API) getCredentialByKeyID(c *gin.Context) {
 }
 
 // @Summary Update a credential
-// @Description Update an existing credential's information. 409 when active is true for a revoked agent App's key (revoked is final).
+// @Description Update an existing credential's information. 409 when active is true for the key of an agent App that is suspended (resume the agent instead) or revoked (final).
 // @Tags credentials
 // @Accept json
 // @Produce json
@@ -322,7 +322,7 @@ func (a *API) deleteCredential(c *gin.Context) {
 }
 
 // @Summary Activate a credential
-// @Description Activate a credential by its ID. 409 for a revoked agent App's key (revoked is final).
+// @Description Activate a credential by its ID. 409 for the key of an agent App that is suspended (resume the agent instead) or revoked (final).
 // @Tags credentials
 // @Accept json
 // @Produce json

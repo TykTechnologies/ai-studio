@@ -320,15 +320,16 @@ func TestActivateCredential_RevokedAgent409(t *testing.T) {
 	require.NoError(t, db.First(&cred, agent.CredentialID).Error)
 	assert.False(t, cred.Active, "the revoked agent's key stays off")
 
-	// A suspended agent's key may still be switched on by an admin.
+	// A suspended agent's key is refused too, and the answer says what to do.
 	other, err := api.service.CreateApp("suspended", "", owner.ID, nil, nil, nil, nil, nil, nil, services.WithAgent(services.AgentSpec{}))
 	require.NoError(t, err)
 	_, err = api.service.SetAgentStatus(other.ID, models.AgentStatusSuspended, owner.ID)
 	require.NoError(t, err)
 	agent = other
 	w = call(http.MethodPost, "", api.activateCredential)
-	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	var resumed models.Credential
-	require.NoError(t, db.First(&resumed, other.CredentialID).Error)
-	assert.True(t, resumed.Active)
+	assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "resume the agent instead")
+	var suspended models.Credential
+	require.NoError(t, db.First(&suspended, other.CredentialID).Error)
+	assert.False(t, suspended.Active)
 }

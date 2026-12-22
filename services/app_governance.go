@@ -92,8 +92,8 @@ func saveGovernanceFlags(tx *gorm.DB, app *models.App) error {
 	return tx.Model(app).Select("metadata").Updates(app).Error
 }
 
-// lockApp reads an App's status and metadata (only those columns, as every
-// App edit goes through it) for a read-then-write in tx, with its row
+// lockApp reads an App's kind, status, key and metadata (only those columns,
+// as every App edit goes through it) for a read-then-write in tx, with its row
 // locked. Its result is not a whole App: never Save it.
 func lockApp(tx *gorm.DB, appID uint) (*models.App, error) {
 	query := tx
@@ -106,7 +106,7 @@ func lockApp(tx *gorm.DB, appID uint) (*models.App, error) {
 		return nil, err
 	}
 	var app models.App
-	if err := query.Select("id", "agent_status", "metadata").First(&app, appID).Error; err != nil {
+	if err := query.Select("id", "kind", "agent_status", "credential_id", "managed_by_project", "metadata").First(&app, appID).Error; err != nil {
 		return nil, err
 	}
 	return &app, nil

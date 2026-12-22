@@ -8,7 +8,6 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -187,7 +186,6 @@ func TestAgentStatus_EnforcedThroughKey(t *testing.T) {
 	// reactivating the agent leaves it off.
 	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, user.ID)
 	require.NoError(t, err)
-	require.NoError(t, s.ActivateAppCredential(agent.ID))
 	require.NoError(t, s.DeactivateAppCredential(agent.ID))
 	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusActive, user.ID)
 	require.NoError(t, err)
@@ -206,8 +204,8 @@ func TestAgentStatus_EnforcedThroughKey(t *testing.T) {
 }
 
 // znqr.121: revoked is final for the key too (switching it on by hand is
-// refused); a suspended agent's key may be switched on by hand, which
-// clears its agent_suspended reason.
+// refused). A suspended agent's key is refused too, and comes back with
+// the agent.
 func TestAgentStatus_RevokedKeyStaysOff(t *testing.T) {
 	s := setupEmbedderService(t)
 	user := &models.User{Email: "revoked-key@example.com", Name: "Owner"}
@@ -223,20 +221,24 @@ func TestAgentStatus_RevokedKeyStaysOff(t *testing.T) {
 
 	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, user.ID)
 	require.NoError(t, err)
-	require.NoError(t, s.ActivateAppCredential(agent.ID), "a suspended agent's key may be switched on by hand")
-	assert.True(t, active())
+	assert.ErrorIs(t, s.ActivateAppCredential(agent.ID), ErrAgentSuspended)
+	assert.ErrorIs(t, s.ActivateCredential(agent.CredentialID), ErrAgentSuspended)
 	var cred models.Credential
 	require.NoError(t, s.DB.First(&cred, agent.CredentialID).Error)
-	assert.Empty(t, cred.SuspendedReason, "switched on by hand, the key is no longer off for the suspension")
-
-	// The credential routes switch a suspended agent's key on too, and
-	// clear its reason.
-	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, user.ID)
-	require.NoError(t, err)
-	require.NoError(t, s.ActivateCredential(agent.CredentialID))
+	cred.Active = true
+	assert.ErrorIs(t, s.UpdateCredential(&cred), ErrAgentSuspended)
+	cred = models.Credential{}
 	require.NoError(t, s.DB.First(&cred, agent.CredentialID).Error)
-	assert.True(t, cred.Active)
-	assert.Empty(t, cred.SuspendedReason)
+	assert.False(t, cred.Active)
+	assert.Equal(t, models.CredentialSuspendedAgent, cred.SuspendedReason, "kept, so resuming switches the key on")
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusActive, user.ID)
+	require.NoError(t, err)
+	assert.True(t, active())
+
+	// An active agent's key that is off is switched on by hand.
+	require.NoError(t, s.DeactivateAppCredential(agent.ID))
+	require.NoError(t, s.ActivateAppCredential(agent.ID))
+	assert.True(t, active())
 
 	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusRevoked, user.ID)
 	require.NoError(t, err)
@@ -408,35 +410,6 @@ func TestAgentAdminHold_RevokeClearsItAndOnlyTheFlagIsWritten(t *testing.T) {
 	assert.Equal(t, models.AgentStatusRevoked, app.AgentStatus)
 	assert.Equal(t, map[string]interface{}{"team": "ops"}, map[string]interface{}(app.Metadata))
 	assert.Equal(t, before, row())
-}
-
-// An administrator suspends the agent while its owner's resume is about to
-// switch the key on: the key ends off.
-func TestAgentAdminHold_SuspendDuringOwnerResume(t *testing.T) {
-	s, agent := adminHoldAgent(t)
-	_, err := s.SetOwnAgentStatus(agent.ID, models.AgentStatusSuspended, 1)
-	require.NoError(t, err)
-
-	ran := false
-	require.NoError(t, s.DB.Callback().Update().Before("gorm:begin_transaction").Register("test:admin-suspends", func(tx *gorm.DB) {
-		if ran || tx.Statement.Table != "credentials" && tx.Statement.Schema != nil && tx.Statement.Schema.Table != "credentials" {
-			return
-		}
-		ran = true
-		_, serr := s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, 0)
-		assert.NoError(t, serr)
-	}))
-	t.Cleanup(func() { _ = s.DB.Callback().Update().Remove("test:admin-suspends") })
-	app, err := s.SetOwnAgentStatus(agent.ID, models.AgentStatusActive, 1)
-	require.NoError(t, err)
-	require.True(t, ran)
-	assert.Equal(t, models.AgentStatusSuspended, app.AgentStatus)
-
-	stored, err := s.GetAppByID(agent.ID)
-	require.NoError(t, err)
-	assert.True(t, AgentUnderAdminHold(stored))
-	assert.False(t, stored.Credential.Active, "the key ends off")
-	assert.Equal(t, models.CredentialSuspendedAgent, stored.Credential.SuspendedReason)
 }
 
 // An owner's resume and an administrator's suspension at the same moment,

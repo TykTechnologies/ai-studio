@@ -976,7 +976,7 @@ func (a *API) getAppByName(c *gin.Context) {
 }
 
 // @Summary Activate app credential
-// @Description Activate the credential associated with an app. 409 for a revoked agent App (revoked is final).
+// @Description Activate the credential associated with an app. 409 for an agent App that is suspended (resume the agent instead) or revoked (final).
 // @Tags apps
 // @Accept json
 // @Produce json
