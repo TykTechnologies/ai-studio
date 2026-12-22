@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -58,17 +59,32 @@ type accessTokenLookup struct {
 	flight   singleflight.Group
 	mu       sync.Mutex
 	notFound map[string]time.Time // token hash -> kept until
+
+	// The check of held tokens (confirm).
+	checked      atomic.Pointer[checkedAccessTokens]
+	checkFlight  singleflight.Group
+	checks       chan struct{}
+	checkAfter   atomic.Int64 // unix nanoseconds; no check before
+	checkTimeout time.Duration
 }
 
 func newAccessTokenLookup(resolver AccessTokenResolver, db *gorm.DB) *accessTokenLookup {
-	return &accessTokenLookup{
+	l := &accessTokenLookup{
 		resolver: resolver,
 		db:       db,
 		now:      time.Now,
 		ttl:      accessTokenNotFoundTTL,
 		max:      accessTokenNotFoundMax,
 		notFound: map[string]time.Time{},
+
+		checks:       make(chan struct{}, accessTokenChecksMax),
+		checkTimeout: accessTokenCheckTimeout,
 	}
+	l.streamReady()
+	if s, ok := resolver.(AccessTokenStream); ok {
+		s.AddStreamReadyHook(l.streamReady)
+	}
+	return l
 }
 
 // lookup asks the control plane about the token with hash tokenHash (hex
@@ -79,6 +95,7 @@ func (l *accessTokenLookup) lookup(tokenHash string) (*database.AccessTokenEdge,
 		return nil, errAccessTokenInvalid
 	}
 	v, err, _ := l.flight.Do(tokenHash, func() (interface{}, error) {
+		checked := l.checked.Load()
 		resp, err := l.resolver.ValidateAccessToken(context.Background(), &pb.AccessTokenValidationRequest{TokenHash: tokenHash})
 		if err != nil {
 			if status.Code(err) == codes.Unimplemented {
@@ -115,6 +132,7 @@ func (l *accessTokenLookup) lookup(tokenHash string) (*database.AccessTokenEdge,
 			revokedTokens.remove(l.db, []string{tokenHash})
 			return nil, errAccessTokenInvalid
 		}
+		checked.add(tokenHash, row.ExpiresAt, l.now())
 		return row, nil
 	})
 	if err != nil {
