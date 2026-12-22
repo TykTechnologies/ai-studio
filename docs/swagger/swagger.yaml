@@ -24758,7 +24758,8 @@ paths:
   /identity-budgets/{scope}/{key}:
     delete:
       description: Microgateways stop applying it, and lift its block, with the next
-        budget sync (Enterprise)
+        budget sync (Enterprise). Needs users:write, and a full administrator when
+        the user is one.
       parameters:
       - description: user or agent_type
         in: path
@@ -24781,6 +24782,10 @@ paths:
           description: Payment Required
           schema:
             $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
         "404":
           description: Not Found
           schema:
@@ -24794,7 +24799,8 @@ paths:
       consumes:
       - application/json
       description: Creates or replaces the budget (Enterprise). Microgateways apply
-        it, and lift a block it no longer justifies, with the next budget sync.
+        it, and lift a block it no longer justifies, with the next budget sync. Needs
+        users:write, and a full administrator when the user is one.
       parameters:
       - description: user or agent_type
         in: path
@@ -24825,6 +24831,10 @@ paths:
             $ref: '#/definitions/api.ErrorResponse'
         "402":
           description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "404":

@@ -18039,7 +18039,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Creates or replaces the budget (Enterprise). Microgateways apply it, and lift a block it no longer justifies, with the next budget sync.",
+                "description": "Creates or replaces the budget (Enterprise). Microgateways apply it, and lift a block it no longer justifies, with the next budget sync. Needs users:write, and a full administrator when the user is one.",
                 "consumes": [
                     "application/json"
                 ],
@@ -18094,6 +18094,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
                     },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
                     "404": {
                         "description": "Not Found",
                         "schema": {
@@ -18108,7 +18114,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Microgateways stop applying it, and lift its block, with the next budget sync (Enterprise)",
+                "description": "Microgateways stop applying it, and lift its block, with the next budget sync (Enterprise). Needs users:write, and a full administrator when the user is one.",
                 "tags": [
                     "identity-budgets"
                 ],
@@ -18141,6 +18147,12 @@ const docTemplate = `{
                     },
                     "402": {
                         "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
