@@ -703,6 +703,12 @@ definitions:
         type: integer
       endpoint_url:
         type: string
+      governance:
+        allOf:
+        - $ref: '#/definitions/models.MCPGovernance'
+        description: |-
+          Governance says who governs access to the server (studio, idp or
+          external), from models.MCPGovernanceMode.
       id:
         type: integer
       name:
@@ -1305,6 +1311,12 @@ definitions:
         items:
           type: string
         type: array
+      governance:
+        allOf:
+        - $ref: '#/definitions/models.MCPGovernance'
+        description: |-
+          Governance says who governs access to the server (studio, idp or
+          external), from models.MCPGovernanceMode.
       kind:
         description: |-
           Kind is the type-specific sub-classification: the vendor code of an LLM
@@ -8600,6 +8612,19 @@ definitions:
           type: string
         type: array
     type: object
+  models.MCPGovernance:
+    properties:
+      issuers:
+        description: |-
+          Issuers are the identity providers whose tokens the proxy accepts
+          (idp only): the validated JWT issuers, else the advertised
+          authorization servers. Empty when the definition names none.
+        items:
+          type: string
+        type: array
+      mode:
+        type: string
+    type: object
   models.MCPKeyAccess:
     properties:
       allowed_tools:
@@ -8742,6 +8767,8 @@ definitions:
         type: boolean
       gateway_tags:
         $ref: '#/definitions/models.MCPGatewayTags'
+      governance:
+        $ref: '#/definitions/models.MCPGovernance'
       id:
         type: integer
       is_active:
@@ -11428,6 +11455,12 @@ definitions:
         additionalProperties:
           type: string
         type: object
+      governance:
+        allOf:
+        - $ref: '#/definitions/models.MCPGovernance'
+        description: |-
+          Governance says who governs access to the server (studio, idp or
+          external), from models.MCPGovernanceMode.
       grant_kind:
         type: string
       grant_open:

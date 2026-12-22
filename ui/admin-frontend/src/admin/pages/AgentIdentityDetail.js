@@ -6,6 +6,7 @@ import apiClient from "../utils/apiClient";
 import ConfirmationDialog from "../components/common/ConfirmationDialog";
 import AgentBindings from "../components/agent-identities/AgentBindings";
 import AgentEffectivePermissions from "../components/agent-identities/AgentEffectivePermissions";
+import AgentMCPGovernanceNotice from "../components/agent-identities/AgentMCPGovernanceNotice";
 import { lastSeenText, money, spendAmount, spendPercent } from "../components/agent-identities/agentFormat";
 import { AgentStatusChip } from "./AgentIdentities";
 import { useIsEnterprise } from "../context/EditionContext";
@@ -220,7 +221,18 @@ const AgentIdentityDetail = () => {
       <ConfirmationDialog
         open={Boolean(pending)}
         title={pending ? ACTION_TEXT[pending].title : ""}
-        message={pending ? ACTION_TEXT[pending].message : ""}
+        message={
+          pending === "suspend" || pending === "revoke" ? (
+            <>
+              {ACTION_TEXT[pending].message}
+              <AgentMCPGovernanceNotice servers={app?.attributes?.mcp_servers} action={pending} />
+            </>
+          ) : pending ? (
+            ACTION_TEXT[pending].message
+          ) : (
+            ""
+          )
+        }
         buttonLabel={pending ? ACTION_TEXT[pending].label : ""}
         primaryButtonComponent={pending === "reactivate" ? "primary" : "danger"}
         onConfirm={confirm}
