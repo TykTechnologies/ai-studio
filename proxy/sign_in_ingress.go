@@ -12,7 +12,10 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/rs/zerolog/log"
+
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	bedrockVendor "github.com/TykTechnologies/midsommar/v2/vendors/bedrock"
 )
 
@@ -91,7 +94,12 @@ func (p *Proxy) signInIngress(next http.Handler) http.Handler {
 		}
 		// Only a sign-in token of the path's agent type. Checked before the
 		// body is read.
-		token := p.signInTokenOf(r, agentType)
+		token, err := p.signInTokenOf(r, agentType)
+		if err != nil {
+			log.Warn().Ctx(r.Context()).Err(err).Msg("Sign-in token could not be checked; answering 503")
+			respondWithIngressRefusal(w, &ingressRefusal{http.StatusServiceUnavailable, "the gateway cannot check credentials right now; retry shortly"})
+			return
+		}
 		if token == nil {
 			respondWithError(w, http.StatusUnauthorized, invalidBearerMessage, nil, true)
 			return
@@ -108,23 +116,28 @@ func (p *Proxy) signInIngress(next http.Handler) http.Handler {
 		// Behind authentication, so only a caller the gateway would serve
 		// learns what its App holds.
 		p.credValidator.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			respondWithAnthropicError(w, refusal.status, anthropicErrorTypeFor(refusal.status), refusal.message)
+			respondWithIngressRefusal(w, refusal)
 		})).ServeHTTP(w, r)
 	})
 }
 
 // signInTokenOf is the request's bearer when it is a valid sign-in token
-// bound to agentType, else nil.
-func (p *Proxy) signInTokenOf(r *http.Request, agentType string) *models.AccessToken {
+// bound to agentType, else nil. An error means this gateway does not hold the
+// token and could not ask the control plane: not a refusal, which would have
+// the agent ask its user to sign in again.
+func (p *Proxy) signInTokenOf(r *http.Request, agentType string) (*models.AccessToken, error) {
 	bearer, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	if !ok {
-		return nil
+		return nil, nil
 	}
 	token, err := p.gatewayService.GetValidAccessTokenByToken(bearer)
-	if err != nil || token == nil || !token.SignInBinding.IsSet() || token.AgentType != agentType {
-		return nil
+	if errors.Is(err, services.ErrCredentialCheckUnavailable) {
+		return nil, err
 	}
-	return token
+	if err != nil || token == nil || !token.SignInBinding.IsSet() || token.AgentType != agentType {
+		return nil, nil
+	}
+	return token, nil
 }
 
 // ingressRefusal is why a Messages request could not be routed.
@@ -132,6 +145,17 @@ type ingressRefusal struct {
 	status  int
 	message string
 }
+
+func respondWithIngressRefusal(w http.ResponseWriter, refusal *ingressRefusal) {
+	if refusal.status == http.StatusServiceUnavailable {
+		w.Header().Set("Retry-After", credentialCheckRetryAfter)
+	}
+	respondWithAnthropicError(w, refusal.status, anthropicErrorTypeFor(refusal.status), refusal.message)
+}
+
+// endpointUnreadable refuses a request for which an LLM's authentication
+// settings could not be read.
+var endpointUnreadable = &ingressRefusal{http.StatusServiceUnavailable, "authentication is unavailable, retry shortly"}
 
 // routeSignInMessages rewrites r to the endpoint of the one LLM of the
 // token's App that serves the requested model.
@@ -168,10 +192,18 @@ func (p *Proxy) routeSignInMessages(r *http.Request, token *models.AccessToken) 
 			}
 		}
 	}
-	matches := routesServing(routes, model)
+	serving := routesServing(routes, model)
+	matches, err := p.openToSignIn(r, serving)
+	if err != nil {
+		return endpointUnreadable
+	}
 	switch len(matches) {
 	case 1:
 	case 0:
+		if len(serving) > 0 {
+			return &ingressRefusal{http.StatusForbidden, fmt.Sprintf(
+				"the LLM of your App that serves model %q does not accept sign-in tokens; choose another model, or ask your administrator", requested)}
+		}
 		return &ingressRefusal{http.StatusForbidden, fmt.Sprintf(
 			"no Anthropic or Bedrock LLM of your App serves model %q; choose a model your App allows, or ask your administrator to allow this one", requested)}
 	default:
@@ -236,6 +268,23 @@ func (p *Proxy) messagesRoutes(app *models.App) []signInRoute {
 	return routes
 }
 
+// openToSignIn leaves out the LLMs whose endpoint refuses sign-in tokens.
+func (p *Proxy) openToSignIn(r *http.Request, routes []signInRoute) ([]signInRoute, error) {
+	var open []signInRoute
+	for _, rt := range routes {
+		refuses, err := p.credValidator.refusesSignInTokens(r, AuthTarget{Kind: AuthTargetLLM, ID: rt.conf.ID, Slug: rt.slug})
+		if err != nil {
+			log.Warn().Ctx(r.Context()).Err(err).Str("llm", rt.slug).
+				Msg("Whether an LLM accepts sign-in tokens could not be read; answering 503")
+			return nil, err
+		}
+		if !refuses {
+			open = append(open, rt)
+		}
+	}
+	return open, nil
+}
+
 func routesServing(routes []signInRoute, model string) []signInRoute {
 	var out []signInRoute
 	for _, rt := range routes {
@@ -287,7 +336,11 @@ func (p *Proxy) handleSignInModels(w http.ResponseWriter, r *http.Request) {
 		respondWithError(w, http.StatusUnauthorized, invalidBearerMessage, nil, true)
 		return
 	}
-	routes := p.messagesRoutes(app)
+	routes, err := p.openToSignIn(r, p.messagesRoutes(app))
+	if err != nil {
+		respondWithIngressRefusal(w, endpointUnreadable)
+		return
+	}
 	var entries []AnthropicModelListEntry
 	seen := map[string]bool{}
 	for _, rt := range routes {

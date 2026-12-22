@@ -2,8 +2,11 @@ package proxy
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +16,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/oauthscope"
+	"github.com/TykTechnologies/midsommar/v2/services"
 )
 
 const (
@@ -254,5 +258,119 @@ func TestSignInIngress_NotOnTheEmbeddedGateway(t *testing.T) {
 	token, _ := h.issueSignInToken()
 	resp, body := h.post(claudeMessages, claudeBody("claude-opus-5-5"), signInBearer(token)...)
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "%s", body)
+	// The ingress would answer 421 here.
+	resp, body = h.getWith("/x/claude-code/managed/settings", signInBearer(token)...)
+	assert.NotEqual(t, http.StatusMisdirectedRequest, resp.StatusCode, "%s", body)
 	assert.Empty(t, h.primaryVendor.calls())
+}
+
+// tokenLookupService fails the token lookup as told.
+type tokenLookupService struct {
+	services.ServiceInterface
+	err error
+}
+
+func (s *tokenLookupService) GetValidAccessTokenByToken(token string) (*models.AccessToken, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.ServiceInterface.GetValidAccessTokenByToken(token)
+}
+
+// A token this gateway does not hold while the control plane cannot be asked
+// is a retryable 503: on a 401 the agent asks its user to sign in again.
+func TestSignInIngress_TokenCannotBeChecked(t *testing.T) {
+	t.Parallel()
+	h := ingressHarness(t, nil)
+	token, _ := h.issueSignInToken()
+	svc := &tokenLookupService{ServiceInterface: h.proxy.gatewayService, err: fmt.Errorf("%w: control plane down", services.ErrCredentialCheckUnavailable)}
+	h.proxy.gatewayService = svc
+	for _, req := range [][2]string{{"POST", claudeMessages}, {"GET", claudeModels}} {
+		resp, body := h.send(req[0], req[1], claudeBody("claude-opus-5-5"), signInBearer(token)...)
+		assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, "%s: %s", req[1], body)
+		assert.NotEmpty(t, resp.Header.Get("Retry-After"))
+		assert.Empty(t, resp.Header.Get("WWW-Authenticate"))
+		anthropicErrorMessage(t, body)
+	}
+	svc.err = errors.New("no such token")
+	resp, body := h.post(claudeMessages, claudeBody("claude-opus-5-5"), signInBearer(token)...)
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "%s", body)
+	assert.Empty(t, h.primaryVendor.calls())
+}
+
+// An LLM whose endpoint refuses every sign-in token is neither routed to nor
+// listed, whether auth plugins or token auth without App keys close it.
+func TestSignInIngress_EndpointsClosedToSignInTokens(t *testing.T) {
+	t.Parallel()
+	h := ingressHarness(t, nil)
+	h.grantFallback()
+	token, _ := h.issueSignInToken()
+	auth := signInBearer(token)
+	plugins := newFakeAuthPlugins()
+	set := func(attached func(AuthTarget) (bool, error), outcome func(AuthTarget) TokenAuthOutcome) {
+		h.proxy.credValidator.SetAuthHooks(&AuthHooks{CustomAuth: plugins.hook, AuthPluginsAttached: attached,
+			TokenAuth: func(_ *http.Request, target AuthTarget, _ string) TokenAuthResult {
+				return TokenAuthResult{Outcome: outcome(target)}
+			}})
+	}
+	closed := func(slugs ...string) func(AuthTarget) (bool, error) {
+		return func(target AuthTarget) (bool, error) { return slices.Contains(slugs, target.Slug), nil }
+	}
+	always := func(o TokenAuthOutcome) func(AuthTarget) TokenAuthOutcome {
+		return func(AuthTarget) TokenAuthOutcome { return o }
+	}
+	fallbackIs := func(o TokenAuthOutcome) func(AuthTarget) TokenAuthOutcome {
+		return func(target AuthTarget) TokenAuthOutcome {
+			if target.Slug == "fallback" {
+				return o
+			}
+			return TokenAuthOff
+		}
+	}
+
+	for name, hooks := range map[string]struct {
+		attached func(AuthTarget) (bool, error)
+		outcome  func(AuthTarget) TokenAuthOutcome
+	}{
+		"auth plugins":                {closed("fallback"), always(TokenAuthOff)},
+		"token auth without App keys": {closed(), fallbackIs(TokenAuthRefused)},
+	} {
+		set(hooks.attached, hooks.outcome)
+		before := len(h.primaryVendor.calls())
+		resp, body := h.post(claudeMessages, claudeBody("claude-opus-5-5"), auth...)
+		assert.Equal(t, http.StatusOK, resp.StatusCode, "%s: %s", name, body)
+		assert.Len(t, h.primaryVendor.calls(), before+1, name)
+		resp, body = h.getWith(claudeModels, auth...)
+		assert.Equal(t, http.StatusOK, resp.StatusCode, "%s: %s", name, body)
+		assert.Contains(t, string(body), `"claude-opus-5-5"`, name)
+		assert.NotContains(t, string(body), "fallback", name)
+		resp, body = h.post(claudeMessages, claudeBody("fallback/claude-opus-5-5"), auth...)
+		assert.Equal(t, http.StatusForbidden, resp.StatusCode, "%s: %s", name, body)
+		assert.Contains(t, anthropicErrorMessage(t, body), "does not accept sign-in tokens", name)
+	}
+
+	// Token auth that also takes App keys lets sign-in tokens in.
+	set(closed(), always(TokenAuthAppKeys))
+	resp, body := h.post(claudeMessages, claudeBody("claude-opus-5-5"), auth...)
+	assert.Equal(t, http.StatusBadRequest, resp.StatusCode, "two open LLMs: %s", body)
+
+	// Both closed: a refusal of the model, never of the login.
+	set(closed("primary", "fallback"), always(TokenAuthOff))
+	resp, body = h.post(claudeMessages, claudeBody("claude-opus-5-5"), auth...)
+	assert.Equal(t, http.StatusForbidden, resp.StatusCode, "%s", body)
+
+	// Settings that cannot be read are a 503, not an LLM less.
+	unreadable := func(AuthTarget) (bool, error) { return false, errors.New("registry down") }
+	for name, f := range map[string]func(){
+		"auth plugins": func() { set(unreadable, always(TokenAuthOff)) },
+		"token auth":   func() { set(closed(), fallbackIs(TokenAuthUnavailable)) },
+	} {
+		f()
+		for _, req := range [][2]string{{"POST", claudeMessages}, {"GET", claudeModels}} {
+			resp, body = h.send(req[0], req[1], claudeBody("claude-opus-5-5"), auth...)
+			assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, "%s %s: %s", name, req[1], body)
+		}
+	}
+	assert.Empty(t, h.fallbackVendor.calls())
+	assert.Zero(t, plugins.callCount(), "the plugins never see the sign-in token")
 }

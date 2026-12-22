@@ -159,6 +159,8 @@ func TestAccessTokenLookup_OnlyNotFoundIsCached(t *testing.T) {
 			for i := 0; i < 3; i++ {
 				_, err := a.GetValidAccessTokenByToken(token)
 				require.Error(t, err)
+				// Only a hub that could not be asked is worth a retry.
+				assert.Equal(t, name == "error", errors.Is(err, coresvc.ErrCredentialCheckUnavailable), "%v", err)
 			}
 			var count int64
 			require.NoError(t, a.db.Model(&database.AccessTokenEdge{}).Count(&count).Error)

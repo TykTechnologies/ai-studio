@@ -15,6 +15,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
@@ -82,10 +83,10 @@ func (l *accessTokenLookup) lookup(tokenHash string) (*database.AccessTokenEdge,
 		if err != nil {
 			if status.Code(err) == codes.Unimplemented {
 				log.Debug().Msg("OAuth access token lookup: the control plane does not offer it")
-			} else {
-				log.Warn().Err(err).Msg("OAuth access token lookup on the control plane failed")
+				return nil, fmt.Errorf("%w: the control plane does not look tokens up", errAccessTokenInvalid)
 			}
-			return nil, fmt.Errorf("%w: the control plane could not be asked", errAccessTokenInvalid)
+			log.Warn().Err(err).Msg("OAuth access token lookup on the control plane failed")
+			return nil, fmt.Errorf("%w: the control plane could not be asked about an access token", coresvc.ErrCredentialCheckUnavailable)
 		}
 		if !resp.Valid {
 			if resp.NotFound {
@@ -107,7 +108,7 @@ func (l *accessTokenLookup) lookup(tokenHash string) (*database.AccessTokenEdge,
 		row, err := l.store(resp)
 		if err != nil {
 			log.Error().Err(err).Msg("OAuth access token lookup: storing the token failed")
-			return nil, fmt.Errorf("%w: it could not be stored", errAccessTokenInvalid)
+			return nil, fmt.Errorf("%w: an access token could not be stored", coresvc.ErrCredentialCheckUnavailable)
 		}
 		return row, nil
 	})

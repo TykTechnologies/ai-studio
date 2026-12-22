@@ -219,11 +219,7 @@ func (cv *CredentialValidator) refuseOnAuthPluginEndpoint(w http.ResponseWriter,
 	if !ok {
 		return false // nothing to attach plugins to (the unified model list)
 	}
-	if cv.authHooks.AuthPluginsAttached == nil {
-		respondWithError(w, http.StatusUnauthorized, "invalid credential", nil, true)
-		return true
-	}
-	attached, err := cv.authHooks.AuthPluginsAttached(target)
+	attached, err := cv.pluginsAuthenticate(target)
 	if err != nil {
 		log.Warn().Ctx(r.Context()).Err(err).Str("target_kind", target.Kind).Str("target_slug", target.Slug).
 			Msg("Auth plugins of the endpoint could not be read; refusing the sign-in token")
@@ -237,6 +233,38 @@ func (cv *CredentialValidator) refuseOnAuthPluginEndpoint(w http.ResponseWriter,
 		return true
 	}
 	return false
+}
+
+// pluginsAuthenticate reports whether auth plugins alone authenticate target.
+// Fail closed: with CustomAuth but no way to ask, they do on every endpoint.
+func (cv *CredentialValidator) pluginsAuthenticate(target AuthTarget) (bool, error) {
+	if cv.authHooks == nil || cv.authHooks.CustomAuth == nil {
+		return false, nil
+	}
+	if cv.authHooks.AuthPluginsAttached == nil {
+		return true, nil
+	}
+	return cv.authHooks.AuthPluginsAttached(target)
+}
+
+// refusesSignInTokens reports whether target's endpoint refuses every sign-in
+// token, whoever's it is: auth plugins authenticate it, or token auth does and
+// it takes no App keys. r carries a sign-in token. An error means it could not
+// be read; such an endpoint answers 503.
+func (cv *CredentialValidator) refusesSignInTokens(r *http.Request, target AuthTarget) (bool, error) {
+	if refused, err := cv.pluginsAuthenticate(target); refused || err != nil {
+		return refused, err
+	}
+	if cv.authHooks == nil || cv.authHooks.TokenAuth == nil {
+		return false, nil
+	}
+	switch res := cv.authHooks.TokenAuth(r, target, r.Header.Get("Authorization")); res.Outcome {
+	case TokenAuthOff, TokenAuthAppKeys:
+		return false, nil
+	case TokenAuthUnavailable:
+		return false, fmt.Errorf("token auth unavailable: %w", res.Err)
+	}
+	return true, nil
 }
 
 // appHoldsLLM reports whether the app was granted the LLM directly.
