@@ -111,6 +111,37 @@ func TestAgentTypes_Sightings(t *testing.T) {
 	assert.Equal(t, map[string]string{"codex": "builtin 2 0.179.0", "opencode": "builtin 2 ", "acme_cli": "discovered 2 1.2.0", "other": "discovered 1 2.0", "future": "discovered 1 1.0"}, got)
 }
 
+// A guardrail judge's call has the agent type of the request it judged. It is
+// no sighting of the type and gets no version flag.
+func TestAgentTypes_JudgeCallsAreNotTheAgents(t *testing.T) {
+	h, db := agentTypesHandler(t)
+	require.NoError(t, db.Model(&models.CatalogAgentType{ID: models.AgentTypeCodex}).Update("min_version", "1.0.0").Error)
+	judge := func(id string, source authidentity.AgentTypeSource) *models.LLMChatRecord {
+		r := agentRecord(id, "0.1.0", source)
+		r.InteractionType = models.GuardrailJudgeInteraction
+		return r
+	}
+	// A context as the guardrail runner has it, and an edge's batch.
+	SetHandler(h)
+	t.Cleanup(ResetHandler)
+	RecordChatRecord(agentCtx("s1", nil), &models.LLMChatRecord{Name: "m", TimeStamp: time.Now(), InteractionType: models.GuardrailJudgeInteraction})
+	b := testEdgeBatch("k1")
+	b.ChatRecords = []*models.LLMChatRecord{judge(models.AgentTypeCodex, authidentity.AgentTypeDetected), judge("judged-only", authidentity.AgentTypeDeclared)}
+	stored, err := h.RecordEdgeBatch(context.Background(), b)
+	require.NoError(t, err)
+	require.True(t, stored)
+	var recs []models.LLMChatRecord
+	require.Eventually(t, func() bool {
+		return db.Find(&recs).Error == nil && len(recs) == 3
+	}, 5*time.Second, 10*time.Millisecond)
+	h.Stop() // the worker has noted what it stored
+	for _, r := range recs {
+		assert.NotEmpty(t, r.AgentTypeID, "the record keeps the judged request's identity")
+		assert.Empty(t, r.AgentVersionFlag, r.AgentTypeID)
+	}
+	assert.Empty(t, h.agentTypes.pending)
+}
+
 // What could not be written is written the next time.
 func TestAgentTypes_FlushFailureKeepsTheCounts(t *testing.T) {
 	h, db := agentTypesHandler(t)

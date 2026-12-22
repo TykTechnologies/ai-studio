@@ -61,7 +61,7 @@ func newAgentTypes(db *gorm.DB) *agentTypes {
 // that cannot be read is not flagged as too old.
 func (a *agentTypes) flag(records ...*models.LLMChatRecord) {
 	for _, rec := range records {
-		if rec == nil || rec.AgentTypeID == "" || rec.AgentTypeVersion == "" {
+		if rec == nil || judgeCall(rec) || rec.AgentTypeID == "" || rec.AgentTypeVersion == "" {
 			continue
 		}
 		_, rule, ok := a.lookup(rec)
@@ -74,6 +74,12 @@ func (a *agentTypes) flag(records ...*models.LLMChatRecord) {
 			rec.AgentVersionFlag = models.AgentVersionBelowMin
 		}
 	}
+}
+
+// judgeCall reports whether rec is a guardrail judge's call. It has the agent
+// type of the request it judged, but the agent did not make it.
+func judgeCall(rec *models.LLMChatRecord) bool {
+	return rec.InteractionType == models.GuardrailJudgeInteraction
 }
 
 // lookup finds the record's agent type in the catalog. A client may declare
@@ -116,7 +122,7 @@ func (a *agentTypes) catalog() map[string]agentVersionRule {
 func (a *agentTypes) note(records ...*models.LLMChatRecord) {
 	now := time.Now().UTC()
 	for _, rec := range records {
-		if rec == nil {
+		if rec == nil || judgeCall(rec) {
 			continue
 		}
 		at := rec.TimeStamp.UTC()
