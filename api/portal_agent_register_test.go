@@ -17,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -739,4 +740,97 @@ func TestRegisterMyAgent_KeyNotOnToolApps(t *testing.T) {
 	var cred models.Credential
 	require.NoError(t, db.First(&cred, f.aliceApp.CredentialID).Error)
 	assert.Contains(t, w.Body.String(), cred.Secret, "a non-agent App's key is shown to its owner, as before")
+}
+
+// An administrator's suspension holds the agent: the owner
+// cannot resume it, whoever suspended it first, and only an administrator's
+// reactivate lifts it. The gateway refuses the key throughout.
+func TestMyAgents_AdminHold(t *testing.T) {
+	type step struct {
+		admin bool
+		verb  string // portal: suspend, resume; admin: suspend, reactivate
+		code  int
+		held  bool
+		live  bool
+	}
+	owner := func(verb string, code int, held, live bool) step { return step{false, verb, code, held, live} }
+	admin := func(verb string, held, live bool) step { return step{true, verb, http.StatusOK, held, live} }
+	for name, steps := range map[string][]step{
+		"owner suspends, owner resumes":     {owner("suspend", 200, false, false), owner("resume", 200, false, true)},
+		"owner suspends, admin reactivates": {owner("suspend", 200, false, false), admin("reactivate", false, true)},
+		"admin suspends, owner resumes":     {admin("suspend", true, false), owner("resume", 409, true, false)},
+		"admin suspends, admin reactivates": {admin("suspend", true, false), admin("reactivate", false, true)},
+		"admin suspends what the owner suspended": {owner("suspend", 200, false, false), admin("suspend", true, false),
+			owner("resume", 409, true, false), admin("reactivate", false, true)},
+		"the owner's suspend keeps the hold": {admin("suspend", true, false), owner("suspend", 200, true, false),
+			owner("resume", 409, true, false)},
+		"a lifted hold leaves nothing": {admin("suspend", true, false), admin("reactivate", false, true),
+			owner("suspend", 200, false, false), owner("resume", 200, false, true)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newMyAgentsFixture(t)
+			db := f.a.service.DB
+			code, reg, raw := f.register(t, f.alice, keyAgent("Held"))
+			require.Equal(t, http.StatusCreated, code, raw)
+			tool := &models.Tool{Name: "Held tool", Slug: "held-tool"}
+			require.NoError(t, db.Create(tool).Error)
+			require.NoError(t, db.Model(&models.App{ID: reg.Data.ID}).Association("Tools").Append(tool))
+			require.NoError(t, f.a.service.ActivateAppCredential(reg.Data.ID))
+			cv := proxy.NewCredentialValidator(f.a.service, nil)
+
+			for i, s := range steps {
+				at := fmt.Sprintf("step %d: admin %v %s", i, s.admin, s.verb)
+				if s.admin {
+					status := models.AgentStatusSuspended
+					if s.verb == "reactivate" {
+						status = models.AgentStatusActive
+					}
+					w := httptest.NewRecorder()
+					c, _ := gin.CreateTestContext(w)
+					c.Request = httptest.NewRequest(http.MethodPost, "/", nil)
+					c.Params = gin.Params{{Key: "id", Value: fmt.Sprint(reg.Data.ID)}}
+					f.a.setAgentStatus(status)(c)
+					require.Equal(t, s.code, w.Code, "%s: %s", at, w.Body.String())
+				} else {
+					code, body, raw := f.setStatus(t, f.alice, reg.Data.ID, s.verb)
+					require.Equal(t, s.code, code, "%s: %s", at, raw)
+					if s.code == http.StatusConflict {
+						assert.Contains(t, raw, "an administrator suspended this agent", at)
+					} else {
+						assert.Equal(t, s.held, body.Data.SuspendedByAdmin, at)
+					}
+				}
+				w := apitest.PerformAuthRequest(f.a.router, "GET", fmt.Sprintf("/common/agent-identities/%d", reg.Data.ID), nil, f.alice.APIKey)
+				var got PortalAgentBody
+				require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got), at)
+				assert.Equal(t, s.held, got.Data.SuspendedByAdmin, at)
+				ok, _ := cv.CheckAPICredential(reg.Key.Secret, "", "", "", tool.Slug, httptest.NewRequest(http.MethodGet, "/", nil))
+				assert.Equal(t, s.live, ok, "%s: the key at the gateway", at)
+			}
+		})
+	}
+}
+
+// The key is only in the registration response, so a failed read of the
+// agent's details does not lose it.
+func TestRegisterMyAgent_KeySurvivesAFailedRead(t *testing.T) {
+	f := newMyAgentsFixture(t)
+	db := f.a.service.DB
+	name := "test:bindings-unreadable"
+	require.NoError(t, db.Callback().Query().Before("gorm:query").Register(name, func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*[]models.AppTokenBinding); ok {
+			_ = tx.AddError(errors.New("unreadable"))
+		}
+	}))
+	t.Cleanup(func() { _ = db.Callback().Query().Remove(name) })
+	w := apitest.PerformAuthRequest(f.a.router, "POST", "/common/agent-identities", keyAgent("Unread"), f.alice.APIKey)
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	assert.Equal(t, "no-store", w.Header().Get("Cache-Control"))
+	var reg PortalAgentRegisteredBody
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &reg))
+	require.NotNil(t, reg.Key)
+	assert.NotEmpty(t, reg.Key.Secret)
+	assert.Equal(t, "Unread", reg.Data.Name)
+	assert.True(t, reg.Data.AwaitingApproval)
+	assert.Empty(t, reg.Data.Bindings, "the read did fail")
 }

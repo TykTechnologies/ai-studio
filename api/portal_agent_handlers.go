@@ -9,6 +9,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/gin-gonic/gin"
 )
@@ -34,6 +35,9 @@ type PortalAgent struct {
 	// AwaitingApproval: the agent serves nothing until an administrator
 	// approves it (models.AgentsAwaitingApproval).
 	AwaitingApproval bool `json:"awaiting_approval"`
+	// SuspendedByAdmin: an administrator suspended the agent, so only an
+	// administrator resumes it.
+	SuspendedByAdmin bool `json:"suspended_by_admin"`
 	// OwnerType is user or project (ProjectID owns it). Mine is whether the
 	// caller owns it; a user-owned agent that is not theirs is another
 	// user's agent member of one of their projects, whose owner is not named.
@@ -208,20 +212,8 @@ func (a *API) portalAgentViews(c *gin.Context, user *models.User, apps []models.
 	out := make([]PortalAgent, 0, len(apps))
 	for i := range apps {
 		app := &apps[i]
-		v := PortalAgent{
-			ID:               app.ID,
-			Name:             app.Name,
-			Description:      app.Description,
-			AgentType:        app.AgentType,
-			AgentStatus:      app.AgentStatus,
-			MinAssurance:     app.MinAssurance,
-			KeyActive:        app.IsActive,
-			AwaitingApproval: awaiting[app.ID],
-			OwnerType:        app.OwnerType,
-			CreatedAt:        app.CreatedAt,
-			Mine:             app.OwnedBy(user.ID),
-			CanManage:        app.OwnedBy(user.ID),
-		}
+		v := portalAgentBasics(user, app)
+		v.AwaitingApproval = awaiting[app.ID]
 		if app.ProjectID != nil && (app.OwnedBy(user.ID) || visible[*app.ProjectID]) {
 			v.ProjectID = app.ProjectID
 			v.ProjectName = names[*app.ProjectID]
@@ -240,6 +232,24 @@ func (a *API) portalAgentViews(c *gin.Context, user *models.User, apps []models.
 		out = append(out, v)
 	}
 	return out, spendTracked, nil
+}
+
+// portalAgentBasics is what the App's own row says of an agent.
+func portalAgentBasics(user *models.User, app *models.App) PortalAgent {
+	return PortalAgent{
+		ID:               app.ID,
+		Name:             app.Name,
+		Description:      app.Description,
+		AgentType:        app.AgentType,
+		AgentStatus:      app.AgentStatus,
+		MinAssurance:     app.MinAssurance,
+		KeyActive:        app.IsActive,
+		SuspendedByAdmin: services.AgentUnderAdminHold(app),
+		OwnerType:        app.OwnerType,
+		CreatedAt:        app.CreatedAt,
+		Mine:             app.OwnedBy(user.ID),
+		CanManage:        app.OwnedBy(user.ID),
+	}
 }
 
 // portalAgentLedBy reports whether the caller leads a project the agent is
@@ -345,8 +355,9 @@ func (a *API) getMyAgent(c *gin.Context) {
 		simpleError(c, http.StatusNotFound, "Not Found", "No such agent is visible to you")
 		return
 	}
-	v, spendTracked, ok := a.portalAgentDetail(c, user, apps[0], vis)
-	if !ok {
+	v, spendTracked, err := a.portalAgentDetail(c, user, apps[0], vis)
+	if err != nil {
+		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading the agent failed")
 		return
 	}
 	c.JSON(http.StatusOK, PortalAgentBody{Data: v, SpendTracked: spendTracked})

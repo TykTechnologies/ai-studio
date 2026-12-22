@@ -139,6 +139,14 @@ describe("MyAgentDetail", () => {
       expect(pubClient.post).toHaveBeenLastCalledWith("/common/agent-identities/2/resume");
     });
 
+    it("says an administrator suspended it and offers no Resume", async () => {
+      answer({ data: agent(2, { agent_status: "suspended", suspended_by_admin: true }), spend_tracked: true });
+      renderAt();
+      expect(await screen.findByTestId("my-agent-admin-suspended-2")).toBeInTheDocument();
+      expect(screen.getByText(/Only an administrator can resume it/)).toBeInTheDocument();
+      expect(screen.queryByTestId("my-agent-resume")).not.toBeInTheDocument();
+    });
+
     it("offers nothing on a read-only or revoked agent", async () => {
       answer({ data: projectAgent, spend_tracked: true });
       const { unmount } = renderAt();

@@ -2,9 +2,11 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/TykTechnologies/midsommar/v2/helpers"
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
@@ -70,24 +72,29 @@ func (a *API) registerMyAgent(c *gin.Context) {
 		simpleError(c, http.StatusForbidden, "Forbidden", "you can register an agent only in a project you lead")
 		return
 	}
+	vis, err := a.portalAgentProjects(c, user)
+	if err != nil {
+		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading your projects failed")
+		return
+	}
 	reg, err := a.service.RegisterPortalAgent(c.Request.Context(), user, in, a.portalAgentIssuer())
 	if err != nil {
 		writePortalAgentError(c, err)
 		return
 	}
-	vis, err := a.portalAgentProjects(c, user)
+	// The agent exists now, and its key is only in this response: a failed
+	// read leaves out the details, never the key.
+	v, spendTracked, err := a.portalAgentDetail(c, user, *reg.App, vis)
 	if err != nil {
-		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "the agent was registered, but reading your projects failed")
-		return
-	}
-	v, spendTracked, ok := a.portalAgentDetail(c, user, *reg.App, vis)
-	if !ok {
-		return
+		logger.Error(fmt.Sprintf("App %d: the agent was registered, but reading its details failed: %v", reg.App.ID, err))
+		v = portalAgentBasics(user, reg.App)
+		v.CanManage, v.AwaitingApproval = true, reg.AwaitingApproval
 	}
 	body := PortalAgentRegisteredBody{Data: v, AwaitingApproval: reg.AwaitingApproval, SpendTracked: spendTracked}
 	if reg.Key != nil {
 		body.Key = &PortalAgentKey{KeyID: reg.Key.KeyID, Secret: reg.Key.Secret}
 	}
+	c.Header("Cache-Control", "no-store") // the key
 	c.JSON(http.StatusCreated, body)
 }
 
@@ -126,24 +133,22 @@ func writePortalAgentError(c *gin.Context, err error) {
 }
 
 // portalAgentDetail is an agent as GET /common/agent-identities/{id}
-// shows it, with its bindings. ok is false once a response was written.
-func (a *API) portalAgentDetail(c *gin.Context, user *models.User, app models.App, vis projects.AgentProjects) (PortalAgent, bool, bool) {
+// shows it, with its bindings, and whether spend is tracked.
+func (a *API) portalAgentDetail(c *gin.Context, user *models.User, app models.App, vis projects.AgentProjects) (PortalAgent, bool, error) {
 	views, spendTracked, err := a.portalAgentViews(c, user, []models.App{app}, vis)
 	if err != nil {
-		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading the agent's usage failed")
-		return PortalAgent{}, false, false
+		return PortalAgent{}, false, err
 	}
 	bs, err := models.ListAppBindings(a.service.DB, app.ID)
 	if err != nil {
-		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading the agent's bindings failed")
-		return PortalAgent{}, false, false
+		return PortalAgent{}, false, err
 	}
 	v := views[0]
 	v.Bindings = make([]AppBindingOutput, 0, len(bs))
 	for _, b := range bs {
 		v.Bindings = append(v.Bindings, bindingOutput(b))
 	}
-	return v, spendTracked, true
+	return v, spendTracked, nil
 }
 
 // PortalAgentIssuer is an identity provider an agent can be registered
@@ -236,7 +241,7 @@ func portalAgentLeads(c *gin.Context, projectID uint) bool {
 }
 
 // @Summary Suspend one of my agents
-// @Description Suspends an agent the caller owns, or one in a project the caller leads: its status becomes suspended and its key stops working. An agent member is suspended through its membership. 403 for an agent the caller only sees; 404 for one they do not; 409 for a revoked agent or one awaiting approval.
+// @Description Suspends an agent the caller owns, or one in a project the caller leads: its status becomes suspended and its key stops working. An agent member is suspended through its membership. 403 for an agent the caller only sees; 404 for one they do not; 409 for a revoked agent, and for an agent member awaiting approval.
 // @Tags portal
 // @Produce json
 // @Param id path int true "Agent App ID"
@@ -252,7 +257,7 @@ func (a *API) suspendMyAgent(c *gin.Context) {
 }
 
 // @Summary Resume one of my agents
-// @Description Reactivates a suspended agent the caller owns, or one in a project the caller leads; a key an administrator switched off stays off. 403 for an agent the caller only sees; 404 for one they do not; 409 for a revoked agent or one awaiting approval.
+// @Description Reactivates a suspended agent the caller owns, or one in a project the caller leads; a key an administrator switched off, or one never approved, stays off. 403 for an agent the caller only sees; 404 for one they do not; 409 for an agent an administrator suspended (suspended_by_admin: only an administrator resumes it), a revoked one, and an agent member awaiting approval.
 // @Tags portal
 // @Produce json
 // @Param id path int true "Agent App ID"
@@ -330,7 +335,7 @@ func (a *API) setMyAgentStatus(c *gin.Context, status string) {
 			simpleError(c, http.StatusForbidden, "Forbidden", "only the agent's owner or a Lead of its project can suspend or resume it")
 			return
 		}
-		if _, err := a.service.SetAgentStatus(app.ID, status, user.ID); err != nil {
+		if _, err := a.service.SetOwnAgentStatus(app.ID, status, user.ID); err != nil {
 			writePortalAgentError(c, err)
 			return
 		}
@@ -340,8 +345,9 @@ func (a *API) setMyAgentStatus(c *gin.Context, status string) {
 		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading the agent failed")
 		return
 	}
-	v, spendTracked, ok := a.portalAgentDetail(c, user, *stored, vis)
-	if !ok {
+	v, spendTracked, err := a.portalAgentDetail(c, user, *stored, vis)
+	if err != nil {
+		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading the agent failed")
 		return
 	}
 	c.JSON(http.StatusOK, PortalAgentBody{Data: v, SpendTracked: spendTracked})

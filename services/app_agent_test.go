@@ -1,12 +1,14 @@
 package services
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -314,4 +316,106 @@ func TestAgentApps_UnownedOAuthClientNeedsAnAdmin(t *testing.T) {
 	require.NoError(t, s.DB.Create(&models.OAuthClient{ClientID: "owned", ClientName: "mine", UserID: &user.ID}).Error)
 	_, err = s.CreateAppBinding(agent.ID, models.AppTokenBinding{Kind: models.AppBindingOAuthClient, ClientID: "owned"}, user.ID)
 	require.NoError(t, err, "the client's owner binds their own client")
+}
+
+// adminHoldAgent is an agent App with its key on.
+func adminHoldAgent(t *testing.T) (*Service, *models.App) {
+	t.Helper()
+	s := setupEmbedderService(t)
+	user := &models.User{Email: t.Name() + "@example.com", Name: "Owner"}
+	require.NoError(t, user.Create(s.DB))
+	agent, err := s.CreateApp("held", "", user.ID, nil, nil, nil, nil, nil, map[string]interface{}{"team": "ops"}, WithAgent(AgentSpec{}))
+	require.NoError(t, err)
+	require.NoError(t, s.ActivateAppCredential(agent.ID))
+	return s, agent
+}
+
+// An App edit that read the App before an administrator suspended it keeps
+// the hold.
+func TestAgentAdminHold_StaleAppSaveKeepsIt(t *testing.T) {
+	s, agent := adminHoldAgent(t)
+	stale, err := s.GetAppByID(agent.ID)
+	require.NoError(t, err)
+	_, err = s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, 0)
+	require.NoError(t, err)
+
+	stale.Name = "renamed"
+	require.NoError(t, s.updateAppKeepingFlags(stale))
+	stored, err := s.GetAppByID(agent.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "renamed", stored.Name)
+	assert.Equal(t, "ops", stored.Metadata["team"])
+	assert.True(t, AgentUnderAdminHold(stored))
+	_, err = s.SetOwnAgentStatus(agent.ID, models.AgentStatusActive, 1)
+	assert.ErrorIs(t, err, ErrAgentAdminHold)
+
+	// The administrator's reactivate clears it and leaves the rest.
+	app, err := s.SetAgentStatus(agent.ID, models.AgentStatusActive, 0)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]interface{}{"team": "ops"}, map[string]interface{}(app.Metadata))
+}
+
+// An administrator suspends the agent while its owner's resume is about to
+// switch the key on: the key ends off.
+func TestAgentAdminHold_SuspendDuringOwnerResume(t *testing.T) {
+	s, agent := adminHoldAgent(t)
+	_, err := s.SetOwnAgentStatus(agent.ID, models.AgentStatusSuspended, 1)
+	require.NoError(t, err)
+
+	ran := false
+	require.NoError(t, s.DB.Callback().Update().Before("gorm:begin_transaction").Register("test:admin-suspends", func(tx *gorm.DB) {
+		if ran || tx.Statement.Table != "credentials" && tx.Statement.Schema != nil && tx.Statement.Schema.Table != "credentials" {
+			return
+		}
+		ran = true
+		_, serr := s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, 0)
+		assert.NoError(t, serr)
+	}))
+	t.Cleanup(func() { _ = s.DB.Callback().Update().Remove("test:admin-suspends") })
+	app, err := s.SetOwnAgentStatus(agent.ID, models.AgentStatusActive, 1)
+	require.NoError(t, err)
+	require.True(t, ran)
+	assert.Equal(t, models.AgentStatusSuspended, app.AgentStatus)
+
+	stored, err := s.GetAppByID(agent.ID)
+	require.NoError(t, err)
+	assert.True(t, AgentUnderAdminHold(stored))
+	assert.False(t, stored.Credential.Active, "the key ends off")
+	assert.Equal(t, models.CredentialSuspendedAgent, stored.Credential.SuspendedReason)
+}
+
+// An owner's resume and an administrator's suspension at the same moment,
+// whichever is first: the agent ends suspended and held, its key off.
+func TestAgentAdminHold_ConcurrentOwnerResume_Postgres(t *testing.T) {
+	s := setupIsolatedPostgresService(t)
+	user := &models.User{Email: "hold-race@example.com", Name: "Owner"}
+	require.NoError(t, user.Create(s.DB))
+	agent, err := s.CreateApp("raced", "", user.ID, nil, nil, nil, nil, nil, nil, WithAgent(AgentSpec{}))
+	require.NoError(t, err)
+	require.NoError(t, s.ActivateAppCredential(agent.ID))
+	for round := 0; round < 25; round++ {
+		_, err := s.SetOwnAgentStatus(agent.ID, models.AgentStatusSuspended, user.ID)
+		require.NoError(t, err)
+		errs := runConcurrently(2, func(i int) error {
+			if i == 0 {
+				_, err := s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, 0)
+				return err
+			}
+			_, err := s.SetOwnAgentStatus(agent.ID, models.AgentStatusActive, user.ID)
+			if errors.Is(err, ErrAgentAdminHold) {
+				return nil
+			}
+			return err
+		})
+		for _, err := range errs {
+			require.NoError(t, err)
+		}
+		stored, err := s.GetAppByID(agent.ID)
+		require.NoError(t, err)
+		require.True(t, AgentUnderAdminHold(stored), "round %d", round)
+		require.False(t, stored.Credential.Active, "round %d: the key ends off", round)
+		stored, err = s.SetAgentStatus(agent.ID, models.AgentStatusActive, 0)
+		require.NoError(t, err)
+		require.True(t, stored.Credential.Active, "round %d: reactivate restores the key", round)
+	}
 }

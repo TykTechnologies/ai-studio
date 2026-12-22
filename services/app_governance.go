@@ -48,6 +48,38 @@ type AppGovernanceFlag struct {
 	At     time.Time `json:"at"`
 }
 
+// lockApp reads an App for a read-then-write in tx, with its row locked.
+func lockApp(tx *gorm.DB, appID uint) (*models.App, error) {
+	query := tx
+	if tx.Dialector.Name() == "postgres" {
+		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+	} else if err := tx.Exec("UPDATE apps SET id = id WHERE id = ?", appID).Error; err != nil {
+		// SQLite: take the write lock before reading. A transaction
+		// that reads and then writes fails at once ("database is
+		// locked", no busy wait) if another connection wrote between.
+		return nil, err
+	}
+	var app models.App
+	if err := query.First(&app, appID).Error; err != nil {
+		return nil, err
+	}
+	return &app, nil
+}
+
+// updateAppKeepingFlags saves an edited App with the governance flags
+// stored now, not those it was loaded with, so an edit never drops a flag
+// raised since (an administrator's hold on an agent, say).
+func (s *Service) updateAppKeepingFlags(app *models.App) error {
+	return s.DB.Transaction(func(tx *gorm.DB) error {
+		stored, err := lockApp(tx, app.ID)
+		if err != nil {
+			return err
+		}
+		app.Metadata = keepGovernanceFlags(app.Metadata, stored.Metadata)
+		return app.Update(tx)
+	})
+}
+
 // SetAppGovernanceState changes an App's active state and governance flags
 // for a governance plugin. active nil leaves the state alone; a flag with an
 // empty value is cleared. It returns the App and what changed (for the audit
@@ -56,17 +88,8 @@ func (s *Service) SetAppGovernanceState(appID uint, active *bool, flags map[stri
 	diff := map[string]interface{}{}
 	if len(flags) > 0 {
 		err := s.DB.Transaction(func(tx *gorm.DB) error {
-			var app models.App
-			query := tx
-			if s.DB.Dialector.Name() == "postgres" {
-				query = query.Clauses(clause.Locking{Strength: "UPDATE"})
-			} else if err := tx.Exec("UPDATE apps SET id = id WHERE id = ?", appID).Error; err != nil {
-				// SQLite: take the write lock before reading. A transaction
-				// that reads and then writes fails at once ("database is
-				// locked", no busy wait) if another connection wrote between.
-				return err
-			}
-			if err := query.First(&app, appID).Error; err != nil {
+			app, err := lockApp(tx, appID)
+			if err != nil {
 				return err
 			}
 			if app.Metadata == nil {
@@ -100,7 +123,7 @@ func (s *Service) SetAppGovernanceState(appID uint, active *bool, flags map[stri
 			}
 			// A struct update so the JSON serializer applies (a map argument to
 			// Update bypasses it).
-			return tx.Model(&app).Select("metadata").Updates(&app).Error
+			return tx.Model(app).Select("metadata").Updates(app).Error
 		})
 		if err != nil {
 			return nil, nil, err

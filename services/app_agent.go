@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
@@ -95,7 +96,86 @@ var errAgentMemberStatus = projects.ErrManagedByProject.WithMessage(
 // off. The token client leaves the edges' binding table with the status
 // (liveTokenBindings). An agent member's App is refused
 // (errAgentMemberStatus): the membership sets its status.
+//
+// This is the administrators' route: a suspension here holds the agent
+// (AgentAdminHoldFlag), even one its owner already suspended, until it is
+// reactivated here.
 func (s *Service) SetAgentStatus(appID uint, status string, userID uint) (*models.App, error) {
+	return s.setAgentStatus(appID, status, userID, true)
+}
+
+// SetOwnAgentStatus is SetAgentStatus for the agent's owner or its
+// project's Lead (the portal; the caller checks which): it never places or
+// clears an administrator's hold, and refuses to resume an agent under one
+// (ErrAgentAdminHold).
+func (s *Service) SetOwnAgentStatus(appID uint, status string, userID uint) (*models.App, error) {
+	return s.setAgentStatus(appID, status, userID, false)
+}
+
+// AgentAdminHoldFlag is the governance flag of an agent an administrator
+// suspended: only an administrator resumes it. App edits cannot write
+// governance flags, and plugins are refused this one.
+const (
+	AgentAdminHoldFlag   = "agent_suspended_by_admin"
+	agentAdminHoldValue  = "true"
+	agentAdminHoldSetter = "admin"
+)
+
+// ErrAgentAdminHold refuses an owner's resume of an agent an administrator
+// suspended.
+var ErrAgentAdminHold = errors.New("an administrator suspended this agent, so only an administrator can resume it")
+
+// AgentUnderAdminHold reports whether an administrator suspended the agent.
+func AgentUnderAdminHold(app *models.App) bool {
+	flags, _ := app.Metadata[AppGovernanceFlagsKey].(map[string]interface{})
+	_, held := flags[AgentAdminHoldFlag]
+	return held && app.AgentStatus == models.AgentStatusSuspended
+}
+
+// writeAgentStatus writes the status and the administrator's hold in one
+// transaction with the App's row locked, so an owner's resume and an
+// administrator's suspension are ordered: whichever is second sees the
+// first.
+func (s *Service) writeAgentStatus(appID uint, status string, admin bool) error {
+	return s.DB.Transaction(func(tx *gorm.DB) error {
+		app, err := lockApp(tx, appID)
+		if err != nil {
+			return err
+		}
+		if !admin && status == models.AgentStatusActive && AgentUnderAdminHold(app) {
+			return ErrAgentAdminHold
+		}
+		if err := models.SetAgentStatus(tx, appID, status); err != nil {
+			return err
+		}
+		if !admin || status == models.AgentStatusRevoked {
+			return nil
+		}
+		flags, _ := app.Metadata[AppGovernanceFlagsKey].(map[string]interface{})
+		if _, held := flags[AgentAdminHoldFlag]; held == (status == models.AgentStatusSuspended) {
+			return nil
+		}
+		if status == models.AgentStatusSuspended {
+			if flags == nil {
+				flags = map[string]interface{}{}
+			}
+			flags[AgentAdminHoldFlag] = AppGovernanceFlag{Value: agentAdminHoldValue, Reason: "Suspended by an administrator; only an administrator can resume it", SetBy: agentAdminHoldSetter, At: time.Now().UTC()}
+		} else {
+			delete(flags, AgentAdminHoldFlag)
+		}
+		if app.Metadata == nil {
+			app.Metadata = map[string]interface{}{}
+		}
+		if len(flags) == 0 {
+			delete(app.Metadata, AppGovernanceFlagsKey)
+		} else {
+			app.Metadata[AppGovernanceFlagsKey] = flags
+		}
+		return tx.Model(app).Select("metadata").Updates(app).Error
+	})
+}
+
+func (s *Service) setAgentStatus(appID uint, status string, userID uint, admin bool) (*models.App, error) {
 	var stored models.App
 	if err := s.DB.Select("id", "managed_by_project").First(&stored, appID).Error; err != nil {
 		return nil, err
@@ -105,7 +185,7 @@ func (s *Service) SetAgentStatus(appID uint, status string, userID uint) (*model
 	}
 	// The status goes first (fail closed: if the key switch fails, the
 	// token client is already refused).
-	if err := models.SetAgentStatus(s.DB, appID, status); err != nil {
+	if err := s.writeAgentStatus(appID, status, admin); err != nil {
 		return nil, err
 	}
 	app, err := s.GetAppByID(appID)
@@ -126,6 +206,18 @@ func (s *Service) SetAgentStatus(appID uint, status string, userID uint) (*model
 			return nil, err
 		}
 		switched = true
+		// Suspended again meanwhile: that change found the key still off,
+		// so it is switched off here.
+		var now models.App
+		if err := s.DB.Select("id", "agent_status").First(&now, appID).Error; err != nil {
+			return nil, err
+		}
+		if now.AgentStatus != models.AgentStatusActive {
+			if err := s.suspendAppCredential(app, models.CredentialSuspendedAgent, false); err != nil {
+				return nil, err
+			}
+			app.AgentStatus = now.AgentStatus
+		}
 	}
 	if switched {
 		// The event carries the key's new state.

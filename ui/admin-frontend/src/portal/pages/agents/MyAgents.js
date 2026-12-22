@@ -46,6 +46,12 @@ export const AwaitingApprovalChip = ({ agent }) =>
     <Chip size="small" color="info" label="Awaiting admin approval" data-testid={`my-agent-awaiting-${agent.id}`} />
   ) : null;
 
+// An administrator suspended the agent: its owner cannot resume it.
+export const AdminSuspendedChip = ({ agent }) =>
+  agent?.suspended_by_admin ? (
+    <Chip size="small" color="warning" label="Suspended by an administrator" data-testid={`my-agent-admin-suspended-${agent.id}`} />
+  ) : null;
+
 const Filter = ({ label, value, onChange, options }) => (
   <TextField select size="small" label={label} value={value} onChange={(e) => onChange(e.target.value)} sx={{ minWidth: 160 }}>
     <MenuItem value="">Any</MenuItem>
@@ -215,6 +221,7 @@ const MyAgents = () => {
                     <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
                       <MyAgentStatusChip status={a.agent_status} />
                       <AwaitingApprovalChip agent={a} />
+                      <AdminSuspendedChip agent={a} />
                     </Box>
                   </TableCell>
                   <TableCell>{spendText(a.usage, result.spend_tracked)}</TableCell>

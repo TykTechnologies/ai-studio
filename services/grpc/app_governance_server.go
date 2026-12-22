@@ -10,6 +10,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	pb "github.com/TykTechnologies/midsommar/v2/proto/ai_studio_management"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/rs/zerolog/log"
 	"google.golang.org/grpc/codes"
@@ -40,6 +41,9 @@ func (s *AIStudioManagementServer) SetAppGovernanceState(ctx context.Context, re
 	for name, value := range req.GetFlags() {
 		if name == "" || len(name) > 64 || strings.ContainsAny(name, " \t\n") || len(value) > 256 {
 			return nil, status.Errorf(codes.InvalidArgument, "invalid flag %q", name)
+		}
+		if name == services.AgentAdminHoldFlag {
+			return nil, status.Errorf(codes.InvalidArgument, "flag %q is set only by suspending or reactivating the agent", name)
 		}
 	}
 	reason := strings.TrimSpace(req.GetReason())

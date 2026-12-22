@@ -15,7 +15,7 @@ import {
   TableRow,
   Typography,
 } from "@mui/material";
-import { AwaitingApprovalChip, MyAgentStatusChip } from "./MyAgents";
+import { AdminSuspendedChip, AwaitingApprovalChip, MyAgentStatusChip } from "./MyAgents";
 import {
   BINDING_KIND_LABELS,
   errorText,
@@ -116,6 +116,7 @@ const MyAgentDetail = () => {
         <Typography variant="h4">{agent.name}</Typography>
         <MyAgentStatusChip status={agent.agent_status} />
         <AwaitingApprovalChip agent={agent} />
+        <AdminSuspendedChip agent={agent} />
         {!agent.can_manage && <Chip size="small" label="Read-only" />}
         {agent.can_manage && agent.agent_status === "active" && (
           <Button
@@ -129,7 +130,7 @@ const MyAgentDetail = () => {
             Suspend
           </Button>
         )}
-        {agent.can_manage && agent.agent_status === "suspended" && (
+        {agent.can_manage && agent.agent_status === "suspended" && !agent.suspended_by_admin && (
           <Button
             size="small"
             variant="outlined"
@@ -150,6 +151,11 @@ const MyAgentDetail = () => {
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
           {agent.description}
         </Typography>
+      )}
+      {agent.suspended_by_admin && (
+        <Alert severity="warning" sx={{ mb: 2 }}>
+          An administrator suspended this agent, so its calls are refused. Only an administrator can resume it.
+        </Alert>
       )}
       {agent.awaiting_approval ? (
         <Alert severity="info" sx={{ mb: 2 }} data-testid="my-agent-awaiting">

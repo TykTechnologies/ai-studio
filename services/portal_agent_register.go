@@ -220,9 +220,6 @@ func (s *Service) registerStandalonePortalAgent(user *models.User, in PortalAgen
 	// A new App's key is off, and stays off until an administrator
 	// activates it: a generated key always waits for approval.
 	if in.Identity.Kind == PortalAgentIdentityKey {
-		if app, err = s.GetAppByID(app.ID); err != nil {
-			return nil, err
-		}
 		key := app.Credential
 		return &PortalAgentRegistered{App: app, Key: &key, AwaitingApproval: true}, nil
 	}

@@ -402,7 +402,7 @@ func (s *Service) UpdateApp(id uint, name, description string, userID uint, data
 			return err
 		}
 
-		if err := app.Update(s.DB); err != nil {
+		if err := s.updateAppKeepingFlags(app); err != nil {
 			return err
 		}
 		if repin {
@@ -978,7 +978,7 @@ func (s *Service) ResetAppBudget(appID uint) error {
 	now := time.Now()
 	app.BudgetStartDate = &now
 
-	if err := app.Update(s.DB); err != nil {
+	if err := s.updateAppKeepingFlags(app); err != nil {
 		return err
 	}
 
