@@ -570,6 +570,8 @@ func TestAgentTokenMetric(t *testing.T) {
 	for i := range 20 { // a registered type is free text: no series of its own
 		record(agent(fmt.Sprintf("made-up-registered-%d", i), authidentity.AgentTypeRegistry, nil), "m-registry")
 	}
+	RecordChatRecord(agent("claude_code", authidentity.AgentTypeDetected, call(agentident.ClassMain)), // the judged request's context
+		&models.LLMChatRecord{Vendor: "m-judge", Name: "m-judge", PromptTokens: 5, ResponseTokens: 7, InteractionType: models.GuardrailJudgeInteraction})
 	for _, id := range models.BuiltinAgentTypes {
 		record(agent(id, authidentity.AgentTypeToken, nil), "m-all-builtin")
 	}
@@ -580,6 +582,7 @@ func TestAgentTokenMetric(t *testing.T) {
 	if len(plain) == 0 {
 		t.Fatal("no series without an agent")
 	}
+	scope := regexp.MustCompile(`otel_scope_[a-z_]+="[^"]*",?`)
 	for model, want := range map[string]string{
 		"m-builtin":          `agent_type="opencode",request_class="subagent"`,
 		"m-token":            `agent_type="claude_code",request_class="unknown"`,
@@ -589,27 +592,34 @@ func TestAgentTokenMetric(t *testing.T) {
 	} {
 		var others, tokens []string
 		for _, s := range seriesOf(body, model) {
-			if strings.HasPrefix(s, metric+"{") {
-				tokens = append(tokens, s)
-			} else {
+			if !strings.HasPrefix(s, metric+"{") {
 				others = append(others, strings.ReplaceAll(s, model, "m-plain"))
 			}
 		}
+		for _, line := range strings.Split(body, "\n") {
+			if strings.HasPrefix(line, metric+"{") && strings.Contains(line, `vendor="`+model+`"`) {
+				tokens = append(tokens, scope.ReplaceAllString(line, ""))
+			}
+		}
+		sort.Strings(tokens)
 		if !slices.Equal(others, plain) {
 			t.Errorf("%s: other metrics' series differ from plain traffic's:\n%s\nwant\n%s", model, strings.Join(others, "\n"), strings.Join(plain, "\n"))
 		}
-		if len(tokens) != 4 {
-			t.Errorf("%s: %d token series, want one per token type: %v", model, len(tokens), tokens)
+		calls := 1
+		if model == "m-registry" {
+			calls = 20
 		}
-		for _, s := range tokens {
-			labels := regexp.MustCompile(`otel_scope_[a-z_]+="[^"]*",?`).ReplaceAllString(s, "")
-			if !strings.Contains(labels, want) {
-				t.Errorf("%s: want %s", s, want)
-			}
-			if strings.Contains(s, "app_id=") || strings.Contains(s, "model=") {
-				t.Errorf("%s has an App or a model", s)
-			}
+		var wantTokens []string
+		for tokenType, n := range map[string]int{"cache_read": 2, "cache_write": 3, "completion": 7, "prompt": 5} {
+			wantTokens = append(wantTokens, fmt.Sprintf(`%s{%s,type="%s",vendor="%s"} %d`, metric, want, tokenType, model, n*calls))
 		}
+		sort.Strings(wantTokens)
+		if !slices.Equal(tokens, wantTokens) {
+			t.Errorf("%s: token series\n%s\nwant\n%s", model, strings.Join(tokens, "\n"), strings.Join(wantTokens, "\n"))
+		}
+	}
+	if got := seriesOf(body, "m-judge"); len(got) == 0 || slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, metric+"{") }) {
+		t.Errorf("a guardrail judge's tokens are not its agent's: %s", strings.Join(got, "\n"))
 	}
 
 	for _, id := range models.BuiltinAgentTypes {

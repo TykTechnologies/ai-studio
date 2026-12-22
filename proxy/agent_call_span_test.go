@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -95,6 +96,9 @@ func TestAgentSpan_RecordedHarnesses(t *testing.T) {
 				continue
 			}
 			assert.Equal(t, agent, got[identityspan.AttrAgentTypeID], at)
+			for name, want := range sentSessionValues(t, agent, hdr) {
+				assert.Equal(t, want, got[name], "%s: %s", at, name)
+			}
 			if seen[agent] == nil {
 				seen[agent] = map[string]int{}
 			}
@@ -132,6 +136,36 @@ func TestAgentSpan_RecordedHarnesses(t *testing.T) {
 	assert.Equal(t, []string{agentspan.AttrTurnID, agentspan.AttrSubagentID, agentspan.AttrRequestClass, agentspan.AttrAutonomy}, has(agentident.Codex))
 	assert.Equal(t, []string{agentspan.AttrParentSessionID, agentspan.AttrRequestClass}, has(agentident.OpenCode))
 	assert.Empty(t, has(agentident.Goose))
+}
+
+// sentSessionValues are the ids the recorded headers hold for the session
+// attributes, empty for one that is not sent, and the request class if sent.
+func sentSessionValues(t *testing.T, agent string, h http.Header) map[string]string {
+	t.Helper()
+	want := map[string]string{agentspan.AttrTurnID: "", agentspan.AttrParentSessionID: "", agentspan.AttrSubagentID: ""}
+	switch agent {
+	case agentident.ClaudeCode:
+		want[agentspan.AttrTurnID] = h.Get("X-Claude-Code-Prompt-Id")
+		want[agentspan.AttrSubagentID] = h.Get("X-Claude-Code-Agent-Id")
+		if class := h.Get("X-Claude-Code-Request-Class"); class != "" {
+			want[agentspan.AttrRequestClass] = class
+		}
+	case agentident.Codex:
+		var m struct {
+			TurnID     string `json:"turn_id"`
+			RootTurnID string `json:"root_turn_id"`
+		}
+		if meta := h.Get("X-Codex-Turn-Metadata"); meta != "" {
+			require.NoError(t, json.Unmarshal([]byte(meta), &m))
+		}
+		want[agentspan.AttrTurnID] = cmp.Or(m.RootTurnID, m.TurnID)
+		if thread := h.Get("Thread-Id"); thread != h.Get("Session-Id") {
+			want[agentspan.AttrSubagentID] = thread
+		}
+	case agentident.OpenCode:
+		want[agentspan.AttrParentSessionID] = h.Get("X-Opencode-Parent-Session-Id")
+	}
+	return want
 }
 
 var agentSpanNames = []string{agentspan.AttrTurnID, agentspan.AttrParentSessionID, agentspan.AttrSubagentID, agentspan.AttrRequestClass, agentspan.AttrAutonomy}

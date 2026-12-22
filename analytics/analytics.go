@@ -482,8 +482,13 @@ func recordChatRecordMetrics(ctx context.Context, record *models.LLMChatRecord) 
 
 // recordAgentTokenMetrics counts the tokens of a call with an agent type. The
 // label is not verified: a client that declares a built-in type is counted
-// under it. The analytics records keep every type's own id and source.
+// under it. The analytics records keep every type's own id and source. A
+// guardrail judge's call has the agent type of the request it judged, but is
+// not the agent's own.
 func recordAgentTokenMetrics(ctx context.Context, record *models.LLMChatRecord) {
+	if record.InteractionType == models.GuardrailJudgeInteraction {
+		return
+	}
 	for _, n := range [...]struct {
 		tokenType string
 		count     int
