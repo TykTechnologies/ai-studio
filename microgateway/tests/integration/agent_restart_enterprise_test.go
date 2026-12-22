@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -197,4 +198,23 @@ func TestSuspendedAgentsAfterARestartWithoutTheHub(t *testing.T) {
 	status, body, _ := send(agentAppKey, llm)
 	assert.Equal(t, http.StatusForbidden, status)
 	assert.Contains(t, body, "insufficient_identity_assurance")
+
+	// Switched off: the hub's lists have the agent as suspended, and the
+	// snapshot, read before or after them, does not have its App.
+	off := bound(11, models.AppBindingTokenSubject, "subject-agent")
+	off.Status = models.AgentStatusSuspended
+	edge.snapshot.Apps = slices.DeleteFunc(edge.snapshot.Apps, func(a *pb.AppConfig) bool { return a.Id == off.AppId })
+	edge.snapshot.AgentApps = slices.DeleteFunc(slices.Clone(edge.snapshot.AgentApps), func(a *pb.AgentAppConfig) bool { return a.AppId == off.AppId })
+	listsRead := time.Now()
+	for when, snapshotRead := range map[string]time.Time{"snapshot before the lists": listsRead.Add(-time.Minute), "snapshot after the lists": listsRead.Add(time.Minute)} {
+		edge.snapshot.ReadAt = timestamppb.New(snapshotRead)
+		require.NoError(t, store.ApplyAgentLists(&pb.TokenBindingTable{SuspendedAgentApps: []uint32{11}, AgentStatusSet: true,
+			Agents: []*pb.AgentAppConfig{off}, AgentsSet: true, ReadAt: timestamppb.New(listsRead)}))
+		restart()
+		status, body, _ = send(act("subject-agent"), llm)
+		assert.Equal(t, http.StatusForbidden, status, "%s: as actor", when)
+		assert.Contains(t, body, "agent_suspended", "%s: as actor", when)
+		status, body, _ = send(idp.token(t, map[string]any{"sub": "subject-agent"}), llm)
+		assert.Equal(t, http.StatusUnauthorized, status, "%s: as subject: %s", when, body)
+	}
 }
