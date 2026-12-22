@@ -37,6 +37,7 @@ type agentAppBody struct {
 // on every new route.
 func TestAgentAppsAPI(t *testing.T) {
 	api, admin, member := setupAuthzAPI(t)
+	api.tokenAuth = statusesService{} // min_assurance is Enterprise (znqr.288)
 	as := func(u *models.User, method, path string, body any) (int, []byte) {
 		w := apitest.PerformAuthRequest(api.router, method, path, body, u.APIKey)
 		return w.Code, w.Body.Bytes()
