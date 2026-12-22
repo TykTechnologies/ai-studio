@@ -4878,9 +4878,8 @@ definitions:
     properties:
       edges_without_identity_limits:
         description: |-
-          EdgesWithoutIdentityLimits lists the Microgateways that serve this LLM
-          but skip a rule using identity_user_id or agent_type, because they
-          predate those dimensions. It is listed whatever the rules use.
+          EdgesWithoutIdentityLimits lists those Microgateways, only for callers
+          who may list Microgateways (edges:read, as GET /edges).
         items:
           $ref: '#/definitions/services.OlderProjectEdge'
         type: array
@@ -4890,6 +4889,14 @@ definitions:
         items:
           $ref: '#/definitions/api.RateLimitRuleResponse'
         type: array
+      some_edges_without_identity_limits:
+        description: |-
+          SomeEdgesWithoutIdentityLimits says that a connected Microgateway
+          serves this LLM but skips a rule using identity_user_id or agent_type,
+          because it predates those dimensions. It is set whatever the rules
+          use, and null when it could not be checked.
+        type: boolean
+        x-nullable: true
       version:
         type: integer
     type: object

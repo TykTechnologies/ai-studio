@@ -45196,7 +45196,7 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "edges_without_identity_limits": {
-                    "description": "EdgesWithoutIdentityLimits lists the Microgateways that serve this LLM\nbut skip a rule using identity_user_id or agent_type, because they\npredate those dimensions. It is listed whatever the rules use.",
+                    "description": "EdgesWithoutIdentityLimits lists those Microgateways, only for callers\nwho may list Microgateways (edges:read, as GET /edges).",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/services.OlderProjectEdge"
@@ -45210,6 +45210,11 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/api.RateLimitRuleResponse"
                     }
+                },
+                "some_edges_without_identity_limits": {
+                    "description": "SomeEdgesWithoutIdentityLimits says that a connected Microgateway\nserves this LLM but skips a rule using identity_user_id or agent_type,\nbecause it predates those dimensions. It is set whatever the rules\nuse, and null when it could not be checked.",
+                    "type": "boolean",
+                    "x-nullable": true
                 },
                 "version": {
                     "type": "integer"
