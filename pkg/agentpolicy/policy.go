@@ -5,6 +5,7 @@ package agentpolicy
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
@@ -13,6 +14,7 @@ import (
 	"maps"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,6 +29,15 @@ const SchemaVersion = 1
 
 // MaxSize is the largest policy document accepted, in bytes.
 const MaxSize = 256 << 10
+
+// Limits on a document within MaxSize, far above what a policy needs. They
+// are checked before anything whose cost depends on the document's shape.
+const (
+	// maxDepth is how deep objects and lists may be nested. A policy needs 5.
+	maxDepth = 16
+	// maxValues is how many values objects and lists may have in total.
+	maxValues = 10_000
+)
 
 // SchemaV1 is the JSON Schema of a policy document.
 //
@@ -215,10 +226,8 @@ func Parse(doc []byte) (*Policy, error) {
 	if !json.Valid(doc) {
 		return nil, &ValidationError{[]string{"the document is not valid JSON"}}
 	}
-	// The schema check sees the last value of a repeated key, while decoding
-	// into Policy merges them all, unchecked ones included.
-	if key := repeatedKey(doc); key != "" {
-		return nil, &ValidationError{[]string{fmt.Sprintf("%s: the key is set twice", key)}}
+	if problem := scan(doc); problem != "" {
+		return nil, &ValidationError{[]string{problem}}
 	}
 	res, err := schemaV1.Validate(gojsonschema.NewBytesLoader(doc))
 	if err != nil {
@@ -245,12 +254,28 @@ func Parse(doc []byte) (*Policy, error) {
 	if problems := p.check(); len(problems) > 0 {
 		return nil, invalid(problems)
 	}
+	// The canonical form, which is what gets stored, can be a little larger.
+	// It must pass here again when it is used.
+	content, _, err := p.Canonical()
+	if err != nil {
+		return nil, err
+	}
+	if problem := scan(content); problem != "" || len(content) > MaxSize {
+		return nil, &ValidationError{[]string{cmp.Or(problem, fmt.Sprintf("with its defaults filled in, the document is larger than %d KiB", MaxSize>>10))}}
+	}
 	return &p, nil
 }
 
-// repeatedKey returns the path of the first key that an object in doc, which
-// must be valid JSON, has twice, or "".
-func repeatedKey(doc []byte) string {
+// wholeNumber is every number a policy can have.
+var wholeNumber = regexp.MustCompile(`^-?[0-9]{1,18}$`)
+
+// scan reads doc, which must be valid JSON, once and returns what makes it
+// unfit for the schema check, or "": it is over a limit, or
+//   - a key is set twice. The schema check sees the last value, while decoding
+//     into Policy merges them all, unchecked ones included.
+//   - a number is not a plain whole number. The schema library expands
+//     exponents, which can take long, and panics on large ones.
+func scan(doc []byte) string {
 	dec := json.NewDecoder(bytes.NewReader(doc))
 	dec.UseNumber()
 	type frame struct {
@@ -259,6 +284,7 @@ func repeatedKey(doc []byte) string {
 	}
 	var stack []frame
 	path := "" // of the value that comes next
+	values := 0
 	for {
 		if n := len(stack); n > 0 && stack[n-1].keys != nil && dec.More() {
 			t, err := dec.Token()
@@ -268,7 +294,7 @@ func repeatedKey(doc []byte) string {
 			key, _ := t.(string)
 			path = strings.TrimPrefix(stack[n-1].path+"."+key, ".")
 			if stack[n-1].keys[key] {
-				return path
+				return path + ": the key is set twice"
 			}
 			stack[n-1].keys[key] = true
 		}
@@ -276,15 +302,32 @@ func repeatedKey(doc []byte) string {
 		if err != nil {
 			return "" // the end
 		}
-		switch t {
-		case json.Delim('{'):
-			stack = append(stack, frame{path, map[string]bool{}})
-		case json.Delim('['):
-			stack = append(stack, frame{path, nil})
-		case json.Delim('}'), json.Delim(']'):
-			stack = stack[:len(stack)-1]
-			if n := len(stack); n > 0 {
-				path = stack[n-1].path
+		if t != json.Delim('}') && t != json.Delim(']') {
+			if values++; values > maxValues {
+				return fmt.Sprintf("the document has more than %d values", maxValues)
+			}
+		}
+		switch t := t.(type) {
+		case json.Number:
+			if !wholeNumber.MatchString(t.String()) {
+				return "numbers must be whole numbers of at most 18 digits, without an exponent"
+			}
+		case json.Delim:
+			switch t {
+			case '{', '[':
+				if len(stack) == maxDepth {
+					return fmt.Sprintf("the document is nested more than %d levels deep", maxDepth)
+				}
+				f := frame{path: path}
+				if t == '{' {
+					f.keys = map[string]bool{}
+				}
+				stack = append(stack, f)
+			default:
+				stack = stack[:len(stack)-1]
+				if n := len(stack); n > 0 {
+					path = stack[n-1].path
+				}
 			}
 		}
 	}
