@@ -15,7 +15,8 @@ const RECORD_STAYS = "The agent record stays in AI Studio for inventory and attr
 
 const isWebURL = (s) => /^https?:\/\//i.test(s || "");
 
-const Issuers = ({ issuers }) =>
+/** Issuers, those that are web addresses as links. */
+export const Issuers = ({ issuers }) =>
   issuers.map((iss, i) => (
     <React.Fragment key={iss}>
       {i > 0 && ", "}

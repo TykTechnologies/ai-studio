@@ -13,6 +13,7 @@ import (
 	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -577,4 +578,59 @@ func TestMyAgents_NoProjects(t *testing.T) {
 	assert.Equal(t, []uint{f.alicePinned.ID, f.aliceAgent.ID}, agentIDs(body.Data))
 	code, _, _ = f.list(t, f.alice, "?scope=project")
 	assert.Equal(t, http.StatusOK, code)
+}
+
+// The detail says what the agent can reach, for whoever sees the agent, and
+// where it is suspended; the list leaves both out.
+func TestMyAgents_Access(t *testing.T) {
+	f := newMyAgentsFixture(t)
+	db := f.a.service.DB
+	grant := func(app *models.App, assoc string, v any) {
+		t.Helper()
+		require.NoError(t, db.Model(&models.App{Model: gorm.Model{ID: app.ID}, ID: app.ID}).Association(assoc).Append(v))
+	}
+	idp := &models.MCPServer{Name: "Tickets", Slug: "tickets", DashboardState: models.MCPDashboardActive, AuthMode: models.MCPAuthJWT}
+	idp.SetAuthDetails(models.MCPAuthDetails{TokenValidation: &models.MCPTokenValidation{Issuers: []string{"https://idp.example"}}})
+	idp.UpstreamURL = "https://upstream.internal/mcp"
+	require.NoError(t, db.Create(idp).Error)
+	llm := &models.LLM{Name: "Claude EU", Vendor: models.ANTHROPIC, APIKey: "vendor-secret", Active: true, AllowedModels: []string{"claude-*"}, DefaultModel: "claude-x"}
+	require.NoError(t, db.Create(llm).Error)
+	tool := &models.Tool{Name: "Search", Slug: "search", ToolType: models.ToolTypeREST, Active: true, AvailableOperations: "find,get", AuthKey: "tool-secret", MCPAccessDisabled: true}
+	require.NoError(t, db.Create(tool).Error)
+
+	// Alice's agent reaches the IdP-governed server alone.
+	grant(f.aliceAgent, "MCPServers", idp)
+	code, body, raw := f.get(t, f.alice, f.aliceAgent.ID)
+	require.Equal(t, http.StatusOK, code, raw)
+	require.NotNil(t, body.Data.Access, raw)
+	assert.Equal(t, []services.AgentMCPServer{{ID: idp.ID, Name: "Tickets", Slug: "tickets",
+		Governance: models.MCPGovernance{Mode: models.MCPGovernanceIdP, Issuers: []string{"https://idp.example"}}}}, body.Data.Access.MCPServers)
+	assert.Empty(t, body.Data.Access.Models)
+	assert.Equal(t, services.AgentSuspendInIdP, body.Data.SuspendIn)
+
+	// Apollo's agent also holds an LLM and a tool: Alice, a member, sees them.
+	grant(f.apolloAgent, "MCPServers", idp)
+	grant(f.apolloAgent, "LLMs", llm)
+	grant(f.apolloAgent, "Tools", tool)
+	code, body, raw = f.get(t, f.alice, f.apolloAgent.ID)
+	require.Equal(t, http.StatusOK, code, raw)
+	assert.Equal(t, []services.AgentModelRoute{{Kind: services.AgentRouteLLM, ID: llm.ID, Name: "Claude EU", Slug: "claude-eu", Models: []string{"claude-*", "claude-x"}}}, body.Data.Access.Models)
+	assert.Equal(t, []services.AgentTool{{ID: tool.ID, Name: "Search", Slug: "search", RESTAccessEnabled: true, Operations: []string{"find", "get"}}}, body.Data.Access.Tools)
+	assert.Equal(t, services.AgentSuspendInStudio, body.Data.SuspendIn)
+	for _, secret := range []string{"vendor-secret", "tool-secret", "upstream.internal"} {
+		assert.NotContains(t, raw, secret)
+	}
+
+	_, list, raw := f.list(t, f.alice, "")
+	require.NotEmpty(t, list.Data)
+	assert.NotContains(t, raw, "suspend_in")
+	assert.NotContains(t, raw, "Claude EU")
+
+	// What it reaches cannot be read: the agent still shows, suspended in
+	// Studio as far as anybody can tell.
+	require.NoError(t, db.Migrator().DropTable(&models.AppPluginResource{}))
+	code, body, raw = f.get(t, f.alice, f.aliceAgent.ID)
+	require.Equal(t, http.StatusOK, code, raw)
+	assert.Nil(t, body.Data.Access)
+	assert.Equal(t, services.AgentSuspendInStudio, body.Data.SuspendIn)
 }

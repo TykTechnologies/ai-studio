@@ -7,8 +7,10 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/analytics"
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/gin-gonic/gin"
 )
@@ -53,6 +55,14 @@ type PortalAgent struct {
 	Usage *AppUsageSummary `json:"usage"`
 	// Bindings are the identities that resolve to the agent (detail only).
 	Bindings []AppBindingOutput `json:"bindings,omitempty"`
+	// Access is what the agent can reach through the gateways (detail
+	// only; nil when it could not be read).
+	Access *services.AgentAccess `json:"access,omitempty"`
+	// SuspendIn says where the agent is suspended (detail only): studio, or
+	// idp when all it reaches is MCP servers whose access an identity
+	// provider alone governs, so that suspending it in AI Studio would stop
+	// nothing. It is studio when that cannot be told.
+	SuspendIn string `json:"suspend_in,omitempty"`
 }
 
 // PortalAgentsMeta pages GET /common/agent-identities.
@@ -295,7 +305,7 @@ func (a *API) listMyAgents(c *gin.Context) {
 }
 
 // @Summary One of my agents
-// @Description An agent the caller can see (as GET /common/agent-identities lists them) with its identity bindings: identifiers only, never a secret. Any other App answers 404.
+// @Description An agent the caller can see (as GET /common/agent-identities lists them) with its identity bindings (identifiers only, never a secret) and what it can reach: the models, tools, datasources and MCP servers the gateways serve to its App, each MCP server with who governs access to it. suspend_in is idp when an identity provider alone governs everything it reaches, so suspending it in AI Studio would stop nothing. Any other App answers 404.
 // @Tags portal
 // @Produce json
 // @Param id path int true "Agent App ID"
@@ -345,6 +355,12 @@ func (a *API) getMyAgent(c *gin.Context) {
 	v.Bindings = make([]AppBindingOutput, 0, len(bs))
 	for _, b := range bs {
 		v.Bindings = append(v.Bindings, bindingOutput(b))
+	}
+	v.SuspendIn = services.AgentSuspendInStudio
+	if access, err := services.AgentAccessOf(a.service.DB.WithContext(c.Request.Context()), app.ID); err != nil {
+		logger.Errorf("portal: reading what agent App %d can reach: %v", app.ID, err)
+	} else {
+		v.Access, v.SuspendIn = access, access.SuspendIn
 	}
 	c.JSON(http.StatusOK, PortalAgentBody{Data: v, SpendTracked: spendTracked})
 }

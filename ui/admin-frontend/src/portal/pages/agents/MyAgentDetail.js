@@ -15,6 +15,7 @@ import {
   TableRow,
   Typography,
 } from "@mui/material";
+import MyAgentAccess, { SuspendAtProviderNotice } from "./MyAgentAccess";
 import { MyAgentStatusChip } from "./MyAgents";
 import {
   BINDING_KIND_LABELS,
@@ -110,6 +111,7 @@ const MyAgentDetail = () => {
           This agent's key is switched off, so its calls are refused.
         </Alert>
       )}
+      <SuspendAtProviderNotice agent={agent} />
       <Grid container spacing={2} sx={{ mb: 3 }}>
         <Field label="Owner" testId="my-agent-owner">
           {ownerText(agent)}
@@ -130,6 +132,8 @@ const MyAgentDetail = () => {
           {lastSeenText(agent)}
         </Field>
       </Grid>
+
+      <MyAgentAccess agent={agent} />
 
       <Typography variant="h6" gutterBottom>
         Identities
