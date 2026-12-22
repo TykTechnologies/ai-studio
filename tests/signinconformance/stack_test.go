@@ -170,7 +170,10 @@ func workDir(t *testing.T) string {
 		t.Logf("logs, databases and screens: %s", dir)
 		return dir
 	}
-	return t.TempDir()
+	dir, err := os.MkdirTemp(tmpRoot, "run-")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
 }
 
 // run starts a process with only the environment given. Its output goes to a
@@ -191,7 +194,7 @@ func (s *stack) run(t *testing.T, name, bin string, environ []string) (stop func
 
 	cmd := exec.Command(bin, "-env="+envFile)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, out, out
-	cmd.Env = append([]string{"PATH=/usr/bin:/bin", "HOME=" + dir}, environ...)
+	cmd.Env = append([]string{"PATH=/usr/bin:/bin", "HOME=" + dir, ownerEnv()}, environ...)
 	require.NoError(t, cmd.Start())
 	done := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(done) }()
@@ -257,8 +260,13 @@ func (s *stack) approve(t *testing.T, userCode string) {
 	t.Helper()
 	if modules := os.Getenv("SIGNIN_BROWSER_NODE_PATH"); modules != "" {
 		cmd := exec.Command("node", "approve.cjs", filepath.Join(s.dir, "approval"))
-		cmd.Env = append(os.Environ(), "NODE_PATH="+modules, "SIGNIN_URL="+s.front.url+"/oauth/device?user_code="+url.QueryEscape(userCode),
-			"SIGNIN_EMAIL="+s.probeEmail, "SIGNIN_PASSWORD="+s.probePassword)
+		// HOME is where playwright finds its browser.
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME"), "LANG=C.UTF-8", ownerEnv(),
+			"NODE_PATH=" + modules, "SIGNIN_URL=" + s.front.url + "/oauth/device?user_code=" + url.QueryEscape(userCode),
+			"SIGNIN_EMAIL=" + s.probeEmail, "SIGNIN_PASSWORD=" + s.probePassword}
+		if v := os.Getenv("PLAYWRIGHT_BROWSERS_PATH"); v != "" {
+			cmd.Env = append(cmd.Env, "PLAYWRIGHT_BROWSERS_PATH="+v)
+		}
 		out, err := cmd.CombinedOutput()
 		require.NoError(t, err, "approval page: %s", out)
 		t.Logf("approved in a browser: %s", bytes.TrimSpace(out))

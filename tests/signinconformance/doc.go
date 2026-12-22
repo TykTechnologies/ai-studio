@@ -16,6 +16,9 @@
 // The agent runs in a terminal of its own (tmux) with its own HOME, so it
 // never sees the account or the settings of the user running the test.
 //
+// However a run ends, a timeout, Ctrl-C and kill -9 included, its processes are
+// stopped and its temporary files removed. For that it needs Linux's /proc.
+//
 // Environment:
 //
 //	SIGNIN_STUDIO_BIN, SIGNIN_GATEWAY_BIN  Enterprise binaries (required; make builds them)
@@ -28,5 +31,6 @@
 //	                                       VT_ANTHROPIC_MODEL_LATEST); spends money
 //	SIGNIN_BROWSER_NODE_PATH               approve in Chromium on Studio's own page: a node_modules with
 //	                                       playwright; the Studio binary must be built with its UI
-//	SIGNIN_KEEP_DIR                        keep logs, databases and screens here
+//	SIGNIN_KEEP_DIR                        keep logs, databases and screens here; also the agent's
+//	                                       .credentials.json (its tokens) when a run ends without /logout
 package signinconformance

@@ -161,7 +161,9 @@ func (s *stack) reply() string {
 // describe logs what is under test, and at the end every request the agent made.
 func describe(t *testing.T, s *stack, bin string) {
 	t.Helper()
-	version, err := exec.Command(bin, "--version").Output()
+	cmd := exec.Command(bin, "--version")
+	cmd.Env = claudeEnv(s, filepath.Join(s.dir, "home"))
+	version, err := cmd.Output()
 	require.NoError(t, err)
 	t.Logf("%s at %s, model %s, vendor mock %t", strings.TrimSpace(string(version)), s.front.url+claudePath, s.model, s.vendor != nil)
 	t.Cleanup(func() {
@@ -230,7 +232,7 @@ func (s *stack) emptyBearer(t *testing.T, path string) int {
 // claudeEnv is the whole environment of a Claude Code process.
 func claudeEnv(s *stack, home string) []string {
 	e := []string{"HOME=" + home, "CLAUDE_CONFIG_DIR=" + filepath.Join(home, ".claude"), "PATH=/usr/bin:/bin",
-		"TERM=xterm-256color", "LANG=C.UTF-8", "DISABLE_AUTOUPDATER=1", "BROWSER=/bin/true"}
+		"TERM=xterm-256color", "LANG=C.UTF-8", "DISABLE_AUTOUPDATER=1", "BROWSER=/bin/true", ownerEnv()}
 	if s.front.caFile != "" {
 		e = append(e, "NODE_EXTRA_CA_CERTS="+s.front.caFile)
 	}
@@ -307,7 +309,7 @@ func startClaude(t *testing.T, s *stack, bin string) *terminal {
 	require.NoError(t, os.WriteFile(filepath.Join(config, "settings.json"), settings, 0o600))
 
 	// A unix socket path is limited to about 100 characters.
-	sock, err := os.MkdirTemp("", "signin")
+	sock, err := os.MkdirTemp(tmpRoot, "")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(sock) })
 	term := &terminal{t: t, socket: filepath.Join(sock, "tmux"), dir: s.dir}
@@ -324,7 +326,9 @@ func startClaude(t *testing.T, s *stack, bin string) *terminal {
 }
 
 func (c *terminal) command(args ...string) *exec.Cmd {
-	return exec.Command("tmux", append([]string{"-S", c.socket}, args...)...)
+	cmd := exec.Command("tmux", append([]string{"-S", c.socket}, args...)...)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "HOME=" + c.dir, "TERM=xterm-256color", "LANG=C.UTF-8", ownerEnv()}
+	return cmd
 }
 
 func (c *terminal) tmux(args ...string) string {
