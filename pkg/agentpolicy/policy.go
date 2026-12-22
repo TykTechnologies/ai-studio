@@ -5,12 +5,12 @@ package agentpolicy
 
 import (
 	"bytes"
-	"cmp"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"net/netip"
 	"net/url"
@@ -219,21 +219,32 @@ func invalid(problems []string) *ValidationError {
 	return &ValidationError{problems}
 }
 
+var tooLarge = fmt.Sprintf("the document is larger than %d KiB", MaxSize>>10)
+
+const notJSON = "the document is not valid JSON"
+
 // Parse validates a policy document and fills in the default enforcement.
 // A document that is not a valid policy gives a *ValidationError.
 func Parse(doc []byte) (*Policy, error) {
+	p, _, _, err := ParseCanonical(doc)
+	return p, err
+}
+
+// ParseCanonical is Parse that also returns what Canonical returns for the
+// policy.
+func ParseCanonical(doc []byte) (p *Policy, content []byte, checksum string, err error) {
 	if len(doc) > MaxSize {
-		return nil, &ValidationError{[]string{fmt.Sprintf("the document is larger than %d KiB", MaxSize>>10)}}
+		return nil, nil, "", &ValidationError{[]string{tooLarge}}
 	}
 	if !json.Valid(doc) {
-		return nil, &ValidationError{[]string{"the document is not valid JSON"}}
+		return nil, nil, "", &ValidationError{[]string{notJSON}}
 	}
 	if problem := scan(doc); problem != "" {
-		return nil, &ValidationError{[]string{problem}}
+		return nil, nil, "", &ValidationError{[]string{problem}}
 	}
 	res, err := schemaV1.Validate(gojsonschema.NewBytesLoader(doc))
 	if err != nil {
-		return nil, &ValidationError{[]string{err.Error()}}
+		return nil, nil, "", &ValidationError{[]string{err.Error()}}
 	}
 	if !res.Valid() {
 		var problems []string
@@ -242,11 +253,11 @@ func Parse(doc []byte) (*Policy, error) {
 			// so a list that repeats one item would take quadratic time.
 			problems = append(problems, r.Field()+": "+r.Description())
 		}
-		return nil, invalid(problems)
+		return nil, nil, "", invalid(problems)
 	}
-	var p Policy
-	if err := json.Unmarshal(doc, &p); err != nil {
-		return nil, &ValidationError{[]string{err.Error()}}
+	p = &Policy{}
+	if err := json.Unmarshal(doc, p); err != nil {
+		return nil, nil, "", &ValidationError{[]string{err.Error()}}
 	}
 	for _, s := range p.sections() {
 		if s.sec.Enforcement == "" {
@@ -254,25 +265,29 @@ func Parse(doc []byte) (*Policy, error) {
 		}
 	}
 	if problems := p.check(); len(problems) > 0 {
-		return nil, invalid(problems)
+		return nil, nil, "", invalid(problems)
 	}
 	// The canonical form, which is what gets stored, can be a little larger.
 	// It must pass here again when it is used.
-	content, _, err := p.Canonical()
+	content, checksum, err = p.Canonical()
 	if err != nil {
-		return nil, err
+		return nil, nil, "", err
 	}
-	if problem := scan(content); problem != "" || len(content) > MaxSize {
-		return nil, &ValidationError{[]string{cmp.Or(problem, fmt.Sprintf("with its defaults filled in, the document is larger than %d KiB", MaxSize>>10))}}
+	problem := scan(content)
+	if problem == "" && len(content) > MaxSize {
+		problem = tooLarge
 	}
-	return &p, nil
+	if problem != "" {
+		return nil, nil, "", &ValidationError{[]string{"with its defaults filled in, " + problem}}
+	}
+	return p, content, checksum, nil
 }
 
 // wholeNumber is every number a policy can have.
 var wholeNumber = regexp.MustCompile(`^-?[0-9]{1,18}$`)
 
-// scan reads doc, which must be valid JSON, once and returns what makes it
-// unfit for the schema check, or "": it is over a limit, or
+// scan reads doc once and returns what makes it unfit for the schema check, or
+// "": it is not one JSON value, it is over a limit, or
 //   - a key is set twice. The schema check sees the last value, while decoding
 //     into Policy merges them all, unchecked ones included.
 //   - a number is not a plain whole number. The schema library expands
@@ -291,7 +306,7 @@ func scan(doc []byte) string {
 		if n := len(stack); n > 0 && stack[n-1].keys != nil && dec.More() {
 			t, err := dec.Token()
 			if err != nil {
-				return ""
+				return notJSON
 			}
 			key, _ := t.(string)
 			if len(key) > maxKey {
@@ -304,8 +319,12 @@ func scan(doc []byte) string {
 			stack[n-1].keys[key] = true
 		}
 		t, err := dec.Token()
-		if err != nil {
-			return "" // the end
+		complete := values > 0 && len(stack) == 0
+		if err == io.EOF && complete {
+			return ""
+		}
+		if err != nil || complete {
+			return notJSON
 		}
 		if t != json.Delim('}') && t != json.Delim(']') {
 			if values++; values > maxValues {

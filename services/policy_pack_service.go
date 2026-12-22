@@ -66,15 +66,14 @@ var policyPackIDPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9._-]{0,126}[a-z0-
 // *agentpolicy.ValidationError, and one this edition may not use a
 // *PolicyLockError.
 func ValidatePolicy(doc []byte) (content, checksum string, err error) {
-	p, err := agentpolicy.Parse(doc)
+	p, raw, checksum, err := agentpolicy.ParseCanonical(doc)
 	if err != nil {
 		return "", "", err
 	}
 	if locked := p.Locked(); len(locked) > 0 && !config.IsEnterprise() {
 		return "", "", &PolicyLockError{Sections: locked}
 	}
-	raw, checksum, err := p.Canonical()
-	return string(raw), checksum, err
+	return string(raw), checksum, nil
 }
 
 // List returns every pack, by name.
