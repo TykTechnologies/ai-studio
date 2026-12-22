@@ -28,9 +28,12 @@ export const governanceHelp = (governance) => {
   }
 };
 
-/** True when a Studio suspension does not stop access to the server. */
-export const governedOutsideStudio = (governance) =>
-  governance?.mode === GOVERNANCE_IDP || governance?.mode === GOVERNANCE_EXTERNAL;
+/**
+ * True unless AI Studio governs access to the server. It fails toward a
+ * warning: a missing or unknown mode (an older server, a future mode) is
+ * not studio.
+ */
+export const governedOutsideStudio = (governance) => governance?.mode !== GOVERNANCE_STUDIO;
 
 /**
  * MCPGovernanceChip shows who governs access to an MCP server. External

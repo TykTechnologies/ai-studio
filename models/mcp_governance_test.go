@@ -55,7 +55,16 @@ func TestMCPGovernanceMode(t *testing.T) {
 			PRM:     &MCPProtectedResourceMetadata{AuthorizationServers: []string{"https://prm.example"}},
 		}, MCPGovernance{Mode: MCPGovernanceIdP, Issuers: []string{"https://prm.example"}}},
 		{"mixed idp before key, brokerable", MCPAuthMixed, true, MCPAuthDetails{Schemes: scheme(MCPAuthOAuth21, MCPAuthBasic)}, MCPGovernance{Mode: MCPGovernanceIdP}},
-		{"mixed key and mtls, brokerable", MCPAuthMixed, true, MCPAuthDetails{Schemes: scheme(MCPAuthMTLS, MCPAuthBasic)}, MCPGovernance{Mode: MCPGovernanceStudio}},
+		// Visor #1708: a key next to any non-key scheme reads external, as
+		// that path does not stop with the key.
+		{"mixed keys only, brokerable", MCPAuthMixed, true, MCPAuthDetails{Schemes: scheme(MCPAuthBasic, MCPAuthToken)}, MCPGovernance{Mode: MCPGovernanceStudio}},
+		{"mixed keys only, not brokerable", MCPAuthMixed, false, MCPAuthDetails{Schemes: scheme(MCPAuthBasic, MCPAuthToken)}, MCPGovernance{Mode: MCPGovernanceExternal}},
+		{"mixed key and mtls, brokerable", MCPAuthMixed, true, MCPAuthDetails{Schemes: scheme(MCPAuthMTLS, MCPAuthBasic)}, MCPGovernance{Mode: MCPGovernanceExternal}},
+		{"mixed key and hmac, brokerable", MCPAuthMixed, true, MCPAuthDetails{Schemes: scheme(MCPAuthToken, MCPAuthHMAC)}, MCPGovernance{Mode: MCPGovernanceExternal}},
+		{"mixed key and tyk oauth, brokerable", MCPAuthMixed, true, MCPAuthDetails{Schemes: scheme(MCPAuthToken, MCPAuthOAuthTyk)}, MCPGovernance{Mode: MCPGovernanceExternal}},
+		{"mixed key and custom, brokerable", MCPAuthMixed, true, MCPAuthDetails{Schemes: scheme(MCPAuthToken, MCPAuthCustom)}, MCPGovernance{Mode: MCPGovernanceExternal}},
+		{"mixed key and keyless, brokerable", MCPAuthMixed, true, MCPAuthDetails{Schemes: scheme(MCPAuthKeyless, MCPAuthToken)}, MCPGovernance{Mode: MCPGovernanceExternal}},
+		{"mixed key and an unknown scheme, brokerable", MCPAuthMixed, true, MCPAuthDetails{Schemes: scheme(MCPAuthToken, "something-new")}, MCPGovernance{Mode: MCPGovernanceExternal}},
 		{"mixed key and mtls, not brokerable", MCPAuthMixed, false, MCPAuthDetails{Schemes: scheme(MCPAuthMTLS, MCPAuthToken)}, MCPGovernance{Mode: MCPGovernanceExternal}},
 		{"mixed key and idp, not brokerable", MCPAuthMixed, false, MCPAuthDetails{
 			Schemes:         scheme(MCPAuthToken, MCPAuthOAuth21),

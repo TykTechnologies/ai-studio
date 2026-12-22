@@ -1,6 +1,6 @@
 import React from "react";
 import { Box, Link } from "@mui/material";
-import { GOVERNANCE_IDP, governedOutsideStudio } from "../mcp/MCPGovernanceChip";
+import { GOVERNANCE_EXTERNAL, GOVERNANCE_IDP, governedOutsideStudio } from "../mcp/MCPGovernanceChip";
 
 // The part of the Suspend and Revoke confirmations about MCP servers whose
 // access AI Studio does not govern (znqr.46). It states what the action does
@@ -41,23 +41,27 @@ const AgentMCPGovernanceNotice = ({ servers, action }) => {
   return (
     <Box component="span" sx={{ display: "block", mt: 1 }} data-testid="agent-mcp-governance-notice">
       <Box component="span" sx={{ display: "block" }}>
-        {ACTION_VERB[action]} does not stop this agent's access to these MCP servers. AI Studio does not issue or revoke their credentials:
+        {outside.every((s) => [GOVERNANCE_IDP, GOVERNANCE_EXTERNAL].includes(s.governance?.mode))
+          ? `${ACTION_VERB[action]} does not stop this agent's access to these MCP servers. AI Studio does not issue or revoke their credentials:`
+          : `${ACTION_VERB[action]} may not stop this agent's access to these MCP servers. AI Studio does not issue or revoke the credentials of those it names as managed elsewhere:`}
       </Box>
       {outside.map((s) => (
         <Box component="span" key={s.id} sx={{ display: "block", pl: 2 }} data-testid={`agent-mcp-governance-${s.id}`}>
           {s.name}:{" "}
-          {s.governance.mode === GOVERNANCE_IDP ? (
+          {s.governance?.mode === GOVERNANCE_IDP ? (
             <>
               access is managed by your identity provider
-              {s.governance.issuers?.length > 0 && (
+              {s.governance?.issuers?.length > 0 && (
                 <>
                   {" "}
                   (<Issuers issuers={s.governance.issuers} />)
                 </>
               )}
             </>
-          ) : (
+          ) : s.governance?.mode === GOVERNANCE_EXTERNAL ? (
             "access is managed outside AI Studio"
+          ) : (
+            "AI Studio cannot tell how access to this server is managed"
           )}
           .
         </Box>

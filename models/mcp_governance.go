@@ -38,8 +38,10 @@ type MCPGovernance struct {
 //     oauth_external, oauth21), alone or as one scheme of a mixed proxy:
 //     suspending in Studio does not stop that path, so a mixed proxy with
 //     a key and an IdP scheme is idp too.
-//   - studio: a key scheme (auth_token, basic, or one in a mixed proxy)
-//     on a brokerable server, with no IdP scheme.
+//   - studio: a brokerable server whose every scheme is a key scheme
+//     (auth_token, basic). A mixed proxy that also takes mTLS, HMAC, Tyk
+//     OAuth, a custom plugin, no credential or an unknown scheme is not:
+//     that path does not stop with the key.
 //   - external: everything else.
 func MCPGovernanceMode(m *MCPServer) MCPGovernance {
 	if m == nil {
@@ -54,16 +56,19 @@ func MCPGovernanceMode(m *MCPServer) MCPGovernance {
 			kinds = append(kinds, governanceForAuth(s.Type))
 		}
 	}
-	mode := MCPGovernanceExternal
+	allKeys := len(kinds) > 0
 	for _, k := range kinds {
 		if k == MCPGovernanceIdP {
 			return MCPGovernance{Mode: MCPGovernanceIdP, Issuers: governanceIssuers(details)}
 		}
-		if k == MCPGovernanceStudio && m.Brokerable {
-			mode = MCPGovernanceStudio
+		if k != MCPGovernanceStudio {
+			allKeys = false
 		}
 	}
-	return MCPGovernance{Mode: mode}
+	if allKeys && m.Brokerable {
+		return MCPGovernance{Mode: MCPGovernanceStudio}
+	}
+	return MCPGovernance{Mode: MCPGovernanceExternal}
 }
 
 // governanceForAuth classifies one auth scheme: a key Studio could issue

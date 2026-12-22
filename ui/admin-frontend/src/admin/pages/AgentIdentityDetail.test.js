@@ -180,6 +180,10 @@ describe("AgentIdentityDetail", () => {
     { id: 3, name: "Open MCP", governance: { mode: "external" } },
     // .280: an API key Studio does not mint reads external, so it is listed.
     { id: 4, name: "Platform key MCP", auth_mode: "auth_token", brokerable: false, governance: { mode: "external" } },
+    // Fail toward the warning: no mode (an older server) or one this page
+    // does not know is listed, without saying who manages it.
+    { id: 5, name: "Old MCP" },
+    { id: 6, name: "Future MCP", governance: { mode: "something-new" } },
   ];
   it.each([
     ["Suspend", "Suspending"],
@@ -189,7 +193,7 @@ describe("AgentIdentityDetail", () => {
     renderDetail();
     fireEvent.click(await screen.findByRole("button", { name: button }));
     const notice = within(dialog()).getByTestId("agent-mcp-governance-notice");
-    expect(notice).toHaveTextContent(`${verb} does not stop this agent's access to these MCP servers.`);
+    expect(notice).toHaveTextContent(`${verb} may not stop this agent's access to these MCP servers.`);
     expect(within(notice).queryByTestId("agent-mcp-governance-1")).not.toBeInTheDocument();
     expect(within(notice).getByTestId("agent-mcp-governance-2")).toHaveTextContent(
       "IdP MCP: access is managed by your identity provider (https://login.example.com/tenant, urn:corp)."
@@ -198,10 +202,21 @@ describe("AgentIdentityDetail", () => {
     expect(within(notice).queryByRole("link", { name: "urn:corp" })).not.toBeInTheDocument();
     expect(within(notice).getByTestId("agent-mcp-governance-3")).toHaveTextContent("Open MCP: access is managed outside AI Studio.");
     expect(within(notice).getByTestId("agent-mcp-governance-4")).toHaveTextContent("Platform key MCP: access is managed outside AI Studio.");
+    expect(within(notice).getByTestId("agent-mcp-governance-5")).toHaveTextContent("Old MCP: AI Studio cannot tell how access to this server is managed.");
+    expect(within(notice).getByTestId("agent-mcp-governance-6")).toHaveTextContent("Future MCP: AI Studio cannot tell how access to this server is managed.");
     expect(notice).toHaveTextContent("Tokens already issued or exchanged stay valid at the gateway until they expire.");
     expect(notice).toHaveTextContent("The agent record stays in AI Studio for inventory and attribution.");
     // No enforcement claim for those servers.
     expect(notice.textContent).not.toMatch(/refused|blocked|cut off|switched off|(suspending|revoking) stops/i);
+  });
+
+  it("says the action does not stop access when every listed server's manager is known", async () => {
+    svc.getAgentApp.mockResolvedValue(agent({ mcp_servers: mixedServers.slice(0, 4) }));
+    renderDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "Suspend" }));
+    expect(within(dialog()).getByTestId("agent-mcp-governance-notice")).toHaveTextContent(
+      "Suspending does not stop this agent's access to these MCP servers. AI Studio does not issue or revoke their credentials:"
+    );
   });
 
   it("adds no MCP note when every server is governed by AI Studio, nor on Reactivate", async () => {
