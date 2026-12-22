@@ -210,6 +210,10 @@ func TestRecordIdentityDenial(t *testing.T) {
 	})
 	assert.Equal(t, []string{models.AuditActorUser, "owner@example.com", ""}, []string{rec.ActorType, rec.UserEmail, rec.OnBehalfOf})
 	assert.Equal(t, []string{"verified", "none"}, []string{rec.ActorVerification, rec.SubjectVerification})
+	rec = record(nil, func(d *identityaudit.Denial) {
+		d.AppID, d.AgentID, d.UserID, d.SubjectVerification = plain.ID, 0, owner.ID, authidentity.VerificationDeclared
+	})
+	assert.Equal(t, []string{"owner@example.com", "declared", "none"}, []string{rec.UserEmail, rec.ActorVerification, rec.SubjectVerification}, "a user only declared")
 	rec = record(nil, func(d *identityaudit.Denial) { d.AppID, d.AgentID, d.SubjectID = plain.ID, 0, "" })
 	assert.Empty(t, rec.ActorType+rec.UserEmail+rec.UserName+rec.OnBehalfOf)
 	assert.Equal(t, []string{"none", "none"}, []string{rec.ActorVerification, rec.SubjectVerification})
@@ -252,6 +256,8 @@ func TestRecordIdentityDenial_EdgeReportsAreChecked(t *testing.T) {
 	require.NoError(t, err)
 	us := &models.App{Name: "us", UserID: owner.ID, Namespace: "us"}
 	require.NoError(t, svc.DB.Create(us).Error)
+	plain := &models.App{Name: "plain", UserID: owner.ID}
+	require.NoError(t, svc.DB.Create(plain).Error)
 	llm := &models.LLM{Name: "Claude", Vendor: models.ANTHROPIC, Active: true, Namespace: "eu"}
 	require.NoError(t, svc.DB.Create(llm).Error)
 	trail.take()
@@ -265,7 +271,8 @@ func TestRecordIdentityDenial_EdgeReportsAreChecked(t *testing.T) {
 		"unknown App":                  {eu, func(d *identityaudit.Denial) { d.AppID = 9999 }},
 		"another namespace's App":      {eu, func(d *identityaudit.Denial) { d.AppID = us.ID }},
 		"unknown agent":                {eu, func(d *identityaudit.Denial) { d.AgentID = 9999 }},
-		"an agent that is not one":     {&services.IdentityDenialEdge{Namespace: "us"}, func(d *identityaudit.Denial) { d.AgentID = us.ID }},
+		"an agent that is not one":     {eu, func(d *identityaudit.Denial) { d.AgentID = plain.ID }},
+		"another namespace's agent":    {eu, func(d *identityaudit.Denial) { d.AgentID = us.ID }},
 		"unknown resource":             {eu, func(d *identityaudit.Denial) { d.ResourceID = 9999 }},
 		"unknown kind of resource":     {eu, func(d *identityaudit.Denial) { d.ResourceType = "users" }},
 		"another namespace's resource": {&services.IdentityDenialEdge{Namespace: "us"}, func(*identityaudit.Denial) {}},

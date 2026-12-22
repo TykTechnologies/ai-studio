@@ -15,7 +15,7 @@ import (
 // requirement to the control plane's audit trail (TAS-119). Like a user
 // provision request it is written on the control stream itself, never on
 // the event bus plugins see. Without a stream it is an error, and the
-// caller (identityaudit.Reporter) counts it as dropped. A report is sent
+// caller (identityaudit.Reporter) counts it in its next report. A report is sent
 // once, so one that is recorded is recorded once, whichever control plane
 // the edge moves to; one the stream may have lost is logged (denialReports).
 func (c *SimpleEdgeClient) SendIdentityDenial(d identityaudit.Denial) error {

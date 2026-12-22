@@ -89,3 +89,24 @@ func TestEdgeIdentityDenialReports(t *testing.T) {
 	_, seen := onBus.Load(eventbridge.IdentityDenialTopic)
 	assert.False(t, seen, "a report never reaches the event bus")
 }
+
+// Reports from an unlicensed namespace's edges are dropped.
+func TestEdgeIdentityDenialReports_UnlicensedNamespace(t *testing.T) {
+	server, db := licensedTestServer(t, 1)
+	t.Cleanup(server.Stop)
+	admitted, err := server.entitlementsService().AdmitNamespace(db, "team-a")
+	require.NoError(t, err)
+	require.True(t, admitted)
+	rec := &fakeDenialRecorder{}
+	server.SetIdentityDenialRecorder(rec)
+	payload, err := json.Marshal(identityaudit.Denial{Code: authidentity.ErrDelegationDepthExceeded, AppID: 7})
+	require.NoError(t, err)
+	for _, ns := range []string{"team-b", "team-a"} {
+		conn := &EdgeInstanceConnection{EdgeID: "edge-" + ns, Namespace: ns, identityDenials: server.edgeIdentityDenials("edge-"+ns, ns)}
+		server.handleIdentityDenialFrame(conn, payload)
+		conn.identityDenials.Close() // waits for what is being recorded
+	}
+	got := rec.all()
+	require.Len(t, got, 1)
+	assert.Equal(t, "team-a", got[0].edge.Namespace)
+}

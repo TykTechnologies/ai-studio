@@ -13,6 +13,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
 )
@@ -129,6 +130,16 @@ func TestAgentAppHook(t *testing.T) {
 func TestCreateAuthHooks_SetsAgentApp(t *testing.T) {
 	hooks := CreateAuthHooks(&services.ServiceContainer{}, nil)
 	require.NotNil(t, hooks.AgentApp)
+}
+
+// The gateway's auth hooks report refusals to the container's
+// IdentityDenied (TAS-119): without it edges report none.
+func TestCreateAuthHooks_ReportsIdentityDenials(t *testing.T) {
+	var got []identityaudit.Denial
+	hooks := CreateAuthHooks(&services.ServiceContainer{IdentityDenied: func(d identityaudit.Denial) { got = append(got, d) }}, nil)
+	require.NotNil(t, hooks.IdentityDenied)
+	hooks.IdentityDenied(identityaudit.Denial{AppID: 7})
+	assert.Equal(t, []identityaudit.Denial{{AppID: 7}}, got)
 }
 
 // znqr.39: the OAuthClientAgent hook names the Agent App an oauth_client

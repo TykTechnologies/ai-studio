@@ -5,6 +5,9 @@ package studio
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -20,6 +23,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/audit"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -147,4 +151,42 @@ func TestStudioStopsTheAuditTrailLast(t *testing.T) {
 	stopStudio(t, s)
 	assert.Equal(t, 1, stops)
 	assert.Zero(t, sink.late)
+}
+
+// A request Studio's own gateway refuses for its identity is in the audit
+// trail (TAS-119).
+func TestStudioGatewayAuditsIdentityDenials(t *testing.T) {
+	sink := useAuditSink(t)
+	opts := newTestOptions(t)
+	s, err := New(opts)
+	require.NoError(t, err)
+	t.Cleanup(func() { stopStudio(t, s) })
+	llm := &models.LLM{Name: "Guarded", Vendor: models.OPENAI, Active: true, APIEndpoint: "http://127.0.0.1:1", APIKey: "k", DefaultModel: "gpt-4o", AllowInternalHost: true,
+		IdentityRequirements: models.IdentityRequirements{MinAssurance: string(authidentity.AssuranceJWT)}}
+	require.NoError(t, opts.DB.Create(llm).Error)
+	user, err := s.service.CreateUser(services.UserDTO{Email: "denied@example.com", Name: "d", Password: "password123"})
+	require.NoError(t, err)
+	app, err := s.service.CreateApp("Coder", "", user.ID, nil, []uint{llm.ID}, nil, nil, nil, nil, services.WithAgent(services.AgentSpec{}))
+	require.NoError(t, err)
+	require.NoError(t, s.service.ActivateAppCredential(app.ID))
+	app, err = s.service.GetAppByID(app.ID)
+	require.NoError(t, err)
+	require.NoError(t, s.proxy.Reload())
+
+	r := httptest.NewRequest(http.MethodPost, "/llm/rest/guarded/v1/chat/completions", strings.NewReader(`{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`))
+	r.Header.Set("Authorization", "Bearer "+app.Credential.Secret)
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	s.ProxyHandler().ServeHTTP(w, r)
+	require.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+
+	require.Eventually(t, func() bool { return len(sink.identityRecords()) == 1 }, 10*time.Second, 10*time.Millisecond)
+	rec := sink.identityRecords()[0]
+	assert.Contains(t, rec.Error, authidentity.ErrInsufficientIdentityAssurance)
+	assert.Equal(t, "Guarded", rec.ResourceName)
+	// Studio's own gateway resolves no agents (AuthHooks.ResolveAgent): the
+	// record names the App and no actor.
+	assert.Contains(t, rec.Diff, `"Coder"`)
+	assert.Equal(t, []string{"", "", "none"}, []string{rec.ActorType, rec.UserName, rec.ActorVerification})
+	assert.NotContains(t, rec.Diff, "edge_id")
 }
