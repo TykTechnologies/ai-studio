@@ -226,10 +226,52 @@ func (s *Service) CreateMemberApp(_ context.Context, spec projects.MemberAppSpec
 			return undo(err)
 		}
 	}
+	if err := s.refuseMemberKeyWithoutAccount(app); err != nil {
+		return undo(err)
+	}
 	if err := s.activateAppCredential(app.ID, true); err != nil {
 		return undo(err)
 	}
+	if err := s.refuseMemberKeyWithoutAccount(app); err != nil {
+		return undo(err)
+	}
 	return s.GetAppByID(app.ID)
+}
+
+// refuseMemberKeyWithoutAccount refuses to switch on the key of a member
+// whose account is disabled or deleted. Disabling an account switches its
+// keys off, but a membership that could not be ended then may still be
+// active. An agent's key does not follow its owner's account.
+//
+// It is called before the key is switched on and again afterwards, for an
+// account disabled in between.
+func (s *Service) refuseMemberKeyWithoutAccount(app *models.App) error {
+	if app.Kind != models.AppKindProjectMember {
+		return nil
+	}
+	var users []models.User
+	if err := s.DB.Unscoped().Select("id", "name", "email", "disabled", "deleted_at").
+		Where("id = ?", app.UserID).Limit(1).Find(&users).Error; err != nil {
+		return err
+	}
+	if len(users) == 0 {
+		return fmt.Errorf("%w: the account of user %d no longer exists, so their key stays off: remove them from the project",
+			projects.ErrConflict, app.UserID)
+	}
+	u := users[0]
+	name := u.Name
+	if name == "" {
+		name = u.Email
+	}
+	switch {
+	case u.DeletedAt.Valid:
+		return fmt.Errorf("%w: the account of %s (user %d) is deleted, so their key stays off: remove them from the project",
+			projects.ErrConflict, name, u.ID)
+	case u.Disabled:
+		return fmt.Errorf("%w: the account of %s (user %d) is disabled, so their key stays off: remove them from the project or enable the account",
+			projects.ErrConflict, name, u.ID)
+	}
+	return nil
 }
 
 // SyncMemberApp brings a member App in line with spec (name, owner,
@@ -345,8 +387,14 @@ func (s *Service) SetMemberAppActive(_ context.Context, appID uint, active bool,
 		if agent {
 			app.AgentStatus = models.AgentStatusActive
 		}
+		if err := s.refuseMemberKeyWithoutAccount(app); err != nil {
+			return err
+		}
 		if err := s.resumeAppCredential(app, true); err != nil {
 			return err
+		}
+		if err := s.refuseMemberKeyWithoutAccount(app); err != nil {
+			return errors.Join(err, s.suspendAppCredential(app, models.CredentialSuspendedMembershipRemoved, true))
 		}
 		if !agent {
 			return nil

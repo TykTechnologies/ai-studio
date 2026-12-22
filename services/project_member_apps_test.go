@@ -402,3 +402,76 @@ func TestAgentMemberReactivationStatusFailureSwitchesKeyOff(t *testing.T) {
 	assert.Equal(t, models.AgentStatusActive, got.AgentStatus)
 	assert.True(t, got.Credential.Active)
 }
+
+// A member App's key is off for as long as the member's account is:
+// disabling or deleting the account switches it off, and nothing switches it
+// on again before the account is enabled, whatever the membership says.
+func TestMemberKeyStaysOffWithTheAccount(t *testing.T) {
+	keyOn := func(t *testing.T, svc *Service, appID uint) bool {
+		t.Helper()
+		app, err := svc.GetAppByID(appID)
+		require.NoError(t, err)
+		return app.Credential.Active
+	}
+	ctx := context.Background()
+
+	t.Run("disabled", func(t *testing.T) {
+		svc, app, owner, _ := memberAppFixture(t)
+		_, err := svc.SetUserDisabled(owner.ID+1000, owner.ID, true)
+		require.NoError(t, err)
+		require.False(t, keyOn(t, svc, app.ID))
+
+		err = svc.SetMemberAppActive(ctx, app.ID, true, "")
+		require.ErrorIs(t, err, projects.ErrConflict)
+		assert.ErrorContains(t, err, "the account of Mia (user "+strconv.FormatUint(uint64(owner.ID), 10)+") is disabled")
+		assert.ErrorContains(t, err, "remove them from the project or enable the account")
+		assert.False(t, keyOn(t, svc, app.ID))
+		_, err = svc.CreateMemberApp(ctx, projects.MemberAppSpec{ProjectID: *app.ProjectID, OwnerID: owner.ID, Name: "Late"})
+		require.ErrorIs(t, err, projects.ErrConflict, "an accept that overlaps the disabling")
+
+		_, err = svc.SetUserDisabled(owner.ID+1000, owner.ID, false)
+		require.NoError(t, err)
+		assert.False(t, keyOn(t, svc, app.ID), "enabling the account does not switch the key on by itself")
+		require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, true, ""))
+		assert.True(t, keyOn(t, svc, app.ID))
+	})
+
+	t.Run("deleted", func(t *testing.T) {
+		svc, app, owner, _ := memberAppFixture(t)
+		require.NoError(t, svc.DeleteUser(owner))
+		require.False(t, keyOn(t, svc, app.ID))
+		err := svc.SetMemberAppActive(ctx, app.ID, true, "")
+		require.ErrorIs(t, err, projects.ErrConflict)
+		assert.ErrorContains(t, err, "is deleted")
+		assert.ErrorContains(t, err, "remove them from the project")
+		assert.False(t, keyOn(t, svc, app.ID))
+	})
+
+	t.Run("disabled while the key is switched on", func(t *testing.T) {
+		svc, app, owner, _ := memberAppFixture(t)
+		require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, false, models.CredentialSuspendedMembership))
+		// The account goes off between the check and the key switch.
+		var once sync.Once
+		const name = "test:disable_first"
+		require.NoError(t, svc.DB.Callback().Update().Before("gorm:update").Register(name, func(tx *gorm.DB) {
+			if tx.Statement.Table != "credentials" {
+				return
+			}
+			once.Do(func() {
+				assert.NoError(t, tx.Session(&gorm.Session{NewDB: true}).Exec("UPDATE users SET disabled = ? WHERE id = ?", true, owner.ID).Error)
+			})
+		}))
+		err := svc.SetMemberAppActive(ctx, app.ID, true, "")
+		require.NoError(t, svc.DB.Callback().Update().Remove(name))
+		require.ErrorIs(t, err, projects.ErrConflict)
+		assert.False(t, keyOn(t, svc, app.ID))
+	})
+	t.Run("an agent's key does not follow its owner's account", func(t *testing.T) {
+		svc, _ := setupAppTest(t)
+		app := agentMemberApp(t, svc, "agent-lead9@example.test", "FLT-9")
+		require.NoError(t, svc.DB.Model(&models.User{}).Where("id = ?", app.UserID).UpdateColumn("disabled", true).Error)
+		require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, false, models.CredentialSuspendedMembership))
+		require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, true, ""))
+		assert.True(t, keyOn(t, svc, app.ID))
+	})
+}
