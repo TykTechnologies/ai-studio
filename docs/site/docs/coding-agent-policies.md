@@ -1,0 +1,324 @@
+# Coding Agent Policies
+
+A **policy pack** says what coding agents such as Claude Code, Codex and OpenCode may do on developers' machines: which models and MCP servers they offer, which commands they may run, and where they send model requests. You write one policy, and AI Studio translates it into each agent's own settings.
+
+> **Draft.** Parts of this page describe changes that are still in review. They are marked **In review**. Before this page is published, the marks go away or the text does.
+
+## What works today
+
+| | State | Edition |
+|---|---|---|
+| Create, publish, roll back and assign policy packs | Merged (#1735) | Both |
+| Lock a section, so that the user cannot change it | Merged (#1735) | Enterprise |
+| Audit records for policy packs and their assignments | Merged (#1741) | Enterprise |
+| Translate a policy for Claude Code, Codex and OpenCode | **In review** | Both |
+| Serve the settings to signed-in Claude Code and Codex | **In review** | Enterprise |
+| Claude Code's gateway sign-in, with model requests at the same address | **In review** (#1719) | Enterprise |
+
+There is no screen or API yet to download the translated settings. The machine files on this page are examples to write by hand.
+
+## Write a policy
+
+A policy is a JSON document. Every section is optional, and a missing section leaves that part to the agent and its user.
+
+```json
+{
+  "schema_version": 1,
+  "models": {"allow": ["claude-opus-5-6", "claude-haiku-5-5"], "default": "claude-opus-5-6"},
+  "mcp": {"allow": [{"url": "https://mcp.example.com/*"}]},
+  "permissions": {
+    "enforcement": "lock",
+    "ask": ["shell:git push *"],
+    "deny": ["read:**/.env", "write:~/.ssh/**"]
+  }
+}
+```
+
+| Section | What it sets |
+|---|---|
+| `gateway` | Where the agent sends model requests, per wire format |
+| `credential` | How the agent signs in to the gateway |
+| `models` | The models offered, and the default |
+| `mcp` | MCP servers that are allowed, denied or set up for everyone |
+| `permissions` | Commands, files and MCP tools to allow, ask about or deny |
+| `hooks` | Commands the agent runs on its events |
+| `client_version` | The versions of the agent that may be used |
+| `telemetry` | OpenTelemetry export by the agent |
+| `sandbox` | What the commands an agent runs may write and reach |
+| `headers` | Extra headers on requests to the gateway |
+
+**An empty list is not a missing one.** With `"allow": []`, `mcp` allows no server at all. Without `allow`, it allows any.
+
+A policy never holds credentials. A URL with a user name, a password, a query or a fragment is refused.
+
+### Defaults and locks
+
+Each section has an `enforcement`:
+
+- `default` (when you leave it out): the user may change it.
+- `lock`: the user may not change it. This needs the Enterprise Edition; the Community Edition answers 402.
+
+A lock covers its whole section. It holds only as far as the agent can enforce it, so check [what each agent enforces](#what-each-agent-enforces) before you rely on one.
+
+If you move from Enterprise to Community, a published policy with locks stays current and assigned until you remove its assignment.
+
+### Permission rules
+
+| Rule | Applies to |
+|---|---|
+| `shell:git push *` | A shell command line |
+| `read:**/.env` | A file the agent reads |
+| `write:~/.ssh/**` | A file the agent writes or edits |
+| `mcp:jira/delete_*` | A tool of an MCP server |
+
+`*` is the only wildcard. In a path it stays within one folder, and `**` stands for any number of folders. A rule matches the whole value and is case-sensitive. Deny wins over ask, and ask wins over allow.
+
+Treat these rules as guard rails, not as a barrier. A rule on a command compares text, so a script that runs the same command can get past it.
+
+## Publish and assign a policy
+
+These calls need the `policy-packs` permission: read to look, write to create, publish to publish or roll back. Assigning a pack needs a full administrator, because it changes what runs on developers' machines.
+
+```bash
+API=https://studio.example.com/api/v1
+AUTH="Authorization: Bearer $ADMIN_API_KEY"
+
+# 1. Check the policy. Nothing is stored.
+curl -X POST $API/policy-packs/validate -H "$AUTH" -H "Content-Type: application/json" \
+  -d "{\"policy\": $(cat policy.json)}"
+
+# 2. Create a pack. Its id cannot change later.
+curl -X POST $API/policy-packs -H "$AUTH" -H "Content-Type: application/json" \
+  -d '{"id": "engineering", "name": "Engineering"}'
+
+# 3. Publish the policy as the pack's next version.
+curl -X POST $API/policy-packs/engineering/versions -H "$AUTH" -H "Content-Type: application/json" \
+  -d "{\"policy\": $(cat policy.json)}"
+
+# 4. Assign the pack to an agent type.
+curl -X PUT $API/policy-assignments -H "$AUTH" -H "Content-Type: application/json" \
+  -d '{"agent_type": "claude_code", "pack_id": "engineering"}'
+```
+
+A pack can be assigned in three places. The first match applies, and packs are never combined:
+
+1. the agent type in the project (`agent_type` and `project_id`);
+2. the project, for every agent type (`project_id` only);
+3. the agent type everywhere (`agent_type` only).
+
+You can use any agent type in the catalog. AI Studio has settings for `claude_code`, `codex` and `opencode` only; for other types an assignment changes nothing on the machine.
+
+**Publishing takes effect for everyone the pack is assigned to.** An assignment always follows the pack's current version. A published version never changes. To go back, make an earlier one current:
+
+```bash
+curl -X POST $API/policy-packs/engineering/rollback -H "$AUTH" -H "Content-Type: application/json" \
+  -d '{"version": "1"}'
+```
+
+A pack that is assigned cannot be deleted (409). The id of a deleted pack that had a published version cannot be used again. Assigning can also answer 409 when two people assign the same target at once; try again.
+
+In the Enterprise Edition, the audit trail records each publish, rollback and assignment under its own name. Deleting a project also removes its policy pack assignments.
+
+## How settings reach a machine
+
+**In review.** There are two ways, and they can be used together:
+
+- **Served.** The agent signs its user in to AI Studio and fetches the settings of the assigned pack. This is Enterprise, and works for Claude Code and Codex. The machine needs one small file that points the agent at AI Studio.
+- **Machine file.** You place the settings on each machine with your device management. The user cannot change them, and they apply without a sign-in.
+
+The machine file is the stronger lock. Some settings, such as the gateway's address, only ever come from it.
+
+### How long a change takes
+
+| Agent | A new version, another assignment or a removed one arrives |
+|---|---|
+| Claude Code | At the next start, and in a running session about once an hour |
+| Codex, with a valid copy of its settings | When the copy expires, up to one hour after it was fetched |
+| Codex, without a copy | At the next start |
+
+So allow for an hour before you expect a published change on every machine. Codex does not check for a newer version while its copy is valid, not even at a start.
+
+### When AI Studio cannot be reached
+
+Agents that get their settings from AI Studio depend on it. Run several AI Studio replicas. Microgateways do not serve settings.
+
+- **Claude Code:** a new session does not start, whether or not it has a copy of its settings. An open session keeps its policy and works until its token expires. It can recover by itself once AI Studio is back; otherwise the user runs `/login`.
+- **Codex:** while its copy is valid, it does not ask AI Studio for settings. Without one it does not start.
+
+If AI Studio cannot translate or load the assigned policy, agents see the same as in an outage, on purpose: an agent must not run ungoverned because of a mistake.
+
+A sign-in token lasts one hour by default (`token_ttl_seconds` of the sign-in client, 300 to 86400). Don't go below 15 minutes: Claude Code refreshes a token in its last five minutes, so a very short one is refreshed before almost every request.
+
+## Set up Claude Code
+
+**In review.** For versions from 2.1.295 to before 3.0.0.
+
+**Claude Code signs in only at a private address.** The host name of AI Studio must resolve to one on the developer's machine, through a VPN, Tailscale or internal DNS. Public addresses are refused. This is Claude Code's own rule.
+
+It also sends model requests to the address it signed in at. So one host name has to serve both, split by path:
+
+| Path | Goes to |
+|---|---|
+| `/x/claude-code/v1/*` | A hub-managed Microgateway |
+| Everything else | AI Studio |
+
+Place this file on the machine:
+
+```json
+{
+  "allowedProviders": ["gateway"],
+  "forceLoginMethod": "gateway",
+  "forceLoginGatewayUrl": "https://studio.corp.internal/x/claude-code"
+}
+```
+
+| System | Path |
+|---|---|
+| Linux | `/etc/claude-code/managed-settings.json` |
+| macOS | `/Library/Application Support/ClaudeCode/managed-settings.json` |
+| Windows | `C:\Program Files\ClaudeCode\managed-settings.json` |
+
+The user then runs `/login` once in Claude Code and approves the sign-in in AI Studio. Requests use the company's LLM credentials, not the developer's own subscription.
+
+## Set up Codex
+
+**In review.** For versions from 0.173.0 to before 1.0.0. Codex can sign in at a public address too. Its sign-in needs the operating system's keyring, so it does not work on most servers and in CI.
+
+Place this file at `/etc/codex/requirements.toml` on Linux and macOS, or `%ProgramData%\OpenAI\Codex\requirements.toml` on Windows:
+
+```toml
+model_provider = 'tyk'
+allowed_model_providers = ['tyk']
+
+# Where Codex fetches its settings.
+[config_server]
+base_url = 'https://studio.example.com/x/codex'
+
+[config_server.oauth]
+client_id = 'codex'
+scopes = ['llm']
+authorization_url = 'https://studio.example.com/x/codex/oauth/authorize'
+token_url = 'https://studio.example.com/x/codex/oauth/token'
+device_authorization_url = 'https://studio.example.com/x/codex/oauth/device_authorization'
+
+# Where Codex sends model requests: a hub-managed Microgateway.
+[model_providers.tyk]
+name = 'Tyk AI Studio'
+base_url = 'https://gateway.example.com/llm/call/openai/v1'
+wire_api = 'responses'
+
+[model_providers.tyk.gateway_oauth]
+client_id = 'codex'
+scopes = ['llm']
+authorization_url = 'https://studio.example.com/x/codex/oauth/authorize'
+token_url = 'https://studio.example.com/x/codex/oauth/token'
+device_authorization_url = 'https://studio.example.com/x/codex/oauth/device_authorization'
+```
+
+In the model provider's `base_url`, `openai` is the slug of the LLM. The user then runs `codex login`.
+
+Settings from a server were tested with Codex 0.179.0 and 0.173.0 on Linux. macOS and Windows have not been tested.
+
+### AI Studio under a base path
+
+If AI Studio runs under a path such as `https://example.com/ai-studio` (`BASE_PATH`), put the path in front of `/x/codex` in every URL that points at AI Studio:
+
+```toml
+authorization_url = 'https://example.com/ai-studio/x/codex/oauth/authorize'
+token_url = 'https://example.com/ai-studio/x/codex/oauth/token'
+```
+
+**Always name both URLs.** With only a client id, Codex looks for the sign-in at the root of the host. Under a base path that is another site, and `codex login` fails with `OAuth metadata unavailable`.
+
+This was tried with Codex 0.179.0. Claude Code under a base path has not been tried yet.
+
+## Use a token helper instead
+
+**In review** (#1729). Where the agent's own sign-in does not work, such as in CI, on a server without a keyring, or when AI Studio has no private address for Claude Code, use `tyk-ai` to sign in and get tokens. The settings then come from the machine file, not from AI Studio, so new sessions start during an AI Studio outage as long as the token is valid.
+
+1. Sign in once per machine and agent. A machine set up by device management has no sign-in yet:
+
+   ```bash
+   tyk-ai login --agent claude-code --studio https://studio.example.com
+   ```
+
+2. Name the helper in the machine file. For Claude Code:
+
+   ```json
+   {
+     "allowedProviders": ["customEndpoint"],
+     "apiKeyHelper": "tyk-ai token --agent claude-code --studio \"https://studio.example.com\"",
+     "env": {"ANTHROPIC_BASE_URL": "https://gateway.example.com/llm/call/anthropic"}
+   }
+   ```
+
+   For Codex, replace `[model_providers.tyk.gateway_oauth]` with this, and leave out `[config_server]`:
+
+   ```toml
+   [model_providers.tyk.auth]
+   command = 'tyk-ai'
+   args = ['token', '--agent', 'codex', '--studio', 'https://studio.example.com']
+   ```
+
+> **Put the helper in the machine file**, also in CI.
+
+`tyk-ai` has only been run on Linux. The helper has been tested with Claude Code, not yet with Codex.
+
+## Set up OpenCode
+
+> Setup steps for OpenCode will be added later.
+
+**In review.** AI Studio translates policies for OpenCode versions from 2.6.0 to before 3.0.0. It does not serve them.
+
+- **The gateway is a default, not a lock.** User and project config can override it, so limit the hosts that developer machines can reach.
+- **Locked MCP servers or permissions block every plugin**, also those the user installed.
+
+**OpenCode 1 with Google models can retry without a visible limit.** If Google sends an error inside a stream that had already started, OpenCode 1.19.6 repeats the request at once: 41 requests in about 17 seconds in our test, until the test stopped it. The gateway is not the cause; it also happens without one. A stream that ends in unreadable data has the same effect with every model format. OpenCode 2 waits longer between retries in both cases. We ran each case once.
+
+## What each agent enforces
+
+**In review.** Agents differ in what they can lock. This table is for a locked section in the machine file.
+
+| Section | Claude Code | Codex | OpenCode |
+|---|---|---|---|
+| `gateway` | Yes | Yes | Default only |
+| `credential` | Gateway sign-in: yes. Other modes: in part | Yes | Default only |
+| `models` | Allowed and denied models | The gateway decides | The gateway decides |
+| `models.default` | Default only | Default only | Default only |
+| `mcp` | Allowed and denied servers | Allowed servers | Allowed and denied servers, by name |
+| `permissions` | Yes | Ask about or deny commands, deny reading files | Ask and deny |
+| `hooks` | Yes | Yes | None |
+| `client_version` | Yes | None | None |
+| `telemetry` | Yes | Yes | None |
+| `sandbox` | In part | In part | None |
+| `headers` | Yes | Yes, except `hints` | Default only |
+
+"The gateway decides" means that the agent may offer other models, and the App's own model access refuses them.
+
+When a policy asks for something an agent cannot do, that rule is left out and the rest applies. AI Studio logs a warning with the pack, the version and the field when it first serves that version.
+
+### Claude Code
+
+- **Wider path rules.** Claude Code reads some path rules more widely than they are written: `write:Makefile` also covers `sub/Makefile`. An allow rule like that is left out, and the warning says what to write instead.
+- **Sandbox.** The user can still exclude single commands from a locked sandbox. With it on, Claude Code does not start on native Windows, and on Linux and WSL2 it needs `bubblewrap` and `socat`. The lock was tested on Linux only.
+- **MCP servers by name.** Users choose the names, so any server can have an allowed name. Allow servers by URL or command.
+- **Allow rules that end in `:*`** make Claude Code print a notice at every start.
+- **Credential.** The gateway sign-in can be locked. A token helper cannot: a token in the user's own environment [replaces it](https://code.claude.com/docs/en/authentication#authentication-precedence).
+
+### Codex
+
+- **Sandbox.** The user can still start Codex with extra folders, and approve single commands to run outside the sandbox. If the user turns on Codex's automatic review, that can approve them too. A locked sandbox without network rules has no network.
+- **An extra denied path.** A locked sandbox denies reading `~/.tyk-ai-sandbox-lock` if the policy denies no other path. The path need not exist. Don't remove this entry.
+- **Path rules with a wildcard.** With a rule such as `read:**/.env`, Codex on Linux searches the folder before the wildcard. It does not start if the user cannot read one of the subfolders.
+
+### OpenCode
+
+- **MCP servers by name only.** OpenCode allows and denies a server by its name. An allowed entry with only a URL or a command is left out, so OpenCode blocks that server. A server allowed by name is allowed with any URL or command. A pack for all agents needs both kinds of entry.
+- File rules cover its file tools only, not searches or shell commands.
+- A rule for a named folder does not match when OpenCode is started inside that folder.
+
+## See also
+
+- [Agent Identity](./agent-identity.md): how sign-in tokens appear in analytics, and what they reach
+- [Projects](./projects-admin.md)
+- [Configuration](./configuration.md): `BASE_PATH`

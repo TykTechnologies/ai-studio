@@ -176,7 +176,7 @@ A coding tool such as Claude Code or Codex can sign its user in to AI Studio and
 
 - the **user** as a verified subject, and the tool's sign-in client as the client, so its assurance level is `delegated`;
 - the **agent type** the sign-in client is for, such as `claude_code`, as verified (`agent_type_source` is `token`);
-- the **policy pack** assigned to that agent type when the token was issued or last refreshed, if any, as verified.
+- the [policy pack](./coding-agent-policies.md) assigned to that agent type when the token was issued or last refreshed, if any, as verified.
 
 Hub-managed Microgateways accept the token on LLM endpoints, for the models of the App the user approved it for. That App must be active and still belong to the user, and it is never an agent. The model list (`GET /v1/models`) works too.
 
