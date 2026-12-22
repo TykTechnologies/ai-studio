@@ -389,7 +389,14 @@ const (
 	//     session index; projects expected_agent_types
 	//     (nullable) and agent_type_mismatch_action (defaulted). Additive;
 	//     older code ignores them. 79 is allocated to TAS-84 (znqr.49).
-	SchemaVersion          = 80
+	// 85: user_token_groups (new table): the groups a user's last token
+	//     mapped to, its issuer and issue time, so an older token never
+	//     undoes a newer one's groups (midsommar-clean-znqr.312). Additive:
+	//     older code ignores it and records nothing, so groups follow
+	//     whichever token was used last while it runs; after the upgrade
+	//     back, tokens newer than the record count again. 81 to 84 are
+	//     allocated to other changes.
+	SchemaVersion          = 85
 	MinReaderSchemaVersion = 77
 )
 
