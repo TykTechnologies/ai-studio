@@ -57,7 +57,9 @@ Users see their own agents and their projects' agents under **Agents** in the po
 ### Create an agent
 
 - **In a project (Enterprise):** open the project's **Members** tab and add an agent. It gets the project's assets, and an allocation under the project's budget. See [Agent members](./projects-admin.md#agent-members).
-- **On its own:** create an App with `kind` set to `agent`. This is an API call; the App form does not offer it.
+- **On its own:** open **Agents** and choose **Add agent**. The form is the App form, with an **Owner** (the user responsible for the agent), an **Agent type** and a **Minimum assurance**. It needs `apps` write. AI Studio then opens the agent's page, where you add its [identity bindings](#identity-bindings).
+
+In the API, create an App with `kind` set to `agent`:
 
 ```bash
 curl -X POST https://studio.example.com/api/v1/apps \
@@ -68,6 +70,12 @@ curl -X POST https://studio.example.com/api/v1/apps \
 ```
 
 An App's kind and owner cannot change after it is created.
+
+### Edit an agent
+
+**Edit agent** on the agent's page changes its agent type and minimum assurance. You can also change them on its App's form, with everything else an App has. In the API, `PATCH /api/v1/apps/{id}` changes only the fields you send.
+
+You cannot edit a revoked agent on its page. An agent that is a member of a project is changed through the project.
 
 ### Before you set an agent's minimum assurance
 

@@ -118,6 +118,8 @@ The **Assets** tab shows what members can use. Administrators and Leads edit it;
 
 Before a change is saved, AI Studio shows its impact: how many member Apps it changes, how many of those are served by edge gateways, and in which namespaces. Saving updates every member App in one transaction. An asset you remove is gone from every member App at once.
 
+A project can hold a tool that is for chat only (its REST and MCP access are both off), but member Apps do not get it. The tab and the impact preview say so, and the project assets API marks the tool with `left_out: "chat_only"`. If the tool's access is switched on or off later, member Apps gain or lose it.
+
 Edge gateways do not get the change until you push it. The tab then says how many of the project's Apps wait for a push, in which namespaces, with a **Review and push** link to the edge gateways page. See [Edge Gateways](./edge-gateways.md) for pushing.
 
 ### Older edge gateways
