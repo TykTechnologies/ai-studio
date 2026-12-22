@@ -298,8 +298,9 @@ func hasResponseFilterList(llm *models.LLM) bool {
 }
 
 // ExecuteLeftResponseFilters is ExecuteFinalResponseFilters for a client that
-// is gone in the middle of the answer. Script filters see all that arrived;
-// the guardrails check what the client was sent (checkRest).
+// is gone in the middle of the answer, or whose stream the upstream broke off.
+// Script filters see all that arrived; the guardrails check what the client
+// was sent (checkRest). A script filter that cannot run is recorded.
 func ExecuteLeftResponseFilters(
 	llm *models.LLM,
 	service services.ServiceInterface,
@@ -486,8 +487,13 @@ func runResponseFilters(
 			// A guardrail applies its own fail mode and does not return an
 			// error on a response; should one do so, its fail mode still
 			// decides (E-M3) rather than the script-filter fail-open below.
-			if blocked, msg := guardrailResponseFailure(llm, r, filter, "evaluation", "filter error", err); blocked {
-				return true, msg, nil
+			if failed, msg := guardrailResponseFailure(llm, r, filter, "evaluation", "filter error", err); failed {
+				if !blocked {
+					blocked, blockMessage = true, msg
+				}
+				if !scriptInput.RestOnly {
+					break
+				}
 			}
 			continue
 		}
@@ -495,6 +501,14 @@ func runResponseFilters(
 			log.Error().Ctx(reqLogCtx(r)).
 				Fields([]any{"filter_name", filter.Name, "error", err}).
 				Msg("response filter execution error")
+			if r.Context().Value(lastCheckLimitKey{}) != nil { // the last check of a stream cut short
+				scripting.RecordComplianceEvents(r.Context(), &scripting.ScriptOutput{ComplianceEvents: []scripting.ComplianceEventOutput{{
+					EventType:   "filter.error",
+					Severity:    "warning",
+					Description: fmt.Sprintf("response filter %q could not run; the rest of the answer was not checked", filter.Name),
+					Metadata:    map[string]interface{}{"rest_not_checked": true, "request_id": filterRequestID(r), scripting.FilterIDKey: filter.ID},
+				}}}, filter.Name, "proxy_response", uint(appID), 0, llm.ID, string(llm.Vendor), modelName)
+			}
 			// On error, allow response through (fail open for safety)
 			return false, "", fmt.Errorf("filter '%s' error: %w", filter.Name, err)
 		}
@@ -513,7 +527,13 @@ func runResponseFilters(
 			log.Info().Ctx(reqLogCtx(r)).
 				Fields([]any{"filter_name", filter.Name, "block_message", msg, "is_chunk", isChunk, "is_final", isFinal}).
 				Msg("response blocked by filter")
-			return true, msg, nil
+			if !blocked {
+				blocked, blockMessage = true, msg
+			}
+			if !scriptInput.RestOnly {
+				break
+			}
+			continue // the text is out: each guardrail checks it
 		}
 
 		// Note: Response filters are block-only, payload modifications are ignored
@@ -524,6 +544,5 @@ func runResponseFilters(
 		}
 	}
 
-	// All filters passed
-	return false, "", nil
+	return blocked, blockMessage, nil
 }

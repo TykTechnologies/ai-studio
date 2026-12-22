@@ -742,6 +742,7 @@ type streamText struct {
 	// passed and sent: how much of the text is in events the filters and the
 	// tool call hold have let go, and how much the client was sent.
 	passed, sent int
+	restChecked  bool // goCheckRest has started
 }
 
 // pass notes that the events read so far are let go, but for those hold, if

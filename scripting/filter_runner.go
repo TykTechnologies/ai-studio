@@ -261,9 +261,10 @@ func (g *guardrailRunner) RunScript(input *ScriptInput, svc services.ServiceInte
 		}
 		g.stampFilterID(out)
 		if input.IsChunk && checkFailed(out) && hasUnchecked(input, checked) {
-			input.Checked[g.filter.ID] = checked
 			if input.IsFinal {
-				noteRestUnchecked(out)
+				noteRestUnchecked(out) // and it is not tried again
+			} else {
+				input.Checked[g.filter.ID] = checked
 			}
 		}
 		markOwnerVisible(g.filter.Config, out)

@@ -236,8 +236,11 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 	var full bytes.Buffer
 	chunkIndex := 0
 	// completeBlocked completes a stream a filter ended, with the 400 its
-	// analytics records.
-	completeBlocked := func() { sc.complete(http.StatusBadRequest, resp.Header, full.Bytes(), chunkIndex) }
+	// analytics records. Other guardrails may not have read all that was sent.
+	completeBlocked := func() {
+		p.goCheckRest(llm, http.StatusOK, chunkIndex, textBuffer, false, r)
+		sc.complete(http.StatusBadRequest, resp.Header, full.Bytes(), chunkIndex)
+	}
 	block := func(msg string) {
 		recordPolicyBlock(r.Context(), "response_filter", "filter")
 		log.Warn().Ctx(r.Context()).Str("reason", msg).Msg("Bedrock stream blocked by filter")
@@ -302,6 +305,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 					log.Error().Ctx(r.Context()).Err(ferr).Msg("Tool call filter error on a Bedrock stream")
 				}
 				if blocked {
+					textBuffer.sent = textBuffer.passed
 					_, _ = w.Write(textBuffer.release(release))
 					block(msg)
 					return
@@ -371,10 +375,11 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 						Msg("Tool call filter error at the end of a Bedrock stream")
 				}
 				if blocked {
-					if !clientGone {
+					if clientGone {
+						completeBlocked()
+					} else {
 						block(msg)
 					}
-					completeBlocked()
 					return
 				}
 				tail = append(held, tail...)
@@ -411,7 +416,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 			tail = nil
 		}
 		if upstreamBroke {
-			p.goCheckRest(llm, http.StatusOK, chunkIndex, textBuffer, r)
+			p.goCheckRest(llm, http.StatusOK, chunkIndex, textBuffer, true, r)
 		}
 		if len(tail) > 0 && !clientGone {
 			_, _ = w.Write(tail)

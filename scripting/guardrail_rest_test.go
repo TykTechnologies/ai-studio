@@ -59,6 +59,8 @@ func TestGuardrailRest(t *testing.T) {
 	require.True(t, checkFailed(out))
 	assert.Contains(t, out.ComplianceEvents[0].Description, restNote)
 	assert.Equal(t, true, out.ComplianceEvents[0].Metadata["rest_not_checked"])
+	_, n = run("", "0123456789010123456789", true, true)
+	assert.Zero(t, n, "the last check is not tried again")
 	// Nothing was sent since: the end of a whole answer reads it again, and
 	// its failure leaves nothing unchecked.
 	checked[7] = 22

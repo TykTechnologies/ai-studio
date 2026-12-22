@@ -2546,6 +2546,9 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	leftMidStream := func() bool {
 		return (clientGone || errors.Is(r.Context().Err(), context.Canceled)) && !streamEnded(fullResponse.Bytes(), cut)
 	}
+	// checkRest is for a stream that a block or the upstream ends: the text the
+	// client has may be more than each guardrail has read (goCheckRest).
+	checkRest := func() { p.goCheckRest(llm, resp.StatusCode, chunkIndex, textBuffer, upstreamBroke, r) }
 	// Streamed tool calls are held until classified only when a response
 	// guardrail scans tool calls (stream_toolcalls.go).
 	var hold *toolCallHold
@@ -2616,6 +2619,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 						logger.Log.Warn().Ctx(r.Context()).
 							Msgf("Streamed tool call blocked by filter: %s", tcMsg)
 						release = textBuffer.release(release)
+						textBuffer.sent = textBuffer.passed
 						w.Write(release)
 						sent += len(release)
 						markStreamBlocked(w, r, tcMsg)
@@ -2628,6 +2632,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 						p.goAnalyzeFor(r, func() {
 							p.analyzeCutStream(llm, app, upstreamReq, cut.because(cutBlocked), http.StatusBadRequest, blockedResponseBody, fullResponse.Bytes(), reqBody, responses)
 						})
+						checkRest()
 						sc.complete(http.StatusBadRequest, resp.Header, fullResponse.Bytes(), chunkIndex)
 						return
 					}
@@ -2662,6 +2667,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 					p.goAnalyzeFor(r, func() {
 						p.analyzeCutStream(llm, app, upstreamReq, cut.because(cutBlocked), http.StatusBadRequest, blockedResponseBody, fullResponse.Bytes(), reqBody, responses)
 					})
+					checkRest()
 					sc.complete(http.StatusBadRequest, resp.Header, fullResponse.Bytes(), chunkIndex)
 					return
 				}
@@ -2752,6 +2758,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 				p.goAnalyzeFor(r, func() {
 					p.analyzeCutStream(llm, app, upstreamReq, cut.because(cutBlocked), http.StatusBadRequest, blockedResponseBody, fullResponse.Bytes(), reqBody, responses)
 				})
+				checkRest()
 				sc.complete(http.StatusBadRequest, resp.Header, fullResponse.Bytes(), chunkIndex)
 				return
 			}
@@ -2799,6 +2806,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 			p.goAnalyzeFor(r, func() {
 				p.analyzeCutStream(llm, app, upstreamReq, cut.because(cutBlocked), http.StatusBadRequest, blockedResponseBody, fullResponse.Bytes(), reqBody, responses)
 			})
+			checkRest()
 			sc.complete(http.StatusBadRequest, resp.Header, fullResponse.Bytes(), chunkIndex)
 			return
 		}
@@ -2813,7 +2821,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		tail = nil
 	}
 	if upstreamBroke {
-		p.goCheckRest(llm, resp.StatusCode, chunkIndex, textBuffer, r)
+		checkRest()
 	}
 	if len(tail) > 0 && !clientGone {
 		w.Write(tail)
@@ -2973,17 +2981,30 @@ func (p *Proxy) handleUnifiedLLMRequest(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
-// goCheckRest is checkRest for a stream the upstream broke off. The client's
-// connection is broken off too, once the handler returns, so the check does not
-// hold it up. What it finds is recorded; the call stays a failed one.
-func (p *Proxy) goCheckRest(llm *models.LLM, statusCode, chunkIndex int, text *streamText, r *http.Request) {
-	sent := text.sentText()
-	if sent == "" {
+// goCheckRest is checkRest for a stream that a filter blocked, and
+// ExecuteLeftResponseFilters for one the upstream broke off. It does not hold
+// up the client, whose stream ends when the handler returns. What it finds is
+// recorded; the call stays what it is. It runs once for a stream: two at a time
+// would share what is noted as checked. Only the stream's handler calls it.
+func (p *Proxy) goCheckRest(llm *models.LLM, statusCode, chunkIndex int, text *streamText, broke bool, r *http.Request) {
+	if !hasResponseFilterList(llm) || text.Len() == 0 || text.restChecked {
 		return
 	}
+	text.restChecked = true
 	p.goAnalyzeFor(r, func() {
-		if blocked, msg := checkRest(llm, p.gatewayService, statusCode, chunkIndex, sent, r); blocked {
-			log.Warn().Ctx(r.Context()).Str("reason", msg).Msg("The text of a broken stream is blocked by filter")
+		var blocked bool
+		var msg string
+		var err error
+		if broke {
+			blocked, msg, err = ExecuteLeftResponseFilters(llm, p.gatewayService, statusCode, chunkIndex, text, r)
+		} else {
+			blocked, msg = checkRest(llm, p.gatewayService, statusCode, chunkIndex, text.sentText(), r)
+		}
+		if err != nil {
+			log.Error().Ctx(r.Context()).Err(err).Msg("Response filter error after the stream ended")
+		}
+		if blocked {
+			log.Warn().Ctx(r.Context()).Str("reason", msg).Msg("Text sent before the stream ended is blocked by filter")
 		}
 	})
 }

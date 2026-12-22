@@ -367,7 +367,8 @@ func TestStreamHangUp_HeldCallIsNotChecked(t *testing.T) {
 		first := string(bedrockFrame(t, "messageStart", map[string]any{"role": "assistant"})) +
 			string(bedrockFrame(t, "contentBlockDelta", map[string]any{"contentBlockIndex": 0, "delta": map[string]any{"text": mark}})) +
 			string(bedrockFrame(t, "contentBlockStart", map[string]any{"contentBlockIndex": 1, "start": map[string]any{"toolUse": map[string]any{"toolUseId": "tu1", "name": "send"}}})) +
-			string(bedrockFrame(t, "contentBlockDelta", map[string]any{"contentBlockIndex": 1, "delta": map[string]any{"toolUse": map[string]any{"input": `{"to":"FORBIDDEN call ` + mark + `"}`}}}))
+			string(bedrockFrame(t, "contentBlockDelta", map[string]any{"contentBlockIndex": 1, "delta": map[string]any{"toolUse": map[string]any{"input": `{"to":"FORBIDDEN call ` + mark + `"}`}}})) +
+			string(bedrockFrame(t, "contentBlockDelta", map[string]any{"contentBlockIndex": 2, "delta": map[string]any{"text": "FORBIDDEN behind the " + mark}})) // held with it
 		h := bedrockHarness(t, &bedrockRecorder{handler: serve("application/vnd.amazon.eventstream", first)}, filter())
 		got := h.hangUp("/llm/stream/primary/model/m/converse-stream", `{"messages":[{"role":"user","content":[{"text":"hi"}]}]}`, mark,
 			"Authorization", "AWS4-HMAC-SHA256 Credential="+h.apiKey+"/20261019/us-east-1/bedrock/aws4_request, SignedHeaders=host, Signature=x")
@@ -380,9 +381,11 @@ func TestStreamHangUp_HeldCallIsNotChecked(t *testing.T) {
 // shutdown waits for it.
 func TestStreamCutShort_VendorBreaksClientDoesNotWait(t *testing.T) {
 	t.Parallel()
-	release := make(chan struct{})
+	release, started := make(chan struct{}), make(chan struct{}, 1)
 	guardrails.RegisterSpec(guardrails.Spec{Name: "test_gated", DisplayName: "gated", OpenDetectors: true})
-	guardrails.RegisterFactory("test_gated", func(guardrails.Config) (guardrails.Provider, error) { return gatedFlagger{release: release}, nil })
+	guardrails.RegisterFactory("test_gated", func(guardrails.Config) (guardrails.Provider, error) {
+		return gatedFlagger{release: release, started: started}, nil
+	})
 	f := networkResponseGuardrail()
 	f.Config["provider"], f.Config["timeout_ms"] = "test_gated", 20000
 	c := brokenCalls()[0]
@@ -390,6 +393,7 @@ func TestStreamCutShort_VendorBreaksClientDoesNotWait(t *testing.T) {
 	_, got, err := h.postCut(&http.Client{Timeout: 10 * time.Second}, "", c.path, c.body)
 	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 	assert.Contains(t, got, "FORBIDDEN")
+	<-started
 	soon, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	assert.Error(t, h.proxy.WaitForAnalytics(soon), "the check is still running")
@@ -401,10 +405,11 @@ func TestStreamCutShort_VendorBreaksClientDoesNotWait(t *testing.T) {
 // gatedFlagger is forbiddenFlagger once release is closed.
 type gatedFlagger struct {
 	forbiddenFlagger
-	release chan struct{}
+	release, started chan struct{}
 }
 
 func (f gatedFlagger) Classify(ctx context.Context, in guardrails.Input) (guardrails.Verdict, error) {
+	f.started <- struct{}{}
 	select {
 	case <-ctx.Done():
 		return guardrails.Verdict{}, ctx.Err()
@@ -432,6 +437,116 @@ func TestLastCheck_RequestOutOfTime(t *testing.T) {
 	blocked, _, err = ExecuteFinalResponseFilters(llm, nil, http.StatusOK, 1, "safe", nil, r)
 	require.NoError(t, err)
 	assert.False(t, blocked)
+}
+
+// When a filter ends a stream, the guardrails that had not read all the client
+// was sent still check it. The block stays what it is.
+func TestStreamBlocked_RestIsChecked(t *testing.T) {
+	t.Parallel()
+	blocker := func(scan bool, every int) *models.Filter {
+		f := streamCallGuardrail(scan)
+		f.Config["stream"] = map[string]any{"evaluate_every_chars": every}
+		return f
+	}
+	chat := func(text string) string { return "data: " + openAIChunk(text, nil) + "\n\n" }
+	frame := func(text string) string {
+		return string(bedrockFrame(t, "contentBlockDelta", map[string]any{"contentBlockIndex": 0, "delta": map[string]any{"text": text}}))
+	}
+	type stream struct {
+		name, path, body, contentType, answer string // {T} is the text sent before the block
+		vendor                                models.Vendor
+		filter                                func() *models.Filter
+	}
+	var streams []stream
+	for _, c := range brokenCalls() { // the text and the blocked call in one read
+		streams = append(streams, stream{"tool call/" + c.name, c.path, c.body, c.contentType, strings.ReplaceAll(c.whole, "Sure.", "{T}"), c.vendor,
+			func() *models.Filter { return blocker(true, 100000) }})
+	}
+	const chatPath, chatBody = "/llm/stream/primary/v1/chat/completions", failoverStreamBody
+	const bedrockPath, bedrockBody = "/llm/stream/primary/model/m/converse-stream", `{"messages":[{"role":"user","content":[{"text":"hi"}]}]}`
+	start := string(bedrockFrame(t, "messageStart", map[string]any{"role": "assistant"}))
+	end := string(bedrockFrame(t, "messageStop", map[string]any{"stopReason": "end_turn"}))
+	streams = append(streams,
+		stream{"in the middle/chat", chatPath, chatBody, "text/event-stream", chat("{T}") + "<CUT>" + chat("EXFIL"), models.OPENAI, func() *models.Filter { return blocker(false, 1) }},
+		stream{"at the end/chat", chatPath, chatBody, "text/event-stream", chat("{T}") + chat("EXFIL") + "data: [DONE]\n\n", models.OPENAI, func() *models.Filter { return blocker(false, 100000) }},
+		stream{"tool call without its end/chat", chatPath, chatBody, "text/event-stream", chat("{T}") + `data: {"id":"c","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"send","arguments":"{\"to\":\"EXFIL\"}"}}]}}]}` + "\n\n", models.OPENAI, func() *models.Filter { return blocker(true, 100000) }},
+		stream{"in the middle/bedrock", bedrockPath, bedrockBody, "", start + "{T}<CUT>" + frame("EXFIL"), models.BEDROCK, func() *models.Filter { return blocker(false, 1) }},
+		stream{"at the end/bedrock", bedrockPath, bedrockBody, "", start + "{T}" + frame("EXFIL") + end, models.BEDROCK, func() *models.Filter { return blocker(false, 100000) }},
+		stream{"tool call without its end/bedrock", bedrockPath, bedrockBody, "", start + "{T}" +
+			string(bedrockFrame(t, "contentBlockStart", map[string]any{"contentBlockIndex": 1, "start": map[string]any{"toolUse": map[string]any{"toolUseId": "t1", "name": "send"}}})) +
+			string(bedrockFrame(t, "contentBlockDelta", map[string]any{"contentBlockIndex": 1, "delta": map[string]any{"toolUse": map[string]any{"input": `{"to":"EXFIL"}`}}})),
+			models.BEDROCK, func() *models.Filter { return blocker(true, 100000) }},
+		stream{"tool call/bedrock", bedrockPath, bedrockBody, "", "CALL", models.BEDROCK, func() *models.Filter { return blocker(true, 100000) }},
+	)
+	for _, c := range streams {
+		for text, more := range map[string][]string{"safe": nil, "FORBIDDEN": {"guardrail.forbidden"}, "BROKEN": {"guardrail.error"}} {
+			t.Run(c.name+"/"+text, func(t *testing.T) {
+				t.Parallel()
+				mark := networkMark(text + " " + strings.ReplaceAll(t.Name(), "_", " "))
+				var answer string
+				switch {
+				case c.answer == "CALL":
+					answer = string(bedrockStream(t, mark, `{"to":"EXFIL"}`))
+				case c.vendor == models.BEDROCK:
+					answer = strings.ReplaceAll(c.answer, "{T}", frame(mark))
+				default:
+					answer = strings.ReplaceAll(c.answer, "{T}", mark)
+				}
+				serve := func(contentType string) http.HandlerFunc {
+					return func(w http.ResponseWriter, _ *http.Request) {
+						w.Header().Set("Content-Type", contentType)
+						for _, part := range strings.Split(answer, "<CUT>") {
+							_, _ = w.Write([]byte(part))
+							w.(http.Flusher).Flush()
+							time.Sleep(100 * time.Millisecond)
+						}
+					}
+				}
+				var h *failoverHarness
+				var got string
+				if c.vendor == models.BEDROCK {
+					h = bedrockHarness(t, &bedrockRecorder{handler: serve("application/vnd.amazon.eventstream")}, c.filter(), networkResponseGuardrail())
+					_, b := h.postBedrock(c.path, c.body)
+					got = string(b)
+				} else {
+					h = newFailoverHarness(t, serve(c.contentType), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+						primary.Vendor = c.vendor
+						primary.Failover = models.LLMFailover{}
+						primary.Filters = []*models.Filter{c.filter(), networkResponseGuardrail()}
+					})
+					_, b := h.post(c.path, c.body)
+					got = string(b)
+					waitForProxyLog(t, h.db, h.app.ID, http.StatusBadRequest)
+				}
+				assert.Contains(t, got, mark)
+				require.Eventually(t, func() bool { return len(networkChecksOf(mark)) > 0 }, 10*time.Second, 10*time.Millisecond)
+				require.NoError(t, h.proxy.WaitForAnalytics(context.Background()))
+				assert.ElementsMatch(t, append([]string{"guardrail.exfil"}, more...), h.eventTypes())
+				assert.Len(t, networkChecksOf(mark), 1)
+				var failed []models.ComplianceEvent
+				require.NoError(t, h.db.Where("event_type = ?", "guardrail.error").Find(&failed).Error)
+				for _, ev := range failed {
+					assert.Contains(t, ev.Description, "the rest of the answer was not checked")
+				}
+			})
+		}
+	}
+}
+
+// A guardrail that blocks what was sent does not keep the next from checking it.
+func TestLeftResponseFilters_EveryGuardrailChecks(t *testing.T) {
+	t.Parallel()
+	mark := networkMark("FORBIDDEN for two")
+	one, two := networkResponseGuardrail(), networkResponseGuardrail()
+	one.ID, two.ID = 7, 8
+	text := newStreamText("openai")
+	text.WriteString(mark)
+	text.sent = text.Len()
+	r := withStreamChecks(httptest.NewRequest(http.MethodPost, "/", nil))
+	blocked, _, err := ExecuteLeftResponseFilters(&models.LLM{Filters: []*models.Filter{one, two}}, nil, http.StatusOK, 1, text, r)
+	require.NoError(t, err)
+	assert.True(t, blocked)
+	assert.Len(t, networkChecksOf(mark), 2)
 }
 
 // Only the text the client was sent is checked, and none when it is no more
