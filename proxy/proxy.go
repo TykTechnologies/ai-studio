@@ -2509,8 +2509,6 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	// upstreamBroke is set when the upstream's connection failed in the middle
 	// of the stream. The client's then ends the same way (abortStream).
 	upstreamBroke := false
-	// rewritten is how much longer the events are that were built anew.
-	rewritten := 0
 	chunkIndex := 0
 	framer := newEventFramer(resp.Header.Get("Content-Type"))
 	// sent: how much of fullResponse the client has. blockEnding ends the
@@ -2578,9 +2576,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 				for _, ev := range events {
 					delta.WriteString(textBuffer.observe(ev))
 					if screened {
-						was := len(ev.raw)
 						ev, _ = screenFailure(framer.wire, ev)
-						rewritten += len(ev.raw) - was
 					}
 					if hold == nil {
 						release = append(release, ev.raw...)
@@ -2712,6 +2708,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 			}
 		}
 	}
+	unsent := upstreamBroke && unsentEvents(framer, hold, textBuffer, tail)
 	// Calls still held when the stream ends are classified now; after an
 	// upstream failure they are not released at all.
 	if hold != nil && hold.holding {
@@ -2784,7 +2781,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		// final pass has passed them.
 		tail = append(textBuffer.takeHeld(), tail...)
 	}
-	if upstreamBroke {
+	if unsent {
 		// The filters have not read what is left.
 		tail = nil
 	}
@@ -2825,11 +2822,9 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	}
 	if upstreamBroke {
 		// A client that has the whole answer, its end included, has lost
-		// nothing. A JSON array it has may still lack its closing bracket.
+		// nothing.
 		body := fullResponse.Bytes()
-		hasAll := sent == len(body)+rewritten && dialect.marksItsEnd() && !bytes.HasPrefix(bytes.TrimSpace(body), []byte("[")) &&
-			streamEnded(body, cut)
-		if !hasAll {
+		if unsent || !dialect.marksItsEnd() || !streamEnded(body, cut) || !arrayClosed(body, cut) {
 			abortStream(w, r)
 		}
 	}

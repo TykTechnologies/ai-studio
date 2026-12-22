@@ -2,9 +2,11 @@ package middleware
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"syscall"
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
@@ -76,4 +78,24 @@ func TestRecovery_LetsAnAbortThrough(t *testing.T) {
 	body, err := io.ReadAll(resp.Body)
 	assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
 	assert.Equal(t, "half", string(body))
+}
+
+// Nobody is left to read a 500 when the client's connection broke.
+func TestRecovery_BrokenClientConnection(t *testing.T) {
+	for _, broken := range []error{syscall.EPIPE, syscall.ECONNRESET} {
+		router := gin.New()
+		var after []error
+		router.Use(func(c *gin.Context) {
+			c.Next()
+			for _, e := range c.Errors {
+				after = append(after, e.Err)
+			}
+		}, Recovery())
+		router.GET("/", func(*gin.Context) { panic(fmt.Errorf("write: %w", broken)) })
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+		assert.Equal(t, http.StatusOK, w.Code, "no status is written")
+		require.Len(t, after, 1)
+		assert.ErrorIs(t, after[0], broken)
+	}
 }

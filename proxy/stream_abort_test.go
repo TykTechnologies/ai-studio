@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"encoding/binary"
 	"fmt"
 	"io"
 	"net"
@@ -63,6 +64,14 @@ func brokenCalls() []brokenCall {
 			strings.ReplaceAll(c.body, "{ARG}", "EXFIL"), at + end + 1})
 	}
 	return out
+}
+
+func brokenCallNamed(t *testing.T, name string) brokenCall {
+	t.Helper()
+	calls := brokenCalls()
+	at := slices.IndexFunc(calls, func(c brokenCall) bool { return c.name == name })
+	require.GreaterOrEqual(t, at, 0, name)
+	return calls[at]
 }
 
 func brokenHarness(t *testing.T, c brokenCall, start string, filters ...*models.Filter) *failoverHarness {
@@ -145,15 +154,52 @@ func TestBrokenStream_AfterAReportedFailure(t *testing.T) {
 }
 
 // The end of a Google JSON array is its closing bracket, not the last event.
-func TestBrokenStream_JSONArrayWithoutItsEnd(t *testing.T) {
+func TestBrokenStream_JSONArrayEnd(t *testing.T) {
 	t.Parallel()
-	c := brokenCalls()[4]
-	require.Equal(t, "application/json", c.contentType)
-	start := `[{"candidates":[{"content":{"parts":[{"text":"Sure."}]},"finishReason":"STOP"}]}`
-	h := brokenHarness(t, c, start)
-	_, got, err := h.postCut(http.DefaultClient, "", c.path, c.body)
-	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
-	assert.Equal(t, start, got)
+	c := brokenCallNamed(t, "google json array")
+	const last = `[{"candidates":[{"content":{"parts":[{"text":"Sure."}]},"finishReason":"STOP"}]}`
+	for name, tc := range map[string]struct {
+		rest  string
+		whole bool
+	}{
+		"no bracket":          {"", false},
+		"in the next element": {`,{"candidates":[]`, false},
+		"whole":               {"\n]\n", true},
+	} {
+		for _, filters := range [][]*models.Filter{nil, {forbiddenResponseGuardrail()}} {
+			t.Run(name+"/filtered="+strconv.FormatBool(filters != nil), func(t *testing.T) {
+				t.Parallel()
+				h := brokenHarness(t, c, last+tc.rest, filters...)
+				_, got, err := h.postCut(http.DefaultClient, "", c.path, c.body)
+				want := last + tc.rest
+				if tc.whole {
+					require.NoError(t, err)
+				} else {
+					require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+					if filters != nil {
+						want = last // no filter has read the rest
+					}
+				}
+				assert.Equal(t, want, got)
+				h.recordedOnce()
+			})
+		}
+	}
+}
+
+// A call the hold still has is not with the client, whatever ended before it.
+func TestUnsentEvents_HeldCall(t *testing.T) {
+	t.Parallel()
+	framer, hold, text := newEventFramer("text/event-stream"), newToolCallHold("anthropic"), newStreamText("anthropic")
+	for _, ev := range framer.feed([]byte("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")) {
+		hold.observe(ev)
+	}
+	assert.False(t, unsentEvents(framer, hold, text, nil))
+	assert.False(t, unsentEvents(framer, nil, text, nil))
+	for _, ev := range framer.feed([]byte("event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"send\",\"input\":{}}}\n\n")) {
+		hold.observe(ev)
+	}
+	assert.True(t, unsentEvents(framer, hold, text, nil))
 }
 
 // An answer that ended without showing anything is held for the last check. If
@@ -190,7 +236,7 @@ func TestBrokenStream_AnswerStillHeld(t *testing.T) {
 // the filters never read it.
 func TestBrokenStream_UnreadTailStaysBack(t *testing.T) {
 	t.Parallel()
-	c := brokenCalls()[0]
+	c := brokenCallNamed(t, "openai parallel")
 	h := brokenHarness(t, c, c.whole[:c.first]+"data: "+openAIChunk("FORBIDDEN", nil)+"\n", forbiddenResponseGuardrail())
 	_, got, err := h.postCut(http.DefaultClient, "", c.path, c.body)
 	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
@@ -231,42 +277,58 @@ func TestBrokenStream_NormalEnds(t *testing.T) {
 
 func TestBrokenStream_BedrockNative(t *testing.T) {
 	t.Parallel()
-	whole := bedrockStream(t, "Sure.", `{"b":"EXFIL"}`)
-	text := strings.Index(string(whole), "Sure.") + 60
+	whole := string(bedrockStream(t, "Sure.", `{"b":"EXFIL"}`))
+	ends := frameEnds(t, whole)
+	inCall := (ends[3] + ends[4]) / 2 // in the event with the call's arguments
+	held := string(bedrockFrame(t, "messageStart", map[string]any{"role": "assistant"})) +
+		string(bedrockFrame(t, "messageStop", map[string]any{"stopReason": "end_turn"}))
 	for name, c := range map[string]struct {
-		start   int
-		filters []*models.Filter
-		ends    bool
+		start, want string
+		filter      func() *models.Filter
+		ends        bool
 	}{
-		"nothing sent":             {0, nil, false},
-		"after text":               {text, nil, false},
-		"after text, filtered":     {text, []*models.Filter{forbiddenResponseGuardrail()}, false},
-		"in a tool call, filtered": {strings.Index(string(whole), "EXFIL") + 60, []*models.Filter{streamCallGuardrail(true)}, false},
-		"ended, still held":        {-1, []*models.Filter{forbiddenResponseGuardrail()}, false},
-		"whole":                    {len(whole), nil, true},
-		"whole, filtered":          {len(whole), []*models.Filter{forbiddenResponseGuardrail()}, true},
+		"nothing sent":             {"", "", nil, false},
+		"after text":               {whole[:ends[1]], whole[:ends[1]], nil, false},
+		"after text, filtered":     {whole[:ends[1]], whole[:ends[1]], forbiddenResponseGuardrail, false},
+		"in an event":              {whole[:inCall], whole[:inCall], nil, false},
+		"in an event, filtered":    {whole[:inCall], whole[:ends[3]], forbiddenResponseGuardrail, false},
+		"in a tool call, filtered": {whole[:ends[4]], whole[:ends[2]], func() *models.Filter { return streamCallGuardrail(true) }, false},
+		"ended, still held":        {held, "", forbiddenResponseGuardrail, false},
+		"whole":                    {whole, whole, nil, true},
+		"whole, filtered":          {whole, whole, forbiddenResponseGuardrail, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			start := slices.Concat(bedrockFrame(t, "messageStart", map[string]any{"role": "assistant"}), bedrockFrame(t, "messageStop", map[string]any{"stopReason": "end_turn"}))
-			if c.start >= 0 {
-				start = whole[:c.start]
+			var filters []*models.Filter
+			if c.filter != nil {
+				filters = append(filters, c.filter())
 			}
-			h := bedrockHarness(t, &bedrockRecorder{handler: brokenStream("application/vnd.amazon.eventstream", start)}, c.filters...)
+			h := bedrockHarness(t, &bedrockRecorder{handler: brokenStream("application/vnd.amazon.eventstream", []byte(c.start))}, filters...)
 			_, got, err := h.postCut(http.DefaultClient, "", "/llm/stream/primary/model/m/converse-stream", `{"messages":[{"role":"user","content":[{"text":"hi"}]}]}`,
 				"Authorization", "AWS4-HMAC-SHA256 Credential="+h.apiKey+"/20261019/us-east-1/bedrock/aws4_request, SignedHeaders=host, Signature=x")
 			if c.ends {
 				require.NoError(t, err)
-				assert.Equal(t, string(whole), got)
-				return
+			} else {
+				require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 			}
-			require.ErrorIs(t, err, io.ErrUnexpectedEOF)
-			assert.True(t, strings.HasPrefix(string(start), got))
-			if c.filters != nil {
-				assert.NotContains(t, got, "EXFIL")
-			}
+			assert.Equal(t, c.want, got)
+			require.Eventually(t, func() bool { return len(h.proxyLogs()) > 0 }, 10*time.Second, 20*time.Millisecond)
+			h.proxy.waitForAnalyzers()
+			assert.Len(t, h.proxyLogs(), 1)
 		})
 	}
+}
+
+// frameEnds is where each event of a Bedrock stream ends.
+func frameEnds(t *testing.T, stream string) []int {
+	t.Helper()
+	var ends []int
+	for at := 0; at < len(stream); {
+		at += int(binary.BigEndian.Uint32([]byte(stream[at:])))
+		ends = append(ends, at)
+	}
+	require.Equal(t, len(stream), ends[len(ends)-1])
+	return ends
 }
 
 type roundTrip func(*http.Request) (*http.Response, error)
@@ -285,7 +347,7 @@ func (o opaqueWriter) Flush()                      { _ = http.NewResponseControl
 // Microgateway, over HTTP/2, and behind a writer that hides the server's.
 func TestBrokenStream_Servers(t *testing.T) {
 	t.Parallel()
-	c := brokenCalls()[0]
+	c := brokenCallNamed(t, "openai parallel")
 	c.path = "/llm/call/primary/v1/chat/completions"
 	start := c.whole[:c.first]
 	serve := func(t *testing.T, wrap func(http.Handler) http.Handler, h2 bool) (string, error) {
@@ -374,7 +436,7 @@ func TestBrokenStream_Servers(t *testing.T) {
 // HTTP error, or an answer of the fallback, and after it with an error frame.
 func TestBrokenStream_Translated(t *testing.T) {
 	t.Parallel()
-	c := brokenCalls()[0]
+	c := brokenCallNamed(t, "openai parallel")
 	const path = "/ai/primary/v1/chat/completions"
 	t.Run("nothing sent", func(t *testing.T) {
 		t.Parallel()
@@ -406,7 +468,7 @@ func TestBrokenStream_Translated(t *testing.T) {
 func TestBrokenStream_BedrockBridges(t *testing.T) {
 	t.Parallel()
 	whole := string(bedrockStream(t, "Sure.", `{"to":"x"}`))
-	text := strings.Index(whole, "Sure.")
+	ends := frameEnds(t, whole)
 	for _, b := range bedrockBridges {
 		if !b.stream {
 			continue
@@ -415,8 +477,9 @@ func TestBrokenStream_BedrockBridges(t *testing.T) {
 			end    int
 			broken bool
 		}{
-			"between events": {len(bedrockFrame(t, "messageStart", map[string]any{"role": "assistant"})) + len(bedrockFrame(t, "contentBlockDelta", map[string]any{"contentBlockIndex": 0, "delta": map[string]any{"text": "Sure."}})), true},
-			"in an event":    {text + 200, true},
+			"nothing sent":   {0, true},
+			"between events": {ends[1], true},
+			"in an event":    {(ends[3] + ends[4]) / 2, true},
 			"after the end":  {len(whole), false},
 		} {
 			for _, filtered := range []bool{false, true} {
@@ -431,7 +494,7 @@ func TestBrokenStream_BedrockBridges(t *testing.T) {
 					resp, body := b.post(h)
 					got := string(body)
 					assert.Equal(t, http.StatusOK, resp.StatusCode, got)
-					assert.Contains(t, got, "Sure.")
+					assert.Equal(t, c.end > 0, strings.Contains(got, "Sure."), got)
 					if !c.broken {
 						assert.NotContains(t, got, "error")
 						return
@@ -493,7 +556,7 @@ func TestAbortStream_ThroughEveryWriter(t *testing.T) {
 // goes on serving.
 func TestBrokenStream_StudioServer(t *testing.T) {
 	spans := withSpanRecorder(t)
-	c := brokenCalls()[0]
+	c := brokenCallNamed(t, "openai parallel")
 	start := c.whole[:c.first]
 	h := brokenHarness(t, c, start, streamCallGuardrail(true))
 	h.proxy.config.ServerTiming = true

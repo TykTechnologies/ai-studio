@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"runtime/debug"
+	"syscall"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 	"github.com/gin-gonic/gin"
@@ -17,25 +18,37 @@ import (
 //
 // http.ErrAbortHandler goes on to the server, whose way of breaking off a
 // response it is: gin's recovery takes it, and the response would end normally.
+// As with gin's, a client's broken connection is answered with nothing.
 func Recovery() gin.HandlerFunc {
-	recovery := gin.CustomRecoveryWithWriter(nil, func(c *gin.Context, recovered any) {
-		route := c.FullPath()
-		if route == "" {
-			route = "(unmatched)"
-		}
-		log.Error().
-			Str("method", c.Request.Method).
-			Str("route", route).
-			Str("request_id", requestid.FromContext(c.Request.Context())).
-			Interface("panic", recovered).
-			Bytes("stack", debug.Stack()).
-			Msg("Recovered from panic in HTTP handler")
-		c.AbortWithStatus(http.StatusInternalServerError)
-	})
 	return func(c *gin.Context) {
-		recovery(c)
-		if err := c.Errors.Last(); err != nil && errors.Is(err.Err, http.ErrAbortHandler) {
-			panic(http.ErrAbortHandler)
-		}
+		defer func() {
+			recovered := recover()
+			if recovered == nil {
+				return
+			}
+			if err, ok := recovered.(error); ok {
+				if errors.Is(err, http.ErrAbortHandler) {
+					panic(http.ErrAbortHandler)
+				}
+				if errors.Is(err, syscall.EPIPE) || errors.Is(err, syscall.ECONNRESET) {
+					_ = c.Error(err)
+					c.Abort()
+					return
+				}
+			}
+			route := c.FullPath()
+			if route == "" {
+				route = "(unmatched)"
+			}
+			log.Error().
+				Str("method", c.Request.Method).
+				Str("route", route).
+				Str("request_id", requestid.FromContext(c.Request.Context())).
+				Interface("panic", recovered).
+				Bytes("stack", debug.Stack()).
+				Msg("Recovered from panic in HTTP handler")
+			c.AbortWithStatus(http.StatusInternalServerError)
+		}()
+		c.Next()
 	}
 }

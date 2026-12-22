@@ -231,7 +231,10 @@ func (l *loopbackRelay) streamTrailer(key string) string {
 
 type drainOnClose struct {
 	io.ReadCloser
-	failed func() // called when a read fails before Close
+	// failed is called when a read fails, the driver's or one of Close's to
+	// reach the end: either way the stream has no end. A read that fails
+	// because the body is closed does not count.
+	failed func()
 	closed atomic.Bool
 }
 

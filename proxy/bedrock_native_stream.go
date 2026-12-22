@@ -245,16 +245,13 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 		completeBlocked()
 	}
 	isErr, clientGone := false, false
-	// upstreamBroke: as in handleStreamingLLMRequest. received and sent are
-	// how much of the stream the gateway and the client have.
-	upstreamBroke := false
-	received, sent := 0, 0
+	// upstreamBroke and unsent: as in handleStreamingLLMRequest.
+	upstreamBroke, unsent := false, false
 	for {
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
 			readAt := time.Now()
 			chunk := append([]byte(nil), buf[:n]...)
-			received += n
 			if !ttftSeen {
 				ttftSeen = true
 				bt.firstToken()
@@ -314,7 +311,6 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 					clientGone = true
 					break
 				}
-				sent += len(release)
 				flush()
 				if !hasResponseFilters {
 					timing.markCaller(tokens, time.Now())
@@ -344,6 +340,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 			textBuffer.observe(*ev)
 			tail = ev.raw
 		}
+		unsent = upstreamBroke && unsentEvents(framer, hold, textBuffer, tail)
 		if hold != nil && hold.holding {
 			held, calls, overflow := hold.take()
 			if !isErr {
@@ -380,7 +377,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 			// final pass has passed them.
 			tail = append(textBuffer.takeHeld(), tail...)
 		}
-		if upstreamBroke {
+		if unsent {
 			// The filters have not read what is left.
 			tail = nil
 		}
@@ -426,7 +423,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 		// The upstream broke off mid-stream: the client has a truncated
 		// stream, which no cache may store.
 		sc.complete(http.StatusBadGateway, resp.Header, full.Bytes(), chunkIndex)
-		if upstreamBroke && (!ended || sent < received) {
+		if upstreamBroke && (!ended || unsent) {
 			abortStream(w, r)
 		}
 		return
