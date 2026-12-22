@@ -67,21 +67,24 @@ Admin UI: `/admin/agent-identities`. Portal: `/portal/agents`.
 
 **Order after authentication** (`CredentialValidator.Middleware`): identity sources, project, agent resolution, identity requirements, delegation.
 
-**Sign-in tokens** (R13): an OAuth token with scope `llm` and a `SignInBinding` (agent type, project, policy pack). The binding travels in `AccessTokenConfig.sign_in`, in the snapshot and in `ValidateAccessToken`, and is stored in the edge's `access_tokens.sign_in_*` columns.
+**Sign-in tokens** (R13): an OAuth token with scope `llm` and a `SignInBinding` (agent type, project, policy pack). The policy pack is resolved each time a token is issued, a refresh included. The binding travels in `AccessTokenConfig.sign_in`, in the snapshot and in `ValidateAccessToken`, and is stored in the edge's `access_tokens.sign_in_*` columns.
 
 - `proxy.Config.SignInTokensOnLLMRoutes`, set only by the Microgateway, serves them on `/llm/`, `/ai/`, `/anthropic/` and the unified `/v1`, including its model list. Without a binding, a token with scope `llm` is refused.
 - The App must be active, hold the LLM, belong to the token's user, match the binding's project, and not be an agent's (`oauthTokenAppRefusal`).
+- An endpoint with token authentication on refuses them unless it also accepts App keys, since they are not JWTs.
 - An endpoint with auth plugins refuses them (`AuthHooks.AuthPluginsAttached`); when its plugins cannot be read, the answer is 503.
 - The binding's agent type (source `token`) and policy pack (verified) are on the identity before the `post_auth` hook runs.
 - Disabling or deleting a user revokes their tokens. Edges get it as `oauth.tokens.revoked`.
 
-**The embedded gateway** refuses a suspended or revoked agent, and enforces the requirements of LLMs and data sources. It has no agent registry, so it records no `agent_id` and does not apply an agent's own `min_assurance`. It does not run token authentication, and refuses every OAuth token on LLM routes.
+**The embedded gateway** refuses a suspended or revoked agent (401 when its key is switched off, which is checked first, else 403 `agent_suspended`), and enforces the requirements of LLMs and data sources. It has no agent registry, so it records no `agent_id` and does not apply an agent's own `min_assurance`. It does not run token authentication, and refuses every OAuth token on LLM routes.
 
 ## Identity requirements
 
 `min_assurance`, `require_subject`, `max_delegation_depth` and `required_acr` are columns on `llms` and `datasources` (`models/identity_requirements.go`), and are checked in that order (`Requirements.Check`). They do not exist for tools or MCP servers.
 
 - `authidentity.Enforce` needs the enforcer that the Enterprise build registers. Without one, a resource with any requirement is refused, never served.
+- They cover gateway requests only. Studio chat and a plugin's `QueryDatasource` do not check them.
+- An agent's own `min_assurance` has neither gate below: the Community API stores it, and a Community edge then refuses every call as that agent. An older edge ignores it.
 - On `/ai/`, a slug that names a router is checked on the inner hop, against the LLM it picked.
 - Edges report the capability `identity_requirements_enforced`. A write that would give a resource new requirements is 409 while a connected edge that would receive it lacks the capability, and 402 in the Community Edition (`api/identity_requirements_gate.go`).
 
@@ -98,14 +101,14 @@ Effective access is the App's grants intersected with the user's group entitleme
 
 ## Errors
 
-`pkg/authidentity/errors.go` has the codes and their HTTP statuses. `respondIdentityError` sends the code only, logs nothing itself (the caller logs the detail), adds `WWW-Authenticate` to a 401, and marks the span. `on_behalf_of_not_permitted` is defined, but nothing returns it yet.
+`pkg/authidentity/errors.go` has the codes and their HTTP statuses. `respondIdentityError` sends the code only, logs nothing itself (the caller logs the detail, except for the embedded gateway's `agent_suspended` refusals), adds `WWW-Authenticate` to a 401, and marks the span. `on_behalf_of_not_permitted` is defined, but nothing returns it yet.
 
 ## Telemetry
 
 - **Spans** (`pkg/authidentity/identityspan`): the section 8 attributes on the hop span and on exported agent-trace spans. `decision` and `deny_reason` record the outcome. The generated table in `agent-tracing.md` lists them.
 - **`user.id`** follows `AGENT_TRACING_EXPORT_USER_ID_MODE`. Edges get the hub's mode and derived pseudonym key in the snapshot (Enterprise), encrypted, and hold the key in memory only. Without a key they send no `user.id`.
 - **Analytics** (`models/analytics_identity.go`): the section 9 columns on `proxy_logs`, `llm_chat_records` and `tool_call_records`, all nullable. The contract's `user_id` is stored as **`identity_user_id`**, because the existing `user_id` column is the App's owner. API responses use the contract's names (`IdentityExport`).
-- **Report:** `GET /analytics/identity-usage`, grouped by `agent_id`, `user_id` or `agent_type_id`, at most 1,000 rows. Partial indexes on `llm_chat_records` for agent and user are built without blocking writes (`models/concurrent_index.go`).
+- **Report:** `GET /analytics/identity-usage`, grouped by `agent_id`, `user_id` or `agent_type_id`, at most 1,000 rows. Partial indexes on `llm_chat_records` for agent and user are built without blocking writes on Postgres (`models/concurrent_index.go`).
 - **Inferred trace sessions** are keyed by credential and, when there is one, the subject, so one session never mixes users.
 - **Vendor end-user field** (`proxy/vendor_end_user.go`, `llms.vendor_end_user_id`, off by default): an HMAC of the subject, else the actor, else the client, under a key derived from `MICROGATEWAY_ENCRYPTION_KEY` (`ENCRYPTION_KEY` on an edge). OpenAI `safety_identifier`, Anthropic `metadata.user_id`.
 

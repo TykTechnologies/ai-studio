@@ -33,7 +33,7 @@ AI Studio records who is behind every authenticated gateway request: the **agent
 
 Each subject and actor has a **verification**:
 
-- `verified`: it comes from a validated token, or from a key that belongs to the user.
+- `verified`: it comes from a validated token, from a key that belongs to the user, or from an auth plugin that checked a credential.
 - `asserted`: an agent that is allowed to name a user named it. No credential produces this value yet.
 - `declared`: the client or an auth plugin said so, and nothing checked it. It is recorded, and never used to decide access.
 - `none`: there is none.
@@ -46,11 +46,11 @@ An agent is an App, so it has the same models, tools, data sources, budget and r
 |---|---|
 | Owner | A user or, for an agent in a project, the project. Set when the agent is created. |
 | Agent type | A label you choose, such as `coding`. It counts as verified in analytics. |
-| Minimum assurance | The lowest [assurance level](#assurance-levels) accepted for calls made as this agent. Microgateways enforce it (Enterprise). |
+| Minimum assurance | The lowest [assurance level](#assurance-levels) accepted for calls made as this agent. Enterprise Microgateways enforce it: see [Before you set an agent's minimum assurance](#before-you-set-an-agent-s-minimum-assurance). |
 | Status | `active`, `suspended` or `revoked`. |
 | Identity bindings | The credentials that resolve to this agent. |
 
-**Agents** in the admin menu lists them all. You can filter by status, agent type, minimum assurance, owner and project, and group the list. An agent's page shows its spend this period, when it was last seen, its bindings, and its [effective permissions](#what-an-agent-may-reach-for-a-user). The list and page need `apps` read.
+**Agents** in the admin menu lists them all. You can filter by status, agent type, minimum assurance, owner and project, and group the list. An agent's page shows its spend this period, when it was last seen, its bindings, and its [effective permissions](#what-an-agent-may-reach-for-a-user). The list and page need `apps` read. Spend also needs `analytics` read, and last seen needs `proxy-logs` read. For an agent that a project owns, the owner filter matches the user who created it.
 
 Users see their own agents and their projects' agents under **Agents** in the portal.
 
@@ -68,6 +68,13 @@ curl -X POST https://studio.example.com/api/v1/apps \
 ```
 
 An App's kind and owner cannot change after it is created.
+
+### Before you set an agent's minimum assurance
+
+AI Studio does not check your Microgateways when you save this field:
+
+- **A Community Edition Microgateway refuses every call as the agent**, whatever the level, because it cannot check it. Leave the field empty there.
+- **An older Microgateway ignores it** and serves the agent. Upgrade your Microgateways first.
 
 ### Identity bindings
 
@@ -92,7 +99,7 @@ When a token names both an actor and a client, and they are bound to different a
 
 | Action | Effect |
 |---|---|
-| **Suspend** | Calls made as the agent are refused with 403 `agent_suspended`. Its key is switched off and its tokens stop working. |
+| **Suspend** | Microgateways refuse calls made as the agent with 403 `agent_suspended`. Its key is switched off and its tokens stop working. AI Studio's embedded gateway answers 401 for the switched-off key. |
 | **Reactivate** | Calls are accepted again. A key that someone had switched off by hand stays off. |
 | **Revoke** | As suspend, for good. Create a new agent to replace it. |
 
@@ -113,7 +120,7 @@ A personal key names its owner as a verified subject, but its level is still `ke
 
 ## Identity requirements (Enterprise)
 
-You can set what the identity behind a request must meet to reach an **LLM** or a **data source**. Open its form and expand **Identity requirements**:
+You can set what the identity behind a gateway request must meet to reach an **LLM** or a **data source**. Open its form and expand **Identity requirements**:
 
 | Field | API field | Meaning |
 |---|---|---|
@@ -126,6 +133,7 @@ In the API these are the `identity_requirements` object. Leave it out to keep th
 
 Before you set them:
 
+- **They cover gateway requests only.** Chats in AI Studio, and plugins that query a data source through the plugin SDK, are not checked.
 - **Do not set `attested` yet.** It refuses every request.
 - **Upgrade Microgateways first.** An older one ignores requirements, so saving is refused with 409 while one that would receive the resource is connected. The answer lists them.
 - **Behind a router**, the requirements of the LLM that the router picks apply.
@@ -157,7 +165,7 @@ A coding tool such as Claude Code or Codex can sign its user in to AI Studio and
 
 - the **user** as a verified subject, and the tool's sign-in client as the client, so its assurance level is `delegated`;
 - the **agent type** the sign-in client is for, such as `claude_code`, as verified (`agent_type_source` is `token`);
-- the **policy pack** assigned to that agent type when the user signed in, if any, as verified.
+- the **policy pack** assigned to that agent type when the token was issued or last refreshed, if any, as verified.
 
 Hub-managed Microgateways accept the token on LLM endpoints, for the models of the App the user approved it for. That App must be active and still belong to the user, and it is never an agent. The model list (`GET /v1/models`) works too.
 
@@ -165,6 +173,7 @@ The token is refused:
 
 - by AI Studio's embedded gateway;
 - on an endpoint that has auth plugins, which authenticate it alone;
+- on an endpoint with [token authentication](./token-authentication.md) on, unless it also accepts App keys;
 - on data sources, tools and MCP servers;
 - once its user is disabled or deleted, or the token is revoked.
 
@@ -172,7 +181,7 @@ Sign-in tokens are not narrowed to the user's catalogs. The App's grants decide 
 
 ## Error codes
 
-The client gets the code only. The gateway log has the reason, on a warning with the code in its `code` field.
+The client gets the code only. The gateway log has the reason, on a warning with the code in its `code` field. The exception is AI Studio's embedded gateway, which logs no such warning for `agent_suspended`.
 
 | HTTP | Code | Meaning |
 |---|---|---|
@@ -181,7 +190,7 @@ The client gets the code only. The gateway log has the reason, on a warning with
 | 403 | `insufficient_identity_assurance` | The assurance level is below the minimum. |
 | 403 | `subject_required` | The resource needs a request that names a person. |
 | 403 | `delegation_depth_exceeded` | Too many agents in the chain. |
-| 403 | `agent_suspended` | The agent is suspended or revoked. |
+| 403 | `agent_suspended` | The agent is suspended or revoked. AI Studio's embedded gateway usually answers 401 instead, because the agent's key is switched off. |
 | 403 | `subject_not_entitled` | The user may not reach this resource. |
 | 403 | `subject_not_provisioned` | No AI Studio user is linked to the token's subject. |
 
