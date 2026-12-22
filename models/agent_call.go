@@ -52,7 +52,8 @@ type AgentCall struct {
 	RequestClass    RequestClass `gorm:"size:16"`
 	Autonomy        Autonomy     `gorm:"size:16"`
 	// ReasoningTokens is how many of ResponseTokens were spent on reasoning;
-	// NULL when the vendor did not say, and for async batches.
+	// NULL when the vendor did not say. An async batch has the sum over the
+	// results that did.
 	ReasoningTokens *int
 	// ManagedPolicyChecksum completes the identity's managed policy. It is
 	// kept on chat records only: drift from the published policy is read

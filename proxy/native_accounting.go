@@ -65,6 +65,14 @@ func (u *nativeUsage) add(x nativeapi.Usage) {
 	t.usage.OutputTokens += x.OutputTokens
 	t.usage.CacheCreationInputTokens += x.CacheCreationInputTokens
 	t.usage.CacheReadInputTokens += x.CacheReadInputTokens
+	// Results that do not report reasoning add nothing; the total stays nil
+	// only when none did.
+	if n := models.ReasoningTokens(x); n != nil {
+		if t.usage.ReasoningTokens != nil {
+			*n += *t.usage.ReasoningTokens
+		}
+		t.usage.ReasoningTokens = n
+	}
 	t.requests++
 }
 
