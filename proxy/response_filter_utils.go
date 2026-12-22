@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -296,6 +297,105 @@ func hasResponseFilterList(llm *models.LLM) bool {
 	return false
 }
 
+// ExecuteLeftResponseFilters is ExecuteFinalResponseFilters for a client that
+// is gone in the middle of the answer. Script filters see all that arrived;
+// the guardrails check what the client was sent (checkRest).
+func ExecuteLeftResponseFilters(
+	llm *models.LLM,
+	service services.ServiceInterface,
+	statusCode int,
+	chunkIndex int,
+	text *streamText,
+	r *http.Request,
+) (blocked bool, blockMessage string, err error) {
+	r, cancel := withLastCheckLimit(r)
+	defer cancel()
+	blocked, blockMessage, err = ExecuteFinalResponseFilters(filtersOf(llm, false), service, statusCode, chunkIndex, text.String(), nil, r)
+	restBlocked, msg := checkRest(llm, service, statusCode, chunkIndex, text.sentText(), r)
+	if !restBlocked || blocked {
+		return blocked, blockMessage, err
+	}
+	if err != nil {
+		log.Error().Ctx(reqLogCtx(r)).Err(err).Msg("response filter execution error")
+	}
+	return true, msg, nil
+}
+
+// checkRest is the last check of a stream that was cut short: each guardrail
+// checks sent, the text the client was sent, if some of it went out since the
+// guardrail's last check. A guardrail reads a stream at intervals, and what
+// went out in between must not go unchecked, however the stream ends.
+func checkRest(llm *models.LLM, service services.ServiceInterface, statusCode, chunkIndex int, sent string, r *http.Request) (blocked bool, blockMessage string) {
+	llm = filtersOf(llm, true)
+	if sent == "" || !hasResponseFilterList(llm) {
+		return false, ""
+	}
+	r, cancel := withLastCheckLimit(r)
+	defer cancel()
+	r = r.WithContext(context.WithValue(r.Context(), restOnlyKey{}, true))
+	// Guardrails have a fail mode, and give no error.
+	blocked, blockMessage, _ = runResponseFilters(llm, service, "", statusCode, true, true, chunkIndex, sent, r, nil)
+	return blocked, blockMessage
+}
+
+// filtersOf is llm with its guardrails, or its script filters, only.
+func filtersOf(llm *models.LLM, guardrail bool) *models.LLM {
+	some := *llm
+	some.Filters = nil
+	for _, f := range llm.Filters {
+		if f.IsGuardrail() == guardrail {
+			some.Filters = append(some.Filters, f)
+		}
+	}
+	return &some
+}
+
+type (
+	streamChecksKey   struct{}
+	restOnlyKey       struct{}
+	lastCheckLimitKey struct{}
+)
+
+// withLastCheckLimit is r with responseCheckGrace left, whatever became of the
+// request. Applied again, it does not add to the time.
+func withLastCheckLimit(r *http.Request) (*http.Request, context.CancelFunc) {
+	if r.Context().Value(lastCheckLimitKey{}) != nil {
+		return r, func() {}
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), responseCheckGrace)
+	return r.WithContext(context.WithValue(ctx, lastCheckLimitKey{}, true)), cancel
+}
+
+// withStreamChecks is r for a stream's response filters: the guardrails keep on
+// it how much of the text each has checked (scripting.ScriptInput.Checked).
+func withStreamChecks(r *http.Request) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), streamChecksKey{}, map[uint]int{}))
+}
+
+// responseCheckGrace is how long a check of a response goes on once the
+// client has hung up.
+const responseCheckGrace = 30 * time.Second
+
+// responseCheckContext is the context a response is checked in. A client may
+// hang up as soon as it has the last event of a stream, while the last check
+// still runs: canceled with the request, the check would be recorded as failed,
+// a clean answer as blocked, and what it would have found not at all. So a
+// check that has begun is finished, within grace of the hang-up. The last check
+// of a stream (last) is of text that is out, so it also gets grace when the
+// request is out of time.
+func responseCheckContext(request context.Context, grace time.Duration, last bool) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.WithoutCancel(request))
+	stop := context.AfterFunc(request, func() {
+		if !last && !errors.Is(request.Err(), context.Canceled) {
+			cancel() // out of time
+			return
+		}
+		timer := time.AfterFunc(grace, cancel)
+		context.AfterFunc(ctx, func() { timer.Stop() })
+	})
+	return ctx, func() { stop(); cancel() }
+}
+
 func runResponseFilters(
 	llm *models.LLM,
 	service services.ServiceInterface,
@@ -309,6 +409,10 @@ func runResponseFilters(
 	buffered *BufferedResponse,
 ) (blocked bool, blockMessage string, err error) {
 	defer streamTimingFrom(r.Context()).endResponseFilters(time.Now())
+	last := isChunk && isFinal && r.Context().Value(lastCheckLimitKey{}) == nil
+	ctx, cancel := responseCheckContext(r.Context(), responseCheckGrace, last)
+	defer cancel()
+	r = r.WithContext(ctx)
 	// Get model name from request context
 	modelName := ""
 	if modelFromCtx := r.Context().Value("model_name"); modelFromCtx != nil {
@@ -355,6 +459,8 @@ func runResponseFilters(
 		Ctx:           r.Context(),
 		RecordEvents:  scripting.EventRecorder("proxy_response", uint(appID), 0, llm.ID, string(llm.Vendor), modelName),
 	}
+	scriptInput.Checked, _ = r.Context().Value(streamChecksKey{}).(map[uint]int)
+	scriptInput.RestOnly, _ = r.Context().Value(restOnlyKey{}).(bool)
 	if buffered != nil {
 		scriptInput.ResponseBody = string(buffered.Body)
 		scriptInput.ResponseFormat = buffered.Format

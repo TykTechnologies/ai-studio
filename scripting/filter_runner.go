@@ -254,11 +254,18 @@ func (g *guardrailRunner) prepare() (*preparedGuardrail, error) {
 // screening panicked is blocked whatever the fail mode, since nothing about
 // it is known to be clean; a response follows the filter's fail mode.
 func (g *guardrailRunner) RunScript(input *ScriptInput, svc services.ServiceInterface) (out *ScriptOutput, err error) {
+	checked := input.Checked[g.filter.ID]
 	defer func() {
 		if r := recover(); r != nil {
 			out, err = g.panicked(input, r), nil
 		}
 		g.stampFilterID(out)
+		if input.IsChunk && checkFailed(out) && hasUnchecked(input, checked) {
+			input.Checked[g.filter.ID] = checked
+			if input.IsFinal {
+				noteRestUnchecked(out)
+			}
+		}
 		markOwnerVisible(g.filter.Config, out)
 	}()
 	return g.run(input, svc)
@@ -281,6 +288,38 @@ func (g *guardrailRunner) stampFilterID(out *ScriptOutput) {
 			out.ComplianceEvents[i].Metadata = map[string]interface{}{}
 		}
 		out.ComplianceEvents[i].Metadata[FilterIDKey] = g.filter.ID
+	}
+}
+
+// hasUnchecked reports whether a stream has text this guardrail had not
+// evaluated when it had evaluated the first checked bytes.
+func hasUnchecked(input *ScriptInput, checked int) bool {
+	return input.Checked != nil && strings.TrimSpace(input.CurrentBuffer[min(checked, len(input.CurrentBuffer)):]) != ""
+}
+
+// checkFailed reports whether out says that a check could not be done.
+func checkFailed(out *ScriptOutput) bool {
+	return out != nil && slices.ContainsFunc(out.ComplianceEvents, func(ev ComplianceEventOutput) bool { return isFailureEvent(ev.EventType) })
+}
+
+func isFailureEvent(eventType string) bool {
+	return eventType == "guardrail.error" || eventType == "guardrail."+unscannedDetector
+}
+
+// noteRestUnchecked says, in the events of a stream's last check that could
+// not be done, that the rest of the answer, which the client has, was not
+// checked.
+func noteRestUnchecked(out *ScriptOutput) {
+	for i := range out.ComplianceEvents {
+		ev := &out.ComplianceEvents[i]
+		if !isFailureEvent(ev.EventType) {
+			continue
+		}
+		ev.Description += "; the rest of the answer was not checked"
+		if ev.Metadata == nil {
+			ev.Metadata = map[string]interface{}{}
+		}
+		ev.Metadata["rest_not_checked"] = true
 	}
 }
 
@@ -379,11 +418,21 @@ func (g *guardrailRunner) run(input *ScriptInput, svc services.ServiceInterface)
 		return failed, nil
 	}
 
-	if input.IsChunk && !shouldEvaluateChunk(input, p.cfg.EvaluateEvery(p.caps)) {
-		return passThrough(input), nil
+	lastCheck := false // of a stream, with text not checked before
+	if input.IsChunk {
+		lastCheck = input.IsFinal && hasUnchecked(input, input.Checked[g.filter.ID])
+		if input.RestOnly && !lastCheck {
+			return passThrough(input), nil // nothing new
+		}
+		if !shouldEvaluateChunk(input, p.cfg.EvaluateEvery(p.caps)) {
+			return passThrough(input), nil
+		}
+		if input.Checked != nil {
+			input.Checked[g.filter.ID] = len(input.CurrentBuffer)
+		}
 	}
 	if p.cfg.Shadow && input.RecordEvents != nil {
-		return g.shadow(input, p, svc), nil
+		return g.shadow(input, p, svc, lastCheck), nil
 	}
 	return g.evaluate(input, p, svc)
 }

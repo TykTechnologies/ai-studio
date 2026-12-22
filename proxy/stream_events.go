@@ -739,7 +739,21 @@ type streamText struct {
 	// newline goes before the answer that follows it, and the other way
 	// round (midsommar-clean-tz79).
 	inReasoning bool
+	// passed and sent: how much of the text is in events the filters and the
+	// tool call hold have let go, and how much the client was sent.
+	passed, sent int
 }
+
+// pass notes that the events read so far are let go, but for those hold, if
+// any, holds.
+func (s *streamText) pass(hold *toolCallHold) {
+	if hold == nil || !hold.holding {
+		s.passed = s.Len()
+	}
+}
+
+// sentText is the text the client was sent.
+func (s *streamText) sentText() string { return s.String()[:s.sent] }
 
 // release returns the bytes to send for events the filters have passed:
 // none while the stream has shown no text, tool call or image (they are
