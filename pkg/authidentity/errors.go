@@ -40,6 +40,16 @@ type Error struct {
 	// ACRValues are the acr values a resource accepts, for an
 	// insufficient_user_authentication challenge (RFC 9470).
 	ACRValues []string
+	// AppID is the App the refused credential belongs to, 0 when unknown.
+	// Like Detail it is never sent to the client: agent tracing asks that
+	// App whether the refusal may be recorded.
+	AppID uint
+}
+
+// ForApp sets the App the refused credential belongs to and returns e.
+func (e *Error) ForApp(appID uint) *Error {
+	e.AppID = appID
+	return e
 }
 
 // NewError returns the refusal code with detail for the log.

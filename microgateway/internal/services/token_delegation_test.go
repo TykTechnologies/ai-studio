@@ -95,6 +95,8 @@ func TestTokenAuthenticator_AgentsActForUsers(t *testing.T) {
 	require.ErrorAs(t, err, &bound, "the refusal names the client and its App, for the log")
 	assert.Equal(t, "agent-cli", bound.ClientID)
 	assert.EqualValues(t, 20, bound.AppID)
+	require.NotNil(t, bound.Identity, "and who it verified as, for the agent trace")
+	assert.Equal(t, "carol", bound.Identity.Subject.ID)
 	require.Len(t, asks.all(), 1, "and the hub asked to provision the user")
 	assert.Equal(t, tokenauth.UserProvisionRequest{IssuerID: 7, Token: "user:carol:agent-cli"}, asks.all()[0])
 	_, err = auth("user:stale:agent-cli")
@@ -105,6 +107,11 @@ func TestTokenAuthenticator_AgentsActForUsers(t *testing.T) {
 	// unbound client's token is not served as alice.
 	_, err = auth("user:alice:cli-x")
 	assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, err))
+	bound = nil
+	require.ErrorAs(t, err, &bound)
+	assert.Equal(t, "cli-x", bound.ClientID)
+	assert.Zero(t, bound.AppID, "a client bound to no App names none")
+	assert.Equal(t, "alice", bound.Identity.Subject.ID)
 
 	ents, ok := store.EntitlementsOf(42)
 	require.True(t, ok)

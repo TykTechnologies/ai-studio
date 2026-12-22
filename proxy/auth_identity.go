@@ -13,6 +13,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity/identityspan"
 )
 
 // Authentication methods (AuthIdentity.Method).
@@ -199,26 +200,20 @@ func signInSources(b models.SignInBinding) (*authidentity.AgentType, *authidenti
 }
 
 // markIdentityConflicts marks id's conflicts on the auth span, only when
-// true.
+// true. The request span gets them with the rest of the identity
+// (identityspan.Fields), live or exported by agent tracing.
 func markIdentityConflicts(r *http.Request, id *AuthIdentity) {
 	if !id.AgentTypeConflict && !id.ManagedPolicyConflict {
 		return
 	}
 	span := trace.SpanFromContext(r.Context())
 	if id.AgentTypeConflict {
-		span.SetAttributes(attribute.Bool(spanAttrAgentTypeConflict, true))
+		span.SetAttributes(attribute.Bool(identityspan.AttrAgentTypeConflict, true))
 	}
 	if id.ManagedPolicyConflict {
-		span.SetAttributes(attribute.Bool(spanAttrManagedPolicyConflict, true))
+		span.SetAttributes(attribute.Bool(identityspan.AttrManagedPolicyConflict, true))
 	}
 }
-
-// Span attributes for a conflict between a verified and a declared value
-// (identity contract v9, section 8).
-const (
-	spanAttrAgentTypeConflict     = "tyk.identity.agent_type.conflict"
-	spanAttrManagedPolicyConflict = "tyk.identity.managed_policy.conflict"
-)
 
 // WithAuthIdentity returns ctx carrying id.
 func WithAuthIdentity(ctx context.Context, id *AuthIdentity) context.Context {

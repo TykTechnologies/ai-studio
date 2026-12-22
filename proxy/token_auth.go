@@ -50,7 +50,8 @@ type TokenAuthResult struct {
 	Subject    string // -> on_behalf_of
 	Actor      string // -> acting_agent
 	// Identity is the token's identity context, built by the issuer's
-	// adapter (tokenauth.Result.Identity).
+	// adapter (tokenauth.Result.Identity). An identity refusal of a token
+	// that validated carries it too.
 	Identity *authidentity.IdentityContext
 	// UserID is set for a token that acts as its user (TAS-84 znqr.27,
 	// identity contract R12): AppID is then the user's project member App,
@@ -157,7 +158,16 @@ func (cv *CredentialValidator) tokenAuth(w http.ResponseWriter, r *http.Request,
 				ev = ev.Uint("app_id", res.AppID)
 			}
 			ev.Msg("identity refusal")
-			respondIdentityError(w, r, ie)
+			// Who the token verified as, for the span and the trace. The
+			// App may be known from the binding only.
+			if res.Identity != nil {
+				r = r.WithContext(WithAuthIdentity(r.Context(), tokenIdentity(res.AppID, res, nil)))
+			}
+			if ie.AppID == 0 && res.AppID != 0 {
+				bound := *ie
+				ie = bound.ForApp(res.AppID)
+			}
+			cv.refuseIdentity(w, r, ie, nil)
 			return true
 		}
 		cv.refuseToken(w, r, target, res.IssuerSlug, res.Reason, res.Err)

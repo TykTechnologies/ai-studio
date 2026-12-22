@@ -149,10 +149,10 @@ func (r *Registry) Resolve(req Request) (*Agent, error) {
 		agent = r.Agent(id.AppID)
 	}
 	if app := r.Agent(id.AppID); app != nil && !app.Usable() {
-		return nil, authidentity.NewError(authidentity.ErrAgentSuspended, ReasonAgentSuspended+": app "+strconv.FormatUint(uint64(app.AppID), 10))
+		return nil, authidentity.NewError(authidentity.ErrAgentSuspended, ReasonAgentSuspended+": app "+strconv.FormatUint(uint64(app.AppID), 10)).ForApp(app.AppID)
 	}
 	if agent != nil && !agent.Usable() {
-		return nil, authidentity.NewError(authidentity.ErrAgentSuspended, ReasonAgentSuspended+": agent "+strconv.FormatUint(uint64(agent.AppID), 10))
+		return nil, authidentity.NewError(authidentity.ErrAgentSuspended, ReasonAgentSuspended+": agent "+strconv.FormatUint(uint64(agent.AppID), 10)).ForApp(agent.AppID)
 	}
 	return agent, nil
 }

@@ -37,7 +37,7 @@ func newResolveAgentHook(registry func() *agentregistry.Registry, issuerID func(
 // build no identity context), or nil.
 func agentAppRefusal(registry *agentregistry.Registry, appID uint) *authidentity.Error {
 	if a := registry.Agent(appID); a != nil && !a.Usable() {
-		return authidentity.NewError(authidentity.ErrAgentSuspended, agentregistry.ReasonAgentSuspended)
+		return authidentity.NewError(authidentity.ErrAgentSuspended, agentregistry.ReasonAgentSuspended).ForApp(appID)
 	}
 	return nil
 }

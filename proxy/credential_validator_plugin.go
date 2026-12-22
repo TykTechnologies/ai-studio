@@ -142,7 +142,8 @@ func (cv *CredentialValidator) pluginAuth(w http.ResponseWriter, r *http.Request
 	// Microgateway's ResolveAgent: the agent's status is checked here too
 	// (a no-op on a Microgateway, whose Apps carry no agent fields).
 	if ie := agentAppRefusal(app); ie != nil {
-		respondIdentityError(w, r, ie)
+		r = r.WithContext(WithAuthIdentity(r.Context(), pluginIdentity(app.ID, result, credential != "")))
+		cv.refuseIdentity(w, r, ie, app)
 		return true
 	}
 

@@ -152,8 +152,9 @@ func (a *TokenAuthenticator) authenticateUser(ctx context.Context, res *tokenaut
 	}, nil
 }
 
-// BoundRefusal is a refusal of a token whose client is bound to an App,
-// with the client and the App, for the gateway's log: an admin can tell
+// BoundRefusal is an identity refusal of a token that validated, with its
+// client and identity and the App the client is bound to (AppID 0: none),
+// for the gateway's log and agent trace: an admin can tell
 // which client's tokens are refused (a service-only issuer in subject_mode
 // auto, whose app tokens name a sub other than the client, is refused as
 // an unlinked user). Err is the refusal (an *authidentity.Error).
@@ -161,7 +162,13 @@ type BoundRefusal struct {
 	ClientID   string
 	AppID      uint
 	IssuerSlug string
+	Identity   *authidentity.IdentityContext
 	Err        error
+}
+
+// refusedToken is the BoundRefusal of res's token for err.
+func refusedToken(res *tokenauth.Result, appID uint, err error) *BoundRefusal {
+	return &BoundRefusal{ClientID: res.ClientID, AppID: appID, IssuerSlug: res.IssuerSlug, Identity: res.Identity, Err: err}
 }
 
 func (e *BoundRefusal) Error() string { return e.Err.Error() }
@@ -241,8 +248,7 @@ func (a *TokenAuthenticator) bound(res *tokenauth.Result, appID uint32, credenti
 		return auth, nil
 	}
 	if !ok {
-		return nil, &BoundRefusal{ClientID: res.ClientID, AppID: uint(appID), IssuerSlug: res.IssuerSlug,
-			Err: a.notProvisioned(res, subject, credential)}
+		return nil, refusedToken(res, uint(appID), a.notProvisioned(res, subject, credential))
 	}
 	auth.ForUserID = link.UserID
 	return auth, nil

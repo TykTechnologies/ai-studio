@@ -64,27 +64,31 @@ const AgentSuspendedMessage = authidentity.ErrAgentSuspended
 // secret, so the secret itself matched) is the key of a suspended or
 // revoked agent App that edgeNamespace's edges serve. Only the key's own
 // match counts: an App of another namespace is answered as an unknown key.
-func (s *ControlServer) suspendedAgentKey(hash, edgeNamespace string) (bool, error) {
+// It returns that App's id, 0 when it is not such a key.
+func (s *ControlServer) suspendedAgentKey(hash, edgeNamespace string) (uint, error) {
 	// Two reads, no join: a credential is only read through its hooks
 	// (models TestCredentialIsOnlyReadThroughItsHooks). The secret column
 	// is not read, so nothing is decrypted to answer (as in ValidateToken).
 	var cred models.Credential
 	err := s.db.Omit("secret").Where("secret_hash = ?", hash).First(&cred).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return false, nil
+		return 0, nil
 	}
 	if err != nil {
-		return false, err
+		return 0, err
 	}
 	var app models.App
 	err = s.db.Select("id", "namespace").
 		Where("credential_id = ? AND kind = ? AND agent_status <> ?", cred.ID, models.AppKindAgent, models.AgentStatusActive).
 		First(&app).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return false, nil
+		return 0, nil
 	}
 	if err != nil {
-		return false, err
+		return 0, err
 	}
-	return s.shouldIncludeAppInResponse(app.Namespace, edgeNamespace), nil
+	if !s.shouldIncludeAppInResponse(app.Namespace, edgeNamespace) {
+		return 0, nil
+	}
+	return app.ID, nil
 }

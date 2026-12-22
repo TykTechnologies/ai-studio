@@ -14,6 +14,7 @@ import (
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity/identityspan"
 )
 
 var declaredIdentityHeaders = []string{
@@ -124,14 +125,14 @@ func TestIdentitySources_ConflictOnTheSpan(t *testing.T) {
 	assert.True(t, id.AgentTypeConflict)
 	assert.True(t, id.ManagedPolicyConflict)
 	assert.Equal(t, "claude_code", id.AgentType.ID, "the verified value wins")
-	assert.True(t, attrs[spanAttrAgentTypeConflict].AsBool())
-	assert.True(t, attrs[spanAttrManagedPolicyConflict].AsBool())
+	assert.True(t, attrs[identityspan.AttrAgentTypeConflict].AsBool())
+	assert.True(t, attrs[identityspan.AttrManagedPolicyConflict].AsBool())
 
 	id, attrs = run(authidentity.HeaderAgentType, "claude_code", authidentity.HeaderPolicy, "eng@7")
 	assert.False(t, id.AgentTypeConflict)
 	assert.False(t, id.ManagedPolicyConflict)
-	assert.NotContains(t, attrs, attribute.Key(spanAttrAgentTypeConflict), "set only when true")
-	assert.NotContains(t, attrs, attribute.Key(spanAttrManagedPolicyConflict))
+	assert.NotContains(t, attrs, attribute.Key(identityspan.AttrAgentTypeConflict), "set only when true")
+	assert.NotContains(t, attrs, attribute.Key(identityspan.AttrManagedPolicyConflict))
 
 	// No identity: nothing to fill.
 	applyIdentitySources(httptest.NewRequest(http.MethodPost, "/llm/call/x", nil))

@@ -169,7 +169,7 @@ func (a *TokenAuthenticator) AuthenticateRequest(ctx context.Context, credential
 	// agent (TAS-84 znqr.135): the hub takes it off the binding table, so
 	// without this it would look like an unknown client.
 	if agent := InstalledAgents().Bound(agentregistry.Key{Kind: models.AppBindingTokenClient, IssuerID: res.IssuerID, TenantID: res.TenantID, Value: res.ClientID}); agent != nil && !agent.Usable() {
-		return nil, agentSuspended(agent.AppID)
+		return nil, refusedToken(res, agent.AppID, agentSuspended(agent.AppID))
 	}
 	store := a.bindings
 	if store == nil {
@@ -202,7 +202,7 @@ func (a *TokenAuthenticator) AuthenticateRequest(ctx context.Context, credential
 		// An unbound client the hub does not provision either: a verified
 		// subject is a user this edge has none for.
 		if !ok && subject != "" && isUnknownClient(err) {
-			return nil, a.notProvisioned(res, subject, credential)
+			return nil, refusedToken(res, 0, a.notProvisioned(res, subject, credential))
 		}
 		return nil, err
 	}

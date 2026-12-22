@@ -139,6 +139,7 @@ func (t *InternalRoutingTransport) RoundTrip(req *http.Request) (*http.Response,
 			relay.watchStream(resp)
 		case resp.StatusCode >= http.StatusBadRequest:
 			relay.captureFailure(resp)
+			noteLoopbackRefusal(req.Context(), resp.Header)
 		}
 	}
 	if t.thoughtSignatures && err == nil && resp.StatusCode < http.StatusMultipleChoices && resp.Body != nil {

@@ -92,6 +92,17 @@ func appTracingOff(raw []byte) bool {
 	return json.Unmarshal(raw, &t) == nil && t.Enabled != nil && !*t.Enabled
 }
 
+// endpointTracingOff reports whether a plugin endpoint request refused for
+// its identity must not be recorded: its App switched agent tracing off, or
+// cannot be read. It reads the App on a refusal only, while tracing is on.
+func endpointTracingOff(config *RouterConfig, appID uint) bool {
+	if config.Services == nil || config.Services.Management == nil {
+		return true
+	}
+	app, err := config.Services.Management.GetApp(appID)
+	return err != nil || app == nil || appTracingOff(app.Tracing)
+}
+
 // RequestIDMiddleware gives every request the gateway's request id
 // (pkg/requestid). It MUST be the first middleware in the chain so all
 // downstream code uses the same id: it is stored in the request context and
@@ -632,6 +643,7 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 						ie := authidentity.NewError(authidentity.ErrSubjectNotEntitled, detail)
 						log.Warn().Str("code", ie.Code).Uint("plugin_id", route.PluginID).Uint("app_id", res.AppID).
 							Uint("user_id", user).Bool("agent", res.ForUserID != 0).Str("issuer", res.IssuerSlug).Msg("identity refusal")
+						capture.RefuseIdentity(ie, res.AppID, res.Identity, capture.Active() && endpointTracingOff(config, res.AppID))
 						c.JSON(ie.Status(), gin.H{"error": ie.Code})
 						return
 					}
@@ -694,6 +706,7 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 			}
 			if ie := agentAppRefusal(agents(), appID); ie != nil {
 				log.Warn().Str("code", ie.Code).Uint("app_id", appID).Msg("identity refusal")
+				capture.RefuseIdentity(ie, appID, nil, capture.Active() && endpointTracingOff(config, appID))
 				c.JSON(ie.Status(), gin.H{"error": ie.Code})
 				return
 			}
