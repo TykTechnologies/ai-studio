@@ -1,0 +1,128 @@
+{
+ "comment": "Synthetic requests. reference.py writes vectors.json from them.",
+ "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+ "cases": [
+  {
+   "name": "anthropic_first",
+   "note": "First call: tools, billing block, system prompt, markers with and without a TTL.",
+   "format": "anthropic",
+   "body": "{\"model\": \"claude-sonnet-4-5\", \"max_tokens\": 1024, \"system\": [{\"type\": \"text\", \"text\": \"x-anthropic-billing-header: cc_version=1; cch=ab12;\"}, {\"type\": \"text\", \"text\": \"You are a coding agent.\", \"cache_control\": {\"type\": \"ephemeral\", \"ttl\": \"1h\"}}], \"tools\": [{\"name\": \"Read\", \"description\": \"Reads a file.\", \"input_schema\": {\"type\": \"object\", \"required\": [\"path\"], \"properties\": {\"path\": {\"type\": \"string\"}, \"limit\": {\"type\": \"integer\", \"maximum\": 2000}}}}, {\"name\": \"mcp__jira__get_issue\", \"description\": \"Gets an issue <key> & fields.\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"key\": {\"type\": \"string\"}}}, \"cache_control\": {\"type\": \"ephemeral\"}}], \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"<system-reminder>\\nToday is Tuesday.\\n</system-reminder>\"}, {\"type\": \"text\", \"text\": \"Read main.go, please…\", \"cache_control\": {\"type\": \"ephemeral\"}}]}], \"thinking\": {\"type\": \"adaptive\"}, \"output_config\": {\"effort\": \"medium\"}}"
+  },
+  {
+   "name": "anthropic_append",
+   "note": "Appends to anthropic_first: the same chain so far, although the marker moved.",
+   "format": "anthropic",
+   "body": "{\"model\": \"claude-sonnet-4-5\", \"max_tokens\": 1024, \"system\": [{\"type\": \"text\", \"text\": \"x-anthropic-billing-header: cc_version=1; cch=ab12;\"}, {\"type\": \"text\", \"text\": \"You are a coding agent.\", \"cache_control\": {\"type\": \"ephemeral\", \"ttl\": \"1h\"}}], \"tools\": [{\"name\": \"Read\", \"description\": \"Reads a file.\", \"input_schema\": {\"type\": \"object\", \"required\": [\"path\"], \"properties\": {\"path\": {\"type\": \"string\"}, \"limit\": {\"type\": \"integer\", \"maximum\": 2000}}}}, {\"name\": \"mcp__jira__get_issue\", \"description\": \"Gets an issue <key> & fields.\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"key\": {\"type\": \"string\"}}}, \"cache_control\": {\"type\": \"ephemeral\"}}], \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"<system-reminder>\\nToday is Tuesday.\\n</system-reminder>\"}, {\"type\": \"text\", \"text\": \"Read main.go, please…\"}]}, {\"role\": \"assistant\", \"content\": [{\"type\": \"thinking\", \"thinking\": \"\", \"signature\": \"c2lnbmF0dXJl\"}, {\"type\": \"tool_use\", \"id\": \"toolu_1\", \"name\": \"Read\", \"input\": {\"path\": \"main.go\", \"limit\": 15.0}, \"caller\": {\"type\": \"direct\"}}, {\"type\": \"tool_use\", \"id\": \"toolu_2\", \"name\": \"mcp__jira__get_issue\", \"input\": {\"key\": \"AB-1\"}}]}, {\"role\": \"user\", \"content\": [{\"type\": \"tool_result\", \"tool_use_id\": \"toolu_1\", \"content\": \"package main\\n\"}, {\"type\": \"tool_result\", \"tool_use_id\": \"toolu_2\", \"is_error\": false, \"content\": [{\"type\": \"text\", \"text\": \"{\\\"key\\\":\\\"AB-1\\\"}\", \"cache_control\": {\"type\": \"ephemeral\"}}]}]}], \"thinking\": {\"type\": \"adaptive\"}, \"output_config\": {\"effort\": \"medium\"}}"
+  },
+  {
+   "name": "anthropic_equivalent",
+   "note": "Same chain as anthropic_append: other ids, key order and string or list shape, no markers in the messages.",
+   "format": "anthropic",
+   "body": "{\"model\": \"claude-sonnet-4-5\", \"max_tokens\": 1024, \"system\": [{\"type\": \"text\", \"text\": \"x-anthropic-billing-header: cc_version=1; cch=ab12;\"}, {\"type\": \"text\", \"text\": \"You are a coding agent.\", \"cache_control\": {\"type\": \"ephemeral\", \"ttl\": \"1h\"}}], \"tools\": [{\"name\": \"Read\", \"description\": \"Reads a file.\", \"input_schema\": {\"type\": \"object\", \"required\": [\"path\"], \"properties\": {\"path\": {\"type\": \"string\"}, \"limit\": {\"type\": \"integer\", \"maximum\": 2000}}}}, {\"name\": \"mcp__jira__get_issue\", \"description\": \"Gets an issue <key> & fields.\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"key\": {\"type\": \"string\"}}}, \"cache_control\": {\"type\": \"ephemeral\"}}], \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"<system-reminder>\\nToday is Tuesday.\\n</system-reminder>\"}, {\"type\": \"text\", \"text\": \"Read main.go, please…\"}]}, {\"role\": \"assistant\", \"content\": [{\"type\": \"thinking\", \"thinking\": \"\", \"signature\": \"c2lnbmF0dXJl\"}, {\"name\": \"Read\", \"input\": {\"limit\": 15.0, \"path\": \"main.go\"}, \"type\": \"tool_use\", \"id\": \"toolu_x\"}, {\"type\": \"tool_use\", \"id\": \"toolu_y\", \"name\": \"mcp__jira__get_issue\", \"input\": {\"key\": \"AB-1\"}, \"status\": \"completed\"}]}, {\"role\": \"user\", \"content\": [{\"type\": \"tool_result\", \"tool_use_id\": \"toolu_x\", \"content\": [{\"type\": \"text\", \"text\": \"package main\\n\"}]}, {\"type\": \"tool_result\", \"tool_use_id\": \"toolu_y\", \"content\": \"{\\\"key\\\":\\\"AB-1\\\"}\"}]}], \"thinking\": {\"type\": \"adaptive\"}, \"output_config\": {\"effort\": \"medium\"}}"
+  },
+  {
+   "name": "anthropic_reordered_tools",
+   "note": "Same static set as anthropic_first, other static digest: tools in another order.",
+   "format": "anthropic",
+   "body": "{\"model\": \"claude-sonnet-4-5\", \"max_tokens\": 1024, \"system\": [{\"type\": \"text\", \"text\": \"x-anthropic-billing-header: cc_version=1; cch=ab12;\"}, {\"type\": \"text\", \"text\": \"You are a coding agent.\", \"cache_control\": {\"type\": \"ephemeral\", \"ttl\": \"1h\"}}], \"tools\": [{\"name\": \"mcp__jira__get_issue\", \"description\": \"Gets an issue <key> & fields.\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"key\": {\"type\": \"string\"}}}, \"cache_control\": {\"type\": \"ephemeral\"}}, {\"name\": \"Read\", \"description\": \"Reads a file.\", \"input_schema\": {\"type\": \"object\", \"required\": [\"path\"], \"properties\": {\"path\": {\"type\": \"string\"}, \"limit\": {\"type\": \"integer\", \"maximum\": 2000}}}}], \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"<system-reminder>\\nToday is Tuesday.\\n</system-reminder>\"}, {\"type\": \"text\", \"text\": \"Read main.go, please…\", \"cache_control\": {\"type\": \"ephemeral\"}}]}], \"thinking\": {\"type\": \"adaptive\"}, \"output_config\": {\"effort\": \"medium\"}}"
+  },
+  {
+   "name": "anthropic_reordered_keys",
+   "note": "Same static set as anthropic_first, other static digest: keys of a schema in another order.",
+   "format": "anthropic",
+   "body": "{\"model\": \"claude-sonnet-4-5\", \"max_tokens\": 1024, \"system\": [{\"type\": \"text\", \"text\": \"x-anthropic-billing-header: cc_version=1; cch=ab12;\"}, {\"type\": \"text\", \"text\": \"You are a coding agent.\", \"cache_control\": {\"type\": \"ephemeral\", \"ttl\": \"1h\"}}], \"tools\": [{\"name\": \"Read\", \"description\": \"Reads a file.\", \"input_schema\": {\"properties\": {\"path\": {\"type\": \"string\"}, \"limit\": {\"type\": \"integer\", \"maximum\": 2000}}, \"type\": \"object\", \"required\": [\"path\"]}}, {\"name\": \"mcp__jira__get_issue\", \"description\": \"Gets an issue <key> & fields.\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"key\": {\"type\": \"string\"}}}, \"cache_control\": {\"type\": \"ephemeral\"}}], \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"<system-reminder>\\nToday is Tuesday.\\n</system-reminder>\"}, {\"type\": \"text\", \"text\": \"Read main.go, please…\", \"cache_control\": {\"type\": \"ephemeral\"}}]}], \"thinking\": {\"type\": \"adaptive\"}, \"output_config\": {\"effort\": \"medium\"}}"
+  },
+  {
+   "name": "anthropic_billing_changed",
+   "note": "Same static set and digest as anthropic_first: only the client_meta block differs.",
+   "format": "anthropic",
+   "body": "{\"model\": \"claude-sonnet-4-5\", \"max_tokens\": 1024, \"system\": [{\"type\": \"text\", \"text\": \"x-anthropic-billing-header: cc_version=1; cch=ffff;\"}, {\"type\": \"text\", \"text\": \"You are a coding agent.\", \"cache_control\": {\"type\": \"ephemeral\", \"ttl\": \"1h\"}}], \"tools\": [{\"name\": \"Read\", \"description\": \"Reads a file.\", \"input_schema\": {\"type\": \"object\", \"required\": [\"path\"], \"properties\": {\"path\": {\"type\": \"string\"}, \"limit\": {\"type\": \"integer\", \"maximum\": 2000}}}}, {\"name\": \"mcp__jira__get_issue\", \"description\": \"Gets an issue <key> & fields.\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"key\": {\"type\": \"string\"}}}, \"cache_control\": {\"type\": \"ephemeral\"}}], \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"<system-reminder>\\nToday is Tuesday.\\n</system-reminder>\"}, {\"type\": \"text\", \"text\": \"Read main.go, please…\", \"cache_control\": {\"type\": \"ephemeral\"}}]}], \"thinking\": {\"type\": \"adaptive\"}, \"output_config\": {\"effort\": \"medium\"}}"
+  },
+  {
+   "name": "anthropic_settings_changed",
+   "note": "Same blocks as anthropic_first, other settings digest.",
+   "format": "anthropic",
+   "body": "{\"model\": \"claude-sonnet-4-5\", \"max_tokens\": 1024, \"system\": [{\"type\": \"text\", \"text\": \"x-anthropic-billing-header: cc_version=1; cch=ab12;\"}, {\"type\": \"text\", \"text\": \"You are a coding agent.\", \"cache_control\": {\"type\": \"ephemeral\", \"ttl\": \"1h\"}}], \"tools\": [{\"name\": \"Read\", \"description\": \"Reads a file.\", \"input_schema\": {\"type\": \"object\", \"required\": [\"path\"], \"properties\": {\"path\": {\"type\": \"string\"}, \"limit\": {\"type\": \"integer\", \"maximum\": 2000}}}}, {\"name\": \"mcp__jira__get_issue\", \"description\": \"Gets an issue <key> & fields.\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"key\": {\"type\": \"string\"}}}, \"cache_control\": {\"type\": \"ephemeral\"}}], \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"<system-reminder>\\nToday is Tuesday.\\n</system-reminder>\"}, {\"type\": \"text\", \"text\": \"Read main.go, please…\", \"cache_control\": {\"type\": \"ephemeral\"}}]}], \"thinking\": {\"type\": \"disabled\"}, \"output_config\": {\"effort\": \"medium\"}, \"tool_choice\": {\"type\": \"auto\"}}"
+  },
+  {
+   "name": "anthropic_compacted",
+   "note": "Rewrite: shares the first two message blocks with anthropic_append.",
+   "format": "anthropic",
+   "body": "{\"model\": \"claude-sonnet-4-5\", \"max_tokens\": 1024, \"system\": [{\"type\": \"text\", \"text\": \"x-anthropic-billing-header: cc_version=1; cch=ab12;\"}, {\"type\": \"text\", \"text\": \"You are a coding agent.\", \"cache_control\": {\"type\": \"ephemeral\", \"ttl\": \"1h\"}}], \"tools\": [{\"name\": \"Read\", \"description\": \"Reads a file.\", \"input_schema\": {\"type\": \"object\", \"required\": [\"path\"], \"properties\": {\"path\": {\"type\": \"string\"}, \"limit\": {\"type\": \"integer\", \"maximum\": 2000}}}}, {\"name\": \"mcp__jira__get_issue\", \"description\": \"Gets an issue <key> & fields.\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"key\": {\"type\": \"string\"}}}, \"cache_control\": {\"type\": \"ephemeral\"}}], \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"<system-reminder>\\nToday is Tuesday.\\n</system-reminder>\"}, {\"type\": \"text\", \"text\": \"Read main.go, please…\"}]}, {\"role\": \"assistant\", \"content\": \"Summary of the work so far.\"}, {\"role\": \"user\", \"content\": \"Go on.\"}], \"thinking\": {\"type\": \"adaptive\"}, \"output_config\": {\"effort\": \"medium\"}}"
+  },
+  {
+   "name": "anthropic_script_filter_sent",
+   "note": "What a script filter that returned the messages made of anthropic_append: the system prompt merged into one text, tool blocks and markers gone. Static part and messages differ from what was received; the settings do not. The merged text starts with the billing header but is not client_meta.",
+   "format": "anthropic",
+   "body": "{\"model\": \"claude-sonnet-4-5\", \"max_tokens\": 1024, \"system\": \"x-anthropic-billing-header: cc_version=1; cch=ab12;\\n\\nYou are a coding agent.\", \"tools\": [{\"name\": \"Read\", \"description\": \"Reads a file.\", \"input_schema\": {\"type\": \"object\", \"required\": [\"path\"], \"properties\": {\"path\": {\"type\": \"string\"}, \"limit\": {\"type\": \"integer\", \"maximum\": 2000}}}}, {\"name\": \"mcp__jira__get_issue\", \"description\": \"Gets an issue <key> & fields.\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"key\": {\"type\": \"string\"}}}, \"cache_control\": {\"type\": \"ephemeral\"}}], \"messages\": [{\"role\": \"user\", \"content\": \"Read main.go, please…\"}, {\"role\": \"assistant\", \"content\": \"\"}, {\"role\": \"user\", \"content\": \"\"}], \"thinking\": {\"type\": \"adaptive\"}, \"output_config\": {\"effort\": \"medium\"}}",
+   "received": "anthropic_append"
+  },
+  {
+   "name": "anthropic_misc",
+   "note": "Automatic marker, image, results without or with mixed content, reasoning variants, server tools, a later system message.",
+   "format": "anthropic",
+   "body": "{\"model\": \"m\", \"max_tokens\": 1, \"cache_control\": {\"type\": \"ephemeral\", \"ttl\": \"1h\"}, \"system\": \"Plain system.\", \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"image\", \"source\": {\"type\": \"base64\", \"media_type\": \"image/png\", \"data\": \"AAAA\"}, \"cache_control\": {\"type\": \"ephemeral\"}}, {\"type\": \"tool_result\", \"tool_use_id\": \"t\", \"content\": [{\"type\": \"text\", \"text\": \"a\"}, {\"type\": \"image\", \"source\": {\"type\": \"url\", \"url\": \"https://example.com/a.png\"}}]}, {\"type\": \"tool_result\", \"tool_use_id\": \"t2\"}]}, {\"role\": \"system\", \"content\": \"Mid-conversation instruction.\", \"output_config\": {\"effort\": \"low\"}}, {\"role\": \"assistant\", \"content\": [{\"type\": \"redacted_thinking\", \"data\": \"ZGF0YQ==\"}, {\"type\": \"thinking\", \"thinking\": \"plain, unsigned\"}, {\"type\": \"server_tool_use\", \"id\": \"s\", \"name\": \"web_search\", \"input\": {\"query\": \"q\"}}, {\"type\": \"web_search_tool_result\", \"tool_use_id\": \"s\", \"content\": [{\"type\": \"web_search_result\", \"url\": \"https://example.com\", \"title\": \"T\"}]}]}]}"
+  },
+  {
+   "name": "anthropic_json_edges",
+   "note": "Escapes, a surrogate pair and a lone one, repeated keys, numbers as written, empty containers.",
+   "format": "anthropic",
+   "body": "{\"model\":\"m\",\"max_tokens\":1,\"tools\":[{\"name\":\"t\",\"input_schema\":{\"b\":1.0,\"a\":-0,\"é\":2E+3,\"\\u007a\":\"\\u2028\\u003c\\/\\u0001\\ud83d\\ude00\\ud800\",\"a\":[ ],\"n\":null,\"f\":false,\"o\":{ }}}],\"messages\":[{\"role\":\"user\",\"content\":\"tab\\tquote\\\"back\\\\slash\\u0000end\"}]}"
+  },
+  {
+   "name": "chat_first",
+   "note": "System and developer messages at the front are static.",
+   "format": "openai",
+   "body": "{\"model\": \"gpt-4.1\", \"messages\": [{\"role\": \"system\", \"content\": \"You are a coding agent.\"}, {\"role\": \"developer\", \"content\": [{\"type\": \"text\", \"text\": \"Be brief.\"}]}, {\"role\": \"user\", \"content\": \"List files.\"}], \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"bash\", \"description\": \"D\", \"parameters\": {\"type\": \"object\", \"properties\": {}}}}, {\"type\": \"custom\", \"custom\": {\"name\": \"patch\"}}], \"parallel_tool_calls\": true, \"reasoning_effort\": \"low\", \"prompt_cache_key\": \"session-é\"}"
+  },
+  {
+   "name": "chat_append",
+   "note": "Appends to chat_first; arguments stay the string sent; a later system message is a message block; legacy functions.",
+   "format": "openai",
+   "body": "{\"model\": \"gpt-4.1\", \"messages\": [{\"role\": \"system\", \"content\": \"You are a coding agent.\"}, {\"role\": \"developer\", \"content\": \"Be brief.\"}, {\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"List files.\"}]}, {\"role\": \"assistant\", \"content\": null, \"reasoning_content\": \"Think.\", \"tool_calls\": [{\"id\": \"call_1\", \"type\": \"function\", \"function\": {\"name\": \"bash\", \"arguments\": \"{\\\"cmd\\\": \\\"ls\\\"}\"}}, {\"id\": \"call_2\", \"type\": \"custom\", \"custom\": {\"name\": \"patch\", \"input\": \"*** x\"}}]}, {\"role\": \"tool\", \"tool_call_id\": \"call_1\", \"content\": \"a\\nb\"}, {\"role\": \"tool\", \"tool_call_id\": \"call_2\", \"content\": [{\"type\": \"text\", \"text\": \"ok\"}]}, {\"role\": \"system\", \"content\": \"Late note.\"}, {\"role\": \"assistant\", \"content\": \"\", \"function_call\": {\"name\": \"old\", \"arguments\": \"{}\"}}, {\"role\": \"function\", \"name\": \"old\", \"content\": \"1\"}], \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"bash\", \"description\": \"D\", \"parameters\": {\"type\": \"object\", \"properties\": {}}}}, {\"type\": \"custom\", \"custom\": {\"name\": \"patch\"}}], \"functions\": [{\"name\": \"old\", \"parameters\": {}}], \"parallel_tool_calls\": true, \"reasoning_effort\": \"low\", \"prompt_cache_key\": \"session-é\"}"
+  },
+  {
+   "name": "responses_first",
+   "note": "Codex: tools in an additional_tools item, a namespace, an OpenAI marker.",
+   "format": "openai_responses",
+   "body": "{\"model\": \"gpt-5.6\", \"stream\": true, \"prompt_cache_key\": \"abc\", \"reasoning\": {\"effort\": \"medium\"}, \"text\": {\"verbosity\": \"low\"}, \"tool_choice\": \"auto\", \"parallel_tool_calls\": false, \"input\": [{\"type\": \"additional_tools\", \"role\": \"developer\", \"id\": \"at_1\", \"tools\": [{\"type\": \"custom\", \"name\": \"exec\", \"format\": {\"type\": \"text\"}}, {\"type\": \"namespace\", \"name\": \"mcp__jira\", \"description\": \"Jira tools\", \"tools\": [{\"type\": \"function\", \"name\": \"get_issue\", \"parameters\": {}}, {\"type\": \"function\", \"name\": \"search\", \"parameters\": {}}]}]}, {\"type\": \"message\", \"role\": \"developer\", \"id\": \"m0\", \"content\": [{\"type\": \"input_text\", \"text\": \"You are Codex.\", \"prompt_cache_breakpoint\": {\"mode\": \"explicit\", \"ttl\": \"12h\"}}]}, {\"type\": \"message\", \"role\": \"user\", \"content\": [{\"type\": \"input_text\", \"text\": \"Fix it.\"}]}]}"
+  },
+  {
+   "name": "responses_append",
+   "note": "Appends to responses_first: every item type a harness was seen to send, tool search, tools added later.",
+   "format": "openai_responses",
+   "body": "{\"model\": \"gpt-5.6\", \"stream\": true, \"prompt_cache_key\": \"abc\", \"reasoning\": {\"effort\": \"medium\"}, \"text\": {\"verbosity\": \"low\"}, \"tool_choice\": \"auto\", \"parallel_tool_calls\": false, \"input\": [{\"type\": \"additional_tools\", \"role\": \"developer\", \"id\": \"at_1\", \"tools\": [{\"type\": \"custom\", \"name\": \"exec\", \"format\": {\"type\": \"text\"}}, {\"type\": \"namespace\", \"name\": \"mcp__jira\", \"description\": \"Jira tools\", \"tools\": [{\"type\": \"function\", \"name\": \"get_issue\", \"parameters\": {}}, {\"type\": \"function\", \"name\": \"search\", \"parameters\": {}}]}]}, {\"type\": \"message\", \"role\": \"developer\", \"id\": \"m0\", \"content\": [{\"type\": \"input_text\", \"text\": \"You are Codex.\", \"prompt_cache_breakpoint\": {\"mode\": \"explicit\", \"ttl\": \"12h\"}}]}, {\"type\": \"message\", \"role\": \"user\", \"content\": [{\"type\": \"input_text\", \"text\": \"Fix it.\"}]}, {\"type\": \"reasoning\", \"id\": \"rs_1\", \"summary\": [], \"encrypted_content\": \"ZW5j\"}, {\"type\": \"message\", \"role\": \"assistant\", \"id\": \"m1\", \"phase\": \"commentary\", \"status\": \"completed\", \"content\": [{\"type\": \"output_text\", \"text\": \"Looking.\", \"annotations\": []}]}, {\"type\": \"custom_tool_call\", \"id\": \"c1\", \"call_id\": \"x1\", \"name\": \"exec\", \"input\": \"ls -la\", \"status\": \"completed\"}, {\"type\": \"custom_tool_call_output\", \"call_id\": \"x1\", \"output\": [{\"type\": \"input_text\", \"text\": \"main.go\"}]}, {\"type\": \"function_call\", \"call_id\": \"x2\", \"namespace\": \"mcp__jira\", \"name\": \"get_issue\", \"arguments\": \"{\\\"key\\\":\\\"AB-1\\\"}\"}, {\"type\": \"function_call_output\", \"call_id\": \"x2\", \"output\": \"found\"}, {\"type\": \"tool_search_call\", \"call_id\": \"x3\", \"execution\": \"client\", \"arguments\": {\"query\": \"wait\", \"limit\": 2}}, {\"type\": \"tool_search_output\", \"call_id\": \"x3\", \"execution\": \"client\", \"tools\": [{\"type\": \"function\", \"name\": \"wait\", \"defer_loading\": true}]}, {\"type\": \"additional_tools\", \"role\": \"developer\", \"tools\": [{\"type\": \"function\", \"name\": \"late\"}]}, {\"type\": \"compaction\", \"id\": \"cmp\", \"encrypted_content\": \"Y21w\"}, {\"type\": \"reasoning\", \"id\": \"rs_2\", \"summary\": [{\"type\": \"summary_text\", \"text\": \"S\"}]}]}"
+  },
+  {
+   "name": "responses_plain",
+   "note": "Instructions and a string input; a built-in tool is named by its type; no prompt_cache_key.",
+   "format": "openai_responses",
+   "body": "{\"model\": \"gpt-5.6\", \"instructions\": \"Be brief.\", \"input\": \"Hello\", \"tools\": [{\"type\": \"web_search\"}]}"
+  },
+  {
+   "name": "google_first",
+   "note": "One block per function declaration; another tool is named by its member.",
+   "format": "google_ai",
+   "body": "{\"systemInstruction\": {\"parts\": [{\"text\": \"You are a coding agent.\"}]}, \"contents\": [{\"role\": \"user\", \"parts\": [{\"text\": \"Read a.txt\"}]}], \"tools\": [{\"functionDeclarations\": [{\"name\": \"read_file\", \"description\": \"Reads\", \"parameters\": {\"type\": \"OBJECT\", \"properties\": {\"path\": {\"type\": \"STRING\"}}}}]}, {\"googleSearch\": {}}], \"toolConfig\": {\"functionCallingConfig\": {\"mode\": \"AUTO\"}}, \"generationConfig\": {\"temperature\": 0, \"thinkingConfig\": {\"thinkingLevel\": \"low\"}}}"
+  },
+  {
+   "name": "google_append",
+   "note": "Appends to google_first, with snake_case members and lone objects for lists; without toolConfig the settings differ.",
+   "format": "google_ai",
+   "body": "{\"system_instruction\": {\"parts\": {\"text\": \"You are a coding agent.\"}}, \"contents\": [{\"parts\": [{\"text\": \"Read a.txt\"}]}, {\"role\": \"model\", \"parts\": [{\"text\": \"Hm.\", \"thought\": true}, {\"functionCall\": {\"id\": \"f1\", \"name\": \"read_file\", \"args\": {\"path\": \"a.txt\"}}, \"thoughtSignature\": \"c2ln\"}]}, {\"role\": \"user\", \"parts\": [{\"functionResponse\": {\"id\": \"f1\", \"name\": \"read_file\", \"response\": {\"output\": \"A\"}}}, {\"inlineData\": {\"mimeType\": \"image/png\", \"data\": \"AAAA\"}}]}], \"tools\": {\"function_declarations\": [{\"name\": \"read_file\", \"description\": \"Reads\", \"parameters\": {\"type\": \"OBJECT\", \"properties\": {\"path\": {\"type\": \"STRING\"}}}}], \"googleSearch\": {}}, \"generationConfig\": {\"thinkingConfig\": {\"thinkingLevel\": \"low\"}}}"
+  },
+  {
+   "name": "chat_key_dropped_sent",
+   "note": "chat_append after a gateway that dropped prompt_cache_key and changed nothing else: only the received key is set.",
+   "format": "openai",
+   "received": "chat_append",
+   "body": "{\"model\": \"gpt-4.1\", \"messages\": [{\"role\": \"system\", \"content\": \"You are a coding agent.\"}, {\"role\": \"developer\", \"content\": \"Be brief.\"}, {\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"List files.\"}]}, {\"role\": \"assistant\", \"content\": null, \"reasoning_content\": \"Think.\", \"tool_calls\": [{\"id\": \"call_1\", \"type\": \"function\", \"function\": {\"name\": \"bash\", \"arguments\": \"{\\\"cmd\\\": \\\"ls\\\"}\"}}, {\"id\": \"call_2\", \"type\": \"custom\", \"custom\": {\"name\": \"patch\", \"input\": \"*** x\"}}]}, {\"role\": \"tool\", \"tool_call_id\": \"call_1\", \"content\": \"a\\nb\"}, {\"role\": \"tool\", \"tool_call_id\": \"call_2\", \"content\": [{\"type\": \"text\", \"text\": \"ok\"}]}, {\"role\": \"system\", \"content\": \"Late note.\"}, {\"role\": \"assistant\", \"content\": \"\", \"function_call\": {\"name\": \"old\", \"arguments\": \"{}\"}}, {\"role\": \"function\", \"name\": \"old\", \"content\": \"1\"}], \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"bash\", \"description\": \"D\", \"parameters\": {\"type\": \"object\", \"properties\": {}}}}, {\"type\": \"custom\", \"custom\": {\"name\": \"patch\"}}], \"functions\": [{\"name\": \"old\", \"parameters\": {}}], \"parallel_tool_calls\": true, \"reasoning_effort\": \"low\"}"
+  },
+  {
+   "name": "chat_unknown_role",
+   "note": "A role no vendor documents reads as user.",
+   "format": "openai",
+   "body": "{\"model\": \"m\", \"messages\": [{\"role\": \"critic\", \"content\": \"Hm.\"}]}"
+  }
+ ]
+}

@@ -585,6 +585,27 @@ message ConfigurationSnapshot {
   // checksum. Unset when the clock could not be read, and by older control
   // planes.
   google.protobuf.Timestamp read_at = 29;
+  // The context ledger (Enterprise, TAS-103), set only while it is on.
+  // Absent: edges record nothing. Edges released before it ignore it.
+  ContextLedgerConfig context_ledger = 31;
+}
+
+// ContextLedgerConfig is what an edge needs to write the context ledger. An
+// edge that cannot open the key writes no ledger rows. It holds the key in
+// memory only.
+message ContextLedgerConfig {
+  uint32 fp_version = 1;          // contextledger.FPVersion; an edge without that version writes no rows
+  uint32 key_id = 2;
+  string key_encrypted = 3;       // base64 key, encrypted like LLM API keys
+  uint32 taxonomy_version_id = 4; // stamped on every call
+  // Categories of known static blocks, sorted by fingerprint, bounded.
+  repeated KnownFingerprintConfig known_fingerprints = 5;
+}
+
+// KnownFingerprintConfig is the category of a block many sessions share.
+message KnownFingerprintConfig {
+  bytes fingerprint = 1;
+  uint32 category_id = 2;
 }
 
 // AgentAppConfig is an agent App as edges resolve and enforce it.

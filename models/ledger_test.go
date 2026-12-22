@@ -1,0 +1,215 @@
+package models_test
+
+import (
+	"context"
+	"reflect"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
+	"github.com/TykTechnologies/midsommar/v2/pkg/partition"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+type leads struct{}
+
+func (leads) IsLeader() bool          { return true }
+func (leads) OnLeading(func()) func() { return func() {} }
+
+func hash(b byte) []byte { return []byte(strings.Repeat(string(rune(b)), 16)) }
+
+func ledgerCall(at time.Time) *models.LedgerCall {
+	id, _ := uuid.NewV7()
+	return &models.LedgerCall{
+		CallID: id[:], CalledAt: at, RequestID: "req-1", AppID: 1, UserID: 2, SessionID: "s",
+		LLMID: 3, Vendor: "anthropic", Model: "m", WireFormat: contextledger.FormatAnthropic,
+		FPVersion: contextledger.FPVersion, KeyID: 1, TaxonomyVersionID: 1,
+		Delta: contextledger.DeltaFirst, StaticCallID: id[:], StaticBlocks: 1, MessageBlocks: 1,
+		StaticSet: hash('a'), StaticDigest: hash('b'), ChainHash: hash('c'), SettingsDigest: hash('d'),
+		CacheMarkers:   []contextledger.CacheMarker{{Part: contextledger.MarkerInStatic, Block: 0, TTLSeconds: 3600}},
+		UncachedTokens: 10, CacheReadTokens: 20, OutputTokens: 5,
+	}
+}
+
+func isPartitioned(t *testing.T, db *gorm.DB, table string) bool {
+	t.Helper()
+	var kind string
+	require.NoError(t, db.Raw(`SELECT c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = current_schema() AND c.relname = ?`, table).Scan(&kind).Error)
+	return kind == "p"
+}
+
+// The raw tables take and return rows on both engines. On Postgres they are
+// partitioned from the start, in the way pkg/partition can maintain, and
+// migrating again, with partitions in place, changes nothing.
+func TestLedgerRawTables_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		now := time.Now().UTC().Truncate(time.Microsecond)
+		call := ledgerCall(now)
+		if e == pgtest.Postgres {
+			require.Error(t, db.Create(call).Error, "no partition yet")
+			m, err := partition.New(db, leads{})
+			require.NoError(t, err)
+			for _, table := range []string{"ledger_calls", "ledger_blocks"} {
+				require.True(t, isPartitioned(t, db, table), table)
+				require.NoError(t, m.Register(partition.Table{Name: table, Granularity: partition.Day,
+					Retention: func(context.Context) (int, error) { return 7, nil }}))
+			}
+			require.NoError(t, m.Pass(context.Background()))
+		}
+		require.NoError(t, models.InitModels(db), "a second start")
+
+		block := &models.LedgerBlock{CallID: call.CallID, CalledAt: now, Part: contextledger.PartInput,
+			Kind: contextledger.KindText, Role: contextledger.RoleUser, Fingerprint: hash('f'), Bytes: 4, Tokens: 1,
+			CategoryID: contextledger.CategoryUserInput, Source: contextledger.SourceRule}
+		require.NoError(t, db.Create(call).Error)
+		require.NoError(t, db.Create(block).Error)
+		require.Error(t, db.Create(block).Error, "a block is stored once")
+
+		var gotCall models.LedgerCall
+		require.NoError(t, db.Where("call_id = ? AND called_at = ?", call.CallID, now).Take(&gotCall).Error)
+		gotCall.CalledAt = gotCall.CalledAt.UTC()
+		assert.Equal(t, *call, gotCall)
+		assert.Nil(t, gotCall.ReasoningTokens, "not reported is not zero")
+		assert.Nil(t, gotCall.ChainHashReceived)
+		var gotBlock models.LedgerBlock
+		require.NoError(t, db.Where("call_id = ?", call.CallID).Take(&gotBlock).Error)
+		gotBlock.CalledAt = gotBlock.CalledAt.UTC()
+		assert.Equal(t, *block, gotBlock)
+	})
+}
+
+// Seeding twice, and after an administrator moved on to another version,
+// changes nothing.
+func TestEnsureStarterTaxonomy_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		type state struct {
+			Taxonomies []models.Taxonomy
+			Versions   []models.TaxonomyVersion
+			Categories []models.TaxonomyCategory
+			IDs        []models.LedgerCategory
+		}
+		read := func() (s state) {
+			require.NoError(t, db.Order("id").Find(&s.Taxonomies).Error)
+			require.NoError(t, db.Order("id").Find(&s.Versions).Error)
+			require.NoError(t, db.Order("taxonomy_version_id, position").Find(&s.Categories).Error)
+			require.NoError(t, db.Order("id").Find(&s.IDs).Error)
+			return s
+		}
+		require.NoError(t, models.EnsureStarterTaxonomy(db))
+		first := read()
+		require.Len(t, first.Taxonomies, 1)
+		require.Len(t, first.Versions, 1)
+		assert.NotNil(t, first.Versions[0].PublishedAt)
+		assert.Equal(t, &first.Versions[0].ID, first.Taxonomies[0].CurrentVersionID)
+		require.Len(t, first.Categories, len(contextledger.StarterCategories))
+		require.Len(t, first.IDs, len(contextledger.StarterCategories))
+		for i, c := range contextledger.StarterCategories {
+			assert.Equal(t, c.ID, first.Categories[i].CategoryID)
+			assert.Equal(t, c.Description, first.Categories[i].Description)
+			if c.Parent != 0 {
+				assert.Equal(t, &c.Parent, first.Categories[i].ParentID)
+			}
+		}
+		require.NoError(t, models.EnsureStarterTaxonomy(db))
+		assert.Equal(t, first, read())
+
+		// A published version stays as it is, also when a starter category isn't in it.
+		last := first.Categories[len(first.Categories)-1]
+		require.NoError(t, db.Where("taxonomy_version_id = ? AND category_id = ?", last.TaxonomyVersionID, last.CategoryID).
+			Delete(&models.TaxonomyCategory{}).Error)
+		require.NoError(t, models.EnsureStarterTaxonomy(db))
+		assert.Len(t, read().Categories, len(first.Categories)-1)
+
+		next := models.TaxonomyVersion{TaxonomyID: first.Taxonomies[0].ID, Version: 2}
+		require.NoError(t, db.Create(&next).Error)
+		require.NoError(t, db.Model(&first.Taxonomies[0]).Update("current_version_id", next.ID).Error)
+		moved := read()
+		require.NoError(t, models.EnsureStarterTaxonomy(db))
+		assert.Equal(t, moved, read())
+	})
+}
+
+// A rollup, an insight and a what-if result come back as they were stored.
+func TestLedgerRollupsRoundTrip_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		at := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+		amounts := models.LedgerAmounts{Blocks: 1, CacheReadTokens: 7, CostNanos: 123}
+		session := models.LedgerSessionRollup{AppID: 1, UserID: 0, SessionID: "s", StartedAt: at, EndedAt: at,
+			TaxonomyVersionID: 1, LedgerTotals: models.LedgerTotals{Calls: 2, CoveredCalls: 1, LedgerAmounts: amounts,
+				Usage: []models.LedgerUsage{{CategoryID: contextledger.CategoryMCPResult, Tool: "jira", LLMID: 3, Model: "m", LedgerAmounts: amounts}}}}
+		require.NoError(t, db.Create(&session).Error)
+		var gotSession models.LedgerSessionRollup
+		require.NoError(t, db.Take(&gotSession, session.ID).Error)
+		assert.Equal(t, session.LedgerTotals, gotSession.LedgerTotals)
+		same := session
+		same.ID = 0
+		require.Error(t, db.Create(&same).Error, "one row per session")
+
+		day := models.LedgerDailyRollup{Day: at.Truncate(24 * time.Hour), UserID: 0, AppID: 1, CategoryID: 1, LedgerAmounts: amounts}
+		require.NoError(t, db.Create(&day).Error)
+		require.Error(t, db.Create(&day).Error, "one row per key, also with empty parts")
+
+		insight := models.LedgerInsight{Rule: "loops", RuleVersion: 1, ScopeType: models.LedgerInsightSession, ScopeID: "1",
+			DedupeKey: "k", EvidenceCallIDs: []string{"00ff"}, Details: map[string]any{"tool": "Bash"}, FirstCallAt: at, LastCallAt: at}
+		require.NoError(t, db.Create(&insight).Error)
+		var gotInsight models.LedgerInsight
+		require.NoError(t, db.Take(&gotInsight, insight.ID).Error)
+		assert.Equal(t, insight.EvidenceCallIDs, gotInsight.EvidenceCallIDs)
+		assert.Equal(t, insight.Details, gotInsight.Details)
+
+		run := models.WhatIfResult{Name: "r", CreatedBy: 1, Scope: models.WhatIfScope{SessionRollupIDs: []uint{session.ID}},
+			Levers:   []models.WhatIfLever{{ID: "compression", Level: contextledger.LevelPayload, Skipped: "no payloads"}},
+			Baseline: models.WhatIfTotals{Calls: 2}, Projected: models.WhatIfTotals{Calls: 2, FailedCalls: 1},
+			Prices: []models.ModelPrice{{ModelName: "m", CPT: 1.5}}}
+		require.NoError(t, db.Create(&run).Error)
+		var gotRun models.WhatIfResult
+		require.NoError(t, db.Take(&gotRun, run.ID).Error)
+		run.CreatedAt, gotRun.CreatedAt = time.Time{}, time.Time{}
+		assert.Equal(t, run.Scope, gotRun.Scope)
+		assert.Equal(t, run.Levers, gotRun.Levers)
+		assert.Equal(t, run.Projected, gotRun.Projected)
+		assert.Equal(t, run.Prices[0].CPT, gotRun.Prices[0].CPT)
+	})
+}
+
+// The wire messages carry every column of their tables, under its name.
+func TestLedgerWireMatchesColumns(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	columns := func(model any) (out []string) {
+		stmt := &gorm.Statement{DB: db}
+		require.NoError(t, stmt.Parse(model))
+		return append(out, stmt.Schema.DBNames...)
+	}
+	fields := func(msg any) (out []string) {
+		for _, f := range reflect.VisibleFields(reflect.TypeOf(msg)) {
+			if m := regexp.MustCompile(`name=([a-z0-9_]+)`).FindStringSubmatch(f.Tag.Get("protobuf")); m != nil {
+				out = append(out, m[1])
+			}
+		}
+		return out
+	}
+	// The hub knows the edge from the pulse, and a block's call from where it is.
+	assert.ElementsMatch(t, append(columns(&models.LedgerCall{}), "blocks"), append(fields(pb.LedgerCallProto{}), "edge_id"))
+	assert.ElementsMatch(t, columns(&models.LedgerBlock{}), append(fields(pb.LedgerBlockProto{}), "call_id", "called_at"))
+}
+
+// A sample of 0 (ask the decision model about nothing) is stored as 0.
+func TestLedgerSettingsRoundTrip_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		require.NoError(t, db.Create(&models.LedgerSettings{ID: 1, Enabled: true, RetentionDays: 7}).Error)
+		var got models.LedgerSettings
+		require.NoError(t, db.Take(&got, 1).Error)
+		assert.True(t, got.Enabled)
+		assert.Zero(t, got.ClassifierSample)
+	})
+}

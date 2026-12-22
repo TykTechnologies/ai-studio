@@ -1,0 +1,1656 @@
+{
+ "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+ "vectors": [
+  {
+   "name": "anthropic_first",
+   "note": "First call: tools, billing block, system prompt, markers with and without a TTL.",
+   "format": "anthropic",
+   "body": "{\"model\": \"claude-sonnet-4-5\", \"max_tokens\": 1024, \"system\": [{\"type\": \"text\", \"text\": \"x-anthropic-billing-header: cc_version=1; cch=ab12;\"}, {\"type\": \"text\", \"text\": \"You are a coding agent.\", \"cache_control\": {\"type\": \"ephemeral\", \"ttl\": \"1h\"}}], \"tools\": [{\"name\": \"Read\", \"description\": \"Reads a file.\", \"input_schema\": {\"type\": \"object\", \"required\": [\"path\"], \"properties\": {\"path\": {\"type\": \"string\"}, \"limit\": {\"type\": \"integer\", \"maximum\": 2000}}}}, {\"name\": \"mcp__jira__get_issue\", \"description\": \"Gets an issue <key> & fields.\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"key\": {\"type\": \"string\"}}}, \"cache_control\": {\"type\": \"ephemeral\"}}], \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"<system-reminder>\\nToday is Tuesday.\\n</system-reminder>\"}, {\"type\": \"text\", \"text\": \"Read main.go, please…\", \"cache_control\": {\"type\": \"ephemeral\"}}]}], \"thinking\": {\"type\": \"adaptive\"}, \"output_config\": {\"effort\": \"medium\"}}",
+   "want": {
+    "static": [
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "Read",
+      "body": "{\"description\":\"Reads a file.\",\"input_schema\":{\"properties\":{\"limit\":{\"maximum\":2000,\"type\":\"integer\"},\"path\":{\"type\":\"string\"}},\"required\":[\"path\"],\"type\":\"object\"},\"name\":\"Read\"}",
+      "fp": "77c734ababaf578480932fe131f17b43"
+     },
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "mcp__jira__get_issue",
+      "body": "{\"description\":\"Gets an issue <key> & fields.\",\"input_schema\":{\"properties\":{\"key\":{\"type\":\"string\"}},\"type\":\"object\"},\"name\":\"mcp__jira__get_issue\"}",
+      "fp": "ee1fde0bd5ff24370de3172ee3e1694a"
+     },
+     {
+      "kind": "client_meta",
+      "role": "system",
+      "name": "",
+      "body": "x-anthropic-billing-header: cc_version=1; cch=ab12;",
+      "fp": "5e18d156d502d3744d5bd0341627bbe9"
+     },
+     {
+      "kind": "text",
+      "role": "system",
+      "name": "",
+      "body": "You are a coding agent.",
+      "fp": "699e12c24cd0302e8ea5cdbd227af8aa"
+     }
+    ],
+    "messages": [
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "body": "<system-reminder>\nToday is Tuesday.\n</system-reminder>",
+      "fp": "a1b2ad9655cf340dc5a27a91cb037c8d"
+     },
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "body": "Read main.go, please…",
+      "fp": "728e689be40814e3e9720046879e5fa4"
+     }
+    ],
+    "static_set": "8a5c684ad7f00ec3888fc336f00e6121",
+    "static_digest": "c179e4feae53a20e009dc71fe5e4257c",
+    "chain": [
+     "97e3a839e1d056c51be0c6b50af91028",
+     "dde82c46e8510c84f356d85fe2932bbf"
+    ],
+    "markers": [
+     {
+      "part": "static",
+      "block": 1,
+      "ttl_seconds": 0
+     },
+     {
+      "part": "static",
+      "block": 3,
+      "ttl_seconds": 3600
+     },
+     {
+      "part": "messages",
+      "block": 1,
+      "ttl_seconds": 0
+     }
+    ],
+    "settings": "{\"output_config\":{\"effort\":\"medium\"},\"thinking\":{\"type\":\"adaptive\"}}",
+    "settings_digest": "8717f947905ed571eb7f920c0cf9c852"
+   }
+  },
+  {
+   "name": "anthropic_append",
+   "note": "Appends to anthropic_first: the same chain so far, although the marker moved.",
+   "format": "anthropic",
+   "body": "{\"model\": \"claude-sonnet-4-5\", \"max_tokens\": 1024, \"system\": [{\"type\": \"text\", \"text\": \"x-anthropic-billing-header: cc_version=1; cch=ab12;\"}, {\"type\": \"text\", \"text\": \"You are a coding agent.\", \"cache_control\": {\"type\": \"ephemeral\", \"ttl\": \"1h\"}}], \"tools\": [{\"name\": \"Read\", \"description\": \"Reads a file.\", \"input_schema\": {\"type\": \"object\", \"required\": [\"path\"], \"properties\": {\"path\": {\"type\": \"string\"}, \"limit\": {\"type\": \"integer\", \"maximum\": 2000}}}}, {\"name\": \"mcp__jira__get_issue\", \"description\": \"Gets an issue <key> & fields.\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"key\": {\"type\": \"string\"}}}, \"cache_control\": {\"type\": \"ephemeral\"}}], \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"<system-reminder>\\nToday is Tuesday.\\n</system-reminder>\"}, {\"type\": \"text\", \"text\": \"Read main.go, please…\"}]}, {\"role\": \"assistant\", \"content\": [{\"type\": \"thinking\", \"thinking\": \"\", \"signature\": \"c2lnbmF0dXJl\"}, {\"type\": \"tool_use\", \"id\": \"toolu_1\", \"name\": \"Read\", \"input\": {\"path\": \"main.go\", \"limit\": 15.0}, \"caller\": {\"type\": \"direct\"}}, {\"type\": \"tool_use\", \"id\": \"toolu_2\", \"name\": \"mcp__jira__get_issue\", \"input\": {\"key\": \"AB-1\"}}]}, {\"role\": \"user\", \"content\": [{\"type\": \"tool_result\", \"tool_use_id\": \"toolu_1\", \"content\": \"package main\\n\"}, {\"type\": \"tool_result\", \"tool_use_id\": \"toolu_2\", \"is_error\": false, \"content\": [{\"type\": \"text\", \"text\": \"{\\\"key\\\":\\\"AB-1\\\"}\", \"cache_control\": {\"type\": \"ephemeral\"}}]}]}], \"thinking\": {\"type\": \"adaptive\"}, \"output_config\": {\"effort\": \"medium\"}}",
+   "want": {
+    "static": [
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "Read",
+      "body": "{\"description\":\"Reads a file.\",\"input_schema\":{\"properties\":{\"limit\":{\"maximum\":2000,\"type\":\"integer\"},\"path\":{\"type\":\"string\"}},\"required\":[\"path\"],\"type\":\"object\"},\"name\":\"Read\"}",
+      "fp": "77c734ababaf578480932fe131f17b43"
+     },
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "mcp__jira__get_issue",
+      "body": "{\"description\":\"Gets an issue <key> & fields.\",\"input_schema\":{\"properties\":{\"key\":{\"type\":\"string\"}},\"type\":\"object\"},\"name\":\"mcp__jira__get_issue\"}",
+      "fp": "ee1fde0bd5ff24370de3172ee3e1694a"
+     },
+     {
+      "kind": "client_meta",
+      "role": "system",
+      "name": "",
+      "body": "x-anthropic-billing-header: cc_version=1; cch=ab12;",
+      "fp": "5e18d156d502d3744d5bd0341627bbe9"
+     },
+     {
+      "kind": "text",
+      "role": "system",
+      "name": "",
+      "body": "You are a coding agent.",
+      "fp": "699e12c24cd0302e8ea5cdbd227af8aa"
+     }
+    ],
+    "messages": [
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "body": "<system-reminder>\nToday is Tuesday.\n</system-reminder>",
+      "fp": "a1b2ad9655cf340dc5a27a91cb037c8d"
+     },
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "body": "Read main.go, please…",
+      "fp": "728e689be40814e3e9720046879e5fa4"
+     },
+     {
+      "kind": "reasoning",
+      "role": "assistant",
+      "name": "",
+      "body": "c2lnbmF0dXJl",
+      "fp": "73a3723cbfda7078d107fb417dd041a9"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "Read",
+      "body": "{\"limit\":15.0,\"path\":\"main.go\"}",
+      "fp": "828f41f29aad865c70177861b5800050"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "mcp__jira__get_issue",
+      "body": "{\"key\":\"AB-1\"}",
+      "fp": "708606580ce924b975981024b861859d"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "",
+      "body": "package main\n",
+      "fp": "82e98884834d0aee9d76f8435ebd4013"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "",
+      "body": "{\"key\":\"AB-1\"}",
+      "fp": "d2b73a3c1f441cf410bc7c77ffb9469a"
+     }
+    ],
+    "static_set": "8a5c684ad7f00ec3888fc336f00e6121",
+    "static_digest": "c179e4feae53a20e009dc71fe5e4257c",
+    "chain": [
+     "97e3a839e1d056c51be0c6b50af91028",
+     "dde82c46e8510c84f356d85fe2932bbf",
+     "8c55af2b7880e7cff53c6cc03c0d77e4",
+     "838bf9104807d0660803b110b42ee7af",
+     "484512ade90093d0ccf847bed8b4851f",
+     "5a83873a2448b8860580d7fe2b8646bb",
+     "62de65fdf3bc668690a746e498cb3bb2"
+    ],
+    "markers": [
+     {
+      "part": "static",
+      "block": 1,
+      "ttl_seconds": 0
+     },
+     {
+      "part": "static",
+      "block": 3,
+      "ttl_seconds": 3600
+     },
+     {
+      "part": "messages",
+      "block": 6,
+      "ttl_seconds": 0
+     }
+    ],
+    "settings": "{\"output_config\":{\"effort\":\"medium\"},\"thinking\":{\"type\":\"adaptive\"}}",
+    "settings_digest": "8717f947905ed571eb7f920c0cf9c852"
+   }
+  },
+  {
+   "name": "anthropic_equivalent",
+   "note": "Same chain as anthropic_append: other ids, key order and string or list shape, no markers in the messages.",
+   "format": "anthropic",
+   "body": "{\"model\": \"claude-sonnet-4-5\", \"max_tokens\": 1024, \"system\": [{\"type\": \"text\", \"text\": \"x-anthropic-billing-header: cc_version=1; cch=ab12;\"}, {\"type\": \"text\", \"text\": \"You are a coding agent.\", \"cache_control\": {\"type\": \"ephemeral\", \"ttl\": \"1h\"}}], \"tools\": [{\"name\": \"Read\", \"description\": \"Reads a file.\", \"input_schema\": {\"type\": \"object\", \"required\": [\"path\"], \"properties\": {\"path\": {\"type\": \"string\"}, \"limit\": {\"type\": \"integer\", \"maximum\": 2000}}}}, {\"name\": \"mcp__jira__get_issue\", \"description\": \"Gets an issue <key> & fields.\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"key\": {\"type\": \"string\"}}}, \"cache_control\": {\"type\": \"ephemeral\"}}], \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"<system-reminder>\\nToday is Tuesday.\\n</system-reminder>\"}, {\"type\": \"text\", \"text\": \"Read main.go, please…\"}]}, {\"role\": \"assistant\", \"content\": [{\"type\": \"thinking\", \"thinking\": \"\", \"signature\": \"c2lnbmF0dXJl\"}, {\"name\": \"Read\", \"input\": {\"limit\": 15.0, \"path\": \"main.go\"}, \"type\": \"tool_use\", \"id\": \"toolu_x\"}, {\"type\": \"tool_use\", \"id\": \"toolu_y\", \"name\": \"mcp__jira__get_issue\", \"input\": {\"key\": \"AB-1\"}, \"status\": \"completed\"}]}, {\"role\": \"user\", \"content\": [{\"type\": \"tool_result\", \"tool_use_id\": \"toolu_x\", \"content\": [{\"type\": \"text\", \"text\": \"package main\\n\"}]}, {\"type\": \"tool_result\", \"tool_use_id\": \"toolu_y\", \"content\": \"{\\\"key\\\":\\\"AB-1\\\"}\"}]}], \"thinking\": {\"type\": \"adaptive\"}, \"output_config\": {\"effort\": \"medium\"}}",
+   "want": {
+    "static": [
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "Read",
+      "body": "{\"description\":\"Reads a file.\",\"input_schema\":{\"properties\":{\"limit\":{\"maximum\":2000,\"type\":\"integer\"},\"path\":{\"type\":\"string\"}},\"required\":[\"path\"],\"type\":\"object\"},\"name\":\"Read\"}",
+      "fp": "77c734ababaf578480932fe131f17b43"
+     },
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "mcp__jira__get_issue",
+      "body": "{\"description\":\"Gets an issue <key> & fields.\",\"input_schema\":{\"properties\":{\"key\":{\"type\":\"string\"}},\"type\":\"object\"},\"name\":\"mcp__jira__get_issue\"}",
+      "fp": "ee1fde0bd5ff24370de3172ee3e1694a"
+     },
+     {
+      "kind": "client_meta",
+      "role": "system",
+      "name": "",
+      "body": "x-anthropic-billing-header: cc_version=1; cch=ab12;",
+      "fp": "5e18d156d502d3744d5bd0341627bbe9"
+     },
+     {
+      "kind": "text",
+      "role": "system",
+      "name": "",
+      "body": "You are a coding agent.",
+      "fp": "699e12c24cd0302e8ea5cdbd227af8aa"
+     }
+    ],
+    "messages": [
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "body": "<system-reminder>\nToday is Tuesday.\n</system-reminder>",
+      "fp": "a1b2ad9655cf340dc5a27a91cb037c8d"
+     },
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "body": "Read main.go, please…",
+      "fp": "728e689be40814e3e9720046879e5fa4"
+     },
+     {
+      "kind": "reasoning",
+      "role": "assistant",
+      "name": "",
+      "body": "c2lnbmF0dXJl",
+      "fp": "73a3723cbfda7078d107fb417dd041a9"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "Read",
+      "body": "{\"limit\":15.0,\"path\":\"main.go\"}",
+      "fp": "828f41f29aad865c70177861b5800050"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "mcp__jira__get_issue",
+      "body": "{\"key\":\"AB-1\"}",
+      "fp": "708606580ce924b975981024b861859d"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "",
+      "body": "package main\n",
+      "fp": "82e98884834d0aee9d76f8435ebd4013"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "",
+      "body": "{\"key\":\"AB-1\"}",
+      "fp": "d2b73a3c1f441cf410bc7c77ffb9469a"
+     }
+    ],
+    "static_set": "8a5c684ad7f00ec3888fc336f00e6121",
+    "static_digest": "c179e4feae53a20e009dc71fe5e4257c",
+    "chain": [
+     "97e3a839e1d056c51be0c6b50af91028",
+     "dde82c46e8510c84f356d85fe2932bbf",
+     "8c55af2b7880e7cff53c6cc03c0d77e4",
+     "838bf9104807d0660803b110b42ee7af",
+     "484512ade90093d0ccf847bed8b4851f",
+     "5a83873a2448b8860580d7fe2b8646bb",
+     "62de65fdf3bc668690a746e498cb3bb2"
+    ],
+    "markers": [
+     {
+      "part": "static",
+      "block": 1,
+      "ttl_seconds": 0
+     },
+     {
+      "part": "static",
+      "block": 3,
+      "ttl_seconds": 3600
+     }
+    ],
+    "settings": "{\"output_config\":{\"effort\":\"medium\"},\"thinking\":{\"type\":\"adaptive\"}}",
+    "settings_digest": "8717f947905ed571eb7f920c0cf9c852"
+   }
+  },
+  {
+   "name": "anthropic_reordered_tools",
+   "note": "Same static set as anthropic_first, other static digest: tools in another order.",
+   "format": "anthropic",
+   "body": "{\"model\": \"claude-sonnet-4-5\", \"max_tokens\": 1024, \"system\": [{\"type\": \"text\", \"text\": \"x-anthropic-billing-header: cc_version=1; cch=ab12;\"}, {\"type\": \"text\", \"text\": \"You are a coding agent.\", \"cache_control\": {\"type\": \"ephemeral\", \"ttl\": \"1h\"}}], \"tools\": [{\"name\": \"mcp__jira__get_issue\", \"description\": \"Gets an issue <key> & fields.\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"key\": {\"type\": \"string\"}}}, \"cache_control\": {\"type\": \"ephemeral\"}}, {\"name\": \"Read\", \"description\": \"Reads a file.\", \"input_schema\": {\"type\": \"object\", \"required\": [\"path\"], \"properties\": {\"path\": {\"type\": \"string\"}, \"limit\": {\"type\": \"integer\", \"maximum\": 2000}}}}], \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"<system-reminder>\\nToday is Tuesday.\\n</system-reminder>\"}, {\"type\": \"text\", \"text\": \"Read main.go, please…\", \"cache_control\": {\"type\": \"ephemeral\"}}]}], \"thinking\": {\"type\": \"adaptive\"}, \"output_config\": {\"effort\": \"medium\"}}",
+   "want": {
+    "static": [
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "mcp__jira__get_issue",
+      "body": "{\"description\":\"Gets an issue <key> & fields.\",\"input_schema\":{\"properties\":{\"key\":{\"type\":\"string\"}},\"type\":\"object\"},\"name\":\"mcp__jira__get_issue\"}",
+      "fp": "ee1fde0bd5ff24370de3172ee3e1694a"
+     },
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "Read",
+      "body": "{\"description\":\"Reads a file.\",\"input_schema\":{\"properties\":{\"limit\":{\"maximum\":2000,\"type\":\"integer\"},\"path\":{\"type\":\"string\"}},\"required\":[\"path\"],\"type\":\"object\"},\"name\":\"Read\"}",
+      "fp": "77c734ababaf578480932fe131f17b43"
+     },
+     {
+      "kind": "client_meta",
+      "role": "system",
+      "name": "",
+      "body": "x-anthropic-billing-header: cc_version=1; cch=ab12;",
+      "fp": "5e18d156d502d3744d5bd0341627bbe9"
+     },
+     {
+      "kind": "text",
+      "role": "system",
+      "name": "",
+      "body": "You are a coding agent.",
+      "fp": "699e12c24cd0302e8ea5cdbd227af8aa"
+     }
+    ],
+    "messages": [
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "body": "<system-reminder>\nToday is Tuesday.\n</system-reminder>",
+      "fp": "a1b2ad9655cf340dc5a27a91cb037c8d"
+     },
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "body": "Read main.go, please…",
+      "fp": "728e689be40814e3e9720046879e5fa4"
+     }
+    ],
+    "static_set": "8a5c684ad7f00ec3888fc336f00e6121",
+    "static_digest": "d9a5d0c90b4573ddf41087c9bc5ee6f6",
+    "chain": [
+     "97e3a839e1d056c51be0c6b50af91028",
+     "dde82c46e8510c84f356d85fe2932bbf"
+    ],
+    "markers": [
+     {
+      "part": "static",
+      "block": 0,
+      "ttl_seconds": 0
+     },
+     {
+      "part": "static",
+      "block": 3,
+      "ttl_seconds": 3600
+     },
+     {
+      "part": "messages",
+      "block": 1,
+      "ttl_seconds": 0
+     }
+    ],
+    "settings": "{\"output_config\":{\"effort\":\"medium\"},\"thinking\":{\"type\":\"adaptive\"}}",
+    "settings_digest": "8717f947905ed571eb7f920c0cf9c852"
+   }
+  },
+  {
+   "name": "anthropic_reordered_keys",
+   "note": "Same static set as anthropic_first, other static digest: keys of a schema in another order.",
+   "format": "anthropic",
+   "body": "{\"model\": \"claude-sonnet-4-5\", \"max_tokens\": 1024, \"system\": [{\"type\": \"text\", \"text\": \"x-anthropic-billing-header: cc_version=1; cch=ab12;\"}, {\"type\": \"text\", \"text\": \"You are a coding agent.\", \"cache_control\": {\"type\": \"ephemeral\", \"ttl\": \"1h\"}}], \"tools\": [{\"name\": \"Read\", \"description\": \"Reads a file.\", \"input_schema\": {\"properties\": {\"path\": {\"type\": \"string\"}, \"limit\": {\"type\": \"integer\", \"maximum\": 2000}}, \"type\": \"object\", \"required\": [\"path\"]}}, {\"name\": \"mcp__jira__get_issue\", \"description\": \"Gets an issue <key> & fields.\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"key\": {\"type\": \"string\"}}}, \"cache_control\": {\"type\": \"ephemeral\"}}], \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"<system-reminder>\\nToday is Tuesday.\\n</system-reminder>\"}, {\"type\": \"text\", \"text\": \"Read main.go, please…\", \"cache_control\": {\"type\": \"ephemeral\"}}]}], \"thinking\": {\"type\": \"adaptive\"}, \"output_config\": {\"effort\": \"medium\"}}",
+   "want": {
+    "static": [
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "Read",
+      "body": "{\"description\":\"Reads a file.\",\"input_schema\":{\"properties\":{\"limit\":{\"maximum\":2000,\"type\":\"integer\"},\"path\":{\"type\":\"string\"}},\"required\":[\"path\"],\"type\":\"object\"},\"name\":\"Read\"}",
+      "fp": "77c734ababaf578480932fe131f17b43"
+     },
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "mcp__jira__get_issue",
+      "body": "{\"description\":\"Gets an issue <key> & fields.\",\"input_schema\":{\"properties\":{\"key\":{\"type\":\"string\"}},\"type\":\"object\"},\"name\":\"mcp__jira__get_issue\"}",
+      "fp": "ee1fde0bd5ff24370de3172ee3e1694a"
+     },
+     {
+      "kind": "client_meta",
+      "role": "system",
+      "name": "",
+      "body": "x-anthropic-billing-header: cc_version=1; cch=ab12;",
+      "fp": "5e18d156d502d3744d5bd0341627bbe9"
+     },
+     {
+      "kind": "text",
+      "role": "system",
+      "name": "",
+      "body": "You are a coding agent.",
+      "fp": "699e12c24cd0302e8ea5cdbd227af8aa"
+     }
+    ],
+    "messages": [
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "body": "<system-reminder>\nToday is Tuesday.\n</system-reminder>",
+      "fp": "a1b2ad9655cf340dc5a27a91cb037c8d"
+     },
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "body": "Read main.go, please…",
+      "fp": "728e689be40814e3e9720046879e5fa4"
+     }
+    ],
+    "static_set": "8a5c684ad7f00ec3888fc336f00e6121",
+    "static_digest": "b58688e2e3a27faa0e91f46d1fe231a0",
+    "chain": [
+     "97e3a839e1d056c51be0c6b50af91028",
+     "dde82c46e8510c84f356d85fe2932bbf"
+    ],
+    "markers": [
+     {
+      "part": "static",
+      "block": 1,
+      "ttl_seconds": 0
+     },
+     {
+      "part": "static",
+      "block": 3,
+      "ttl_seconds": 3600
+     },
+     {
+      "part": "messages",
+      "block": 1,
+      "ttl_seconds": 0
+     }
+    ],
+    "settings": "{\"output_config\":{\"effort\":\"medium\"},\"thinking\":{\"type\":\"adaptive\"}}",
+    "settings_digest": "8717f947905ed571eb7f920c0cf9c852"
+   }
+  },
+  {
+   "name": "anthropic_billing_changed",
+   "note": "Same static set and digest as anthropic_first: only the client_meta block differs.",
+   "format": "anthropic",
+   "body": "{\"model\": \"claude-sonnet-4-5\", \"max_tokens\": 1024, \"system\": [{\"type\": \"text\", \"text\": \"x-anthropic-billing-header: cc_version=1; cch=ffff;\"}, {\"type\": \"text\", \"text\": \"You are a coding agent.\", \"cache_control\": {\"type\": \"ephemeral\", \"ttl\": \"1h\"}}], \"tools\": [{\"name\": \"Read\", \"description\": \"Reads a file.\", \"input_schema\": {\"type\": \"object\", \"required\": [\"path\"], \"properties\": {\"path\": {\"type\": \"string\"}, \"limit\": {\"type\": \"integer\", \"maximum\": 2000}}}}, {\"name\": \"mcp__jira__get_issue\", \"description\": \"Gets an issue <key> & fields.\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"key\": {\"type\": \"string\"}}}, \"cache_control\": {\"type\": \"ephemeral\"}}], \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"<system-reminder>\\nToday is Tuesday.\\n</system-reminder>\"}, {\"type\": \"text\", \"text\": \"Read main.go, please…\", \"cache_control\": {\"type\": \"ephemeral\"}}]}], \"thinking\": {\"type\": \"adaptive\"}, \"output_config\": {\"effort\": \"medium\"}}",
+   "want": {
+    "static": [
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "Read",
+      "body": "{\"description\":\"Reads a file.\",\"input_schema\":{\"properties\":{\"limit\":{\"maximum\":2000,\"type\":\"integer\"},\"path\":{\"type\":\"string\"}},\"required\":[\"path\"],\"type\":\"object\"},\"name\":\"Read\"}",
+      "fp": "77c734ababaf578480932fe131f17b43"
+     },
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "mcp__jira__get_issue",
+      "body": "{\"description\":\"Gets an issue <key> & fields.\",\"input_schema\":{\"properties\":{\"key\":{\"type\":\"string\"}},\"type\":\"object\"},\"name\":\"mcp__jira__get_issue\"}",
+      "fp": "ee1fde0bd5ff24370de3172ee3e1694a"
+     },
+     {
+      "kind": "client_meta",
+      "role": "system",
+      "name": "",
+      "body": "x-anthropic-billing-header: cc_version=1; cch=ffff;",
+      "fp": "75e3ee701554b3321b33a2f6382d4e4f"
+     },
+     {
+      "kind": "text",
+      "role": "system",
+      "name": "",
+      "body": "You are a coding agent.",
+      "fp": "699e12c24cd0302e8ea5cdbd227af8aa"
+     }
+    ],
+    "messages": [
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "body": "<system-reminder>\nToday is Tuesday.\n</system-reminder>",
+      "fp": "a1b2ad9655cf340dc5a27a91cb037c8d"
+     },
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "body": "Read main.go, please…",
+      "fp": "728e689be40814e3e9720046879e5fa4"
+     }
+    ],
+    "static_set": "8a5c684ad7f00ec3888fc336f00e6121",
+    "static_digest": "c179e4feae53a20e009dc71fe5e4257c",
+    "chain": [
+     "97e3a839e1d056c51be0c6b50af91028",
+     "dde82c46e8510c84f356d85fe2932bbf"
+    ],
+    "markers": [
+     {
+      "part": "static",
+      "block": 1,
+      "ttl_seconds": 0
+     },
+     {
+      "part": "static",
+      "block": 3,
+      "ttl_seconds": 3600
+     },
+     {
+      "part": "messages",
+      "block": 1,
+      "ttl_seconds": 0
+     }
+    ],
+    "settings": "{\"output_config\":{\"effort\":\"medium\"},\"thinking\":{\"type\":\"adaptive\"}}",
+    "settings_digest": "8717f947905ed571eb7f920c0cf9c852"
+   }
+  },
+  {
+   "name": "anthropic_settings_changed",
+   "note": "Same blocks as anthropic_first, other settings digest.",
+   "format": "anthropic",
+   "body": "{\"model\": \"claude-sonnet-4-5\", \"max_tokens\": 1024, \"system\": [{\"type\": \"text\", \"text\": \"x-anthropic-billing-header: cc_version=1; cch=ab12;\"}, {\"type\": \"text\", \"text\": \"You are a coding agent.\", \"cache_control\": {\"type\": \"ephemeral\", \"ttl\": \"1h\"}}], \"tools\": [{\"name\": \"Read\", \"description\": \"Reads a file.\", \"input_schema\": {\"type\": \"object\", \"required\": [\"path\"], \"properties\": {\"path\": {\"type\": \"string\"}, \"limit\": {\"type\": \"integer\", \"maximum\": 2000}}}}, {\"name\": \"mcp__jira__get_issue\", \"description\": \"Gets an issue <key> & fields.\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"key\": {\"type\": \"string\"}}}, \"cache_control\": {\"type\": \"ephemeral\"}}], \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"<system-reminder>\\nToday is Tuesday.\\n</system-reminder>\"}, {\"type\": \"text\", \"text\": \"Read main.go, please…\", \"cache_control\": {\"type\": \"ephemeral\"}}]}], \"thinking\": {\"type\": \"disabled\"}, \"output_config\": {\"effort\": \"medium\"}, \"tool_choice\": {\"type\": \"auto\"}}",
+   "want": {
+    "static": [
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "Read",
+      "body": "{\"description\":\"Reads a file.\",\"input_schema\":{\"properties\":{\"limit\":{\"maximum\":2000,\"type\":\"integer\"},\"path\":{\"type\":\"string\"}},\"required\":[\"path\"],\"type\":\"object\"},\"name\":\"Read\"}",
+      "fp": "77c734ababaf578480932fe131f17b43"
+     },
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "mcp__jira__get_issue",
+      "body": "{\"description\":\"Gets an issue <key> & fields.\",\"input_schema\":{\"properties\":{\"key\":{\"type\":\"string\"}},\"type\":\"object\"},\"name\":\"mcp__jira__get_issue\"}",
+      "fp": "ee1fde0bd5ff24370de3172ee3e1694a"
+     },
+     {
+      "kind": "client_meta",
+      "role": "system",
+      "name": "",
+      "body": "x-anthropic-billing-header: cc_version=1; cch=ab12;",
+      "fp": "5e18d156d502d3744d5bd0341627bbe9"
+     },
+     {
+      "kind": "text",
+      "role": "system",
+      "name": "",
+      "body": "You are a coding agent.",
+      "fp": "699e12c24cd0302e8ea5cdbd227af8aa"
+     }
+    ],
+    "messages": [
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "body": "<system-reminder>\nToday is Tuesday.\n</system-reminder>",
+      "fp": "a1b2ad9655cf340dc5a27a91cb037c8d"
+     },
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "body": "Read main.go, please…",
+      "fp": "728e689be40814e3e9720046879e5fa4"
+     }
+    ],
+    "static_set": "8a5c684ad7f00ec3888fc336f00e6121",
+    "static_digest": "c179e4feae53a20e009dc71fe5e4257c",
+    "chain": [
+     "97e3a839e1d056c51be0c6b50af91028",
+     "dde82c46e8510c84f356d85fe2932bbf"
+    ],
+    "markers": [
+     {
+      "part": "static",
+      "block": 1,
+      "ttl_seconds": 0
+     },
+     {
+      "part": "static",
+      "block": 3,
+      "ttl_seconds": 3600
+     },
+     {
+      "part": "messages",
+      "block": 1,
+      "ttl_seconds": 0
+     }
+    ],
+    "settings": "{\"output_config\":{\"effort\":\"medium\"},\"thinking\":{\"type\":\"disabled\"},\"tool_choice\":{\"type\":\"auto\"}}",
+    "settings_digest": "d983af2c67fc59ea48e605e57010fa5c"
+   }
+  },
+  {
+   "name": "anthropic_compacted",
+   "note": "Rewrite: shares the first two message blocks with anthropic_append.",
+   "format": "anthropic",
+   "body": "{\"model\": \"claude-sonnet-4-5\", \"max_tokens\": 1024, \"system\": [{\"type\": \"text\", \"text\": \"x-anthropic-billing-header: cc_version=1; cch=ab12;\"}, {\"type\": \"text\", \"text\": \"You are a coding agent.\", \"cache_control\": {\"type\": \"ephemeral\", \"ttl\": \"1h\"}}], \"tools\": [{\"name\": \"Read\", \"description\": \"Reads a file.\", \"input_schema\": {\"type\": \"object\", \"required\": [\"path\"], \"properties\": {\"path\": {\"type\": \"string\"}, \"limit\": {\"type\": \"integer\", \"maximum\": 2000}}}}, {\"name\": \"mcp__jira__get_issue\", \"description\": \"Gets an issue <key> & fields.\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"key\": {\"type\": \"string\"}}}, \"cache_control\": {\"type\": \"ephemeral\"}}], \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"<system-reminder>\\nToday is Tuesday.\\n</system-reminder>\"}, {\"type\": \"text\", \"text\": \"Read main.go, please…\"}]}, {\"role\": \"assistant\", \"content\": \"Summary of the work so far.\"}, {\"role\": \"user\", \"content\": \"Go on.\"}], \"thinking\": {\"type\": \"adaptive\"}, \"output_config\": {\"effort\": \"medium\"}}",
+   "want": {
+    "static": [
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "Read",
+      "body": "{\"description\":\"Reads a file.\",\"input_schema\":{\"properties\":{\"limit\":{\"maximum\":2000,\"type\":\"integer\"},\"path\":{\"type\":\"string\"}},\"required\":[\"path\"],\"type\":\"object\"},\"name\":\"Read\"}",
+      "fp": "77c734ababaf578480932fe131f17b43"
+     },
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "mcp__jira__get_issue",
+      "body": "{\"description\":\"Gets an issue <key> & fields.\",\"input_schema\":{\"properties\":{\"key\":{\"type\":\"string\"}},\"type\":\"object\"},\"name\":\"mcp__jira__get_issue\"}",
+      "fp": "ee1fde0bd5ff24370de3172ee3e1694a"
+     },
+     {
+      "kind": "client_meta",
+      "role": "system",
+      "name": "",
+      "body": "x-anthropic-billing-header: cc_version=1; cch=ab12;",
+      "fp": "5e18d156d502d3744d5bd0341627bbe9"
+     },
+     {
+      "kind": "text",
+      "role": "system",
+      "name": "",
+      "body": "You are a coding agent.",
+      "fp": "699e12c24cd0302e8ea5cdbd227af8aa"
+     }
+    ],
+    "messages": [
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "body": "<system-reminder>\nToday is Tuesday.\n</system-reminder>",
+      "fp": "a1b2ad9655cf340dc5a27a91cb037c8d"
+     },
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "body": "Read main.go, please…",
+      "fp": "728e689be40814e3e9720046879e5fa4"
+     },
+     {
+      "kind": "text",
+      "role": "assistant",
+      "name": "",
+      "body": "Summary of the work so far.",
+      "fp": "4b3f3c5b329f0d02f0812f8b3ffc28a8"
+     },
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "body": "Go on.",
+      "fp": "dc3c6b167bc7ec4d772b7950717777e6"
+     }
+    ],
+    "static_set": "8a5c684ad7f00ec3888fc336f00e6121",
+    "static_digest": "c179e4feae53a20e009dc71fe5e4257c",
+    "chain": [
+     "97e3a839e1d056c51be0c6b50af91028",
+     "dde82c46e8510c84f356d85fe2932bbf",
+     "288f985baaebe5e7fd6654b2f3a45f12",
+     "1b89d6971848613944d462a8b7edad8b"
+    ],
+    "markers": [
+     {
+      "part": "static",
+      "block": 1,
+      "ttl_seconds": 0
+     },
+     {
+      "part": "static",
+      "block": 3,
+      "ttl_seconds": 3600
+     }
+    ],
+    "settings": "{\"output_config\":{\"effort\":\"medium\"},\"thinking\":{\"type\":\"adaptive\"}}",
+    "settings_digest": "8717f947905ed571eb7f920c0cf9c852"
+   }
+  },
+  {
+   "name": "anthropic_script_filter_sent",
+   "note": "What a script filter that returned the messages made of anthropic_append: the system prompt merged into one text, tool blocks and markers gone. Static part and messages differ from what was received; the settings do not. The merged text starts with the billing header but is not client_meta.",
+   "format": "anthropic",
+   "body": "{\"model\": \"claude-sonnet-4-5\", \"max_tokens\": 1024, \"system\": \"x-anthropic-billing-header: cc_version=1; cch=ab12;\\n\\nYou are a coding agent.\", \"tools\": [{\"name\": \"Read\", \"description\": \"Reads a file.\", \"input_schema\": {\"type\": \"object\", \"required\": [\"path\"], \"properties\": {\"path\": {\"type\": \"string\"}, \"limit\": {\"type\": \"integer\", \"maximum\": 2000}}}}, {\"name\": \"mcp__jira__get_issue\", \"description\": \"Gets an issue <key> & fields.\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"key\": {\"type\": \"string\"}}}, \"cache_control\": {\"type\": \"ephemeral\"}}], \"messages\": [{\"role\": \"user\", \"content\": \"Read main.go, please…\"}, {\"role\": \"assistant\", \"content\": \"\"}, {\"role\": \"user\", \"content\": \"\"}], \"thinking\": {\"type\": \"adaptive\"}, \"output_config\": {\"effort\": \"medium\"}}",
+   "received": "anthropic_append",
+   "want": {
+    "static": [
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "Read",
+      "body": "{\"description\":\"Reads a file.\",\"input_schema\":{\"properties\":{\"limit\":{\"maximum\":2000,\"type\":\"integer\"},\"path\":{\"type\":\"string\"}},\"required\":[\"path\"],\"type\":\"object\"},\"name\":\"Read\"}",
+      "fp": "77c734ababaf578480932fe131f17b43"
+     },
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "mcp__jira__get_issue",
+      "body": "{\"description\":\"Gets an issue <key> & fields.\",\"input_schema\":{\"properties\":{\"key\":{\"type\":\"string\"}},\"type\":\"object\"},\"name\":\"mcp__jira__get_issue\"}",
+      "fp": "ee1fde0bd5ff24370de3172ee3e1694a"
+     },
+     {
+      "kind": "text",
+      "role": "system",
+      "name": "",
+      "body": "x-anthropic-billing-header: cc_version=1; cch=ab12;\n\nYou are a coding agent.",
+      "fp": "5955c3ed6aad91715ce4ecd1bab23981"
+     }
+    ],
+    "messages": [
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "body": "Read main.go, please…",
+      "fp": "728e689be40814e3e9720046879e5fa4"
+     }
+    ],
+    "static_set": "2ccc79452afafd3ac3e60fadbb14fd09",
+    "static_digest": "0bd8558470ed687e6bad86ca69bd011c",
+    "chain": [
+     "cc58fdc24fb74c4b1e062ee083f51446"
+    ],
+    "markers": [
+     {
+      "part": "static",
+      "block": 1,
+      "ttl_seconds": 0
+     }
+    ],
+    "settings": "{\"output_config\":{\"effort\":\"medium\"},\"thinking\":{\"type\":\"adaptive\"}}",
+    "settings_digest": "8717f947905ed571eb7f920c0cf9c852",
+    "received": {
+     "static_digest": "c179e4feae53a20e009dc71fe5e4257c",
+     "chain_hash": "62de65fdf3bc668690a746e498cb3bb2",
+     "settings_digest": null,
+     "prompt_cache_key": null
+    }
+   }
+  },
+  {
+   "name": "anthropic_misc",
+   "note": "Automatic marker, image, results without or with mixed content, reasoning variants, server tools, a later system message.",
+   "format": "anthropic",
+   "body": "{\"model\": \"m\", \"max_tokens\": 1, \"cache_control\": {\"type\": \"ephemeral\", \"ttl\": \"1h\"}, \"system\": \"Plain system.\", \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"image\", \"source\": {\"type\": \"base64\", \"media_type\": \"image/png\", \"data\": \"AAAA\"}, \"cache_control\": {\"type\": \"ephemeral\"}}, {\"type\": \"tool_result\", \"tool_use_id\": \"t\", \"content\": [{\"type\": \"text\", \"text\": \"a\"}, {\"type\": \"image\", \"source\": {\"type\": \"url\", \"url\": \"https://example.com/a.png\"}}]}, {\"type\": \"tool_result\", \"tool_use_id\": \"t2\"}]}, {\"role\": \"system\", \"content\": \"Mid-conversation instruction.\", \"output_config\": {\"effort\": \"low\"}}, {\"role\": \"assistant\", \"content\": [{\"type\": \"redacted_thinking\", \"data\": \"ZGF0YQ==\"}, {\"type\": \"thinking\", \"thinking\": \"plain, unsigned\"}, {\"type\": \"server_tool_use\", \"id\": \"s\", \"name\": \"web_search\", \"input\": {\"query\": \"q\"}}, {\"type\": \"web_search_tool_result\", \"tool_use_id\": \"s\", \"content\": [{\"type\": \"web_search_result\", \"url\": \"https://example.com\", \"title\": \"T\"}]}]}]}",
+   "want": {
+    "static": [
+     {
+      "kind": "text",
+      "role": "system",
+      "name": "",
+      "body": "Plain system.",
+      "fp": "5055d69ad23ed478b10748fac1b42588"
+     }
+    ],
+    "messages": [
+     {
+      "kind": "other",
+      "role": "user",
+      "name": "image",
+      "body": "{\"source\":{\"data\":\"AAAA\",\"media_type\":\"image/png\",\"type\":\"base64\"},\"type\":\"image\"}",
+      "fp": "ab438b82caee8e008b54a940969f0dcc"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "",
+      "body": "[{\"text\":\"a\",\"type\":\"text\"},{\"source\":{\"type\":\"url\",\"url\":\"https://example.com/a.png\"},\"type\":\"image\"}]",
+      "fp": "d7246a4e44c50c735c4430c6cdc02f0d"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "",
+      "body": "",
+      "fp": "6affd3c4eff5524de3fe8703adde3006"
+     },
+     {
+      "kind": "text",
+      "role": "system",
+      "name": "",
+      "body": "Mid-conversation instruction.",
+      "fp": "03258499504d7fbabf44f5a9568258e9"
+     },
+     {
+      "kind": "reasoning",
+      "role": "assistant",
+      "name": "",
+      "body": "ZGF0YQ==",
+      "fp": "5eaf9d4ff93be5e88c1d286885d2ba9e"
+     },
+     {
+      "kind": "reasoning",
+      "role": "assistant",
+      "name": "",
+      "body": "{\"thinking\":\"plain, unsigned\"}",
+      "fp": "23437673cb18fd31ee0596cb37181b87"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "web_search",
+      "body": "{\"query\":\"q\"}",
+      "fp": "2c426acfd6e0151f2177465475007ab9"
+     },
+     {
+      "kind": "tool_result",
+      "role": "assistant",
+      "name": "",
+      "body": "[{\"title\":\"T\",\"type\":\"web_search_result\",\"url\":\"https://example.com\"}]",
+      "fp": "8fe34c531c53e364438894444339df85"
+     }
+    ],
+    "static_set": "91e93f87a4a37c7df32ae821c91cdb65",
+    "static_digest": "92cb904c8050ed8426d18b5bdb58ad81",
+    "chain": [
+     "e8b012e6bd67f305d8adcf3ea822502a",
+     "bc59099b4cb9cb6f0495010bde1e9923",
+     "682b8b338384454feaa9d4627ea708cb",
+     "4742fd928562918a2514239bc25cd14f",
+     "7fce384b599391f6efcb5343f498a7fa",
+     "04e5685844b2522ee7df45404da4575f",
+     "b494abe9dee9ebb60c5b244c87fefa69",
+     "54e33536f3e63cafaa183d33e520f6b5"
+    ],
+    "markers": [
+     {
+      "part": "request",
+      "block": 0,
+      "ttl_seconds": 3600
+     },
+     {
+      "part": "messages",
+      "block": 0,
+      "ttl_seconds": 0
+     }
+    ],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
+   "name": "anthropic_json_edges",
+   "note": "Escapes, a surrogate pair and a lone one, repeated keys, numbers as written, empty containers.",
+   "format": "anthropic",
+   "body": "{\"model\":\"m\",\"max_tokens\":1,\"tools\":[{\"name\":\"t\",\"input_schema\":{\"b\":1.0,\"a\":-0,\"é\":2E+3,\"\\u007a\":\"\\u2028\\u003c\\/\\u0001\\ud83d\\ude00\\ud800\",\"a\":[ ],\"n\":null,\"f\":false,\"o\":{ }}}],\"messages\":[{\"role\":\"user\",\"content\":\"tab\\tquote\\\"back\\\\slash\\u0000end\"}]}",
+   "want": {
+    "static": [
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "t",
+      "body": "{\"input_schema\":{\"a\":[],\"b\":1.0,\"f\":false,\"n\":null,\"o\":{},\"z\":\" </\\u0001😀�\",\"é\":2E+3},\"name\":\"t\"}",
+      "fp": "7d31d19772be1a5762b050c06ccf01c7"
+     }
+    ],
+    "messages": [
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "body": "tab\tquote\"back\\slash\u0000end",
+      "fp": "efff84ba12f8184c0486918078e3f653"
+     }
+    ],
+    "static_set": "425c6eba7f3e381137cccd40e3e52bca",
+    "static_digest": "d38e5fa3b75d49b4693b95370bfabbc9",
+    "chain": [
+     "fc145a5984a88b3d6710fec2b75c2299"
+    ],
+    "markers": [],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
+   "name": "chat_first",
+   "note": "System and developer messages at the front are static.",
+   "format": "openai",
+   "body": "{\"model\": \"gpt-4.1\", \"messages\": [{\"role\": \"system\", \"content\": \"You are a coding agent.\"}, {\"role\": \"developer\", \"content\": [{\"type\": \"text\", \"text\": \"Be brief.\"}]}, {\"role\": \"user\", \"content\": \"List files.\"}], \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"bash\", \"description\": \"D\", \"parameters\": {\"type\": \"object\", \"properties\": {}}}}, {\"type\": \"custom\", \"custom\": {\"name\": \"patch\"}}], \"parallel_tool_calls\": true, \"reasoning_effort\": \"low\", \"prompt_cache_key\": \"session-é\"}",
+   "want": {
+    "static": [
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "bash",
+      "body": "{\"function\":{\"description\":\"D\",\"name\":\"bash\",\"parameters\":{\"properties\":{},\"type\":\"object\"}},\"type\":\"function\"}",
+      "fp": "d8b76325c9958add18e5bf54e0d14017"
+     },
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "patch",
+      "body": "{\"custom\":{\"name\":\"patch\"},\"type\":\"custom\"}",
+      "fp": "553cc640abe80a1004d5e684fb808a0c"
+     },
+     {
+      "kind": "text",
+      "role": "system",
+      "name": "",
+      "body": "You are a coding agent.",
+      "fp": "699e12c24cd0302e8ea5cdbd227af8aa"
+     },
+     {
+      "kind": "text",
+      "role": "developer",
+      "name": "",
+      "body": "Be brief.",
+      "fp": "0ad29e0cac9c77fe507dff153f2d8757"
+     }
+    ],
+    "messages": [
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "body": "List files.",
+      "fp": "d62e06fa11665e9b3def38509625b145"
+     }
+    ],
+    "static_set": "cd5996e4dd506fd9cf04d4caa12970ed",
+    "static_digest": "9165ee3768602bc3a96586b9b053435c",
+    "chain": [
+     "432fe52caae539119b569538b0ed9619"
+    ],
+    "markers": [],
+    "settings": "{\"parallel_tool_calls\":true,\"reasoning_effort\":\"low\"}",
+    "settings_digest": "670ec73004f7f769809709a1bcdaf771",
+    "prompt_cache_key_digest": "9a0e5f6102fe231e454ac583f9b5c1b4"
+   }
+  },
+  {
+   "name": "chat_append",
+   "note": "Appends to chat_first; arguments stay the string sent; a later system message is a message block; legacy functions.",
+   "format": "openai",
+   "body": "{\"model\": \"gpt-4.1\", \"messages\": [{\"role\": \"system\", \"content\": \"You are a coding agent.\"}, {\"role\": \"developer\", \"content\": \"Be brief.\"}, {\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"List files.\"}]}, {\"role\": \"assistant\", \"content\": null, \"reasoning_content\": \"Think.\", \"tool_calls\": [{\"id\": \"call_1\", \"type\": \"function\", \"function\": {\"name\": \"bash\", \"arguments\": \"{\\\"cmd\\\": \\\"ls\\\"}\"}}, {\"id\": \"call_2\", \"type\": \"custom\", \"custom\": {\"name\": \"patch\", \"input\": \"*** x\"}}]}, {\"role\": \"tool\", \"tool_call_id\": \"call_1\", \"content\": \"a\\nb\"}, {\"role\": \"tool\", \"tool_call_id\": \"call_2\", \"content\": [{\"type\": \"text\", \"text\": \"ok\"}]}, {\"role\": \"system\", \"content\": \"Late note.\"}, {\"role\": \"assistant\", \"content\": \"\", \"function_call\": {\"name\": \"old\", \"arguments\": \"{}\"}}, {\"role\": \"function\", \"name\": \"old\", \"content\": \"1\"}], \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"bash\", \"description\": \"D\", \"parameters\": {\"type\": \"object\", \"properties\": {}}}}, {\"type\": \"custom\", \"custom\": {\"name\": \"patch\"}}], \"functions\": [{\"name\": \"old\", \"parameters\": {}}], \"parallel_tool_calls\": true, \"reasoning_effort\": \"low\", \"prompt_cache_key\": \"session-é\"}",
+   "want": {
+    "static": [
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "bash",
+      "body": "{\"function\":{\"description\":\"D\",\"name\":\"bash\",\"parameters\":{\"properties\":{},\"type\":\"object\"}},\"type\":\"function\"}",
+      "fp": "d8b76325c9958add18e5bf54e0d14017"
+     },
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "patch",
+      "body": "{\"custom\":{\"name\":\"patch\"},\"type\":\"custom\"}",
+      "fp": "553cc640abe80a1004d5e684fb808a0c"
+     },
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "old",
+      "body": "{\"name\":\"old\",\"parameters\":{}}",
+      "fp": "c7007c88f25c7838e73ead266ee8a4b4"
+     },
+     {
+      "kind": "text",
+      "role": "system",
+      "name": "",
+      "body": "You are a coding agent.",
+      "fp": "699e12c24cd0302e8ea5cdbd227af8aa"
+     },
+     {
+      "kind": "text",
+      "role": "developer",
+      "name": "",
+      "body": "Be brief.",
+      "fp": "0ad29e0cac9c77fe507dff153f2d8757"
+     }
+    ],
+    "messages": [
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "body": "List files.",
+      "fp": "d62e06fa11665e9b3def38509625b145"
+     },
+     {
+      "kind": "reasoning",
+      "role": "assistant",
+      "name": "",
+      "body": "Think.",
+      "fp": "502a84aceee2cb4bd8fa4b73b6479ff6"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "bash",
+      "body": "{\"cmd\": \"ls\"}",
+      "fp": "898442de59756f9e1bebba5a56715096"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "patch",
+      "body": "*** x",
+      "fp": "562c369340344bfa9e61629da34e706b"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "",
+      "body": "a\nb",
+      "fp": "475f17eaa01bdf1c515ebd8fc7462e9c"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "",
+      "body": "ok",
+      "fp": "f052071e1dd79af83c6fa6680637dc22"
+     },
+     {
+      "kind": "text",
+      "role": "system",
+      "name": "",
+      "body": "Late note.",
+      "fp": "4827e8da5f36fbf2e2cfcb9ebde67d15"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "old",
+      "body": "{}",
+      "fp": "bf00f95891ea0d7438bf2a21b43f5044"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "",
+      "body": "1",
+      "fp": "d2d940d51dddaeaa29e20cf3fc0c301d"
+     }
+    ],
+    "static_set": "d2bb93adeee7b80cf9c126285188c40c",
+    "static_digest": "31aac191c647b10b9b551cb00ea138ba",
+    "chain": [
+     "432fe52caae539119b569538b0ed9619",
+     "5d2cccaf85744e31a7b2eb76c0617d23",
+     "a48d0743533e137c99daf53ac14bdcbc",
+     "efbdd45105617ff76817c8b9d826091a",
+     "6a99d05592b2c965f417bdc86fab5e80",
+     "bb57250f682055df57b86e2e70ad1c3c",
+     "bcbe2490fe8c4ef95224d1c9fcff6a66",
+     "7b0168946145044d6d8253beec4695ee",
+     "139f51ac747e230cb92a293ddacb3ee4"
+    ],
+    "markers": [],
+    "settings": "{\"parallel_tool_calls\":true,\"reasoning_effort\":\"low\"}",
+    "settings_digest": "670ec73004f7f769809709a1bcdaf771",
+    "prompt_cache_key_digest": "9a0e5f6102fe231e454ac583f9b5c1b4"
+   }
+  },
+  {
+   "name": "responses_first",
+   "note": "Codex: tools in an additional_tools item, a namespace, an OpenAI marker.",
+   "format": "openai_responses",
+   "body": "{\"model\": \"gpt-5.6\", \"stream\": true, \"prompt_cache_key\": \"abc\", \"reasoning\": {\"effort\": \"medium\"}, \"text\": {\"verbosity\": \"low\"}, \"tool_choice\": \"auto\", \"parallel_tool_calls\": false, \"input\": [{\"type\": \"additional_tools\", \"role\": \"developer\", \"id\": \"at_1\", \"tools\": [{\"type\": \"custom\", \"name\": \"exec\", \"format\": {\"type\": \"text\"}}, {\"type\": \"namespace\", \"name\": \"mcp__jira\", \"description\": \"Jira tools\", \"tools\": [{\"type\": \"function\", \"name\": \"get_issue\", \"parameters\": {}}, {\"type\": \"function\", \"name\": \"search\", \"parameters\": {}}]}]}, {\"type\": \"message\", \"role\": \"developer\", \"id\": \"m0\", \"content\": [{\"type\": \"input_text\", \"text\": \"You are Codex.\", \"prompt_cache_breakpoint\": {\"mode\": \"explicit\", \"ttl\": \"12h\"}}]}, {\"type\": \"message\", \"role\": \"user\", \"content\": [{\"type\": \"input_text\", \"text\": \"Fix it.\"}]}]}",
+   "want": {
+    "static": [
+     {
+      "kind": "tool_def",
+      "role": "developer",
+      "name": "exec",
+      "body": "{\"format\":{\"type\":\"text\"},\"name\":\"exec\",\"type\":\"custom\"}",
+      "fp": "33f771c543b8ee3d284b1f9ddbae9887"
+     },
+     {
+      "kind": "tool_def",
+      "role": "developer",
+      "name": "mcp__jira",
+      "body": "{\"description\":\"Jira tools\",\"name\":\"mcp__jira\",\"type\":\"namespace\"}",
+      "fp": "863266a7e7c1639e305b35c25f50be77"
+     },
+     {
+      "kind": "tool_def",
+      "role": "developer",
+      "name": "mcp__jira/get_issue",
+      "body": "{\"name\":\"get_issue\",\"parameters\":{},\"type\":\"function\"}",
+      "fp": "d2591588cde97e912d290b43325c8eec"
+     },
+     {
+      "kind": "tool_def",
+      "role": "developer",
+      "name": "mcp__jira/search",
+      "body": "{\"name\":\"search\",\"parameters\":{},\"type\":\"function\"}",
+      "fp": "3d887a33d842d42ee7b4fa70f6515e5d"
+     },
+     {
+      "kind": "text",
+      "role": "developer",
+      "name": "",
+      "body": "You are Codex.",
+      "fp": "6fec3aa75edec11a8fd3565c18475594"
+     }
+    ],
+    "messages": [
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "body": "Fix it.",
+      "fp": "1e08ada76966a07dfb62eb0b0efe1ba9"
+     }
+    ],
+    "static_set": "3e475c6b5174083ccdfdf7ea0063de43",
+    "static_digest": "875786edd13acf30ca62ee5a7d304bdc",
+    "chain": [
+     "6a3feab973afcfbfaac95b389ce5ef7d"
+    ],
+    "markers": [
+     {
+      "part": "static",
+      "block": 4,
+      "ttl_seconds": 43200
+     }
+    ],
+    "settings": "{\"parallel_tool_calls\":false,\"reasoning\":{\"effort\":\"medium\"},\"text\":{\"verbosity\":\"low\"},\"tool_choice\":\"auto\"}",
+    "settings_digest": "f5d8efe50913e33a5bbb538abbdef1ce",
+    "prompt_cache_key_digest": "2d5a53334aef667816cbfa7132ea9bd9"
+   }
+  },
+  {
+   "name": "responses_append",
+   "note": "Appends to responses_first: every item type a harness was seen to send, tool search, tools added later.",
+   "format": "openai_responses",
+   "body": "{\"model\": \"gpt-5.6\", \"stream\": true, \"prompt_cache_key\": \"abc\", \"reasoning\": {\"effort\": \"medium\"}, \"text\": {\"verbosity\": \"low\"}, \"tool_choice\": \"auto\", \"parallel_tool_calls\": false, \"input\": [{\"type\": \"additional_tools\", \"role\": \"developer\", \"id\": \"at_1\", \"tools\": [{\"type\": \"custom\", \"name\": \"exec\", \"format\": {\"type\": \"text\"}}, {\"type\": \"namespace\", \"name\": \"mcp__jira\", \"description\": \"Jira tools\", \"tools\": [{\"type\": \"function\", \"name\": \"get_issue\", \"parameters\": {}}, {\"type\": \"function\", \"name\": \"search\", \"parameters\": {}}]}]}, {\"type\": \"message\", \"role\": \"developer\", \"id\": \"m0\", \"content\": [{\"type\": \"input_text\", \"text\": \"You are Codex.\", \"prompt_cache_breakpoint\": {\"mode\": \"explicit\", \"ttl\": \"12h\"}}]}, {\"type\": \"message\", \"role\": \"user\", \"content\": [{\"type\": \"input_text\", \"text\": \"Fix it.\"}]}, {\"type\": \"reasoning\", \"id\": \"rs_1\", \"summary\": [], \"encrypted_content\": \"ZW5j\"}, {\"type\": \"message\", \"role\": \"assistant\", \"id\": \"m1\", \"phase\": \"commentary\", \"status\": \"completed\", \"content\": [{\"type\": \"output_text\", \"text\": \"Looking.\", \"annotations\": []}]}, {\"type\": \"custom_tool_call\", \"id\": \"c1\", \"call_id\": \"x1\", \"name\": \"exec\", \"input\": \"ls -la\", \"status\": \"completed\"}, {\"type\": \"custom_tool_call_output\", \"call_id\": \"x1\", \"output\": [{\"type\": \"input_text\", \"text\": \"main.go\"}]}, {\"type\": \"function_call\", \"call_id\": \"x2\", \"namespace\": \"mcp__jira\", \"name\": \"get_issue\", \"arguments\": \"{\\\"key\\\":\\\"AB-1\\\"}\"}, {\"type\": \"function_call_output\", \"call_id\": \"x2\", \"output\": \"found\"}, {\"type\": \"tool_search_call\", \"call_id\": \"x3\", \"execution\": \"client\", \"arguments\": {\"query\": \"wait\", \"limit\": 2}}, {\"type\": \"tool_search_output\", \"call_id\": \"x3\", \"execution\": \"client\", \"tools\": [{\"type\": \"function\", \"name\": \"wait\", \"defer_loading\": true}]}, {\"type\": \"additional_tools\", \"role\": \"developer\", \"tools\": [{\"type\": \"function\", \"name\": \"late\"}]}, {\"type\": \"compaction\", \"id\": \"cmp\", \"encrypted_content\": \"Y21w\"}, {\"type\": \"reasoning\", \"id\": \"rs_2\", \"summary\": [{\"type\": \"summary_text\", \"text\": \"S\"}]}]}",
+   "want": {
+    "static": [
+     {
+      "kind": "tool_def",
+      "role": "developer",
+      "name": "exec",
+      "body": "{\"format\":{\"type\":\"text\"},\"name\":\"exec\",\"type\":\"custom\"}",
+      "fp": "33f771c543b8ee3d284b1f9ddbae9887"
+     },
+     {
+      "kind": "tool_def",
+      "role": "developer",
+      "name": "mcp__jira",
+      "body": "{\"description\":\"Jira tools\",\"name\":\"mcp__jira\",\"type\":\"namespace\"}",
+      "fp": "863266a7e7c1639e305b35c25f50be77"
+     },
+     {
+      "kind": "tool_def",
+      "role": "developer",
+      "name": "mcp__jira/get_issue",
+      "body": "{\"name\":\"get_issue\",\"parameters\":{},\"type\":\"function\"}",
+      "fp": "d2591588cde97e912d290b43325c8eec"
+     },
+     {
+      "kind": "tool_def",
+      "role": "developer",
+      "name": "mcp__jira/search",
+      "body": "{\"name\":\"search\",\"parameters\":{},\"type\":\"function\"}",
+      "fp": "3d887a33d842d42ee7b4fa70f6515e5d"
+     },
+     {
+      "kind": "text",
+      "role": "developer",
+      "name": "",
+      "body": "You are Codex.",
+      "fp": "6fec3aa75edec11a8fd3565c18475594"
+     }
+    ],
+    "messages": [
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "body": "Fix it.",
+      "fp": "1e08ada76966a07dfb62eb0b0efe1ba9"
+     },
+     {
+      "kind": "reasoning",
+      "role": "assistant",
+      "name": "",
+      "body": "ZW5j",
+      "fp": "0236837093bea261fee5c2d007148c0d"
+     },
+     {
+      "kind": "text",
+      "role": "assistant",
+      "name": "",
+      "body": "Looking.",
+      "fp": "e493a95408f511587731068e3a69ca98"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "exec",
+      "body": "ls -la",
+      "fp": "ff98aad2c79ada1dc5270b6508bd394e"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "",
+      "body": "main.go",
+      "fp": "03b5e0446d67c01014bca19194e179a6"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "mcp__jira/get_issue",
+      "body": "{\"key\":\"AB-1\"}",
+      "fp": "7d0e46ad2b20adcb0eefc2ee631c0437"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "",
+      "body": "found",
+      "fp": "4ac9f9a9e8780322db78b131987a7d4d"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "tool_search",
+      "body": "{\"limit\":2,\"query\":\"wait\"}",
+      "fp": "3f8cc91ce97e4bb4db068f3df5fdf7cf"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "",
+      "body": "[{\"defer_loading\":true,\"name\":\"wait\",\"type\":\"function\"}]",
+      "fp": "58c48d0e5ec3c1cb17a9a76e076614d5"
+     },
+     {
+      "kind": "tool_def",
+      "role": "developer",
+      "name": "late",
+      "body": "{\"name\":\"late\",\"type\":\"function\"}",
+      "fp": "c9c1dec52aeeb89f4321f44a7ffb2c16"
+     },
+     {
+      "kind": "other",
+      "role": "assistant",
+      "name": "compaction",
+      "body": "{\"encrypted_content\":\"Y21w\",\"type\":\"compaction\"}",
+      "fp": "a819bf0581850939e151e5cbade4c55e"
+     },
+     {
+      "kind": "reasoning",
+      "role": "assistant",
+      "name": "",
+      "body": "{\"summary\":[{\"text\":\"S\",\"type\":\"summary_text\"}]}",
+      "fp": "279e62ae9f3c8841172deda1f18bc2bc"
+     }
+    ],
+    "static_set": "3e475c6b5174083ccdfdf7ea0063de43",
+    "static_digest": "875786edd13acf30ca62ee5a7d304bdc",
+    "chain": [
+     "6a3feab973afcfbfaac95b389ce5ef7d",
+     "2b135aab1dd4ddc2e10a1cd76b690472",
+     "128dbe63aa1174c160a887989b0b248c",
+     "3b2c50a045ca5f9c0bb9ccb2f2712529",
+     "e8b58ec1b72003b687c82c50cb5f0d76",
+     "2c19c257e7560dd0f00158bc9f5718ab",
+     "7861f163a15659e289646e42b6d1289c",
+     "577c0c5732e04d16b4a74b40f7d1c41e",
+     "6d67a151936fdec580083646700e2aa5",
+     "b26e47e06207c2b56101ed6ab6e9a674",
+     "6362644d97bd3dedbab4aa9dd8c6401a",
+     "ab89c00463da330ab44dc965be509b82"
+    ],
+    "markers": [
+     {
+      "part": "static",
+      "block": 4,
+      "ttl_seconds": 43200
+     }
+    ],
+    "settings": "{\"parallel_tool_calls\":false,\"reasoning\":{\"effort\":\"medium\"},\"text\":{\"verbosity\":\"low\"},\"tool_choice\":\"auto\"}",
+    "settings_digest": "f5d8efe50913e33a5bbb538abbdef1ce",
+    "prompt_cache_key_digest": "2d5a53334aef667816cbfa7132ea9bd9"
+   }
+  },
+  {
+   "name": "responses_plain",
+   "note": "Instructions and a string input; a built-in tool is named by its type; no prompt_cache_key.",
+   "format": "openai_responses",
+   "body": "{\"model\": \"gpt-5.6\", \"instructions\": \"Be brief.\", \"input\": \"Hello\", \"tools\": [{\"type\": \"web_search\"}]}",
+   "want": {
+    "static": [
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "web_search",
+      "body": "{\"type\":\"web_search\"}",
+      "fp": "3073a5f768d49eac9c49fd4d88fe0e93"
+     },
+     {
+      "kind": "text",
+      "role": "system",
+      "name": "",
+      "body": "Be brief.",
+      "fp": "abfc8980d6c79cb8ab5dce88344f7511"
+     }
+    ],
+    "messages": [
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "body": "Hello",
+      "fp": "d792f4bad2cc9713a64fc406214daf2c"
+     }
+    ],
+    "static_set": "4d731425dda74fa3bc27ca9f3541a946",
+    "static_digest": "f002b157c0beb3421f5ca1e1b146e362",
+    "chain": [
+     "dbf4cb0ac74b3db793e20cd1bf08084c"
+    ],
+    "markers": [],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
+   "name": "google_first",
+   "note": "One block per function declaration; another tool is named by its member.",
+   "format": "google_ai",
+   "body": "{\"systemInstruction\": {\"parts\": [{\"text\": \"You are a coding agent.\"}]}, \"contents\": [{\"role\": \"user\", \"parts\": [{\"text\": \"Read a.txt\"}]}], \"tools\": [{\"functionDeclarations\": [{\"name\": \"read_file\", \"description\": \"Reads\", \"parameters\": {\"type\": \"OBJECT\", \"properties\": {\"path\": {\"type\": \"STRING\"}}}}]}, {\"googleSearch\": {}}], \"toolConfig\": {\"functionCallingConfig\": {\"mode\": \"AUTO\"}}, \"generationConfig\": {\"temperature\": 0, \"thinkingConfig\": {\"thinkingLevel\": \"low\"}}}",
+   "want": {
+    "static": [
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "read_file",
+      "body": "{\"description\":\"Reads\",\"name\":\"read_file\",\"parameters\":{\"properties\":{\"path\":{\"type\":\"STRING\"}},\"type\":\"OBJECT\"}}",
+      "fp": "f49268e09082db60cc7edf6ebc5cb799"
+     },
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "googleSearch",
+      "body": "{}",
+      "fp": "3ac674b6024bc299a0c684760fbe6c5d"
+     },
+     {
+      "kind": "text",
+      "role": "system",
+      "name": "",
+      "body": "You are a coding agent.",
+      "fp": "699e12c24cd0302e8ea5cdbd227af8aa"
+     }
+    ],
+    "messages": [
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "body": "Read a.txt",
+      "fp": "eb3505d61589c7cad274a639351dcbe5"
+     }
+    ],
+    "static_set": "e42aa0e76faec0e6dd13fcce937956a8",
+    "static_digest": "e3a2f4f7884959d07b5b2d7cc90caecf",
+    "chain": [
+     "f7338ac63bcb789eb2b550af95dfddc7"
+    ],
+    "markers": [],
+    "settings": "{\"generationConfig.thinkingConfig\":{\"thinkingLevel\":\"low\"},\"toolConfig\":{\"functionCallingConfig\":{\"mode\":\"AUTO\"}}}",
+    "settings_digest": "3a15e305cdf73ea6711c1488c0c1c3d1"
+   }
+  },
+  {
+   "name": "google_append",
+   "note": "Appends to google_first, with snake_case members and lone objects for lists; without toolConfig the settings differ.",
+   "format": "google_ai",
+   "body": "{\"system_instruction\": {\"parts\": {\"text\": \"You are a coding agent.\"}}, \"contents\": [{\"parts\": [{\"text\": \"Read a.txt\"}]}, {\"role\": \"model\", \"parts\": [{\"text\": \"Hm.\", \"thought\": true}, {\"functionCall\": {\"id\": \"f1\", \"name\": \"read_file\", \"args\": {\"path\": \"a.txt\"}}, \"thoughtSignature\": \"c2ln\"}]}, {\"role\": \"user\", \"parts\": [{\"functionResponse\": {\"id\": \"f1\", \"name\": \"read_file\", \"response\": {\"output\": \"A\"}}}, {\"inlineData\": {\"mimeType\": \"image/png\", \"data\": \"AAAA\"}}]}], \"tools\": {\"function_declarations\": [{\"name\": \"read_file\", \"description\": \"Reads\", \"parameters\": {\"type\": \"OBJECT\", \"properties\": {\"path\": {\"type\": \"STRING\"}}}}], \"googleSearch\": {}}, \"generationConfig\": {\"thinkingConfig\": {\"thinkingLevel\": \"low\"}}}",
+   "want": {
+    "static": [
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "read_file",
+      "body": "{\"description\":\"Reads\",\"name\":\"read_file\",\"parameters\":{\"properties\":{\"path\":{\"type\":\"STRING\"}},\"type\":\"OBJECT\"}}",
+      "fp": "f49268e09082db60cc7edf6ebc5cb799"
+     },
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "googleSearch",
+      "body": "{}",
+      "fp": "3ac674b6024bc299a0c684760fbe6c5d"
+     },
+     {
+      "kind": "text",
+      "role": "system",
+      "name": "",
+      "body": "You are a coding agent.",
+      "fp": "699e12c24cd0302e8ea5cdbd227af8aa"
+     }
+    ],
+    "messages": [
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "body": "Read a.txt",
+      "fp": "eb3505d61589c7cad274a639351dcbe5"
+     },
+     {
+      "kind": "reasoning",
+      "role": "assistant",
+      "name": "",
+      "body": "Hm.",
+      "fp": "c418a214961a887e7c5fd2724ba530d0"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "read_file",
+      "body": "{\"path\":\"a.txt\"}",
+      "fp": "9edadd50b9b4a1ee114023f3be2c21eb"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "read_file",
+      "body": "{\"output\":\"A\"}",
+      "fp": "dbe38df883505668f895d36ce133fd52"
+     },
+     {
+      "kind": "other",
+      "role": "user",
+      "name": "inlineData",
+      "body": "{\"inlineData\":{\"data\":\"AAAA\",\"mimeType\":\"image/png\"}}",
+      "fp": "242dc41a0d25df7d3699644a7af7f605"
+     }
+    ],
+    "static_set": "e42aa0e76faec0e6dd13fcce937956a8",
+    "static_digest": "e3a2f4f7884959d07b5b2d7cc90caecf",
+    "chain": [
+     "f7338ac63bcb789eb2b550af95dfddc7",
+     "9b8ef4b724ca32eddbbd363fe8c5b77a",
+     "ba29b3cfe2bee21d142df8ffce5c1c7a",
+     "e3e437dbfa7e127d184535fdfffc8102",
+     "4ec5ff944ab8cdfba1c0988d204744b8"
+    ],
+    "markers": [],
+    "settings": "{\"generationConfig.thinkingConfig\":{\"thinkingLevel\":\"low\"}}",
+    "settings_digest": "603ed4e0badbb3d0875abbd045601b02"
+   }
+  },
+  {
+   "name": "chat_key_dropped_sent",
+   "note": "chat_append after a gateway that dropped prompt_cache_key and changed nothing else: only the received key is set.",
+   "format": "openai",
+   "received": "chat_append",
+   "body": "{\"model\": \"gpt-4.1\", \"messages\": [{\"role\": \"system\", \"content\": \"You are a coding agent.\"}, {\"role\": \"developer\", \"content\": \"Be brief.\"}, {\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"List files.\"}]}, {\"role\": \"assistant\", \"content\": null, \"reasoning_content\": \"Think.\", \"tool_calls\": [{\"id\": \"call_1\", \"type\": \"function\", \"function\": {\"name\": \"bash\", \"arguments\": \"{\\\"cmd\\\": \\\"ls\\\"}\"}}, {\"id\": \"call_2\", \"type\": \"custom\", \"custom\": {\"name\": \"patch\", \"input\": \"*** x\"}}]}, {\"role\": \"tool\", \"tool_call_id\": \"call_1\", \"content\": \"a\\nb\"}, {\"role\": \"tool\", \"tool_call_id\": \"call_2\", \"content\": [{\"type\": \"text\", \"text\": \"ok\"}]}, {\"role\": \"system\", \"content\": \"Late note.\"}, {\"role\": \"assistant\", \"content\": \"\", \"function_call\": {\"name\": \"old\", \"arguments\": \"{}\"}}, {\"role\": \"function\", \"name\": \"old\", \"content\": \"1\"}], \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"bash\", \"description\": \"D\", \"parameters\": {\"type\": \"object\", \"properties\": {}}}}, {\"type\": \"custom\", \"custom\": {\"name\": \"patch\"}}], \"functions\": [{\"name\": \"old\", \"parameters\": {}}], \"parallel_tool_calls\": true, \"reasoning_effort\": \"low\"}",
+   "want": {
+    "static": [
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "bash",
+      "body": "{\"function\":{\"description\":\"D\",\"name\":\"bash\",\"parameters\":{\"properties\":{},\"type\":\"object\"}},\"type\":\"function\"}",
+      "fp": "d8b76325c9958add18e5bf54e0d14017"
+     },
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "patch",
+      "body": "{\"custom\":{\"name\":\"patch\"},\"type\":\"custom\"}",
+      "fp": "553cc640abe80a1004d5e684fb808a0c"
+     },
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "old",
+      "body": "{\"name\":\"old\",\"parameters\":{}}",
+      "fp": "c7007c88f25c7838e73ead266ee8a4b4"
+     },
+     {
+      "kind": "text",
+      "role": "system",
+      "name": "",
+      "body": "You are a coding agent.",
+      "fp": "699e12c24cd0302e8ea5cdbd227af8aa"
+     },
+     {
+      "kind": "text",
+      "role": "developer",
+      "name": "",
+      "body": "Be brief.",
+      "fp": "0ad29e0cac9c77fe507dff153f2d8757"
+     }
+    ],
+    "messages": [
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "body": "List files.",
+      "fp": "d62e06fa11665e9b3def38509625b145"
+     },
+     {
+      "kind": "reasoning",
+      "role": "assistant",
+      "name": "",
+      "body": "Think.",
+      "fp": "502a84aceee2cb4bd8fa4b73b6479ff6"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "bash",
+      "body": "{\"cmd\": \"ls\"}",
+      "fp": "898442de59756f9e1bebba5a56715096"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "patch",
+      "body": "*** x",
+      "fp": "562c369340344bfa9e61629da34e706b"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "",
+      "body": "a\nb",
+      "fp": "475f17eaa01bdf1c515ebd8fc7462e9c"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "",
+      "body": "ok",
+      "fp": "f052071e1dd79af83c6fa6680637dc22"
+     },
+     {
+      "kind": "text",
+      "role": "system",
+      "name": "",
+      "body": "Late note.",
+      "fp": "4827e8da5f36fbf2e2cfcb9ebde67d15"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "old",
+      "body": "{}",
+      "fp": "bf00f95891ea0d7438bf2a21b43f5044"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "",
+      "body": "1",
+      "fp": "d2d940d51dddaeaa29e20cf3fc0c301d"
+     }
+    ],
+    "static_set": "d2bb93adeee7b80cf9c126285188c40c",
+    "static_digest": "31aac191c647b10b9b551cb00ea138ba",
+    "chain": [
+     "432fe52caae539119b569538b0ed9619",
+     "5d2cccaf85744e31a7b2eb76c0617d23",
+     "a48d0743533e137c99daf53ac14bdcbc",
+     "efbdd45105617ff76817c8b9d826091a",
+     "6a99d05592b2c965f417bdc86fab5e80",
+     "bb57250f682055df57b86e2e70ad1c3c",
+     "bcbe2490fe8c4ef95224d1c9fcff6a66",
+     "7b0168946145044d6d8253beec4695ee",
+     "139f51ac747e230cb92a293ddacb3ee4"
+    ],
+    "markers": [],
+    "settings": "{\"parallel_tool_calls\":true,\"reasoning_effort\":\"low\"}",
+    "settings_digest": "670ec73004f7f769809709a1bcdaf771",
+    "received": {
+     "static_digest": null,
+     "chain_hash": null,
+     "settings_digest": null,
+     "prompt_cache_key": "9a0e5f6102fe231e454ac583f9b5c1b4"
+    }
+   }
+  },
+  {
+   "name": "chat_unknown_role",
+   "note": "A role no vendor documents reads as user.",
+   "format": "openai",
+   "body": "{\"model\": \"m\", \"messages\": [{\"role\": \"critic\", \"content\": \"Hm.\"}]}",
+   "want": {
+    "static": [],
+    "messages": [
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "body": "Hm.",
+      "fp": "d90d6156f78a745a1423f9e78589477a"
+     }
+    ],
+    "static_set": "f69052c884120d79eaa2eebd8d6d2d5f",
+    "static_digest": "382e06e701df797183ba643295a7289a",
+    "chain": [
+     "f1bfbd620f3823c45ce37f06a63b3130"
+    ],
+    "markers": [],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  }
+ ]
+}

@@ -389,7 +389,15 @@ const (
 	//     session index; projects expected_agent_types
 	//     (nullable) and agent_type_mismatch_action (defaulted). Additive;
 	//     older code ignores them. 79 is allocated to TAS-84 (znqr.49).
-	SchemaVersion          = 80
+	// 10000: PLACEHOLDER, the number is assigned before the push. The context
+	//     ledger (Enterprise, TAS-103 to TAS-106; new tables, additive):
+	//     ledger_calls and ledger_blocks (partitioned by day on Postgres),
+	//     ledger_keys, ledger_fingerprints, ledger_fingerprint_categories,
+	//     ledger_turn_rollups, ledger_session_rollups, ledger_daily_rollups,
+	//     ledger_settings, ledger_categories, taxonomies, taxonomy_versions,
+	//     taxonomy_categories, ledger_insights and whatif_results
+	//     (midsommar-clean-d5wx.35).
+	SchemaVersion          = 10000
 	MinReaderSchemaVersion = 77
 )
 
