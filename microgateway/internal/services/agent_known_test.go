@@ -296,8 +296,11 @@ func TestAgentHashesWhileTheSnapshotIsNewer(t *testing.T) {
 	at := time.Now()
 	list := []*pb.AgentAppConfig{agentCfg(10, active, "", "bot"), agentCfg(11, suspended, "")}
 	push := func(at time.Time) {
-		InstallAgentStatus(true, []uint32{11}, at)
-		installPushedAgents(true, list, at)
+		msg := &pb.TokenBindingTable{SuspendedAgentApps: []uint32{11}, AgentStatusSet: true, Agents: list, AgentsSet: true}
+		if !at.IsZero() {
+			msg.ReadAt = timestamppb.New(at)
+		}
+		require.NoError(t, installAgentLists(msg))
 	}
 	push(at)
 	agentsHash, statusHash := AgentsHash(), AgentStatusHash()
