@@ -112,7 +112,6 @@ func TestProjectExpectedAgentTypes_Postgres(t *testing.T) {
 		got := load()
 		assert.Empty(t, got.ExpectedAgentTypes)
 		assert.Equal(t, models.ProjectAgentTypeFlag, got.AgentTypeMismatchAction)
-		assert.Equal(t, models.ProjectAgentTypeFlag, got.UnknownAgentTypeAction)
 
 		require.NoError(t, db.Exec("UPDATE projects SET expected_agent_types = NULL WHERE id = ?", p.ID).Error)
 		assert.Empty(t, load().ExpectedAgentTypes, "a NULL reads as none")
@@ -161,7 +160,7 @@ func TestCodingAgentContractUpgrade_Postgres(t *testing.T) {
 			require.NoError(t, db.Exec("DROP TABLE "+table).Error)
 		}
 		drop := map[string][]string{
-			"projects": {"expected_agent_types", "agent_type_mismatch_action", "unknown_agent_type_action"},
+			"projects": {"expected_agent_types", "agent_type_mismatch_action"},
 			"llm_chat_records": {"turn_id", "parent_session_id", "request_class", "autonomy", "reasoning_tokens",
 				"managed_policy_checksum", "agent_type_mismatch", "agent_version_flag"},
 		}
@@ -179,7 +178,6 @@ func TestCodingAgentContractUpgrade_Postgres(t *testing.T) {
 		require.NoError(t, db.First(&project, p.ID).Error)
 		assert.Empty(t, project.ExpectedAgentTypes)
 		assert.Equal(t, models.ProjectAgentTypeFlag, project.AgentTypeMismatchAction)
-		assert.Equal(t, models.ProjectAgentTypeFlag, project.UnknownAgentTypeAction)
 		var got models.LLMChatRecord
 		require.NoError(t, db.First(&got, rec.ID).Error)
 		assert.Equal(t, 7, got.TotalTokens)

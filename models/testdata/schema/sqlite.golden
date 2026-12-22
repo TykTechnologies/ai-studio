@@ -2106,7 +2106,6 @@ TABLE projects
   column `default_member_allocation` real
   column `expected_agent_types` text
   column `agent_type_mismatch_action` text NOT NULL DEFAULT "flag"
-  column `unknown_agent_type_action` text NOT NULL DEFAULT "flag"
   index CREATE INDEX `idx_projects_deleted_at` ON `projects`(`deleted_at`)
   index CREATE INDEX `idx_projects_status` ON `projects`(`status`)
   index CREATE INDEX `idx_projects_workspace_id` ON `projects`(`workspace_id`)

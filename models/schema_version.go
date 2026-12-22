@@ -387,9 +387,8 @@ const (
 	//     autonomy, reasoning_tokens, managed_policy_checksum,
 	//     agent_type_mismatch and agent_version_flag (nullable) and its
 	//     session index; projects expected_agent_types
-	//     (nullable), agent_type_mismatch_action and
-	//     unknown_agent_type_action (defaulted). Additive; older code
-	//     ignores them. 79 is allocated to TAS-84 (znqr.49).
+	//     (nullable) and agent_type_mismatch_action (defaulted). Additive;
+	//     older code ignores them. 79 is allocated to TAS-84 (znqr.49).
 	SchemaVersion          = 80
 	MinReaderSchemaVersion = 77
 )

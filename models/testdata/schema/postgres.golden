@@ -2268,7 +2268,6 @@ TABLE projects
   column default_member_allocation numeric(numeric) nullable=YES
   column expected_agent_types text(text) nullable=YES
   column agent_type_mismatch_action character varying(varchar) nullable=NO len=16 default='flag'::character varying
-  column unknown_agent_type_action character varying(varchar) nullable=NO len=16 default='flag'::character varying
 TABLE prompt_templates
   constraint prompt_templates_pkey PRIMARY KEY (id)
   index CREATE UNIQUE INDEX prompt_templates_pkey ON prompt_templates USING btree (id)
