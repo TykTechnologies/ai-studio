@@ -17,6 +17,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	bedrockVendor "github.com/TykTechnologies/midsommar/v2/vendors/bedrock"
 )
 
@@ -105,8 +106,14 @@ func (p *Proxy) signInIngress(next http.Handler) http.Handler {
 			respondWithError(w, http.StatusUnauthorized, invalidBearerMessage, nil, true)
 			return
 		}
+		app, err := p.signInApp(token)
+		if err != nil {
+			log.Warn().Ctx(r.Context()).Err(err).Msg("The App of a sign-in token could not be read; answering 503")
+			respondWithIngressRefusal(w, authenticationUnreadable)
+			return
+		}
 		r = r.WithContext(context.WithValue(r.Context(), signInLookupKey{}, &signInLookup{
-			bearer: strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), token: token}))
+			bearer: strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), token: token, app: app}))
 		if endpoint == signInModelsEndpoint {
 			modelList.ServeHTTP(w, r)
 			return
@@ -131,7 +138,7 @@ func (p *Proxy) signInIngress(next http.Handler) http.Handler {
 type signInLookup struct {
 	bearer string
 	token  *models.AccessToken
-	app    *models.App // nil when it was not read
+	app    *models.App // nil when the token has none
 }
 
 type signInLookupKey struct{}
@@ -174,6 +181,20 @@ func (p *Proxy) signInTokenOf(r *http.Request, agentType string) (*models.Access
 	return token, nil
 }
 
+// signInApp is the App token is bound to; nil when there is none (any more),
+// which authentication refuses. An error means it could not be read: like a
+// token that cannot be checked, not a refusal.
+func (p *Proxy) signInApp(token *models.AccessToken) (*models.App, error) {
+	if token.AppID == nil {
+		return nil, nil
+	}
+	app, err := p.gatewayService.GetAppByID(*token.AppID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	return app, err
+}
+
 // ingressRefusal is why a Messages request could not be routed.
 type ingressRefusal struct {
 	status  int
@@ -187,13 +208,13 @@ func respondWithIngressRefusal(w http.ResponseWriter, refusal *ingressRefusal) {
 	respondWithAnthropicError(w, refusal.status, anthropicErrorTypeFor(refusal.status), refusal.message)
 }
 
-// endpointUnreadable refuses a request for which an LLM's authentication
-// settings could not be read.
-var endpointUnreadable = &ingressRefusal{http.StatusServiceUnavailable, "authentication is unavailable, retry shortly"}
+// authenticationUnreadable refuses a request for which the token's App or an
+// LLM's authentication settings could not be read.
+var authenticationUnreadable = &ingressRefusal{http.StatusServiceUnavailable, "authentication is unavailable, retry shortly"}
 
 // routeSignInMessages rewrites r to the endpoint of the one LLM of the
-// token's App that serves the requested model. The token is the one in r's
-// signInLookup, which gets the App.
+// token's App that serves the requested model. The App is the one in r's
+// signInLookup.
 func (p *Proxy) routeSignInMessages(r *http.Request) *ingressRefusal {
 	body, err := io.ReadAll(r.Body)
 	r.Body.Close()
@@ -230,7 +251,7 @@ func (p *Proxy) routeSignInMessages(r *http.Request) *ingressRefusal {
 	serving := routesServing(routes, model)
 	matches, err := p.openToSignIn(r, serving)
 	if err != nil {
-		return endpointUnreadable
+		return authenticationUnreadable
 	}
 	matches = preferNamed(matches)
 	switch len(matches) {
@@ -277,22 +298,18 @@ type signInRoute struct {
 	conf *models.LLM
 }
 
-// signInRoutes lists, by slug, the LLMs the token's App holds that serve the
-// Anthropic Messages API: Anthropic ones, and Bedrock ones through the
-// bridge. None when the App cannot be read; authentication says why.
+// signInRoutes is messagesRoutes of the App signInIngress read: none without
+// one; authentication says why.
 func (p *Proxy) signInRoutes(r *http.Request) []signInRoute {
 	l, _ := r.Context().Value(signInLookupKey{}).(*signInLookup)
-	if l == nil || l.token.AppID == nil {
+	if l == nil || l.app == nil {
 		return nil
 	}
-	app, err := p.gatewayService.GetAppByID(*l.token.AppID)
-	if err != nil {
-		return nil
-	}
-	l.app = app
-	return p.messagesRoutes(app)
+	return p.messagesRoutes(l.app)
 }
 
+// messagesRoutes lists, by slug, the LLMs app holds that serve the Anthropic
+// Messages API: Anthropic ones, and Bedrock ones through the bridge.
 func (p *Proxy) messagesRoutes(app *models.App) []signInRoute {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
@@ -397,7 +414,7 @@ func (p *Proxy) handleSignInModels(w http.ResponseWriter, r *http.Request) {
 	}
 	routes, err := p.openToSignIn(r, p.messagesRoutes(app))
 	if err != nil {
-		respondWithIngressRefusal(w, endpointUnreadable)
+		respondWithIngressRefusal(w, authenticationUnreadable)
 		return
 	}
 	var entries []AnthropicModelListEntry

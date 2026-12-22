@@ -62,6 +62,14 @@ func (h *failoverHarness) grantFallback() {
 	require.NoError(h.t, h.app.AddLLM(h.db, h.fallback))
 }
 
+// asSignedIn is r as signInIngress hands it on for token at.
+func (h *failoverHarness) asSignedIn(r *http.Request, at *models.AccessToken) *http.Request {
+	h.t.Helper()
+	app, err := h.proxy.signInApp(at)
+	require.NoError(h.t, err)
+	return r.WithContext(context.WithValue(r.Context(), signInLookupKey{}, &signInLookup{token: at, app: app}))
+}
+
 func anthropicErrorMessage(t *testing.T, body []byte) string {
 	t.Helper()
 	var e struct {
@@ -200,7 +208,7 @@ func TestSignInIngress_BedrockGoesThroughTheBridge(t *testing.T) {
 	_, at := h.issueSignInToken()
 	r, err := http.NewRequest(http.MethodPost, claudeMessages, strings.NewReader(claudeBody(model)))
 	require.NoError(t, err)
-	r = r.WithContext(context.WithValue(r.Context(), signInLookupKey{}, &signInLookup{token: at}))
+	r = h.asSignedIn(r, at)
 	require.Nil(t, h.proxy.routeSignInMessages(r))
 	assert.Equal(t, "/anthropic/primary/v1/messages", r.URL.Path)
 	assert.Equal(t, "beta=true", r.URL.RawQuery)
@@ -220,7 +228,7 @@ func TestSignInIngress_BedrockThatAnswersAnyModel(t *testing.T) {
 		t.Helper()
 		r, err := http.NewRequest(http.MethodPost, claudeMessages, strings.NewReader(claudeBody(model)))
 		require.NoError(t, err)
-		r = r.WithContext(context.WithValue(r.Context(), signInLookupKey{}, &signInLookup{token: at}))
+		r = h.asSignedIn(r, at)
 		refusal := h.proxy.routeSignInMessages(r)
 		return r.URL.Path, refusal
 	}
@@ -320,7 +328,7 @@ func TestSignInIngress_ModelNameWithASlash(t *testing.T) {
 	for sent, want := range map[string]string{arn: arn, "primary/" + arn: arn} {
 		r, err := http.NewRequest(http.MethodPost, claudeMessages, strings.NewReader(claudeBody(sent)))
 		require.NoError(t, err)
-		r = r.WithContext(context.WithValue(r.Context(), signInLookupKey{}, &signInLookup{token: at}))
+		r = h.asSignedIn(r, at)
 		require.Nil(t, h.proxy.routeSignInMessages(r), sent)
 		body, err := io.ReadAll(r.Body)
 		require.NoError(t, err)
@@ -420,6 +428,54 @@ func TestSignInIngress_TokenCannotBeChecked(t *testing.T) {
 	resp, body := h.post(claudeMessages, claudeBody("claude-opus-5-5"), signInBearer(token)...)
 	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "%s", body)
 	assert.Empty(t, h.primaryVendor.calls())
+}
+
+// appReadService fails the App read when told to.
+type appReadService struct {
+	services.ServiceInterface
+	err error
+}
+
+func (s *appReadService) GetAppByID(id uint) (*models.App, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.ServiceInterface.GetAppByID(id)
+}
+
+// An App that cannot be read is a retryable 503 on both routes, not a
+// refusal of the model or the login; one that is gone is a refusal.
+func TestSignInIngress_AppCannotBeRead(t *testing.T) {
+	t.Parallel()
+	h := ingressHarness(t, nil)
+	token, _ := h.issueSignInToken()
+	svc := &appReadService{ServiceInterface: h.proxy.gatewayService}
+	h.proxy.gatewayService, h.proxy.credValidator.service = svc, svc
+	both := func(check func(resp *http.Response, body []byte, path string)) {
+		t.Helper()
+		for _, req := range [][2]string{{"POST", claudeMessages}, {"GET", claudeModels}} {
+			resp, body := h.send(req[0], req[1], claudeBody("claude-opus-5-5"), signInBearer(token)...)
+			check(resp, body, req[1])
+		}
+	}
+	svc.err = errors.New("database is locked")
+	both(func(resp *http.Response, body []byte, path string) {
+		assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, "%s: %s", path, body)
+		assert.NotEmpty(t, resp.Header.Get("Retry-After"), path)
+		assert.Empty(t, resp.Header.Get("WWW-Authenticate"), path)
+		anthropicErrorMessage(t, body)
+	})
+	assert.Empty(t, h.primaryVendor.calls())
+	svc.err = nil
+	both(func(resp *http.Response, body []byte, path string) {
+		assert.Equal(t, http.StatusOK, resp.StatusCode, "%s: %s", path, body)
+	})
+
+	require.NoError(t, h.db.Delete(&models.App{}, h.app.ID).Error)
+	both(func(resp *http.Response, body []byte, path string) {
+		assert.Equal(t, http.StatusUnauthorized, resp.StatusCode, "the App is gone: %s: %s", path, body)
+	})
+	assert.Len(t, h.primaryVendor.calls(), 1)
 }
 
 // An LLM whose endpoint refuses every sign-in token is neither routed to nor
