@@ -277,6 +277,51 @@ func TestIdentityRefusal_OnInnerHop(t *testing.T) {
 	}
 }
 
+// The inner hop passes a vendor's response headers on, so a vendor can send
+// the refusal marker itself. It fakes no refusal, whether its error ends the
+// call or another LLM then serves it, and the content is kept.
+func TestIdentityRefusal_VendorCannotFakeOne(t *testing.T) {
+	checkEnforcer(t)
+	for _, marker := range []string{"agent_suspended", "x agent_suspended", " agent_suspended"} {
+		faker := func(status int) http.HandlerFunc {
+			return func(w http.ResponseWriter, r *http.Request) {
+				w.Header()[hdrInternalRefusal] = []string{marker}
+				serveStatus(status)(w, r)
+			}
+		}
+		for vendor, want := range map[int]int{400: 400, 401: 0, 403: 0, 503: 200} {
+			for name, body := range map[string]string{"buffered": failoverChatBody, "stream": failoverStreamBody} {
+				t.Run(fmt.Sprintf("%q/%d/%s", marker, vendor, name), func(t *testing.T) {
+					sink := withCapture(t)
+					h := newFailoverHarness(t, faker(vendor), serveOpenAIText("served"), nil)
+					app := &models.App{}
+					require.NoError(t, h.db.First(app, h.app.ID).Error)
+					app.Tracing.ContentMode = "full"
+					require.NoError(t, h.db.Omit("Credential").Save(app).Error)
+					resp, answer := h.post("/ai/primary/v1/chat/completions", body)
+					if want != 0 {
+						require.Equal(t, want, resp.StatusCode, string(answer))
+					}
+					outer := func() *agenttrace.Event {
+						for _, ev := range sink.llmEvents() {
+							if ev.AttemptOf.IsZero() {
+								return ev
+							}
+						}
+						return nil
+					}
+					require.Eventually(t, func() bool { return outer() != nil }, 5*time.Second, 10*time.Millisecond)
+					h.proxy.waitForAnalyzers()
+					for _, ev := range sink.llmEvents() {
+						assert.Empty(t, refusalOf(ev))
+					}
+					assert.NotEmpty(t, outer().Raw, "the content is kept")
+				})
+			}
+		}
+	}
+}
+
 // A served request records no auth event, on either hop.
 func TestIdentityRefusal_ServedHasNone(t *testing.T) {
 	sink := withCapture(t)

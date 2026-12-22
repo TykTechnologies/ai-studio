@@ -2,7 +2,9 @@ package proxy
 
 import (
 	"context"
+	"crypto/subtle"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/metrics"
@@ -28,7 +30,7 @@ func (cv *CredentialValidator) refuseIdentity(w http.ResponseWriter, r *http.Req
 	if IsInternalHop(r) && ie.Code != authidentity.ErrInvalidToken {
 		// The /ai/ hop that made this call answers the client: it must
 		// know its request was refused, not failed by a vendor.
-		w.Header().Set(hdrInternalRefusal, ie.Code)
+		w.Header().Set(hdrInternalRefusal, loopbackRefusalToken+" "+ie.Code)
 	}
 	respondIdentityError(w, r, ie)
 }
@@ -124,17 +126,24 @@ func (cv *CredentialValidator) refusedResource(r *http.Request) (agenttrace.Reso
 }
 
 // hdrInternalRefusal tells the /ai/ hop, on the loopback response only, that
-// the inner hop refused the call for its identity, and the code. It is not a
-// relayed header (relayedLoopbackHeaders), so no client sees it.
+// the inner hop refused the call for its identity: loopbackRefusalToken, a space
+// and the code. The token is what makes it the inner hop's own: that hop
+// passes a vendor's response headers on, so a vendor can send this header
+// too, but never sees the token. It is not a relayed header
+// (relayedLoopbackHeaders), so no client sees it.
 const hdrInternalRefusal = "X-Tyk-Internal-Identity-Refusal"
+
+// loopbackRefusalToken is random per process. It is not internalHopToken,
+// which would let whoever reads it from a response call the loopback.
+var loopbackRefusalToken = newInternalHopToken()
 
 // noteLoopbackRefusal records an identity refusal the inner hop answered on
 // the outer call's capture and live span: the caller's request was refused.
 // A refusal is a 401 or 403, which no failover rung follows, so it is always
 // how the call ends. ctx is the outer request's.
 func noteLoopbackRefusal(ctx context.Context, h http.Header) {
-	code := h.Get(hdrInternalRefusal)
-	if code == "" {
+	token, code, _ := strings.Cut(h.Get(hdrInternalRefusal), " ")
+	if code == "" || subtle.ConstantTimeCompare([]byte(token), []byte(loopbackRefusalToken)) != 1 {
 		return
 	}
 	identityspan.RecordDeny(hopSpan(ctx), AuthIdentityFromContext(ctx), &authidentity.Error{Code: code})
