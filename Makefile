@@ -902,6 +902,22 @@ test-vendors-preflight: ## Verify vendor credentials and model IDs without spend
 		go test -tags vendorlive -v -count=1 \
 		-timeout 5m -run 'TestPreflight' ./tests/vendorconformance/...
 
+# Release-gate check of coding-agent sign-in (tests/signinconformance/doc.go):
+# a real Claude Code against an Enterprise Studio and Microgateway built from
+# this checkout. Needs tmux, claude, and TYK_AI_LICENSE in the environment or
+# dev/.env.secrets. SIGNIN_VENDOR=anthropic also reads test-secrets/vendors.env
+# and spends money. Takes about 20 minutes, mostly waiting for tokens to expire.
+.PHONY: test-signin-conformance
+test-signin-conformance: ## Sign a real Claude Code in to a local Studio and Microgateway (Enterprise; needs tmux and claude)
+	@mkdir -p bin docs/site/dist && { [ -e docs/site/dist/index.html ] || touch docs/site/dist/index.html; }
+	GOWORK=$(CURDIR)/enterprise.work CGO_ENABLED=1 go build -tags "enterprise studio_noui" -o bin/signin-studio .
+	cd microgateway && CGO_ENABLED=1 go build -tags enterprise -o ../bin/signin-gateway ./cmd/microgateway
+	@set -a; \
+	if [ -z "$$TYK_AI_LICENSE" ] && [ -f dev/.env.secrets ]; then . ./dev/.env.secrets; fi; \
+	if [ "$$SIGNIN_VENDOR" = anthropic ] && [ -f test-secrets/vendors.env ]; then . ./test-secrets/vendors.env; fi; \
+	SIGNIN_STUDIO_BIN=$(CURDIR)/bin/signin-studio SIGNIN_GATEWAY_BIN=$(CURDIR)/bin/signin-gateway; set +a; \
+	go test -tags signinlive -v -count=1 -timeout 45m ./tests/signinconformance
+
 .PHONY: test-vendors-update-golden
 test-vendors-update-golden: ## Refresh golden envelope snapshots
 	cd microgateway && VENDOR_TESTS_UPDATE_GOLDEN=true \
