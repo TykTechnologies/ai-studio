@@ -132,7 +132,7 @@ func (r record) target() cliflags.Target { return cliflags.Target{Agent: r.Agent
 
 func readRecord(path string) (record, error) {
 	var rec record
-	b, err := os.ReadFile(path)
+	b, err := userdir.ReadFile(path)
 	if err != nil {
 		return rec, err
 	}
@@ -163,13 +163,16 @@ func (m *Manager) find(t cliflags.Target) (record, error) {
 		}
 		return rec, err
 	}
-	files, err := filepath.Glob(m.recordPath(t.Agent + "-*"))
-	if err != nil {
+	files, err := os.ReadDir(m.Dir.Logins())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return record{}, err
 	}
 	var found []record
 	for _, f := range files {
-		rec, err := readRecord(f)
+		if !strings.HasPrefix(f.Name(), t.Agent+"-") || !strings.HasSuffix(f.Name(), ".json") {
+			continue
+		}
+		rec, err := readRecord(filepath.Join(m.Dir.Logins(), f.Name()))
 		if err != nil {
 			return record{}, err
 		}
@@ -254,10 +257,26 @@ func (m *Manager) save(ctx context.Context, rec *record, tok tokens) error {
 	return m.saveRecord(*rec)
 }
 
+// clearOther deletes what the store a login is not kept in may still have of
+// it: a refresh that could not write to one store goes on in the other.
+func (m *Manager) clearOther(ctx context.Context, rec record) {
+	other := m.System
+	if rec.Store != secret.FileName {
+		other = m.file()
+	}
+	if other == nil {
+		return
+	}
+	if err := other.Delete(ctx, rec.key()); err != nil {
+		m.Message(fmt.Sprintf("Warning: an older token of this sign-in may still be in the %s store: %v.", other.Name(), err))
+	}
+}
+
 // forget deletes a login's tokens and record.
 func (m *Manager) forget(ctx context.Context, rec record) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
 	defer cancel()
+	defer m.clearOther(ctx, rec)
 	if s, err := m.store(rec); err == nil {
 		if err := s.Delete(ctx, rec.key()); err != nil {
 			return err // the record still leads to the tokens
@@ -384,7 +403,8 @@ func (m *Manager) refresh(ctx context.Context, rec record, tok tokens) (string, 
 	var refused *answerError
 	if errors.As(err, &refused) {
 		if refused.code == "invalid_grant" {
-			if m.forget(ctx, rec) != nil {
+			if err := m.forget(ctx, rec); err != nil {
+				m.Message(fmt.Sprintf("Warning: the tokens of the ended sign-in could not be deleted: %v.", err))
 				_ = userdir.Remove(m.recordPath(rec.key())) // or it is printed while it lasts
 			}
 			return "", loginEnded(rec.target())
@@ -392,7 +412,9 @@ func (m *Manager) refresh(ctx context.Context, rec record, tok tokens) (string, 
 		if !refused.unknown {
 			rec.RefreshSent = "" // Studio did not use the refresh token
 		}
-		rec.RetryAfter, rec.Silent = m.Now().Add(retryPause), refused.silent
+		if !errors.Is(ctx.Err(), context.Canceled) { // a cancelled call says nothing about Studio
+			rec.RetryAfter, rec.Silent = m.Now().Add(retryPause), refused.silent
+		}
 		_ = m.saveRecord(rec)
 	}
 	if err != nil {

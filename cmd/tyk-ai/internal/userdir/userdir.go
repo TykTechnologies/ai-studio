@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"time"
 )
 
 // Dir is the per-user directory. It need not exist yet.
@@ -78,12 +79,30 @@ func WriteFile(path string, data []byte) (err error) {
 	if err = f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), path)
+	return retry(busy, func() error { return os.Rename(f.Name(), path) })
+}
+
+// ReadFile reads a file that WriteFile may be replacing.
+func ReadFile(path string) (b []byte, err error) {
+	err = retry(busy, func() error { b, err = os.ReadFile(path); return err })
+	return b, err
+}
+
+// busyTime is how long a file in use is tried again. On Windows a file cannot
+// be replaced or deleted while another process reads it.
+const busyTime = time.Second
+
+func retry(again func(error) bool, do func() error) error {
+	for end := time.Now().Add(busyTime); ; time.Sleep(10 * time.Millisecond) {
+		if err := do(); err == nil || !again(err) || time.Now().After(end) {
+			return err
+		}
+	}
 }
 
 // Remove deletes path; a file that is not there is not an error.
 func Remove(path string) error {
-	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := retry(busy, func() error { return os.Remove(path) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	return nil

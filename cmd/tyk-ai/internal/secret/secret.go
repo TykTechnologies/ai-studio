@@ -15,7 +15,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -50,7 +49,7 @@ func (f File) path(key string) string { return filepath.Join(f.Dir, key+".secret
 func (f File) Name() string { return FileName }
 
 func (f File) Get(_ context.Context, key string) (string, error) {
-	b, err := os.ReadFile(f.path(key))
+	b, err := userdir.ReadFile(f.path(key))
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", ErrNotFound
 	}

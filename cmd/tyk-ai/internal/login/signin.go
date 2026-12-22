@@ -112,7 +112,7 @@ func (m *Manager) LoginBrowser(ctx context.Context, t cliflags.Target) error {
 			return
 		}
 		res := result{code: q.Get("code")}
-		text := "Signed in. You can close this page and go back to the terminal."
+		text := "Approved. Close this page and go back to the terminal to see whether the sign-in worked."
 		if res.code == "" {
 			res.refusal = printable(q.Get("error") + " " + q.Get("error_description"))
 			text = "Not signed in. See the terminal."
@@ -168,9 +168,16 @@ func (m *Manager) LoginBrowser(ctx context.Context, t cliflags.Target) error {
 func (m *Manager) keep(ctx context.Context, t cliflags.Target, tok tokens) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), askTimeout)
 	defer cancel()
+	// revoke ends a login that is not, or no longer, kept here.
+	revoke := func(tok tokens) {
+		reqCtx, cancel := call(context.WithoutCancel(ctx))
+		defer cancel()
+		_ = m.revoke(reqCtx, t, tok)
+	}
 	unlock, err := m.lock(ctx, userdir.Key(t.Agent, t.Studio), true)
 	if err != nil {
-		return err
+		revoke(tok)
+		return fmt.Errorf("the sign-in could not be saved: %w", err)
 	}
 	defer unlock()
 	old, oldTok, oldErr := m.current(ctx, t)
@@ -182,20 +189,14 @@ func (m *Manager) keep(ctx context.Context, t cliflags.Target, tok tokens) error
 		m.Message("Warning: there is no keychain here, so the sign-in is kept in a file that programs you run can read: " + m.Dir.Logins())
 	}
 	if err := m.save(ctx, &rec, tok); err != nil {
-		reqCtx, cancel := call(ctx)
-		defer cancel()
-		_ = m.revoke(reqCtx, t, tok)
+		revoke(tok)
 		return fmt.Errorf("the sign-in could not be saved: %w", err)
 	}
+	if old.Store != "" {
+		m.clearOther(ctx, rec)
+	}
 	if oldErr == nil {
-		if old.Store != rec.Store {
-			if s, err := m.store(old); err == nil {
-				_ = s.Delete(ctx, old.key())
-			}
-		}
-		reqCtx, cancel := call(ctx)
-		defer cancel()
-		_ = m.revoke(reqCtx, t, oldTok)
+		revoke(oldTok)
 	}
 	return nil
 }

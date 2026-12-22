@@ -77,6 +77,12 @@ func untilSent(ctx context.Context) (_ context.Context, sent func(), stop func()
 	}
 }
 
+// outOfTime reports whether ctx ended by its deadline. A cancelled call
+// (Ctrl-C, an agent that stops its helper) says nothing about Studio.
+func outOfTime(ctx context.Context) bool {
+	return errors.Is(context.Cause(ctx), context.DeadlineExceeded)
+}
+
 // post sends form to one of t's endpoints and decodes a 200 answer into out
 // (nil: any body). With seeThrough, ctx bounds it only until the request is
 // sent (untilSent).
@@ -102,17 +108,20 @@ func (m *Manager) post(ctx context.Context, t cliflags.Target, p string, form ur
 		if errors.As(err, &ue) {
 			err = ue.Err
 		}
-		silent := ctx.Err() != nil
 		var ne net.Error
-		if silent = silent || (errors.As(err, &ne) && ne.Timeout()); silent {
+		silent := outOfTime(ctx) || (errors.As(err, &ne) && ne.Timeout())
+		switch {
+		case silent:
 			err = errors.New("no answer in time")
+		case ctx.Err() != nil:
+			err = errors.New("interrupted")
 		}
 		return &answerError{kind: ErrUnavailable, unknown: sent.Load(), silent: silent, detail: err.Error()}
 	}
 	defer res.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if err != nil {
-		return &answerError{kind: ErrUnavailable, unknown: true, silent: ctx.Err() != nil, detail: "the answer broke off"}
+		return &answerError{kind: ErrUnavailable, unknown: true, silent: outOfTime(ctx), detail: "the answer broke off"}
 	}
 	if res.StatusCode == http.StatusOK {
 		if out != nil && json.Unmarshal(body, out) != nil {

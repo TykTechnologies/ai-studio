@@ -160,6 +160,7 @@ type memory struct {
 	mu    sync.Mutex
 	items map[string]string
 	fail  error
+	slow  time.Duration // of Set
 }
 
 func (*memory) Name() string { return "memory" }
@@ -172,9 +173,14 @@ func (m *memory) Get(_ context.Context, k string) (string, error) {
 	}
 	return v, nil
 }
-func (m *memory) Set(_ context.Context, k, v string) error {
+func (m *memory) Set(ctx context.Context, k, v string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(m.slow):
+	}
 	if m.fail != nil {
 		return m.fail
 	}
@@ -184,6 +190,9 @@ func (m *memory) Set(_ context.Context, k, v string) error {
 func (m *memory) Delete(_ context.Context, k string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.fail != nil {
+		return m.fail
+	}
 	delete(m.items, k)
 	return nil
 }
@@ -688,4 +697,118 @@ func TestLogout(t *testing.T) {
 	require.ErrorIs(t, err, ErrUnavailable)
 	assert.ErrorContains(t, err, "not revoked")
 	assert.Empty(t, f.store.items)
+}
+
+// A refresh that cannot write to the system's store goes on in a file. Signing
+// out, or in again, leaves tokens in neither.
+func TestStoreFallback_LeavesNoTokens(t *testing.T) {
+	fellBack := func(t *testing.T) (*fixture, string) {
+		f := signedIn(t)
+		f.store.fail = errors.New("the keychain is locked")
+		f.clock.add(2 * time.Hour)
+		require.Equal(t, "mcpat_secret-2", f.token(t))
+		f.said = nil
+		require.NotEmpty(t, f.store.items, "the keychain still has the older tokens")
+		file := filepath.Join(f.Dir.Logins(), userdir.Key(f.target.Agent, f.target.Studio)+".secret")
+		require.FileExists(t, file)
+		return f, file
+	}
+	t.Run("logout", func(t *testing.T) {
+		f, file := fellBack(t)
+		f.store.fail = nil
+		_, err := f.Logout(t.Context(), f.target)
+		require.NoError(t, err)
+		assert.Empty(t, f.store.items)
+		assert.NoFileExists(t, file)
+		assert.Empty(t, f.said)
+	})
+	t.Run("logout while the keychain is still locked", func(t *testing.T) {
+		f, file := fellBack(t)
+		_, err := f.Logout(t.Context(), f.target)
+		require.NoError(t, err)
+		assert.NoFileExists(t, file)
+		assert.Contains(t, strings.Join(f.said, "\n"), "the keychain is locked")
+	})
+	t.Run("the login has ended", func(t *testing.T) {
+		f, file := fellBack(t)
+		f.store.fail = nil
+		f.studio.ended = true
+		f.clock.add(2 * time.Hour)
+		_, err := f.Token(t.Context(), f.target, 0)
+		require.ErrorIs(t, err, ErrLoginEnded)
+		assert.Empty(t, f.store.items)
+		assert.NoFileExists(t, file)
+	})
+	t.Run("a new login in the keychain", func(t *testing.T) {
+		f, file := fellBack(t)
+		f.store.fail = nil
+		signIn(t, f.Manager, f.target)
+		assert.NoFileExists(t, file)
+		assert.Equal(t, "mcpat_secret-3", f.token(t))
+	})
+	t.Run("a new login in a file", func(t *testing.T) {
+		f := signedIn(t)
+		f.store.fail = errors.New("the keychain is locked")
+		f.said = nil
+		signIn(t, f.Manager, f.target)
+		assert.Contains(t, strings.Join(f.said, "\n"), "an older token")
+		assert.Equal(t, "mcpat_secret-2", f.token(t))
+	})
+}
+
+// Saving has its own time: the caller's is up when the answer comes.
+func TestToken_SavingOutlivesTheDeadline(t *testing.T) {
+	f := signedIn(t)
+	f.said = nil
+	f.studio.setAfter(func(http.ResponseWriter) bool { time.Sleep(time.Second); return false })
+	f.store.slow = 300 * time.Millisecond
+	f.clock.add(2 * time.Hour)
+	tok, err := f.Token(within(t, 500*time.Millisecond), f.target, 0)
+	require.NoError(t, err)
+	assert.Equal(t, "mcpat_secret-2", tok)
+	assert.Empty(t, f.said, "saved in the keychain")
+	assert.Contains(t, f.store.items[userdir.Key(f.target.Agent, f.target.Studio)], tok)
+}
+
+// A cancelled call (Ctrl-C, an agent that stops its helper) starts no pause:
+// the next one goes to Studio.
+func TestToken_CancelledStartsNoPause(t *testing.T) {
+	for name, left := range map[string]time.Duration{"expired": -time.Hour, "still valid": time.Minute} {
+		t.Run(name, func(t *testing.T) {
+			f := signedIn(t)
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			defer ln.Close()
+			// The TLS handshake never ends, so nothing is sent.
+			target := cliflags.Target{Agent: "claude-code", Studio: "https://" + ln.Addr().String()}
+			rec := record{Studio: target.Studio, Agent: target.Agent, Store: f.store.Name()}
+			require.NoError(t, f.save(t.Context(), &rec, tokens{Access: "mcpat_old", Refresh: "mcprt_old", Lifetime: 3600, ExpiresAt: f.clock.now().Add(left)}))
+			ctx, cancel := context.WithCancel(t.Context())
+			time.AfterFunc(200*time.Millisecond, cancel)
+			tok, err := f.Token(ctx, target, 0)
+			if left > 0 {
+				require.NoError(t, err)
+				assert.Equal(t, "mcpat_old", tok)
+			} else {
+				require.ErrorIs(t, err, ErrUnavailable)
+				assert.ErrorContains(t, err, "interrupted")
+			}
+			rec, err = f.find(target)
+			require.NoError(t, err)
+			assert.Empty(t, rec.RefreshSent)
+			assert.False(t, rec.paused(f.clock.now()))
+			assert.False(t, rec.Silent)
+		})
+	}
+}
+
+// The user's directory may hold characters a file pattern gives a meaning.
+func TestFind_DirectoryWithBrackets(t *testing.T) {
+	f := signedIn(t)
+	f.Dir = userdir.Dir(filepath.Join(t.TempDir(), "[a]", "tyk-ai"))
+	_, err := f.Token(t.Context(), cliflags.Target{Agent: "claude-code"}, 0)
+	require.ErrorIs(t, err, ErrNotLoggedIn)
+	signIn(t, f.Manager, f.target)
+	_, err = f.Token(t.Context(), cliflags.Target{Agent: "claude-code"}, 0)
+	require.NoError(t, err)
 }
