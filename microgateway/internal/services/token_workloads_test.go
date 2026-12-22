@@ -39,7 +39,7 @@ func TestTokenAuthenticator_Workloads(t *testing.T) {
 		{AppId: botApp + 2, Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingSPIFFE, Value: absent}}},
 	})
 	auth := func(credential string) (*TokenAuthentication, error) {
-		return a.Authenticate(context.Background(), "Bearer "+credential, EndpointTokenAuthSetting{IssuerIDs: []uint{7}})
+		return a.Authenticate(context.Background(), "Bearer "+credential, EndpointTokenAuthSetting{})
 	}
 	code := func(t *testing.T, err error) string {
 		t.Helper()
@@ -67,6 +67,16 @@ func TestTokenAuthenticator_Workloads(t *testing.T) {
 	assert.Equal(t, authidentity.ErrInvalidToken, code(t, err), "a refused JWT-SVID")
 	assert.Contains(t, err.Error(), "untrusted_trust_domain", "the reason, for the log")
 	assert.Equal(t, tokenauth.ReasonUntrustedDomain, tokenauth.ReasonOf(err))
+
+	// An endpoint that names its issuers refuses every JWT-SVID alike, so
+	// the answer does not tell a bound, suspended or unbound one apart.
+	restricted := EndpointTokenAuthSetting{IssuerIDs: []uint{7}}
+	for _, id := range []string{bot, idle, absent, "spiffe://example.org/stranger"} {
+		_, err = a.Authenticate(context.Background(), "Bearer svid:"+id, restricted)
+		assert.Equal(t, authidentity.ErrInvalidToken, code(t, err), id)
+		assert.Equal(t, tokenauth.ReasonUnknownIssuer, tokenauth.ReasonOf(err), id)
+		assert.NotContains(t, err.Error(), "bound", id)
+	}
 
 	_, err = auth("bad")
 	assert.Equal(t, tokenauth.ReasonUnknownIssuer, tokenauth.ReasonOf(err), "other refusals are unchanged")

@@ -16,8 +16,9 @@ import (
 // audience) authenticates the Agent its SPIFFE ID is bound to
 // (models.AppBindingSPIFFE, in the snapshot's agent Apps): the request
 // runs as that agent App, its actor the SPIFFE ID, verified, at the
-// attested assurance level. Trust domains are global: any endpoint with
-// token auth on accepts them, whatever issuers it names.
+// attested assurance level. An endpoint with token auth
+// on accepts every trust domain when it names no issuers; one that names
+// its issuers accepts no JWT-SVID.
 //
 // Every refusal of a JWT-SVID (an untrusted trust domain, a wrong
 // audience, an expired SVID, a bundle that could not be refreshed within

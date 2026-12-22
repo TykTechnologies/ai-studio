@@ -288,7 +288,7 @@ const TokenAuthenticationSettings = () => {
 
         <Section
           title="SPIFFE trust domains"
-          description={trustDomainsUnavailable ? undefined : "Workloads present a JWT-SVID from one of these trust domains to authenticate as the Agent their SPIFFE ID is bound to. Trust domains apply to every endpoint with token authentication on. Bundles from an endpoint are refreshed like issuer JWKS and kept for the JWKS max staleness when the endpoint is unreachable."}
+          description={trustDomainsUnavailable ? undefined : "Workloads present a JWT-SVID from one of these trust domains to authenticate as the Agent their SPIFFE ID is bound to. An endpoint with token authentication on accepts all of them unless it names its accepted issuers; then it refuses JWT-SVIDs. Bundles from an endpoint are refreshed like issuer JWKS and kept for the JWKS max staleness when the endpoint is unreachable."}
           sx={{ mb: 2 }}
           data-testid="token-auth-trust-domains"
           actions={trustDomainsUnavailable ? undefined : <Button onClick={() => setEditingTrustDomain(null)}>Add trust domain</Button>}

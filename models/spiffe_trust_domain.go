@@ -17,9 +17,9 @@ import (
 // accept (identity contract R10, TAS-84 znqr.49; Enterprise). A JWT-SVID
 // whose SPIFFE ID is in the trust domain, signed with a key of its bundle
 // and carrying one of its audiences, authenticates the Agent the SPIFFE ID
-// is bound to (AppBindingSPIFFE) at the attested assurance level. Trust
-// domains are global: every endpoint with token authentication on accepts
-// them. A bundle endpoint is fetched by each edge, refreshed and kept when
+// is bound to (AppBindingSPIFFE) at the attested assurance level. An endpoint
+// with token authentication on accepts every enabled trust domain when it
+// names no issuers, and none when it does. A bundle endpoint is fetched by each edge, refreshed and kept when
 // unreachable as issuers' JWKS are (TokenAuthSettings JWKS cache TTL and
 // max staleness); a bundle's spiffe_refresh_hint shortens the TTL, down
 // to 5 minutes.

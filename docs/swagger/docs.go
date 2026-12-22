@@ -14462,7 +14462,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Turns token authentication on or off for gateway requests to the datasource. issuer_ids limits the accepted issuers (empty: every enabled issuer); allow_app_keys keeps App keys working alongside tokens. Needs datasources write; Enterprise (402 otherwise).",
+                "description": "Turns token authentication on or off for gateway requests to the datasource. issuer_ids limits the accepted issuers (empty: every enabled issuer and SPIFFE trust domain; otherwise JWT-SVIDs are refused); allow_app_keys keeps App keys working alongside tokens. Needs datasources write; Enterprise (402 otherwise).",
                 "consumes": [
                     "application/json"
                 ],
@@ -20143,7 +20143,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Turns token authentication on or off for gateway requests to the LLM. issuer_ids limits the accepted issuers (empty: every enabled issuer); allow_app_keys keeps App keys working alongside tokens. Needs llms write; Enterprise (402 otherwise).",
+                "description": "Turns token authentication on or off for gateway requests to the LLM. issuer_ids limits the accepted issuers (empty: every enabled issuer and SPIFFE trust domain; otherwise JWT-SVIDs are refused); allow_app_keys keeps App keys working alongside tokens. Needs llms write; Enterprise (402 otherwise).",
                 "consumes": [
                     "application/json"
                 ],
@@ -23132,7 +23132,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Turns token authentication on or off for gateway requests to the model router. issuer_ids limits the accepted issuers (empty: every enabled issuer); allow_app_keys keeps App keys working alongside tokens. Needs model-routers write; Enterprise (402 otherwise).",
+                "description": "Turns token authentication on or off for gateway requests to the model router. issuer_ids limits the accepted issuers (empty: every enabled issuer and SPIFFE trust domain; otherwise JWT-SVIDs are refused); allow_app_keys keeps App keys working alongside tokens. Needs model-routers write; Enterprise (402 otherwise).",
                 "consumes": [
                     "application/json"
                 ],
@@ -25213,7 +25213,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Turns token authentication on or off for gateway requests to the plugin. issuer_ids limits the accepted issuers (empty: every enabled issuer); allow_app_keys keeps App keys working alongside tokens. Needs plugins write; Enterprise (402 otherwise).",
+                "description": "Turns token authentication on or off for gateway requests to the plugin. issuer_ids limits the accepted issuers (empty: every enabled issuer and SPIFFE trust domain; otherwise JWT-SVIDs are refused); allow_app_keys keeps App keys working alongside tokens. Needs plugins write; Enterprise (402 otherwise).",
                 "consumes": [
                     "application/json"
                 ],
@@ -29220,7 +29220,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Turns token authentication on or off for gateway requests to the semantic router. issuer_ids limits the accepted issuers (empty: every enabled issuer); allow_app_keys keeps App keys working alongside tokens. Needs semantic-routers write; Enterprise (402 otherwise).",
+                "description": "Turns token authentication on or off for gateway requests to the semantic router. issuer_ids limits the accepted issuers (empty: every enabled issuer and SPIFFE trust domain; otherwise JWT-SVIDs are refused); allow_app_keys keeps App keys working alongside tokens. Needs semantic-routers write; Enterprise (402 otherwise).",
                 "consumes": [
                     "application/json"
                 ],
@@ -31883,7 +31883,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Lists the SPIFFE trust domains whose JWT-SVIDs Microgateways accept (contract R10): a JWT-SVID from one, with one of its audiences, authenticates the Agent its SPIFFE ID is bound to. Trust domains apply to every endpoint with token authentication on. Full administrators; Enterprise (402 otherwise).",
+                "description": "Lists the SPIFFE trust domains whose JWT-SVIDs Microgateways accept (contract R10): a JWT-SVID from one, with one of its audiences, authenticates the Agent its SPIFFE ID is bound to. An endpoint with token authentication on accepts every enabled trust domain when it names no issuers (issuer_ids); one that names issuers refuses JWT-SVIDs. Full administrators; Enterprise (402 otherwise).",
                 "produces": [
                     "application/json"
                 ],
@@ -35130,7 +35130,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Turns token authentication on or off for gateway requests to the tool. issuer_ids limits the accepted issuers (empty: every enabled issuer); allow_app_keys keeps App keys working alongside tokens. Needs tools write; Enterprise (402 otherwise).",
+                "description": "Turns token authentication on or off for gateway requests to the tool. issuer_ids limits the accepted issuers (empty: every enabled issuer and SPIFFE trust domain; otherwise JWT-SVIDs are refused); allow_app_keys keeps App keys working alongside tokens. Needs tools write; Enterprise (402 otherwise).",
                 "consumes": [
                     "application/json"
                 ],
@@ -42050,7 +42050,7 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "issuer_ids": {
-                    "description": "IssuerIDs are the accepted issuers; empty accepts every enabled one.",
+                    "description": "IssuerIDs are the accepted issuers; empty accepts every enabled one\nand every enabled SPIFFE trust domain.",
                     "type": "array",
                     "items": {
                         "type": "integer"

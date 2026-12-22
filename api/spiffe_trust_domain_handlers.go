@@ -84,7 +84,7 @@ func bindSPIFFETrustDomain(c *gin.Context) (*models.SPIFFETrustDomain, bool) {
 }
 
 // @Summary List SPIFFE trust domains
-// @Description Lists the SPIFFE trust domains whose JWT-SVIDs Microgateways accept (contract R10): a JWT-SVID from one, with one of its audiences, authenticates the Agent its SPIFFE ID is bound to. Trust domains apply to every endpoint with token authentication on. Full administrators; Enterprise (402 otherwise).
+// @Description Lists the SPIFFE trust domains whose JWT-SVIDs Microgateways accept (contract R10): a JWT-SVID from one, with one of its audiences, authenticates the Agent its SPIFFE ID is bound to. An endpoint with token authentication on accepts every enabled trust domain when it names no issuers (issuer_ids); one that names issuers refuses JWT-SVIDs. Full administrators; Enterprise (402 otherwise).
 // @Tags token-auth
 // @Produce json
 // @Success 200 {array} SPIFFETrustDomainResponse

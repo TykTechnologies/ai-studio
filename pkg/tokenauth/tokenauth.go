@@ -135,9 +135,9 @@ func (s Settings) WithDefaults() Settings {
 type Config struct {
 	Issuers []Issuer
 	// TrustDomains are the SPIFFE trust domains whose JWT-SVIDs
-	// authenticate workloads (contract R10, TAS-84 znqr.49). They are
-	// global: every endpoint with token auth on accepts them, whatever
-	// issuers it names.
+	// authenticate workloads (contract R10, TAS-84 znqr.49). An
+	// endpoint with token auth on accepts them all when it names no
+	// issuers, and none when it does.
 	TrustDomains []TrustDomain
 	Settings     Settings
 }
