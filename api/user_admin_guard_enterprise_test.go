@@ -203,3 +203,25 @@ func TestUserAdminGuard_FullAdminAndOwnerRules(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
 	assert.True(t, f.reload(t, f.owner).IsAdmin)
 }
+
+// A budget can refuse all of a user's requests on the Microgateways, so a user
+// manager cannot set or remove one of an Administrator or Owner.
+func TestUserAdminGuard_IdentityBudgets(t *testing.T) {
+	f := setupAdminGuardFixture(t)
+	path := func(u *models.User) string { return fmt.Sprintf("/api/v1/identity-budgets/user/%d", u.ID) }
+	zero := map[string]any{"amount": 0}
+	budgets := func() (n int64) {
+		require.NoError(t, f.api.service.DB.Model(&models.IdentityBudget{}).Count(&n).Error)
+		return n
+	}
+	for _, target := range []*models.User{f.admin, f.owner} {
+		assert.Equal(t, http.StatusForbidden, f.do("PUT", path(target), zero, f.manager).Code)
+		assert.Zero(t, budgets())
+		require.Equal(t, http.StatusOK, f.do("PUT", path(target), zero, f.admin).Code)
+		assert.Equal(t, http.StatusForbidden, f.do("DELETE", path(target), nil, f.manager).Code)
+		assert.EqualValues(t, 1, budgets())
+		require.Equal(t, http.StatusNoContent, f.do("DELETE", path(target), nil, f.admin).Code)
+	}
+	assert.Equal(t, http.StatusOK, f.do("PUT", path(f.member), zero, f.manager).Code)
+	assert.Equal(t, http.StatusNoContent, f.do("DELETE", path(f.member), nil, f.manager).Code)
+}

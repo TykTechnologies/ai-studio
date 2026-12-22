@@ -3,11 +3,13 @@ package api
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/helpers"
 	"github.com/TykTechnologies/midsommar/v2/logger"
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
@@ -54,6 +56,19 @@ func identityBudgetsLicensed(c *gin.Context) bool {
 	return false
 }
 
+// mayBudgetIdentity refuses a caller who is not a full administrator when the
+// budget is an administrator's: a budget can refuse all of that user's
+// requests on the Microgateways (E-H1). Writes the 403 and returns false when
+// refused; an unknown user is left to the service.
+func (a *API) mayBudgetIdentity(c *gin.Context) bool {
+	id, err := strconv.ParseUint(strings.TrimPrefix(c.Param("key"), "/"), 10, 32)
+	if c.Param("scope") != models.IdentityBudgetUser || err != nil {
+		return true
+	}
+	user, err := a.service.GetUserByID(uint(id))
+	return err != nil || !user.IsAdmin || requireFullAdmin(c)
+}
+
 func identityBudgetError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, services.ErrInvalidIdentityBudget):
@@ -98,7 +113,7 @@ func (a *API) listIdentityBudgets(c *gin.Context) {
 }
 
 // @Summary Set the budget of a user or agent type
-// @Description Creates or replaces the budget (Enterprise). Microgateways apply it, and lift a block it no longer justifies, with the next budget sync.
+// @Description Creates or replaces the budget (Enterprise). Microgateways apply it, and lift a block it no longer justifies, with the next budget sync. Needs users:write, and a full administrator when the user is one.
 // @Tags identity-budgets
 // @Accept json
 // @Produce json
@@ -108,6 +123,7 @@ func (a *API) listIdentityBudgets(c *gin.Context) {
 // @Success 200 {object} services.IdentityBudgetView
 // @Failure 400 {object} ErrorResponse
 // @Failure 402 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
 // @Failure 404 {object} ErrorResponse
 // @Router /identity-budgets/{scope}/{key} [put]
 // @Security BearerAuth
@@ -120,6 +136,9 @@ func (a *API) setIdentityBudget(c *gin.Context) {
 		helpers.SendErrorResponse(c, helpers.NewBadRequestError("malformed request body: "+err.Error()))
 		return
 	}
+	if !a.mayBudgetIdentity(c) {
+		return
+	}
 	view, err := a.service.SetIdentityBudget(c.Request.Context(), c.Param("scope"), strings.TrimPrefix(c.Param("key"), "/"),
 		services.IdentityBudgetInput{Amount: *body.Amount, BudgetPeriod: body.BudgetPeriod, BudgetStartDate: body.BudgetStartDate})
 	if err != nil {
@@ -130,18 +149,22 @@ func (a *API) setIdentityBudget(c *gin.Context) {
 }
 
 // @Summary Remove the budget of a user or agent type
-// @Description Microgateways stop applying it, and lift its block, with the next budget sync (Enterprise)
+// @Description Microgateways stop applying it, and lift its block, with the next budget sync (Enterprise). Needs users:write, and a full administrator when the user is one.
 // @Tags identity-budgets
 // @Param scope path string true "user or agent_type"
 // @Param key path string true "User id or agent type id"
 // @Success 204
 // @Failure 400 {object} ErrorResponse
 // @Failure 402 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
 // @Failure 404 {object} ErrorResponse
 // @Router /identity-budgets/{scope}/{key} [delete]
 // @Security BearerAuth
 func (a *API) deleteIdentityBudget(c *gin.Context) {
 	if !identityBudgetsLicensed(c) {
+		return
+	}
+	if !a.mayBudgetIdentity(c) {
 		return
 	}
 	if err := a.service.DeleteIdentityBudget(c.Request.Context(), c.Param("scope"), strings.TrimPrefix(c.Param("key"), "/")); err != nil {
