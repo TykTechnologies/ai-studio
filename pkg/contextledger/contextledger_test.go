@@ -13,97 +13,168 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type vectorBlock struct{ Kind, Role, Name, Body, FP string }
-
-type vectors struct {
-	Key     string
-	Vectors []struct {
-		Name, Format, Body string
-		Want               struct {
-			Static, Messages []vectorBlock
-			StaticSet        string `json:"static_set"`
-			Chain            []string
-			Settings         string
-			SettingsDigest   string `json:"settings_digest"`
-			PromptCacheKey   string `json:"prompt_cache_key_digest"`
-		}
-	}
+type vectorBlock struct {
+	Kind, Role, Name string
+	Form             Form
+	Body             string
+	ToolID           string `json:"tool_id"`
+	FP               string
 }
 
-func loadVectors(t *testing.T) (*Key, vectors) {
+// want is what the reference implementation makes of a body.
+type want struct {
+	NotCovered               bool `json:"not_covered"`
+	Static, Messages, Output []vectorBlock
+	StaticSet                string `json:"static_set"`
+	StaticDigest             string `json:"static_digest"`
+	Chain                    []string
+	Markers                  []CacheMarker
+	Settings                 string
+	SettingsDigest           string `json:"settings_digest"`
+	PromptCacheKey           string `json:"prompt_cache_key_digest"`
+}
+
+type vector struct {
+	Name, Format, Body string
+	Response           bool
+	Want               want
+}
+
+func loadVectors(t testing.TB) (*Key, []vector) {
 	t.Helper()
 	raw, err := os.ReadFile("testdata/fp1/vectors.json")
 	require.NoError(t, err)
-	var v vectors
+	var v struct {
+		Key     string
+		Vectors []vector
+	}
 	require.NoError(t, json.Unmarshal(raw, &v))
 	require.NotEmpty(t, v.Vectors)
 	secret, err := hex.DecodeString(v.Key)
 	require.NoError(t, err)
 	key, err := NewKey(1, secret)
 	require.NoError(t, err)
-	return key, v
+	return key, v.Vectors
 }
 
-func block(t *testing.T, b vectorBlock) Block {
+// describe is what this package makes of a body, in the reference's terms.
+func describe(t testing.TB, key *Key, format string, body []byte, response bool) (got want) {
 	t.Helper()
-	out := Block{Name: b.Name, Body: b.Body}
-	for k, name := range kindNames {
-		if name == b.Kind {
-			out.Kind = k
+	blocks := func(bs []Block) (out []vectorBlock) {
+		for _, b := range bs {
+			fp := key.Fingerprint(b)
+			out = append(out, vectorBlock{b.Kind.String(), b.Role.String(), b.Name, b.Form, b.Body, b.ToolID, hex.EncodeToString(fp[:])})
+		}
+		return out
+	}
+	text := func(h Hash) string { return hex.EncodeToString(h[:]) }
+	if response {
+		out, err := ReadResponse(format, body)
+		if err != nil {
+			require.ErrorIs(t, err, ErrNotCovered)
+			return want{NotCovered: true}
+		}
+		return want{Output: blocks(out)}
+	}
+	r, err := ReadRequest(format, body)
+	if err != nil {
+		require.ErrorIs(t, err, ErrNotCovered)
+		return want{NotCovered: true}
+	}
+	got = want{Static: blocks(r.Static), Messages: blocks(r.Messages), Markers: r.Markers, Settings: string(r.Settings),
+		SettingsDigest: text(key.Settings(r.Settings)), StaticDigest: text(key.StaticDigest(r.StaticElements))}
+	var set []Hash
+	for _, b := range r.Static {
+		if b.Kind != KindClientMeta {
+			set = append(set, key.Fingerprint(b))
 		}
 	}
-	for r, name := range roleNames {
-		if name == b.Role {
-			out.Role = r
-		}
+	got.StaticSet = text(key.StaticSet(set))
+	var chain Hash
+	for _, b := range r.Messages {
+		chain = key.Chain(chain, key.Fingerprint(b))
+		got.Chain = append(got.Chain, text(chain))
 	}
-	require.NotZero(t, out.Kind, b.Kind)
-	require.NotZero(t, out.Role, b.Role)
-	return out
+	if r.PromptCacheKey != "" {
+		got.PromptCacheKey = text(key.PromptCacheKey(r.PromptCacheKey))
+	}
+	return got
 }
 
-// The hashes agree with those of the reference implementation, which shares
-// no code with this one.
-func TestHashesMatchVectors(t *testing.T) {
-	key, v := loadVectors(t)
+// normal makes empty and absent lists equal.
+func normal(w want) want {
+	for _, l := range []*[]vectorBlock{&w.Static, &w.Messages, &w.Output} {
+		if len(*l) == 0 {
+			*l = nil
+		}
+	}
+	if len(w.Chain) == 0 {
+		w.Chain = nil
+	}
+	if len(w.Markers) == 0 {
+		w.Markers = nil
+	}
+	return w
+}
+
+// This package agrees with the reference implementation, which shares no
+// code with it.
+func TestVectors(t *testing.T) {
+	key, vs := loadVectors(t)
 	formats := map[string]bool{}
-	for _, c := range v.Vectors {
-		formats[c.Format] = true
-		t.Run(c.Name, func(t *testing.T) {
-			var set []Hash
-			for _, b := range c.Want.Static {
-				fp := key.Fingerprint(block(t, b))
-				assert.Equal(t, b.FP, hex.EncodeToString(fp[:]))
-				if b.Kind != KindClientMeta.String() {
-					set = append(set, fp)
-				}
-			}
-			h := key.StaticSet(set)
-			assert.Equal(t, c.Want.StaticSet, hex.EncodeToString(h[:]))
-
-			var chain Hash
-			require.Len(t, c.Want.Chain, len(c.Want.Messages))
-			for i, b := range c.Want.Messages {
-				fp := key.Fingerprint(block(t, b))
-				assert.Equal(t, b.FP, hex.EncodeToString(fp[:]))
-				chain = key.Chain(chain, fp)
-				assert.Equal(t, c.Want.Chain[i], hex.EncodeToString(chain[:]))
-			}
-
-			h = key.Settings([]byte(c.Want.Settings))
-			assert.Equal(t, c.Want.SettingsDigest, hex.EncodeToString(h[:]))
-			var body struct {
-				Key string `json:"prompt_cache_key"`
-			}
-			require.NoError(t, json.Unmarshal([]byte(c.Body), &body))
-			if body.Key != "" {
-				h = key.PromptCacheKey(body.Key)
-				assert.Equal(t, c.Want.PromptCacheKey, hex.EncodeToString(h[:]))
-			}
+	for _, v := range vs {
+		formats[v.Format] = true
+		t.Run(v.Name, func(t *testing.T) {
+			assert.Equal(t, normal(v.Want), normal(describe(t, key, v.Format, []byte(v.Body), v.Response)))
 		})
 	}
 	for f := range CacheSettings {
 		assert.True(t, formats[f], "no vector for %s", f)
+	}
+}
+
+// What the vectors are there to tell apart, or to show equal.
+func TestVectorsRelate(t *testing.T) {
+	_, vs := loadVectors(t)
+	w := map[string]want{}
+	for _, v := range vs {
+		w[v.Name] = v.Want
+	}
+	assert.Equal(t, w["anthropic_append"].Chain, w["anthropic_equivalent"].Chain)
+	assert.Equal(t, w["anthropic_first"].Chain, w["anthropic_append"].Chain[:2])
+	assert.Equal(t, w["chat_first"].Chain, w["chat_append"].Chain[:1])
+	assert.Equal(t, w["google_first"].Chain, w["google_append"].Chain[:1])
+	assert.Equal(t, w["responses_first"].Chain, w["responses_append"].Chain[:1])
+	for _, other := range []string{"anthropic_reordered_tools", "anthropic_reordered_keys"} {
+		assert.Equal(t, w["anthropic_first"].StaticSet, w[other].StaticSet, other)
+		assert.NotEqual(t, w["anthropic_first"].StaticDigest, w[other].StaticDigest, other)
+	}
+	assert.Equal(t, w["anthropic_first"].StaticDigest, w["anthropic_billing_changed"].StaticDigest)
+	assert.Equal(t, w["google_settings_camel"].SettingsDigest, w["google_settings_snake"].SettingsDigest)
+	assert.Equal(t, w["static_digest_chat"].StaticDigest, w["static_digest_chat_parts"].StaticDigest)
+
+	fps := func(name string) (out []string) {
+		for _, b := range w[name].Messages {
+			out = append(out, b.FP)
+		}
+		return out
+	}
+	// The groups of equal blocks: the same letter, the same fingerprint.
+	for name, groups := range map[string]string{
+		"tool_errors":              "aabccd",
+		"text_is_not_json":         "abcde",
+		"mcp_servers":              "ab",
+		"google_function_response": "abb",
+		"arguments_any_type":       "abcabcdefc",
+	} {
+		got, seen := "", map[string]byte{}
+		for _, fp := range fps(name) {
+			if seen[fp] == 0 {
+				seen[fp] = 'a' + byte(len(seen))
+			}
+			got += string(seen[fp])
+		}
+		assert.Equal(t, groups, got, name)
 	}
 }
 

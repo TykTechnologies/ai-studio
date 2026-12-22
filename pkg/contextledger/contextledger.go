@@ -5,9 +5,10 @@
 // are in models/ledger.go.
 //
 // The ledger covers Anthropic Messages, OpenAI Chat Completions and
-// Responses, and Google generateContent. A call to any other API, such as
-// Google's Interactions, has no ledger row: readers count it as not covered,
-// never as zero tokens and never as a first call.
+// Responses, and Google generateContent, except calls that refer to context
+// the vendor stores (FPVersion lists them). A call to any other API, such as
+// Google's Interactions, has no ledger row either: readers count it as not
+// covered, never as zero tokens and never as a first call.
 package contextledger
 
 import (
@@ -65,6 +66,17 @@ var roleNames = map[Role]string{
 
 // String is the role's name in a fingerprint.
 func (r Role) String() string { return roleNames[r] }
+
+// Form is what a block's body is. It is part of the fingerprint and not
+// stored.
+type Form string
+
+const (
+	FormText      Form = "text"
+	FormJSON      Form = "json" // canonical JSON
+	FormErrorText Form = "error_text"
+	FormErrorJSON Form = "error_json"
+)
 
 // Part is where in a call a block is.
 type Part int16

@@ -12,29 +12,33 @@
       "kind": "tool_def",
       "role": "",
       "name": "Read",
+      "form": "json",
       "body": "{\"description\":\"Reads a file.\",\"input_schema\":{\"properties\":{\"limit\":{\"maximum\":2000,\"type\":\"integer\"},\"path\":{\"type\":\"string\"}},\"required\":[\"path\"],\"type\":\"object\"},\"name\":\"Read\"}",
-      "fp": "77c734ababaf578480932fe131f17b43"
+      "fp": "0dccc148495430dd4ed2bdbdbc7cde93"
      },
      {
       "kind": "tool_def",
       "role": "",
       "name": "mcp__jira__get_issue",
+      "form": "json",
       "body": "{\"description\":\"Gets an issue <key> & fields.\",\"input_schema\":{\"properties\":{\"key\":{\"type\":\"string\"}},\"type\":\"object\"},\"name\":\"mcp__jira__get_issue\"}",
-      "fp": "ee1fde0bd5ff24370de3172ee3e1694a"
+      "fp": "1592993d30f46d3c86125ab73787b315"
      },
      {
       "kind": "client_meta",
       "role": "system",
       "name": "",
+      "form": "text",
       "body": "x-anthropic-billing-header: cc_version=1; cch=ab12;",
-      "fp": "5e18d156d502d3744d5bd0341627bbe9"
+      "fp": "ccea1feeff7c696eaebf7f642c48b2e8"
      },
      {
       "kind": "text",
       "role": "system",
       "name": "",
+      "form": "text",
       "body": "You are a coding agent.",
-      "fp": "699e12c24cd0302e8ea5cdbd227af8aa"
+      "fp": "0a1b3900f258a00f29373b326d16713b"
      }
     ],
     "messages": [
@@ -42,22 +46,24 @@
       "kind": "text",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "<system-reminder>\nToday is Tuesday.\n</system-reminder>",
-      "fp": "a1b2ad9655cf340dc5a27a91cb037c8d"
+      "fp": "d4319f56330bffe97fe5051cb60dca6b"
      },
      {
       "kind": "text",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "Read main.go, please…",
-      "fp": "728e689be40814e3e9720046879e5fa4"
+      "fp": "a57e795e66c63f7b665d01b173cd0d0d"
      }
     ],
-    "static_set": "8a5c684ad7f00ec3888fc336f00e6121",
+    "static_set": "eba1670b9084f6055f4772f24b78ee77",
     "static_digest": "c179e4feae53a20e009dc71fe5e4257c",
     "chain": [
-     "97e3a839e1d056c51be0c6b50af91028",
-     "dde82c46e8510c84f356d85fe2932bbf"
+     "f083d7eb0e006925ec48417b1d6b3b32",
+     "00ae779040e0d16b505a56abda449971"
     ],
     "markers": [
      {
@@ -84,36 +90,40 @@
    "name": "anthropic_append",
    "note": "Appends to anthropic_first: the same chain so far, although the marker moved.",
    "format": "anthropic",
-   "body": "{\"model\": \"claude-sonnet-4-5\", \"max_tokens\": 1024, \"system\": [{\"type\": \"text\", \"text\": \"x-anthropic-billing-header: cc_version=1; cch=ab12;\"}, {\"type\": \"text\", \"text\": \"You are a coding agent.\", \"cache_control\": {\"type\": \"ephemeral\", \"ttl\": \"1h\"}}], \"tools\": [{\"name\": \"Read\", \"description\": \"Reads a file.\", \"input_schema\": {\"type\": \"object\", \"required\": [\"path\"], \"properties\": {\"path\": {\"type\": \"string\"}, \"limit\": {\"type\": \"integer\", \"maximum\": 2000}}}}, {\"name\": \"mcp__jira__get_issue\", \"description\": \"Gets an issue <key> & fields.\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"key\": {\"type\": \"string\"}}}, \"cache_control\": {\"type\": \"ephemeral\"}}], \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"<system-reminder>\\nToday is Tuesday.\\n</system-reminder>\"}, {\"type\": \"text\", \"text\": \"Read main.go, please…\"}]}, {\"role\": \"assistant\", \"content\": [{\"type\": \"thinking\", \"thinking\": \"\", \"signature\": \"c2lnbmF0dXJl\"}, {\"type\": \"tool_use\", \"id\": \"toolu_1\", \"name\": \"Read\", \"input\": {\"path\": \"main.go\", \"limit\": 15.0}, \"caller\": {\"type\": \"direct\"}}, {\"type\": \"tool_use\", \"id\": \"toolu_2\", \"name\": \"mcp__jira__get_issue\", \"input\": {\"key\": \"AB-1\"}}]}, {\"role\": \"user\", \"content\": [{\"type\": \"tool_result\", \"tool_use_id\": \"toolu_1\", \"content\": \"package main\\n\"}, {\"type\": \"tool_result\", \"tool_use_id\": \"toolu_2\", \"is_error\": false, \"content\": [{\"type\": \"text\", \"text\": \"{\\\"key\\\":\\\"AB-1\\\"}\", \"cache_control\": {\"type\": \"ephemeral\"}}]}]}], \"thinking\": {\"type\": \"adaptive\"}, \"output_config\": {\"effort\": \"medium\"}}",
+   "body": "{\"model\": \"claude-sonnet-4-5\", \"max_tokens\": 1024, \"system\": [{\"type\": \"text\", \"text\": \"x-anthropic-billing-header: cc_version=1; cch=ab12;\"}, {\"type\": \"text\", \"text\": \"You are a coding agent.\", \"cache_control\": {\"type\": \"ephemeral\", \"ttl\": \"1h\"}}], \"tools\": [{\"name\": \"Read\", \"description\": \"Reads a file.\", \"input_schema\": {\"type\": \"object\", \"required\": [\"path\"], \"properties\": {\"path\": {\"type\": \"string\"}, \"limit\": {\"type\": \"integer\", \"maximum\": 2000}}}}, {\"name\": \"mcp__jira__get_issue\", \"description\": \"Gets an issue <key> & fields.\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"key\": {\"type\": \"string\"}}}, \"cache_control\": {\"type\": \"ephemeral\"}}], \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"<system-reminder>\\nToday is Tuesday.\\n</system-reminder>\"}, {\"type\": \"text\", \"text\": \"Read main.go, please…\"}]}, {\"role\": \"assistant\", \"content\": [{\"type\": \"thinking\", \"thinking\": \"\", \"signature\": \"c2lnbmF0d[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]Jl\"}, {\"type\": \"tool_use\", \"id\": \"toolu_1\", \"name\": \"Read\", \"input\": {\"path\": \"main.go\", \"limit\": 15.0}, \"caller\": {\"type\": \"direct\"}}, {\"type\": \"tool_use\", \"id\": \"toolu_2\", \"name\": \"mcp__jira__get_issue\", \"input\": {\"key\": \"AB-1\"}}]}, {\"role\": \"user\", \"content\": [{\"type\": \"tool_result\", \"tool_use_id\": \"toolu_1\", \"content\": \"package main\\n\"}, {\"type\": \"tool_result\", \"tool_use_id\": \"toolu_2\", \"is_error\": false, \"content\": [{\"type\": \"text\", \"text\": \"{\\\"key\\\":\\\"AB-1\\\"}\", \"cache_control\": {\"type\": \"ephemeral\"}}]}]}], \"thinking\": {\"type\": \"adaptive\"}, \"output_config\": {\"effort\": \"medium\"}}",
    "want": {
     "static": [
      {
       "kind": "tool_def",
       "role": "",
       "name": "Read",
+      "form": "json",
       "body": "{\"description\":\"Reads a file.\",\"input_schema\":{\"properties\":{\"limit\":{\"maximum\":2000,\"type\":\"integer\"},\"path\":{\"type\":\"string\"}},\"required\":[\"path\"],\"type\":\"object\"},\"name\":\"Read\"}",
-      "fp": "77c734ababaf578480932fe131f17b43"
+      "fp": "0dccc148495430dd4ed2bdbdbc7cde93"
      },
      {
       "kind": "tool_def",
       "role": "",
       "name": "mcp__jira__get_issue",
+      "form": "json",
       "body": "{\"description\":\"Gets an issue <key> & fields.\",\"input_schema\":{\"properties\":{\"key\":{\"type\":\"string\"}},\"type\":\"object\"},\"name\":\"mcp__jira__get_issue\"}",
-      "fp": "ee1fde0bd5ff24370de3172ee3e1694a"
+      "fp": "1592993d30f46d3c86125ab73787b315"
      },
      {
       "kind": "client_meta",
       "role": "system",
       "name": "",
+      "form": "text",
       "body": "x-anthropic-billing-header: cc_version=1; cch=ab12;",
-      "fp": "5e18d156d502d3744d5bd0341627bbe9"
+      "fp": "ccea1feeff7c696eaebf7f642c48b2e8"
      },
      {
       "kind": "text",
       "role": "system",
       "name": "",
+      "form": "text",
       "body": "You are a coding agent.",
-      "fp": "699e12c24cd0302e8ea5cdbd227af8aa"
+      "fp": "0a1b3900f258a00f29373b326d16713b"
      }
     ],
     "messages": [
@@ -121,62 +131,73 @@
       "kind": "text",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "<system-reminder>\nToday is Tuesday.\n</system-reminder>",
-      "fp": "a1b2ad9655cf340dc5a27a91cb037c8d"
+      "fp": "d4319f56330bffe97fe5051cb60dca6b"
      },
      {
       "kind": "text",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "Read main.go, please…",
-      "fp": "728e689be40814e3e9720046879e5fa4"
+      "fp": "a57e795e66c63f7b665d01b173cd0d0d"
      },
      {
       "kind": "reasoning",
       "role": "assistant",
       "name": "",
-      "body": "c2lnbmF0dXJl",
-      "fp": "73a3723cbfda7078d107fb417dd041a9"
+      "form": "text",
+      "body": "c2lnbmF0d[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]Jl",
+      "fp": "6b5eaed0c730b6362573afbcf89a8758"
      },
      {
       "kind": "tool_call",
       "role": "assistant",
       "name": "Read",
+      "form": "json",
       "body": "{\"limit\":15.0,\"path\":\"main.go\"}",
-      "fp": "828f41f29aad865c70177861b5800050"
+      "tool_id": "toolu_1",
+      "fp": "380c0ef6f3a9e3bb0b92ec6a4b742a46"
      },
      {
       "kind": "tool_call",
       "role": "assistant",
       "name": "mcp__jira__get_issue",
+      "form": "json",
       "body": "{\"key\":\"AB-1\"}",
-      "fp": "708606580ce924b975981024b861859d"
+      "tool_id": "toolu_2",
+      "fp": "e026e1caba7b8d47023eea45979483e8"
      },
      {
       "kind": "tool_result",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "package main\n",
-      "fp": "82e98884834d0aee9d76f8435ebd4013"
+      "tool_id": "toolu_1",
+      "fp": "d1b4dc79cd536b32804e439ea33eff71"
      },
      {
       "kind": "tool_result",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "{\"key\":\"AB-1\"}",
-      "fp": "d2b73a3c1f441cf410bc7c77ffb9469a"
+      "tool_id": "toolu_2",
+      "fp": "736c05c15a91e1158dc945e9e71e7fb4"
      }
     ],
-    "static_set": "8a5c684ad7f00ec3888fc336f00e6121",
+    "static_set": "eba1670b9084f6055f4772f24b78ee77",
     "static_digest": "c179e4feae53a20e009dc71fe5e4257c",
     "chain": [
-     "97e3a839e1d056c51be0c6b50af91028",
-     "dde82c46e8510c84f356d85fe2932bbf",
-     "8c55af2b7880e7cff53c6cc03c0d77e4",
-     "838bf9104807d0660803b110b42ee7af",
-     "484512ade90093d0ccf847bed8b4851f",
-     "5a83873a2448b8860580d7fe2b8646bb",
-     "62de65fdf3bc668690a746e498cb3bb2"
+     "f083d7eb0e006925ec48417b1d6b3b32",
+     "00ae779040e0d16b505a56abda449971",
+     "9c9e971b28e6b54200fca140af20c20f",
+     "992422e78a89e3171d57e13753cdd1ea",
+     "47882ceb6f5cc3160b87837230b27291",
+     "954f3bcecfc7d2adccfd06182d160b98",
+     "23e655ce147b90cf9b97a9b77fc4cf0a"
     ],
     "markers": [
      {
@@ -203,36 +224,40 @@
    "name": "anthropic_equivalent",
    "note": "Same chain as anthropic_append: other ids, key order and string or list shape, no markers in the messages.",
    "format": "anthropic",
-   "body": "{\"model\": \"claude-sonnet-4-5\", \"max_tokens\": 1024, \"system\": [{\"type\": \"text\", \"text\": \"x-anthropic-billing-header: cc_version=1; cch=ab12;\"}, {\"type\": \"text\", \"text\": \"You are a coding agent.\", \"cache_control\": {\"type\": \"ephemeral\", \"ttl\": \"1h\"}}], \"tools\": [{\"name\": \"Read\", \"description\": \"Reads a file.\", \"input_schema\": {\"type\": \"object\", \"required\": [\"path\"], \"properties\": {\"path\": {\"type\": \"string\"}, \"limit\": {\"type\": \"integer\", \"maximum\": 2000}}}}, {\"name\": \"mcp__jira__get_issue\", \"description\": \"Gets an issue <key> & fields.\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"key\": {\"type\": \"string\"}}}, \"cache_control\": {\"type\": \"ephemeral\"}}], \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"<system-reminder>\\nToday is Tuesday.\\n</system-reminder>\"}, {\"type\": \"text\", \"text\": \"Read main.go, please…\"}]}, {\"role\": \"assistant\", \"content\": [{\"type\": \"thinking\", \"thinking\": \"\", \"signature\": \"c2lnbmF0dXJl\"}, {\"name\": \"Read\", \"input\": {\"limit\": 15.0, \"path\": \"main.go\"}, \"type\": \"tool_use\", \"id\": \"toolu_x\"}, {\"type\": \"tool_use\", \"id\": \"toolu_y\", \"name\": \"mcp__jira__get_issue\", \"input\": {\"key\": \"AB-1\"}, \"status\": \"completed\"}]}, {\"role\": \"user\", \"content\": [{\"type\": \"tool_result\", \"tool_use_id\": \"toolu_x\", \"content\": [{\"type\": \"text\", \"text\": \"package main\\n\"}]}, {\"type\": \"tool_result\", \"tool_use_id\": \"toolu_y\", \"content\": \"{\\\"key\\\":\\\"AB-1\\\"}\"}]}], \"thinking\": {\"type\": \"adaptive\"}, \"output_config\": {\"effort\": \"medium\"}}",
+   "body": "{\"model\": \"claude-sonnet-4-5\", \"max_tokens\": 1024, \"system\": [{\"type\": \"text\", \"text\": \"x-anthropic-billing-header: cc_version=1; cch=ab12;\"}, {\"type\": \"text\", \"text\": \"You are a coding agent.\", \"cache_control\": {\"type\": \"ephemeral\", \"ttl\": \"1h\"}}], \"tools\": [{\"name\": \"Read\", \"description\": \"Reads a file.\", \"input_schema\": {\"type\": \"object\", \"required\": [\"path\"], \"properties\": {\"path\": {\"type\": \"string\"}, \"limit\": {\"type\": \"integer\", \"maximum\": 2000}}}}, {\"name\": \"mcp__jira__get_issue\", \"description\": \"Gets an issue <key> & fields.\", \"input_schema\": {\"type\": \"object\", \"properties\": {\"key\": {\"type\": \"string\"}}}, \"cache_control\": {\"type\": \"ephemeral\"}}], \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"<system-reminder>\\nToday is Tuesday.\\n</system-reminder>\"}, {\"type\": \"text\", \"text\": \"Read main.go, please…\"}]}, {\"role\": \"assistant\", \"content\": [{\"type\": \"thinking\", \"thinking\": \"\", \"signature\": \"c2lnbmF0d[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]Jl\"}, {\"name\": \"Read\", \"input\": {\"limit\": 15.0, \"path\": \"main.go\"}, \"type\": \"tool_use\", \"id\": \"toolu_x\"}, {\"type\": \"tool_use\", \"id\": \"toolu_y\", \"name\": \"mcp__jira__get_issue\", \"input\": {\"key\": \"AB-1\"}, \"status\": \"completed\"}]}, {\"role\": \"user\", \"content\": [{\"type\": \"tool_result\", \"tool_use_id\": \"toolu_x\", \"content\": [{\"type\": \"text\", \"text\": \"package main\\n\"}]}, {\"type\": \"tool_result\", \"tool_use_id\": \"toolu_y\", \"content\": \"{\\\"key\\\":\\\"AB-1\\\"}\"}]}], \"thinking\": {\"type\": \"adaptive\"}, \"output_config\": {\"effort\": \"medium\"}}",
    "want": {
     "static": [
      {
       "kind": "tool_def",
       "role": "",
       "name": "Read",
+      "form": "json",
       "body": "{\"description\":\"Reads a file.\",\"input_schema\":{\"properties\":{\"limit\":{\"maximum\":2000,\"type\":\"integer\"},\"path\":{\"type\":\"string\"}},\"required\":[\"path\"],\"type\":\"object\"},\"name\":\"Read\"}",
-      "fp": "77c734ababaf578480932fe131f17b43"
+      "fp": "0dccc148495430dd4ed2bdbdbc7cde93"
      },
      {
       "kind": "tool_def",
       "role": "",
       "name": "mcp__jira__get_issue",
+      "form": "json",
       "body": "{\"description\":\"Gets an issue <key> & fields.\",\"input_schema\":{\"properties\":{\"key\":{\"type\":\"string\"}},\"type\":\"object\"},\"name\":\"mcp__jira__get_issue\"}",
-      "fp": "ee1fde0bd5ff24370de3172ee3e1694a"
+      "fp": "1592993d30f46d3c86125ab73787b315"
      },
      {
       "kind": "client_meta",
       "role": "system",
       "name": "",
+      "form": "text",
       "body": "x-anthropic-billing-header: cc_version=1; cch=ab12;",
-      "fp": "5e18d156d502d3744d5bd0341627bbe9"
+      "fp": "ccea1feeff7c696eaebf7f642c48b2e8"
      },
      {
       "kind": "text",
       "role": "system",
       "name": "",
+      "form": "text",
       "body": "You are a coding agent.",
-      "fp": "699e12c24cd0302e8ea5cdbd227af8aa"
+      "fp": "0a1b3900f258a00f29373b326d16713b"
      }
     ],
     "messages": [
@@ -240,62 +265,73 @@
       "kind": "text",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "<system-reminder>\nToday is Tuesday.\n</system-reminder>",
-      "fp": "a1b2ad9655cf340dc5a27a91cb037c8d"
+      "fp": "d4319f56330bffe97fe5051cb60dca6b"
      },
      {
       "kind": "text",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "Read main.go, please…",
-      "fp": "728e689be40814e3e9720046879e5fa4"
+      "fp": "a57e795e66c63f7b665d01b173cd0d0d"
      },
      {
       "kind": "reasoning",
       "role": "assistant",
       "name": "",
-      "body": "c2lnbmF0dXJl",
-      "fp": "73a3723cbfda7078d107fb417dd041a9"
+      "form": "text",
+      "body": "c2lnbmF0d[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]Jl",
+      "fp": "6b5eaed0c730b6362573afbcf89a8758"
      },
      {
       "kind": "tool_call",
       "role": "assistant",
       "name": "Read",
+      "form": "json",
       "body": "{\"limit\":15.0,\"path\":\"main.go\"}",
-      "fp": "828f41f29aad865c70177861b5800050"
+      "tool_id": "toolu_x",
+      "fp": "380c0ef6f3a9e3bb0b92ec6a4b742a46"
      },
      {
       "kind": "tool_call",
       "role": "assistant",
       "name": "mcp__jira__get_issue",
+      "form": "json",
       "body": "{\"key\":\"AB-1\"}",
-      "fp": "708606580ce924b975981024b861859d"
+      "tool_id": "toolu_y",
+      "fp": "e026e1caba7b8d47023eea45979483e8"
      },
      {
       "kind": "tool_result",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "package main\n",
-      "fp": "82e98884834d0aee9d76f8435ebd4013"
+      "tool_id": "toolu_x",
+      "fp": "d1b4dc79cd536b32804e439ea33eff71"
      },
      {
       "kind": "tool_result",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "{\"key\":\"AB-1\"}",
-      "fp": "d2b73a3c1f441cf410bc7c77ffb9469a"
+      "tool_id": "toolu_y",
+      "fp": "736c05c15a91e1158dc945e9e71e7fb4"
      }
     ],
-    "static_set": "8a5c684ad7f00ec3888fc336f00e6121",
+    "static_set": "eba1670b9084f6055f4772f24b78ee77",
     "static_digest": "c179e4feae53a20e009dc71fe5e4257c",
     "chain": [
-     "97e3a839e1d056c51be0c6b50af91028",
-     "dde82c46e8510c84f356d85fe2932bbf",
-     "8c55af2b7880e7cff53c6cc03c0d77e4",
-     "838bf9104807d0660803b110b42ee7af",
-     "484512ade90093d0ccf847bed8b4851f",
-     "5a83873a2448b8860580d7fe2b8646bb",
-     "62de65fdf3bc668690a746e498cb3bb2"
+     "f083d7eb0e006925ec48417b1d6b3b32",
+     "00ae779040e0d16b505a56abda449971",
+     "9c9e971b28e6b54200fca140af20c20f",
+     "992422e78a89e3171d57e13753cdd1ea",
+     "47882ceb6f5cc3160b87837230b27291",
+     "954f3bcecfc7d2adccfd06182d160b98",
+     "23e655ce147b90cf9b97a9b77fc4cf0a"
     ],
     "markers": [
      {
@@ -324,29 +360,33 @@
       "kind": "tool_def",
       "role": "",
       "name": "mcp__jira__get_issue",
+      "form": "json",
       "body": "{\"description\":\"Gets an issue <key> & fields.\",\"input_schema\":{\"properties\":{\"key\":{\"type\":\"string\"}},\"type\":\"object\"},\"name\":\"mcp__jira__get_issue\"}",
-      "fp": "ee1fde0bd5ff24370de3172ee3e1694a"
+      "fp": "1592993d30f46d3c86125ab73787b315"
      },
      {
       "kind": "tool_def",
       "role": "",
       "name": "Read",
+      "form": "json",
       "body": "{\"description\":\"Reads a file.\",\"input_schema\":{\"properties\":{\"limit\":{\"maximum\":2000,\"type\":\"integer\"},\"path\":{\"type\":\"string\"}},\"required\":[\"path\"],\"type\":\"object\"},\"name\":\"Read\"}",
-      "fp": "77c734ababaf578480932fe131f17b43"
+      "fp": "0dccc148495430dd4ed2bdbdbc7cde93"
      },
      {
       "kind": "client_meta",
       "role": "system",
       "name": "",
+      "form": "text",
       "body": "x-anthropic-billing-header: cc_version=1; cch=ab12;",
-      "fp": "5e18d156d502d3744d5bd0341627bbe9"
+      "fp": "ccea1feeff7c696eaebf7f642c48b2e8"
      },
      {
       "kind": "text",
       "role": "system",
       "name": "",
+      "form": "text",
       "body": "You are a coding agent.",
-      "fp": "699e12c24cd0302e8ea5cdbd227af8aa"
+      "fp": "0a1b3900f258a00f29373b326d16713b"
      }
     ],
     "messages": [
@@ -354,22 +394,24 @@
       "kind": "text",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "<system-reminder>\nToday is Tuesday.\n</system-reminder>",
-      "fp": "a1b2ad9655cf340dc5a27a91cb037c8d"
+      "fp": "d4319f56330bffe97fe5051cb60dca6b"
      },
      {
       "kind": "text",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "Read main.go, please…",
-      "fp": "728e689be40814e3e9720046879e5fa4"
+      "fp": "a57e795e66c63f7b665d01b173cd0d0d"
      }
     ],
-    "static_set": "8a5c684ad7f00ec3888fc336f00e6121",
+    "static_set": "eba1670b9084f6055f4772f24b78ee77",
     "static_digest": "d9a5d0c90b4573ddf41087c9bc5ee6f6",
     "chain": [
-     "97e3a839e1d056c51be0c6b50af91028",
-     "dde82c46e8510c84f356d85fe2932bbf"
+     "f083d7eb0e006925ec48417b1d6b3b32",
+     "00ae779040e0d16b505a56abda449971"
     ],
     "markers": [
      {
@@ -403,29 +445,33 @@
       "kind": "tool_def",
       "role": "",
       "name": "Read",
+      "form": "json",
       "body": "{\"description\":\"Reads a file.\",\"input_schema\":{\"properties\":{\"limit\":{\"maximum\":2000,\"type\":\"integer\"},\"path\":{\"type\":\"string\"}},\"required\":[\"path\"],\"type\":\"object\"},\"name\":\"Read\"}",
-      "fp": "77c734ababaf578480932fe131f17b43"
+      "fp": "0dccc148495430dd4ed2bdbdbc7cde93"
      },
      {
       "kind": "tool_def",
       "role": "",
       "name": "mcp__jira__get_issue",
+      "form": "json",
       "body": "{\"description\":\"Gets an issue <key> & fields.\",\"input_schema\":{\"properties\":{\"key\":{\"type\":\"string\"}},\"type\":\"object\"},\"name\":\"mcp__jira__get_issue\"}",
-      "fp": "ee1fde0bd5ff24370de3172ee3e1694a"
+      "fp": "1592993d30f46d3c86125ab73787b315"
      },
      {
       "kind": "client_meta",
       "role": "system",
       "name": "",
+      "form": "text",
       "body": "x-anthropic-billing-header: cc_version=1; cch=ab12;",
-      "fp": "5e18d156d502d3744d5bd0341627bbe9"
+      "fp": "ccea1feeff7c696eaebf7f642c48b2e8"
      },
      {
       "kind": "text",
       "role": "system",
       "name": "",
+      "form": "text",
       "body": "You are a coding agent.",
-      "fp": "699e12c24cd0302e8ea5cdbd227af8aa"
+      "fp": "0a1b3900f258a00f29373b326d16713b"
      }
     ],
     "messages": [
@@ -433,22 +479,24 @@
       "kind": "text",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "<system-reminder>\nToday is Tuesday.\n</system-reminder>",
-      "fp": "a1b2ad9655cf340dc5a27a91cb037c8d"
+      "fp": "d4319f56330bffe97fe5051cb60dca6b"
      },
      {
       "kind": "text",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "Read main.go, please…",
-      "fp": "728e689be40814e3e9720046879e5fa4"
+      "fp": "a57e795e66c63f7b665d01b173cd0d0d"
      }
     ],
-    "static_set": "8a5c684ad7f00ec3888fc336f00e6121",
+    "static_set": "eba1670b9084f6055f4772f24b78ee77",
     "static_digest": "b58688e2e3a27faa0e91f46d1fe231a0",
     "chain": [
-     "97e3a839e1d056c51be0c6b50af91028",
-     "dde82c46e8510c84f356d85fe2932bbf"
+     "f083d7eb0e006925ec48417b1d6b3b32",
+     "00ae779040e0d16b505a56abda449971"
     ],
     "markers": [
      {
@@ -482,29 +530,33 @@
       "kind": "tool_def",
       "role": "",
       "name": "Read",
+      "form": "json",
       "body": "{\"description\":\"Reads a file.\",\"input_schema\":{\"properties\":{\"limit\":{\"maximum\":2000,\"type\":\"integer\"},\"path\":{\"type\":\"string\"}},\"required\":[\"path\"],\"type\":\"object\"},\"name\":\"Read\"}",
-      "fp": "77c734ababaf578480932fe131f17b43"
+      "fp": "0dccc148495430dd4ed2bdbdbc7cde93"
      },
      {
       "kind": "tool_def",
       "role": "",
       "name": "mcp__jira__get_issue",
+      "form": "json",
       "body": "{\"description\":\"Gets an issue <key> & fields.\",\"input_schema\":{\"properties\":{\"key\":{\"type\":\"string\"}},\"type\":\"object\"},\"name\":\"mcp__jira__get_issue\"}",
-      "fp": "ee1fde0bd5ff24370de3172ee3e1694a"
+      "fp": "1592993d30f46d3c86125ab73787b315"
      },
      {
       "kind": "client_meta",
       "role": "system",
       "name": "",
+      "form": "text",
       "body": "x-anthropic-billing-header: cc_version=1; cch=ffff;",
-      "fp": "75e3ee701554b3321b33a2f6382d4e4f"
+      "fp": "912146171f9f8cd345943ba8697ae91d"
      },
      {
       "kind": "text",
       "role": "system",
       "name": "",
+      "form": "text",
       "body": "You are a coding agent.",
-      "fp": "699e12c24cd0302e8ea5cdbd227af8aa"
+      "fp": "0a1b3900f258a00f29373b326d16713b"
      }
     ],
     "messages": [
@@ -512,22 +564,24 @@
       "kind": "text",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "<system-reminder>\nToday is Tuesday.\n</system-reminder>",
-      "fp": "a1b2ad9655cf340dc5a27a91cb037c8d"
+      "fp": "d4319f56330bffe97fe5051cb60dca6b"
      },
      {
       "kind": "text",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "Read main.go, please…",
-      "fp": "728e689be40814e3e9720046879e5fa4"
+      "fp": "a57e795e66c63f7b665d01b173cd0d0d"
      }
     ],
-    "static_set": "8a5c684ad7f00ec3888fc336f00e6121",
+    "static_set": "eba1670b9084f6055f4772f24b78ee77",
     "static_digest": "c179e4feae53a20e009dc71fe5e4257c",
     "chain": [
-     "97e3a839e1d056c51be0c6b50af91028",
-     "dde82c46e8510c84f356d85fe2932bbf"
+     "f083d7eb0e006925ec48417b1d6b3b32",
+     "00ae779040e0d16b505a56abda449971"
     ],
     "markers": [
      {
@@ -561,29 +615,33 @@
       "kind": "tool_def",
       "role": "",
       "name": "Read",
+      "form": "json",
       "body": "{\"description\":\"Reads a file.\",\"input_schema\":{\"properties\":{\"limit\":{\"maximum\":2000,\"type\":\"integer\"},\"path\":{\"type\":\"string\"}},\"required\":[\"path\"],\"type\":\"object\"},\"name\":\"Read\"}",
-      "fp": "77c734ababaf578480932fe131f17b43"
+      "fp": "0dccc148495430dd4ed2bdbdbc7cde93"
      },
      {
       "kind": "tool_def",
       "role": "",
       "name": "mcp__jira__get_issue",
+      "form": "json",
       "body": "{\"description\":\"Gets an issue <key> & fields.\",\"input_schema\":{\"properties\":{\"key\":{\"type\":\"string\"}},\"type\":\"object\"},\"name\":\"mcp__jira__get_issue\"}",
-      "fp": "ee1fde0bd5ff24370de3172ee3e1694a"
+      "fp": "1592993d30f46d3c86125ab73787b315"
      },
      {
       "kind": "client_meta",
       "role": "system",
       "name": "",
+      "form": "text",
       "body": "x-anthropic-billing-header: cc_version=1; cch=ab12;",
-      "fp": "5e18d156d502d3744d5bd0341627bbe9"
+      "fp": "ccea1feeff7c696eaebf7f642c48b2e8"
      },
      {
       "kind": "text",
       "role": "system",
       "name": "",
+      "form": "text",
       "body": "You are a coding agent.",
-      "fp": "699e12c24cd0302e8ea5cdbd227af8aa"
+      "fp": "0a1b3900f258a00f29373b326d16713b"
      }
     ],
     "messages": [
@@ -591,22 +649,24 @@
       "kind": "text",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "<system-reminder>\nToday is Tuesday.\n</system-reminder>",
-      "fp": "a1b2ad9655cf340dc5a27a91cb037c8d"
+      "fp": "d4319f56330bffe97fe5051cb60dca6b"
      },
      {
       "kind": "text",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "Read main.go, please…",
-      "fp": "728e689be40814e3e9720046879e5fa4"
+      "fp": "a57e795e66c63f7b665d01b173cd0d0d"
      }
     ],
-    "static_set": "8a5c684ad7f00ec3888fc336f00e6121",
+    "static_set": "eba1670b9084f6055f4772f24b78ee77",
     "static_digest": "c179e4feae53a20e009dc71fe5e4257c",
     "chain": [
-     "97e3a839e1d056c51be0c6b50af91028",
-     "dde82c46e8510c84f356d85fe2932bbf"
+     "f083d7eb0e006925ec48417b1d6b3b32",
+     "00ae779040e0d16b505a56abda449971"
     ],
     "markers": [
      {
@@ -640,29 +700,33 @@
       "kind": "tool_def",
       "role": "",
       "name": "Read",
+      "form": "json",
       "body": "{\"description\":\"Reads a file.\",\"input_schema\":{\"properties\":{\"limit\":{\"maximum\":2000,\"type\":\"integer\"},\"path\":{\"type\":\"string\"}},\"required\":[\"path\"],\"type\":\"object\"},\"name\":\"Read\"}",
-      "fp": "77c734ababaf578480932fe131f17b43"
+      "fp": "0dccc148495430dd4ed2bdbdbc7cde93"
      },
      {
       "kind": "tool_def",
       "role": "",
       "name": "mcp__jira__get_issue",
+      "form": "json",
       "body": "{\"description\":\"Gets an issue <key> & fields.\",\"input_schema\":{\"properties\":{\"key\":{\"type\":\"string\"}},\"type\":\"object\"},\"name\":\"mcp__jira__get_issue\"}",
-      "fp": "ee1fde0bd5ff24370de3172ee3e1694a"
+      "fp": "1592993d30f46d3c86125ab73787b315"
      },
      {
       "kind": "client_meta",
       "role": "system",
       "name": "",
+      "form": "text",
       "body": "x-anthropic-billing-header: cc_version=1; cch=ab12;",
-      "fp": "5e18d156d502d3744d5bd0341627bbe9"
+      "fp": "ccea1feeff7c696eaebf7f642c48b2e8"
      },
      {
       "kind": "text",
       "role": "system",
       "name": "",
+      "form": "text",
       "body": "You are a coding agent.",
-      "fp": "699e12c24cd0302e8ea5cdbd227af8aa"
+      "fp": "0a1b3900f258a00f29373b326d16713b"
      }
     ],
     "messages": [
@@ -670,38 +734,42 @@
       "kind": "text",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "<system-reminder>\nToday is Tuesday.\n</system-reminder>",
-      "fp": "a1b2ad9655cf340dc5a27a91cb037c8d"
+      "fp": "d4319f56330bffe97fe5051cb60dca6b"
      },
      {
       "kind": "text",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "Read main.go, please…",
-      "fp": "728e689be40814e3e9720046879e5fa4"
+      "fp": "a57e795e66c63f7b665d01b173cd0d0d"
      },
      {
       "kind": "text",
       "role": "assistant",
       "name": "",
+      "form": "text",
       "body": "Summary of the work so far.",
-      "fp": "4b3f3c5b329f0d02f0812f8b3ffc28a8"
+      "fp": "0d323d838e87a740c4a47fb17445cb60"
      },
      {
       "kind": "text",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "Go on.",
-      "fp": "dc3c6b167bc7ec4d772b7950717777e6"
+      "fp": "de3118e36f6f4127e874b79387d94945"
      }
     ],
-    "static_set": "8a5c684ad7f00ec3888fc336f00e6121",
+    "static_set": "eba1670b9084f6055f4772f24b78ee77",
     "static_digest": "c179e4feae53a20e009dc71fe5e4257c",
     "chain": [
-     "97e3a839e1d056c51be0c6b50af91028",
-     "dde82c46e8510c84f356d85fe2932bbf",
-     "288f985baaebe5e7fd6654b2f3a45f12",
-     "1b89d6971848613944d462a8b7edad8b"
+     "f083d7eb0e006925ec48417b1d6b3b32",
+     "00ae779040e0d16b505a56abda449971",
+     "e9375274faec0c05aec1cf117c82b946",
+     "53fd1e086c986f72cac3a445abd86a00"
     ],
     "markers": [
      {
@@ -731,22 +799,25 @@
       "kind": "tool_def",
       "role": "",
       "name": "Read",
+      "form": "json",
       "body": "{\"description\":\"Reads a file.\",\"input_schema\":{\"properties\":{\"limit\":{\"maximum\":2000,\"type\":\"integer\"},\"path\":{\"type\":\"string\"}},\"required\":[\"path\"],\"type\":\"object\"},\"name\":\"Read\"}",
-      "fp": "77c734ababaf578480932fe131f17b43"
+      "fp": "0dccc148495430dd4ed2bdbdbc7cde93"
      },
      {
       "kind": "tool_def",
       "role": "",
       "name": "mcp__jira__get_issue",
+      "form": "json",
       "body": "{\"description\":\"Gets an issue <key> & fields.\",\"input_schema\":{\"properties\":{\"key\":{\"type\":\"string\"}},\"type\":\"object\"},\"name\":\"mcp__jira__get_issue\"}",
-      "fp": "ee1fde0bd5ff24370de3172ee3e1694a"
+      "fp": "1592993d30f46d3c86125ab73787b315"
      },
      {
       "kind": "text",
       "role": "system",
       "name": "",
+      "form": "text",
       "body": "x-anthropic-billing-header: cc_version=1; cch=ab12;\n\nYou are a coding agent.",
-      "fp": "5955c3ed6aad91715ce4ecd1bab23981"
+      "fp": "e6df59d6b3d8edd08e31cf50b7e8bb77"
      }
     ],
     "messages": [
@@ -754,14 +825,15 @@
       "kind": "text",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "Read main.go, please…",
-      "fp": "728e689be40814e3e9720046879e5fa4"
+      "fp": "a57e795e66c63f7b665d01b173cd0d0d"
      }
     ],
-    "static_set": "2ccc79452afafd3ac3e60fadbb14fd09",
+    "static_set": "c59d1a6e8cede76259c44dc24df6a38c",
     "static_digest": "0bd8558470ed687e6bad86ca69bd011c",
     "chain": [
-     "cc58fdc24fb74c4b1e062ee083f51446"
+     "8c3bad08263dc36864d84b1380205988"
     ],
     "markers": [
      {
@@ -774,7 +846,7 @@
     "settings_digest": "8717f947905ed571eb7f920c0cf9c852",
     "received": {
      "static_digest": "c179e4feae53a20e009dc71fe5e4257c",
-     "chain_hash": "62de65fdf3bc668690a746e498cb3bb2",
+     "chain_hash": "23e655ce147b90cf9b97a9b77fc4cf0a",
      "settings_digest": null,
      "prompt_cache_key": null
     }
@@ -791,8 +863,9 @@
       "kind": "text",
       "role": "system",
       "name": "",
+      "form": "text",
       "body": "Plain system.",
-      "fp": "5055d69ad23ed478b10748fac1b42588"
+      "fp": "2494729f8f5922a647508d02037739c9"
      }
     ],
     "messages": [
@@ -800,70 +873,82 @@
       "kind": "other",
       "role": "user",
       "name": "image",
+      "form": "json",
       "body": "{\"source\":{\"data\":\"AAAA\",\"media_type\":\"image/png\",\"type\":\"base64\"},\"type\":\"image\"}",
-      "fp": "ab438b82caee8e008b54a940969f0dcc"
+      "fp": "7b0146225533ed0ab6f1f783ecaaa3ba"
      },
      {
       "kind": "tool_result",
       "role": "user",
       "name": "",
+      "form": "json",
       "body": "[{\"text\":\"a\",\"type\":\"text\"},{\"source\":{\"type\":\"url\",\"url\":\"https://example.com/a.png\"},\"type\":\"image\"}]",
-      "fp": "d7246a4e44c50c735c4430c6cdc02f0d"
+      "tool_id": "t",
+      "fp": "d2565ea4de64e3cba3ac0b5099c0a8d3"
      },
      {
       "kind": "tool_result",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "",
-      "fp": "6affd3c4eff5524de3fe8703adde3006"
+      "tool_id": "t2",
+      "fp": "d00f02cb0154c2257536ca8286e80722"
      },
      {
       "kind": "text",
       "role": "system",
       "name": "",
+      "form": "text",
       "body": "Mid-conversation instruction.",
-      "fp": "03258499504d7fbabf44f5a9568258e9"
+      "fp": "284433519880841215ca6ecb02ead137"
      },
      {
       "kind": "reasoning",
       "role": "assistant",
       "name": "",
+      "form": "text",
       "body": "ZGF0YQ==",
-      "fp": "5eaf9d4ff93be5e88c1d286885d2ba9e"
+      "fp": "3b750aafbf1d6c91f6eb67fa772d4ff3"
      },
      {
       "kind": "reasoning",
       "role": "assistant",
       "name": "",
+      "form": "json",
       "body": "{\"thinking\":\"plain, unsigned\"}",
-      "fp": "23437673cb18fd31ee0596cb37181b87"
+      "fp": "5c8a928651afdea82f6e5eaed6ec7c62"
      },
      {
       "kind": "tool_call",
       "role": "assistant",
       "name": "web_search",
+      "form": "json",
       "body": "{\"query\":\"q\"}",
-      "fp": "2c426acfd6e0151f2177465475007ab9"
+      "tool_id": "s",
+      "fp": "c60ff65e67a0b73089518fe70660edd4"
      },
      {
       "kind": "tool_result",
       "role": "assistant",
       "name": "",
+      "form": "json",
       "body": "[{\"title\":\"T\",\"type\":\"web_search_result\",\"url\":\"https://example.com\"}]",
-      "fp": "8fe34c531c53e364438894444339df85"
+      "tool_id": "s",
+      "fp": "b473adaf6ab1ed72831d71bc5030a393"
      }
     ],
-    "static_set": "91e93f87a4a37c7df32ae821c91cdb65",
+    "static_set": "3f87834b8d6fa5263749e435ca976cdf",
     "static_digest": "92cb904c8050ed8426d18b5bdb58ad81",
     "chain": [
-     "e8b012e6bd67f305d8adcf3ea822502a",
-     "bc59099b4cb9cb6f0495010bde1e9923",
-     "682b8b338384454feaa9d4627ea708cb",
-     "4742fd928562918a2514239bc25cd14f",
-     "7fce384b599391f6efcb5343f498a7fa",
-     "04e5685844b2522ee7df45404da4575f",
-     "b494abe9dee9ebb60c5b244c87fefa69",
-     "54e33536f3e63cafaa183d33e520f6b5"
+     "9ccd7dc0452b6a9da49c33e6bd0ab30f",
+     "d3bbbef31188f7022c8a3fba548d0ab7",
+     "cbc58229e66e8fcfc0980a183c2838c8",
+     "5d30470e36506ccce4d43d6906d3cf3f",
+     "ccb85f98e5aeac2fcbc655ede68f926b",
+     "23cc053e822983d89160aa19b2c991df",
+     "6252e2f4a415ffd2ee7ff60d4ca8df2d",
+     "dfc908bbbe66f154b77f0a228f73cc05"
     ],
     "markers": [
      {
@@ -892,8 +977,9 @@
       "kind": "tool_def",
       "role": "",
       "name": "t",
+      "form": "json",
       "body": "{\"input_schema\":{\"a\":[],\"b\":1.0,\"f\":false,\"n\":null,\"o\":{},\"z\":\" </\\u0001😀�\",\"é\":2E+3},\"name\":\"t\"}",
-      "fp": "7d31d19772be1a5762b050c06ccf01c7"
+      "fp": "ac243825a1092731adaa0c15c80de93e"
      }
     ],
     "messages": [
@@ -901,14 +987,15 @@
       "kind": "text",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "tab\tquote\"back\\slash\u0000end",
-      "fp": "efff84ba12f8184c0486918078e3f653"
+      "fp": "623a8aab74cfc7f65b4e2034109f1d47"
      }
     ],
-    "static_set": "425c6eba7f3e381137cccd40e3e52bca",
+    "static_set": "04e34527f57d84446bbfe754574d2397",
     "static_digest": "d38e5fa3b75d49b4693b95370bfabbc9",
     "chain": [
-     "fc145a5984a88b3d6710fec2b75c2299"
+     "f1d9535420ae04c0f796f45195c1e69b"
     ],
     "markers": [],
     "settings": "{}",
@@ -926,29 +1013,33 @@
       "kind": "tool_def",
       "role": "",
       "name": "bash",
+      "form": "json",
       "body": "{\"function\":{\"description\":\"D\",\"name\":\"bash\",\"parameters\":{\"properties\":{},\"type\":\"object\"}},\"type\":\"function\"}",
-      "fp": "d8b76325c9958add18e5bf54e0d14017"
+      "fp": "d7f07249787b57bb95c996568bb97816"
      },
      {
       "kind": "tool_def",
       "role": "",
       "name": "patch",
+      "form": "json",
       "body": "{\"custom\":{\"name\":\"patch\"},\"type\":\"custom\"}",
-      "fp": "553cc640abe80a1004d5e684fb808a0c"
+      "fp": "9673df132350b7154893b12d235a980e"
      },
      {
       "kind": "text",
       "role": "system",
       "name": "",
+      "form": "text",
       "body": "You are a coding agent.",
-      "fp": "699e12c24cd0302e8ea5cdbd227af8aa"
+      "fp": "0a1b3900f258a00f29373b326d16713b"
      },
      {
       "kind": "text",
       "role": "developer",
       "name": "",
+      "form": "text",
       "body": "Be brief.",
-      "fp": "0ad29e0cac9c77fe507dff153f2d8757"
+      "fp": "7f336a9be826f5ce0f69286fc5e671c5"
      }
     ],
     "messages": [
@@ -956,14 +1047,15 @@
       "kind": "text",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "List files.",
-      "fp": "d62e06fa11665e9b3def38509625b145"
+      "fp": "af12a3aec100d4ce32e5b27c853eedcc"
      }
     ],
-    "static_set": "cd5996e4dd506fd9cf04d4caa12970ed",
+    "static_set": "67b3ca7cd1f413942b87d1b84c95d842",
     "static_digest": "9165ee3768602bc3a96586b9b053435c",
     "chain": [
-     "432fe52caae539119b569538b0ed9619"
+     "618afbc57fe37453dd8099339bd3f164"
     ],
     "markers": [],
     "settings": "{\"parallel_tool_calls\":true,\"reasoning_effort\":\"low\"}",
@@ -982,36 +1074,41 @@
       "kind": "tool_def",
       "role": "",
       "name": "bash",
+      "form": "json",
       "body": "{\"function\":{\"description\":\"D\",\"name\":\"bash\",\"parameters\":{\"properties\":{},\"type\":\"object\"}},\"type\":\"function\"}",
-      "fp": "d8b76325c9958add18e5bf54e0d14017"
+      "fp": "d7f07249787b57bb95c996568bb97816"
      },
      {
       "kind": "tool_def",
       "role": "",
       "name": "patch",
+      "form": "json",
       "body": "{\"custom\":{\"name\":\"patch\"},\"type\":\"custom\"}",
-      "fp": "553cc640abe80a1004d5e684fb808a0c"
+      "fp": "9673df132350b7154893b12d235a980e"
      },
      {
       "kind": "tool_def",
       "role": "",
       "name": "old",
+      "form": "json",
       "body": "{\"name\":\"old\",\"parameters\":{}}",
-      "fp": "c7007c88f25c7838e73ead266ee8a4b4"
+      "fp": "a7984d844947edd9dba7d4d210312b23"
      },
      {
       "kind": "text",
       "role": "system",
       "name": "",
+      "form": "text",
       "body": "You are a coding agent.",
-      "fp": "699e12c24cd0302e8ea5cdbd227af8aa"
+      "fp": "0a1b3900f258a00f29373b326d16713b"
      },
      {
       "kind": "text",
       "role": "developer",
       "name": "",
+      "form": "text",
       "body": "Be brief.",
-      "fp": "0ad29e0cac9c77fe507dff153f2d8757"
+      "fp": "7f336a9be826f5ce0f69286fc5e671c5"
      }
     ],
     "messages": [
@@ -1019,78 +1116,91 @@
       "kind": "text",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "List files.",
-      "fp": "d62e06fa11665e9b3def38509625b145"
+      "fp": "af12a3aec100d4ce32e5b27c853eedcc"
      },
      {
       "kind": "reasoning",
       "role": "assistant",
       "name": "",
+      "form": "text",
       "body": "Think.",
-      "fp": "502a84aceee2cb4bd8fa4b73b6479ff6"
+      "fp": "f201c97c4a363b48c935e23d56931a78"
      },
      {
       "kind": "tool_call",
       "role": "assistant",
       "name": "bash",
+      "form": "text",
       "body": "{\"cmd\": \"ls\"}",
-      "fp": "898442de59756f9e1bebba5a56715096"
+      "tool_id": "call_1",
+      "fp": "ce2d22240c553ed1aa0a009800d6aab2"
      },
      {
       "kind": "tool_call",
       "role": "assistant",
       "name": "patch",
+      "form": "text",
       "body": "*** x",
-      "fp": "562c369340344bfa9e61629da34e706b"
+      "tool_id": "call_2",
+      "fp": "33100938e2cdd5e28eabfb72483699e7"
      },
      {
       "kind": "tool_result",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "a\nb",
-      "fp": "475f17eaa01bdf1c515ebd8fc7462e9c"
+      "tool_id": "call_1",
+      "fp": "a8d7ece0548d78d4693c34dd645080b6"
      },
      {
       "kind": "tool_result",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "ok",
-      "fp": "f052071e1dd79af83c6fa6680637dc22"
+      "tool_id": "call_2",
+      "fp": "0a0037227086568a325794b5343a8c57"
      },
      {
       "kind": "text",
       "role": "system",
       "name": "",
+      "form": "text",
       "body": "Late note.",
-      "fp": "4827e8da5f36fbf2e2cfcb9ebde67d15"
+      "fp": "4c5ca0ea7b8e643b9715ffc5896360d9"
      },
      {
       "kind": "tool_call",
       "role": "assistant",
       "name": "old",
+      "form": "text",
       "body": "{}",
-      "fp": "bf00f95891ea0d7438bf2a21b43f5044"
+      "fp": "6120bce287d01d203b48d47413bf75bc"
      },
      {
       "kind": "tool_result",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "1",
-      "fp": "d2d940d51dddaeaa29e20cf3fc0c301d"
+      "fp": "b14823281747c10a9d9b43dd2405dd6a"
      }
     ],
-    "static_set": "d2bb93adeee7b80cf9c126285188c40c",
+    "static_set": "bed9fa28b296acb9cf8c193dd3dc666f",
     "static_digest": "31aac191c647b10b9b551cb00ea138ba",
     "chain": [
-     "432fe52caae539119b569538b0ed9619",
-     "5d2cccaf85744e31a7b2eb76c0617d23",
-     "a48d0743533e137c99daf53ac14bdcbc",
-     "efbdd45105617ff76817c8b9d826091a",
-     "6a99d05592b2c965f417bdc86fab5e80",
-     "bb57250f682055df57b86e2e70ad1c3c",
-     "bcbe2490fe8c4ef95224d1c9fcff6a66",
-     "7b0168946145044d6d8253beec4695ee",
-     "139f51ac747e230cb92a293ddacb3ee4"
+     "618afbc57fe37453dd8099339bd3f164",
+     "acb00d10feca5871738a514bcb197752",
+     "48a8acf5a35914adc92ce4d880cfee50",
+     "eec4e867c98a7333341386b5344dd05e",
+     "0f7486a9301498686b9740b6460ccb81",
+     "2d5238bcbae60ce16fab4d615049bb03",
+     "c1622ffae3b41335e871f1028b86914d",
+     "0c8c94466d4b2b47bb6a44d07680dbad",
+     "974e24affd8d8ac00a57ee62cc97a9bc"
     ],
     "markers": [],
     "settings": "{\"parallel_tool_calls\":true,\"reasoning_effort\":\"low\"}",
@@ -1109,36 +1219,41 @@
       "kind": "tool_def",
       "role": "developer",
       "name": "exec",
+      "form": "json",
       "body": "{\"format\":{\"type\":\"text\"},\"name\":\"exec\",\"type\":\"custom\"}",
-      "fp": "33f771c543b8ee3d284b1f9ddbae9887"
+      "fp": "0132ee73d39f65b7042b2a1df941da58"
      },
      {
       "kind": "tool_def",
       "role": "developer",
       "name": "mcp__jira",
+      "form": "json",
       "body": "{\"description\":\"Jira tools\",\"name\":\"mcp__jira\",\"type\":\"namespace\"}",
-      "fp": "863266a7e7c1639e305b35c25f50be77"
+      "fp": "d218bece1cb847f86bd6a4ea21c78f03"
      },
      {
       "kind": "tool_def",
       "role": "developer",
       "name": "mcp__jira/get_issue",
+      "form": "json",
       "body": "{\"name\":\"get_issue\",\"parameters\":{},\"type\":\"function\"}",
-      "fp": "d2591588cde97e912d290b43325c8eec"
+      "fp": "e0a633dea5d7f7c5eded645925a7018e"
      },
      {
       "kind": "tool_def",
       "role": "developer",
       "name": "mcp__jira/search",
+      "form": "json",
       "body": "{\"name\":\"search\",\"parameters\":{},\"type\":\"function\"}",
-      "fp": "3d887a33d842d42ee7b4fa70f6515e5d"
+      "fp": "eeeedd788bd61e3ca44d5da51d7a6594"
      },
      {
       "kind": "text",
       "role": "developer",
       "name": "",
+      "form": "text",
       "body": "You are Codex.",
-      "fp": "6fec3aa75edec11a8fd3565c18475594"
+      "fp": "67b5c044d1e00f427008049981d3838d"
      }
     ],
     "messages": [
@@ -1146,14 +1261,15 @@
       "kind": "text",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "Fix it.",
-      "fp": "1e08ada76966a07dfb62eb0b0efe1ba9"
+      "fp": "8969e7ff65908ce475b0db5be7cdd0d9"
      }
     ],
-    "static_set": "3e475c6b5174083ccdfdf7ea0063de43",
+    "static_set": "d51524576394a37a9e900925a554d815",
     "static_digest": "875786edd13acf30ca62ee5a7d304bdc",
     "chain": [
-     "6a3feab973afcfbfaac95b389ce5ef7d"
+     "7db94a81de3000e84a4a83c25e4a4419"
     ],
     "markers": [
      {
@@ -1171,43 +1287,48 @@
    "name": "responses_append",
    "note": "Appends to responses_first: every item type a harness was seen to send, tool search, tools added later.",
    "format": "openai_responses",
-   "body": "{\"model\": \"gpt-5.6\", \"stream\": true, \"prompt_cache_key\": \"abc\", \"reasoning\": {\"effort\": \"medium\"}, \"text\": {\"verbosity\": \"low\"}, \"tool_choice\": \"auto\", \"parallel_tool_calls\": false, \"input\": [{\"type\": \"additional_tools\", \"role\": \"developer\", \"id\": \"at_1\", \"tools\": [{\"type\": \"custom\", \"name\": \"exec\", \"format\": {\"type\": \"text\"}}, {\"type\": \"namespace\", \"name\": \"mcp__jira\", \"description\": \"Jira tools\", \"tools\": [{\"type\": \"function\", \"name\": \"get_issue\", \"parameters\": {}}, {\"type\": \"function\", \"name\": \"search\", \"parameters\": {}}]}]}, {\"type\": \"message\", \"role\": \"developer\", \"id\": \"m0\", \"content\": [{\"type\": \"input_text\", \"text\": \"You are Codex.\", \"prompt_cache_breakpoint\": {\"mode\": \"explicit\", \"ttl\": \"12h\"}}]}, {\"type\": \"message\", \"role\": \"user\", \"content\": [{\"type\": \"input_text\", \"text\": \"Fix it.\"}]}, {\"type\": \"reasoning\", \"id\": \"rs_1\", \"summary\": [], \"encrypted_content\": \"ZW5j\"}, {\"type\": \"message\", \"role\": \"assistant\", \"id\": \"m1\", \"phase\": \"commentary\", \"status\": \"completed\", \"content\": [{\"type\": \"output_text\", \"text\": \"Looking.\", \"annotations\": []}]}, {\"type\": \"custom_tool_call\", \"id\": \"c1\", \"call_id\": \"x1\", \"name\": \"exec\", \"input\": \"ls -la\", \"status\": \"completed\"}, {\"type\": \"custom_tool_call_output\", \"call_id\": \"x1\", \"output\": [{\"type\": \"input_text\", \"text\": \"main.go\"}]}, {\"type\": \"function_call\", \"call_id\": \"x2\", \"namespace\": \"mcp__jira\", \"name\": \"get_issue\", \"arguments\": \"{\\\"key\\\":\\\"AB-1\\\"}\"}, {\"type\": \"function_call_output\", \"call_id\": \"x2\", \"output\": \"found\"}, {\"type\": \"tool_search_call\", \"call_id\": \"x3\", \"execution\": \"client\", \"arguments\": {\"query\": \"wait\", \"limit\": 2}}, {\"type\": \"tool_search_output\", \"call_id\": \"x3\", \"execution\": \"client\", \"tools\": [{\"type\": \"function\", \"name\": \"wait\", \"defer_loading\": true}]}, {\"type\": \"additional_tools\", \"role\": \"developer\", \"tools\": [{\"type\": \"function\", \"name\": \"late\"}]}, {\"type\": \"compaction\", \"id\": \"cmp\", \"encrypted_content\": \"Y21w\"}, {\"type\": \"reasoning\", \"id\": \"rs_2\", \"summary\": [{\"type\": \"summary_text\", \"text\": \"S\"}]}]}",
+   "body": "{\"model\": \"gpt-5.6\", \"stream\": true, \"prompt_cache_key\": \"abc\", \"reasoning\": {\"effort\": \"medium\"}, \"text\": {\"verbosity\": \"low\"}, \"tool_choice\": \"auto\", \"parallel_tool_calls\": false, \"input\": [{\"type\": \"additional_tools\", \"role\": \"developer\", \"id\": \"at_1\", \"tools\": [{\"type\": \"custom\", \"name\": \"exec\", \"format\": {\"type\": \"text\"}}, {\"type\": \"namespace\", \"name\": \"mcp__jira\", \"description\": \"Jira tools\", \"tools\": [{\"type\": \"function\", \"name\": \"get_issue\", \"parameters\": {}}, {\"type\": \"function\", \"name\": \"search\", \"parameters\": {}}]}]}, {\"type\": \"message\", \"role\": \"developer\", \"id\": \"m0\", \"content\": [{\"type\": \"input_text\", \"text\": \"You are Codex.\", \"prompt_cache_breakpoint\": {\"mode\": \"explicit\", \"ttl\": \"12h\"}}]}, {\"type\": \"message\", \"role\": \"user\", \"content\": [{\"type\": \"input_text\", \"text\": \"Fix it.\"}]}, {\"type\": \"reasoning\", \"id\": \"rs_1\", \"summary\": [], \"encrypted_content\": \"ZW5j\"}, {\"type\": \"message\", \"role\": \"assistant\", \"id\": \"m1\", \"phase\": \"commentary\", \"status\": \"completed\", \"content\": [{\"type\": \"output_text\", \"text\": \"Looking.\", \"annotations\": []}]}, {\"type\": \"custom_tool_call\", \"id\": \"c1\", \"call_id\": \"x1\", \"name\": \"exec\", \"input\": \"ls -la\", \"status\": \"completed\"}, {\"type\": \"custom_tool_call_output\", \"call_id\": \"x1\", \"output\": [{\"type\": \"input_text\", \"text\": \"main.go\"}]}, {\"type\": \"function_call\", \"call_id\": \"x2\", \"namespace\": \"mcp__jira\", \"name\": \"get_issue\", \"arguments\": \"{\\\"key\\\":\\\"AB-1\\\"}\"}, {\"type\": \"function_call_output\", \"call_id\": \"x2\", \"output\": \"found\"}, {\"type\": \"tool_search_call\", \"call_id\": \"x3\", \"execution\": \"client\", \"arguments\": {\"query\": \"wait\", \"limit\": 2}}, {\"type\": \"tool_search_output\", \"call_id\": \"x3\", \"execution\": \"client\", \"tools\": [{\"type\": \"function\", \"name\": \"wait\", \"defer_loading\": true}]}, {\"type\": \"additional_tools\", \"role\": \"developer\", \"tools\": [{\"type\": \"function\", \"name\": \"late\"}]}, {\"type\": \"compaction\", \"id\": \"cmp\", \"encrypted_content\": \"Y21w\"}, {\"type\": \"reasoning\", \"id\": \"rs_2\", \"summary\": [{\"type\": \"summary_text\", \"text\": \"S\"}], \"content\": [{\"type\": \"reasoning_text\", \"text\": \"T\"}]}]}",
    "want": {
     "static": [
      {
       "kind": "tool_def",
       "role": "developer",
       "name": "exec",
+      "form": "json",
       "body": "{\"format\":{\"type\":\"text\"},\"name\":\"exec\",\"type\":\"custom\"}",
-      "fp": "33f771c543b8ee3d284b1f9ddbae9887"
+      "fp": "0132ee73d39f65b7042b2a1df941da58"
      },
      {
       "kind": "tool_def",
       "role": "developer",
       "name": "mcp__jira",
+      "form": "json",
       "body": "{\"description\":\"Jira tools\",\"name\":\"mcp__jira\",\"type\":\"namespace\"}",
-      "fp": "863266a7e7c1639e305b35c25f50be77"
+      "fp": "d218bece1cb847f86bd6a4ea21c78f03"
      },
      {
       "kind": "tool_def",
       "role": "developer",
       "name": "mcp__jira/get_issue",
+      "form": "json",
       "body": "{\"name\":\"get_issue\",\"parameters\":{},\"type\":\"function\"}",
-      "fp": "d2591588cde97e912d290b43325c8eec"
+      "fp": "e0a633dea5d7f7c5eded645925a7018e"
      },
      {
       "kind": "tool_def",
       "role": "developer",
       "name": "mcp__jira/search",
+      "form": "json",
       "body": "{\"name\":\"search\",\"parameters\":{},\"type\":\"function\"}",
-      "fp": "3d887a33d842d42ee7b4fa70f6515e5d"
+      "fp": "eeeedd788bd61e3ca44d5da51d7a6594"
      },
      {
       "kind": "text",
       "role": "developer",
       "name": "",
+      "form": "text",
       "body": "You are Codex.",
-      "fp": "6fec3aa75edec11a8fd3565c18475594"
+      "fp": "67b5c044d1e00f427008049981d3838d"
      }
     ],
     "messages": [
@@ -1215,102 +1336,120 @@
       "kind": "text",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "Fix it.",
-      "fp": "1e08ada76966a07dfb62eb0b0efe1ba9"
+      "fp": "8969e7ff65908ce475b0db5be7cdd0d9"
      },
      {
       "kind": "reasoning",
       "role": "assistant",
       "name": "",
+      "form": "text",
       "body": "ZW5j",
-      "fp": "0236837093bea261fee5c2d007148c0d"
+      "fp": "5805058f3be51c9733458c72804c124f"
      },
      {
       "kind": "text",
       "role": "assistant",
       "name": "",
+      "form": "text",
       "body": "Looking.",
-      "fp": "e493a95408f511587731068e3a69ca98"
+      "fp": "6d7f81a01028dc5829c7fa8a7550caeb"
      },
      {
       "kind": "tool_call",
       "role": "assistant",
       "name": "exec",
+      "form": "text",
       "body": "ls -la",
-      "fp": "ff98aad2c79ada1dc5270b6508bd394e"
+      "tool_id": "x1",
+      "fp": "13b376411a211fbaa5acab1cc92da44b"
      },
      {
       "kind": "tool_result",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "main.go",
-      "fp": "03b5e0446d67c01014bca19194e179a6"
+      "tool_id": "x1",
+      "fp": "4ecee9b08b3e70a6bd3517d282e0ed76"
      },
      {
       "kind": "tool_call",
       "role": "assistant",
       "name": "mcp__jira/get_issue",
+      "form": "text",
       "body": "{\"key\":\"AB-1\"}",
-      "fp": "7d0e46ad2b20adcb0eefc2ee631c0437"
+      "tool_id": "x2",
+      "fp": "9e95cfc97cb896f8ce157b9430ad85b0"
      },
      {
       "kind": "tool_result",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "found",
-      "fp": "4ac9f9a9e8780322db78b131987a7d4d"
+      "tool_id": "x2",
+      "fp": "86ab44337138f686dc5951fd161e92c7"
      },
      {
       "kind": "tool_call",
       "role": "assistant",
       "name": "tool_search",
+      "form": "json",
       "body": "{\"limit\":2,\"query\":\"wait\"}",
-      "fp": "3f8cc91ce97e4bb4db068f3df5fdf7cf"
+      "tool_id": "x3",
+      "fp": "5767301ca132ef020dd58b0db6b29235"
      },
      {
       "kind": "tool_result",
       "role": "user",
       "name": "",
+      "form": "json",
       "body": "[{\"defer_loading\":true,\"name\":\"wait\",\"type\":\"function\"}]",
-      "fp": "58c48d0e5ec3c1cb17a9a76e076614d5"
+      "tool_id": "x3",
+      "fp": "0b1c36192160cb6a82f0797f2374389a"
      },
      {
       "kind": "tool_def",
       "role": "developer",
       "name": "late",
+      "form": "json",
       "body": "{\"name\":\"late\",\"type\":\"function\"}",
-      "fp": "c9c1dec52aeeb89f4321f44a7ffb2c16"
+      "fp": "f4b96b0d9125cc51840dae52f9ff8bbd"
      },
      {
       "kind": "other",
       "role": "assistant",
       "name": "compaction",
+      "form": "json",
       "body": "{\"encrypted_content\":\"Y21w\",\"type\":\"compaction\"}",
-      "fp": "a819bf0581850939e151e5cbade4c55e"
+      "fp": "4f70dd89eef3eeb6cf3970e742c428a1"
      },
      {
       "kind": "reasoning",
       "role": "assistant",
       "name": "",
-      "body": "{\"summary\":[{\"text\":\"S\",\"type\":\"summary_text\"}]}",
-      "fp": "279e62ae9f3c8841172deda1f18bc2bc"
+      "form": "json",
+      "body": "{\"content\":[{\"text\":\"T\",\"type\":\"reasoning_text\"}],\"summary\":[{\"text\":\"S\",\"type\":\"summary_text\"}]}",
+      "fp": "1214e5276903024eadfade1593e8b033"
      }
     ],
-    "static_set": "3e475c6b5174083ccdfdf7ea0063de43",
+    "static_set": "d51524576394a37a9e900925a554d815",
     "static_digest": "875786edd13acf30ca62ee5a7d304bdc",
     "chain": [
-     "6a3feab973afcfbfaac95b389ce5ef7d",
-     "2b135aab1dd4ddc2e10a1cd76b690472",
-     "128dbe63aa1174c160a887989b0b248c",
-     "3b2c50a045ca5f9c0bb9ccb2f2712529",
-     "e8b58ec1b72003b687c82c50cb5f0d76",
-     "2c19c257e7560dd0f00158bc9f5718ab",
-     "7861f163a15659e289646e42b6d1289c",
-     "577c0c5732e04d16b4a74b40f7d1c41e",
-     "6d67a151936fdec580083646700e2aa5",
-     "b26e47e06207c2b56101ed6ab6e9a674",
-     "6362644d97bd3dedbab4aa9dd8c6401a",
-     "ab89c00463da330ab44dc965be509b82"
+     "7db94a81de3000e84a4a83c25e4a4419",
+     "5a29d80e453e9517ff1da24e27dccf0e",
+     "cb86a5d35dafc7669f9a41647b5b90c2",
+     "c7a9545620128ae4c981f8c55debad76",
+     "3af82fcf38714a03332bad3b79ee4def",
+     "eeceeb9f67313cb4e3ab7813141d44d9",
+     "aee49cfc12bc329394fd0bdad41f82b8",
+     "09c5dded25def8ae0fb359e36f355ce9",
+     "e56148dcf45e7b251f29aa6c762bec86",
+     "259e98826fa07865176209cefa7dd581",
+     "f08d3cba34b09321ac7e1ff30d508a69",
+     "af6a7cb859a904615f7dd8c9598fcc69"
     ],
     "markers": [
      {
@@ -1335,15 +1474,17 @@
       "kind": "tool_def",
       "role": "",
       "name": "web_search",
+      "form": "json",
       "body": "{\"type\":\"web_search\"}",
-      "fp": "3073a5f768d49eac9c49fd4d88fe0e93"
+      "fp": "643211cc1f0691822eb4c4e4e6d30cc1"
      },
      {
       "kind": "text",
       "role": "system",
       "name": "",
+      "form": "text",
       "body": "Be brief.",
-      "fp": "abfc8980d6c79cb8ab5dce88344f7511"
+      "fp": "2693bc13a7693e9fa92095e3c5ed39df"
      }
     ],
     "messages": [
@@ -1351,14 +1492,15 @@
       "kind": "text",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "Hello",
-      "fp": "d792f4bad2cc9713a64fc406214daf2c"
+      "fp": "0988bbb01a80663ba6c3f6be56ccd3c0"
      }
     ],
-    "static_set": "4d731425dda74fa3bc27ca9f3541a946",
+    "static_set": "f6b4502ce5ab0312f6bfa07adf821c66",
     "static_digest": "f002b157c0beb3421f5ca1e1b146e362",
     "chain": [
-     "dbf4cb0ac74b3db793e20cd1bf08084c"
+     "81f4288f58303019047c6c6e4aac6acd"
     ],
     "markers": [],
     "settings": "{}",
@@ -1376,22 +1518,25 @@
       "kind": "tool_def",
       "role": "",
       "name": "read_file",
+      "form": "json",
       "body": "{\"description\":\"Reads\",\"name\":\"read_file\",\"parameters\":{\"properties\":{\"path\":{\"type\":\"STRING\"}},\"type\":\"OBJECT\"}}",
-      "fp": "f49268e09082db60cc7edf6ebc5cb799"
+      "fp": "5104c31c2bebf4e9d60383dd14de4723"
      },
      {
       "kind": "tool_def",
       "role": "",
       "name": "googleSearch",
+      "form": "json",
       "body": "{}",
-      "fp": "3ac674b6024bc299a0c684760fbe6c5d"
+      "fp": "7d8756766995c6898a9565f769ce2c00"
      },
      {
       "kind": "text",
       "role": "system",
       "name": "",
+      "form": "text",
       "body": "You are a coding agent.",
-      "fp": "699e12c24cd0302e8ea5cdbd227af8aa"
+      "fp": "0a1b3900f258a00f29373b326d16713b"
      }
     ],
     "messages": [
@@ -1399,14 +1544,15 @@
       "kind": "text",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "Read a.txt",
-      "fp": "eb3505d61589c7cad274a639351dcbe5"
+      "fp": "48771006a347ade88665bf24ca7a79f5"
      }
     ],
-    "static_set": "e42aa0e76faec0e6dd13fcce937956a8",
+    "static_set": "eaa1fe121168d772af6a2fa40052f34a",
     "static_digest": "e3a2f4f7884959d07b5b2d7cc90caecf",
     "chain": [
-     "f7338ac63bcb789eb2b550af95dfddc7"
+     "a8750a74f6e4b2dcc997800f3385726f"
     ],
     "markers": [],
     "settings": "{\"generationConfig.thinkingConfig\":{\"thinkingLevel\":\"low\"},\"toolConfig\":{\"functionCallingConfig\":{\"mode\":\"AUTO\"}}}",
@@ -1424,22 +1570,25 @@
       "kind": "tool_def",
       "role": "",
       "name": "read_file",
+      "form": "json",
       "body": "{\"description\":\"Reads\",\"name\":\"read_file\",\"parameters\":{\"properties\":{\"path\":{\"type\":\"STRING\"}},\"type\":\"OBJECT\"}}",
-      "fp": "f49268e09082db60cc7edf6ebc5cb799"
+      "fp": "5104c31c2bebf4e9d60383dd14de4723"
      },
      {
       "kind": "tool_def",
       "role": "",
       "name": "googleSearch",
+      "form": "json",
       "body": "{}",
-      "fp": "3ac674b6024bc299a0c684760fbe6c5d"
+      "fp": "7d8756766995c6898a9565f769ce2c00"
      },
      {
       "kind": "text",
       "role": "system",
       "name": "",
+      "form": "text",
       "body": "You are a coding agent.",
-      "fp": "699e12c24cd0302e8ea5cdbd227af8aa"
+      "fp": "0a1b3900f258a00f29373b326d16713b"
      }
     ],
     "messages": [
@@ -1447,46 +1596,53 @@
       "kind": "text",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "Read a.txt",
-      "fp": "eb3505d61589c7cad274a639351dcbe5"
+      "fp": "48771006a347ade88665bf24ca7a79f5"
      },
      {
       "kind": "reasoning",
       "role": "assistant",
       "name": "",
+      "form": "text",
       "body": "Hm.",
-      "fp": "c418a214961a887e7c5fd2724ba530d0"
+      "fp": "40e706d1c5e20e763dd19ef440fc9028"
      },
      {
       "kind": "tool_call",
       "role": "assistant",
       "name": "read_file",
+      "form": "json",
       "body": "{\"path\":\"a.txt\"}",
-      "fp": "9edadd50b9b4a1ee114023f3be2c21eb"
+      "tool_id": "f1",
+      "fp": "d093cc16db6dce082ae5f18d3d3f9a21"
      },
      {
       "kind": "tool_result",
       "role": "user",
       "name": "read_file",
-      "body": "{\"output\":\"A\"}",
-      "fp": "dbe38df883505668f895d36ce133fd52"
+      "form": "json",
+      "body": "{\"response\":{\"output\":\"A\"}}",
+      "tool_id": "f1",
+      "fp": "51ca5efb9591c7900338d2ade421c6c5"
      },
      {
       "kind": "other",
       "role": "user",
       "name": "inlineData",
+      "form": "json",
       "body": "{\"inlineData\":{\"data\":\"AAAA\",\"mimeType\":\"image/png\"}}",
-      "fp": "242dc41a0d25df7d3699644a7af7f605"
+      "fp": "a8425d0c477d313ab1c76284523d1b3c"
      }
     ],
-    "static_set": "e42aa0e76faec0e6dd13fcce937956a8",
+    "static_set": "eaa1fe121168d772af6a2fa40052f34a",
     "static_digest": "e3a2f4f7884959d07b5b2d7cc90caecf",
     "chain": [
-     "f7338ac63bcb789eb2b550af95dfddc7",
-     "9b8ef4b724ca32eddbbd363fe8c5b77a",
-     "ba29b3cfe2bee21d142df8ffce5c1c7a",
-     "e3e437dbfa7e127d184535fdfffc8102",
-     "4ec5ff944ab8cdfba1c0988d204744b8"
+     "a8750a74f6e4b2dcc997800f3385726f",
+     "18f232712d57117a2058e11e05eb7d10",
+     "30eb72d3c02d8a3e85f9c272bef6c6d0",
+     "3996341c307fc1899c0d062bc3beb129",
+     "5e03d40fa58a7e027f7569a5fc008864"
     ],
     "markers": [],
     "settings": "{\"generationConfig.thinkingConfig\":{\"thinkingLevel\":\"low\"}}",
@@ -1505,36 +1661,41 @@
       "kind": "tool_def",
       "role": "",
       "name": "bash",
+      "form": "json",
       "body": "{\"function\":{\"description\":\"D\",\"name\":\"bash\",\"parameters\":{\"properties\":{},\"type\":\"object\"}},\"type\":\"function\"}",
-      "fp": "d8b76325c9958add18e5bf54e0d14017"
+      "fp": "d7f07249787b57bb95c996568bb97816"
      },
      {
       "kind": "tool_def",
       "role": "",
       "name": "patch",
+      "form": "json",
       "body": "{\"custom\":{\"name\":\"patch\"},\"type\":\"custom\"}",
-      "fp": "553cc640abe80a1004d5e684fb808a0c"
+      "fp": "9673df132350b7154893b12d235a980e"
      },
      {
       "kind": "tool_def",
       "role": "",
       "name": "old",
+      "form": "json",
       "body": "{\"name\":\"old\",\"parameters\":{}}",
-      "fp": "c7007c88f25c7838e73ead266ee8a4b4"
+      "fp": "a7984d844947edd9dba7d4d210312b23"
      },
      {
       "kind": "text",
       "role": "system",
       "name": "",
+      "form": "text",
       "body": "You are a coding agent.",
-      "fp": "699e12c24cd0302e8ea5cdbd227af8aa"
+      "fp": "0a1b3900f258a00f29373b326d16713b"
      },
      {
       "kind": "text",
       "role": "developer",
       "name": "",
+      "form": "text",
       "body": "Be brief.",
-      "fp": "0ad29e0cac9c77fe507dff153f2d8757"
+      "fp": "7f336a9be826f5ce0f69286fc5e671c5"
      }
     ],
     "messages": [
@@ -1542,78 +1703,91 @@
       "kind": "text",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "List files.",
-      "fp": "d62e06fa11665e9b3def38509625b145"
+      "fp": "af12a3aec100d4ce32e5b27c853eedcc"
      },
      {
       "kind": "reasoning",
       "role": "assistant",
       "name": "",
+      "form": "text",
       "body": "Think.",
-      "fp": "502a84aceee2cb4bd8fa4b73b6479ff6"
+      "fp": "f201c97c4a363b48c935e23d56931a78"
      },
      {
       "kind": "tool_call",
       "role": "assistant",
       "name": "bash",
+      "form": "text",
       "body": "{\"cmd\": \"ls\"}",
-      "fp": "898442de59756f9e1bebba5a56715096"
+      "tool_id": "call_1",
+      "fp": "ce2d22240c553ed1aa0a009800d6aab2"
      },
      {
       "kind": "tool_call",
       "role": "assistant",
       "name": "patch",
+      "form": "text",
       "body": "*** x",
-      "fp": "562c369340344bfa9e61629da34e706b"
+      "tool_id": "call_2",
+      "fp": "33100938e2cdd5e28eabfb72483699e7"
      },
      {
       "kind": "tool_result",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "a\nb",
-      "fp": "475f17eaa01bdf1c515ebd8fc7462e9c"
+      "tool_id": "call_1",
+      "fp": "a8d7ece0548d78d4693c34dd645080b6"
      },
      {
       "kind": "tool_result",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "ok",
-      "fp": "f052071e1dd79af83c6fa6680637dc22"
+      "tool_id": "call_2",
+      "fp": "0a0037227086568a325794b5343a8c57"
      },
      {
       "kind": "text",
       "role": "system",
       "name": "",
+      "form": "text",
       "body": "Late note.",
-      "fp": "4827e8da5f36fbf2e2cfcb9ebde67d15"
+      "fp": "4c5ca0ea7b8e643b9715ffc5896360d9"
      },
      {
       "kind": "tool_call",
       "role": "assistant",
       "name": "old",
+      "form": "text",
       "body": "{}",
-      "fp": "bf00f95891ea0d7438bf2a21b43f5044"
+      "fp": "6120bce287d01d203b48d47413bf75bc"
      },
      {
       "kind": "tool_result",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "1",
-      "fp": "d2d940d51dddaeaa29e20cf3fc0c301d"
+      "fp": "b14823281747c10a9d9b43dd2405dd6a"
      }
     ],
-    "static_set": "d2bb93adeee7b80cf9c126285188c40c",
+    "static_set": "bed9fa28b296acb9cf8c193dd3dc666f",
     "static_digest": "31aac191c647b10b9b551cb00ea138ba",
     "chain": [
-     "432fe52caae539119b569538b0ed9619",
-     "5d2cccaf85744e31a7b2eb76c0617d23",
-     "a48d0743533e137c99daf53ac14bdcbc",
-     "efbdd45105617ff76817c8b9d826091a",
-     "6a99d05592b2c965f417bdc86fab5e80",
-     "bb57250f682055df57b86e2e70ad1c3c",
-     "bcbe2490fe8c4ef95224d1c9fcff6a66",
-     "7b0168946145044d6d8253beec4695ee",
-     "139f51ac747e230cb92a293ddacb3ee4"
+     "618afbc57fe37453dd8099339bd3f164",
+     "acb00d10feca5871738a514bcb197752",
+     "48a8acf5a35914adc92ce4d880cfee50",
+     "eec4e867c98a7333341386b5344dd05e",
+     "0f7486a9301498686b9740b6460ccb81",
+     "2d5238bcbae60ce16fab4d615049bb03",
+     "c1622ffae3b41335e871f1028b86914d",
+     "0c8c94466d4b2b47bb6a44d07680dbad",
+     "974e24affd8d8ac00a57ee62cc97a9bc"
     ],
     "markers": [],
     "settings": "{\"parallel_tool_calls\":true,\"reasoning_effort\":\"low\"}",
@@ -1638,18 +1812,1598 @@
       "kind": "text",
       "role": "user",
       "name": "",
+      "form": "text",
       "body": "Hm.",
-      "fp": "d90d6156f78a745a1423f9e78589477a"
+      "fp": "4cbbd63f66b34754c775d95fa3252bb1"
      }
     ],
     "static_set": "f69052c884120d79eaa2eebd8d6d2d5f",
     "static_digest": "382e06e701df797183ba643295a7289a",
     "chain": [
-     "f1bfbd620f3823c45ce37f06a63b3130"
+     "1d9b1164cb415d5a07ee4b02dc42193c"
     ],
     "markers": [],
     "settings": "{}",
     "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
+   "name": "not_covered_previous_response",
+   "note": "The vendor stores the context.",
+   "format": "openai_responses",
+   "body": "{\"model\": \"m\", \"input\": [{\"role\": \"user\", \"content\": [{\"type\": \"input_text\", \"text\": \"go on\"}]}], \"previous_response_id\": \"resp_1\"}",
+   "want": {
+    "not_covered": true
+   }
+  },
+  {
+   "name": "not_covered_conversation",
+   "note": "The vendor stores the context.",
+   "format": "openai_responses",
+   "body": "{\"model\": \"m\", \"input\": [{\"role\": \"user\", \"content\": [{\"type\": \"input_text\", \"text\": \"go on\"}]}], \"conversation\": {\"id\": \"conv_1\"}}",
+   "want": {
+    "not_covered": true
+   }
+  },
+  {
+   "name": "not_covered_prompt",
+   "note": "A prompt template the vendor stores.",
+   "format": "openai_responses",
+   "body": "{\"model\": \"m\", \"input\": [{\"role\": \"user\", \"content\": [{\"type\": \"input_text\", \"text\": \"go on\"}]}], \"prompt\": {\"id\": \"pmpt_1\"}}",
+   "want": {
+    "not_covered": true
+   }
+  },
+  {
+   "name": "covered_null_context",
+   "note": "null is absent.",
+   "format": "openai_responses",
+   "body": "{\"model\": \"m\", \"input\": [{\"role\": \"user\", \"content\": \"go on\"}], \"previous_response_id\": null, \"conversation\": null, \"prompt\": null}",
+   "want": {
+    "static": [],
+    "messages": [
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "form": "text",
+      "body": "go on",
+      "fp": "0fbe0d0f0744a0f4354fc9a415226ef5"
+     }
+    ],
+    "static_set": "f69052c884120d79eaa2eebd8d6d2d5f",
+    "static_digest": "382e06e701df797183ba643295a7289a",
+    "chain": [
+     "09efc866bdfd7f7c78dc419f5ed2be21"
+    ],
+    "markers": [],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
+   "name": "not_covered_item_reference",
+   "note": "Its id is its only content.",
+   "format": "openai_responses",
+   "body": "{\"model\": \"m\", \"input\": [{\"type\": \"item_reference\", \"id\": \"msg_1\"}]}",
+   "want": {
+    "not_covered": true
+   }
+  },
+  {
+   "name": "not_covered_stored_reasoning",
+   "note": "The vendor looks it up by id.",
+   "format": "openai_responses",
+   "body": "{\"model\": \"m\", \"input\": [{\"type\": \"reasoning\", \"id\": \"rs_1\", \"summary\": [{\"type\": \"summary_text\", \"text\": \"S\"}], \"content\": []}]}",
+   "want": {
+    "not_covered": true
+   }
+  },
+  {
+   "name": "not_covered_stored_audio",
+   "note": "The vendor looks it up by id.",
+   "format": "openai",
+   "body": "{\"model\": \"m\", \"messages\": [{\"role\": \"assistant\", \"audio\": {\"id\": \"audio_1\"}}]}",
+   "want": {
+    "not_covered": true
+   }
+  },
+  {
+   "name": "not_covered_cached_content",
+   "note": "Google's stored context, camelCase.",
+   "format": "google_ai",
+   "body": "{\"contents\": [{\"role\": \"user\", \"parts\": [{\"text\": \"a\"}]}], \"cachedContent\": \"cachedContents/1\"}",
+   "want": {
+    "not_covered": true
+   }
+  },
+  {
+   "name": "not_covered_cached_content_snake",
+   "note": "Google's stored context, snake_case.",
+   "format": "google_ai",
+   "body": "{\"contents\": [{\"role\": \"user\", \"parts\": [{\"text\": \"a\"}]}], \"cached_content\": \"cachedContents/1\"}",
+   "want": {
+    "not_covered": true
+   }
+  },
+  {
+   "name": "not_covered_not_json",
+   "note": "Not JSON.",
+   "format": "anthropic",
+   "body": "{\"model\": NaN}",
+   "want": {
+    "not_covered": true
+   }
+  },
+  {
+   "name": "not_covered_not_an_object",
+   "note": "Not an object.",
+   "format": "anthropic",
+   "body": "[]",
+   "want": {
+    "not_covered": true
+   }
+  },
+  {
+   "name": "not_covered_wrong_type",
+   "note": "A member of another type than documented.",
+   "format": "openai",
+   "body": "{\"model\": \"m\", \"messages\": [{\"role\": \"user\", \"content\": 5}]}",
+   "want": {
+    "not_covered": true
+   }
+  },
+  {
+   "name": "covered_depth_512",
+   "note": "The deepest a body may be nested.",
+   "format": "anthropic",
+   "body": "{\"messages\":[{\"content\":[{\"type\":\"x\",\"v\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}]}]}",
+   "want": {
+    "static": [],
+    "messages": [
+     {
+      "kind": "other",
+      "role": "user",
+      "name": "x",
+      "form": "json",
+      "body": "{\"type\":\"x\",\"v\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}",
+      "fp": "40e9c203eddc7b3bc3442ce4f72c496d"
+     }
+    ],
+    "static_set": "f69052c884120d79eaa2eebd8d6d2d5f",
+    "static_digest": "382e06e701df797183ba643295a7289a",
+    "chain": [
+     "d0131fafb67da2566d4cbbe30c908ba4"
+    ],
+    "markers": [],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
+   "name": "not_covered_depth_513",
+   "note": "One deeper.",
+   "format": "anthropic",
+   "body": "{\"messages\":[{\"content\":[{\"type\":\"x\",\"v\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]}]}]}",
+   "want": {
+    "not_covered": true
+   }
+  },
+  {
+   "name": "markers_as_data",
+   "note": "A tool's arguments, schema and results may have members named like markers: they count and are no markers. The five on the tool, the result, its element, the document and its source are markers.",
+   "format": "anthropic",
+   "body": "{\"model\": \"m\", \"max_tokens\": 1, \"messages\": [{\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"t1\", \"name\": \"w\", \"input\": {\"cache_control\": \"no-store\", \"headers\": {\"prompt_cache_breakpoint\": 1}}}]}, {\"role\": \"user\", \"content\": [{\"type\": \"tool_result\", \"tool_use_id\": \"t1\", \"cache_control\": {\"type\": \"ephemeral\", \"ttl\": \"5m\"}, \"content\": [{\"type\": \"search_result\", \"id\": \"s\", \"x\": {\"cache_control\": 1}, \"cache_control\": {\"type\": \"ephemeral\"}}, {\"type\": \"text\", \"text\": \"b\"}]}, {\"type\": \"document\", \"cache_control\": {\"type\": \"ephemeral\"}, \"source\": {\"type\": \"content\", \"cache_control\": \"data\", \"content\": [{\"type\": \"text\", \"text\": \"d\", \"cache_control\": {\"type\": \"ephemeral\", \"ttl\": \"1h\"}}]}}]}], \"tools\": [{\"name\": \"w\", \"cache_control\": {\"type\": \"ephemeral\", \"ttl\": \"1234567s\"}, \"input_schema\": {\"properties\": {\"cache_control\": {\"type\": \"string\"}}}}]}",
+   "want": {
+    "static": [
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "w",
+      "form": "json",
+      "body": "{\"input_schema\":{\"properties\":{\"cache_control\":{\"type\":\"string\"}}},\"name\":\"w\"}",
+      "fp": "d4b6f67495ca107e9910e284106d3889"
+     }
+    ],
+    "messages": [
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "w",
+      "form": "json",
+      "body": "{\"cache_control\":\"no-store\",\"headers\":{\"prompt_cache_breakpoint\":1}}",
+      "tool_id": "t1",
+      "fp": "901cb233db3867ce4580bb568d61ed23"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "",
+      "form": "json",
+      "body": "[{\"type\":\"search_result\",\"x\":{\"cache_control\":1}},{\"text\":\"b\",\"type\":\"text\"}]",
+      "tool_id": "t1",
+      "fp": "8363e509faa88355e457fd06b04b4b59"
+     },
+     {
+      "kind": "other",
+      "role": "user",
+      "name": "document",
+      "form": "json",
+      "body": "{\"source\":{\"cache_control\":\"data\",\"content\":[{\"text\":\"d\",\"type\":\"text\"}],\"type\":\"content\"},\"type\":\"document\"}",
+      "fp": "8c13daf8b95d94615a54fa5e6e0155ec"
+     }
+    ],
+    "static_set": "a134354935646e6bd71bb83ab6bd336e",
+    "static_digest": "1948638503459a08757919fa4c67d57c",
+    "chain": [
+     "4f34dac98d4edeeb81f897e1353288df",
+     "c3f37ba9a25040cee486ca76e8c71e0e",
+     "1fc9bb0f7be6b8811fce01fdce3a3b71"
+    ],
+    "markers": [
+     {
+      "part": "static",
+      "block": 0,
+      "ttl_seconds": 0
+     },
+     {
+      "part": "messages",
+      "block": 1,
+      "ttl_seconds": 300
+     },
+     {
+      "part": "messages",
+      "block": 1,
+      "ttl_seconds": 0
+     },
+     {
+      "part": "messages",
+      "block": 2,
+      "ttl_seconds": 0
+     },
+     {
+      "part": "messages",
+      "block": 2,
+      "ttl_seconds": 3600
+     }
+    ],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
+   "name": "chat_markers",
+   "note": "On a tool and its function, a content element, a tool message and a tool call.",
+   "format": "openai",
+   "body": "{\"model\": \"m\", \"messages\": [{\"role\": \"system\", \"content\": [{\"type\": \"text\", \"text\": \"s\", \"cache_control\": {\"type\": \"ephemeral\"}}]}, {\"role\": \"assistant\", \"tool_calls\": [{\"id\": \"c1\", \"type\": \"function\", \"function\": {\"name\": \"f\", \"arguments\": \"{}\"}, \"cache_control\": {\"type\": \"ephemeral\"}}]}, {\"role\": \"tool\", \"tool_call_id\": \"c1\", \"content\": \"r\", \"cache_control\": {\"type\": \"ephemeral\"}}], \"tools\": [{\"type\": \"function\", \"function\": {\"name\": \"f\", \"parameters\": {\"cache_control\": 1}, \"cache_control\": {\"type\": \"ephemeral\", \"ttl\": \"1h\"}}, \"cache_control\": {\"type\": \"ephemeral\"}}]}",
+   "want": {
+    "static": [
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "f",
+      "form": "json",
+      "body": "{\"function\":{\"name\":\"f\",\"parameters\":{\"cache_control\":1}},\"type\":\"function\"}",
+      "fp": "6c0e62239a729792e837b3879e1e48b8"
+     },
+     {
+      "kind": "text",
+      "role": "system",
+      "name": "",
+      "form": "text",
+      "body": "s",
+      "fp": "1a60a8b8eec0e9e10d6f49cc353fe961"
+     }
+    ],
+    "messages": [
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "f",
+      "form": "text",
+      "body": "{}",
+      "tool_id": "c1",
+      "fp": "a8581ab8f3dc213b5abca0a4148bcc8c"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "",
+      "form": "text",
+      "body": "r",
+      "tool_id": "c1",
+      "fp": "fab2ea82bc4326efb22d24ad039940a8"
+     }
+    ],
+    "static_set": "8dc4e6066773974cd929ada401f46ff4",
+    "static_digest": "8b41c77aba2124cd8087da624795fa5c",
+    "chain": [
+     "781408a230f75328631d7efb09add68c",
+     "66250d1bb3ba4cc95785e19c0197ef80"
+    ],
+    "markers": [
+     {
+      "part": "static",
+      "block": 0,
+      "ttl_seconds": 0
+     },
+     {
+      "part": "static",
+      "block": 0,
+      "ttl_seconds": 3600
+     },
+     {
+      "part": "static",
+      "block": 1,
+      "ttl_seconds": 0
+     },
+     {
+      "part": "messages",
+      "block": 0,
+      "ttl_seconds": 0
+     },
+     {
+      "part": "messages",
+      "block": 1,
+      "ttl_seconds": 0
+     }
+    ],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
+   "name": "empty_text_with_marker",
+   "note": "An empty text is left out with its marker.",
+   "format": "anthropic",
+   "body": "{\"model\": \"m\", \"max_tokens\": 1, \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"text\", \"text\": \"\", \"cache_control\": {\"type\": \"ephemeral\"}}, {\"type\": \"text\", \"text\": \"a\"}]}]}",
+   "want": {
+    "static": [],
+    "messages": [
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "form": "text",
+      "body": "a",
+      "fp": "05f994daa90c9bbff12f0d1a57fb742e"
+     }
+    ],
+    "static_set": "f69052c884120d79eaa2eebd8d6d2d5f",
+    "static_digest": "382e06e701df797183ba643295a7289a",
+    "chain": [
+     "303a20f17f7ff5ff723eeca3f599408b"
+    ],
+    "markers": [],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
+   "name": "tool_errors",
+   "note": "The same content with and without is_error, as text and as JSON.",
+   "format": "anthropic",
+   "body": "{\"model\": \"m\", \"max_tokens\": 1, \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"tool_result\", \"tool_use_id\": \"t\", \"content\": \"x\"}, {\"type\": \"tool_result\", \"tool_use_id\": \"t\", \"content\": \"x\", \"is_error\": false}, {\"type\": \"tool_result\", \"tool_use_id\": \"t\", \"content\": \"x\", \"is_error\": true}, {\"type\": \"tool_result\", \"tool_use_id\": \"t\", \"content\": [{\"type\": \"image\", \"source\": {\"type\": \"base64\", \"data\": \"AA\"}}]}, {\"type\": \"tool_result\", \"tool_use_id\": \"t\", \"content\": [{\"type\": \"image\", \"source\": {\"type\": \"base64\", \"data\": \"AA\"}}], \"is_error\": false}, {\"type\": \"tool_result\", \"tool_use_id\": \"t\", \"content\": [{\"type\": \"image\", \"source\": {\"type\": \"base64\", \"data\": \"AA\"}}], \"is_error\": true}]}]}",
+   "want": {
+    "static": [],
+    "messages": [
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "",
+      "form": "text",
+      "body": "x",
+      "tool_id": "t",
+      "fp": "84ef026c19a8576afd6301888cdc0eda"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "",
+      "form": "text",
+      "body": "x",
+      "tool_id": "t",
+      "fp": "84ef026c19a8576afd6301888cdc0eda"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "",
+      "form": "error_text",
+      "body": "x",
+      "tool_id": "t",
+      "fp": "937df343040d1c806bacbebfdf2ef16b"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "",
+      "form": "json",
+      "body": "[{\"source\":{\"data\":\"AA\",\"type\":\"base64\"},\"type\":\"image\"}]",
+      "tool_id": "t",
+      "fp": "a6a3b4718e91f29e1caee41cb79c52dd"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "",
+      "form": "json",
+      "body": "[{\"source\":{\"data\":\"AA\",\"type\":\"base64\"},\"type\":\"image\"}]",
+      "tool_id": "t",
+      "fp": "a6a3b4718e91f29e1caee41cb79c52dd"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "",
+      "form": "error_json",
+      "body": "[{\"source\":{\"data\":\"AA\",\"type\":\"base64\"},\"type\":\"image\"}]",
+      "tool_id": "t",
+      "fp": "ede6d50bce7556c30100b440b281b28a"
+     }
+    ],
+    "static_set": "f69052c884120d79eaa2eebd8d6d2d5f",
+    "static_digest": "382e06e701df797183ba643295a7289a",
+    "chain": [
+     "70c6e8398fcddc7006f974be1579c09c",
+     "b65fc3e79a55f00c8f5ca487a14c0e96",
+     "e7015f1f0c45346354fb4daf04d77653",
+     "409c9f823273bd9168974a42c3d25fd4",
+     "1e803d519de0ccf81b421f18639c0efb",
+     "63e70f151c4262cc9ee6135a68910e42"
+    ],
+    "markers": [],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
+   "name": "text_is_not_json",
+   "note": "A text that looks like JSON is not equal to that JSON.",
+   "format": "anthropic",
+   "body": "{\"model\": \"m\", \"max_tokens\": 1, \"messages\": [{\"role\": \"user\", \"content\": [{\"type\": \"tool_result\", \"content\": \"{\\\"a\\\":1}\"}, {\"type\": \"tool_result\", \"content\": {\"a\": 1}}, {\"type\": \"tool_result\", \"content\": []}, {\"type\": \"tool_result\", \"content\": \"[]\"}, {\"type\": \"tool_result\"}]}]}",
+   "want": {
+    "static": [],
+    "messages": [
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "",
+      "form": "text",
+      "body": "{\"a\":1}",
+      "fp": "a904507d651cf7447222ecc12c7c1e66"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "",
+      "form": "json",
+      "body": "{\"a\":1}",
+      "fp": "3cb2dbbaa379c74db2d88f0e3bc1d42c"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "",
+      "form": "json",
+      "body": "[]",
+      "fp": "e42dea7640af76011769160cc0ac41ff"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "",
+      "form": "text",
+      "body": "[]",
+      "fp": "18f2bca93be7119b5c04f46b2d67e948"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "",
+      "form": "text",
+      "body": "",
+      "fp": "d00f02cb0154c2257536ca8286e80722"
+     }
+    ],
+    "static_set": "f69052c884120d79eaa2eebd8d6d2d5f",
+    "static_digest": "382e06e701df797183ba643295a7289a",
+    "chain": [
+     "327a0591bc83bcc07f29664358a32ec0",
+     "7322c8c28c1e977155824e47dbb6d8a7",
+     "2f3ae3d5a563cd7cb1271b4ee9152801",
+     "67b2dc2bae2b38355d94a6557a1ba5db",
+     "db7ca2504e521bc7677b82c52441600a"
+    ],
+    "markers": [],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
+   "name": "mcp_servers",
+   "note": "The server is part of a call's name.",
+   "format": "anthropic",
+   "body": "{\"model\": \"m\", \"max_tokens\": 1, \"messages\": [{\"role\": \"assistant\", \"content\": [{\"type\": \"mcp_tool_use\", \"id\": \"m1\", \"name\": \"get\", \"server_name\": \"jira\", \"input\": {}}, {\"type\": \"mcp_tool_use\", \"id\": \"m2\", \"name\": \"get\", \"server_name\": \"git\", \"input\": {}}]}]}",
+   "want": {
+    "static": [],
+    "messages": [
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "jira/get",
+      "form": "json",
+      "body": "{}",
+      "tool_id": "m1",
+      "fp": "c0bd355ae79c2b97f2eee9fc3a67a8bb"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "git/get",
+      "form": "json",
+      "body": "{}",
+      "tool_id": "m2",
+      "fp": "49a26efac6966a8437c5ff49f26515cb"
+     }
+    ],
+    "static_set": "f69052c884120d79eaa2eebd8d6d2d5f",
+    "static_digest": "382e06e701df797183ba643295a7289a",
+    "chain": [
+     "7836c16319916713f017f9ee7f515421",
+     "b5522ba9374a3191ec1fa05df0f966ae"
+    ],
+    "markers": [],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
+   "name": "google_function_response",
+   "note": "Everything of a functionResponse but its id and name counts.",
+   "format": "google_ai",
+   "body": "{\"contents\": [{\"role\": \"user\", \"parts\": [{\"functionResponse\": {\"id\": \"1\", \"name\": \"f\", \"response\": {}, \"parts\": [{\"inlineData\": {\"mimeType\": \"image/png\", \"data\": \"AA\"}}]}}, {\"functionResponse\": {\"id\": \"2\", \"name\": \"f\", \"response\": {}, \"parts\": [{\"inlineData\": {\"mimeType\": \"image/png\", \"data\": \"BB\"}}]}}, {\"functionResponse\": {\"id\": \"3\", \"name\": \"f\", \"response\": {}, \"parts\": [{\"inlineData\": {\"mimeType\": \"image/png\", \"data\": \"BB\"}}]}}]}]}",
+   "want": {
+    "static": [],
+    "messages": [
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "f",
+      "form": "json",
+      "body": "{\"parts\":[{\"inlineData\":{\"data\":\"AA\",\"mimeType\":\"image/png\"}}],\"response\":{}}",
+      "tool_id": "1",
+      "fp": "3e682ce88dfbf39bf6db55a14d46dfd9"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "f",
+      "form": "json",
+      "body": "{\"parts\":[{\"inlineData\":{\"data\":\"BB\",\"mimeType\":\"image/png\"}}],\"response\":{}}",
+      "tool_id": "2",
+      "fp": "0adb1569fc9a952b1773ba60ab31b832"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "f",
+      "form": "json",
+      "body": "{\"parts\":[{\"inlineData\":{\"data\":\"BB\",\"mimeType\":\"image/png\"}}],\"response\":{}}",
+      "tool_id": "3",
+      "fp": "0adb1569fc9a952b1773ba60ab31b832"
+     }
+    ],
+    "static_set": "f69052c884120d79eaa2eebd8d6d2d5f",
+    "static_digest": "382e06e701df797183ba643295a7289a",
+    "chain": [
+     "4f72e49b1446ef5eeb1dcc2cbfb9cfe8",
+     "02fd3f4f2ba55a4e3c3674d0d61525df",
+     "97c7338d4a5297f34dd46f80af787cb9"
+    ],
+    "markers": [],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
+   "name": "chat_refusal",
+   "note": "A refusal is a block; so is a refusal part.",
+   "format": "openai",
+   "body": "{\"model\": \"m\", \"messages\": [{\"role\": \"assistant\", \"content\": null, \"refusal\": \"No A.\"}, {\"role\": \"assistant\", \"content\": [{\"type\": \"refusal\", \"refusal\": \"No B.\"}]}]}",
+   "want": {
+    "static": [],
+    "messages": [
+     {
+      "kind": "other",
+      "role": "assistant",
+      "name": "refusal",
+      "form": "text",
+      "body": "No A.",
+      "fp": "6865c0dd542601c08848c9cd88ef334c"
+     },
+     {
+      "kind": "other",
+      "role": "assistant",
+      "name": "refusal",
+      "form": "json",
+      "body": "{\"refusal\":\"No B.\",\"type\":\"refusal\"}",
+      "fp": "b7b69f40159a455b00c44fb2b19a253f"
+     }
+    ],
+    "static_set": "f69052c884120d79eaa2eebd8d6d2d5f",
+    "static_digest": "382e06e701df797183ba643295a7289a",
+    "chain": [
+     "2a67ece1984864579ba686c180b82d38",
+     "5ef3da76ee95000ca49ebaa62b7ddf52"
+    ],
+    "markers": [],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
+   "name": "chat_order",
+   "note": "reasoning, content, refusal, tool_calls, function_call; reasoning_content before reasoning.",
+   "format": "openai",
+   "body": "{\"model\": \"m\", \"messages\": [{\"role\": \"assistant\", \"function_call\": {\"name\": \"old\", \"arguments\": \"{}\"}, \"tool_calls\": [{\"id\": \"c\", \"type\": \"function\", \"function\": {\"name\": \"f\", \"arguments\": {\"a\": 1}}}, {\"id\": \"d\", \"type\": \"later\", \"x\": 1}], \"refusal\": \"r\", \"content\": [{\"type\": \"text\", \"text\": \"t1\"}, {\"type\": \"text\", \"text\": \"t2\"}], \"reasoning\": \"unused\", \"reasoning_content\": \"why\"}, {\"role\": \"assistant\", \"reasoning\": \"used\", \"content\": \"x\"}]}",
+   "want": {
+    "static": [],
+    "messages": [
+     {
+      "kind": "reasoning",
+      "role": "assistant",
+      "name": "",
+      "form": "text",
+      "body": "why",
+      "fp": "3ca99adfd58f9e8db664ee8cbbd84087"
+     },
+     {
+      "kind": "text",
+      "role": "assistant",
+      "name": "",
+      "form": "text",
+      "body": "t1",
+      "fp": "a56272a7a31785592f5d865168b8c818"
+     },
+     {
+      "kind": "text",
+      "role": "assistant",
+      "name": "",
+      "form": "text",
+      "body": "t2",
+      "fp": "00edfdb5a50a6809697eeca709fff13d"
+     },
+     {
+      "kind": "other",
+      "role": "assistant",
+      "name": "refusal",
+      "form": "text",
+      "body": "r",
+      "fp": "1b465597ff92c75142d416de878028fd"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "f",
+      "form": "json",
+      "body": "{\"a\":1}",
+      "tool_id": "c",
+      "fp": "64862b06379ff003445e0f70b6ac6075"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "later",
+      "form": "json",
+      "body": "{\"type\":\"later\",\"x\":1}",
+      "tool_id": "d",
+      "fp": "727285c8b013038e1c46396d48f5b0fa"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "old",
+      "form": "text",
+      "body": "{}",
+      "fp": "6120bce287d01d203b48d47413bf75bc"
+     },
+     {
+      "kind": "reasoning",
+      "role": "assistant",
+      "name": "",
+      "form": "text",
+      "body": "used",
+      "fp": "b8400bb14c4ca53ac53e882cf19c8ffe"
+     },
+     {
+      "kind": "text",
+      "role": "assistant",
+      "name": "",
+      "form": "text",
+      "body": "x",
+      "fp": "b270aa6128285d97491b2647c1773055"
+     }
+    ],
+    "static_set": "f69052c884120d79eaa2eebd8d6d2d5f",
+    "static_digest": "382e06e701df797183ba643295a7289a",
+    "chain": [
+     "3ef8f52d45aff81a4f09a46d96e4561c",
+     "eb448cf597ce876bd8cf2d29d74fbe62",
+     "e2b6dd24dbd058d84bc18288eb6da0af",
+     "c90a6c88493aaacc1529f4341b5aa099",
+     "bba9586a458efc1c29d420b34214f1d0",
+     "5f7546eaff8a2622749116d61f57ba6d",
+     "81cc346f6640321383188a10c54798f9",
+     "1aef59b8b7f4c96c3ad46d1047c7b355",
+     "7bda0838aaf6125d4af55d195547fe1f"
+    ],
+    "markers": [],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
+   "name": "arguments_any_type",
+   "note": "Arguments as an object, a string, null and absent, of every call type.",
+   "format": "openai_responses",
+   "body": "{\"model\": \"m\", \"input\": [{\"type\": \"function_call\", \"call_id\": \"x\", \"name\": \"f\", \"arguments\": {\"b\": 1, \"a\": 2}}, {\"type\": \"function_call\", \"call_id\": \"x\", \"name\": \"f\", \"arguments\": \"{\\\"b\\\":1,\\\"a\\\":2}\"}, {\"type\": \"function_call\", \"call_id\": \"x\", \"name\": \"f\", \"arguments\": null}, {\"type\": \"custom_tool_call\", \"call_id\": \"x\", \"name\": \"f\", \"input\": {\"b\": 1, \"a\": 2}}, {\"type\": \"custom_tool_call\", \"call_id\": \"x\", \"name\": \"f\", \"input\": \"{\\\"b\\\":1,\\\"a\\\":2}\"}, {\"type\": \"custom_tool_call\", \"call_id\": \"x\", \"name\": \"f\", \"input\": null}, {\"type\": \"tool_search_call\", \"call_id\": \"x\", \"name\": \"f\", \"arguments\": {\"b\": 1, \"a\": 2}}, {\"type\": \"tool_search_call\", \"call_id\": \"x\", \"name\": \"f\", \"arguments\": \"{\\\"b\\\":1,\\\"a\\\":2}\"}, {\"type\": \"tool_search_call\", \"call_id\": \"x\", \"name\": \"f\", \"arguments\": null}, {\"type\": \"function_call\", \"name\": \"f\"}]}",
+   "want": {
+    "static": [],
+    "messages": [
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "f",
+      "form": "json",
+      "body": "{\"a\":2,\"b\":1}",
+      "tool_id": "x",
+      "fp": "7bedb8599bd6c3a8a1cc0824c1abf30f"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "f",
+      "form": "text",
+      "body": "{\"b\":1,\"a\":2}",
+      "tool_id": "x",
+      "fp": "2f9c2effc6ddc2b0a13f5f1b6cfd73db"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "f",
+      "form": "text",
+      "body": "",
+      "tool_id": "x",
+      "fp": "948cc527745e26dc2df0dc40335e00ad"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "f",
+      "form": "json",
+      "body": "{\"a\":2,\"b\":1}",
+      "tool_id": "x",
+      "fp": "7bedb8599bd6c3a8a1cc0824c1abf30f"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "f",
+      "form": "text",
+      "body": "{\"b\":1,\"a\":2}",
+      "tool_id": "x",
+      "fp": "2f9c2effc6ddc2b0a13f5f1b6cfd73db"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "f",
+      "form": "text",
+      "body": "",
+      "tool_id": "x",
+      "fp": "948cc527745e26dc2df0dc40335e00ad"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "tool_search",
+      "form": "json",
+      "body": "{\"a\":2,\"b\":1}",
+      "tool_id": "x",
+      "fp": "bf01c80682b1eb1c715ffb6053422ae4"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "tool_search",
+      "form": "text",
+      "body": "{\"b\":1,\"a\":2}",
+      "tool_id": "x",
+      "fp": "09abcb43d3d0e91a267b7d76d9c87d59"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "tool_search",
+      "form": "text",
+      "body": "",
+      "tool_id": "x",
+      "fp": "2f631827f389de9a6a68f35b9cc1b0dc"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "f",
+      "form": "text",
+      "body": "",
+      "fp": "948cc527745e26dc2df0dc40335e00ad"
+     }
+    ],
+    "static_set": "f69052c884120d79eaa2eebd8d6d2d5f",
+    "static_digest": "382e06e701df797183ba643295a7289a",
+    "chain": [
+     "0356058a780411550e8f766bca642a87",
+     "69dd75878ceab060cba0f3dfe09b063b",
+     "0df8494c98d51c6304cc1bf01a7088df",
+     "da73170b2eed5a91a6217a8d2738d903",
+     "ac60388a58a50c2b91fcdeffbc3f388a",
+     "e0e8de89e6d59356f6b42afa71e50323",
+     "487b906e48d22002c1635ee7d0a1f124",
+     "59e22a46c73e7cc8651f84c24b547c48",
+     "475a271ff5671ab4b3780b661b06a1c6",
+     "334401ac810e239a323c33a520824cf7"
+    ],
+    "markers": [],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
+   "name": "other_calls",
+   "note": "Items of other call types are tool calls with the item as body.",
+   "format": "openai_responses",
+   "body": "{\"model\": \"m\", \"input\": [{\"type\": \"web_search_call\", \"id\": \"ws_1\", \"status\": \"completed\", \"action\": {\"type\": \"search\", \"query\": \"q\"}}, {\"type\": \"mcp_call\", \"id\": \"mc_1\", \"server_label\": \"jira\", \"name\": \"get\", \"arguments\": \"{}\", \"output\": \"o\"}, {\"type\": \"local_shell_call\", \"call_id\": \"s1\", \"action\": {\"command\": [\"ls\"]}}, {\"type\": \"local_shell_call_output\", \"call_id\": \"s1\", \"output\": \"a\"}, {\"type\": \"computer_call_output\", \"call_id\": \"c1\", \"output\": {\"type\": \"computer_screenshot\", \"image_url\": \"https://example.com/a.png\"}}]}",
+   "want": {
+    "static": [],
+    "messages": [
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "web_search_call",
+      "form": "json",
+      "body": "{\"action\":{\"query\":\"q\",\"type\":\"search\"},\"type\":\"web_search_call\"}",
+      "fp": "fcbda821d5b00e46934f7ed9b9092d8d"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "get",
+      "form": "json",
+      "body": "{\"arguments\":\"{}\",\"name\":\"get\",\"output\":\"o\",\"server_label\":\"jira\",\"type\":\"mcp_call\"}",
+      "fp": "b3cc61526a5e21cc1ba6dfd1457401dd"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "local_shell_call",
+      "form": "json",
+      "body": "{\"action\":{\"command\":[\"ls\"]},\"type\":\"local_shell_call\"}",
+      "tool_id": "s1",
+      "fp": "d841196ada3c78f02a404cfa4b883c30"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "",
+      "form": "text",
+      "body": "a",
+      "tool_id": "s1",
+      "fp": "dfe5a0b6b26ab96c84722f04af3ca041"
+     },
+     {
+      "kind": "tool_result",
+      "role": "user",
+      "name": "",
+      "form": "json",
+      "body": "{\"image_url\":\"https://example.com/a.png\",\"type\":\"computer_screenshot\"}",
+      "tool_id": "c1",
+      "fp": "d867410c509bd8a4ff56ad2fcbf9df6e"
+     }
+    ],
+    "static_set": "f69052c884120d79eaa2eebd8d6d2d5f",
+    "static_digest": "382e06e701df797183ba643295a7289a",
+    "chain": [
+     "e8fa7ccb749c099ffed6914a23a77ad2",
+     "53f7107515ba6f4104f6e76656d2be04",
+     "1f6903258cc875bbd80a81cdfce86103",
+     "29e61489a0542d3a4ee391389bc9ab27",
+     "47afaec581db67b8c1330639fa2e7a99"
+    ],
+    "markers": [],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
+   "name": "chat_static_ends_null_content",
+   "note": "A user message ends the static part whatever its content.",
+   "format": "openai",
+   "body": "{\"model\": \"m\", \"messages\": [{\"role\": \"system\", \"content\": \"a\"}, {\"role\": \"user\", \"content\": null}, {\"role\": \"system\", \"content\": \"b\"}]}",
+   "want": {
+    "static": [
+     {
+      "kind": "text",
+      "role": "system",
+      "name": "",
+      "form": "text",
+      "body": "a",
+      "fp": "0b7754d3fd25d0fa252c92663b571685"
+     }
+    ],
+    "messages": [
+     {
+      "kind": "text",
+      "role": "system",
+      "name": "",
+      "form": "text",
+      "body": "b",
+      "fp": "abdcb93c8346a077f758b15b27972a86"
+     }
+    ],
+    "static_set": "a7ca8a62c0c58b8e958afc0f9c9fdce7",
+    "static_digest": "5a488b9947bfd7560d191013801fa920",
+    "chain": [
+     "eae48e6da7d0931cb4c8ef71f5971812"
+    ],
+    "markers": [],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
+   "name": "chat_static_ends_empty_content",
+   "note": "A user message ends the static part whatever its content.",
+   "format": "openai",
+   "body": "{\"model\": \"m\", \"messages\": [{\"role\": \"system\", \"content\": \"a\"}, {\"role\": \"user\", \"content\": []}, {\"role\": \"system\", \"content\": \"b\"}]}",
+   "want": {
+    "static": [
+     {
+      "kind": "text",
+      "role": "system",
+      "name": "",
+      "form": "text",
+      "body": "a",
+      "fp": "0b7754d3fd25d0fa252c92663b571685"
+     }
+    ],
+    "messages": [
+     {
+      "kind": "text",
+      "role": "system",
+      "name": "",
+      "form": "text",
+      "body": "b",
+      "fp": "abdcb93c8346a077f758b15b27972a86"
+     }
+    ],
+    "static_set": "a7ca8a62c0c58b8e958afc0f9c9fdce7",
+    "static_digest": "5a488b9947bfd7560d191013801fa920",
+    "chain": [
+     "eae48e6da7d0931cb4c8ef71f5971812"
+    ],
+    "markers": [],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
+   "name": "responses_static_ends",
+   "note": "An additional_tools item does not end the static part, a message without content does.",
+   "format": "openai_responses",
+   "body": "{\"model\": \"m\", \"input\": [{\"type\": \"message\", \"role\": \"developer\", \"content\": \"a\"}, {\"type\": \"additional_tools\", \"role\": \"user\", \"tools\": [{\"type\": \"function\", \"name\": \"t\"}]}, {\"role\": \"system\", \"content\": \"b\"}, {\"role\": \"assistant\", \"content\": null}, {\"role\": \"developer\", \"content\": \"c\"}]}",
+   "want": {
+    "static": [
+     {
+      "kind": "text",
+      "role": "developer",
+      "name": "",
+      "form": "text",
+      "body": "a",
+      "fp": "69204c229ea938950f6196042519ea16"
+     },
+     {
+      "kind": "tool_def",
+      "role": "user",
+      "name": "t",
+      "form": "json",
+      "body": "{\"name\":\"t\",\"type\":\"function\"}",
+      "fp": "2a97f0ea1418e4a8b1a075865e259284"
+     },
+     {
+      "kind": "text",
+      "role": "system",
+      "name": "",
+      "form": "text",
+      "body": "b",
+      "fp": "abdcb93c8346a077f758b15b27972a86"
+     }
+    ],
+    "messages": [
+     {
+      "kind": "text",
+      "role": "developer",
+      "name": "",
+      "form": "text",
+      "body": "c",
+      "fp": "38875438e488a63d11451ea4377a0c96"
+     }
+    ],
+    "static_set": "893523ecb1bfddc10ae6c7e48cc52cfb",
+    "static_digest": "a369e393b6844746c348183565da054c",
+    "chain": [
+     "13160e3d76e9054f97bb9c08f4e52792"
+    ],
+    "markers": [],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
+   "name": "google_settings_camel",
+   "note": "All settings, in camelCase.",
+   "format": "google_ai",
+   "body": "{\"contents\": [{\"role\": \"user\", \"parts\": [{\"text\": \"a\"}]}], \"toolConfig\": {\"x\": 1}, \"generationConfig\": {\"thinkingConfig\": {\"thinkingLevel\": \"low\"}, \"responseSchema\": {\"cached\": 1}, \"responseJsonSchema\": {\"b\": 1}, \"responseMimeType\": \"application/json\"}}",
+   "want": {
+    "static": [],
+    "messages": [
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "form": "text",
+      "body": "a",
+      "fp": "05f994daa90c9bbff12f0d1a57fb742e"
+     }
+    ],
+    "static_set": "f69052c884120d79eaa2eebd8d6d2d5f",
+    "static_digest": "382e06e701df797183ba643295a7289a",
+    "chain": [
+     "303a20f17f7ff5ff723eeca3f599408b"
+    ],
+    "markers": [],
+    "settings": "{\"generationConfig.responseJsonSchema\":{\"b\":1},\"generationConfig.responseMimeType\":\"application/json\",\"generationConfig.responseSchema\":{\"cached\":1},\"generationConfig.thinkingConfig\":{\"thinkingLevel\":\"low\"},\"toolConfig\":{\"x\":1}}",
+    "settings_digest": "7ba1c7e5fce32d55409bda26894a87a8"
+   }
+  },
+  {
+   "name": "google_settings_snake",
+   "note": "The same settings digest as google_settings_camel.",
+   "format": "google_ai",
+   "body": "{\"contents\": [{\"role\": \"user\", \"parts\": [{\"text\": \"a\"}]}], \"tool_config\": {\"x\": 1}, \"generation_config\": {\"thinking_config\": {\"thinkingLevel\": \"low\"}, \"response_schema\": {\"cached\": 1}, \"response_json_schema\": {\"b\": 1}, \"response_mime_type\": \"application/json\"}}",
+   "want": {
+    "static": [],
+    "messages": [
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "form": "text",
+      "body": "a",
+      "fp": "05f994daa90c9bbff12f0d1a57fb742e"
+     }
+    ],
+    "static_set": "f69052c884120d79eaa2eebd8d6d2d5f",
+    "static_digest": "382e06e701df797183ba643295a7289a",
+    "chain": [
+     "303a20f17f7ff5ff723eeca3f599408b"
+    ],
+    "markers": [],
+    "settings": "{\"generationConfig.responseJsonSchema\":{\"b\":1},\"generationConfig.responseMimeType\":\"application/json\",\"generationConfig.responseSchema\":{\"cached\":1},\"generationConfig.thinkingConfig\":{\"thinkingLevel\":\"low\"},\"toolConfig\":{\"x\":1}}",
+    "settings_digest": "7ba1c7e5fce32d55409bda26894a87a8"
+   }
+  },
+  {
+   "name": "google_both_spellings",
+   "note": "camelCase wins, unless it is null.",
+   "format": "google_ai",
+   "body": "{\"contents\": [{\"parts\": [{\"functionCall\": null, \"function_call\": {\"name\": \"f\", \"args\": null}}, {\"functionCall\": {\"name\": \"a\"}, \"function_call\": {\"name\": \"b\"}}]}], \"toolConfig\": {\"a\": 1}, \"tool_config\": {\"b\": 1}}",
+   "want": {
+    "static": [],
+    "messages": [
+     {
+      "kind": "tool_call",
+      "role": "user",
+      "name": "f",
+      "form": "text",
+      "body": "",
+      "fp": "68ba82f0718b4d5baadd4fc90b576ce1"
+     },
+     {
+      "kind": "tool_call",
+      "role": "user",
+      "name": "a",
+      "form": "text",
+      "body": "",
+      "fp": "b4beb5951381e5cae669f733c286cbc4"
+     }
+    ],
+    "static_set": "f69052c884120d79eaa2eebd8d6d2d5f",
+    "static_digest": "382e06e701df797183ba643295a7289a",
+    "chain": [
+     "2ec23e6c233999cccfe6e2e4dd9e6524",
+     "b12559d415be8d676174f8a371c30a0f"
+    ],
+    "markers": [],
+    "settings": "{\"toolConfig\":{\"a\":1}}",
+    "settings_digest": "1eb8c7b507d7541eb2260b9f3d52508a"
+   }
+  },
+  {
+   "name": "google_lone_objects",
+   "note": "Lone objects for lists everywhere, a tool with several members, a null one, an unknown part.",
+   "format": "google_ai",
+   "body": "{\"contents\": {\"parts\": {\"text\": \"a\"}}, \"tools\": {\"codeExecution\": {}, \"googleSearch\": null, \"functionDeclarations\": {\"name\": \"f\", \"cache_control\": 1}}, \"systemInstruction\": {\"parts\": [{\"text\": \"s\"}, {\"text\": \"\", \"thought\": true}]}}",
+   "want": {
+    "static": [
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "codeExecution",
+      "form": "json",
+      "body": "{}",
+      "fp": "70669784f7d0e76d4f952605721ff6fc"
+     },
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "f",
+      "form": "json",
+      "body": "{\"cache_control\":1,\"name\":\"f\"}",
+      "fp": "95e15e23b3829bfe36d2424fb90dc214"
+     },
+     {
+      "kind": "text",
+      "role": "system",
+      "name": "",
+      "form": "text",
+      "body": "s",
+      "fp": "1a60a8b8eec0e9e10d6f49cc353fe961"
+     }
+    ],
+    "messages": [
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "form": "text",
+      "body": "a",
+      "fp": "05f994daa90c9bbff12f0d1a57fb742e"
+     }
+    ],
+    "static_set": "dd0112f0843314f4b9c38a8333f5e6f7",
+    "static_digest": "5b4a58a2a1ac5c3119b7926caade08aa",
+    "chain": [
+     "303a20f17f7ff5ff723eeca3f599408b"
+    ],
+    "markers": [],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
+   "name": "google_unknown_part",
+   "note": "Named by its members without the signature.",
+   "format": "google_ai",
+   "body": "{\"contents\": [{\"role\": \"user\", \"parts\": [{\"z\": 1, \"é\": 2, \"a\": 3, \"thoughtSignature\": \"s\"}, {\"thought_signature\": \"s\"}]}]}",
+   "want": {
+    "static": [],
+    "messages": [
+     {
+      "kind": "other",
+      "role": "user",
+      "name": "a,z,é",
+      "form": "json",
+      "body": "{\"a\":3,\"z\":1,\"é\":2}",
+      "fp": "985b89d392cdb4683cb2253cf5d054fd"
+     },
+     {
+      "kind": "other",
+      "role": "user",
+      "name": "",
+      "form": "json",
+      "body": "{}",
+      "fp": "ccae7f2d00dd24364a5e17479a98414d"
+     }
+    ],
+    "static_set": "f69052c884120d79eaa2eebd8d6d2d5f",
+    "static_digest": "382e06e701df797183ba643295a7289a",
+    "chain": [
+     "fd0056cf297fc7dcacff37c26b1f79f7",
+     "2fb3de011a5c7f81b6f4ec7460b1eba6"
+    ],
+    "markers": [],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
+   "name": "anthropic_all_settings",
+   "note": "Every setting, null ones left out.",
+   "format": "anthropic",
+   "body": "{\"model\": \"m\", \"max_tokens\": 1, \"messages\": [], \"tool_choice\": {\"type\": \"auto\"}, \"thinking\": null, \"output_config\": {\"effort\": \"low\"}, \"output_format\": {\"type\": \"json_schema\"}, \"speed\": \"fast\", \"context_management\": {\"edits\": []}, \"container\": {\"id\": \"c\", \"skills\": [{\"skill_id\": \"pdf\"}]}}",
+   "want": {
+    "static": [],
+    "messages": [],
+    "static_set": "f69052c884120d79eaa2eebd8d6d2d5f",
+    "static_digest": "382e06e701df797183ba643295a7289a",
+    "chain": [],
+    "markers": [],
+    "settings": "{\"container.skills\":[{\"skill_id\":\"pdf\"}],\"context_management\":{\"edits\":[]},\"output_config\":{\"effort\":\"low\"},\"output_format\":{\"type\":\"json_schema\"},\"speed\":\"fast\",\"tool_choice\":{\"type\":\"auto\"}}",
+    "settings_digest": "a466186d3ba180bdb259607fb29a6300"
+   }
+  },
+  {
+   "name": "static_digest_chat",
+   "note": "The same static digest as static_digest_chat_parts.",
+   "format": "openai",
+   "body": "{\"model\": \"m\", \"messages\": [{\"role\": \"system\", \"content\": \"a\"}, {\"role\": \"developer\", \"content\": \"b\"}]}",
+   "want": {
+    "static": [
+     {
+      "kind": "text",
+      "role": "system",
+      "name": "",
+      "form": "text",
+      "body": "a",
+      "fp": "0b7754d3fd25d0fa252c92663b571685"
+     },
+     {
+      "kind": "text",
+      "role": "developer",
+      "name": "",
+      "form": "text",
+      "body": "b",
+      "fp": "7d205b5cbc6607436dd5f8275ec97517"
+     }
+    ],
+    "messages": [],
+    "static_set": "f34683f63862c8a3652118dfc35c05ea",
+    "static_digest": "b626fef9c5c83a6c11d0fd798113e4cc",
+    "chain": [],
+    "markers": [],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
+   "name": "static_digest_chat_parts",
+   "note": "A string is a text element; the message itself is not part of the digest.",
+   "format": "openai",
+   "body": "{\"model\": \"m\", \"messages\": [{\"content\": [{\"type\": \"text\", \"text\": \"a\"}], \"role\": \"system\", \"name\": \"n\"}, {\"role\": \"developer\", \"content\": [{\"type\": \"text\", \"text\": \"b\"}]}]}",
+   "want": {
+    "static": [
+     {
+      "kind": "text",
+      "role": "system",
+      "name": "",
+      "form": "text",
+      "body": "a",
+      "fp": "0b7754d3fd25d0fa252c92663b571685"
+     },
+     {
+      "kind": "text",
+      "role": "developer",
+      "name": "",
+      "form": "text",
+      "body": "b",
+      "fp": "7d205b5cbc6607436dd5f8275ec97517"
+     }
+    ],
+    "messages": [],
+    "static_set": "f34683f63862c8a3652118dfc35c05ea",
+    "static_digest": "b626fef9c5c83a6c11d0fd798113e4cc",
+    "chain": [],
+    "markers": [],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
+   "name": "reasoning_body",
+   "note": "Without type, ids, state and markers; an empty signature is none.",
+   "format": "anthropic",
+   "body": "{\"model\": \"m\", \"max_tokens\": 1, \"messages\": [{\"role\": \"assistant\", \"content\": [{\"type\": \"thinking\", \"thinking\": \"t\", \"signature\": \"\", \"id\": \"x\", \"status\": \"done\"}]}]}",
+   "want": {
+    "static": [],
+    "messages": [
+     {
+      "kind": "reasoning",
+      "role": "assistant",
+      "name": "",
+      "form": "json",
+      "body": "{\"signature\":\"\",\"thinking\":\"t\"}",
+      "fp": "b98ace48464d348c63eff91b9c032303"
+     }
+    ],
+    "static_set": "f69052c884120d79eaa2eebd8d6d2d5f",
+    "static_digest": "382e06e701df797183ba643295a7289a",
+    "chain": [
+     "2e7cbf535648f25caf29ab970db58b7b"
+    ],
+    "markers": [],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
+   "name": "control_characters",
+   "note": "U+007F and U+2028 stay as they are; keys equal after U+FFFD are one.",
+   "format": "anthropic",
+   "body": "{\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"x\",\"v\":\" \\u007f\\u001f\",\"\\ud800\":1,\"\\udfff\":2}]}]}",
+   "want": {
+    "static": [],
+    "messages": [
+     {
+      "kind": "other",
+      "role": "user",
+      "name": "x",
+      "form": "json",
+      "body": "{\"type\":\"x\",\"v\":\" \\u001f\",\"�\":2}",
+      "fp": "2e8f11821fe628547274545cfafdbfd3"
+     }
+    ],
+    "static_set": "f69052c884120d79eaa2eebd8d6d2d5f",
+    "static_digest": "382e06e701df797183ba643295a7289a",
+    "chain": [
+     "94efd5ab84f8e3dc36685d4426f2987f"
+    ],
+    "markers": [],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
+   "name": "prompt_cache_key_empty",
+   "note": "An empty key is none.",
+   "format": "openai",
+   "body": "{\"model\": \"m\", \"messages\": [{\"role\": \"user\", \"content\": \"a\"}], \"prompt_cache_key\": \"\"}",
+   "want": {
+    "static": [],
+    "messages": [
+     {
+      "kind": "text",
+      "role": "user",
+      "name": "",
+      "form": "text",
+      "body": "a",
+      "fp": "05f994daa90c9bbff12f0d1a57fb742e"
+     }
+    ],
+    "static_set": "f69052c884120d79eaa2eebd8d6d2d5f",
+    "static_digest": "382e06e701df797183ba643295a7289a",
+    "chain": [
+     "303a20f17f7ff5ff723eeca3f599408b"
+    ],
+    "markers": [],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
+   "name": "nested_namespace",
+   "note": "Names of tools nested twice, a namespace without tools, a tool without a name.",
+   "format": "openai_responses",
+   "body": "{\"model\": \"m\", \"input\": [], \"tools\": [{\"type\": \"namespace\", \"name\": \"a\", \"tools\": [{\"type\": \"namespace\", \"name\": \"b\", \"tools\": [{\"type\": \"function\", \"name\": \"c\", \"prompt_cache_breakpoint\": {}}]}]}, {\"type\": \"namespace\", \"name\": \"d\"}, {\"type\": \"web_search\"}]}",
+   "want": {
+    "static": [
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "a",
+      "form": "json",
+      "body": "{\"name\":\"a\",\"type\":\"namespace\"}",
+      "fp": "e20a4edb4f2d7a98cbddf791f8b6dd8e"
+     },
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "a/b",
+      "form": "json",
+      "body": "{\"name\":\"b\",\"type\":\"namespace\"}",
+      "fp": "f25dbc3ac9e18954c9d219d0e5cd1b83"
+     },
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "a/b/c",
+      "form": "json",
+      "body": "{\"name\":\"c\",\"type\":\"function\"}",
+      "fp": "fe8be3ee1f96705ac673fea9dd727beb"
+     },
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "d",
+      "form": "json",
+      "body": "{\"name\":\"d\",\"type\":\"namespace\"}",
+      "fp": "55629fcc2d36e7f1821cacc31d88b3e8"
+     },
+     {
+      "kind": "tool_def",
+      "role": "",
+      "name": "web_search",
+      "form": "json",
+      "body": "{\"type\":\"web_search\"}",
+      "fp": "643211cc1f0691822eb4c4e4e6d30cc1"
+     }
+    ],
+    "messages": [],
+    "static_set": "74718450bcaa5362037d3a6be17988c1",
+    "static_digest": "61de399d5bb4fe53fc58485ccb9187d9",
+    "chain": [],
+    "markers": [
+     {
+      "part": "static",
+      "block": 2,
+      "ttl_seconds": 0
+     }
+    ],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
+   "name": "response_anthropic",
+   "note": "The blocks the next request has for this message.",
+   "format": "anthropic",
+   "response": true,
+   "body": "{\"id\": \"msg_1\", \"role\": \"assistant\", \"content\": [{\"type\": \"thinking\", \"thinking\": \"t\", \"signature\": \"c2ln\"}, {\"type\": \"text\", \"text\": \"Hi\", \"citations\": null}, {\"type\": \"tool_use\", \"id\": \"t1\", \"name\": \"Read\", \"input\": {\"path\": \"a\"}}], \"usage\": {\"input_tokens\": 1}}",
+   "want": {
+    "output": [
+     {
+      "kind": "reasoning",
+      "role": "assistant",
+      "name": "",
+      "form": "text",
+      "body": "c2ln",
+      "fp": "99fa485b4fd476c38790e20ea9f418c4"
+     },
+     {
+      "kind": "text",
+      "role": "assistant",
+      "name": "",
+      "form": "text",
+      "body": "Hi",
+      "fp": "78c30e56df2f98f99c5c51cd4e352721"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "Read",
+      "form": "json",
+      "body": "{\"path\":\"a\"}",
+      "tool_id": "t1",
+      "fp": "399d156a138fc8a4a751f49e1104dab3"
+     }
+    ]
+   }
+  },
+  {
+   "name": "response_openai",
+   "note": "Every choice; audio is allowed here.",
+   "format": "openai",
+   "response": true,
+   "body": "{\"choices\": [{\"index\": 0, \"message\": {\"role\": \"assistant\", \"content\": \"a\", \"reasoning_content\": \"r\", \"audio\": {\"id\": \"audio_1\"}, \"tool_calls\": [{\"id\": \"c\", \"type\": \"function\", \"function\": {\"name\": \"f\", \"arguments\": \"{}\"}}]}}, {\"index\": 1, \"message\": {\"role\": \"assistant\", \"content\": \"b\"}}]}",
+   "want": {
+    "output": [
+     {
+      "kind": "reasoning",
+      "role": "assistant",
+      "name": "",
+      "form": "text",
+      "body": "r",
+      "fp": "f32d075595d9a2a02784ef740bd4d38c"
+     },
+     {
+      "kind": "text",
+      "role": "assistant",
+      "name": "",
+      "form": "text",
+      "body": "a",
+      "fp": "e2d56ba719d5e8f624892c16e958ea7a"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "f",
+      "form": "text",
+      "body": "{}",
+      "tool_id": "c",
+      "fp": "a8581ab8f3dc213b5abca0a4148bcc8c"
+     },
+     {
+      "kind": "text",
+      "role": "assistant",
+      "name": "",
+      "form": "text",
+      "body": "b",
+      "fp": "11ef0d80aa9fda75be1c0dc6d9e94ea6"
+     }
+    ]
+   }
+  },
+  {
+   "name": "response_openai_responses",
+   "note": "Reasoning with only an id is allowed here.",
+   "format": "openai_responses",
+   "response": true,
+   "body": "{\"output\": [{\"type\": \"reasoning\", \"id\": \"rs_1\", \"summary\": []}, {\"type\": \"message\", \"id\": \"m\", \"role\": \"assistant\", \"content\": [{\"type\": \"output_text\", \"text\": \"a\", \"annotations\": []}]}, {\"type\": \"function_call\", \"call_id\": \"x\", \"name\": \"f\", \"arguments\": \"{}\"}]}",
+   "want": {
+    "output": [
+     {
+      "kind": "reasoning",
+      "role": "assistant",
+      "name": "",
+      "form": "json",
+      "body": "{\"summary\":[]}",
+      "fp": "18d0e22a75f6b769d4c98e7050750874"
+     },
+     {
+      "kind": "text",
+      "role": "assistant",
+      "name": "",
+      "form": "text",
+      "body": "a",
+      "fp": "e2d56ba719d5e8f624892c16e958ea7a"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "f",
+      "form": "text",
+      "body": "{}",
+      "tool_id": "x",
+      "fp": "a8581ab8f3dc213b5abca0a4148bcc8c"
+     }
+    ]
+   }
+  },
+  {
+   "name": "response_google",
+   "note": "Every candidate.",
+   "format": "google_ai",
+   "response": true,
+   "body": "{\"candidates\": [{\"content\": {\"role\": \"model\", \"parts\": [{\"text\": \"t\", \"thought\": true}, {\"text\": \"a\"}, {\"functionCall\": {\"id\": \"g1\", \"name\": \"f\", \"args\": {}}}]}}, {\"finishReason\": \"SAFETY\"}]}",
+   "want": {
+    "output": [
+     {
+      "kind": "reasoning",
+      "role": "assistant",
+      "name": "",
+      "form": "text",
+      "body": "t",
+      "fp": "2e540fb4c93ab736b849e50ee1d205d3"
+     },
+     {
+      "kind": "text",
+      "role": "assistant",
+      "name": "",
+      "form": "text",
+      "body": "a",
+      "fp": "e2d56ba719d5e8f624892c16e958ea7a"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "f",
+      "form": "json",
+      "body": "{}",
+      "tool_id": "g1",
+      "fp": "5873d2593db00452c5ebe0603096b20f"
+     }
+    ]
    }
   }
  ]
