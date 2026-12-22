@@ -422,6 +422,10 @@ func signInBinding(tx *gorm.DB, grant tokenGrant) (models.SignInBinding, *models
 	switch {
 	case err == nil:
 		b.PolicyID, b.PolicyVersion = policy.PackID, policy.PackVersion
+	case errors.Is(err, models.ErrAgentPolicyNotPublished):
+		// A broken assignment must not lock users out: the token records
+		// no policy. Serving the policy is what has to fail.
+		logger.Warn(fmt.Sprintf("Sign-in token for %s issued without a policy: %v", client.AgentType, err))
 	case !errors.Is(err, models.ErrAgentPolicyAssignmentNotFound):
 		return models.SignInBinding{}, nil, err
 	}
