@@ -1160,6 +1160,7 @@ TABLE llm_chat_records
   column `managed_policy_verification` text
   column `session_id` text
   column `identity_contract_version` text
+  column `prior_actors` text
   column `request_kind` text DEFAULT ""
   column `decision_questions` integer
   column `decision_refusals` integer
@@ -2189,6 +2190,7 @@ TABLE proxy_logs
   column `managed_policy_verification` text
   column `session_id` text
   column `identity_contract_version` text
+  column `prior_actors` text
   column `request_kind` text DEFAULT ""
   column `service_tier` text
   column `trace_span_id` text
@@ -2694,6 +2696,7 @@ TABLE tool_call_records
   column `managed_policy_verification` text
   column `session_id` text
   column `identity_contract_version` text
+  column `prior_actors` text
   index CREATE INDEX `idx_tool_call_records_deleted_at` ON `tool_call_records`(`deleted_at`)
 TABLE tool_catalogue_mcp_servers
   column `mcp_server_id` integer

@@ -1,6 +1,7 @@
 package models
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -15,7 +16,7 @@ func TestNewAnalyticsIdentity_Delegated(t *testing.T) {
 	ic := &authidentity.IdentityContext{
 		Subject:        &authidentity.Principal{Issuer: "https://idp.example", ID: "alice", Verification: authidentity.VerificationVerified},
 		Actor:          &authidentity.Principal{Issuer: "https://idp.example", ID: "support-bot", Verification: authidentity.VerificationVerified},
-		PriorActors:    []authidentity.Principal{{ID: "orchestrator"}},
+		PriorActors:    []authidentity.Principal{{ID: "orchestrator"}, {Issuer: "https://idp.example", ID: "root-bot"}},
 		Client:         &authidentity.Client{ID: "chat-ui"},
 		AgentID:        "42",
 		AgentType:      &authidentity.AgentType{ID: "claude_code", Version: "2.3.1", Source: authidentity.AgentTypeToken},
@@ -40,7 +41,9 @@ func TestNewAnalyticsIdentity_Delegated(t *testing.T) {
 	assert.Equal(t, "delegated", f.Assurance)
 	assert.Equal(t, "jwt", f.CredentialType)
 	require.NotNil(t, f.DelegationDepth)
-	assert.Equal(t, 2, *f.DelegationDepth)
+	assert.Equal(t, 3, *f.DelegationDepth)
+	require.NotNil(t, f.PriorActors)
+	assert.Equal(t, `[{"id":"orchestrator"},{"iss":"https://idp.example","id":"root-bot"}]`, *f.PriorActors)
 	assert.Equal(t, "claude_code", f.AgentTypeID)
 	assert.Equal(t, "2.3.1", f.AgentTypeVersion)
 	assert.Equal(t, "token", f.AgentTypeSource)
@@ -57,6 +60,17 @@ func TestNewAnalyticsIdentity_Delegated(t *testing.T) {
 	assert.Equal(t, "42", e.AgentID)
 	assert.Equal(t, "9", e.AppID)
 	assert.Equal(t, "118", e.UserID, "the contract's user_id is identity_user_id")
+	b, err := json.Marshal(e)
+	require.NoError(t, err)
+	assert.Contains(t, string(b), `"prior_actors":[{"id":"orchestrator"},{"iss":"https://idp.example","id":"root-bot"}]`)
+
+	// A stored value that cannot be read is left out; the rest is exported.
+	broken := `[{"id":`
+	f.PriorActors = &broken
+	e = f.Export("alice", "support-bot", 9)
+	require.NotNil(t, e)
+	assert.Nil(t, e.PriorActors)
+	assert.Equal(t, "118", e.UserID)
 }
 
 // An App key with no subject: as_self, key assurance, verification none;
@@ -74,6 +88,10 @@ func TestNewAnalyticsIdentity_AppKey(t *testing.T) {
 	assert.Empty(t, f.ActingAgentIssuer)
 	assert.Empty(t, f.AgentTypeID)
 	assert.Empty(t, f.ManagedPolicyID)
+	assert.Nil(t, f.PriorActors, "NULL without a chain")
+	b, err := json.Marshal(f.Export("", "", 3))
+	require.NoError(t, err)
+	assert.NotContains(t, string(b), "prior_actors")
 }
 
 // No identity context: no fields at all, and no identity object.

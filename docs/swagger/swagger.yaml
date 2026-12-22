@@ -7165,6 +7165,13 @@ definitions:
         description: an ASCII letter A-Z
         type: boolean
     type: object
+  authidentity.PriorActor:
+    properties:
+      id:
+        type: string
+      iss:
+        type: string
+    type: object
   authz.Action:
     enum:
     - read
@@ -8434,6 +8441,13 @@ definitions:
         type: string
       on_behalf_of_issuer:
         type: string
+      prior_actors:
+        description: |-
+          PriorActors are the actors before acting_agent in a delegation chain,
+          most recent first. Information only: no policy reads them.
+        items:
+          $ref: '#/definitions/authidentity.PriorActor'
+        type: array
       session_id:
         type: string
       subject_verification:

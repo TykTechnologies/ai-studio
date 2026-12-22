@@ -3,6 +3,7 @@ package identityaudit
 import (
 	"errors"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -145,4 +146,39 @@ func TestAudited(t *testing.T) {
 	} {
 		assert.Equal(t, want, Audited(code), code)
 	}
+}
+
+// Close waits for the reports being delivered, and what the rate limit held
+// back, or comes later, is counted as lost.
+func TestReporter_Close(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	var delivered atomic.Bool
+	r := NewReporter(time.Minute, func(Denial) error {
+		close(started)
+		<-release
+		delivered.Store(true)
+		return nil
+	})
+	d := denial(7, 1, authidentity.ErrDelegationDepthExceeded)
+	r.Report(d)
+	r.Report(d)
+	r.Report(d)
+	<-started
+
+	done := make(chan struct{})
+	go func() { r.Close(); close(done) }()
+	require.Eventually(t, func() bool { return r.Dropped() == 2 }, 5*time.Second, time.Millisecond, "two were held back")
+	select {
+	case <-done:
+		t.Fatal("Close did not wait for the report being delivered")
+	case <-time.After(20 * time.Millisecond):
+	}
+	close(release)
+	<-done
+	assert.True(t, delivered.Load())
+
+	r.Report(denial(8, 1, authidentity.ErrDelegationDepthExceeded))
+	assert.EqualValues(t, 3, r.Dropped(), "nothing is delivered after Close")
+	r.Close()
+	assert.EqualValues(t, 3, r.Dropped(), "closing twice counts nothing twice")
 }

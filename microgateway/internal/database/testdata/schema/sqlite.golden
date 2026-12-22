@@ -78,6 +78,7 @@ TABLE analytics_events
   column `managed_policy_verification` text
   column `session_id` text
   column `identity_contract_version` text
+  column `prior_actors` text
   column `failover_from_llm_id` integer
   column `failover_attempt` integer DEFAULT 0
   column `request_kind` text DEFAULT ""

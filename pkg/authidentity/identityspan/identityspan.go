@@ -45,6 +45,7 @@ const (
 	AttrAssurance                 = "tyk.identity.assurance"
 	AttrCredentialType            = "tyk.identity.credential_type"
 	AttrDelegationDepth           = "tyk.identity.delegation.depth"
+	AttrPriorActors               = "tyk.identity.prior_actors"
 	AttrDecision                  = "tyk.identity.decision"
 	AttrDenyReason                = "tyk.identity.deny_reason"
 	DecisionAllow                 = "allow"
@@ -167,6 +168,8 @@ func Fields(c *authidentity.IdentityContext, agentName string) [][2]string {
 	add(AttrAssurance, string(c.Assurance()))
 	add(AttrCredentialType, string(c.CredentialType))
 	add(AttrDelegationDepth, strconv.Itoa(c.DelegationDepth()))
+	// One string, the JSON the analytics rows hold.
+	add(AttrPriorActors, c.PriorActorsJSON())
 	return out
 }
 

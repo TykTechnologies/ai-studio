@@ -79,6 +79,7 @@ func TestAttributes_Delegated(t *testing.T) {
 		AttrClientID:                  "chat-ui",
 		AttrAssurance:                 "delegated",
 		AttrCredentialType:            "jwt",
+		AttrPriorActors:               `[{"iss":"https://idp.example","id":"orchestrator"}]`,
 	}
 	for k, v := range want {
 		require.Contains(t, got, k)

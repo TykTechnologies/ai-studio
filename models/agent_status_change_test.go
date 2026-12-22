@@ -18,9 +18,11 @@ import (
 func TestChangeAgentStatus_Concurrent_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		require.NoError(t, models.InitModels(db))
+		owner := &models.User{Email: "owner@example.com", Name: "Owner"}
+		require.NoError(t, db.Create(owner).Error)
 		for range 10 {
-			agent := &models.App{Name: "bot", Kind: models.AppKindAgent}
-			require.NoError(t, db.Create(agent).Error)
+			agent := &models.App{Name: "bot", UserID: owner.ID, Kind: models.AppKindAgent}
+			require.NoError(t, agent.Create(db))
 			var changed atomic.Int32
 			var wg sync.WaitGroup
 			for range 6 {

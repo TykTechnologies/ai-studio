@@ -48333,6 +48333,17 @@ const docTemplate = `{
                 }
             }
         },
+        "authidentity.PriorActor": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "iss": {
+                    "type": "string"
+                }
+            }
+        },
         "authz.Action": {
             "type": "string",
             "enum": [
@@ -50023,6 +50034,13 @@ const docTemplate = `{
                 },
                 "on_behalf_of_issuer": {
                     "type": "string"
+                },
+                "prior_actors": {
+                    "description": "PriorActors are the actors before acting_agent in a delegation chain,\nmost recent first. Information only: no policy reads them.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/authidentity.PriorActor"
+                    }
                 },
                 "session_id": {
                     "type": "string"

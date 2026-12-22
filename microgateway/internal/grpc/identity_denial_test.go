@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"encoding/json"
+	"errors"
 	"sync"
 	"testing"
 
@@ -36,4 +37,35 @@ func TestSendIdentityDenial(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	assert.Zero(t, onBus)
+}
+
+// An answered heartbeat confirms the reports sent before it, and no later
+// ones; what is not confirmed when the stream ends may be lost.
+func TestDenialReports(t *testing.T) {
+	var r denialReports
+	report := func() { require.NoError(t, r.send(func() error { return nil })) }
+
+	assert.Zero(t, r.streamEnded(), "nothing sent")
+
+	report()
+	report()
+	r.heartbeatSent()
+	report()
+	r.heartbeatSent()
+	report()
+	r.heartbeatAnswered()
+	assert.Equal(t, 2, r.streamEnded(), "one before the unanswered heartbeat, one after it")
+
+	// The next stream starts over: an answer covers its own reports only.
+	report()
+	r.heartbeatAnswered()
+	assert.Equal(t, 1, r.streamEnded())
+
+	report()
+	r.heartbeatSent()
+	r.heartbeatAnswered()
+	assert.Zero(t, r.streamEnded())
+
+	require.Error(t, r.send(func() error { return errors.New("no stream") }))
+	assert.Zero(t, r.streamEnded(), "a failed send is the reporter's to count")
 }
