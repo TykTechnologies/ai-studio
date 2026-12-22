@@ -380,7 +380,17 @@ const (
 	//     true: that App awaits approval too. The window left is an admin
 	//     editing the mapping in an older UI during a rollback, who can set
 	//     it false; that takes an admin's action, so it is accepted.
-	SchemaVersion          = 78
+	// 80: coding-agent governance contract (TAS-99, midsommar-clean-d5wx.11):
+	//     agent_types (seeded with the built-in types), work_units,
+	//     dimensions, policy_packs and policy_pack_versions (new tables);
+	//     llm_chat_records turn_id, parent_session_id, request_class,
+	//     autonomy, reasoning_tokens, managed_policy_checksum,
+	//     agent_type_mismatch and agent_version_flag (nullable) and its
+	//     session index; projects expected_agent_types
+	//     (nullable), agent_type_mismatch_action and
+	//     unknown_agent_type_action (defaulted). Additive; older code
+	//     ignores them. 79 is allocated to TAS-84 (znqr.49).
+	SchemaVersion          = 80
 	MinReaderSchemaVersion = 77
 )
 

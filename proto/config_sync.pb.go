@@ -2832,8 +2832,19 @@ type AnalyticsEvent struct {
 	AttemptRequestedModel *string `protobuf:"bytes,66,opt,name=attempt_requested_model,json=attemptRequestedModel,proto3,oneof" json:"attempt_requested_model,omitempty"`
 	GatewayRefused        *bool   `protobuf:"varint,67,opt,name=gateway_refused,json=gatewayRefused,proto3,oneof" json:"gateway_refused,omitempty"`
 	RouterId              *uint32 `protobuf:"varint,68,opt,name=router_id,json=routerId,proto3,oneof" json:"router_id,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// Where the call sits in a coding agent's session (TAS-99), the
+	// llm_chat_records columns of the same names. The agent type, its version
+	// and source, the managed policy and the session id are in identity. Sent
+	// by edges with the agent_identity_v1 capability; each is empty or unset
+	// when unknown, and from older edges.
+	TurnId            string  `protobuf:"bytes,69,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
+	ParentSessionId   string  `protobuf:"bytes,70,opt,name=parent_session_id,json=parentSessionId,proto3" json:"parent_session_id,omitempty"`
+	RequestClass      string  `protobuf:"bytes,71,opt,name=request_class,json=requestClass,proto3" json:"request_class,omitempty"`                  // main | subagent | compaction | auxiliary
+	Autonomy          string  `protobuf:"bytes,72,opt,name=autonomy,proto3" json:"autonomy,omitempty"`                                              // interactive | supervised | autonomous | unknown
+	ReasoningTokens   *uint32 `protobuf:"varint,73,opt,name=reasoning_tokens,json=reasoningTokens,proto3,oneof" json:"reasoning_tokens,omitempty"`  // the part of response_tokens spent on reasoning
+	AgentTypeMismatch string  `protobuf:"bytes,74,opt,name=agent_type_mismatch,json=agentTypeMismatch,proto3" json:"agent_type_mismatch,omitempty"` // unexpected | unknown: the project expects other agent types
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *AnalyticsEvent) Reset() {
@@ -3340,6 +3351,48 @@ func (x *AnalyticsEvent) GetRouterId() uint32 {
 		return *x.RouterId
 	}
 	return 0
+}
+
+func (x *AnalyticsEvent) GetTurnId() string {
+	if x != nil {
+		return x.TurnId
+	}
+	return ""
+}
+
+func (x *AnalyticsEvent) GetParentSessionId() string {
+	if x != nil {
+		return x.ParentSessionId
+	}
+	return ""
+}
+
+func (x *AnalyticsEvent) GetRequestClass() string {
+	if x != nil {
+		return x.RequestClass
+	}
+	return ""
+}
+
+func (x *AnalyticsEvent) GetAutonomy() string {
+	if x != nil {
+		return x.Autonomy
+	}
+	return ""
+}
+
+func (x *AnalyticsEvent) GetReasoningTokens() uint32 {
+	if x != nil && x.ReasoningTokens != nil {
+		return *x.ReasoningTokens
+	}
+	return 0
+}
+
+func (x *AnalyticsEvent) GetAgentTypeMismatch() string {
+	if x != nil {
+		return x.AgentTypeMismatch
+	}
+	return ""
 }
 
 // IdentityContextProto is the identity context of an authenticated request
@@ -6458,7 +6511,7 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\x0fmax_buffer_size\x18\x05 \x01(\rR\rmaxBufferSize\x126\n" +
 	"\x17include_proxy_summaries\x18\x06 \x01(\bR\x15includeProxySummaries\x120\n" +
 	"\x14edge_retention_hours\x18\a \x01(\rR\x12edgeRetentionHours\x12)\n" +
-	"\x10excluded_vendors\x18\b \x03(\tR\x0fexcludedVendors\"\x84\x17\n" +
+	"\x10excluded_vendors\x18\b \x03(\tR\x0fexcludedVendors\"\xff\x18\n" +
 	"\x0eAnalyticsEvent\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x15\n" +
@@ -6541,7 +6594,13 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\x14overhead_response_ms\x18A \x01(\x03H\vR\x12overheadResponseMs\x88\x01\x01\x12;\n" +
 	"\x17attempt_requested_model\x18B \x01(\tH\fR\x15attemptRequestedModel\x88\x01\x01\x12,\n" +
 	"\x0fgateway_refused\x18C \x01(\bH\rR\x0egatewayRefused\x88\x01\x01\x12 \n" +
-	"\trouter_id\x18D \x01(\rH\x0eR\brouterId\x88\x01\x01B\x13\n" +
+	"\trouter_id\x18D \x01(\rH\x0eR\brouterId\x88\x01\x01\x12\x17\n" +
+	"\aturn_id\x18E \x01(\tR\x06turnId\x12*\n" +
+	"\x11parent_session_id\x18F \x01(\tR\x0fparentSessionId\x12#\n" +
+	"\rrequest_class\x18G \x01(\tR\frequestClass\x12\x1a\n" +
+	"\bautonomy\x18H \x01(\tR\bautonomy\x12.\n" +
+	"\x10reasoning_tokens\x18I \x01(\rH\x0fR\x0freasoningTokens\x88\x01\x01\x12.\n" +
+	"\x13agent_type_mismatch\x18J \x01(\tR\x11agentTypeMismatchB\x13\n" +
 	"\x11_price_multiplierB\n" +
 	"\n" +
 	"\b_blockedB\f\n" +
@@ -6560,7 +6619,8 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\x18_attempt_requested_modelB\x12\n" +
 	"\x10_gateway_refusedB\f\n" +
 	"\n" +
-	"_router_id\"\xa6\a\n" +
+	"_router_idB\x13\n" +
+	"\x11_reasoning_tokens\"\xa6\a\n" +
 	"\x14IdentityContextProto\x12)\n" +
 	"\x10contract_version\x18\x01 \x01(\tR\x0fcontractVersion\x12>\n" +
 	"\asubject\x18\x02 \x01(\v2$.microgateway.IdentityPrincipalProtoR\asubject\x12:\n" +

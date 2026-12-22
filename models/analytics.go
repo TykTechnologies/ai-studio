@@ -169,6 +169,9 @@ type LLMChatRecord struct {
 	OverheadFiltersMS   *int64 `gorm:"column:overhead_filters_ms"`
 	OverheadTranslateMS *int64 `gorm:"column:overhead_translate_ms"`
 	OverheadResponseMS  *int64 `gorm:"column:overhead_response_ms"`
+
+	// AgentCall is where the call sits in a coding agent's session.
+	AgentCall
 }
 
 // LLMChatLogEntry for storing extra logs

@@ -29,6 +29,12 @@ const (
 	ProjectEnforcementHardBlock = TeamBudgetHardBlock
 )
 
+// What a project does with a request whose agent type it does not expect.
+const (
+	ProjectAgentTypeFlag   = "flag"   // allow it, and flag its chat record
+	ProjectAgentTypeRefuse = "refuse" // refuse it
+)
+
 // Project is one billable project: a budget code with its asset set,
 // budget ceiling and default member allocation. It belongs to one
 // Workspace (stamped like every other Workspace object, and kept out of
@@ -69,6 +75,19 @@ type Project struct {
 	// DefaultMemberAllocation is the monthly budget of a member App whose
 	// member has no override; nil is no limit of its own.
 	DefaultMemberAllocation *float64 `json:"default_member_allocation"`
+
+	// ExpectedAgentTypes are the agent types (CatalogAgentType.ID) the
+	// project's requests should come from; empty expects nothing, and the
+	// two actions then do not apply. AgentTypeMismatchAction is for a
+	// request of another type, UnknownAgentTypeAction for one of no known
+	// type.
+	//
+	// Nothing may enforce "refuse" on an unverified (declared or detected)
+	// or missing agent type until the TAS-107 rule for it is decided: such a
+	// request is only flagged.
+	ExpectedAgentTypes      []string `json:"expected_agent_types" gorm:"type:text;serializer:json"`
+	AgentTypeMismatchAction string   `json:"agent_type_mismatch_action" gorm:"size:16;not null;default:'flag'"`
+	UnknownAgentTypeAction  string   `json:"unknown_agent_type_action" gorm:"size:16;not null;default:'flag'"`
 }
 
 // TableName pins the table name.
