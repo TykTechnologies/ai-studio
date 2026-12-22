@@ -2462,8 +2462,9 @@ definitions:
       enabled:
         type: boolean
       issuer_ids:
-        description: IssuerIDs are the accepted issuers; empty accepts every enabled
-          one.
+        description: |-
+          IssuerIDs are the accepted issuers; empty accepts every enabled one
+          and every enabled SPIFFE trust domain.
         items:
           type: integer
         type: array
@@ -5354,6 +5355,96 @@ definitions:
           GracePeriodHours keeps the old key verifiable after the rotation.
           Omitted: 720 (30 days). 0 revokes it at once. At most 8760.
         type: integer
+    type: object
+  api.SPIFFETrustDomainInput:
+    properties:
+      audiences:
+        description: 'Audiences: a JWT-SVID''s aud must include one of them; at least
+          one.'
+        items:
+          type: string
+        type: array
+      bundle_endpoint_url:
+        description: |-
+          BundleEndpointURL is the trust domain's https SPIFFE bundle
+          endpoint, fetched by each edge.
+        type: string
+      bundle_source:
+        description: |-
+          BundleSource is static (StaticBundle) or https_web
+          (BundleEndpointURL, CABundle). https_spiffe is not supported yet.
+        enum:
+        - static
+        - https_web
+        type: string
+      ca_bundle:
+        description: |-
+          CABundle is optional PEM certificates trusted for the bundle
+          endpoint besides the system roots.
+        type: string
+      enabled:
+        type: boolean
+      name:
+        type: string
+      static_bundle:
+        description: |-
+          StaticBundle is the SPIFFE bundle (JWKS JSON) with at least one
+          jwt-svid key. Public keys only: a bundle with a private or symmetric
+          key is refused, whichever the source.
+        type: string
+      trust_domain:
+        description: |-
+          TrustDomain is the trust domain name (example.org), without
+          spiffe://; unique.
+        type: string
+    type: object
+  api.SPIFFETrustDomainResponse:
+    properties:
+      audiences:
+        description: 'Audiences: a JWT-SVID''s aud must include one of them; at least
+          one.'
+        items:
+          type: string
+        type: array
+      bundle_endpoint_url:
+        description: |-
+          BundleEndpointURL is the trust domain's https SPIFFE bundle
+          endpoint, fetched by each edge.
+        type: string
+      bundle_source:
+        description: |-
+          BundleSource is static (StaticBundle) or https_web
+          (BundleEndpointURL, CABundle). https_spiffe is not supported yet.
+        enum:
+        - static
+        - https_web
+        type: string
+      ca_bundle:
+        description: |-
+          CABundle is optional PEM certificates trusted for the bundle
+          endpoint besides the system roots.
+        type: string
+      created_at:
+        type: string
+      enabled:
+        type: boolean
+      id:
+        type: integer
+      name:
+        type: string
+      static_bundle:
+        description: |-
+          StaticBundle is the SPIFFE bundle (JWKS JSON) with at least one
+          jwt-svid key. Public keys only: a bundle with a private or symmetric
+          key is refused, whichever the source.
+        type: string
+      trust_domain:
+        description: |-
+          TrustDomain is the trust domain name (example.org), without
+          spiffe://; unique.
+        type: string
+      updated_at:
+        type: string
     type: object
   api.SecretInput:
     description: Secret input model
@@ -22102,9 +22193,10 @@ paths:
       consumes:
       - application/json
       description: 'Turns token authentication on or off for gateway requests to the
-        datasource. issuer_ids limits the accepted issuers (empty: every enabled issuer);
-        allow_app_keys keeps App keys working alongside tokens. Needs datasources
-        write; Enterprise (402 otherwise).'
+        datasource. issuer_ids limits the accepted issuers (empty: every enabled issuer
+        and SPIFFE trust domain; otherwise JWT-SVIDs are refused); allow_app_keys
+        keeps App keys working alongside tokens. Needs datasources write; Enterprise
+        (402 otherwise).'
       parameters:
       - description: Datasource ID
         in: path
@@ -25774,9 +25866,9 @@ paths:
       consumes:
       - application/json
       description: 'Turns token authentication on or off for gateway requests to the
-        LLM. issuer_ids limits the accepted issuers (empty: every enabled issuer);
-        allow_app_keys keeps App keys working alongside tokens. Needs llms write;
-        Enterprise (402 otherwise).'
+        LLM. issuer_ids limits the accepted issuers (empty: every enabled issuer and
+        SPIFFE trust domain; otherwise JWT-SVIDs are refused); allow_app_keys keeps
+        App keys working alongside tokens. Needs llms write; Enterprise (402 otherwise).'
       parameters:
       - description: LLM ID
         in: path
@@ -28017,8 +28109,9 @@ paths:
       - application/json
       description: 'Turns token authentication on or off for gateway requests to the
         model router. issuer_ids limits the accepted issuers (empty: every enabled
-        issuer); allow_app_keys keeps App keys working alongside tokens. Needs model-routers
-        write; Enterprise (402 otherwise).'
+        issuer and SPIFFE trust domain; otherwise JWT-SVIDs are refused); allow_app_keys
+        keeps App keys working alongside tokens. Needs model-routers write; Enterprise
+        (402 otherwise).'
       parameters:
       - description: Model router ID
         in: path
@@ -29184,9 +29277,10 @@ paths:
       consumes:
       - application/json
       description: 'Turns token authentication on or off for gateway requests to the
-        plugin. issuer_ids limits the accepted issuers (empty: every enabled issuer);
-        allow_app_keys keeps App keys working alongside tokens. Needs plugins write;
-        Enterprise (402 otherwise).'
+        plugin. issuer_ids limits the accepted issuers (empty: every enabled issuer
+        and SPIFFE trust domain; otherwise JWT-SVIDs are refused); allow_app_keys
+        keeps App keys working alongside tokens. Needs plugins write; Enterprise (402
+        otherwise).'
       parameters:
       - description: Plugin ID
         in: path
@@ -32451,8 +32545,9 @@ paths:
       - application/json
       description: 'Turns token authentication on or off for gateway requests to the
         semantic router. issuer_ids limits the accepted issuers (empty: every enabled
-        issuer); allow_app_keys keeps App keys working alongside tokens. Needs semantic-routers
-        write; Enterprise (402 otherwise).'
+        issuer and SPIFFE trust domain; otherwise JWT-SVIDs are refused); allow_app_keys
+        keeps App keys working alongside tokens. Needs semantic-routers write; Enterprise
+        (402 otherwise).'
       parameters:
       - description: Semantic router ID
         in: path
@@ -34264,6 +34359,168 @@ paths:
       summary: Replace a token authentication template mapping
       tags:
       - token-auth
+  /token-auth/trust-domains:
+    get:
+      description: 'Lists the SPIFFE trust domains whose JWT-SVIDs Microgateways accept
+        (contract R10): a JWT-SVID from one, with one of its audiences, authenticates
+        the Agent its SPIFFE ID is bound to. An endpoint with token authentication
+        on accepts every enabled trust domain when it names no issuers (issuer_ids);
+        one that names issuers refuses JWT-SVIDs. Full administrators; Enterprise
+        (402 otherwise).'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/api.SPIFFETrustDomainResponse'
+            type: array
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: SPIFFE trust domains are not available in this build
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List SPIFFE trust domains
+      tags:
+      - token-auth
+    post:
+      consumes:
+      - application/json
+      description: 'The bundle is static (a SPIFFE bundle with at least one jwt-svid
+        key) or fetched by each edge from an https bundle endpoint (https_web), refreshed
+        and kept when unreachable as issuers'' JWKS are (the JWKS cache TTL and max
+        staleness settings). https_spiffe is refused (400): it comes with X.509-SVID
+        support. Full administrators.'
+      parameters:
+      - description: Trust domain
+        in: body
+        name: trust_domain
+        required: true
+        schema:
+          $ref: '#/definitions/api.SPIFFETrustDomainInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.SPIFFETrustDomainResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: SPIFFE trust domains are not available in this build
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create a SPIFFE trust domain
+      tags:
+      - token-auth
+  /token-auth/trust-domains/{id}:
+    delete:
+      description: The SPIFFE bindings of its workloads stay; they authenticate nothing
+        until a trust domain vouches for them again. Full administrators.
+      parameters:
+      - description: Trust domain ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: SPIFFE trust domains are not available in this build
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete a SPIFFE trust domain
+      tags:
+      - token-auth
+    get:
+      parameters:
+      - description: Trust domain ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SPIFFETrustDomainResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: SPIFFE trust domains are not available in this build
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a SPIFFE trust domain
+      tags:
+      - token-auth
+    put:
+      consumes:
+      - application/json
+      description: Replaces every field. Full administrators.
+      parameters:
+      - description: Trust domain ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Trust domain
+        in: body
+        name: trust_domain
+        required: true
+        schema:
+          $ref: '#/definitions/api.SPIFFETrustDomainInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SPIFFETrustDomainResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: SPIFFE trust domains are not available in this build
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Replace a SPIFFE trust domain
+      tags:
+      - token-auth
   /tool-catalogues:
     get:
       description: Get a list of all tool catalogues
@@ -35948,9 +36205,10 @@ paths:
       consumes:
       - application/json
       description: 'Turns token authentication on or off for gateway requests to the
-        tool. issuer_ids limits the accepted issuers (empty: every enabled issuer);
-        allow_app_keys keeps App keys working alongside tokens. Needs tools write;
-        Enterprise (402 otherwise).'
+        tool. issuer_ids limits the accepted issuers (empty: every enabled issuer
+        and SPIFFE trust domain; otherwise JWT-SVIDs are refused); allow_app_keys
+        keeps App keys working alongside tokens. Needs tools write; Enterprise (402
+        otherwise).'
       parameters:
       - description: Tool ID
         in: path

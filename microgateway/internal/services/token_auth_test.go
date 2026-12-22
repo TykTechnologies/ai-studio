@@ -286,6 +286,23 @@ func TestInstalledTokenAuth_SkipsNilIssuers(t *testing.T) {
 	assert.Equal(t, "a", issuers[0].Slug)
 }
 
+// The snapshot's SPIFFE trust domains reach the validator whole, and leave
+// with the next snapshot that has none (TAS-84 znqr.49).
+func TestInstalledTokenAuth_TrustDomains(t *testing.T) {
+	resetInstalledTokenAuth(t)
+	sync := NewEdgeSyncService(setupEdgeSyncTestDB(t), "ns")
+	snap := &pb.ConfigurationSnapshot{Version: "1", EdgeNamespace: "ns", SnapshotTime: timestamppb.Now(),
+		SpiffeTrustDomains: []*pb.SPIFFETrustDomainConfig{{Id: 3, Name: "Prod", TrustDomain: "example.org", Audiences: []string{"gw"},
+			BundleSource: tokenauth.BundleSourceHTTPSWeb, StaticBundle: "bundle", BundleEndpointUrl: "https://b/x", CaBundle: "pem"}}}
+	require.NoError(t, sync.SyncConfiguration(snap))
+	assert.Equal(t, []tokenauth.TrustDomain{{ID: 3, Name: "Prod", TrustDomain: "example.org", Audiences: []string{"gw"},
+		BundleSource: tokenauth.BundleSourceHTTPSWeb, StaticBundle: "bundle", BundleEndpointURL: "https://b/x", CABundle: "pem", Enabled: true}},
+		InstalledTokenAuth(tokenFakeDecrypt).TrustDomains)
+
+	require.NoError(t, sync.SyncConfiguration(&pb.ConfigurationSnapshot{Version: "2", EdgeNamespace: "ns", SnapshotTime: timestamppb.Now()}))
+	assert.Empty(t, InstalledTokenAuth(tokenFakeDecrypt).TrustDomains)
+}
+
 // stubValidator stands in for the enterprise validator: "good:<client>"
 // authenticates client "<client>" of issuer 7; anything else is refused.
 type stubValidator struct {
@@ -301,6 +318,14 @@ func (v *stubValidator) Update(cfg tokenauth.Config) {
 
 func (v *stubValidator) Validate(_ context.Context, credential string, issuerIDs []uint) (*tokenauth.Result, error) {
 	c := tokenauth.BearerToken(credential)
+	// svid:<SPIFFE ID> is a JWT-SVID a trust domain vouched for;
+	// svid-refused one it refused (znqr.49).
+	if id, ok := strings.CutPrefix(c, "svid:"); ok {
+		return &tokenauth.Result{TrustDomainID: 3, SPIFFEID: id, Actor: id, Identity: attestedWorkload(id)}, nil
+	}
+	if c == "svid-refused" {
+		return nil, &tokenauth.RefusalError{Reason: tokenauth.ReasonUntrustedDomain, SPIFFE: true}
+	}
 	if !strings.HasPrefix(c, "good:") {
 		return nil, &tokenauth.RefusalError{Reason: tokenauth.ReasonUnknownIssuer}
 	}
