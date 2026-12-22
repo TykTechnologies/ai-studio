@@ -171,6 +171,49 @@ describe("AgentIdentityDetail", () => {
     expect(screen.queryByRole("button", { name: "Suspend" })).not.toBeInTheDocument();
   });
 
+  // znqr.46: suspension in Studio does not reach MCP servers an IdP or
+  // something outside Studio governs; the dialog says so and claims nothing.
+  it("the Suspend confirmation names the MCP servers suspension does not reach", async () => {
+    svc.getAgentApp.mockResolvedValue(
+      agent({
+        mcp_servers: [
+          { id: 1, name: "Key MCP", governance: { mode: "studio" } },
+          { id: 2, name: "IdP MCP", governance: { mode: "idp", issuers: ["https://login.example.com/tenant", "urn:corp"] } },
+          { id: 3, name: "Open MCP", governance: { mode: "external" } },
+        ],
+      })
+    );
+    renderDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "Suspend" }));
+    const notice = within(dialog()).getByTestId("agent-mcp-governance-notice");
+    expect(notice).toHaveTextContent("Suspending does not stop this agent's access to these MCP servers.");
+    expect(within(notice).queryByTestId("agent-mcp-governance-1")).not.toBeInTheDocument();
+    expect(within(notice).getByTestId("agent-mcp-governance-2")).toHaveTextContent(
+      "IdP MCP: access is managed by your identity provider (https://login.example.com/tenant, urn:corp)."
+    );
+    expect(within(notice).getByRole("link", { name: "https://login.example.com/tenant" })).toHaveAttribute("href", "https://login.example.com/tenant");
+    expect(within(notice).queryByRole("link", { name: "urn:corp" })).not.toBeInTheDocument();
+    expect(within(notice).getByTestId("agent-mcp-governance-3")).toHaveTextContent("Open MCP: access is managed outside AI Studio.");
+    expect(notice).toHaveTextContent("Tokens already issued or exchanged stay valid at the gateway until they expire.");
+    expect(notice).toHaveTextContent("The agent record stays in AI Studio for inventory and attribution.");
+    // No enforcement claim for those servers.
+    expect(notice.textContent).not.toMatch(/refused|blocked|cut off|switched off|suspending stops/i);
+  });
+
+  it("adds no MCP note when every server is governed by AI Studio, nor to other actions", async () => {
+    svc.getAgentApp.mockResolvedValue(agent({ mcp_servers: [{ id: 1, name: "Key MCP", governance: { mode: "studio" } }] }));
+    renderDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "Suspend" }));
+    expect(within(dialog()).queryByTestId("agent-mcp-governance-notice")).not.toBeInTheDocument();
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));
+
+    cleanupAndRender(() =>
+      svc.getAgentApp.mockResolvedValue(agent({ mcp_servers: [{ id: 2, name: "IdP MCP", governance: { mode: "idp" } }] }))
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke" }));
+    expect(within(dialog()).queryByTestId("agent-mcp-governance-notice")).not.toBeInTheDocument();
+  });
+
   it("cancelling the confirmation changes nothing", async () => {
     renderDetail();
     fireEvent.click(await screen.findByRole("button", { name: "Revoke" }));

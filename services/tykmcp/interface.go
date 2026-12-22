@@ -147,6 +147,9 @@ type AppMCPServerView struct {
 	Brokerable     bool                                 `json:"brokerable"`
 	GrantKind      string                               `json:"grant_kind"`
 	GrantOpen      bool                                 `json:"grant_open"`
+	// Governance says who governs access to the server (studio, idp or
+	// external), from models.MCPGovernanceMode.
+	Governance models.MCPGovernance `json:"governance"`
 }
 
 // AppMCPSummary is the App page's MCP section: the servers the App reaches

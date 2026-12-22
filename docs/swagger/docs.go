@@ -39350,6 +39350,14 @@ const docTemplate = `{
                 "endpoint_url": {
                     "type": "string"
                 },
+                "governance": {
+                    "description": "Governance says who governs access to the server (studio, idp or\nexternal), from models.MCPGovernanceMode.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.MCPGovernance"
+                        }
+                    ]
+                },
                 "id": {
                     "type": "integer"
                 },
@@ -40169,6 +40177,14 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                },
+                "governance": {
+                    "description": "Governance says who governs access to the server (studio, idp or\nexternal), from models.MCPGovernanceMode.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.MCPGovernance"
+                        }
+                    ]
                 },
                 "kind": {
                     "description": "Kind is the type-specific sub-classification: the vendor code of an LLM\nprovider, the store type of a data source, the protocol of a tool and\n\"\u003cplugin id\u003e:\u003cslug\u003e\" for a plugin resource. KindLabel is set when the\nbackend knows a display name (plugin resource types); the UI maps the\nbuilt-in codes itself.",
@@ -50254,6 +50270,21 @@ const docTemplate = `{
                 }
             }
         },
+        "models.MCPGovernance": {
+            "type": "object",
+            "properties": {
+                "issuers": {
+                    "description": "Issuers are the identity providers whose tokens the proxy accepts\n(idp only): the validated JWT issuers, else the advertised\nauthorization servers. Empty when the definition names none.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "mode": {
+                    "type": "string"
+                }
+            }
+        },
         "models.MCPKeyAccess": {
             "type": "object",
             "properties": {
@@ -50454,6 +50485,9 @@ const docTemplate = `{
                 },
                 "gateway_tags": {
                     "$ref": "#/definitions/models.MCPGatewayTags"
+                },
+                "governance": {
+                    "$ref": "#/definitions/models.MCPGovernance"
                 },
                 "id": {
                     "type": "integer"
@@ -54248,6 +54282,14 @@ const docTemplate = `{
                     "additionalProperties": {
                         "type": "string"
                     }
+                },
+                "governance": {
+                    "description": "Governance says who governs access to the server (studio, idp or\nexternal), from models.MCPGovernanceMode.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.MCPGovernance"
+                        }
+                    ]
                 },
                 "grant_kind": {
                     "type": "string"
