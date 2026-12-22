@@ -3470,6 +3470,18 @@ const docTemplate = `{
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
                     },
+                    "402": {
+                        "description": "min_assurance is Enterprise",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "min_assurance: Microgateways that would receive the App cannot enforce it",
+                        "schema": {
+                            "$ref": "#/definitions/api.IdentityRequirementsEdgesError"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -4012,6 +4024,18 @@ const docTemplate = `{
                         "description": "Bad Request",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "min_assurance is Enterprise",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "min_assurance: Microgateways that would receive the App cannot enforce it",
+                        "schema": {
+                            "$ref": "#/definitions/api.IdentityRequirementsEdgesError"
                         }
                     },
                     "500": {
@@ -39205,7 +39229,7 @@ const docTemplate = `{
                             "type": "object",
                             "properties": {
                                 "agent_type": {
-                                    "description": "AgentType and MinAssurance are an agent App's fields\n(omitted = unchanged on update). min_assurance is key, jwt,\ndelegated, attested or \"\" (none).",
+                                    "description": "AgentType and MinAssurance are an agent App's fields\n(omitted = unchanged on update). min_assurance is key, jwt,\ndelegated, attested or \"\" (none). Setting it is Enterprise,\nand refused while a Microgateway that would receive the App\ncannot enforce it.",
                                     "type": "string"
                                 },
                                 "budget_period": {
@@ -39361,6 +39385,14 @@ const docTemplate = `{
                 },
                 "endpoint_url": {
                     "type": "string"
+                },
+                "governance": {
+                    "description": "Governance says who governs access to the server (studio, idp or\nexternal), from models.MCPGovernanceMode.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.MCPGovernance"
+                        }
+                    ]
                 },
                 "id": {
                     "type": "integer"
@@ -40181,6 +40213,14 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                },
+                "governance": {
+                    "description": "Governance says who governs access to the server (studio, idp or\nexternal), from models.MCPGovernanceMode.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.MCPGovernance"
+                        }
+                    ]
                 },
                 "kind": {
                     "description": "Kind is the type-specific sub-classification: the vendor code of an LLM\nprovider, the store type of a data source, the protocol of a tool and\n\"\u003cplugin id\u003e:\u003cslug\u003e\" for a plugin resource. KindLabel is set when the\nbackend knows a display name (plugin resource types); the UI maps the\nbuilt-in codes itself.",
@@ -45088,7 +45128,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "dimensions": {
-                    "description": "Dimensions bucket the counters (app_id, user_id, api_key, global,\nllm_slug, model).",
+                    "description": "Dimensions bucket the counters (app_id, user_id, identity_user_id,\nagent_type, api_key, global, llm_slug, model). user_id is the App's\nowner. identity_user_id is the Studio user the request is made for and\nagent_type the caller's agent type, both only when verified: a request\nwithout one is not counted by the rule. An App key is for no user, and\nhas an agent type only when the App is an agent with one.",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -45108,7 +45148,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "match": {
-                    "description": "Match conditions (app_id, user_id, api_key, llm_slug, model), all of\nwhich must hold.",
+                    "description": "Match conditions (app_id, user_id, identity_user_id, agent_type,\napi_key, llm_slug, model), all of which must hold.",
                     "type": "object",
                     "additionalProperties": {
                         "type": "string"
@@ -45207,6 +45247,13 @@ const docTemplate = `{
         "api.RateLimitRulesResponse": {
             "type": "object",
             "properties": {
+                "edges_without_identity_limits": {
+                    "description": "EdgesWithoutIdentityLimits lists those Microgateways, only for callers\nwho may list Microgateways (edges:read, as GET /edges).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.OlderProjectEdge"
+                    }
+                },
                 "llm_id": {
                     "type": "integer"
                 },
@@ -45215,6 +45262,11 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/api.RateLimitRuleResponse"
                     }
+                },
+                "some_edges_without_identity_limits": {
+                    "description": "SomeEdgesWithoutIdentityLimits says that a connected Microgateway\nserves this LLM but skips a rule using identity_user_id or agent_type,\nbecause it predates those dimensions. It is set whatever the rules\nuse, and null when it could not be checked.",
+                    "type": "boolean",
+                    "x-nullable": true
                 },
                 "version": {
                     "type": "integer"
@@ -50274,6 +50326,21 @@ const docTemplate = `{
                 }
             }
         },
+        "models.MCPGovernance": {
+            "type": "object",
+            "properties": {
+                "issuers": {
+                    "description": "Issuers are the identity providers whose tokens the proxy accepts\n(idp only): the validated JWT issuers, else the advertised\nauthorization servers. Empty when the definition names none.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "mode": {
+                    "type": "string"
+                }
+            }
+        },
         "models.MCPKeyAccess": {
             "type": "object",
             "properties": {
@@ -50474,6 +50541,9 @@ const docTemplate = `{
                 },
                 "gateway_tags": {
                     "$ref": "#/definitions/models.MCPGatewayTags"
+                },
+                "governance": {
+                    "$ref": "#/definitions/models.MCPGovernance"
                 },
                 "id": {
                     "type": "integer"
@@ -54268,6 +54338,14 @@ const docTemplate = `{
                     "additionalProperties": {
                         "type": "string"
                     }
+                },
+                "governance": {
+                    "description": "Governance says who governs access to the server (studio, idp or\nexternal), from models.MCPGovernanceMode.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.MCPGovernance"
+                        }
+                    ]
                 },
                 "grant_kind": {
                     "type": "string"

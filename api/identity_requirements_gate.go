@@ -33,6 +33,21 @@ type identityRequirementsWrite struct {
 	StoredNamespace string
 }
 
+// checkAgentMinAssuranceWrite is checkIdentityRequirementsWrite for an agent
+// App's min_assurance, the one identity requirement an agent has
+// (znqr.288). next is the requested value (nil leaves it as stored); stored
+// is nil on create. An App's namespace is set on create and never changes.
+func (a *API) checkAgentMinAssuranceWrite(c *gin.Context, next *string, stored *models.App, namespace string) bool {
+	w := identityRequirementsWrite{Namespace: namespace, StoredNamespace: namespace}
+	if next != nil {
+		w.Next = &models.IdentityRequirements{MinAssurance: *next}
+	}
+	if stored != nil {
+		w.Stored = &models.IdentityRequirements{MinAssurance: stored.MinAssurance}
+	}
+	return a.checkIdentityRequirementsWrite(c, w)
+}
+
 // checkIdentityRequirementsWrite checks an LLM's or datasource's identity
 // requirements on a write (TAS-123). Bad values are 400. Setting or
 // changing them is Enterprise, with token authentication: without it

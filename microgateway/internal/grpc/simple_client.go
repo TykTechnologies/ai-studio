@@ -355,9 +355,11 @@ func (c *SimpleEdgeClient) registerWithControl() error {
 // full on an Enterprise build) reports it. Every edge reports
 // identity_requirements_enforced: it refuses a request that falls short of a
 // resource's identity requirements, or, without the Enterprise enforcement,
-// every request to a resource that has any.
+// every request to a resource that has any. Every edge also reports
+// identity_rate_limits_v1: it counts rate limits by signed-in user and by
+// agent type.
 func edgeCapabilities(cfg *config.Config) string {
-	caps := []string{models.EdgeCapabilityProjects, models.EdgeCapabilityIdentityRequirements}
+	caps := []string{models.EdgeCapabilityProjects, models.EdgeCapabilityIdentityRequirements, models.EdgeCapabilityIdentityRateLimits}
 	if cfg != nil && services.FullCredentialSyncConfigured(cfg.HubSpoke) {
 		caps = append(caps, models.EdgeCapabilityPersonalKeys)
 	}

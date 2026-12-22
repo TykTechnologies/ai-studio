@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -515,4 +516,117 @@ func TestStripFailoverHeaders_ProjectHeader(t *testing.T) {
 	h.Set("X-Tyk-Projects", "kept")
 	stripFailoverHeaders(h)
 	assert.Equal(t, http.Header{"X-Tyk-Projects": {"kept"}}, h)
+}
+
+// ikhf: for an App key the project check runs after the post-auth hook, on
+// the request as the hook leaves it. The Microgateway's hook hides the
+// client's X-Tyk-Project from post_auth plugins but keeps it on the request,
+// so a client's mismatched code is still refused whatever the plugin
+// returned, and a code a plugin sets is checked in its place.
+func TestProjectHeader_CheckedAfterPostAuth(t *testing.T) {
+	t.Parallel()
+	h := newFailoverHarness(t, serveOpenAIText("answer"), serveStatus(500), noFailover)
+	svc := h.proxy.gatewayService.(*services.Service)
+	newProjectSetup(t, h.db, svc, h.app.UserID).member(h.app, "APL-B")
+	path := "/llm/rest/primary/v1/chat/completions"
+	post, ran := postWithPostAuth(h, &AuthHooks{})
+	noHeaders := func(*http.Request) {}
+	otherHeaders := func(r *http.Request) { r.Header.Set("X-Plugin", "1") }
+
+	for name, hook := range map[string]func(*http.Request){"no headers": noHeaders, "other headers": otherHeaders} {
+		resp, out := post(hook, path, "APL-A")
+		require.Equal(t, http.StatusForbidden, resp.StatusCode, "%s: %s", name, out)
+		assert.Contains(t, string(out), `"code":"project_mismatch"`, name)
+		resp, out = post(hook, path, "apl-b")
+		require.Equal(t, http.StatusOK, resp.StatusCode, "%s: %s", name, out)
+		assert.Equal(t, "APL-B", resp.Header.Get(projects.HeaderProject), name)
+	}
+	// A code the plugin sets replaces the client's and is checked.
+	resp, out := post(func(r *http.Request) { r.Header.Set(projects.HeaderProject, "APL-A") }, path, "apl-b")
+	require.Equal(t, http.StatusForbidden, resp.StatusCode, string(out))
+	assert.Contains(t, string(out), `"code":"project_mismatch"`)
+	assert.EqualValues(t, 5, ran.Load(), "every request ran the post-auth hook")
+	assert.Len(t, h.primaryVendor.calls(), 2, "refusals never reach the vendor")
+}
+
+// ikhf: the project of a personal key, or of a token acting as its user, is
+// resolved while the request authenticates, from the client's header, before
+// the post-auth hook. A code a plugin sets afterwards never moves the request
+// to another project: a native /llm/ route ignores it, and on a bridge the
+// inner hop, which is the member App, refuses one that is not that App's.
+func TestProjectHeader_PluginCannotMoveAUsersRequest(t *testing.T) {
+	t.Parallel()
+	for _, credential := range []string{"personal key", "user token"} {
+		t.Run(credential, func(t *testing.T) {
+			t.Parallel()
+			h := newFailoverHarness(t, serveOpenAIText("answer"), serveStatus(500), noFailover)
+			svc := h.proxy.gatewayService.(*services.Service)
+			s := newProjectSetup(t, h.db, svc, h.app.UserID)
+			appA := cloneApp(t, h.db, svc, h.app, "Member A")
+			s.member(appA, "APL-A")
+			s.member(h.app, "APL-B")
+			appA, err := svc.GetAppByID(appA.ID)
+			require.NoError(t, err)
+
+			hooks := &AuthHooks{}
+			h.apiKey = s.key
+			if credential == "user token" {
+				// The delegation policy also asks for the user's own access.
+				user, err := svc.GetUserByID(appA.UserID)
+				require.NoError(t, err)
+				require.NoError(t, h.db.Create(&models.Group{Name: "Members", Users: []models.User{*user},
+					Catalogues: []models.Catalogue{{Name: "Models", LLMs: appA.LLMs}}}).Error)
+				// The authenticator resolved the user to APL-A's App.
+				tokens := newFakeTokenAuth().enable(AuthTargetLLM, "primary")
+				tokens.results["Bearer idp-token"] = TokenAuthResult{Outcome: TokenAuthAccepted, AppID: appA.ID, IssuerSlug: "idp",
+					ClientID: "client-1", Subject: "alice@example.com", UserID: appA.UserID,
+					Project: &projects.Resolution{ProjectID: *appA.ProjectID, BudgetCode: "APL-A", App: appA}}
+				hooks.TokenAuth = tokens.hook
+				h.apiKey = "idp-token"
+			}
+			post, ran := postWithPostAuth(h, hooks)
+
+			// The user is a member of APL-B too, and NOPE is no project.
+			for i, code := range []string{"APL-B", "NOPE"} {
+				// As the Microgateway's hook, only the /llm/ hop runs plugins.
+				set := func(r *http.Request) {
+					if strings.HasPrefix(r.URL.Path, "/llm/") {
+						r.Header.Set(projects.HeaderProject, code)
+					}
+				}
+				resp, out := post(set, "/llm/rest/primary/v1/chat/completions", "APL-A")
+				require.Equal(t, http.StatusOK, resp.StatusCode, "%s: %s", code, out)
+				assert.Equal(t, "APL-A", resp.Header.Get(projects.HeaderProject), code)
+				calls := h.primaryVendor.calls()
+				require.Len(t, calls, i+1, code)
+				assert.Empty(t, calls[i].Headers.Values(projects.HeaderProject), "the vendor never sees X-Tyk-Project")
+				require.Eventually(t, func() bool { return len(appLogs(t, h.db, appA.ID)) >= i+1 }, 5*time.Second, 20*time.Millisecond)
+
+				resp, out = post(set, "/ai/primary/v1/chat/completions", "APL-A")
+				require.Equal(t, http.StatusForbidden, resp.StatusCode, "%s: %s", code, out)
+				assert.Contains(t, string(out), "project_mismatch", code)
+				assert.Len(t, h.primaryVendor.calls(), i+1, "the refusal never reaches the vendor")
+			}
+			assert.EqualValues(t, 6, ran.Load(), "the hook ran on every hop")
+			assert.Empty(t, appLogs(t, h.db, h.app.ID), "nothing is recorded against the other project's App")
+		})
+	}
+}
+
+// postWithPostAuth installs hooks on h, before its first request, with one
+// post-auth hook added. It returns a post that runs a request with postAuth
+// as that hook, and how many times the hook ran.
+func postWithPostAuth(h *failoverHarness, hooks *AuthHooks) (func(postAuth func(*http.Request), path, project string) (*http.Response, []byte), *atomic.Int32) {
+	var current atomic.Pointer[func(*http.Request)]
+	ran := &atomic.Int32{}
+	hooks.PostAuth = func(_ http.ResponseWriter, r *http.Request, _ uint) bool {
+		ran.Add(1)
+		(*current.Load())(r)
+		return false
+	}
+	h.proxy.SetAuthHooks(hooks)
+	return func(postAuth func(*http.Request), path, project string) (*http.Response, []byte) {
+		current.Store(&postAuth)
+		return h.post(path, failoverChatBody, projects.HeaderProject, project)
+	}, ran
 }

@@ -85,6 +85,24 @@ describe("AssetDetail (MCP server)", () => {
     expect(usingApps).not.toHaveTextContent("Other app");
   });
 
+  // znqr.46: the catalog entry says who governs access; keyless reads as
+  // outside AI Studio.
+  it.each([
+    ["studio", { auth_mode: "auth_token", governance: { mode: "studio" } }, "Access managed by AI Studio"],
+    ["idp", { auth_mode: "oauth21", brokerable: false, governance: { mode: "idp", issuers: ["https://auth.example.com"] } }, "Access managed by your identity provider"],
+    ["external", { auth_mode: "keyless", brokerable: false, governance: { mode: "external" } }, "Access managed outside AI Studio"],
+  ])("shows the %s governance mode", async (mode, attrs, label) => {
+    const item = { ...server, attributes: { ...server.attributes, ...attrs } };
+    pubClient.get.mockImplementation((url) => {
+      if (url === "/common/catalog/mcp-servers/12") return Promise.resolve({ data: { data: item } });
+      if (url === "/common/apps") return Promise.resolve({ data: apps });
+      return Promise.reject(new Error("unexpected " + url));
+    });
+    renderDetail();
+    expect(await screen.findByTestId(`governance-${mode}`)).toHaveTextContent(label);
+    expect(screen.getAllByTestId(/^governance-/)).toHaveLength(1);
+  });
+
   it("offers no Build app for a server AI Studio does not broker", async () => {
     const oauthServer = {
       ...server,
