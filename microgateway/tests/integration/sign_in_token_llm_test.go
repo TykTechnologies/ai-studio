@@ -32,7 +32,6 @@ import (
 
 const (
 	signInUserID = 42
-	signInToken  = "mcpat_5160000000000000000000000000000000000000000000000000000000000001"
 	mcpOnlyToken = "mcpat_5160000000000000000000000000000000000000000000000000000000000002"
 	unboundToken = "mcpat_5160000000000000000000000000000000000000000000000000000000000003"
 )
@@ -45,6 +44,9 @@ func edgeTokenHash(token string) string {
 func TestEdge_SignInTokenOnLLMRoutes(t *testing.T) {
 	var db *gorm.DB
 	var appID uint
+	// A new token for each run: the test revokes it, which is final for the
+	// process, so with -count a fixed one would be refused.
+	signInToken := fmt.Sprintf("mcpat_%064x", time.Now().UnixNano())
 	clientID := models.SignInClientID(models.AgentTypeClaudeCode)
 	baseURL, _ := setupTrafficTestSeeded(t, config.GatewayConfig{}, func(d *gorm.DB, _ *mgwdb.LLM, app *mgwdb.App) {
 		db, appID = d, app.ID
