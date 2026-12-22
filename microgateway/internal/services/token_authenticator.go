@@ -12,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
+	"github.com/TykTechnologies/midsommar/v2/pkg/warnlimit"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/rs/zerolog/log"
@@ -66,7 +67,7 @@ type TokenAuthenticator struct {
 	// a user's membership is active (token_users.go); nil on an edge
 	// without full credential sync. warnings limits its log lines.
 	credentials *CredentialSync
-	warnings    warnLimiter
+	warnings    warnlimit.Limiter
 	now         func() time.Time // time.Now, but in tests
 }
 

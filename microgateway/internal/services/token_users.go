@@ -154,7 +154,7 @@ func (a *TokenAuthenticator) userTokensReady(now time.Time) error {
 	list := a.credentials
 	switch {
 	case list == nil:
-		if a.warnings.allow("user-tokens-on-demand") {
+		if a.warnings.Allow("user-tokens-on-demand") {
 			log.Warn().Str("code", string(projects.CodeUserTokensUnavailable)).
 				Msg("Token auth: refusing tokens that act as their user: this edge validates credentials on demand; set EDGE_CREDENTIAL_SYNC=full (Enterprise) to serve them")
 		}
@@ -162,7 +162,7 @@ func (a *TokenAuthenticator) userTokensReady(now time.Time) error {
 	case list.Trusted(now):
 		return nil
 	case list.Unavailable():
-		if a.warnings.allow("user-tokens-not-offered") {
+		if a.warnings.Allow("user-tokens-not-offered") {
 			log.Warn().Str("code", string(projects.CodeUserTokensUnavailable)).
 				Msg("Token auth: refusing tokens that act as their user: EDGE_CREDENTIAL_SYNC=full is set, but the control plane does not offer credential sync")
 		}

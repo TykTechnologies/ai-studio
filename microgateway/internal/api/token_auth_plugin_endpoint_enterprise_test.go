@@ -50,7 +50,8 @@ import (
 // issuer installed from a snapshot, the client looked up in the binding
 // table and its App in the edge database. A valid token reaches the
 // endpoint plugin with its subject and actor; a refused one is a 401 with
-// no detail and never reaches it.
+// no detail, or a 403 with the code of a project or identity refusal, and
+// never reaches it.
 func TestPluginEndpoint_TokenAuthRealTokens(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	t.Setenv(netguard.EnvAllowInternal, "true") // the IdP is on 127.0.0.1
@@ -151,7 +152,6 @@ func TestPluginEndpoint_TokenAuthRealTokens(t *testing.T) {
 	for name, authorization := range map[string]string{
 		"expired":        token(map[string]any{"exp": time.Now().Add(-time.Hour).Unix()}),
 		"wrong audience": token(map[string]any{"aud": "api://other"}),
-		"unbound client": token(map[string]any{"azp": "client-z"}),
 		"inactive App":   token(map[string]any{"azp": "client-off"}),
 		"no credential":  "",
 		"an App key":     "Bearer sk-app-key",
@@ -163,6 +163,12 @@ func TestPluginEndpoint_TokenAuthRealTokens(t *testing.T) {
 			assert.Nil(t, pm.got)
 		})
 	}
+	t.Run("refused with its code: an unbound client's user nobody linked", func(t *testing.T) {
+		rr, pm := serve(token(map[string]any{"azp": "client-z"}))
+		require.Equal(t, http.StatusForbidden, rr.Code, rr.Body.String())
+		assert.JSONEq(t, `{"error":"subject_not_provisioned"}`, rr.Body.String())
+		assert.Nil(t, pm.got)
+	})
 	assert.Zero(t, pluginCalls, "auth plugins are never asked: native token auth decides")
 
 	// A token acting as its user (TAS-84 znqr.313), through the hooks the
@@ -230,6 +236,28 @@ func TestPluginEndpoint_TokenAuthRealTokens(t *testing.T) {
 	rr = asUser()
 	assert.Equal(t, http.StatusServiceUnavailable, rr.Code, rr.Body.String())
 	assert.Equal(t, 1, strings.Count(logs.String(), "answering 503 on the plugin endpoint"), logs.String())
+
+	// Identity refusals keep their code too: the client of a suspended
+	// agent, and a verified user this edge does not know.
+	agents := func(version string, list ...*pb.AgentAppConfig) {
+		require.NoError(t, services.NewEdgeSyncService(db, "").SyncConfiguration(&pb.ConfigurationSnapshot{
+			Version: version, Checksum: "plugin-endpoint-agents-" + version, SnapshotTime: timestamppb.Now(),
+			TokenIssuers: []*pb.TokenIssuerConfig{issuer}, AgentApps: list,
+		}))
+	}
+	agents("3", &pb.AgentAppConfig{AppId: 7301, Status: models.AgentStatusSuspended,
+		Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingTokenClient, IssuerId: 4, TenantId: "t", Value: "client-a"}}})
+	t.Cleanup(func() { agents("4") }) // the registry is process-wide
+	logs.Reset()
+	rr, pm := serve(token(nil))
+	assert.Nil(t, pm.got)
+	assert.Equal(t, http.StatusForbidden, rr.Code)
+	assert.JSONEq(t, `{"error":"agent_suspended"}`, rr.Body.String())
+	assert.Equal(t, 1, strings.Count(logs.String(), `"message":"identity refusal"`), logs.String())
+	rr, pm = serve(token(map[string]any{"azp": "client-z", "sub": "carol@example.test"}))
+	assert.Nil(t, pm.got)
+	assert.Equal(t, http.StatusForbidden, rr.Code)
+	assert.JSONEq(t, `{"error":"subject_not_provisioned"}`, rr.Body.String())
 }
 
 // memberCredential syncs the live key of member App 7303.

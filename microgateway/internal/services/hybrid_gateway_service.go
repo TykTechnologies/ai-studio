@@ -15,6 +15,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/credhash"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/pkg/warnlimit"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
@@ -80,7 +81,7 @@ type HybridGatewayService struct {
 	// credential hash, as the cache is.
 	validations singleflight.Group
 	// warnings rate-limits the warnings for failed validations.
-	warnings warnLimiter
+	warnings warnlimit.Limiter
 
 	// credentials is the synced credential list of an edge with full
 	// credential sync (credential_sync.go); nil on an edge that validates on
@@ -208,7 +209,7 @@ func (h *HybridGatewayService) validateFromSyncedList(key string) (res *TokenVal
 	row, found, err := c.Lookup(key)
 	if err != nil {
 		// The list cannot be read: ask the control plane rather than refuse.
-		if h.warnings.allow("synced-list") {
+		if h.warnings.Allow("synced-list") {
 			log.Warn().Err(err).Msg("Token validation: the synced credential list could not be read; asking the control instance")
 		}
 		c.counted(ValidationControl)
@@ -327,14 +328,14 @@ func (h *HybridGatewayService) validateWithControl(ctx context.Context, token, k
 			resp, err = edgeClient.ValidateTokenOnDemand(token)
 		}
 		if err != nil {
-			if h.warnings.allow("control-call") {
+			if h.warnings.Allow("control-call") {
 				log.Warn().Err(err).Msg("Token validation: call to the control instance failed")
 			}
 			return staleFallback(fmt.Errorf("token validation failed: %w", err))
 		}
 
 		if !resp.Valid {
-			if h.warnings.allow("rejected") {
+			if h.warnings.Allow("rejected") {
 				log.Warn().Str("reason", resp.ErrorMessage).Msg("Token validation: rejected by the control instance")
 			}
 			// The hub has spoken: whatever we cached for this token is no longer true.
@@ -383,7 +384,7 @@ func (h *HybridGatewayService) validateWithControl(ctx context.Context, token, k
 		if h.credentials != nil && resp.App == nil {
 			h.removeFromCache(key)
 			h.credentials.Learned(key, 0, false)
-			if h.warnings.allow("valid-no-app") {
+			if h.warnings.Allow("valid-no-app") {
 				log.Warn().Uint32("app_id", resp.AppId).Msg("Token validation: the control instance accepted the key but did not send its App (the App is not served in this edge's namespace); refused")
 			}
 			return nil, fmt.Errorf("invalid token: the key's App is not served by this gateway")
@@ -411,7 +412,7 @@ func (h *HybridGatewayService) validateWithControl(ctx context.Context, token, k
 
 			var dbApp database.App
 			if err := h.db.Where("id = ?", resp.AppId).Preload("LLMs").Preload("ModelRouters").Preload("SemanticRouters").First(&dbApp).Error; err != nil {
-				if h.warnings.allow("app-missing") {
+				if h.warnings.Allow("app-missing") {
 					log.Warn().Err(err).Uint32("app_id", resp.AppId).Msg("Token validation: the control instance accepted the token but its App is not in local SQLite")
 				}
 				// The hub accepted the token; the edge just cannot serve its App
@@ -499,35 +500,6 @@ func (h *HybridGatewayService) cachedForRequest(key string) (*TokenValidationRes
 	due := now.Sub(entry.CachedAt) >= time.Duration(float64(ttl)*refreshAheadFraction)
 	return entry.Result, due && entry.refreshing.CompareAndSwap(false, true)
 }
-
-// warnLimiter lets a warning through at most once per warnInterval per key,
-// so a failure that hits every request does not flood the log.
-type warnLimiter struct {
-	mu   sync.Mutex
-	last map[string]time.Time
-}
-
-const warnInterval = 10 * time.Second
-
-func (l *warnLimiter) allow(key string) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := time.Now()
-	if l.last == nil {
-		l.last = map[string]time.Time{}
-	}
-	if now.Sub(l.last[key]) < warnInterval {
-		return false
-	}
-	l.last[key] = now
-	return true
-}
-
-// WarnLimiter is warnLimiter for the API layer.
-type WarnLimiter struct{ l warnLimiter }
-
-// Allow reports whether the warning named key may be logged now.
-func (w *WarnLimiter) Allow(key string) bool { return w.l.allow(key) }
 
 // getFromCache retrieves a token validation result from cache if valid
 func (h *HybridGatewayService) getFromCache(key string) *TokenValidationResult {
@@ -660,7 +632,7 @@ func (h *HybridGatewayService) EvictCredential(hash string) {
 func (h *HybridGatewayService) HandleCredentialChanged(event eventbridge.Event) {
 	change, err := eventbridge.ParseCredentialChanged(event.Payload)
 	if err != nil {
-		if h.warnings.allow("credential-changed") {
+		if h.warnings.Allow("credential-changed") {
 			log.Warn().Err(err).Str("event_id", event.ID).Msg("Ignoring a credential.changed event that cannot be read")
 		}
 		return
