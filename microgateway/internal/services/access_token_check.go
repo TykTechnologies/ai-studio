@@ -92,17 +92,25 @@ func (l *accessTokenLookup) streamReady() {
 }
 
 // confirm reports whether the held token with tokenHash may be served. Only
-// the control plane's definite no refuses it, and deletes it here. When it
-// cannot say (no answer in time, an error, checks paused or too many under
-// way), the token is served and checked at a later use: an edge does not
+// the control plane's definite no about the token refuses it, and deletes it
+// here. When it does not say (no answer in time, an error, a namespace
+// without a license, checks paused or too many under way), the token is served and checked at a later use: an edge does not
 // refuse the tokens it holds because the control plane is away.
 func (l *accessTokenLookup) confirm(tokenHash string, expires time.Time) bool {
 	c := l.checked.Load()
-	if c.has(tokenHash) || c.off.Load() || l.now().UnixNano() < l.checkAfter.Load() {
+	if c.has(tokenHash) {
+		return true
+	}
+	if _, refused := l.undeleted.Load(tokenHash); refused {
+		l.deleteRefused(tokenHash)
+		return false
+	}
+	if c.off.Load() || l.now().UnixNano() < l.checkAfter.Load() {
 		return true
 	}
 	v, _, _ := l.checkFlight.Do(tokenHash, func() (any, error) { return l.check(c, tokenHash, expires), nil })
-	return v.(bool)
+	// Revoked while the control plane answered: its answer is older.
+	return v.(bool) && !revokedTokens.has(tokenHash)
 }
 
 func (l *accessTokenLookup) check(c *checkedAccessTokens, tokenHash string, expires time.Time) bool {
@@ -122,22 +130,35 @@ func (l *accessTokenLookup) check(c *checkedAccessTokens, tokenHash string, expi
 	case status.Code(err) == codes.Unimplemented:
 		c.off.Store(true)
 		return true
-	case err != nil:
-		l.checkAfter.Store(l.now().Add(accessTokenCheckPause).UnixNano())
-		if !c.failed.Swap(true) {
-			log.Warn().Err(err).Msg("OAuth access token check: the control plane did not answer; serving the tokens held and asking again until it does")
-		}
-		return true
-	case resp.GetValid():
+	case err == nil && resp.GetValid():
 		c.add(tokenHash, expires, l.now())
 		return true
-	case !resp.GetNotFound() && resp.GetErrorMessage() == "":
-		return true // not an answer this edge knows
+	case err != nil || (!resp.GetNotFound() && !resp.GetTokenRefused()):
+		// No answer, or one that is not about the token (the namespace has
+		// no license, or an older control plane does not say).
+		l.checkAfter.Store(l.now().Add(accessTokenCheckPause).UnixNano())
+		if !c.failed.Swap(true) {
+			log.Warn().Err(err).Str("reason", resp.GetErrorMessage()).
+				Msg("OAuth access token check: the control plane could not check a token; serving the tokens held and asking again until it does")
+		}
+		return true
 	}
 	// Not noted as revoked: the control plane may accept the token again (an
 	// agent reactivated), and then a lookup brings it back.
 	log.Info().Bool("not_found", resp.NotFound).Str("reason", resp.ErrorMessage).
 		Msg("OAuth access token check: the control plane no longer accepts a token this edge held; deleting it")
-	revokedTokens.remove(l.db, []string{tokenHash})
+	l.deleteRefused(tokenHash)
 	return false
+}
+
+// deleteRefused deletes the row of a held token the control plane refused.
+// When that fails, the token is refused, without asking again, until a later
+// use has deleted the row; the use after that is a lookup.
+func (l *accessTokenLookup) deleteRefused(tokenHash string) {
+	if _, err := deleteAccessTokens(l.db, []string{tokenHash}); err != nil {
+		l.undeleted.Store(tokenHash, struct{}{})
+		log.Error().Err(err).Msg("OAuth access token check: deleting a token the control plane refused failed; it is refused, and its next use tries again")
+		return
+	}
+	l.undeleted.Delete(tokenHash)
 }

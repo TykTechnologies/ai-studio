@@ -17,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/entitlements"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/logger"
@@ -203,4 +204,47 @@ func TestE2E_SignInTokenRevocationWithin30s(t *testing.T) {
 			assert.Equal(t, name == "live", two.holds(s.user.ID), "%s's token on the restarted edge", name)
 		}
 	})
+}
+
+// readEntitlements answers from the database, and false when it cannot be
+// read, as the Enterprise service does for a namespace.
+type readEntitlements struct{ entitlements.Service }
+
+func (readEntitlements) IsNamespaceLicensed(db *gorm.DB, _ string) bool {
+	var n int64
+	return db.Model(&models.LicensedNamespace{}).Count(&n).Error == nil
+}
+
+// The hub's database fails while it checks a token an edge holds: whichever
+// query fails, the edge keeps the token and serves it, and a token revoked
+// meanwhile is refused at a check after the fault (znqr.343).
+func TestE2E_HubDatabaseFailsDuringTokenCheck(t *testing.T) {
+	for _, table := range []string{"licensed_namespaces", "access_tokens", "users"} {
+		t.Run(table, func(t *testing.T) {
+			forEachStudioDB(t, func(t *testing.T, sdb studioDB) {
+				a := startReplica(t, sdb, "node-a")
+				a.server.SetEntitlements(readEntitlements{entitlements.NewCommunityService()})
+				_, _, live := signIn(t, a.db, "live")
+				user, _, revoked := signIn(t, a.db, "revoked")
+				fwd := newForwarder(t, a.addr)
+				e := startSignInEdge(t, "edge-fault", filepath.Join(t.TempDir(), "edge.db"), fwd)
+				waitOwner(t, a.db, "edge-fault", "node-a")
+				require.True(t, e.holds(user.ID))
+
+				require.NoError(t, a.db.Migrator().RenameTable(table, table+"_away"))
+				for range 3 {
+					require.True(t, e.serves(live))
+					require.True(t, e.serves(revoked))
+				}
+				require.True(t, e.holds(user.ID))
+				require.NoError(t, a.db.Migrator().RenameTable(table+"_away", table))
+
+				// Without an event; a new stream ends the pause.
+				require.NoError(t, a.db.Unscoped().Where("user_id = ?", user.ID).Delete(&models.AccessToken{}).Error)
+				fwd.cut()
+				require.Eventually(t, func() bool { return !e.serves(revoked) }, 10*time.Second, 20*time.Millisecond)
+				assert.True(t, e.serves(live))
+			})
+		})
+	}
 }

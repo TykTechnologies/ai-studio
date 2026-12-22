@@ -66,6 +66,7 @@ type accessTokenLookup struct {
 	checks       chan struct{}
 	checkAfter   atomic.Int64 // unix nanoseconds; no check before
 	checkTimeout time.Duration
+	undeleted    sync.Map // hashes of refused tokens whose rows could not be deleted
 }
 
 func newAccessTokenLookup(resolver AccessTokenResolver, db *gorm.DB) *accessTokenLookup {
@@ -132,6 +133,7 @@ func (l *accessTokenLookup) lookup(tokenHash string) (*database.AccessTokenEdge,
 			revokedTokens.remove(l.db, []string{tokenHash})
 			return nil, errAccessTokenInvalid
 		}
+		l.undeleted.Delete(tokenHash)
 		checked.add(tokenHash, row.ExpiresAt, l.now())
 		return row, nil
 	})

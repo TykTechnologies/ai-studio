@@ -73,18 +73,21 @@ func TestAccessTokenCheck_Answers(t *testing.T) {
 			return &pb.AccessTokenValidationResponse{NotFound: true}, nil
 		}, false, 2}, // the check, then a lookup, whose answer is kept
 		{"refused", func(string) (*pb.AccessTokenValidationResponse, error) {
-			return &pb.AccessTokenValidationResponse{ErrorMessage: "the access token's user is not active"}, nil
+			return &pb.AccessTokenValidationResponse{ErrorMessage: "the access token's user is not active", TokenRefused: true}, nil
 		}, false, 2},
 		{"error", func(string) (*pb.AccessTokenValidationResponse, error) { return nil, errors.New("not connected") }, true, 1},
 		{"internal", func(string) (*pb.AccessTokenValidationResponse, error) {
 			return nil, status.Error(codes.Internal, "database is locked")
+		}, true, 1},
+		{"namespace not licensed", func(string) (*pb.AccessTokenValidationResponse, error) {
+			return &pb.AccessTokenValidationResponse{ErrorMessage: "namespace is not licensed"}, nil
 		}, true, 1},
 		{"older hub", func(string) (*pb.AccessTokenValidationResponse, error) {
 			return nil, status.Error(codes.Unimplemented, "unknown method")
 		}, true, 1},
 		{"unknown answer", func(string) (*pb.AccessTokenValidationResponse, error) {
 			return &pb.AccessTokenValidationResponse{}, nil
-		}, true, 2},
+		}, true, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			token := mintedToken(4203)
@@ -105,11 +108,60 @@ func TestAccessTokenCheck_Answers(t *testing.T) {
 func TestAccessTokenCheck_RefusedTokenComesBack(t *testing.T) {
 	token := mintedToken(4204)
 	a, hub := newHeldTokens(t, func(string) (*pb.AccessTokenValidationResponse, error) {
-		return &pb.AccessTokenValidationResponse{ErrorMessage: "suspended"}, nil
+		return &pb.AccessTokenValidationResponse{ErrorMessage: "suspended", TokenRefused: true}, nil
 	}, token)
 	require.False(t, served(a, token))
 	hub.answer = accepted
 	assert.True(t, served(a, token))
+}
+
+// So does one whose row could not be deleted when it was refused. Until the
+// row is gone the token is refused, also when the control plane is away.
+func TestAccessTokenCheck_RefusedTokenComesBackAfterFailedDeletion(t *testing.T) {
+	token := mintedToken(4209)
+	a, hub := newHeldTokens(t, func(string) (*pb.AccessTokenValidationResponse, error) {
+		return &pb.AccessTokenValidationResponse{ErrorMessage: "suspended", TokenRefused: true}, nil
+	}, token)
+	require.NoError(t, a.db.Exec("CREATE TRIGGER keep BEFORE DELETE ON access_tokens BEGIN SELECT RAISE(ABORT, 'database is locked'); END").Error)
+	require.False(t, served(a, token))
+	require.EqualValues(t, 1, storedTokens(t, a.db, token))
+	hub.answer = func(string) (*pb.AccessTokenValidationResponse, error) { return nil, errors.New("not connected") }
+	require.False(t, served(a, token))
+
+	require.NoError(t, a.db.Exec("DROP TRIGGER keep").Error)
+	hub.answer = accepted
+	require.False(t, served(a, token), "this use deletes the row")
+	for range 3 {
+		assert.True(t, served(a, token))
+	}
+	assert.False(t, revokedTokens.has(tokenHashOf(token)))
+	assert.EqualValues(t, 1, storedTokens(t, a.db, token))
+	a.accessTokens.streamReady()
+	assert.True(t, served(a, token), "nothing is left to delete")
+}
+
+// A revocation that arrives while the control plane answers is newer.
+func TestAccessTokenCheck_RevokedMeanwhile(t *testing.T) {
+	token := mintedToken(4210)
+	var a *GatewayServiceAdapter
+	a, _ = newHeldTokens(t, func(hash string) (*pb.AccessTokenValidationResponse, error) {
+		revokedTokens.revoke(a.db, []string{hash})
+		return accepted(hash)
+	}, token)
+	assert.False(t, served(a, token))
+}
+
+// A new stream ends the pause: it may be to a control plane that answers.
+func TestAccessTokenCheck_StreamEndsThePause(t *testing.T) {
+	token := mintedToken(4211)
+	a, hub := newHeldTokens(t, func(string) (*pb.AccessTokenValidationResponse, error) { return nil, errors.New("not connected") }, token)
+	require.True(t, served(a, token))
+	hub.answer = func(string) (*pb.AccessTokenValidationResponse, error) {
+		return &pb.AccessTokenValidationResponse{NotFound: true}, nil
+	}
+	require.True(t, served(a, token), "paused")
+	a.accessTokens.streamReady()
+	assert.False(t, served(a, token))
 }
 
 // hangingHub answers no check until its caller gives up.

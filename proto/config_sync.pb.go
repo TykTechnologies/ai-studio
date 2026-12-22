@@ -6142,13 +6142,17 @@ func (x *AccessTokenValidationRequest) GetEdgeNamespace() string {
 // expired, revoked, or its App is outside the edge's namespace), an answer
 // the edge may cache briefly; any other refusal says why in error_message.
 type AccessTokenValidationResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Valid         bool                   `protobuf:"varint,1,opt,name=valid,proto3" json:"valid,omitempty"`
-	NotFound      bool                   `protobuf:"varint,2,opt,name=not_found,json=notFound,proto3" json:"not_found,omitempty"`
-	ErrorMessage  string                 `protobuf:"bytes,3,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
-	Token         *AccessTokenConfig     `protobuf:"bytes,4,opt,name=token,proto3" json:"token,omitempty"`
-	App           *AppConfig             `protobuf:"bytes,5,opt,name=app,proto3" json:"app,omitempty"`
-	Client        *OAuthClientConfig     `protobuf:"bytes,6,opt,name=client,proto3" json:"client,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Valid        bool                   `protobuf:"varint,1,opt,name=valid,proto3" json:"valid,omitempty"`
+	NotFound     bool                   `protobuf:"varint,2,opt,name=not_found,json=notFound,proto3" json:"not_found,omitempty"`
+	ErrorMessage string                 `protobuf:"bytes,3,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
+	Token        *AccessTokenConfig     `protobuf:"bytes,4,opt,name=token,proto3" json:"token,omitempty"`
+	App          *AppConfig             `protobuf:"bytes,5,opt,name=app,proto3" json:"app,omitempty"`
+	Client       *OAuthClientConfig     `protobuf:"bytes,6,opt,name=client,proto3" json:"client,omitempty"`
+	// Set when the refusal is about the token, its App or its user: an edge
+	// that holds the token deletes it. Any other refusal (the namespace has no
+	// license) says nothing about the token.
+	TokenRefused  bool `protobuf:"varint,7,opt,name=token_refused,json=tokenRefused,proto3" json:"token_refused,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6223,6 +6227,13 @@ func (x *AccessTokenValidationResponse) GetClient() *OAuthClientConfig {
 		return x.Client
 	}
 	return nil
+}
+
+func (x *AccessTokenValidationResponse) GetTokenRefused() bool {
+	if x != nil {
+		return x.TokenRefused
+	}
+	return false
 }
 
 var File_proto_config_sync_proto protoreflect.FileDescriptor
@@ -6865,14 +6876,15 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\n" +
 	"token_hash\x18\x01 \x01(\tR\ttokenHash\x12\x17\n" +
 	"\aedge_id\x18\x02 \x01(\tR\x06edgeId\x12%\n" +
-	"\x0eedge_namespace\x18\x03 \x01(\tR\redgeNamespace\"\x92\x02\n" +
+	"\x0eedge_namespace\x18\x03 \x01(\tR\redgeNamespace\"\xb7\x02\n" +
 	"\x1dAccessTokenValidationResponse\x12\x14\n" +
 	"\x05valid\x18\x01 \x01(\bR\x05valid\x12\x1b\n" +
 	"\tnot_found\x18\x02 \x01(\bR\bnotFound\x12#\n" +
 	"\rerror_message\x18\x03 \x01(\tR\ferrorMessage\x125\n" +
 	"\x05token\x18\x04 \x01(\v2\x1f.microgateway.AccessTokenConfigR\x05token\x12)\n" +
 	"\x03app\x18\x05 \x01(\v2\x17.microgateway.AppConfigR\x03app\x127\n" +
-	"\x06client\x18\x06 \x01(\v2\x1f.microgateway.OAuthClientConfigR\x06client*[\n" +
+	"\x06client\x18\x06 \x01(\v2\x1f.microgateway.OAuthClientConfigR\x06client\x12#\n" +
+	"\rtoken_refused\x18\a \x01(\bR\ftokenRefused*[\n" +
 	"\vReloadPhase\x12\b\n" +
 	"\x04PONG\x10\x00\x12\x10\n" +
 	"\fPULL_STARTED\x10\x01\x12\f\n" +

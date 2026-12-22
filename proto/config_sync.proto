@@ -946,4 +946,8 @@ message AccessTokenValidationResponse {
   AccessTokenConfig token = 4;
   AppConfig app = 5;
   OAuthClientConfig client = 6;
+  // Set when the refusal is about the token, its App or its user: an edge
+  // that holds the token deletes it. Any other refusal (the namespace has no
+  // license) says nothing about the token.
+  bool token_refused = 7;
 }
