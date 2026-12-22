@@ -53,32 +53,27 @@ var fields = func() []Field {
 // Fields lists every field of the canonical policy.
 func Fields() []Field { return slices.Clone(fields) }
 
-// withoutEmpty returns p without what sets nothing: the lists that mean the
-// same empty and missing, and a network section without rules. Emitters can
-// then test for nil. An empty list that is left blocks everything.
-func withoutEmpty(p *agentpolicy.Policy) (*agentpolicy.Policy, error) {
+// normalize checks p, which a caller may have built by hand, and returns it
+// without what sets nothing: the lists that mean the same empty and missing,
+// and a network section without rules. Emitters can then test for nil. An
+// empty list that is left blocks everything. doc is its canonical form.
+func normalize(p *agentpolicy.Policy) (out *agentpolicy.Policy, doc []byte, err error) {
 	// The canonical form already leaves those lists out.
-	raw, _, err := p.Canonical()
-	if err != nil {
-		return nil, err
+	if doc, _, err = p.Canonical(); err != nil {
+		return nil, nil, err
 	}
-	out := &agentpolicy.Policy{}
-	if err := json.Unmarshal(raw, out); err != nil {
-		return nil, err
+	if out, err = agentpolicy.Parse(doc); err != nil {
+		return nil, nil, err
 	}
 	if s := out.Sandbox; s != nil && s.Network != nil && s.Network.Allow == nil && s.Network.Deny == nil {
 		s.Network = nil
 	}
-	return out, nil
+	return out, doc, nil
 }
 
 // setFields lists the fields p sets, and the locked sections that set none,
-// sorted, with the enforcement of each.
-func setFields(p *agentpolicy.Policy) ([]Field, map[Field]agentpolicy.Enforcement, error) {
-	raw, _, err := p.Canonical()
-	if err != nil {
-		return nil, nil, err
-	}
+// sorted, with the enforcement of each. raw is p's canonical form.
+func setFields(p *agentpolicy.Policy, raw []byte) ([]Field, map[Field]agentpolicy.Enforcement, error) {
 	var doc map[string]any
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, nil, err

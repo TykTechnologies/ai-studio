@@ -29,7 +29,8 @@ var emptyLists = map[string][]string{
 func EmptyLists(t *testing.T, r *emit.Registry, inputs ...emit.Input) {
 	t.Helper()
 	require.NotEmpty(t, inputs)
-	compile := func(in emit.Input, doc map[string]any) (*emit.Result, string) {
+	compile := func(t *testing.T, in emit.Input, doc map[string]any) (*emit.Result, string) {
+		t.Helper()
 		raw, err := json.Marshal(doc)
 		require.NoError(t, err)
 		in.Policy, err = agentpolicy.Parse(raw)
@@ -69,7 +70,7 @@ func EmptyLists(t *testing.T, r *emit.Registry, inputs ...emit.Input) {
 						}
 						return doc
 					}
-					want, _ := compile(in, policy(nil))
+					want, _ := compile(t, in, policy(nil))
 					cases := []map[string][]string{emptyLists, {"network": {}}}
 					for _, name := range slices.Sorted(maps.Keys(emptyLists)) {
 						for _, key := range emptyLists[name] {
@@ -77,7 +78,7 @@ func EmptyLists(t *testing.T, r *emit.Registry, inputs ...emit.Input) {
 						}
 					}
 					for _, c := range cases {
-						got, doc := compile(in, policy(c))
+						got, doc := compile(t, in, policy(c))
 						assert.Equal(t, want, got, "%s", doc)
 					}
 				})

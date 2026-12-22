@@ -1,6 +1,7 @@
 package emit
 
 import (
+	"cmp"
 	"fmt"
 
 	"github.com/Masterminds/semver/v3"
@@ -52,6 +53,16 @@ func (r Range) check() error {
 // less compares two versions that check accepted.
 func less(a, b string) bool {
 	return semver.MustParse(a).LessThan(semver.MustParse(b))
+}
+
+// compareMin orders ranges by where they start; an open Min comes first.
+func compareMin(a, b Range) int {
+	switch {
+	case a.Min == "" || b.Min == "":
+		return cmp.Compare(len(a.Min), len(b.Min))
+	default:
+		return semver.MustParse(a.Min).Compare(semver.MustParse(b.Min))
+	}
 }
 
 func (r Range) overlaps(o Range) bool {

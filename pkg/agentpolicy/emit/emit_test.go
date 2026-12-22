@@ -139,11 +139,34 @@ func TestCompile_WarnsForEveryUnsupportedField(t *testing.T) {
 func TestFields(t *testing.T) {
 	fields := emit.Fields()
 	assert.IsIncreasing(t, fields)
-	assert.Len(t, fields, 26)
-	assert.Contains(t, fields, emit.Field("gateway.base_urls.openai_responses"))
-	assert.Contains(t, fields, emit.Field("sandbox.network.allow"))
-	assert.NotContains(t, fields, emit.Field("models.enforcement"))
-	assert.NotContains(t, fields, emit.Field("schema_version"))
+	assert.Equal(t, []emit.Field{
+		"client_version.max",
+		"client_version.min",
+		"credential.mode",
+		"gateway.base_urls.anthropic",
+		"gateway.base_urls.openai",
+		"gateway.base_urls.openai_responses",
+		"gateway.internal_networks",
+		"headers.agent_type",
+		"headers.hints",
+		"headers.project",
+		"hooks.commands",
+		"mcp.allow",
+		"mcp.deny",
+		"mcp.required",
+		"models.allow",
+		"models.default",
+		"models.deny",
+		"permissions.allow",
+		"permissions.ask",
+		"permissions.deny",
+		"sandbox.mode",
+		"sandbox.network.allow",
+		"sandbox.network.deny",
+		"telemetry.enabled",
+		"telemetry.endpoint",
+		"telemetry.log_prompts",
+	}, fields)
 }
 
 func TestCompile_Warnings(t *testing.T) {
@@ -185,10 +208,20 @@ func TestCompile_Warnings(t *testing.T) {
 			}
 		})
 	}
-	// Of several fields, the one lockable in the most versions counts.
+	// Each warning is only about the versions it is true for.
 	f := newFake()
+	f.caps["models.default"] = emit.Capability{Support: emit.DefaultOnly, Since: "2.5.0", Before: emit.Ignored}
+	res, err := registry(t, f).Compile(input(t, `{"schema_version":1,"models":{"enforcement":"lock","default":"opus"}}`, emit.Range{Min: "2.1.0", Max: "2.9.0"}))
+	require.NoError(t, err)
+	assert.Equal(t, []warning{
+		{emit.WarnIgnored, "models.default", emit.Range{Min: "2.1.0", Max: "2.5.0"}},
+		{emit.WarnNotLockable, "models.default", emit.Range{Min: "2.5.0", Max: "2.9.0"}},
+	}, summary(res.Warnings))
+
+	// Of several fields, the one lockable in the most versions counts.
+	f = newFake()
 	f.caps["permissions.ask"] = emit.Capability{Support: emit.Lockable, Since: "2.3.0", Before: emit.Unsupported}
-	res, err := registry(t, f).Compile(input(t, `{"schema_version":1,"permissions":{"enforcement":"lock"}}`, emit.Range{Min: "2.1.0"}))
+	res, err = registry(t, f).Compile(input(t, `{"schema_version":1,"permissions":{"enforcement":"lock"}}`, emit.Range{Min: "2.1.0"}))
 	require.NoError(t, err)
 	assert.Equal(t, []warning{{emit.WarnUnsupported, "permissions", emit.Range{Min: "2.1.0", Max: "2.3.0"}}}, summary(res.Warnings))
 
@@ -212,6 +245,9 @@ func TestCompile_RefusesAnEmitterThatDropsOrInvents(t *testing.T) {
 		{"warns about a field that is not set", `{"schema_version":1}`, "which the policy does not set", func(o *emit.Output) { o.Partial("models.default", "x") }},
 		{"drops the lock of an empty section", `{"schema_version":1,"permissions":{"enforcement":"lock"}}`, "permissions is set in the policy", func(*emit.Output) {}},
 		{"two files of one name", `{"schema_version":1}`, "two files", func(o *emit.Output) { o.Add(doc); o.Add(doc) }},
+		{"a file elsewhere", `{"schema_version":1}`, "not a relative path", func(o *emit.Output) { o.Add(emit.Document{Name: "../s.json", NoSchema: "test"}) }},
+		{"an absolute file", `{"schema_version":1}`, "not a relative path", func(o *emit.Output) { o.Add(emit.Document{Name: "/etc/s.json", NoSchema: "test"}) }},
+		{"a file on a Windows drive", `{"schema_version":1}`, "not a relative path", func(o *emit.Output) { o.Add(emit.Document{Name: `C:\s.json`, NoSchema: "test"}) }},
 		{"no schema and no reason", `{"schema_version":1}`, "the reason there is none", func(o *emit.Output) { o.Add(emit.Document{Name: "x"}) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -244,6 +280,38 @@ func TestCompile_SchemaFailureIsAnError(t *testing.T) {
 	res, err = registry(t, f).Compile(in)
 	require.NoError(t, err)
 	assert.Equal(t, "the vendor publishes no schema", res.Files[0].Unchecked)
+
+	// So does a schema that is only checked in part.
+	for schema, want := range map[string]string{vendorschema.Codex: "", vendorschema.OpenCode: "/properties/plugin/items/anyOf/1: prefixItems"} {
+		doc = emit.Document{Name: "s.json", Settings: map[string]any{"model": "a/b"}, Schema: schema}
+		res, err = registry(t, f).Compile(in)
+		require.NoError(t, err)
+		assert.Contains(t, res.Files[0].Unchecked, want)
+		assert.Equal(t, want == "", res.Files[0].Unchecked == "")
+	}
+}
+
+// A policy that was not parsed is checked too.
+func TestCompile_ChecksThePolicy(t *testing.T) {
+	section := agentpolicy.Section{Enforcement: agentpolicy.Lock}
+	for name, tc := range map[string]struct {
+		policy agentpolicy.Policy
+		want   string
+	}{
+		"no enforcement": {agentpolicy.Policy{SchemaVersion: 1, Permissions: &agentpolicy.Permissions{Deny: []string{"read:x"}}}, "permissions.enforcement"},
+		"no version":     {agentpolicy.Policy{Permissions: &agentpolicy.Permissions{Section: section}}, "schema_version"},
+		"a bad rule":     {agentpolicy.Policy{SchemaVersion: 1, Permissions: &agentpolicy.Permissions{Section: section, Deny: []string{"nope"}}}, "permissions.deny"},
+	} {
+		res, err := registry(t, newFake()).Compile(emit.Input{Policy: &tc.policy, AgentType: "fake"})
+		var invalid *agentpolicy.ValidationError
+		require.ErrorAs(t, err, &invalid, name)
+		assert.ErrorContains(t, err, tc.want, name)
+		assert.Nil(t, res, name)
+	}
+	valid := agentpolicy.Policy{SchemaVersion: 1, Permissions: &agentpolicy.Permissions{Section: section, Deny: []string{"read:x"}}}
+	res, err := registry(t, newFake()).Compile(emit.Input{Policy: &valid, AgentType: "fake", Versions: emit.Range{Min: "2.5.0"}})
+	require.NoError(t, err)
+	assert.Empty(t, res.Warnings)
 }
 
 func TestVersions(t *testing.T) {
@@ -264,8 +332,10 @@ func TestVersions(t *testing.T) {
 	}
 	_, err := r.Support("fake", "2.0", "permissions.deny")
 	assert.Error(t, err)
-	_, err = r.Support("fake", "2.0.0", "nope")
-	assert.Error(t, err)
+	for _, version := range []string{"2.0.0", "1.0.0"} {
+		_, err = r.Support("fake", version, "nope")
+		assert.ErrorContains(t, err, `no field "nope"`, "also for a version without an emitter")
+	}
 	_, err = r.Support("goose", "2.0.0", "models.allow")
 	assert.ErrorIs(t, err, emit.ErrNoEmitter)
 

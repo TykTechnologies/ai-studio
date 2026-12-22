@@ -15,7 +15,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
+	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/vendorschema"
@@ -55,7 +57,8 @@ type Capability struct {
 
 // Input is what is compiled.
 type Input struct {
-	// Policy, as an emitter gets it, has nil for every list that sets nothing.
+	// Policy is checked like a document that is published. As an emitter gets
+	// it, it has nil for every list that sets nothing.
 	// A list that is empty blocks everything.
 	Policy *agentpolicy.Policy `json:"-"`
 	// AgentType is the id in the agent type catalog, such as "claude_code".
@@ -125,8 +128,8 @@ type Document struct {
 type File struct {
 	Name    string `json:"name"`
 	Content []byte `json:"content"`
-	// Unchecked says why Content was not checked against a vendor schema,
-	// "" when it was.
+	// Unchecked says why Content was not checked against a vendor schema, or
+	// which parts of the schema were not. It is "" after a full check.
 	Unchecked string `json:"unchecked,omitempty"`
 }
 
@@ -208,11 +211,7 @@ func NewRegistry(emitters ...Emitter) (*Registry, error) {
 	}
 	for _, es := range r.byType {
 		slices.SortFunc(es, func(a, b Emitter) int {
-			// The ranges do not overlap, so an open Min is the oldest.
-			if x := a.Versions().Min; x == "" || b.Versions().Min != "" && less(x, b.Versions().Min) {
-				return 1
-			}
-			return -1
+			return compareMin(b.Versions(), a.Versions())
 		})
 	}
 	return r, nil
@@ -281,6 +280,9 @@ func (r *Registry) Matrices(agentType string) []Matrix {
 // Support is what one version of an agent does with a field:
 // UnsupportedVersion when no emitter covers it.
 func (r *Registry) Support(agentType, version string, f Field) (Support, error) {
+	if !slices.Contains(fields, f) {
+		return "", fmt.Errorf("the policy has no field %q", f)
+	}
 	v, err := Exactly(version)
 	if err != nil {
 		return "", err
@@ -292,11 +294,7 @@ func (r *Registry) Support(agentType, version string, f Field) (Support, error) 
 		if !covers(e.Versions(), version) {
 			continue
 		}
-		c, ok := e.Capabilities()[f]
-		if !ok {
-			return "", fmt.Errorf("the policy has no field %q", f)
-		}
-		return effective(c, v), nil
+		return effective(e.Capabilities()[f], v), nil
 	}
 	return UnsupportedVersion, nil
 }
@@ -342,11 +340,12 @@ func (r *Registry) Compile(in Input) (*Result, error) {
 }
 
 func compile(e Emitter, in Input) (*Result, error) {
-	var err error
-	if in.Policy, err = withoutEmpty(in.Policy); err != nil {
+	policy, doc, err := normalize(in.Policy)
+	if err != nil {
 		return nil, err
 	}
-	set, enforcement, err := setFields(in.Policy)
+	in.Policy = policy
+	set, enforcement, err := setFields(policy, doc)
 	if err != nil {
 		return nil, err
 	}
@@ -479,14 +478,16 @@ func fieldWarnings(f Field, c Capability, support Support, want agentpolicy.Enfo
 		absent(support, Range{})
 		return out
 	}
+	applies := Range{}
 	if versions.startsBefore(c.Since) {
 		absent(c.Before, Range{Min: versions.Min, Max: c.Since})
+		applies = Range{Min: c.Since, Max: versions.Max}
 	}
 	switch {
 	case support == DefaultOnly && want == agentpolicy.Lock:
-		warn(WarnNotLockable, Range{}, "The policy locks this, but the user can change it.")
+		warn(WarnNotLockable, applies, "The policy locks this, but the user can change it.")
 	case support == LockOnly && want == agentpolicy.Default:
-		warn(WarnAlwaysLocked, Range{}, "The policy lets the user change this, but the agent only takes it as locked.")
+		warn(WarnAlwaysLocked, applies, "The policy lets the user change this, but the agent only takes it as locked.")
 	}
 	return out
 }
@@ -495,6 +496,10 @@ func fieldWarnings(f Field, c Capability, support Support, want agentpolicy.Enfo
 func (d Document) file() (File, error) {
 	if d.Name == "" || (d.Schema == "") == (d.NoSchema == "") {
 		return File{}, errors.New("a document needs a name, and either a schema or the reason there is none")
+	}
+	// Whoever writes the files puts them in a directory of their choice.
+	if !fs.ValidPath(d.Name) || d.Name == "." || strings.ContainsAny(d.Name, `\:`) {
+		return File{}, errors.New("the name is not a relative path below the settings directory")
 	}
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
@@ -508,5 +513,15 @@ func (d Document) file() (File, error) {
 			return File{}, err
 		}
 	}
-	return File{Name: d.Name, Content: buf.Bytes(), Unchecked: d.NoSchema}, nil
+	unchecked := d.NoSchema
+	if d.Schema != "" {
+		skipped, err := vendorschema.Skipped(d.Schema)
+		if err != nil {
+			return File{}, err
+		}
+		if len(skipped) > 0 {
+			unchecked = "The vendor's schema was applied without: " + strings.Join(skipped, "; ")
+		}
+	}
+	return File{Name: d.Name, Content: buf.Bytes(), Unchecked: unchecked}, nil
 }

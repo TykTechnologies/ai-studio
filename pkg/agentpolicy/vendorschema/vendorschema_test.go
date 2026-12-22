@@ -5,7 +5,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -70,14 +73,50 @@ func TestValidate(t *testing.T) {
 }
 
 // What the pinned copies ask for and Validate does not check.
-func TestSkippedPatterns(t *testing.T) {
+func TestSkipped(t *testing.T) {
 	for id, want := range map[string][]string{
 		ClaudeCode: nil,
 		Codex:      nil,
-		OpenCode:   {`^\/(?![/\\])[^\\\s]*$`}, // the path of a provider's discovery endpoint
+		OpenCode: {
+			"/$defs/AgentConfig/properties/model: the list of https://models.dev/model-schema.json",
+			`/$defs/Config.ProviderEncoded/properties/discovery/properties/path: the pattern ^\/(?![/\\])[^\\\s]*$`,
+			"/properties/command/additionalProperties/properties/model: the list of https://models.dev/model-schema.json",
+			"/properties/plugin/items/anyOf/1: prefixItems",
+			"/properties/small_model: the list of https://models.dev/model-schema.json",
+		},
 	} {
-		c, err := load(id)
+		got, err := Skipped(id)
 		require.NoError(t, err)
-		assert.Equal(t, want, c.skipped, id)
+		assert.Equal(t, want, got, id)
 	}
+	_, err := Skipped("nope")
+	assert.Error(t, err)
+
+	c, err := compileSchema("test", []byte(`{"properties":{
+		"pattern":{"type":"string","pattern":"(?=a)"},
+		"prefixItems":{"items":[{"minContains":1}],"default":{"$ref":"https://example.com","prefixItems":[]}},
+		"b":{"anyOf":[{"unevaluatedProperties":false},true]}}}`))
+	require.NoError(t, err)
+	assert.Equal(t, []string{
+		"/properties/b/anyOf/0: unevaluatedProperties",
+		"/properties/pattern: the pattern (?=a)",
+		"/properties/prefixItems/items/0: minContains",
+	}, c.skipped)
+}
+
+// The library would fetch a schema that another one refers to.
+func TestNoNetwork(t *testing.T) {
+	fetched := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fetched = true
+		_, _ = w.Write([]byte(`{"type":"string"}`))
+	}))
+	defer srv.Close()
+	file := filepath.Join(t.TempDir(), "s.json")
+	require.NoError(t, os.WriteFile(file, []byte(`{"type":"string"}`), 0o600))
+	for _, ref := range []string{srv.URL + "/s.json", "file://" + file, "other.json", modelsDev + ".old"} {
+		_, err := compileSchema("test", []byte(`{"properties":{"a":{"items":{"$ref":"`+ref+`"}}}}`))
+		assert.ErrorContains(t, err, "/properties/a/items refers to another schema, "+ref)
+	}
+	assert.False(t, fetched)
 }

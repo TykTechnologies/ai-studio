@@ -3,11 +3,16 @@
 # (pkg/agentpolicy/vendorschema) with what the vendors publish now. Key order
 # and spacing do not count. Needs the network, so no test or build runs it.
 #
-#   scripts/agent-schemas-drift.sh            report; exit 1 on drift, 2 if a
-#                                             schema could not be compared
-#   scripts/agent-schemas-drift.sh --update   replace the copies that drifted;
-#                                             then run the emitter tests, and
-#                                             check that the license still holds
+#   scripts/agent-schemas-drift.sh            report only. Exits 1 if a copy
+#                                             differs.
+#   scripts/agent-schemas-drift.sh --update   also replace the copies that
+#                                             differ, and their checksum and date
+#                                             in sources.json. It checks neither
+#                                             the new schema nor its license:
+#                                             review both and run the tests of
+#                                             pkg/agentpolicy.
+#
+# Both exit 2 if a schema could not be fetched; the others are still handled.
 set -euo pipefail
 
 cd "$(dirname "$0")/../pkg/agentpolicy/vendorschema"

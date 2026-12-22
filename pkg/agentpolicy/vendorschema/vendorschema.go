@@ -1,7 +1,8 @@
 // Package vendorschema holds pinned copies of the JSON Schemas that the
 // vendors of coding agents publish for their settings files, and validates
-// documents against them. Nothing here uses the network: `make
-// agent-schemas-drift` compares the copies with upstream.
+// documents against them. Nothing here uses the network, and a schema that
+// refers to another one does not compile: `make agent-schemas-drift` compares
+// the copies with upstream.
 //
 // Each directory keeps the vendor's LICENSE (and NOTICE) next to schema.json;
 // sources.json says where a copy came from. The copies are never edited.
@@ -9,12 +10,14 @@ package vendorschema
 
 import (
 	"bytes"
+	"cmp"
 	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -93,8 +96,17 @@ func Validate(id string, doc []byte, unpublished []string) error {
 type compiled struct {
 	schema   *gojsonschema.Schema
 	settings map[string]bool // top-level properties
-	// skipped are the patterns that are not checked (dropPatterns).
-	skipped []string
+	skipped  []string
+}
+
+// Skipped describes the constraints of the schema id that Validate does not
+// check, because the validator cannot.
+func Skipped(id string) ([]string, error) {
+	s, err := load(id)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Clone(s.skipped), nil
 }
 
 var cache sync.Map // id -> func() (*compiled, error)
@@ -117,10 +129,15 @@ func compile(id string) (*compiled, error) {
 	if err != nil {
 		return nil, fmt.Errorf("no pinned schema %q", id)
 	}
+	return compileSchema(id, raw)
+}
+
+func compileSchema(id string, raw []byte) (*compiled, error) {
 	var doc map[string]any
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
-	if err := dec.Decode(&doc); err != nil {
+	err := dec.Decode(&doc)
+	if err != nil {
 		return nil, fmt.Errorf("pinned schema %s: %w", id, err)
 	}
 	c := &compiled{settings: map[string]bool{}}
@@ -131,10 +148,12 @@ func compile(id string) (*compiled, error) {
 	for k := range props {
 		c.settings[k] = true
 	}
-	c.skipped = dropPatterns(doc)
-	// The library knows drafts up to 7. OpenCode's schema is 2020-12, but the
-	// only newer keyword in it is prefixItems (one deprecated setting), which
-	// is then not checked.
+	if c.skipped, err = prepare(doc, ""); err != nil {
+		return nil, fmt.Errorf("pinned schema %s: %w", id, err)
+	}
+	slices.Sort(c.skipped)
+	// The library knows drafts up to 7. OpenCode's schema is 2020-12; what
+	// that has beyond them is in skipped.
 	delete(doc, "$schema")
 	l := gojsonschema.NewSchemaLoader()
 	l.Draft, l.AutoDetect = gojsonschema.Draft7, false
@@ -148,25 +167,66 @@ func compile(id string) (*compiled, error) {
 	return c, nil
 }
 
-// dropPatterns removes the patterns Go's regexp does not support
-// (lookarounds) from a schema and returns them.
-func dropPatterns(node any) []string {
+// newKeywords are the constraints of drafts after 7, which the library
+// ignores.
+var newKeywords = []string{
+	"dependentRequired", "dependentSchemas", "maxContains", "minContains", "prefixItems",
+	"unevaluatedItems", "unevaluatedProperties", "$dynamicRef", "$recursiveRef",
+}
+
+// prepare makes the schema node, which is at path, usable for the library. It
+// removes the patterns that Go's regexp does not support (lookarounds), and
+// returns what is not checked. A reference to another schema is an error,
+// because the library would fetch it.
+func prepare(node any, path string) ([]string, error) {
+	n, ok := node.(map[string]any)
+	if !ok {
+		return nil, nil // true or false
+	}
 	var out []string
-	switch n := node.(type) {
-	case map[string]any:
-		if p, ok := n["pattern"].(string); ok {
-			if _, err := regexp.Compile(p); err != nil {
-				delete(n, "pattern")
-				out = append(out, p)
-			}
+	if ref, ok := n["$ref"].(string); ok && !strings.HasPrefix(ref, "#") {
+		if url, _, _ := strings.Cut(ref, "#"); url != modelsDev {
+			return nil, fmt.Errorf("%s refers to another schema, %s", at(path), ref)
 		}
-		for _, v := range n {
-			out = append(out, dropPatterns(v)...)
-		}
-	case []any:
-		for _, v := range n {
-			out = append(out, dropPatterns(v)...)
+		out = append(out, at(path)+": the list of "+modelsDev)
+	}
+	if p, ok := n["pattern"].(string); ok {
+		if _, err := regexp.Compile(p); err != nil {
+			delete(n, "pattern")
+			out = append(out, at(path)+": the pattern "+p)
 		}
 	}
-	return out
+	for _, k := range newKeywords {
+		if _, ok := n[k]; ok {
+			out = append(out, at(path)+": "+k)
+		}
+	}
+	for k, v := range n {
+		var under map[string]any // schemas by name
+		switch k {
+		case "default", "const", "enum", "examples":
+			continue // values, not schemas
+		case "properties", "patternProperties", "$defs", "definitions", "dependencies", "dependentSchemas":
+			under, _ = v.(map[string]any)
+		default:
+			under = map[string]any{"": v}
+			if list, ok := v.([]any); ok {
+				under = map[string]any{}
+				for i, sub := range list {
+					under[strconv.Itoa(i)] = sub
+				}
+			}
+		}
+		for name, sub := range under {
+			skipped, err := prepare(sub, strings.TrimSuffix(path+"/"+k+"/"+name, "/"))
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, skipped...)
+		}
+	}
+	return out, nil
 }
+
+// at names a place in a schema.
+func at(path string) string { return cmp.Or(path, "the top level") }

@@ -56,7 +56,6 @@ func golden(t *testing.T, r *emit.Registry, dir string) {
 
 	got := map[string]string{}
 	for _, f := range res.Files {
-		require.True(t, filepath.IsLocal(f.Name), "file name %q", f.Name)
 		got[filepath.ToSlash(filepath.Join("want", f.Name))] = string(f.Content)
 	}
 	var warnings bytes.Buffer
