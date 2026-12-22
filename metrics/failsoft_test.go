@@ -119,6 +119,7 @@ func recordEverything(ctx context.Context) {
 	RecordGuardrailTemplateExempt(ctx, "p", 0.2)
 	RecordGuardrailError(ctx, "p", "open")
 	RecordGoroutinePanic(ctx, "g")
+	RecordAgentHeaderInvalid(ctx, "codex", "thread-id")
 	ObserveRequestDuration(ctx, "openai", "gpt-4", true, 1.5, http.StatusOK)
 	ObserveToolDuration(ctx, "search", 0.3)
 	ObserveTimeToFirstToken(ctx, "openai", "gpt-4", 0.2)
