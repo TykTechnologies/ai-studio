@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -126,6 +127,48 @@ func TestResponsesNamespaceRemoval(t *testing.T) {
 			// Separators between kept elements are normalised to a comma.
 			if got, want := strings.ReplaceAll(string(out), "}, {", "},{"), strings.ReplaceAll(body(tc.want), "}, {", "},{"); err != nil || got != want || !json.Valid(out) {
 				t.Errorf("%s: %v\n got %s\nwant %s", name, err, got, want)
+			}
+		}
+	})
+}
+
+// Removals several namespaces deep give one result, whatever order the drops
+// are visited in: an emptied namespace takes the one it empties along, and the
+// edits never overlap.
+func TestResponsesNestedNamespaceRemoval(t *testing.T) {
+	bc := nsTool("b", `[`+nsTool("c", `[`+nsEvil+`]`)+`,`+nsWait+`]`)
+	inBothPlaces(t, func(t *testing.T, body func(string) string) {
+		src := []byte(body(`[` + nsTool("a", `[`+bc+`]`) + `,` + nsPlain + `,` + nsExec + `]`))
+		for name, tc := range map[string]struct {
+			drop []string
+			want string
+		}{
+			"emptied outwards":        {[]string{"evil", "wait"}, `[` + nsPlain + `,` + nsExec + `]`},
+			"deep and at the top":     {[]string{"evil", "plain"}, `[` + nsTool("a", `[`+nsTool("b", `[`+nsWait+`]`)+`]`) + `,` + nsExec + `]`},
+			"deep only":               {[]string{"evil"}, `[` + nsTool("a", `[`+nsTool("b", `[`+nsWait+`]`)+`]`) + `,` + nsPlain + `,` + nsExec + `]`},
+			"in a removed namespace":  {[]string{"evil", "a"}, `[` + nsPlain + `,` + nsExec + `]`},
+			"everything, from inside": {[]string{"evil", "wait", "plain", "exec"}, ""},
+		} {
+			var drop []Unit
+			for _, u := range nestedTools(t, src) {
+				if slices.Contains(tc.drop, u.ToolName) {
+					drop = append(drop, u)
+				}
+			}
+			for range 100 {
+				edits, err := RemovalEdits(FormatOpenAIResponses, src, drop)
+				if tc.want == "" {
+					if !errors.Is(err, ErrUnremovable) {
+						t.Fatalf("%s: err = %v, want ErrUnremovable", name, err)
+					}
+					continue
+				}
+				if err != nil {
+					t.Fatalf("%s: %v", name, err)
+				}
+				if out, err := Apply(src, edits); err != nil || string(out) != body(tc.want) {
+					t.Fatalf("%s: %v\n got %s\nwant %s", name, err, out, body(tc.want))
+				}
 			}
 		}
 	})

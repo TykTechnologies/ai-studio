@@ -123,6 +123,30 @@ func ResponsesToolDefinitions(body []byte) ([]Unit, error) {
 	return x.result(), nil
 }
 
+// GenericResponses is Generic for an OpenAI Responses request, with its tool
+// definitions as units of their own (ResponsesToolDefinitions) and no longer
+// part of the generic unit: each string is in one unit, so what is done to
+// one never touches the other. Tools ResponsesToolDefinitions skips stay in
+// the generic unit.
+func GenericResponses(body []byte) ([]Unit, error) {
+	root, err := parseTree(body)
+	if err != nil {
+		return nil, err
+	}
+	x := newExtraction(body)
+	x.opts.ToolDefinitions = true
+	if err := x.responsesDefinitions(root); err != nil {
+		return nil, err
+	}
+	x.omit = map[*node]bool{}
+	for _, u := range x.units {
+		x.omit[root.resolve(u.Path)] = true
+	}
+	x.generic(root)
+	x.finish()
+	return x.result(), nil
+}
+
 func (x *extraction) responsesDefinitions(root *node) error {
 	if err := x.strict(root, "", "tools"); err != nil {
 		return err
@@ -210,55 +234,82 @@ func RemovalEdits(format string, body []byte, units []Unit) ([]Edit, error) {
 	if forced := forcedTool(format, root, body); forced != "" && removed[forced] {
 		return nil, fmt.Errorf("%w: tool_choice forces a removed tool", ErrUnremovable)
 	}
-	for path, elems := range drop {
-		arr := root.resolve(path)
-		if !arr.is(nodeArray) {
+	paths := make([]string, 0, len(drop))
+	for path := range drop {
+		if !root.resolve(path).is(nodeArray) {
 			return nil, fmt.Errorf("%w: %s is not an array", ErrUnremovable, maskPath(path))
 		}
-		if outer, elem, ok := namespaceTools(root, path, body); ok && len(elems) == len(arr.vals) {
-			if drop[outer] == nil {
-				drop[outer] = map[int]bool{}
-			}
-			drop[outer][elem] = true
-		}
+		paths = append(paths, path)
+	}
+	for _, path := range paths {
+		dropEmptied(root, path, drop, body)
 	}
 	var edits []Edit
 	for path := range drop {
-		if outer, _, ok := namespaceTools(root, path, body); ok && drop[outer] != nil {
+		if insideDropped(root, path, drop, body) {
 			continue // written with the outer array
 		}
-		value, err := keptTools(root.resolve(path), path, drop, body)
-		if err != nil {
-			return nil, err
+		value, _ := keptTools(root.resolve(path), path, drop, body)
+		if value == "[]" {
+			return nil, fmt.Errorf("%w: it would leave %s empty", ErrUnremovable, maskPath(path))
 		}
 		edits = append(edits, Edit{Path: path, Value: []byte(value)})
 	}
 	return edits, nil
 }
 
+// dropEmptied adds to drop the namespace whose tools array is at path when
+// drop leaves that array empty, and then the namespace around it, outwards.
+func dropEmptied(root *node, path string, drop map[string]map[int]bool, body []byte) {
+	for len(drop[path]) == len(root.resolve(path).vals) {
+		outer, elem, ok := namespaceTools(root, path, body)
+		if !ok {
+			return
+		}
+		if drop[outer] == nil {
+			drop[outer] = map[int]bool{}
+		}
+		drop[outer][elem] = true
+		path = outer
+	}
+}
+
+// insideDropped reports whether the array at path lies in a namespace, at any
+// depth, of another array drop changes.
+func insideDropped(root *node, path string, drop map[string]map[int]bool, body []byte) bool {
+	for {
+		outer, _, ok := namespaceTools(root, path, body)
+		if !ok {
+			return false
+		}
+		if drop[outer] != nil {
+			return true
+		}
+		path = outer
+	}
+}
+
 // keptTools is the array arr at path without the elements drop names, in it
-// and in the namespaces it keeps.
-func keptTools(arr *node, path string, drop map[string]map[int]bool, body []byte) (string, error) {
+// and in the namespaces it keeps, at any depth. changed is false when drop
+// names none.
+func keptTools(arr *node, path string, drop map[string]map[int]bool, body []byte) (value string, changed bool) {
 	var kept []string
 	for i, v := range arr.vals {
 		if drop[path][i] {
+			changed = true
 			continue
 		}
 		text := string(body[v.start:v.end])
-		if inner := pointer(pointerIndex(path, i), "tools"); drop[inner] != nil {
-			tools := v.get("tools")
-			value, err := keptTools(tools, inner, drop, body)
-			if err != nil {
-				return "", err
+		if tools := v.get("tools"); tools.is(nodeArray) {
+			inner, innerChanged := keptTools(tools, pointer(pointerIndex(path, i), "tools"), drop, body)
+			if innerChanged {
+				changed = true
+				text = string(body[v.start:tools.start]) + inner + string(body[tools.end:v.end])
 			}
-			text = string(body[v.start:tools.start]) + value + string(body[tools.end:v.end])
 		}
 		kept = append(kept, text)
 	}
-	if len(kept) == 0 {
-		return "", fmt.Errorf("%w: it would leave %s empty", ErrUnremovable, maskPath(path))
-	}
-	return "[" + strings.Join(kept, ",") + "]", nil
+	return "[" + strings.Join(kept, ",") + "]", changed
 }
 
 // namespaceTools reports whether path is the tools array of a namespace, and

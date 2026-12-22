@@ -1064,11 +1064,21 @@ func buildSegments(input *ScriptInput, cfg guardrails.Config) selection {
 	// has a segmenter too (for body rewriters), but its guardrails keep
 	// the extractor, which refuses item types it does not know.
 	if input.Format != "" && (segmentedForGuardrails(input.Format) || !anyMessageText(input.Messages)) {
-		format := input.Format
-		if !segmentedForGuardrails(format) {
-			format = "" // no text found by the extractor: read every string, as Generic
+		var units []segments.Unit
+		var err error
+		switch {
+		case segmentedForGuardrails(input.Format):
+			units, err = segments.ReadWith(input.Format, []byte(input.RawInput), segments.Options{ToolCalls: cfg.ScansToolCalls(), ToolDefinitions: cfg.ScansToolDefinitions()})
+		case cfg.ScansToolDefinitions() && strings.EqualFold(input.Format, segments.FormatOpenAIResponses):
+			// No text found by the extractor, but there may be tools (with
+			// previous_response_id, or an input of additional_tools only):
+			// they are screened as definitions, every other string as
+			// Generic.
+			units, err = segments.GenericResponses([]byte(input.RawInput))
+		default:
+			// No text found by the extractor: read every string.
+			units, err = segments.Generic([]byte(input.RawInput))
 		}
-		units, err := segments.ReadWith(format, []byte(input.RawInput), segments.Options{ToolCalls: cfg.ScansToolCalls(), ToolDefinitions: cfg.ScansToolDefinitions()})
 		switch {
 		case errors.Is(err, segments.ErrDuplicateKey):
 			return selection{refuse: err}

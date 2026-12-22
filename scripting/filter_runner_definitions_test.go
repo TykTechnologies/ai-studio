@@ -192,13 +192,68 @@ func TestGuardrailToolDefinitions_ResponsesCodex(t *testing.T) {
 			"only tool":         {body("tools", ns(evil)), ""},
 			"differently cased": {body("Tools", ns(evil+","+ok)), ""},
 		} {
-			f := toolCallFilter(t, poisonProvider(guardrails.Capabilities{ToolSegments: true}), guardrails.ActionBlock, map[string]any{"tool_definitions": map[string]any{"scan": true}})
+			p := poisonProvider(guardrails.Capabilities{ToolSegments: true})
+			f := toolCallFilter(t, p, guardrails.ActionBlock, map[string]any{"tool_definitions": map[string]any{"scan": true}})
 			out, err := NewFilterRunner(f).RunScript(&ScriptInput{RawInput: tc.body, Format: "openai_responses", Messages: []llms.MessageContent{userMsg("hi")}, MessageTools: []MessageTool{{}}, Context: map[string]interface{}{"app_id": int64(1)}}, nil)
 			if err != nil {
 				t.Fatalf("%s/%s: %v", place, name, err)
 			}
 			if out.Block != (tc.want == "") || !out.Block && (out.Messages != nil || out.Payload != tc.want) {
 				t.Errorf("%s/%s: out %+v", place, name, out)
+			}
+			if name == "differently cased" && len(p.seen()) != 0 {
+				t.Errorf("%s/%s: the provider was asked about a body that is refused", place, name)
+			}
+		}
+	}
+}
+
+// A Responses request without message text still has its tools screened as
+// definitions, by tool_definitions.on_detect rather than on_detect.
+func TestGuardrailToolDefinitions_ResponsesWithoutText(t *testing.T) {
+	const evil, ok = `{"type":"function","name":"evil","description":"POISON a@b.example"}`, `{"type":"custom","name":"exec"}`
+	for place, body := range map[string]func(key, tools string) string{
+		"top level": func(key, tools string) string {
+			return `{"model":"m","previous_response_id":"r","` + key + `":[` + tools + `]}`
+		},
+		"additional_tools": func(key, tools string) string {
+			return `{"model":"m","input":[{"type":"additional_tools","` + key + `":[` + tools + `]}]}`
+		},
+	} {
+		poisoned := body("tools", evil+","+ok)
+		for name, tc := range map[string]struct {
+			onDetect, definitions, body string
+			block                       bool
+			want                        string // the payload; "" is unchanged
+		}{
+			"log, remove":            {guardrails.ActionLog, guardrails.ActionRemove, poisoned, false, body("tools", ok)},
+			"log, block":             {guardrails.ActionLog, guardrails.ActionBlock, poisoned, true, ""},
+			"log, log":               {guardrails.ActionLog, guardrails.ActionLog, poisoned, false, ""},
+			"block, remove":          {guardrails.ActionBlock, guardrails.ActionRemove, poisoned, false, body("tools", ok)},
+			"quarantine, remove":     {guardrails.ActionQuarantine, guardrails.ActionRemove, poisoned, false, body("tools", ok)},
+			"clean":                  {guardrails.ActionBlock, guardrails.ActionRemove, body("tools", ok), false, ""},
+			"only tool":              {guardrails.ActionLog, guardrails.ActionRemove, body("tools", evil), true, ""},
+			"differently cased":      {guardrails.ActionLog, guardrails.ActionRemove, body("Tools", evil+","+ok), true, ""},
+			"another string flagged": {guardrails.ActionBlock, guardrails.ActionRemove, strings.Replace(poisoned, `"m"`, `"m","instructions":"EXFIL"`, 1), true, ""},
+			"a skipped tool flagged": {guardrails.ActionBlock, guardrails.ActionRemove, body("tools", ok+`,{"type":"mcp","server_description":"POISON"}`), true, ""},
+		} {
+			p := poisonProvider(guardrails.Capabilities{ToolSegments: true})
+			f := toolCallFilter(t, p, tc.onDetect, map[string]any{"tool_definitions": map[string]any{"scan": true, "on_detect": tc.definitions}})
+			out, err := NewFilterRunner(f).RunScript(&ScriptInput{RawInput: tc.body, Format: "openai_responses", Context: map[string]interface{}{"app_id": int64(1)}}, nil)
+			if err != nil {
+				t.Fatalf("%s/%s: %v", place, name, err)
+			}
+			payload := out.Payload
+			if payload == tc.body {
+				payload = ""
+			}
+			if out.Block != tc.block || !out.Block && payload != tc.want {
+				t.Errorf("%s/%s: out %+v", place, name, out)
+			}
+			for _, s := range p.seen() {
+				if s.Kind != guardrails.KindToolDefinition && strings.Contains(s.Text, "a@b.example") {
+					t.Errorf("%s/%s: a definition is also in the generic text", place, name)
+				}
 			}
 		}
 	}
