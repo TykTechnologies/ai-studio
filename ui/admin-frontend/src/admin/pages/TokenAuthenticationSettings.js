@@ -74,6 +74,7 @@ const TokenAuthenticationSettings = () => {
   const [settings, setSettings] = useState(null);
   const [mappings, setMappings] = useState(null);
   const [trustDomains, setTrustDomains] = useState(null);
+  const [trustDomainsUnavailable, setTrustDomainsUnavailable] = useState(null); // why, or null
   const [users, setUsers] = useState([]);
   const [apps, setApps] = useState([]);
   const [projects, setProjects] = useState([]);
@@ -101,8 +102,16 @@ const TokenAuthenticationSettings = () => {
     setMappings(res.data?.data || []);
   }, []);
   const loadTrustDomains = useCallback(async () => {
-    const res = await apiClient.get("/token-auth/trust-domains");
-    setTrustDomains(res.data?.data || []);
+    try {
+      const res = await apiClient.get("/token-auth/trust-domains");
+      setTrustDomains(res.data?.data || []);
+      setTrustDomainsUnavailable(null);
+    } catch (err) {
+      // A build without trust domains: the rest of the page still works.
+      if (err?.response?.status !== 503) throw err;
+      setTrustDomains([]);
+      setTrustDomainsUnavailable(apiErrorText(err, "SPIFFE trust domains are not available in this build"));
+    }
   }, []);
   const loadSettings = useCallback(async () => {
     const res = await apiClient.get("/token-auth/settings");
@@ -279,13 +288,15 @@ const TokenAuthenticationSettings = () => {
 
         <Section
           title="SPIFFE trust domains"
-          description="Workloads present a JWT-SVID from one of these trust domains to authenticate as the Agent their SPIFFE ID is bound to. Trust domains apply to every endpoint with token authentication on. Bundles from an endpoint are refreshed like issuer JWKS and kept for the JWKS max staleness when the endpoint is unreachable."
+          description={trustDomainsUnavailable ? undefined : "Workloads present a JWT-SVID from one of these trust domains to authenticate as the Agent their SPIFFE ID is bound to. Trust domains apply to every endpoint with token authentication on. Bundles from an endpoint are refreshed like issuer JWKS and kept for the JWKS max staleness when the endpoint is unreachable."}
           sx={{ mb: 2 }}
           data-testid="token-auth-trust-domains"
-          actions={<Button onClick={() => setEditingTrustDomain(null)}>Add trust domain</Button>}
+          actions={trustDomainsUnavailable ? undefined : <Button onClick={() => setEditingTrustDomain(null)}>Add trust domain</Button>}
         >
           <SectionMessage message={messages.trustDomains} onClose={() => say("trustDomains", null, null)} />
-          {trustDomains.length === 0 ? (
+          {trustDomainsUnavailable ? (
+            <Alert severity="info">{trustDomainsUnavailable}</Alert>
+          ) : trustDomains.length === 0 ? (
             <Typography variant="body2" color="text.secondary">
               No trust domains yet.
             </Typography>

@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
-	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
 	"github.com/gin-gonic/gin"
 )
 
@@ -60,7 +59,17 @@ func serializeSPIFFETrustDomain(d models.SPIFFETrustDomain) SPIFFETrustDomainRes
 	}
 }
 
-func (a *API) trustDomains() *tokenauth.TrustDomains { return tokenauth.TrustDomainsFor(a.service) }
+// requireTrustDomains answers 503 in an Enterprise build that has token
+// authentication but not SPIFFE trust domains. It follows requireTokenAuth,
+// which answers the Community Edition's 402.
+func (a *API) requireTrustDomains(c *gin.Context) {
+	if a.trustDomains == nil {
+		jsonError(c, http.StatusServiceUnavailable, "Service Unavailable", "SPIFFE trust domains are not available in this build")
+		c.Abort()
+		return
+	}
+	c.Next()
+}
 
 func bindSPIFFETrustDomain(c *gin.Context) (*models.SPIFFETrustDomain, bool) {
 	var in SPIFFETrustDomainInput
@@ -80,10 +89,11 @@ func bindSPIFFETrustDomain(c *gin.Context) (*models.SPIFFETrustDomain, bool) {
 // @Produce json
 // @Success 200 {array} SPIFFETrustDomainResponse
 // @Failure 402 {object} ErrorResponse
+// @Failure 503 {object} ErrorResponse "SPIFFE trust domains are not available in this build"
 // @Router /token-auth/trust-domains [get]
 // @Security BearerAuth
 func (a *API) listSPIFFETrustDomains(c *gin.Context) {
-	list, err := a.trustDomains().List()
+	list, err := a.trustDomains.List()
 	if err != nil {
 		respondTokenAuthError(c, err)
 		return
@@ -108,7 +118,7 @@ func (a *API) getSPIFFETrustDomain(c *gin.Context) {
 	if !ok {
 		return
 	}
-	d, err := a.trustDomains().Get(id)
+	d, err := a.trustDomains.Get(id)
 	if err != nil {
 		respondTokenAuthError(c, err)
 		return
@@ -125,6 +135,7 @@ func (a *API) getSPIFFETrustDomain(c *gin.Context) {
 // @Success 201 {object} SPIFFETrustDomainResponse
 // @Failure 400 {object} ErrorResponse
 // @Failure 402 {object} ErrorResponse
+// @Failure 503 {object} ErrorResponse "SPIFFE trust domains are not available in this build"
 // @Router /token-auth/trust-domains [post]
 // @Security BearerAuth
 func (a *API) createSPIFFETrustDomain(c *gin.Context) {
@@ -132,7 +143,7 @@ func (a *API) createSPIFFETrustDomain(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := a.trustDomains().Create(d, currentUserID(c)); err != nil {
+	if err := a.trustDomains.Create(d, currentUserID(c)); err != nil {
 		respondTokenAuthError(c, err)
 		return
 	}
@@ -161,7 +172,7 @@ func (a *API) updateSPIFFETrustDomain(c *gin.Context) {
 		return
 	}
 	d.ID = id
-	if err := a.trustDomains().Update(d, currentUserID(c)); err != nil {
+	if err := a.trustDomains.Update(d, currentUserID(c)); err != nil {
 		respondTokenAuthError(c, err)
 		return
 	}
@@ -181,7 +192,7 @@ func (a *API) deleteSPIFFETrustDomain(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := a.trustDomains().Delete(id, currentUserID(c)); err != nil {
+	if err := a.trustDomains.Delete(id, currentUserID(c)); err != nil {
 		respondTokenAuthError(c, err)
 		return
 	}

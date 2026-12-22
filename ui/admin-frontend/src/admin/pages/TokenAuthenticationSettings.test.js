@@ -563,6 +563,23 @@ describe("Template mappings", () => {
 describe("SPIFFE trust domains", () => {
   const trustDomainsSection = () => screen.findByTestId("token-auth-trust-domains");
 
+  it("says trust domains are not in this build, and keeps the rest of the page", async () => {
+    const get = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((url, ...rest) =>
+      url === "/token-auth/trust-domains"
+        ? Promise.reject({
+            response: { status: 503, data: { errors: [{ title: "Service Unavailable", detail: "SPIFFE trust domains are not available in this build" }] } },
+          })
+        : get(url, ...rest),
+    );
+    renderPage();
+    const section = await trustDomainsSection();
+    expect(within(section).getByText("SPIFFE trust domains are not available in this build")).toBeInTheDocument();
+    expect(within(section).queryByText(/JWT-SVID/)).not.toBeInTheDocument();
+    expect(within(section).queryByRole("button", { name: "Add trust domain" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("token-auth-validation")).toBeInTheDocument();
+  });
+
   it("lists trust domains with their bundle source and state", async () => {
     renderPage();
     const section = await trustDomainsSection();

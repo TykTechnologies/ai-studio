@@ -33763,6 +33763,10 @@ paths:
           description: Payment Required
           schema:
             $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: SPIFFE trust domains are not available in this build
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
       security:
       - BearerAuth: []
       summary: List SPIFFE trust domains
@@ -33796,6 +33800,10 @@ paths:
             $ref: '#/definitions/api.ErrorResponse'
         "402":
           description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: SPIFFE trust domains are not available in this build
           schema:
             $ref: '#/definitions/api.ErrorResponse'
       security:
