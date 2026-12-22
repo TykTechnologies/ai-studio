@@ -350,13 +350,33 @@ func (c *countingTokenizer) Count(s string) int { c.calls++; return c.byteEstima
 func TestProjectCountsOnlyWhatItNeeds(t *testing.T) {
 	t.Parallel()
 	same := func(b []byte) ([]byte, error) { return b, nil }
-	for format, want := range map[string]int{
-		"openai":    3, // both bodies and the shared prefix
-		"ollama":    2, // no cache
-		"anthropic": 2, // no breakpoint
+	failing := func([]byte) ([]byte, error) { return nil, errors.New("no") }
+	for _, c := range []struct {
+		name, format, first, second string
+		rewrite                     Rewrite
+		want                        int
+	}{
+		{"shared prefix", "openai", "abc", "abd", same, 3},
+		{"failed rewrite", "openai", "abc", "abd", failing, 3},
+		{"same body", "openai", "abc", "abc", same, 2},
+		{"longer body", "openai", "abc", "abcd", same, 2},
+		{"shorter body", "openai", "abcd", "abc", same, 2},
+		{"no cache", "ollama", "abc", "abd", same, 2},
+		{"no breakpoint", "anthropic", "abc", "abd", same, 2},
 	} {
 		tk := &countingTokenizer{}
-		project(t, Session{Format: format, Turns: []Turn{{Body: []byte("{}")}, {Body: []byte("{}")}}}, models.ModelPrice{}, tk, same)
-		assert.Equal(t, want, tk.calls, format)
+		project(t, Session{Format: c.format, Turns: []Turn{{Body: []byte(c.first)}, {Body: []byte(c.second)}}}, models.ModelPrice{}, tk, c.rewrite)
+		assert.Equal(t, c.want, tk.calls, c.name)
+	}
+}
+
+// A body that extends the one before it shares all of it, and one that is
+// its start shares itself.
+func TestProjectBodyIsAPrefix(t *testing.T) {
+	t.Parallel()
+	long, short := bytes.Repeat([]byte("x"), 12000), bytes.Repeat([]byte("x"), 8000)
+	for _, bodies := range [][2][]byte{{short, long}, {long, short}} {
+		s := Session{Format: "google_ai", Turns: []Turn{{Body: bodies[0]}, {Body: bodies[1]}}}
+		assert.Equal(t, 2000, project(t, s, models.ModelPrice{}, byteEstimate{}, nil).Usage.CacheRead)
 	}
 }

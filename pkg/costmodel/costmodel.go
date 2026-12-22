@@ -178,6 +178,7 @@ func Project(ctx context.Context, s Session, p models.ModelPrice, tk Tokenizer, 
 	var r Projection
 	rule := CacheRuleFor(s.Format)
 	var prev []byte
+	prevTokens := 0
 	for i, turn := range s.Turns {
 		if err := ctx.Err(); err != nil {
 			return Projection{}, err
@@ -200,10 +201,17 @@ func Project(ctx context.Context, s Session, p models.ModelPrice, tk Tokenizer, 
 		explicit := rule.Explicit && hasBreakpoint(body)
 		shared := 0
 		if i > 0 && !s.Chained && rule.MinTokens > 0 && explicit == rule.Explicit { // else TurnUsage ignores it
-			shared = tk.Count(string(body[:commonPrefix(prev, body)]))
+			switch n := commonPrefix(prev, body); n {
+			case len(body):
+				shared = tokens
+			case len(prev):
+				shared = prevTokens
+			default:
+				shared = tk.Count(string(body[:n]))
+			}
 		}
 		r.Usage = r.Usage.Add(TurnUsage(rule, tokens, shared, explicit, turn.OutputTokens))
-		prev = body
+		prev, prevTokens = body, tokens
 	}
 	r.Cost = Cost(p, r.Usage)
 	return r, nil
