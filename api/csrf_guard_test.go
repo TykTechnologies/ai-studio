@@ -432,3 +432,38 @@ func TestIsSAMLACSPath(t *testing.T) {
 		assert.Equal(t, want, isSAMLACSPath(path), path)
 	}
 }
+
+// A coding agent posts to its sign-in URL with no cookie and no CSRF token
+// (Claude Code's gateway login, seen as a 403 from a real Studio). Only the
+// three endpoints that read no session are exempt.
+func TestCSRFGuard_SignInOAuthEndpointsAreExempt(t *testing.T) {
+	r, _ := newCSRFTestRouter(t)
+	r.POST("/x/*path", func(c *gin.Context) { c.Status(http.StatusOK) })
+	_, cookies := csrfTokenDance(t, r)
+
+	for path, want := range map[string]int{
+		"/x/claude-code/oauth/device_authorization": http.StatusOK,
+		"/x/claude-code/oauth/token":                http.StatusOK,
+		"/x/claude-code/oauth/revoke":               http.StatusOK,
+		"/x/codex/oauth/token":                      http.StatusOK,
+		"/x/claude-code/oauth/authorize":            http.StatusForbidden,
+		"/x/claude-code/oauth/token/more":           http.StatusForbidden,
+		"/x/claude-code/managed/settings":           http.StatusForbidden,
+		"/x/claude-code/more/oauth/token":           http.StatusForbidden,
+		"/x//oauth/token":                           http.StatusForbidden,
+		"/x/oauth/token":                            http.StatusForbidden,
+	} {
+		for _, withCookies := range []bool{false, true} {
+			w := httptest.NewRecorder()
+			req := httptest.NewRequest("POST", path, strings.NewReader("grant_type=refresh_token"))
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			if withCookies {
+				for _, c := range cookies {
+					req.AddCookie(c)
+				}
+			}
+			r.ServeHTTP(w, req)
+			assert.Equal(t, want, w.Code, "%s, cookies %t", path, withCookies)
+		}
+	}
+}

@@ -13,6 +13,7 @@ import (
 
 	appconfig "github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/logger"
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services/tykmcp"
 )
 
@@ -84,6 +85,12 @@ func csrfGuard(csrfMiddleware func(http.Handler) http.Handler) gin.HandlerFunc {
 		// ingest endpoint authenticates by bearer token only (never a
 		// cookie), so a request without one must get its 401, not a CSRF 403.
 		if strings.HasPrefix(c.Request.URL.Path, "/oauth/") || c.Request.URL.Path == tykmcp.IngestPath {
+			c.Next()
+			return
+		}
+
+		// The same endpoints of a coding agent's sign-in client.
+		if isSignInOAuthPath(c.Request.URL.Path) {
 			c.Next()
 			return
 		}
@@ -187,4 +194,24 @@ func csrfKey(secret string) ([]byte, error) {
 		return nil, fmt.Errorf("generate CSRF key: %w", err)
 	}
 	return key, nil
+}
+
+// isSignInOAuthPath reports whether p is an endpoint a coding agent posts to
+// under its sign-in URL: /x/{agent-type}/oauth/{device_authorization, token,
+// revoke}. An agent has no session and no CSRF token, and none of the three
+// reads the session cookie. Any other path there keeps the check.
+func isSignInOAuthPath(p string) bool {
+	rest, ok := strings.CutPrefix(p, models.SignInPathPrefix+"/")
+	if !ok {
+		return false
+	}
+	agentType, endpoint, _ := strings.Cut(rest, "/")
+	if agentType == "" {
+		return false
+	}
+	switch endpoint {
+	case "oauth/device_authorization", "oauth/token", "oauth/revoke":
+		return true
+	}
+	return false
 }
