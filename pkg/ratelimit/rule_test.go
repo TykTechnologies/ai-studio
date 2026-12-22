@@ -25,7 +25,7 @@ func TestDimensionKey_SingleDimension(t *testing.T) {
 // The single-dimension fast path builds the same key, byte for byte, as the
 // general path, so counters do not move between the two.
 func TestDimensionKey_FastPathMatchesTheGeneralPath(t *testing.T) {
-	full := Request{AppID: 42, UserID: 7, APIKeyID: "key-1", LLMSlug: "openai", Model: "gpt-4o"}
+	full := Request{AppID: 42, UserID: 7, APIKeyID: "key-1", LLMSlug: "openai", Model: "gpt-4o", IdentityUserID: 9, AgentType: "claude_code"}
 	for dim := range ValidDimensions {
 		for _, req := range []Request{full, {Authorization: "Bearer x"}, {}} {
 			fast, fastOK := dimensionKey(Rule{Dimensions: []string{dim}}, req)
@@ -63,6 +63,8 @@ func TestDimensionKey_MissingDimensionSkipsTheRule(t *testing.T) {
 		{"llm_slug", []string{DimLLMSlug}, Request{Model: "gpt-4o"}},
 		{"model", []string{DimModel}, Request{LLMSlug: "openai"}},
 		{"api_key", []string{DimAPIKey}, Request{}},
+		{"identity_user_id", []string{DimIdentityUserID}, Request{UserID: 7}},
+		{"agent_type", []string{DimAgentType}, Request{AppID: 42}},
 		{"partial", []string{DimAppID, DimUserID}, Request{AppID: 42}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -149,6 +151,10 @@ func TestMatches(t *testing.T) {
 		{"multi all hit", map[string]string{DimAppID: "10", DimModel: "gpt-4o"}, Request{AppID: 10, Model: "gpt-4o"}, true},
 		{"multi one miss", map[string]string{DimAppID: "10", DimModel: "gpt-4o"}, Request{AppID: 99, Model: "gpt-4o"}, false},
 		{"user", map[string]string{DimUserID: "3"}, Request{UserID: 3}, true},
+		{"signed-in user", map[string]string{DimIdentityUserID: "3"}, Request{IdentityUserID: 3}, true},
+		{"signed-in user is not the App owner", map[string]string{DimIdentityUserID: "3"}, Request{UserID: 3}, false},
+		{"agent type", map[string]string{DimAgentType: "codex"}, Request{AgentType: "codex"}, true},
+		{"no agent type", map[string]string{DimAgentType: "codex"}, Request{}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

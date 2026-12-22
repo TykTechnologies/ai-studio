@@ -19,6 +19,8 @@ export const ACTIONS = [
 export const DIMENSIONS = [
   { value: "app_id", label: "App" },
   { value: "user_id", label: "User (App owner)" },
+  { value: "identity_user_id", label: "Signed-in user" },
+  { value: "agent_type", label: "Agent type" },
   { value: "api_key", label: "API key" },
   { value: "global", label: "Global (one counter)" },
   { value: "llm_slug", label: "LLM" },
@@ -27,6 +29,31 @@ export const DIMENSIONS = [
 
 // Match conditions: every dimension but global.
 export const MATCH_KEYS = DIMENSIONS.filter((d) => d.value !== "global");
+
+// Dimensions read from the caller's verified identity. A Microgateway that
+// predates them skips a rule that uses one.
+const IDENTITY_DIMENSIONS = ["identity_user_id", "agent_type"];
+
+/** Whether an API-shaped rule counts or matches by the caller's identity. */
+export const usesIdentity = (rule) =>
+  [...(rule.dimensions || []), ...Object.keys(rule.match || {})].some((d) => IDENTITY_DIMENSIONS.includes(d));
+
+/** What a rule by the caller's identity does not cover, one line per dimension used. */
+export const identityNotes = (rule) => {
+  const used = [...rule.dimensions, ...rule.match.map((m) => m.key)];
+  const notes = [];
+  if (used.includes("identity_user_id")) {
+    notes.push(
+      "Signed-in user: applies only to requests made for a verified Studio user (a sign-in token, a personal key, or a token that resolves to a user). Requests with an App key are not limited by this rule.",
+    );
+  }
+  if (used.includes("agent_type")) {
+    notes.push(
+      "Agent type: applies only where the agent type is verified, by a registered agent or a sign-in token. Requests with the key of an App that is not an agent, and agent types a client only declares in a header, are not limited by this rule.",
+    );
+  }
+  return notes;
+};
 
 export const DEFAULT_WINDOW_SECONDS = 60;
 export const MIN_WINDOW_SECONDS = 10;
