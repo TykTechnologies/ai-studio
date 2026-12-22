@@ -59,3 +59,34 @@ func TestTokenCommandRefuses(t *testing.T) {
 		assert.Error(t, err, slug)
 	}
 }
+
+func TestSignInURL(t *testing.T) {
+	const good = "https://studio.example.com/x/claude-code"
+	for given, want := range map[string]string{
+		good: good, good + "/": good,
+		"https://example.com:8443/ai/st_~1/x/claude-code": "https://example.com:8443/ai/st_~1/x/claude-code",
+		"http://localhost:8080/x/claude-code":             "http://localhost:8080/x/claude-code",
+		"https://[fd00::1]/x/claude-code":                 "https://[fd00::1]/x/claude-code",
+	} {
+		u, err := emit.SignInURL(emit.Input{AgentType: "claude_code", AgentSlug: "claude-code", SignInURL: given})
+		require.NoError(t, err, given)
+		assert.Equal(t, want, u.String())
+	}
+	for _, bad := range []string{
+		"", "studio", "/x/claude-code", "ftp://a.com/x/claude-code", "http://a.com/x/claude-code", "https://u:p@a.com/x/claude-code",
+		"https:///x/claude-code", "https://:443/x/claude-code", // no host
+		good + "?a=b", good + "?", good + "/?", good + "#a", good + "#",
+		"https://a.com", "https://a.com/claude-code", "https://a.com/y/claude-code", "https://a.com/ax/claude-code", "https://a.com/x/a/claude-code", // another route
+		"https://a.com/x/codex", "https://a.com/x/claude_code", "https://a.com/xclaude-code", "https://a.com/X/claude-code",
+		"https://a.com/x/../claude-code", "https://a.com/../x/claude-code", "https://a.com/a/./x/claude-code", "https://a.com//x/claude-code", "https://a.com/x//claude-code",
+		"https://a.com/x%2Fclaude-code", "https://a.com/a%2fb/x/claude-code", "https://a.com/%2e%2e/x/claude-code", "https://a.com/x/claude%2Dcode", "https://a.com/a b/x/claude-code",
+	} {
+		_, err := emit.SignInURL(emit.Input{AgentType: "claude_code", AgentSlug: "claude-code", SignInURL: bad})
+		require.Error(t, err, "%q", bad)
+		assert.NotContains(t, err.Error(), "u:p", "a password must not get into an error")
+	}
+	for _, slug := range []string{"", "codex", "claude_code"} {
+		_, err := emit.SignInURL(emit.Input{AgentType: "claude_code", AgentSlug: slug, SignInURL: "https://a.com/x/" + slug})
+		assert.Error(t, err, slug)
+	}
+}

@@ -8,7 +8,7 @@
     "message": "Lock the hooks section too."
   },
   {
-    "code": "partial",
+    "code": "not_written",
     "field": "gateway.base_urls.anthropic",
     "message": "After the gateway login, Claude Code sends model requests to the sign-in URL https://studio.corp.internal/x/claude-code, not to this one."
   }

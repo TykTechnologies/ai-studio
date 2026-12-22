@@ -97,7 +97,7 @@ type Input struct {
 	// token helper signs in there.
 	StudioURL string `json:"studio_url,omitempty"`
 	// SignInURL is the base URL of Studio's sign-in for this agent type, for
-	// agents that sign in to the gateway themselves. It ends in AgentSlug.
+	// agents that sign in to the gateway themselves. SignInURL checks it.
 	SignInURL string `json:"sign_in_url,omitempty"`
 	// SignInAddrs are the addresses the host of SignInURL has for the
 	// developers, if known.

@@ -3,7 +3,6 @@ package claudecode
 import (
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
@@ -122,6 +121,7 @@ func (c *compiler) permissions() {
 		set = true
 		field := emit.Field("permissions." + l.name)
 		var rules []string
+		seen := map[string]bool{}
 		for _, raw := range l.rules {
 			// agentpolicy.Parse has checked the rule.
 			r, err := permission.Parse(raw)
@@ -134,7 +134,8 @@ func (c *compiler) permissions() {
 				c.out.Partial(field, fmt.Sprintf("%s: %s", raw, problem))
 			}
 			for _, t := range translated {
-				if !slices.Contains(rules, t) {
+				if !seen[t] {
+					seen[t] = true
 					rules = append(rules, t)
 				}
 			}

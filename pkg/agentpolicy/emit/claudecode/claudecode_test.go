@@ -3,6 +3,8 @@ package claudecode
 import (
 	"encoding/json"
 	"net/netip"
+	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +16,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/emittest"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/vendorschema"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 )
 
@@ -177,10 +180,15 @@ func TestSignInURL(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"", "studio", "http://studio.corp/x/claude-code", "https://u:p@studio.corp/x/claude-code", "https://studio.corp/x/claude-code?a=b",
-		"https://studio.corp", "https://studio.corp/x/codex", "https://studio.corp/x/claude_code", "https://studio.corp/xclaude-code"} {
+		"https://studio.corp", "https://studio.corp/x/codex", "https://studio.corp/x/claude_code", "https://studio.corp/xclaude-code",
+		"https://studio.corp/claude-code", "https://studio.corp/y/claude-code", "https://studio.corp/ax/claude-code", "https://studio.corp/x/a/claude-code"} {
 		_, err := compile(t, emit.Machine, login, at(bad))
 		assert.ErrorContains(t, err, "sign-in URL", bad)
 	}
+	assert.Equal(t, "https://studio.corp/ai/x/claude-code",
+		mustCompile(t, emit.Machine, login, at("https://studio.corp/ai/x/claude-code/", "10.0.0.1")).files[ManagedFile]["forceLoginGatewayUrl"], "behind a base path")
+	_, err := compile(t, emit.Machine, login, func(in *emit.Input) { in.SignInURL, in.AgentSlug = "https://studio.corp/x/codex", "codex" })
+	assert.ErrorContains(t, err, "agent type", "another agent's slug")
 	for _, private := range []func(*emit.Input){
 		at("https://10.0.0.1/x/claude-code"), at("http://localhost:8080/x/claude-code"), at("http://127.0.0.1:8080/x/claude-code"), at("https://[fd00::1]/x/claude-code"),
 		at("https://s.ts.net/x/claude-code", "100.100.1.1", "fd7a:115c:a1e0::1"), at("https://s/x/claude-code", "::ffff:10.0.0.1"),
@@ -297,7 +305,9 @@ func TestEmptyLockedSections(t *testing.T) {
 		"allowManagedPermissionRulesOnly": true,
 		"permissions":                     map[string]any{"disableBypassPermissionsMode": "disable"},
 	}, r.files[ManagedFile])
-	assert.Len(t, mustCompile(t, emit.User, sections).warnings, 4, "nothing can be locked there")
+	cannot := []emit.WarningCode{emit.WarnUnsupported}
+	assert.Equal(t, map[emit.Field][]emit.WarningCode{"permissions": cannot, "mcp": cannot, "models": cannot, "headers": cannot},
+		mustCompile(t, emit.User, sections).warnings)
 }
 
 // Nothing in the user's own file claims to lock, or is a setting the client
@@ -323,6 +333,76 @@ func TestUserDelivery(t *testing.T) {
 	}
 }
 
+// managedOnly matches how the vendor's schema says that a setting does
+// nothing in the user's own file.
+var managedOnly = regexp.MustCompile(`(?i)\((admin/|windows )?managed settings?\b|(only honored|honored only) (from|at) (the )?(managed|mdm)\b`)
+
+// Nothing the vendor's schema calls a managed setting is in the user's file,
+// whatever the policy sets.
+func TestUserFileHasNoManagedSettings(t *testing.T) {
+	type schema struct {
+		Description string
+		Properties  map[string]json.RawMessage
+	}
+	var only []string
+	var walk func(prefix string, raw json.RawMessage)
+	walk = func(prefix string, raw json.RawMessage) {
+		var s schema
+		if json.Unmarshal(raw, &s) != nil {
+			return // true or false
+		}
+		if prefix != "" && managedOnly.MatchString(s.Description) {
+			only = append(only, prefix)
+			return
+		}
+		for name, p := range s.Properties {
+			walk(strings.TrimPrefix(prefix+"."+name, "."), p)
+		}
+	}
+	raw, err := os.ReadFile("../../vendorschema/claude-code/schema.json")
+	require.NoError(t, err)
+	walk("", raw)
+	require.Contains(t, only, "requiredMinimumVersion")
+	require.Contains(t, only, "sandbox.network.allowManagedDomainsOnly")
+	// The schema is older than the vendor's documentation here, which has it
+	// in user settings since 2.1.295:
+	// https://code.claude.com/docs/en/claude-apps-gateway#set-the-gateway-url-in-user-settings
+	const login = "forceLoginGatewayUrl"
+	require.Contains(t, only, login, "the schema has caught up: remove the exception")
+	for _, u := range uncovered {
+		only = append(only, u.Setting) // none of them is for the user
+	}
+
+	raw, err = os.ReadFile("testdata/claude-code-2/full-machine/policy.json")
+	require.NoError(t, err)
+	for _, mode := range []string{"gateway_login", "helper", "oauth", "static"} {
+		var policy map[string]any
+		require.NoError(t, json.Unmarshal(raw, &policy))
+		delete(policy, "schema_version")
+		policy["credential"] = map[string]any{"mode": mode}
+		for _, section := range policy {
+			section.(map[string]any)["enforcement"] = "lock"
+		}
+		sections, err := json.Marshal(policy)
+		require.NoError(t, err)
+		user := mustCompile(t, emit.User, strings.Trim(string(sections), "{}")+"}").files[UserFile]
+		for _, setting := range only {
+			if _, ok := vendorschema.Lookup(user, setting); ok && setting != login {
+				t.Errorf("%s: the user's file has %s", mode, setting)
+			}
+		}
+	}
+}
+
+// The user's own file can hold the gateway login, and the result says where
+// that works.
+func TestUserGatewayLogin(t *testing.T) {
+	r := mustCompile(t, emit.User, `"credential":{"mode":"gateway_login"}`)
+	assert.Equal(t, map[string]any{"forceLoginMethod": "gateway", "forceLoginGatewayUrl": signIn}, r.files[UserFile])
+	assert.Equal(t, map[emit.Field][]emit.WarningCode{"credential.mode": {emit.WarnRequires}}, r.warnings)
+	assert.Contains(t, r.messages, "without managed settings")
+}
+
 func TestPartialValues(t *testing.T) {
 	for _, tc := range []struct {
 		name, sections, message string
@@ -331,13 +411,15 @@ func TestPartialValues(t *testing.T) {
 	}{
 		{"alias the client ignores", `"models":{"enforcement":"lock","allow":["best","m"]}`, `"best"`, "models.allow", false},
 		{"denied prefix of an allowed model", `"models":{"enforcement":"lock","allow":["claude-opus-5-6"],"deny":["claude-opus-5"]}`, "claude-opus-5-6", "models.deny", false},
+		{"shortest denied prefix only", `"models":{"enforcement":"lock","allow":["a-b-c"],"deny":["a-b","a"]}`, `"a"`, "models.deny", false},
+		{"model URL that the login replaces", `"gateway":{"enforcement":"lock","base_urls":{"anthropic":"https://gw/x"}},"credential":{"enforcement":"lock","mode":"gateway_login"}`, "not to this one", "gateway.base_urls.anthropic", true},
 		{"names next to URLs", `"mcp":{"enforcement":"lock","allow":[{"name":"a"},{"url":"https://a"}]}`, "ignores the names", "mcp.allow", false},
 		{"names alone", `"mcp":{"enforcement":"lock","allow":[{"name":"a"}]}`, "any server", "mcp.allow", false},
 		{"dotted name", `"mcp":{"enforcement":"lock","allow":[{"name":"a.b"},{"url":"https://a"},{"command":["x"]}]}`, "no dot", "mcp.allow", false},
 		{"variable in a URL", `"mcp":{"enforcement":"lock","deny":[{"url":"https://a/${HOME}"}]}`, "expand", "mcp.deny", true},
 		{"required command", `"mcp":{"required":[{"name":"a","command":["x"]}]}`, "https URL", "mcp.required", true},
 		{"required http", `"mcp":{"required":[{"name":"a","url":"http://localhost"}]}`, "https URL", "mcp.required", true},
-		{"network without sandbox", `"sandbox":{"enforcement":"lock","mode":"off","network":{"allow":[]}}`, "sandbox is off", "sandbox.network.allow", true},
+		{"network without sandbox", `"sandbox":{"enforcement":"default","mode":"off","network":{"allow":[]}}`, "sandbox is off", "sandbox.network.allow", true},
 		{"networks without login", `"gateway":{"enforcement":"lock","base_urls":{"anthropic":"https://a"},"internal_networks":["11.0.0.0/8"]}`, "gateway login", "gateway.internal_networks", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -393,6 +475,9 @@ func TestLockedSandbox(t *testing.T) {
 	}, r.files[ManagedFile]["sandbox"])
 	assert.Equal(t, map[emit.Field][]emit.WarningCode{"sandbox.mode": {emit.WarnNotLockable, emit.WarnRequires}}, r.warnings)
 
+	r = mustCompile(t, emit.Machine, `"sandbox":{"enforcement":"lock","mode":"off"}`)
+	assert.Empty(t, r.files[ManagedFile])
+	assert.Equal(t, []emit.WarningCode{emit.WarnNotLockable}, r.warnings["sandbox.mode"])
 	r = mustCompile(t, emit.Machine, `"sandbox":{"mode":"workspace_write"}`)
 	assert.Equal(t, map[string]any{"enabled": true}, r.files[ManagedFile]["sandbox"])
 	assert.Equal(t, []emit.WarningCode{emit.WarnAlwaysLocked}, r.warnings["sandbox.mode"])
@@ -422,6 +507,10 @@ func TestTelemetry(t *testing.T) {
 		return mustCompile(t, emit.Machine, `"telemetry":{"enforcement":"lock",`+sections+`}`).files[ManagedFile]["env"]
 	}
 	assert.Equal(t, map[string]any{"CLAUDE_CODE_ENABLE_TELEMETRY": "0"}, env(`"enabled":false`))
+	r := mustCompile(t, emit.Machine, `"telemetry":{"enforcement":"lock","enabled":false,"endpoint":"https://o","log_prompts":true}`)
+	assert.Equal(t, map[string]any{"env": map[string]any{"CLAUDE_CODE_ENABLE_TELEMETRY": "0"}}, r.files[ManagedFile])
+	notWritten := []emit.WarningCode{emit.WarnNotWritten}
+	assert.Equal(t, map[emit.Field][]emit.WarningCode{"telemetry.endpoint": notWritten, "telemetry.log_prompts": notWritten}, r.warnings)
 	assert.Equal(t, "0", env(`"enabled":true,"endpoint":"https://o"`).(map[string]any)["OTEL_LOG_USER_PROMPTS"])
 	assert.Equal(t, "1", env(`"enabled":true,"endpoint":"https://o","log_prompts":true`).(map[string]any)["OTEL_LOG_USER_PROMPTS"])
 }

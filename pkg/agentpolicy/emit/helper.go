@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"path"
 	"regexp"
 	"strings"
 )
@@ -54,6 +55,38 @@ func TokenCommand(in Input) (Command, error) {
 		return nil, fmt.Errorf("Studio's base URL must not have the agent type's path (/%s)", in.AgentSlug)
 	}
 	return Command{"tyk-ai", "token", "--agent", in.AgentSlug, "--studio", studio}, nil
+}
+
+// SignInPath is the path of Studio's sign-in routes, api's signInPrefix. The
+// agent type's slug follows it.
+const SignInPath = "/x"
+
+// SignInURL returns in.SignInURL, checked and without a slash at the end.
+// It must be the route of in.AgentType under SignInPath, behind Studio's base
+// path if it has one, and use https unless it is on this machine.
+func SignInURL(in Input) (*url.URL, error) {
+	if in.SignInURL == "" {
+		return nil, errors.New("this needs Studio's sign-in URL")
+	}
+	// The rule of models.AgentTypeSlug, which is not imported because it
+	// brings the database with it.
+	if in.AgentSlug == "" || in.AgentSlug != strings.ReplaceAll(in.AgentType, "_", "-") {
+		return nil, fmt.Errorf("the sign-in URL is for the agent type %s, not %q", in.AgentType, in.AgentSlug)
+	}
+	u, err := url.Parse(strings.TrimRight(in.SignInURL, "/"))
+	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || strings.Contains(in.SignInURL, "#") {
+		return nil, errors.New("the sign-in URL must be a URL without credentials, query or fragment")
+	}
+	if u.Scheme != "https" && !(u.Scheme == "http" && Loopback(u.Hostname())) {
+		return nil, errors.New("the sign-in URL must use https")
+	}
+	if path.Clean(u.Path) != u.Path || u.EscapedPath() != u.Path {
+		return nil, errors.New("the path of the sign-in URL must have no empty, . or .. segment and no escaped character")
+	}
+	if route := SignInPath + "/" + in.AgentSlug; !strings.HasSuffix(u.Path, route) {
+		return nil, fmt.Errorf("the sign-in URL must end in the agent type's path %s", route)
+	}
+	return u, nil
 }
 
 // Loopback reports whether host, without a port, is this machine.

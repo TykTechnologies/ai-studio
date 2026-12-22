@@ -6,7 +6,6 @@
 package claudecode
 
 import (
-	"errors"
 	"fmt"
 	"net/netip"
 	"net/url"
@@ -266,7 +265,7 @@ func (c *compiler) gateway() error {
 	}
 
 	if mode == agentpolicy.CredentialGatewayLogin {
-		login, err := signInURL(c.in.SignInURL, c.in.AgentSlug)
+		login, err := emit.SignInURL(c.in)
 		if err != nil {
 			return err
 		}
@@ -280,6 +279,10 @@ func (c *compiler) gateway() error {
 				c.out.Warn(emit.WarnAlwaysLocked, credField, "The policy lets the user change this, but on a machine with these settings Claude Code offers no other sign-in.")
 			}
 		}
+		if !c.managed && field != "" {
+			// https://code.claude.com/docs/en/claude-apps-gateway#set-the-gateway-url-in-user-settings
+			c.out.Warn(emit.WarnRequires, credField, "Claude Code takes the gateway login from the user's settings only on a machine without managed settings.")
+		}
 		c.checkPrivate(login, field)
 		if g == nil {
 			return nil
@@ -289,8 +292,9 @@ func (c *compiler) gateway() error {
 			c.lockedGateway()
 		}
 		if baseURL != "" {
-			c.wrote(urlField, g.Enforcement)
-			if strings.TrimRight(baseURL, "/") != login.String() {
+			if strings.TrimRight(baseURL, "/") == login.String() {
+				c.wrote(urlField, g.Enforcement)
+			} else {
 				c.out.Partial(urlField, fmt.Sprintf("After the gateway login, Claude Code sends model requests to the sign-in URL %s, not to this one.", login))
 			}
 		}
@@ -348,27 +352,6 @@ func (c *compiler) lockedGateway() {
 	if h := c.policy.Hooks; h == nil || !c.locks(h.Section) {
 		c.out.Warn(emit.WarnRecommended, "", "Lock the hooks section too.")
 	}
-}
-
-// signInURL parses the sign-in URL. The client appends its paths to it.
-//
-// It must be the one of this agent type: Studio answers 404 below an unknown
-// one, which the client takes as "no policy" and runs unmanaged.
-func signInURL(raw, slug string) (*url.URL, error) {
-	if raw == "" {
-		return nil, errors.New("the gateway login needs Studio's sign-in URL")
-	}
-	u, err := url.Parse(strings.TrimRight(raw, "/"))
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return nil, errors.New("the sign-in URL must be a URL without credentials, query or fragment")
-	}
-	if u.Scheme != "https" && !(u.Scheme == "http" && emit.Loopback(u.Hostname())) {
-		return nil, errors.New("the sign-in URL must use https")
-	}
-	if slug == "" || !strings.HasSuffix(u.Path, "/"+slug) {
-		return nil, fmt.Errorf("the sign-in URL must end in the agent type's path /%s", slug)
-	}
-	return u, nil
 }
 
 // checkPrivate warns unless the client will find the gateway at a private
@@ -441,18 +424,29 @@ func (c *compiler) models() {
 		if deny := usable("models.deny", m.Deny); len(deny) > 0 {
 			c.main["deniedModels"] = deny
 			c.wrote("models.deny", m.Enforcement)
-			for _, d := range deny {
-				for _, a := range m.Allow {
-					if strings.HasPrefix(a, d+"-") {
-						c.out.Partial("models.deny", fmt.Sprintf("Claude Code reads %q as all its later minor versions too, which can block the allowed model %q.", d, a))
-					}
-				}
-			}
+			c.warnBlocked(m.Allow, deny)
 		}
 	}
 	if m.Default != "" {
 		c.main["model"] = m.Default
 		c.wrote("models.default", m.Enforcement)
+	}
+}
+
+// warnBlocked warns about each allowed model of which a denied one is the
+// start. It looks up the starts of a name, because both lists can be long.
+func (c *compiler) warnBlocked(allow, deny []string) {
+	denied := map[string]bool{}
+	for _, d := range deny {
+		denied[d] = true
+	}
+	for _, a := range allow {
+		for i, r := range a {
+			if r == '-' && denied[a[:i]] {
+				c.out.Partial("models.deny", fmt.Sprintf("Claude Code reads %q as all its later minor versions too, which can block the allowed model %q.", a[:i], a))
+				break
+			}
+		}
 	}
 }
 
@@ -511,14 +505,15 @@ func (c *compiler) telemetry() {
 		return
 	}
 	c.wrote("telemetry.enabled", t.Enforcement)
-	if t.Endpoint != "" {
-		c.wrote("telemetry.endpoint", t.Enforcement)
-	}
-	if t.LogPrompts {
-		c.wrote("telemetry.log_prompts", t.Enforcement)
-	}
 	if !t.Enabled {
 		c.machine.env("CLAUDE_CODE_ENABLE_TELEMETRY", "0")
+		const off = "It is left out, because the policy turns telemetry off."
+		if t.Endpoint != "" {
+			c.out.Partial("telemetry.endpoint", off)
+		}
+		if t.LogPrompts {
+			c.out.Partial("telemetry.log_prompts", off)
+		}
 		return
 	}
 	c.machine.env("CLAUDE_CODE_ENABLE_TELEMETRY", "1")
@@ -527,12 +522,14 @@ func (c *compiler) telemetry() {
 	c.machine.env("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
 	if t.Endpoint != "" {
 		c.machine.env("OTEL_EXPORTER_OTLP_ENDPOINT", t.Endpoint)
+		c.wrote("telemetry.endpoint", t.Enforcement)
 	} else {
 		c.out.Warn(emit.WarnRequires, "telemetry.enabled", "The policy names no endpoint, so the data goes where the user's environment says.")
 	}
 	prompts := "0"
 	if t.LogPrompts {
 		prompts = "1"
+		c.wrote("telemetry.log_prompts", t.Enforcement)
 	}
 	c.machine.env("OTEL_LOG_USER_PROMPTS", prompts)
 }
@@ -568,8 +565,10 @@ func (c *compiler) sandbox() {
 		if s.Mode == agentpolicy.SandboxReadOnly {
 			c.out.Partial(mode, "Claude Code has no read-only sandbox: commands may still write to the workspace.")
 		}
+	} else if c.locks(s.Section) {
+		// Nothing is written: off is Claude Code's default.
+		c.out.Warn(emit.WarnNotLockable, mode, "The policy locks this, but the user can still turn the sandbox on.")
 	}
-	// Off is Claude Code's default, and the user may choose a stricter mode.
 
 	n := s.Network
 	if n == nil {
