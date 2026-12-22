@@ -203,7 +203,8 @@ func (s *Service) memberAppsChanged(tx *gorm.DB, apps []models.App, actorID uint
 
 // syncMemberAppTool brings the member Apps of the projects holding a tool in
 // line with its access methods, after a change to them: a tool that became
-// chat only leaves the Apps, and one that got REST or MCP access joins them.
+// chat only leaves the Apps, and one that got REST or MCP access joins them if
+// the project's set still passes ValidateProjectAssets, as for a new member.
 // It changes only Apps that are out of line, so it may be called after any
 // tool update. Removed members' Apps are brought up to date by a rejoin.
 func (s *Service) syncMemberAppTool(ctx context.Context, toolID, actorID uint) error {
@@ -217,16 +218,65 @@ func (s *Service) syncMemberAppTool(ctx context.Context, toolID, actorID uint) e
 	}
 	var errs []error
 	for _, pid := range projectIDs {
-		if err := s.syncProjectTool(db, pid, toolID, assetID, actorID); err != nil {
+		if err := s.syncProjectTool(ctx, pid, toolID, assetID, actorID); err != nil {
 			errs = append(errs, fmt.Errorf("project %d: %w", pid, err))
 		}
 	}
 	return errors.Join(errs...)
 }
 
-func (s *Service) syncProjectTool(db *gorm.DB, projectID, toolID uint, assetID string, actorID uint) error {
+// memberAppsOutOfLine lists the project's live member Apps that hold a tool no
+// App can hold, or lack one they should have, by the tool's stored access.
+func memberAppsOutOfLine(tx *gorm.DB, projectID, toolID uint) (apps []models.App, grant bool, err error) {
+	var tool models.Tool
+	if err := tx.Select("id", "tool_type", "rest_access_disabled", "mcp_access_disabled").First(&tool, toolID).Error; err != nil {
+		return nil, false, err
+	}
+	grant = tool.AppGrantable()
+	has := "EXISTS (SELECT 1 FROM app_tools WHERE app_tools.app_id = apps.id AND app_tools.tool_id = ?)"
+	if grant {
+		has = "NOT " + has
+	}
+	err = tx.Select("id", "user_id", "guardrail_capability").
+		Where("managed_by_project = ? AND id IN (?)", true,
+			tx.Model(&models.ProjectMember{}).Select("app_id").
+				Where("project_id = ? AND status <> ? AND app_id IS NOT NULL", projectID, models.ProjectMemberRemoved)).
+		Where(has, toolID).Order("id").Find(&apps).Error
+	return apps, grant, err
+}
+
+// validateStoredProjectAssets runs ValidateProjectAssets on the set a project
+// has now.
+func (s *Service) validateStoredProjectAssets(ctx context.Context, projectID uint) error {
+	var p models.Project
+	if err := s.DB.WithContext(ctx).Select("id", "workspace_id").First(&p, projectID).Error; err != nil {
+		return err
+	}
+	sets, err := projects.ReadAssets(s.DB.WithContext(ctx), []uint{projectID})
+	if err != nil {
+		return err
+	}
+	return s.ValidateProjectAssets(ctx, p.WorkspaceID, sets[projectID])
+}
+
+func (s *Service) syncProjectTool(ctx context.Context, projectID, toolID uint, assetID string, actorID uint) error {
+	db := s.DB.WithContext(ctx)
+	apps, grant, err := memberAppsOutOfLine(db, projectID, toolID)
+	if err != nil || len(apps) == 0 {
+		return err
+	}
+	// The tool may have changed in other ways too (a higher privacy score):
+	// existing members get what a new member would. Before the transaction, as
+	// an asset change does it: the check may ask a plugin.
+	mayGrant := false
+	if grant {
+		if err := s.validateStoredProjectAssets(ctx, projectID); err != nil {
+			return fmt.Errorf("its member Apps do not get the tool: %w", err)
+		}
+		mayGrant = true
+	}
 	after := func() {}
-	err := db.Transaction(func(tx *gorm.DB) error {
+	err = db.Transaction(func(tx *gorm.DB) error {
 		// The lock an asset change takes: the tool may leave the project
 		// meanwhile, and its access is read under the lock.
 		q := tx.Select("id")
@@ -245,21 +295,13 @@ func (s *Service) syncProjectTool(db *gorm.DB, projectID, toolID uint, assetID s
 			projectID, models.ProjectAssetTool, assetID).Count(&held).Error; err != nil || held == 0 {
 			return err
 		}
-		var tool models.Tool
-		if err := tx.Select("id", "tool_type", "rest_access_disabled", "mcp_access_disabled").First(&tool, toolID).Error; err != nil {
+		apps, grant, err := memberAppsOutOfLine(tx, projectID, toolID)
+		if err != nil || len(apps) == 0 {
 			return err
 		}
-		has := "EXISTS (SELECT 1 FROM app_tools WHERE app_tools.app_id = apps.id AND app_tools.tool_id = ?)"
-		if tool.AppGrantable() {
-			has = "NOT " + has
-		}
-		var apps []models.App
-		if err := tx.Select("id", "user_id", "guardrail_capability").
-			Where("managed_by_project = ? AND id IN (?)", true,
-				tx.Model(&models.ProjectMember{}).Select("app_id").
-					Where("project_id = ? AND status <> ? AND app_id IS NOT NULL", projectID, models.ProjectMemberRemoved)).
-			Where(has, toolID).Order("id").Find(&apps).Error; err != nil || len(apps) == 0 {
-			return err
+		if grant && !mayGrant {
+			// Turned on since the check: that update's own call follows.
+			return nil
 		}
 		ids := make([]uint, 0, len(apps))
 		rows := make([]map[string]interface{}, 0, len(apps))
@@ -267,8 +309,7 @@ func (s *Service) syncProjectTool(db *gorm.DB, projectID, toolID uint, assetID s
 			ids = append(ids, a.ID)
 			rows = append(rows, map[string]interface{}{"app_id": a.ID, "tool_id": toolID})
 		}
-		var err error
-		if tool.AppGrantable() {
+		if grant {
 			err = tx.Table("app_tools").Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(rows, 200).Error
 		} else {
 			err = tx.Exec("DELETE FROM app_tools WHERE tool_id = ? AND app_id IN ?", toolID, ids).Error
@@ -288,7 +329,9 @@ func (s *Service) syncProjectTool(db *gorm.DB, projectID, toolID uint, assetID s
 
 // ToolUpdated follows a stored tool update into the member Apps. The update
 // stands if it fails: a gateway refuses a chat-only tool whatever the App
-// lists, and the next tool update or member sync tries again.
+// lists, and the next tool update or member sync tries again. A member that
+// joins while the tool changes may get the App of the access read before it:
+// the next update or sync brings it in line as well.
 func (s *Service) ToolUpdated(ctx context.Context, toolID, actorID uint) {
 	if err := s.syncMemberAppTool(context.WithoutCancel(ctx), toolID, actorID); err != nil {
 		logger.Warn(fmt.Sprintf("projects: member Apps do not follow the access change of tool %d: %v", toolID, err))

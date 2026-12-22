@@ -149,3 +149,72 @@ func memberAppsFollowAToolsAccess(t *testing.T, svc *Service) {
 	}
 	assert.EqualValues(t, 3, moved())
 }
+
+// chatOnlyMember is a project with an LLM (privacy score 10) and a chat-only
+// tool (5), whose one member App holds the LLM.
+func chatOnlyMember(t *testing.T, svc *Service) (appID uint, tool *models.Tool) {
+	t.Helper()
+	p, appIDs, llm, tool := fanOutOn(t, svc, 1)
+	for _, a := range []projects.Asset{assetOf(models.ProjectAssetLLM, llm.ID), assetOf(models.ProjectAssetTool, tool.ID)} {
+		require.NoError(t, svc.DB.Create(&models.ProjectAsset{ProjectID: p.ID, AssetType: a.Type, AssetID: a.ID}).Error)
+	}
+	require.NoError(t, svc.DB.Create(&models.ProjectMember{ProjectID: p.ID, Kind: models.ProjectMemberKindAgent,
+		Status: models.ProjectMemberActive, AppID: &appIDs[0], JoinedAt: time.Now()}).Error)
+	setToolAccess(t, svc, tool.ID, false)
+	svc.ToolUpdated(context.Background(), tool.ID, 0)
+	require.Empty(t, memberTools(t, svc, appIDs[0]))
+	return appIDs[0], tool
+}
+
+// An update that turns access on and raises the privacy score above the
+// provider's grants existing members nothing, as a new member is refused
+// (znqr.334).
+func TestToolAccessOnIsCheckedForExistingMembers(t *testing.T) {
+	svc, _ := setupAppTest(t)
+	toolAccessOnIsChecked(t, svc)
+}
+
+func TestToolAccessOnIsCheckedForExistingMembers_Postgres(t *testing.T) {
+	toolAccessOnIsChecked(t, setupPostgresServiceTest(t))
+}
+
+func toolAccessOnIsChecked(t *testing.T, svc *Service) {
+	appID, tool := chatOnlyMember(t, svc)
+	save := func(rest bool, score int) {
+		setToolAccess(t, svc, tool.ID, rest)
+		stored, err := svc.GetToolByID(tool.ID)
+		require.NoError(t, err)
+		_, err = svc.UpdateTool(tool.ID, stored.Name, stored.Description, stored.ToolType, stored.OASSpec, score, stored.AuthSchemaName, stored.AuthKey)
+		require.NoError(t, err)
+	}
+	save(true, 90)
+	assert.Empty(t, memberTools(t, svc, appID))
+	assert.ErrorIs(t, svc.syncMemberAppTool(context.Background(), tool.ID, 0), projects.ErrValidation, "logged with the reason")
+
+	save(true, 5)
+	assert.Equal(t, []uint{tool.ID}, memberTools(t, svc, appID), "granted once the set passes")
+
+	save(false, 90)
+	assert.Empty(t, memberTools(t, svc, appID), "a removal needs no check")
+}
+
+// A tool applied by external id reaches the member Apps as an update does.
+func TestMemberAppsFollowAnAppliedToolsAccess(t *testing.T) {
+	svc, _ := setupAppTest(t)
+	appID, tool := chatOnlyMember(t, svc)
+	extID := "tools/member-apps"
+	require.NoError(t, svc.DB.Model(&models.Tool{}).Where("id = ?", tool.ID).UpdateColumn("external_id", extID).Error)
+	apply := func(rest bool) {
+		d, err := svc.GetToolByID(tool.ID)
+		require.NoError(t, err)
+		d.ID = 0
+		d.RESTAccessDisabled, d.MCPAccessDisabled = !rest, true
+		res, err := Apply(context.Background(), svc.DB, svc.ToolApplyAdapter(), extID, d, ApplyOptions[models.Tool]{ManagedBy: "tyk-operator"})
+		require.NoError(t, err)
+		require.Equal(t, tool.ID, res.Object.ID)
+	}
+	apply(true)
+	assert.Equal(t, []uint{tool.ID}, memberTools(t, svc, appID))
+	apply(false)
+	assert.Empty(t, memberTools(t, svc, appID))
+}

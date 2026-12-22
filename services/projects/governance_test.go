@@ -181,13 +181,21 @@ func TestReadAccess(t *testing.T) {
 	require.NoError(t, db.Create(&p).Error)
 	require.NoError(t, db.Create(&models.ProjectAsset{ProjectID: p.ID, AssetType: models.ProjectAssetLLM, AssetID: "1"}).Error)
 	require.NoError(t, db.Create(&models.ProjectAsset{ProjectID: p.ID, AssetType: models.ProjectAssetMCPServer, AssetID: "9"}).Error)
+	chatOnly := models.Tool{Name: "Generative UI", ToolType: models.ToolTypeREST, RESTAccessDisabled: true, MCPAccessDisabled: true}
+	require.NoError(t, db.Create(&chatOnly).Error)
+	require.NoError(t, db.Create(&models.ProjectAsset{ProjectID: p.ID, AssetType: models.ProjectAssetTool, AssetID: "1"}).Error)
 	for i, st := range []string{models.ProjectMemberActive, models.ProjectMemberActive, models.ProjectMemberSuspended} {
 		require.NoError(t, db.Create(&models.ProjectMember{ProjectID: p.ID, UserID: uint(i + 1), Status: st}).Error)
 	}
 	rows, err := projects.ReadAccess(db, p.ID)
 	require.NoError(t, err)
-	require.Len(t, rows, 2)
+	require.Len(t, rows, 3)
 	for _, r := range rows {
+		if r.Type == models.ProjectAssetTool {
+			assert.Equal(t, projects.AssetLeftOutChatOnly, r.LeftOut)
+			assert.Zero(t, r.Members, "no member App holds a chat-only tool")
+			continue
+		}
 		assert.Equal(t, int64(2), r.Members, "active members")
 		assert.False(t, r.Since.IsZero())
 		if r.Type == models.ProjectAssetLLM {
