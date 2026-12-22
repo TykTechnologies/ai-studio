@@ -27,6 +27,7 @@ One identity context per authenticated gateway request: the subject it is for, t
 | App secret | none | none | `app_secret` |
 | Personal key (R7) | its owner, verified | none | `api_key` |
 | Studio OAuth token (R6) | the consenting user, verified | client | `oauth_opaque` |
+| Sign-in token (R13, Microgateways only) | the user who signed in, verified | the sign-in client | `oauth_opaque` |
 | OAuth token issued for an ID-JAG (R5) | the assertion's `(iss, sub)`, verified | its `act`, and client | `oauth_opaque` |
 | Identity provider JWT (R2 to R4; Enterprise adapters) | from the issuer's adapter | from the adapter | `jwt` |
 | Auth plugin | what it returned: `verified` only if it was given a credential, else `declared` | the same | `api_key` |
@@ -66,7 +67,15 @@ Admin UI: `/admin/agent-identities`. Portal: `/portal/agents`.
 
 **Order after authentication** (`CredentialValidator.Middleware`): identity sources, project, agent resolution, identity requirements, delegation.
 
-**The embedded gateway** refuses a suspended or revoked agent, and enforces the requirements of LLMs and data sources. It has no agent registry, so it records no `agent_id` and does not apply an agent's own `min_assurance`. It does not run token authentication.
+**Sign-in tokens** (R13): an OAuth token with scope `llm` and a `SignInBinding` (agent type, project, policy pack). The binding travels in `AccessTokenConfig.sign_in`, in the snapshot and in `ValidateAccessToken`, and is stored in the edge's `access_tokens.sign_in_*` columns.
+
+- `proxy.Config.SignInTokensOnLLMRoutes`, set only by the Microgateway, serves them on `/llm/`, `/ai/`, `/anthropic/` and the unified `/v1`, including its model list. Without a binding, a token with scope `llm` is refused.
+- The App must be active, hold the LLM, belong to the token's user, match the binding's project, and not be an agent's (`oauthTokenAppRefusal`).
+- An endpoint with auth plugins refuses them (`AuthHooks.AuthPluginsAttached`); when its plugins cannot be read, the answer is 503.
+- The binding's agent type (source `token`) and policy pack (verified) are on the identity before the `post_auth` hook runs.
+- Disabling or deleting a user revokes their tokens. Edges get it as `oauth.tokens.revoked`.
+
+**The embedded gateway** refuses a suspended or revoked agent, and enforces the requirements of LLMs and data sources. It has no agent registry, so it records no `agent_id` and does not apply an agent's own `min_assurance`. It does not run token authentication, and refuses every OAuth token on LLM routes.
 
 ## Identity requirements
 

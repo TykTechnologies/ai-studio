@@ -18,6 +18,7 @@ AI Studio records who is behind every authenticated gateway request: the **agent
 | Agents as project members | No | Yes |
 | Token bindings, and tokens from your identity provider | No | Yes |
 | Narrowing an agent to its user's access | No | Yes |
+| Sign-in tokens for coding tools | No | Yes |
 | Identity requirements on LLMs and data sources | No | Yes |
 
 ## Terms
@@ -144,11 +145,30 @@ With a Model Router the user does not hold, the router picks only from the LLMs 
 
 **Preview it.** On the agent's page, choose a user under **Effective permissions**. The same data is at `GET /api/v1/apps/{id}/effective-permissions?user_id={id}` and needs `users` read as well as `apps` read. MCP servers are listed for information only: their Tyk proxy enforces its own keys.
 
-**Where it applies.** Hub-managed Microgateways, for tokens from your identity provider and for tokens AI Studio's OAuth server issued for an identity assertion (ID-JAG). App keys, personal keys and tokens a user consented to are not narrowed. AI Studio's embedded gateway does not accept tokens from your identity provider.
+**Where it applies.** Hub-managed Microgateways, for tokens from your identity provider and for tokens AI Studio's OAuth server issued for an identity assertion (ID-JAG). App keys, personal keys, sign-in tokens and tokens a user consented to are not narrowed. AI Studio's embedded gateway does not accept tokens from your identity provider.
 
 **When access changes.** Changes to a user's groups or catalogs reach connected Microgateways within a few seconds. If a user's access cannot be read, the request gets a 503. It is never let through.
 
 A token for a user that AI Studio does not know is refused with `subject_not_provisioned`. See [Token Authentication](./token-authentication.md).
+
+## Sign-in tokens from coding tools (Enterprise)
+
+A coding tool such as Claude Code or Codex can sign its user in to AI Studio and call models with the token it gets, instead of a stored key. Such a request is recorded with:
+
+- the **user** as a verified subject, and the tool's sign-in client as the client, so its assurance level is `delegated`;
+- the **agent type** the sign-in client is for, such as `claude_code`, as verified (`agent_type_source` is `token`);
+- the **policy pack** assigned to that agent type when the user signed in, if any, as verified.
+
+Hub-managed Microgateways accept the token on LLM endpoints, for the models of the App the user approved it for. That App must be active and still belong to the user, and it is never an agent. The model list (`GET /v1/models`) works too.
+
+The token is refused:
+
+- by AI Studio's embedded gateway;
+- on an endpoint that has auth plugins, which authenticate it alone;
+- on data sources, tools and MCP servers;
+- once its user is disabled or deleted, or the token is revoked.
+
+Sign-in tokens are not narrowed to the user's catalogs. The App's grants decide what they reach, as with the user's own key.
 
 ## Error codes
 
@@ -204,7 +224,7 @@ Proxy logs, chat records and tool call records store the identity of each reques
 GET /api/v1/analytics/identity-usage?start_date=2026-12-01&end_date=2026-12-31&group_by=agent_id
 ```
 
-`group_by` is `agent_id`, `user_id` or `agent_type_id`. You can filter by `agent_id`, `user_id`, `agent_type_id`, `agent_type_source` and `app_id`. A client can declare any agent type, so add `agent_type_source=registry` to count only the types set on your agents. The report needs `analytics` read.
+`group_by` is `agent_id`, `user_id` or `agent_type_id`. You can filter by `agent_id`, `user_id`, `agent_type_id`, `agent_type_source` and `app_id`. A client can declare any agent type, so filter by `agent_type_source`: `registry` counts the types set on your agents, `token` those of sign-in tokens. The report needs `analytics` read.
 
 ## Identity in traces
 
