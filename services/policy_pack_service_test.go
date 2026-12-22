@@ -74,6 +74,11 @@ func TestPolicyPackLifecycle_Postgres(t *testing.T) {
 				assert.Equal(t, v.Version, a.PackVersion)
 				assert.Equal(t, v.Checksum, a.Checksum)
 			}
+			// The rows themselves too: a list reads the version from the pack.
+			var stale int64
+			require.NoError(t, db.Model(&models.AgentPolicyAssignment{}).
+				Where("pack_version <> ? OR checksum <> ?", v.Version, v.Checksum).Count(&stale).Error)
+			assert.Zero(t, stale)
 		}
 		v2, err := s.Publish("eng", []byte(policyOpus), 7)
 		require.NoError(t, err)
@@ -241,7 +246,7 @@ func TestPolicyPackConcurrentWrites_Postgres(t *testing.T) {
 			}
 		}
 		var input *PolicyPackInputError
-		if errors.Is(err, ErrPolicyPackNotFound) || errors.Is(err, ErrPolicyPackAssigned) || errors.As(err, &input) || models.IsUniqueViolation(err) {
+		if errors.Is(err, ErrPolicyPackNotFound) || errors.Is(err, ErrPolicyPackAssigned) || errors.As(err, &input) || errors.Is(err, ErrPolicyAssignmentConflict) {
 			return nil
 		}
 		return err

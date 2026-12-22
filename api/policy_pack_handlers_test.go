@@ -60,6 +60,10 @@ func TestPolicyPackAPI(t *testing.T) {
 	body := call("POST", "/policy-packs/eng/versions", policyDoc(`{"schema_version":1,"permissions":{"deny":["nope","read:../x"]}}`), http.StatusBadRequest, nil)
 	require.NoError(t, json.Unmarshal([]byte(body), &problems))
 	assert.Len(t, problems.Errors, 2)
+	for _, path := range []string{"/policy-packs/validate", "/policy-packs/eng/versions"} {
+		// Only the last of the two passes the schema.
+		call("POST", path, policyDoc(`{"schema_version":1,"client_version":{"max":"garbage"},"client_version":{"min":"0.0.0"}}`), http.StatusBadRequest, nil)
+	}
 	call("POST", "/policy-packs/eng/versions", map[string]any{}, http.StatusBadRequest, nil)
 	call("POST", "/policy-packs/eng/versions", policyDoc(`{"schema_version":1,"x":"`+strings.Repeat("a", 3*agentpolicy.MaxSize)+`"}`), http.StatusBadRequest, nil)
 	call("POST", "/policy-packs/nope/versions", policyDoc(`{"schema_version":1}`), http.StatusNotFound, nil)

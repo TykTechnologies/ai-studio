@@ -84,7 +84,7 @@ func respondPolicyPackError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, services.ErrPolicyPackNotFound), errors.Is(err, services.ErrPolicyPackVersionNotFound), errors.Is(err, services.ErrPolicyAssignmentNotFound):
 		jsonError(c, http.StatusNotFound, "Not Found", err.Error())
-	case errors.Is(err, services.ErrPolicyPackExists), errors.Is(err, services.ErrPolicyPackAssigned):
+	case errors.Is(err, services.ErrPolicyPackExists), errors.Is(err, services.ErrPolicyPackAssigned), errors.Is(err, services.ErrPolicyAssignmentConflict):
 		jsonError(c, http.StatusConflict, "Conflict", err.Error())
 	case errors.As(err, &input):
 		jsonError(c, http.StatusBadRequest, "Bad Request", input.Msg)
@@ -356,6 +356,7 @@ func (a *API) listPolicyAssignments(c *gin.Context) {
 // @Param input body PolicyAssignmentInput true "Assignment"
 // @Success 200 {object} map[string]models.AgentPolicyAssignment
 // @Failure 400 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
 // @Router /policy-assignments [put]
 // @Security BearerAuth
 func (a *API) assignPolicyPack(c *gin.Context) {

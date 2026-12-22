@@ -97,6 +97,8 @@ func respondSignInError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, services.ErrSignInClientNotFound):
 		jsonError(c, http.StatusNotFound, "Not Found", err.Error())
+	case errors.Is(err, services.ErrPolicyAssignmentConflict):
+		jsonError(c, http.StatusConflict, "Conflict", err.Error())
 	case errors.As(err, &invalid):
 		jsonError(c, http.StatusBadRequest, "Bad Request", invalid.Msg)
 	default:
@@ -204,6 +206,7 @@ func (a *API) updateSignInClient(c *gin.Context) {
 // @Success 200 {object} map[string]SignInClientResponse
 // @Failure 400 {object} ErrorResponse
 // @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
 // @Router /sign-in-clients/{agentType}/policies [put]
 // @Security BearerAuth
 func (a *API) assignSignInPolicy(c *gin.Context) {

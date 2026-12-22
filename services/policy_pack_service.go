@@ -20,8 +20,8 @@ import (
 //
 // An assignment always follows the pack's current version, so a publish or
 // a rollback is what changes the policy of everyone it is assigned to.
-// Every write locks the pack's row first; that keeps the assignments, the
-// current version and a delete consistent.
+// Assign, Publish, Rollback and Delete lock the pack's row first; that keeps
+// the assignments, the current version and a delete consistent.
 type PolicyPackService struct {
 	db *gorm.DB
 }
@@ -36,6 +36,7 @@ var (
 	ErrPolicyPackVersionNotFound = errors.New("policy pack version not found")
 	ErrPolicyPackExists          = errors.New("a policy pack with this id already exists")
 	ErrPolicyPackAssigned        = errors.New("the policy pack is still assigned; remove its assignments first")
+	ErrPolicyAssignmentConflict  = errors.New("someone else assigned a policy pack there at the same time; try again")
 	ErrPolicyAssignmentNotFound  = errors.New("policy pack assignment not found")
 )
 
@@ -173,13 +174,13 @@ func (s *PolicyPackService) Delete(id string) error {
 	})
 }
 
-// Versions lists a pack's versions, newest first.
+// Versions lists a pack's versions, newest first, without their content.
 func (s *PolicyPackService) Versions(id string) ([]models.PolicyPackVersion, error) {
 	if _, err := s.Get(id); err != nil {
 		return nil, err
 	}
 	var out []models.PolicyPackVersion
-	return out, s.db.Where("pack_id = ?", id).Order("id DESC").Find(&out).Error
+	return out, s.db.Where("pack_id = ?", id).Omit("content").Order("id DESC").Find(&out).Error
 }
 
 // Version returns one version of a pack.
@@ -331,7 +332,11 @@ func (s *PolicyPackService) Assign(agentType string, projectID *uint, packID str
 		}
 		a.PackID, a.PackVersion, a.Checksum = packID, v.Version, v.Checksum
 		out = &a
-		return tx.Save(&a).Error
+		err = tx.Save(&a).Error
+		if models.IsUniqueViolation(err) {
+			return ErrPolicyAssignmentConflict
+		}
+		return err
 	})
 	if err != nil {
 		return nil, err

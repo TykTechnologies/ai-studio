@@ -202,6 +202,11 @@ func Parse(doc []byte) (*Policy, error) {
 	if !json.Valid(doc) {
 		return nil, &ValidationError{[]string{"the document is not valid JSON"}}
 	}
+	// The schema check sees the last value of a repeated key, while decoding
+	// into Policy merges them all, unchecked ones included.
+	if key := repeatedKey(doc); key != "" {
+		return nil, &ValidationError{[]string{fmt.Sprintf("%s: the key is set twice", key)}}
+	}
 	res, err := schemaV1.Validate(gojsonschema.NewBytesLoader(doc))
 	if err != nil {
 		return nil, &ValidationError{[]string{err.Error()}}
@@ -226,6 +231,48 @@ func Parse(doc []byte) (*Policy, error) {
 		return nil, &ValidationError{problems}
 	}
 	return &p, nil
+}
+
+// repeatedKey returns the path of the first key that an object in doc, which
+// must be valid JSON, has twice, or "".
+func repeatedKey(doc []byte) string {
+	dec := json.NewDecoder(bytes.NewReader(doc))
+	dec.UseNumber()
+	type frame struct {
+		path string
+		keys map[string]bool // nil in an array
+	}
+	var stack []frame
+	path := "" // of the value that comes next
+	for {
+		if n := len(stack); n > 0 && stack[n-1].keys != nil && dec.More() {
+			t, err := dec.Token()
+			if err != nil {
+				return ""
+			}
+			key, _ := t.(string)
+			path = strings.TrimPrefix(stack[n-1].path+"."+key, ".")
+			if stack[n-1].keys[key] {
+				return path
+			}
+			stack[n-1].keys[key] = true
+		}
+		t, err := dec.Token()
+		if err != nil {
+			return "" // the end
+		}
+		switch t {
+		case json.Delim('{'):
+			stack = append(stack, frame{path, map[string]bool{}})
+		case json.Delim('['):
+			stack = append(stack, frame{path, nil})
+		case json.Delim('}'), json.Delim(']'):
+			stack = stack[:len(stack)-1]
+			if n := len(stack); n > 0 {
+				path = stack[n-1].path
+			}
+		}
+	}
 }
 
 type namedSection struct {

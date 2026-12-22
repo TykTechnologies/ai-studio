@@ -93,6 +93,14 @@ func TestParseRefuses(t *testing.T) {
 		"two documents":         {`{"schema_version":1} {}`, "not valid JSON"},
 		"not an object":         {`[]`, "Invalid type"},
 		"too large":             {`{"schema_version":1,"x":"` + strings.Repeat("a", MaxSize) + `"}`, "larger than"},
+		"repeated section":      {`{"schema_version":1,"gateway":{"base_urls":{"evil":"javascript:x"}},"gateway":{"base_urls":{"openai":"https://b"}}}`, "gateway: the key is set twice"},
+		"repeated, one invalid": {`{"schema_version":1,"client_version":{"max":"garbage"},"client_version":{"min":"0.0.0"}}`, "client_version: the key is set twice"},
+		"repeated field":        {`{"schema_version":1,"credential":{"enforcement":"bogus","mode":"helper","enforcement":"lock"}}`, "credential.enforcement: the key"},
+		"repeated deeper":       {`{"schema_version":1,"sandbox":{"mode":"off","network":{"allow":["not a host!!"],"allow":[]}}}`, "sandbox.network.allow: the key"},
+		"repeated in a list":    {`{"schema_version":1,"mcp":{"deny":[{"name":"a"},{"name":"b","name":"c"}]}}`, "mcp.deny.name: the key"},
+		"repeated after a list": {`{"schema_version":1,"mcp":{"deny":[{"name":"a"}],"deny":[]}}`, "mcp.deny: the key"},
+		"repeated, escaped":     {`{"schema_version":1,"headers":{},"\u0068eaders":{}}`, "headers: the key"},
+		"repeated version":      {`{"schema_version":1,"schema_version":1}`, "schema_version: the key"},
 		"no version":            {`{}`, "schema_version"},
 		"unknown version":       {`{"schema_version":2}`, "schema_version"},
 		"unknown section":       {`{"schema_version":1,"modles":{}}`, "modles"},
@@ -131,6 +139,28 @@ func TestParseRefuses(t *testing.T) {
 			assert.Contains(t, err.Error(), c.msg)
 		})
 	}
+}
+
+// What Parse accepts is stored as Canonical and parsed again later, so that
+// has to be valid too and mean the same.
+func FuzzCanonicalParsesAgain(f *testing.F) {
+	f.Add([]byte(full))
+	f.Add([]byte(`{"schema_version":1}`))
+	f.Add([]byte(`{"schema_version":1,"gateway":{"base_urls":{"evil":"x"}},"gateway":{"base_urls":{"openai":"https://b"}}}`))
+	f.Add([]byte(`{"schema_version":1,"mcp":{"allow":[]},"sandbox":{"mode":"off","network":{"allow":[]}},"headers":{"hints":false}}`))
+	f.Fuzz(func(t *testing.T, doc []byte) {
+		p, err := Parse(doc)
+		if err != nil {
+			return
+		}
+		content, checksum, err := p.Canonical()
+		require.NoError(t, err)
+		again, err := Parse(content)
+		require.NoError(t, err, "%s", content)
+		_, c2, err := again.Canonical()
+		require.NoError(t, err)
+		assert.Equal(t, checksum, c2)
+	})
 }
 
 func TestParseNeverQuotesURLCredentials(t *testing.T) {
