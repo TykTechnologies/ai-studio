@@ -728,9 +728,16 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 			if agents == nil {
 				agents = services.InstalledAgents
 			}
-			if ie := agentAppRefusal(agents(), appID); ie != nil {
+			registry := agents()
+			if ie := agentAppRefusal(registry, appID); ie != nil {
 				log.Warn().Str("code", ie.Code).Uint("app_id", appID).Msg("identity refusal")
 				c.JSON(ie.Status(), gin.H{"error": ie.Code})
+				return
+			}
+			if registry.Unresolved(appID) {
+				log.Warn().Err(agentregistry.ErrUnresolved).Uint("app_id", appID).Msg("Custom endpoint: answering 503")
+				c.Header("Retry-After", "5")
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "the credential could not be checked, retry shortly"})
 				return
 			}
 			// The project rules of the other routes: a member App of an
