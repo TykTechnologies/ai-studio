@@ -191,10 +191,15 @@ func encodeJSONString(s string) string {
 // stripANSI removes terminal escape sequences: CSI (ESC [ ... final byte),
 // OSC (ESC ] ... BEL or ESC \), and two-byte escapes. A lone ESC at the end
 // is kept.
-func stripANSI(s string) string {
+func stripANSI(s string) string { return stripANSISteps(s, nil) }
+
+func stripANSISteps(s string, steps *loopSteps) string {
 	if strings.IndexByte(s, 0x1b) < 0 {
 		return s
 	}
+	// Where the last OSC terminator starts. An OSC after it has none, so
+	// only one that ends is read ahead, and the scan is linear.
+	lastEnd := max(strings.LastIndexByte(s, 0x07), strings.LastIndex(s, "\x1b\\"))
 	var b strings.Builder
 	b.Grow(len(s))
 	for i := 0; i < len(s); {
@@ -219,24 +224,22 @@ func stripANSI(s string) string {
 			b.WriteByte(c)
 			i++
 		case ']':
-			j := i + 2
-			end := -1
-			for ; j < len(s); j++ {
-				if s[j] == 0x07 {
-					end = j + 1
-					break
-				}
-				if s[j] == 0x1b && j+1 < len(s) && s[j+1] == '\\' {
-					end = j + 2
-					break
-				}
-			}
-			if end < 0 {
+			if lastEnd < i+2 {
+				// Never ends: keep it as text.
 				b.WriteByte(c)
 				i++
 				continue
 			}
-			i = end
+			j := i + 2
+			for s[j] != 0x07 && (s[j] != 0x1b || s[j+1] != '\\') {
+				j++
+			}
+			steps.add(j - i)
+			if s[j] == 0x07 {
+				i = j + 1
+			} else {
+				i = j + 2
+			}
 		default:
 			// ESC, any intermediate bytes, then a final byte: ESC c, ESC M,
 			// ESC ( B and the like.

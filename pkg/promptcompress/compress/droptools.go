@@ -136,20 +136,21 @@ func (a toolsArray) stillValid(keep []bool) bool {
 func (a toolsArray) without(keep []bool) ([]byte, bool) {
 	items := append([]json.RawMessage(nil), a.items...)
 	moved := make([]bool, len(items))
+	// The nearest kept tool before the current one; until there is one, the
+	// first kept tool, which is the nearest after it.
+	j := -1
+	for i := range items {
+		if keep[i] && !a.marker[i] {
+			j = i
+			break
+		}
+	}
 	for i := range a.items {
+		if keep[i] && !a.marker[i] {
+			j = i
+		}
 		if keep[i] || a.breakpoint[i] == nil {
 			continue
-		}
-		j := -1
-		for k := i - 1; k >= 0 && j < 0; k-- {
-			if keep[k] && !a.marker[k] {
-				j = k
-			}
-		}
-		for k := i + 1; k < len(items) && j < 0; k++ {
-			if keep[k] && !a.marker[k] {
-				j = k
-			}
 		}
 		if j < 0 || a.breakpoint[j] != nil || moved[j] {
 			continue

@@ -211,6 +211,12 @@ func maskBoundary(units []segments.Unit, lastTurn int, p *config.Policy) int {
 			maskable[u.Turn] += n
 		}
 	}
+	upTo := make([]int, lastTurn+1) // tokens of the turns up to and with each
+	sum := 0
+	for t, n := range all {
+		sum += n
+		upTo[t] = sum
+	}
 	step := max(p.MaskStepTokens, 1)
 	boundary, sinceBoundary := 0, 0
 	for t := 0; t < eligible; t++ {
@@ -224,10 +230,7 @@ func maskBoundary(units []segments.Unit, lastTurn int, p *config.Policy) int {
 		// maskRecacheRatio, or the rewrite costs more than the masking saves.
 		// Only turns up to t+mask_after_turns count, so the decision never
 		// changes as the conversation grows.
-		recache := 0
-		for k := t + 1; k <= t+p.MaskAfterTurns && k <= lastTurn; k++ {
-			recache += all[k]
-		}
+		recache := upTo[t+p.MaskAfterTurns] - upTo[t]
 		if float64(sinceBoundary) >= maskRecacheRatio*float64(recache) {
 			boundary, sinceBoundary = t+1, 0
 		}

@@ -12,10 +12,12 @@
 // (plugins/prompt-compressor in ai-studio-community-plugins, commit
 // fab5e28d1941), and config is its config package. Until the plugin uses this
 // one there are two copies: change both, so that a projection made here is
-// what the plugin does. Two things differ. The token counts in a Report come
-// from costmodel, whose estimator gives the same counts, and the plugin's
-// engine client is left out: nothing here uses the network, and a policy's
-// external engine runs only through Input.Engine.
+// what the plugin does. Three things differ, none of them in the output. The
+// token counts in a Report come from costmodel, whose estimator gives the
+// same counts. The plugin's engine client is left out: nothing here uses the
+// network, and a policy's external engine runs only through Input.Engine. And
+// six loops are one pass here (stripANSI, dropFarContext, dirNumbers,
+// maskBoundary, toolsArray.without, applyDropTools).
 //
 // The core rule (R1) is that the output is a pure function of the unit text
 // and the policy. Nothing depends on time, load or earlier requests, and
@@ -615,13 +617,16 @@ func (c *Compressor) applyDropTools(in Input, p *config.Policy, edits []segments
 	if len(drops) == 0 {
 		return edits
 	}
+	arrays, longest := make(map[string]bool, len(drops)), 0
+	for _, d := range drops {
+		arrays[d.Path] = true
+		longest = max(longest, len(d.Path))
+	}
 	kept := edits[:0:0]
 	for _, e := range edits {
 		inside := false
-		for _, d := range drops {
-			if strings.HasPrefix(e.Path, d.Path+"/") {
-				inside = true
-			}
+		for i := 1; i < len(e.Path) && i <= longest && !inside; i++ {
+			inside = e.Path[i] == '/' && arrays[e.Path[:i]]
 		}
 		if !inside {
 			kept = append(kept, e)

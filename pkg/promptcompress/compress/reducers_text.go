@@ -192,16 +192,7 @@ var gitDiffReducer = reducer{
 		var context []int // indexes of the current hunk's context lines
 		var changes []int
 		finish := func() {
-			for _, c := range context {
-				near := false
-				for _, ch := range changes {
-					if d := c - ch; d <= diffContext && d >= -diffContext {
-						near = true
-						break
-					}
-				}
-				drop[c] = drop[c] || !near
-			}
+			dropFarContext(drop, context, changes, nil)
 			context, changes = nil, nil
 		}
 		for i, l := range lines {
@@ -222,6 +213,23 @@ var gitDiffReducer = reducer{
 		finish()
 		return cutPlan{drop: drop, notes: notes, failures: -1}
 	},
+}
+
+// dropFarContext drops the context lines further than diffContext from every
+// change. Both are line indexes in rising order, so one pass over each is
+// enough.
+func dropFarContext(drop []bool, context, changes []int, steps *loopSteps) {
+	next := 0 // the first change that is not too far above the context line
+	for _, c := range context {
+		for next < len(changes) && changes[next] < c-diffContext {
+			next++
+			steps.add(1)
+		}
+		steps.add(1)
+		if next == len(changes) || changes[next] > c+diffContext {
+			drop[c] = true
+		}
+	}
 }
 
 // grep / ripgrep: at most grepPerFile matches per file stay; the rest of a
@@ -362,35 +370,42 @@ var listingReducer = reducer{
 	},
 	plan: func(lines []string) cutPlan {
 		drop := make([]bool, len(lines))
-		perDir := map[string]int{}
-		var treePath []string
+		dirs := dirNumbers{}
+		perDir := map[int]int{}
+		var treePath []treeDir // the tree entries above the current one
 		for i, l := range lines {
-			var dir string
-			depth := 0
+			var dir, depth int
 			switch {
 			case listLong.MatchString(l):
-				dir = "."
+				dir = dirs.number(0, ".")
 			case listTree.MatchString(l):
 				m := listTree.FindStringSubmatch(l)
 				depth = len([]rune(m[1]))/4 + 1
 				name := strings.TrimPrefix(l, m[0])
-				if depth > len(treePath) {
-					treePath = append(treePath, make([]string, depth-len(treePath))...)
+				treePath = treePath[:min(len(treePath), depth-1)]
+				for len(treePath) < depth-1 {
+					treePath = append(treePath, dirs.under(treePath, "")) // a level the listing skips
 				}
-				treePath = append(treePath[:depth-1], name)
-				dir = strings.Join(treePath[:depth-1], "/")
-				if listNoise.MatchString("/" + strings.Join(treePath[:depth-1], "/") + "/") {
+				noise := false
+				if depth == 1 {
+					dir = dirs.number(0, "")
+				} else {
+					dir, noise = treePath[depth-2].number, treePath[depth-2].noise
+				}
+				treePath = append(treePath, dirs.under(treePath, name))
+				if noise {
 					drop[i] = true
 					continue
 				}
 			case listFind.MatchString(l) && strings.Contains(l, "/"):
 				p := strings.TrimPrefix(l, "./")
 				depth = strings.Count(p, "/") + 1
-				dir = p[:max(strings.LastIndexByte(p, '/'), 0)]
-				if listNoise.MatchString("/" + dir + "/") {
+				path := p[:max(strings.LastIndexByte(p, '/'), 0)]
+				if listNoise.MatchString("/" + path + "/") {
 					drop[i] = true
 					continue
 				}
+				dir = dirs.number(0, path)
 			default:
 				continue
 			}
@@ -399,6 +414,50 @@ var listingReducer = reducer{
 		}
 		return planFromDrops(drop)
 	},
+}
+
+// dirNumbers numbers directories: two get the same number when their paths
+// are the same. A tree listing gives a path one name per line, so numbering
+// a name under its parent's number reads each line once, where building every
+// line's path would copy its parents' names again.
+type dirNumbers map[dirName]int
+
+type dirName struct {
+	parent int
+	name   string
+}
+
+// number is the number of path (one or more names) under the directory
+// numbered parent; 0 is above every path.
+func (d dirNumbers) number(parent int, path string) int {
+	for more := true; more; {
+		var name string
+		name, path, more = strings.Cut(path, "/")
+		key := dirName{parent, name}
+		n, ok := d[key]
+		if !ok {
+			n = len(d) + 1
+			d[key] = n
+		}
+		parent = n
+	}
+	return parent
+}
+
+// treeDir is a tree entry others can be under. noise: it is, or is under, a
+// dependency or build directory.
+type treeDir struct {
+	number int
+	noise  bool
+}
+
+// under is the entry name below the last of path.
+func (d dirNumbers) under(path []treeDir, name string) treeDir {
+	var parent treeDir
+	if len(path) > 0 {
+		parent = path[len(path)-1]
+	}
+	return treeDir{number: d.number(parent.number, name), noise: parent.noise || listNoise.MatchString("/"+name+"/")}
 }
 
 // Build logs (docker build, npm, pip, Maven / Gradle compile): the last
