@@ -13,16 +13,17 @@ jest.mock("../../../admin/utils/pubClient", () => ({
 
 const pubClient = require("../../../admin/utils/pubClient").default;
 
-const myProjects = [
-  { project: { id: 42, attributes: { name: "Apollo" } }, status: "active", role: "lead" },
-  { project: { id: 43, attributes: { name: "Zeus" } }, status: "active", role: "member" },
-  { project: { id: 44, attributes: { name: "Hermes" } }, status: "suspended", role: "lead" },
+// The register route's own rule decides these (api: Lead in force, with or
+// without a membership row): the dialog offers exactly what it is sent.
+const ledProjects = [
+  { id: 42, name: "Apollo" },
+  { id: 45, name: "Ares" },
 ];
 
-const routes = ({ issuers = [{ id: 3, name: "Entra" }], projects = myProjects } = {}) =>
+const routes = ({ issuers = [{ id: 3, name: "Entra" }], projects = ledProjects } = {}) =>
   pubClient.get.mockImplementation((url) => {
     if (url === "/common/agent-identity-issuers") return Promise.resolve({ data: { data: issuers } });
-    if (url === "/common/projects") return Promise.resolve({ data: { data: projects } });
+    if (url === "/common/agent-identity-projects") return Promise.resolve({ data: { data: projects } });
     return Promise.reject({ response: { status: 404 } });
   });
 
@@ -66,14 +67,16 @@ describe("RegisterAgentDialog", () => {
     expect(onRegistered).toHaveBeenCalled();
   });
 
-  it("offers only the projects the user leads, and an IdP client for a project's agent", async () => {
+  it("offers the projects the register route accepts, and an IdP client for a project's agent", async () => {
     routes();
     pubClient.post.mockResolvedValue({ data: { data: agent(8, { name: "apollo-bot" }), awaiting_approval: true } });
     renderDialog();
     type("Name", "apollo-bot");
     fireEvent.mouseDown(await screen.findByRole("combobox", { name: "Owner" }));
     const options = (await screen.findAllByRole("option")).map((o) => o.textContent);
-    expect(options).toEqual(["Me", "Project Apollo"]);
+    expect(options).toEqual(["Me", "Project Apollo", "Project Ares"]);
+    // Not the memberships list: a Lead without a membership row is offered.
+    expect(pubClient.get).not.toHaveBeenCalledWith("/common/projects");
     fireEvent.click(screen.getByRole("option", { name: "Project Apollo" }));
 
     // A key for a project's agent is not available yet: shown, disabled.

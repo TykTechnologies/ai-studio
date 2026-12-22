@@ -550,3 +550,88 @@ func TestMyAgents_SuspendResume(t *testing.T) {
 		assert.Equal(t, http.StatusForbidden, code, raw)
 	})
 }
+
+// The projects the register form offers are those the register route
+// accepts: a Project Lead in force, whether or not they hold a membership
+// row, and active projects only.
+func TestMyAgentProjects_TheRegisterRule(t *testing.T) {
+	f := newMyAgentsFixture(t)
+	db := f.a.service.DB
+	hermes := &models.Project{Name: "Hermes", BudgetCode: "HER-70", Status: models.ProjectStatusArchived}
+	require.NoError(t, db.Create(hermes).Error)
+	// Alice holds roles only (the spy's RolesOf); her one membership is a
+	// member of Apollo, with no row for Zeus.
+	f.spy.roles[f.alice.ID] = map[uint]string{
+		f.zeus.ID:   authz.ProjectLead,
+		f.apollo.ID: authz.ProjectCoordinator,
+		hermes.ID:   authz.ProjectLead,
+	}
+	w := apitest.PerformAuthRequest(f.a.router, "GET", "/common/agent-identity-projects", nil, f.alice.APIKey)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.JSONEq(t, fmt.Sprintf(`{"data":[{"id":%d,"name":"Zeus"}]}`, f.zeus.ID), w.Body.String())
+
+	// Each listed project registers; each one left out is refused.
+	spy := f.withPendingAgents()
+	defer func() { f.a.service.Projects = f.spy }()
+	f.a.tokenAuth = issuersOnly{db: db}
+	defer func(prev func() bool) { services.EnterpriseBindingsAvailable = prev }(services.EnterpriseBindingsAvailable)
+	services.EnterpriseBindingsAvailable = func() bool { return true }
+	iss := &models.TokenIssuer{Name: "IdP", Slug: "idp", IssuerURL: "https://idp.example.com", Enabled: true}
+	require.NoError(t, db.Create(iss).Error)
+	code, _, raw := f.register(t, f.alice, idpAgent("Zeus bot", iss.ID, "zeus-client", &f.zeus.ID))
+	assert.Equal(t, http.StatusCreated, code, raw)
+	assert.Len(t, spy.added, 1)
+	code, _, raw = f.register(t, f.alice, idpAgent("Apollo bot", iss.ID, "apollo-client", &f.apollo.ID))
+	assert.Equal(t, http.StatusForbidden, code, raw)
+
+	// Without roles: none.
+	w = apitest.PerformAuthRequest(f.a.router, "GET", "/common/agent-identity-projects", nil, f.bob.APIKey)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.JSONEq(t, `{"data":[]}`, w.Body.String())
+}
+
+// An agent waiting for an administrator says so in the list and on its
+// page; an approved, suspended or revoked one does not.
+func TestMyAgents_AwaitingApproval(t *testing.T) {
+	f := newMyAgentsFixture(t)
+	code, reg, raw := f.register(t, f.alice, keyAgent("New key agent"))
+	require.Equal(t, http.StatusCreated, code, raw)
+	assert.True(t, reg.Data.AwaitingApproval)
+
+	awaiting := func() map[uint]bool {
+		_, body, _ := f.list(t, f.alice, "")
+		out := map[uint]bool{}
+		for _, a := range body.Data {
+			out[a.ID] = a.AwaitingApproval
+		}
+		return out
+	}
+	got := awaiting()
+	assert.True(t, got[reg.Data.ID])
+	assert.False(t, got[f.aliceAgent.ID], "an approved agent")
+	_, detail, _ := f.get(t, f.alice, reg.Data.ID)
+	assert.True(t, detail.Data.AwaitingApproval)
+
+	// Suspending and resuming it leaves it awaiting approval.
+	for _, verb := range []string{"suspend", "resume"} {
+		code, body, raw := f.setStatus(t, f.alice, reg.Data.ID, verb)
+		require.Equal(t, http.StatusOK, code, raw)
+		assert.True(t, body.Data.AwaitingApproval, "after %s", verb)
+	}
+
+	// An approved agent suspended by its owner is suspended, not awaiting.
+	code, body, raw := f.setStatus(t, f.alice, f.aliceAgent.ID, "suspend")
+	require.Equal(t, http.StatusOK, code, raw)
+	assert.False(t, body.Data.AwaitingApproval)
+
+	// The administrator switches the key on: no longer awaiting.
+	require.NoError(t, f.a.service.ActivateAppCredential(reg.Data.ID))
+	assert.False(t, awaiting()[reg.Data.ID])
+
+	// A revoked agent awaits nothing.
+	gone, err := f.a.service.CreateApp("Gone", "", f.alice.ID, nil, nil, nil, nil, nil, nil,
+		services.WithAgent(services.AgentSpec{}))
+	require.NoError(t, err)
+	require.NoError(t, models.SetAgentStatus(f.a.service.DB, gone.ID, models.AgentStatusRevoked))
+	assert.False(t, awaiting()[gone.ID])
+}

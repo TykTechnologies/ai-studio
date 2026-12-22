@@ -66,8 +66,7 @@ func (a *API) registerMyAgent(c *gin.Context) {
 	// Only a project's Lead (in force) adds its agents here. A project the
 	// caller holds no role on is refused the same way, whether it exists or
 	// not.
-	if in.ProjectID != nil && *in.ProjectID != 0 &&
-		!authz.ProjectRoleSatisfies(authz.ProjectRoleOf(c, *in.ProjectID), authz.ProjectLead) {
+	if in.ProjectID != nil && *in.ProjectID != 0 && !portalAgentLeads(c, *in.ProjectID) {
 		simpleError(c, http.StatusForbidden, "Forbidden", "you can register an agent only in a project you lead")
 		return
 	}
@@ -181,6 +180,59 @@ func (a *API) listMyAgentIssuers(c *gin.Context) {
 		}
 	}
 	c.JSON(http.StatusOK, PortalAgentIssuersBody{Data: out})
+}
+
+// PortalAgentProject is a project the caller can register an agent in.
+type PortalAgentProject struct {
+	ID   uint   `json:"id"`
+	Name string `json:"name"`
+}
+
+// PortalAgentProjectsBody is the body of GET /common/agent-identity-projects.
+type PortalAgentProjectsBody struct {
+	Data []PortalAgentProject `json:"data"`
+}
+
+// @Summary Projects I can register an agent in
+// @Description The active projects where the caller is a Project Lead in force, the same rule POST /common/agent-identities applies (a Lead by role without a membership row included): id and name only. Empty without projects (Community Edition).
+// @Tags portal
+// @Produce json
+// @Success 200 {object} PortalAgentProjectsBody
+// @Failure 401 {object} ErrorResponse
+// @Failure 500 {object} ErrorResponse
+// @Router /common/agent-identity-projects [get]
+// @Security BearerAuth
+func (a *API) listMyAgentProjects(c *gin.Context) {
+	if _, ok := portalUser(c); !ok {
+		return
+	}
+	ids, err := authz.ProjectRoleIDs(c)
+	if err != nil {
+		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading your projects failed")
+		return
+	}
+	led := make([]uint, 0, len(ids))
+	for _, id := range ids {
+		// The register route's own check.
+		if portalAgentLeads(c, id) {
+			led = append(led, id)
+		}
+	}
+	out := []PortalAgentProject{}
+	if len(led) > 0 {
+		if err := a.service.DB.WithContext(c.Request.Context()).Model(&models.Project{}).Select("id", "name").
+			Where("id IN ? AND status = ?", led, models.ProjectStatusActive).Order("name, id").Scan(&out).Error; err != nil {
+			simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading your projects failed")
+			return
+		}
+	}
+	c.JSON(http.StatusOK, PortalAgentProjectsBody{Data: out})
+}
+
+// portalAgentLeads reports whether the caller may register an agent in the
+// project: a Project Lead in force (the request's project roles).
+func portalAgentLeads(c *gin.Context, projectID uint) bool {
+	return authz.ProjectRoleSatisfies(authz.ProjectRoleOf(c, projectID), authz.ProjectLead)
 }
 
 // @Summary Suspend one of my agents

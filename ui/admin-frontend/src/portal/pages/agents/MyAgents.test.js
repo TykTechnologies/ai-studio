@@ -102,6 +102,14 @@ describe("MyAgents", () => {
     await waitFor(() => expect(loads()).toBe(before + 1));
   });
 
+  it("marks an agent awaiting admin approval in the list", async () => {
+    routes([mine, agent(3, { name: "new-bot", awaiting_approval: true })]);
+    renderPage();
+    const row = await screen.findByTestId("my-agent-3");
+    expect(within(row).getByText("Awaiting admin approval")).toBeInTheDocument();
+    expect(within(screen.getByTestId("my-agent-1")).queryByText("Awaiting admin approval")).not.toBeInTheDocument();
+  });
+
   it("opens an agent", async () => {
     routes();
     renderPage();

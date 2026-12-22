@@ -15,7 +15,7 @@ import {
   TableRow,
   Typography,
 } from "@mui/material";
-import { MyAgentStatusChip } from "./MyAgents";
+import { AwaitingApprovalChip, MyAgentStatusChip } from "./MyAgents";
 import {
   BINDING_KIND_LABELS,
   errorText,
@@ -95,7 +95,6 @@ const MyAgentDetail = () => {
   }
   const agent = body.data;
   const bindings = agent.bindings || [];
-  const awaitingApproval = bindings.some((b) => b.approval_status === "pending");
 
   // Suspend or resume (znqr.70): the owner, or the project's Lead.
   const changeStatus = async (suspend) => {
@@ -116,6 +115,7 @@ const MyAgentDetail = () => {
       <Box sx={{ display: "flex", alignItems: "center", gap: 2, mb: 1 }}>
         <Typography variant="h4">{agent.name}</Typography>
         <MyAgentStatusChip status={agent.agent_status} />
+        <AwaitingApprovalChip agent={agent} />
         {!agent.can_manage && <Chip size="small" label="Read-only" />}
         {agent.can_manage && agent.agent_status === "active" && (
           <Button
@@ -151,9 +151,9 @@ const MyAgentDetail = () => {
           {agent.description}
         </Typography>
       )}
-      {awaitingApproval ? (
+      {agent.awaiting_approval ? (
         <Alert severity="info" sx={{ mb: 2 }} data-testid="my-agent-awaiting">
-          This agent awaits an administrator's approval, so its calls are refused.
+          This agent awaits an administrator's approval, so its calls are refused until it is approved.
         </Alert>
       ) : (
         !agent.key_active &&

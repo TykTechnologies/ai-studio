@@ -667,6 +667,7 @@ func (a *API) setupRoutes() error {
 	authed.POST("/agent-identities/:id/suspend", a.suspendMyAgent)
 	authed.POST("/agent-identities/:id/resume", a.resumeMyAgent)
 	authed.GET("/agent-identity-issuers", a.listMyAgentIssuers)
+	authed.GET("/agent-identity-projects", a.listMyAgentProjects)
 	authed.GET("/apps", a.getUserApps)
 	authed.GET("/apps/usage-summary", a.getUserAppsUsageSummary)
 	authed.POST("/apps", a.createUserApp)

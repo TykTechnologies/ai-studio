@@ -39,6 +39,13 @@ export const MyAgentStatusChip = ({ status }) => (
   <Chip size="small" variant="outlined" label={status || "unknown"} color={STATUS_COLORS[status] || "default"} />
 );
 
+// Shown beside the status while an administrator has not approved the
+// agent: its calls are refused until then (znqr.70).
+export const AwaitingApprovalChip = ({ agent }) =>
+  agent?.awaiting_approval ? (
+    <Chip size="small" color="info" label="Awaiting admin approval" data-testid={`my-agent-awaiting-${agent.id}`} />
+  ) : null;
+
 const Filter = ({ label, value, onChange, options }) => (
   <TextField select size="small" label={label} value={value} onChange={(e) => onChange(e.target.value)} sx={{ minWidth: 160 }}>
     <MenuItem value="">Any</MenuItem>
@@ -205,7 +212,10 @@ const MyAgents = () => {
                   <TableCell>{ownerText(a)}</TableCell>
                   <TableCell>{a.agent_type || "None"}</TableCell>
                   <TableCell>
-                    <MyAgentStatusChip status={a.agent_status} />
+                    <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
+                      <MyAgentStatusChip status={a.agent_status} />
+                      <AwaitingApprovalChip agent={a} />
+                    </Box>
                   </TableCell>
                   <TableCell>{spendText(a.usage, result.spend_tracked)}</TableCell>
                   <TableCell>{lastSeenText(a)}</TableCell>

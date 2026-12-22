@@ -2272,6 +2272,8 @@ definitions:
             type: string
           last_sync_ack:
             type: string
+          license_state:
+            type: string
           loaded_checksum:
             type: string
           loaded_version:
@@ -2280,7 +2282,6 @@ definitions:
             additionalProperties: true
             type: object
           namespace:
-            description: Always "default" in CE
             type: string
           owner_label:
             description: |-
@@ -4195,6 +4196,11 @@ definitions:
         type: string
       agent_type:
         type: string
+      awaiting_approval:
+        description: |-
+          AwaitingApproval: the agent serves nothing until an administrator
+          approves it (models.AgentsAwaitingApproval).
+        type: boolean
       bindings:
         description: Bindings are the identities that resolve to the agent (detail
           only).
@@ -4276,6 +4282,20 @@ definitions:
         type: string
       secret:
         type: string
+    type: object
+  api.PortalAgentProject:
+    properties:
+      id:
+        type: integer
+      name:
+        type: string
+    type: object
+  api.PortalAgentProjectsBody:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/api.PortalAgentProject'
+        type: array
     type: object
   api.PortalAgentRegisteredBody:
     properties:
@@ -18336,6 +18356,32 @@ paths:
       security:
       - BearerAuth: []
       summary: Identity providers for registering an agent
+      tags:
+      - portal
+  /common/agent-identity-projects:
+    get:
+      description: 'The active projects where the caller is a Project Lead in force,
+        the same rule POST /common/agent-identities applies (a Lead by role without
+        a membership row included): id and name only. Empty without projects (Community
+        Edition).'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.PortalAgentProjectsBody'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Projects I can register an agent in
       tags:
       - portal
   /common/apps:

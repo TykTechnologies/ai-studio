@@ -20,8 +20,12 @@ import {
   Typography,
 } from "@mui/material";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
-import { errorText, listMyAgentIssuers, registerMyAgent } from "../../services/myAgentsService";
-import { listMyProjects } from "../../services/projectsPortalService";
+import {
+  errorText,
+  listMyAgentIssuers,
+  listMyAgentProjects,
+  registerMyAgent,
+} from "../../services/myAgentsService";
 
 // Register an agent (znqr.70, TAS-132): an agent of the user's own, or one
 // in a project they lead, with a generated key (shown once) or an identity
@@ -61,16 +65,9 @@ const RegisterAgentDialog = ({ open, onClose, onRegistered }) => {
     listMyAgentIssuers()
       .then((list) => live && setIssuers(list))
       .catch(() => live && setIssuers([]));
-    // The projects the user leads, while their membership is active.
-    listMyProjects()
-      .then((mine) => {
-        if (!live) return;
-        setLedProjects(
-          (mine || [])
-            .filter((mp) => mp.role === "lead" && mp.status === "active")
-            .map((mp) => ({ id: mp.project.id, name: mp.project.attributes?.name || `Project ${mp.project.id}` }))
-        );
-      })
+    // The projects the register route accepts (a Project Lead in force).
+    listMyAgentProjects()
+      .then((list) => live && setLedProjects(list))
       .catch(() => live && setLedProjects([]));
     return () => {
       live = false;

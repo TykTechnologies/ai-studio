@@ -31,6 +31,9 @@ type PortalAgent struct {
 	// KeyActive is whether the agent's key is switched on (App.IsActive),
 	// apart from its status.
 	KeyActive bool `json:"key_active"`
+	// AwaitingApproval: the agent serves nothing until an administrator
+	// approves it (models.AgentsAwaitingApproval).
+	AwaitingApproval bool `json:"awaiting_approval"`
 	// OwnerType is user or project (ProjectID owns it). Mine is whether the
 	// caller owns it; a user-owned agent that is not theirs is another
 	// user's agent member of one of their projects, whose owner is not named.
@@ -177,6 +180,10 @@ func (a *API) portalAgentViews(c *gin.Context, user *models.User, apps []models.
 	if err != nil {
 		return nil, false, err
 	}
+	awaiting, err := models.AgentsAwaitingApproval(db, apps)
+	if err != nil {
+		return nil, false, err
+	}
 	// A project the caller's own agent is charged to may be one they are
 	// not in; its name is still theirs to see. Another user's agent names
 	// only the caller's own projects (projectIDs): any other project's id
@@ -202,17 +209,18 @@ func (a *API) portalAgentViews(c *gin.Context, user *models.User, apps []models.
 	for i := range apps {
 		app := &apps[i]
 		v := PortalAgent{
-			ID:           app.ID,
-			Name:         app.Name,
-			Description:  app.Description,
-			AgentType:    app.AgentType,
-			AgentStatus:  app.AgentStatus,
-			MinAssurance: app.MinAssurance,
-			KeyActive:    app.IsActive,
-			OwnerType:    app.OwnerType,
-			CreatedAt:    app.CreatedAt,
-			Mine:         app.OwnedBy(user.ID),
-			CanManage:    app.OwnedBy(user.ID),
+			ID:               app.ID,
+			Name:             app.Name,
+			Description:      app.Description,
+			AgentType:        app.AgentType,
+			AgentStatus:      app.AgentStatus,
+			MinAssurance:     app.MinAssurance,
+			KeyActive:        app.IsActive,
+			AwaitingApproval: awaiting[app.ID],
+			OwnerType:        app.OwnerType,
+			CreatedAt:        app.CreatedAt,
+			Mine:             app.OwnedBy(user.ID),
+			CanManage:        app.OwnedBy(user.ID),
 		}
 		if app.ProjectID != nil && (app.OwnedBy(user.ID) || visible[*app.ProjectID]) {
 			v.ProjectID = app.ProjectID

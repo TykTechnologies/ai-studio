@@ -162,17 +162,19 @@ describe("MyAgentDetail", () => {
       expect(await screen.findByText("the agent awaits approval")).toBeInTheDocument();
     });
 
-    it("says an agent with a pending identity awaits approval", async () => {
-      answer({
-        data: agent(2, {
-          name: "new-bot",
-          key_active: false,
-          bindings: [{ id: 9, kind: "token_client", issuer_id: 1, tenant_id: "t", value: "c", approval_status: "pending" }],
-        }),
-        spend_tracked: true,
-      });
+    it("says an agent awaiting an administrator awaits approval", async () => {
+      answer({ data: agent(2, { name: "new-bot", awaiting_approval: true }), spend_tracked: true });
       renderAt();
-      expect(await screen.findByTestId("my-agent-awaiting")).toBeInTheDocument();
+      expect(await screen.findByTestId("my-agent-awaiting")).toHaveTextContent("awaits an administrator's approval");
+      expect(screen.getByTestId("my-agent-awaiting-2")).toHaveTextContent("Awaiting admin approval");
+    });
+
+    it("says nothing of approval for an approved agent", async () => {
+      answer({ data: agent(2, { name: "old-bot", awaiting_approval: false }), spend_tracked: true });
+      renderAt();
+      await screen.findByText("old-bot");
+      expect(screen.queryByTestId("my-agent-awaiting")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("my-agent-awaiting-2")).not.toBeInTheDocument();
     });
   });
 });

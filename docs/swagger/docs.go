@@ -8584,6 +8584,43 @@ const docTemplate = `{
                 }
             }
         },
+        "/common/agent-identity-projects": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The active projects where the caller is a Project Lead in force, the same rule POST /common/agent-identities applies (a Lead by role without a membership row included): id and name only. Empty without projects (Community Edition).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "Projects I can register an agent in",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.PortalAgentProjectsBody"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/common/apps": {
             "get": {
                 "description": "Get the list of apps created by the authenticated user",
@@ -41753,6 +41790,9 @@ const docTemplate = `{
                         "last_sync_ack": {
                             "type": "string"
                         },
+                        "license_state": {
+                            "type": "string"
+                        },
                         "loaded_checksum": {
                             "type": "string"
                         },
@@ -41764,7 +41804,6 @@ const docTemplate = `{
                             "additionalProperties": true
                         },
                         "namespace": {
-                            "description": "Always \"default\" in CE",
                             "type": "string"
                         },
                         "owner_label": {
@@ -44475,6 +44514,10 @@ const docTemplate = `{
                 "agent_type": {
                     "type": "string"
                 },
+                "awaiting_approval": {
+                    "description": "AwaitingApproval: the agent serves nothing until an administrator\napproves it (models.AgentsAwaitingApproval).",
+                    "type": "boolean"
+                },
                 "bindings": {
                     "description": "Bindings are the identities that resolve to the agent (detail only).",
                     "type": "array",
@@ -44574,6 +44617,28 @@ const docTemplate = `{
                 },
                 "secret": {
                     "type": "string"
+                }
+            }
+        },
+        "api.PortalAgentProject": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.PortalAgentProjectsBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.PortalAgentProject"
+                    }
                 }
             }
         },
