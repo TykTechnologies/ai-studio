@@ -14,6 +14,7 @@ package costmodel
 
 import (
 	"bytes"
+	"context"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 )
@@ -24,7 +25,8 @@ type Usage struct {
 	Input      int `json:"input"`
 	Output     int `json:"output"`
 	CacheWrite int `json:"cache_write"`
-	// CacheWrite1h is the part of CacheWrite written with the 1 hour TTL.
+	// CacheWrite1h is the part of CacheWrite written with the 1 hour TTL;
+	// CacheWrite includes it.
 	// TurnUsage never sets it: it models every write as a 5 minute one.
 	CacheWrite1h int `json:"cache_write_1h"`
 	CacheRead    int `json:"cache_read"`
@@ -166,11 +168,17 @@ type Projection struct {
 
 // Project estimates s at price p. rewrite changes each body first; nil
 // leaves them as recorded, which gives the baseline to compare with.
-func Project(s Session, p models.ModelPrice, tk Tokenizer, rewrite Rewrite) Projection {
+//
+// A long session can take seconds. Project checks ctx before each turn and
+// returns its error with no projection once it is done.
+func Project(ctx context.Context, s Session, p models.ModelPrice, tk Tokenizer, rewrite Rewrite) (Projection, error) {
 	var r Projection
 	rule := CacheRuleFor(s.Format)
 	var prev []byte
 	for i, turn := range s.Turns {
+		if err := ctx.Err(); err != nil {
+			return Projection{}, err
+		}
 		body := turn.Body
 		if rewrite != nil {
 			if out, err := rewrite(turn.Body); err == nil {
@@ -194,7 +202,7 @@ func Project(s Session, p models.ModelPrice, tk Tokenizer, rewrite Rewrite) Proj
 		prev = body
 	}
 	r.Cost = Cost(p, r.Usage)
-	return r
+	return r, nil
 }
 
 // hasBreakpoint reports whether body carries a cache breakpoint (Anthropic

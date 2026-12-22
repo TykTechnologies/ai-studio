@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -132,6 +133,13 @@ func truncate(format string) Rewrite {
 	}
 }
 
+func project(t *testing.T, s Session, p models.ModelPrice, tk Tokenizer, rewrite Rewrite) Projection {
+	t.Helper()
+	r, err := Project(t.Context(), s, p, tk, rewrite)
+	require.NoError(t, err)
+	return r
+}
+
 func requireProjection(t *testing.T, want, got Projection) {
 	t.Helper()
 	require.InDelta(t, want.Cost, got.Cost, 1e-12)
@@ -147,15 +155,15 @@ func TestProjectMatchesPlugin(t *testing.T) {
 		t.Run(g.Name, func(t *testing.T) {
 			t.Parallel()
 			s := g.session(t)
-			requireProjection(t, g.Projections["bytes/recorded"], Project(s, g.price(), byteEstimate{}, nil))
-			requireProjection(t, g.Projections["bytes/truncated"], Project(s, g.price(), byteEstimate{}, truncate(g.Format)))
+			requireProjection(t, g.Projections["bytes/recorded"], project(t, s, g.price(), byteEstimate{}, nil))
+			requireProjection(t, g.Projections["bytes/truncated"], project(t, s, g.price(), byteEstimate{}, truncate(g.Format)))
 
 			tk := EstimatorFor(g.Format, "")
 			if testing.Short() && tk.Name() != EstimatorChars && !g.Chained {
 				t.Skip("BPE-encoding a full-history session takes a minute with -race")
 			}
-			requireProjection(t, g.Projections["estimator/recorded"], Project(s, g.price(), tk, nil))
-			requireProjection(t, g.Projections["estimator/truncated"], Project(s, g.price(), tk, truncate(g.Format)))
+			requireProjection(t, g.Projections["estimator/recorded"], project(t, s, g.price(), tk, nil))
+			requireProjection(t, g.Projections["estimator/truncated"], project(t, s, g.price(), tk, truncate(g.Format)))
 		})
 	}
 }
@@ -207,8 +215,8 @@ func TestProjectUnstableRewriteLosesCache(t *testing.T) {
 		n++
 		return append([]byte(`{"x":`+strconv.Itoa(n)+`,`), body[1:]...), nil
 	}
-	base := Project(s, g.price(), byteEstimate{}, nil)
-	got := Project(s, g.price(), byteEstimate{}, unstable)
+	base := project(t, s, g.price(), byteEstimate{}, nil)
+	got := project(t, s, g.price(), byteEstimate{}, unstable)
 	assert.Positive(t, base.Usage.CacheRead)
 	assert.Zero(t, got.Usage.CacheRead)
 	assert.Greater(t, got.Cost, base.Cost)
@@ -218,9 +226,9 @@ func TestProjectFailedRewriteKeepsRecordedBody(t *testing.T) {
 	t.Parallel()
 	g := goldenSessions(t)[0]
 	s := g.session(t)
-	want := Project(s, g.price(), byteEstimate{}, nil)
+	want := project(t, s, g.price(), byteEstimate{}, nil)
 	want.FailedTurns = len(s.Turns)
-	got := Project(s, g.price(), byteEstimate{}, func([]byte) ([]byte, error) { return nil, errors.New("no") })
+	got := project(t, s, g.price(), byteEstimate{}, func([]byte) ([]byte, error) { return nil, errors.New("no") })
 	assert.Equal(t, want, got)
 }
 
@@ -277,7 +285,24 @@ func TestProjectChainedSessionSharesNothing(t *testing.T) {
 	t.Parallel()
 	body := bytes.Repeat([]byte("x"), 8000)
 	s := Session{Format: "openai_responses", Turns: []Turn{{Body: body}, {Body: body}}}
-	assert.Positive(t, Project(s, models.ModelPrice{}, byteEstimate{}, nil).Usage.CacheRead)
+	assert.Positive(t, project(t, s, models.ModelPrice{}, byteEstimate{}, nil).Usage.CacheRead)
 	s.Chained = true
-	assert.Equal(t, Usage{Input: 4000}, Project(s, models.ModelPrice{}, byteEstimate{}, nil).Usage)
+	assert.Equal(t, Usage{Input: 4000}, project(t, s, models.ModelPrice{}, byteEstimate{}, nil).Usage)
+}
+
+func TestProjectStopsBetweenTurns(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	turns := 0
+	s := Session{Format: "openai", Turns: make([]Turn, 5)}
+	r, err := Project(ctx, s, models.ModelPrice{}, byteEstimate{}, func(body []byte) ([]byte, error) {
+		if turns++; turns == 2 {
+			cancel()
+		}
+		return []byte("body"), nil
+	})
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Zero(t, r)
+	assert.Equal(t, 2, turns)
 }
