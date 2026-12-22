@@ -45076,7 +45076,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "dimensions": {
-                    "description": "Dimensions bucket the counters (app_id, user_id, api_key, global,\nllm_slug, model).",
+                    "description": "Dimensions bucket the counters (app_id, user_id, identity_user_id,\nagent_type, api_key, global, llm_slug, model). user_id is the App's\nowner. identity_user_id is the Studio user the request is made for and\nagent_type the caller's agent type, both only when verified: a request\nwithout one is not counted by the rule. An App key is for no user, and\nhas an agent type only when the App is an agent with one.",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -45096,7 +45096,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "match": {
-                    "description": "Match conditions (app_id, user_id, api_key, llm_slug, model), all of\nwhich must hold.",
+                    "description": "Match conditions (app_id, user_id, identity_user_id, agent_type,\napi_key, llm_slug, model), all of which must hold.",
                     "type": "object",
                     "additionalProperties": {
                         "type": "string"
@@ -45195,6 +45195,13 @@ const docTemplate = `{
         "api.RateLimitRulesResponse": {
             "type": "object",
             "properties": {
+                "edges_without_identity_limits": {
+                    "description": "EdgesWithoutIdentityLimits lists the Microgateways that serve this LLM\nbut skip a rule using identity_user_id or agent_type, because they\npredate those dimensions. It is listed whatever the rules use.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.OlderProjectEdge"
+                    }
+                },
                 "llm_id": {
                     "type": "integer"
                 },

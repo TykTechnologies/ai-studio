@@ -4785,8 +4785,12 @@ definitions:
         type: string
       dimensions:
         description: |-
-          Dimensions bucket the counters (app_id, user_id, api_key, global,
-          llm_slug, model).
+          Dimensions bucket the counters (app_id, user_id, identity_user_id,
+          agent_type, api_key, global, llm_slug, model). user_id is the App's
+          owner. identity_user_id is the Studio user the request is made for and
+          agent_type the caller's agent type, both only when verified: a request
+          without one is not counted by the rule. An App key is for no user, and
+          has an agent type only when the App is an agent with one.
         items:
           type: string
         type: array
@@ -4803,8 +4807,8 @@ definitions:
         additionalProperties:
           type: string
         description: |-
-          Match conditions (app_id, user_id, api_key, llm_slug, model), all of
-          which must hold.
+          Match conditions (app_id, user_id, identity_user_id, agent_type,
+          api_key, llm_slug, model), all of which must hold.
         type: object
       models:
         description: Models the rule covers by requested model name; empty is every
@@ -4872,6 +4876,14 @@ definitions:
     type: object
   api.RateLimitRulesResponse:
     properties:
+      edges_without_identity_limits:
+        description: |-
+          EdgesWithoutIdentityLimits lists the Microgateways that serve this LLM
+          but skip a rule using identity_user_id or agent_type, because they
+          predate those dimensions. It is listed whatever the rules use.
+        items:
+          $ref: '#/definitions/services.OlderProjectEdge'
+        type: array
       llm_id:
         type: integer
       rules:
