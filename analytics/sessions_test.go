@@ -2,6 +2,7 @@ package analytics
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -182,4 +184,50 @@ func TestQueueSessions_Bounded(t *testing.T) {
 	h.sessions.putBack(&models.SessionBatch{})
 	h.queueSessions([]*models.LLMChatRecord{sessionRecord("new")})
 	assert.Equal(t, 1, h.sessions.pending.Len())
+}
+
+// Sessions queued during a write that failed are kept next to those that came
+// back.
+func TestSessionQueue_PutBackKeepsBoth(t *testing.T) {
+	h := &DatabaseHandler{ctx: context.Background()}
+	h.queueSessions([]*models.LLMChatRecord{sessionRecord("a")})
+	writing := h.sessions.take(false)
+	h.queueSessions([]*models.LLMChatRecord{sessionRecord("b")})
+	h.sessions.putBack(writing)
+	for _, id := range []string{"a", "b"} {
+		assert.True(t, h.sessions.pending.Has(models.SessionKey{AppID: 1, SessionID: id}), id)
+	}
+	assert.Equal(t, 2, h.sessions.pending.Len())
+}
+
+// After a passing error every session not yet written is tried again, not only
+// those of the transaction that failed.
+func TestWriteSessions_ReturnsAllThatIsLeft_Postgres(t *testing.T) {
+	db := postgresSchemaDB(t)
+	sessionsFailFirst(t, db, 1)
+	h := &DatabaseHandler{db: db, ctx: context.Background()}
+	var b models.SessionBatch
+	const n = 2*sessionWriteSize + 1
+	for i := range n {
+		b.Add(sessionRecord(fmt.Sprint(i)))
+	}
+	left, err := h.writeSessions(context.Background(), &b)
+	require.Error(t, err)
+	assert.Equal(t, n, left.Len())
+	left, err = h.writeSessions(context.Background(), left)
+	require.NoError(t, err)
+	assert.Zero(t, left.Len())
+	assert.EqualValues(t, n, countSessions(t, db))
+}
+
+func TestPassingError(t *testing.T) {
+	for code, want := range map[string]bool{
+		"40P01": true, "40001": true, "55P03": true, "53300": true, "57P01": true,
+		"57014": false, // the statement took too long, and will again
+		"23505": false, "42P01": false, "": false,
+	} {
+		assert.Equal(t, want, passingError(fmt.Errorf("write: %w", &pgconn.PgError{Code: code})), code)
+	}
+	assert.True(t, passingError(errors.New("database is locked")))
+	assert.False(t, passingError(errors.New("no such table: work_units")))
 }
