@@ -354,6 +354,12 @@ const credentialCheckRetryAfter = "5"
 // would tell the client its key is wrong; SDKs do not retry those.
 func respondCredentialCheckUnavailable(w http.ResponseWriter, err error) {
 	log.Warn().Err(err).Msg("Credential could not be checked; answering 503")
+	WriteCredentialCheckUnavailable(w)
+}
+
+// WriteCredentialCheckUnavailable writes that 503 without logging it, for the
+// Microgateway's plugin endpoints, which answer the same.
+func WriteCredentialCheckUnavailable(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Retry-After", credentialCheckRetryAfter)
 	w.WriteHeader(http.StatusServiceUnavailable)

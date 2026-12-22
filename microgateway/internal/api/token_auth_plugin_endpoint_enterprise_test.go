@@ -3,6 +3,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/rand"
@@ -15,10 +16,13 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -33,6 +37,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 
@@ -110,6 +115,7 @@ func TestPluginEndpoint_TokenAuthRealTokens(t *testing.T) {
 		return proxy.AuthResult{Outcome: proxy.AuthAccepted, AppID: 7301}, nil
 	}
 
+	project, repeat := "", 1 // X-Tyk-Project, and how often serve sends the request
 	serve := func(authorization string) (*httptest.ResponseRecorder, *endpointPluginManager) {
 		pm := &endpointPluginManager{route: &EndpointRouteInfo{PluginID: 34, PluginName: "tok-ep", RequireAuth: true}}
 		router := gin.New()
@@ -117,12 +123,18 @@ func TestPluginEndpoint_TokenAuthRealTokens(t *testing.T) {
 			PluginManager: pm, PluginAuth: pluginAuth, TokenAuth: hook,
 			Services: &services.ServiceContainer{Management: services.NewManagementService(db, database.NewRepository(db), nil)},
 		}))
-		req := httptest.NewRequest(http.MethodGet, "/plugins/tok-ep/things", nil)
-		if authorization != "" {
-			req.Header.Set("Authorization", authorization)
+		var rr *httptest.ResponseRecorder
+		for range max(repeat, 1) {
+			req := httptest.NewRequest(http.MethodGet, "/plugins/tok-ep/things", nil)
+			if authorization != "" {
+				req.Header.Set("Authorization", authorization)
+			}
+			if project != "" {
+				req.Header.Set(projects.HeaderProject, project)
+			}
+			rr = httptest.NewRecorder()
+			router.ServeHTTP(rr, req)
 		}
-		rr := httptest.NewRecorder()
-		router.ServeHTTP(rr, req)
 		return rr, pm
 	}
 
@@ -185,12 +197,39 @@ func TestPluginEndpoint_TokenAuthRealTokens(t *testing.T) {
 	hybrid.SetCredentialSync(list)
 	rr = asUser()
 	assert.Equal(t, http.StatusServiceUnavailable, rr.Code, "the list has not synced yet: %s", rr.Body.String())
-	assert.NotEmpty(t, rr.Header().Get("Retry-After"))
+	assert.Equal(t, "5", rr.Header().Get("Retry-After"))
+	assert.Contains(t, rr.Body.String(), `"code":"credential_check_unavailable"`, "the body of the other routes")
 
 	require.NoError(t, list.Sync(context.Background(), memberCredential{}))
 	rr = asUser()
 	assert.Equal(t, http.StatusForbidden, rr.Code)
 	assert.JSONEq(t, `{"error":"subject_not_entitled"}`, rr.Body.String(), "a current list: the user is served, narrowed")
+
+	// Every project refusal keeps its status and code, as on the other
+	// routes, and a refusal every request repeats is logged once.
+	project = "PROJ-OTHER"
+	rr = asUser()
+	assert.Equal(t, http.StatusForbidden, rr.Code)
+	assert.JSONEq(t, `{"error":"project_not_allowed"}`, rr.Body.String())
+	project = ""
+	require.NoError(t, db.Model(&database.SyncedCredential{}).Where("app_id = ?", 7303).Update("active", false).Error)
+	var logs bytes.Buffer
+	prev := log.Logger
+	log.Logger = zerolog.New(&logs)
+	t.Cleanup(func() { log.Logger = prev })
+	repeat = 3
+	rr = asUser()
+	assert.Equal(t, http.StatusForbidden, rr.Code)
+	assert.JSONEq(t, `{"error":"membership_suspended"}`, rr.Body.String())
+	assert.Equal(t, 1, strings.Count(logs.String(), `"message":"project refusal"`), logs.String())
+
+	logs.Reset()
+	list, err = services.NewCredentialSync(db, time.Nanosecond) // past its max age at once
+	require.NoError(t, err)
+	hybrid.SetCredentialSync(list)
+	rr = asUser()
+	assert.Equal(t, http.StatusServiceUnavailable, rr.Code, rr.Body.String())
+	assert.Equal(t, 1, strings.Count(logs.String(), "answering 503 on the plugin endpoint"), logs.String())
 }
 
 // memberCredential syncs the live key of member App 7303.

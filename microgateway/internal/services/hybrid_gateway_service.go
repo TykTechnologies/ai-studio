@@ -523,6 +523,12 @@ func (l *warnLimiter) allow(key string) bool {
 	return true
 }
 
+// WarnLimiter is warnLimiter for the API layer.
+type WarnLimiter struct{ l warnLimiter }
+
+// Allow reports whether the warning named key may be logged now.
+func (w *WarnLimiter) Allow(key string) bool { return w.l.allow(key) }
+
 // getFromCache retrieves a token validation result from cache if valid
 func (h *HybridGatewayService) getFromCache(key string) *TokenValidationResult {
 	if !h.cacheConfig.TokenCacheEnabled {

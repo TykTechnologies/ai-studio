@@ -506,6 +506,9 @@ func registerGatewayRoutes(router *gin.Engine, config *RouterConfig) {
 // handlePluginEndpoint dispatches HTTP requests to the appropriate plugin's custom endpoint handler.
 // URL format: /plugins/{pluginName}/{subPath...}
 func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
+	// Limits the warnings of refusals that repeat on every request, per
+	// refusal and plugin.
+	refusalWarnings := &services.WarnLimiter{}
 	return func(c *gin.Context) {
 		fullPath := c.Request.URL.Path
 
@@ -617,18 +620,22 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 					c.JSON(http.StatusServiceUnavailable, gin.H{"error": proxy.TokenAuthUnavailableMessage})
 					return
 				case proxy.TokenAuthRefused:
-					// A token acting as its user that this edge cannot
-					// serve, now or at all (token_users.go), says so: it
-					// is not an invalid credential.
-					if errors.Is(res.Err, coresvc.ErrCredentialCheckUnavailable) {
-						log.Warn().Err(res.Err).Uint("plugin_id", route.PluginID).Msg("Credential could not be checked; answering 503 on the plugin endpoint")
-						c.Header("Retry-After", "5")
-						c.JSON(http.StatusServiceUnavailable, gin.H{"error": "authentication is unavailable, retry shortly"})
+					// A project refusal of a token acting as its user, or a
+					// credential list that cannot vouch for it right now
+					// (token_users.go), is no invalid credential: classified
+					// and answered as on the other routes (proxy/token_auth.go).
+					if pe, ok := projects.AsError(res.Err); ok {
+						if refusalWarnings.Allow(fmt.Sprintf("%s/%d", pe.Code, route.PluginID)) {
+							log.Warn().Str("code", string(pe.Code)).Uint("plugin_id", route.PluginID).Msg("project refusal")
+						}
+						c.JSON(pe.Status, gin.H{"error": string(pe.Code)})
 						return
 					}
-					if errors.Is(res.Err, projects.ErrUserTokensUnavailable) {
-						log.Warn().Str("code", string(projects.CodeUserTokensUnavailable)).Uint("plugin_id", route.PluginID).Msg("project refusal")
-						c.JSON(projects.ErrUserTokensUnavailable.Status, gin.H{"error": string(projects.CodeUserTokensUnavailable)})
+					if errors.Is(res.Err, coresvc.ErrCredentialCheckUnavailable) {
+						if refusalWarnings.Allow(fmt.Sprintf("credential-check/%d", route.PluginID)) {
+							log.Warn().Err(res.Err).Uint("plugin_id", route.PluginID).Msg("Credential could not be checked; answering 503 on the plugin endpoint")
+						}
+						proxy.WriteCredentialCheckUnavailable(c.Writer)
 						return
 					}
 					proxy.RecordTokenAuthRefusal(c.Request, target, res.IssuerSlug, res.Reason, res.Err)
