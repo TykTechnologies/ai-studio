@@ -84,9 +84,9 @@ Admin UI: `/admin/agent-identities`. Portal: `/portal/agents`.
 
 - `authidentity.Enforce` needs the enforcer that the Enterprise build registers. Without one, a resource with any requirement is refused, never served.
 - They cover gateway requests only. Studio chat and a plugin's `QueryDatasource` do not check them.
-- An agent's own `min_assurance` has neither gate below: the Community API stores it, and a Community edge then refuses every call as that agent. An older edge ignores it.
 - On `/ai/`, a slug that names a router is checked on the inner hop, against the LLM it picked.
 - Edges report the capability `identity_requirements_enforced`. A write that would give a resource new requirements is 409 while a connected edge that would receive it lacks the capability, and 402 in the Community Edition (`api/identity_requirements_gate.go`).
+- An agent's own `min_assurance` goes through the same gates (`checkAgentMinAssuranceWrite`) on every write: App create and update, PUT by external ID, and adding a project's agent member. A stored level can be cleared, or sent back unchanged, in either case. A Community edge refuses every call as an agent that has one.
 
 ## Delegation policy (`pkg/delegation`, `proxy/delegation.go`)
 
