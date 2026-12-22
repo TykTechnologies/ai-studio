@@ -118,6 +118,10 @@ A single OpenAI-compatible endpoint at the root of the gateway, fronting every L
       }'
     ```
 
+#### Google's Interactions API
+
+Calls to Google's Interactions API (`/v1beta/interactions`, and the same API on Vertex) are refused with `400`, because the gateway cannot meter their usage. Use `generateContent` or `streamGenerateContent`. OpenCode 2.6.6 uses the Interactions API for Google models by default, so it cannot reach Google through the gateway with that default.
+
 #### Gemini Platform (Vertex)
 
 A Gemini Platform (Vertex) LLM serves Google's Gemini models from a Google Cloud project. From AI Studio 2.3 it works on every gateway endpoint: the vendor-native routes, the OpenAI-compatible `/ai/{llmSlug}/v1` endpoint, the Main Ingress `/v1` and routers, in AI Studio's embedded gateway and on edge gateways. Before 2.3 the native routes answered `400` for Vertex LLMs and the OpenAI-compatible endpoints refused them.
@@ -200,7 +204,7 @@ For OpenAI LLMs the [Responses API](https://platform.openai.com/docs/api-referen
 
 *   **Response IDs are signed for the App and LLM.** The `id` (and `previous_response_id`) the gateway returns looks like `resp_67cc….t1k3f2a9c1d.9b…`, in JSON responses and in every streamed event. Use it exactly as returned. Continuing from another App's response (`previous_response_id`), or retrieving, cancelling or deleting it, gets `404`, and the request never reaches OpenAI. The same check applies to `responses.input_tokens` and `responses.compact`.
 *   **Conversation IDs are signed too.** Using another App's conversation (the `conversation` parameter, or any `/v1/conversations/...` call) gets `404`. Items stored in a conversation are screened by the LLM's filters when they are stored.
-*   **Filters and guardrails see the prompt.** They read `instructions`, a string `input` or each input item (message text, tool call outputs, tool call arguments, and the text of built-in items such as MCP call results, code interpreter logs and reasoning summaries) and `prompt` variables, and a redaction is written back into the same field. With filters attached, a request whose prompt fields the gateway cannot read, or that contains an input item type the gateway does not know, is refused (`400`). Files attached as `input_file` are not screened. Batch lines with `url` `/v1/responses` are screened the same way.
+*   **Filters and guardrails see the prompt.** They read `instructions`, a string `input` or each input item (message text, tool call outputs, tool call arguments, and the text of built-in items such as MCP call results, code interpreter logs and reasoning summaries) and `prompt` variables, and a redaction is written back into the same field. The items Codex sends for its tools (`additional_tools`, `tool_search_call` and `tool_search_output`) are supported: the arguments of a tool search are screened as one JSON text, and the tools are read as [tool definitions](./guardrails.md#tool-definitions). If a filter rewrites a tool search's arguments into something that is not valid JSON, for example by replacing a number without quotes with a word, the request is refused. With filters attached, a request whose prompt fields the gateway cannot read, or that contains an input item type the gateway does not know, is refused (`400`). Files attached as `input_file` are not screened. Batch lines with `url` `/v1/responses` are screened the same way.
 *   **Usage is recorded as for chat completions.** A synchronous or streamed response is priced from its `usage` (cached input tokens at the cache price). A background response (`background: true`) is accounted once, by the gateway that created it, when it ends: a background reconciler polls it, and deleting it accounts it first.
 
 Limitations:
