@@ -12,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/nativeapi"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestformat"
+	"github.com/TykTechnologies/midsommar/v2/responses"
 )
 
 // ResourceResponse is the native resource type of a Responses API response.
@@ -209,9 +210,7 @@ type responseObject struct {
 		InputTokensDetails struct {
 			CachedTokens int `json:"cached_tokens"`
 		} `json:"input_tokens_details"`
-		OutputTokensDetails struct {
-			ReasoningTokens *int `json:"reasoning_tokens"`
-		} `json:"output_tokens_details"`
+		OutputTokensDetails responses.CompletionTokensDetails `json:"output_tokens_details"`
 	} `json:"usage"`
 }
 

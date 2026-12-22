@@ -114,9 +114,10 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 
 	now := time.Now()
 	stored := false
+	sessions := false
 	refused := 0
 	err := h.createRecordWithRetry(func() error {
-		stored, refused = false, 0
+		stored, sessions, refused = false, false, 0
 		// An attempt that was rolled back may have assigned ids; let the
 		// database assign them again.
 		for _, l := range b.ProxyLogs {
@@ -143,8 +144,10 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 			// Last, so the sessions' rows, which another replica may want
 			// too, are locked briefly; in a savepoint, so a failure never
 			// loses the spend.
-			if err := tx.Transaction(func(sp *gorm.DB) error { return models.RecordSessions(sp, b.ChatRecords) }); err != nil {
-				logger.Log.Warn().Str("error", sanitizeError(err)).Msg("Edge analytics batch: agent sessions not recorded")
+			err = tx.Transaction(func(sp *gorm.DB) error { return models.RecordSessions(sp, b.ChatRecords) })
+			sessions = err == nil
+			if err != nil {
+				logger.Log.Debug().Str("error", sanitizeError(err)).Msg("Edge analytics batch: agent sessions are tried again after the commit")
 			}
 			stored = true
 			return nil
@@ -162,6 +165,10 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 			Int("refused", refused).
 			Int("records", b.Records()).
 			Msg("Edge analytics batch: rows refused by the database were left out; the rest of the batch was stored")
+	}
+
+	if !sessions {
+		h.recordSessions(b.ChatRecords)
 	}
 
 	complianceEventsStored(b.ComplianceEvents)

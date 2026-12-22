@@ -30,6 +30,10 @@ func TestReasoningTokens(t *testing.T) {
 		geminiUsage = `{"candidates":[{"content":{"role":"model","parts":[{"text":"hi"}]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":20,"thoughtsTokenCount":30},"modelVersion":"gemini-3-pro"}`
 		geminiPlain = `{"candidates":[{"content":{"role":"model","parts":[{"text":"hi"}]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":50},"modelVersion":"gemini-3-pro"}`
 	)
+	// A breakdown of another shape costs the detail, never the usage.
+	oddChat := func(details string) string {
+		return `{"model":"o5","choices":[],"usage":{"prompt_tokens":10,"completion_tokens":50,"total_tokens":60,"completion_tokens_details":` + details + `}}`
+	}
 	start := `{"type":"message_start","message":{"model":"claude-opus-5-6","usage":{"input_tokens":10,"output_tokens":1}}}`
 	for name, tc := range map[string]struct {
 		vendor models.Vendor
@@ -54,6 +58,16 @@ func TestReasoningTokens(t *testing.T) {
 			`{"type":"message_delta","delta":{},"usage":{"output_tokens":50,"output_tokens_details":{"thinking_tokens":30}}}`), true, 30},
 		"anthropic stream, none": {models.ANTHROPIC, messages, sse(start,
 			`{"type":"message_delta","delta":{},"usage":{"output_tokens":50}}`), true, none},
+		"openai chat, odd details":        {models.OPENAI, chat, oddChat(`[]`), false, none},
+		"openai chat, odd count":          {models.OPENAI, chat, oddChat(`{"reasoning_tokens":"30"}`), false, none},
+		"openai chat, null details":       {models.OPENAI, chat, oddChat(`null`), false, none},
+		"openai chat stream, odd details": {models.OPENAI, chat, sse(oddChat(`"x"`), `[DONE]`), true, none},
+		"openai responses, odd details": {models.OPENAI, resps,
+			`{"id":"resp_1","object":"response","status":"completed","model":"gpt-6","output":[],"usage":{"input_tokens":10,"output_tokens":50,"output_tokens_details":[]}}`, false, none},
+		"anthropic, odd details": {models.ANTHROPIC, messages,
+			`{"model":"claude-opus-5-6","content":[],"usage":{"input_tokens":10,"output_tokens":50,"output_tokens_details":[]}}`, false, none},
+		"anthropic stream, odd details": {models.ANTHROPIC, messages, sse(start,
+			`{"type":"message_delta","delta":{},"usage":{"output_tokens":50,"output_tokens_details":"x"}}`), true, none},
 		"gemini":              {models.GOOGLEAI, gemini, geminiUsage, false, 30},
 		"gemini, none":        {models.GOOGLEAI, gemini, geminiPlain, false, none},
 		"gemini stream":       {models.GOOGLEAI, gemini, sse(geminiUsage), true, 30},

@@ -129,6 +129,10 @@ func TestSessionUsages_IncludesChildren_Postgres(t *testing.T) {
 		euro := sessionCall(1, 2, "root", "", 4)
 		euro.Currency = "EUR"
 		storeCalls(t, db, sessionCall(1, 2, "root", "", 0), euro)
+		// A deleted record counts nowhere.
+		gone := sessionCall(1, 2, "root", "", 5)
+		storeCalls(t, db, gone)
+		require.NoError(t, db.Delete(gone).Error)
 		// The same ids under another user and another App stay apart.
 		storeCalls(t, db, sessionCall(1, 3, "other", "root", 0), sessionCall(8, 2, "other", "root", 0))
 
@@ -150,6 +154,68 @@ func TestSessionUsages_IncludesChildren_Postgres(t *testing.T) {
 		rows, err = models.SessionUsages(db, nil)
 		require.NoError(t, err)
 		assert.Empty(t, rows)
+	})
+}
+
+// A child's calls say its parent had started by then, whichever is seen
+// first, and nothing about when the parent ended.
+func TestRecordSessions_ParentTimes_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		for name, batches := range map[string][][]*models.LLMChatRecord{
+			"parent first": {{sessionCall(1, 1, "p", "", 10)}, {sessionCall(1, 1, "c", "p", 5), sessionCall(1, 1, "c", "p", 20)}},
+			"child first":  {{sessionCall(1, 2, "c", "p", 5), sessionCall(1, 2, "c", "p", 20)}, {sessionCall(1, 2, "p", "", 10)}},
+			"together":     {{sessionCall(1, 3, "p", "", 10), sessionCall(1, 3, "c", "p", 5), sessionCall(1, 3, "c", "p", 20)}},
+		} {
+			for _, b := range batches {
+				storeCalls(t, db, b...)
+			}
+			user := *batches[0][0].IdentityUserID
+			p, c := sessionUnit(t, db, 1, user, "p"), sessionUnit(t, db, 1, user, "c")
+			assert.True(t, p.StartedAt.Equal(sessionT0.Add(5*time.Second)), "%s: %s", name, p.StartedAt)
+			require.NotNil(t, p.EndedAt, name)
+			assert.True(t, p.EndedAt.Equal(sessionT0.Add(10*time.Second)), "%s: %s", name, p.EndedAt)
+			require.NotNil(t, c.ParentID, name)
+			assert.Equal(t, p.ID, *c.ParentID, name)
+		}
+	})
+}
+
+// Two writers take the sessions' locks in one order, parents that are not in
+// the batch included. The first holds c and then wants z; the second has only
+// their children, and must not hold z while it waits for c.
+func TestRecordSessions_ParentsKeepTheLockOrder_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		if e == pgtest.SQLite {
+			t.Skip("SQLite has one writer at a time")
+		}
+		first := db.Begin()
+		require.NoError(t, first.Error)
+		defer first.Rollback()
+		require.NoError(t, models.RecordSessions(first, []*models.LLMChatRecord{sessionCall(1, 2, "c", "", 0)}))
+
+		second := db.Begin()
+		require.NoError(t, second.Error)
+		defer second.Rollback()
+		var pid int
+		require.NoError(t, second.Raw("SELECT pg_backend_pid()").Scan(&pid).Error)
+		done := make(chan error, 1)
+		go func() {
+			err := models.RecordSessions(second, []*models.LLMChatRecord{sessionCall(1, 2, "m", "z", 0), sessionCall(1, 2, "n", "c", 0)})
+			if err == nil {
+				err = second.Commit().Error
+			}
+			done <- err
+		}()
+		require.Eventually(t, func() bool {
+			var waiting int64
+			return db.Raw("SELECT COUNT(*) FROM pg_locks WHERE pid = ? AND NOT granted", pid).Scan(&waiting).Error == nil && waiting > 0
+		}, 10*time.Second, 10*time.Millisecond, "the second waits for c")
+
+		require.NoError(t, models.RecordSessions(first, []*models.LLMChatRecord{sessionCall(1, 2, "z", "", 0)}))
+		require.NoError(t, first.Commit().Error)
+		require.NoError(t, <-done)
+		assert.Equal(t, sessionUnit(t, db, 1, 2, "z").ID, *sessionUnit(t, db, 1, 2, "m").ParentID)
+		assert.Equal(t, sessionUnit(t, db, 1, 2, "c").ID, *sessionUnit(t, db, 1, 2, "n").ParentID)
 	})
 }
 
@@ -177,6 +243,8 @@ func TestRecordSessions_HostileParents_Postgres(t *testing.T) {
 		storeCalls(t, db, sessionCall(1, 3, "stranger", "", 0))
 		stranger := sessionUnit(t, db, 1, 3, "stranger")
 		require.NoError(t, db.Model(&models.WorkUnit{}).Where("id = ?", stranger.ID).Update("parent_id", a.ID).Error)
+		storeCalls(t, db, sessionCall(8, 2, "stranger", "", 0)) // the same user in another App
+		require.NoError(t, db.Model(&models.WorkUnit{}).Where("id = ?", sessionUnit(t, db, 8, 2, "stranger").ID).Update("parent_id", a.ID).Error)
 		use := sessionUsage(t, db, a.ID, c.ID)
 		assert.EqualValues(t, 4, use[a.ID].Calls)
 		assert.EqualValues(t, 4, use[c.ID].Calls)

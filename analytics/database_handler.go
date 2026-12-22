@@ -325,18 +325,6 @@ func (h *DatabaseHandler) startWorker() {
 	}
 }
 
-// recordSessions extends the work units of the sessions stored records belong
-// to. A failure is logged only: the spend is stored, and the session's next
-// call extends its unit again.
-func (h *DatabaseHandler) recordSessions(records []*models.LLMChatRecord) {
-	err := h.createRecordWithRetry(func() error {
-		return models.RecordSessions(h.db, records)
-	})
-	if err != nil {
-		logger.Warnf("Error recording agent sessions: %s", sanitizeError(err))
-	}
-}
-
 // shutdown marks the handler stopped as its worker returns.
 func (h *DatabaseHandler) shutdown() {
 	logger.Info("shutting down database analytics handler")

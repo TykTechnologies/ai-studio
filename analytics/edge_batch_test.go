@@ -2,12 +2,15 @@ package analytics
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -382,4 +385,79 @@ func TestRecordEdgeBatch_SessionFailureKeepsTheSpend(t *testing.T) {
 }
 func TestRecordEdgeBatch_SessionFailureKeepsTheSpend_Postgres(t *testing.T) {
 	testEdgeBatchSessionFailure(t, postgresSchemaDB(t))
+}
+
+// sessionsFailFirst makes the first n writes of session rows fail with a
+// deadlock. A sequence keeps its count through a rollback.
+func sessionsFailFirst(t *testing.T, db *gorm.DB, n int) {
+	t.Helper()
+	require.NoError(t, db.AutoMigrate(&models.WorkUnit{}))
+	for _, sql := range []string{
+		`CREATE SEQUENCE wu_writes`,
+		fmt.Sprintf(`CREATE FUNCTION wu_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+			IF nextval('wu_writes') <= %d THEN RAISE EXCEPTION 'deadlock detected' USING ERRCODE = '40P01'; END IF;
+			RETURN NEW; END $$`, n),
+		`CREATE TRIGGER wu_fail BEFORE INSERT ON work_units FOR EACH STATEMENT EXECUTE FUNCTION wu_fail()`,
+	} {
+		require.NoError(t, db.Exec(sql).Error)
+	}
+}
+
+func countSessions(t *testing.T, db *gorm.DB) (n int64) {
+	t.Helper()
+	require.NoError(t, db.Model(&models.WorkUnit{}).Count(&n).Error)
+	return n
+}
+
+// A deadlock costs neither the sessions nor the spend, in an edge's batch and
+// in Studio's own records. A lasting failure is counted.
+func TestRecordSessions_RetriesAPassingError_Postgres(t *testing.T) {
+	metrics.Init()
+	lost := func() string {
+		return regexp.MustCompile(`(?m)^aistudio_agent_sessions_not_recorded_total\S* .*$`).FindString(scrapeMetrics(t))
+	}
+	batch := func() *EdgeBatch {
+		b := testEdgeBatch("k1")
+		b.ChatRecords[0].SessionID, b.ChatRecords[0].ParentSessionID = "child", "root"
+		return b
+	}
+	t.Run("edge batch", func(t *testing.T) {
+		db := postgresSchemaDB(t)
+		sessionsFailFirst(t, db, 3)
+		h := edgeBatchHandler(t, db)
+		before := lost()
+		stored, err := h.RecordEdgeBatch(context.Background(), batch())
+		require.NoError(t, err)
+		require.True(t, stored)
+		assert.Equal(t, oneEdgeBatch, countEdgeBatchRows(t, db))
+		assert.EqualValues(t, 2, countSessions(t, db))
+		assert.Equal(t, before, lost())
+	})
+	t.Run("own records", func(t *testing.T) {
+		db := postgresSchemaDB(t)
+		sessionsFailFirst(t, db, 3)
+		h := edgeBatchHandler(t, db)
+		h.recordSessions(batch().ChatRecords)
+		assert.EqualValues(t, 2, countSessions(t, db))
+	})
+	t.Run("lasting", func(t *testing.T) {
+		db := postgresSchemaDB(t)
+		sessionsFailFirst(t, db, 1000)
+		h := edgeBatchHandler(t, db)
+		before := lost()
+		stored, err := h.RecordEdgeBatch(context.Background(), batch())
+		require.NoError(t, err)
+		require.True(t, stored)
+		assert.Equal(t, oneEdgeBatch, countEdgeBatchRows(t, db))
+		assert.Zero(t, countSessions(t, db))
+		assert.NotEqual(t, before, lost())
+
+		// The session's next call makes the row and the link after all.
+		require.NoError(t, db.Exec(`DROP TRIGGER wu_fail ON work_units`).Error)
+		h.recordSessions(batch().ChatRecords)
+		assert.EqualValues(t, 2, countSessions(t, db))
+		var child models.WorkUnit
+		require.NoError(t, db.First(&child, "external_key = ?", "child").Error)
+		assert.NotNil(t, child.ParentID)
+	})
 }

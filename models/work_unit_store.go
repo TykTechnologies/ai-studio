@@ -37,6 +37,12 @@ func SessionKeyOf(rec *LLMChatRecord) (key SessionKey, ok bool) {
 // belong to, and links a sub-agent's session to its parent. It is idempotent.
 // Call it after the records are stored; a failure costs only the session
 // list, never spend. db may be a transaction.
+//
+// It is the only writer of session rows. Several replicas run it at once, so
+// it takes the rows' locks in one order: App, user, then session id by bytes.
+// Anything else that comes to write or delete several of them must do the
+// same (in SQL: ORDER BY app_id, user_id, external_key COLLATE "C"), and call
+// it at most once in a transaction.
 func RecordSessions(db *gorm.DB, recs []*LLMChatRecord) error {
 	units := map[SessionKey]*WorkUnit{}
 	parents := map[SessionKey]string{}
@@ -82,7 +88,44 @@ func RecordSessions(db *gorm.DB, recs []*LLMChatRecord) error {
 		return nil
 	}
 
+	// A parent whose own calls are not here gets its unit with the others, not
+	// when it is linked: every unit must be written in the one order below. It
+	// started no later than its child, and has no end until its own calls come.
+	for _, k := range sortedSessionKeys(units) {
+		child, parentKey := units[k], k
+		if parentKey.SessionID = parents[k]; parentKey.SessionID == "" {
+			continue
+		}
+		switch parent := units[parentKey]; {
+		case parent == nil:
+			units[parentKey] = &WorkUnit{Type: WorkUnitSession, AppID: k.AppID, UserID: k.UserID, ExternalKey: parentKey.SessionID,
+				BindingSource: WorkUnitInferred, AgentType: child.AgentType, AgentTypeVersion: child.AgentTypeVersion,
+				ProjectID: child.ProjectID, StartedAt: child.StartedAt}
+		case child.StartedAt.Before(parent.StartedAt):
+			parent.StartedAt = child.StartedAt
+		}
+	}
+
 	// One order for every writer, so that two replicas do not deadlock.
+	keys := sortedSessionKeys(units)
+	rows := make([]*WorkUnit, len(keys))
+	for i, k := range keys {
+		rows[i] = units[k]
+	}
+	if err := db.Clauses(extendWorkUnit).CreateInBatches(rows, 100).Error; err != nil {
+		return fmt.Errorf("recording sessions: %w", err)
+	}
+	for _, k := range keys {
+		if p := parents[k]; p != "" {
+			if err := linkSessionParent(db, k, p); err != nil {
+				return fmt.Errorf("linking a session to its parent: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+func sortedSessionKeys(units map[SessionKey]*WorkUnit) []SessionKey {
 	keys := make([]SessionKey, 0, len(units))
 	for k := range units {
 		keys = append(keys, k)
@@ -97,21 +140,7 @@ func RecordSessions(db *gorm.DB, recs []*LLMChatRecord) error {
 		}
 		return a.SessionID < b.SessionID
 	})
-	rows := make([]*WorkUnit, len(keys))
-	for i, k := range keys {
-		rows[i] = units[k]
-	}
-	if err := db.Clauses(extendWorkUnit).CreateInBatches(rows, 100).Error; err != nil {
-		return fmt.Errorf("recording sessions: %w", err)
-	}
-	for _, k := range keys {
-		if p := parents[k]; p != "" {
-			if err := linkSessionParent(db, k, p, units[k]); err != nil {
-				return fmt.Errorf("linking a session to its parent: %w", err)
-			}
-		}
-	}
-	return nil
+	return keys
 }
 
 var workUnitKey = []clause.Column{{Name: "type"}, {Name: "app_id"}, {Name: "user_id"}, {Name: "external_key"}}
@@ -133,11 +162,10 @@ var extendWorkUnit = clause.OnConflict{
 	}),
 }
 
-// linkSessionParent sets the parent of the session child, once. The parent's
-// unit is created when its own calls have not been seen yet. The client
+// linkSessionParent sets the parent of the session child, once. The client
 // declares the parent id, so it is looked up only within the child's App and
 // user, and a link that would close a loop is not made.
-func linkSessionParent(db *gorm.DB, child SessionKey, parentID string, seen *WorkUnit) error {
+func linkSessionParent(db *gorm.DB, child SessionKey, parentID string) error {
 	stored, err := findSession(db, child)
 	if err != nil || stored == nil || stored.ParentID != nil {
 		return err
@@ -145,19 +173,8 @@ func linkSessionParent(db *gorm.DB, child SessionKey, parentID string, seen *Wor
 	parentKey := child
 	parentKey.SessionID = parentID
 	parent, err := findSession(db, parentKey)
-	if err != nil {
+	if err != nil || parent == nil {
 		return err
-	}
-	if parent == nil {
-		if err := db.Clauses(clause.OnConflict{Columns: workUnitKey, DoNothing: true}).Create(&WorkUnit{
-			Type: WorkUnitSession, AppID: child.AppID, UserID: child.UserID, ExternalKey: parentID, BindingSource: WorkUnitInferred,
-			AgentType: seen.AgentType, AgentTypeVersion: seen.AgentTypeVersion, ProjectID: seen.ProjectID, StartedAt: seen.StartedAt,
-		}).Error; err != nil {
-			return err
-		}
-		if parent, err = findSession(db, parentKey); err != nil || parent == nil {
-			return err
-		}
 	}
 	// Is child an ancestor of parent? UNION drops rows already seen, so this
 	// ends even if two replicas ever stored a loop between them.
