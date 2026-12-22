@@ -266,6 +266,9 @@ type Studio struct {
 	// stopNative stops the native resource reconciler (message batches
 	// nobody downloaded), which runs on the leader replica.
 	stopNative func()
+	// identityDenials audits the requests the embedded gateway refuses for
+	// an identity requirement.
+	identityDenials *identityaudit.Reporter
 
 	stopOnce sync.Once
 	stopErr  error
@@ -1133,7 +1136,6 @@ func (s *Studio) stop(ctx context.Context) error {
 		}
 	}
 	if s.identityDenials != nil {
-		// Before the API, whose audit trail it writes to.
 		s.identityDenials.Close()
 	}
 	if s.stopNative != nil {
@@ -1148,6 +1150,10 @@ func (s *Studio) stop(ctx context.Context) error {
 		// Streams close here; pushes sent on them and not yet answered go
 		// back to pending for the replica each edge reconnects to.
 		s.control.Stop()
+	}
+	if s.api != nil {
+		// After the gateway and the edges' streams, which write to it.
+		s.api.StopAuditTrail()
 	}
 	if s.pushes != nil {
 		s.pushes.Stop()

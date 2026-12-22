@@ -355,8 +355,8 @@ func (a *API) Run(addr string, certFile string, keyFile string) error {
 	return server.ListenAndServe()
 }
 
-// Shutdown gracefully shuts down the API server, if Run started one, and the
-// audit trail writer, which runs whether or not the router is served by Run.
+// Shutdown gracefully shuts down the API server, if Run started one. The
+// audit trail goes on: StopAuditTrail.
 func (a *API) Shutdown(ctx context.Context) error {
 	a.serverMu.Lock()
 	server := a.server
@@ -369,15 +369,22 @@ func (a *API) Shutdown(ctx context.Context) error {
 		}
 	}
 
-	if a.auditService != nil {
-		a.auditService.Stop()
-	}
 	if a.authThrottle != nil {
 		_ = a.authThrottle.store.Close()
 	}
 
 	logger.Info("API server stopped successfully")
 	return nil
+}
+
+// StopAuditTrail writes the audit records still queued and stops the writer,
+// which runs whether or not the router is served by Run. After Shutdown, and
+// after the gateway and the control server, whose identity refusals it
+// records too.
+func (a *API) StopAuditTrail() {
+	if a.auditService != nil {
+		a.auditService.Stop()
+	}
 }
 
 // getPaginationParams extracts pagination parameters from the request
