@@ -111,8 +111,11 @@ type BudgetSyncHandler struct {
 	llmBlocksUnsaved bool
 	// identity receives the user and agent type budgets; nil means the
 	// shared edge set. identityUnsaved is as blocksUnsaved.
-	identity        *IdentityBudgets
-	identityUnsaved bool
+	// identityRecalculated is set by a price recalculation until the next
+	// set arrives: that sync may come without one.
+	identity             *IdentityBudgets
+	identityUnsaved      bool
+	identityRecalculated bool
 	// ledger is raised with the control plane's figures; nil means the
 	// gateway's shared ledger.
 	ledger *BudgetLedger
@@ -286,8 +289,10 @@ func (h *BudgetSyncHandler) HandleBudgetSync(event eventbridge.Event) {
 		h.llmBudgetSpend().Sync(payload.LLMBudgets)
 	}
 
+	h.identityRecalculated = h.identityRecalculated || payload.SpendRecalculated
 	if payload.IdentityIncluded {
-		h.syncIdentityBudgets(payload.IdentityBudgets, payload.SpendRecalculated)
+		h.syncIdentityBudgets(payload.IdentityBudgets, h.identityRecalculated)
+		h.identityRecalculated = false
 	}
 
 	// Use new AppBudgets if available (supports per-app budget periods)

@@ -229,6 +229,23 @@ func TestIdentityBudgets_SpendIsNotCountedTwice(t *testing.T) {
 	require.NoError(t, x.svc.CheckIdentityBudget(5, ""))
 }
 
+// A price recalculation whose sync has no user and agent type budgets, because
+// the control plane could not compute them, still resets what this gateway
+// recorded at the old prices when the next set arrives.
+func TestIdentityBudgets_RecalculationWithoutTheSet(t *testing.T) {
+	x := newIdentityBudgetTest(t)
+	x.syncBudgets(x.data(models.IdentityBudgetAgentType, "codex", 10, 0, ""))
+	x.record(1, 0, "", "codex", "token", 12)
+	require.Error(t, x.svc.CheckIdentityBudget(0, "codex"))
+	x.sync(BudgetSyncPayload{SpendRecalculated: true})
+	require.Error(t, x.svc.CheckIdentityBudget(0, "codex"), "no new figures yet")
+	x.syncBudgets(x.data(models.IdentityBudgetAgentType, "codex", 10, 4, ""))
+	require.NoError(t, x.svc.CheckIdentityBudget(0, "codex"), "the recalculated spend counts")
+	x.record(1, 0, "", "codex", "token", 12)
+	x.syncBudgets(x.data(models.IdentityBudgetAgentType, "codex", 10, 4, ""))
+	require.Error(t, x.svc.CheckIdentityBudget(0, "codex"), "reset once, not at every sync")
+}
+
 // An agent's own budget is its App's: spent, it blocks that agent and not
 // another agent of the same type. (An agent is an ordinary App here; its kind
 // and type arrive in the agent registry.)
