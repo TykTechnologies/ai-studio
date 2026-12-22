@@ -87,6 +87,36 @@ func TestSessions_BlockedRowsDoNotDelayRecords_Postgres(t *testing.T) {
 	assert.EqualValues(t, 2, countSessions(t, db))
 }
 
+// An edge's batch is committed while its sessions' rows are blocked, and they
+// are written once they are free. Another batch of the edge is not held up
+// either.
+func TestSessions_BlockedRowsDoNotDelayEdgeBatches_Postgres(t *testing.T) {
+	db := postgresSchemaDB(t)
+	require.NoError(t, db.AutoMigrate(&models.WorkUnit{}))
+	h := edgeBatchHandler(t, db)
+	unblock := lockSessions(t, db)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for i, key := range []string{"k1", "k2"} {
+		b := testEdgeBatch(key)
+		b.ChatRecords[0].SessionID = key
+		stored, err := h.RecordEdgeBatch(ctx, b)
+		require.NoError(t, err)
+		require.True(t, stored)
+		var n int64
+		require.NoError(t, db.Model(&models.LLMChatRecord{}).Count(&n).Error)
+		assert.EqualValues(t, i+1, n)
+		if i == 0 {
+			waitForBlockedWrite(t, db)
+		}
+	}
+
+	unblock()
+	h.Stop()
+	assert.EqualValues(t, 2, countSessions(t, db))
+}
+
 // lostSessions is the count of sessions reported as not recorded.
 func lostSessions(t *testing.T) int {
 	t.Helper()

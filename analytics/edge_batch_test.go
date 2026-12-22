@@ -337,10 +337,9 @@ func TestRecordEdgeBatch_HandlerForContext(t *testing.T) {
 	assert.ErrorIs(t, err, ErrEdgeBatchUnsupported)
 }
 
-// The sessions of a batch's records are recorded with it, once.
+// The sessions of a batch's records are recorded once.
 func testEdgeBatchRecordsSessions(t *testing.T, db *gorm.DB) {
 	require.NoError(t, db.AutoMigrate(&models.WorkUnit{}))
-	h := edgeBatchHandler(t, db)
 	batch := func() *EdgeBatch {
 		b := testEdgeBatch("k1")
 		r := b.ChatRecords[0]
@@ -348,9 +347,11 @@ func testEdgeBatchRecordsSessions(t *testing.T, db *gorm.DB) {
 		return b
 	}
 	for _, want := range []bool{true, false} {
+		h := edgeBatchHandler(t, db)
 		stored, err := h.RecordEdgeBatch(context.Background(), batch())
 		require.NoError(t, err)
 		require.Equal(t, want, stored)
+		h.Stop() // writes the sessions
 		var units []models.WorkUnit
 		require.NoError(t, db.Order("external_key").Find(&units).Error)
 		require.Len(t, units, 2)
@@ -369,35 +370,30 @@ func TestRecordEdgeBatch_Sessions_Postgres(t *testing.T) {
 }
 
 // A call the database refused belongs to no session: it neither makes one nor
-// extends one, also when the sessions are tried again after the commit.
+// extends one.
 func TestRecordEdgeBatch_RefusedRecordHasNoSession_Postgres(t *testing.T) {
-	for _, failures := range []int{0, 1} {
-		db := postgresSchemaDB(t)
-		require.NoError(t, db.AutoMigrate(&models.WorkUnit{}))
-		h := edgeBatchHandler(t, db)
-		if failures > 0 {
-			sessionsFailFirst(t, db, failures)
-		}
-		b := testEdgeBatch("k1")
-		at := b.ChatRecords[0].TimeStamp
-		record := func(session string, at time.Time, turn string) *models.LLMChatRecord {
-			r := *b.ChatRecords[0]
-			r.SessionID, r.TimeStamp, r.TurnID = session, at, turn
-			return &r
-		}
-		tooLong := strings.Repeat("x", 300) // the column is 255 wide
-		b.ChatRecords = []*models.LLMChatRecord{record("kept", at, ""), record("kept", at.Add(time.Hour), tooLong), record("refused", at, tooLong)}
-		stored, err := h.RecordEdgeBatch(context.Background(), b)
-		require.NoError(t, err)
-		require.True(t, stored)
-		h.Stop() // writes the sessions that are tried again
-		var units []models.WorkUnit
-		require.NoError(t, db.Find(&units).Error)
-		require.Len(t, units, 1)
-		assert.Equal(t, "kept", units[0].ExternalKey)
-		require.NotNil(t, units[0].EndedAt)
-		assert.WithinDuration(t, at, *units[0].EndedAt, time.Second)
+	db := postgresSchemaDB(t)
+	require.NoError(t, db.AutoMigrate(&models.WorkUnit{}))
+	h := edgeBatchHandler(t, db)
+	b := testEdgeBatch("k1")
+	at := b.ChatRecords[0].TimeStamp
+	record := func(session string, at time.Time, turn string) *models.LLMChatRecord {
+		r := *b.ChatRecords[0]
+		r.SessionID, r.TimeStamp, r.TurnID = session, at, turn
+		return &r
 	}
+	tooLong := strings.Repeat("x", 300) // the column is 255 wide
+	b.ChatRecords = []*models.LLMChatRecord{record("kept", at, ""), record("kept", at.Add(time.Hour), tooLong), record("refused", at, tooLong)}
+	stored, err := h.RecordEdgeBatch(context.Background(), b)
+	require.NoError(t, err)
+	require.True(t, stored)
+	h.Stop() // writes the sessions
+	var units []models.WorkUnit
+	require.NoError(t, db.Find(&units).Error)
+	require.Len(t, units, 1)
+	assert.Equal(t, "kept", units[0].ExternalKey)
+	require.NotNil(t, units[0].EndedAt)
+	assert.WithinDuration(t, at, *units[0].EndedAt, time.Second)
 }
 
 // A session that cannot be recorded (here its table is missing) costs no

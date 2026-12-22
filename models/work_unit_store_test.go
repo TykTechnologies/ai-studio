@@ -30,10 +30,16 @@ func sessionCall(app, user uint, session, parent string, second int) *models.LLM
 	return r
 }
 
+func recordSessions(db *gorm.DB, recs []*models.LLMChatRecord) error {
+	var b models.SessionBatch
+	b.Add(recs...)
+	return b.Record(db)
+}
+
 func storeCalls(t *testing.T, db *gorm.DB, recs ...*models.LLMChatRecord) {
 	t.Helper()
 	require.NoError(t, db.Create(recs).Error)
-	require.NoError(t, models.RecordSessions(db, recs))
+	require.NoError(t, recordSessions(db, recs))
 }
 
 func sessionUnit(t *testing.T, db *gorm.DB, app, user uint, session string) models.WorkUnit {
@@ -193,7 +199,7 @@ func TestRecordSessions_ParentsKeepTheLockOrder_Postgres(t *testing.T) {
 		first := db.Begin()
 		require.NoError(t, first.Error)
 		defer first.Rollback()
-		require.NoError(t, models.RecordSessions(first, []*models.LLMChatRecord{sessionCall(1, 2, "c", "", 0)}))
+		require.NoError(t, recordSessions(first, []*models.LLMChatRecord{sessionCall(1, 2, "c", "", 0)}))
 
 		second := db.Begin()
 		require.NoError(t, second.Error)
@@ -202,7 +208,7 @@ func TestRecordSessions_ParentsKeepTheLockOrder_Postgres(t *testing.T) {
 		require.NoError(t, second.Raw("SELECT pg_backend_pid()").Scan(&pid).Error)
 		done := make(chan error, 1)
 		go func() {
-			err := models.RecordSessions(second, []*models.LLMChatRecord{sessionCall(1, 2, "m", "z", 0), sessionCall(1, 2, "n", "c", 0)})
+			err := recordSessions(second, []*models.LLMChatRecord{sessionCall(1, 2, "m", "z", 0), sessionCall(1, 2, "n", "c", 0)})
 			if err == nil {
 				err = second.Commit().Error
 			}
@@ -213,7 +219,7 @@ func TestRecordSessions_ParentsKeepTheLockOrder_Postgres(t *testing.T) {
 			return db.Raw("SELECT COUNT(*) FROM pg_locks WHERE pid = ? AND NOT granted", pid).Scan(&waiting).Error == nil && waiting > 0
 		}, 10*time.Second, 10*time.Millisecond, "the second waits for c")
 
-		require.NoError(t, models.RecordSessions(first, []*models.LLMChatRecord{sessionCall(1, 2, "z", "", 0)}))
+		require.NoError(t, recordSessions(first, []*models.LLMChatRecord{sessionCall(1, 2, "z", "", 0)}))
 		require.NoError(t, first.Commit().Error)
 		require.NoError(t, <-done)
 		assert.Equal(t, sessionUnit(t, db, 1, 2, "z").ID, *sessionUnit(t, db, 1, 2, "m").ParentID)
@@ -275,15 +281,15 @@ func TestRecordSessions_LinksCostAFewStatements_Postgres(t *testing.T) {
 		require.NoError(t, db.Create(calls).Error)
 
 		queries = 0
-		require.NoError(t, models.RecordSessions(db, calls))
+		require.NoError(t, recordSessions(db, calls))
 		assert.Equal(t, 1, queries, "no parent has a stored parent of its own")
 		assert.Equal(t, 1, updates)
 		queries, updates = 0, 0
-		require.NoError(t, models.RecordSessions(db, calls))
+		require.NoError(t, recordSessions(db, calls))
 		assert.Equal(t, 1, queries, "every link is stored")
 		assert.Zero(t, updates)
 		queries = 0
-		require.NoError(t, models.RecordSessions(db, calls[len(calls)-1:]))
+		require.NoError(t, recordSessions(db, calls[len(calls)-1:]))
 		assert.Zero(t, queries, "no session names a parent")
 
 		for _, user := range []uint{2, 3} {
@@ -299,7 +305,7 @@ func TestRecordSessions_LinksCostAFewStatements_Postgres(t *testing.T) {
 		// New sessions under parents that have parents: one climb for all.
 		more := []*models.LLMChatRecord{sessionCall(1, 2, "x1", "c01", 40), sessionCall(1, 2, "x2", "c02", 40), sessionCall(1, 3, "x3", "c01", 40)}
 		queries, updates = 0, 0
-		require.NoError(t, models.RecordSessions(db, more))
+		require.NoError(t, recordSessions(db, more))
 		assert.Equal(t, 2, queries)
 		assert.Equal(t, 1, updates)
 		assert.Equal(t, sessionUnit(t, db, 1, 3, "c01").ID, *sessionUnit(t, db, 1, 3, "x3").ParentID)
@@ -335,7 +341,7 @@ func TestSessionBatch_Postgres(t *testing.T) {
 			return []*models.LLMChatRecord{first, second, third, sessionCall(1, user, "t", "s", 1)}
 		}
 		for _, c := range calls(2) {
-			require.NoError(t, models.RecordSessions(db, []*models.LLMChatRecord{c}))
+			require.NoError(t, recordSessions(db, []*models.LLMChatRecord{c}))
 		}
 		var older, newer models.SessionBatch
 		c := calls(3)
@@ -390,7 +396,7 @@ func TestRecordSessions_LinksRowsItHasLocked_Postgres(t *testing.T) {
 			})
 			assert.ErrorContains(t, err, "55P03", "the upsert holds the new row")
 		}))
-		require.NoError(t, models.RecordSessions(db, []*models.LLMChatRecord{sessionCall(1, 2, "a", "r", 0), sessionCall(1, 2, "b", "r", 0)}))
+		require.NoError(t, recordSessions(db, []*models.LLMChatRecord{sessionCall(1, 2, "a", "r", 0), sessionCall(1, 2, "b", "r", 0)}))
 		assert.True(t, checked)
 
 		// The same for rows that are stored already.
@@ -400,7 +406,7 @@ func TestRecordSessions_LinksRowsItHasLocked_Postgres(t *testing.T) {
 				Raw("SELECT id FROM work_units WHERE external_key = 'r' FOR UPDATE NOWAIT").Scan(&ids).Error
 			assert.ErrorContains(t, err, "55P03", "the upsert holds the row")
 		}))
-		require.NoError(t, models.RecordSessions(db, []*models.LLMChatRecord{sessionCall(1, 2, "c", "r", 1)}))
+		require.NoError(t, recordSessions(db, []*models.LLMChatRecord{sessionCall(1, 2, "c", "r", 1)}))
 	})
 }
 
@@ -487,7 +493,7 @@ func TestRecordSessions_NamesAParentOnce_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		var named []int
 		require.NoError(t, db.Callback().Query().After("gorm:query").Register("vars", func(tx *gorm.DB) { named = append(named, len(tx.Statement.Vars)-3) }))
-		require.NoError(t, models.RecordSessions(db, []*models.LLMChatRecord{
+		require.NoError(t, recordSessions(db, []*models.LLMChatRecord{
 			sessionCall(1, 2, "a", "z", 0), sessionCall(1, 2, "b", "z", 0), sessionCall(1, 2, "c", "z", 0)}))
 		assert.Equal(t, []int{4}, named)
 	})
@@ -505,10 +511,10 @@ func TestRecordSessions_ReadsOnlyItsSessions_Postgres(t *testing.T) {
 				}
 			}
 		}
-		require.NoError(t, models.RecordSessions(db, all))
+		require.NoError(t, recordSessions(db, all))
 		var read int64
 		require.NoError(t, db.Callback().Query().After("gorm:query").Register("rows", func(tx *gorm.DB) { read += tx.RowsAffected }))
-		require.NoError(t, models.RecordSessions(db, []*models.LLMChatRecord{
+		require.NoError(t, recordSessions(db, []*models.LLMChatRecord{
 			sessionCall(1, 1, "main", "root", 1), sessionCall(2, 2, "default", "root", 1), sessionCall(3, 3, "main", "default", 1)}))
 		assert.EqualValues(t, 6, read)
 		assert.Equal(t, sessionUnit(t, db, 2, 2, "root").ID, *sessionUnit(t, db, 2, 2, "default").ParentID)

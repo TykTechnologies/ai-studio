@@ -21,9 +21,9 @@ const (
 	sessionWriteInterval = time.Second
 	// sessionWriteSize is how many sessions one transaction writes.
 	sessionWriteSize = 500
-	// maxPendingSessions bounds the sessions kept while the database fails,
-	// those being written included.
-	maxPendingSessions = 10_000
+	// maxPendingSessions bounds the sessions kept while the database fails or
+	// many edges send at once, those being written included. It is about 15 MB.
+	maxPendingSessions = 50_000
 	// maxFailedSessionWrites is how many writes of one pass may fail before it
 	// ends. Finding one refused session among sessionWriteSize takes ten.
 	maxFailedSessionWrites = 40

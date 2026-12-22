@@ -160,15 +160,6 @@ func (b *SessionBatch) Split(n int) []*SessionBatch {
 	return out
 }
 
-// RecordSessions creates or extends the work unit of every session recs
-// belong to, and links a sub-agent's session to its parent: see
-// SessionBatch.Record.
-func RecordSessions(db *gorm.DB, recs []*LLMChatRecord) error {
-	var b SessionBatch
-	b.Add(recs...)
-	return b.Record(db)
-}
-
 // Record creates or extends the work unit of every session in b, and links a
 // sub-agent's session to its parent, all or nothing. It is idempotent and
 // leaves b as it is. Call it after the records are stored; a failure costs
