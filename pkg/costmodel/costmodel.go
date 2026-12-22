@@ -197,7 +197,7 @@ func Project(ctx context.Context, s Session, p models.ModelPrice, tk Tokenizer, 
 		}
 		r.TokensBefore += before
 		r.TokensAfter += tokens
-		explicit := rule.Explicit && hasBreakpoint(s.Format, body)
+		explicit := rule.Explicit && hasBreakpoint(body)
 		shared := 0
 		if i > 0 && !s.Chained && rule.MinTokens > 0 && explicit == rule.Explicit { // else TurnUsage ignores it
 			shared = tk.Count(string(body[:commonPrefix(prev, body)]))
@@ -209,11 +209,16 @@ func Project(ctx context.Context, s Session, p models.ModelPrice, tk Tokenizer, 
 	return r, nil
 }
 
-// hasBreakpoint reports whether body carries a cache breakpoint. A body that
-// cannot be read has none.
-func hasBreakpoint(format string, body []byte) bool {
-	bps, err := segments.CacheBreakpoints(format, body)
-	return err == nil && len(bps) > 0
+// hasBreakpoint reports whether body carries a cache breakpoint, in either
+// shape that has them: a session projected onto another vendor keeps its
+// recorded bodies. A body that cannot be read has none.
+func hasBreakpoint(body []byte) bool {
+	for _, format := range []string{segments.FormatAnthropic, segments.FormatBedrock} {
+		if bps, err := segments.CacheBreakpoints(format, body); err == nil && len(bps) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func commonPrefix(a, b []byte) int {

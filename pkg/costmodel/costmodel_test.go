@@ -327,6 +327,7 @@ func TestProjectCacheBreakpoints(t *testing.T) {
 		{"content block", "anthropic", `{"messages":[{"role":"user","content":[{"type":"text","text":"` + pad + `","cache_control":{"type":"ephemeral"}}]}]}`, true},
 		{"format in capitals", "Anthropic", `{"messages":[{"role":"user","content":[{"type":"text","text":"` + pad + `","cache_control":{"type":"ephemeral"}}]}]}`, true},
 		{"bedrock", "bedrock", `{"messages":[{"role":"user","content":[{"text":"` + pad + `"},{"cachePoint":{"type":"default"}}]}]}`, true},
+		{"anthropic body on bedrock", "bedrock", `{"messages":[{"role":"user","content":[{"type":"text","text":"` + pad + `","cache_control":{"type":"ephemeral"}}]}]}`, true},
 		{"tool schema", "anthropic", `{"tools":[{"name":"t","input_schema":{"properties":{"cache_control":{"type":"object"}}}}],"messages":[{"role":"user","content":"` + pad + `"}]}`, false},
 		{"unreadable", "anthropic", `{"cache_control": ` + pad, false},
 	} {
