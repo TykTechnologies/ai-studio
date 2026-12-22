@@ -61,4 +61,5 @@ func TestCommon_GetUserAppDetailsIncludesMCPServers(t *testing.T) {
 	assert.Equal(t, "Support MCP", body.Attributes.MCPServers[0].Name)
 	assert.Equal(t, "support-mcp", body.Attributes.MCPServers[0].Slug)
 	assert.True(t, body.Attributes.MCPServers[0].Brokerable)
+	assert.Equal(t, models.MCPGovernanceExternal, body.Attributes.MCPServers[0].Governance.Mode, "an auth mode Studio issues no key for reads as governed outside Studio")
 }

@@ -15,6 +15,20 @@ import (
 // by the edges of its namespace (under any spelling of it), as
 // configuration sync does.
 func (s *EdgeService) EdgesWithoutIdentityRequirements(ctx context.Context, namespace string) ([]OlderProjectEdge, error) {
+	return s.edgesWithoutCapability(ctx, namespace, models.EdgeCapabilityIdentityRequirements)
+}
+
+// EdgesWithoutIdentityRateLimits lists the edges, as
+// EdgesWithoutIdentityRequirements does, that did not report
+// models.EdgeCapabilityIdentityRateLimits: they skip a rate limit rule that
+// uses the signed-in user or the agent type.
+func (s *EdgeService) EdgesWithoutIdentityRateLimits(ctx context.Context, namespace string) ([]OlderProjectEdge, error) {
+	return s.edgesWithoutCapability(ctx, namespace, models.EdgeCapabilityIdentityRateLimits)
+}
+
+// edgesWithoutCapability lists the edges, other than disconnected ones, that
+// would receive a resource of namespace and did not report capability.
+func (s *EdgeService) edgesWithoutCapability(ctx context.Context, namespace, capability string) ([]OlderProjectEdge, error) {
 	q := s.db.WithContext(ctx).Where("status <> ?", models.EdgeStatusDisconnected)
 	if strings.TrimSpace(namespace) != "" {
 		q = q.Where("namespace IN ?", models.NamespaceAliases(namespace))
@@ -25,7 +39,7 @@ func (s *EdgeService) EdgesWithoutIdentityRequirements(ctx context.Context, name
 	}
 	out := []OlderProjectEdge{}
 	for _, e := range found {
-		if !e.HasCapability(models.EdgeCapabilityIdentityRequirements) {
+		if !e.HasCapability(capability) {
 			out = append(out, OlderProjectEdge{EdgeID: e.EdgeID, Namespace: e.Namespace, Version: e.Version, Status: e.Status})
 		}
 	}

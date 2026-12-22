@@ -607,7 +607,9 @@ type AppInput struct {
 			OwnerType *string `json:"owner_type,omitempty"`
 			// AgentType and MinAssurance are an agent App's fields
 			// (omitted = unchanged on update). min_assurance is key, jwt,
-			// delegated, attested or "" (none).
+			// delegated, attested or "" (none). Setting it is Enterprise,
+			// and refused while a Microgateway that would receive the App
+			// cannot enforce it.
 			AgentType    *string `json:"agent_type,omitempty"`
 			MinAssurance *string `json:"min_assurance,omitempty"`
 		} `json:"attributes"`

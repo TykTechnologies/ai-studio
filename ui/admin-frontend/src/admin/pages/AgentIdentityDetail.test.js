@@ -171,6 +171,87 @@ describe("AgentIdentityDetail", () => {
     expect(screen.queryByRole("button", { name: "Suspend" })).not.toBeInTheDocument();
   });
 
+  // znqr.46: suspending or revoking in Studio does not reach MCP servers an
+  // IdP or something outside Studio governs; both dialogs say so, with the
+  // same text, and claim nothing.
+  const mixedServers = [
+    { id: 1, name: "Key MCP", governance: { mode: "studio" } },
+    { id: 2, name: "IdP MCP", governance: { mode: "idp", issuers: ["https://login.example.com/tenant", "urn:corp"] } },
+    { id: 3, name: "Open MCP", governance: { mode: "external" } },
+    // .280: an API key Studio does not mint reads external, so it is listed.
+    { id: 4, name: "Platform key MCP", auth_mode: "auth_token", brokerable: false, governance: { mode: "external" } },
+    // Fail toward the warning: no mode (an older server) or one this page
+    // does not know is listed, without saying who manages it.
+    { id: 5, name: "Old MCP" },
+    { id: 6, name: "Future MCP", governance: { mode: "something-new" } },
+  ];
+  const IDP_GUIDANCE =
+    "Where access is managed by your identity provider, revoke the agent there. Tokens already issued or exchanged stay valid at the gateway until they expire.";
+  const OTHER_GUIDANCE =
+    "Where it is managed outside AI Studio, or AI Studio cannot tell, only the server's own authentication settings can limit access.";
+
+  it.each([
+    ["Suspend", "Suspending"],
+    ["Revoke", "Revoking"],
+  ])("the %s confirmation names the MCP servers it does not reach", async (button, verb) => {
+    svc.getAgentApp.mockResolvedValue(agent({ mcp_servers: mixedServers }));
+    renderDetail();
+    fireEvent.click(await screen.findByRole("button", { name: button }));
+    const notice = within(dialog()).getByTestId("agent-mcp-governance-notice");
+    expect(notice).toHaveTextContent(`${verb} may not stop every way this agent can reach these MCP servers.`);
+    expect(within(notice).queryByTestId("agent-mcp-governance-1")).not.toBeInTheDocument();
+    expect(within(notice).getByTestId("agent-mcp-governance-2")).toHaveTextContent(
+      "IdP MCP: Access managed by your identity provider (https://login.example.com/tenant, urn:corp)."
+    );
+    expect(within(notice).getByRole("link", { name: "https://login.example.com/tenant" })).toHaveAttribute("href", "https://login.example.com/tenant");
+    expect(within(notice).queryByRole("link", { name: "urn:corp" })).not.toBeInTheDocument();
+    expect(within(notice).getByTestId("agent-mcp-governance-3")).toHaveTextContent("Open MCP: Access managed outside AI Studio.");
+    expect(within(notice).getByTestId("agent-mcp-governance-4")).toHaveTextContent("Platform key MCP: Access managed outside AI Studio.");
+    expect(within(notice).getByTestId("agent-mcp-governance-5")).toHaveTextContent("Old MCP: AI Studio cannot tell how access to this server is managed.");
+    expect(within(notice).getByTestId("agent-mcp-governance-6")).toHaveTextContent("Future MCP: AI Studio cannot tell how access to this server is managed.");
+    expect(notice).toHaveTextContent(IDP_GUIDANCE);
+    expect(notice).toHaveTextContent(OTHER_GUIDANCE);
+    expect(notice).toHaveTextContent("The agent record stays in AI Studio for inventory and attribution.");
+    // No enforcement claim for those servers.
+    expect(notice.textContent).not.toMatch(/refused|blocked|cut off|switched off|(suspending|revoking) stops/i);
+  });
+
+  it("says the action does not stop access when every listed server's manager is known", async () => {
+    svc.getAgentApp.mockResolvedValue(agent({ mcp_servers: mixedServers.slice(0, 4) }));
+    renderDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "Suspend" }));
+    expect(within(dialog()).getByTestId("agent-mcp-governance-notice")).toHaveTextContent(
+      "Suspending does not stop every way this agent can reach these MCP servers. AI Studio controls only the keys it issues:"
+    );
+  });
+
+  it.each([
+    ["identity provider", mixedServers.slice(1, 2), IDP_GUIDANCE, OTHER_GUIDANCE],
+    ["external", mixedServers.slice(2, 4), OTHER_GUIDANCE, IDP_GUIDANCE],
+    ["unknown", mixedServers.slice(4), OTHER_GUIDANCE, IDP_GUIDANCE],
+  ])("gives only the guidance that fits %s servers", async (_, servers, shown, hidden) => {
+    svc.getAgentApp.mockResolvedValue(agent({ mcp_servers: servers }));
+    renderDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke" }));
+    const notice = within(dialog()).getByTestId("agent-mcp-governance-notice");
+    expect(notice).toHaveTextContent(shown);
+    expect(notice).not.toHaveTextContent(hidden);
+  });
+
+  it("adds no MCP note when every server is governed by AI Studio, nor on Reactivate", async () => {
+    svc.getAgentApp.mockResolvedValue(agent({ mcp_servers: [{ id: 1, name: "Key MCP", governance: { mode: "studio" } }] }));
+    renderDetail();
+    for (const button of ["Suspend", "Revoke"]) {
+      fireEvent.click(await screen.findByRole("button", { name: button }));
+      expect(within(dialog()).queryByTestId("agent-mcp-governance-notice")).not.toBeInTheDocument();
+      fireEvent.click(within(dialog()).getByRole("button", { name: "Cancel" }));
+    }
+
+    cleanupAndRender(() => svc.getAgentApp.mockResolvedValue(agent({ agent_status: "suspended", mcp_servers: mixedServers })));
+    fireEvent.click(await screen.findByRole("button", { name: "Reactivate" }));
+    expect(within(dialog()).queryByTestId("agent-mcp-governance-notice")).not.toBeInTheDocument();
+  });
+
   it("cancelling the confirmation changes nothing", async () => {
     renderDetail();
     fireEvent.click(await screen.findByRole("button", { name: "Revoke" }));

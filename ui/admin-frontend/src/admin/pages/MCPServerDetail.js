@@ -52,6 +52,7 @@ import {
 } from "../styles/sharedStyles";
 import { apiErrorDetail, formatTime, preStyle } from "./webhookShared";
 import { AUTH_MODE_LABELS, DashboardStateChip, KindChip } from "./MCPServers";
+import MCPGovernanceChip, { governanceHelp } from "../components/mcp/MCPGovernanceChip";
 import AllowInternalHostSwitch from "../components/common/AllowInternalHostSwitch";
 import WorkspaceSelect from "../components/workspaces/WorkspaceSelect";
 import { useCanMove, workspaceFieldError } from "../components/workspaces/workspaceFields";
@@ -698,6 +699,14 @@ const MCPServerDetail = () => {
             {server.upstream_identity && (
               <InfoRow label="Upstream identity">
                 <UpstreamIdentitySummary identity={server.upstream_identity} />
+              </InfoRow>
+            )}
+            {server.governance && (
+              <InfoRow label="Access">
+                <MCPGovernanceChip governance={server.governance} />
+                <Typography variant="body2" component="div" color="text.secondary" data-testid="governance-help">
+                  {governanceHelp(server.governance)}
+                </Typography>
               </InfoRow>
             )}
             <InfoRow label="Consumer auth">
