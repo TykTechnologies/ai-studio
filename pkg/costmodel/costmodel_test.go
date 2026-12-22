@@ -48,7 +48,8 @@ type goldenSession struct {
 	} `json:"price"`
 	// Projections by "<tokenizer>/<bodies>".
 	Projections map[string]Projection `json:"projections"`
-	// LastTurnCounts are the tokens of the last body, by model.
+	// LastTurnCounts are the tokens of the last body in the session's own
+	// format, by model.
 	LastTurnCounts map[string]int `json:"last_turn_counts"`
 }
 
@@ -182,11 +183,7 @@ func TestEstimatorMatchesPlugin(t *testing.T) {
 		bodies := readBodies(t, g.Name)
 		last := string(bodies[len(bodies)-1])
 		for model, want := range g.LastTurnCounts {
-			format := "openai"
-			if model == "claude-sonnet-4-5" {
-				format = "anthropic"
-			}
-			assert.Equal(t, want, EstimatorFor(format, model).Count(last), "%s as %s", g.Name, model)
+			assert.Equal(t, want, EstimatorFor(g.Format, model).Count(last), "%s as %s", g.Name, model)
 		}
 	}
 }
@@ -200,6 +197,10 @@ func TestEstimatorFor(t *testing.T) {
 		{"openai", "gpt-3.5-turbo", EstimatorCL100k},
 		{"openai", "gpt-4", EstimatorCL100k},
 		{"openai", "openai/GPT-4-turbo", EstimatorCL100k},
+		// Either the format or the model is enough for a vocabulary.
+		{"openai", "claude-sonnet-4-5", EstimatorO200k},
+		{"openai", "llama3", EstimatorO200k},
+		{"anthropic", "gpt-4", EstimatorCL100k},
 		{"ollama", "llama3", EstimatorChars},
 		{"anthropic", "claude-sonnet-4-5", EstimatorChars},
 		{"bedrock", "openai.gpt-oss-120b", EstimatorChars},

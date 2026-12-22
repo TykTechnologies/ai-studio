@@ -29,9 +29,9 @@ var charsPerToken = map[string]float64{
 
 const defaultCharsPerToken = 4.0
 
-// Estimator counts tokens for one model. OpenAI-family models are counted
-// with their own BPE vocabulary, other vendors, whose tokenizers are not
-// public, with a characters-per-token ratio. It is safe for concurrent use.
+// Estimator counts tokens for one model, either with an OpenAI BPE vocabulary
+// or, for vendors whose tokenizers are not public, with a
+// characters-per-token ratio. It is safe for concurrent use.
 type Estimator struct {
 	name  string
 	enc   *tiktoken.Tiktoken
@@ -56,8 +56,10 @@ func (e *Estimator) Count(s string) int {
 }
 
 // EstimatorFor picks the estimator for a request in format to model. The
-// model may be empty. If the vocabulary cannot be loaded it falls back to
-// the character ratio, which Name shows.
+// model may be empty. An OpenAI format or an OpenAI model name selects a BPE
+// vocabulary, so any other model behind an OpenAI-compatible endpoint is
+// counted with o200k_base, as in the plugin. If the vocabulary cannot be
+// loaded it falls back to the character ratio, which Name shows.
 func EstimatorFor(format, model string) *Estimator {
 	format = strings.ToLower(format)
 	m := strings.ToLower(model)

@@ -106,7 +106,9 @@ func CacheRuleFor(format string) CacheRule {
 // The vendor caches only up to the last breakpoint, so for a session marked
 // on the system prompt alone both reads and writes come out too high: the
 // history after it is really uncached input every turn. Nor does it know when
-// cache entries expire.
+// cache entries expire, or whether the previous request had a breakpoint: the
+// first marked request after unmarked ones counts the shared prefix as read,
+// though the vendor would have to write it first.
 func TurnUsage(rule CacheRule, tokens, shared int, explicit bool, output int) Usage {
 	u := Usage{Output: output}
 	if rule.MinTokens == 0 || (rule.Explicit && !explicit) {

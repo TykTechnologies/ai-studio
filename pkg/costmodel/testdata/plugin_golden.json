@@ -60,7 +60,8 @@
     "last_turn_counts": {
       "claude-sonnet-4-5": 81920,
       "gpt-4": 94474,
-      "gpt-4o": 94629
+      "gpt-4o": 94629,
+      "llama3": 81920
     }
   },
   {
@@ -122,9 +123,10 @@
       }
     },
     "last_turn_counts": {
-      "claude-sonnet-4-5": 61804,
+      "claude-sonnet-4-5": 70427,
       "gpt-4": 70647,
-      "gpt-4o": 70427
+      "gpt-4o": 70427,
+      "llama3": 70427
     }
   },
   {
@@ -188,7 +190,8 @@
     "last_turn_counts": {
       "claude-sonnet-4-5": 45692,
       "gpt-4": 50997,
-      "gpt-4o": 51094
+      "gpt-4o": 51094,
+      "llama3": 45692
     }
   },
   {
@@ -250,9 +253,10 @@
       }
     },
     "last_turn_counts": {
-      "claude-sonnet-4-5": 69087,
+      "claude-sonnet-4-5": 89940,
       "gpt-4": 91293,
-      "gpt-4o": 89940
+      "gpt-4o": 89940,
+      "llama3": 89940
     }
   },
   {
@@ -314,9 +318,10 @@
       }
     },
     "last_turn_counts": {
-      "claude-sonnet-4-5": 6202,
+      "claude-sonnet-4-5": 5949,
       "gpt-4": 5939,
-      "gpt-4o": 5949
+      "gpt-4o": 5949,
+      "llama3": 5949
     }
   },
   {
