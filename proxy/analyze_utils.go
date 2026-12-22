@@ -245,6 +245,9 @@ func buildChatRecordFor(service services.ServiceInterface, llm *models.LLM, app 
 		InteractionType: models.ProxyInteraction,
 		RequestedModel:  requested,
 	}
+	if response != nil {
+		rec.ReasoningTokens = models.ReasoningTokens(response)
+	}
 	multiplier := 1.0
 	if pa, ok := response.(models.IPriceAdjustedResponse); ok {
 		// The LLM's per-tier override (negotiated pricing) wins over the

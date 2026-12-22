@@ -25,10 +25,12 @@ import (
 	edgegrpc "github.com/TykTechnologies/midsommar/microgateway/internal/grpc"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/netguard"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/logger"
@@ -70,9 +72,20 @@ func newRevocationIDP(t *testing.T) *revocationIDP {
 // token is a valid RS256 token for client of tenant t.
 func (p *revocationIDP) token(t *testing.T, client string) string {
 	t.Helper()
+	return p.sign(t, client, "svc")
+}
+
+// userToken is a token user signed in to a client bound to no App.
+func (p *revocationIDP) userToken(t *testing.T, user string) string {
+	t.Helper()
+	return p.sign(t, "coding-tool", user)
+}
+
+func (p *revocationIDP) sign(t *testing.T, client, sub string) string {
+	t.Helper()
 	b64 := base64.RawURLEncoding.EncodeToString
 	h, _ := json.Marshal(map[string]any{"alg": "RS256", "typ": "JWT", "kid": "k1"})
-	c, _ := json.Marshal(map[string]any{"iss": revocationIssuer, "aud": "api://gw", "tid": "t", "azp": client, "sub": "svc",
+	c, _ := json.Marshal(map[string]any{"iss": revocationIssuer, "aud": "api://gw", "tid": "t", "azp": client, "sub": sub,
 		"exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Unix()})
 	input := b64(h) + "." + b64(c)
 	d := sha256.Sum256([]byte(input))
@@ -306,5 +319,83 @@ func TestE2E_OwnerDisableRevokesTheAppKey(t *testing.T) {
 			return err != nil
 		}, 2*time.Second, 20*time.Millisecond, "refused within 2 s of the owner being disabled")
 		t.Logf("%s: key refused %s after the owner was disabled through %s", sdb.name, time.Since(start).Round(time.Millisecond), writer.id)
+	})
+}
+
+// personalAccess is a projects service with personal access on.
+type personalAccess struct{ project *models.Project }
+
+func (personalAccess) RequireProject() bool      { return false }
+func (personalAccess) PersonalKeysEnabled() bool { return true }
+func (p personalAccess) ProjectForApp(uint) (projects.AppProject, bool) {
+	return projects.AppProject{ProjectID: p.project.ID, BudgetCode: p.project.BudgetCode}, true
+}
+
+// A suspended user's own IdP token (a token linked to the user, served as the
+// user's member App) is refused on both edges within 30 seconds, and on an
+// edge that was down meanwhile (znqr.42).
+func TestE2E_UserTokenRevocationWithin30s(t *testing.T) {
+	t.Setenv(netguard.EnvAllowInternal, "true") // the IdP is on 127.0.0.1
+	require.True(t, tokenauth.Available(), "the enterprise token validator is registered")
+	requireSyncHandler(t)
+	forEachStudioDB(t, func(t *testing.T, sdb studioDB) {
+		coresvc.SetEdgeCredentialHasher(encryptionKey)
+		t.Cleanup(func() { coresvc.SetEdgeCredentialHasher("") })
+		idp := newRevocationIDP(t)
+		project := &models.Project{Name: "fleet", BudgetCode: "BC-fleet", Status: models.ProjectStatusActive}
+		a := startReplica(t, sdb, "node-a")
+		a.server.SetProjects(personalAccess{project})
+		writer := a
+		if sdb.postgres {
+			// The changes go through replica B; the edges are held by A.
+			writer = startReplica(t, sdb, "node-b")
+			relayed(t, a)
+			relayed(t, writer)
+		}
+		studio := newRevocationStudio(t, a.db, idp)
+		require.NoError(t, a.db.Create(project).Error)
+		user := func(name string, n int) *models.User {
+			app := hubKey(t, a.db, name, key(n), true)
+			u := &models.User{Email: name + "@example.test", Name: name, DefaultProjectID: &project.ID}
+			require.NoError(t, a.db.Create(u).Error)
+			require.NoError(t, a.db.Model(app).UpdateColumns(map[string]any{"kind": models.AppKindProjectMember, "managed_by_project": true,
+				"project_id": project.ID, "user_id": u.ID}).Error)
+			require.NoError(t, a.db.Create(&models.ProjectMember{ProjectID: project.ID, UserID: u.ID, AppID: &app.ID, Status: models.ProjectMemberActive, JoinedAt: time.Now()}).Error)
+			require.NoError(t, a.db.Create(&models.UserExternalIdentity{UserID: u.ID, IssuerID: studio.issuer.ID, Subject: name,
+				Source: models.ExternalIdentityLinkedByAdmin, IssuerKey: studio.issuer.LinkKey()}).Error)
+			return u
+		}
+		alice, bob := user("alice", 21), user("bob", 22)
+		user("carol", 23)
+
+		fwd := newForwarder(t, a.addr)
+		one := startAgentEdge(t, "edge-1", fwd, true, time.Hour, 30*time.Second)
+		cut := newForwarder(t, a.addr)
+		two := startAgentEdge(t, "edge-2", cut, true, time.Hour, 30*time.Second)
+		waitOwner(t, a.db, "edge-1", "node-a")
+		waitOwner(t, a.db, "edge-2", "node-a")
+		serves := func(name string) func(*agentEdge) *string {
+			token := idp.userToken(t, name)
+			return func(e *agentEdge) *string { return e.token(token) }
+		}
+		for _, name := range []string{"alice", "bob", "carol"} {
+			within(t, time.Now(), sdb.name+": "+name+" before any change", nil, serves(name), one, two)
+		}
+		suspend := func(u *models.User) {
+			_, err := studioWriter(writer).SetUserDisabled(studio.admin.ID, u.ID, true)
+			require.NoError(t, err)
+		}
+		refused := authidentity.ErrSubjectNotProvisioned
+		start := time.Now()
+		suspend(alice)
+		within(t, start, sdb.name+": suspended user's token", &refused, serves("alice"), one, two)
+
+		cut.fail()
+		require.Eventually(t, func() bool { return !two.client.ControlLink().Connected }, 5*time.Second, 20*time.Millisecond)
+		suspend(bob)
+		require.Nil(t, serves("bob")(two), "cut off, the edge cannot know")
+		cut.setUp()
+		within(t, time.Now(), sdb.name+": after reconnecting", &refused, serves("bob"), two)
+		require.Nil(t, serves("carol")(two), "other users are unaffected")
 	})
 }

@@ -18,7 +18,13 @@ import {
   Typography,
 } from "@mui/material";
 import PersonalKeyPanel from "../../components/projects/PersonalKeyPanel";
-import { assetName, formatAllocation, formatDate, membershipLabel } from "../../components/projects/projectFormat";
+import {
+  assetName,
+  formatAllocation,
+  formatDate,
+  membershipLabel,
+  usableAssets,
+} from "../../components/projects/projectFormat";
 import { formatCurrencySpend, formatMoney } from "../../utils/currency";
 import {
   acceptInvite,
@@ -72,8 +78,8 @@ const InviteCard = ({ invite, onJoin, onDecline, busy }) => (
         What you can use
       </Typography>
       <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", mt: 0.5 }}>
-        {(invite.assets || []).length === 0 && <Typography variant="body2">Nothing yet</Typography>}
-        {(invite.assets || []).map((a) => (
+        {usableAssets(invite.assets).length === 0 && <Typography variant="body2">Nothing yet</Typography>}
+        {usableAssets(invite.assets).map((a) => (
           <Chip key={`${a.type}-${a.id}`} size="small" label={assetName(a)} />
         ))}
       </Box>

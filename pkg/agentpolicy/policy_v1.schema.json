@@ -1,0 +1,206 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://tyk.io/schemas/ai-studio/agent_policy_v1.json",
+  "title": "Coding-agent policy, schema_version 1",
+  "description": "What a coding agent such as Claude Code may do, independent of the agent. Emitters compile it into each agent's own settings. Every section is optional; a missing section leaves that part to the agent and its user. It never carries credentials.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version"],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "gateway": {
+      "type": "object",
+      "description": "Where the agent sends its model requests. Locked, the agent may use no other provider.",
+      "additionalProperties": false,
+      "required": ["base_urls"],
+      "properties": {
+        "enforcement": { "$ref": "#/definitions/enforcement" },
+        "base_urls": {
+          "type": "object",
+          "description": "Gateway base URL per wire format.",
+          "minProperties": 1,
+          "additionalProperties": false,
+          "properties": {
+            "anthropic": { "$ref": "#/definitions/url" },
+            "openai": { "$ref": "#/definitions/url" },
+            "openai_responses": { "$ref": "#/definitions/url" }
+          }
+        },
+        "internal_networks": {
+          "type": "array",
+          "description": "IPv4 blocks (/8 to /32) outside the private ranges in which the agent may accept the gateway's address.",
+          "maxItems": 4,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "credential": {
+      "type": "object",
+      "description": "How the agent signs in to the gateway: its built-in gateway login, a helper command (tyk-ai token), its built-in OAuth login, or a key the user sets.",
+      "additionalProperties": false,
+      "required": ["mode"],
+      "properties": {
+        "enforcement": { "$ref": "#/definitions/enforcement" },
+        "mode": { "enum": ["gateway_login", "helper", "oauth", "static"] }
+      }
+    },
+    "models": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "enforcement": { "$ref": "#/definitions/enforcement" },
+        "allow": { "$ref": "#/definitions/models", "description": "The only models offered. Missing: every model the gateway offers." },
+        "deny": { "$ref": "#/definitions/models" },
+        "default": { "$ref": "#/definitions/model" }
+      }
+    },
+    "mcp": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enforcement": { "$ref": "#/definitions/enforcement" },
+        "allow": {
+          "type": "array",
+          "description": "The only MCP servers the user may add. Missing: any. Empty: none.",
+          "items": { "$ref": "#/definitions/mcpMatch" }
+        },
+        "deny": { "type": "array", "items": { "$ref": "#/definitions/mcpMatch" } },
+        "required": {
+          "type": "array",
+          "description": "MCP servers set up for every user.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+              "name": { "$ref": "#/definitions/mcpName" },
+              "url": { "$ref": "#/definitions/url" },
+              "command": { "$ref": "#/definitions/command" }
+            },
+            "oneOf": [{ "required": ["url"] }, { "required": ["command"] }]
+          }
+        }
+      }
+    },
+    "permissions": {
+      "type": "object",
+      "description": "Rules in the neutral grammar: shell:git push *, read:**/.env, write:~/.ssh/**, mcp:jira/*. Deny wins over ask, and ask over allow.",
+      "additionalProperties": false,
+      "properties": {
+        "enforcement": { "$ref": "#/definitions/enforcement" },
+        "allow": { "$ref": "#/definitions/rules" },
+        "ask": { "$ref": "#/definitions/rules" },
+        "deny": { "$ref": "#/definitions/rules" }
+      }
+    },
+    "hooks": {
+      "type": "object",
+      "description": "Commands the agent runs on its events. Locked, only these hooks run.",
+      "additionalProperties": false,
+      "required": ["commands"],
+      "properties": {
+        "enforcement": { "$ref": "#/definitions/enforcement" },
+        "commands": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["event", "command"],
+            "properties": {
+              "event": { "enum": ["session_start", "session_end", "user_prompt", "pre_tool_use", "post_tool_use", "stop"] },
+              "command": { "type": "string", "minLength": 1, "maxLength": 4096 },
+              "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 600 }
+            }
+          }
+        }
+      }
+    },
+    "client_version": {
+      "type": "object",
+      "description": "Versions of the agent that may be used, both ends included.",
+      "additionalProperties": false,
+      "properties": {
+        "enforcement": { "$ref": "#/definitions/enforcement" },
+        "min": { "$ref": "#/definitions/version" },
+        "max": { "$ref": "#/definitions/version" }
+      },
+      "anyOf": [{ "required": ["min"] }, { "required": ["max"] }]
+    },
+    "telemetry": {
+      "type": "object",
+      "description": "OpenTelemetry export by the agent itself.",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {
+        "enforcement": { "$ref": "#/definitions/enforcement" },
+        "enabled": { "type": "boolean" },
+        "endpoint": { "$ref": "#/definitions/url" },
+        "log_prompts": { "type": "boolean", "description": "Include what the user types. Missing: false." }
+      }
+    },
+    "sandbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode"],
+      "properties": {
+        "enforcement": { "$ref": "#/definitions/enforcement" },
+        "mode": {
+          "enum": ["read_only", "workspace_write", "off"],
+          "description": "What commands the agent runs may write. Locked, it is the least strict mode the user may choose."
+        },
+        "network": {
+          "type": "object",
+          "description": "Hosts that sandboxed commands may reach. Missing: left to the agent.",
+          "additionalProperties": false,
+          "properties": {
+            "allow": { "$ref": "#/definitions/hosts", "description": "The only hosts allowed. Empty: none." },
+            "deny": { "$ref": "#/definitions/hosts" }
+          }
+        }
+      }
+    },
+    "headers": {
+      "type": "object",
+      "description": "Extra headers on the agent's requests to the gateway.",
+      "additionalProperties": false,
+      "properties": {
+        "enforcement": { "$ref": "#/definitions/enforcement" },
+        "hints": { "type": "boolean", "description": "The agent's own hint headers, such as Claude Code's settings checksum and request class." },
+        "project": { "type": "boolean", "description": "X-Tyk-Project, the project the settings are compiled for." },
+        "agent_type": { "type": "boolean", "description": "The agent type header." }
+      }
+    }
+  },
+  "definitions": {
+    "enforcement": {
+      "enum": ["default", "lock"],
+      "description": "default (when missing): the user may change it. lock: they may not (Enterprise)."
+    },
+    "url": { "type": "string", "minLength": 1, "maxLength": 2048, "description": "http or https, without credentials, query or fragment." },
+    "model": { "type": "string", "minLength": 1, "maxLength": 255 },
+    "models": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/definitions/model" } },
+    "version": { "type": "string", "pattern": "^(0|[1-9][0-9]{0,8})(\\.(0|[1-9][0-9]{0,8})){2}$", "description": "major.minor.patch" },
+    "rules": { "type": "array", "uniqueItems": true, "items": { "type": "string" } },
+    "hosts": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "maxLength": 253, "pattern": "^(\\*\\.)?[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$", "description": "A host name, or *.example.com for its subdomains." }
+    },
+    "command": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "description": "The program and its arguments." },
+    "mcpName": { "type": "string", "maxLength": 128, "pattern": "^[A-Za-z0-9_.-]+$" },
+    "mcpMatch": {
+      "type": "object",
+      "description": "An MCP server, by exactly one of: the name the user gave it, its URL, or the command that starts it.",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "maxProperties": 1,
+      "properties": {
+        "name": { "$ref": "#/definitions/mcpName" },
+        "url": { "$ref": "#/definitions/url" },
+        "command": { "$ref": "#/definitions/command" }
+      }
+    }
+  }
+}

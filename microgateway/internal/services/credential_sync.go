@@ -413,16 +413,20 @@ const (
 
 // KickForChange is the edge's answer to a credential.changed event for
 // hash: a sync, so the change arrives with the credential's ID, but only
-// when the list holds hash. A key the list does not hold is another
-// namespace's, or one created since the last sync; neither needs a sync
-// now (a new key's first use asks the control plane, and the heartbeat's
-// sync brings it), so one key change does not make every edge call the
+// when the list holds hash, or cannot be read. A key the list does not hold
+// is another namespace's, or one created since the last sync; neither needs
+// a sync now (a new key's first use asks the control plane, and the
+// heartbeat's sync brings it), so one key change does not make every edge call the
 // hub. The sync is spaced (a random delay, and a least interval between
 // event-driven syncs on this edge); heartbeat syncs are not. Reports
 // whether a sync was asked for.
 func (s *CredentialSync) KickForChange(hash string) bool {
-	_, found, err := s.Lookup(hash)
-	if err != nil || !found {
+	switch _, found, err := s.Lookup(hash); {
+	case err != nil:
+		// The list may hold a key that was just revoked: sync rather than
+		// serve it until the next heartbeat.
+		log.Warn().Err(err).Msg("credential.changed: the synced list could not be read; syncing in case it holds the key")
+	case !found:
 		return false
 	}
 	if !s.eventPending.CompareAndSwap(false, true) {

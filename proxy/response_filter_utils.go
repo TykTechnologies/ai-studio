@@ -132,16 +132,13 @@ func unreadableResponse(llm *models.LLM, r *http.Request, statusCode int, extrac
 	return false, ""
 }
 
-// guardrailResponseFailure applies response guardrail f's fail mode when it
-// could not evaluate a response (E-M3): it records the guardrail error
-// metric and a guardrail.error event, and reports a block, with the message
-// to send, when f has fail_mode closed (the default) and is not in shadow
-// mode. A config that cannot be parsed fails closed unless it says open.
-func guardrailResponseFailure(llm *models.LLM, r *http.Request, f *models.Filter, errClass, what string, cause error) (bool, string) {
-	provider, _ := f.Config["provider"].(string)
-	failMode := guardrails.FailClosed
+// responseFailMode reads response guardrail f's fail mode: whether a response
+// it could not evaluate is blocked (block) and with which message.
+func responseFailMode(f *models.Filter) (provider, failMode, blockMsg string, block bool) {
+	provider, _ = f.Config["provider"].(string)
+	failMode = guardrails.FailClosed
 	shadow, _ := f.Config["shadow"].(bool)
-	blockMsg := guardrails.DefaultResponseBlockMsg
+	blockMsg = guardrails.DefaultResponseBlockMsg
 	if cfg, err := guardrails.ParseConfig(f.Config); err == nil {
 		if cfg, err = guardrails.Normalize(cfg, true); err == nil {
 			provider, failMode, shadow = cfg.Provider, cfg.FailMode, cfg.Shadow
@@ -153,7 +150,29 @@ func guardrailResponseFailure(llm *models.LLM, r *http.Request, f *models.Filter
 	if m, _ := f.Config["fail_mode"].(string); m == guardrails.FailOpen {
 		failMode = guardrails.FailOpen
 	}
-	block := failMode == guardrails.FailClosed && !shadow
+	return provider, failMode, blockMsg, failMode == guardrails.FailClosed && !shadow
+}
+
+// responseGuardrailFailsClosed reports whether a response that cannot be read
+// is blocked by one of llm's guardrails.
+func responseGuardrailFailsClosed(llm *models.LLM) bool {
+	for _, f := range llm.Filters {
+		if f.ResponseFilter && f.IsGuardrail() {
+			if _, _, _, block := responseFailMode(f); block {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// guardrailResponseFailure applies response guardrail f's fail mode when it
+// could not evaluate a response (E-M3): it records the guardrail error
+// metric and a guardrail.error event, and reports a block, with the message
+// to send, when f has fail_mode closed (the default) and is not in shadow
+// mode. A config that cannot be parsed fails closed unless it says open.
+func guardrailResponseFailure(llm *models.LLM, r *http.Request, f *models.Filter, errClass, what string, cause error) (bool, string) {
+	provider, failMode, blockMsg, block := responseFailMode(f)
 	metrics.RecordGuardrailError(r.Context(), provider, failMode)
 	out := &scripting.ScriptOutput{Block: block, ComplianceEvents: []scripting.ComplianceEventOutput{{
 		EventType:   "guardrail.error",

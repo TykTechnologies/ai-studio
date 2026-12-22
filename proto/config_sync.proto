@@ -600,6 +600,22 @@ message AnalyticsEvent {
   optional string attempt_requested_model = 66;
   optional bool gateway_refused = 67;
   optional uint32 router_id = 68;
+
+  // Where the call sits in a coding agent's session (TAS-99), the
+  // llm_chat_records columns of the same names. The agent type, its version
+  // and source, the managed policy and the session id are in identity. Sent
+  // by edges with the agent_identity_v1 capability; each is empty or unset
+  // when unknown, and from older edges.
+  string turn_id = 69;
+  string parent_session_id = 70;
+  string request_class = 71;        // main | subagent | compaction | auxiliary
+  string autonomy = 72;             // interactive | supervised | autonomous | unknown
+  optional uint32 reasoning_tokens = 73; // the part of response_tokens spent on reasoning
+  string agent_type_mismatch = 74;  // unexpected (not a type the project expects) | unknown (no agent type)
+  // Where the session id in identity came from: inferred (the agent's own
+  // headers) | asserted (X-Tyk-Session-Id). Empty from older edges, which
+  // only ever took it from X-Tyk-Session-Id.
+  string session_binding = 75;
 }
 
 // IdentityContextProto is the identity context of an authenticated request
@@ -968,4 +984,8 @@ message AccessTokenValidationResponse {
   AccessTokenConfig token = 4;
   AppConfig app = 5;
   OAuthClientConfig client = 6;
+  // Set when the refusal is about the token, its App or its user: an edge
+  // that holds the token deletes it. Any other refusal (the namespace has no
+  // license) says nothing about the token.
+  bool token_refused = 7;
 }

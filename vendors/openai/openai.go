@@ -161,6 +161,7 @@ func (v *OpenAI) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, stat
 			if tempResp.Usage != nil {
 				aggregate.PromptTokens = tempResp.Usage.PromptTokens
 				aggregate.CompletionTokens = tempResp.Usage.CompletionTokens
+				aggregate.ReasoningTokens = tempResp.Usage.CompletionTokensDetails.ReasoningTokens
 				// Carry the prompt-cache breakdown too: prompt_tokens already
 				// includes these, and dropping them here would leave the streamed
 				// chat record with no cache tokens and the full prompt count, so

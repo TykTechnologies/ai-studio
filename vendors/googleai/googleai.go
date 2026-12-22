@@ -125,7 +125,8 @@ func (v *GoogleAI) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, st
 	}
 	aggregate.PromptTokens = finalChunk.UsageMetadata.PromptTokenCount
 	aggregate.CompletionTokens = finalChunk.UsageMetadata.CandidatesTokenCount +
-		finalChunk.UsageMetadata.ThoughtsTokenCount
+		responses.IntOrZero(finalChunk.UsageMetadata.ThoughtsTokenCount)
+	aggregate.ReasoningTokens = finalChunk.UsageMetadata.ThoughtsTokenCount
 	aggregate.CacheReadPromptTokens = finalChunk.UsageMetadata.CachedContentTokenCount
 
 	return llm, app, aggregate, nil
@@ -186,6 +187,10 @@ func (v *GoogleAI) ProxySetAuthHeader(r *http.Request, llm *models.LLM) error {
 }
 
 func (v *GoogleAI) ProxyScreenRequest(llm *models.LLM, r *http.Request, isStreamingChannel bool) error {
+	if err := CheckInteractionsPath(r.URL.Path); err != nil {
+		return err
+	}
+
 	isStream := false
 	if strings.Contains(strings.ToLower(r.URL.Path), ":streamgeneratecontent") {
 		isStream = true

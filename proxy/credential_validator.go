@@ -13,6 +13,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/oauthscope"
+	"github.com/TykTechnologies/midsommar/v2/pkg/warnlimit"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/rs/zerolog/log"
@@ -348,12 +349,24 @@ func targetDeniedMessage(t gatewayTarget) string {
 // credential that could not be checked.
 const credentialCheckRetryAfter = "5"
 
+// credentialCheckWarnings limits the warning of that 503: while the check
+// cannot run, every request and retry would log one.
+var credentialCheckWarnings = &warnlimit.Limiter{}
+
 // respondCredentialCheckUnavailable answers a request whose credential could
 // not be checked (services.ErrCredentialCheckUnavailable) with a retryable 503
 // in the OpenAI error shape, like the gateway's overload refusal. A 401 here
 // would tell the client its key is wrong; SDKs do not retry those.
 func respondCredentialCheckUnavailable(w http.ResponseWriter, err error) {
-	log.Warn().Err(err).Msg("Credential could not be checked; answering 503")
+	if credentialCheckWarnings.Allow("unavailable") {
+		log.Warn().Err(err).Msg("Credential could not be checked; answering 503")
+	}
+	WriteCredentialCheckUnavailable(w)
+}
+
+// WriteCredentialCheckUnavailable writes that 503 without logging it, for the
+// Microgateway's plugin endpoints, which answer the same.
+func WriteCredentialCheckUnavailable(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Retry-After", credentialCheckRetryAfter)
 	w.WriteHeader(http.StatusServiceUnavailable)
@@ -395,7 +408,7 @@ func (cv *CredentialValidator) Middleware(next http.Handler) http.Handler {
 	authenticate := cv.authenticate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Every way in (App key, personal key, token client, auth plugin,
 		// the loopback hand-off) has put the App in the context by now.
-		applyIdentitySources(r)
+		r = withAgentCall(r, applyIdentitySources(r))
 		r, refused := cv.resolveProject(w, r)
 		if refused {
 			return

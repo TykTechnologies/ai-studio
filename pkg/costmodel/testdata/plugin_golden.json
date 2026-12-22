@@ -1,0 +1,388 @@
+[
+  {
+    "name": "anthropic_agent_30",
+    "format": "anthropic",
+    "chained": false,
+    "price": {
+      "vendor": "anthropic",
+      "model": "claude-sonnet-4-5",
+      "cpit": 0.000003,
+      "cpt": 0.000015,
+      "cache_write_pt": 0.00000375,
+      "cache_read_pt": 3e-7
+    },
+    "projections": {
+      "bytes/recorded": {
+        "tokens_before": 1150070,
+        "tokens_after": 1150070,
+        "usage": {
+          "input": 0,
+          "output": 12000,
+          "cache_write": 91512,
+          "cache_read": 1058558
+        },
+        "cost": 0.8407374000000002
+      },
+      "bytes/truncated": {
+        "tokens_before": 1150070,
+        "tokens_after": 172688,
+        "usage": {
+          "input": 0,
+          "output": 12000,
+          "cache_write": 31031,
+          "cache_read": 141657
+        },
+        "cost": 0.33886335
+      },
+      "estimator/recorded": {
+        "tokens_before": 1313537,
+        "tokens_after": 1313537,
+        "usage": {
+          "input": 0,
+          "output": 12000,
+          "cache_write": 104482,
+          "cache_read": 1209055
+        },
+        "cost": 0.934524
+      },
+      "estimator/truncated": {
+        "tokens_before": 1313537,
+        "tokens_after": 196929,
+        "usage": {
+          "input": 0,
+          "output": 12000,
+          "cache_write": 35409,
+          "cache_read": 161520
+        },
+        "cost": 0.36123975
+      }
+    },
+    "last_turn_counts": {
+      "claude-sonnet-4-5": 81920,
+      "gpt-4": 94474,
+      "gpt-4o": 94629,
+      "llama3": 81920
+    }
+  },
+  {
+    "name": "openai_agent_30",
+    "format": "openai",
+    "chained": false,
+    "price": {
+      "vendor": "openai",
+      "model": "gpt-4.1",
+      "cpit": 0.000002,
+      "cpt": 0.000008,
+      "cache_write_pt": 0,
+      "cache_read_pt": 5e-7
+    },
+    "projections": {
+      "bytes/recorded": {
+        "tokens_before": 744232,
+        "tokens_after": 744232,
+        "usage": {
+          "input": 76968,
+          "output": 12000,
+          "cache_write": 0,
+          "cache_read": 667264
+        },
+        "cost": 0.583568
+      },
+      "bytes/truncated": {
+        "tokens_before": 744232,
+        "tokens_after": 157000,
+        "usage": {
+          "input": 32712,
+          "output": 12000,
+          "cache_write": 0,
+          "cache_read": 124288
+        },
+        "cost": 0.22356800000000002
+      },
+      "estimator/recorded": {
+        "tokens_before": 994826,
+        "tokens_after": 994826,
+        "usage": {
+          "input": 90506,
+          "output": 12000,
+          "cache_write": 0,
+          "cache_read": 904320
+        },
+        "cost": 0.7291719999999999
+      },
+      "estimator/truncated": {
+        "tokens_before": 994826,
+        "tokens_after": 193860,
+        "usage": {
+          "input": 31684,
+          "output": 12000,
+          "cache_write": 0,
+          "cache_read": 162176
+        },
+        "cost": 0.240456
+      }
+    },
+    "last_turn_counts": {
+      "claude-sonnet-4-5": 70427,
+      "gpt-4": 70647,
+      "gpt-4o": 70427,
+      "llama3": 70427
+    }
+  },
+  {
+    "name": "bedrock_converse_agent_30",
+    "format": "bedrock",
+    "chained": false,
+    "price": {
+      "vendor": "bedrock",
+      "model": "claude-sonnet-4-5",
+      "cpit": 0.000003,
+      "cpt": 0.000015,
+      "cache_write_pt": 0.00000375,
+      "cache_read_pt": 3e-7
+    },
+    "projections": {
+      "bytes/recorded": {
+        "tokens_before": 637414,
+        "tokens_after": 637414,
+        "usage": {
+          "input": 0,
+          "output": 12000,
+          "cache_write": 71044,
+          "cache_read": 566370
+        },
+        "cost": 0.6163259999999999
+      },
+      "bytes/truncated": {
+        "tokens_before": 637414,
+        "tokens_after": 174876,
+        "usage": {
+          "input": 0,
+          "output": 12000,
+          "cache_write": 42038,
+          "cache_read": 132838
+        },
+        "cost": 0.37749389999999994
+      },
+      "estimator/recorded": {
+        "tokens_before": 723734,
+        "tokens_after": 723734,
+        "usage": {
+          "input": 0,
+          "output": 12000,
+          "cache_write": 79599,
+          "cache_read": 644135
+        },
+        "cost": 0.67173675
+      },
+      "estimator/truncated": {
+        "tokens_before": 723734,
+        "tokens_after": 198923,
+        "usage": {
+          "input": 0,
+          "output": 12000,
+          "cache_write": 46827,
+          "cache_read": 152096
+        },
+        "cost": 0.40123005
+      }
+    },
+    "last_turn_counts": {
+      "claude-sonnet-4-5": 45692,
+      "gpt-4": 50997,
+      "gpt-4o": 51094,
+      "llama3": 45692
+    }
+  },
+  {
+    "name": "responses_codex_30",
+    "format": "openai_responses",
+    "chained": false,
+    "price": {
+      "vendor": "openai",
+      "model": "gpt-5-codex",
+      "cpit": 0.00000125,
+      "cpt": 0.00001,
+      "cache_write_pt": 0,
+      "cache_read_pt": 1.25e-7
+    },
+    "projections": {
+      "bytes/recorded": {
+        "tokens_before": 954307,
+        "tokens_after": 954307,
+        "usage": {
+          "input": 74691,
+          "output": 12000,
+          "cache_write": 0,
+          "cache_read": 879616
+        },
+        "cost": 0.32331575
+      },
+      "bytes/truncated": {
+        "tokens_before": 954307,
+        "tokens_after": 331807,
+        "usage": {
+          "input": 36127,
+          "output": 12000,
+          "cache_write": 0,
+          "cache_read": 295680
+        },
+        "cost": 0.20211875
+      },
+      "estimator/recorded": {
+        "tokens_before": 1398836,
+        "tokens_after": 1398836,
+        "usage": {
+          "input": 103860,
+          "output": 12000,
+          "cache_write": 0,
+          "cache_read": 1294976
+        },
+        "cost": 0.4116969999999999
+      },
+      "estimator/truncated": {
+        "tokens_before": 1398836,
+        "tokens_after": 609554,
+        "usage": {
+          "input": 54418,
+          "output": 12000,
+          "cache_write": 0,
+          "cache_read": 555136
+        },
+        "cost": 0.2574145
+      }
+    },
+    "last_turn_counts": {
+      "claude-sonnet-4-5": 89940,
+      "gpt-4": 91293,
+      "gpt-4o": 89940,
+      "llama3": 89940
+    }
+  },
+  {
+    "name": "responses_chained_30",
+    "format": "openai_responses",
+    "chained": true,
+    "price": {
+      "vendor": "openai",
+      "model": "gpt-5-codex",
+      "cpit": 0.00000125,
+      "cpt": 0.00001,
+      "cache_write_pt": 0,
+      "cache_read_pt": 1.25e-7
+    },
+    "projections": {
+      "bytes/recorded": {
+        "tokens_before": 93038,
+        "tokens_after": 93038,
+        "usage": {
+          "input": 93038,
+          "output": 12000,
+          "cache_write": 0,
+          "cache_read": 0
+        },
+        "cost": 0.23629750000000005
+      },
+      "bytes/truncated": {
+        "tokens_before": 93038,
+        "tokens_after": 37219,
+        "usage": {
+          "input": 37219,
+          "output": 12000,
+          "cache_write": 0,
+          "cache_read": 0
+        },
+        "cost": 0.16652375000000003
+      },
+      "estimator/recorded": {
+        "tokens_before": 104500,
+        "tokens_after": 104500,
+        "usage": {
+          "input": 104500,
+          "output": 12000,
+          "cache_write": 0,
+          "cache_read": 0
+        },
+        "cost": 0.25062500000000004
+      },
+      "estimator/truncated": {
+        "tokens_before": 104500,
+        "tokens_after": 36477,
+        "usage": {
+          "input": 36477,
+          "output": 12000,
+          "cache_write": 0,
+          "cache_read": 0
+        },
+        "cost": 0.16559625
+      }
+    },
+    "last_turn_counts": {
+      "claude-sonnet-4-5": 5949,
+      "gpt-4": 5939,
+      "gpt-4o": 5949,
+      "llama3": 5949
+    }
+  },
+  {
+    "name": "openai_agent_30",
+    "format": "openai",
+    "chained": false,
+    "price": {
+      "vendor": "openai",
+      "model": "gpt-4.1",
+      "cpit": 2e-06,
+      "cpt": 8e-06,
+      "cache_write_pt": 0,
+      "cache_read_pt": 5e-7
+    },
+    "projections": {
+      "bytes/recorded": {
+        "tokens_before": 12293,
+        "tokens_after": 12293,
+        "usage": {
+          "input": 6789,
+          "output": 1600,
+          "cache_write": 0,
+          "cache_read": 5504
+        },
+        "cost": 0.02913
+      },
+      "bytes/truncated": {
+        "tokens_before": 12293,
+        "tokens_after": 6355,
+        "usage": {
+          "input": 5331,
+          "output": 1600,
+          "cache_write": 0,
+          "cache_read": 1024
+        },
+        "cost": 0.023973999999999995
+      },
+      "estimator/recorded": {
+        "tokens_before": 17185,
+        "tokens_after": 17185,
+        "usage": {
+          "input": 8225,
+          "output": 1600,
+          "cache_write": 0,
+          "cache_read": 8960
+        },
+        "cost": 0.033729999999999996
+      },
+      "estimator/truncated": {
+        "tokens_before": 17185,
+        "tokens_after": 6898,
+        "usage": {
+          "input": 4594,
+          "output": 1600,
+          "cache_write": 0,
+          "cache_read": 2304
+        },
+        "cost": 0.02314
+      }
+    },
+    "last_turn_counts": {},
+    "first_turns": 4
+  }
+]

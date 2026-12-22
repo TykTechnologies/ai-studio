@@ -64,6 +64,7 @@ import {
   useManagedForm,
   withoutExternalRef,
 } from "../common/ExternallyManaged";
+import AgentFields from "../agent-identities/AgentFields";
 import { AppProjectField, ManagedByProjectBanner, isMemberApp, useCanPinApp } from "./AppProject";
 
 // The app stores relationships as id arrays (llm_ids, datasource_ids,
@@ -92,8 +93,14 @@ const resourceKey = (toolIds, datasourceIds, pluginSelections) =>
       .filter(([, ids]) => ids.length > 0),
   });
 
-const AppForm = () => {
+/**
+ * The create and edit form of an App. With kind "agent" it creates an agent
+ * App (/admin/agent-identities/new); an App loaded for editing says itself
+ * whether it is one.
+ */
+const AppForm = ({ kind = "app" }) => {
   const [app, setApp] = useState({
+    kind,
     name: "",
     description: "",
     user_id: "",
@@ -165,6 +172,10 @@ const AppForm = () => {
   const { id } = useParams();
   const { isEnterprise } = useEdition(); // Get edition info
   const memberApp = isMemberApp(projectAttrs);
+  const isAgent = app.kind === "agent";
+  // Creating an agent starts from the Agents page and returns there.
+  const listPath = !id && isAgent ? "/admin/agent-identities" : "/admin/apps";
+  const [storedAssurance, setStoredAssurance] = useState("");
   const canPin = useCanPinApp(app.workspace_id ?? originalWorkspaceId);
 
   // The App's OAuth client (Enterprise), saved right after the App.
@@ -181,7 +192,7 @@ const AppForm = () => {
   // even after the App itself was (a refused client on Edit).
   useUnsavedChangesGuard(tokenClient.ready && tokenClient.changed);
   const confirmNavigation = useConfirmNavigation();
-  const handleCancel = () => confirmNavigation(() => navigate("/admin/apps"));
+  const handleCancel = () => confirmNavigation(() => navigate(listPath));
 
   const fetchCredential = useCallback(async (credentialId) => {
     try {
@@ -225,6 +236,7 @@ const AppForm = () => {
         metadata: metadata,
         workspace_id: appData.workspace_id ?? null,
       });
+      setStoredAssurance(appData.min_assurance || "");
       setOriginalWorkspaceId(appData.workspace_id ?? null);
       setOriginalProjectId(appData.project_id ?? null);
       setProjectAttrs({
@@ -473,7 +485,7 @@ const AppForm = () => {
   const validateForm = () => {
     const newErrors = {};
     if (!app.name.trim()) newErrors.name = "Name is required";
-    if (!app.user_id) newErrors.user_id = "User ID is required";
+    if (!app.user_id) newErrors.user_id = isAgent ? "Owner is required" : "User ID is required";
     if (tracingVisible) Object.assign(newErrors, validateAppTracing(tracing));
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
@@ -520,15 +532,23 @@ const AppForm = () => {
       const clientError = appId ? await tokenClient.save(appId) : null;
       markSaved();
       if (clientError) {
-        const message = `${id ? "App updated" : "App created"}, but the OAuth client was not saved: ${clientError.text}`;
+        const message = `${id ? "App updated" : isAgent ? "Agent created" : "App created"}, but the OAuth client was not saved: ${clientError.text}`;
         if (id) {
           setSnackbar({ open: true, message, severity: "warning" });
         } else {
+          // The App page: its token client panel is where to bind it.
           navigate(`/admin/apps/${appId}`, { state: { snackbar: { message, severity: "warning" } } });
         }
         return;
       }
       const reset = Boolean(response?.data?.data?.attributes?.guardrail_capability_reset);
+      if (!id && isAgent) {
+        // Its page is where identities are bound, which it needs to be called.
+        navigate(`/admin/agent-identities/${appId}`, {
+          state: { snackbar: { message: "Agent created successfully", severity: "success" } },
+        });
+        return;
+      }
       navigate("/admin/apps", {
         state: {
           snackbar: reset
@@ -551,8 +571,11 @@ const AppForm = () => {
       setSnackbar({
         open: true,
         // A refused team allocation explains itself (400 with the reason).
-        message: errorDetail(error, "Failed to save app. Please try again."),
+        message: errorDetail(error, `Failed to save ${isAgent ? "agent" : "app"}. Please try again.`),
         severity: "error",
+        // One that names Microgateways to upgrade (409 with edges) stays
+        // until it is closed.
+        keepOpen: Array.isArray(error?.response?.data?.edges),
       });
     }
   };
@@ -599,8 +622,19 @@ const AppForm = () => {
       project_id: projectId,
       budget_code: _budgetCode,
       managed_by_project: _managedByProject,
+      kind: appKind,
+      agent_type: agentType,
+      min_assurance: minAssurance,
       ...appFields
     } = app;
+    // Only an agent App may carry the agent fields. kind is set on create.
+    const agentAttrs = isAgent
+      ? {
+          ...(!id && { kind: appKind }),
+          agent_type: (agentType || "").trim(),
+          ...((isEnterprise || storedAssurance) && { min_assurance: minAssurance || "" }),
+        }
+      : {};
     // project_id is sent only to pin, re-pin or unpin (null): never for a
     // member App, whose project cannot change.
     const projectAttr =
@@ -613,6 +647,7 @@ const AppForm = () => {
         : {};
     const appPayload = {
       ...appFields,
+      ...agentAttrs,
       ...workspaceAttr,
       ...projectAttr,
       user_id: parseInt(app.user_id, 10),
@@ -657,18 +692,22 @@ const AppForm = () => {
   return (
     <>
       <TitleBox top="var(--studio-header-height)">
-        <Typography variant="headingXLarge">{id ? "Edit app" : "Add app"}</Typography>
+        <Typography variant="headingXLarge">{id ? "Edit app" : isAgent ? "Add agent" : "Add app"}</Typography>
         <SecondaryLinkButton
           startIcon={<ArrowBackIcon />}
           component={Link}
-          to="/admin/apps"
+          to={listPath}
           color="inherit"
         >
-          Back to apps
+          {!id && isAgent ? "Back to agents" : "Back to apps"}
         </SecondaryLinkButton>
       </TitleBox>
       <Box sx={{ p: 3 }}>
-        <Typography variant="bodyLargeDefault" color="text.defaultSubdued">Apps are used to grant developers direct access to model providers and data sources in the AI Portal. With active credentials, an app can use the gateway API to work directly with model providers or access the data source API to search through data. You can create apps for specific developers or set up catalogs so they can request access and customize their setup.</Typography>  
+        <Typography variant="bodyLargeDefault" color="text.defaultSubdued">
+          {!id && isAgent
+            ? "An agent is an automated client with its own identity, access and budget. Its owner is the user responsible for it. Once it is created, bind the identities it calls with (keys, tokens, workload IDs) on its page."
+            : "Apps are used to grant developers direct access to model providers and data sources in the AI Portal. With active credentials, an app can use the gateway API to work directly with model providers or access the data source API to search through data. You can create apps for specific developers or set up catalogs so they can request access and customize their setup."}
+        </Typography>  
       </Box>
       <ContentBox>
         <Box component="form" onSubmit={handleSubmit}>
@@ -701,7 +740,7 @@ const AppForm = () => {
             </Grid>
             <Grid item xs={12}>
               <FormControl fullWidth error={!!errors.user_id}>
-                <InputLabel id="appform-user-label">User</InputLabel>
+                <InputLabel id="appform-user-label">{isAgent ? "Owner" : "User"}</InputLabel>
                 <Select
                   labelId="appform-user-label"
                   name="user_id"
@@ -721,6 +760,19 @@ const AppForm = () => {
                 )}
               </FormControl>
             </Grid>
+            {isAgent && (
+              <Grid item xs={12}>
+                <AgentFields
+                  agentType={app.agent_type}
+                  minAssurance={app.min_assurance}
+                  storedAssurance={storedAssurance}
+                  onChange={(change) => setApp((prev) => ({ ...prev, ...change }))}
+                  isEnterprise={isEnterprise}
+                  disabled={memberApp}
+                  sx={{ "&:not(:last-of-type)": { mb: 3 } }}
+                />
+              </Grid>
+            )}
             {/* Workspace (Enterprise): where it is created; on edit, the move control. */}
             <Grid item xs={12}>
               <WorkspaceSelect
@@ -1055,7 +1107,7 @@ const AppForm = () => {
               Cancel
             </SecondaryOutlineButton>
             <PrimaryButton variant="contained" type="submit">
-              {id ? "Update app" : "Add app"}
+              {id ? "Update app" : isAgent ? "Add agent" : "Add app"}
             </PrimaryButton>
           </Box>
         </Box>
@@ -1074,7 +1126,7 @@ const AppForm = () => {
       />
       <Snackbar
         open={snackbar.open}
-        autoHideDuration={6000}
+        autoHideDuration={snackbar.keepOpen ? null : 6000}
         onClose={handleCloseSnackbar}
         anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
       >

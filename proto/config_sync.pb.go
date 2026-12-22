@@ -2882,8 +2882,23 @@ type AnalyticsEvent struct {
 	AttemptRequestedModel *string `protobuf:"bytes,66,opt,name=attempt_requested_model,json=attemptRequestedModel,proto3,oneof" json:"attempt_requested_model,omitempty"`
 	GatewayRefused        *bool   `protobuf:"varint,67,opt,name=gateway_refused,json=gatewayRefused,proto3,oneof" json:"gateway_refused,omitempty"`
 	RouterId              *uint32 `protobuf:"varint,68,opt,name=router_id,json=routerId,proto3,oneof" json:"router_id,omitempty"`
-	unknownFields         protoimpl.UnknownFields
-	sizeCache             protoimpl.SizeCache
+	// Where the call sits in a coding agent's session (TAS-99), the
+	// llm_chat_records columns of the same names. The agent type, its version
+	// and source, the managed policy and the session id are in identity. Sent
+	// by edges with the agent_identity_v1 capability; each is empty or unset
+	// when unknown, and from older edges.
+	TurnId            string  `protobuf:"bytes,69,opt,name=turn_id,json=turnId,proto3" json:"turn_id,omitempty"`
+	ParentSessionId   string  `protobuf:"bytes,70,opt,name=parent_session_id,json=parentSessionId,proto3" json:"parent_session_id,omitempty"`
+	RequestClass      string  `protobuf:"bytes,71,opt,name=request_class,json=requestClass,proto3" json:"request_class,omitempty"`                  // main | subagent | compaction | auxiliary
+	Autonomy          string  `protobuf:"bytes,72,opt,name=autonomy,proto3" json:"autonomy,omitempty"`                                              // interactive | supervised | autonomous | unknown
+	ReasoningTokens   *uint32 `protobuf:"varint,73,opt,name=reasoning_tokens,json=reasoningTokens,proto3,oneof" json:"reasoning_tokens,omitempty"`  // the part of response_tokens spent on reasoning
+	AgentTypeMismatch string  `protobuf:"bytes,74,opt,name=agent_type_mismatch,json=agentTypeMismatch,proto3" json:"agent_type_mismatch,omitempty"` // unexpected (not a type the project expects) | unknown (no agent type)
+	// Where the session id in identity came from: inferred (the agent's own
+	// headers) | asserted (X-Tyk-Session-Id). Empty from older edges, which
+	// only ever took it from X-Tyk-Session-Id.
+	SessionBinding string `protobuf:"bytes,75,opt,name=session_binding,json=sessionBinding,proto3" json:"session_binding,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *AnalyticsEvent) Reset() {
@@ -3390,6 +3405,55 @@ func (x *AnalyticsEvent) GetRouterId() uint32 {
 		return *x.RouterId
 	}
 	return 0
+}
+
+func (x *AnalyticsEvent) GetTurnId() string {
+	if x != nil {
+		return x.TurnId
+	}
+	return ""
+}
+
+func (x *AnalyticsEvent) GetParentSessionId() string {
+	if x != nil {
+		return x.ParentSessionId
+	}
+	return ""
+}
+
+func (x *AnalyticsEvent) GetRequestClass() string {
+	if x != nil {
+		return x.RequestClass
+	}
+	return ""
+}
+
+func (x *AnalyticsEvent) GetAutonomy() string {
+	if x != nil {
+		return x.Autonomy
+	}
+	return ""
+}
+
+func (x *AnalyticsEvent) GetReasoningTokens() uint32 {
+	if x != nil && x.ReasoningTokens != nil {
+		return *x.ReasoningTokens
+	}
+	return 0
+}
+
+func (x *AnalyticsEvent) GetAgentTypeMismatch() string {
+	if x != nil {
+		return x.AgentTypeMismatch
+	}
+	return ""
+}
+
+func (x *AnalyticsEvent) GetSessionBinding() string {
+	if x != nil {
+		return x.SessionBinding
+	}
+	return ""
 }
 
 // IdentityContextProto is the identity context of an authenticated request
@@ -6192,13 +6256,17 @@ func (x *AccessTokenValidationRequest) GetEdgeNamespace() string {
 // expired, revoked, or its App is outside the edge's namespace), an answer
 // the edge may cache briefly; any other refusal says why in error_message.
 type AccessTokenValidationResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Valid         bool                   `protobuf:"varint,1,opt,name=valid,proto3" json:"valid,omitempty"`
-	NotFound      bool                   `protobuf:"varint,2,opt,name=not_found,json=notFound,proto3" json:"not_found,omitempty"`
-	ErrorMessage  string                 `protobuf:"bytes,3,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
-	Token         *AccessTokenConfig     `protobuf:"bytes,4,opt,name=token,proto3" json:"token,omitempty"`
-	App           *AppConfig             `protobuf:"bytes,5,opt,name=app,proto3" json:"app,omitempty"`
-	Client        *OAuthClientConfig     `protobuf:"bytes,6,opt,name=client,proto3" json:"client,omitempty"`
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	Valid        bool                   `protobuf:"varint,1,opt,name=valid,proto3" json:"valid,omitempty"`
+	NotFound     bool                   `protobuf:"varint,2,opt,name=not_found,json=notFound,proto3" json:"not_found,omitempty"`
+	ErrorMessage string                 `protobuf:"bytes,3,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"`
+	Token        *AccessTokenConfig     `protobuf:"bytes,4,opt,name=token,proto3" json:"token,omitempty"`
+	App          *AppConfig             `protobuf:"bytes,5,opt,name=app,proto3" json:"app,omitempty"`
+	Client       *OAuthClientConfig     `protobuf:"bytes,6,opt,name=client,proto3" json:"client,omitempty"`
+	// Set when the refusal is about the token, its App or its user: an edge
+	// that holds the token deletes it. Any other refusal (the namespace has no
+	// license) says nothing about the token.
+	TokenRefused  bool `protobuf:"varint,7,opt,name=token_refused,json=tokenRefused,proto3" json:"token_refused,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -6273,6 +6341,13 @@ func (x *AccessTokenValidationResponse) GetClient() *OAuthClientConfig {
 		return x.Client
 	}
 	return nil
+}
+
+func (x *AccessTokenValidationResponse) GetTokenRefused() bool {
+	if x != nil {
+		return x.TokenRefused
+	}
+	return false
 }
 
 var File_proto_config_sync_proto protoreflect.FileDescriptor
@@ -6515,7 +6590,7 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\x0fmax_buffer_size\x18\x05 \x01(\rR\rmaxBufferSize\x126\n" +
 	"\x17include_proxy_summaries\x18\x06 \x01(\bR\x15includeProxySummaries\x120\n" +
 	"\x14edge_retention_hours\x18\a \x01(\rR\x12edgeRetentionHours\x12)\n" +
-	"\x10excluded_vendors\x18\b \x03(\tR\x0fexcludedVendors\"\x84\x17\n" +
+	"\x10excluded_vendors\x18\b \x03(\tR\x0fexcludedVendors\"\xa8\x19\n" +
 	"\x0eAnalyticsEvent\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x15\n" +
@@ -6598,7 +6673,14 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\x14overhead_response_ms\x18A \x01(\x03H\vR\x12overheadResponseMs\x88\x01\x01\x12;\n" +
 	"\x17attempt_requested_model\x18B \x01(\tH\fR\x15attemptRequestedModel\x88\x01\x01\x12,\n" +
 	"\x0fgateway_refused\x18C \x01(\bH\rR\x0egatewayRefused\x88\x01\x01\x12 \n" +
-	"\trouter_id\x18D \x01(\rH\x0eR\brouterId\x88\x01\x01B\x13\n" +
+	"\trouter_id\x18D \x01(\rH\x0eR\brouterId\x88\x01\x01\x12\x17\n" +
+	"\aturn_id\x18E \x01(\tR\x06turnId\x12*\n" +
+	"\x11parent_session_id\x18F \x01(\tR\x0fparentSessionId\x12#\n" +
+	"\rrequest_class\x18G \x01(\tR\frequestClass\x12\x1a\n" +
+	"\bautonomy\x18H \x01(\tR\bautonomy\x12.\n" +
+	"\x10reasoning_tokens\x18I \x01(\rH\x0fR\x0freasoningTokens\x88\x01\x01\x12.\n" +
+	"\x13agent_type_mismatch\x18J \x01(\tR\x11agentTypeMismatch\x12'\n" +
+	"\x0fsession_binding\x18K \x01(\tR\x0esessionBindingB\x13\n" +
 	"\x11_price_multiplierB\n" +
 	"\n" +
 	"\b_blockedB\f\n" +
@@ -6617,7 +6699,8 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\x18_attempt_requested_modelB\x12\n" +
 	"\x10_gateway_refusedB\f\n" +
 	"\n" +
-	"_router_id\"\xa6\a\n" +
+	"_router_idB\x13\n" +
+	"\x11_reasoning_tokens\"\xa6\a\n" +
 	"\x14IdentityContextProto\x12)\n" +
 	"\x10contract_version\x18\x01 \x01(\tR\x0fcontractVersion\x12>\n" +
 	"\asubject\x18\x02 \x01(\v2$.microgateway.IdentityPrincipalProtoR\asubject\x12:\n" +
@@ -6922,14 +7005,15 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\n" +
 	"token_hash\x18\x01 \x01(\tR\ttokenHash\x12\x17\n" +
 	"\aedge_id\x18\x02 \x01(\tR\x06edgeId\x12%\n" +
-	"\x0eedge_namespace\x18\x03 \x01(\tR\redgeNamespace\"\x92\x02\n" +
+	"\x0eedge_namespace\x18\x03 \x01(\tR\redgeNamespace\"\xb7\x02\n" +
 	"\x1dAccessTokenValidationResponse\x12\x14\n" +
 	"\x05valid\x18\x01 \x01(\bR\x05valid\x12\x1b\n" +
 	"\tnot_found\x18\x02 \x01(\bR\bnotFound\x12#\n" +
 	"\rerror_message\x18\x03 \x01(\tR\ferrorMessage\x125\n" +
 	"\x05token\x18\x04 \x01(\v2\x1f.microgateway.AccessTokenConfigR\x05token\x12)\n" +
 	"\x03app\x18\x05 \x01(\v2\x17.microgateway.AppConfigR\x03app\x127\n" +
-	"\x06client\x18\x06 \x01(\v2\x1f.microgateway.OAuthClientConfigR\x06client*[\n" +
+	"\x06client\x18\x06 \x01(\v2\x1f.microgateway.OAuthClientConfigR\x06client\x12#\n" +
+	"\rtoken_refused\x18\a \x01(\bR\ftokenRefused*[\n" +
 	"\vReloadPhase\x12\b\n" +
 	"\x04PONG\x10\x00\x12\x10\n" +
 	"\fPULL_STARTED\x10\x01\x12\f\n" +

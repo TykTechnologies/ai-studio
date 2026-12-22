@@ -119,6 +119,8 @@ func recordEverything(ctx context.Context) {
 	RecordGuardrailTemplateExempt(ctx, "p", 0.2)
 	RecordGuardrailError(ctx, "p", "open")
 	RecordGoroutinePanic(ctx, "g")
+	RecordAgentHeaderInvalid(ctx, "codex", "thread-id")
+	RecordAgentSessionsNotRecorded(ctx, 1)
 	ObserveRequestDuration(ctx, "openai", "gpt-4", true, 1.5, http.StatusOK)
 	ObserveToolDuration(ctx, "search", 0.3)
 	ObserveTimeToFirstToken(ctx, "openai", "gpt-4", 0.2)
@@ -139,6 +141,9 @@ func recordEverything(ctx context.Context) {
 	RecordCorrelationLink(ctx, "exact", "r")
 	RecordExportFailure(ctx, "e")
 	RecordCoverage(1, true)
+	RecordPartitionCreated(ctx, "t")
+	RecordPartitionDropped(ctx, "t")
+	RecordPartitionFailure(ctx, "t", "drop")
 }
 
 // A meter that refuses one instrument costs that instrument only: a warning

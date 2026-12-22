@@ -3,6 +3,8 @@ package models
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,12 +39,19 @@ const DefaultSignInTokenTTLSeconds = 3600
 
 // signInRedirectPaths are the loopback callback paths each agent's own login
 // uses. The port is free (RFC 8252 section 7.3, oauthredirect.LoopbackMatch);
-// an admin can change the list per client.
+// an admin can change the list per client. Codex's is that of its gateway
+// login; /auth/callback is its ChatGPT login's, which does not talk to Studio.
 var signInRedirectPaths = map[string][]string{
 	AgentTypeClaudeCode: {"/callback"},
-	AgentTypeCodex:      {"/auth/callback"},
+	AgentTypeCodex:      {"/callback"},
 	AgentTypeOpenCode:   {"/callback", "/mcp/oauth/callback"},
 	AgentTypeGeneric:    {"/callback"},
+}
+
+// signInRedirectPathsBefore are the paths earlier builds seeded, by agent
+// type, that its login does not use (updateSignInRedirects).
+var signInRedirectPathsBefore = map[string][]string{
+	AgentTypeCodex: {"/auth/callback"},
 }
 
 // signInClientNames are the names the consent and device pages show.
@@ -93,8 +102,8 @@ func SignInClientID(agentType string) string {
 // authorization at approval and copied onto every access and refresh token
 // it issues. AgentType comes from the client (the /x/{agent-type}/ path it
 // signed in through); ProjectID from the user's choice at approval; PolicyID
-// and PolicyVersion from the policy pack assigned to the agent type (and
-// project) when the token was issued. A refresh re-reads the assignment.
+// and PolicyVersion from the policy pack that applied to the agent type and
+// project (ResolveAgentPolicy) when the token was issued. A refresh re-reads the assignment.
 // All empty on a token any other client was issued.
 type SignInBinding struct {
 	AgentType     string `json:"agent_type,omitempty" gorm:"type:varchar(64);not null;default:''"`
@@ -108,13 +117,18 @@ type SignInBinding struct {
 // binds nothing (the policy and project are only ever set with it).
 func (b SignInBinding) IsSet() bool { return b.AgentType != "" }
 
-// AgentPolicyAssignment assigns a managed policy pack to an agent type,
-// Studio-wide (ProjectID nil) or for one project, which overrides the
-// Studio-wide one. The reference is opaque here: the pack catalog (d5wx.21)
-// validates and backs it (midsommar-clean-z1yp). Checksum stays empty until
-// then. Admin only.
+// AgentPolicyAssignment assigns a policy pack (PolicyPack) to an agent type
+// Studio-wide (ProjectID nil), to a project (AgentType ""), or to one agent
+// type in one project. ResolveAgentPolicy picks the one that applies.
+// PackVersion and Checksum are always the pack's current version: a publish
+// or rollback moves them along (services.PolicyPackService, which also
+// checks that the references exist). Admin only.
+//
+// A row whose pack is missing or has no published version is broken, not
+// absent: ResolveAgentPolicy returns ErrAgentPolicyNotPublished for it.
 type AgentPolicyAssignment struct {
-	ID        uint   `json:"id" gorm:"primaryKey"`
+	ID uint `json:"id" gorm:"primaryKey"`
+	// AgentType "" is every agent type of the project.
 	AgentType string `json:"agent_type" gorm:"type:varchar(64);not null;index"`
 	// ProjectID nil is the Studio-wide assignment for the agent type.
 	ProjectID   *uint     `json:"project_id,omitempty" gorm:"column:project_id;index"`
@@ -123,6 +137,9 @@ type AgentPolicyAssignment struct {
 	Checksum    string    `json:"checksum" gorm:"type:varchar(128);not null;default:''"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
+	// Invalid is set in lists when PackID names no published pack
+	// (SetCurrentPolicyVersions). Not stored.
+	Invalid bool `json:"invalid,omitempty" gorm:"-"`
 }
 
 func (AgentPolicyAssignment) TableName() string { return "agent_policy_assignments" }
@@ -130,35 +147,164 @@ func (AgentPolicyAssignment) TableName() string { return "agent_policy_assignmen
 // ErrAgentPolicyAssignmentNotFound is returned when no assignment applies.
 var ErrAgentPolicyAssignmentNotFound = errors.New("no policy pack is assigned to this agent type")
 
+// ErrAgentPolicyNotPublished is returned when the assignment that applies
+// names no published policy pack. It is not "no assignment": a policy is
+// meant to be in force and cannot be served.
+var ErrAgentPolicyNotPublished = errors.New("the policy pack assigned to this agent type does not exist or has no published version")
+
+// ErrAgentPolicyAssignmentTarget refuses an assignment without a target.
+var ErrAgentPolicyAssignmentTarget = errors.New("a policy pack is assigned to an agent type, a project or both")
+
+// BeforeCreate refuses a row that names neither an agent type nor a
+// project: it would look like a policy for everything and never apply.
+func (a *AgentPolicyAssignment) BeforeCreate(*gorm.DB) error {
+	if a.AgentType == "" && a.ProjectID == nil {
+		return ErrAgentPolicyAssignmentTarget
+	}
+	return nil
+}
+
 // ResolveAgentPolicy returns the pack assignment that applies to a token of
-// agentType in projectID: the project's own, else the Studio-wide one.
+// agentType in projectID, the most specific first: the agent type's in the
+// project, the project's for every agent type, the agent type's
+// Studio-wide. An empty agentType is not a sign-in token and never has one,
+// not even its project's.
+//
+// PackVersion and Checksum of the result are read from the pack, so they
+// are its current version. When the assignment names no published pack the
+// error is ErrAgentPolicyNotPublished, also if a less specific assignment
+// is fine: falling back would hide the mistake.
 func ResolveAgentPolicy(db *gorm.DB, agentType string, projectID *uint) (*AgentPolicyAssignment, error) {
 	if agentType == "" {
 		return nil, ErrAgentPolicyAssignmentNotFound
 	}
-	var a AgentPolicyAssignment
+	q := db.Where("agent_type = ? AND project_id IS NULL", agentType)
 	if projectID != nil {
-		err := db.Where("agent_type = ? AND project_id = ?", agentType, *projectID).First(&a).Error
-		if err == nil {
-			return &a, nil
-		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, err
-		}
+		q = db.Where("(agent_type = ? AND project_id IS NULL) OR (agent_type IN (?, '') AND project_id = ?)", agentType, agentType, *projectID)
 	}
-	err := db.Where("agent_type = ? AND project_id IS NULL", agentType).First(&a).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	var rows []AgentPolicyAssignment
+	if err := q.Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	a := applicablePolicy(rows, agentType, projectID)
+	if a == nil {
 		return nil, ErrAgentPolicyAssignmentNotFound
 	}
+	one := []AgentPolicyAssignment{*a}
+	if err := SetCurrentPolicyVersions(db, one); err != nil {
+		return nil, err
+	}
+	if one[0].Invalid {
+		return nil, fmt.Errorf("%w (assignment %d, pack %q)", ErrAgentPolicyNotPublished, a.ID, a.PackID)
+	}
+	return &one[0], nil
+}
+
+// applicablePolicy picks the row that applies to agentType in projectID
+// (nil: outside any project), nil if none does. This is the one place that
+// knows the order.
+func applicablePolicy(rows []AgentPolicyAssignment, agentType string, projectID *uint) *AgentPolicyAssignment {
+	var best *AgentPolicyAssignment
+	bestRank := 0
+	for i := range rows {
+		r := &rows[i]
+		inProject := r.ProjectID != nil && projectID != nil && *r.ProjectID == *projectID
+		rank := 0
+		switch {
+		case r.AgentType == agentType && inProject:
+			rank = 3
+		case r.AgentType == "" && inProject:
+			rank = 2
+		case r.AgentType == agentType && r.ProjectID == nil:
+			rank = 1
+		}
+		if rank > bestRank {
+			best, bestRank = r, rank
+		}
+	}
+	return best
+}
+
+// EffectiveAgentPolicy is the assignment in force for an agent type in one
+// project. The assignment's own AgentType and ProjectID say where it comes
+// from.
+type EffectiveAgentPolicy struct {
+	// ProjectID nil is every project without an entry of its own.
+	ProjectID  *uint                 `json:"project_id,omitempty"`
+	Assignment AgentPolicyAssignment `json:"assignment"`
+}
+
+// EffectiveAgentPolicies lists what applies to agentType, by the same order
+// as ResolveAgentPolicy: first for projects in general, if anything does,
+// then for each project with an assignment of its own. rows are the
+// assignments of agentType and of the projects; others are ignored.
+func EffectiveAgentPolicies(rows []AgentPolicyAssignment, agentType string) []EffectiveAgentPolicy {
+	out := []EffectiveAgentPolicy{}
+	if agentType == "" {
+		return out
+	}
+	if a := applicablePolicy(rows, agentType, nil); a != nil {
+		out = append(out, EffectiveAgentPolicy{Assignment: *a})
+	}
+	projects := map[uint]bool{}
+	for _, r := range rows {
+		if r.ProjectID != nil && (r.AgentType == agentType || r.AgentType == "") {
+			projects[*r.ProjectID] = true
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(projects)) {
+		out = append(out, EffectiveAgentPolicy{ProjectID: &id, Assignment: *applicablePolicy(rows, agentType, &id)})
+	}
+	return out
+}
+
+// currentPolicyVersions returns the current version, without its content,
+// of each of the packs that has one.
+func currentPolicyVersions(db *gorm.DB, packIDs []string) (map[string]PolicyPackVersion, error) {
+	var rows []PolicyPackVersion
+	err := db.Model(&PolicyPackVersion{}).
+		Select("policy_pack_versions.pack_id, policy_pack_versions.version, policy_pack_versions.checksum").
+		Joins("JOIN policy_packs ON policy_packs.id = policy_pack_versions.pack_id AND policy_packs.current_version = policy_pack_versions.version").
+		Where("policy_pack_versions.pack_id IN ?", packIDs).Find(&rows).Error
 	if err != nil {
 		return nil, err
 	}
-	return &a, nil
+	out := make(map[string]PolicyPackVersion, len(rows))
+	for _, v := range rows {
+		out[v.PackID] = v
+	}
+	return out, nil
+}
+
+// SetCurrentPolicyVersions sets PackVersion and Checksum of the rows to the
+// current version of their pack, or Invalid when it has none.
+func SetCurrentPolicyVersions(db *gorm.DB, rows []AgentPolicyAssignment) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(rows))
+	for _, a := range rows {
+		ids = append(ids, a.PackID)
+	}
+	slices.Sort(ids)
+	current, err := currentPolicyVersions(db, slices.Compact(ids))
+	if err != nil {
+		return err
+	}
+	for i := range rows {
+		v, ok := current[rows[i].PackID]
+		rows[i].Invalid = !ok
+		if ok {
+			rows[i].PackVersion, rows[i].Checksum = v.Version, v.Checksum
+		}
+	}
+	return nil
 }
 
 // ensureSignInIndexes creates the partial unique indexes: one sign-in client
-// per agent type, and one assignment per agent type and project (and one
-// Studio-wide).
+// per agent type, and one policy assignment per target: agent type and
+// project (agent type "" being the project's own), and agent type
+// Studio-wide.
 func ensureSignInIndexes(db *gorm.DB) error {
 	stmts := []struct{ name, sql string }{
 		{"idx_o_auth_clients_agent_type", "CREATE UNIQUE INDEX IF NOT EXISTS idx_o_auth_clients_agent_type ON o_auth_clients (agent_type) WHERE agent_type <> '' AND deleted_at IS NULL"},
@@ -185,8 +331,9 @@ func BackfillSelfRegistered(db *gorm.DB) error {
 }
 
 // EnsureSignInClients seeds the sign-in client of every agent type that has
-// none (runs on every start, under the migration lock). It never changes an
-// existing one: an admin may have edited it. A row already holding the
+// none (runs on every start, under the migration lock). It does not change an
+// existing one, which an admin may have edited, except for redirect URIs that
+// are exactly an earlier build's default (updateSignInRedirects). A row already holding the
 // client_id or the agent type, a soft-deleted one included, is left as it
 // is (ON CONFLICT DO NOTHING), so the start never fails on it.
 func EnsureSignInClients(db *gorm.DB) error {
@@ -202,18 +349,39 @@ func EnsureSignInClients(db *gorm.DB) error {
 			return fmt.Errorf("seeding the %s sign-in client: %w", t, err)
 		}
 	}
+	return updateSignInRedirects(db)
+}
+
+// updateSignInRedirects gives the sign-in clients whose redirect URIs are
+// exactly what an earlier build seeded today's. Any other list is an admin's
+// and stays. One conditional update per agent type, so it is idempotent and
+// replicas starting together do not disturb each other.
+func updateSignInRedirects(db *gorm.DB) error {
+	for t, paths := range signInRedirectPathsBefore {
+		if err := db.Model(&OAuthClient{}).
+			Where("agent_type = ? AND redirect_uris = ?", t, loopbackRedirects(paths)).
+			Update("redirect_uris", loopbackRedirects(signInRedirectPaths[t])).Error; err != nil {
+			return fmt.Errorf("updating the %s sign-in client's redirect URIs: %w", t, err)
+		}
+	}
 	return nil
+}
+
+// loopbackRedirects is paths on both loopback hosts, as RedirectURIs holds
+// them.
+func loopbackRedirects(paths []string) string {
+	var uris []string
+	for _, host := range []string{"127.0.0.1", "localhost"} {
+		for _, p := range paths {
+			uris = append(uris, "http://"+host+p)
+		}
+	}
+	return strings.Join(uris, ",")
 }
 
 // NewSignInClient is the seeded sign-in client of agentType: public (no
 // secret, auth method none), loopback redirects, the llm scope.
 func NewSignInClient(agentType string) *OAuthClient {
-	var uris []string
-	for _, host := range []string{"127.0.0.1", "localhost"} {
-		for _, p := range signInRedirectPaths[agentType] {
-			uris = append(uris, "http://"+host+p)
-		}
-	}
 	name := signInClientNames[agentType]
 	if name == "" {
 		name = agentType
@@ -221,7 +389,7 @@ func NewSignInClient(agentType string) *OAuthClient {
 	return &OAuthClient{
 		ClientID:                SignInClientID(agentType),
 		ClientName:              name,
-		RedirectURIs:            strings.Join(uris, ","),
+		RedirectURIs:            loopbackRedirects(signInRedirectPaths[agentType]),
 		Scope:                   SignInScope,
 		TokenEndpointAuthMethod: "none",
 		GrantTypes:              strings.Join(SignInGrantTypes, " "),

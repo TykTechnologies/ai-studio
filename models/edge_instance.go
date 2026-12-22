@@ -93,6 +93,11 @@ const EdgeCapabilityIdentityRequirements = "identity_requirements_enforced"
 // warns about it.
 const EdgeCapabilityIdentityRateLimits = "identity_rate_limits_v1"
 
+// EdgeCapabilityAgentIdentity: the edge resolves the agent type and session
+// of every LLM request and reports them in its analytics pulse (TAS-99). The
+// hub never requires it: records of other edges carry none.
+const EdgeCapabilityAgentIdentity = "agent_identity_v1"
+
 // HasCapability reports whether the edge listed capability in its last
 // registration's metadata. Registration replaces the metadata, so an edge
 // downgraded to a release without it no longer reports it.

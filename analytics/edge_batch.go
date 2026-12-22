@@ -114,9 +114,10 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 
 	now := time.Now()
 	stored := false
+	sessions := false
 	refused := 0
 	err := h.createRecordWithRetry(func() error {
-		stored, refused = false, 0
+		stored, sessions, refused = false, false, 0
 		// An attempt that was rolled back may have assigned ids; let the
 		// database assign them again.
 		for _, l := range b.ProxyLogs {
@@ -140,6 +141,14 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 			refused += createRows(tx, b.ChatRecords, func(r *models.LLMChatRecord) { r.ID = 0 })
 			refused += createRows(tx, b.ComplianceEvents, func(e *models.ComplianceEvent) { e.ID = 0 })
 			refused += createRows(tx, b.ToolCalls, func(c *models.ToolCallRecord) { c.ID = 0 })
+			// Last, so the sessions' rows, which another replica may want
+			// too, are locked briefly; in a savepoint, so a failure never
+			// loses the spend.
+			err = tx.Transaction(func(sp *gorm.DB) error { return models.RecordSessions(sp, storedRecords(b.ChatRecords)) })
+			sessions = err == nil
+			if err != nil {
+				logger.Log.Debug().Str("error", sanitizeError(err)).Msg("Edge analytics batch: agent sessions are tried again after the commit")
+			}
 			stored = true
 			return nil
 		})
@@ -158,6 +167,10 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 			Msg("Edge analytics batch: rows refused by the database were left out; the rest of the batch was stored")
 	}
 
+	if !sessions {
+		h.recordSessions(storedRecords(b.ChatRecords))
+	}
+
 	complianceEventsStored(b.ComplianceEvents)
 	for _, e := range b.ComplianceEvents {
 		metrics.RecordComplianceEvent(ctx, e.EventType, e.Severity, e.FilterName)
@@ -167,6 +180,18 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 	}
 	h.pruneEdgeBatches(now)
 	return true, nil
+}
+
+// storedRecords leaves out the records the database refused (createRows),
+// which have no id: a call that is not stored is not part of a session.
+func storedRecords(records []*models.LLMChatRecord) []*models.LLMChatRecord {
+	stored := make([]*models.LLMChatRecord, 0, len(records))
+	for _, r := range records {
+		if r.ID != 0 {
+			stored = append(stored, r)
+		}
+	}
+	return stored
 }
 
 // createRows inserts rows inside tx and returns how many the database
