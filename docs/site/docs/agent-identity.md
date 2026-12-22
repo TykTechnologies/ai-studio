@@ -1,0 +1,255 @@
+# Agent Identity
+
+AI Studio records who is behind every authenticated gateway request: the **agent** making the call, the **user** it is made for, and how strongly each was proven. You use this to:
+
+- give an automated client its own identity, budget and status, and stop it at once;
+- see spend and traffic per agent, per user and per agent type;
+- limit an agent acting for a user to what that user may reach (Enterprise);
+- require a stronger identity for a sensitive model or data source (Enterprise).
+
+> **Agents and Managed Agents are different things.** This page is about **Agents**: Apps with an identity of their own. **Managed Agents** are conversational agents that a plugin provides inside AI Studio (see [AI Studio Agent Plugins](./plugins-studio-agent.md)).
+
+## What each edition has
+
+| | Community | Enterprise |
+|---|---|---|
+| Agents (Apps of kind `agent`), their key and OAuth client bindings, suspend and revoke | Yes | Yes |
+| Identity fields in analytics and traces | Yes | Yes |
+| Agents as project members | No | Yes |
+| Token bindings, and tokens from your identity provider | No | Yes |
+| Narrowing an agent to its user's access | No | Yes |
+| Sign-in tokens for coding tools | No | Yes |
+| Identity requirements on LLMs and data sources | No | Yes |
+
+## Terms
+
+| Term | Meaning |
+|---|---|
+| **Subject** | Who the request is for, usually a person. Empty when an agent acts for itself. |
+| **Actor** | The agent performing the request, as the token names it. |
+| **Client** | The OAuth client a token was issued to. It is recorded apart from the actor. |
+| **Agent** | An App of kind `agent`. Its App ID is the agent ID. |
+| **Agent type** | The software making the call, such as `claude_code`. |
+
+Each subject and actor has a **verification**:
+
+- `verified`: it comes from a validated token, from a key that belongs to the user, or from an auth plugin that checked a credential.
+- `asserted`: an agent that is allowed to name a user named it. No credential produces this value yet.
+- `declared`: the client or an auth plugin said so, and nothing checked it. It is recorded, and never used to decide access.
+- `none`: there is none.
+
+## Agents
+
+An agent is an App, so it has the same models, tools, data sources, budget and rate limits as any other App. On top of that it has:
+
+| Field | Meaning |
+|---|---|
+| Owner | A user or, for an agent in a project, the project. Set when the agent is created. |
+| Agent type | A label you choose, such as `coding`. It counts as verified in analytics. |
+| Minimum assurance | The lowest [assurance level](#assurance-levels) accepted for calls made as this agent. Enterprise Microgateways enforce it: see [Before you set an agent's minimum assurance](#before-you-set-an-agent-s-minimum-assurance). |
+| Status | `active`, `suspended` or `revoked`. |
+| Identity bindings | The credentials that resolve to this agent. |
+
+**Agents** in the admin menu lists them all. You can filter by status, agent type, minimum assurance, owner and project, and group the list. An agent's page shows its spend this period, when it was last seen, its bindings, and its [effective permissions](#what-an-agent-may-reach-for-a-user). The list and page need `apps` read. Spend also needs `analytics` read, and last seen needs `proxy-logs` read. For an agent that a project owns, the owner filter matches the user who created it.
+
+Users see their own agents and their projects' agents under **Agents** in the portal.
+
+### Create an agent
+
+- **In a project (Enterprise):** open the project's **Members** tab and add an agent. It gets the project's assets, and an allocation under the project's budget. See [Agent members](./projects-admin.md#agent-members).
+- **On its own:** create an App with `kind` set to `agent`. This is an API call; the App form does not offer it.
+
+```bash
+curl -X POST https://studio.example.com/api/v1/apps \
+  -H "Authorization: Bearer $ADMIN_API_KEY" -H "Content-Type: application/json" \
+  -d '{"data": {"type": "app", "attributes": {
+        "name": "Support bot", "user_id": 12, "kind": "agent",
+        "agent_type": "support", "llm_ids": [3], "monthly_budget": 200}}}'
+```
+
+An App's kind and owner cannot change after it is created.
+
+### Before you set an agent's minimum assurance
+
+AI Studio does not check your Microgateways when you save this field:
+
+- **A Community Edition Microgateway refuses every call as the agent**, whatever the level, because it cannot check it. Leave the field empty there.
+- **An older Microgateway ignores it** and serves the agent. Upgrade your Microgateways first.
+
+### Identity bindings
+
+A binding says which credential is this agent. An identity can be bound to one App only.
+
+| Kind | What it names | Who may add it | Edition |
+|---|---|---|---|
+| `key` | The App's own credential | `apps` write | Both |
+| `oauth_client` | A client of AI Studio's OAuth server | The client's owner, or an admin | Both |
+| `token_client` | A token issuer's client. Set it in the App's **OAuth client** section | `apps` write | Enterprise |
+| `token_subject` | A token issuer's subject (`sub`) | Admins | Enterprise |
+| `entra_agent` | A Microsoft Entra agent identity's object ID | Admins | Enterprise |
+| `cimd`, `spiffe` | An OAuth client metadata URL, or a SPIFFE ID | Admins | Enterprise |
+
+An agent's own key works without a `key` binding: a request made with it is always that agent's.
+
+> `cimd` and `spiffe` bindings can be stored, but the gateways do not accept those credentials yet.
+
+When a token names both an actor and a client, and they are bound to different agents, the actor's agent is used. A token whose *user* is bound as an agent is refused with `invalid_token`.
+
+### Suspend and revoke
+
+| Action | Effect |
+|---|---|
+| **Suspend** | Microgateways refuse calls made as the agent with 403 `agent_suspended`. Its key is switched off and its tokens stop working. AI Studio's embedded gateway answers 401 for the switched-off key. |
+| **Reactivate** | Calls are accepted again. A key that someone had switched off by hand stays off. |
+| **Revoke** | As suspend, for good. Create a new agent to replace it. |
+
+Connected Microgateways get a change of status within a second or two, without a configuration push. These actions need `apps` publish. For an agent in a project, suspend or remove the member instead.
+
+## Assurance levels
+
+Every authenticated request gets one level, from weakest to strongest:
+
+| Level | What was proven |
+|---|---|
+| `key` | A shared secret: an App key, a personal key, or a credential an auth plugin accepted. |
+| `jwt` | A token from a trusted issuer that identifies the client, but no person. |
+| `delegated` | A token that proves both a person and the client or agent acting for them. |
+| `attested` | A workload identity, such as SPIFFE. No credential the gateways accept reaches this level yet. |
+
+A personal key names its owner as a verified subject, but its level is still `key`.
+
+## Identity requirements (Enterprise)
+
+You can set what the identity behind a gateway request must meet to reach an **LLM** or a **data source**. Open its form and expand **Identity requirements**:
+
+| Field | API field | Meaning |
+|---|---|---|
+| Minimum assurance | `min_assurance` | The lowest level accepted: `key`, `jwt`, `delegated` or `attested`. |
+| Subject | `require_subject` | `verified`, or `verified_or_asserted`. Empty: none is needed. |
+| Maximum delegation depth | `max_delegation_depth` | How many agents may be in the chain. 0 is no limit. |
+| Required authentication context | `required_acr` | Space-separated `acr` values, any one accepted, for example to require multi-factor sign-in. |
+
+In the API these are the `identity_requirements` object. Leave it out to keep the stored values, or send `{}` to clear them.
+
+Before you set them:
+
+- **They cover gateway requests only.** Chats in AI Studio, and plugins that query a data source through the plugin SDK, are not checked.
+- **Do not set `attested` yet.** It refuses every request.
+- **Upgrade Microgateways first.** An older one ignores requirements, so saving is refused with 409 while one that would receive the resource is connected. The answer lists them.
+- **Behind a router**, the requirements of the LLM that the router picks apply.
+- **A Community Edition gateway** cannot check requirements, so it refuses every request to a resource that has any.
+- Tools and MCP servers have no identity requirements.
+
+## What an agent may reach for a user
+
+When an agent's token names a user, the request reaches only what **both** may reach (Enterprise):
+
+- what the agent's App is granted, **and**
+- what the user's groups give them through their catalogs.
+
+Anything else is refused with 403 `subject_not_entitled`. An admin is entitled to everything, so for an admin only the App's grants apply.
+
+With a Model Router the user does not hold, the router picks only from the LLMs the user holds. With a Semantic Router, the user must hold the router itself.
+
+**Preview it.** On the agent's page, choose a user under **Effective permissions**. The same data is at `GET /api/v1/apps/{id}/effective-permissions?user_id={id}` and needs `users` read as well as `apps` read. MCP servers are listed for information only: their Tyk proxy enforces its own keys.
+
+**Where it applies.** Hub-managed Microgateways, for tokens from your identity provider and for tokens AI Studio's OAuth server issued for an identity assertion (ID-JAG). App keys, personal keys, sign-in tokens and tokens a user consented to are not narrowed. AI Studio's embedded gateway does not accept tokens from your identity provider.
+
+**When access changes.** Changes to a user's groups or catalogs reach connected Microgateways within a few seconds. If a user's access cannot be read, the request gets a 503. It is never let through.
+
+A token for a user that AI Studio does not know is refused with `subject_not_provisioned`. See [Token Authentication](./token-authentication.md).
+
+## Sign-in tokens from coding tools (Enterprise)
+
+A coding tool such as Claude Code or Codex can sign its user in to AI Studio and call models with the token it gets, instead of a stored key. Such a request is recorded with:
+
+- the **user** as a verified subject, and the tool's sign-in client as the client, so its assurance level is `delegated`;
+- the **agent type** the sign-in client is for, such as `claude_code`, as verified (`agent_type_source` is `token`);
+- the **policy pack** assigned to that agent type when the token was issued or last refreshed, if any, as verified.
+
+Hub-managed Microgateways accept the token on LLM endpoints, for the models of the App the user approved it for. That App must be active and still belong to the user, and it is never an agent. The model list (`GET /v1/models`) works too.
+
+The token is refused:
+
+- by AI Studio's embedded gateway;
+- on an endpoint that has auth plugins, which authenticate it alone;
+- on an endpoint with [token authentication](./token-authentication.md) on, unless it also accepts App keys;
+- on data sources, tools and MCP servers;
+- once its user is disabled or deleted, or the token is revoked.
+
+Sign-in tokens are not narrowed to the user's catalogs. The App's grants decide what they reach, as with the user's own key.
+
+## Error codes
+
+The client gets the code only. The gateway log has the reason, on a warning with the code in its `code` field. The exception is AI Studio's embedded gateway, which logs no such warning for `agent_suspended`.
+
+| HTTP | Code | Meaning |
+|---|---|---|
+| 401 | `invalid_token` | The token's identity claims are malformed, or its user is bound as an agent. |
+| 401 | `insufficient_user_authentication` | The user must sign in with a stronger method. `WWW-Authenticate` lists the accepted `acr_values` (RFC 9470). |
+| 403 | `insufficient_identity_assurance` | The assurance level is below the minimum. |
+| 403 | `subject_required` | The resource needs a request that names a person. |
+| 403 | `delegation_depth_exceeded` | Too many agents in the chain. |
+| 403 | `agent_suspended` | The agent is suspended or revoked. AI Studio's embedded gateway usually answers 401 instead, because the agent's key is switched off. |
+| 403 | `subject_not_entitled` | The user may not reach this resource. |
+| 403 | `subject_not_provisioned` | No AI Studio user is linked to the token's subject. |
+
+## Headers a client can send
+
+These describe the client. They are always `declared`, never decide access, and by default are removed before the request goes to the vendor.
+
+| Header | Value |
+|---|---|
+| `X-Tyk-Agent-Type` | An agent type ID: lowercase letters, digits, `_`, `-` and `.`, at most 64 characters. |
+| `X-Tyk-Policy` | The policy pack the client was set up with: `policy-id@version;checksum`. The version and checksum are optional. |
+| `X-Tyk-Session-Id` | The client's session, also used by [Agent Call Tracing](./agent-tracing.md#recommended-headers). |
+
+When a declared agent type differs from the agent's own, the agent's own is kept and the trace is marked `tyk.identity.agent_type.conflict`.
+
+## Identity in analytics
+
+Proxy logs, chat records and tool call records store the identity of each request. In the API, each proxy log has an `identity` object:
+
+```json
+{
+  "on_behalf_of": "alice", "on_behalf_of_issuer": "https://idp.example.com", "subject_verification": "verified",
+  "acting_agent": "support-bot", "acting_agent_issuer": "https://idp.example.com", "client_id": "chat-ui",
+  "agent_id": "42", "app_id": "42", "user_id": "118",
+  "delegation_mode": "on_behalf_of", "delegation_depth": 1, "assurance": "delegated", "credential_type": "jwt",
+  "agent_type_id": "support", "agent_type_source": "registry",
+  "session_id": "ticket-48213", "identity_contract_version": "1"
+}
+```
+
+- `user_id` in this object is the AI Studio user the request was for. The log's own `user_id` is still the App's owner. The two differ when an agent acts for someone else.
+- `acting_agent` is the actor or, when there is none, the OAuth client.
+- `agent_id` is recorded by Microgateways. AI Studio's embedded gateway leaves it empty.
+- `agent_type_source` is `registry`, `token`, `declared` or `detected`. Only `registry` and `token` are verified.
+- Records from before the upgrade have no `identity` object.
+
+**Usage per agent, user or agent type:**
+
+```
+GET /api/v1/analytics/identity-usage?start_date=2026-12-01&end_date=2026-12-31&group_by=agent_id
+```
+
+`group_by` is `agent_id`, `user_id` or `agent_type_id`. You can filter by `agent_id`, `user_id`, `agent_type_id`, `agent_type_source` and `app_id`. A client can declare any agent type, so filter by `agent_type_source`: `registry` counts the types set on your agents, `token` those of sign-in tokens. The report needs `analytics` read.
+
+## Identity in traces
+
+The gateway's request span carries `tyk.identity.*` attributes, such as `tyk.identity.agent.id`, `tyk.identity.assurance` and `tyk.identity.delegation_mode`. A request refused for its identity has `tyk.identity.decision` set to `deny`, and the error code in `tyk.identity.deny_reason`. The [attribute table](./agent-tracing.md) lists them all. Spans never carry tokens or keys.
+
+`user.id` is the subject. It is hashed unless you change `AGENT_TRACING_EXPORT_USER_ID_MODE`. See [Privacy and erasure](./agent-tracing.md#privacy-and-erasure).
+
+## Tell the vendor who the end user is
+
+OpenAI and Anthropic accept an end-user ID so that they can act on one abusive user instead of your whole account. Turn on **Send a hashed end-user ID to the vendor** on the LLM (`vendor_end_user_id` in the API). It is off by default.
+
+The gateway then sets `safety_identifier` (OpenAI chat completions and responses) or `metadata.user_id` (Anthropic messages) to a keyed hash of the subject, or else of the actor or client. It replaces any value the client sent, and removes it when the request names no one, as with a shared App key. AI Studio and its Microgateways send the same value for the same person. The values change if you rotate `MICROGATEWAY_ENCRYPTION_KEY`.
+
+## See also
+
+- [Token Authentication](./token-authentication.md)
+- [Agent Call Tracing](./agent-tracing.md)
+- [Projects for Administrators](./projects-admin.md)
+- [Plugin SDK: request identity](./plugins-sdk.md#request-identity)

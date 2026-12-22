@@ -15,6 +15,10 @@ The **Apps View** is used to manage user-created applications that interact with
 
 ---
 
+An App can also be an **agent**: an automated client with its own identity bindings and status, which you can suspend at once. See [Agent Identity](./agent-identity.md).
+
+---
+
 #### **Apps List Overview**
 
 1. **Name**:

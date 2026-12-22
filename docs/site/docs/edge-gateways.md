@@ -103,6 +103,7 @@ The configuration checksum includes objects that need to be synchronized to edge
 - **Filters** - Request/response processing rules
 - **Plugins** - Gateway plugin configurations
 - **Model Prices** - Cost tracking configurations
+- **Agents** - each [agent](./agent-identity.md)'s status, type, minimum assurance and identity bindings. A change of status also reaches connected edges within a second or two, without a push
 - **Model Routers** - Request routing rules (Enterprise)
 - **OAuth Clients & Access Tokens** - MCP authentication state for tool access via OAuth
 - **Trusted prompt templates** - the approved [prompt templates](./guardrails.md#trusted-prompt-templates) of the Apps in the snapshot (see below)

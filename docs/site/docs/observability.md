@@ -525,6 +525,9 @@ chat gpt-4o                       SERVER    hop span: the whole request on this 
   found) keeps the name `aistudio.request`; a failed authentication shows as
   `aistudio.request` with an `aistudio.auth` child whose `error.type` is
   `unauthenticated` or `forbidden`.
+- **Identity** goes on the hop span: `tyk.identity.*` attributes for the subject,
+  agent, assurance level and, when the request was refused for its identity,
+  the reason. See [Identity in traces](./agent-identity.md#identity-in-traces).
 - **Vendor call** (`CLIENT`): `gen_ai.provider.name`, `gen_ai.request.model`,
   `server.address`, `server.port`, `http.response.status_code` and
   `aistudio.upstream.time_to_first_byte` (seconds). For a stream it covers the

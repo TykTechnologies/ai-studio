@@ -507,6 +507,7 @@ type Context struct {
     Runtime    Runtime                    // RuntimeStudio or RuntimeGateway
     AppID      uint32                     // Current application ID
     UserID     uint32                     // Owner of the authenticated App (0 if none)
+    Identity   *authidentity.IdentityContext // Who the request is for and the agent acting (request hooks only)
     SessionID  string                     // Chat session ID (if applicable)
     LLM        *pb.LLM                    // LLM configuration (if applicable)
     Services   Services                   // Service broker
@@ -514,6 +515,55 @@ type Context struct {
 ```
 
 `UserID` is the owner of the App the request authenticated as, not the caller: every caller of an App shares its credential. On a Microgateway, `post_auth` hooks get it from 2.4, as response hooks already did (before, it was 0 in `post_auth`, so a plugin scoped by user, such as advanced-llm-cache's `user_id` namespace, never cached on edges). AI Studio's embedded gateway runs no `post_auth` plugins.
+
+### Request identity
+
+`ctx.Identity` is the request's identity in `post_auth` and the response hooks, on Microgateways. It is nil in other hooks and before authentication. Treat it as read-only. For the terms, see [Agent Identity](./agent-identity.md).
+
+```go
+import "github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+
+func (p *MyPlugin) HandlePostAuth(ctx plugin_sdk.Context, req *pb.EnrichedRequest) (*pb.PluginResponse, error) {
+    id := ctx.Identity
+    if id != nil && id.Subject.Verified() {
+        // The request is for a proven person: id.Subject.Issuer, id.Subject.ID
+    }
+    if id != nil && id.Assurance().AtLeast(authidentity.AssuranceDelegated) {
+        // The person and the client or agent were both proven
+    }
+    return &pb.PluginResponse{Modified: false}, nil
+}
+```
+
+| Field or method | Value |
+|---|---|
+| `Subject`, `Actor` | Who the request is for, and the agent acting: `Issuer`, `ID`, `Verification`. Nil when there is none. |
+| `Client` | The OAuth client the token was issued to. |
+| `AgentID` | The App ID of the agent, when the request is an agent's. |
+| `UserID` | The AI Studio user the request is for (0 if unknown). Not the same as `ctx.UserID`, the App's owner. |
+| `AgentType`, `ManagedPolicy`, `SessionID` | What the client runs as. `AgentType.Verified()` says whether to trust the type. A session ID is always the client's own claim. |
+| `Assurance()`, `DelegationMode()`, `DelegationDepth()` | Derived from the fields above. |
+
+**Decide access only on verified values.** Anything marked `declared` is a claim nobody checked.
+
+**Auth plugins** return the subject and actor on the response:
+
+```go
+return &pb.AuthResponse{
+    Authenticated: true,
+    AppId:         "42",
+    Subject: plugin_sdk.IdentityPrincipal(authidentity.Principal{
+        Issuer: "https://idp.example.com", ID: "alice",
+        Verification: authidentity.VerificationVerified, // only when you validated the credential
+    }),
+    Actor: plugin_sdk.IdentityPrincipal(authidentity.Principal{
+        Issuer: "https://idp.example.com", ID: "support-bot",
+        Verification: authidentity.VerificationVerified,
+    }),
+}, nil
+```
+
+The gateway keeps `verified` only when the request carried a credential for the plugin to check. It records everything else, `asserted` included, as `declared`. A plugin that sets only `UserId` and `Claims["auth_actor"]` keeps working, and both are recorded as `declared`. Requests an auth plugin accepts have the assurance level `key`.
 
 ### Request Kind (Decision Models)
 
