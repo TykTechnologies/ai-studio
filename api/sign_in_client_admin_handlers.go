@@ -219,10 +219,12 @@ func (a *API) assignSignInPolicy(c *gin.Context) {
 		jsonError(c, http.StatusBadRequest, "Bad Request", "pack_id and pack_version are required")
 		return
 	}
-	if _, err := services.NewSignInClientService(a.config.DB).AssignPolicy(t, in.ProjectID, in.PackID, in.PackVersion); err != nil {
+	change, err := services.NewSignInClientService(a.config.DB).AssignPolicy(t, in.ProjectID, in.PackID, in.PackVersion)
+	if err != nil {
 		respondSignInError(c, err)
 		return
 	}
+	reportPolicyChange(c, change)
 	a.respondSignInClient(c, t)
 }
 
@@ -255,10 +257,11 @@ func (a *API) removeSignInPolicy(c *gin.Context) {
 		respondSignInError(c, err)
 		return
 	}
-	if !removed {
+	if removed == nil {
 		jsonError(c, http.StatusNotFound, "Not Found", "No such assignment")
 		return
 	}
+	reportPolicyChange(c, services.PolicyAssignmentChange{Old: removed})
 	c.Status(http.StatusNoContent)
 }
 

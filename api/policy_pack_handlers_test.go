@@ -3,10 +3,12 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -14,6 +16,8 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
+	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/audit"
 	"github.com/TykTechnologies/midsommar/v2/services/rbac"
 )
 
@@ -160,5 +164,70 @@ func TestPolicyPackAPI_Permissions(t *testing.T) {
 			allowed := config.IsEnterprise() && (r.needs == "read" || r.needs == has)
 			assert.Equal(t, allowed, status(u) != http.StatusForbidden, "%s %s as %s", r.method, r.path, u.Name)
 		}
+	}
+}
+
+// Each route that changes an assignment reports the packs before and after to
+// the audit trail, and a refused request reports nothing.
+func TestPolicyAssignment_ReportsTheChange(t *testing.T) {
+	f := setupLifecycleAPI(t)
+	db := f.api.service.DB
+	require.NoError(t, models.EnsureAgentTypes(db))
+	require.NoError(t, models.EnsureSignInClients(db))
+	packs := services.NewPolicyPackService(db)
+	for _, id := range []string{"a", "b"} {
+		_, err := packs.Create(id, id, "")
+		require.NoError(t, err)
+		_, err = packs.Publish(id, []byte(`{"schema_version":1}`), 1)
+		require.NoError(t, err)
+	}
+	var change audit.Change
+	var reported bool
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Next()
+		change, reported = audit.ReportedChange(c)
+	})
+	r.PUT("/policy-assignments", f.api.assignPolicyPack)
+	r.PUT("/sign-in-clients/:agentType/policies", f.api.assignSignInPolicy)
+	r.DELETE("/sign-in-clients/:agentType/policies", f.api.removeSignInPolicy)
+
+	const signIn = "/sign-in-clients/claude-code/policies"
+	pack := func(row any) string {
+		if a, ok := row.(*models.AgentPolicyAssignment); ok {
+			return a.PackID
+		}
+		require.Nil(t, row)
+		return ""
+	}
+	id := ""
+	for _, tc := range []struct {
+		method, path, body string
+		status             int
+		from, to           string
+	}{
+		{"PUT", "/policy-assignments", `{"agent_type":"claude_code","pack_id":"a"}`, http.StatusOK, "", "a"},
+		{"PUT", "/policy-assignments", `{"agent_type":"claude_code","pack_id":"b"}`, http.StatusOK, "a", "b"},
+		{"PUT", signIn, `{"pack_id":"a","pack_version":"1"}`, http.StatusOK, "b", "a"},
+		{"PUT", signIn, `{"pack_id":"b","pack_version":"2"}`, http.StatusBadRequest, "", ""},
+		{"PUT", "/policy-assignments", `{"agent_type":"claude_code","pack_id":"nope"}`, http.StatusBadRequest, "", ""},
+		{"DELETE", signIn, "", http.StatusNoContent, "a", ""},
+		{"DELETE", signIn, "", http.StatusNotFound, "", ""},
+	} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body)))
+		name := tc.method + " " + tc.path + " " + tc.body
+		require.Equal(t, tc.status, w.Code, "%s: %s", name, w.Body.String())
+		require.Equal(t, tc.status < 400, reported, name)
+		if !reported {
+			continue
+		}
+		assert.Equal(t, tc.from, pack(change.Old), name)
+		assert.Equal(t, tc.to, pack(change.New), name)
+		if id == "" {
+			id = change.ID
+			require.NotEmpty(t, id)
+		}
+		assert.Equal(t, id, change.ID, name)
 	}
 }

@@ -340,16 +340,59 @@ func TestSignInAssignPolicyVersion_Postgres(t *testing.T) {
 			_, err := s.Publish("eng", []byte(policyOpus), 1)
 			return err
 		}
-		a, err := NewSignInClientService(db).AssignPolicy(models.AgentTypeClaudeCode, nil, "eng", "1")
+		change, err := NewSignInClientService(db).AssignPolicy(models.AgentTypeClaudeCode, nil, "eng", "1")
 		var refused *SignInValidationError
 		if errors.As(err, &refused) || errors.Is(err, ErrPolicyAssignmentConflict) {
 			return nil
 		}
-		if err == nil && a.PackVersion != "1" {
-			return fmt.Errorf("version %s was assigned", a.PackVersion)
+		if err == nil && change.New.PackVersion != "1" {
+			return fmt.Errorf("version %s was assigned", change.New.PackVersion)
 		}
 		return err
 	}) {
 		assert.NoError(t, err)
 	}
+}
+
+// Changes of one assignment at the same time form a chain: each one names the
+// pack that the change before it put in force.
+func TestPolicyAssignmentChanges_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		s, _ := policyFixture(t, db)
+		const n = 24
+		for i := range n + 1 {
+			id := fmt.Sprintf("p%d", i)
+			_, err := s.Create(id, id, "")
+			require.NoError(t, err)
+			_, err = s.Publish(id, []byte(policyHaiku), 1)
+			require.NoError(t, err)
+		}
+		claude := models.AgentTypeClaudeCode
+		first, err := s.Replace(claude, nil, "p0", nil)
+		require.NoError(t, err)
+		require.Nil(t, first.Old)
+
+		pgtest.WarmPool(t, db, n)
+		replaced := make([]string, n)
+		for _, err := range pgtest.Concurrently(n, func(i int) error {
+			change, err := s.Replace(claude, nil, fmt.Sprintf("p%d", i+1), nil)
+			if err == nil {
+				replaced[i] = change.Old.PackID
+			}
+			return err
+		}) {
+			require.NoError(t, err)
+		}
+		removed, err := NewSignInClientService(db).RemovePolicy(claude, nil)
+		require.NoError(t, err)
+		require.NotNil(t, removed)
+		seen := map[string]bool{}
+		for _, id := range append(replaced, removed.PackID) {
+			assert.False(t, seen[id], "%s was replaced twice", id)
+			seen[id] = true
+		}
+		again, err := NewSignInClientService(db).RemovePolicy(claude, nil)
+		require.NoError(t, err)
+		assert.Nil(t, again)
+	})
 }
