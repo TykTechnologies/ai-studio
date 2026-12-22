@@ -1,0 +1,10 @@
+{
+  "agent_type": "claude_code",
+  "versions": {
+    "min": "2.1.295",
+    "max": "3.0.0"
+  },
+  "delivery": "machine",
+  "agent_slug": "claude-code",
+  "studio_url": "https://studio.example.com"
+}

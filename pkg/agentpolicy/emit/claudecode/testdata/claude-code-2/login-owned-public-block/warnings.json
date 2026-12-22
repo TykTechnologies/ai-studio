@@ -1,0 +1,15 @@
+[
+  {
+    "code": "recommended",
+    "message": "Set your company's proxy and certificate settings, such as HTTPS_PROXY and NODE_EXTRA_CA_CERTS, in the env block of the managed settings on the machine."
+  },
+  {
+    "code": "recommended",
+    "message": "Lock the hooks section too."
+  },
+  {
+    "code": "requires",
+    "field": "gateway.internal_networks",
+    "message": "Sign-in to a gateway in one of these networks needs a direct connection from an address in the same network."
+  }
+]
