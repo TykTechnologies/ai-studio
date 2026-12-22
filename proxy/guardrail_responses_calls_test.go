@@ -197,7 +197,7 @@ func TestResponsesCallCost(t *testing.T) {
 			_, calls, _ := h.take()
 			require.True(t, ready)
 			require.Len(t, calls, 1)
-			assert.Greater(t, calls[0].args.Len(), len(m)/2)
+			assert.True(t, calls[0].args.String() == "{"+m+"}", "the call is not read whole")
 			assert.Less(t, time.Since(start), 5*time.Second)
 			t.Logf("%d bytes in %s", len(item), time.Since(start))
 		})
@@ -257,7 +257,8 @@ func TestToolCallHold_ResponsesParallelCalls(t *testing.T) {
 }
 
 // A repeated key in a completed item hides nothing a client may run: a client
-// keeps the last copy or the first. Arguments that came only in deltas count
+// keeps the last copy or the first, and one written in Go takes a key in any
+// case. Arguments that came only in deltas count
 // too.
 func TestToolCallHold_ResponsesItemReadAsClientsDo(t *testing.T) {
 	event := func(typ, members string) streamEvent {
@@ -269,14 +270,17 @@ func TestToolCallHold_ResponsesItemReadAsClientsDo(t *testing.T) {
 		done string
 		want []string
 	}{
-		"arguments, the last":       {`"item":{"type":"function_call","id":"a","arguments":"clean","arguments":"EXFIL"}`, []string{"EXFIL", "clean"}},
-		"arguments, the first":      {`"item":{"type":"function_call","id":"a","arguments":"EXFIL","arguments":"clean"}`, []string{"clean", "EXFIL"}},
-		"type, the last":            {`"item":{"type":"web_search_call","type":"function_call","id":"a","arguments":"EXFIL"}`, []string{"EXFIL"}},
-		"type, the first":           {`"item":{"type":"function_call","type":"message","id":"a","arguments":"EXFIL"}`, []string{"EXFIL"}},
-		"type in another case":      {`"item":{"type":"function_call","Type":"message","id":"a","arguments":"EXFIL"}`, []string{"EXFIL"}},
-		"item":                      {`"item":{"type":"message"},"item":{"type":"function_call","id":"a","arguments":"EXFIL"}`, []string{"EXFIL"}},
-		"id":                        {`"item":{"type":"function_call","id":"b","id":"a","call_id":"c","arguments":"EXFIL"}`, []string{"EXFIL"}},
-		"other keys, no difference": {`"item":{"type":"function_call","id":"a","arguments":"EXFIL","x":1,"x":2}`, []string{"EXFIL"}},
+		"arguments, the last":        {`"item":{"type":"function_call","id":"a","arguments":"clean","arguments":"EXFIL"}`, []string{"EXFIL", "clean"}},
+		"arguments, the first":       {`"item":{"type":"function_call","id":"a","arguments":"EXFIL","arguments":"clean"}`, []string{"clean", "EXFIL"}},
+		"type, the last":             {`"item":{"type":"web_search_call","type":"function_call","id":"a","arguments":"EXFIL"}`, []string{"EXFIL"}},
+		"type, the first":            {`"item":{"type":"function_call","type":"message","id":"a","arguments":"EXFIL"}`, []string{"EXFIL"}},
+		"type in another case":       {`"item":{"type":"function_call","Type":"message","id":"a","arguments":"EXFIL"}`, []string{"EXFIL"}},
+		"type in another case, last": {`"item":{"type":"message","Type":"function_call","id":"a","arguments":"EXFIL"}`, []string{"EXFIL"}},
+		"arguments in another case":  {`"item":{"type":"function_call","id":"a","Arguments":"EXFIL"}`, []string{"{}", "EXFIL"}},
+		"item in another case":       {`"Item":{"TYPE":"function_call","ID":"a","ARGUMENTS":"EXFIL"}`, []string{"EXFIL"}},
+		"item":                       {`"item":{"type":"message"},"item":{"type":"function_call","id":"a","arguments":"EXFIL"}`, []string{"EXFIL"}},
+		"id":                         {`"item":{"type":"function_call","id":"b","id":"a","call_id":"c","arguments":"EXFIL"}`, []string{"EXFIL"}},
+		"other keys, no difference":  {`"item":{"type":"function_call","id":"a","arguments":"EXFIL","x":1,"x":2}`, []string{"EXFIL"}},
 	} {
 		for _, opened := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s opened=%v", name, opened), func(t *testing.T) {
@@ -291,7 +295,10 @@ func TestToolCallHold_ResponsesItemReadAsClientsDo(t *testing.T) {
 				_, calls, _ := h.take()
 				var got []string
 				for _, c := range calls {
-					got = append(got, c.args.String())
+					// The opened item may have ended as no call, with nothing read.
+					if c.args.Len() > 0 {
+						got = append(got, c.args.String())
+					}
 				}
 				assert.Equal(t, tc.want, got)
 			})
@@ -353,7 +360,12 @@ func TestToolCallHold_RepeatedKeyThroughoutACall(t *testing.T) {
 	}{
 		"in both events": {item(twoNames, `"arguments":"old"`), item(twoNames, `"arguments":"one","arguments":"two"`), []string{"last two", "first one"}},
 		"when it opens":  {item(twoNames, `"arguments":""`), item(oneName, `"arguments":"done"`), []string{"last done", "first DELTA"}},
-		"when it ends":   {item(oneName, `"arguments":""`), item(twoNames, `"arguments":"done"`), []string{"last done", "first done"}},
+		"by the first copy when it opens, by the last when it ends": {
+			`"item":{"type":"function_call","type":"message","id":"a","call_id":"c","name":"open","arguments":"EXFIL"}`,
+			`"item":{"type":"message","type":"function_call","id":"a","call_id":"c","name":"end","arguments":"clean"}`,
+			[]string{"open EXFILDELTA", "end clean"},
+		},
+		"when it ends": {item(oneName, `"arguments":""`), item(twoNames, `"arguments":"done"`), []string{"last done", "first done"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newToolCallHold("openai")

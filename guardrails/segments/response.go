@@ -2,6 +2,7 @@ package segments
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
@@ -26,12 +27,12 @@ const FormatOpenAIResponses = "openai_responses"
 //   - OpenAI Responses: output[] tool call items (ResponsesItemCalls).
 //
 // An object that repeats a key is read, not refused (parseResponseTree); a
-// call that reads differently by the first copy is returned both ways, the
-// second after all others.
+// call that parsers read differently (readings) is returned each way, the
+// others after all calls of the first.
 // A body that is not a JSON object is ErrUnrecognisedBody; a format with no
 // tool calls (or one this package does not know) returns none.
 func ResponseToolCalls(format string, body []byte) ([]Unit, error) {
-	root, repeating, err := parseResponseTree(body)
+	root, how, err := parseResponseTree(body)
 	if err != nil {
 		return nil, err
 	}
@@ -40,7 +41,7 @@ func ResponseToolCalls(format string, body []byte) ([]Unit, error) {
 	}
 	var calls []Unit
 	seen := map[callKey]bool{}
-	eachReading(repeating, func() {
+	eachReading(how, func(reading) {
 		units := responseToolCalls(format, body, root)
 		for i := range units {
 			if k := keyOf(&units[i]); !seen[k] {
@@ -151,19 +152,22 @@ type ResponsesItemCall struct {
 	Unit
 	// ItemID is the item's own id, by which a stream's events name it.
 	ItemID string
+	// Reading is the way of reading the item that gave this call, below
+	// Readings: 0 is how most clients do.
+	Reading int
 }
 
 // ResponsesItemCalls returns the tool call in the output item of a streamed
 // Responses event, as ResponseToolCalls reads it from the whole body: none
-// for an item that is not a scanned call (ResponsesScannedCall), two when a
-// repeated key makes it read differently by its first copy.
+// for an item that is not a scanned call (ResponsesScannedCall), more than one
+// when parsers read it differently (readings).
 func ResponsesItemCalls(event []byte) []ResponsesItemCall {
-	root, repeating, err := parseResponseTree(event)
+	root, how, err := parseResponseTree(event)
 	if err != nil {
 		return nil
 	}
 	var calls []ResponsesItemCall
-	eachReading(repeating, func() {
+	eachReading(how, func(r reading) {
 		x := newExtraction(event)
 		x.opts.ToolCalls = true
 		x.enter(0)
@@ -171,9 +175,9 @@ func ResponsesItemCalls(event []byte) []ResponsesItemCall {
 		x.responsesOutputCall(item, "/item")
 		x.finish()
 		for _, u := range x.result() {
-			if len(calls) == 0 || keyOf(&u) != keyOf(&calls[0].Unit) {
+			if !slices.ContainsFunc(calls, func(c ResponsesItemCall) bool { return keyOf(&u) == keyOf(&c.Unit) }) {
 				u.Index = len(calls)
-				calls = append(calls, ResponsesItemCall{Unit: u, ItemID: x.str(item.get("id"))})
+				calls = append(calls, ResponsesItemCall{Unit: u, ItemID: x.str(item.get("id")), Reading: int(r)})
 			}
 		}
 	})

@@ -62,9 +62,9 @@ func newToolCallHold(d streamDialect) *toolCallHold {
 type callKey struct {
 	name string
 	at   bool
-	// first is the call as a client reads it that keeps the first copy of a
-	// repeated key (responsesCallOps).
-	first bool
+	// reading is the way of reading the item that gave the call
+	// (responsesCallOps).
+	reading int
 }
 
 // named is the key of a call the vendor names s.
@@ -211,7 +211,9 @@ func (d streamDialect) callOps(ev streamEvent) (ops []callOp, closeAll bool) {
 			// that is not held are not a held call's (observe).
 			if strings.HasSuffix(typ, ".delta") && strings.Contains(typ, "_call") {
 				op := callOp{args: str(m["delta"])}
-				ops = append(ops, responsesKeyed(op, str(m["item_id"]), at, false), responsesKeyed(op, str(m["item_id"]), at, true))
+				for r := range segments.Readings {
+					ops = append(ops, responsesKeyed(op, str(m["item_id"]), at, r))
+				}
 			}
 		}
 		return ops, false
@@ -320,10 +322,10 @@ func (d streamDialect) callOps(ev streamEvent) (ops []callOp, closeAll bool) {
 // responsesKeyed gives op the keys of an output item: its id, its position in
 // the output, at, or both. An item's events name it by either (a shell call's
 // deltas by position).
-func responsesKeyed(op callOp, id, at string, first bool) callOp {
-	op.key = callKey{name: id, first: first}
+func responsesKeyed(op callOp, id, at string, reading int) callOp {
+	op.key = callKey{name: id, reading: reading}
 	if at != "" {
-		op.alt = callKey{name: at, at: true, first: first}
+		op.alt = callKey{name: at, at: true, reading: reading}
 		if id == "" {
 			op.key = op.alt
 		}
@@ -334,20 +336,25 @@ func responsesKeyed(op callOp, id, at string, first bool) callOp {
 // responsesCallOps reads the tool call in the output item an event opens or,
 // when done, completes; none when the item is not a call the guardrails read.
 // A completed item is a whole call, held even when nothing opened it. One that
-// repeats a key may read as two calls (segments.ResponsesItemCalls): the
-// second is held as a call of its own, which takes the item's deltas too and
-// ends with the item, also when the completed item reads one way only.
+// clients read differently, as when it repeats a key, is a call for each way of
+// reading it (segments.ResponsesItemCalls). Each is held as a call of its own,
+// which takes the item's deltas too and ends with the item, also when the
+// completed item does not read that way any more.
 func responsesCallOps(event []byte, done bool, at string) (ops []callOp) {
 	calls := segments.ResponsesItemCalls(event)
-	for i, c := range calls {
+	var read [segments.Readings]bool
+	for _, c := range calls {
+		read[c.Reading] = true
 		op := callOp{id: c.ToolCallID, name: c.ToolName, args: c.Text, start: true, whole: done, stop: done}
 		if !done && op.args == "{}" {
 			op.args = "" // no arguments yet: they follow in deltas or in the completed item
 		}
-		ops = append(ops, responsesKeyed(op, c.ItemID, at, i > 0))
+		ops = append(ops, responsesKeyed(op, c.ItemID, at, c.Reading))
 	}
-	if done && len(calls) == 1 {
-		ops = append(ops, responsesKeyed(callOp{stop: true}, calls[0].ItemID, at, true))
+	for r := range read {
+		if done && len(calls) > 0 && !read[r] {
+			ops = append(ops, responsesKeyed(callOp{stop: true}, calls[0].ItemID, at, r))
+		}
 	}
 	return ops
 }
