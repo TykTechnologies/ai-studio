@@ -57,7 +57,9 @@ func agentsList(cfgs ...*pb.AgentAppConfig) *pb.TokenBindingTable {
 func noLists() *pb.TokenBindingTable { return &pb.TokenBindingTable{Full: true} }
 
 // holdSnapshotAgents applies a new snapshot with cfgs.
-func holdSnapshotAgents(cfgs []*pb.AgentAppConfig) { installAgentApps(cfgs, nextHubTime()) }
+func holdSnapshotAgents(cfgs []*pb.AgentAppConfig) {
+	installAgentApps(cfgs, nextHubTime(), time.Time{})
+}
 
 func boundAgent(client string) *agentregistry.Agent {
 	return InstalledAgents().Bound(agentregistry.Key{Kind: models.AppBindingTokenClient, IssuerID: 1, Value: client})
@@ -310,11 +312,11 @@ func TestAgentHashesWhileTheSnapshotIsNewer(t *testing.T) {
 		assert.Equal(t, wantAgents, AgentsHash(), when)
 		assert.Equal(t, wantStatus, AgentStatusHash(), when)
 	}
-	installAgentApps(list, at.Add(time.Second))
+	installAgentApps(list, at.Add(time.Second), time.Time{})
 	check("the same agents", agentsHash, statusHash)
-	installAgentApps([]*pb.AgentAppConfig{agentCfg(10, active, ""), agentCfg(11, suspended, "")}, at.Add(time.Second))
+	installAgentApps([]*pb.AgentAppConfig{agentCfg(10, active, ""), agentCfg(11, suspended, "")}, at.Add(time.Second), time.Time{})
 	check("another binding", "", statusHash)
-	installAgentApps([]*pb.AgentAppConfig{agentCfg(10, suspended, "", "bot"), agentCfg(11, suspended, "")}, at.Add(time.Second))
+	installAgentApps([]*pb.AgentAppConfig{agentCfg(10, suspended, "", "bot"), agentCfg(11, suspended, "")}, at.Add(time.Second), time.Time{})
 	check("another suspended", "", "")
 	push(at.Add(500 * time.Millisecond))
 	check("a list read before the snapshot", "", "")
@@ -325,7 +327,7 @@ func TestAgentHashesWhileTheSnapshotIsNewer(t *testing.T) {
 	// A list that does not say when it was read (an older replica, during an
 	// upgrade) is used first.
 	push(time.Time{})
-	installAgentApps([]*pb.AgentAppConfig{agentCfg(10, suspended, "")}, at.Add(time.Hour))
+	installAgentApps([]*pb.AgentAppConfig{agentCfg(10, suspended, "")}, at.Add(time.Hour), time.Time{})
 	check("no read time", agentsHash, statusHash)
 	assert.True(t, InstalledAgents().Agent(10).Usable())
 	assert.NotNil(t, boundAgent("bot"))

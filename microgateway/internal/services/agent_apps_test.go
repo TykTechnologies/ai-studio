@@ -16,7 +16,7 @@ import (
 // snapshot replaces it, so a suspension reaches the edge with the sync, and
 // a snapshot without agents leaves none.
 func TestEdgeSync_AgentApps(t *testing.T) {
-	t.Cleanup(func() { installAgentApps(nil, time.Time{}) })
+	t.Cleanup(func() { installAgentApps(nil, time.Time{}, time.Time{}) })
 	db := setupToolsSyncTestDB(t)
 	sync := NewEdgeSyncService(db, "")
 	snap := exceptionSnapshot()
@@ -82,7 +82,7 @@ func TestAgentStatusOverlay(t *testing.T) {
 	require.NotEmpty(t, AgentStatusHash())
 
 	// The next snapshot (older than the list) keeps the list's statuses.
-	installAgentApps(snapshot, time.Unix(1, 0))
+	installAgentApps(snapshot, time.Unix(1, 0), time.Time{})
 	assert.False(t, InstalledAgents().Agent(10).Usable())
 	assert.True(t, InstalledAgents().Agent(11).Usable())
 

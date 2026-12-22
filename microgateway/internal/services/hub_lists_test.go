@@ -181,7 +181,7 @@ func TestAgentsRestoredAfterARestart(t *testing.T) {
 		snapshot := agentCfg(10, models.AgentStatusActive, "")
 		snapshot.Bindings = spiffe.Bindings
 		older := func() {
-			installAgentApps([]*pb.AgentAppConfig{snapshot, agentCfg(11, models.AgentStatusActive, "")}, time.Unix(1, 0))
+			installAgentApps([]*pb.AgentAppConfig{snapshot, agentCfg(11, models.AgentStatusActive, "")}, time.Unix(1, 0), time.Time{})
 		}
 		for _, order := range []string{"store first", "snapshot first"} {
 			ForgetAgents()
@@ -259,11 +259,11 @@ func TestAgentListsNoLongerSent(t *testing.T) {
 		var readAt time.Time
 		restart := func() {
 			store = restartEdge(t, db)
-			installAgentApps(snapshot, readAt) // the stored one, again
+			installAgentApps(snapshot, readAt, time.Time{}) // the stored one, again
 		}
 		apply := func(cfgs ...*pb.AgentAppConfig) {
 			snapshot, readAt = cfgs, nextHubTime()
-			installAgentApps(snapshot, readAt)
+			installAgentApps(snapshot, readAt, time.Time{})
 		}
 		send := func(suspended []uint32, cfgs ...*pb.AgentAppConfig) {
 			t.Helper()
@@ -352,6 +352,76 @@ func TestAgentListsNoLongerSent(t *testing.T) {
 		check("sent since", true, "jwt")
 		apply(agentCfg(10, active, "delegated", "ten"))
 		check("a snapshot after it", true, "delegated")
+	})
+}
+
+// Studio downgraded to a version that knows agents, but sends no agents list
+// and no read time: its snapshots still replace what the edge got before them,
+// also after a restart. A suspension stands.
+func TestSnapshotOfAnOlderControlPlane(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		resetAgents(t)
+		keepLists(t, db)
+		active, suspended := models.AgentStatusActive, models.AgentStatusSuspended
+		var store *TokenBindingStore
+		install := func() {}
+		apply := func(timed bool, cfgs ...*pb.AgentAppConfig) {
+			taken := nextHubTime()
+			var readAt time.Time
+			if timed {
+				readAt = taken
+			}
+			install = func() { installAgentApps(cfgs, readAt, taken) }
+			install()
+		}
+		restart := func() {
+			store = restartEdge(t, db)
+			install() // the stored one, again
+		}
+		check := func(when string, id uint, usable bool, minAssurance string) {
+			t.Helper()
+			for _, at := range []string{"", ", restarted"} {
+				a := InstalledAgents().Agent(id)
+				require.NotNil(t, a, when+at)
+				assert.Equal(t, usable, a.Usable(), when+at)
+				assert.EqualValues(t, minAssurance, a.MinAssurance, when+at)
+				restart()
+			}
+		}
+
+		// App 10 is on the list, App 11 was only sent.
+		apply(true)
+		restart()
+		list := agentsList(agentCfg(10, active, ""))
+		list.Full, list.AgentStatusSet, list.ReadAt = true, true, timestamppb.New(nextHubTime())
+		require.NoError(t, store.ApplyAgentLists(list))
+		require.NoError(t, storePulledApp(db, &pb.AppConfig{Id: 11, Name: "sent", IsActive: true, Agent: agentCfg(11, active, "")}))
+		require.Eventually(t, func() bool {
+			msg := &pb.TokenBindingTable{}
+			found, err := store.lists.load(hubListSentAgents, msg)
+			return err == nil && found && len(msg.Agents) == 1
+		}, 5*time.Second, 10*time.Millisecond)
+
+		// The list still comes: a missing read time decides nothing.
+		apply(false, agentCfg(10, active, "jwt"), agentCfg(11, active, "jwt"))
+		assert.Empty(t, InstalledAgents().Agent(10).MinAssurance)
+		assert.Empty(t, InstalledAgents().Agent(11).MinAssurance)
+
+		require.NoError(t, store.ApplyAgentLists(noLists()))
+		check("on the list", 10, true, "jwt")
+		check("sent", 11, true, "jwt")
+		apply(false, agentCfg(10, suspended, "delegated"), agentCfg(11, suspended, "delegated"))
+		check("the next snapshot: on the list", 10, false, "delegated")
+		check("the next snapshot: sent", 11, false, "delegated")
+
+		// A list after the snapshot is the newer, and is held.
+		list = agentsList(agentCfg(10, suspended, "attested"))
+		list.Full, list.AgentStatusSet, list.SuspendedAgentApps, list.ReadAt = true, true, []uint32{10}, timestamppb.New(nextHubTime())
+		require.NoError(t, store.ApplyAgentLists(list))
+		require.NoError(t, store.ApplyAgentLists(noLists()))
+		check("a list after the snapshot", 10, false, "attested")
+		apply(false, agentCfg(10, active, ""))
+		check("a suspension stands", 10, false, "")
 	})
 }
 

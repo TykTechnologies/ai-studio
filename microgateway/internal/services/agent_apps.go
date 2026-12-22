@@ -73,9 +73,12 @@ var agentState struct {
 	pushedHeld bool
 	pushedAt   time.Time // when the control plane had read pushed (read_at); zero when it did not say
 	sent       map[uint32]sentAgent
-	sentOver   time.Time // snapshotAt when the last of sent came: the edge's clock does not compare
+	sentOver   time.Time // snapshotTimeLocked when the last of sent came: the edge's clock does not compare
 	snapshot   []*pb.AgentAppConfig
 	snapshotAt time.Time // when the control plane began to read snapshot, like pushedAt
+	// snapshotTaken is snapshotAt by the clock of the replica that took it
+	// (snapshot_time), which an older control plane sends too.
+	snapshotTaken time.Time
 	// statusSet: the control plane sends the suspended list (when it last
 	// did, after a restart). suspended is the last one either way.
 	statusSet  bool
@@ -101,11 +104,12 @@ type sentAgent struct {
 // moved to another namespace, since.
 const sentAgentMinAge = time.Minute
 
-// installAgentApps holds the agent Apps of a snapshot read at readAt.
-func installAgentApps(cfgs []*pb.AgentAppConfig, readAt time.Time) {
+// installAgentApps holds the agent Apps of a snapshot read at readAt, and
+// taken by the replica's clock at taken.
+func installAgentApps(cfgs []*pb.AgentAppConfig, readAt, taken time.Time) {
 	agentState.mu.Lock()
 	defer agentState.mu.Unlock()
-	agentState.snapshot, agentState.snapshotAt = cfgs, readAt
+	agentState.snapshot, agentState.snapshotAt, agentState.snapshotTaken = cfgs, readAt, taken
 	rebuildAgentsLocked()
 }
 
@@ -114,6 +118,27 @@ func installAgentApps(cfgs []*pb.AgentAppConfig, readAt time.Time) {
 // missing: the list is used first then.
 func snapshotAfterLocked(readAt time.Time) bool {
 	return !readAt.IsZero() && agentState.snapshotAt.After(readAt)
+}
+
+// snapshotTimeLocked is snapshotAt or, when the control plane did not say,
+// snapshotTaken.
+func snapshotTimeLocked() time.Time {
+	if agentState.snapshotAt.IsZero() {
+		return agentState.snapshotTaken
+	}
+	return agentState.snapshotAt
+}
+
+// snapshotAfterAgentsLocked is snapshotAfterLocked for the agents pushed or
+// sent, read at readAt. While the control plane sends no list, none comes to
+// correct a wrong answer, so a snapshot without a read time is compared by
+// its replica's clock: it is an older control plane's, and would otherwise
+// stay behind what this edge got before for good.
+func snapshotAfterAgentsLocked(readAt time.Time) bool {
+	if agentState.pushed != nil && !agentState.pushedHeld {
+		return snapshotAfterLocked(readAt)
+	}
+	return !readAt.IsZero() && snapshotTimeLocked().After(readAt)
 }
 
 // readAgainLocked is the time of a list that was read at readAt and is the
@@ -360,7 +385,7 @@ func noteSentAgents(apps ...*pb.AppConfig) {
 	st := &agentState
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	changed, newer := false, snapshotAfterLocked(st.sentOver)
+	changed, newer := false, snapshotAfterAgentsLocked(st.sentOver)
 	for _, app := range apps {
 		if app == nil || app.Agent == nil || st.pushed[app.Id] != nil && !st.pushedHeld {
 			continue
@@ -379,10 +404,10 @@ func noteSentAgents(apps ...*pb.AppConfig) {
 					delete(st.sent, c.AppId)
 				}
 			}
-			st.sentOver, newer, changed = st.snapshotAt, false, true
+			st.sentOver, newer, changed = snapshotTimeLocked(), false, true
 		}
 		if st.sentOver.IsZero() {
-			st.sentOver = st.snapshotAt
+			st.sentOver = snapshotTimeLocked()
 		}
 		changed = changed || !st.known[app.Id] || !proto.Equal(st.sent[app.Id].cfg, app.Agent)
 		st.sent[app.Id], st.known[app.Id] = sentAgent{cfg: app.Agent, at: time.Now()}, true
@@ -477,7 +502,7 @@ func ForgetAgents() {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	st.pushed, st.pushedHash, st.pushedHeld, st.pushedAt = nil, "", false, time.Time{}
-	st.sent, st.sentOver, st.snapshot, st.snapshotAt = nil, time.Time{}, nil, time.Time{}
+	st.sent, st.sentOver, st.snapshot, st.snapshotAt, st.snapshotTaken = nil, time.Time{}, nil, time.Time{}, time.Time{}
 	st.statusSet, st.suspended, st.statusAt, st.statusHash = false, nil, time.Time{}, ""
 	st.known, st.unchecked, st.lists = nil, false, nil
 	rebuildAgentsLocked()
@@ -521,7 +546,7 @@ func rebuildAgentsLocked() {
 		}
 	}
 	// A newer snapshot's entries come first, with their bindings.
-	newer := snapshotAfterLocked(st.pushedAt)
+	newer := snapshotAfterAgentsLocked(st.pushedAt)
 	if newer {
 		for _, c := range inSnapshot {
 			for _, b := range c.Bindings {
@@ -534,7 +559,7 @@ func rebuildAgentsLocked() {
 	// An App sent since the list is newer than the entry of a held one, and
 	// older than a snapshot after it.
 	sent := maps.Clone(st.sent)
-	if (st.pushed == nil || st.pushedHeld) && snapshotAfterLocked(st.sentOver) {
+	if (st.pushed == nil || st.pushedHeld) && snapshotAfterAgentsLocked(st.sentOver) {
 		maps.DeleteFunc(sent, func(id uint32, _ sentAgent) bool { return inSnapshot[id] != nil })
 	}
 	for id, c := range st.pushed {
