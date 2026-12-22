@@ -74,14 +74,16 @@ type IdentityUsage struct {
 // GetIdentityUsage reports chat-record traffic between startDate and endDate
 // grouped by groupBy (an Identity* dimension) and currency, most expensive
 // first, narrowed by f, at most identityUsageMaxRows rows. Edge traffic is included: the pulse carries the
-// identity context.
+// identity context. Guardrail judge calls are left out: they have the
+// identity of the request they judged, but are the judge LLM's spend.
 func GetIdentityUsage(db *gorm.DB, startDate, endDate time.Time, groupBy string, f IdentityUsageFilter) (*IdentityUsage, error) {
 	col, ok := identityGroupColumns[groupBy]
 	if !ok {
 		return nil, fmt.Errorf("identity usage: unknown group_by %q", groupBy)
 	}
 	q := db.Model(&models.LLMChatRecord{}).
-		Where("time_stamp >= ? AND time_stamp < ?", startDate, endDate)
+		Where("time_stamp >= ? AND time_stamp < ?", startDate, endDate).
+		Where("(interaction_type IS NULL OR interaction_type <> ?)", models.GuardrailJudgeInteraction)
 	if f.AgentID != nil {
 		q = q.Where("agent_id = ?", *f.AgentID)
 	}
