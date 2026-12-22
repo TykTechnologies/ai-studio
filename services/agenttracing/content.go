@@ -21,6 +21,8 @@ type AccessMeta struct {
 	RequestID string
 	UserEmail string
 	UserName  string
+	// ActorType is the viewer's models.User.AuditActorType.
+	ActorType string
 }
 
 // PayloadQuery selects one captured payload part of a span.
