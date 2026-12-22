@@ -15,10 +15,17 @@ var (
 )
 
 // responsesSilentItems carry no text at all: the opaque compaction of
-// earlier turns, references to stored items, and generated images.
+// earlier turns, references to stored items, and generated images. The tools
+// of an additional_tools item are definitions (responsesDefinitions), like
+// the request's top-level tools.
 var responsesSilentItems = map[string]bool{
 	"compaction": true, "item_reference": true, "image_generation_call": true,
+	responsesAdditionalTools: true,
 }
+
+// responsesAdditionalTools is the input item with which a client (Codex)
+// offers tools from inside the input array rather than in top-level tools.
+const responsesAdditionalTools = "additional_tools"
 
 // responsesBinary names members of a tool output or unknown item that hold
 // images, files or ids rather than text.
@@ -128,7 +135,7 @@ func responsesModelItem(x *extraction, item *node) bool {
 		return x.str(item.get("role")) == "assistant"
 	case strings.HasSuffix(typ, "_output"):
 		return false
-	case typ == "mcp_approval_response":
+	case typ == "mcp_approval_response", typ == responsesAdditionalTools:
 		return false
 	}
 	return true

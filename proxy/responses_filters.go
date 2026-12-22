@@ -264,11 +264,14 @@ type responsesTextField struct {
 // responsesItemTextFields lists, for every other input item type the
 // extractor knows, the fields the model reads: what the model produced as
 // assistant text, tool and server results as tool text. Types with no entry
-// fields (item_reference, image_generation_call) carry no prompt text. A type
-// missing from the map is refused.
+// fields (item_reference, image_generation_call) carry no prompt text;
+// additional_tools (Codex) holds tool definitions, which are not messages
+// here, like the request's top-level tools: a guardrail reads both through
+// segments.ResponsesToolDefinitions. A type missing from the map is refused.
 var responsesItemTextFields = map[string][]responsesTextField{
 	"item_reference":        nil,
 	"image_generation_call": nil,
+	"additional_tools":      nil,
 	"reasoning": {
 		{"summary[].text", llms.ChatMessageTypeAI},
 		{"content[].text", llms.ChatMessageTypeAI},

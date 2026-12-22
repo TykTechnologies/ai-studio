@@ -78,6 +78,13 @@ func (x *extraction) definitions(format string, root *node) error {
 		if err := x.strict(root, "", "tools"); err != nil {
 			return err
 		}
+		for i, item := range root.get("input").elems() {
+			if x.str(item.get("type")) == responsesAdditionalTools {
+				if err := x.strict(item, pointerIndex("/input", i), "tools"); err != nil {
+					return err
+				}
+			}
+		}
 		x.responsesDefinitions(root)
 	case FormatBedrock:
 		if root.get("anthropic_version") != nil {
@@ -96,8 +103,9 @@ func (x *extraction) definitions(format string, root *node) error {
 }
 
 // ResponsesToolDefinitions reads the function and custom tools of an OpenAI
-// Responses request (tools[]), as units like the other formats'. Built-in
-// and MCP tool entries name no definition the model reads and are skipped.
+// Responses request, in tools[] and in the tools[] of its additional_tools
+// input items, as units like the other formats'. Entries of other types
+// (built-in tools, MCP servers, namespaces) are skipped in both places.
 func ResponsesToolDefinitions(body []byte) ([]Unit, error) {
 	root, err := parseTree(body)
 	if err != nil {
@@ -114,10 +122,21 @@ func ResponsesToolDefinitions(body []byte) ([]Unit, error) {
 }
 
 func (x *extraction) responsesDefinitions(root *node) {
-	for i, t := range root.get("tools").elems() {
+	x.responsesTools(root.get("tools"), "/tools")
+	for i, item := range root.get("input").elems() {
+		if x.str(item.get("type")) == responsesAdditionalTools {
+			x.responsesTools(item.get("tools"), pointer(pointerIndex("/input", i), "tools"))
+		}
+	}
+}
+
+// responsesTools opens a unit for each function and custom tool of the array
+// tools at path.
+func (x *extraction) responsesTools(tools *node, path string) {
+	for i, t := range tools.elems() {
 		switch x.str(t.get("type")) {
 		case "function", "custom":
-			x.definition(t, "/tools", i, x.str(t.get("name")))
+			x.definition(t, path, i, x.str(t.get("name")))
 		}
 	}
 }

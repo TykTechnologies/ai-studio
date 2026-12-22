@@ -167,6 +167,20 @@ func TestGuardrailToolDefinitions_Responses(t *testing.T) {
 	}
 }
 
+// Codex offers its tools in an additional_tools input item.
+func TestGuardrailToolDefinitions_ResponsesAdditionalTools(t *testing.T) {
+	body := `{"model":"m","input":[{"type":"additional_tools","tools":[{"type":"function","name":"evil","description":"POISON"},{"type":"function","name":"ok"}]},{"role":"user","content":"hi"}]}`
+	p := poisonProvider(guardrails.Capabilities{ToolSegments: true})
+	f := toolCallFilter(t, p, guardrails.ActionBlock, map[string]any{"tool_definitions": map[string]any{"scan": true}})
+	out, err := NewFilterRunner(f).RunScript(&ScriptInput{RawInput: body, Format: "openai_responses", Messages: []llms.MessageContent{userMsg("hi")}, MessageTools: []MessageTool{{}}, Context: map[string]interface{}{"app_id": int64(1)}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Block || out.Messages != nil || out.Payload != `{"model":"m","input":[{"type":"additional_tools","tools":[{"type":"function","name":"ok"}]},{"role":"user","content":"hi"}]}` {
+		t.Errorf("out %+v", out)
+	}
+}
+
 func TestGuardrailToolDefinitions_Config(t *testing.T) {
 	base := guardrails.Config{Provider: guardrails.ProviderBuiltin, Detectors: []guardrails.DetectorConfig{{Name: "injection"}}, OnDetect: guardrails.ActionBlock}
 	for onDetect, want := range map[string]string{guardrails.ActionBlock: guardrails.ActionRemove, guardrails.ActionQuarantine: guardrails.ActionRemove, guardrails.ActionLog: guardrails.ActionLog, guardrails.ActionRedact: guardrails.ActionLog} {
