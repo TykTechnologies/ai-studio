@@ -1,0 +1,330 @@
+package emit_test
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/emittest"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/vendorschema"
+)
+
+// fake writes models.default and permissions.deny as Claude Code settings.
+type fake struct {
+	name     string
+	versions emit.Range
+	caps     map[emit.Field]emit.Capability
+	emit     func(emit.Input, *emit.Output) error
+}
+
+func (f *fake) Name() string                                 { return f.name }
+func (f *fake) AgentType() string                            { return "fake" }
+func (f *fake) Versions() emit.Range                         { return f.versions }
+func (f *fake) Capabilities() map[emit.Field]emit.Capability { return f.caps }
+func (f *fake) Emit(in emit.Input, out *emit.Output) error   { return f.emit(in, out) }
+
+func newFake() *fake {
+	caps := map[emit.Field]emit.Capability{}
+	for _, f := range emit.Fields() {
+		caps[f] = emit.Capability{Support: emit.Unsupported}
+	}
+	caps["models.default"] = emit.Capability{Support: emit.DefaultOnly}
+	caps["models.allow"] = emit.Capability{Support: emit.Unsupported, Note: "The gateway enforces it."}
+	caps["permissions.deny"] = emit.Capability{Support: emit.Lockable, Since: "2.5.0", Before: emit.Ignored}
+	caps["sandbox.mode"] = emit.Capability{Support: emit.LockOnly}
+	caps["headers.hints"] = emit.Capability{Support: emit.Ignored}
+	return &fake{name: "fake-2", versions: emit.Range{Min: "2.0.0"}, caps: caps, emit: func(in emit.Input, out *emit.Output) error {
+		settings := map[string]any{}
+		if m := in.Policy.Models; m != nil && m.Default != "" {
+			settings["model"] = m.Default
+			out.Set("models.default")
+		}
+		if p := in.Policy.Permissions; p != nil && p.Deny != nil {
+			var deny []string
+			for _, rule := range p.Deny {
+				deny = append(deny, "Read("+strings.TrimPrefix(rule, "read:")+")")
+			}
+			settings["permissions"] = map[string]any{"deny": deny}
+			if p.Enforcement == agentpolicy.Lock {
+				settings["allowManagedPermissionRulesOnly"] = true
+				out.Lock("permissions.deny")
+			} else {
+				out.Set("permissions.deny")
+			}
+		}
+		if in.Policy.Sandbox != nil {
+			settings["sandbox"] = map[string]any{"enabled": in.Policy.Sandbox.Mode != agentpolicy.SandboxOff}
+			out.Lock("sandbox.mode")
+			if in.Policy.Sandbox.Mode == agentpolicy.SandboxReadOnly {
+				out.Partial("sandbox.mode", "Commands may still write to the workspace.")
+			}
+		}
+		out.Add(emit.Document{Name: "settings.json", Settings: settings, Schema: vendorschema.ClaudeCode})
+		return nil
+	}}
+}
+
+func registry(t *testing.T, emitters ...emit.Emitter) *emit.Registry {
+	t.Helper()
+	r, err := emit.NewRegistry(emitters...)
+	require.NoError(t, err)
+	return r
+}
+
+func input(t *testing.T, policy string, versions emit.Range) emit.Input {
+	t.Helper()
+	p, err := agentpolicy.Parse([]byte(policy))
+	require.NoError(t, err)
+	return emit.Input{Policy: p, AgentType: "fake", Versions: versions}
+}
+
+type warning struct {
+	code     emit.WarningCode
+	field    emit.Field
+	versions emit.Range
+}
+
+func summary(ws []emit.Warning) []warning {
+	out := []warning{}
+	for _, w := range ws {
+		out = append(out, warning{w.Code, w.Field, w.Versions})
+	}
+	return out
+}
+
+// full sets every field of the policy.
+const full = `{"schema_version":1,
+ "gateway":{"base_urls":{"anthropic":"https://gw/a","openai":"https://gw/o","openai_responses":"https://gw/r"},"internal_networks":["100.64.0.0/10"]},
+ "credential":{"mode":"helper"},
+ "models":{"allow":["opus"],"deny":["haiku"],"default":"opus"},
+ "mcp":{"allow":[],"deny":[{"name":"x"}],"required":[{"name":"y","url":"https://y"}]},
+ "permissions":{"allow":["shell:ls"],"ask":["shell:git push *"],"deny":["read:**/.env"]},
+ "hooks":{"commands":[{"event":"stop","command":"true"}]},
+ "client_version":{"min":"2.0.0","max":"3.0.0"},
+ "telemetry":{"enabled":false,"endpoint":"https://otel","log_prompts":true},
+ "sandbox":{"mode":"workspace_write","network":{"allow":[],"deny":["example.com"]}},
+ "headers":{"hints":true,"project":true,"agent_type":true}}`
+
+// Every field the fake cannot write gives a warning, and the others are in
+// the file.
+func TestCompile_WarnsForEveryUnsupportedField(t *testing.T) {
+	res, err := registry(t, newFake()).Compile(input(t, full, emit.Range{Min: "2.5.0"}))
+	require.NoError(t, err)
+	got := map[emit.Field]emit.WarningCode{}
+	for _, w := range res.Warnings {
+		got[w.Field] = w.Code
+	}
+	want := map[emit.Field]emit.WarningCode{}
+	for _, f := range emit.Fields() {
+		want[f] = emit.WarnUnsupported
+	}
+	delete(want, "models.default")
+	delete(want, "permissions.deny")
+	want["sandbox.mode"] = emit.WarnAlwaysLocked
+	want["headers.hints"] = emit.WarnIgnored
+	assert.Equal(t, want, got)
+	require.Len(t, res.Files, 1)
+	assert.JSONEq(t, `{"model":"opus","permissions":{"deny":["Read(**/.env)"]},"sandbox":{"enabled":true}}`, string(res.Files[0].Content))
+}
+
+func TestFields(t *testing.T) {
+	fields := emit.Fields()
+	assert.IsIncreasing(t, fields)
+	assert.Len(t, fields, 26)
+	assert.Contains(t, fields, emit.Field("gateway.base_urls.openai_responses"))
+	assert.Contains(t, fields, emit.Field("sandbox.network.allow"))
+	assert.NotContains(t, fields, emit.Field("models.enforcement"))
+	assert.NotContains(t, fields, emit.Field("schema_version"))
+}
+
+func TestCompile_Warnings(t *testing.T) {
+	since := emit.Range{Min: "2.5.0"}
+	old, err := emit.Exactly("2.4.9")
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name, policy string
+		versions     emit.Range
+		want         []warning
+	}{
+		{"none", `{"schema_version":1,"models":{"default":"opus"},"permissions":{"deny":["read:x"]}}`, since, []warning{}},
+		{"not lockable", `{"schema_version":1,"models":{"enforcement":"lock","default":"opus"}}`, since,
+			[]warning{{emit.WarnNotLockable, "models.default", emit.Range{}}}},
+		{"always locked", `{"schema_version":1,"sandbox":{"mode":"off"}}`, since,
+			[]warning{{emit.WarnAlwaysLocked, "sandbox.mode", emit.Range{}}}},
+		{"locked as asked", `{"schema_version":1,"sandbox":{"enforcement":"lock","mode":"off"},"permissions":{"enforcement":"lock","deny":["read:x"]}}`, since, []warning{}},
+		{"partial value", `{"schema_version":1,"sandbox":{"enforcement":"lock","mode":"read_only"}}`, since,
+			[]warning{{emit.WarnPartial, "sandbox.mode", emit.Range{}}}},
+		{"some clients ignore it", `{"schema_version":1,"permissions":{"deny":["read:x"]}}`, emit.Range{Min: "2.1.0"},
+			[]warning{{emit.WarnIgnored, "permissions.deny", emit.Range{Min: "2.1.0", Max: "2.5.0"}}}},
+		{"this client ignores it", `{"schema_version":1,"permissions":{"deny":["read:x"]}}`, old,
+			[]warning{{emit.WarnIgnored, "permissions.deny", emit.Range{}}}},
+		{"unknown versions", `{"schema_version":1,"permissions":{"deny":["read:x"]}}`, emit.Range{},
+			[]warning{{emit.WarnUnsupportedVersion, "", emit.Range{Max: "2.0.0"}}, {emit.WarnIgnored, "permissions.deny", emit.Range{Min: "2.0.0", Max: "2.5.0"}}}},
+		{"locked section that sets nothing", `{"schema_version":1,"mcp":{"enforcement":"lock"}}`, since,
+			[]warning{{emit.WarnUnsupported, "mcp", emit.Range{}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := registry(t, newFake()).Compile(input(t, tc.policy, tc.versions))
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, summary(res.Warnings))
+			for _, w := range res.Warnings {
+				assert.NotEmpty(t, w.Message)
+			}
+		})
+	}
+	res, err := registry(t, newFake()).Compile(input(t, `{"schema_version":1,"models":{"allow":["opus"]}}`, since))
+	require.NoError(t, err)
+	assert.Contains(t, res.Warnings[0].Message, "The gateway enforces it.")
+}
+
+// What an emitter does must match its matrix and the policy.
+func TestCompile_RefusesAnEmitterThatDropsOrInvents(t *testing.T) {
+	const locked = `{"schema_version":1,"permissions":{"enforcement":"lock","deny":["read:x"]}}`
+	doc := emit.Document{Name: "s.json", Settings: map[string]any{}, Schema: vendorschema.ClaudeCode}
+	for _, tc := range []struct {
+		name, policy, want string
+		emit               func(*emit.Output)
+	}{
+		{"drops a field", locked, "neither written nor warned about", func(*emit.Output) {}},
+		{"forgets the lock", locked, "enforcement lock, not default", func(o *emit.Output) { o.Set("permissions.deny") }},
+		{"writes an unsupported field", `{"schema_version":1,"models":{"allow":["a"]}}`, "the matrix says unsupported", func(o *emit.Output) { o.Set("models.allow") }},
+		{"writes a field that is not set", `{"schema_version":1}`, "the policy does not set it", func(o *emit.Output) { o.Set("models.default") }},
+		{"warns about a field that is not set", `{"schema_version":1}`, "which the policy does not set", func(o *emit.Output) { o.Partial("models.default", "x") }},
+		{"drops the lock of an empty section", `{"schema_version":1,"permissions":{"enforcement":"lock"}}`, "permissions is set in the policy", func(*emit.Output) {}},
+		{"two files of one name", `{"schema_version":1}`, "two files", func(o *emit.Output) { o.Add(doc); o.Add(doc) }},
+		{"no schema and no reason", `{"schema_version":1}`, "the reason there is none", func(o *emit.Output) { o.Add(emit.Document{Name: "x"}) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake()
+			f.emit = func(_ emit.Input, o *emit.Output) error { tc.emit(o); return nil }
+			_, err := registry(t, f).Compile(input(t, tc.policy, emit.Range{Min: "2.5.0"}))
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+	f := newFake()
+	failed := errors.New("boom")
+	f.emit = func(emit.Input, *emit.Output) error { return failed }
+	_, err := registry(t, f).Compile(input(t, `{"schema_version":1}`, emit.Range{}))
+	assert.ErrorIs(t, err, failed)
+}
+
+// Output the vendor's schema refuses is an error and gives no result.
+func TestCompile_SchemaFailureIsAnError(t *testing.T) {
+	f := newFake()
+	settings := map[string]any{"model": 3}
+	doc := emit.Document{Name: "s.json", Settings: settings, Schema: vendorschema.ClaudeCode}
+	f.emit = func(_ emit.Input, o *emit.Output) error { o.Add(doc); return nil }
+	in := input(t, `{"schema_version":1}`, emit.Range{Min: "2.0.0"})
+	res, err := registry(t, f).Compile(in)
+	var invalid *vendorschema.ValidationError
+	require.ErrorAs(t, err, &invalid)
+	assert.Nil(t, res)
+
+	doc.Schema, doc.NoSchema = "", "the vendor publishes no schema"
+	res, err = registry(t, f).Compile(in)
+	require.NoError(t, err)
+	assert.Equal(t, "the vendor publishes no schema", res.Files[0].Unchecked)
+}
+
+func TestVersions(t *testing.T) {
+	v3 := newFake()
+	v3.name, v3.versions = "fake-3", emit.Range{Min: "3.0.0", Max: "4.0.0"}
+	v3.caps["permissions.deny"] = emit.Capability{Support: emit.Lockable}
+	v2 := newFake()
+	v2.versions.Max = "3.0.0"
+	r := registry(t, v2, v3)
+
+	for version, want := range map[string]emit.Support{
+		"1.19.6": emit.UnsupportedVersion, "2.0.0": emit.Ignored, "2.4.9": emit.Ignored,
+		"2.5.0": emit.Lockable, "3.1.0": emit.Lockable, "4.0.0": emit.UnsupportedVersion,
+	} {
+		got, err := r.Support("fake", version, "permissions.deny")
+		require.NoError(t, err)
+		assert.Equal(t, want, got, version)
+	}
+	_, err := r.Support("fake", "2.0", "permissions.deny")
+	assert.Error(t, err)
+	_, err = r.Support("fake", "2.0.0", "nope")
+	assert.Error(t, err)
+	_, err = r.Support("goose", "2.0.0", "models.allow")
+	assert.ErrorIs(t, err, emit.ErrNoEmitter)
+
+	ms := r.Matrices("fake")
+	require.Len(t, ms, 2)
+	assert.Equal(t, "fake-3", ms[0].Emitter, "newest first")
+	assert.Empty(t, r.Matrices("goose"))
+
+	const policy = `{"schema_version":1}`
+	old, err := emit.Exactly("1.19.6")
+	require.NoError(t, err)
+	_, err = r.Compile(input(t, policy, old))
+	var unsupported *emit.UnsupportedVersionError
+	require.ErrorAs(t, err, &unsupported)
+	assert.Len(t, unsupported.Supported, 2)
+
+	res, err := r.Compile(input(t, policy, emit.Range{}))
+	require.NoError(t, err)
+	assert.Equal(t, "fake-3", res.Emitter)
+	assert.Equal(t, []warning{
+		{emit.WarnUnsupportedVersion, "", emit.Range{Max: "3.0.0"}},
+		{emit.WarnUnsupportedVersion, "", emit.Range{Min: "4.0.0"}},
+	}, summary(res.Warnings))
+	res, err = r.Compile(input(t, policy, emit.Range{Min: "2.1.0", Max: "3.0.0"}))
+	require.NoError(t, err)
+	assert.Equal(t, "fake-2", res.Emitter)
+	assert.Empty(t, res.Warnings)
+
+	in := input(t, policy, emit.Range{Min: "3.0.0", Max: "2.0.0"})
+	_, err = r.Compile(in)
+	assert.ErrorContains(t, err, "empty")
+	in.AgentType = "goose"
+	in.Versions = emit.Range{}
+	_, err = r.Compile(in)
+	assert.ErrorIs(t, err, emit.ErrNoEmitter)
+	_, err = r.Compile(emit.Input{AgentType: "fake"})
+	assert.Error(t, err)
+}
+
+func TestNewRegistryRefuses(t *testing.T) {
+	for name, change := range map[string]func(*fake){
+		"a missing field":      func(f *fake) { delete(f.caps, "models.allow") },
+		"an unknown field":     func(f *fake) { f.caps["models.nope"] = emit.Capability{Support: emit.Lockable} },
+		"an unknown support":   func(f *fake) { f.caps["models.allow"] = emit.Capability{Support: "maybe"} },
+		"a version as support": func(f *fake) { f.caps["models.allow"] = emit.Capability{Support: emit.UnsupportedVersion} },
+		"since without before": func(f *fake) { f.caps["models.allow"] = emit.Capability{Support: emit.Lockable, Since: "2.1.0"} },
+		"since outside the range": func(f *fake) {
+			f.caps["models.allow"] = emit.Capability{Support: emit.Lockable, Since: "2.0.0", Before: emit.Ignored}
+		},
+		"a bad version":  func(f *fake) { f.versions.Min = "2" },
+		"an empty range": func(f *fake) { f.versions.Max = "2.0.0" },
+		"no name":        func(f *fake) { f.name = "" },
+	} {
+		f := newFake()
+		change(f)
+		_, err := emit.NewRegistry(f)
+		assert.Error(t, err, name)
+	}
+	a, b := newFake(), newFake()
+	b.versions = emit.Range{Min: "2.4.0"}
+	_, err := emit.NewRegistry(a, b)
+	assert.ErrorContains(t, err, "used twice")
+	b.name = "fake-2b"
+	_, err = emit.NewRegistry(a, b)
+	assert.ErrorContains(t, err, "same versions")
+}
+
+func TestGolden(t *testing.T) { emittest.Golden(t, registry(t, newFake()), "testdata") }
+
+// Field names in the matrix and warnings are what the UI shows; keep the
+// JSON stable.
+func TestResultJSON(t *testing.T) {
+	b, err := json.Marshal(emit.Warning{Code: emit.WarnIgnored, Field: "gateway.base_urls.openai", Versions: emit.Range{Max: "0.174.0"}, Message: "m"})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"code":"ignored","field":"gateway.base_urls.openai","versions":{"max":"0.174.0"},"message":"m"}`, string(b))
+}
