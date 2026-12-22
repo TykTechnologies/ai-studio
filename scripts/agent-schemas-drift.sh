@@ -46,9 +46,13 @@ while IFS= read -r id; do
     ($old[0].properties | keys) as $o | ($new[0].properties | keys) as $n |
     (($n - $o)[] | "  new setting: \(.)"), (($o - $n)[] | "  removed setting: \(.)")'
   if [ "$update" = --update ]; then
-    cp "$new" "$id/schema.json"
-    jq --arg id "$id" --arg sum "$(sha256sum "$new" | cut -d' ' -f1)" --arg day "$(date -u +%F)" \
+    # Everything that can fail comes before the first write.
+    if command -v sha256sum >/dev/null; then sum=$(sha256sum "$new"); else sum=$(shasum -a 256 "$new"); fi
+    sum=${sum%% *}
+    if [[ ! $sum =~ ^[0-9a-f]{64}$ ]]; then echo "$id: no checksum" >&2; exit 2; fi
+    jq --arg id "$id" --arg sum "$sum" --arg day "$(date -u +%F)" \
       'map(if .id == $id then .sha256 = $sum | .retrieved = $day else . end)' sources.json >"$tmp/sources.json"
+    cp "$new" "$id/schema.json"
     cp "$tmp/sources.json" sources.json
     echo "  updated"
   fi

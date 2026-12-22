@@ -240,6 +240,7 @@ func TestCompile_RefusesAnEmitterThatDropsOrInvents(t *testing.T) {
 	}{
 		{"drops a field", locked, "neither written nor warned about", func(*emit.Output) {}},
 		{"forgets the lock", locked, "enforcement lock, not default", func(o *emit.Output) { o.Set("permissions.deny") }},
+		{"marks a field and adds no file", locked, "there is no settings file", func(o *emit.Output) { o.Lock("permissions.deny") }},
 		{"writes an unsupported field", `{"schema_version":1,"models":{"allow":["a"]}}`, "the matrix says unsupported", func(o *emit.Output) { o.Set("models.allow") }},
 		{"writes a field that is not set", `{"schema_version":1}`, "the policy does not set it", func(o *emit.Output) { o.Set("models.default") }},
 		{"warns about a field that is not set", `{"schema_version":1}`, "which the policy does not set", func(o *emit.Output) { o.Partial("models.default", "x") }},
@@ -312,9 +313,11 @@ func TestCompile_ChecksThePolicy(t *testing.T) {
 		policy agentpolicy.Policy
 		want   string
 	}{
-		"no enforcement": {agentpolicy.Policy{SchemaVersion: 1, Permissions: &agentpolicy.Permissions{Deny: []string{"read:x"}}}, "permissions.enforcement"},
-		"no version":     {agentpolicy.Policy{Permissions: &agentpolicy.Permissions{Section: section}}, "schema_version"},
-		"a bad rule":     {agentpolicy.Policy{SchemaVersion: 1, Permissions: &agentpolicy.Permissions{Section: section, Deny: []string{"nope"}}}, "permissions.deny"},
+		"no enforcement":          {agentpolicy.Policy{SchemaVersion: 1, Permissions: &agentpolicy.Permissions{Deny: []string{"read:x"}}}, "permissions.enforcement"},
+		"no version":              {agentpolicy.Policy{Permissions: &agentpolicy.Permissions{Section: section}}, "schema_version"},
+		"an empty list":           {agentpolicy.Policy{SchemaVersion: 1, Models: &agentpolicy.Models{Section: section, Allow: []string{}}}, "models.allow"},
+		"an empty list in a list": {agentpolicy.Policy{SchemaVersion: 1, MCP: &agentpolicy.MCP{Section: section, Deny: []agentpolicy.MCPMatch{{Name: "x", Command: []string{}}}}}, "command"},
+		"a bad rule":              {agentpolicy.Policy{SchemaVersion: 1, Permissions: &agentpolicy.Permissions{Section: section, Deny: []string{"nope"}}}, "permissions.deny"},
 	} {
 		res, err := registry(t, newFake()).Compile(emit.Input{Policy: &tc.policy, AgentType: "fake"})
 		var invalid *agentpolicy.ValidationError
@@ -457,6 +460,7 @@ func TestEmptyLists(t *testing.T) {
 	f.emit = func(in emit.Input, out *emit.Output) error {
 		got = in.Policy
 		out.Lock("sandbox.mode")
+		out.Add(emit.Document{Name: "s.json", NoSchema: "test"})
 		return nil
 	}
 	in = input(t, `{"schema_version":1,"gateway":{"base_urls":{"openai":"https://gw"},"internal_networks":[]},

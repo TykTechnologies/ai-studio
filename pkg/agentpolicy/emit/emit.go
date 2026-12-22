@@ -132,6 +132,9 @@ type File struct {
 	// Unchecked says why Content was not checked against a vendor schema, or
 	// which parts of the schema were not. It is "" after a full check.
 	Unchecked string `json:"unchecked,omitempty"`
+	// Uncovered are the settings in Content that the vendor's schema does
+	// not have, so they were not checked.
+	Uncovered []string `json:"uncovered,omitempty"`
 }
 
 // Result is a compiled policy.
@@ -386,6 +389,8 @@ func compile(e Emitter, in Input) (*Result, error) {
 			}
 		case mark != expected(support, enforcement[f]):
 			return nil, fmt.Errorf("%s must be written with enforcement %s, not %s", f, expected(support, enforcement[f]), mark)
+		case marked && len(out.docs) == 0:
+			return nil, fmt.Errorf("%s was marked as written, but there is no settings file", f)
 		}
 		delete(out.marks, f)
 		delete(partial, f)
@@ -522,6 +527,7 @@ func (d Document) file() (File, error) {
 		}
 	}
 	unchecked := d.NoSchema
+	var uncovered []string
 	if d.Schema != "" {
 		skipped, err := vendorschema.Skipped(d.Schema)
 		if err != nil {
@@ -530,6 +536,15 @@ func (d Document) file() (File, error) {
 		if len(skipped) > 0 {
 			unchecked = "The vendor's schema was applied without: " + strings.Join(skipped, "; ")
 		}
+		var settings map[string]json.RawMessage
+		if err := json.Unmarshal(buf.Bytes(), &settings); err != nil {
+			return File{}, err
+		}
+		for _, name := range d.Unpublished {
+			if _, ok := settings[name]; ok {
+				uncovered = append(uncovered, name)
+			}
+		}
 	}
-	return File{Name: d.Name, Content: buf.Bytes(), Unchecked: unchecked}, nil
+	return File{Name: d.Name, Content: buf.Bytes(), Unchecked: unchecked, Uncovered: uncovered}, nil
 }

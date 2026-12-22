@@ -60,6 +60,7 @@ func TestValidate(t *testing.T) {
 		{"claude unpublished", ClaudeCode, `{"managedSourcesBehavior":"merge"}`, []string{"managedSourcesBehavior"}, ""},
 		{"claude published since", ClaudeCode, `{}`, []string{"model"}, "model: listed as unpublished"},
 		{"codex", Codex, `{"model":"gpt-5","sandbox_mode":"read-only"}`, nil, ""},
+		{"codex unpublished, closed schema", Codex, `{"model":"gpt-5","new_setting":1}`, []string{"new_setting"}, ""},
 		{"codex wrong value", Codex, `{"sandbox_mode":"none"}`, nil, "sandbox_mode"},
 		{"codex unknown", Codex, `{"nope":1}`, nil, "nope: not a setting"},
 		{"opencode", OpenCode, `{"model":"tyk/any-name"}`, nil, ""},

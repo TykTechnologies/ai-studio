@@ -3,6 +3,7 @@ package emit
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -62,6 +63,9 @@ func normalize(p *agentpolicy.Policy) (out *agentpolicy.Policy, doc []byte, err 
 	if doc, _, err = p.Canonical(); err != nil {
 		return nil, nil, err
 	}
+	if err = checkEmptyLists(p, doc); err != nil {
+		return nil, nil, err
+	}
 	if out, err = agentpolicy.Parse(doc); err != nil {
 		return nil, nil, err
 	}
@@ -69,6 +73,62 @@ func normalize(p *agentpolicy.Policy) (out *agentpolicy.Policy, doc []byte, err 
 		s.Network = nil
 	}
 	return out, doc, nil
+}
+
+// checkEmptyLists checks the empty lists of p that doc, its canonical form,
+// leaves out. The policy's schema refuses an empty list where it would not
+// mean the same as a missing one: without this, an empty models.allow would
+// become "every model".
+func checkEmptyLists(p *agentpolicy.Policy, doc []byte) error {
+	var m map[string]any
+	if err := json.Unmarshal(doc, &m); err != nil {
+		return err
+	}
+	if !restoreEmptyLists(reflect.ValueOf(*p), m) {
+		return nil
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		return err
+	}
+	_, err = agentpolicy.Parse(raw)
+	return err
+}
+
+// restoreEmptyLists adds the lists of v that are empty, not nil, to node,
+// v's decoded JSON, where they are missing. It reports whether there were any.
+func restoreEmptyLists(v reflect.Value, node any) bool {
+	restored := false
+	switch v.Kind() {
+	case reflect.Pointer:
+		return !v.IsNil() && restoreEmptyLists(v.Elem(), node)
+	case reflect.Slice:
+		list, _ := node.([]any)
+		for i := range min(v.Len(), len(list)) {
+			restored = restoreEmptyLists(v.Index(i), list[i]) || restored
+		}
+	case reflect.Struct:
+		m, ok := node.(map[string]any)
+		if !ok {
+			return false
+		}
+		for i := range v.NumField() {
+			f := v.Field(i)
+			if v.Type().Field(i).Anonymous {
+				restored = restoreEmptyLists(f, node) || restored
+				continue
+			}
+			key, _, _ := strings.Cut(v.Type().Field(i).Tag.Get("json"), ",")
+			child, there := m[key]
+			if !there && f.Kind() == reflect.Slice && !f.IsNil() {
+				m[key] = []any{}
+				restored = true
+				continue
+			}
+			restored = restoreEmptyLists(f, child) || restored
+		}
+	}
+	return restored
 }
 
 // setFields lists the fields p sets, and the locked sections that set none,
