@@ -6,6 +6,7 @@
 package claudecode
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
 	"net/url"
@@ -136,7 +137,9 @@ func (e Emitter) Emit(in emit.Input, out *emit.Output) error {
 	if err := c.gateway(); err != nil {
 		return err
 	}
-	c.models()
+	if err := c.models(); err != nil {
+		return err
+	}
 	c.mcp()
 	c.permissions()
 	c.hooks()
@@ -217,6 +220,8 @@ type compiler struct {
 	// main takes what any source may carry; machine what must be on the
 	// machine. They are the same object unless the delivery is Served.
 	main, machine settings
+	// toGateway: the settings send the model requests to the gateway.
+	toGateway     bool
 	customHeaders []string
 }
 
@@ -229,6 +234,10 @@ func (c *compiler) wrote(f emit.Field, want agentpolicy.Enforcement) {
 		c.out.Set(f)
 	}
 }
+
+// nothingSet is about a locked section without a field, where nothing is
+// written for the lock.
+const nothingSet = "The section is locked and sets nothing."
 
 // locks reports whether the section is to be locked in this result.
 func (c *compiler) locks(s agentpolicy.Section) bool {
@@ -271,6 +280,7 @@ func (c *compiler) gateway() error {
 		}
 		c.machine["forceLoginMethod"] = "gateway"
 		c.machine["forceLoginGatewayUrl"] = login.String()
+		c.toGateway = true
 		field := emit.Field("")
 		if cred != nil && cred.Mode == agentpolicy.CredentialGatewayLogin {
 			field = credField
@@ -294,6 +304,9 @@ func (c *compiler) gateway() error {
 		if baseURL != "" {
 			if strings.TrimRight(baseURL, "/") == login.String() {
 				c.wrote(urlField, g.Enforcement)
+				if c.managed && g.Enforcement != agentpolicy.Lock {
+					c.out.Warn(emit.WarnAlwaysLocked, urlField, "The policy lets the user change this, but the gateway login fixes it.")
+				}
 			} else {
 				c.out.Partial(urlField, fmt.Sprintf("After the gateway login, Claude Code sends model requests to the sign-in URL %s, not to this one.", login))
 			}
@@ -301,7 +314,11 @@ func (c *compiler) gateway() error {
 		return nil
 	}
 
+	if baseURL == "" && g != nil && c.locks(g.Section) {
+		return errors.New("the policy locks the gateway, but has no Anthropic base URL for Claude Code: add one, use the gateway login, or do not lock the gateway")
+	}
 	if baseURL != "" {
+		c.toGateway = true
 		c.main.env("ANTHROPIC_BASE_URL", baseURL)
 		if c.locks(g.Section) {
 			// The client takes "customEndpoint" as exactly the URL above.
@@ -333,11 +350,13 @@ func (c *compiler) gateway() error {
 	case agentpolicy.CredentialOAuth:
 		c.out.Partial(credField, "Claude Code has no OAuth login for a gateway other than its gateway login. Use gateway_login.")
 	case agentpolicy.CredentialStatic:
-		// The user brings the key, so there is nothing to write.
-		c.wrote(credField, cred.Enforcement)
-		if baseURL != "" {
-			c.out.Warn(emit.WarnRequires, credField, "The user must set the environment variable ANTHROPIC_AUTH_TOKEN to their key.")
+		if baseURL == "" {
+			c.out.Partial(credField, "There is nothing to write: the user sets the key, and the policy has no Anthropic base URL for it.")
+			return nil
 		}
+		// The user brings the key, so there is nothing else to write.
+		c.wrote(credField, cred.Enforcement)
+		c.out.Warn(emit.WarnRequires, credField, "The user must set the environment variable ANTHROPIC_AUTH_TOKEN to their key.")
 		if c.locks(cred.Section) {
 			c.out.Warn(emit.WarnNotLockable, credField, "The policy locks this, but Claude Code cannot require a key the user sets.")
 		}
@@ -394,19 +413,21 @@ func (c *compiler) reachable(a netip.Addr) bool {
 	})
 }
 
-func (c *compiler) models() {
+func (c *compiler) models() error {
 	m := c.policy.Models
 	if m == nil {
-		return
+		return nil
 	}
 	if c.locks(m.Section) && m.Allow == nil && m.Deny == nil && m.Default == "" {
-		c.out.Lock("models")
+		c.out.Partial("models", nothingSet)
 	}
-	// The client skips these names in both lists.
+	// The client skips these names in both lists. As the default, they select
+	// a model of the client's choice.
+	alias := func(n string) bool { return n == "best" || n == "opusplan" || n == "default" }
 	usable := func(f emit.Field, names []string) []string {
 		var out []string
 		for _, n := range names {
-			if n == "best" || n == "opusplan" || n == "default" {
+			if alias(n) {
 				c.out.Partial(f, fmt.Sprintf("Claude Code ignores the entry %q.", n))
 				continue
 			}
@@ -422,6 +443,9 @@ func (c *compiler) models() {
 			c.main["availableModelsMatch"] = "exact"
 		}
 		c.wrote("models.allow", m.Enforcement)
+	} else if len(m.Allow) > 0 && c.locks(m.Section) {
+		// An empty list would still allow the client's default model.
+		return errors.New("the policy locks the allowed models, but Claude Code ignores every name in models.allow: add a model's own name")
 	}
 	if c.managed {
 		if deny := usable("models.deny", m.Deny); len(deny) > 0 {
@@ -430,10 +454,15 @@ func (c *compiler) models() {
 			c.warnBlocked(m.Allow, deny)
 		}
 	}
-	if m.Default != "" {
+	switch {
+	case m.Default == "":
+	case alias(m.Default):
+		c.out.Partial("models.default", fmt.Sprintf("It is left out, because %q is not a model's name to Claude Code, which would choose one itself.", m.Default))
+	default:
 		c.main["model"] = m.Default
 		c.wrote("models.default", m.Enforcement)
 	}
+	return nil
 }
 
 // warnBlocked warns about each allowed model of which a denied one is the
@@ -496,7 +525,11 @@ func (c *compiler) hooks() {
 	} else if c.managed && len(h.Commands) > 0 {
 		c.out.Warn(emit.WarnAlwaysLocked, "hooks.commands", "The policy lets the user change this, but the user cannot turn these hooks off, only add their own.")
 	}
-	c.wrote("hooks.commands", h.Enforcement)
+	if len(h.Commands) > 0 || c.locks(h.Section) {
+		c.wrote("hooks.commands", h.Enforcement)
+	} else {
+		c.out.Partial("hooks.commands", "The list is empty, so there is nothing to write.")
+	}
 }
 
 // telemetry writes to the machine: the client asks the user to approve an
@@ -544,7 +577,14 @@ func (c *compiler) sandbox() {
 	}
 	const mode = "sandbox.mode"
 	on := s.Mode != agentpolicy.SandboxOff
-	c.wrote(mode, s.Enforcement)
+	switch {
+	case on:
+		c.wrote(mode, s.Enforcement)
+	case c.locks(s.Section):
+		c.out.Partial(mode, "The policy locks this, but nothing is written: off is Claude Code's default, and the user can still turn the sandbox on.")
+	default:
+		c.out.Partial(mode, "There is nothing to write: off is Claude Code's default.")
+	}
 	if on {
 		box := c.main.object("sandbox")
 		box["enabled"] = true
@@ -568,9 +608,6 @@ func (c *compiler) sandbox() {
 		if s.Mode == agentpolicy.SandboxReadOnly {
 			c.out.Partial(mode, "Claude Code has no read-only sandbox: commands may still write to the workspace.")
 		}
-	} else if c.locks(s.Section) {
-		// Nothing is written: off is Claude Code's default.
-		c.out.Warn(emit.WarnNotLockable, mode, "The policy locks this, but the user can still turn the sandbox on.")
 	}
 
 	n := s.Network
@@ -607,14 +644,17 @@ func (c *compiler) headers() error {
 		return nil
 	}
 	if c.locks(h.Section) && !h.Hints && !h.Project && !h.AgentType {
-		c.out.Lock("headers")
+		c.out.Partial("headers", nothingSet)
 	}
 	if h.Hints && c.managed {
 		c.main.env("CLAUDE_CODE_GATEWAY_HINT_HEADERS", "1")
 		c.wrote("headers.hints", h.Enforcement)
 	}
+	const noGateway = "It is left out, because these settings send no model requests to the gateway."
 	if h.Project {
 		switch {
+		case !c.toGateway:
+			c.out.Partial("headers.project", noGateway)
 		case c.in.Project == "":
 			c.out.Partial("headers.project", "These settings are not for one project, so the header is left out.")
 		case strings.ContainsFunc(c.in.Project, func(r rune) bool { return r < ' ' || r > '~' }):
@@ -624,7 +664,9 @@ func (c *compiler) headers() error {
 			c.wrote("headers.project", h.Enforcement)
 		}
 	}
-	if h.AgentType {
+	if h.AgentType && !c.toGateway {
+		c.out.Partial("headers.agent_type", noGateway)
+	} else if h.AgentType {
 		c.customHeaders = append(c.customHeaders, authidentity.HeaderAgentType+": "+AgentType)
 		c.wrote("headers.agent_type", h.Enforcement)
 	}
