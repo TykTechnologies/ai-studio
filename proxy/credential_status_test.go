@@ -264,3 +264,23 @@ func TestRejectedCredentialStays401(t *testing.T) {
 	code, _, body = f.do(t, "/ai/"+f.grantedSlug+"/v1/chat/completions", rawAuthorization("status-secret"))
 	assert.Equal(t, http.StatusUnauthorized, code, "body: %s", body)
 }
+
+// The reason a token user's groups could not be checked is logged where it is
+// known. Its 503s must not use up the warning of another failing check.
+func TestCredentialCheckWarning_NotUsedUpByTokenUsers(t *testing.T) {
+	credentialCheckWarnings = &warnlimit.Limiter{}
+	var logs lockedBuffer
+	prev := log.Logger
+	log.Logger = zerolog.New(&logs)
+	t.Cleanup(func() { log.Logger = prev })
+	answer := func(err error) {
+		w := httptest.NewRecorder()
+		respondCredentialCheckUnavailable(w, err)
+		assert.Equal(t, http.StatusServiceUnavailable, w.Code)
+		assert.NotEmpty(t, w.Header().Get("Retry-After"))
+	}
+	answer(fmt.Errorf("%w: hub down", services.ErrTokenUserUnavailable))
+	assert.Empty(t, logs.String())
+	answer(fmt.Errorf("the list is stale: %w", services.ErrCredentialCheckUnavailable))
+	assert.Equal(t, 1, strings.Count(logs.String(), "the list is stale"), logs.String())
+}

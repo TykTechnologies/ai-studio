@@ -38,8 +38,8 @@ import (
 
 // ErrTokenUserUnavailable: the groups of a token's user could not be brought
 // up to date. It is a coresvc.ErrCredentialCheckUnavailable, so the request is
-// answered 503 and can be sent again.
-var ErrTokenUserUnavailable = fmt.Errorf("the groups of the token's user could not be checked with the control plane: %w", coresvc.ErrCredentialCheckUnavailable)
+// answered 503 and can be sent again. syncUser logs why.
+var ErrTokenUserUnavailable = coresvc.ErrTokenUserUnavailable
 
 // TokenUserSyncer has the control plane give a user the groups of a token
 // (*grpc.SimpleEdgeClient).
@@ -218,6 +218,14 @@ func (a *TokenAuthenticator) syncUser(ctx context.Context, res *tokenauth.Result
 		}
 		return link, nil
 	}
+	unavailable := func(err error) (UserLink, error) {
+		event := log.Debug()
+		if a.userSyncs.logDue(err.Error(), time.Now()) {
+			event = log.Warn()
+		}
+		event.Err(err).Msg("Token auth: the control plane could not bring a token user's groups up to date; tokens whose groups changed are answered 503 (each reason is logged once a minute)")
+		return UserLink{}, fmt.Errorf("%w: %w", ErrTokenUserUnavailable, err)
+	}
 	for try := range userSyncTries {
 		asked := a.bindings.UserLinksSeq()
 		link, err := current()
@@ -238,12 +246,7 @@ func (a *TokenAuthenticator) syncUser(ctx context.Context, res *tokenauth.Result
 		case err != nil:
 			// The control plane says why: its fault, or that it is a
 			// headless one, which does not update users' groups.
-			event := log.Debug()
-			if a.userSyncs.logDue(err.Error(), time.Now()) {
-				event = log.Warn()
-			}
-			event.Err(err).Msg("Token auth: the control plane could not bring a token user's groups up to date; tokens whose groups changed are answered 503 (each reason is logged once a minute)")
-			return UserLink{}, fmt.Errorf("%w: %w", ErrTokenUserUnavailable, err)
+			return unavailable(err)
 		}
 		switch resp.Status {
 		case pb.SyncTokenUserResponse_SYNCED:
@@ -252,7 +255,7 @@ func (a *TokenAuthenticator) syncUser(ctx context.Context, res *tokenauth.Result
 		case pb.SyncTokenUserResponse_REFUSED:
 			return refuse(authidentity.NewError(authidentity.ErrSubjectNotProvisioned, "the control plane has no user for the subject: "+resp.Reason))
 		default:
-			return UserLink{}, fmt.Errorf("%w: unknown status %d", ErrTokenUserUnavailable, resp.Status)
+			return unavailable(fmt.Errorf("unknown status %d", resp.Status))
 		}
 		if len(resp.UserLinks) == 0 {
 			// The issuer no longer decides the groups on the control plane.
@@ -269,5 +272,5 @@ func (a *TokenAuthenticator) syncUser(ctx context.Context, res *tokenauth.Result
 		log.Debug().Msg("Token auth: the user's groups are up to date with the token")
 		return current()
 	}
-	return UserLink{}, fmt.Errorf("%w: %w", ErrTokenUserUnavailable, errUserLinksChanged)
+	return unavailable(errUserLinksChanged)
 }

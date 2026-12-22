@@ -371,6 +371,15 @@ func TestFollowGroups_LinksChangeDuringTheCall(t *testing.T) {
 			assert.Equal(t, tokenbinding.UserLinksHash(nil), f.store.UserLinksHash(), name)
 		}
 	})
+	t.Run("the user is disabled, and the hub predates the call", func(t *testing.T) {
+		f := newGroupsFixture(t)
+		f.hold(t, linkWithGroups(100, groupEng))
+		f.hub.answer = func(string) (*pb.SyncTokenUserResponse, error) {
+			assert.NoError(t, f.store.ApplyUserLinks(true, nil))
+			return nil, status.Error(codes.Unimplemented, "")
+		}
+		assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, f.auth(token)))
+	})
 	t.Run("an entitlement is removed", func(t *testing.T) {
 		f := newGroupsFixture(t)
 		f.hold(t, linkWithGroups(100, groupEng))
@@ -452,6 +461,18 @@ func TestFollowGroups_LogsTheReasonOnce(t *testing.T) {
 	}
 	assert.Equal(t, 3, f.hub.asked())
 	assert.Equal(t, 1, strings.Count(out.String(), "headless control plane"), out.String())
+
+	f.hub.answer = func(string) (*pb.SyncTokenUserResponse, error) {
+		return &pb.SyncTokenUserResponse{Status: 99}, nil
+	}
+	assert.ErrorIs(t, f.auth("alice|cli|200|ops"), ErrTokenUserUnavailable)
+	assert.Contains(t, out.String(), "unknown status 99")
+	f.hub.answer = func(tok string) (*pb.SyncTokenUserResponse, error) {
+		f.hold(t, linkWithGroups(150, groupEng))
+		return synced(linkWithGroups(200, groupOps))(tok)
+	}
+	assert.ErrorIs(t, f.auth("alice|cli|200|ops"), ErrTokenUserUnavailable)
+	assert.Contains(t, out.String(), errUserLinksChanged.Error())
 
 	now := time.Now()
 	assert.False(t, f.a.userSyncs.logDue("rpc error: code = FailedPrecondition desc = this is a headless control plane", now))

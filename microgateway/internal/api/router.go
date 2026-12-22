@@ -634,7 +634,7 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 						return
 					}
 					if errors.Is(res.Err, coresvc.ErrCredentialCheckUnavailable) {
-						if refusalWarnings.Allow(fmt.Sprintf("credential-check/%d", route.PluginID)) {
+						if !errors.Is(res.Err, coresvc.ErrTokenUserUnavailable) && refusalWarnings.Allow(fmt.Sprintf("credential-check/%d", route.PluginID)) {
 							log.Warn().Err(res.Err).Uint("plugin_id", route.PluginID).Msg("Credential could not be checked; answering 503 on the plugin endpoint")
 						}
 						proxy.WriteCredentialCheckUnavailable(c.Writer)

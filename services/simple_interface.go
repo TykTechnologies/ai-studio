@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 )
@@ -20,6 +21,12 @@ var ErrBudgetCheckUnavailable = errors.New("budget check unavailable")
 // answers a retryable 503 rather than a 401 that tells the client its key is
 // wrong. Wrap it with %w.
 var ErrCredentialCheckUnavailable = errors.New("credential check unavailable")
+
+// ErrTokenUserUnavailable is an ErrCredentialCheckUnavailable: the groups of
+// a token's user could not be brought up to date with the token. Whoever
+// returns it logs the reason. The gateways do not log it again: their one
+// limited warning would then hide another credential check that fails.
+var ErrTokenUserUnavailable = fmt.Errorf("the groups of the token's user could not be checked with the control plane: %w", ErrCredentialCheckUnavailable)
 
 // ErrAppInactive marks a GetCredentialBySecret error for a credential whose
 // App is switched off. The gateway answers 403 "app is inactive", as it does

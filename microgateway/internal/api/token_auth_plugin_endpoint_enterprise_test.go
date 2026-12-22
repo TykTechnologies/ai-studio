@@ -225,9 +225,17 @@ func TestPluginEndpoint_TokenAuthRealTokens(t *testing.T) {
 
 	// An issuer that decides the groups: the control plane is asked, and
 	// while it cannot say, the client is told to retry (TAS-84 znqr.312).
+	// The reason is logged where it is known, not with the warning that other
+	// failing checks share.
 	users, issuer.GroupsClaim = groupsHubDown{}, "groups"
 	syncUser("2-groups")
+	var groupsLog bytes.Buffer
+	unlogged := log.Logger
+	log.Logger = zerolog.New(&groupsLog)
 	rr = asUser()
+	log.Logger = unlogged
+	assert.Contains(t, groupsLog.String(), "not connected")
+	assert.NotContains(t, groupsLog.String(), "answering 503")
 	assert.Equal(t, http.StatusServiceUnavailable, rr.Code, rr.Body.String())
 	assert.Equal(t, "5", rr.Header().Get("Retry-After"))
 	assert.Contains(t, rr.Body.String(), `"code":"credential_check_unavailable"`)
