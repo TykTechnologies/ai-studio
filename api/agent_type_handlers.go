@@ -117,7 +117,7 @@ func (a *API) getAgentType(c *gin.Context) {
 }
 
 // @Summary Create a custom agent type
-// @Description The id of a discovered type makes that a custom one. detection.user_agent_pattern is the product name at the start of the User-Agent, or its beginning followed by "*"; it is used on hub-managed Microgateways only, not by the gateway embedded in AI Studio. min_version and blocked_versions flag requests and block nothing. At most 100 custom types.
+// @Description The id of a discovered type makes that a custom one. detection.user_agent_pattern is the product name at the start of the User-Agent, or its beginning followed by "*"; it is used on hub-managed Microgateways only, not by the gateway embedded in AI Studio. Without a pattern, a type is known only from clients that declare it and from verified agents. A client that declares its type with "-" or "." (X-Tyk-Agent-Type) belongs to the id with "_" instead; usage records keep the id as it was sent. min_version and blocked_versions flag requests and block nothing. At most 100 custom types.
 // @Tags agent-types
 // @Accept json
 // @Produce json

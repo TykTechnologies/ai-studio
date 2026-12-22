@@ -168,3 +168,27 @@ func TestStampIdentity_Client(t *testing.T) {
 	assert.Equal(t, "acme/1.0", stamp(nil))
 	assert.Empty(t, stamp(&authidentity.AgentType{ID: "internal_bot", Source: authidentity.AgentTypeRegistry}), "the type is known")
 }
+
+// A declared id with '-' or '.' belongs to the type an admin made of the
+// discovered one, for the count and for the version rule. A verified id is
+// taken as it is.
+func TestAgentTypes_DeclaredIDMatchesThePromotedType(t *testing.T) {
+	h, db := agentTypesHandler(t)
+	h.agentTypes.note(agentRecord("my-agent.x", "", authidentity.AgentTypeDeclared))
+	h.agentTypes.flush(h)
+	require.NoError(t, db.Model(&models.CatalogAgentType{}).Where("id = ?", "my_agent_x").
+		Updates(map[string]any{"status": models.AgentTypeStatusCustom, "min_version": "2.0"}).Error)
+	h.agentTypes.loadedAt = time.Time{} // the catalog is read again
+
+	rec := agentRecord("my-agent.x", "1.0", authidentity.AgentTypeDeclared)
+	verified := agentRecord("my-agent.x", "1.0", authidentity.AgentTypeRegistry)
+	h.agentTypes.flag(rec, verified)
+	assert.Equal(t, models.AgentVersionBelowMin, rec.AgentVersionFlag)
+	assert.Equal(t, "my-agent.x", rec.AgentTypeID, "the record keeps what was sent")
+	assert.Empty(t, verified.AgentVersionFlag)
+	h.agentTypes.note(rec, verified)
+	h.agentTypes.flush(h)
+	var n int64
+	require.NoError(t, db.Model(&models.CatalogAgentType{}).Where("id = ?", "my_agent_x").Pluck("request_count", &n).Error)
+	assert.EqualValues(t, 2, n)
+}

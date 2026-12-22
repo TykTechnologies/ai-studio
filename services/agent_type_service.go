@@ -111,6 +111,9 @@ func (s *AgentTypeService) Create(id string, in AgentTypeInput, userID uint) (*m
 // Update changes an agent type. A built-in type has only version rules to
 // change. Setting anything on a discovered type makes it a custom one.
 func (s *AgentTypeService) Update(id string, in AgentTypeInput, userID uint) (*models.CatalogAgentType, error) {
+	if in == (AgentTypeInput{}) {
+		return nil, agentTypeInvalid("nothing to change: set name, detection, min_version or blocked_versions")
+	}
 	return s.write(id, in, userID, false)
 }
 

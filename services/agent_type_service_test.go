@@ -29,6 +29,12 @@ func TestAgentTypeService_Postgres(t *testing.T) {
 		assert.Equal(t, 1, list.Discovered)
 		assert.Equal(t, "acme_cli", list.Types[len(list.Types)-1].ID)
 
+		_, err = s.Update("acme_cli", AgentTypeInput{}, 1)
+		require.ErrorAs(t, err, &input, "nothing to change")
+		still, err := s.Get("acme_cli")
+		require.NoError(t, err)
+		assert.Equal(t, models.AgentTypeStatusDiscovered, still.Status)
+
 		// Built-in: version rules only.
 		claude, err := s.Update(models.AgentTypeClaudeCode, AgentTypeInput{Name: ptr("Claude Code"), UserAgentPattern: ptr(""), MinVersion: ptr(" 2.1.0 "), BlockedVersions: ptr([]string{"2.1.5", "2.1.5"})}, 1)
 		require.NoError(t, err)

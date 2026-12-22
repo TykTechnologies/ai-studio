@@ -187,8 +187,15 @@ func dropStaleAgentTypes(tx *gorm.DB, n int, cutoff time.Time) (int, error) {
 		return tx.Where("status = ? AND last_seen_at < ?", AgentTypeStatusDiscovered, cutoff).
 			Where("id NOT IN (?)", tx.Model(&AgentPolicyAssignment{}).Select("agent_type"))
 	}
+	// The rows are locked before the DELETE looks at the assignments again: one
+	// made in the meantime (PolicyPackService.Assign locks the type) then
+	// counts. A row someone holds is not waited for.
+	pick := stale()
+	if tx.Dialector.Name() == "postgres" {
+		pick = pick.Clauses(clause.Locking{Strength: "UPDATE", Options: "SKIP LOCKED"})
+	}
 	var ids []string
-	if err := stale().Model(&CatalogAgentType{}).Order("last_seen_at, id").Limit(n).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
+	if err := pick.Model(&CatalogAgentType{}).Order("last_seen_at, id").Limit(n).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
 		return 0, err
 	}
 	res := stale().Where("id IN ?", ids).Delete(&CatalogAgentType{})

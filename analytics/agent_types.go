@@ -19,6 +19,8 @@ const (
 	// maxPendingAgentTypes bounds the sightings held between two writes.
 	// Names come from request headers.
 	maxPendingAgentTypes = 1000
+	// fullLogInterval is how often a full list is logged.
+	fullLogInterval = time.Hour
 )
 
 // agentTypesFlush is how often what was seen is written to the catalog.
@@ -37,6 +39,8 @@ type agentTypes struct {
 	loadedAt time.Time
 	pending  map[agentTypeKey]*models.AgentTypeSighting
 	dropped  int // names there was no room for in pending
+
+	fullLogged time.Time // the last warning about a full list; flush only
 }
 
 type agentVersionRule struct {
@@ -60,7 +64,7 @@ func (a *agentTypes) flag(records ...*models.LLMChatRecord) {
 		if rec == nil || rec.AgentTypeID == "" || rec.AgentTypeVersion == "" {
 			continue
 		}
-		rule, ok := a.catalog()[rec.AgentTypeID]
+		_, rule, ok := a.lookup(rec)
 		if !ok {
 			continue
 		}
@@ -70,6 +74,19 @@ func (a *agentTypes) flag(records ...*models.LLMChatRecord) {
 			rec.AgentVersionFlag = models.AgentVersionBelowMin
 		}
 	}
+}
+
+// lookup finds the record's agent type in the catalog. A client may declare
+// an id with '-' or '.', which catalog ids do not have: it belongs to the type
+// it would be discovered as. The record keeps the id as it was sent.
+func (a *agentTypes) lookup(rec *models.LLMChatRecord) (id string, rule agentVersionRule, listed bool) {
+	id, catalog := rec.AgentTypeID, a.catalog()
+	rule, listed = catalog[id]
+	if !listed && rec.AgentTypeSource == string(authidentity.AgentTypeDeclared) {
+		id = models.DiscoveredAgentTypeID(id)
+		rule, listed = catalog[id]
+	}
+	return id, rule, listed
 }
 
 // catalog is the version rule of every type in the catalog, at most
@@ -112,8 +129,9 @@ func (a *agentTypes) note(records ...*models.LLMChatRecord) {
 			s.ID, s.Known, s.Version = rec.AgentTypeID, true, rec.AgentTypeVersion
 			// Only a declared id can be one nobody set up. A registry or
 			// token id is the administrator's.
-			if _, listed := a.catalog()[s.ID]; !listed && rec.AgentTypeSource == string(authidentity.AgentTypeDeclared) {
-				s.ID, s.Known, s.Name = models.DiscoveredAgentTypeID(rec.AgentTypeID), false, rec.AgentTypeID
+			if rec.AgentTypeSource == string(authidentity.AgentTypeDeclared) {
+				s.ID, _, s.Known = a.lookup(rec)
+				s.Name = rec.AgentTypeID
 			}
 		case rec.Client != "":
 			c, ok := agentident.ParseClient(rec.Client)
@@ -182,6 +200,11 @@ func (a *agentTypes) flush(h *DatabaseHandler) {
 	}
 	if n := len(notListed) + dropped; n > 0 {
 		metrics.RecordAgentTypesNotListed(h.ctx, n)
+		// The list stays full until someone acts; the metric has every one.
+		if time.Since(a.fullLogged) < fullLogInterval {
+			return
+		}
+		a.fullLogged = time.Now()
 		logger.Log.Warn().Strs("agent_types", notListed[:min(len(notListed), 20)]).Int("count", n).Int("limit", models.MaxDiscoveredAgentTypes).
 			Msg("Unknown agent types seen but not listed: the list of discovered agent types is full")
 	}

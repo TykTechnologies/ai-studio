@@ -73,6 +73,14 @@ func TestMatcher_Detect(t *testing.T) {
 			assert.Equal(t, strings.Contains(ua, "/"), ok, "without the custom type %s is unknown", ua)
 		}
 	}
+	// The longest beginning wins in either order.
+	short, long := CustomAgent{Type: "acme_any", Pattern: "acme-*"}, CustomAgent{Type: "acme_ci", Pattern: "acme-ci-*"}
+	for _, agents := range [][]CustomAgent{{short, long}, {long, short}} {
+		m, err := NewMatcher(agents)
+		require.NoError(t, err)
+		assert.Equal(t, "acme_ci", m.Detect(hdr("User-Agent", "acme-ci-7/2.0")).Type)
+		assert.Equal(t, "acme_any", m.Detect(hdr("User-Agent", "acme-x/2.0")).Type)
+	}
 	assert.Equal(t, Agent{Type: Goose, SignalsVerified: true}, m.Detect(hdr("Agent-Session-Id", "20261222_1")))
 }
 

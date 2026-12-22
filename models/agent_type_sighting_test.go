@@ -13,6 +13,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
 func TestDiscoveredAgentTypeID(t *testing.T) {
@@ -152,4 +153,68 @@ func TestRecordAgentTypeSightings_ReturnsWhatFailed(t *testing.T) {
 	_, unrecorded, err := models.RecordAgentTypeSightings(db, in, time.Now())
 	require.Error(t, err)
 	assert.Equal(t, in, unrecorded)
+}
+
+// A stale type that gets a policy pack while room is made stays: either the
+// assignment holds the row, or it committed before the row was locked.
+func TestRecordAgentTypeSightings_AssignedMeanwhile_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		if e != pgtest.Postgres {
+			t.Skip("SQLite has one writer")
+		}
+		now := time.Now().UTC()
+		var fill []models.AgentTypeSighting
+		for i := range models.MaxDiscoveredAgentTypes {
+			at := now
+			if i == 0 {
+				at = now.Add(-2 * models.DiscoveredAgentTypeRetention)
+			}
+			fill = append(fill, sighting(fmt.Sprintf("agent-%03d", i), "", 1, at))
+		}
+		_, _, err := models.RecordAgentTypeSightings(db, fill, now)
+		require.NoError(t, err)
+		record := func() ([]string, error) {
+			notListed, _, err := models.RecordAgentTypeSightings(db, []models.AgentTypeSighting{sighting("new", "", 1, now)}, now)
+			return notListed, err
+		}
+		stays := func() {
+			t.Helper()
+			var n int64
+			require.NoError(t, db.Model(&models.CatalogAgentType{}).Where("id = ?", "agent_000").Count(&n).Error)
+			assert.EqualValues(t, 1, n)
+		}
+
+		assign := func(tx *gorm.DB) {
+			t.Helper()
+			var row models.CatalogAgentType
+			require.NoError(t, tx.Clauses(clause.Locking{Strength: "KEY SHARE"}).Where("id = ?", "agent_000").Take(&row).Error)
+			require.NoError(t, tx.Create(&models.AgentPolicyAssignment{AgentType: "agent_000", PackID: "p", PackVersion: "1"}).Error)
+		}
+		tx := db.Begin()
+		defer tx.Rollback()
+		assign(tx)
+		require.NoError(t, pgtest.Within(t, 10*time.Second, "making room", func() error {
+			notListed, err := record()
+			assert.Equal(t, []string{"new"}, notListed)
+			return err
+		}), "it does not wait for the assignment")
+		require.NoError(t, tx.Rollback().Error)
+		stays()
+
+		// The assignment commits after the ids were chosen, before the DELETE.
+		done := false
+		require.NoError(t, db.Callback().Delete().Before("gorm:delete").Register("assign", func(d *gorm.DB) {
+			if d.Statement.Table != "agent_types" || done {
+				return
+			}
+			done = true
+			require.NoError(t, db.Session(&gorm.Session{NewDB: true}).
+				Create(&models.AgentPolicyAssignment{AgentType: "agent_000", PackID: "p", PackVersion: "1"}).Error)
+		}))
+		notListed, err := record()
+		require.NoError(t, err)
+		assert.True(t, done)
+		assert.Equal(t, []string{"new"}, notListed)
+		stays()
+	})
 }
