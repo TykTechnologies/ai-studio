@@ -12,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/nativeapi"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestformat"
+	"github.com/TykTechnologies/midsommar/v2/responses"
 )
 
 // ResourceResponse is the native resource type of a Responses API response.
@@ -209,6 +210,7 @@ type responseObject struct {
 		InputTokensDetails struct {
 			CachedTokens int `json:"cached_tokens"`
 		} `json:"input_tokens_details"`
+		OutputTokensDetails responses.CompletionTokensDetails `json:"output_tokens_details"`
 	} `json:"usage"`
 }
 
@@ -270,6 +272,7 @@ func responseObjectUsage(obj []byte) (nativeapi.Usage, bool, error) {
 		InputTokens:          r.Usage.InputTokens,
 		OutputTokens:         r.Usage.OutputTokens,
 		CacheReadInputTokens: r.Usage.InputTokensDetails.CachedTokens,
+		ReasoningTokens:      r.Usage.OutputTokensDetails.ReasoningTokens,
 		Tier:                 normalizeServiceTier(r.ServiceTier),
 		Billed:               true,
 	}, true, nil
@@ -282,6 +285,7 @@ type ResponsesUsage struct {
 	Model                     string
 	InputTokens, OutputTokens int
 	CachedTokens              int
+	ReasoningTokens           *int // part of OutputTokens; nil when not reported
 	ToolCalls                 int
 	// Tier is the service tier the response reports, normalised
 	// (normalizeServiceTier): "" for list price.
@@ -303,6 +307,7 @@ func (u *ResponsesUsage) GetToolCount() int              { return u.ToolCalls }
 func (u *ResponsesUsage) GetModel() string               { return u.Model }
 func (u *ResponsesUsage) GetCacheWritePromptTokens() int { return 0 }
 func (u *ResponsesUsage) GetCacheReadPromptTokens() int  { return u.CachedTokens }
+func (u *ResponsesUsage) GetReasoningTokens() *int       { return u.ReasoningTokens }
 
 // responsesPathKind tells the Responses API paths the synchronous chain
 // forwards apart: "create" (POST /v1/responses), "compact", "input_tokens",
@@ -329,11 +334,12 @@ func usageOf(r responseObject) *ResponsesUsage {
 		return nil
 	}
 	u := &ResponsesUsage{
-		Model:        r.Model,
-		InputTokens:  r.Usage.InputTokens,
-		OutputTokens: r.Usage.OutputTokens,
-		CachedTokens: r.Usage.InputTokensDetails.CachedTokens,
-		Tier:         normalizeServiceTier(r.ServiceTier),
+		Model:           r.Model,
+		InputTokens:     r.Usage.InputTokens,
+		OutputTokens:    r.Usage.OutputTokens,
+		CachedTokens:    r.Usage.InputTokensDetails.CachedTokens,
+		ReasoningTokens: r.Usage.OutputTokensDetails.ReasoningTokens,
+		Tier:            normalizeServiceTier(r.ServiceTier),
 	}
 	for _, o := range r.Output {
 		if strings.HasSuffix(o.Type, "_call") {

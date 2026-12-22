@@ -587,6 +587,10 @@ func (s *Service) ApproveSubmissionWithOptions(submissionID, reviewerID uint, fi
 		return nil, err
 	}
 
+	if submission.IsUpdate && submission.ResourceType == models.SubmissionResourceTypeTool {
+		s.ToolUpdated(context.Background(), resourceID, reviewerID)
+	}
+
 	// Notifications are sent after commit (non-transactional, fire-and-forget)
 	if s.NotificationService != nil {
 		s.notifySubmitterOfDecision(submission, "approved")

@@ -34,7 +34,7 @@ import (
 func (s *ControlServer) ValidateAccessToken(ctx context.Context, req *pb.AccessTokenValidationRequest) (*pb.AccessTokenValidationResponse, error) {
 	notFound := &pb.AccessTokenValidationResponse{NotFound: true, ErrorMessage: "invalid or expired access token"}
 	refused := func(msg string) (*pb.AccessTokenValidationResponse, error) {
-		return &pb.AccessTokenValidationResponse{ErrorMessage: msg}, nil
+		return &pb.AccessTokenValidationResponse{ErrorMessage: msg, TokenRefused: true}, nil
 	}
 	log := logger.Log.With().Str("edge_id", req.EdgeId).Logger()
 
@@ -48,8 +48,10 @@ func (s *ControlServer) ValidateAccessToken(ctx context.Context, req *pb.AccessT
 	if err != nil {
 		return nil, err
 	}
+	// Not token_refused: that says nothing about the token, and also stands
+	// for a license that could not be read.
 	if !s.namespaceLicensed(namespace) {
-		return refused(unlicensedNamespaceMessage(namespace))
+		return &pb.AccessTokenValidationResponse{ErrorMessage: unlicensedNamespaceMessage(namespace)}, nil
 	}
 
 	var token models.AccessToken

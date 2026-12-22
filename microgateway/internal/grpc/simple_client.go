@@ -71,6 +71,10 @@ type SimpleEdgeClient struct {
 	lastContact   atomic.Int64
 	onContact     hookList[func(time.Time)]
 	onRegistered  hookList[func()]
+	// onStreamReady is AddStreamReadyHook's; streamOpened is set until the
+	// stream's first heartbeat is acknowledged.
+	onStreamReady hookList[func()]
+	streamOpened  atomic.Bool
 	// startupDeadline and startupMinAttempt are set while StartWithin runs
 	// (main goroutine only): a registration then has until the deadline,
 	// and at least startupMinAttempt, to be answered.
@@ -354,9 +358,11 @@ func (c *SimpleEdgeClient) registerWithControl() error {
 // resource's identity requirements, or, without the Enterprise enforcement,
 // every request to a resource that has any. Every edge also reports
 // identity_rate_limits_v1: it counts rate limits by signed-in user and by
-// agent type.
+// agent type, and agent_identity_v1: it recognises coding agents and reports
+// their sessions.
 func edgeCapabilities(cfg *config.Config) string {
-	caps := []string{models.EdgeCapabilityProjects, models.EdgeCapabilityIdentityRequirements, models.EdgeCapabilityIdentityRateLimits}
+	caps := []string{models.EdgeCapabilityProjects, models.EdgeCapabilityIdentityRequirements, models.EdgeCapabilityIdentityRateLimits,
+		models.EdgeCapabilityAgentIdentity}
 	if cfg != nil && services.FullCredentialSyncConfigured(cfg.HubSpoke) {
 		caps = append(caps, models.EdgeCapabilityPersonalKeys)
 	}
@@ -525,9 +531,22 @@ type TokenBindingSink interface {
 type AgentStatusSink interface {
 	// ApplyAgentStatus holds the list of a table message (set false: the
 	// message carried none).
-	ApplyAgentStatus(set bool, suspended []uint32)
+	// readAt is when the control plane read it, zero when it does not say.
+	ApplyAgentStatus(set bool, suspended []uint32, readAt time.Time)
 	// AgentStatusHash is the hash of the list held, "" when none is.
 	AgentStatusHash() string
+}
+
+// AgentsSink is a TokenBindingSink that also holds the agent Apps the
+// control plane sends with the table (TokenBindingTable.agents,
+// services.TokenBindingStore).
+type AgentsSink interface {
+	// ApplyAgents holds the agent Apps of a table message (set false: a
+	// full table from a control plane that sends none).
+	// readAt is as in ApplyAgentStatus.
+	ApplyAgents(set bool, agents []*pb.AgentAppConfig, readAt time.Time) error
+	// AgentsHash is the hash of the agent Apps held, "" when none were sent.
+	AgentsHash() string
 }
 
 // UserLinksSink is a TokenBindingSink that also holds the token user links
@@ -565,11 +584,22 @@ func (c *SimpleEdgeClient) handleTokenBindings(msg *pb.TokenBindingTable) error 
 	if sink == nil || msg == nil {
 		return nil
 	}
+	var readAt time.Time
+	if msg.ReadAt != nil {
+		readAt = msg.ReadAt.AsTime()
+	}
 	// The suspended agent list is whole in every message, so it holds
 	// whether or not the table applies. A full table without one comes
 	// from an older control plane: the snapshot's statuses hold again.
 	if as, ok := sink.(AgentStatusSink); ok && (msg.AgentStatusSet || msg.Full) {
-		as.ApplyAgentStatus(msg.AgentStatusSet, msg.SuspendedAgentApps)
+		as.ApplyAgentStatus(msg.AgentStatusSet, msg.SuspendedAgentApps, readAt)
+	}
+	// The agent Apps, before the table: a client it binds to a new agent is
+	// never served without the agent's entry.
+	if as, ok := sink.(AgentsSink); ok && (msg.AgentsSet || msg.Full) {
+		if err := as.ApplyAgents(msg.AgentsSet, msg.Agents, readAt); err != nil {
+			log.Error().Err(err).Msg("Agent Apps from the control plane")
+		}
 	}
 	// The token user links come whole when they changed, and in every full
 	// table; a delta without them leaves those held.
@@ -698,14 +728,18 @@ func (c *SimpleEdgeClient) ValidateTokenOnDemandContext(ctx context.Context, tok
 }
 
 // ValidateAccessToken asks the control plane about an MCP OAuth access
-// token this edge does not hold, by its SHA-256 (C-H1). ctx's values are
-// carried, not its cancellation; the call has the token validation timeout.
+// token, by its SHA-256 (C-H1). ctx's values and deadline are carried, not its
+// cancellation; the call has the token validation timeout at most.
 func (c *SimpleEdgeClient) ValidateAccessToken(ctx context.Context, req *pb.AccessTokenValidationRequest) (*pb.AccessTokenValidationResponse, error) {
 	_, client := c.connection()
 	if client == nil {
 		return nil, fmt.Errorf("not connected to control instance")
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tokenValidationTimeout)
+	timeout := tokenValidationTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		timeout = min(timeout, time.Until(deadline))
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	req.EdgeId = c.config.HubSpoke.EdgeID
 	req.EdgeNamespace = c.config.HubSpoke.EdgeNamespace
@@ -879,6 +913,7 @@ func (c *SimpleEdgeClient) establishStream() error {
 	}
 
 	c.setStream(stream)
+	c.streamOpened.Store(true)
 	// A new stream may be to another control plane: let the budget sync
 	// handler report a sequence that went backwards once more.
 	if h, ok := c.budgetSyncHandler.(interface{ StreamStarted() }); ok {
@@ -1204,6 +1239,9 @@ func (c *SimpleEdgeClient) handleHeartbeatResponse(resp *pb.HeartbeatResponse) e
 
 	if resp.Acknowledged {
 		c.controlContact()
+		if c.streamOpened.Swap(false) {
+			c.onStreamReady.each(func(fn func()) { fn() })
+		}
 	}
 
 	// Log sync status warning if out of sync
@@ -1226,15 +1264,18 @@ func (c *SimpleEdgeClient) handleHeartbeatResponse(resp *pb.HeartbeatResponse) e
 		if as, ok := sink.(AgentStatusSink); ok && resp.AgentStatusHash != "" && resp.AgentStatusHash != as.AgentStatusHash() {
 			agentsDiffer = true
 		}
+		if as, ok := sink.(AgentsSink); ok && resp.AgentsHash != "" && resp.AgentsHash != as.AgentsHash() {
+			agentsDiffer = true
+		}
 		// And the token user links (TAS-84 znqr.27).
 		linksDiffer := false
 		if us, ok := sink.(UserLinksSink); ok && resp.UserLinksHash != "" && resp.UserLinksHash != us.UserLinksHash() {
 			linksDiffer = true
 		}
 		if tableDiffers || agentsDiffer || linksDiffer {
-			log.Info().Str("expected", resp.TokenBindingHash).Str("held", sink.Hash()).Bool("agent_status_differs", agentsDiffer).
+			log.Info().Str("expected", resp.TokenBindingHash).Str("held", sink.Hash()).Bool("agents_differ", agentsDiffer).
 				Bool("user_links_differ", linksDiffer).
-				Msg("Token binding table, suspended agents or token user links differ from the control plane's; asking for the full table")
+				Msg("Token binding table, agents or token user links differ from the control plane's; asking for the full table")
 			if err := c.requestTokenBindings(sink.Hash()); err != nil {
 				log.Warn().Err(err).Msg("Failed to ask for the token binding table; asking again at the next heartbeat")
 			}

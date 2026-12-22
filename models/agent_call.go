@@ -52,7 +52,8 @@ type AgentCall struct {
 	RequestClass    RequestClass `gorm:"size:16"`
 	Autonomy        Autonomy     `gorm:"size:16"`
 	// ReasoningTokens is how many of ResponseTokens were spent on reasoning;
-	// NULL when the vendor did not say.
+	// NULL when the vendor did not say. An async batch has the sum over the
+	// results that did.
 	ReasoningTokens *int
 	// ManagedPolicyChecksum completes the identity's managed policy. It is
 	// kept on chat records only: drift from the published policy is read
@@ -60,4 +61,31 @@ type AgentCall struct {
 	ManagedPolicyChecksum string            `gorm:"size:128"`
 	AgentTypeMismatch     AgentTypeMismatch `gorm:"size:16"`
 	AgentVersionFlag      AgentVersionFlag  `gorm:"size:16"`
+	// SessionBinding is where the record's session id came from, for its
+	// work unit (RecordSessions). It is not stored on the record.
+	SessionBinding WorkUnitBinding `gorm:"-" json:"-"`
+}
+
+// Known reports whether c is one of the values above; an edge's values are
+// untrusted.
+func (c RequestClass) Known() bool {
+	switch c {
+	case RequestClassMain, RequestClassSubagent, RequestClassCompaction, RequestClassAuxiliary:
+		return true
+	}
+	return false
+}
+
+// Known reports whether a is one of the values above.
+func (a Autonomy) Known() bool {
+	switch a {
+	case AutonomyInteractive, AutonomySupervised, AutonomyAutonomous, AutonomyUnknown:
+		return true
+	}
+	return false
+}
+
+// Known reports whether m is one of the values above.
+func (m AgentTypeMismatch) Known() bool {
+	return m == AgentTypeMismatchUnexpected || m == AgentTypeMismatchUnknown
 }

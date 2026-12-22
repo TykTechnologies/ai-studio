@@ -196,6 +196,10 @@ message HeartbeatResponse {
   // znqr.27). An edge holding another asks for the full table. Empty from
   // an older control plane.
   string user_links_hash = 9;
+  // The hash of the namespace's agent Apps (TokenBindingTable.agents,
+  // tokenbinding.AgentsHash). An edge holding another asks for the full
+  // table. Empty from an older control plane.
+  string agents_hash = 10;
 }
 
 // TokenBinding maps an issuer's client to the App it authenticates as
@@ -250,6 +254,24 @@ message TokenBindingTable {
   // token acting as its user and an agent acting for a user with 503, as
   // it cannot check the user's entitlements (fail closed).
   bool entitlements_set = 12;
+  // Every agent App the namespace may serve, whatever its status, with its
+  // approved identity bindings: what the snapshot's agent_apps lists,
+  // without waiting for a push of the configuration. Whole on every full
+  // table, and on a delta when it changed since the table this replica last
+  // sent the edge (agents_set); absent from a delta otherwise, and the edge
+  // keeps what it holds. An edge uses it before the entries of an older
+  // snapshot, App by App (read_at). Not part of hash (agents_hash on the heartbeat covers it), so
+  // older edges ignore it and go by the snapshot and
+  // suspended_agent_apps.
+  repeated AgentAppConfig agents = 13;
+  bool agents_set = 14;
+  // read_at: the database's clock when the control plane had read what this
+  // message carries. A snapshot whose read began later
+  // (ConfigurationSnapshot.read_at) is the newer, and an edge uses its
+  // agents first: without an event of a change the control plane sends what
+  // it read up to 25 s ago. Unset when the clock could not be read, and by
+  // older control planes: agents are then used first.
+  google.protobuf.Timestamp read_at = 15;
 }
 
 // TokenUserLink is a verified token subject linked to a Studio user
@@ -590,6 +612,10 @@ message AnalyticsEvent {
   string autonomy = 72;             // interactive | supervised | autonomous | unknown
   optional uint32 reasoning_tokens = 73; // the part of response_tokens spent on reasoning
   string agent_type_mismatch = 74;  // unexpected (not a type the project expects) | unknown (no agent type)
+  // Where the session id in identity came from: inferred (the agent's own
+  // headers) | asserted (X-Tyk-Session-Id). Empty from older edges, which
+  // only ever took it from X-Tyk-Session-Id.
+  string session_binding = 75;
 }
 
 // IdentityContextProto is the identity context of an authenticated request
@@ -958,4 +984,8 @@ message AccessTokenValidationResponse {
   AccessTokenConfig token = 4;
   AppConfig app = 5;
   OAuthClientConfig client = 6;
+  // Set when the refusal is about the token, its App or its user: an edge
+  // that holds the token deletes it. Any other refusal (the namespace has no
+  // license) says nothing about the token.
+  bool token_refused = 7;
 }

@@ -48,6 +48,9 @@ var ConcurrentIndexes = []ConcurrentIndex{
 	// The calls of a session, in order; only rows that have one. A query
 	// must repeat the condition (session_id = ? AND session_id <> ''): with
 	// the parameter alone, SQLite and a generic Postgres plan cannot use it.
+	// It must also filter by App and user (app_id, identity_user_id): a
+	// session id is the client's own and can repeat between callers, so
+	// alone it can return another caller's calls.
 	{Name: ChatRecordSessionIndex, On: "ON llm_chat_records (session_id, time_stamp) WHERE session_id <> ''"},
 }
 

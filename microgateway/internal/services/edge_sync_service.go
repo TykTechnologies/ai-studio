@@ -17,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/rs/zerolog/log"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
@@ -127,6 +128,15 @@ func snapshotCutoff(config *pb.ConfigurationSnapshot) time.Time {
 // namespace and the global one.
 const namespaceScope = "(namespace = ? OR namespace = '')"
 
+// readTime is a time the control plane read something at, zero when it did
+// not say.
+func readTime(at *timestamppb.Timestamp) time.Time {
+	if at == nil {
+		return time.Time{}
+	}
+	return at.AsTime()
+}
+
 // calculateBudgetPeriod determines the budget period of an App or LLM from
 // its budget_period (unset or unknown is monthly) and budget_start_date.
 // Monthly without a budget_start_date is the calendar month (1st to last
@@ -208,7 +218,7 @@ func (s *EdgeSyncService) SyncConfigurationReport(raw *pb.ConfigurationSnapshot)
 	installRateLimitSettings(config.RateLimitSettings)
 	installTokenAuth(config.TokenIssuers, config.TokenAuthSettings, config.SpiffeTrustDomains...)
 	installProjectSettings(config.ProjectSettings)
-	installAgentApps(config.AgentApps)
+	installAgentApps(config.AgentApps, readTime(config.ReadAt))
 	for _, line := range skipped {
 		log.Error().Str("version", config.Version).Str("namespace", s.namespace).
 			Msg("Configuration entry not applied: " + line)
@@ -254,9 +264,18 @@ func (s *EdgeSyncService) apply(config *pb.ConfigurationSnapshot, beforeCommit f
 	}
 
 	// 3. Sync Apps with embedded relationships (THE CRITICAL PART)
+	agents := make([]uint32, 0, len(config.AgentApps))
+	for _, a := range config.AgentApps {
+		if a != nil {
+			agents = append(agents, a.AppId)
+		}
+	}
 	raised, err := s.syncApps(tx, config.Apps, kept.appIDs)
 	if err != nil {
 		return fmt.Errorf("failed to sync Apps: %w", err)
+	}
+	if err := setAgentAppFlags(tx, agents, true); err != nil {
+		return fmt.Errorf("failed to store which Apps are agents: %w", err)
 	}
 
 	// 4. Sync other critical entities
@@ -634,6 +653,17 @@ func (s *EdgeSyncService) syncApps(tx *gorm.DB, apps []*pb.AppConfig, kept []uin
 	log.Debug().Int("count", len(apps)).Msg("Syncing Apps to local SQLite")
 
 	var raised []budgetRaise
+	// The upsert writes whole rows: the agent flag is kept, as a snapshot
+	// that does not list an App as an agent may be older than the App's
+	// other sources, or an older control plane's.
+	flagged, err := loadAgentFlags(tx)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read which Apps are agents: %w", err)
+	}
+	wasAgent := make(map[uint32]bool, len(flagged))
+	for _, id := range flagged {
+		wasAgent[id] = true
+	}
 	ids := append(make([]uint, 0, len(apps)+len(kept)), kept...)
 
 	// Collect join table records across all apps for batch insert
@@ -667,6 +697,8 @@ func (s *EdgeSyncService) syncApps(tx *gorm.DB, apps []*pb.AppConfig, kept []uin
 			ProjectArchived: pbApp.ProjectArchived,
 
 			ManagedByProject: pbApp.ManagedByProject,
+
+			Agent: wasAgent[pbApp.Id],
 		}
 
 		// Handle JSON fields with proper conversion

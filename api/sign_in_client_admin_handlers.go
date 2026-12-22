@@ -8,6 +8,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/gin-gonic/gin"
 )
@@ -33,6 +34,11 @@ type SignInClientResponse struct {
 	// Policies are the pack assignments of the agent type: the
 	// Studio-wide one (no project_id) and the per-project overrides.
 	Policies []models.AgentPolicyAssignment `json:"policies"`
+	// EffectivePolicies is what sign-in uses: the assignment in force for
+	// projects in general (no project_id) and in each project with one of
+	// its own. It includes packs assigned to a project for every agent type
+	// (assignment.agent_type ""), which are not in Policies.
+	EffectivePolicies []models.EffectiveAgentPolicy `json:"effective_policies"`
 }
 
 // SignInClientUpdateInput changes a sign-in client; omitted fields are kept.
@@ -66,6 +72,7 @@ func (a *API) serializeSignInClient(c models.OAuthClient, policies []models.Agen
 		ClientID: c.ClientID, ClientName: c.ClientName, RedirectURIs: strings.Split(c.RedirectURIs, ","),
 		Scope: c.Scope, GrantTypes: strings.Fields(c.GrantTypes), TokenTTLSeconds: ttl,
 		DefaultProjectID: c.DefaultProjectID, Policies: []models.AgentPolicyAssignment{},
+		EffectivePolicies: models.EffectiveAgentPolicies(policies, c.AgentType),
 	}
 	for _, p := range policies {
 		if p.AgentType == c.AgentType {
@@ -88,11 +95,17 @@ func signInAgentType(c *gin.Context) (string, bool) {
 
 func respondSignInError(c *gin.Context, err error) {
 	var invalid *services.SignInValidationError
+	var policy *agentpolicy.ValidationError
+	var locked *services.PolicyLockError
 	switch {
 	case errors.Is(err, services.ErrSignInClientNotFound):
 		jsonError(c, http.StatusNotFound, "Not Found", err.Error())
+	case errors.Is(err, services.ErrPolicyAssignmentConflict):
+		jsonError(c, http.StatusConflict, "Conflict", err.Error())
 	case errors.As(err, &invalid):
 		jsonError(c, http.StatusBadRequest, "Bad Request", invalid.Msg)
+	case errors.As(err, &policy), errors.As(err, &locked):
+		respondPolicyPackError(c, err)
 	default:
 		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Could not process the sign-in client")
 	}
@@ -189,7 +202,7 @@ func (a *API) updateSignInClient(c *gin.Context) {
 }
 
 // @Summary Assign a policy pack to an agent type
-// @Description Studio-wide (no project_id) or for one project, which overrides the Studio-wide one. The pack reference is not validated yet; tokens issued afterwards carry it.
+// @Description Studio-wide (no project_id) or for one project. In a project, the agent type's own assignment applies first, then the project's assignment for every agent type (PUT /policy-assignments), then the Studio-wide one. pack_version must be the pack's current version, which the assignment follows from then on; tokens issued afterwards carry it.
 // @Tags sign-in-clients
 // @Accept json
 // @Produce json
@@ -197,7 +210,9 @@ func (a *API) updateSignInClient(c *gin.Context) {
 // @Param input body AgentPolicyInput true "Assignment"
 // @Success 200 {object} map[string]SignInClientResponse
 // @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse
 // @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
 // @Router /sign-in-clients/{agentType}/policies [put]
 // @Security BearerAuth
 func (a *API) assignSignInPolicy(c *gin.Context) {
@@ -210,15 +225,17 @@ func (a *API) assignSignInPolicy(c *gin.Context) {
 		jsonError(c, http.StatusBadRequest, "Bad Request", "pack_id and pack_version are required")
 		return
 	}
-	if _, err := services.NewSignInClientService(a.config.DB).AssignPolicy(t, in.ProjectID, in.PackID, in.PackVersion); err != nil {
+	change, err := services.NewSignInClientService(a.config.DB).AssignPolicy(t, in.ProjectID, in.PackID, in.PackVersion)
+	if err != nil {
 		respondSignInError(c, err)
 		return
 	}
+	reportPolicyChange(c, change)
 	a.respondSignInClient(c, t)
 }
 
 // @Summary Remove a policy pack assignment
-// @Description The Studio-wide one without project_id, else the project's.
+// @Description The Studio-wide one without project_id, else the one of this agent type in the project. A project's assignment for every agent type is removed with DELETE /policy-assignments/{id}.
 // @Tags sign-in-clients
 // @Param agentType path string true "Agent type"
 // @Param project_id query int false "Project ID"
@@ -246,10 +263,11 @@ func (a *API) removeSignInPolicy(c *gin.Context) {
 		respondSignInError(c, err)
 		return
 	}
-	if !removed {
+	if removed == nil {
 		jsonError(c, http.StatusNotFound, "Not Found", "No such assignment")
 		return
 	}
+	reportPolicyChange(c, services.PolicyAssignmentChange{Old: removed})
 	c.Status(http.StatusNoContent)
 }
 
