@@ -82,17 +82,18 @@ func (c *compiler) mcp() {
 	open := false
 	slices.Sort(byName)
 	byName = slices.Compact(byName)
-	names := strings.Join(byName, ", ")
+	shown, more := byName, ""
 	if len(byName) > 5 { // the names are in one warning per entry
-		names = fmt.Sprintf("%s and %d more", strings.Join(byName[:5], ", "), len(byName)-5)
+		shown, more = byName[:5], fmt.Sprintf(" and %d more", len(byName)-5)
 	}
+	names := strings.Join(shown, ", ") + more
 	for _, d := range m.Deny {
 		if d.URL != "" && len(byName) > 0 {
 			open = true
 			c.out.Warn(emit.WarnNotEnforced, "mcp.deny", fmt.Sprintf("The user can still add the URL %s, which this entry forbids, under a name the policy allows: %s.", d.URL, names))
 		}
 	}
-	if !open {
+	if m.Deny != nil && !open {
 		c.out.Blocked("mcp.deny")
 	}
 	// Empty, it blocks every server.

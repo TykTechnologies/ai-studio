@@ -47,7 +47,7 @@
   {
     "code": "not_enforced",
     "field": "permissions.ask",
-    "message": "The agent has no such setting, so it can still do what the policy forbids here. Codex reads it from requirements.toml only."
+    "message": "The agent has no such setting, so it can do what the policy lists here without asking. Codex reads it from requirements.toml only."
   },
   {
     "code": "not_enforced",

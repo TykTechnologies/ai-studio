@@ -278,7 +278,15 @@ func (s *PolicyPackService) Rollback(id, version string) (*models.PolicyPackVers
 	return out, nil
 }
 
+// makeCurrent puts v in force wherever its pack is assigned.
 func makeCurrent(tx *gorm.DB, v *models.PolicyPackVersion) error {
+	var assignments []models.AgentPolicyAssignment
+	if err := tx.Where("pack_id = ?", v.PackID).Order("project_id IS NOT NULL, project_id").Find(&assignments).Error; err != nil {
+		return err
+	}
+	if err := checkServable(v, assignments); err != nil {
+		return err
+	}
 	if err := tx.Model(&models.PolicyPack{}).Where("id = ?", v.PackID).Update("current_version", v.Version).Error; err != nil {
 		return err
 	}
@@ -372,6 +380,9 @@ func (s *PolicyPackService) Replace(agentType string, projectID *uint, packID st
 		// Where a version with locks is in force it stays so after a downgrade
 		// to Community, but it cannot be put in force anywhere else.
 		if _, _, err := ValidatePolicy([]byte(v.Content)); err != nil {
+			return err
+		}
+		if err := checkServable(v, []models.AgentPolicyAssignment{{AgentType: agentType, ProjectID: projectID}}); err != nil {
 			return err
 		}
 		var a models.AgentPolicyAssignment

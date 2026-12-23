@@ -3519,6 +3519,15 @@ definitions:
       meta:
         $ref: '#/definitions/api.MCPPageMeta'
     type: object
+  api.ManagedSettingsResponse:
+    properties:
+      checksum:
+        type: string
+      settings:
+        type: object
+      uuid:
+        type: string
+    type: object
   api.MemberUsageBody:
     properties:
       data:
@@ -30374,7 +30383,8 @@ paths:
       description: 'To an agent type Studio-wide, to a project, or to an agent type
         in a project, replacing the pack assigned there. The most specific assignment
         applies: agent type in the project, then the project, then the agent type
-        Studio-wide. It follows the pack''s current version.'
+        Studio-wide. It follows the pack''s current version. A policy that the agent
+        type cannot use is refused (400).'
       parameters:
       - description: Assignment
         in: body
@@ -30579,6 +30589,7 @@ paths:
       consumes:
       - application/json
       description: Makes an existing version current again, wherever the pack is assigned.
+        A policy that an agent type there cannot use is refused (400).
       parameters:
       - description: Pack ID
         in: path
@@ -30600,6 +30611,10 @@ paths:
             additionalProperties:
               $ref: '#/definitions/api.PolicyPackVersionResponse'
             type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
         "402":
           description: Payment Required
           schema:
@@ -30646,8 +30661,9 @@ paths:
       consumes:
       - application/json
       description: Stores the policy as the next version and makes it current, which
-        also applies it wherever the pack is assigned. A version never changes. Policies
-        that lock settings need the Enterprise Edition (402).
+        also applies it wherever the pack is assigned. A policy that an agent type
+        there cannot use is refused (400). A version never changes. Policies that
+        lock settings need the Enterprise Edition (402).
       parameters:
       - description: Pack ID
         in: path
@@ -30721,8 +30737,9 @@ paths:
     post:
       consumes:
       - application/json
-      description: Checks a policy document as publishing it would, and returns its
-        canonical form and checksum. Nothing is stored.
+      description: Checks the policy document alone, and returns its canonical form
+        and checksum. Whether the agent types that a pack is assigned to can use it
+        is checked when it is published or assigned. Nothing is stored.
       parameters:
       - description: Policy document
         in: body
@@ -39398,6 +39415,54 @@ paths:
           schema:
             $ref: '#/definitions/api.OAuthErrorResponse'
       summary: Sign-in client authorization server metadata
+      tags:
+      - oauth
+  /x/{agentType}/managed/settings:
+    get:
+      description: The settings of the policy pack in force for the project and agent
+        type of the sign-in token (Enterprise). 204 when none is assigned.
+      parameters:
+      - description: claude-code
+        in: path
+        name: agentType
+        required: true
+        type: string
+      - description: ETag of the settings the client has
+        in: header
+        name: If-None-Match
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ManagedSettingsResponse'
+        "204":
+          description: No policy is assigned
+        "304":
+          description: The client has the current settings
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "429":
+          description: Too Many Requests
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+      summary: Managed settings for Claude Code
       tags:
       - oauth
 securityDefinitions:
