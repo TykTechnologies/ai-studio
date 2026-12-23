@@ -15,6 +15,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // certStub is stubValidator with X.509-SVIDs: it accepts any but /expired.
@@ -101,6 +102,58 @@ func TestTokenAuthenticator_Certificates(t *testing.T) {
 	tokenauth.Register(func() tokenauth.Validator { return &stubValidator{} })
 	_, err = NewTokenAuthenticator(db, tokenFakeDecrypt, store).AuthenticateCertificate(context.Background(), certFor(t, bot), EndpointTokenAuthSetting{})
 	assert.ErrorIs(t, err, ErrTokenAuthUnavailable)
+}
+
+// An edge restarted without its control plane goes by the bindings it was sent
+// last, not by its older snapshot: on SQLite, and on Postgres when
+// MGW_TEST_POSTGRES_DSN is set.
+func TestTokenAuthenticator_CertificatesAfterARestart(t *testing.T) {
+	for name, open := range map[string]func(*testing.T) *gorm.DB{"sqlite": setupEdgeSyncTestDB, "postgres": openPostgresSchema} {
+		t.Run(name, func(t *testing.T) {
+			db := open(t)
+			resetInstalledTokenAuth(t)
+			t.Cleanup(ForgetAgents)
+			require.NoError(t, database.EnsureConfigGenerationCallbacks(db))
+			require.NoError(t, PersistAppliedSnapshots(db, "12345678901234567890123456789012"))
+			tokenauth.Register(func() tokenauth.Validator { return &certStub{} })
+			t.Cleanup(func() { tokenauth.Register(nil) })
+			const kept, removed = "spiffe://example.org/kept", "spiffe://example.org/removed"
+			var apps []uint32
+			for _, n := range []string{"kept", "removed"} {
+				app := &database.App{Name: n, IsActive: true}
+				require.NoError(t, db.Create(app).Error)
+				apps = append(apps, uint32(app.ID))
+			}
+			var a *TokenAuthenticator
+			var store *TokenBindingStore
+			start := func() {
+				ForgetAgents()
+				var err error
+				store, err = NewTokenBindingStore(db)
+				require.NoError(t, err)
+				t.Cleanup(store.Close)
+				a = NewTokenAuthenticator(db, tokenFakeDecrypt, store)
+				var agents []*pb.AgentAppConfig // as the snapshot has them
+				for i, id := range []string{kept, removed} {
+					agents = append(agents, &pb.AgentAppConfig{AppId: apps[i], Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingSPIFFE, Value: id}}})
+				}
+				installAgentApps(agents, time.Time{}, time.Time{})
+			}
+			served := func(id string) bool {
+				_, err := a.AuthenticateCertificate(context.Background(), certFor(t, id), EndpointTokenAuthSetting{})
+				return err == nil
+			}
+			start()
+			holdSPIFFE(t, store, &pb.SPIFFEBinding{SpiffeId: kept, AppId: apps[0]}, &pb.SPIFFEBinding{SpiffeId: removed, AppId: apps[1]})
+			require.True(t, served(kept) && served(removed))
+			holdSPIFFE(t, store, &pb.SPIFFEBinding{SpiffeId: kept, AppId: apps[0]})
+			assert.True(t, served(kept))
+			assert.False(t, served(removed))
+			start()
+			assert.True(t, served(kept), "restarted")
+			assert.False(t, served(removed), "restarted: removed after the snapshot")
+		})
+	}
 }
 
 // Only a certificate that claims a SPIFFE ID counts as a credential; one that

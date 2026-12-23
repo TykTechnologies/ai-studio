@@ -4,6 +4,8 @@ package cluster
 
 import (
 	"context"
+	"crypto/x509"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -28,7 +30,7 @@ import (
 )
 
 // svidValidator stands in for the Enterprise validator: the credential is
-// the SPIFFE ID of a JWT-SVID that checks out.
+// the SPIFFE ID of a JWT-SVID that checks out, or a certificate with it.
 type svidValidator struct{}
 
 func (svidValidator) Update(tokenauth.Config) {}
@@ -39,6 +41,14 @@ func (svidValidator) Validate(_ context.Context, credential string, _ []uint) (*
 		CredentialType: authidentity.CredentialSVIDJWT,
 		Actor:          &authidentity.Principal{Issuer: "spiffe://example.org", ID: id, Verification: authidentity.VerificationVerified},
 	}}, nil
+}
+
+func (v svidValidator) ValidateCertificate(ctx context.Context, chain []*x509.Certificate) (*tokenauth.Result, error) {
+	res, err := v.Validate(ctx, chain[0].URIs[0].String(), nil)
+	if err == nil {
+		res.Identity.CredentialType = authidentity.CredentialSVIDX509
+	}
+	return res, err
 }
 
 // spiffeEdge is an edge as cmd/microgateway wires it for tokens.
@@ -88,9 +98,23 @@ func startSPIFFEEdge(t *testing.T, addr string) *spiffeEdge {
 	return e
 }
 
-func (e *spiffeEdge) served(id string) bool {
+// served reports whether id is let in with a JWT-SVID (token) and with an
+// X.509-SVID (cert).
+func (e *spiffeEdge) served(id string) (token, cert bool) {
 	_, err := e.auth.Authenticate(context.Background(), "Bearer "+id, services.EndpointTokenAuthSetting{})
-	return err == nil
+	u, uerr := url.Parse(id)
+	_, cerr := e.auth.AuthenticateCertificate(context.Background(), []*x509.Certificate{{URIs: []*url.URL{u}}}, services.EndpointTokenAuthSetting{})
+	return err == nil, uerr == nil && cerr == nil
+}
+
+func (e *spiffeEdge) servesBoth(id string) bool {
+	token, cert := e.served(id)
+	return token && cert
+}
+
+func (e *spiffeEdge) servesNeither(id string) bool {
+	token, cert := e.served(id)
+	return !token && !cert
 }
 
 // TAS-84 znqr.401: what ends a token client's access ends a workload's as
@@ -185,7 +209,7 @@ func TestE2E_SPIFFEAccessEndsWithoutAPush(t *testing.T) {
 		edge := startSPIFFEEdge(t, newForwarder(t, a.addr).addr())
 		waitOwner(t, a.db, "edge-1", "node-a")
 		for name, ag := range agents {
-			require.True(t, assertEventually401(func() bool { return edge.served(ag.binding.ClientID) }), "%s: before", name)
+			require.True(t, assertEventually401(func() bool { return edge.servesBoth(ag.binding.ClientID) }), "%s: before", name)
 		}
 		pushed := edge.last.Load().Version
 
@@ -199,10 +223,10 @@ func TestE2E_SPIFFEAccessEndsWithoutAPush(t *testing.T) {
 			t.Helper()
 			for name, ag := range agents {
 				if cases[name] == nil {
-					assert.True(t, edge.served(ag.binding.ClientID), "%s, %s", when, name)
+					assert.True(t, edge.servesBoth(ag.binding.ClientID), "%s, %s", when, name)
 					continue
 				}
-				assert.True(t, assertEventually401(func() bool { return !edge.served(ag.binding.ClientID) }), "%s, %s", when, name)
+				assert.True(t, assertEventually401(func() bool { return edge.servesNeither(ag.binding.ClientID) }), "%s, %s", when, name)
 			}
 		}
 		check("changed")
