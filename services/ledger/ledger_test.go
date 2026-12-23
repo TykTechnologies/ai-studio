@@ -86,15 +86,15 @@ func TestSettings_Postgres(t *testing.T) {
 		assert.False(t, s.Enabled, "off until saved")
 		assert.Equal(t, usual, s.RetentionDays)
 
-		before, after, err := Save(db, true, 2)
+		before, after, err := Save(db, true, 2, nil)
 		require.NoError(t, err)
 		assert.Equal(t, []any{false, usual, true, 2}, []any{before.Enabled, before.RetentionDays, after.Enabled, after.RetentionDays})
-		before, after, err = Save(db, false, limit)
+		before, after, err = Save(db, false, limit, nil)
 		require.NoError(t, err)
 		assert.Equal(t, []any{true, 2, false, limit}, []any{before.Enabled, before.RetentionDays, after.Enabled, after.RetentionDays})
 
 		for _, days := range []int{-1, 0, limit + 1} {
-			_, _, err := Save(db, true, days)
+			_, _, err := Save(db, true, days, nil)
 			require.ErrorIs(t, err, ErrInvalidSettings)
 			assert.ErrorContains(t, err, "between 1 and "+map[bool]string{true: "30", false: "3 on SQLite"}[e == pgtest.Postgres])
 		}
@@ -104,7 +104,7 @@ func TestSettings_Postgres(t *testing.T) {
 
 		// Saving keeps the settings it does not name.
 		require.NoError(t, db.Model(&models.LedgerSettings{ID: 1}).Updates(map[string]any{"taxonomy_version_id": 9, "classifier_sample": 0.5}).Error)
-		_, after, err = Save(db, true, 1)
+		_, after, err = Save(db, true, 1, nil)
 		require.NoError(t, err)
 		assert.Equal(t, uint(9), after.TaxonomyVersionID)
 		assert.Equal(t, 0.5, after.ClassifierSample)
@@ -124,7 +124,7 @@ func TestSaveAtOnce_Postgres(t *testing.T) {
 	type change struct{ before, after int }
 	changes := make([]change, 8)
 	for _, err := range pgtest.Concurrently(8, func(i int) error {
-		before, after, err := Save(db, true, 10+i)
+		before, after, err := Save(db, true, 10+i, nil)
 		changes[i] = change{before.RetentionDays, after.RetentionDays}
 		return err
 	}) {
@@ -188,7 +188,7 @@ func TestRetention_Postgres(t *testing.T) {
 	}
 	store(t, db, callAt(time.Now().UTC(), 1))
 
-	_, _, err = Save(db, true, 2)
+	_, _, err = Save(db, true, 2, nil)
 	require.NoError(t, err)
 	require.NoError(t, m.Pass(t.Context()))
 	for _, table := range rawTables {
@@ -297,7 +297,7 @@ func TestSweep_SQLite(t *testing.T) {
 	all(-3, "three days are kept")
 	assert.Equal(t, daysBefore(now, -6, -4), ran, "oldest first, each day once")
 
-	_, _, err := Save(db, false, 1)
+	_, _, err := Save(db, false, 1, nil)
 	require.NoError(t, err)
 	require.NoError(t, s.sweep(t.Context()))
 	all(-1, "a lower retention, with the ledger off")
@@ -318,13 +318,13 @@ func TestSweepRechecks_SQLite(t *testing.T) {
 		during  func(db *gorm.DB, l *leader, cancel func())
 		wantErr error
 	}{
-		"retention raised": {during: func(db *gorm.DB, _ *leader, _ func()) { _, _, _ = Save(db, true, 3) }},
+		"retention raised": {during: func(db *gorm.DB, _ *leader, _ func()) { _, _, _ = Save(db, true, 3, nil) }},
 		"lease lost":       {during: func(_ *gorm.DB, l *leader, _ func()) { l.leads.Store(false) }},
 		"canceled":         {during: func(_ *gorm.DB, _ *leader, cancel func()) { cancel() }, wantErr: context.Canceled},
 	} {
 		t.Run(name, func(t *testing.T) {
 			db := pgtest.OpenSQLite(t)
-			_, _, err := Save(db, true, 1)
+			_, _, err := Save(db, true, 1, nil)
 			require.NoError(t, err)
 			store(t, db, callAt(today().AddDate(0, 0, -3).Add(12*time.Hour), 1))
 			l := leading()

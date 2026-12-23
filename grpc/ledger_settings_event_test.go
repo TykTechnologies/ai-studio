@@ -35,7 +35,7 @@ func TestLedgerSettingsChangeMarksEdgesPending(t *testing.T) {
 	save := func(enabled bool, days int) string {
 		t.Helper()
 		require.NoError(t, db.Model(&edge).Update("sync_status", models.EdgeSyncStatusInSync).Error)
-		_, _, err := ledger.Save(db, enabled, days)
+		_, _, err := ledger.Save(db, enabled, days, nil)
 		require.NoError(t, err)
 		runs := server.configCoalesce.finished.Load()
 		emit.EmitLedgerSettingsChanged(1)
