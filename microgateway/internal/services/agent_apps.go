@@ -702,7 +702,7 @@ func agentSuspended(appID uint) *authidentity.Error {
 	if appID != 0 {
 		detail += ": app " + strconv.FormatUint(uint64(appID), 10)
 	}
-	return authidentity.NewError(authidentity.ErrAgentSuspended, detail)
+	return authidentity.NewError(authidentity.ErrAgentSuspended, detail).ForApp(appID)
 }
 
 // suspendedAgentApp is the refusal for a credential of appID when the

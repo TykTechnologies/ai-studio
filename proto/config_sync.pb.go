@@ -2121,7 +2121,7 @@ func (x *TokenValidationRequest) GetEdgeNamespace() string {
 type TokenValidationResponse struct {
 	state        protoimpl.MessageState `protogen:"open.v1"`
 	Valid        bool                   `protobuf:"varint,1,opt,name=valid,proto3" json:"valid,omitempty"`                                  // Whether token is valid
-	AppId        uint32                 `protobuf:"varint,2,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`                     // App ID if valid (0 if invalid)
+	AppId        uint32                 `protobuf:"varint,2,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`                     // App ID if valid; also the App of an agent_suspended refusal (0 otherwise)
 	AppName      string                 `protobuf:"bytes,3,opt,name=app_name,json=appName,proto3" json:"app_name,omitempty"`                // App name for logging
 	Scopes       []string               `protobuf:"bytes,4,rep,name=scopes,proto3" json:"scopes,omitempty"`                                 // Token scopes if valid
 	ErrorMessage string                 `protobuf:"bytes,5,opt,name=error_message,json=errorMessage,proto3" json:"error_message,omitempty"` // Error message if invalid

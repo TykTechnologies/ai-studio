@@ -351,7 +351,7 @@ func (h *HybridGatewayService) validateWithControl(ctx context.Context, token, k
 			// The key of a suspended or revoked agent App (TAS-84 znqr.135):
 			// the hub says so only once the secret matched the key.
 			if resp.ErrorMessage == authidentity.ErrAgentSuspended {
-				return nil, fmt.Errorf("invalid token: %w", agentSuspended(0))
+				return nil, fmt.Errorf("invalid token: %w", agentSuspended(uint(resp.AppId)))
 			}
 			// A personal key: the hub resolves those only through the
 			// credential sync (DESIGN section 9). Refused as such (403

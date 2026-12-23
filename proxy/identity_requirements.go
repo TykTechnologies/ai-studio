@@ -39,7 +39,7 @@ func (cv *CredentialValidator) enforceIdentityRequirements(w http.ResponseWriter
 				ev = ev.Uint("app_id", id.AppID)
 			}
 			ev.Msg("identity requirements refused the request")
-			respondIdentityError(w, r, ie)
+			cv.refuseIdentity(w, r, ie, nil)
 			return true
 		}
 	}

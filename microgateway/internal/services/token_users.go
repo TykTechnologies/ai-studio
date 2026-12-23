@@ -213,16 +213,23 @@ func (a *TokenAuthenticator) authenticateUser(ctx context.Context, res *tokenaut
 	}, nil
 }
 
-// BoundRefusal is a refusal of a token whose client (or actor) is bound to
-// an App, with the client and the App, for the gateway's log: an admin can
-// tell which client's tokens are refused (a service-only issuer in subject_mode
+// BoundRefusal is an identity refusal of a token that validated, with its
+// client and identity and the App its client (or actor) is bound to (AppID 0:
+// none), for the gateway's log and agent trace: an admin can tell
+// which client's tokens are refused (a service-only issuer in subject_mode
 // auto, whose app tokens name a sub other than the client, is refused as
 // an unlinked user). Err is the refusal (an *authidentity.Error).
 type BoundRefusal struct {
 	ClientID   string
 	AppID      uint
 	IssuerSlug string
+	Identity   *authidentity.IdentityContext
 	Err        error
+}
+
+// refusedToken is the BoundRefusal of res's token for err.
+func refusedToken(res *tokenauth.Result, appID uint, err error) *BoundRefusal {
+	return &BoundRefusal{ClientID: res.ClientID, AppID: appID, IssuerSlug: res.IssuerSlug, Identity: res.Identity, Err: err}
 }
 
 func (e *BoundRefusal) Error() string { return e.Err.Error() }
@@ -232,11 +239,7 @@ func (e *BoundRefusal) Unwrap() error { return e.Err }
 // a disabled user: the answer for a subject with no user, and the hub is not
 // asked to provision one. appID is the App its client is bound to, if any.
 func userDisabled(res *tokenauth.Result, appID uint32) error {
-	err := authidentity.NewError(authidentity.ErrSubjectNotProvisioned, "the user linked to the subject is disabled")
-	if appID == 0 {
-		return err
-	}
-	return &BoundRefusal{ClientID: res.ClientID, AppID: uint(appID), IssuerSlug: res.IssuerSlug, Err: err}
+	return refusedToken(res, uint(appID), authidentity.NewError(authidentity.ErrSubjectNotProvisioned, "the user linked to the subject is disabled"))
 }
 
 // notProvisioned is the refusal of a verified subject this edge has no user
@@ -302,7 +305,7 @@ func (a *TokenAuthenticator) actingAgent(res *tokenauth.Result) (uint32, error) 
 	registry := InstalledAgents()
 	agent, kind := registry.ActorAgent(agentregistry.Request{Identity: res.Identity, IssuerID: res.IssuerID, TenantID: res.TenantID})
 	if agent != nil && !agent.Usable() {
-		return 0, agentSuspended(agent.AppID)
+		return 0, refusedToken(res, agent.AppID, agentSuspended(agent.AppID))
 	}
 	if registry.Unchecked() && res.Identity != nil && res.Identity.Actor.Verified() {
 		return 0, fmt.Errorf("the token's actor may be an agent, and the agents this gateway last held cannot be read: %w", coresvc.ErrCredentialCheckUnavailable)
@@ -369,8 +372,7 @@ func (a *TokenAuthenticator) bound(res *tokenauth.Result, appID uint32, user tok
 		}
 	}
 	if !user.linked {
-		return nil, &BoundRefusal{ClientID: res.ClientID, AppID: uint(appID), IssuerSlug: res.IssuerSlug,
-			Err: a.notProvisioned(res, user.subject, credential)}
+		return nil, refusedToken(res, uint(appID), a.notProvisioned(res, user.subject, credential))
 	}
 	auth.ForUserID = user.link.UserID
 	return auth, nil

@@ -369,7 +369,7 @@ message TokenValidationRequest {
 
 message TokenValidationResponse {
   bool valid = 1;           // Whether token is valid
-  uint32 app_id = 2;        // App ID if valid (0 if invalid)
+  uint32 app_id = 2;        // App ID if valid; also the App of an agent_suspended refusal (0 otherwise)
   string app_name = 3;      // App name for logging
   repeated string scopes = 4; // Token scopes if valid
   string error_message = 5; // Error message if invalid
