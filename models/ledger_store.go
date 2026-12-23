@@ -2,6 +2,7 @@ package models
 
 import (
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -16,11 +17,12 @@ type LedgerCallRows struct {
 }
 
 // StoreLedgerCalls inserts calls with their blocks inside tx, each call as a
-// whole or not at all, and returns how many it left out: those of a day without
-// a partition, and any other it could not insert, for whatever reason. It never
-// fails tx itself: the ledger must not hold up the records stored with it. last
-// is the reason for the refused calls and means nothing when there are none.
-func StoreLedgerCalls(tx *gorm.DB, calls []*LedgerCallRows) (refused int, last error) {
+// whole or not at all. It returns how many it left out, and why the last of
+// them: those of a day without a partition, and any other whose data the
+// database refuses. Any other error of Postgres (a lock or statement timeout, a
+// deadlock, a full disk) is err: tx must be rolled back, and the calls can be
+// stored later.
+func StoreLedgerCalls(tx *gorm.DB, calls []*LedgerCallRows) (refused int, why, err error) {
 	days := map[time.Time][]*LedgerCallRows{}
 	for _, c := range calls {
 		day := c.Call.CalledAt.UTC().Truncate(24 * time.Hour)
@@ -28,22 +30,25 @@ func StoreLedgerCalls(tx *gorm.DB, calls []*LedgerCallRows) (refused int, last e
 	}
 	for _, day := range days {
 		err := insertLedgerCalls(tx, day)
-		if err == nil {
+		switch {
+		case err == nil:
 			continue
-		}
-		last = err
-		if len(day) == 1 || noPartition(err) {
-			refused += len(day)
+		case !refusesData(err):
+			return 0, nil, err
+		case len(day) == 1 || noPartition(err):
+			refused, why = refused+len(day), err
 			continue
 		}
 		for _, c := range day {
 			if err := insertLedgerCalls(tx, []*LedgerCallRows{c}); err != nil {
-				last = err
-				refused++
+				if !refusesData(err) {
+					return 0, nil, err
+				}
+				refused, why = refused+1, err
 			}
 		}
 	}
-	return refused, last
+	return refused, why, nil
 }
 
 // insertLedgerCalls inserts all of the calls or, in its own savepoint, none.
@@ -67,4 +72,12 @@ func insertLedgerCalls(tx *gorm.DB, calls []*LedgerCallRows) error {
 func noPartition(err error) bool {
 	var pg *pgconn.PgError
 	return errors.As(err, &pg) && pg.Code == "23514"
+}
+
+// refusesData reports whether err is about the rows: any error of SQLite, and of
+// Postgres those of the classes 22 (data exception) and 23 (integrity constraint
+// violation).
+func refusesData(err error) bool {
+	var pg *pgconn.PgError
+	return !errors.As(err, &pg) || strings.HasPrefix(pg.Code, "22") || strings.HasPrefix(pg.Code, "23")
 }

@@ -143,7 +143,10 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 			refused += createRows(tx, b.ChatRecords, func(r *models.LLMChatRecord) { r.ID = 0 })
 			refused += createRows(tx, b.ComplianceEvents, func(e *models.ComplianceEvent) { e.ID = 0 })
 			refused += createRows(tx, b.ToolCalls, func(c *models.ToolCallRecord) { c.ID = 0 })
-			left, why := models.StoreLedgerCalls(tx, b.LedgerCalls)
+			left, why, err := models.StoreLedgerCalls(tx, b.LedgerCalls)
+			if err != nil {
+				return err
+			}
 			if left > 0 {
 				logger.Log.Warn().Str("error", sanitizeError(why)).Int("calls", left).Msg("Edge analytics batch: context ledger calls refused by the database")
 			}

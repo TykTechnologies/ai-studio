@@ -172,6 +172,34 @@ func TestSendAnalyticsPulse_ContextLedgerDecisionModel_Postgres(t *testing.T) {
 	})
 }
 
+// When the ledger's tables can't take a pulse for a reason other than its data,
+// the edge is told to send it again, and the repeat is stored. Usage pulses are
+// stored meanwhile.
+func TestSendAnalyticsPulse_ContextLedgerNotStored_Postgres(t *testing.T) {
+	if !config.IsEnterprise() {
+		t.Skip("the context ledger is an Enterprise feature")
+	}
+	db := pgtest.OpenPostgres(t, pgtest.MaxConns)
+	a, _ := ledgerReplicas(t, pgtest.Postgres, db)
+	ledger := func() *pb.AnalyticsPulse {
+		return &pb.AnalyticsPulse{EdgeId: "edge-1", EdgeNamespace: "test", BootId: "boot-1",
+			SequenceNumber: 1, LedgerCalls: []*pb.LedgerCallProto{wireCall("gw", time.Now(), 2)}}
+	}
+	require.NoError(t, db.Exec("ALTER TABLE ledger_blocks RENAME TO away").Error)
+	_, err := a.SendAnalyticsPulse(requestCtx("test"), ledger())
+	assert.Equal(t, codes.Unavailable, status.Code(err), "%v", err)
+	_, err = a.SendAnalyticsPulse(requestCtx("test"), batchPulse("boot-1", 2))
+	require.NoError(t, err)
+	assert.Equal(t, onePulseStored, countPulseStored(t, db))
+	require.NoError(t, db.Exec("ALTER TABLE away RENAME TO ledger_blocks").Error)
+	calls, blocks := countLedger(t, db)
+	assert.Zero(t, calls+blocks)
+	_, err = a.SendAnalyticsPulse(requestCtx("test"), ledger())
+	require.NoError(t, err)
+	calls, blocks = countLedger(t, db)
+	assert.EqualValues(t, []int64{1, 2}, []int64{calls, blocks})
+}
+
 // An edge sends each batch to both replicas at once; each is stored once.
 func TestSendAnalyticsPulse_ContextLedgerTwoReplicas_Postgres(t *testing.T) {
 	if !config.IsEnterprise() {

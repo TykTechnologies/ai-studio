@@ -1,9 +1,11 @@
 package models_test
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -38,8 +40,9 @@ func TestStoreLedgerCalls_Postgres(t *testing.T) {
 		}
 		require.NoError(t, db.AutoMigrate(&models.EdgeAnalyticsBatch{}))
 		there := ledgerRows(now, 1)
-		refused, err := models.StoreLedgerCalls(db, []*models.LedgerCallRows{there})
+		refused, why, err := models.StoreLedgerCalls(db, []*models.LedgerCallRows{there})
 		require.NoError(t, err)
+		require.NoError(t, why)
 		require.Zero(t, refused)
 
 		old := now.AddDate(0, 0, -40)
@@ -49,11 +52,11 @@ func TestStoreLedgerCalls_Postgres(t *testing.T) {
 		badBlock.Blocks[2].Ordinal = 1 // there already
 		require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
 			require.NoError(t, tx.Create(&models.EdgeAnalyticsBatch{Key: "k", AppliedAt: now}).Error)
-			refused, err = models.StoreLedgerCalls(tx, []*models.LedgerCallRows{
+			refused, why, err = models.StoreLedgerCalls(tx, []*models.LedgerCallRows{
 				first, again, badBlock, ledgerRows(old, 1), ledgerRows(old, 1), ledgerRows(now, 0)})
-			return nil
+			return err
 		}))
-		assert.Error(t, err)
+		assert.Error(t, why)
 		assert.Equal(t, 7-want, refused)
 
 		for name, c := range map[string]struct {
@@ -74,4 +77,70 @@ func TestStoreLedgerCalls_Postgres(t *testing.T) {
 		require.NoError(t, db.Model(&models.EdgeAnalyticsBatch{}).Count(&batches).Error)
 		assert.EqualValues(t, 1, batches)
 	})
+}
+
+// An error that is not about the rows, here a timeout while another session
+// locks the blocks' table, fails the transaction: neither its key nor a call is
+// stored, and the same batch is stored once when it comes again.
+func TestStoreLedgerCalls_TimeoutKeepsNothing_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, pgtest.MaxConns)
+	ledgerPartitions(t, db)
+	require.NoError(t, db.AutoMigrate(&models.EdgeAnalyticsBatch{}))
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	count := func() (n [3]int64) {
+		for i, m := range []any{&models.LedgerCall{}, &models.LedgerBlock{}, &models.EdgeAnalyticsBatch{}} {
+			require.NoError(t, db.Model(m).Count(&n[i]).Error)
+		}
+		return n
+	}
+	there := ledgerRows(now, 0)
+	_, _, err := models.StoreLedgerCalls(db, []*models.LedgerCallRows{there})
+	require.NoError(t, err)
+	again := ledgerRows(now, 0)
+	again.Call.CallID = there.Call.CallID
+
+	want := [3]int64{1, 0, 0}
+	for _, tc := range []struct {
+		setting, code string
+		calls         []*models.LedgerCallRows
+		refused       int
+	}{
+		{"lock_timeout", "55P03", []*models.LedgerCallRows{ledgerRows(now, 2), ledgerRows(now, 1)}, 0},
+		{"statement_timeout", "57014", []*models.LedgerCallRows{ledgerRows(now, 2), ledgerRows(now, 1)}, 0},
+		// The call that is there already sends the others in one by one.
+		{"lock_timeout", "55P03", []*models.LedgerCallRows{ledgerRows(now, 2), again, ledgerRows(now, 1)}, 1},
+	} {
+		key := tc.setting + strconv.Itoa(tc.refused)
+		store := func() (claimed bool, refused int, err error) {
+			err = db.Transaction(func(tx *gorm.DB) error {
+				require.NoError(t, tx.Exec("SET LOCAL "+tc.setting+" = '300ms'").Error)
+				var err error
+				if claimed, err = models.ClaimEdgeAnalyticsBatch(tx, key, "edge-1", now); err != nil || !claimed {
+					return err
+				}
+				refused, _, err = models.StoreLedgerCalls(tx, tc.calls)
+				return err
+			})
+			return claimed, refused, err
+		}
+		lock := db.Begin()
+		require.NoError(t, lock.Exec("LOCK TABLE ledger_blocks IN SHARE MODE").Error)
+		_, _, err := store()
+		require.NoError(t, lock.Rollback().Error)
+		var pg *pgconn.PgError
+		require.ErrorAs(t, err, &pg)
+		assert.Equal(t, tc.code, pg.Code)
+		assert.Equal(t, want, count(), "nothing of the batch is stored")
+
+		claimed, refused, err := store()
+		require.NoError(t, err)
+		assert.True(t, claimed)
+		assert.Equal(t, tc.refused, refused)
+		want[0], want[1], want[2] = want[0]+2, want[1]+3, want[2]+1
+		assert.Equal(t, want, count())
+		claimed, _, err = store()
+		require.NoError(t, err)
+		assert.False(t, claimed)
+		assert.Equal(t, want, count(), "a repeat stores nothing")
+	}
 }
