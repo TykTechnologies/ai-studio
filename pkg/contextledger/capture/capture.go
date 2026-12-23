@@ -64,7 +64,8 @@ type Options struct {
 	// QueueBytes bounds the bodies waiting to be read (64 MiB) and BodyBytes
 	// those of one call (16 MiB).
 	QueueBytes, BodyBytes int64
-	// StateBytes bounds what is remembered of the sessions' last calls (64 MiB).
+	// StateBytes bounds what is remembered of the sessions' last calls (256 MiB).
+	// A session that does not fit writes all its blocks again with its next call.
 	StateBytes int64
 }
 
@@ -109,7 +110,7 @@ func New(sink Sink, opts Options) *Recorder {
 	}
 	def(&opts.QueueBytes, 64<<20)
 	def(&opts.BodyBytes, 16<<20)
-	def(&opts.StateBytes, 64<<20)
+	def(&opts.StateBytes, 256<<20)
 	r := &Recorder{opts: opts, sink: sink, seed: maphash.MakeSeed()}
 	for range opts.Workers {
 		s := &shard{queue: make(chan *Call, queuedCalls), state: newState(opts.StateBytes / int64(opts.Workers))}
