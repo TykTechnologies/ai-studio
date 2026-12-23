@@ -145,10 +145,16 @@ What such a token may do depends on its client:
 | The token's client is | The request gets |
 |---|---|
 | Bound to an agent App | The agent's access, narrowed to what the user may reach. See [What an agent may reach for a user](./agent-identity.md#what-an-agent-may-reach-for-a-user). |
-| Bound to any other App | That App's access. The person is recorded only. |
+| Bound to any other App | That App's access. The person is recorded only, unless an agent acts for them. |
 | Not bound | The user's own access, in one of their projects. |
 
 In the first and last case the person must be [linked to an AI Studio user](#linking-people-to-users).
+
+When an [agent](./agent-identity.md#agents) acts for the person (the token's verified actor is an agent), the request also gets no more than the agent and the user may reach, and the person must be linked to a user, through any of these clients. For a client bound to any other App, that means only what the App, the agent and the user may all use.
+
+A person linked to a **disabled** user is refused in all three cases, with 403 `subject_not_provisioned`. Enabling the user ends that. Disabling a user also ended their project memberships, so add them to their projects again if they need their own access.
+
+A client whose App is switched off counts as bound: its tokens are refused, and do not fall back to the user's own access.
 
 ### Acting as the user
 
@@ -236,7 +242,7 @@ A waiting client is not asked about on every request: Microgateways remember a p
 
 ## Revocation
 
-A client stops being accepted when its App is deactivated or deleted, its App's key is deactivated, the App's owner is disabled or deleted, its binding is removed or changed, or its issuer is disabled or deleted. Connected Microgateways refuse it within about a second, as for App keys. A Microgateway that was disconnected catches up within one heartbeat (30 s) of reconnecting. Microgateways keep the last list of bound clients across restarts, so a revoked client stays refused from the first request after a restart.
+A client stops being accepted when its App is deactivated or deleted, its App's key is deactivated, the App's owner is disabled or deleted, its binding is removed or changed, or its issuer is disabled or deleted. Connected Microgateways refuse it within about a second, as for App keys. Disabling a user stops the tokens that name them just as fast, through every client. A Microgateway that was disconnected catches up within one heartbeat (30 s) of reconnecting. Microgateways keep the last list of bound clients across restarts, so a revoked client stays refused from the first request after a restart.
 
 ## FIPS
 
@@ -258,7 +264,7 @@ A token that is not valid gets a plain 401, with no detail for the caller. The M
 | `claim_mismatch` | An additional claim does not match, or the tenant or client ID claim is missing. |
 | `jwks_unavailable` | The keys could not be fetched and the cached ones are past their maximum stale time. |
 | `issuer_unusable` | The issuer's configuration could not be used on this Microgateway, for example a secret reference that does not resolve. |
-| `unknown_client` | The client is not bound to an App, and was not provisioned one. |
+| `unknown_client` | The client is not bound to an App, and was not provisioned one. Or its App, the App's key or the App's owner is switched off; the log line says which App. |
 | `pending_approval` | The client's App is waiting for approval. |
 | `app_inactive` | The client's App is inactive. |
 
@@ -268,9 +274,9 @@ A valid token that names a person, or an agent, can be refused with a code the c
 
 | HTTP | Code | What to do |
 |---|---|---|
-| 403 | `subject_not_provisioned` | Link the person to a user, or have them join a project. For a service client, set the subject mode to **Never a person**. |
+| 403 | `subject_not_provisioned` | Link the person to a user, enable the user if it is disabled, or have them join a project. For a service client, set the subject mode to **Never a person**. |
 | 403 | `subject_not_entitled` | The user may not reach this resource, so the agent acting for them may not either. |
-| 403 | `agent_suspended` | The agent is suspended or revoked. |
+| 403 | `agent_suspended` | The agent is suspended or revoked, or its App, key or owner is switched off. |
 | 403 | `project_not_allowed` | The user is not a member of the named project, or personal keys are switched off. |
 | 400 | `project_required` | Send `X-Tyk-Project`, or have the user choose a default project. |
 | 403 | `membership_suspended` | The user's membership in the project is suspended. |
