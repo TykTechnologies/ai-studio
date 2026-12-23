@@ -570,8 +570,10 @@ func TestAgentTokenMetric(t *testing.T) {
 	for i := range 20 { // a registered type is free text: no series of its own
 		record(agent(fmt.Sprintf("made-up-registered-%d", i), authidentity.AgentTypeRegistry, nil), "m-registry")
 	}
-	RecordChatRecord(agent("claude_code", authidentity.AgentTypeDetected, call(agentident.ClassMain)), // the judged request's context
-		&models.LLMChatRecord{Vendor: "m-judge", Name: "m-judge", PromptTokens: 5, ResponseTokens: 7, InteractionType: models.GuardrailJudgeInteraction})
+	for _, own := range []models.InteractionType{models.GuardrailJudgeInteraction, models.ContextClassifierInteraction} {
+		RecordChatRecord(agent("claude_code", authidentity.AgentTypeDetected, call(agentident.ClassMain)), // the judged request's context
+			&models.LLMChatRecord{Vendor: "m-judge", Name: "m-judge", PromptTokens: 5, ResponseTokens: 7, InteractionType: own})
+	}
 	for _, id := range models.BuiltinAgentTypes {
 		record(agent(id, authidentity.AgentTypeToken, nil), "m-all-builtin")
 	}

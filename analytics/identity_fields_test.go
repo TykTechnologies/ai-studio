@@ -281,6 +281,7 @@ func TestIdentityUsageLeavesOutJudgeCalls(t *testing.T) {
 	add(models.ProxyInteraction, 7, 5, 20000)
 	require.NoError(t, db.Model(add("", 7, 1, 10000)).Update("interaction_type", nil).Error)
 	judge := add(models.GuardrailJudgeInteraction, 0, 129, 70000)
+	add(models.ContextClassifierInteraction, 0, 129, 70000)
 
 	for groupBy, key := range map[string]string{IdentityGroupAgent: "7", IdentityGroupUser: "118", IdentityGroupAgentType: "claude_code"} {
 		got, err := GetIdentityUsage(db, day.Add(-time.Hour), day.Add(time.Hour), groupBy, IdentityUsageFilter{})

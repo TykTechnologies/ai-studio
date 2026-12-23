@@ -58,7 +58,7 @@ func dictionaryAt(t *testing.T, db *gorm.DB) *dictionary {
 	t.Helper()
 	noon := today().Add(12 * time.Hour)
 	require.NoError(t, db.Create(&models.LedgerKey{ID: 1, SecretEncrypted: "x", CreatedAt: noon}).Error)
-	_, _, err := Save(db, true, 3, nil)
+	_, _, err := Save(db, true, 3, Optional{})
 	require.NoError(t, err)
 	if !isSQLite(db) {
 		for _, table := range rawTables {
@@ -234,7 +234,7 @@ func TestDictionary_Bounds_Postgres(t *testing.T) {
 		check(3)
 
 		// Off: nothing gets in, and what is old still goes.
-		_, _, err := Save(db, false, 3, nil)
+		_, _, err := Save(db, false, 3, Optional{})
 		require.NoError(t, err)
 		for i := range sharedSessions {
 			store(t, db, session(fmt.Sprint("s", i), d.now().Add(-time.Hour), static(maxDictionary+3)))
