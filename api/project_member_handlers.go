@@ -434,7 +434,7 @@ func (a *API) removeProjectAgentMember(c *gin.Context) {
 	if !ok {
 		return
 	}
-	// Removing an agent awaiting approval rejects its token client, as the
+	// Removing an agent awaiting approval rejects its identity, as the
 	// approvals list does: the App is revoked, its binding kept rejected,
 	// its awaiting-approval flag cleared and the edges told. That needs
 	// what rejecting a token client needs (delete on apps in the project's
@@ -444,7 +444,7 @@ func (a *API) removeProjectAgentMember(c *gin.Context) {
 	} else if pending {
 		if !a.holdsIn(c, p.WorkspaceID, authz.Delete("apps")) {
 			if !c.IsAborted() {
-				projectRoleLimit(c, "this agent was auto-provisioned for a token client and awaits approval: rejecting it needs the delete permission on apps, as rejecting a token client does; a project role is not enough")
+				projectRoleLimit(c, "this agent awaits approval: rejecting it needs the delete permission on apps; a project role is not enough")
 			}
 			return
 		}
@@ -785,8 +785,8 @@ func (a *API) registerProjectMemberRoutes(ws *permRouter) {
 	coordinator.DELETE("/projects/:id/members/agents/:app_id", authz.Write("projects"), a.removeProjectAgentMember)
 }
 
-// approvePendingAgentByPatch handles a PATCH that sets an auto-provisioned
-// agent awaiting approval (znqr.15) active: that approves its token client,
+// approvePendingAgentByPatch handles a PATCH that sets an agent awaiting
+// approval (znqr.15, .275) active: that approves its identity,
 // so it needs what approving a token binding needs (publish on apps in the
 // project's Workspace); a project role is not enough. An approval comes
 // alone (no allocation in the same PATCH), and answers the request itself.
@@ -808,7 +808,7 @@ func (a *API) approvePendingAgentByPatch(c *gin.Context, am projects.AgentMember
 	}
 	if !a.holdsIn(c, p.WorkspaceID, authz.Publish("apps")) {
 		if !c.IsAborted() {
-			projectRoleLimit(c, "this agent was auto-provisioned for a token client and awaits approval: approving it needs the publish permission on apps, as approving a token client does; a project role is not enough")
+			projectRoleLimit(c, "this agent awaits approval: approving it needs the publish permission on apps; a project role is not enough")
 		}
 		return false
 	}

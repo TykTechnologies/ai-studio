@@ -38,17 +38,20 @@ import {
   WorkspaceFilter,
 } from "../components/workspaces/workspaceFields";
 
-// Badges of an App's token client (TAS-51): awaiting approval, and created
-// by auto-provisioning.
-const TokenClientBadges = ({ client }) =>
-  client ? (
+// Badges of an App's identity approval (TAS-51): awaiting it, for its token
+// client or as an agent registered in the portal without one
+// (awaiting_portal_approval), and created by auto-provisioning.
+const ApprovalBadges = ({ attributes }) => {
+  const client = attributes.token_client;
+  return (
     <>
-      {client.approval_status === "pending" && (
+      {(client?.approval_status === "pending" || attributes.awaiting_portal_approval) && (
         <Chip label="Pending approval" color="warning" size="small" variant="outlined" sx={{ ml: 1 }} />
       )}
-      {client.auto_provisioned && <Chip label="Auto-provisioned" size="small" variant="outlined" sx={{ ml: 1 }} />}
+      {client?.auto_provisioned && <Chip label="Auto-provisioned" size="small" variant="outlined" sx={{ ml: 1 }} />}
     </>
-  ) : null;
+  );
+};
 
 // An App's budget as the list and the approval dialog show it: "$25.00 /
 // week", or "No limit" for null (0 is a budget of zero: requests are
@@ -270,7 +273,7 @@ const AppList = () => {
         <>
           {app.attributes.name}
           <ManagedBadge managedBy={managedByOf(app)} />
-          <TokenClientBadges client={app.attributes.token_client} />
+          <ApprovalBadges attributes={app.attributes} />
         </>
       ),
     },

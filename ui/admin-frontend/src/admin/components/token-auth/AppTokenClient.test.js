@@ -179,3 +179,41 @@ it("offers Approve only with canApprove and Reject only with canReject", async (
   expect(within(banner).getByRole("button", { name: "Approve" })).toBeInTheDocument();
   expect(within(banner).queryByRole("button", { name: "Reject" })).not.toBeInTheDocument();
 });
+
+it("approves an agent registered in the portal without a client", async () => {
+  binding = null;
+  const { onApproved } = renderPanel({ awaitingPortalApproval: true });
+  const banner = await screen.findByTestId("token-client-pending");
+  expect(banner).toHaveTextContent(/registered in the portal with a SPIFFE ID or a generated key/);
+  expect(within(banner).queryByText("Templates:")).not.toBeInTheDocument();
+  expect(within(banner).getByRole("link", { name: "See the agent's identity" })).toHaveAttribute("href", "/admin/agent-identities/7");
+  fireEvent.click(within(banner).getByRole("button", { name: "Approve" }));
+  await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith("/apps/7/token-binding/approve"));
+  await waitFor(() => expect(onApproved).toHaveBeenCalled());
+});
+
+it("says a project's agent is revoked, not deleted, when it is rejected", async () => {
+  binding = null;
+  const { onRejected } = renderPanel({ awaitingPortalApproval: true, projectAgent: true });
+  const banner = await screen.findByTestId("token-client-pending");
+  fireEvent.click(within(banner).getByRole("button", { name: "Reject" }));
+  expect(await screen.findByText(/revokes the App for good/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Reject and revoke" }));
+  await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith("/apps/7/token-binding/reject"));
+  await waitFor(() => expect(onRejected).toHaveBeenCalled());
+});
+
+it("does not call a client registered in the portal auto-provisioned", async () => {
+  binding = { ...stored, approval_status: "pending" };
+  renderPanel();
+  const banner = await screen.findByTestId("token-client-pending");
+  expect(banner).toHaveTextContent(/registered in the portal for client/);
+  expect(within(banner).queryByText("Permissions:")).not.toBeInTheDocument();
+});
+
+it("shows no banner for an App that awaits nothing", async () => {
+  binding = null;
+  renderPanel();
+  await waitFor(() => expect(apiClient.get).toHaveBeenCalledWith("/apps/7/token-binding"));
+  expect(screen.queryByTestId("token-client-pending")).not.toBeInTheDocument();
+});

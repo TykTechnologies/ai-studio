@@ -46,8 +46,8 @@ const emptyAgent = { name: '', agent_type: '', min_assurance: '', allocation: nu
  * each with the project's assets and an allocation under its budget.
  * Administrators, Leads and Coordinators add, suspend, reactivate and
  * remove them; allocations are for administrators and Leads only. A
- * pending agent (auto-provisioned, awaiting approval) is approved from the
- * token binding approvals; removing it rejects it. The agent's key is not
+ * pending agent (auto-provisioned or registered in the portal, awaiting
+ * approval) is approved from the token binding approvals; removing it rejects it. The agent's key is not
  * shown here: agents authenticate through their identity bindings. The
  * server checks every change. In the Community Edition (402) the section
  * is not shown.
@@ -266,7 +266,7 @@ const ProjectAgentMembersSection = ({ projectId, canManage = false, canAllocate 
           confirm?.kind === 'suspend'
             ? `Suspend ${confirm ? name(confirm.agent) : ''}? Calls as the agent are refused until it is reactivated.`
             : confirm?.agent?.status === 'pending'
-            ? `Reject ${confirm ? name(confirm.agent) : ''}? Its App is revoked and its client is refused from now on.`
+            ? `Reject ${confirm ? name(confirm.agent) : ''}? Its App is revoked and its key or client is refused from now on.`
             : `Remove ${confirm ? name(confirm.agent) : ''} from the project? Its agent App is revoked for good; its history stays.`
         }
         buttonLabel={confirm?.kind === 'suspend' ? 'Suspend' : confirm?.agent?.status === 'pending' ? 'Reject' : 'Remove'}
