@@ -42,12 +42,12 @@ The Microgateway checks the certificate on every request, not once per connectio
 |---|---|
 | An App key, and the endpoint accepts App keys | The App key, at assurance `key`. An endpoint that requires `attested` refuses the request. |
 | An App key, and the endpoint does not accept App keys | The certificate |
-| A user's token | Both. See below. |
+| A user's token | Both: the Agent acts for the user. See below. |
+| A token without a user, such as one from the client credentials grant | Both must name the same Agent: the token's client must be bound to the Agent of the certificate. The request then runs as that Agent, at assurance `attested`. Otherwise it is refused. |
 
-**With a user's token**, the Agent of the certificate acts for that user, at assurance `attested`. The request may use only what [both the user and the Agent may use](./agent-identity.md#what-an-agent-may-reach-for-a-user). It is refused when:
+**With a user's token**, the Agent of the certificate acts for that user, at assurance `attested`. The request may use only what [both the user and the Agent may use](./agent-identity.md#what-an-agent-may-reach-for-a-user). It is refused when the token belongs to another Agent, or names an actor that is not this Agent.
 
-- the certificate has a SPIFFE ID and fails its check. The token alone is not enough then;
-- the token belongs to another Agent, or names an actor that is not this Agent.
+**With any token**, a certificate that has a SPIFFE ID and fails its check refuses the request. The token alone is not enough then.
 
 An endpoint that names its accepted issuers accepts no SVID. There the token decides alone, and the certificate is not looked at.
 
