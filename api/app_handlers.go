@@ -270,6 +270,8 @@ func (a *API) createAppCore(c *gin.Context, input *AppInput, ref models.External
 		return nil, false
 	}
 
+	a.service.AuditSubjectAssertion(c.Request.Context(), nil, app, currentUserID(c))
+
 	// The column defaults to true on insert; write the value decided above.
 	if !wantActive {
 		if app, err = a.service.SetAppActive(app.ID, false, currentUserID(c)); err != nil {
@@ -635,6 +637,7 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 		app.WorkspaceID = *moveTo
 	}
 	updated = true
+	a.service.AuditSubjectAssertion(c.Request.Context(), stored, app, currentUserID(c))
 
 	if input.Data.Attributes.IsActive != nil && app.IsActive != *input.Data.Attributes.IsActive {
 		reset := app.GuardrailCapabilityReset
@@ -837,6 +840,8 @@ func serializeApp(app *models.App) AppResponse {
 	resp.Attributes.AgentType = app.AgentType
 	resp.Attributes.AgentStatus = app.AgentStatus
 	resp.Attributes.MinAssurance = app.MinAssurance
+	resp.Attributes.MayAssertSubject = app.MayAssertSubject
+	resp.Attributes.AssertSubjectPattern = app.AssertSubjectPattern
 	resp.Attributes.IsActive = app.IsActive
 	resp.Attributes.IsOrphaned = app.IsOrphaned
 	resp.Attributes.Metadata = app.Metadata

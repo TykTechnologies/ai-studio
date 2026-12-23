@@ -72,7 +72,8 @@ type Context struct {
 	TraceContext map[string]string
 
 	// Identity is the request's identity context (identity contract
-	// section 3) in the PostAuth and response hooks: who the request is for
+	// section 3) in the PostAuth and response hooks, and on the Microgateway
+	// in custom endpoints with require_auth: who the request is for
 	// (Subject), the acting agent (Actor, else Client), how each was
 	// established (Verification) and the request's Assurance. Only
 	// verified values are policy inputs. Nil before authentication and

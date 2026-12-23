@@ -428,6 +428,8 @@ TABLE apps
   column `agent_type` text NOT NULL DEFAULT ""
   column `agent_status` text NOT NULL DEFAULT ""
   column `min_assurance` text NOT NULL DEFAULT ""
+  column `may_assert_subject` numeric NOT NULL DEFAULT false
+  column `assert_subject_pattern` text NOT NULL DEFAULT ""
   column `metadata` text
   column `namespace` text DEFAULT ""
   column `tracing` json

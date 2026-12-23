@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -20,6 +21,10 @@ type AgentSpec struct {
 	// MinAssurance is the least identity assurance a call as the agent
 	// must carry ("" = none).
 	MinAssurance *string
+	// MayAssertSubject and AssertSubjectPattern are models.App's: a full
+	// administrator's to set, which the caller checks.
+	MayAssertSubject     *bool
+	AssertSubjectPattern *string
 	// OwnedByProject makes the agent's project (WithAppProject) its owner
 	// instead of its user. Create only.
 	OwnedByProject bool
@@ -54,6 +59,9 @@ func applyNewAgent(app *models.App, o appOptions) error {
 	if o.agent.MinAssurance != nil {
 		app.MinAssurance = *o.agent.MinAssurance
 	}
+	if err := applySubjectAssertion(app, o.agent); err != nil {
+		return err
+	}
 	if o.agent.OwnedByProject {
 		app.OwnerType = models.AppOwnerProject
 	}
@@ -79,6 +87,20 @@ func applyAgentUpdate(app *models.App, o appOptions) error {
 			return err
 		}
 		app.MinAssurance = *o.agent.MinAssurance
+	}
+	return applySubjectAssertion(app, o.agent)
+}
+
+// applySubjectAssertion sets which subjects the agent may assert (R9).
+func applySubjectAssertion(app *models.App, spec *AgentSpec) error {
+	if spec.MayAssertSubject != nil {
+		app.MayAssertSubject = *spec.MayAssertSubject
+	}
+	if spec.AssertSubjectPattern != nil {
+		if err := models.ValidateSubjectPattern(*spec.AssertSubjectPattern); err != nil {
+			return err
+		}
+		app.AssertSubjectPattern, _ = authidentity.NormalizeSubjectPattern(*spec.AssertSubjectPattern)
 	}
 	return nil
 }

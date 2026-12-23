@@ -655,6 +655,8 @@ definitions:
                   and refused while a Microgateway that would receive the App
                   cannot enforce it.
                 type: string
+              assert_subject_pattern:
+                type: string
               budget_period:
                 description: '"monthly", "weekly", "daily" or "" (unset: the team''s
                   period, else monthly); omitted keeps the stored value'
@@ -684,6 +686,14 @@ definitions:
                 items:
                   type: integer
                 type: array
+              may_assert_subject:
+                description: |-
+                  MayAssertSubject lets an agent App name the subject it acts
+                  for in the X-Tyk-User-Id header, recorded as asserted.
+                  AssertSubjectPattern says which: comma-separated exact values
+                  and *@domain entries; "" allows any value. Only a full
+                  administrator can change them.
+                type: boolean
               mcp_server_ids:
                 description: |-
                   MCPServerIDs binds Tyk-managed MCP servers (Enterprise). Omitted
@@ -881,6 +891,8 @@ definitions:
             type: string
           agent_type:
             type: string
+          assert_subject_pattern:
+            type: string
           budget_code:
             type: string
           budget_period:
@@ -932,6 +944,11 @@ definitions:
           managed_by:
             type: string
           managed_by_project:
+            type: boolean
+          may_assert_subject:
+            description: |-
+              MayAssertSubject and AssertSubjectPattern ("" is any value) are
+              which subjects an agent App may name in X-Tyk-User-Id.
             type: boolean
           mcp_server_ids:
             description: Tyk-managed MCP servers bound to the app (Enterprise).

@@ -32,6 +32,16 @@ const (
 	// MaxKeys bounds the agent, resource and code combinations a Reporter
 	// follows at once.
 	MaxKeys = 1024
+	// maxHintKeys is MaxKeys for ignored hints, which stay for an hour and
+	// come with ordinary traffic.
+	maxHintKeys = 8192
+	// HintsPerInterval bounds the ignored hints an EdgeReporter passes on in
+	// an Interval; the others wait for a later one. Every App that sends a
+	// hint has its first one to report after a start.
+	HintsPerInterval = 512
+	// evictEvery is how often a full Reporter looks for room, at most: it
+	// runs on the request's path, and logs when there is none.
+	evictEvery = time.Second
 	// maxSends bounds the reports a Reporter is delivering at once.
 	maxSends = 4
 )
@@ -62,12 +72,19 @@ type Denial struct {
 	// Suppressed counts the like refusals since the last report delivered
 	// that were not reported themselves, or whose report was not delivered.
 	Suppressed int `json:"suppressed,omitempty"`
+	// Ignored: the request was served, without the on-behalf-of hint it
+	// was not permitted (ErrOnBehalfOfNotPermitted only).
+	Ignored bool `json:"ignored,omitempty"`
 }
 
-// Audited reports whether refusals with code are recorded: assurance and
-// delegation depth only.
+// Audited reports whether refusals with code are recorded: assurance,
+// delegation depth and on-behalf-of hints only.
 func Audited(code string) bool {
-	return code == authidentity.ErrInsufficientIdentityAssurance || code == authidentity.ErrDelegationDepthExceeded
+	switch code {
+	case authidentity.ErrInsufficientIdentityAssurance, authidentity.ErrDelegationDepthExceeded, authidentity.ErrOnBehalfOfNotPermitted:
+		return true
+	}
+	return false
 }
 
 // New is the denial for refusal e of the request of ctx, whose caller is c
@@ -99,6 +116,7 @@ type denialKey struct {
 	code         string
 	resourceType string
 	resourceID   uint
+	ignored      bool
 }
 
 // key is what the rate limit counts by: the agent (or the App, when it is
@@ -108,7 +126,7 @@ func (d *Denial) key() denialKey {
 	if caller == 0 {
 		caller = d.AppID
 	}
-	return denialKey{caller: caller, code: d.Code, resourceType: d.ResourceType, resourceID: d.ResourceID}
+	return denialKey{caller: caller, code: d.Code, resourceType: d.ResourceType, resourceID: d.ResourceID, ignored: d.Ignored}
 }
 
 // window is what is known of like denials: when one was last passed on, and
@@ -134,9 +152,16 @@ type Reporter struct {
 	send  func(Denial) error
 	now   func() time.Time
 	slots chan struct{}
+	max   int // combinations followed at once
+	burst int // passed on in an Interval at most; 0 is no limit
 
 	mu   sync.Mutex
 	seen map[denialKey]*window
+	// scanned is when evict last ran.
+	scanned time.Time
+	// burstFrom is when the Interval began in which passed were passed on.
+	burstFrom time.Time
+	passed    int
 	// closed: Close has run, and what comes after is dropped.
 	closed bool
 
@@ -148,7 +173,7 @@ type Reporter struct {
 // again, but counts in the next like report, which may follow after
 // retryAfter.
 func NewReporter(every time.Duration, send func(Denial) error) *Reporter {
-	return &Reporter{every: every, send: send, now: time.Now, slots: make(chan struct{}, maxSends), seen: map[denialKey]*window{}}
+	return &Reporter{every: every, send: send, now: time.Now, slots: make(chan struct{}, maxSends), max: MaxKeys, seen: map[denialKey]*window{}}
 }
 
 // Dropped is how many denials were lost: no report delivered or still to
@@ -247,14 +272,25 @@ func (r *Reporter) admit(d *Denial) (time.Time, bool) {
 	}
 	w := r.seen[key]
 	if w == nil {
-		if len(r.seen) >= MaxKeys && !r.evict(now) {
-			r.drop(*d, "too many different denials")
+		if len(r.seen) >= r.max {
+			if now.Sub(r.scanned) < evictEvery {
+				r.dropped.Add(int64(addCounts(d.Suppressed, 1)))
+				return now, false
+			}
+			r.scanned = now
+			if !r.evict(now) {
+				r.drop(*d, "too many different denials")
+				return now, false
+			}
+		}
+		if !r.inBurst(now) {
+			r.dropped.Add(int64(addCounts(d.Suppressed, 1)))
 			return now, false
 		}
 		r.seen[key] = &window{reported: now}
 		return now, true
 	}
-	if now.Sub(w.reported) < r.every {
+	if now.Sub(w.reported) < r.every || !r.inBurst(now) {
 		// A denial from an edge stands for those the edge held back.
 		w.suppressed = addCounts(w.suppressed, addCounts(d.Suppressed, 1))
 		return now, false
@@ -262,6 +298,22 @@ func (r *Reporter) admit(d *Denial) (time.Time, bool) {
 	d.Suppressed = addCounts(d.Suppressed, w.suppressed)
 	*w = window{reported: now}
 	return now, true
+}
+
+// inBurst counts a denial about to be passed on, and reports whether burst
+// has room for it.
+func (r *Reporter) inBurst(now time.Time) bool {
+	if r.burst == 0 {
+		return true
+	}
+	if now.Sub(r.burstFrom) >= Interval {
+		r.burstFrom, r.passed = now, 0
+	}
+	if r.passed >= r.burst {
+		return false
+	}
+	r.passed++
+	return true
 }
 
 // evict forgets the combinations whose interval is over, and reports
@@ -282,4 +334,40 @@ func (r *Reporter) drop(d Denial, why string) {
 	n := r.dropped.Add(int64(addCounts(d.Suppressed, 1)))
 	log.Warn().Str("code", d.Code).Uint("app_id", d.AppID).Str("reason", why).Int64("dropped", n).
 		Msg("Identity refusal not recorded in the audit trail")
+}
+
+// HintInterval is how often one caller's ignored on-behalf-of hints on one
+// resource are reported, at most.
+const HintInterval = time.Hour
+
+// EdgeReporter passes on one Microgateway's denials: a refusal at most every
+// Interval, an ignored on-behalf-of hint every HintInterval. Ignored hints
+// come with ordinary traffic, so they have a limit, room and deliveries of
+// their own: many of them never cost a refusal its record.
+type EdgeReporter struct{ refused, ignored *Reporter }
+
+// NewEdgeReporter reports to send (NewReporter). early shortens both
+// intervals: the control plane's are a little under the edge's, so that
+// reports sent on time are not held back by network jitter.
+func NewEdgeReporter(early time.Duration, send func(Denial) error) *EdgeReporter {
+	r := &EdgeReporter{refused: NewReporter(Interval-early, send), ignored: NewReporter(HintInterval-early, send)}
+	r.ignored.max, r.ignored.burst = maxHintKeys, HintsPerInterval
+	return r
+}
+
+// Report is Reporter.Report.
+func (r *EdgeReporter) Report(d Denial) {
+	if d.Ignored {
+		r.ignored.Report(d)
+		return
+	}
+	r.refused.Report(d)
+}
+
+// Close is Reporter.Close.
+func (r *EdgeReporter) Close() {
+	var wg sync.WaitGroup
+	wg.Go(r.ignored.Close)
+	wg.Go(r.refused.Close)
+	wg.Wait()
 }

@@ -60,12 +60,18 @@ func (h *endUserHasher) hash(input string) string {
 
 // vendorEndUserInput is what the value is made from: the subject
 // ("iss|id"), else the actor ("iss|id"), else the OAuth client ("|id");
-// empty when the request has none of them (a shared App secret).
+// empty when the request has none of them (a shared App secret). A subject
+// from an on-behalf-of hint counts only when the Agent may assert it: the
+// value is not the caller's to choose.
 func vendorEndUserInput(id *authidentity.Identity) string {
 	if id == nil {
 		return ""
 	}
-	for _, p := range []*authidentity.Principal{id.Subject, id.Actor} {
+	subject := id.Subject
+	if id.SubjectFromHint && !id.SubjectAsserted() {
+		subject = nil
+	}
+	for _, p := range []*authidentity.Principal{subject, id.Actor} {
 		if p != nil && p.ID != "" {
 			return p.Issuer + "|" + p.ID
 		}

@@ -562,3 +562,38 @@ func TestApplyAgents_UsedWhenNotStored(t *testing.T) {
 	require.Error(t, store.ApplyAgentLists(agentsList(agentCfg(10, models.AgentStatusSuspended, ""))))
 	assert.NotNil(t, suspendedAgentApp(10))
 }
+
+// Which subjects an agent may assert comes with every way its entry reaches
+// the edge. In particular an App sent while an old list is held takes the
+// permission away again.
+func TestAgentSubjectAssertionFollowsTheNewestEntry(t *testing.T) {
+	resetAgents(t)
+	entry := func(may bool, pattern string) *pb.AgentAppConfig {
+		c := agentCfg(10, models.AgentStatusActive, "", "ten")
+		c.MayAssertSubject, c.AssertSubjectPattern = may, pattern
+		return c
+	}
+	check := func(when string, may bool, pattern string) {
+		t.Helper()
+		a := InstalledAgents().Agent(10)
+		require.NotNil(t, a, when)
+		assert.Equal(t, may, a.MayAssertSubject, when)
+		assert.Equal(t, pattern, a.SubjectPattern, when)
+	}
+	installAgentApps([]*pb.AgentAppConfig{entry(true, "*@snapshot.example")}, nextHubTime(), time.Time{})
+	check("snapshot", true, "*@snapshot.example")
+
+	db := setupEdgeSyncTestDB(t)
+	store := restartEdge(t, db)
+	apply := func(msg *pb.TokenBindingTable) {
+		t.Helper()
+		msg.Full, msg.AgentStatusSet, msg.ReadAt = true, true, timestamppb.New(nextHubTime())
+		require.NoError(t, store.ApplyAgentLists(msg))
+	}
+	apply(&pb.TokenBindingTable{Agents: []*pb.AgentAppConfig{entry(true, "*@list.example")}, AgentsSet: true})
+	check("list", true, "*@list.example")
+	apply(&pb.TokenBindingTable{}) // the list is not sent any more: it is held
+	check("held list", true, "*@list.example")
+	noteSentAgents(&pb.AppConfig{Id: 10, Agent: entry(false, "")})
+	check("App sent since", false, "")
+}

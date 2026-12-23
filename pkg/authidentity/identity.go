@@ -37,6 +37,15 @@ type Identity struct {
 	// agent App's min_assurance); empty is none. Enforced with the
 	// resource's requirements; not part of the contract's JSON shape.
 	AgentMinAssurance Assurance
+	// AgentMayAssertSubject: the resolved Agent may name the subject it
+	// acts for (R9), one that AgentSubjectPattern permits (empty: any).
+	// Not part of the contract's JSON shape.
+	AgentMayAssertSubject bool
+	AgentSubjectPattern   string
+	// SubjectFromHint: the subject is the request's on-behalf-of hint,
+	// asserted or declared. The loopback hands it to the inner hop with
+	// the context. Not part of the contract's JSON shape.
+	SubjectFromHint bool
 	// Claims are the auth plugin's claims (or native token auth's), for
 	// post-auth plugins and audit. ClaimActor among them is also the actor.
 	Claims map[string]string
@@ -56,6 +65,16 @@ func (id *Identity) OnBehalfOf() string {
 		return ""
 	}
 	return id.Subject.ID
+}
+
+// VouchedSubject is OnBehalfOf without a subject the caller named itself in
+// an on-behalf-of hint, permitted or not: for what takes the subject as who
+// the request belongs to.
+func (id *Identity) VouchedSubject() string {
+	if id == nil || id.SubjectFromHint {
+		return ""
+	}
+	return id.OnBehalfOf()
 }
 
 // ActingAgent is the agent acting for the subject, as recorded in analytics

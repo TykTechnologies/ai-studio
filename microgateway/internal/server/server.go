@@ -12,6 +12,7 @@ import (
 	aiconfig "github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/pkg/aigateway"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/otelsetup"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tracing"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
@@ -259,6 +260,7 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 	// Register authentication hooks for executing pre-auth, auth, and post-auth plugins
 	log.Debug().Msg("Setting up authentication hooks for plugin execution")
 	authHooks := api.CreateAuthHooks(serviceContainer, pluginManager)
+	authHooks.OnBehalfOfHint = authidentity.HintMode(cfg.Gateway.OnBehalfOfHint)
 	gateway.SetAuthHooks(authHooks)
 	log.Debug().Msg("Authentication hooks registered with AI Gateway")
 
@@ -365,6 +367,7 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 		Overload:                    overloadManager,
 		PluginAuth:                  authHooks.CustomAuth,
 		TokenAuth:                   authHooks.TokenAuth,
+		OnBehalfOfHint:              authHooks.OnBehalfOfHint,
 		AppProjects:                 appProjectsOf(gatewayServiceAdapter),
 	}
 

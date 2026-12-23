@@ -120,7 +120,7 @@ func (a *App) normalizeKind() error {
 		return fmt.Errorf("%w: owner %q: use %s or %s", ErrInvalidAppKind, a.OwnerType, AppOwnerUser, AppOwnerProject)
 	}
 	if !a.IsAgent() {
-		if a.AgentType != "" || a.AgentStatus != "" || a.MinAssurance != "" {
+		if a.AgentType != "" || a.AgentStatus != "" || a.MinAssurance != "" || a.MayAssertSubject || a.AssertSubjectPattern != "" {
 			return fmt.Errorf("%w: agent fields are only for %s Apps", ErrInvalidAppKind, AppKindAgent)
 		}
 		return nil
@@ -129,6 +129,9 @@ func (a *App) normalizeKind() error {
 		a.AgentStatus = AgentStatusActive
 	}
 	if err := ValidateMinAssurance(a.MinAssurance); err != nil {
+		return err
+	}
+	if err := ValidateSubjectPattern(a.AssertSubjectPattern); err != nil {
 		return err
 	}
 	return ValidateAgentStatus(a.AgentStatus)
@@ -142,6 +145,15 @@ func ValidateMinAssurance(s string) error {
 		return nil
 	}
 	return fmt.Errorf("%w: min_assurance %q: use key, jwt, delegated or attested", ErrInvalidAppKind, s)
+}
+
+// ValidateSubjectPattern checks the pattern of the subjects an agent may
+// assert.
+func ValidateSubjectPattern(s string) error {
+	if _, err := authidentity.NormalizeSubjectPattern(s); err != nil {
+		return fmt.Errorf("%w: assert_subject_pattern: %v", ErrInvalidAppKind, err)
+	}
+	return nil
 }
 
 // ValidateAgentStatus checks an agent status value.

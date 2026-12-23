@@ -10,16 +10,15 @@ import (
 )
 
 // deriveRequest is the core derivation of a request vector: a key bound to
-// an Agent (R7), and an X-Tyk-User-Id hint the vector says the Agent may
-// assert (R9). Whether the Agent may assert it is decided by the hint rules
-// (midsommar-clean-znqr.24); here the vector says so.
+// an Agent (R7), and an X-Tyk-User-Id hint that the pattern of the Agent's
+// may_assert_subject permits (R9).
 func deriveRequest(v Vector) (*authidentity.IdentityContext, error) {
 	r := v.Request
 	c := &authidentity.IdentityContext{CredentialType: authidentity.CredentialType(r.CredentialType), AgentID: r.AgentID}
 	if r.AgentID != "" {
 		c.Actor = &authidentity.Principal{ID: r.AgentID, Verification: authidentity.VerificationVerified}
 	}
-	if hint := r.Headers["X-Tyk-User-Id"]; hint != "" && r.MayAssertSubject != "" {
+	if hint := r.Headers["X-Tyk-User-Id"]; r.MayAssertSubject != "" && authidentity.SubjectPatternPermits(r.MayAssertSubject, hint) {
 		c.AssertSubject(hint)
 	}
 	return c, nil

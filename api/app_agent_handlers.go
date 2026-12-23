@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
@@ -33,25 +34,33 @@ func appAgentOption(c *gin.Context, in *AppInput, stored *models.App) (services.
 		if at.OwnerType != nil && *at.OwnerType != stored.OwnerType {
 			return bad("owner_type is set when the App is created and cannot change")
 		}
-		if at.AgentType == nil && at.MinAssurance == nil {
+		if at.AgentType == nil && at.MinAssurance == nil && at.MayAssertSubject == nil && at.AssertSubjectPattern == nil {
 			return nil, true
 		}
 		if !stored.IsAgent() {
-			return bad("agent_type and min_assurance are only for agent Apps")
+			return bad("agent_type, min_assurance, may_assert_subject and assert_subject_pattern are only for agent Apps")
 		}
-		return services.WithAgent(services.AgentSpec{AgentType: at.AgentType, MinAssurance: at.MinAssurance}), true
+		if !subjectAssertionAllowed(c, in, stored) {
+			return nil, false
+		}
+		return services.WithAgent(services.AgentSpec{AgentType: at.AgentType, MinAssurance: at.MinAssurance,
+			MayAssertSubject: at.MayAssertSubject, AssertSubjectPattern: at.AssertSubjectPattern}), true
 	}
 	switch kind {
 	case "", models.AppKindApp:
-		if at.AgentType != nil || at.MinAssurance != nil || (at.OwnerType != nil && *at.OwnerType != models.AppOwnerUser) {
-			return bad("agent_type, min_assurance and a project owner are only for agent Apps (kind agent)")
+		if at.AgentType != nil || at.MinAssurance != nil || at.MayAssertSubject != nil || at.AssertSubjectPattern != nil || (at.OwnerType != nil && *at.OwnerType != models.AppOwnerUser) {
+			return bad("agent_type, min_assurance, may_assert_subject, assert_subject_pattern and a project owner are only for agent Apps (kind agent)")
 		}
 		return nil, true
 	case models.AppKindAgent:
 	default:
 		return bad("kind must be app or agent")
 	}
-	spec := services.AgentSpec{AgentType: at.AgentType, MinAssurance: at.MinAssurance}
+	if !subjectAssertionAllowed(c, in, &models.App{}) {
+		return nil, false
+	}
+	spec := services.AgentSpec{AgentType: at.AgentType, MinAssurance: at.MinAssurance,
+		MayAssertSubject: at.MayAssertSubject, AssertSubjectPattern: at.AssertSubjectPattern}
 	if at.OwnerType != nil {
 		switch *at.OwnerType {
 		case models.AppOwnerUser:
@@ -65,6 +74,21 @@ func appAgentOption(c *gin.Context, in *AppInput, stored *models.App) (services.
 		}
 	}
 	return services.WithAgent(spec), true
+}
+
+// subjectAssertionAllowed refuses (403) a change of which subjects an agent
+// may assert by anyone but a full administrator: whoever may write the App,
+// its owner included, would otherwise decide whom it can claim to act for.
+// Writing back the stored values is no change.
+func subjectAssertionAllowed(c *gin.Context, in *AppInput, stored *models.App) bool {
+	at := in.Data.Attributes
+	changed := at.MayAssertSubject != nil && *at.MayAssertSubject != stored.MayAssertSubject ||
+		at.AssertSubjectPattern != nil && *at.AssertSubjectPattern != stored.AssertSubjectPattern
+	if changed && !authz.Can(c, authz.FullAdmin) {
+		jsonError(c, http.StatusForbidden, "Forbidden", "only a full administrator may change may_assert_subject and assert_subject_pattern")
+		return false
+	}
+	return true
 }
 
 // writeAgentError answers the App kind, agent and binding errors, and

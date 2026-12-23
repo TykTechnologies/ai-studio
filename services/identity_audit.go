@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"strconv"
 	"time"
 
@@ -91,6 +92,55 @@ func (s *Service) auditAgentStatus(ctx context.Context, appID uint, previous, st
 	}
 }
 
+// AuditSubjectAssertion records a change of which subjects an agent may
+// assert (R9): before is the App as it was, nil when it was just created. The
+// record has both fields, changed or not, and says when the pattern allows
+// any value.
+func (s *Service) AuditSubjectAssertion(ctx context.Context, before, after *models.App, userID uint) {
+	a := s.Audit()
+	if a == nil || after == nil {
+		return
+	}
+	if before == nil {
+		before = &models.App{}
+	}
+	if before.MayAssertSubject == after.MayAssertSubject && before.AssertSubjectPattern == after.AssertSubjectPattern {
+		return
+	}
+	id := strconv.FormatUint(uint64(after.ID), 10)
+	now := time.Now().UTC()
+	rec := &models.AuditRecord{
+		RequestID:    audit.RequestIDFrom(ctx),
+		Timestamp:    now,
+		Action:       "Agent subject assertion changed",
+		Method:       "SYSTEM",
+		URL:          "agent://" + id + "/subject-assertion",
+		Route:        "agent/subject-assertion",
+		Status:       200,
+		ResourceType: "agent",
+		ResourceID:   id,
+		ResourceName: after.Name,
+
+		ActorVerification:   string(authidentity.VerificationNone),
+		SubjectVerification: string(authidentity.VerificationNone),
+	}
+	if rec.RequestID == "" {
+		rec.RequestID = fmt.Sprintf("agent-subject-assertion-%d-%d", after.ID, now.UnixNano())
+	}
+	diff := map[string]any{
+		"may_assert_subject":     map[string]any{"old": before.MayAssertSubject, "new": after.MayAssertSubject},
+		"assert_subject_pattern": map[string]any{"old": before.AssertSubjectPattern, "new": after.AssertSubjectPattern},
+	}
+	if after.MayAssertSubject && after.AssertSubjectPattern == "" {
+		diff["subjects_allowed"] = map[string]any{"new": "any value"}
+	}
+	setAuditUser(s.DB, rec, userID)
+	setAuditDiff(rec, diff)
+	if err := a.Record(ctx, rec); err != nil {
+		logger.Warnf("Agent App %d: audit record of its subject assertion change dropped: %v", after.ID, err)
+	}
+}
+
 // setAuditUser makes the user, who is signed in, the record's actor. One
 // that cannot be read is recorded by id alone.
 func setAuditUser(db *gorm.DB, rec *models.AuditRecord, userID uint) {
@@ -120,6 +170,7 @@ var ErrIdentityDenialRefused = errors.New("the report does not match this contro
 var identityDenialActions = map[string]string{
 	authidentity.ErrInsufficientIdentityAssurance: "Identity assurance denied",
 	authidentity.ErrDelegationDepthExceeded:       "Delegation depth denied",
+	authidentity.ErrOnBehalfOfNotPermitted:        "On-behalf-of hint rejected",
 }
 
 // identityDenialTimeout bounds recording one refusal. It is under the time
@@ -157,7 +208,7 @@ func (s *IdentityDenialRecorder) RecordIdentityDenial(ctx context.Context, d ide
 		return nil
 	}
 	action, ok := identityDenialActions[d.Code]
-	if !ok {
+	if !ok || d.Ignored && d.Code != authidentity.ErrOnBehalfOfNotPermitted {
 		return ErrIdentityDenialRefused
 	}
 	ctx, cancel := context.WithTimeout(ctx, identityDenialTimeout)
@@ -194,6 +245,10 @@ func (s *IdentityDenialRecorder) RecordIdentityDenial(ctx context.Context, d ide
 	}
 	if detail := models.BoundAuditText(d.Detail, maxDenialDetail); detail != "" {
 		rec.Error += ": " + detail
+	}
+	if d.Ignored {
+		// The request was served; what became of it is not known here.
+		rec.Action, rec.Status = "On-behalf-of hint ignored", http.StatusOK
 	}
 
 	// The resource; the caller's App when the request named none.
@@ -281,7 +336,7 @@ func BoundEdgeDenial(d *identityaudit.Denial) bool {
 	if _, ok := denialResourceTables[d.ResourceType]; !ok && d.ResourceType != "" {
 		return false
 	}
-	if !identityaudit.Audited(d.Code) || d.Suppressed < 0 {
+	if !identityaudit.Audited(d.Code) || d.Suppressed < 0 || d.Ignored && d.Code != authidentity.ErrOnBehalfOfNotPermitted {
 		return false
 	}
 	d.Suppressed = min(d.Suppressed, math.MaxInt32)

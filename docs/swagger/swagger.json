@@ -43067,6 +43067,9 @@
                                     "description": "AgentType and MinAssurance are an agent App's fields\n(omitted = unchanged on update). min_assurance is key, jwt,\ndelegated, attested or \"\" (none). Setting it is Enterprise,\nand refused while a Microgateway that would receive the App\ncannot enforce it.",
                                     "type": "string"
                                 },
+                                "assert_subject_pattern": {
+                                    "type": "string"
+                                },
                                 "budget_period": {
                                     "description": "\"monthly\", \"weekly\", \"daily\" or \"\" (unset: the team's period, else monthly); omitted keeps the stored value",
                                     "type": "string"
@@ -43096,6 +43099,10 @@
                                     "items": {
                                         "type": "integer"
                                     }
+                                },
+                                "may_assert_subject": {
+                                    "description": "MayAssertSubject lets an agent App name the subject it acts\nfor in the X-Tyk-User-Id header, recorded as asserted.\nAssertSubjectPattern says which: comma-separated exact values\nand *@domain entries; \"\" allows any value. Only a full\nadministrator can change them.",
+                                    "type": "boolean"
                                 },
                                 "mcp_server_ids": {
                                     "description": "MCPServerIDs binds Tyk-managed MCP servers (Enterprise). Omitted\nleaves the bindings unchanged on update; an empty list clears them.",
@@ -43360,6 +43367,9 @@
                         "agent_type": {
                             "type": "string"
                         },
+                        "assert_subject_pattern": {
+                            "type": "string"
+                        },
                         "budget_code": {
                             "type": "string"
                         },
@@ -43417,6 +43427,10 @@
                             "type": "string"
                         },
                         "managed_by_project": {
+                            "type": "boolean"
+                        },
+                        "may_assert_subject": {
+                            "description": "MayAssertSubject and AssertSubjectPattern (\"\" is any value) are\nwhich subjects an agent App may name in X-Tyk-User-Id.",
                             "type": "boolean"
                         },
                         "mcp_server_ids": {

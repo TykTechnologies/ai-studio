@@ -607,6 +607,7 @@ func rebuildAgentsLocked() {
 		if e := sent[id].cfg; e != nil { // only while the list is held
 			c = proto.Clone(c).(*pb.AgentAppConfig)
 			c.Status, c.MinAssurance, c.AgentType, c.Name = e.Status, e.MinAssurance, e.AgentType, e.Name
+			c.MayAssertSubject, c.AssertSubjectPattern = e.MayAssertSubject, e.AssertSubjectPattern
 		}
 		if st.suspended[id] && c.Status == models.AgentStatusActive {
 			// The suspended list is newer when it came without the agents
@@ -628,7 +629,8 @@ func rebuildAgentsLocked() {
 	// without the bindings a pushed agent has (one moved between agents).
 	add := func(c *pb.AgentAppConfig, bindings []*pb.AgentBindingConfig, mayReactivate bool) {
 		listed[c.AppId] = true
-		e := &pb.AgentAppConfig{AppId: c.AppId, AgentType: c.AgentType, Status: statusFrom(c.Status, st.suspended[c.AppId], reactivates && mayReactivate), MinAssurance: c.MinAssurance, Name: c.Name}
+		e := &pb.AgentAppConfig{AppId: c.AppId, AgentType: c.AgentType, Status: statusFrom(c.Status, st.suspended[c.AppId], reactivates && mayReactivate), MinAssurance: c.MinAssurance, Name: c.Name,
+			MayAssertSubject: c.MayAssertSubject, AssertSubjectPattern: c.AssertSubjectPattern}
 		for _, b := range bindings {
 			if b != nil && (newer || !claimed[key(b)]) {
 				e.Bindings = append(e.Bindings, b)

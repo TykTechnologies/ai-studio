@@ -682,6 +682,12 @@ message AgentAppConfig {
   string min_assurance = 4;
   repeated AgentBindingConfig bindings = 5;
   string name = 6;          // the App's name (tyk.identity.agent.name)
+  // Whether the agent may name the subject it acts for in X-Tyk-User-Id
+  // (identity contract R9), and which: comma-separated exact values and
+  // *@domain entries, "" for any. An edge released before them does not
+  // take a subject from the header.
+  bool may_assert_subject = 7;
+  string assert_subject_pattern = 8;
 }
 
 // AgentBindingConfig is one identity binding of an agent App

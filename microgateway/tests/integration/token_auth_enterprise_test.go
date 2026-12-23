@@ -119,6 +119,13 @@ type tokenAuthEdge struct {
 // changes the snapshot before it is applied.
 func setupTokenAuthEdge(t *testing.T, idp *testIDP, extend ...func(*pb.ConfigurationSnapshot)) *tokenAuthEdge {
 	t.Helper()
+	return setupTokenAuthEdgeWith(t, idp, nil, extend...)
+}
+
+// setupTokenAuthEdgeWith is setupTokenAuthEdge with the gateway's
+// configuration and services changed by prepare before it is built.
+func setupTokenAuthEdgeWith(t *testing.T, idp *testIDP, prepare func(*config.Config, *services.ServiceContainer), extend ...func(*pb.ConfigurationSnapshot)) *tokenAuthEdge {
+	t.Helper()
 	t.Setenv(netguard.EnvAllowInternal, "true") // the IdP is on 127.0.0.1
 	backend := mockllm.NewMockLLMBackend()
 	t.Cleanup(backend.Close)
@@ -186,6 +193,9 @@ func setupTokenAuthEdge(t *testing.T, idp *testIDP, extend ...func(*pb.Configura
 	})
 	require.NoError(t, store.Apply(tokenbinding.Full(table)))
 	container.TokenBindings = store
+	if prepare != nil {
+		prepare(cfg, container)
+	}
 
 	srv, err := server.New(cfg, container, "test", "test", "test")
 	require.NoError(t, err)
