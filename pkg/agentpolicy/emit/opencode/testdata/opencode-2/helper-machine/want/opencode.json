@@ -1,0 +1,59 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "identities": {
+    "tyk": {
+      "command": [
+        "tyk-ai",
+        "token",
+        "--agent",
+        "opencode",
+        "--studio",
+        "https://studio.example.com"
+      ],
+      "name": "Tyk AI Studio",
+      "type": "command"
+    }
+  },
+  "policies": [
+    {
+      "action": "provider.use",
+      "effect": "deny",
+      "resource": "*"
+    },
+    {
+      "action": "provider.use",
+      "effect": "allow",
+      "resource": "tyk"
+    },
+    {
+      "action": "provider.use",
+      "effect": "allow",
+      "resource": "tyk-anthropic"
+    }
+  ],
+  "providers": {
+    "tyk": {
+      "discovery": {
+        "format": "openai"
+      },
+      "identity": "tyk",
+      "name": "Tyk AI Studio",
+      "package": "@opencode/ai/providers/openai-compatible/responses",
+      "settings": {
+        "baseURL": "https://gw.example.com/llm/v1",
+        "transport": "http"
+      }
+    },
+    "tyk-anthropic": {
+      "discovery": {
+        "format": "openai"
+      },
+      "identity": "tyk",
+      "name": "Tyk AI Studio (Anthropic)",
+      "package": "@opencode/ai/providers/anthropic-compatible",
+      "settings": {
+        "baseURL": "https://gw.example.com/a/v1"
+      }
+    }
+  }
+}

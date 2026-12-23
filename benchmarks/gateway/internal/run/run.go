@@ -160,14 +160,15 @@ func Run(ctx context.Context, o Options) (string, error) {
 		}
 	}
 
+	var hub *hubdb.Sampler
 	if o.HubDSN != "" {
-		stopHub, err := hubdb.Start(ctx, hubdb.Config{DSN: o.HubDSN, Gauges: sc.HubGauges, Settle: hubdb.StatsSettle},
+		hub, err = hubdb.Start(ctx, hubdb.Config{DSN: o.HubDSN, Gauges: sc.HubGauges, Settle: hubdb.StatsSettle},
 			filepath.Join(dir, "hub.jsonl"), o.Log)
 		if err != nil {
 			return "", err
 		}
 		// Runs until the analytics have arrived, to see the hub catch up.
-		defer stopHub()
+		defer hub.Stop()
 	} else if len(sc.HubGauges) > 0 {
 		skipped["hub_gauges"] = "no database URL to read them from (-database-url)"
 		o.Log("skipping hub_gauges: %s", skipped["hub_gauges"])
@@ -220,6 +221,9 @@ func Run(ctx context.Context, o Options) (string, error) {
 		}
 		rec.Finished = time.Now().UTC()
 		m.Cells = append(m.Cells, rec)
+		if hub != nil {
+			hub.LoadEnded(cell.Name)
+		}
 		for _, line := range live.summary() {
 			o.Log("  %s", line)
 		}

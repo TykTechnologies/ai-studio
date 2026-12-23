@@ -1,0 +1,111 @@
+{
+  "schema_version": 1,
+  "gateway": {
+    "enforcement": "lock",
+    "base_urls": {
+      "anthropic": "https://gw.example.com/a",
+      "openai_responses": "https://gw.example.com/llm/v1"
+    }
+  },
+  "credential": {
+    "enforcement": "lock",
+    "mode": "gateway_login"
+  },
+  "models": {
+    "enforcement": "lock",
+    "allow": [
+      "gpt-6-sol",
+      "claude-opus-5-6"
+    ],
+    "default": "gpt-6-sol"
+  },
+  "mcp": {
+    "enforcement": "lock",
+    "allow": [
+      {
+        "name": "wiki"
+      },
+      {
+        "url": "https://*.example.com/mcp"
+      }
+    ],
+    "deny": [
+      {
+        "name": "bad"
+      }
+    ],
+    "required": [
+      {
+        "name": "jira",
+        "url": "https://jira.example.com/mcp"
+      },
+      {
+        "name": "files",
+        "command": [
+          "/usr/local/bin/files-mcp",
+          "--root",
+          "/srv"
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "enforcement": "lock",
+    "allow": [
+      "shell:make *"
+    ],
+    "ask": [
+      "shell:git push *"
+    ],
+    "deny": [
+      "shell:rm -rf *",
+      "read:**/.env",
+      "read:~/.ssh/**",
+      "write:/etc/**",
+      "mcp:jira/delete_*"
+    ]
+  },
+  "hooks": {
+    "enforcement": "lock",
+    "commands": [
+      {
+        "event": "pre_tool_use",
+        "command": "tyk-ai hook",
+        "timeout_seconds": 10
+      },
+      {
+        "event": "session_start",
+        "command": "tyk-ai hook"
+      }
+    ]
+  },
+  "client_version": {
+    "enforcement": "lock",
+    "min": "2.6.0"
+  },
+  "telemetry": {
+    "enforcement": "lock",
+    "enabled": true,
+    "endpoint": "https://otel.example.com",
+    "log_prompts": true
+  },
+  "sandbox": {
+    "enforcement": "lock",
+    "mode": "workspace_write",
+    "network": {
+      "allow": [
+        "github.com",
+        "*.example.com"
+      ],
+      "deny": [
+        "evil.example.com"
+      ]
+    }
+  },
+  "headers": {
+    "enforcement": "lock",
+    "hints": true,
+    "project": true,
+    "agent_type": true
+  }
+}

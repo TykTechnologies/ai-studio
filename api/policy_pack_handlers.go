@@ -406,9 +406,11 @@ func (a *API) removePolicyAssignment(c *gin.Context) {
 		respondPolicyPackError(c, services.ErrPolicyAssignmentNotFound)
 		return
 	}
-	if err := a.policyPacks().Unassign(uint(id)); err != nil {
+	removed, err := a.policyPacks().Unassign(uint(id))
+	if err != nil {
 		respondPolicyPackError(c, err)
 		return
 	}
+	reportPolicyChange(c, services.PolicyAssignmentChange{Old: removed})
 	c.Status(http.StatusNoContent)
 }
