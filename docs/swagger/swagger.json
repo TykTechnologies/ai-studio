@@ -11254,6 +11254,70 @@
                 }
             }
         },
+        "/common/projects/{id}/agent-setup": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The caller's own settings files for Claude Code and Codex, and the command that signs the agent in. They follow the policy assigned to the project; without one, they only send the agent to the project's model provider and name the project. If several providers fit, the files come once provider_id names one. An agent that cannot be set up has the reason in unavailable. The files hold no key. The setup is not enforced: show each notice to the user. Someone else's project answers 404, a suspended membership or an archived project 403. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "Set up coding agents for one of my projects",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "The model provider to use, one of providers",
+                        "name": "provider_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.AgentSetupsBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/common/projects/{id}/key": {
             "get": {
                 "security": [
@@ -41005,6 +41069,17 @@
                 }
             }
         },
+        "api.AgentSetupsBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.AgentSetup"
+                    }
+                }
+            }
+        },
         "api.AgentStatusResponse": {
             "type": "object",
             "properties": {
@@ -56687,6 +56762,64 @@
                 }
             }
         },
+        "services.AgentSetup": {
+            "type": "object",
+            "properties": {
+                "agent_type": {
+                    "type": "string"
+                },
+                "files": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.SetupFile"
+                    }
+                },
+                "key_env": {
+                    "description": "KeyEnv is the environment variable that the user sets to their own key,\n\"\" if the agent signs in instead.",
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "notice": {
+                    "description": "Notice says what the setup does not do. Always show it.",
+                    "type": "string"
+                },
+                "policy": {
+                    "description": "Policy is nil if none is assigned.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/services.SetupPolicy"
+                        }
+                    ]
+                },
+                "provider_id": {
+                    "description": "ProviderID is the one Files are for. Without it, and with several\nProviders, the user has to pick one first.",
+                    "type": "integer"
+                },
+                "providers": {
+                    "description": "Providers are those the user can choose from. It is empty if the\npolicy sets the gateway's address.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.SetupProvider"
+                    }
+                },
+                "sign_in_command": {
+                    "description": "SignInCommand signs the agent in, \"\" if the agent does that itself.",
+                    "type": "string"
+                },
+                "unavailable": {
+                    "description": "Unavailable is why there are no files, \"\" if there are.",
+                    "type": "string"
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/emit.Warning"
+                    }
+                }
+            }
+        },
         "services.AgentTool": {
             "type": "object",
             "properties": {
@@ -57191,6 +57324,49 @@
                 },
                 "version": {
                     "description": "Version is the one that is shown, \"\" for a draft, and CurrentVersion the\none it is compared with, \"\" for none.",
+                    "type": "string"
+                }
+            }
+        },
+        "services.SetupFile": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "type": "string"
+                },
+                "path": {
+                    "type": "string"
+                }
+            }
+        },
+        "services.SetupPolicy": {
+            "type": "object",
+            "properties": {
+                "locked": {
+                    "description": "Locked are the sections that users must not change.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "pack_id": {
+                    "type": "string"
+                },
+                "pack_version": {
+                    "type": "string"
+                }
+            }
+        },
+        "services.SetupProvider": {
+            "type": "object",
+            "properties": {
+                "base_url": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
                     "type": "string"
                 }
             }

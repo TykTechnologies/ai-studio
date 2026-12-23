@@ -362,6 +362,13 @@ definitions:
     - pack_id
     - pack_version
     type: object
+  api.AgentSetupsBody:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/services.AgentSetup'
+        type: array
+    type: object
   api.AgentStatusResponse:
     properties:
       data:
@@ -11800,6 +11807,51 @@ definitions:
           $ref: '#/definitions/emit.Warning'
         type: array
     type: object
+  services.AgentSetup:
+    properties:
+      agent_type:
+        type: string
+      files:
+        items:
+          $ref: '#/definitions/services.SetupFile'
+        type: array
+      key_env:
+        description: |-
+          KeyEnv is the environment variable that the user sets to their own key,
+          "" if the agent signs in instead.
+        type: string
+      name:
+        type: string
+      notice:
+        description: Notice says what the setup does not do. Always show it.
+        type: string
+      policy:
+        allOf:
+        - $ref: '#/definitions/services.SetupPolicy'
+        description: Policy is nil if none is assigned.
+      provider_id:
+        description: |-
+          ProviderID is the one Files are for. Without it, and with several
+          Providers, the user has to pick one first.
+        type: integer
+      providers:
+        description: |-
+          Providers are those the user can choose from. It is empty if the
+          policy sets the gateway's address.
+        items:
+          $ref: '#/definitions/services.SetupProvider'
+        type: array
+      sign_in_command:
+        description: SignInCommand signs the agent in, "" if the agent does that itself.
+        type: string
+      unavailable:
+        description: Unavailable is why there are no files, "" if there are.
+        type: string
+      warnings:
+        items:
+          $ref: '#/definitions/emit.Warning'
+        type: array
+    type: object
   services.AgentTool:
     properties:
       id:
@@ -12182,6 +12234,34 @@ definitions:
         description: |-
           Version is the one that is shown, "" for a draft, and CurrentVersion the
           one it is compared with, "" for none.
+        type: string
+    type: object
+  services.SetupFile:
+    properties:
+      content:
+        type: string
+      path:
+        type: string
+    type: object
+  services.SetupPolicy:
+    properties:
+      locked:
+        description: Locked are the sections that users must not change.
+        items:
+          type: string
+        type: array
+      pack_id:
+        type: string
+      pack_version:
+        type: string
+    type: object
+  services.SetupProvider:
+    properties:
+      base_url:
+        type: string
+      id:
+        type: integer
+      name:
         type: string
     type: object
   services.UpgradeDiff:
@@ -21214,6 +21294,54 @@ paths:
       security:
       - BearerAuth: []
       summary: One of my projects
+      tags:
+      - portal
+  /common/projects/{id}/agent-setup:
+    get:
+      description: 'The caller''s own settings files for Claude Code and Codex, and
+        the command that signs the agent in. They follow the policy assigned to the
+        project; without one, they only send the agent to the project''s model provider
+        and name the project. If several providers fit, the files come once provider_id
+        names one. An agent that cannot be set up has the reason in unavailable. The
+        files hold no key. The setup is not enforced: show each notice to the user.
+        Someone else''s project answers 404, a suspended membership or an archived
+        project 403. Enterprise.'
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: The model provider to use, one of providers
+        in: query
+        name: provider_id
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.AgentSetupsBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Set up coding agents for one of my projects
       tags:
       - portal
   /common/projects/{id}/key:
