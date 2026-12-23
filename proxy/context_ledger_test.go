@@ -131,6 +131,7 @@ func TestLedger_NoRow(t *testing.T) {
 		_, _ = io.WriteString(w, "data: {\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Once upon a time\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
 	}
 	session := []string{"X-Tyk-Session-Id", "mine"}
+	const bridged = `{"model":"claude-x","messages":[{"role":"user","content":"hi"}]}`
 	for name, tc := range map[string]struct {
 		serve      http.HandlerFunc
 		vendor     models.Vendor
@@ -141,11 +142,15 @@ func TestLedger_NoRow(t *testing.T) {
 		"no session":      {serveClaude("hello"), models.ANTHROPIC, "/llm/call/primary/v1/messages", ledgerBody, nil, 200},
 		"vendor error":    {serveStatus(500), models.ANTHROPIC, "/llm/call/primary/v1/messages", ledgerBody, claudeCodeHeaders, 500},
 		"estimated usage": {noUsage, models.OPENAI, "/llm/stream/primary/v1/chat/completions", failoverStreamBody, session, 200},
-		"bridge":          {serveOpenAIText("hello"), models.OPENAI, "/ai/primary/v1/chat/completions", failoverChatBody, session, 200},
+		"bridge":          {serveClaude("hello"), models.ANTHROPIC, "/ai/primary/v1/chat/completions", bridged, session, 200},
+		"bridge, stream":  {serveClaude("hello"), models.ANTHROPIC, "/ai/primary/v1/chat/completions", `{"stream":true,` + bridged[1:], session, 200},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newFailoverHarness(t, tc.serve, serveOpenAIText("never"), func(primary, _ *models.LLM) {
 				primary.Vendor, primary.Failover = tc.vendor, models.LLMFailover{}
+				if tc.vendor == models.ANTHROPIC {
+					primary.DefaultModel = "claude-x"
+				}
 			})
 			rows := ledgerRows(t, h)
 			resp, body := h.post(tc.path, tc.body, tc.headers...)
@@ -169,6 +174,29 @@ func TestLedger_JudgeHasNoRow(t *testing.T) {
 	entries := rows()
 	require.Len(t, entries, 1)
 	assert.Equal(t, string(models.ProxyInteraction), entries[0].Call.SessionID)
+}
+
+// Without the vendor's usage, or with a prompt stored at the vendor, the ledger
+// could not account for the input.
+func TestLedger_InputTheGatewayCannotSee(t *testing.T) {
+	h := ledgerHarness(t, serveClaude("hello"))
+	rows := ledgerRows(t, h)
+	answer := []byte(`{"content":[{"type":"text","text":"ok"}]}`)
+	for _, rec := range []models.LLMChatRecord{
+		{Name: "no usage"},
+		{Name: "stored prompt", PromptTokens: 1, RequestedModel: "arn:aws:bedrock:us-east-1:123456789012:prompt/ABCDEFGHIJ:1"},
+		{Name: "all cached", CacheReadPromptTokens: 1},
+		{Name: "profile", PromptTokens: 1, RequestedModel: "arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.anthropic.claude-x"},
+	} {
+		rec.SessionID, rec.InteractionType = "s", models.ProxyInteraction
+		r := httptest.NewRequest(http.MethodPost, "/llm/call/primary/v1/messages", nil)
+		recordLedgerCall(r, h.primary, &rec, 200, []byte(ledgerBody), answer)
+	}
+	var got []string
+	for _, e := range rows() {
+		got = append(got, e.Call.Model)
+	}
+	assert.Equal(t, []string{"all cached", "profile"}, got)
 }
 
 func TestLedger_RefusedResponse(t *testing.T) {

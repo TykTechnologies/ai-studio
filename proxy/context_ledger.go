@@ -25,7 +25,7 @@ import (
 func recordLedgerCall(r *http.Request, llm *models.LLM, record *models.LLMChatRecord, status int, reqBody, respBody []byte) {
 	ledger := ledgercapture.Installed()
 	if !ledger.On() || record == nil || record.SessionID == "" || record.InteractionType != models.ProxyInteraction ||
-		status < 200 || status > 299 || IsInternalHop(r) {
+		status < 200 || status > 299 {
 		return
 	}
 	if off, _ := r.Context().Value(noLedgerKey{}).(bool); off {
@@ -115,6 +115,19 @@ func readLedgerResponse(format string, body []byte) ([]contextledger.Block, erro
 	return contextledger.ReadStream(format, payloads)
 }
 
+// ledgerRequest notes on a request what its ledger rows need, before it goes to
+// the vendor: the body as received, when the filters changed it, and whether it
+// is the hop of a bridge. The hop's header is gone when the call is recorded.
+func ledgerRequest(r *http.Request, received, filtered []byte) *http.Request {
+	if !ledgercapture.Installed().On() {
+		return r
+	}
+	if IsInternalHop(r) {
+		return withoutLedger(r)
+	}
+	return KeepReceivedBody(r, received, filtered)
+}
+
 type receivedBodyKey struct{}
 
 // KeepReceivedBody keeps the body the caller sent for the context ledger, when
@@ -136,7 +149,7 @@ func ReceivedBody(r *http.Request) []byte {
 type noLedgerKey struct{}
 
 // withoutLedger keeps a call out of the context ledger: its tokens are the
-// gateway's estimate, not the vendor's.
+// gateway's estimate, not the vendor's, or its body is a translation.
 func withoutLedger(r *http.Request) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), noLedgerKey{}, true))
 }
