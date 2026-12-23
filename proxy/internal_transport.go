@@ -124,6 +124,8 @@ func (t *InternalRoutingTransport) RoundTrip(req *http.Request) (*http.Response,
 	setInternalDeadline(req)
 	setLoopbackRequestIDs(req)
 	setLoopbackStreamTiming(req)
+	ledger, ledgerDone := setLoopbackLedger(req)
+	defer ledgerDone()
 	if t.thoughtSignatures {
 		if err := withThoughtSignaturesRestored(req); err != nil {
 			return nil, err
@@ -137,6 +139,7 @@ func (t *InternalRoutingTransport) RoundTrip(req *http.Request) (*http.Response,
 			relay.clearFailure()
 		case resp.StatusCode < http.StatusMultipleChoices:
 			relay.capture(resp.Header)
+			relay.setLedgerHop(ledger)
 			relay.clearFailure()
 			relay.watchStream(resp)
 		case resp.StatusCode >= http.StatusBadRequest:
@@ -173,6 +176,25 @@ type loopbackRelay struct {
 	stream *http.Response
 	// broke: reading that response's body failed (streamBroke).
 	broke bool
+	// ledger is where that response's hop reports its tokens, nil with the
+	// context ledger off.
+	ledger *ledgerHop
+}
+
+func (l *loopbackRelay) setLedgerHop(hop *ledgerHop) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.ledger = hop
+}
+
+// ledgerHop is the ledgerHop of the latest successful loopback response.
+func (l *loopbackRelay) ledgerHop() *ledgerHop {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.ledger
 }
 
 // maxDrainOnClose bounds what a driver's early Close reads to reach the

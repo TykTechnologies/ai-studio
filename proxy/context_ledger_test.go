@@ -141,7 +141,6 @@ func TestLedger_NoRow(t *testing.T) {
 		}
 	}
 	session := []string{"X-Tyk-Session-Id", "mine"}
-	const bridged = `{"model":"claude-x","messages":[{"role":"user","content":"hi"}]}`
 	for name, tc := range map[string]struct {
 		serve      http.HandlerFunc
 		vendor     models.Vendor
@@ -157,8 +156,6 @@ func TestLedger_NoRow(t *testing.T) {
 		"huge sum":        {counts(math.MaxInt32, 5), models.ANTHROPIC, "/llm/call/primary/v1/messages", ledgerBody, claudeCodeHeaders, 200},
 		"huge output":     {counts(6, math.MaxInt32+1), models.ANTHROPIC, "/llm/call/primary/v1/messages", ledgerBody, claudeCodeHeaders, 200},
 		"negative output": {counts(6, -5), models.ANTHROPIC, "/llm/call/primary/v1/messages", ledgerBody, claudeCodeHeaders, 200},
-		"bridge":          {serveClaude("hello"), models.ANTHROPIC, "/ai/primary/v1/chat/completions", bridged, session, 200},
-		"bridge, stream":  {serveClaude("hello"), models.ANTHROPIC, "/ai/primary/v1/chat/completions", `{"stream":true,` + bridged[1:], session, 200},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newFailoverHarness(t, tc.serve, serveOpenAIText("never"), func(primary, _ *models.LLM) {
@@ -270,16 +267,20 @@ func (masker) Classify(_ context.Context, in guardrails.Input) (guardrails.Verdi
 
 var registerMask sync.Once
 
-// The rows hold what went to the vendor; the call keeps the digests of what the
-// caller sent.
-func TestLedger_FilteredRequest(t *testing.T) {
+func maskFilter() *models.Filter {
 	registerMask.Do(func() {
 		guardrails.RegisterSpec(guardrails.Spec{Name: "test_mask", DisplayName: "mask", OpenDetectors: true, Redacts: true})
 		guardrails.RegisterFactory("test_mask", func(guardrails.Config) (guardrails.Provider, error) { return masker{}, nil })
 	})
-	mask := &models.Filter{Name: "mask", Kind: models.FilterKindGuardrail, Config: models.JSONMap{
+	return &models.Filter{Name: "mask", Kind: models.FilterKindGuardrail, Config: models.JSONMap{
 		"provider": "test_mask", "detectors": []any{map[string]any{"name": "mask"}}, "on_detect": "redact",
 	}}
+}
+
+// The rows hold what went to the vendor; the call keeps the digests of what the
+// caller sent.
+func TestLedger_FilteredRequest(t *testing.T) {
+	mask := maskFilter()
 	for name, tc := range map[string]struct{ path, body string }{
 		"buffered": {"/llm/call/primary/v1/messages", ledgerBody},
 		"streamed": {"/llm/stream/primary/v1/messages", ledgerStreamBody},

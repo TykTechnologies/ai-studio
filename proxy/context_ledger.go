@@ -6,7 +6,9 @@ import (
 	"math"
 	"net/http"
 	"strings"
+	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
@@ -22,25 +24,20 @@ import (
 // caller got it. The record is not stamped yet: the session, user and turn come
 // from the request, as analytics stamps them.
 //
-// A call without a row is not covered (models/ledger.go, Coverage). That is also
-// so for a call through the /ai/, /anthropic/ and /v1 bridges: this hop sees it
-// after its translation, not in the format the caller spoke.
+// A call without a row is not covered (models/ledger.go, Coverage). The hop of a
+// bridge (/ai/, /anthropic/, /v1) has the bodies after their translation: it only
+// gives its tokens to the bridge, which records the call (context_ledger_bridge.go).
 func recordLedgerCall(r *http.Request, llm *models.LLM, record *models.LLMChatRecord, status int, reqBody, respBody []byte) {
 	ledger := ledgercapture.Installed()
 	if !ledger.On() || record == nil || record.InteractionType != models.ProxyInteraction || status < 200 || status > 299 {
 		return
 	}
-	id := authidentity.From(r.Context())
-	if id == nil || id.SessionID == "" {
-		return
-	}
-	identity := models.NewAnalyticsIdentity(&id.IdentityContext)
 	if off, _ := r.Context().Value(noLedgerKey{}).(bool); off {
 		return
 	}
 	input := record.PromptTokens + record.CacheReadPromptTokens + record.CacheWritePromptTokens
-	format := ledgerFormat(r.URL.Path)
-	if format == "" || input == 0 ||
+	hop, format := ledgerHopFrom(r.Context()), ledgerFormat(r.URL.Path)
+	if hop == nil && format == "" || input == 0 ||
 		min(record.PromptTokens, record.CacheReadPromptTokens, record.CacheWritePromptTokens, record.ResponseTokens) < 0 ||
 		max(input, record.PromptTokens, record.CacheReadPromptTokens, record.CacheWritePromptTokens, record.ResponseTokens) > math.MaxInt32 ||
 		strings.Contains(record.RequestedModel, ":prompt/") {
@@ -49,7 +46,40 @@ func recordLedgerCall(r *http.Request, llm *models.LLM, record *models.LLMChatRe
 		// a model), whose text is at the vendor.
 		return
 	}
+	calledAt := record.TimeStamp
+	if t := streamTimingFrom(r.Context()); t != nil {
+		calledAt = t.start
+	}
+	if hop != nil {
+		hop.answered(ledgerAnswer{llm.ID, *record, calledAt, ReceivedBody(r) != nil})
+		return
+	}
+	queueLedgerCall(r, format, ledgerAnswer{llm.ID, *record, calledAt, false}, reqBody, respBody)
+}
 
+// ledgerAnswer is what the ledger takes from an answered vendor call.
+type ledgerAnswer struct {
+	llmID    uint
+	record   models.LLMChatRecord
+	calledAt time.Time
+	// changed: a filter or plugin on a bridge's hop changed the translated body.
+	changed bool
+}
+
+// queueLedgerCall gives the recorder a call of a known session. r is the
+// caller's request, and the bodies are in the caller's format.
+func queueLedgerCall(r *http.Request, format string, answer ledgerAnswer, reqBody, respBody []byte) {
+	id := authidentity.From(r.Context())
+	if id == nil || id.SessionID == "" {
+		return
+	}
+	if answer.changed {
+		// What the vendor got can't be told in the caller's format, and the
+		// caller's body has what a filter may have masked.
+		metrics.RecordLedgerCall("not_covered")
+		return
+	}
+	identity, record := models.NewAnalyticsIdentity(&id.IdentityContext), &answer.record
 	var threadID, turnID string
 	if call := agentident.CallFrom(r.Context()); call != nil {
 		threadID, turnID = models.BoundTraceIdentity(call.SubagentID), models.BoundTraceIdentity(call.TurnID)
@@ -63,15 +93,11 @@ func recordLedgerCall(r *http.Request, llm *models.LLM, record *models.LLMChatRe
 		n := int64(*record.ReasoningTokens)
 		reasoning = &n
 	}
-	calledAt := record.TimeStamp
-	if t := streamTimingFrom(r.Context()); t != nil {
-		calledAt = t.start
-	}
-	ledger.Record(&ledgercapture.Call{
+	ledgercapture.Installed().Record(&ledgercapture.Call{
 		Row: models.LedgerCall{
-			CalledAt: calledAt, RequestID: requestid.FromContext(r.Context()),
+			CalledAt: answer.calledAt, RequestID: requestid.FromContext(r.Context()),
 			AppID: record.AppID, UserID: userID, SessionID: identity.SessionID, ThreadID: threadID, TurnID: turnID,
-			LLMID: llm.ID, Vendor: record.Vendor, Model: models.BoundTraceIdentity(record.Name), WireFormat: format,
+			LLMID: answer.llmID, Vendor: record.Vendor, Model: models.BoundTraceIdentity(record.Name), WireFormat: format,
 			UncachedTokens:     int64(record.PromptTokens),
 			CacheReadTokens:    int64(record.CacheReadPromptTokens),
 			CacheWriteTokens:   int64(record.CacheWritePromptTokens),
@@ -127,14 +153,14 @@ func readLedgerResponse(format string, body []byte) ([]contextledger.Block, erro
 }
 
 // ledgerRequest notes on a request what its ledger rows need, before it goes to
-// the vendor: the body as received, when the filters changed it, and whether it
-// is the hop of a bridge. The hop's header is gone when the call is recorded.
+// the vendor: the body as received, when the filters changed it, and the bridge
+// whose hop it is. The hop's headers are gone when the call is recorded.
 func ledgerRequest(r *http.Request, received, filtered []byte) *http.Request {
 	if !ledgercapture.Installed().On() {
 		return r
 	}
 	if IsInternalHop(r) {
-		return withoutLedger(r)
+		r = withLedgerHop(r)
 	}
 	return KeepReceivedBody(r, received, filtered)
 }
@@ -160,7 +186,7 @@ func ReceivedBody(r *http.Request) []byte {
 type noLedgerKey struct{}
 
 // withoutLedger keeps a call out of the context ledger: its tokens are the
-// gateway's estimate, not the vendor's, or its body is a translation.
+// gateway's estimate, not the vendor's, or its caller can't record it.
 func withoutLedger(r *http.Request) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), noLedgerKey{}, true))
 }
