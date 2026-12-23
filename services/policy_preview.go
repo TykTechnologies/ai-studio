@@ -1,0 +1,292 @@
+package services
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/claudecode"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/codex"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/opencode"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+// policyAgentTypes are the agent types that policyEmitters has settings for.
+var policyAgentTypes = []string{models.AgentTypeClaudeCode, models.AgentTypeCodex, models.AgentTypeOpenCode}
+
+var policyEmitters = func() *emit.Registry {
+	r, err := emit.NewRegistry(claudecode.Emitter{}, codex.Emitter{}, opencode.Emitter{})
+	if err != nil {
+		panic(fmt.Sprintf("agent policies: %v", err))
+	}
+	return r
+}()
+
+// policyDelivery is how agentType gets the policy that is assigned to it.
+func policyDelivery(agentType string) emit.Delivery {
+	if slices.Contains(managedAgentTypes, agentType) {
+		return emit.Served
+	}
+	return emit.Machine
+}
+
+// AgentPolicyReport is what becomes of a policy in one agent type.
+type AgentPolicyReport struct {
+	AgentType string        `json:"agent_type"`
+	Delivery  emit.Delivery `json:"delivery"`
+	// Refused is why this agent type gets no settings. If Studio serves it its
+	// settings and the reason is in the policy, not in Studio's own URL, the
+	// policy cannot be put in force for it.
+	Refused string `json:"refused,omitempty"`
+	// Warnings are the differences between the policy and what the agent does.
+	Warnings []emit.Warning `json:"warnings"`
+	// NotEnforced are those of Warnings about something that a locked section
+	// forbids and the agent can still do.
+	NotEnforced []emit.Warning `json:"not_enforced"`
+	// NeedsConfirmation: the policy is only put in force for this agent type
+	// if the admin confirms it, because of NotEnforced, or because the policy
+	// has locks and this agent type gets no settings from it.
+	NeedsConfirmation bool `json:"needs_confirmation"`
+}
+
+// PolicyConfirmationError refuses to put a policy in force until the admin
+// confirms the agent types that do not enforce all of it.
+type PolicyConfirmationError struct{ Reports []AgentPolicyReport }
+
+func (e *PolicyConfirmationError) Error() string {
+	var types []string
+	for _, r := range e.Reports {
+		types = append(types, r.AgentType)
+	}
+	return "Nothing was changed. Agents of these types can still do things that the policy forbids and locks: " +
+		strings.Join(types, ", ") + ". To use the policy for them anyway, confirm each of these agent types."
+}
+
+// reportPolicy compiles in and says what becomes of it. The result is nil if
+// it is refused. An error is not about the policy.
+func reportPolicy(in emit.Input) (AgentPolicyReport, *emit.Result) {
+	r := AgentPolicyReport{AgentType: in.AgentType, Delivery: in.Delivery, Warnings: []emit.Warning{}, NotEnforced: []emit.Warning{}}
+	locked := in.Policy.Locked()
+	res, err := policyEmitters.Compile(in)
+	if err != nil {
+		var compile *emit.CompileError
+		if errors.As(err, &compile) {
+			err = compile.Err
+		}
+		if errors.Is(err, emit.ErrNoEmitter) {
+			err = emit.ErrNoEmitter
+		}
+		r.Refused = err.Error()
+		// Where Studio serves the settings it is refused, confirmed or not.
+		r.NeedsConfirmation = len(locked) > 0 && !slices.Contains(managedAgentTypes, in.AgentType)
+		return r, nil
+	}
+	r.Warnings = res.Warnings
+	for _, w := range res.Warnings {
+		if w.Code == emit.WarnNotEnforced && slices.Contains(locked, w.Field.Section()) {
+			r.NotEnforced = append(r.NotEnforced, w)
+		}
+	}
+	r.NeedsConfirmation = len(r.NotEnforced) > 0
+	return r, res
+}
+
+// assignedAgentTypes are the agent types that assignments put a policy in
+// force for. One for a whole project stands for those with settings.
+func assignedAgentTypes(assignments []models.AgentPolicyAssignment) []string {
+	var out []string
+	for _, a := range assignments {
+		if a.AgentType == "" {
+			out = append(out, policyAgentTypes...)
+		} else {
+			out = append(out, a.AgentType)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// Hosts for a compilation that is about the policy alone, and not about the
+// addresses of this Studio.
+const exampleStudio = "https://studio.example.com"
+
+func exampleSignIn(agentType string) string {
+	return exampleStudio + emit.SignInPath + "/" + models.AgentTypeSlug(agentType)
+}
+
+// checkConfirmed refuses v under assignments with a *PolicyConfirmationError,
+// unless every agent type there that needs it is in confirmed.
+func checkConfirmed(v *models.PolicyPackVersion, assignments []models.AgentPolicyAssignment, confirmed []string) error {
+	policy, err := agentpolicy.Parse([]byte(v.Content))
+	if err != nil {
+		return err
+	}
+	if len(policy.Locked()) == 0 {
+		return nil
+	}
+	var missing []AgentPolicyReport
+	for _, t := range assignedAgentTypes(assignments) {
+		if slices.Contains(confirmed, t) {
+			continue
+		}
+		r, _ := reportPolicy(emit.Input{
+			Policy: policy, AgentType: t, Delivery: policyDelivery(t),
+			AgentSlug: models.AgentTypeSlug(t), StudioURL: exampleStudio, SignInURL: exampleSignIn(t),
+		})
+		if r.NeedsConfirmation {
+			missing = append(missing, r)
+		}
+	}
+	if len(missing) > 0 {
+		return &PolicyConfirmationError{Reports: missing}
+	}
+	return nil
+}
+
+// PolicyPreviewInput says what to preview of a pack.
+type PolicyPreviewInput struct {
+	// Policy is a draft. Without one it is Version, or the current version.
+	Policy  []byte
+	Version string
+	// ProjectID is the project that the settings are for, nil for none.
+	ProjectID *uint
+	// AgentTypes are the ones to show, by default all that have settings and
+	// all that the pack is assigned to.
+	AgentTypes []string
+	// Delivery is by default how each agent type gets an assigned policy.
+	Delivery emit.Delivery
+	// StudioURL is Studio's base URL, and SignInURL the one of the sign-in for
+	// an agent type.
+	StudioURL string
+	SignInURL func(agentType string) string
+}
+
+// AgentPolicyPreview is a policy as the settings of one agent type.
+type AgentPolicyPreview struct {
+	AgentPolicyReport
+	// Assigned: the pack is assigned to this agent type somewhere, so
+	// publishing the policy puts it in force there.
+	Assigned bool        `json:"assigned"`
+	Files    []emit.File `json:"files"`
+	// Changes are the differences from the current version, or from no
+	// settings at all if there is none, or none that can be compiled.
+	Changes []emit.Change `json:"changes"`
+}
+
+// PolicyPreview is what publishing or assigning a policy would do.
+type PolicyPreview struct {
+	// Version is the one that is shown, "" for a draft, and CurrentVersion the
+	// one it is compared with, "" for none.
+	Version        string               `json:"version,omitempty"`
+	CurrentVersion string               `json:"current_version,omitempty"`
+	Checksum       string               `json:"checksum"`
+	Agents         []AgentPolicyPreview `json:"agents"`
+}
+
+// Preview compiles a draft or a published version of a pack for each agent
+// type and compares it with the pack's current version. It changes nothing.
+func (s *PolicyPackService) Preview(id string, in PolicyPreviewInput) (*PolicyPreview, error) {
+	pack, err := s.Get(id)
+	if err != nil {
+		return nil, err
+	}
+	switch in.Delivery {
+	case "", emit.Machine, emit.Served, emit.User:
+	default:
+		return nil, policyPackInvalid("delivery must be machine, served or user")
+	}
+	out := &PolicyPreview{CurrentVersion: pack.CurrentVersion, Agents: []AgentPolicyPreview{}}
+	doc := in.Policy
+	switch {
+	case len(doc) > 0 && in.Version != "":
+		return nil, policyPackInvalid("give either a policy or a version")
+	case len(doc) == 0:
+		if out.Version = in.Version; out.Version == "" {
+			out.Version = pack.CurrentVersion
+		}
+		if out.Version == "" {
+			return nil, policyPackInvalid("policy pack %q has no published version; give a policy", id)
+		}
+		v, err := getPolicyPackVersion(s.db, id, out.Version)
+		if err != nil {
+			return nil, err
+		}
+		doc = []byte(v.Content)
+	}
+	content, checksum, err := ValidatePolicy(doc)
+	if err != nil {
+		return nil, err
+	}
+	out.Checksum = checksum
+	policy, err := agentpolicy.Parse([]byte(content))
+	if err != nil {
+		return nil, err
+	}
+	var current *agentpolicy.Policy
+	if pack.CurrentVersion != "" {
+		v, err := getPolicyPackVersion(s.db, id, pack.CurrentVersion)
+		if err != nil {
+			return nil, err
+		}
+		if current, err = agentpolicy.Parse([]byte(v.Content)); err != nil {
+			return nil, err
+		}
+	}
+	project := ""
+	if in.ProjectID != nil {
+		if project, err = projectCode(s.db, *in.ProjectID); err != nil {
+			return nil, err
+		}
+	}
+	assignments, err := s.Assignments(id)
+	if err != nil {
+		return nil, err
+	}
+	assigned := assignedAgentTypes(assignments)
+	types := in.AgentTypes
+	if len(types) == 0 {
+		types = append(slices.Clone(policyAgentTypes), assigned...)
+	}
+	types = slices.Clone(types)
+	slices.Sort(types)
+	for _, t := range slices.Compact(types) {
+		if err := requireRow(s.db, &models.CatalogAgentType{}, t, "agent type %q does not exist"); err != nil {
+			return nil, err
+		}
+		input := emit.Input{
+			Policy: policy, AgentType: t, Delivery: in.Delivery, Project: project,
+			AgentSlug: models.AgentTypeSlug(t), StudioURL: in.StudioURL, SignInURL: in.SignInURL(t),
+		}
+		if input.Delivery == "" {
+			input.Delivery = policyDelivery(t)
+		}
+		a := AgentPolicyPreview{Assigned: slices.Contains(assigned, t), Files: []emit.File{}, Changes: []emit.Change{}}
+		var now *emit.Result
+		if a.AgentPolicyReport, now = reportPolicy(input); now != nil {
+			a.Files = now.Files
+			var before *emit.Result
+			if input.Policy = current; current != nil {
+				_, before = reportPolicy(input)
+			}
+			a.Changes = emit.Diff(before, now)
+		}
+		out.Agents = append(out.Agents, a)
+	}
+	return out, nil
+}
+
+// projectCode returns what X-Tyk-Project names the project by.
+func projectCode(db *gorm.DB, id uint) (string, error) {
+	var codes []string
+	if err := db.Model(&models.Project{}).Where("id = ?", id).Limit(1).Pluck("budget_code", &codes).Error; err != nil {
+		return "", err
+	}
+	if len(codes) == 0 {
+		return "", policyPackInvalid("project %d does not exist", id)
+	}
+	return codes[0], nil
+}

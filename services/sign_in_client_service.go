@@ -163,12 +163,13 @@ func (s *SignInClientService) Policies(agentType string) ([]models.AgentPolicyAs
 
 // AssignPolicy assigns a policy pack to agentType, Studio-wide (projectID
 // nil) or in one project. packVersion must be the pack's current version,
-// which is what an assignment follows (PolicyPackService).
-func (s *SignInClientService) AssignPolicy(agentType string, projectID *uint, packID, packVersion string) (PolicyAssignmentChange, error) {
+// which is what an assignment follows (PolicyPackService). confirmed is as for
+// PolicyPackService.Publish.
+func (s *SignInClientService) AssignPolicy(agentType string, projectID *uint, packID, packVersion string, confirmed ...string) (PolicyAssignmentChange, error) {
 	if _, err := s.Get(agentType); err != nil {
 		return PolicyAssignmentChange{}, err
 	}
-	change, err := NewPolicyPackService(s.db).Replace(agentType, projectID, packID, &packVersion)
+	change, err := NewPolicyPackService(s.db).Replace(agentType, projectID, packID, &packVersion, confirmed...)
 	var invalid *PolicyPackInputError
 	if errors.As(err, &invalid) {
 		err = signInInvalid("%s", invalid.Msg)

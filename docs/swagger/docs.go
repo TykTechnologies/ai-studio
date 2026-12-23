@@ -26295,7 +26295,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "To an agent type Studio-wide, to a project, or to an agent type in a project, replacing the pack assigned there. The most specific assignment applies: agent type in the project, then the project, then the agent type Studio-wide. It follows the pack's current version. A policy that the agent type cannot use is refused (400).",
+                "description": "To an agent type Studio-wide, to a project, or to an agent type in a project, replacing the pack assigned there. The most specific assignment applies: agent type in the project, then the project, then the agent type Studio-wide. It follows the pack's current version. A policy that the agent type cannot use is refused (400). If an agent type there does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type.",
                 "consumes": [
                     "application/json"
                 ],
@@ -26342,7 +26342,7 @@ const docTemplate = `{
                     "409": {
                         "description": "Conflict",
                         "schema": {
-                            "$ref": "#/definitions/api.ErrorResponse"
+                            "$ref": "#/definitions/api.PolicyConfirmationResponse"
                         }
                     }
                 }
@@ -26658,6 +26658,73 @@ const docTemplate = `{
                 }
             }
         },
+        "/policy-packs/{id}/preview": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Shows a draft, a published version, or the current version as the settings of each agent type, with what the agent does differently, and the changes from the current version as the agent reads them. An agent type with needs_confirmation has to be in confirmed_agent_types to publish or assign the policy. One with refused gets no settings; if Studio serves them and the reason is in the policy, the policy cannot be published while the pack is assigned to it. Nothing is stored.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "policy-packs"
+                ],
+                "summary": "Preview a policy",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Pack ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "What to show",
+                        "name": "input",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.PolicyPreviewInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/services.PolicyPreview"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/policy-packs/{id}/rollback": {
             "post": {
                 "security": [
@@ -26665,7 +26732,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Makes an existing version current again, wherever the pack is assigned. A policy that an agent type there cannot use is refused (400).",
+                "description": "Makes an existing version current again, wherever the pack is assigned. A policy that an agent type there cannot use is refused (400). If an agent type there does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type.",
                 "consumes": [
                     "application/json"
                 ],
@@ -26720,6 +26787,12 @@ const docTemplate = `{
                         "description": "Not Found",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.PolicyConfirmationResponse"
                         }
                     }
                 }
@@ -26776,7 +26849,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Stores the policy as the next version and makes it current, which also applies it wherever the pack is assigned. A policy that an agent type there cannot use is refused (400). A version never changes. Policies that lock settings need the Enterprise Edition (402).",
+                "description": "Stores the policy as the next version and makes it current, which also applies it wherever the pack is assigned. A policy that an agent type there cannot use is refused (400). If an agent type there does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type. A version never changes. Policies that lock settings need the Enterprise Edition (402).",
                 "consumes": [
                     "application/json"
                 ],
@@ -26801,7 +26874,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/api.PolicyDocumentInput"
+                            "$ref": "#/definitions/api.PolicyPublishInput"
                         }
                     }
                 ],
@@ -26831,6 +26904,12 @@ const docTemplate = `{
                         "description": "Not Found",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.PolicyConfirmationResponse"
                         }
                     }
                 }
@@ -30669,7 +30748,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Studio-wide (no project_id) or for one project. In a project, the agent type's own assignment applies first, then the project's assignment for every agent type (PUT /policy-assignments), then the Studio-wide one. pack_version must be the pack's current version, which the assignment follows from then on; tokens issued afterwards carry it.",
+                "description": "Studio-wide (no project_id) or for one project. In a project, the agent type's own assignment applies first, then the project's assignment for every agent type (PUT /policy-assignments), then the Studio-wide one. pack_version must be the pack's current version, which the assignment follows from then on; tokens issued afterwards carry it. If the agent type does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type.",
                 "consumes": [
                     "application/json"
                 ],
@@ -30729,7 +30808,7 @@ const docTemplate = `{
                     "409": {
                         "description": "Conflict",
                         "schema": {
-                            "$ref": "#/definitions/api.ErrorResponse"
+                            "$ref": "#/definitions/api.PolicyConfirmationResponse"
                         }
                     }
                 }
@@ -40570,6 +40649,12 @@ const docTemplate = `{
                 "pack_version"
             ],
             "properties": {
+                "confirmed_agent_types": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "pack_id": {
                     "type": "string"
                 },
@@ -46052,11 +46137,42 @@ const docTemplate = `{
                 "agent_type": {
                     "type": "string"
                 },
+                "confirmed_agent_types": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "pack_id": {
                     "type": "string"
                 },
                 "project_id": {
                     "type": "integer"
+                }
+            }
+        },
+        "api.PolicyConfirmationResponse": {
+            "type": "object",
+            "properties": {
+                "errors": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "detail": {
+                                "type": "string"
+                            },
+                            "title": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                },
+                "needs_confirmation": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.AgentPolicyReport"
+                    }
                 }
             }
         },
@@ -46096,6 +46212,13 @@ const docTemplate = `{
         "api.PolicyPackVersionResponse": {
             "type": "object",
             "properties": {
+                "agents": {
+                    "description": "Agents is what becomes of the policy in the agent types that the pack\nis assigned to. Only publishing and rolling back answer with it.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.AgentPolicyReport"
+                    }
+                },
                 "checksum": {
                     "type": "string"
                 },
@@ -46116,9 +46239,55 @@ const docTemplate = `{
                 }
             }
         },
+        "api.PolicyPreviewInput": {
+            "type": "object",
+            "properties": {
+                "agent_types": {
+                    "description": "AgentTypes are the ones to show, by default all with settings.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "delivery": {
+                    "description": "Delivery is \"machine\", \"served\" or \"user\", by default how each agent\ntype gets a policy that is assigned to it.",
+                    "type": "string"
+                },
+                "policy": {
+                    "type": "object"
+                },
+                "project_id": {
+                    "description": "ProjectID is the project that the settings are for.",
+                    "type": "integer"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.PolicyPublishInput": {
+            "type": "object",
+            "properties": {
+                "confirmed_agent_types": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "policy": {
+                    "type": "object"
+                }
+            }
+        },
         "api.PolicyRollbackInput": {
             "type": "object",
             "properties": {
+                "confirmed_agent_types": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "version": {
                     "type": "string"
                 }
@@ -51015,6 +51184,164 @@ const docTemplate = `{
                 }
             }
         },
+        "emit.Change": {
+            "type": "object",
+            "properties": {
+                "file": {
+                    "type": "string"
+                },
+                "kind": {
+                    "$ref": "#/definitions/emit.ChangeKind"
+                },
+                "list": {
+                    "description": "List says how the agent reads the list that Old and New are entries of.\nIt is empty when they are the setting itself.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/emit.ListMerge"
+                        }
+                    ]
+                },
+                "new": {},
+                "old": {
+                    "description": "Old and New are decoded JSON. For Reordered, they are the rules that\nboth have, in their order."
+                },
+                "path": {
+                    "description": "Path are the keys that lead to the setting.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "position": {
+                    "description": "Position is where New is among the rules of a LastWins list, from 1.\nThe rules after it can overrule it.",
+                    "type": "integer"
+                }
+            }
+        },
+        "emit.ChangeKind": {
+            "type": "string",
+            "enum": [
+                "added",
+                "removed",
+                "changed",
+                "reordered"
+            ],
+            "x-enum-varnames": [
+                "Added",
+                "Removed",
+                "Changed",
+                "Reordered"
+            ]
+        },
+        "emit.Delivery": {
+            "type": "string",
+            "enum": [
+                "machine",
+                "served",
+                "user"
+            ],
+            "x-enum-varnames": [
+                "Machine",
+                "Served",
+                "User"
+            ]
+        },
+        "emit.File": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "unchecked": {
+                    "description": "Unchecked says why Content was not checked against a vendor schema, or\nwhich parts of the schema were not. It is \"\" after a full check.",
+                    "type": "string"
+                },
+                "uncovered": {
+                    "description": "Uncovered are the settings in Content that the vendor's schema does\nnot cover. They passed our own check only.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "emit.ListMerge": {
+            "type": "string",
+            "enum": [
+                "ordered",
+                "union",
+                "last_wins"
+            ],
+            "x-enum-varnames": [
+                "Ordered",
+                "Union",
+                "LastWins"
+            ]
+        },
+        "emit.Range": {
+            "type": "object",
+            "properties": {
+                "max": {
+                    "type": "string"
+                },
+                "min": {
+                    "type": "string"
+                }
+            }
+        },
+        "emit.Warning": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "$ref": "#/definitions/emit.WarningCode"
+                },
+                "field": {
+                    "description": "Field is empty when the whole policy is concerned.",
+                    "type": "string"
+                },
+                "message": {
+                    "type": "string"
+                },
+                "versions": {
+                    "description": "Versions are the ones concerned, zero for all that were asked for.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/emit.Range"
+                        }
+                    ]
+                }
+            }
+        },
+        "emit.WarningCode": {
+            "type": "string",
+            "enum": [
+                "unsupported",
+                "ignored",
+                "unsupported_version",
+                "not_lockable",
+                "always_locked",
+                "partial",
+                "not_written",
+                "not_enforced",
+                "requires",
+                "recommended"
+            ],
+            "x-enum-varnames": [
+                "WarnUnsupported",
+                "WarnIgnored",
+                "WarnUnsupportedVersion",
+                "WarnNotLockable",
+                "WarnAlwaysLocked",
+                "WarnPartial",
+                "WarnNotWritten",
+                "WarnNotEnforced",
+                "WarnRequires",
+                "WarnRecommended"
+            ]
+        },
         "entitlements.Feature": {
             "type": "object",
             "properties": {
@@ -55614,6 +55941,89 @@ const docTemplate = `{
                 }
             }
         },
+        "services.AgentPolicyPreview": {
+            "type": "object",
+            "properties": {
+                "agent_type": {
+                    "type": "string"
+                },
+                "assigned": {
+                    "description": "Assigned: the pack is assigned to this agent type somewhere, so\npublishing the policy puts it in force there.",
+                    "type": "boolean"
+                },
+                "changes": {
+                    "description": "Changes are the differences from the current version, or from no\nsettings at all if there is none, or none that can be compiled.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/emit.Change"
+                    }
+                },
+                "delivery": {
+                    "$ref": "#/definitions/emit.Delivery"
+                },
+                "files": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/emit.File"
+                    }
+                },
+                "needs_confirmation": {
+                    "description": "NeedsConfirmation: the policy is only put in force for this agent type\nif the admin confirms it, because of NotEnforced, or because the policy\nhas locks and this agent type gets no settings from it.",
+                    "type": "boolean"
+                },
+                "not_enforced": {
+                    "description": "NotEnforced are those of Warnings about something that a locked section\nforbids and the agent can still do.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/emit.Warning"
+                    }
+                },
+                "refused": {
+                    "description": "Refused is why this agent type gets no settings. If Studio serves it its\nsettings and the reason is in the policy, not in Studio's own URL, the\npolicy cannot be put in force for it.",
+                    "type": "string"
+                },
+                "warnings": {
+                    "description": "Warnings are the differences between the policy and what the agent does.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/emit.Warning"
+                    }
+                }
+            }
+        },
+        "services.AgentPolicyReport": {
+            "type": "object",
+            "properties": {
+                "agent_type": {
+                    "type": "string"
+                },
+                "delivery": {
+                    "$ref": "#/definitions/emit.Delivery"
+                },
+                "needs_confirmation": {
+                    "description": "NeedsConfirmation: the policy is only put in force for this agent type\nif the admin confirms it, because of NotEnforced, or because the policy\nhas locks and this agent type gets no settings from it.",
+                    "type": "boolean"
+                },
+                "not_enforced": {
+                    "description": "NotEnforced are those of Warnings about something that a locked section\nforbids and the agent can still do.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/emit.Warning"
+                    }
+                },
+                "refused": {
+                    "description": "Refused is why this agent type gets no settings. If Studio serves it its\nsettings and the reason is in the policy, not in Studio's own URL, the\npolicy cannot be put in force for it.",
+                    "type": "string"
+                },
+                "warnings": {
+                    "description": "Warnings are the differences between the policy and what the agent does.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/emit.Warning"
+                    }
+                }
+            }
+        },
         "services.AgentTool": {
             "type": "object",
             "properties": {
@@ -56094,6 +56504,27 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                }
+            }
+        },
+        "services.PolicyPreview": {
+            "type": "object",
+            "properties": {
+                "agents": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.AgentPolicyPreview"
+                    }
+                },
+                "checksum": {
+                    "type": "string"
+                },
+                "current_version": {
+                    "type": "string"
+                },
+                "version": {
+                    "description": "Version is the one that is shown, \"\" for a draft, and CurrentVersion the\none it is compared with, \"\" for none.",
+                    "type": "string"
                 }
             }
         },

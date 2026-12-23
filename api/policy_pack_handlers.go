@@ -8,8 +8,10 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/audit"
@@ -43,9 +45,44 @@ type PolicyDocumentInput struct {
 	Policy json.RawMessage `json:"policy" swaggertype:"object"`
 }
 
+// PolicyConfirmation names the agent types for which the admin accepts that
+// they do not enforce all that the policy locks. Without one that is needed,
+// the answer is a 409 with a PolicyConfirmationResponse.
+type PolicyConfirmation struct {
+	Confirmed []string `json:"confirmed_agent_types"`
+}
+
+// PolicyConfirmationResponse says which agent types have to be confirmed, and
+// what they do not enforce.
+type PolicyConfirmationResponse struct {
+	ErrorResponse
+	NeedsConfirmation []services.AgentPolicyReport `json:"needs_confirmation"`
+}
+
+// PolicyPublishInput is a policy to publish.
+type PolicyPublishInput struct {
+	PolicyDocumentInput
+	PolicyConfirmation
+}
+
+// PolicyPreviewInput is a draft, or a published version, to show as the
+// settings of the agents. With neither, it is the current version.
+type PolicyPreviewInput struct {
+	Policy  json.RawMessage `json:"policy" swaggertype:"object"`
+	Version string          `json:"version"`
+	// ProjectID is the project that the settings are for.
+	ProjectID *uint `json:"project_id"`
+	// AgentTypes are the ones to show, by default all with settings.
+	AgentTypes []string `json:"agent_types"`
+	// Delivery is "machine", "served" or "user", by default how each agent
+	// type gets a policy that is assigned to it.
+	Delivery string `json:"delivery"`
+}
+
 // PolicyRollbackInput names the version to make current.
 type PolicyRollbackInput struct {
 	Version string `json:"version"`
+	PolicyConfirmation
 }
 
 // PolicyValidationResponse is a valid policy in its canonical form.
@@ -63,6 +100,9 @@ type PolicyPackVersionResponse struct {
 	PublishedBy uint            `json:"published_by"`
 	PublishedAt time.Time       `json:"published_at"`
 	Policy      json.RawMessage `json:"policy,omitempty" swaggertype:"object"`
+	// Agents is what becomes of the policy in the agent types that the pack
+	// is assigned to. Only publishing and rolling back answer with it.
+	Agents []services.AgentPolicyReport `json:"agents,omitempty"`
 }
 
 // PolicyAssignmentInput assigns a pack to an agent type Studio-wide (no
@@ -72,6 +112,7 @@ type PolicyAssignmentInput struct {
 	AgentType string `json:"agent_type"`
 	ProjectID *uint  `json:"project_id"`
 	PackID    string `json:"pack_id"`
+	PolicyConfirmation
 }
 
 func policyPackVersionResponse(v models.PolicyPackVersion, withPolicy bool) PolicyPackVersionResponse {
@@ -86,6 +127,9 @@ func respondPolicyPackError(c *gin.Context, err error) {
 	var input *services.PolicyPackInputError
 	var invalid *agentpolicy.ValidationError
 	var locked *services.PolicyLockError
+	if respondPolicyConfirmation(c, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, services.ErrPolicyPackNotFound), errors.Is(err, services.ErrPolicyPackVersionNotFound), errors.Is(err, services.ErrPolicyAssignmentNotFound):
 		jsonError(c, http.StatusNotFound, "Not Found", err.Error())
@@ -106,6 +150,20 @@ func respondPolicyPackError(c *gin.Context, err error) {
 		slog.Error("policy pack request failed", "error", err)
 		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Could not process the policy pack")
 	}
+}
+
+// respondPolicyConfirmation answers a *services.PolicyConfirmationError and
+// reports whether err is one.
+func respondPolicyConfirmation(c *gin.Context, err error) bool {
+	var confirm *services.PolicyConfirmationError
+	if !errors.As(err, &confirm) {
+		return false
+	}
+	c.JSON(http.StatusConflict, PolicyConfirmationResponse{
+		ErrorResponse:     createErrorResponse("Confirmation needed", confirm.Error()),
+		NeedsConfirmation: confirm.Reports,
+	})
+	return true
 }
 
 // bindPolicyInput reads the request body; false when it answered 400.
@@ -246,6 +304,71 @@ func (a *API) validatePolicy(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": PolicyValidationResponse{Policy: json.RawMessage(content), Checksum: checksum}})
 }
 
+// @Summary Preview a policy
+// @Description Shows a draft, a published version, or the current version as the settings of each agent type, with what the agent does differently, and the changes from the current version as the agent reads them. An agent type with needs_confirmation has to be in confirmed_agent_types to publish or assign the policy. One with refused gets no settings; if Studio serves them and the reason is in the policy, the policy cannot be published while the pack is assigned to it. Nothing is stored.
+// @Tags policy-packs
+// @Accept json
+// @Produce json
+// @Param id path string true "Pack ID"
+// @Param input body PolicyPreviewInput true "What to show"
+// @Success 200 {object} map[string]services.PolicyPreview
+// @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /policy-packs/{id}/preview [post]
+// @Security BearerAuth
+func (a *API) previewPolicyPack(c *gin.Context) {
+	var in PolicyPreviewInput
+	if !bindPolicyInput(c, &in) {
+		return
+	}
+	out, err := a.previewPolicy(c.Param("id"), services.PolicyPreviewInput{
+		Policy: in.Policy, Version: in.Version, ProjectID: in.ProjectID,
+		AgentTypes: in.AgentTypes, Delivery: emit.Delivery(in.Delivery),
+	})
+	if err != nil {
+		respondPolicyPackError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": out})
+}
+
+// previewPolicy is PolicyPackService.Preview with this Studio's URLs.
+func (a *API) previewPolicy(id string, in services.PolicyPreviewInput) (*services.PolicyPreview, error) {
+	base := config.Get("").AuthServerURL
+	studio, err := a.publicURL(base, "")
+	if err != nil {
+		return nil, err
+	}
+	in.StudioURL = studio.String()
+	in.SignInURL = func(agentType string) string {
+		u, err := a.publicURL(base, signInPath(agentType, ""))
+		if err != nil { // the same base URL as above
+			return ""
+		}
+		return u.String()
+	}
+	return a.policyPacks().Preview(id, in)
+}
+
+// policyInForceResponse is v, which was just put in force, with what becomes
+// of it in the agent types that its pack is assigned to.
+func (a *API) policyInForceResponse(v models.PolicyPackVersion) PolicyPackVersionResponse {
+	out := policyPackVersionResponse(v, true)
+	preview, err := a.previewPolicy(v.PackID, services.PolicyPreviewInput{Version: v.Version})
+	if err != nil {
+		// It is in force all the same.
+		slog.Error("the agents' settings for a published policy could not be checked", "pack_id", v.PackID, "pack_version", v.Version, "error", err)
+		return out
+	}
+	for _, agent := range preview.Agents {
+		if agent.Assigned {
+			out.Agents = append(out.Agents, agent.AgentPolicyReport)
+		}
+	}
+	return out
+}
+
 // @Summary List the versions of a policy pack
 // @Description Newest first, without the policy documents.
 // @Tags policy-packs
@@ -287,33 +410,34 @@ func (a *API) getPolicyPackVersion(c *gin.Context) {
 }
 
 // @Summary Publish a version of a policy pack
-// @Description Stores the policy as the next version and makes it current, which also applies it wherever the pack is assigned. A policy that an agent type there cannot use is refused (400). A version never changes. Policies that lock settings need the Enterprise Edition (402).
+// @Description Stores the policy as the next version and makes it current, which also applies it wherever the pack is assigned. A policy that an agent type there cannot use is refused (400). If an agent type there does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type. A version never changes. Policies that lock settings need the Enterprise Edition (402).
 // @Tags policy-packs
 // @Accept json
 // @Produce json
 // @Param id path string true "Pack ID"
-// @Param input body PolicyDocumentInput true "Policy document"
+// @Param input body PolicyPublishInput true "Policy document"
 // @Success 201 {object} map[string]PolicyPackVersionResponse
 // @Failure 400 {object} ErrorResponse
 // @Failure 402 {object} ErrorResponse
 // @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} PolicyConfirmationResponse
 // @Router /policy-packs/{id}/versions [post]
 // @Security BearerAuth
 func (a *API) publishPolicyPackVersion(c *gin.Context) {
-	var in PolicyDocumentInput
+	var in PolicyPublishInput
 	if !bindPolicyInput(c, &in) {
 		return
 	}
-	v, err := a.policyPacks().Publish(c.Param("id"), in.Policy, currentUserID(c))
+	v, err := a.policyPacks().Publish(c.Param("id"), in.Policy, currentUserID(c), in.Confirmed...)
 	if err != nil {
 		respondPolicyPackError(c, err)
 		return
 	}
-	c.JSON(http.StatusCreated, gin.H{"data": policyPackVersionResponse(*v, true)})
+	c.JSON(http.StatusCreated, gin.H{"data": a.policyInForceResponse(*v)})
 }
 
 // @Summary Roll back a policy pack
-// @Description Makes an existing version current again, wherever the pack is assigned. A policy that an agent type there cannot use is refused (400).
+// @Description Makes an existing version current again, wherever the pack is assigned. A policy that an agent type there cannot use is refused (400). If an agent type there does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type.
 // @Tags policy-packs
 // @Accept json
 // @Produce json
@@ -323,6 +447,7 @@ func (a *API) publishPolicyPackVersion(c *gin.Context) {
 // @Failure 400 {object} ErrorResponse
 // @Failure 402 {object} ErrorResponse
 // @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} PolicyConfirmationResponse
 // @Router /policy-packs/{id}/rollback [post]
 // @Security BearerAuth
 func (a *API) rollbackPolicyPack(c *gin.Context) {
@@ -330,12 +455,12 @@ func (a *API) rollbackPolicyPack(c *gin.Context) {
 	if !bindPolicyInput(c, &in) {
 		return
 	}
-	v, err := a.policyPacks().Rollback(c.Param("id"), in.Version)
+	v, err := a.policyPacks().Rollback(c.Param("id"), in.Version, in.Confirmed...)
 	if err != nil {
 		respondPolicyPackError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": policyPackVersionResponse(*v, true)})
+	c.JSON(http.StatusOK, gin.H{"data": a.policyInForceResponse(*v)})
 }
 
 // @Summary List policy pack assignments
@@ -355,7 +480,7 @@ func (a *API) listPolicyAssignments(c *gin.Context) {
 }
 
 // @Summary Assign a policy pack
-// @Description To an agent type Studio-wide, to a project, or to an agent type in a project, replacing the pack assigned there. The most specific assignment applies: agent type in the project, then the project, then the agent type Studio-wide. It follows the pack's current version. A policy that the agent type cannot use is refused (400).
+// @Description To an agent type Studio-wide, to a project, or to an agent type in a project, replacing the pack assigned there. The most specific assignment applies: agent type in the project, then the project, then the agent type Studio-wide. It follows the pack's current version. A policy that the agent type cannot use is refused (400). If an agent type there does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type.
 // @Tags policy-packs
 // @Accept json
 // @Produce json
@@ -363,7 +488,7 @@ func (a *API) listPolicyAssignments(c *gin.Context) {
 // @Success 200 {object} map[string]models.AgentPolicyAssignment
 // @Failure 400 {object} ErrorResponse
 // @Failure 402 {object} ErrorResponse
-// @Failure 409 {object} ErrorResponse
+// @Failure 409 {object} PolicyConfirmationResponse
 // @Router /policy-assignments [put]
 // @Security BearerAuth
 func (a *API) assignPolicyPack(c *gin.Context) {
@@ -371,7 +496,7 @@ func (a *API) assignPolicyPack(c *gin.Context) {
 	if !bindPolicyInput(c, &in) {
 		return
 	}
-	change, err := a.policyPacks().Replace(in.AgentType, in.ProjectID, in.PackID, nil)
+	change, err := a.policyPacks().Replace(in.AgentType, in.ProjectID, in.PackID, nil, in.Confirmed...)
 	if err != nil {
 		respondPolicyPackError(c, err)
 		return

@@ -172,6 +172,10 @@ type Document struct {
 	// Uncovered are the settings in Settings that the agent has and
 	// the pinned schema lacks (vendorschema.Validate).
 	Uncovered []Uncovered
+	// Lists says how the agent reads each list in Settings, for Diff. A key is
+	// a path with dots in between, and "*" stands for any one key. Lists
+	// inside a list are part of its entries.
+	Lists map[string]ListMerge
 }
 
 // Uncovered is a setting the vendor's schema does not cover ("a", or "a.b"
@@ -192,6 +196,10 @@ type File struct {
 	// Uncovered are the settings in Content that the vendor's schema does
 	// not cover. They passed our own check only.
 	Uncovered []string `json:"uncovered,omitempty"`
+
+	// For Diff.
+	settings map[string]any
+	lists    map[string]ListMerge
 }
 
 // Result is a compiled policy.
@@ -780,6 +788,6 @@ func (d Document) file() (File, error) {
 	if err != nil {
 		return File{}, err
 	}
-	out.Content = string(content)
+	out.Content, out.settings, out.lists = string(content), settings, d.Lists
 	return out, nil
 }
