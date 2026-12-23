@@ -82,3 +82,13 @@ func TestSplitCache(t *testing.T) {
 		assert.Equal(t, CacheSplit{read, write, total - read - write}, sum)
 	}
 }
+
+func TestMCPServer(t *testing.T) {
+	for tool, server := range map[string]string{
+		"mcp__jira__search": "jira", "mcp__my_db__run_query": "my_db", "mcp__jira/search": "jira",
+		"mcp_jira_search": "jira", "jira__search": "jira", "mcp": "mcp", "mcp__": "mcp__",
+		"Read": "", "read_file": "", "__x": "", "": "",
+	} {
+		assert.Equal(t, server, MCPServer(tool), tool)
+	}
+}
