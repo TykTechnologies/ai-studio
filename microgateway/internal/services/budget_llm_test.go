@@ -213,7 +213,7 @@ func TestLLMBudgetSpend_NewPeriodClearsLocalSpend(t *testing.T) {
 	s.now = func() time.Time { return now }
 	s.Record(7, budgetPeriodConfig{}, 3)
 	s.Sync(map[uint32]AppBudgetData{7: {Usage: 1, PeriodStart: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
-		PeriodEnd: time.Date(2026, 1, 31, 23, 59, 59, 0, time.UTC)}})
+		PeriodEnd: time.Date(2026, 1, 31, 23, 59, 59, 0, time.UTC)}}, false)
 	assert.Equal(t, 3.0, s.Spent(7, budgetPeriodConfig{}), "a lower figure does not lower the spend")
 
 	now = time.Date(2026, 2, 1, 0, 0, 1, 0, time.UTC)
@@ -263,7 +263,7 @@ func TestLLMBudgetSpend_HigherFigureRaisesTheSpend(t *testing.T) {
 	s.now = func() time.Time { return now }
 	sync := func(usage float64) {
 		s.Sync(map[uint32]AppBudgetData{7: {Usage: usage, Limit: limitOf(10), PeriodStart: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
-			PeriodEnd: time.Date(2026, 1, 31, 23, 59, 59, 0, time.UTC)}})
+			PeriodEnd: time.Date(2026, 1, 31, 23, 59, 59, 0, time.UTC)}}, false)
 	}
 	sync(5)
 	s.Record(7, budgetPeriodConfig{}, 1)
@@ -279,10 +279,48 @@ func TestLLMBudgetSpend_LateFiguresOfTheEndedPeriod(t *testing.T) {
 	s.now = func() time.Time { return now }
 	s.Record(7, budgetPeriodConfig{}, 3)
 	s.Sync(map[uint32]AppBudgetData{7: {Usage: 9, Limit: limitOf(10), PeriodStart: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
-		PeriodEnd: time.Date(2026, 1, 31, 23, 59, 59, 0, time.UTC)}})
+		PeriodEnd: time.Date(2026, 1, 31, 23, 59, 59, 0, time.UTC)}}, false)
 	assert.Equal(t, 3.0, s.Spent(7, budgetPeriodConfig{}))
 	limit, _ := s.Limit(7)
 	assert.Equal(t, 10.0, limit, "the limit is taken all the same")
+}
+
+// After a price recalculation the figures stand alone, even when lower, but
+// those of a period that has ended here still leave the new one alone.
+func TestLLMBudgetSpend_Recalculated(t *testing.T) {
+	s := NewLLMBudgetSpend()
+	now := time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
+	s.now = func() time.Time { return now }
+	january := AppBudgetData{Usage: 9, Limit: limitOf(10), PeriodStart: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		PeriodEnd: time.Date(2026, 1, 31, 23, 59, 59, 0, time.UTC)}
+	s.Record(8, budgetPeriodConfig{}, 2) // no budget in Studio
+	s.Sync(map[uint32]AppBudgetData{7: january}, false)
+	january.Usage = 4
+	s.Sync(map[uint32]AppBudgetData{7: january}, true)
+	assert.Equal(t, 4.0, s.Spent(7, budgetPeriodConfig{}))
+	assert.Zero(t, s.Spent(8, budgetPeriodConfig{}), "priced at the old prices")
+
+	now = time.Date(2026, 2, 1, 0, 0, 1, 0, time.UTC)
+	s.Record(7, budgetPeriodConfig{}, 3)
+	s.Sync(map[uint32]AppBudgetData{7: january}, true)
+	assert.Equal(t, 3.0, s.Spent(7, budgetPeriodConfig{}))
+}
+
+// A budget removed in Studio and set again in the same period counts what was
+// spent before.
+func TestLLMBudgetSpend_BudgetSetAgain(t *testing.T) {
+	s := NewLLMBudgetSpend()
+	now := time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
+	s.now = func() time.Time { return now }
+	budget := map[uint32]AppBudgetData{7: {Usage: 5, Limit: limitOf(10), PeriodStart: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		PeriodEnd: time.Date(2026, 1, 31, 23, 59, 59, 0, time.UTC)}}
+	s.Sync(budget, false)
+	s.Record(7, budgetPeriodConfig{}, 2)
+	s.Sync(nil, false)
+	limit, _ := s.Limit(7)
+	assert.Zero(t, limit, "no budget")
+	s.Sync(budget, false)
+	assert.Equal(t, 7.0, s.Spent(7, budgetPeriodConfig{}))
 }
 
 // The LLM blocks a sync persisted are what a restarted edge loads.

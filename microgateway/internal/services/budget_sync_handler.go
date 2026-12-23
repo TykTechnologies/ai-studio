@@ -260,10 +260,7 @@ func (h *BudgetSyncHandler) HandleBudgetSync(event eventbridge.Event) {
 				h.llmBlocksUnsaved = false
 			}
 		}
-		if payload.SpendRecalculated {
-			h.llmBudgetSpend().ResetLocal()
-		}
-		h.llmBudgetSpend().Sync(payload.LLMBudgets)
+		h.llmBudgetSpend().Sync(payload.LLMBudgets, payload.SpendRecalculated)
 	}
 
 	// Use new AppBudgets if available (supports per-app budget periods)

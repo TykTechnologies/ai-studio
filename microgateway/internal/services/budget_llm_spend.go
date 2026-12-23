@@ -92,23 +92,14 @@ func (s *LLMBudgetSpend) Limit(llmID uint) (float64, bool) {
 	return *limit, true
 }
 
-// ResetLocal drops the spend kept here, priced at the old prices, after a
-// price recalculation on the control plane: the next Sync's figures, repriced
-// and including this gateway's delivered spend, stand alone, even when lower.
-func (s *LLMBudgetSpend) ResetLocal() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, e := range s.llms {
-		e.spent = 0
-	}
-}
-
-// Sync takes the control plane's figures. An LLM it does not name has spent
-// nothing in its period as far as the control plane knows, and has no
-// budget. A new period (a new month, a budget reset) starts from the control
-// plane's figure. Figures of a period that has ended here do not touch the
-// spend of the one that followed.
-func (s *LLMBudgetSpend) Sync(budgets map[uint32]AppBudgetData) {
+// Sync takes the control plane's figures. An LLM it does not name has no
+// budget there; what is kept of its spend counts again if it gets one in the
+// same period. A new period (a new month, a budget reset) starts from the
+// control plane's figure. After a price recalculation (recalculated) the
+// figures stand alone, even when lower: the spend kept here was priced at the
+// old prices. Figures of a period that has ended here do not touch the spend
+// of the one that followed.
+func (s *LLMBudgetSpend) Sync(budgets map[uint32]AppBudgetData, recalculated bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.synced = true
@@ -116,13 +107,20 @@ func (s *LLMBudgetSpend) Sync(budgets map[uint32]AppBudgetData) {
 	for id, b := range budgets {
 		s.limits[uint(id)] = b.Limit
 	}
+	if recalculated {
+		for id := range s.llms {
+			if _, named := s.limits[id]; !named {
+				delete(s.llms, id)
+			}
+		}
+	}
 	now := s.now()
 	for id, b := range budgets {
 		e := s.llms[uint(id)]
 		if e != nil && now.After(b.PeriodEnd) && e.start.After(b.PeriodEnd) {
 			continue
 		}
-		if e == nil || !e.start.Equal(b.PeriodStart) || !e.end.Equal(b.PeriodEnd) {
+		if e == nil || recalculated || !e.start.Equal(b.PeriodStart) || !e.end.Equal(b.PeriodEnd) {
 			e = &llmSpend{start: b.PeriodStart, end: b.PeriodEnd}
 			s.llms[uint(id)] = e
 		}
