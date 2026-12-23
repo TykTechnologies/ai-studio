@@ -212,8 +212,64 @@ func TestIdentityBudgets_PeriodRollover(t *testing.T) {
 	require.Error(t, x.svc.CheckIdentityBudget(5, ""))
 }
 
-// The control plane's figure already has what this edge reported: the larger
-// of the two counts, not their sum. After a price recalculation the control
+// What this edge spends after a sync is added to the control plane's figure,
+// which has what Studio and the other edges spent.
+func TestIdentityBudgets_SpendAfterASyncIsAddedToTheFigure(t *testing.T) {
+	x := newIdentityBudgetTest(t)
+	x.syncBudgets(x.data(models.IdentityBudgetUser, "5", 10, 5, ""))
+	x.record(1, 5, "verified", "", "", 1)
+	x.syncBudgets(x.data(models.IdentityBudgetUser, "5", 10, 6, ""))
+	x.record(1, 5, "verified", "", "", 3.9)
+	require.NoError(t, x.svc.CheckIdentityBudget(5, ""), "9.9 of 10")
+	x.record(1, 5, "verified", "", "", 0.1)
+	require.Error(t, x.svc.CheckIdentityBudget(5, ""), "others 5, this edge 5")
+}
+
+// A figure from before the control plane received this edge's last spend does
+// not lower the count.
+func TestIdentityBudgets_OlderFigureDoesNotLowerTheCount(t *testing.T) {
+	x := newIdentityBudgetTest(t)
+	x.syncBudgets(x.data(models.IdentityBudgetAgentType, "codex", 10, 6, ""))
+	x.record(1, 0, "", "codex", "token", 3)
+	x.syncBudgets(x.data(models.IdentityBudgetAgentType, "codex", 10, 6, ""))
+	require.NoError(t, x.svc.CheckIdentityBudget(0, "codex"))
+	x.record(1, 0, "", "codex", "token", 1)
+	require.Error(t, x.svc.CheckIdentityBudget(0, "codex"))
+	x.syncBudgets(x.data(models.IdentityBudgetAgentType, "codex", 10, 7, ""))
+	require.Error(t, x.svc.CheckIdentityBudget(0, "codex"))
+}
+
+// A new period, from the control plane or after a budget reset, starts from its
+// own figure. Figures of the ended period that arrive after this edge moved on
+// do not touch what it has recorded since.
+func TestIdentityBudgets_PeriodChange(t *testing.T) {
+	x := newIdentityBudgetTest(t)
+	old := x.data(models.IdentityBudgetUser, "5", 10, 9, "")
+	x.syncBudgets(old)
+	x.record(1, 5, "verified", "", "", 2)
+	require.Error(t, x.svc.CheckIdentityBudget(5, ""))
+	reset := old
+	reset.PeriodStart, reset.Usage = x.from.Add(time.Hour), 0
+	x.syncBudgets(reset)
+	require.NoError(t, x.svc.CheckIdentityBudget(5, ""), "a reset starts from nothing")
+
+	x.syncBudgets(old)
+	x.now = x.to.Add(time.Minute)
+	x.record(1, 5, "verified", "", "", 11)
+	require.Error(t, x.svc.CheckIdentityBudget(5, ""))
+	old.Usage, old.Block = 20, "user monthly budget exceeded"
+	x.syncBudgets(old)
+	err := x.svc.CheckIdentityBudget(5, "")
+	require.ErrorContains(t, err, "budget exceeded")
+	x.svc.identity.mu.Lock()
+	defer x.svc.identity.mu.Unlock()
+	e := x.svc.identity.entries[identityBudgetKey{models.IdentityBudgetUser, "5"}]
+	require.InDelta(t, 11, e.spent, 1e-9, "the late figure is the ended period's")
+	require.Empty(t, e.block)
+}
+
+// The control plane's figure already has what this edge reported: it raises
+// the count and is not added to it. After a price recalculation the control
 // plane's figure stands, even when lower.
 func TestIdentityBudgets_SpendIsNotCountedTwice(t *testing.T) {
 	x := newIdentityBudgetTest(t)

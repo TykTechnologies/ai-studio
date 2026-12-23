@@ -16,9 +16,11 @@ import (
 
 // IdentityBudgets holds the budgets per signed-in user and per agent type
 // (Enterprise, TAS-121) and their spend. The limits come from the budget
-// sync. The spend is the larger of the control plane's figure, which counts
-// Studio and every edge as of the sync, and what this gateway recorded in
-// the period since it started, as LLMBudgetSpend has it.
+// sync. The spend is kept as the App ledger keeps it: a sync raises it to the
+// control plane's figure, which counts Studio and every edge, and never lowers
+// it; what this gateway records is added on top. So nothing it recorded is
+// dropped or counted twice. As for Apps, the count can be low by what others
+// spent until the control plane's figure has that and this gateway's spend.
 //
 // Until the first sync a gateway enforces the budgets it stored: a limit of
 // 0 and a spent budget are refused, and the others count from what it
@@ -42,8 +44,16 @@ type identityBudget struct {
 	anchor     *time.Time
 	start, end time.Time
 	// block is why it is refused until end whatever the spend says.
-	block          string
-	control, local float64
+	block string
+	spent float64
+}
+
+// roll starts the period at now when e's has ended.
+func (e *identityBudget) roll(now time.Time) {
+	if now.After(e.end) {
+		e.start, e.end = budget.SyncPeriod(e.period, e.anchor, now)
+		e.block, e.spent = "", 0
+	}
 }
 
 // edgeIdentityBudgets is shared by the budget sync handler and the budget
@@ -72,9 +82,8 @@ func identityBudgetKeys(userID uint, agentType string) []identityBudgetKey {
 // budget. An entry whose period has ended starts the next one. b.mu is held.
 func (b *IdentityBudgets) current(k identityBudgetKey, now time.Time) *identityBudget {
 	e := b.entries[k]
-	if e != nil && now.After(e.end) {
-		e.start, e.end = budget.SyncPeriod(e.period, e.anchor, now)
-		e.block, e.control, e.local = "", 0, 0
+	if e != nil {
+		e.roll(now)
 	}
 	return e
 }
@@ -101,7 +110,7 @@ func (b *IdentityBudgets) Check(userID uint, agentType string) error {
 			return errors.New("budget exceeded: " + e.block)
 		case e.limit <= 0:
 			return errors.New("budget exceeded: " + budget.IdentityBudgetScopeText(k.scope, e.period) + " exceeded (budget is 0)")
-		case max(e.control, e.local) >= e.limit:
+		case e.spent >= e.limit:
 			return errors.New("budget exceeded: " + budget.IdentityBudgetScopeText(k.scope, e.period) + " exceeded")
 		}
 	}
@@ -123,28 +132,31 @@ func (b *IdentityBudgets) Record(userID uint, agentType string, dollars float64)
 	now := b.now()
 	for _, k := range keys {
 		if e := b.current(k, now); e != nil {
-			e.local += dollars
+			e.spent += dollars
 		}
 	}
 }
 
 // Sync takes the control plane's complete set, and reports whether anything
 // but the spend changed. A budget it leaves out is gone, its block with it.
-// What this gateway recorded is kept while the period is the same, except
-// after a price recalculation (recalculated), when it was priced at the old
-// prices.
+// The spend is kept when it is above the control plane's figure and the period
+// is the same, except after a price recalculation (recalculated), when it was
+// priced at the old prices. Figures of a period that has ended here do not
+// touch the spend of the one that followed.
 func (b *IdentityBudgets) Sync(list []budget.IdentityBudgetData, recalculated bool) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	next := make(map[identityBudgetKey]*identityBudget, len(list))
 	changed := len(list) != len(b.entries)
+	now := b.now()
 	for _, d := range list {
 		k := identityBudgetKey{d.Scope, d.Key}
 		e := &identityBudget{limit: d.Limit, period: d.Period, anchor: d.StartDate, start: d.PeriodStart, end: d.PeriodEnd,
-			block: d.Block, control: d.Usage}
+			block: d.Block, spent: d.Usage}
+		e.roll(now)
 		old := b.entries[k]
 		if old != nil && old.start.Equal(e.start) && old.end.Equal(e.end) && !recalculated {
-			e.local = old.local
+			e.spent = max(e.spent, old.spent)
 		}
 		changed = changed || old == nil || !old.sameConfig(e)
 		next[k] = e
