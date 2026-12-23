@@ -254,18 +254,13 @@ func (g *guardrailRunner) prepare() (*preparedGuardrail, error) {
 // screening panicked is blocked whatever the fail mode, since nothing about
 // it is known to be clean; a response follows the filter's fail mode.
 func (g *guardrailRunner) RunScript(input *ScriptInput, svc services.ServiceInterface) (out *ScriptOutput, err error) {
-	checked := input.Checked[g.filter.ID]
 	defer func() {
 		if r := recover(); r != nil {
 			out, err = g.panicked(input, r), nil
 		}
 		g.stampFilterID(out)
-		if input.IsChunk && checkFailed(out) && hasUnchecked(input, checked) {
-			if input.IsFinal {
-				noteRestUnchecked(out) // and it is not tried again
-			} else {
-				input.Checked[g.filter.ID] = checked
-			}
+		if err != nil || checkFailed(out) {
+			g.noteFailed(input, out)
 		}
 		markOwnerVisible(g.filter.Config, out)
 	}()
@@ -292,12 +287,6 @@ func (g *guardrailRunner) stampFilterID(out *ScriptOutput) {
 	}
 }
 
-// hasUnchecked reports whether a stream has text this guardrail had not
-// evaluated when it had evaluated the first checked bytes.
-func hasUnchecked(input *ScriptInput, checked int) bool {
-	return input.Checked != nil && strings.TrimSpace(input.CurrentBuffer[min(checked, len(input.CurrentBuffer)):]) != ""
-}
-
 // checkFailed reports whether out says that a check could not be done.
 func checkFailed(out *ScriptOutput) bool {
 	return out != nil && slices.ContainsFunc(out.ComplianceEvents, func(ev ComplianceEventOutput) bool { return isFailureEvent(ev.EventType) })
@@ -305,6 +294,14 @@ func checkFailed(out *ScriptOutput) bool {
 
 func isFailureEvent(eventType string) bool {
 	return eventType == "guardrail.error" || eventType == "guardrail."+unscannedDetector
+}
+
+// noteFailed notes that a check of a stream could not be done, in out too when
+// it leaves text unchecked.
+func (g *guardrailRunner) noteFailed(input *ScriptInput, out *ScriptOutput) {
+	if input.IsChunk && input.Checked.Failed(g.filter.ID, input.CurrentBuffer, input.IsFinal) && out != nil {
+		noteRestUnchecked(out)
+	}
 }
 
 // noteRestUnchecked says, in the events of a stream's last check that could
@@ -392,6 +389,9 @@ func (g *guardrailRunner) panicked(input *ScriptInput, r any) *ScriptOutput {
 }
 
 func (g *guardrailRunner) run(input *ScriptInput, svc services.ServiceInterface) (*ScriptOutput, error) {
+	if input.RestOnly && !input.Checked.Rest(g.filter.ID, input.CurrentBuffer) {
+		return passThrough(input), nil // nothing new
+	}
 	p, err := g.prepare()
 	if errors.Is(err, guardrails.ErrNoProviders) {
 		warnNoProvidersOnce.Do(func() {
@@ -413,29 +413,27 @@ func (g *guardrailRunner) run(input *ScriptInput, svc services.ServiceInterface)
 		if p.cfg.Shadow && input.RecordEvents != nil {
 			// A shadow filter never changes traffic, even when it cannot
 			// run: the failure is recorded and the traffic goes on.
+			g.noteFailed(input, failed)
 			g.recordEvents(input.RecordEvents, input.Ctx, &ScriptOutput{ComplianceEvents: failed.ComplianceEvents})
 			return passThrough(input), nil
 		}
 		return failed, nil
 	}
 
-	lastCheck := false // of a stream, with text not checked before
 	if input.IsChunk {
-		lastCheck = input.IsFinal && hasUnchecked(input, input.Checked[g.filter.ID])
-		if input.RestOnly && !lastCheck {
-			return passThrough(input), nil // nothing new
-		}
 		if !shouldEvaluateChunk(input, p.cfg.EvaluateEvery(p.caps)) {
 			return passThrough(input), nil
 		}
-		if input.Checked != nil {
-			input.Checked[g.filter.ID] = len(input.CurrentBuffer)
-		}
+		input.Checked.Begin(g.filter.ID, input.CurrentBuffer)
 	}
 	if p.cfg.Shadow && input.RecordEvents != nil {
-		return g.shadow(input, p, svc, lastCheck), nil
+		return g.shadow(input, p, svc), nil
 	}
-	return g.evaluate(input, p, svc)
+	out, err := g.evaluate(input, p, svc)
+	if input.IsChunk && err == nil && !checkFailed(out) {
+		input.Checked.Done(g.filter.ID, input.CurrentBuffer)
+	}
+	return out, err
 }
 
 // evaluate classifies input with the prepared guardrail and maps the verdict

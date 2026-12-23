@@ -2806,7 +2806,9 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 			p.goAnalyzeFor(r, func() {
 				p.analyzeCutStream(llm, app, upstreamReq, cut.because(cutBlocked), http.StatusBadRequest, blockedResponseBody, fullResponse.Bytes(), reqBody, responses)
 			})
-			checkRest()
+			if !unfinished { // else it was just done
+				checkRest()
+			}
 			sc.complete(http.StatusBadRequest, resp.Header, fullResponse.Bytes(), chunkIndex)
 			return
 		}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
@@ -357,23 +358,51 @@ type (
 	lastCheckLimitKey struct{}
 )
 
-// withLastCheckLimit is r with responseCheckGrace left, whatever became of the
-// request. Applied again, it does not add to the time.
+// withLastCheckLimit is r with responseCheckGrace, or what is left of it
+// (graceLeft), whatever became of the request. Applied again, it does not add
+// to the time.
 func withLastCheckLimit(r *http.Request) (*http.Request, context.CancelFunc) {
 	if r.Context().Value(lastCheckLimitKey{}) != nil {
 		return r, func() {}
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), responseCheckGrace)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), graceLeft(r, responseCheckGrace))
 	return r.WithContext(context.WithValue(ctx, lastCheckLimitKey{}, true)), cancel
+}
+
+// streamChecks is what the checks of one stream share.
+type streamChecks struct {
+	checked scripting.StreamChecks
+	// graceEnds is set when the request has ended, to the end of the grace.
+	graceOnce sync.Once
+	graceEnds time.Time
 }
 
 // withStreamChecks is r for a stream's response filters: the guardrails keep on
 // it how much of the text each has checked (scripting.ScriptInput.Checked).
 func withStreamChecks(r *http.Request) *http.Request {
-	return r.WithContext(context.WithValue(r.Context(), streamChecksKey{}, map[uint]int{}))
+	return r.WithContext(context.WithValue(r.Context(), streamChecksKey{}, &streamChecks{}))
 }
 
-// responseCheckGrace is how long a check of a response goes on once the
+// graceLeft is what is left of grace, which begins when the request ends and
+// is one for all checks of a stream: the one that runs when the client hangs
+// up and the last one after it.
+func graceLeft(r *http.Request, grace time.Duration) time.Duration {
+	c, _ := r.Context().Value(streamChecksKey{}).(*streamChecks)
+	if c == nil || r.Context().Err() == nil {
+		return grace
+	}
+	c.graceOnce.Do(func() { c.graceEnds = time.Now().Add(grace) })
+	return time.Until(c.graceEnds)
+}
+
+// outOfTime reports that the request ended because its time was up, not
+// because the client hung up. On the loopback hop the outer attempt's deadline
+// arrives as a hang-up too.
+func outOfTime(r *http.Request) bool {
+	return !errors.Is(r.Context().Err(), context.Canceled) || IsInternalHop(r) && outerDeadlinePassed(r)
+}
+
+// responseCheckGrace is how long the checks of a response go on once the
 // client has hung up.
 const responseCheckGrace = 30 * time.Second
 
@@ -384,14 +413,15 @@ const responseCheckGrace = 30 * time.Second
 // check that has begun is finished, within grace of the hang-up. The last check
 // of a stream (last) is of text that is out, so it also gets grace when the
 // request is out of time.
-func responseCheckContext(request context.Context, grace time.Duration, last bool) (context.Context, context.CancelFunc) {
-	ctx, cancel := context.WithCancel(context.WithoutCancel(request))
-	stop := context.AfterFunc(request, func() {
-		if !last && !errors.Is(request.Err(), context.Canceled) {
-			cancel() // out of time
+func responseCheckContext(r *http.Request, grace time.Duration, last bool) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
+	stop := context.AfterFunc(r.Context(), func() {
+		left := graceLeft(r, grace)
+		if !last && outOfTime(r) {
+			cancel()
 			return
 		}
-		timer := time.AfterFunc(grace, cancel)
+		timer := time.AfterFunc(left, cancel)
 		context.AfterFunc(ctx, func() { timer.Stop() })
 	})
 	return ctx, func() { stop(); cancel() }
@@ -411,7 +441,7 @@ func runResponseFilters(
 ) (blocked bool, blockMessage string, err error) {
 	defer streamTimingFrom(r.Context()).endResponseFilters(time.Now())
 	last := isChunk && isFinal && r.Context().Value(lastCheckLimitKey{}) == nil
-	ctx, cancel := responseCheckContext(r.Context(), responseCheckGrace, last)
+	ctx, cancel := responseCheckContext(r, responseCheckGrace, last)
 	defer cancel()
 	r = r.WithContext(ctx)
 	// Get model name from request context
@@ -460,7 +490,9 @@ func runResponseFilters(
 		Ctx:           r.Context(),
 		RecordEvents:  scripting.EventRecorder("proxy_response", uint(appID), 0, llm.ID, string(llm.Vendor), modelName),
 	}
-	scriptInput.Checked, _ = r.Context().Value(streamChecksKey{}).(map[uint]int)
+	if c, _ := r.Context().Value(streamChecksKey{}).(*streamChecks); c != nil {
+		scriptInput.Checked = &c.checked
+	}
 	scriptInput.RestOnly, _ = r.Context().Value(restOnlyKey{}).(bool)
 	if buffered != nil {
 		scriptInput.ResponseBody = string(buffered.Body)

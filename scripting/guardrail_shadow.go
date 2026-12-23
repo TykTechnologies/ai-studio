@@ -192,7 +192,7 @@ func shadowInputBytes(in *ScriptInput) int64 {
 // detached from the request, bounded by the filter's own time budget, and
 // records its compliance events through input.RecordEvents. Its outcome
 // never changes the traffic, whatever it finds or however it fails.
-func (g *guardrailRunner) shadow(input *ScriptInput, p *preparedGuardrail, svc services.ServiceInterface, lastCheck bool) *ScriptOutput {
+func (g *guardrailRunner) shadow(input *ScriptInput, p *preparedGuardrail, svc services.ServiceInterface) *ScriptOutput {
 	cfg := p.cfg
 	record := input.RecordEvents
 	parent := input.Ctx
@@ -211,6 +211,12 @@ func (g *guardrailRunner) shadow(input *ScriptInput, p *preparedGuardrail, svc s
 		in := snapshot
 		in.Ctx = ctx
 		out, err := g.evaluateRecovered(&in, p, svc)
+		switch {
+		case err != nil || checkFailed(out):
+			g.noteFailed(&in, out)
+		case in.IsChunk:
+			in.Checked.Done(g.filter.ID, in.CurrentBuffer)
+		}
 		if err != nil {
 			slog.Warn("shadow guardrail evaluation failed", "filter_name", g.filter.Name, "error_class", guardrails.ErrorClass(err))
 			return
@@ -222,18 +228,13 @@ func (g *guardrailRunner) shadow(input *ScriptInput, p *preparedGuardrail, svc s
 				}
 				out.ComplianceEvents[i].Metadata["shadow"] = true
 			}
-			if lastCheck {
-				noteRestUnchecked(out)
-			}
 			g.recordEvents(record, ctx, out)
 		}
 	}
 	if reason := currentShadowPool().enqueue(job); reason != "" {
 		metrics.RecordGuardrailShadowDropped(parent, cfg.Provider, reason)
 		dropped := &ScriptOutput{ComplianceEvents: []ComplianceEventOutput{shadowDroppedEvent(g.filter.Name, cfg, input, reason)}}
-		if lastCheck {
-			noteRestUnchecked(dropped)
-		}
+		g.noteFailed(input, dropped)
 		g.recordEvents(record, detached, dropped)
 	}
 	return passThrough(input)

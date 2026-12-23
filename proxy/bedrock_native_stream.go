@@ -236,9 +236,13 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 	var full bytes.Buffer
 	chunkIndex := 0
 	// completeBlocked completes a stream a filter ended, with the 400 its
-	// analytics records. Other guardrails may not have read all that was sent.
+	// analytics records. Other guardrails may not have read all that was sent,
+	// unless restChecked.
+	restChecked := false
 	completeBlocked := func() {
-		p.goCheckRest(llm, http.StatusOK, chunkIndex, textBuffer, false, r)
+		if !restChecked {
+			p.goCheckRest(llm, http.StatusOK, chunkIndex, textBuffer, false, r)
+		}
 		sc.complete(http.StatusBadRequest, resp.Header, full.Bytes(), chunkIndex)
 	}
 	block := func(msg string) {
@@ -390,6 +394,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 			if unfinished {
 				_ = resp.Body.Close() // as in handleStreamingLLMRequest
 				blocked, msg, ferr = ExecuteLeftResponseFilters(llm, p.gatewayService, http.StatusOK, chunkIndex, textBuffer, r)
+				restChecked = true
 			} else {
 				blocked, msg, ferr = ExecuteFinalResponseFilters(llm, p.gatewayService, http.StatusOK, chunkIndex, textBuffer.String(), textBuffer.unreadableAtEnd(), r)
 			}

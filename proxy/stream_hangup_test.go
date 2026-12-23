@@ -607,11 +607,133 @@ func TestLeftResponseFilters_OnlyWhatWasSent(t *testing.T) {
 			text.WriteString(c.sent + "FORBIDDEN")
 			text.sent = len(c.sent)
 			r := withStreamChecks(httptest.NewRequest(http.MethodPost, "/", nil))
-			r.Context().Value(streamChecksKey{}).(map[uint]int)[7] = len(c.checked)
+			r.Context().Value(streamChecksKey{}).(*streamChecks).checked.Begin(7, c.checked)
 			blocked, _, err := ExecuteLeftResponseFilters(&models.LLM{Filters: []*models.Filter{filter}}, nil, http.StatusOK, 1, text, r)
 			require.NoError(t, err)
 			assert.False(t, blocked)
 			assert.Equal(t, c.want, networkChecksOf(mark))
+		})
+	}
+}
+
+// The checks of a stream share one grace: what the check running at the
+// hang-up uses of it, the last check does not get again.
+func TestGrace_OneForAllChecksOfAStream(t *testing.T) {
+	request, hangUp := context.WithCancel(context.Background())
+	r := withStreamChecks(httptest.NewRequest(http.MethodPost, "/", nil).WithContext(request))
+	const grace = 100 * time.Millisecond
+	ctx, done := responseCheckContext(r, grace, false)
+	defer done()
+	hangUp()
+	<-ctx.Done()
+	assert.LessOrEqual(t, graceLeft(r, grace), time.Duration(0))
+	assert.LessOrEqual(t, graceLeft(r, time.Hour), time.Duration(0))
+	last, done2 := responseCheckContext(r, time.Hour, true)
+	defer done2()
+	left, done3 := withLastCheckLimit(r)
+	defer done3()
+	for _, ctx := range []context.Context{last, left.Context()} {
+		select {
+		case <-ctx.Done():
+		case <-time.After(5 * time.Second):
+			t.Fatal("the last check got a grace of its own")
+		}
+	}
+}
+
+// waitingFlagger waits for its context to end.
+type waitingFlagger struct {
+	forbiddenFlagger
+	started chan struct{}
+	ended   chan time.Time
+}
+
+func (f waitingFlagger) Classify(ctx context.Context, _ guardrails.Input) (guardrails.Verdict, error) {
+	f.started <- struct{}{}
+	<-ctx.Done()
+	f.ended <- time.Now()
+	return guardrails.Verdict{}, ctx.Err()
+}
+
+// On the loopback hop the outer attempt's deadline arrives as a hang-up. It is
+// none: a check of a running answer ends with the attempt.
+func TestStreamCheck_EndsWithTheAttemptOnLoopback(t *testing.T) {
+	t.Parallel()
+	f := waitingFlagger{started: make(chan struct{}, 10), ended: make(chan time.Time, 10)}
+	guardrails.RegisterSpec(guardrails.Spec{Name: "test_waiting", DisplayName: "waiting", OpenDetectors: true})
+	guardrails.RegisterFactory("test_waiting", func(guardrails.Config) (guardrails.Provider, error) { return f, nil })
+	filter := networkResponseGuardrail()
+	filter.Config["provider"], filter.Config["timeout_ms"] = "test_waiting", 20000
+	filter.Config["stream"] = map[string]any{"evaluate_every_chars": 1}
+	answer := func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: " + openAIChunk("text", nil) + "\n\n"))
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}
+	h := newFailoverHarness(t, answer, serveOpenAIText("after timeout"), func(primary, _ *models.LLM) {
+		primary.Failover.Triggers = &models.LLMFailoverTriggers{AttemptTimeoutSecond: 1}
+		primary.Filters = []*models.Filter{filter}
+	})
+	began := time.Now()
+	h.post("/ai/primary/v1/chat/completions", failoverStreamBody)
+	<-f.started
+	select {
+	case ended := <-f.ended:
+		assert.Less(t, ended.Sub(began), 10*time.Second)
+	case <-time.After(15 * time.Second):
+		t.Fatal("the check goes on after the attempt")
+	}
+}
+
+// An event no filter can read is dealt with as it arrives, so a client that
+// leaves after it, or before it, needs nothing more: it is recorded once when
+// it was to be sent, and not at all when the client had left.
+func TestStreamHangUp_UnreadableEvent(t *testing.T) {
+	t.Parallel()
+	const unread = "data: {oops\n\n"
+	for name, c := range map[string]struct {
+		mode   string
+		after  bool // the event arrives after the client has left
+		until  string
+		status int
+		events []string
+	}{
+		"fails open, sent":     {guardrails.FailOpen, false, "oops", http.StatusOK, []string{"guardrail.error"}},
+		"fails closed, stays":  {guardrails.FailClosed, false, "", http.StatusBadRequest, []string{"guardrail.error"}},
+		"fails closed, unsent": {guardrails.FailClosed, true, "safe", http.StatusOK, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			filter := networkResponseGuardrail()
+			filter.Config["fail_mode"] = c.mode
+			h := newFailoverHarness(t, func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.Copy(io.Discard, r.Body)
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte("data: " + openAIChunk("safe", nil) + "\n\n"))
+				w.(http.Flusher).Flush()
+				if c.after {
+					<-r.Context().Done()
+				} else {
+					time.Sleep(50 * time.Millisecond)
+				}
+				_, _ = w.Write([]byte(unread))
+				w.(http.Flusher).Flush()
+				<-r.Context().Done()
+			}, serveOpenAIText("never"), func(primary, _ *models.LLM) {
+				primary.Failover = models.LLMFailover{}
+				primary.Filters = []*models.Filter{filter}
+			})
+			const path = "/llm/stream/primary/v1/chat/completions"
+			if c.until == "" {
+				h.post(path, failoverStreamBody) // the block ends the stream
+			} else {
+				h.hangUp(path, failoverStreamBody, c.until)
+			}
+			waitForProxyLog(t, h.db, h.app.ID, c.status)
+			h.proxy.waitForAnalyzers()
+			assert.ElementsMatch(t, c.events, h.eventTypes())
 		})
 	}
 }
@@ -621,7 +743,10 @@ func TestLeftResponseFilters_OnlyWhatWasSent(t *testing.T) {
 func TestResponseCheckContext(t *testing.T) {
 	type key struct{}
 	request, hangUp := context.WithCancel(context.WithValue(context.Background(), key{}, "v"))
-	ctx, done := responseCheckContext(request, 100*time.Millisecond, false)
+	in := func(ctx context.Context) *http.Request {
+		return httptest.NewRequest(http.MethodPost, "/", nil).WithContext(ctx)
+	}
+	ctx, done := responseCheckContext(in(request), 100*time.Millisecond, false)
 	defer done()
 	assert.Equal(t, "v", ctx.Value(key{}))
 	hangUp()
@@ -632,7 +757,7 @@ func TestResponseCheckContext(t *testing.T) {
 
 	late, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
 	defer cancel()
-	ctx, done2 := responseCheckContext(late, time.Hour, false)
+	ctx, done2 := responseCheckContext(in(late), time.Hour, false)
 	defer done2()
 	select {
 	case <-ctx.Done():
@@ -640,14 +765,14 @@ func TestResponseCheckContext(t *testing.T) {
 		t.Fatal("the check goes on after the request's deadline")
 	}
 
-	ctx, done4 := responseCheckContext(late, 100*time.Millisecond, true)
+	ctx, done4 := responseCheckContext(in(late), 100*time.Millisecond, true)
 	defer done4()
 	began = time.Now()
 	require.NoError(t, ctx.Err())
 	<-ctx.Done()
 	assert.GreaterOrEqual(t, time.Since(began), 90*time.Millisecond)
 
-	ctx, done3 := responseCheckContext(context.Background(), time.Hour, false)
+	ctx, done3 := responseCheckContext(in(context.Background()), time.Hour, false)
 	done3()
 	assert.Error(t, ctx.Err())
 }

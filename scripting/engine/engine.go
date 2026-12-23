@@ -72,10 +72,9 @@ type ScriptInput struct {
 	// a shadow guardrail runs inline. Not script-visible.
 	RecordEvents func(ctx context.Context, filterName string, out *ScriptOutput) `json:"-"`
 
-	// Checked holds, on a stream, how many bytes of CurrentBuffer each
-	// guardrail has evaluated so far, by filter ID; the guardrails keep it.
-	// Not script-visible.
-	Checked map[uint]int `json:"-"`
+	// Checked holds, on a stream, how much of CurrentBuffer each guardrail
+	// has evaluated so far; the guardrails keep it. Not script-visible.
+	Checked *StreamChecks `json:"-"`
 	// RestOnly marks the last evaluation of a stream cut short: CurrentBuffer
 	// is the text the client was sent, and a guardrail evaluates it only when
 	// Checked does not cover it. Not script-visible.
