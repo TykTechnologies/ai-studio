@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -55,9 +56,8 @@ type Clients struct {
 	lookup  LLMLookup
 	decrypt Decrypter
 
-	mu        sync.Mutex
-	embedders map[string]*embeddings.EmbedderImpl
-	drivers   map[string]llms.Model
+	embedders clientCache[*embeddings.EmbedderImpl]
+	drivers   clientCache[llms.Model]
 }
 
 // Option configures Clients.
@@ -68,7 +68,7 @@ func WithDecrypter(d Decrypter) Option { return func(c *Clients) { c.decrypt = d
 
 // New returns clients that find LLMs with lookup.
 func New(lookup LLMLookup, opts ...Option) *Clients {
-	c := &Clients{lookup: lookup, embedders: map[string]*embeddings.EmbedderImpl{}, drivers: map[string]llms.Model{}}
+	c := &Clients{lookup: lookup}
 	for _, o := range opts {
 		o(c)
 	}
@@ -78,12 +78,85 @@ func New(lookup LLMLookup, opts ...Option) *Clients {
 // Deps is these clients as the engine's dependencies.
 func (c *Clients) Deps() sr.Deps { return sr.Deps{Embedder: c, Completer: c} }
 
-// maxCachedEmbedders bounds the embedder cache; an entry is keyed by the
-// LLM's configuration, so an edited LLM gets a new one.
-const maxCachedEmbedders = 64
+// Close closes the clients made so far, each when the last call using it has
+// ended. A later call makes a new one.
+func (c *Clients) Close() {
+	c.embedders.clear()
+	c.drivers.clear()
+}
 
-// maxCachedDrivers bounds the chat driver cache, keyed the same way.
-const maxCachedDrivers = 64
+// maxCachedClients bounds each of the two caches.
+const maxCachedClients = 64
+
+// clientCache keeps one vendor client per source (an LLM, or an embedder with
+// its model). config is everything the client is built from: when it changes,
+// the source gets a new client and the old one is closed once the calls using
+// it have ended.
+type clientCache[T any] struct {
+	mu      sync.Mutex
+	entries map[string]cachedClient[T]
+}
+
+type cachedClient[T any] struct {
+	config string
+	client *switches.SharedClient[T]
+}
+
+// acquire returns source's client for one call and the function that ends the
+// use, building the client when there is none for config.
+func (cc *clientCache[T]) acquire(source, config string, build func() (T, error)) (T, func(), error) {
+	if client, release, ok := cc.lookup(source, config); ok {
+		return client, release, nil
+	}
+	built, err := build() // not under mu: it can take a while
+	if err != nil {
+		var none T
+		return none, nil, err
+	}
+	if client, release, ok := cc.lookup(source, config); ok {
+		switches.CloseClient(built) // another call was faster
+		return client, release, nil
+	}
+
+	cc.mu.Lock()
+	defer cc.mu.Unlock()
+	old, replaces := cc.entries[source]
+	switch {
+	case replaces:
+		old.client.Retire()
+	case len(cc.entries) >= maxCachedClients:
+		cc.clearLocked()
+	}
+	if cc.entries == nil {
+		cc.entries = map[string]cachedClient[T]{}
+	}
+	shared := switches.NewSharedClient(built)
+	cc.entries[source] = cachedClient[T]{config: config, client: shared}
+	client, release, _ := shared.Acquire()
+	return client, release, nil
+}
+
+func (cc *clientCache[T]) lookup(source, config string) (client T, release func(), ok bool) {
+	cc.mu.Lock()
+	defer cc.mu.Unlock()
+	if e, found := cc.entries[source]; found && e.config == config {
+		return e.client.Acquire()
+	}
+	return client, nil, false
+}
+
+func (cc *clientCache[T]) clear() {
+	cc.mu.Lock()
+	defer cc.mu.Unlock()
+	cc.clearLocked()
+}
+
+func (cc *clientCache[T]) clearLocked() {
+	for _, e := range cc.entries {
+		e.client.Retire()
+	}
+	cc.entries = nil
+}
 
 // resolved is the LLM with its secret references resolved.
 func (c *Clients) resolved(id uint) (*models.LLM, error) {
@@ -108,12 +181,18 @@ func SupportsEmbeddings(vendor models.Vendor) bool {
 	return switches.SupportsEmbeddings(vendor)
 }
 
-func (c *Clients) embedder(llm *models.LLM, model string) (*embeddings.EmbedderImpl, error) {
+// embedder is the client for an LLM's embedding model, and the function that
+// ends its use.
+func (c *Clients) embedder(llm *models.LLM, model string) (*embeddings.EmbedderImpl, func(), error) {
 	if !SupportsEmbeddings(llm.Vendor) {
-		return nil, ErrNoEmbeddings
+		return nil, nil, ErrNoEmbeddings
 	}
 	key := fmt.Sprintf("%d|%d|%s|%s|%s|%t", llm.ID, llm.UpdatedAt.UnixNano(), llm.APIEndpoint, model, llm.APIKey, llm.AllowInternalHost)
-	return c.cached(key, &models.EmbedderSpec{
+	source := key
+	if llm.ID != 0 {
+		source = fmt.Sprintf("%d|%s", llm.ID, model)
+	}
+	return c.useEmbedder(source, key, &models.EmbedderSpec{
 		Vendor:            llm.Vendor,
 		Endpoint:          llm.APIEndpoint,
 		APIKey:            llm.APIKey,
@@ -124,23 +203,27 @@ func (c *Clients) embedder(llm *models.LLM, model string) (*embeddings.EmbedderI
 
 // inlineEmbedder is the client for a standalone embedder carried in the
 // reference, keyed by its whole connection so an edit gets a new client.
-func (c *Clients) inlineEmbedder(ref sr.ModelRef) (*embeddings.EmbedderImpl, error) {
+func (c *Clients) inlineEmbedder(ref sr.ModelRef) (*embeddings.EmbedderImpl, func(), error) {
 	if !SupportsEmbeddings(models.Vendor(ref.Vendor)) {
-		return nil, ErrNoEmbeddings
+		return nil, nil, ErrNoEmbeddings
 	}
 	apiKey := ref.APIKey
 	if apiKey == "" && ref.APIKeyEncrypted != "" {
 		if c.decrypt == nil {
-			return nil, errors.New("embedder key is encrypted and no decrypter is configured")
+			return nil, nil, errors.New("embedder key is encrypted and no decrypter is configured")
 		}
 		k, err := c.decrypt(ref.APIKeyEncrypted)
 		if err != nil {
-			return nil, fmt.Errorf("decrypt embedder key: %w", err)
+			return nil, nil, fmt.Errorf("decrypt embedder key: %w", err)
 		}
 		apiKey = k
 	}
 	key := fmt.Sprintf("e|%d|%s|%s|%s|%s|%t", ref.EmbedderID, ref.Vendor, ref.Endpoint, ref.Model, apiKey, ref.AllowInternalHost)
-	return c.cached(key, &models.EmbedderSpec{
+	source := key
+	if ref.EmbedderID != 0 {
+		source = fmt.Sprintf("e|%d|%s", ref.EmbedderID, ref.Model)
+	}
+	return c.useEmbedder(source, key, &models.EmbedderSpec{
 		EmbedderID: ref.EmbedderID,
 		Vendor:     models.Vendor(ref.Vendor),
 		Endpoint:   ref.Endpoint,
@@ -151,46 +234,30 @@ func (c *Clients) inlineEmbedder(ref sr.ModelRef) (*embeddings.EmbedderImpl, err
 	})
 }
 
-// cached returns the client for key, building it from spec on a miss.
-func (c *Clients) cached(key string, spec *models.EmbedderSpec) (*embeddings.EmbedderImpl, error) {
-	c.mu.Lock()
-	if e, ok := c.embedders[key]; ok {
-		c.mu.Unlock()
-		return e, nil
-	}
-	c.mu.Unlock()
-
-	e, err := switches.GetEmbedder(spec)
-	if err != nil {
-		return nil, err
-	}
-	c.mu.Lock()
-	if len(c.embedders) >= maxCachedEmbedders {
-		c.embedders = map[string]*embeddings.EmbedderImpl{}
-	}
-	c.embedders[key] = e
-	c.mu.Unlock()
-	return e, nil
+func (c *Clients) useEmbedder(source, key string, spec *models.EmbedderSpec) (*embeddings.EmbedderImpl, func(), error) {
+	return c.embedders.acquire(source, key, func() (*embeddings.EmbedderImpl, error) { return switches.GetEmbedder(spec) })
 }
 
 // Embed embeds texts with the LLM's embedding model, or with the inline
 // embedder the reference carries.
 func (c *Clients) Embed(ctx context.Context, ref sr.ModelRef, texts []string) ([][]float32, error) {
 	if ref.Inline() {
-		e, err := c.inlineEmbedder(ref)
+		e, release, err := c.inlineEmbedder(ref)
 		if err != nil {
 			return nil, err
 		}
+		defer release()
 		return e.EmbedDocuments(ctx, texts)
 	}
 	llm, err := c.resolved(ref.LLMID)
 	if err != nil {
 		return nil, err
 	}
-	e, err := c.embedder(llm, ref.Model)
+	e, release, err := c.embedder(llm, ref.Model)
 	if err != nil {
 		return nil, err
 	}
+	defer release()
 	return e.EmbedDocuments(ctx, texts)
 }
 
@@ -255,10 +322,11 @@ func (c *Clients) GenerateFor(ctx context.Context, llm *models.LLM, model, syste
 }
 
 func (c *Clients) generate(ctx context.Context, llm *models.LLM, model, system, user string, maxTokens int) (Completion, error) {
-	driver, err := c.driver(llm)
+	driver, release, err := c.driver(llm)
 	if err != nil {
 		return Completion{}, err
 	}
+	defer release()
 	if model == "" {
 		model = llm.DefaultModel
 	}
@@ -309,30 +377,18 @@ func answerChoice(resp *llms.ContentResponse) *llms.ContentChoice {
 	return first
 }
 
-// driver returns the chat driver for llm, building it on a miss. The key
+// driver returns the chat driver for llm and the function that ends its use,
+// building it on a miss. The key
 // holds everything the driver is built from, so an edited LLM (or a rotated
 // key) gets a new one.
-func (c *Clients) driver(llm *models.LLM) (llms.Model, error) {
+func (c *Clients) driver(llm *models.LLM) (llms.Model, func(), error) {
 	if !switches.SupportsChat(llm.Vendor) {
-		return nil, ErrNoChat
+		return nil, nil, ErrNoChat
 	}
 	key := fmt.Sprintf("%d|%d|%s|%s|%s|%t", llm.ID, llm.UpdatedAt.UnixNano(), llm.Vendor, llm.APIEndpoint, llm.APIKey, llm.AllowInternalHost)
-	c.mu.Lock()
-	if d, ok := c.drivers[key]; ok {
-		c.mu.Unlock()
-		return d, nil
+	source := key
+	if llm.ID != 0 {
+		source = strconv.FormatUint(uint64(llm.ID), 10)
 	}
-	c.mu.Unlock()
-
-	d, err := switches.FetchDriver(llm, nil, nil, nil)
-	if err != nil {
-		return nil, err
-	}
-	c.mu.Lock()
-	if len(c.drivers) >= maxCachedDrivers {
-		c.drivers = map[string]llms.Model{}
-	}
-	c.drivers[key] = d
-	c.mu.Unlock()
-	return d, nil
+	return c.drivers.acquire(source, key, func() (llms.Model, error) { return switches.FetchDriver(llm, nil, nil, nil) })
 }

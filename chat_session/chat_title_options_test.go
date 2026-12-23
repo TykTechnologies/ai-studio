@@ -28,7 +28,8 @@ func (m *titleRecorder) Call(ctx context.Context, prompt string, options ...llms
 // never generated on them (lsj.31).
 func TestGenerateChatTitleSendsNoSamplingParameters(t *testing.T) {
 	model := &titleRecorder{}
-	cs := &ChatSession{caller: model}
+	cs := &ChatSession{}
+	cs.setCaller(model)
 
 	title, err := cs.generateChatTitle("What's the weather in Auckland?")
 	require.NoError(t, err)

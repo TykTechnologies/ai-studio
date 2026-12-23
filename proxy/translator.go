@@ -122,6 +122,8 @@ func (p *Proxy) runDriverAttempt(ctx context.Context, r *http.Request, a llmAtte
 	if err != nil {
 		return nil, fmt.Errorf("%w: failed to create LLM client: %w", errDriverSetup, err)
 	}
+	// The attempt's own client: a stream has ended when GenerateContent returns.
+	defer switches.CloseClient(llm)
 
 	attemptReq := *req // shallow copy: only Model differs per rung
 	attemptReq.Model = a.model

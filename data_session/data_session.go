@@ -109,6 +109,7 @@ func (ds *DataSession) searchSource(d *models.Datasource, query string, n int) (
 	if err != nil {
 		return nil, err
 	}
+	defer switches.CloseClient(embedder)
 
 	store, err := ds.getStore(d, embedder)
 	if err != nil {
@@ -168,6 +169,7 @@ func (ds *DataSession) SearchByVector(dsID uint, vector []float32, n int) ([]sch
 	if err != nil {
 		return nil, err
 	}
+	defer switches.CloseClient(embedder)
 
 	store, err := ds.getStore(d, embedder)
 	if err != nil {
@@ -279,6 +281,7 @@ func (ds *DataSession) CreateEmbedding(dsID uint, texts []string) ([][]float32, 
 		if err != nil {
 			return nil, err
 		}
+		defer switches.CloseClient(embedder)
 
 		embedding, err := embedder.EmbedDocuments(context.Background(), texts)
 		if err != nil {
@@ -302,6 +305,7 @@ func (ds *DataSession) StoreEmbedding(dsID uint, docs []schema.Document) error {
 		if err != nil {
 			return err
 		}
+		defer switches.CloseClient(embedder)
 
 		store, err := ds.getStore(d, embedder)
 		if err != nil {
@@ -331,7 +335,8 @@ func addDocumentsOptions(d *models.Datasource) []vectorstores.Option {
 }
 
 // getEmbedder builds the datasource's embedding client from its embedder,
-// which callers load with the datasource (Preload("Embedder.LLM")).
+// which callers load with the datasource (Preload("Embedder.LLM")). The caller
+// closes it (switches.CloseClient).
 func (ds *DataSession) getEmbedder(d *models.Datasource) (*embeddings.EmbedderImpl, error) {
 	if d.Embedder == nil {
 		return nil, fmt.Errorf("datasource %q has no embedder", d.Name)
@@ -447,6 +452,7 @@ func (ds *DataSession) StoreDocumentsWithVectors(dsID uint, contents []string, v
 	if err != nil {
 		return err
 	}
+	defer switches.CloseClient(embedder)
 
 	// Get the vector store
 	store, err := ds.getStore(d, embedder)

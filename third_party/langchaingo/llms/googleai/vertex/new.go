@@ -5,6 +5,7 @@ package vertex
 
 import (
 	"context"
+	"errors"
 
 	"cloud.google.com/go/vertexai/genai"
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/callbacks"
@@ -66,6 +67,7 @@ func New(ctx context.Context, opts ...googleai.Option) (*Vertex, error) {
 		clientOptions.CloudLocation,
 		palmOpts...)
 	if err != nil {
+		_ = client.Close() // Tyk: do not leave its connections behind.
 		return nil, err
 	}
 
@@ -85,6 +87,9 @@ func (v *Vertex) Close() error {
 	if v.client != nil {
 		err = v.client.Close()
 	}
-	// Note: palmClient doesn't have a Close method based on the codebase
+	// Tyk: upstream's palm client has no Close; its connections stayed open.
+	if v.palmClient != nil {
+		err = errors.Join(err, v.palmClient.Close())
+	}
 	return err
 }
