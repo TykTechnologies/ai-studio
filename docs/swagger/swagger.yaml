@@ -10071,6 +10071,11 @@ definitions:
         type: array
       name:
         type: string
+      notice:
+        description: |-
+          Notice is set on the answer to an edit whose effects on the Apps' keys
+          are still being worked out.
+        type: string
       partitions:
         $ref: '#/definitions/models.TykPolicyPartitions'
       raw:
