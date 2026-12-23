@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -23,7 +24,8 @@ import (
 )
 
 // networkFlagger is a provider reached over the network: it takes a while, and
-// fails when its context ends first. It flags FORBIDDEN and fails on BROKEN.
+// fails when its context ends first. It flags FORBIDDEN, fails on BROKEN and
+// does not answer to SILENT.
 type networkFlagger struct{ forbiddenFlagger }
 
 // networkChecked are the texts it was given, by all tests.
@@ -57,10 +59,16 @@ func (f networkFlagger) Classify(ctx context.Context, in guardrails.Input) (guar
 		networkChecked.texts = append(networkChecked.texts, s.Text)
 	}
 	networkChecked.Unlock()
+	answer := time.After(400 * time.Millisecond)
+	for _, s := range in.Segments {
+		if strings.Contains(s.Text, "SILENT") {
+			answer = nil
+		}
+	}
 	select {
 	case <-ctx.Done():
 		return guardrails.Verdict{}, ctx.Err()
-	case <-time.After(400 * time.Millisecond):
+	case <-answer:
 	}
 	for _, s := range in.Segments {
 		if strings.Contains(s.Text, "BROKEN") {
@@ -75,11 +83,11 @@ var registerNetwork sync.Once
 // networkResponseGuardrail checks an answer once, when it has ended.
 func networkResponseGuardrail() *models.Filter {
 	registerNetwork.Do(func() {
-		guardrails.RegisterSpec(guardrails.Spec{Name: "test_slow", DisplayName: "slow", OpenDetectors: true})
-		guardrails.RegisterFactory("test_slow", func(guardrails.Config) (guardrails.Provider, error) { return networkFlagger{}, nil })
+		guardrails.RegisterSpec(guardrails.Spec{Name: "test_network", DisplayName: "network", OpenDetectors: true})
+		guardrails.RegisterFactory("test_network", func(guardrails.Config) (guardrails.Provider, error) { return networkFlagger{}, nil })
 	})
 	f := forbiddenResponseGuardrail()
-	f.Name, f.Config["provider"] = "slow", "test_slow"
+	f.Name, f.Config["provider"] = "network", "test_network"
 	f.Config["stream"] = map[string]any{"evaluate_every_chars": 100000}
 	return f
 }
@@ -102,9 +110,23 @@ func (h *failoverHarness) hangUp(path, body, until string, headers ...string) st
 	for !strings.Contains(got.String(), until) {
 		n, err := resp.Body.Read(buf)
 		got.Write(buf[:n])
-		require.NoError(h.t, err, got.String())
+		if !strings.Contains(got.String(), until) { // the end may come with it
+			require.NoError(h.t, err, got.String())
+		}
 	}
 	return got.String()
+}
+
+// recorded waits until every request so far is handled and logged, and checks
+// that there is one log, with status.
+func (h *failoverHarness) recorded(status int) {
+	h.t.Helper()
+	waitForProxyLogs(h.t, h.proxy, h.db, h.recorder)
+	// A native Bedrock stream is logged in a goroutine nothing waits for.
+	awaitStep(h.t, "logging the call", func() bool { return len(h.proxyLogs()) > 0 })
+	if logs := h.proxyLogs(); assert.Len(h.t, logs, 1) {
+		assert.Equal(h.t, status, logs[0].ResponseCode)
+	}
 }
 
 // eventTypes are the compliance events recorded for the requests so far.
@@ -153,9 +175,8 @@ func TestStreamHangUp_LastCheckIsFinished(t *testing.T) {
 		"BROKEN":    {http.StatusBadRequest, []string{"guardrail.error"}},
 	}
 	check := func(t *testing.T, h *failoverHarness, status int, events []string) {
-		waitForProxyLog(t, h.db, h.app.ID, status)
+		h.recorded(status)
 		assert.ElementsMatch(t, events, h.eventTypes())
-		assert.Len(t, h.proxyLogs(), 1)
 	}
 	for _, f := range hangUpFormats() {
 		for text, want := range texts {
@@ -205,7 +226,7 @@ func TestStreamCutShort_RestIsChecked(t *testing.T) {
 		"finding logged": {"FORBIDDEN", set("on_detect", "log"), http.StatusOK, []string{"guardrail.forbidden"}},
 		"fails":          {"BROKEN", networkResponseGuardrail(), http.StatusBadRequest, []string{"guardrail.error"}},
 		"fails open":     {"BROKEN", set("fail_mode", "open"), http.StatusOK, []string{"guardrail.error"}},
-		"times out":      {"safe", set("timeout_ms", 100), http.StatusBadRequest, []string{"guardrail.error"}},
+		"times out":      {"SILENT", set("timeout_ms", 100), http.StatusBadRequest, []string{"guardrail.error"}},
 		// Checked as it went out, and nothing since.
 		"nothing new": {"safe", set("stream", map[string]any{"evaluate_every_chars": 1}), http.StatusOK, nil},
 	} {
@@ -245,9 +266,7 @@ func TestStreamBrokenAfterItsEnd_RestIsChecked(t *testing.T) {
 			_, got, err := h.postCut(http.DefaultClient, "", "/llm/stream/primary/v1beta/models/gpt-4o:"+c.path, `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`)
 			require.NoError(t, err)
 			assert.Equal(t, whole, got)
-			waitForProxyLog(t, h.db, h.app.ID, http.StatusBadGateway)
-			h.proxy.waitForAnalyzers()
-			assert.Len(t, h.proxyLogs(), 1)
+			h.recorded(http.StatusBadGateway)
 			assert.Equal(t, []string{"guardrail.forbidden"}, h.eventTypes())
 			assert.Len(t, networkChecksOf(mark), 1)
 		})
@@ -270,8 +289,8 @@ func cutShort(t *testing.T, how, text string, status int, events []string, check
 		}
 		return fs
 	}
-	// sendFirst sends an answer's start, and the rest to a client that stays.
-	sendFirst := func(contentType, first, rest string) http.HandlerFunc {
+	// sendFirst sends an answer's start, and no more.
+	sendFirst := func(contentType, first string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.Copy(io.Discard, r.Body) // or the hang-up is not seen
 			w.Header().Set("Content-Type", contentType)
@@ -281,21 +300,18 @@ func cutShort(t *testing.T, how, text string, status int, events []string, check
 				time.Sleep(50 * time.Millisecond)
 				panic(http.ErrAbortHandler)
 			}
-			select {
-			case <-r.Context().Done():
-			case <-time.After(5 * time.Second):
-				_, _ = w.Write([]byte(rest))
-			}
+			<-r.Context().Done()
 		}
 	}
 	check := func(t *testing.T, h *failoverHarness, mark string) {
-		waitForProxyLog(t, h.db, h.app.ID, status)
-		h.proxy.waitForAnalyzers()
-		assert.Len(t, h.proxyLogs(), 1)
+		h.recorded(status)
 		assert.ElementsMatch(t, events, h.eventTypes())
-		var charged int64 // what was used is charged, whatever the check says
-		require.NoError(t, h.db.Model(&models.LLMChatRecord{}).Where("response_tokens > 0").Count(&charged).Error)
-		assert.EqualValues(t, 1, charged)
+		charged := func() (n int64) { // what was used, whatever the check says
+			require.NoError(t, h.db.Model(&models.LLMChatRecord{}).Where("response_tokens > 0").Count(&n).Error)
+			return n
+		}
+		awaitStep(t, "charging the call", func() bool { return charged() > 0 })
+		assert.EqualValues(t, 1, charged())
 		assert.Len(t, networkChecksOf(mark), checks)
 		var failed []models.ComplianceEvent
 		require.NoError(t, h.db.Where("event_type = ?", "guardrail.error").Find(&failed).Error)
@@ -310,11 +326,11 @@ func cutShort(t *testing.T, how, text string, status int, events []string, check
 			first, rest, ok := strings.Cut(f.answer, "\n\n")
 			require.True(t, ok)
 			if f.name == "anthropic" {
-				second, after, _ := strings.Cut(rest, "\n\n")
-				first, rest = first+"\n\n"+second, after
+				second, _, _ := strings.Cut(rest, "\n\n")
+				first += "\n\n" + second
 			}
 			first = strings.ReplaceAll(first, "{T}", mark) + "\n\n"
-			h := newFailoverHarness(t, sendFirst(f.contentType, first, rest), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+			h := newFailoverHarness(t, sendFirst(f.contentType, first), serveOpenAIText("never"), func(primary, _ *models.LLM) {
 				primary.Vendor = f.vendor
 				primary.Failover = models.LLMFailover{}
 				primary.Filters = copies()
@@ -334,8 +350,7 @@ func cutShort(t *testing.T, how, text string, status int, events []string, check
 		mark := networkMark(text + " " + t.Name())
 		first := string(bedrockFrame(t, "messageStart", map[string]any{"role": "assistant"})) +
 			string(bedrockFrame(t, "contentBlockDelta", map[string]any{"contentBlockIndex": 0, "delta": map[string]any{"text": mark}}))
-		rest := string(bedrockFrame(t, "messageStop", map[string]any{"stopReason": "end_turn"}))
-		h := bedrockHarness(t, &bedrockRecorder{handler: sendFirst("application/vnd.amazon.eventstream", first, rest)}, copies()...)
+		h := bedrockHarness(t, &bedrockRecorder{handler: sendFirst("application/vnd.amazon.eventstream", first)}, copies()...)
 		const path, body = "/llm/stream/primary/model/m/converse-stream", `{"messages":[{"role":"user","content":[{"text":"hi"}]}]}`
 		auth := "AWS4-HMAC-SHA256 Credential=" + h.apiKey + "/20261019/us-east-1/bedrock/aws4_request, SignedHeaders=host, Signature=x"
 		if how == vendorBreaks {
@@ -370,7 +385,7 @@ func TestStreamHangUp_HeldCallIsNotChecked(t *testing.T) {
 		}
 	}
 	check := func(t *testing.T, h *failoverHarness, mark string) {
-		waitForProxyLog(t, h.db, h.app.ID, http.StatusOK)
+		h.recorded(http.StatusOK)
 		assert.Empty(t, h.eventTypes())
 		assert.Len(t, networkChecksOf(mark), 1)
 		assert.Empty(t, networkChecksOf("FORBIDDEN call "+mark))
@@ -417,13 +432,17 @@ func TestStreamCutShort_VendorBreaksClientDoesNotWait(t *testing.T) {
 		return gatedFlagger{release: release, started: started}, nil
 	})
 	f := networkResponseGuardrail()
-	f.Config["provider"], f.Config["timeout_ms"] = "test_gated", 20000
+	f.Config["provider"], f.Config["timeout_ms"] = "test_gated", noTimeoutMs
 	c := brokenCalls()[0]
 	h := brokenHarness(t, c, "data: "+openAIChunk("FORBIDDEN", nil)+"\n\n", f)
 	_, got, err := h.postCut(&http.Client{Timeout: 10 * time.Second}, "", c.path, c.body)
 	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 	assert.Contains(t, got, "FORBIDDEN")
-	<-started
+	select {
+	case <-started: // received, so that the wait below comes after the check's start
+	case <-time.After(time.Minute):
+		t.Fatal("the check did not start")
+	}
 	soon, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	assert.Error(t, h.proxy.WaitForAnalytics(soon), "the check is still running")
@@ -522,17 +541,19 @@ func TestStreamBlocked_RestIsChecked(t *testing.T) {
 				default:
 					answer = strings.ReplaceAll(c.answer, "{T}", mark)
 				}
+				var h *failoverHarness
 				serve := func(contentType string) http.HandlerFunc {
 					return func(w http.ResponseWriter, _ *http.Request) {
 						w.Header().Set("Content-Type", contentType)
-						for _, part := range strings.Split(answer, "<CUT>") {
+						for i, part := range strings.Split(answer, "<CUT>") {
+							if i > 0 {
+								awaitStep(t, "sending what came first", func() bool { return h.timingFor("/llm/stream/").callerFirstToken.Load() != 0 })
+							}
 							_, _ = w.Write([]byte(part))
 							w.(http.Flusher).Flush()
-							time.Sleep(100 * time.Millisecond)
 						}
 					}
 				}
-				var h *failoverHarness
 				var got string
 				if c.vendor == models.BEDROCK {
 					h = bedrockHarness(t, &bedrockRecorder{handler: serve("application/vnd.amazon.eventstream")}, c.filter(), networkResponseGuardrail())
@@ -546,11 +567,10 @@ func TestStreamBlocked_RestIsChecked(t *testing.T) {
 					})
 					_, b := h.post(c.path, c.body)
 					got = string(b)
-					waitForProxyLog(t, h.db, h.app.ID, http.StatusBadRequest)
+					h.recorded(http.StatusBadRequest)
 				}
 				assert.Contains(t, got, mark)
-				require.Eventually(t, func() bool { return len(networkChecksOf(mark)) > 0 }, 10*time.Second, 10*time.Millisecond)
-				require.NoError(t, h.proxy.WaitForAnalytics(context.Background()))
+				waitForProxyLogs(t, h.proxy, h.db, h.recorder)
 				assert.ElementsMatch(t, append([]string{"guardrail.exfil"}, more...), h.eventTypes())
 				assert.Len(t, networkChecksOf(mark), 1)
 				var failed []models.ComplianceEvent
@@ -659,31 +679,32 @@ func (f waitingFlagger) Classify(ctx context.Context, _ guardrails.Input) (guard
 // none: a check of a running answer ends with the attempt.
 func TestStreamCheck_EndsWithTheAttemptOnLoopback(t *testing.T) {
 	t.Parallel()
-	f := waitingFlagger{started: make(chan struct{}, 10), ended: make(chan time.Time, 10)}
+	f := waitingFlagger{started: make(chan struct{}, 1), ended: make(chan time.Time, 1)}
 	guardrails.RegisterSpec(guardrails.Spec{Name: "test_waiting", DisplayName: "waiting", OpenDetectors: true})
 	guardrails.RegisterFactory("test_waiting", func(guardrails.Config) (guardrails.Provider, error) { return f, nil })
 	filter := networkResponseGuardrail()
-	filter.Config["provider"], filter.Config["timeout_ms"] = "test_waiting", 20000
+	filter.Config["provider"] = "test_waiting"
 	filter.Config["stream"] = map[string]any{"evaluate_every_chars": 1}
-	answer := func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.Copy(io.Discard, r.Body)
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = w.Write([]byte("data: " + openAIChunk("text", nil) + "\n\n"))
-		w.(http.Flusher).Flush()
-		<-r.Context().Done()
-	}
-	h := newFailoverHarness(t, answer, serveOpenAIText("after timeout"), func(primary, _ *models.LLM) {
-		primary.Failover.Triggers = &models.LLMFailoverTriggers{AttemptTimeoutSecond: 1}
-		primary.Filters = []*models.Filter{filter}
-	})
-	began := time.Now()
-	h.post("/ai/primary/v1/chat/completions", failoverStreamBody)
-	<-f.started
+	attempt, cancel := context.WithDeadline(context.Background(), time.Now())
+	defer cancel()
+	hop, end := context.WithCancel(context.Background())
+	defer end()
+	r := httptest.NewRequest(http.MethodPost, "/", nil).WithContext(attempt)
+	setInternalDeadline(r)
+	r = withStreamChecks(r.WithContext(hop))
+	r.RemoteAddr = "127.0.0.1:1"
+	r.Header.Set(hdrInternalHop, internalHopToken)
+	go func() {
+		_, _, _ = ExecuteStreamTextFilters(&models.LLM{Filters: []*models.Filter{filter}}, nil, "text", nil, http.StatusOK, 1, "text", r)
+	}()
+	awaitStep(t, "starting the check", func() bool { return len(f.started) > 0 })
+	ended := time.Now()
+	end()
 	select {
-	case ended := <-f.ended:
-		assert.Less(t, ended.Sub(began), 10*time.Second)
-	case <-time.After(15 * time.Second):
-		t.Fatal("the check goes on after the attempt")
+	case at := <-f.ended:
+		assert.Less(t, at.Sub(ended), responseCheckGrace, "the check goes on after the attempt")
+	case <-time.After(responseCheckGrace + 10*time.Second):
+		t.Fatal("the check never ends")
 	}
 }
 
@@ -731,11 +752,136 @@ func TestStreamHangUp_UnreadableEvent(t *testing.T) {
 			} else {
 				h.hangUp(path, failoverStreamBody, c.until)
 			}
-			waitForProxyLog(t, h.db, h.app.ID, c.status)
-			h.proxy.waitForAnalyzers()
+			h.recorded(c.status)
 			assert.ElementsMatch(t, c.events, h.eventTypes())
 		})
 	}
+}
+
+// An event that can't be read leaves one record when the client was sent it,
+// whatever is in the same read, and a guardrail that fails closed never lets it
+// out.
+func TestStream_UnreadableEventIsRecorded(t *testing.T) {
+	t.Parallel()
+	const oops = "{OOPS"
+	frame := func(name string, payload map[string]any) string { return string(bedrockFrame(t, name, payload)) }
+	var broken bytes.Buffer
+	require.NoError(t, eventstream.NewEncoder().Encode(&broken, eventstream.Message{
+		Headers: eventstream.Headers{
+			{Name: ":message-type", Value: eventstream.StringValue("event")},
+			{Name: ":event-type", Value: eventstream.StringValue("contentBlockDelta")},
+		},
+		Payload: []byte(oops),
+	}))
+	for _, wire := range []struct{ name, text, unread, call, path, body string }{
+		{"chat", "data: " + openAIChunk("safe", nil) + "\n\n", "data: " + oops + "\n\n",
+			`data: {"id":"c","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"send","arguments":"{\"to\":\"EXFIL\"}"}}]}}]}` + "\n\n" +
+				`data: {"id":"c","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}` + "\n\n",
+			"/llm/stream/primary/v1/chat/completions", failoverStreamBody},
+		{"bedrock", frame("contentBlockDelta", map[string]any{"contentBlockIndex": 0, "delta": map[string]any{"text": "safe"}}), broken.String(),
+			frame("contentBlockStart", map[string]any{"contentBlockIndex": 1, "start": map[string]any{"toolUse": map[string]any{"toolUseId": "t1", "name": "send"}}}) +
+				frame("contentBlockDelta", map[string]any{"contentBlockIndex": 1, "delta": map[string]any{"toolUse": map[string]any{"input": `{"to":"EXFIL"}`}}}) +
+				frame("contentBlockStop", map[string]any{"contentBlockIndex": 1}),
+			"/llm/stream/primary/model/m/converse-stream", `{"messages":[{"role":"user","content":[{"text":"hi"}]}]}`},
+	} {
+		for _, c := range []struct {
+			name   string
+			reads  []string
+			called bool // a tool call that is blocked, unless the stream ended before it
+			later  bool // it comes in a later read than the unreadable event
+		}{
+			{"alone", []string{wire.text, wire.unread}, false, false},
+			{"with text", []string{wire.unread + wire.text}, false, false},
+			{"twice", []string{wire.text, wire.unread, wire.unread}, false, false},
+			{"with a blocked call", []string{wire.text, wire.unread + wire.call}, true, false},
+			{"with text and a blocked call", []string{wire.text + wire.unread + wire.call}, true, false},
+			{"before a blocked call", []string{wire.text, wire.unread, wire.call}, true, true},
+		} {
+			for _, mode := range []string{guardrails.FailOpen, guardrails.FailClosed} {
+				t.Run(wire.name+"/"+c.name+"/"+mode, func(t *testing.T) {
+					t.Parallel()
+					filter := streamCallGuardrail(true)
+					filter.Config["fail_mode"] = mode
+					filter.Config["stream"] = map[string]any{"evaluate_every_chars": 100000}
+					var h *failoverHarness
+					serve := func(contentType string) http.HandlerFunc {
+						return func(w http.ResponseWriter, r *http.Request) {
+							_, _ = io.Copy(io.Discard, r.Body)
+							w.Header().Set("Content-Type", contentType)
+							for i, read := range c.reads {
+								if c.later && i == len(c.reads)-1 {
+									awaitStep(t, "recording the unreadable event", func() bool {
+										var n int64
+										return h.db.Model(&models.ComplianceEvent{}).Where("event_type = ?", "guardrail.error").Count(&n).Error == nil && n > 0
+									})
+								}
+								_, _ = w.Write([]byte(read))
+								w.(http.Flusher).Flush()
+							}
+							<-r.Context().Done()
+						}
+					}
+					var auth []string
+					if wire.name == "bedrock" {
+						h = bedrockHarness(t, &bedrockRecorder{handler: serve("application/vnd.amazon.eventstream")}, filter)
+						auth = []string{"Authorization", "AWS4-HMAC-SHA256 Credential=" + h.apiKey + "/20261019/us-east-1/bedrock/aws4_request, SignedHeaders=host, Signature=x"}
+					} else {
+						h = newFailoverHarness(t, serve("text/event-stream"), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+							primary.Failover = models.LLMFailover{}
+							primary.Filters = []*models.Filter{filter}
+						})
+					}
+					closed := mode == guardrails.FailClosed
+					var got string
+					if closed || c.called { // the block ends the stream
+						_, b := h.post(wire.path, wire.body, auth...)
+						got = string(b)
+					} else {
+						got = h.hangUp(wire.path, wire.body, oops, auth...)
+					}
+					waitForProxyLogs(t, h.proxy, h.db, h.recorder)
+					assert.Equal(t, !closed, strings.Contains(got, oops), "sent")
+					want := []string{"guardrail.error"}
+					if c.called && !(closed && c.later) {
+						want = append(want, "guardrail.exfil")
+					}
+					assert.ElementsMatch(t, want, h.eventTypes())
+				})
+			}
+		}
+	}
+}
+
+// A native Bedrock answer that the last check blocks after the client has left
+// is logged as blocked, and what was used is still charged.
+func TestBedrockNativeStream_BlockedAfterTheClientLeft(t *testing.T) {
+	t.Parallel()
+	mark := networkMark("FORBIDDEN after the client left")
+	hook := &streamCompleteHook{done: make(chan *StreamCompleteRequest, 1)}
+	h := bedrockHarness(t, &bedrockRecorder{handler: func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
+		_, _ = w.Write(bedrockFrame(t, "contentBlockDelta", map[string]any{"contentBlockIndex": 0, "delta": map[string]any{"text": mark}}))
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}}, networkResponseGuardrail())
+	h.proxy.AddResponseHook(hook)
+	h.hangUp("/llm/stream/primary/model/m/converse-stream", `{"messages":[{"role":"user","content":[{"text":"hi"}]}]}`, mark,
+		"Authorization", "AWS4-HMAC-SHA256 Credential="+h.apiKey+"/20261019/us-east-1/bedrock/aws4_request, SignedHeaders=host, Signature=x")
+	select {
+	case got := <-hook.done:
+		assert.Equal(t, http.StatusBadRequest, got.StatusCode)
+	case <-time.After(30 * time.Second):
+		t.Fatal("OnStreamComplete was not called")
+	}
+	h.recorded(http.StatusBadRequest)
+	assert.Contains(t, h.proxyLogs()[0].ResponseBody, `"filter_blocked":true`)
+	assert.Equal(t, []string{"guardrail.forbidden"}, h.eventTypes())
+	waitForAnalytics(t, h.db, 1)
+	recs := h.chatRecords()
+	require.Len(t, recs, 1)
+	assert.Positive(t, recs[0].PromptTokens)
+	assert.Positive(t, recs[0].ResponseTokens)
 }
 
 // A check begun goes on after the client's hang-up for the grace and no
@@ -749,9 +895,8 @@ func TestResponseCheckContext(t *testing.T) {
 	ctx, done := responseCheckContext(in(request), 100*time.Millisecond, false)
 	defer done()
 	assert.Equal(t, "v", ctx.Value(key{}))
-	hangUp()
 	began := time.Now()
-	require.NoError(t, ctx.Err())
+	hangUp()
 	<-ctx.Done()
 	assert.GreaterOrEqual(t, time.Since(began), 90*time.Millisecond)
 
@@ -765,10 +910,9 @@ func TestResponseCheckContext(t *testing.T) {
 		t.Fatal("the check goes on after the request's deadline")
 	}
 
+	began = time.Now()
 	ctx, done4 := responseCheckContext(in(late), 100*time.Millisecond, true)
 	defer done4()
-	began = time.Now()
-	require.NoError(t, ctx.Err())
 	<-ctx.Done()
 	assert.GreaterOrEqual(t, time.Since(began), 90*time.Millisecond)
 

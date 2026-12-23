@@ -1416,9 +1416,10 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 		stripFailoverHeaders(req.Header)
 		// Nor the X-Tyk-* agent tracing headers, in every edition.
 		declared.StripTracingHeaders(req.Header)
-		if chain.rewritesResponse() {
+		if chain.rewritesResponse() || p.hasResponseFilters(llm) {
 			// The transport asks for gzip itself and decompresses, so the
-			// response IDs can be rewritten.
+			// response IDs can be rewritten and the response filters can
+			// read the answer.
 			req.Header.Del("Accept-Encoding")
 		}
 		if authAtRoundTrip(llm) {
@@ -1483,6 +1484,11 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 
 		// Execute response filters (block-only, after hooks)
 		if hasResponseFilters {
+			// A vendor may compress unasked. An answer that can't be decoded
+			// is unreadable: the filters' fail mode decides.
+			if err := bufferedCapture.tryDecompression(); err != nil {
+				logger.Log.Warn().Ctx(r.Context()).Err(err).Msg("response filters can't decode the answer")
+			}
 			blocked, blockMsg, err := ExecuteBufferedResponseFilters(
 				llm,
 				p.gatewayService,
@@ -1503,7 +1509,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 				respondWithError(w, http.StatusBadRequest, blockMsg, nil, false)
 				// Log with 400 status and include both the block reason and original LLM response for audit trail
 				blockedResponseBody := fmt.Sprintf(`{"filter_blocked":true,"block_reason":%q,"original_response":%s}`,
-					blockMsg, string(bufferedCapture.buffer.Bytes()))
+					blockMsg, loggedOriginal(bufferedCapture.buffer.Bytes()))
 				p.goAnalyzeFor(r, func() {
 					p.analyzeResponse(llm, app, http.StatusBadRequest, []byte(blockedResponseBody), reqBody, r)
 				})
@@ -2611,14 +2617,14 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 							Msgf("Tool call filter error on a stream: %v", tcErr)
 					}
 					if tcBlocked {
-						// The flagged call's events are never sent.
+						// The flagged call's events are never sent, those before it are.
 						recordPolicyBlock(r.Context(), "response_filter", "filter")
 						logger.Log.Warn().Ctx(r.Context()).
 							Msgf("Streamed tool call blocked by filter: %s", tcMsg)
-						release = textBuffer.release(release)
-						textBuffer.sent = textBuffer.passed
-						w.Write(release)
-						sent += len(release)
+						if release = releaseBeforeBlock(llm, textBuffer, release, resp.StatusCode, r); len(release) > 0 {
+							w.Write(release)
+							sent += len(release)
+						}
 						markStreamBlocked(w, r, tcMsg)
 						w.Write(blockEnding(tcMsg, nil))
 						if f, ok := w.(http.Flusher); ok {

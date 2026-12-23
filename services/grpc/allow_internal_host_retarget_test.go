@@ -6,10 +6,9 @@ import (
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
 	pb "github.com/TykTechnologies/midsommar/v2/proto/ai_studio_management"
 	"github.com/TykTechnologies/midsommar/v2/services"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -19,8 +18,7 @@ import (
 // hosts clears it; one that keeps the hosts keeps it.
 func TestManagementAPI_RetargetClearsAllowInternalHost(t *testing.T) {
 	ctx := context.Background()
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
+	db := studiodb.OpenEmpty(t)
 	require.NoError(t, models.InitModels(db))
 	svc := services.NewService(db)
 	server := NewAIStudioManagementServer(svc)

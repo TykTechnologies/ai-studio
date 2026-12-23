@@ -8,7 +8,6 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/helpers"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -16,18 +15,13 @@ import (
 )
 
 func setupSSOTestDB(t *testing.T) *gorm.DB {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	assert.NoError(t, err)
-
-	// Initialize models - this will create all necessary tables and relationships
-	err = studiodb.Migrate(db)
-	assert.NoError(t, err)
+	db := studiodb.Open(t)
 
 	// Create a default group
 	defaultGroup := &models.Group{
 		Name: "Default Group",
 	}
-	err = db.Create(defaultGroup).Error
+	err := db.Create(defaultGroup).Error
 	assert.NoError(t, err)
 	assert.Equal(t, uint(1), defaultGroup.ID) // Default group should have ID 1
 

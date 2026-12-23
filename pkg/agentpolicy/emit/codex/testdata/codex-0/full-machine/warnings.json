@@ -1,5 +1,9 @@
 [
   {
+    "code": "requires",
+    "message": "A locked list of allowed MCP servers blocks every Codex plugin. To allow plugins, leave the MCP section on default."
+  },
+  {
     "code": "unsupported",
     "field": "client_version.min",
     "message": "The agent has no such setting. Codex has no limit on its version."

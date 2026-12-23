@@ -4,6 +4,10 @@
     "message": "Set your company's proxy and certificate settings, such as HTTPS_PROXY and NODE_EXTRA_CA_CERTS, in the env block of the managed settings on the machine."
   },
   {
+    "code": "requires",
+    "message": "Locked MCP servers, permissions or a locked sandbox block every Claude Code mod that does not come from managed settings, also one that your organization turned on at claude.ai. Other plugins still work."
+  },
+  {
     "code": "not_lockable",
     "field": "mcp.required",
     "message": "The policy locks this, but the user can change it."

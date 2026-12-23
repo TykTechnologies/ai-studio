@@ -153,6 +153,17 @@
     <key>disableBypassPermissionsMode</key>
     <string>disable</string>
   </dict>
+  <key>pluginConfigs</key>
+  <dict>
+    <key>cc-plugin-sec-default@builtin</key>
+    <dict>
+      <key>options</key>
+      <dict>
+        <key>allowManagedModsOnly</key>
+        <true/>
+      </dict>
+    </dict>
+  </dict>
   <key>requiredMaximumVersion</key>
   <string>2.9.0</string>
   <key>requiredMinimumVersion</key>

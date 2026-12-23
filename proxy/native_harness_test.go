@@ -118,7 +118,7 @@ func (f *fakeBatchAPI) serveResults(w http.ResponseWriter, r *http.Request, id s
 func newFakeBatchAPI(t *testing.T) *fakeBatchAPI {
 	f := &fakeBatchAPI{batches: map[string]map[string]any{}, results: map[string][]string{}}
 	f.server = httptest.NewServer(http.HandlerFunc(f.serve))
-	t.Cleanup(f.server.Close)
+	cleanupOnce(t, f.server.Close)
 	return f
 }
 
@@ -360,7 +360,7 @@ func newNativeHarness(t *testing.T, opts nativeHarnessOpts) *nativeHarness {
 		handler.ServeHTTP(w, r)
 	})}
 	go func() { _ = srv.Serve(ln) }()
-	t.Cleanup(func() {
+	cleanupOnce(t, func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(ctx)

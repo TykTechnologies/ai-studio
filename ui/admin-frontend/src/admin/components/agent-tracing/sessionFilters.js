@@ -191,3 +191,7 @@ export const confidenceShares = (counts = {}) => {
   const total = keys.reduce((sum, k) => sum + (Number(counts[k]) || 0), 0);
   return keys.map((k) => ({ key: k, count: Number(counts[k]) || 0, share: total ? (Number(counts[k]) || 0) / total : 0 }));
 };
+
+// The App a session belongs to. A call refused for its identity before it
+// had an App (a user with no account, from a client bound to none) has none.
+export const sessionAppLabel = (s) => s.app_name || (s.app_id ? `App ${s.app_id}` : "No App");

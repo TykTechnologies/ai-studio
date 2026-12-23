@@ -7,8 +7,6 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -66,9 +64,7 @@ func TestCommunity_ManagementIsEnterpriseOnly(t *testing.T) {
 }
 
 func TestCommunity_EffectivePermissionsFromDB(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
-	require.NoError(t, studiodb.Migrate(db))
+	db := studiodb.Open(t)
 	admin := models.NewUser()
 	admin.Email = "a@tyk.io"
 	admin.IsAdmin = true
@@ -89,8 +85,7 @@ func TestCommunity_EffectivePermissionsFromDB(t *testing.T) {
 // Without roles the Super Admin (the first user, still an administrator) is
 // the Owner; other administrators are not.
 func TestCommunity_IsOwnerIsTheSuperAdmin(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
+	db := studiodb.OpenEmpty(t)
 	require.NoError(t, db.AutoMigrate(&models.User{}))
 	first := &models.User{Email: "first@example.com", IsAdmin: true}
 	require.NoError(t, db.Create(first).Error)
