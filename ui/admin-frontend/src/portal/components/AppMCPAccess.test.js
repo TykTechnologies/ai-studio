@@ -118,14 +118,35 @@ describe("AppMCPAccess", () => {
         connections: [{ connection_id: 1, connection_name: "Prod", can_mint: false, credential_id: "cred-1" }],
       })
     );
-    pubClient.post.mockRejectedValue({ response: { data: { detail: "Dashboard unreachable" } } });
+    const refused = "the key still works: Tyk refused; set enable_update_key_by_hash";
+    pubClient.post.mockRejectedValue({
+      message: "Request failed with status code 502",
+      response: { status: 502, data: { errors: [{ title: "Bad Gateway", detail: refused }] } },
+    });
     render(<AppMCPAccess appId="1" credentialActive />);
 
     await screen.findByTestId("revoke-1");
+    expect(screen.queryByTestId("key-error-1")).not.toBeInTheDocument();
+    pubClient.get.mockResolvedValue(
+      summary({ credentials: [{ id: "cred-1", status: "active", connection_id: 1, key_hint: "key1", last_error: refused }] })
+    );
     expect(screen.getByText("Change pending")).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("revoke-1"));
     fireEvent.click(await screen.findByTestId("confirm-action"));
     await waitFor(() => expect(pubClient.post).toHaveBeenCalledWith("/common/apps/1/mcp/credentials/cred-1/revoke", {}));
-    expect(await screen.findByTestId("mcp-access-error")).toHaveTextContent("Dashboard unreachable");
+    expect(await screen.findByTestId("mcp-access-error")).toHaveTextContent(refused);
+    // Also next to the key, without a reload of the page.
+    expect(await screen.findByTestId("key-error-1")).toHaveTextContent(refused);
+  });
+
+  it("keeps the refusal on the page when the reload fails too", async () => {
+    pubClient.get.mockResolvedValueOnce(summary()).mockRejectedValue({ message: "Network Error" });
+    pubClient.post.mockRejectedValue({ response: { status: 409, data: { errors: [{ detail: "the connection is not active" }] } } });
+    render(<AppMCPAccess appId="1" credentialActive />);
+    fireEvent.click(await screen.findByTestId("mint-1"));
+    expect(await screen.findByTestId("mcp-access-error")).toHaveTextContent("the connection is not active");
+    await waitFor(() => expect(pubClient.get).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByTestId("mint-1")).toBeEnabled());
+    expect(screen.getByTestId("mcp-access-error")).toHaveTextContent("the connection is not active");
   });
 });

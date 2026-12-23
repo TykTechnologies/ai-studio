@@ -49,7 +49,7 @@ export const CredentialStatusChip = ({ status }) => (
   <Chip size="small" label={STATUS_LABELS[status] || status} color={statusColor(status)} data-testid={`credential-status-${status}`} />
 );
 
-const errorDetail = (err, fallback) => err?.response?.data?.detail || err?.response?.data?.error || err?.message || fallback;
+const errorDetail = (err, fallback) => err?.response?.data?.errors?.[0]?.detail || err?.response?.data?.error || err?.message || fallback;
 
 const copy = (text) => {
   if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).catch(() => {});
@@ -157,14 +157,14 @@ const AppMCPAccess = ({ appId, credentialActive, onSummary }) => {
 
   // onSummary lets the App page build one MCP client configuration for the
   // App's tools and these servers; only this call knows each proxy's header.
-  const load = useCallback(async () => {
+  const load = useCallback(async (keepError = false) => {
     try {
       const res = await pubClient.get(`/common/apps/${appId}/mcp`);
       const next = res.data || { servers: [], credentials: [], connections: [] };
       setSummary(next);
       if (onSummary) onSummary(next);
     } catch (err) {
-      setError(errorDetail(err, "Failed to load MCP access"));
+      if (!keepError) setError(errorDetail(err, "Failed to load MCP access"));
     }
   }, [appId, onSummary]);
 
@@ -180,6 +180,7 @@ const AppMCPAccess = ({ appId, credentialActive, onSummary }) => {
       await load();
     } catch (err) {
       setError(errorDetail(err, "The request failed"));
+      await load(true); // the key's own error may be new
     } finally {
       setBusy(false);
     }
