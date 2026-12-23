@@ -238,6 +238,9 @@ func TestControlServer_StopEndsEdgeStreams(t *testing.T) {
 	stream.in <- &pb.EdgeMessage{Message: &pb.EdgeMessage_Registration{Registration: &pb.EdgeRegistrationRequest{EdgeId: "edge-1", EdgeNamespace: "default"}}}
 	require.Eventually(t, func() bool { return server.LocalStreams()["edge-1"] != "" }, 5*time.Second, 10*time.Millisecond)
 	session := server.LocalStreams()["edge-1"]
+	// The stream is listed just before its row is claimed; a Stop in between
+	// has no claimed row to release.
+	require.Eventually(t, func() bool { return streamEdgeRow(t, db, "edge-1").StreamSessionID == session }, 5*time.Second, 10*time.Millisecond)
 
 	stopped := make(chan struct{})
 	go func() { server.Stop(); close(stopped) }()
