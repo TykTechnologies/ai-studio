@@ -2858,13 +2858,9 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		})
 		sc.complete(http.StatusBadGateway, resp.Header, fullResponse.Bytes(), chunkIndex)
 	}
-	if upstreamBroke {
-		// A client that has the whole answer, its end included, has lost
-		// nothing.
-		body := fullResponse.Bytes()
-		if unsent || !dialect.marksItsEnd() || !streamEnded(body, cut) || !arrayClosed(body, cut) {
-			abortStream(w, r)
-		}
+	// A client that has the whole answer, its end included, has lost nothing.
+	if upstreamBroke && (unsent || !streamWhole(fullResponse.Bytes(), cut)) {
+		abortStream(w, r)
 	}
 }
 
@@ -2984,13 +2980,12 @@ func (p *Proxy) handleUnifiedLLMRequest(w http.ResponseWriter, r *http.Request) 
 // goCheckRest is checkRest for a stream that a filter blocked, and
 // ExecuteLeftResponseFilters for one the upstream broke off. It does not hold
 // up the client, whose stream ends when the handler returns. What it finds is
-// recorded; the call stays what it is. It runs once for a stream: two at a time
-// would share what is noted as checked. Only the stream's handler calls it.
+// recorded; the call stays what it is. The stream's handler calls it once at
+// most: two at a time would share what is noted as checked.
 func (p *Proxy) goCheckRest(llm *models.LLM, statusCode, chunkIndex int, text *streamText, broke bool, r *http.Request) {
-	if !hasResponseFilterList(llm) || text.Len() == 0 || text.restChecked {
+	if !hasResponseFilterList(llm) || text.Len() == 0 {
 		return
 	}
-	text.restChecked = true
 	p.goAnalyzeFor(r, func() {
 		var blocked bool
 		var msg string
