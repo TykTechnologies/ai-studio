@@ -179,21 +179,28 @@ func newLedger(rows sessionRows, records []*models.LLMChatRecord) *ledger {
 	for _, b := range models.CountedLedgerBlocks(calls, blocks) {
 		first[b] = true
 	}
-	tools := map[string]string{} // names by ToolRef: a result often has none
-	for _, b := range blocks {
-		if b.Kind == contextledger.KindToolCall && len(b.ToolRef) > 0 {
-			tools[string(b.ToolRef)] = b.Name
-		}
+	// The name of the last call with a ToolRef in a thread, as a result often has
+	// none. Some servers count their ids, so another thread or a later call can
+	// have the same one.
+	type toolRef struct{ thread, ref string }
+	tools := map[toolRef]string{}
+	threads := map[string]string{} // by CallID, of calls that are not covered too
+	for i := range rows.calls {
+		threads[string(rows.calls[i].CallID)] = rows.calls[i].ThreadID
 	}
 	kinds := map[kind]int{}
 	said := map[string]bool{} // what the user said, by thread and fingerprint
 	for i := range blocks {
 		row := &blocks[i]
+		ref := toolRef{threads[string(row.CallID)], string(row.ToolRef)}
+		if row.Kind == contextledger.KindToolCall && ref.ref != "" {
+			tools[ref] = row.Name
+		}
 		c := l.covered[string(row.CallID)]
 		if c == nil {
 			continue
 		}
-		k := kind{row.CategoryID, toolOf(row, tools)}
+		k := kind{row.CategoryID, toolOf(row, tools[ref])}
 		n, ok := kinds[k]
 		if !ok {
 			n = len(l.kinds)
@@ -253,14 +260,15 @@ func (l *ledger) match(rows []models.LedgerCall, records []*models.LLMChatRecord
 	}
 }
 
-// toolOf is the tool a block belongs to, or its MCP server, "" for none.
-func toolOf(b *models.LedgerBlock, names map[string]string) string {
+// toolOf is the tool a block belongs to, or its MCP server, "" for none. called
+// is the name in the tool call a result belongs to.
+func toolOf(b *models.LedgerBlock, called string) string {
 	var name string
 	switch b.Kind {
 	case contextledger.KindToolDef, contextledger.KindToolCall:
 		name = b.Name
 	case contextledger.KindToolResult:
-		name = cmp.Or(b.Name, names[string(b.ToolRef)])
+		name = cmp.Or(b.Name, called)
 	}
 	return cmp.Or(contextledger.MCPServer(name), name)
 }

@@ -48,6 +48,7 @@ type gateway struct {
 	model, system, meta, thread, turn string
 	class                             models.RequestClass
 	read, write                       int64 // of the next call's input
+	reasoning                         *int64
 	cost                              float64
 	currency                          string
 }
@@ -120,7 +121,7 @@ func (g *gateway) call(messages ...obj) uint {
 	g.rec.Record(&capture.Call{
 		Row: models.LedgerCall{CalledAt: g.at.Add(-time.Second), RequestID: r.RequestID, AppID: 1, UserID: user, SessionID: "s", ThreadID: g.thread,
 			LLMID: 3, Vendor: r.Vendor, Model: r.Name, WireFormat: contextledger.FormatAnthropic,
-			UncachedTokens: int64(r.PromptTokens), CacheReadTokens: read, CacheWriteTokens: write, OutputTokens: out},
+			UncachedTokens: int64(r.PromptTokens), CacheReadTokens: read, CacheWriteTokens: write, OutputTokens: out, ReasoningTokens: g.reasoning},
 		Request: body, Response: func() ([]contextledger.Block, error) { return output, nil }, ResponseBytes: len(raw),
 	})
 	select {
@@ -263,6 +264,50 @@ func TestRoll_ByHand(t *testing.T) {
 	assert.Equal(t, int64(1), tools[fmt.Sprint(contextledger.CategoryToolDefs, " Read")])
 	assert.Equal(t, int64(1), tools[fmt.Sprint(contextledger.CategoryMCPResult, " jira")], "the result does not name its tool")
 	assert.Equal(t, int64(1), tools[fmt.Sprint(contextledger.CategoryUserInput, " ")])
+}
+
+// Some servers count the ids of tool calls, so they come again: in another
+// thread, and in the same one.
+func TestRoll_ToolCallIDsComeAgain(t *testing.T) {
+	g := newGateway(t)
+	read, first := toolCall("call_0", "Read"), toolResult("call_0", "12345")
+	search, second := toolCall("call_0", "mcp__jira__search"), toolResult("call_0", "1234567")
+	bytes := func() map[string]int64 {
+		out := map[string]int64{}
+		for _, u := range g.roll().session.Usage {
+			if u.CategoryID == contextledger.CategoryFileRead || u.CategoryID == contextledger.CategoryMCPResult {
+				out[u.Tool] += u.Bytes
+			}
+		}
+		return out
+	}
+	wait := assistant("wait")
+	g.call(user("a"), read, wait) // the result comes with a later call than the tool call
+	g.thread = "agent-1"
+	g.call(user("task"), search)
+	g.thread = ""
+	g.call(user("a"), read, wait, first, assistant("ok"))
+	g.thread = "agent-1"
+	g.call(user("task"), search, second, assistant("ok"))
+	assert.Equal(t, map[string]int64{"Read": 5, "jira": 7}, bytes(), "two threads")
+
+	g = newGateway(t)
+	g.call(user("a"), read)
+	g.call(user("a"), read, first, search)
+	g.call(user("a"), read, first, search, second, assistant("ok"))
+	assert.Equal(t, map[string]int64{"Read": 5, "jira": 7}, bytes(), "one thread")
+}
+
+func TestRoll_ReasoningTokens(t *testing.T) {
+	g := newGateway(t)
+	three, four := int64(3), int64(4)
+	g.reasoning = &three
+	g.call(user("a"), assistant("a long answer"))
+	g.reasoning = nil // the vendor did not say
+	g.call(user("b"), assistant("a long answer"))
+	g.reasoning = &four
+	g.call(user("c"), assistant("a long answer"))
+	assert.Equal(t, int64(7), g.roll().session.ReasoningTokens)
 }
 
 // A block is carried until a compaction drops it.
@@ -502,6 +547,15 @@ func TestRoll_Days(t *testing.T) {
 	assert.Equal(t, "acme_bot", other.days[0].AgentType)
 	assert.Equal(t, int64(1), other.days[0].Calls)
 	assert.Zero(t, other.days[0].CoveredCalls)
+
+	zone := plain
+	zone.TimeStamp = time.Date(2026, 12, 25, 1, 0, 0, 0, time.FixedZone("", 2*3600))
+	zone.AgentTypeID, zone.AgentTypeSource = strings.Repeat("a", 64), "token"
+	utc := roll(sessionRows{records: []models.LLMChatRecord{zone}}, priced).days
+	assert.Equal(t, time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC), utc[0].Day, "a UTC day")
+	assert.Equal(t, zone.AgentTypeID, utc[0].AgentType)
+	zone.AgentTypeID += "a" // wider than the column
+	assert.Empty(t, roll(sessionRows{records: []models.LLMChatRecord{zone}}, priced).days[0].AgentType)
 
 	merged := mergeDays(got.days, got.days, other.days)
 	assert.Len(t, merged, len(got.days)+1)
