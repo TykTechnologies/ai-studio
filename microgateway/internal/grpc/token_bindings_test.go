@@ -409,6 +409,8 @@ func TestEdgeClient_ConfirmsTokenBindings(t *testing.T) {
 	second := tokenbinding.Table{{IssuerID: 1, ClientID: "a"}: {AppID: 2}}
 	wrong := tokenbinding.Full(first)
 	wrong.Hash = "wrong"
+	refused := tokenbinding.Full(second)
+	refused.Hash = first.Hash()
 	beat := func(change func(*pb.HeartbeatResponse)) func() error {
 		return func() error {
 			r := &pb.HeartbeatResponse{Acknowledged: true, TokenBindingHash: store.Hash()}
@@ -426,6 +428,7 @@ func TestEdgeClient_ConfirmsTokenBindings(t *testing.T) {
 	}{
 		{"refused full table", table(wrong), 0},
 		{"full table", table(tokenbinding.Full(first)), 1},
+		{"refused, with the hash held", table(refused), 0},
 		{"delta", table(tokenbinding.Delta(first, first.Hash(), second)), 0},
 		{"delta for another table", table(tokenbinding.Delta(first, first.Hash(), second)), 0},
 		{"heartbeat", beat(func(*pb.HeartbeatResponse) {}), 1},
@@ -449,4 +452,8 @@ func TestEdgeClient_ConfirmsTokenBindings(t *testing.T) {
 	require.NoError(t, table(tokenbinding.Full(first))())
 	assert.Equal(t, first.Hash(), store.Hash())
 	assert.Equal(t, 1, sink.confirmed, "full table that could not be stored")
+	unhashed := tokenbinding.Full(second)
+	unhashed.Hash = ""
+	require.NoError(t, table(unhashed)())
+	assert.Equal(t, 2, sink.confirmed, "nor one without a hash")
 }

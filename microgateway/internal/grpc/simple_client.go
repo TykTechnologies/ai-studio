@@ -564,7 +564,8 @@ type TokenBindingSink interface {
 	// Hash is the hash of the table held.
 	Hash() string
 	// Apply applies a full table or a delta; tokenbinding.ErrNeedFull asks
-	// for the full table.
+	// for the full table, and tokenbinding.ErrNotStored says that it is in
+	// use but not stored.
 	Apply(*pb.TokenBindingTable) error
 }
 
@@ -655,7 +656,7 @@ func (c *SimpleEdgeClient) handleTokenBindings(msg *pb.TokenBindingTable) error 
 	}
 	// A table that could not be stored is in use all the same; one that was
 	// refused is not.
-	if cs, ok := sink.(ConfirmSink); ok && msg.Full && (err == nil || msg.Hash != "" && sink.Hash() == msg.Hash) {
+	if cs, ok := sink.(ConfirmSink); ok && msg.Full && (err == nil || errors.Is(err, tokenbinding.ErrNotStored)) {
 		cs.Confirm()
 	}
 	switch {
