@@ -137,18 +137,22 @@ func (v *OpenAI) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, stat
 	}
 	aggregate := &responses.GenericResponse{}
 	serviceTier := ""
+	read, unread := 0, 0
 	for _, line := range bytes.Split(resps, []byte("\n")) {
 		data := bytes.TrimPrefix(line, []byte("data:"))
 		if len(data) > 0 && string(bytes.Trim(data, " ")) != "[DONE]" {
 			// A line that is not JSON (an SSE comment or event name, a broken
 			// event) carries no usage; the other events still do. One with a
 			// field of another type is read as far as it goes.
-			// Unmarshal sets nothing for the former, so its error needs no look.
 			var tempResp struct {
 				responses.OpenAIStreamingResponse
 				serviceTierProbe
 			}
-			_ = json.Unmarshal(data, &tempResp)
+			if !responses.ReadEvent(data, &tempResp) {
+				unread++
+				continue
+			}
+			read++
 
 			if tempResp.ServiceTier != "" {
 				serviceTier = tempResp.ServiceTier
@@ -158,17 +162,17 @@ func (v *OpenAI) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, stat
 			aggregate.ToolCalls += tempResp.GetToolCount()
 
 			if tempResp.Usage != nil {
-				var read struct {
+				var counts struct {
 					Usage struct {
 						Prompt     responses.ReadableCount `json:"prompt_tokens"`
 						Completion responses.ReadableCount `json:"completion_tokens"`
 					} `json:"usage"`
 				}
-				_ = json.Unmarshal(data, &read)
+				_ = json.Unmarshal(data, &counts)
 				aggregate.PromptTokens = tempResp.Usage.PromptTokens
-				aggregate.PromptMissing = !bool(read.Usage.Prompt)
+				aggregate.PromptMissing = !bool(counts.Usage.Prompt)
 				aggregate.CompletionTokens = tempResp.Usage.CompletionTokens
-				aggregate.CompletionMissing = !bool(read.Usage.Completion)
+				aggregate.CompletionMissing = !bool(counts.Usage.Completion)
 				aggregate.ReasoningTokens = tempResp.Usage.CompletionTokensDetails.ReasoningTokens
 				// Carry the prompt-cache breakdown too: prompt_tokens already
 				// includes these, and dropping them here would leave the streamed
@@ -180,6 +184,9 @@ func (v *OpenAI) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, stat
 		}
 	}
 
+	if read == 0 && unread > 0 {
+		return nil, nil, nil, responses.ErrNoEvent
+	}
 	return llm, app, withServiceTier(aggregate, serviceTier), nil
 }
 

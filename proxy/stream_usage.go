@@ -119,7 +119,7 @@ func analyzeEndedStream(service services.ServiceInterface, llm *models.LLM, app 
 	missPrompt, missCompletion := models.MissingUsage(response)
 	if err != nil {
 		// What can be read of it is still charged.
-		if whole, _ := framed(); !bytes.Equal(whole, stream) {
+		if whole, _ := framed(); len(whole) > 0 && !bytes.Equal(whole, stream) {
 			missPrompt, missCompletion = true, true // what was left out may have held them
 			llm, app, response, err = parseStream(llm, app, cut.upstreamStatus, whole, r, chunks)
 		}
@@ -129,6 +129,9 @@ func analyzeEndedStream(service services.ServiceInterface, llm *models.LLM, app 
 	}
 	if !reportsUsage(response) {
 		missPrompt, missCompletion = true, true
+	} else { // a negative count is none
+		missPrompt = missPrompt || response.GetPromptTokens() < 0
+		missCompletion = missCompletion || response.GetResponseTokens() < 0
 	}
 	if cut.upstreamStatus >= 200 && cut.upstreamStatus < 300 && (missPrompt || missCompletion) && !backgroundResponses(cut.dialect, reqBody) {
 		_, text := framed()
@@ -263,8 +266,8 @@ func withEstimatedUsage(response models.ITokenResponse, reqBody []byte, text str
 		g.Model = response.GetModel()
 		g.Choices = max(response.GetChoiceCount(), 1)
 		g.ToolCalls = response.GetToolCount()
-		g.PromptTokens = response.GetPromptTokens()
-		g.CompletionTokens = response.GetResponseTokens()
+		g.PromptTokens = max(response.GetPromptTokens(), 0)
+		g.CompletionTokens = max(response.GetResponseTokens(), 0)
 		g.CacheWritePromptTokens = response.GetCacheWritePromptTokens()
 		g.CacheReadPromptTokens = response.GetCacheReadPromptTokens()
 		g.CacheWrite1hPromptTokens = models.CacheWrite1hPromptTokens(response)

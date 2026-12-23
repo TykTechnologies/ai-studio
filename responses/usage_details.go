@@ -1,6 +1,9 @@
 package responses
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"errors"
+)
 
 // The usage breakdowns only add detail to the totals. One of another shape
 // than expected counts as not reported: failing the parse would lose the
@@ -26,6 +29,18 @@ func lenient[T any](b []byte) T {
 	}
 	return v
 }
+
+// ReadEvent reads a line of a stream into v as far as it goes and reports
+// whether it is JSON, whatever the types of its fields. v stays as it was when
+// it is not.
+func ReadEvent(line []byte, v any) bool {
+	var syntax *json.SyntaxError
+	return !errors.As(json.Unmarshal(line, v), &syntax)
+}
+
+// ErrNoEvent is the error for a stream in which nothing could be read, such as
+// an HTML error page.
+var ErrNoEvent = errors.New("no event of the stream can be read")
 
 // ReadableCount is true when the JSON value it was read from is a token
 // count: neither absent, null nor of another type.

@@ -106,6 +106,7 @@ func (v *Anthropic) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, s
 	}).Debug("Analyzing streaming response")
 
 	var startMsg *responses.AnthropicStreamingChunkStart
+	readEvents, unreadEvents := 0, 0
 
 	parts := bytes.Split(resps, []byte("\n"))
 	logrus.WithField("parts_count", len(parts)).Debug("Split response into parts")
@@ -118,12 +119,15 @@ func (v *Anthropic) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, s
 
 		// A line that is not JSON (an SSE comment, a broken event) carries no
 		// usage; the other events still do. One with a field of another type
-		// is read as far as it goes. Unmarshal sets nothing for the former, so
-		// its error needs no look.
+		// is read as far as it goes.
 		var ev struct {
 			Type string `json:"type"`
 		}
-		_ = json.Unmarshal(body, &ev)
+		if !responses.ReadEvent(body, &ev) {
+			unreadEvents++
+			continue
+		}
+		readEvents++
 
 		switch ev.Type {
 		case "message_start":
@@ -172,7 +176,7 @@ func (v *Anthropic) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, s
 			// message_delta's usage is cumulative: its output_tokens is the
 			// running total for the turn, already including the tokens
 			// message_start reported. Take it, never add it.
-			if deltaMsg.Usage.OutputTokens > 0 {
+			if deltaMsg.Usage.OutputTokens != 0 {
 				aggregate.CompletionTokens = deltaMsg.Usage.OutputTokens
 				aggregate.ReasoningTokens = deltaMsg.Usage.OutputTokensDetails.ThinkingTokens
 			}
@@ -185,6 +189,10 @@ func (v *Anthropic) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, s
 				aggregate.ToolCalls += 1
 			}
 		}
+	}
+
+	if readEvents == 0 && unreadEvents > 0 {
+		return nil, nil, nil, responses.ErrNoEvent
 	}
 
 	logrus.WithFields(logrus.Fields{

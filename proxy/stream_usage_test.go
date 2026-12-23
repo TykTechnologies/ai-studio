@@ -381,14 +381,12 @@ func TestEndedStream_CleanCloseBeforeTheEndIsCut(t *testing.T) {
 			resp, body := h.post("/llm/stream/primary"+tc.path, tc.reqBody)
 			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 
-			waitForAnalytics(t, h.db, 1)
-			h.proxy.waitForAnalyzers()
-			recs := h.chatRecords()
+			recs, logs := h.usage()
+			require.Len(t, logs, 1)
 			require.Len(t, recs, 1)
 			assert.Positive(t, recs[0].PromptTokens, "prompt estimated from the request")
 			assert.Positive(t, recs[0].ResponseTokens, "completion estimated from the text streamed")
 			assert.Positive(t, recs[0].Cost)
-			logs := waitForLogs(t, h, 1)
 			assert.Equal(t, http.StatusBadGateway, logs[0].ResponseCode, "logged as a failed stream")
 			assert.Contains(t, scrapePrometheusMetrics(t), `reason="upstream_error"`)
 		})
@@ -413,14 +411,12 @@ func TestEndedStream_NoUsageIsEstimated(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	assert.Contains(t, string(body), "[DONE]")
 
-	waitForAnalytics(t, h.db, 1)
-	h.proxy.waitForAnalyzers()
-	recs := h.chatRecords()
+	recs, logs := h.usage()
+	require.Len(t, logs, 1)
 	require.Len(t, recs, 1)
 	assert.Positive(t, recs[0].PromptTokens, "prompt estimated from the request")
 	assert.Positive(t, recs[0].ResponseTokens, "completion estimated from the text streamed")
 	assert.Positive(t, recs[0].Cost)
-	logs := waitForLogs(t, h, 1)
 	assert.Equal(t, http.StatusOK, logs[0].ResponseCode, "a whole stream")
 	assert.Contains(t, scrapePrometheusMetrics(t), `reason="no_usage"`)
 }
@@ -440,9 +436,8 @@ func TestEndedStream_BackgroundOutsideResponsesIsEstimated(t *testing.T) {
 	resp, body := h.post("/llm/stream/primary/v1/chat/completions", `{"model":"gpt-4o","stream":true,"background":true,"messages":[{"role":"user","content":"Tell me a story"}]}`)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 
-	waitForAnalytics(t, h.db, 1)
-	h.proxy.waitForAnalyzers()
-	recs := h.chatRecords()
+	recs, logs := h.usage()
+	require.Len(t, logs, 1)
 	require.Len(t, recs, 1)
 	assert.Positive(t, recs[0].PromptTokens, "prompt estimated from the request")
 	assert.Positive(t, recs[0].ResponseTokens, "completion estimated from the text streamed")
@@ -461,13 +456,11 @@ func TestEndedStream_VendorUsageIsKept(t *testing.T) {
 	h := newFailoverHarness(t, withUsage, serveOpenAIText("never"), noFailover)
 	resp, _ := h.post("/llm/stream/primary/v1/chat/completions", `{"model":"gpt-4o","stream":true,"stream_options":{"include_usage":true},"messages":[{"role":"user","content":"Hi"}]}`)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
-	waitForAnalytics(t, h.db, 1)
-	h.proxy.waitForAnalyzers()
-	recs := h.chatRecords()
+	recs, logs := h.usage()
+	require.Len(t, logs, 1)
 	require.Len(t, recs, 1)
 	assert.Equal(t, 11, recs[0].PromptTokens)
 	assert.Equal(t, 3, recs[0].ResponseTokens)
-	logs := waitForLogs(t, h, 1)
 	assert.Equal(t, http.StatusOK, logs[0].ResponseCode)
 }
 
@@ -534,13 +527,11 @@ func TestEndedStream_OllamaNativeUsageIsKept(t *testing.T) {
 	})
 	resp, body := h.post("/llm/stream/primary/api/chat", `{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"Tell me a story"}]}`)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-	waitForAnalytics(t, h.db, 1)
-	h.proxy.waitForAnalyzers()
-	recs := h.chatRecords()
+	recs, logs := h.usage()
+	require.Len(t, logs, 1)
 	require.Len(t, recs, 1)
 	assert.Equal(t, 31, recs[0].PromptTokens)
 	assert.Equal(t, 17, recs[0].ResponseTokens)
-	logs := waitForLogs(t, h, 1)
 	assert.Equal(t, http.StatusOK, logs[0].ResponseCode)
 }
 
@@ -591,14 +582,13 @@ func TestEndedStream_UsageOfReadableEvents(t *testing.T) {
 
 			resp, body := h.post("/llm/stream/primary"+tc.path, tc.req)
 			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-			waitForAnalytics(t, h.db, 1)
-			h.proxy.waitForAnalyzers()
-			recs := h.chatRecords()
+			recs, logs := h.usage()
+			require.Len(t, logs, 1)
 			require.Len(t, recs, 1)
 			assert.Equal(t, 11, recs[0].PromptTokens, "the vendor's prompt count")
 			assert.Equal(t, 3, recs[0].ResponseTokens, "the vendor's completion count")
 			assert.Positive(t, recs[0].Cost)
-			assert.Equal(t, http.StatusOK, waitForLogs(t, h, 1)[0].ResponseCode)
+			assert.Equal(t, http.StatusOK, logs[0].ResponseCode)
 		})
 	}
 }
@@ -614,9 +604,8 @@ func TestEndedStream_BrokenUsageEventIsEstimated(t *testing.T) {
 
 	resp, body := h.post("/llm/stream/primary/v1/chat/completions", `{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"Tell me a story"}]}`)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-	waitForAnalytics(t, h.db, 1)
-	h.proxy.waitForAnalyzers()
-	recs := h.chatRecords()
+	recs, logs := h.usage()
+	require.Len(t, logs, 1)
 	require.Len(t, recs, 1)
 	assert.Positive(t, recs[0].PromptTokens, "prompt estimated from the request")
 	assert.Positive(t, recs[0].ResponseTokens, "completion estimated from the text streamed")
@@ -656,8 +645,14 @@ func TestEndedStream_EachCountIsEstimatedOnItsOwn(t *testing.T) {
 		{"anthropic zero input_tokens", models.ANTHROPIC, msgPath, strings.Replace(msgStart, ":11", ":0", 1) + msgText + msgDelta + msgStop, 0, 3},
 		{"anthropic zero output_tokens", models.ANTHROPIC, msgPath, msgStart + msgText + strings.Replace(msgDelta, ":3}", ":0}", 1) + msgStop, 11, 0},
 		{"google broken last chunk", models.GOOGLEAI, "/v1beta/models/gpt-4o:streamGenerateContent?alt=sse", "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"" + text + "\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":11}}\n\ndata: {\"usageMetadata\":oops\n\n", 11, estimate},
+		{"google negative promptTokenCount", models.GOOGLEAI, "/v1beta/models/gpt-4o:streamGenerateContent?alt=sse", "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"" + text + "\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":-11,\"candidatesTokenCount\":3}}\n\n", estimate, 3},
+		{"google negative candidatesTokenCount", models.GOOGLEAI, "/v1beta/models/gpt-4o:streamGenerateContent?alt=sse", "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"" + text + "\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":11,\"candidatesTokenCount\":-3}}\n\n", 11, estimate},
 		{"openai mistyped prompt_tokens", models.OPENAI, chatPath, chatUsage(`"11"`, "3"), estimate, 3},
 		{"openai null completion_tokens", models.OPENAI, chatPath, chatUsage("11", "null"), 11, estimate},
+		{"openai negative prompt_tokens", models.OPENAI, chatPath, chatUsage("-11", "3"), estimate, 3},
+		{"openai negative completion_tokens", models.OPENAI, chatPath, chatUsage("11", "-3"), 11, estimate},
+		{"anthropic negative input_tokens", models.ANTHROPIC, msgPath, strings.Replace(msgStart, ":11", ":-11", 1) + msgText + msgDelta + msgStop, estimate, 3},
+		{"anthropic negative output_tokens", models.ANTHROPIC, msgPath, msgStart + msgText + strings.Replace(msgDelta, ":3}", ":-3}", 1) + msgStop, 11, estimate},
 		{"openai zero prompt_tokens", models.OPENAI, chatPath, chatUsage("0", "3"), 0, 3},
 		{"openai zero completion_tokens", models.OPENAI, chatPath, chatUsage("11", "0"), 11, 0},
 	} {
@@ -669,9 +664,8 @@ func TestEndedStream_EachCountIsEstimatedOnItsOwn(t *testing.T) {
 			})
 			resp, body := h.post("/llm/stream/primary"+tc.path, `{"model":"gpt-4o","stream":true,"max_tokens":500,"messages":[{"role":"user","content":"Tell me a story"}]}`)
 			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
-			waitForAnalytics(t, h.db, 1)
-			h.proxy.waitForAnalyzers()
-			recs := h.chatRecords()
+			recs, logs := h.usage()
+			require.Len(t, logs, 1)
 			require.Len(t, recs, 1)
 			if tc.prompt == estimate {
 				tc.prompt = wantPrompt
@@ -714,12 +708,13 @@ func TestEndedStream_NotDecompressed(t *testing.T) {
 			})
 			resp, _ := h.post("/llm/stream/primary"+tc.path, `{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"Tell me a story"}],"contents":[{"role":"user","parts":[{"text":"Tell me a story"}]}]}`)
 			require.Equal(t, tc.status, resp.StatusCode)
-			l := waitForLogs(t, h, 1)[0]
-			h.proxy.waitForAnalyzers()
+			recs, logs := h.usage()
+			require.Len(t, logs, 1)
+			l := logs[0]
 			assert.Equal(t, tc.logged, l.ResponseCode)
 			assert.Equal(t, tc.wantBody, l.ResponseBody)
 			charged := 0
-			for _, rec := range h.chatRecords() {
+			for _, rec := range recs {
 				charged += rec.TotalTokens
 			}
 			assert.Equal(t, tc.status == http.StatusOK, charged > 0)
@@ -728,20 +723,23 @@ func TestEndedStream_NotDecompressed(t *testing.T) {
 }
 
 // An error answer to a streamed call is logged whatever its format, and never
-// charged.
+// charged. One in which nothing can be read has no chat record.
 func TestEndedStream_ErrorAnswerIsLogged(t *testing.T) {
-	const html, indented = "<html>\nbad gateway</html>", "{\n  \"error\": {\n    \"message\": \"slow down\"\n  }\n}\n"
+	const html, compact, indented = "<html>\nbad gateway</html>", `{"error":{"message":"slow down"}}`, "{\n  \"error\": {\n    \"message\": \"slow down\"\n  }\n}\n"
 	for _, tc := range []struct {
 		name                    string
 		vendor                  models.Vendor
 		path, contentType, body string
 		status                  int
+		records                 int
 	}{
-		{"openai html", models.OPENAI, "/v1/chat/completions", "text/html", html, http.StatusBadGateway},
-		{"openai indented", models.OPENAI, "/v1/chat/completions", "application/json", indented, http.StatusTooManyRequests},
-		{"anthropic html", models.ANTHROPIC, "/v1/messages", "text/html", html, http.StatusBadGateway},
-		{"responses html", models.OPENAI, "/v1/responses", "text/html", html, http.StatusBadGateway},
-		{"google html", models.GOOGLEAI, "/v1beta/models/gpt-4o:streamGenerateContent", "text/html", html, http.StatusBadGateway},
+		{"openai html", models.OPENAI, "/v1/chat/completions", "text/html", html, http.StatusBadGateway, 0},
+		{"openai indented", models.OPENAI, "/v1/chat/completions", "application/json", indented, http.StatusTooManyRequests, 0},
+		{"anthropic html", models.ANTHROPIC, "/v1/messages", "text/html", html, http.StatusBadGateway, 0},
+		{"responses html", models.OPENAI, "/v1/responses", "text/html", html, http.StatusBadGateway, 0},
+		{"openai json", models.OPENAI, "/v1/chat/completions", "application/json", compact, http.StatusTooManyRequests, 1},
+		{"anthropic json", models.ANTHROPIC, "/v1/messages", "application/json", compact, http.StatusTooManyRequests, 1},
+		{"google html", models.GOOGLEAI, "/v1beta/models/gpt-4o:streamGenerateContent", "text/html", html, http.StatusBadGateway, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -753,11 +751,13 @@ func TestEndedStream_ErrorAnswerIsLogged(t *testing.T) {
 
 			resp, _ := h.post("/llm/stream/primary"+tc.path, `{"model":"gpt-4o","stream":true,"max_tokens":5,"messages":[{"role":"user","content":"Hi"}],"contents":[{"role":"user","parts":[{"text":"Hi"}]}]}`)
 			require.Equal(t, tc.status, resp.StatusCode)
-			l := waitForLogs(t, h, 1)[0]
-			h.proxy.waitForAnalyzers()
+			recs, logs := h.usage()
+			require.Len(t, logs, 1)
+			l := logs[0]
 			assert.Equal(t, tc.status, l.ResponseCode)
 			assert.Equal(t, tc.body, l.ResponseBody)
-			for _, rec := range h.chatRecords() {
+			assert.Len(t, recs, tc.records)
+			for _, rec := range recs {
 				assert.Zero(t, rec.TotalTokens)
 				assert.Zero(t, rec.Cost)
 			}
@@ -776,6 +776,27 @@ func TestRefusedStream_IsLoggedForAVendorWithoutStreams(t *testing.T) {
 	resp, body := h.post("/llm/stream/primary/v1/decisions", `{"model":"gpt-4o","stream":true,"state":{},"questions":{}}`)
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
 	assert.Equal(t, http.StatusBadRequest, waitForLogs(t, h, 1)[0].ResponseCode)
+}
+
+// usage returns every chat record and proxy log of the calls sent so far. The
+// two are stored apart, in no fixed order: a stored log does not mean that its
+// chat record is stored too.
+func (h *failoverHarness) usage() ([]models.LLMChatRecord, []models.ProxyLog) {
+	h.t.Helper()
+	waitForProxyLogs(h.t, h.proxy, h.db, h.recorder)
+	const marker = "test.marker"
+	h.recorder.RecordChatRecord(context.Background(), &models.LLMChatRecord{Vendor: marker, TimeStamp: time.Now()})
+	awaitStep(h.t, "storing the chat records", func() bool {
+		var n int64
+		return h.db.Model(&models.LLMChatRecord{}).Where("vendor = ?", marker).Count(&n).Error == nil && n > 0
+	})
+	var logs []models.ProxyLog
+	for _, l := range h.proxyLogs() {
+		if l.Vendor != marker {
+			logs = append(logs, l)
+		}
+	}
+	return h.chatRecords(), logs
 }
 
 // answerWith is a vendor that answers every call the same way.
