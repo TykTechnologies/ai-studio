@@ -121,6 +121,10 @@ func (r *Registry) Unresolved(appID uint) bool {
 // IsAgent reports whether appID is an agent App, with an entry or not.
 func (r *Registry) IsAgent(appID uint) bool { return r.Agent(appID) != nil || r.Unresolved(appID) }
 
+// Unchecked reports whether the registry cannot say who is an agent
+// (NewUnchecked): an actor it does not know may be one.
+func (r *Registry) Unchecked() bool { return r != nil && r.unchecked }
+
 // Agent returns the agent App with id appID, or nil when it is not one.
 func (r *Registry) Agent(appID uint) *Agent {
 	if r == nil {

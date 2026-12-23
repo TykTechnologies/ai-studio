@@ -258,6 +258,9 @@ func TestNewUnchecked(t *testing.T) {
 	assert.True(t, r.Unresolved(10))
 	assert.True(t, r.Unresolved(20))
 	assert.False(t, r.Unresolved(99))
+	assert.True(t, r.Unchecked())
+	assert.False(t, New(nil).Unchecked())
+	assert.False(t, (*Registry)(nil).Unchecked())
 	for name, tc := range map[string]struct {
 		id   authidentity.IdentityContext
 		want error
