@@ -361,16 +361,18 @@ func TestTokenBindingStore_ConfirmUserLinks(t *testing.T) {
 		_, _, err := f.store.EntitlementsOf(edgeUser)
 		return err
 	}
-	f.store.confirmUserLinksAt(answered.Add(lateListMax - time.Second))
+	f.store.ConfirmUserLinks(time.Time{})
+	assert.ErrorIs(t, entitlements(), errEntitlementsLate, "no send time")
+	f.store.ConfirmUserLinks(answered.Add(lateListMax - time.Second))
 	assert.ErrorIs(t, entitlements(), errEntitlementsLate, "the hashes may be from before the answer")
-	f.store.confirmUserLinksAt(answered.Add(lateListMax + time.Second))
+	f.store.ConfirmUserLinks(answered.Add(lateListMax + time.Second))
 	assert.NoError(t, entitlements())
 	assert.Empty(t, f.store.answeredGroups)
 	f.hold(t, linkWithGroups(200, groupOps))
 	assert.NoError(t, entitlements(), "the same list again")
 
 	late()
-	f.store.ConfirmUserLinks()
+	f.store.ConfirmUserLinks(time.Now())
 	assert.ErrorIs(t, entitlements(), errEntitlementsLate, "a new answer starts anew")
 }
 

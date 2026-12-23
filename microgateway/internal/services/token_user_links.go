@@ -380,26 +380,28 @@ type answeredGroups struct {
 	at       time.Time
 }
 
-// lateListMax is how long after an answer the control plane may still send a
-// list, or its hashes, from before it: what it sends is read from two caches
-// of 25 s each, one filled from the other (grpc.tokenBindingsCacheMaxAge),
-// and the rest is for the way here.
+// lateListMax is how long after an answer the hashes that the control plane
+// puts together may still be of links read before it. It reads them from two
+// caches of 25 s each, one filled from the other
+// (grpc.tokenBindingsCacheMaxAge). The rest is for reading its database, as
+// the second cache counts from the end of the read. How long a response takes
+// to get here does not count (ConfirmUserLinks).
 const lateListMax = 2 * time.Minute
 
 // ConfirmUserLinks notes that the control plane's hashes of the links, their
-// entitlements and their groups are those of the list held. The list is then
-// current, also for a user whose links are Outdated, unless the answer about
-// the user is so new that the hashes may be from before it. Without this the
+// entitlements and their groups, in its response to a heartbeat sent at sent,
+// are those of the list held. The list is then current, also for a user whose
+// links are Outdated, unless the heartbeat was sent so soon after the answer
+// about the user that the hashes may be from before it. A zero time, for one
+// that is not known, confirms nothing. Without this the
 // mark could stay: the hashes leave out when a token was issued, so a list
 // that differs only in that is not sent again, and neither is one of a
 // control plane whose database was restored.
-func (s *TokenBindingStore) ConfirmUserLinks() { s.confirmUserLinksAt(time.Now()) }
-
-func (s *TokenBindingStore) confirmUserLinksAt(now time.Time) {
+func (s *TokenBindingStore) ConfirmUserLinks(sent time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for id, answer := range s.answeredGroups {
-		if now.Sub(answer.at) > lateListMax {
+		if sent.Sub(answer.at) > lateListMax {
 			s.useUserLinks(id)
 		}
 	}
