@@ -4,7 +4,9 @@ package cluster
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -203,6 +205,15 @@ func TestE2E_SPIFFEAccessEndsWithoutAPush(t *testing.T) {
 					continue
 				}
 				assert.True(t, assertEventually401(func() bool { return !edge.served(ag.binding.ClientID) }), "%s, %s", when, name)
+				// An agent that is there and switched off gets the answer its
+				// token client gets, whichever way it was switched off (znqr.428).
+				if slices.Contains([]string{"switched off", "its credential switched off", "its owner disabled"}, name) {
+					assert.True(t, assertEventually401(func() bool {
+						_, err := edge.auth.Authenticate(context.Background(), "Bearer "+ag.binding.ClientID, services.EndpointTokenAuthSetting{})
+						var refused *authidentity.Error
+						return errors.As(err, &refused) && refused.Code == authidentity.ErrAgentSuspended
+					}), "%s, %s: agent_suspended", when, name)
+				}
 			}
 		}
 		check("changed")

@@ -230,7 +230,8 @@ func TestBundle(t *testing.T) {
 	assert.Equal(t, empty, string(b), "no policy assigned")
 	b, err = Bundle("eng@1", "Engineering", mustCompile(t, emit.Served, "").raw)
 	require.NoError(t, err)
-	assert.Equal(t, empty, string(b), "an empty policy, without the machine's file")
+	assert.JSONEq(t, `{"config_toml":{"enterprise_managed":[{"id":"eng@1","name":"Engineering","contents":"# This policy has no settings to serve.\n"}]},
+		"requirements_toml":{"enterprise_managed":[]}}`, string(b), "a policy, although it serves nothing")
 
 	b, err = Bundle("eng@1", "Engineering", mustCompile(t, emit.Served, `"models":{"default":"m"},"telemetry":{"enforcement":"lock","enabled":false}`).raw)
 	require.NoError(t, err)

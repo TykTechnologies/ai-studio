@@ -94,7 +94,7 @@ func TestSnapshot_AgentApps(t *testing.T) {
 
 // znqr.12: the token binding table leaves out a suspended or revoked agent
 // App's client, as it does an inactive App's.
-func TestLiveTokenBindingsLeaveOutSuspendedAgents(t *testing.T) {
+func TestLiveTokenBindingsMarkSuspendedAgentsOff(t *testing.T) {
 	server, db := setupTestServer(t, nil)
 	t.Cleanup(server.Stop)
 	bindingIssuer(t, db)
@@ -110,8 +110,11 @@ func TestLiveTokenBindingsLeaveOutSuspendedAgents(t *testing.T) {
 		table, err := liveTokenBindings(db, models.DefaultNamespace)
 		require.NoError(t, err)
 		var out []string
-		for k := range table {
-			out = append(out, k.ClientID)
+		require.Len(t, table, 2, "a client whose App is off stays in the table")
+		for k, b := range table {
+			if !b.Off {
+				out = append(out, k.ClientID)
+			}
 		}
 		return out
 	}

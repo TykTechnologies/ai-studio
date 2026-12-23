@@ -39622,6 +39622,47 @@ paths:
       summary: Sign-in client authorization server metadata
       tags:
       - oauth
+  /x/{agentType}/codex/config/bundle:
+    get:
+      description: The settings of the policy pack in force for the project and agent
+        type of the sign-in token (Enterprise). The bundle is empty when none is assigned.
+      parameters:
+      - description: codex
+        in: path
+        name: agentType
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "429":
+          description: Too Many Requests
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+      summary: Configuration bundle for Codex
+      tags:
+      - oauth
   /x/{agentType}/managed/settings:
     get:
       description: The settings of the policy pack in force for the project and agent

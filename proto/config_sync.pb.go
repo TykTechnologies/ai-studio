@@ -1204,13 +1204,21 @@ func (x *HeartbeatResponse) GetSpiffeBindingsHash() string {
 }
 
 // TokenBinding maps an issuer's client to the App it authenticates as
-// (TAS-51). Only live bindings are sent.
+// (TAS-51). Only approved bindings of an enabled issuer are sent.
 type TokenBinding struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	IssuerId      uint32                 `protobuf:"varint,1,opt,name=issuer_id,json=issuerId,proto3" json:"issuer_id,omitempty"`
-	TenantId      string                 `protobuf:"bytes,2,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
-	ClientId      string                 `protobuf:"bytes,3,opt,name=client_id,json=clientId,proto3" json:"client_id,omitempty"`
-	AppId         uint32                 `protobuf:"varint,4,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"` // 0 in TokenBindingTable.removed
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	IssuerId uint32                 `protobuf:"varint,1,opt,name=issuer_id,json=issuerId,proto3" json:"issuer_id,omitempty"`
+	TenantId string                 `protobuf:"bytes,2,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	ClientId string                 `protobuf:"bytes,3,opt,name=client_id,json=clientId,proto3" json:"client_id,omitempty"`
+	AppId    uint32                 `protobuf:"varint,4,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"` // 0 in TokenBindingTable.removed
+	// app_off: the App is not served: it, its credential or its owner is
+	// switched off, or it is a suspended or revoked agent. Its client's
+	// tokens are refused; left out, the client would look unbound, and its
+	// tokens be served as the user's or the actor's own (TAS-84 znqr.428).
+	// Every release with a token binding table has this field and
+	// TokenUserLink.disabled (the table is new in 2.4), so no released edge
+	// reads an entry without knowing the mark.
+	AppOff        bool `protobuf:"varint,5,opt,name=app_off,json=appOff,proto3" json:"app_off,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1273,6 +1281,13 @@ func (x *TokenBinding) GetAppId() uint32 {
 	return 0
 }
 
+func (x *TokenBinding) GetAppOff() bool {
+	if x != nil {
+		return x.AppOff
+	}
+	return false
+}
+
 // TokenBindingTable is the token binding table of an edge's namespace, or a
 // change to it. hash is the SHA-256 of the whole table after it applies
 // (sorted entries). A delta applies only to an edge whose table has
@@ -1284,7 +1299,8 @@ type TokenBindingTable struct {
 	Removed  []*TokenBinding        `protobuf:"bytes,3,rep,name=removed,proto3" json:"removed,omitempty"`                   // delta only: keys no longer bound
 	BaseHash string                 `protobuf:"bytes,4,opt,name=base_hash,json=baseHash,proto3" json:"base_hash,omitempty"` // delta only
 	Hash     string                 `protobuf:"bytes,5,opt,name=hash,proto3" json:"hash,omitempty"`
-	// The agent Apps of the namespace that are suspended or revoked, the
+	// The agent Apps of the namespace that are suspended or revoked, or
+	// switched off like TokenBinding.app_off, the
 	// whole list on every full table and delta (TAS-124): an edge refuses
 	// them with agent_suspended within a push, before the next snapshot
 	// brings their status. Not part of hash (agent_status_hash on the
@@ -1608,7 +1624,11 @@ type TokenUserLink struct {
 	// The user's entitlements (contract section 5, TAS-84 znqr.25), which
 	// narrow what an agent acting for the user, or the user's own token,
 	// may reach. Absent: entitled to nothing.
-	Entitlements  *UserEntitlements `protobuf:"bytes,7,opt,name=entitlements,proto3" json:"entitlements,omitempty"`
+	Entitlements *UserEntitlements `protobuf:"bytes,7,opt,name=entitlements,proto3" json:"entitlements,omitempty"`
+	// disabled: the user is disabled, so a token with this verified subject
+	// is refused, whichever App or agent carries it (TAS-84 znqr.427). Such a
+	// link has no entitlements, default project or member App.
+	Disabled      bool `protobuf:"varint,9,opt,name=disabled,proto3" json:"disabled,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1690,6 +1710,13 @@ func (x *TokenUserLink) GetEntitlements() *UserEntitlements {
 		return x.Entitlements
 	}
 	return nil
+}
+
+func (x *TokenUserLink) GetDisabled() bool {
+	if x != nil {
+		return x.Disabled
+	}
+	return false
 }
 
 // UserEntitlements is what a user's groups entitle the user to, through
@@ -7166,12 +7193,13 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\vagents_hash\x18\n" +
 	" \x01(\tR\n" +
 	"agentsHash\x120\n" +
-	"\x14spiffe_bindings_hash\x18\f \x01(\tR\x12spiffeBindingsHash\"|\n" +
+	"\x14spiffe_bindings_hash\x18\f \x01(\tR\x12spiffeBindingsHash\"\x95\x01\n" +
 	"\fTokenBinding\x12\x1b\n" +
 	"\tissuer_id\x18\x01 \x01(\rR\bissuerId\x12\x1b\n" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x1b\n" +
 	"\tclient_id\x18\x03 \x01(\tR\bclientId\x12\x15\n" +
-	"\x06app_id\x18\x04 \x01(\rR\x05appId\"\xc5\x05\n" +
+	"\x06app_id\x18\x04 \x01(\rR\x05appId\x12\x17\n" +
+	"\aapp_off\x18\x05 \x01(\bR\x06appOff\"\xc5\x05\n" +
 	"\x11TokenBindingTable\x12\x12\n" +
 	"\x04full\x18\x01 \x01(\bR\x04full\x126\n" +
 	"\bbindings\x18\x02 \x03(\v2\x1a.microgateway.TokenBindingR\bbindings\x124\n" +
@@ -7197,7 +7225,7 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\bbindings\x18\x01 \x03(\v2\x1b.microgateway.SPIFFEBindingR\bbindings\"C\n" +
 	"\rSPIFFEBinding\x12\x1b\n" +
 	"\tspiffe_id\x18\x01 \x01(\tR\bspiffeId\x12\x15\n" +
-	"\x06app_id\x18\x02 \x01(\rR\x05appId\"\x96\x02\n" +
+	"\x06app_id\x18\x02 \x01(\rR\x05appId\"\xb2\x02\n" +
 	"\rTokenUserLink\x12\x1b\n" +
 	"\tissuer_id\x18\x01 \x01(\rR\bissuerId\x12\x1d\n" +
 	"\n" +
@@ -7206,7 +7234,8 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\auser_id\x18\x04 \x01(\rR\x06userId\x12,\n" +
 	"\x12default_project_id\x18\x05 \x01(\rR\x10defaultProjectId\x12$\n" +
 	"\x0ehas_member_app\x18\x06 \x01(\bR\fhasMemberApp\x12B\n" +
-	"\fentitlements\x18\a \x01(\v2\x1e.microgateway.UserEntitlementsR\fentitlements\"\xeb\x01\n" +
+	"\fentitlements\x18\a \x01(\v2\x1e.microgateway.UserEntitlementsR\fentitlements\x12\x1a\n" +
+	"\bdisabled\x18\t \x01(\bR\bdisabled\"\xeb\x01\n" +
 	"\x10UserEntitlements\x12\"\n" +
 	"\funrestricted\x18\x01 \x01(\bR\funrestricted\x12\x17\n" +
 	"\allm_ids\x18\x02 \x03(\rR\x06llmIds\x12%\n" +
