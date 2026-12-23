@@ -299,6 +299,12 @@ func TestStopIsBounded(t *testing.T) {
 			case <-time.After(30 * time.Second):
 				t.Error("Stop did not return")
 			}
+			// Stop closed the connection, so the client is not left waiting.
+			select {
+			case <-called:
+			case <-time.After(30 * time.Second):
+				t.Error("the client's call did not end")
+			}
 			// What was held ends before the database goes.
 			close(release)
 			<-called
