@@ -3632,6 +3632,40 @@ definitions:
       type:
         type: string
     type: object
+  api.LedgerSettings:
+    properties:
+      database:
+        description: Database is "postgres" or "sqlite".
+        type: string
+      enabled:
+        type: boolean
+      max_retention_days:
+        description: MaxRetentionDays is the longest retention this database allows.
+        type: integer
+      retention_days:
+        type: integer
+      updated_at:
+        description: UpdatedAt is when they were last saved, null for never.
+        type: string
+    type: object
+  api.LedgerSettingsInput:
+    properties:
+      enabled:
+        type: boolean
+      retention_days:
+        description: |-
+          RetentionDays is how long the raw ledger is kept, from 1 to
+          max_retention_days.
+        type: integer
+    required:
+    - enabled
+    - retention_days
+    type: object
+  api.LedgerSettingsResponse:
+    properties:
+      data:
+        $ref: '#/definitions/api.LedgerSettings'
+    type: object
   api.LoginInput:
     description: Login input model
     properties:
@@ -26260,6 +26294,69 @@ paths:
       summary: Ingest Tyk Gateway analytics records
       tags:
       - TykMCP
+  /ledger-settings:
+    get:
+      description: Whether Microgateways record the context ledger, and how many days
+        its raw rows are kept. Off, with the default retention, until saved. Full
+        administrators only (Enterprise).
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.LedgerSettingsResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get the context ledger's settings
+      tags:
+      - ledger
+    put:
+      consumes:
+      - application/json
+      description: Edges get the change with their next configuration push. Switching
+        the ledger off keeps the raw rows until the retention removes them. A shorter
+        retention removes the older rows within minutes. The longest retention is
+        30 days, and 3 on SQLite. Full administrators only (Enterprise).
+      parameters:
+      - description: Settings
+        in: body
+        name: settings
+        required: true
+        schema:
+          $ref: '#/definitions/api.LedgerSettingsInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.LedgerSettingsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Replace the context ledger's settings
+      tags:
+      - ledger
   /license:
     get:
       description: The licence's SKUs, expiry, features, and each limit with its usage,

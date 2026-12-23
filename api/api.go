@@ -1210,6 +1210,10 @@ func (a *API) setupRoutes() error {
 	v1.PUT("/rate-limit-settings/:namespace", authz.FullAdmin, a.upsertRateLimitSettings)
 	v1.DELETE("/rate-limit-settings/:namespace", authz.FullAdmin, a.deleteRateLimitSettings)
 
+	// Context ledger (Enterprise; CE answers 402).
+	v1.GET("/ledger-settings", authz.FullAdmin, a.getLedgerSettings)
+	v1.PUT("/ledger-settings", authz.FullAdmin, a.updateLedgerSettings)
+
 	// Spend anomaly detection settings and mutes (TAS-64): 404 while
 	// SPEND_ANOMALIES_ENABLED is off.
 	spend := v1.Group("", a.requireSpendAnomaliesEnabled())

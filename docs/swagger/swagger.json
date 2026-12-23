@@ -18905,6 +18905,98 @@
                 }
             }
         },
+        "/ledger-settings": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Whether Microgateways record the context ledger, and how many days its raw rows are kept. Off, with the default retention, until saved. Full administrators only (Enterprise).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ledger"
+                ],
+                "summary": "Get the context ledger's settings",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.LedgerSettingsResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Edges get the change with their next configuration push. Switching the ledger off keeps the raw rows until the retention removes them. A shorter retention removes the older rows within minutes. The longest retention is 30 days, and 3 on SQLite. Full administrators only (Enterprise).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ledger"
+                ],
+                "summary": "Replace the context ledger's settings",
+                "parameters": [
+                    {
+                        "description": "Settings",
+                        "name": "settings",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.LedgerSettingsInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.LedgerSettingsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/license": {
             "get": {
                 "security": [
@@ -45448,6 +45540,53 @@
                 },
                 "type": {
                     "type": "string"
+                }
+            }
+        },
+        "api.LedgerSettings": {
+            "type": "object",
+            "properties": {
+                "database": {
+                    "description": "Database is \"postgres\" or \"sqlite\".",
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "max_retention_days": {
+                    "description": "MaxRetentionDays is the longest retention this database allows.",
+                    "type": "integer"
+                },
+                "retention_days": {
+                    "type": "integer"
+                },
+                "updated_at": {
+                    "description": "UpdatedAt is when they were last saved, null for never.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.LedgerSettingsInput": {
+            "type": "object",
+            "required": [
+                "enabled",
+                "retention_days"
+            ],
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
+                },
+                "retention_days": {
+                    "description": "RetentionDays is how long the raw ledger is kept, from 1 to\nmax_retention_days.",
+                    "type": "integer"
+                }
+            }
+        },
+        "api.LedgerSettingsResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.LedgerSettings"
                 }
             }
         },
