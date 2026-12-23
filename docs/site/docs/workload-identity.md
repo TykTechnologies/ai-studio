@@ -50,21 +50,33 @@ The Microgateway checks the certificate on every request, not once per connectio
 
 A load balancer that ends the clients' TLS connections can pass their certificate on in a request header. The Microgateway doesn't need its own TLS listener for this.
 
+::: danger The load balancer must set or remove the header on every request
+A certificate is public. If the load balancer lets a header through that the client wrote, anybody who has seen a workload's certificate can act as that workload. The Microgateway cannot tell the difference.
+
+Trust only addresses that clients cannot connect from, and don't let clients in before the [forged header test](#test-with-a-forged-header) has passed.
+:::
+
+1. Configure the load balancer: see [nginx](#nginx) and [Envoy](#envoy).
+2. Set the header, and the addresses to trust, on the Microgateway.
+3. Run the [forged header test](#test-with-a-forged-header). This step is required.
+
 | Variable | Default | Meaning |
 |---|---|---|
 | `SPIFFE_X509_HEADER` | none | The header's name. Empty: no header is read. |
 | `SPIFFE_X509_HEADER_FORMAT` | `pem` | `pem`: URL-encoded PEM. `rfc9440`: `Client-Cert` as in RFC 9440, with intermediates in the header of the same name plus `-Chain`. |
 | `SPIFFE_X509_TRUSTED_PROXIES` | none | The load balancers' addresses or CIDR ranges, separated by commas. Required. |
 
-The header is read only on connections from the trusted addresses, and is removed from every request before it goes any further. `X-Forwarded-For` plays no part. From a trusted address, an empty header means that the client has no certificate, and a malformed or repeated one is refused.
-
-::: danger The load balancer must set or remove the header on every request
-A certificate is public. If the load balancer lets a header through that the client wrote, anybody who has seen a workload's certificate can act as that workload. Trust only addresses that clients cannot connect from, and [test it](#test-it).
-:::
+The header is read only on connections from the trusted addresses, and is removed from every request before it goes any further. `X-Forwarded-For` plays no part. From a trusted address, an empty header means that the client has no certificate, and a malformed or repeated one is refused. With `rfc9440`, the load balancer must also set or remove the `-Chain` header.
 
 Don't use `X-Forwarded-Client-Cert`: its format is not supported.
 
+### Certificates with intermediates
+
+nginx and Envoy 1.40 pass on only the client's own certificate, without its intermediates. A workload whose certificate needs an intermediate is therefore refused behind them. This is the case with a SPIRE server that has an `UpstreamAuthority`: its own CA is an intermediate. Such workloads work when they connect [directly to the Microgateway](#mutual-tls-on-the-microgateway).
+
 ### nginx
+
+Tested with nginx 1.29.
 
 ```nginx
 server {
@@ -82,16 +94,16 @@ server {
 }
 ```
 
+Set the header in every `location` that leads to the Microgateway: a `location` with a `proxy_set_header` of its own inherits none. On the Microgateway:
+
 ```bash
 SPIFFE_X509_HEADER=X-Client-Cert
 SPIFFE_X509_TRUSTED_PROXIES=10.0.1.0/24   # nginx
 ```
 
-Set the header in every `location` that leads to the Microgateway: a `location` with a `proxy_set_header` of its own inherits none. nginx passes the client's certificate without its intermediates.
-
 ### Envoy
 
-On the listener's TLS context:
+Tested with Envoy 1.40.2. On the listener's TLS context:
 
 ```yaml
 require_client_certificate: false
@@ -103,38 +115,35 @@ common_tls_context:
 On the virtual host:
 
 ```yaml
-request_headers_to_remove: ["x-client-cert"]
+request_headers_to_remove: ["x-client-cert"]   # required
 request_headers_to_add:
 - header: { key: x-client-cert, value: "%DOWNSTREAM_PEER_CERT%" }
   append_action: OVERWRITE_IF_EXISTS_OR_ADD
 ```
 
-`request_headers_to_remove` is required. For a client without a certificate Envoy has nothing to add, so without it the client's own header is passed on. The settings are the same as for nginx, with Envoy's addresses. `%DOWNSTREAM_PEER_CERT%` holds the client's certificate without its intermediates.
+**Don't leave out `request_headers_to_remove`.** For a client without a certificate Envoy has nothing to add, so it would pass on the header the client wrote. The settings on the Microgateway are the same as for nginx, with Envoy's addresses.
 
 ### AWS Application Load Balancer
 
-Use mutual TLS in **verify** mode, with a trust store that holds the trust domain's CAs:
+We have not tested the Application Load Balancer. The encoding of its `X-Amzn-Mtls-Clientcert` and `X-Amzn-Mtls-Clientcert-Leaf` headers, as AWS documents it, is the one that `pem` reads. AWS does not document what happens to such a header when the client sends it. Do not use it before the forged header test has passed on your load balancer, in the mutual TLS mode you use.
 
-```bash
-SPIFFE_X509_HEADER=X-Amzn-Mtls-Clientcert-Leaf
-SPIFFE_X509_TRUSTED_PROXIES=10.0.0.0/20   # the load balancer's subnets
-```
+### Test with a forged header
 
-AWS does not document what the load balancer does with an `X-Amzn-Mtls-*` header that the client sends. Verify mode is meant for clients that all have a certificate, so the load balancer always sets the header itself. In **passthrough** mode (`X-Amzn-Mtls-Clientcert`, with intermediates) clients without a certificate may get through too, so do not use it unless the test below refuses the forged header. The trust store has to follow the CA rotation of your trust domain.
-
-We tested nginx 1.29 and Envoy 1.40 with these configurations. We have not tested the Application Load Balancer.
-
-### Test it
-
-Send a real workload certificate, `svid.pem`, in the header, without using it for the connection:
+Take the certificate of a workload that has access, `svid.pem`. Send it in the header, without using it for the connection:
 
 ```bash
 curl -si https://gateway.example.com/llm/rest/my-llm/v1/chat/completions \
   -H "X-Client-Cert: $(jq -rn --rawfile c svid.pem '$c|@uri')" \
-  -H 'Content-Type: application/json' -d '{"model":"gpt-4o","messages":[]}'
+  -H 'Content-Type: application/json' \
+  -d '{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}'
 ```
 
-Use the header name you configured. The answer must be 401 or a failed connection. Any other answer means that clients can act as your workloads. With an Application Load Balancer, also run it with another workload's certificate for the connection (`--cert`, `--key`).
+Use the header name you configured, and send no other credential. Run it twice:
+
+1. As above, without a client certificate.
+2. With the certificate of another client for the connection (`--cert`, `--key`), one that is not bound to an Agent.
+
+Both must be refused: with 401, or because the connection fails. If either gets another answer, clients can act as your workloads: unset `SPIFFE_X509_HEADER` until the load balancer is fixed. Then check that the workload itself gets in with its certificate. Repeat the test whenever you change the load balancer.
 
 ## The trust domain's bundle
 
@@ -162,9 +171,9 @@ federation {
 }
 ```
 
-The `https_spiffe` profile is not supported.
+The `https_spiffe` profile is not supported. Use one of the two sources above.
 
-> With an `UpstreamAuthority`, workloads send SPIRE's own CA as an intermediate. nginx and Envoy 1.40 don't pass intermediates on, so such workloads are refused behind them. Let them connect to the Microgateway directly.
+> With an `UpstreamAuthority`, see also [Certificates with intermediates](#certificates-with-intermediates).
 
 ## Refusals
 
