@@ -177,8 +177,7 @@ func TestStreamHangUp_LastCheckIsFinished(t *testing.T) {
 			h := bedrockHarness(t, &bedrockRecorder{reply: bedrockStream(t, text, "{}")}, networkResponseGuardrail())
 			h.hangUp("/llm/stream/primary/model/m/converse-stream", `{"messages":[{"role":"user","content":[{"text":"hi"}]}]}`, "totalTokens",
 				"Authorization", "AWS4-HMAC-SHA256 Credential="+h.apiKey+"/20261019/us-east-1/bedrock/aws4_request, SignedHeaders=host, Signature=x")
-			require.Eventually(t, func() bool { h.proxy.waitForAnalyzers(); return len(h.eventTypes()) >= len(want.events) }, 10*time.Second, 50*time.Millisecond)
-			time.Sleep(600 * time.Millisecond)
+			<-h.timingFor("/llm/stream/").done // the handler may still start a check until it returns
 			assert.ElementsMatch(t, want.events, h.eventTypes())
 		})
 	}
