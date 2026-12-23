@@ -26,7 +26,7 @@ An older version is still recognised, but AI Studio doesn't read its session hea
 | | Claude Code | Codex | OpenCode | Goose |
 |---|---|---|---|---|
 | Session | Yes | Yes | Yes | Yes |
-| Turn (one user prompt) | With [hint headers](#turn-on-claude-codes-hint-headers) | Yes | No | No |
+| Turn (one user prompt) | With [hint headers](#turn-on-claude-code-s-hint-headers) | Yes | No | No |
 | Sub-agents | In the main session | In the main session | In their own session, linked to the one that started it | In their own session, **not linked** |
 | Kind of call | Sub-agent; the others with hint headers | Main, sub-agent, compaction | Sub-agent only | No |
 | Interactive or unattended | Yes | Unattended only (`codex exec`) | No | No |

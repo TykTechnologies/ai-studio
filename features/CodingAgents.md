@@ -70,7 +70,7 @@ The recordings are in `testdata/agent_tracing/harness`. An older version is reco
 `turn_id`, `parent_session_id`, `request_class`, `autonomy`, `reasoning_tokens`, `managed_policy_checksum`, `agent_version_flag` and `agent_type_mismatch`, all nullable. Edges send them in the analytics pulse; the hub checks every value against the known ones.
 
 - `reasoning_tokens` is NULL when the vendor doesn't report it, as on Bedrock Converse.
-- `agent_type_mismatch` and the projects' `expected_agent_types` are part of the schema only. Nothing sets or checks them yet.
+- `agent_type_mismatch` is set when the call's project has a list of expected agent types (`expected_agent_types`): `unexpected` for a type that isn't on it, `unknown` for a call without a type. Hub-managed Microgateways check it once per LLM request (`proxy/project_agent_type.go`, `services/projects/agent_types.go`); Studio's embedded gateway does not. If the project's `agent_type_mismatch_action` is `refuse`, an unexpected **verified** type gets 403 `agent_type_not_expected`; a declared or detected one is only flagged. Setting the list comes with the Enterprise part, which `main` does not pin yet; until then no project has one.
 
 ## Sessions
 
