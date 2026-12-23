@@ -41,7 +41,7 @@ func TestPortalKeyText(t *testing.T) {
 
 	own := fmt.Errorf("%w: credential is suspended; resume it first", tykmcp.ErrInvalidState)
 	assert.Equal(t, own, portalMCPError(own))
-	refused := fmt.Errorf("%w: the Tyk Dashboard refused to create a key: tyk dashboard POST /api/keys: 403 dash.internal", tykmcp.ErrCapabilityUnavailable)
+	refused := keyRefused{fmt.Errorf("%w: the Tyk Dashboard refused to create a key: tyk dashboard POST /api/keys: 403 dash.internal", tykmcp.ErrCapabilityUnavailable)}
 	for _, err := range []error{refused, fmt.Errorf("%w: dash.internal resolves to 10.0.0.5", tykmcp.ErrURLPolicy), errors.New("dial tcp 10.0.0.5:3000")} {
 		for _, s := range secrets {
 			assert.NotContains(t, portalMCPError(err).Error(), s)
@@ -49,3 +49,8 @@ func TestPortalKeyText(t *testing.T) {
 	}
 	assert.ErrorIs(t, portalMCPError(refused), tykmcp.ErrCapabilityUnavailable)
 }
+
+type keyRefused struct{ error }
+
+func (e keyRefused) Unwrap() error  { return e.error }
+func (keyRefused) KeyRefused() bool { return true }

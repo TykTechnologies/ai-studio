@@ -274,6 +274,10 @@ func TestTykMCPEnterprise_CredentialFlow(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "/api/keys")
 	refuse(false)
 
+	w = apitest.PerformAuthRequest(r, "POST", "/api/v1/mcp-credentials/"+rotated.Credential.ID+"/revoke", map[string]interface{}{"key_deleted_in_tyk": true}, adminKey)
+	assert.Equal(t, http.StatusConflict, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "can still manage this key")
+
 	w = apitest.PerformAuthRequest(r, "POST", "/common/apps/"+app.ID+"/mcp/credentials/"+rotated.Credential.ID+"/revoke", nil, member.APIKey)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	var revoked models.MCPCredentialResponse

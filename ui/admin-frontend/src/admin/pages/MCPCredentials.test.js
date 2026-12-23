@@ -112,6 +112,17 @@ describe("MCPCredentials", () => {
     expect(await screen.findByText(/revoked in AI Studio, but is not yet switched off at Tyk\. .*: no answer from Tyk/)).toBeInTheDocument();
   });
 
+  it("closes a credential whose key AI Studio cannot address", async () => {
+    mockGets([{ ...credential, last_error: "the key still works: AI Studio cannot decrypt the stored id of this key" }]);
+    apiClient.post.mockResolvedValue({ data: { ...credential, status: "revoked" } });
+    renderPage();
+    await openRowMenu("credential-cred-1");
+    fireEvent.click(await screen.findByTestId("revoke-cred-1"));
+    fireEvent.click(await screen.findByTestId("key-deleted-in-tyk"));
+    fireEvent.click(screen.getByTestId("confirm-action"));
+    await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith("/mcp-credentials/cred-1/revoke", { reason: "", key_deleted_in_tyk: true }));
+  });
+
   it.each([
     [false, "Revoked, not yet switched off at Tyk"],
     [true, "Revoked"],

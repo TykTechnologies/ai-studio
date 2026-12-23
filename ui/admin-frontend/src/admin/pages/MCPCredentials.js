@@ -110,6 +110,7 @@ const CredentialsTab = ({ connections, initial, notify, canExecute, onEmptyMint 
   const [error, setError] = useState(null);
   const [confirm, setConfirm] = useState(null); // {action, row}
   const [reason, setReason] = useState("");
+  const [deletedInTyk, setDeletedInTyk] = useState(false);
   const [minted, setMinted] = useState(null);
   const { queryParams, updatePaginationData, tableProps, pageSize, handlePageChange } = useListQuery({ initialPageSize: 25 });
 
@@ -258,6 +259,7 @@ const CredentialsTab = ({ connections, initial, notify, canExecute, onEmptyMint 
   const closeConfirm = () => {
     setConfirm(null);
     setReason("");
+    setDeletedInTyk(false);
   };
 
   return (
@@ -320,6 +322,13 @@ const CredentialsTab = ({ connections, initial, notify, canExecute, onEmptyMint 
           {confirm?.action !== "rotate" && (
             <TextField fullWidth size="small" label="Reason (optional)" value={reason} onChange={(e) => setReason(e.target.value)} inputProps={{ "data-testid": "action-reason", maxLength: 255 }} />
           )}
+          {confirm?.action === "revoke" && confirm.row.last_error?.includes("cannot decrypt") && (
+            <FormControlLabel
+              sx={{ mt: 1 }}
+              control={<Checkbox checked={deletedInTyk} onChange={(e) => setDeletedInTyk(e.target.checked)} inputProps={{ "data-testid": "key-deleted-in-tyk" }} />}
+              label="AI Studio can no longer address this key. I have deleted it in Tyk; close the credential."
+            />
+          )}
         </DialogContent>
         <DialogActions>
           <SecondaryOutlineButton onClick={closeConfirm}>Cancel</SecondaryOutlineButton>
@@ -329,9 +338,10 @@ const CredentialsTab = ({ connections, initial, notify, canExecute, onEmptyMint 
             data-testid="confirm-action"
             onClick={() => {
               const c = confirm;
-              const r = reason;
+              const body = c.action === "rotate" ? {} : { reason };
+              if (deletedInTyk) body.key_deleted_in_tyk = true;
               closeConfirm();
-              act(c.action, c.row, c.action === "rotate" ? {} : { reason: r });
+              act(c.action, c.row, body);
             }}
           >
             Confirm

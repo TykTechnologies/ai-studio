@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -142,9 +143,17 @@ func (a *API) mintMCPCredential(c *gin.Context) {
 
 type mcpCredentialActionInput struct {
 	Reason string `json:"reason"`
+	// KeyDeletedInTyk is for a revoke only: see revokeMCPCredential.
+	KeyDeletedInTyk bool `json:"key_deleted_in_tyk"`
 }
 
 func (a *API) credentialAction(c *gin.Context, fallback string, fn func(actor tykmcp.Actor, id string, reason string) (*models.MCPCredentialResponse, error)) {
+	a.credentialActionInput(c, fallback, func(actor tykmcp.Actor, id string, in mcpCredentialActionInput) (*models.MCPCredentialResponse, error) {
+		return fn(actor, id, in.Reason)
+	})
+}
+
+func (a *API) credentialActionInput(c *gin.Context, fallback string, fn func(actor tykmcp.Actor, id string, in mcpCredentialActionInput) (*models.MCPCredentialResponse, error)) {
 	actor, ok := requireTykMCPActor(c, "mcp-credentials")
 	if !ok {
 		return
@@ -162,7 +171,8 @@ func (a *API) credentialAction(c *gin.Context, fallback string, fn func(actor ty
 	if !a.scopeMCPCredentialActor(c, &actor, func() (uint, bool, error) { return a.mcpCredentialAppWorkspace(c) }) {
 		return
 	}
-	view, err := fn(actor, c.Param("id"), reason)
+	in.Reason = reason
+	view, err := fn(actor, c.Param("id"), in)
 	if err != nil {
 		tykMCPErrorResponse(c, err, fallback)
 		return
@@ -219,16 +229,31 @@ func (a *API) resumeMCPCredential(c *gin.Context) {
 	})
 }
 
+// mcpCredentialCloser is the enterprise service's way to close a credential
+// whose key it cannot address.
+type mcpCredentialCloser interface {
+	CloseCredential(ctx context.Context, actor tykmcp.Actor, id string, reason string) (*models.MCPCredentialResponse, error)
+}
+
 // revokeMCPCredential godoc
 // @Summary Revoke a minted key
-// @Description tyk_confirmed says whether Tyk has confirmed that the key is off. False means that it may still work: last_error says why, and AI Studio tries again with every sync. If Tyk refuses, the answer is an error and the credential stays live, with revoke_mode requested, until a sync succeeds.
+// @Description tyk_confirmed says whether Tyk has confirmed that the key is off. False means that it may still work: last_error says why, and AI Studio tries again with every sync. If Tyk refuses, the answer is an error and the credential stays live, with revoke_mode requested, until a sync succeeds. key_deleted_in_tyk closes a credential whose stored key id AI Studio can no longer decrypt, without asking Tyk: it confirms that the key was deleted there. For any other credential it is refused with 409.
 // @Tags TykMCP
 // @Param id path string true "Credential ID"
+// @Param request body mcpCredentialActionInput false "Reason and confirmation"
 // @Success 200 {object} models.MCPCredentialResponse
 // @Router /mcp-credentials/{id}/revoke [post]
 func (a *API) revokeMCPCredential(c *gin.Context) {
-	a.credentialAction(c, "Failed to revoke credential", func(actor tykmcp.Actor, id, reason string) (*models.MCPCredentialResponse, error) {
-		return a.tykMCPService().RevokeCredential(c.Request.Context(), actor, id, reason)
+	a.credentialActionInput(c, "Failed to revoke credential", func(actor tykmcp.Actor, id string, in mcpCredentialActionInput) (*models.MCPCredentialResponse, error) {
+		svc := a.tykMCPService()
+		if !in.KeyDeletedInTyk {
+			return svc.RevokeCredential(c.Request.Context(), actor, id, in.Reason)
+		}
+		closer, ok := svc.(mcpCredentialCloser)
+		if !ok {
+			return nil, tykmcp.ErrEnterpriseFeature
+		}
+		return closer.CloseCredential(c.Request.Context(), actor, id, in.Reason)
 	})
 }
 

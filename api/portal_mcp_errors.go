@@ -49,13 +49,18 @@ type shownError struct {
 func (e shownError) Error() string { return e.text }
 func (e shownError) Unwrap() error { return e.error }
 
-// portalMCPError keeps the errors whose text AI Studio wrote itself.
+// portalMCPError keeps the errors whose text AI Studio wrote itself. An error
+// with KeyRefused quotes Tyk (tykmcp.keyRefusedError).
 func portalMCPError(err error) error {
+	var refused interface{ KeyRefused() bool }
+	if errors.As(err, &refused) && refused.KeyRefused() {
+		return shownError{err, portalKeyText(err.Error())}
+	}
 	for _, own := range []error{
 		tykmcp.ErrEnterpriseFeature, tykmcp.ErrDisabled, tykmcp.ErrNotFound, tykmcp.ErrNotVisible, tykmcp.ErrConflict,
 		tykmcp.ErrInvalidState, tykmcp.ErrInUse, tykmcp.ErrNotBrokerable, tykmcp.ErrCapabilityUnavailable,
 	} {
-		if errors.Is(err, own) && !strings.Contains(err.Error(), "refused to create a key") {
+		if errors.Is(err, own) {
 			return err
 		}
 	}

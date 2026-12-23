@@ -6358,7 +6358,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). Revoked is final (409 afterwards). 400 for an App that is not an agent.",
+                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). Revoked is final (409 afterwards). After a suspend or revoke, warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 400 for an App that is not an agent.",
                 "produces": [
                     "application/json"
                 ],
@@ -6456,7 +6456,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). Revoked is final (409 afterwards). 400 for an App that is not an agent.",
+                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). Revoked is final (409 afterwards). After a suspend or revoke, warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 400 for an App that is not an agent.",
                 "produces": [
                     "application/json"
                 ],
@@ -6508,7 +6508,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). Revoked is final (409 afterwards). 400 for an App that is not an agent.",
+                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). Revoked is final (409 afterwards). After a suspend or revoke, warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 400 for an App that is not an agent.",
                 "produces": [
                     "application/json"
                 ],
@@ -22187,6 +22187,7 @@ const docTemplate = `{
         },
         "/mcp-credentials/{id}/revoke": {
             "post": {
+                "description": "tyk_confirmed says whether Tyk has confirmed that the key is off. False means that it may still work: last_error says why, and AI Studio tries again with every sync. If Tyk refuses, the answer is an error and the credential stays live, with revoke_mode requested, until a sync succeeds. key_deleted_in_tyk closes a credential whose stored key id AI Studio can no longer decrypt, without asking Tyk: it confirms that the key was deleted there. For any other credential it is refused with 409.",
                 "tags": [
                     "TykMCP"
                 ],
@@ -22198,6 +22199,14 @@ const docTemplate = `{
                         "name": "id",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "description": "Reason and confirmation",
+                        "name": "request",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/api.mcpCredentialActionInput"
+                        }
                     }
                 ],
                 "responses": {
@@ -22240,6 +22249,7 @@ const docTemplate = `{
         },
         "/mcp-credentials/{id}/suspend": {
             "post": {
+                "description": "tyk_confirmed says whether Tyk has confirmed that the key is off. False means that it may still work: last_error says why, and AI Studio tries again with every sync.",
                 "tags": [
                     "TykMCP"
                 ],
@@ -42713,6 +42723,13 @@ const docTemplate = `{
             "properties": {
                 "data": {
                     "$ref": "#/definitions/api.AppResponse"
+                },
+                "warnings": {
+                    "description": "Warnings, after a suspend or revoke, name the agent's Tyk keys that\nTyk has not confirmed to be off.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 }
             }
         },
@@ -53513,6 +53530,18 @@ const docTemplate = `{
                 }
             }
         },
+        "api.mcpCredentialActionInput": {
+            "type": "object",
+            "properties": {
+                "key_deleted_in_tyk": {
+                    "description": "KeyDeletedInTyk is for a revoke only: see revokeMCPCredential.",
+                    "type": "boolean"
+                },
+                "reason": {
+                    "type": "string"
+                }
+            }
+        },
         "api.mcpServerCataloguesInput": {
             "type": "object",
             "properties": {
@@ -56244,6 +56273,10 @@ const docTemplate = `{
                 },
                 "status": {
                     "type": "string"
+                },
+                "tyk_confirmed": {
+                    "description": "TykConfirmed is set on suspended and revoked credentials. False means\nthat Tyk has not confirmed that the key is off, so it may still work:\nAI Studio tries again with every sync. last_error says why, if it is\nknown.",
+                    "type": "boolean"
                 },
                 "tyk_key_hash": {
                     "type": "string"
