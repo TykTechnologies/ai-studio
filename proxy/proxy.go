@@ -1304,6 +1304,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 		respondPolicyBlock(w, r, err)
 		return
 	}
+	received := reqBody
 	// Log what the filters let through, not what the caller sent: a filter
 	// that redacts a prompt redacts it for the vendor AND for the proxy log.
 	if reqBody, err = helpers.CopyRequestBody(r); err != nil {
@@ -1311,6 +1312,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 		respondWithError(w, http.StatusInternalServerError, "Failed to read filtered request body", err, false)
 		return
 	}
+	r = ledgerRequest(r, received, reqBody)
 	// The vendor end-user field is the gateway's when the LLM sets it. Only
 	// the vendor gets the rewritten body (r's): the proxy log and agent
 	// tracing keep reqBody with the caller's field, as Claude Code's
@@ -2293,6 +2295,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		respondPolicyBlock(w, r, err)
 		return
 	}
+	received := reqBody
 	// Log what the filters let through, not what the caller sent (see the
 	// non-streaming handler).
 	if reqBody, err = helpers.CopyRequestBody(r); err != nil {
@@ -2300,6 +2303,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		respondWithError(w, http.StatusInternalServerError, "failed to read filtered streaming request body", err, false)
 		return
 	}
+	r = ledgerRequest(r, received, reqBody)
 	// The vendor gets sentBody; reqBody, with the caller's end-user field,
 	// stays for the proxy log and agent tracing (see the non-streaming
 	// handler).
