@@ -428,10 +428,10 @@ func AgentTraceResourceNames(db *gorm.DB, resourceType string, ids []uint) (map[
 	return out, err
 }
 
-// AgentTraceNames returns display names of Apps or users by id, in one
-// query. kind is "app" or "user".
+// AgentTraceNames returns display names of Apps, users or projects by id, in
+// one query. kind is "app", "user" or "project".
 func AgentTraceNames(db *gorm.DB, kind string, ids []uint) (map[uint]string, error) {
-	table := map[string]string{"app": "apps", "user": "users"}[kind]
+	table := map[string]string{"app": "apps", "user": "users", "project": "projects"}[kind]
 	out := map[uint]string{}
 	if table == "" || len(ids) == 0 {
 		return out, nil

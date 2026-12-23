@@ -175,23 +175,30 @@ func judgeCall(rec *models.LLMChatRecord) bool {
 	return rec.InteractionType == models.GuardrailJudgeInteraction
 }
 
-// lookup finds the record's agent type in the catalog. A client may declare
-// an id with '-' or '.', which catalog ids do not have: it belongs to the type
-// it would be discovered as. The record keeps the id as it was sent. The id is
+// DeclaredAgentTypeID is the catalog id of an agent type id that a client
+// declared. It may have '-' or '.', which catalog ids do not have: it belongs
+// to the type it would be discovered as. It is "" for an id that names no type.
+func DeclaredAgentTypeID(id string) string {
+	if t, ok := authidentity.ParseAgentType(id); !ok || t.ID != id {
+		return ""
+	}
+	return models.DiscoveredAgentTypeID(id)
+}
+
+// lookup finds the record's agent type in the catalog, a declared one also by
+// its DeclaredAgentTypeID. The record keeps the id as it was sent. The id is
 // "" for a declared one that a request's header could not have given: an
 // edge's record was not checked as a header is.
 func (a *agentTypes) lookup(rec *models.LLMChatRecord) (id string, rule agentVersionRule, listed bool) {
 	id = rec.AgentTypeID
 	declared := rec.AgentTypeSource == string(authidentity.AgentTypeDeclared)
-	if declared {
-		if t, ok := authidentity.ParseAgentType(id); !ok || t.ID != id {
-			return "", agentVersionRule{}, false
-		}
+	if declared && DeclaredAgentTypeID(id) == "" {
+		return "", agentVersionRule{}, false
 	}
 	catalog := a.catalog()
 	rule, listed = catalog[id]
 	if !listed && declared {
-		id = models.DiscoveredAgentTypeID(id)
+		id = DeclaredAgentTypeID(id)
 		rule, listed = catalog[id]
 	}
 	return id, rule, listed

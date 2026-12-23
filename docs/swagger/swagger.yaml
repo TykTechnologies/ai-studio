@@ -1794,6 +1794,174 @@ definitions:
       name:
         type: string
     type: object
+  api.CodingSession:
+    properties:
+      agent_type:
+        description: |-
+          AgentType is the id the catalog lists the agent type under, "" when it
+          is not known: any client can name a session.
+        type: string
+      agent_type_version:
+        type: string
+      app_id:
+        type: integer
+      app_name:
+        type: string
+      id:
+        type: integer
+      last_call_at:
+        type: string
+      parent_id:
+        description: ParentID is the session that started this one, as a sub-agent.
+        type: integer
+      project_id:
+        type: integer
+      project_name:
+        type: string
+      session_id:
+        description: |-
+          SessionID is the id the client sent, which can be any text. Only with
+          permission to read the proxy logs, which show it too.
+        type: string
+      started_at:
+        description: |-
+          StartedAt and LastCallAt are the first and the latest call. Nothing says
+          that a session is over. LastCallAt is null for a session known only as
+          another one's parent.
+        type: string
+      turns:
+        description: |-
+          Turns is how many user prompts the session's own calls name, null when
+          the harness names none.
+        type: integer
+      usage:
+        description: |-
+          Usage has one entry per currency. It includes the sessions this one
+          started, which are listed too: do not add up the list.
+        items:
+          $ref: '#/definitions/api.CodingSessionUsage'
+        type: array
+      user_id:
+        description: |-
+          UserID is null when no Studio user is known. Such a session is not one
+          person's: callers of an App who send the same session id share it.
+        type: integer
+      user_name:
+        type: string
+    type: object
+  api.CodingSessionCall:
+    properties:
+      agent_type:
+        description: as the call gave it
+        type: string
+      agent_type_source:
+        type: string
+      agent_type_version:
+        type: string
+      agent_version_flag:
+        type: string
+      cache_read_tokens:
+        type: integer
+      cache_write_tokens:
+        type: integer
+      coding_session_id:
+        description: |-
+          CodingSessionID is the session that made the call: the one asked for, or
+          one it started.
+        type: integer
+      cost:
+        type: number
+      currency:
+        type: string
+      duration_ms:
+        description: null when not measured
+        type: integer
+      id:
+        type: integer
+      llm_id:
+        type: integer
+      model:
+        type: string
+      prompt_tokens:
+        type: integer
+      reasoning_tokens:
+        type: integer
+      request_class:
+        type: string
+      request_id:
+        description: |-
+          RequestID finds the call in the proxy logs. Only with permission to read
+          those.
+        type: string
+      response_tokens:
+        type: integer
+      time:
+        type: string
+      tool_calls:
+        type: integer
+      total_tokens:
+        type: integer
+      turn_id:
+        type: string
+      vendor:
+        type: string
+    type: object
+  api.CodingSessionCallList:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/api.CodingSessionCall'
+        type: array
+      meta:
+        $ref: '#/definitions/api.CodingSessionPageMeta'
+    type: object
+  api.CodingSessionList:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/api.CodingSession'
+        type: array
+      meta:
+        $ref: '#/definitions/api.CodingSessionPageMeta'
+    type: object
+  api.CodingSessionPageMeta:
+    properties:
+      page:
+        type: integer
+      page_size:
+        type: integer
+      total_count:
+        type: integer
+    type: object
+  api.CodingSessionResponse:
+    properties:
+      data:
+        $ref: '#/definitions/api.CodingSession'
+    type: object
+  api.CodingSessionUsage:
+    properties:
+      cache_read_tokens:
+        type: integer
+      cache_write_tokens:
+        type: integer
+      calls:
+        type: integer
+      cost:
+        type: number
+      currency:
+        type: string
+      prompt_tokens:
+        type: integer
+      reasoning_tokens:
+        description: |-
+          ReasoningTokens is part of ResponseTokens, for the calls whose vendor
+          reported it.
+        type: integer
+      response_tokens:
+        type: integer
+      total_tokens:
+        type: integer
+    type: object
   api.ConsentDetailsResponse:
     properties:
       agent_type:
@@ -14114,6 +14282,162 @@ paths:
       summary: Get chat records per user
       tags:
       - Analytics
+  /analytics/coding-sessions:
+    get:
+      consumes:
+      - application/json
+      description: Sessions of coding agents whose first call was in the period, latest
+        first, with their usage. The usage of a session includes the sessions it started,
+        which are listed too, so the list must not be added up. A session without
+        a known Studio user has user_id null and is not one person's. Every client
+        that sends a session id has sessions here; agent_type is empty for one that
+        is not a known coding agent. session_id is only there with permission to read
+        the proxy logs.
+      parameters:
+      - description: Start date (YYYY-MM-DD)
+        in: query
+        name: start_date
+        required: true
+        type: string
+      - description: End date (YYYY-MM-DD)
+        in: query
+        name: end_date
+        required: true
+        type: string
+      - description: Only this agent type of the catalog
+        in: query
+        name: agent_type_id
+        type: string
+      - description: Only this App
+        in: query
+        name: app_id
+        type: integer
+      - description: Only this Studio user; 0 for sessions without a known user
+        in: query
+        name: user_id
+        type: integer
+      - description: Only this project
+        in: query
+        name: project_id
+        type: integer
+      - description: Only the sessions with this id, as the client sent it; needs
+          permission to read the proxy logs
+        in: query
+        name: session_id
+        type: string
+      - description: Page number (default 1)
+        in: query
+        name: page
+        type: integer
+      - description: Sessions per page (default 25, at most 100)
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.CodingSessionList'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List coding-agent sessions
+      tags:
+      - Analytics
+  /analytics/coding-sessions/{id}:
+    get:
+      consumes:
+      - application/json
+      description: One session with its usage, which includes the sessions it started.
+        session_id is only there with permission to read the proxy logs.
+      parameters:
+      - description: Session ID (id, not session_id)
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.CodingSessionResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a coding-agent session
+      tags:
+      - Analytics
+  /analytics/coding-sessions/{id}/calls:
+    get:
+      consumes:
+      - application/json
+      description: The calls of the session and of the sessions it started, oldest
+        first, without their content. request_id, which finds a call in the proxy
+        logs, is only there with permission to read those.
+      parameters:
+      - description: Session ID (id, not session_id)
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Page number (default 1)
+        in: query
+        name: page
+        type: integer
+      - description: Calls per page (default 25, at most 100)
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.CodingSessionCallList'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List the calls of a coding-agent session
+      tags:
+      - Analytics
   /analytics/cost-analysis:
     get:
       consumes:
@@ -14201,10 +14525,11 @@ paths:
       description: 'Spend and tokens for a period grouped by one identity dimension
         (identity contract section 9): agent_id (the agent App), user_id (the Studio
         user the request''s subject resolved to, or the owner of a personal key or
-        OAuth token; not the App owner) or agent_type_id. key is null for records
-        without the dimension, including records written before identity fields were
-        stored. Edge traffic is included. Guardrail judge calls are left out: they
-        are the judge LLM''s spend.'
+        OAuth token; not the App owner), agent_type_id, or catalog_agent_type (the
+        agent type as the catalog lists it: acme-bot, as a client may declare it,
+        counts as acme_bot). key is null for records without the dimension, including
+        records written before identity fields were stored. Edge traffic is included.
+        Guardrail judge calls are left out: they are the judge LLM''s spend.'
       parameters:
       - description: Start date (YYYY-MM-DD)
         in: query
@@ -14216,7 +14541,7 @@ paths:
         name: end_date
         required: true
         type: string
-      - description: agent_id, user_id or agent_type_id
+      - description: agent_id, user_id, agent_type_id or catalog_agent_type
         in: query
         name: group_by
         required: true
@@ -14229,7 +14554,8 @@ paths:
         in: query
         name: user_id
         type: integer
-      - description: Only this agent type
+      - description: Only this agent type, with the declared ids the catalog lists
+          as it
         in: query
         name: agent_type_id
         type: string
@@ -14847,6 +15173,19 @@ paths:
         in: query
         name: search
         type: string
+      - description: Only this agent type of the catalog
+        in: query
+        name: agent_type_id
+        type: string
+      - description: 'Only agent types from this source: registry, token, declared
+          or detected'
+        in: query
+        name: agent_type_source
+        type: string
+      - description: Only the session with this id of the harness
+        in: query
+        name: session_id
+        type: string
       produces:
       - application/json
       responses:
@@ -14905,6 +15244,19 @@ paths:
       - description: time (newest first, default) or latency (slowest first)
         in: query
         name: sort
+        type: string
+      - description: Only this agent type of the catalog
+        in: query
+        name: agent_type_id
+        type: string
+      - description: 'Only agent types from this source: registry, token, declared
+          or detected'
+        in: query
+        name: agent_type_source
+        type: string
+      - description: Only the session with this id of the harness
+        in: query
+        name: session_id
         type: string
       produces:
       - application/json
