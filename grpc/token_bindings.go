@@ -3,6 +3,7 @@ package grpc
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -80,8 +81,8 @@ type cachedUserLinks struct {
 type cachedTokenBindings struct {
 	table tokenbinding.Table
 	hash  string
-	// agents is the namespace's suspended or revoked agent Apps
-	// (TokenBindingTable.suspended_agent_apps, TAS-124), agentHash its
+	// agents is the namespace's suspended, revoked or switched off agent
+	// Apps (TokenBindingTable.suspended_agent_apps, TAS-124), agentHash its
 	// hash (HeartbeatResponse.agent_status_hash).
 	agents    []uint32
 	agentHash string
@@ -203,10 +204,6 @@ func (s *ControlServer) readBindingState(ns string) (cachedTokenBindings, error)
 	if err != nil {
 		return cachedTokenBindings{}, err
 	}
-	agents, err := suspendedAgentApps(s.db, ns)
-	if err != nil {
-		return cachedTokenBindings{}, err
-	}
 	agentApps, err := boundAgentApps(s.db, table)
 	if err != nil {
 		return cachedTokenBindings{}, err
@@ -215,6 +212,7 @@ func (s *ControlServer) readBindingState(ns string) (cachedTokenBindings, error)
 	if err != nil {
 		return cachedTokenBindings{}, err
 	}
+	agents := suspendedAgentApps(agentCfgs)
 	e := cachedTokenBindings{readAt: s.readClock(), table: table, hash: table.Hash(), agents: agents, agentHash: tokenbinding.AgentStatusHash(agents), agentApps: agentApps,
 		agentAppsHash: tokenbinding.AgentStatusHash(agentApps), agentCfgs: agentCfgs, agentCfgsHash: tokenbinding.AgentsHash(agentCfgs), at: time.Now()}
 	c.mu.Lock()
@@ -348,10 +346,10 @@ func boundAgentApps(db *gorm.DB, table tokenbinding.Table) ([]uint32, error) {
 	}
 	seen := map[uint32]bool{}
 	ids := make([]uint32, 0, len(table))
-	for _, app := range table {
-		if !seen[app] {
-			seen[app] = true
-			ids = append(ids, app)
+	for _, b := range table {
+		if !seen[b.AppID] {
+			seen[b.AppID] = true
+			ids = append(ids, b.AppID)
 		}
 	}
 	var out []uint32
@@ -367,34 +365,83 @@ func boundAgentApps(db *gorm.DB, table tokenbinding.Table) ([]uint32, error) {
 	return tokenbinding.AgentStatus(out), nil
 }
 
-// suspendedAgentApps lists the agent Apps a canonical namespace's edges may
-// serve (global Apps and the namespace's own, not deleted) that are
-// suspended or revoked (TAS-124), or switched off (edgeAgentStatus).
+// suspendedAgentApps lists the agent Apps of agents (namespaceAgentApps)
+// that are not active: suspended or revoked (TAS-124), or switched off.
 // Suspending one changes the token binding table only when it has a token
 // client, so the list travels with the table on every push: edges refuse its
 // key and tokens with agent_suspended within a push, not at the next
 // snapshot.
-func suspendedAgentApps(db *gorm.DB, namespace string) ([]uint32, error) {
+func suspendedAgentApps(agents []*pb.AgentAppConfig) []uint32 {
 	var ids []uint32
-	if err := db.Model(&models.App{}).
-		Where("kind = ? AND (agent_status <> ? OR is_active = ?)", models.AppKindAgent, models.AgentStatusActive, false).
-		Where("(namespace = '' OR namespace = ?)", namespace).
-		Pluck("id", &ids).Error; err != nil {
-		return nil, err
+	for _, a := range agents {
+		if a.Status != models.AgentStatusActive {
+			ids = append(ids, a.AppId)
+		}
 	}
-	return tokenbinding.AgentStatus(ids), nil
+	return tokenbinding.AgentStatus(ids)
+}
+
+// appState is what decides whether an App's key and its clients' tokens
+// are served (appServed).
+type appState struct {
+	AppID         uint
+	Kind          string
+	AgentStatus   string
+	IsActive      bool
+	CredentialID  uint
+	OwnerDisabled *bool // nil: no owner
+}
+
+// appStateColumns selects an appState from apps joined by joinAppOwner.
+const appStateColumns = "apps.id AS app_id, apps.kind, apps.agent_status, apps.is_active, apps.credential_id, users.disabled AS owner_disabled"
+
+// joinAppOwner joins an App's owner as users: none for an App its project
+// owns, whose user_id only records its creator (models.App.OwnerUserID).
+func joinAppOwner(q *gorm.DB) *gorm.DB {
+	return q.Joins("LEFT JOIN users ON users.id = apps.user_id AND apps.owner_type <> ? AND users.deleted_at IS NULL", models.AppOwnerProject)
+}
+
+// appServed returns whether each of apps is served: active, not a suspended
+// or revoked agent (models.App.AgentUsable), its credential (if it has one)
+// active and its owner (if any is left) not disabled.
+func appServed(db *gorm.DB, apps []appState) (func(appState) bool, error) {
+	// Which credentials are active: read through the Credential model, by
+	// ID and state only (never the secret). Each is listed once.
+	var credIDs []uint
+	seen := map[uint]bool{}
+	for _, a := range apps {
+		if a.CredentialID != 0 && !seen[a.CredentialID] {
+			seen[a.CredentialID] = true
+			credIDs = append(credIDs, a.CredentialID)
+		}
+	}
+	active := map[uint]bool{}
+	for ids := range slices.Chunk(credIDs, 500) {
+		var on []uint
+		if err := db.Model(&models.Credential{}).Where("id IN ? AND active = ?", ids, true).Pluck("id", &on).Error; err != nil {
+			return nil, err
+		}
+		for _, id := range on {
+			active[id] = true
+		}
+	}
+	return func(a appState) bool {
+		return a.IsActive && (a.Kind != models.AppKindAgent || a.AgentStatus == models.AgentStatusActive) &&
+			(a.CredentialID == 0 || active[a.CredentialID]) && (a.OwnerDisabled == nil || !*a.OwnerDisabled)
+	}, nil
 }
 
 // tokenUserLinks lists the token user links of a canonical namespace
 // (TAS-84 znqr.27, identity contract R12): the links of the users who are
-// not disabled and not service accounts, under an enabled issuer, each
-// with whether the user has a project member App the namespace may serve
-// (a global one or its own, not deleted: the user's own access by token
-// needs one) and the user's entitlements (znqr.25: what an agent acting
-// for the user may reach, narrowed to the resources the namespace serves).
-// A link made under another key of its issuer
-// than the current one (TokenIssuer.LinkKey) resolves to no user on the
-// hub, so it is not sent. Sorted (tokenbinding.UserLinks).
+// not service accounts, under an enabled issuer. Each says whether the user
+// has a project member App the namespace may serve (a global one or its own,
+// not deleted: the user's own access by token needs one) and carries the
+// user's entitlements (znqr.25: what an agent acting for the user may reach,
+// narrowed to the resources the namespace serves). A disabled user's link
+// only says so (znqr.427): an edge refuses the subject.
+// A link made under another key of its issuer than the current one
+// (TokenIssuer.LinkKey) resolves to no user on the hub, so it is not sent.
+// Sorted (tokenbinding.UserLinks).
 func tokenUserLinks(db *gorm.DB, namespace string) ([]*pb.TokenUserLink, error) {
 	u, err := readUserLinkSources(db)
 	if err != nil {
@@ -409,7 +456,7 @@ func tokenUserLinks(db *gorm.DB, namespace string) ([]*pb.TokenUserLink, error) 
 // never modified.
 type userLinkSources struct {
 	rows    []userLinkRow
-	userIDs []uint
+	userIDs []uint // of the users who are not disabled
 	ents    map[uint]*delegation.Entitlements
 	// restricted: some user's entitlements list resources, so they are
 	// narrowed per namespace (none are without group filtering).
@@ -432,7 +479,7 @@ func readUserLinkSources(db *gorm.DB) (*userLinkSources, error) {
 	seen := map[uint]bool{}
 	for _, r := range rows {
 		out.rows = append(out.rows, r)
-		if !seen[r.UserID] {
+		if !seen[r.UserID] && !r.Disabled {
 			seen[r.UserID] = true
 			out.userIDs = append(out.userIDs, r.UserID)
 		}
@@ -483,6 +530,10 @@ func namespaceUserLinks(db *gorm.DB, namespace string, u *userLinkSources) ([]*p
 	}
 	out := make([]*pb.TokenUserLink, 0, len(u.rows))
 	for _, r := range u.rows {
+		if r.Disabled {
+			out = append(out, &pb.TokenUserLink{IssuerId: uint32(r.IssuerID), IssuerKey: r.IssuerKey, Subject: r.Subject, UserId: uint32(r.UserID), Disabled: true})
+			continue
+		}
 		l := &pb.TokenUserLink{IssuerId: uint32(r.IssuerID), IssuerKey: r.IssuerKey, Subject: r.Subject, UserId: uint32(r.UserID),
 			HasMemberApp: members[r.UserID], Entitlements: ents[r.UserID]}
 		if r.DefaultProjectID != nil {
@@ -569,35 +620,27 @@ type edgeTokenBindings struct {
 }
 
 // liveTokenBindings reads the table of a canonical namespace
-// (models.CanonicalNamespace, never ""): the live bindings of the Apps the
-// namespace's edges may serve, global Apps and the namespace's own. A
-// binding is live while it is approved, its issuer is enabled, and its App
-// would still be served with its App key: the App is active and not
-// deleted, its credential (if it has one) is active, and its owner (if any
-// is left) is not disabled. Revoking any of these takes the client out of
-// the table, which every replica pushes to its edges within about a second
-// (tokenBindingsChanged), as fast as an App key is revoked.
+// (models.CanonicalNamespace, never ""): the bindings of the Apps the
+// namespace's edges may serve, global Apps and the namespace's own, that
+// are approved, of an enabled issuer and of an App that is not deleted. One
+// whose App would not be served with its App key (appServed) is marked Off:
+// its client is refused, not unknown (znqr.428). Every replica pushes a
+// change to its edges within about a second (tokenBindingsChanged), as fast
+// as an App key is revoked.
 // As in snapshot_guardrail_exceptions, the default namespace also matches
 // Apps whose namespace is 'default'.
 // only, when given, limits the read to those clients.
 func liveTokenBindings(db *gorm.DB, namespace string, only ...tokenbinding.Key) (tokenbinding.Table, error) {
 	var rows []struct {
-		IssuerID     uint
-		TenantID     string
-		ClientID     string
-		AppID        uint
-		CredentialID uint
+		IssuerID uint
+		TenantID string
+		ClientID string
+		State    appState `gorm:"embedded"`
 	}
-	q := db.Model(&models.AppTokenBinding{}).
+	q := joinAppOwner(db.Model(&models.AppTokenBinding{}).
 		Joins("JOIN apps ON apps.id = app_token_bindings.app_id AND apps.deleted_at IS NULL").
-		Joins("JOIN token_issuers ON token_issuers.id = app_token_bindings.issuer_id").
-		// The App's owner: none for an App its project owns, whose user_id
-		// only records its creator (models.App.OwnerUserID).
-		Joins("LEFT JOIN users ON users.id = apps.user_id AND apps.owner_type <> ? AND users.deleted_at IS NULL", models.AppOwnerProject).
-		Where("app_token_bindings.kind = ? AND app_token_bindings.approval_status = ? AND apps.is_active = ? AND token_issuers.enabled = ?", models.AppBindingTokenClient, models.TokenBindingApproved, true, true).
-		Where("(users.id IS NULL OR users.disabled = ?)", false).
-		// A suspended or revoked agent App is not served (models.App.AgentUsable).
-		Where("(apps.kind <> ? OR apps.agent_status = ?)", models.AppKindAgent, models.AgentStatusActive)
+		Joins("JOIN token_issuers ON token_issuers.id = app_token_bindings.issuer_id")).
+		Where("app_token_bindings.kind = ? AND app_token_bindings.approval_status = ? AND token_issuers.enabled = ?", models.AppBindingTokenClient, models.TokenBindingApproved, true)
 	q = q.Where("(apps.namespace = '' OR apps.namespace = ?)", namespace)
 	if len(only) > 0 {
 		const byKey = "app_token_bindings.issuer_id = ? AND app_token_bindings.tenant_id = ? AND app_token_bindings.client_id = ?"
@@ -612,38 +655,21 @@ func liveTokenBindings(db *gorm.DB, namespace string, only ...tokenbinding.Key) 
 		q = q.Where(match)
 	}
 	if err := q.Select("app_token_bindings.issuer_id", "app_token_bindings.tenant_id", "app_token_bindings.client_id",
-		"app_token_bindings.app_id", "apps.credential_id").Scan(&rows).Error; err != nil {
+		appStateColumns).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 
-	// Which of the Apps' credentials are active: read through the
-	// Credential model, by ID and state only (never the secret).
-	// An App with several bindings has its credential listed once.
-	var credIDs []uint
-	seen := map[uint]bool{}
-	for _, r := range rows {
-		if r.CredentialID != 0 && !seen[r.CredentialID] {
-			seen[r.CredentialID] = true
-			credIDs = append(credIDs, r.CredentialID)
-		}
+	states := make([]appState, len(rows))
+	for i, r := range rows {
+		states[i] = r.State
 	}
-	active := map[uint]bool{}
-	if len(credIDs) > 0 {
-		var ids []uint
-		if err := db.Model(&models.Credential{}).Where("id IN ? AND active = ?", credIDs, true).Pluck("id", &ids).Error; err != nil {
-			return nil, err
-		}
-		for _, id := range ids {
-			active[id] = true
-		}
+	served, err := appServed(db, states)
+	if err != nil {
+		return nil, err
 	}
-
 	out := make(tokenbinding.Table, len(rows))
 	for _, r := range rows {
-		if r.CredentialID != 0 && !active[r.CredentialID] {
-			continue
-		}
-		out[tokenbinding.Key{IssuerID: uint32(r.IssuerID), TenantID: r.TenantID, ClientID: r.ClientID}] = uint32(r.AppID)
+		out[tokenbinding.Key{IssuerID: uint32(r.IssuerID), TenantID: r.TenantID, ClientID: r.ClientID}] = tokenbinding.Binding{AppID: uint32(r.State.AppID), Off: !served(r.State)}
 	}
 	return out, nil
 }

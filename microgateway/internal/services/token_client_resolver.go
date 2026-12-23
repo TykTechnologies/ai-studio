@@ -273,12 +273,15 @@ func (a *TokenAuthenticator) resolveClientOnce(ctx context.Context, res *tokenau
 	}
 	c := &a.clients
 	// A request just resolved it, or its binding arrived meanwhile.
-	id, bound := a.bindings.Lookup(key.IssuerID, key.TenantID, key.ClientID)
+	b, bound := a.bindings.Lookup(key.IssuerID, key.TenantID, key.ClientID)
 	if bound {
-		if held, err := a.hasApp(id); err != nil {
+		if b.Off {
+			return 0, a.clientAppOff(res, b.AppID)
+		}
+		if held, err := a.hasApp(b.AppID); err != nil {
 			return 0, err
 		} else if held {
-			return id, nil
+			return b.AppID, nil
 		}
 	}
 	// Another request's answer, kept meanwhile.

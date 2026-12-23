@@ -67,8 +67,8 @@ func bindingsMessage(msg *pb.TokenBindingTable) *pb.ControlMessage {
 // A full table, then a delta onto it, apply without a request.
 func TestEdgeClient_TokenBindingDeltaApplies(t *testing.T) {
 	c, store, stream := edgeWithTokenBindings(t)
-	first := tokenbinding.Table{{IssuerID: 1, ClientID: "a"}: 1, {IssuerID: 1, ClientID: "b"}: 2}
-	second := tokenbinding.Table{{IssuerID: 1, ClientID: "a"}: 1, {IssuerID: 1, ClientID: "c"}: 3}
+	first := tokenbinding.Table{{IssuerID: 1, ClientID: "a"}: {AppID: 1}, {IssuerID: 1, ClientID: "b"}: {AppID: 2}}
+	second := tokenbinding.Table{{IssuerID: 1, ClientID: "a"}: {AppID: 1}, {IssuerID: 1, ClientID: "c"}: {AppID: 3}}
 
 	require.NoError(t, c.processControlMessage(bindingsMessage(tokenbinding.Full(first))))
 	require.NoError(t, c.processControlMessage(bindingsMessage(tokenbinding.Delta(first, first.Hash(), second))))
@@ -78,7 +78,7 @@ func TestEdgeClient_TokenBindingDeltaApplies(t *testing.T) {
 	assert.False(t, ok, "revoked by the delta")
 	app, ok := store.Lookup(1, "", "c")
 	assert.True(t, ok)
-	assert.EqualValues(t, 3, app)
+	assert.EqualValues(t, 3, app.AppID)
 	assert.Empty(t, stream.tableRequests(), "no full table needed")
 }
 
@@ -86,10 +86,10 @@ func TestEdgeClient_TokenBindingDeltaApplies(t *testing.T) {
 // asks for the full one.
 func TestEdgeClient_TokenBindingDeltaMismatchAsksForFull(t *testing.T) {
 	c, store, stream := edgeWithTokenBindings(t)
-	held := tokenbinding.Table{{IssuerID: 1, ClientID: "a"}: 1}
+	held := tokenbinding.Table{{IssuerID: 1, ClientID: "a"}: {AppID: 1}}
 	require.NoError(t, c.processControlMessage(bindingsMessage(tokenbinding.Full(held))))
 
-	other := tokenbinding.Table{{IssuerID: 2, ClientID: "x"}: 5}
+	other := tokenbinding.Table{{IssuerID: 2, ClientID: "x"}: {AppID: 5}}
 	require.NoError(t, c.processControlMessage(bindingsMessage(tokenbinding.Delta(other, other.Hash(), tokenbinding.Table{}))))
 
 	assert.Equal(t, held.Hash(), store.Hash())
@@ -106,7 +106,7 @@ func TestEdgeClient_HeartbeatTokenBindingHash(t *testing.T) {
 	require.NoError(t, c.handleHeartbeatResponse(&pb.HeartbeatResponse{Acknowledged: true, TokenBindingHash: store.Hash()}))
 	assert.Empty(t, stream.tableRequests())
 
-	missed := tokenbinding.Table{{IssuerID: 1, ClientID: "a"}: 1}
+	missed := tokenbinding.Table{{IssuerID: 1, ClientID: "a"}: {AppID: 1}}
 	require.NoError(t, c.handleHeartbeatResponse(&pb.HeartbeatResponse{Acknowledged: true, TokenBindingHash: missed.Hash()}))
 	assert.Equal(t, []string{store.Hash()}, stream.tableRequests())
 
@@ -153,7 +153,7 @@ func TestEdgeClient_AwaitTokenBindings(t *testing.T) {
 			t.Fatal("did not wait for the table")
 		case <-time.After(100 * time.Millisecond):
 		}
-		table := tokenbinding.Table{{IssuerID: 1, ClientID: "a"}: 1}
+		table := tokenbinding.Table{{IssuerID: 1, ClientID: "a"}: {AppID: 1}}
 		require.NoError(t, c.processControlMessage(bindingsMessage(tokenbinding.Full(table))))
 		select {
 		case <-done:
@@ -196,7 +196,7 @@ func TestEdgeClient_AwaitTokenBindings(t *testing.T) {
 func TestEdgeClient_SuspendedAgentApps(t *testing.T) {
 	t.Cleanup(services.ForgetAgents)
 	c, store, stream := edgeWithTokenBindings(t)
-	table := tokenbinding.Table{{IssuerID: 1, ClientID: "a"}: 1}
+	table := tokenbinding.Table{{IssuerID: 1, ClientID: "a"}: {AppID: 1}}
 	full := tokenbinding.Full(table)
 	full.SuspendedAgentApps, full.AgentStatusSet = []uint32{7}, true
 	require.NoError(t, c.processControlMessage(bindingsMessage(full)))
@@ -241,7 +241,7 @@ func TestEdgeClient_Agents(t *testing.T) {
 	agent := func(minAssurance string) []*pb.AgentAppConfig {
 		return []*pb.AgentAppConfig{{AppId: 1, Name: "bot", Status: "active", MinAssurance: minAssurance}}
 	}
-	table := tokenbinding.Table{{IssuerID: 1, ClientID: "a"}: 1}
+	table := tokenbinding.Table{{IssuerID: 1, ClientID: "a"}: {AppID: 1}}
 	full := tokenbinding.Full(table)
 	full.Agents, full.AgentsSet = agent(""), true
 	require.NoError(t, c.processControlMessage(bindingsMessage(full)))
@@ -277,7 +277,7 @@ func TestEdgeClient_TokenUserLinks(t *testing.T) {
 	c, store, stream := edgeWithTokenBindings(t)
 	alice := &pb.TokenUserLink{IssuerId: 1, IssuerKey: "k", Subject: "alice", UserId: 42, DefaultProjectId: 1}
 	bob := &pb.TokenUserLink{IssuerId: 1, IssuerKey: "k", Subject: "bob", UserId: 43}
-	table := tokenbinding.Table{{IssuerID: 1, ClientID: "a"}: 1}
+	table := tokenbinding.Table{{IssuerID: 1, ClientID: "a"}: {AppID: 1}}
 	full := tokenbinding.Full(table)
 	full.UserLinks, full.UserLinksSet, full.EntitlementsSet = []*pb.TokenUserLink{alice}, true, true
 	require.NoError(t, c.processControlMessage(bindingsMessage(full)))

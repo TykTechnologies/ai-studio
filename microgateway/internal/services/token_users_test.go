@@ -172,7 +172,7 @@ func TestTokenAuthenticator_TokenUsers(t *testing.T) {
 	t.Cleanup(func() { tokenauth.Register(nil) })
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
-	require.NoError(t, store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "bound-cli"}: 5, {IssuerID: 7, TenantID: "t", ClientID: "pending-cli"}: 99})))
+	require.NoError(t, store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "bound-cli"}: {AppID: 5}, {IssuerID: 7, TenantID: "t", ClientID: "pending-cli"}: {AppID: 99}})))
 	require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{
 		tokenUserLink("alice", edgeUser, 1),
 		tokenUserLink("nodefault", edgeUser, 0),
@@ -338,7 +338,7 @@ func tokenUsersGateway(t *testing.T, links func(*TokenBindingStore)) *tokenUsers
 	require.NoError(t, db.Create(&database.AppLLM{AppID: 20, LLMID: llm.ID, IsActive: true}).Error)
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
-	bindings := tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}: 20})
+	bindings := tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}: {AppID: 20}})
 	bindings.AgentApps, bindings.AgentAppsSet = []uint32{20}, true
 	require.NoError(t, store.Apply(bindings))
 	links(store)
@@ -593,7 +593,7 @@ func TestUserLinksFromAHubBeforeDelegation(t *testing.T) {
 	require.NoError(t, db.Create(agent).Error)
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
-	msg := tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}: 20})
+	msg := tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}: {AppID: 20}})
 	msg.AgentApps, msg.AgentAppsSet = []uint32{20}, true
 	require.NoError(t, store.Apply(msg))
 	old := tokenUserLink("alice", edgeUser, 1)

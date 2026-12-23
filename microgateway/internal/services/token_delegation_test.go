@@ -56,8 +56,8 @@ func TestTokenAuthenticator_AgentsActForUsers(t *testing.T) {
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
 	require.NoError(t, store.Apply(tokenbinding.Full(tokenbinding.Table{
-		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}: 20,
-		{IssuerID: 7, TenantID: "t", ClientID: "app-cli"}:   21,
+		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}: {AppID: 20},
+		{IssuerID: 7, TenantID: "t", ClientID: "app-cli"}:   {AppID: 21},
 	})))
 	require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{
 		agentUserLink("alice", 42, &pb.UserEntitlements{LlmIds: []uint32{1}}),
@@ -136,8 +136,8 @@ func TestAgentBindingBeforeSnapshot(t *testing.T) {
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
 	msg := tokenbinding.Full(tokenbinding.Table{
-		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}: 20,
-		{IssuerID: 7, TenantID: "t", ClientID: "app-cli"}:   21,
+		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}: {AppID: 20},
+		{IssuerID: 7, TenantID: "t", ClientID: "app-cli"}:   {AppID: 21},
 	})
 	msg.AgentApps, msg.AgentAppsSet = []uint32{20}, true
 	require.NoError(t, store.Apply(msg))
@@ -165,9 +165,9 @@ func TestAgentBindingBeforeSnapshot(t *testing.T) {
 
 	// A delta keeps the flag on the rows it writes.
 	delta := tokenbinding.Delta(tokenbinding.FromProto(msg.Bindings), msg.Hash, tokenbinding.Table{
-		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}:   20,
-		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli-2"}: 20,
-		{IssuerID: 7, TenantID: "t", ClientID: "app-cli"}:     21,
+		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}:   {AppID: 20},
+		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli-2"}: {AppID: 20},
+		{IssuerID: 7, TenantID: "t", ClientID: "app-cli"}:     {AppID: 21},
 	})
 	delta.AgentApps, delta.AgentAppsSet = []uint32{20}, true
 	require.NoError(t, reloaded.Apply(delta))
@@ -179,9 +179,9 @@ func TestAgentBindingBeforeSnapshot(t *testing.T) {
 	// stores the row as the agent's: a restart before any hub answer
 	// narrows it.
 	rebind := tokenbinding.Delta(reloaded.table, reloaded.Hash(), tokenbinding.Table{
-		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}:   20,
-		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli-2"}: 20,
-		{IssuerID: 7, TenantID: "t", ClientID: "app-cli"}:     20,
+		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}:   {AppID: 20},
+		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli-2"}: {AppID: 20},
+		{IssuerID: 7, TenantID: "t", ClientID: "app-cli"}:     {AppID: 20},
 	})
 	rebind.AgentApps, rebind.AgentAppsSet = []uint32{20}, true
 	require.NoError(t, reloaded.Apply(rebind))
@@ -213,9 +213,9 @@ func TestAgentBindingBeforeSnapshot(t *testing.T) {
 	assert.True(t, mustReload(t, db).AgentApp(20), "after a restart: an agent again")
 	// app-cli back to App 21 first, so both Apps have rows.
 	back := tokenbinding.Delta(restarted.table, restarted.Hash(), tokenbinding.Table{
-		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}:   20,
-		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli-2"}: 20,
-		{IssuerID: 7, TenantID: "t", ClientID: "app-cli"}:     21,
+		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}:   {AppID: 20},
+		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli-2"}: {AppID: 20},
+		{IssuerID: 7, TenantID: "t", ClientID: "app-cli"}:     {AppID: 21},
 	})
 	back.AgentApps, back.AgentAppsSet = []uint32{20}, true
 	require.NoError(t, restarted.Apply(back))
@@ -322,7 +322,7 @@ func TestEdgeGateway_DelegationPolicy(t *testing.T) {
 	}
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
-	require.NoError(t, store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}: 20})))
+	require.NoError(t, store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}: {AppID: 20}})))
 	entitle := func(slugs ...string) {
 		var ids []uint32
 		for _, s := range slugs {
@@ -421,7 +421,7 @@ func TestAgentFlagsStoredOnChangeOnly(t *testing.T) {
 	table := tokenbinding.Table{}
 	list := make([]uint32, 0, apps)
 	for id := uint32(1); id <= apps; id++ {
-		table[tokenbinding.Key{IssuerID: 7, TenantID: "t", ClientID: "cli-" + strconv.Itoa(int(id))}] = id
+		table[tokenbinding.Key{IssuerID: 7, TenantID: "t", ClientID: "cli-" + strconv.Itoa(int(id))}] = tokenbinding.Binding{AppID: id}
 		list = append(list, id)
 	}
 	store, err := NewTokenBindingStore(db)

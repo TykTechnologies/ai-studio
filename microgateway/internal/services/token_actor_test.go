@@ -48,7 +48,7 @@ func TestTokenAuthenticator_ActorOfAnUnboundClient(t *testing.T) {
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
 	clientKey := func(id string) tokenbinding.Key { return tokenbinding.Key{IssuerID: 7, TenantID: "t", ClientID: id} }
-	table := tokenbinding.Table{clientKey("bound-cli"): 5, clientKey("bot-client"): botApp}
+	table := tokenbinding.Table{clientKey("bound-cli"): {AppID: 5}, clientKey("bot-client"): {AppID: botApp}}
 	require.NoError(t, store.Apply(tokenbinding.Full(table)))
 	require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{tokenUserLink("alice", edgeUser, 1)}))
 	a := NewTokenAuthenticator(db, tokenFakeDecrypt, store)
@@ -79,6 +79,11 @@ func TestTokenAuthenticator_ActorOfAnUnboundClient(t *testing.T) {
 	got, err = auth("act:alice:bound-cli:support-bot")
 	require.NoError(t, err)
 	assert.EqualValues(t, 5, got.AppID, "a bound client keeps its App")
+	assert.EqualValues(t, edgeUser, got.ForUserID, "with the agent acting for alice (znqr.431)")
+	got, err = auth("act:alice:bound-cli:stranger")
+	require.NoError(t, err)
+	assert.EqualValues(t, 5, got.AppID)
+	assert.Zero(t, got.ForUserID, "no agent acting: the App's own access")
 	got, err = auth("cc:support-bot")
 	require.NoError(t, err)
 	assert.EqualValues(t, botApp, got.AppID, "the agent's own token")
@@ -87,6 +92,8 @@ func TestTokenAuthenticator_ActorOfAnUnboundClient(t *testing.T) {
 	for _, actor := range []string{"idle-bot", "idle-client"} {
 		_, err = auth("act:alice:chat-ui:" + actor)
 		assert.Equal(t, authidentity.ErrAgentSuspended, identityCode(t, err), actor)
+		_, err = auth("act:alice:bound-cli:" + actor)
+		assert.Equal(t, authidentity.ErrAgentSuspended, identityCode(t, err), "%s, through an App's client", actor)
 	}
 	_, err = auth("act:alice:chat-ui:new-bot")
 	assert.ErrorIs(t, err, coresvc.ErrCredentialCheckUnavailable, "the agent's App has not arrived: retry, never alice's own access")
@@ -95,6 +102,11 @@ func TestTokenAuthenticator_ActorOfAnUnboundClient(t *testing.T) {
 	_, err = auth("act:carol:chat-ui:support-bot")
 	assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, err))
 	assert.Len(t, asks.all(), 1, "the hub is asked to provision carol")
+	_, err = auth("act:carol:bound-cli:support-bot")
+	assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, err), "also through an App's client")
+	got, err = auth("act:carol:bound-cli:stranger")
+	require.NoError(t, err)
+	assert.EqualValues(t, 5, got.AppID, "no agent acting: carol is recorded only")
 
 	// The client is unbound: the table says so before the next snapshot does.
 	delete(table, clientKey("bot-client"))

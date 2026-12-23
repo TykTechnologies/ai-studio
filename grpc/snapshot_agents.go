@@ -78,15 +78,40 @@ func agentAppConfig(app *models.App) *pb.AgentAppConfig {
 // snapshotAgentApps gives it for the Apps of the snapshot, for the token
 // binding stream (TokenBindingTable.agents): the edges have it within a
 // push of the table, not at the next push of the configuration. It has the
-// inactive ones too, which a snapshot leaves out (edgeAgentStatus).
+// inactive ones too, which a snapshot leaves out (edgeAgentStatus), and one
+// whose credential or owner is switched off is sent suspended (appServed,
+// znqr.428): not in the snapshot, whose checksum neither of them changes.
 func namespaceAgentApps(db *gorm.DB, namespace string) ([]*pb.AgentAppConfig, error) {
-	var apps []models.App
-	if err := db.Select("id", "name", "kind", "is_active", "agent_type", "agent_status", "min_assurance").
-		Where("kind = ? AND (namespace = '' OR namespace = ?)", models.AppKindAgent, namespace).
-		Order("id").Find(&apps).Error; err != nil {
+	var rows []struct {
+		models.App
+		OwnerDisabled *bool
+	}
+	if err := joinAppOwner(db.Model(&models.App{})).
+		Select("apps.id", "apps.name", "apps.kind", "apps.is_active", "apps.credential_id", "apps.agent_type", "apps.agent_status", "apps.min_assurance",
+			"users.disabled AS owner_disabled").
+		Where("apps.kind = ? AND (apps.namespace = '' OR apps.namespace = ?)", models.AppKindAgent, namespace).
+		Order("apps.id").Scan(&rows).Error; err != nil {
 		return nil, err
 	}
-	return snapshotAgentApps(db, apps)
+	apps, states := make([]models.App, len(rows)), make([]appState, len(rows))
+	for i, r := range rows {
+		apps[i] = r.App
+		states[i] = appState{AppID: r.ID, Kind: r.Kind, AgentStatus: r.AgentStatus, IsActive: r.IsActive, CredentialID: r.CredentialID, OwnerDisabled: r.OwnerDisabled}
+	}
+	out, err := snapshotAgentApps(db, apps)
+	if err != nil || len(out) == 0 {
+		return nil, err
+	}
+	served, err := appServed(db, states)
+	if err != nil {
+		return nil, err
+	}
+	for i, a := range out { // one for each of apps, which are all agents
+		if a.Status == models.AgentStatusActive && !served(states[i]) {
+			a.Status = models.AgentStatusSuspended
+		}
+	}
+	return out, nil
 }
 
 // AgentSuspendedMessage is ValidateToken's ErrorMessage for a key whose App
