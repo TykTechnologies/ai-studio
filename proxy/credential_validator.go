@@ -692,19 +692,13 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 				ctx = WithAuthIdentity(ctx, oauthID)
 				ctx = withSignInBinding(ctx, accessToken.SignInBinding)
 				r = r.WithContext(ctx)
-				if llmRoute {
-					// The binding's agent type and policy pack go into the
-					// identity before the policy point (PostAuth) runs;
-					// Middleware applies the same sources again, to the
-					// same result.
-					applyIdentitySources(r, cv.agentMatcher())
-				}
 
 				// Tool requests do not fire the post-auth hook, matching the app-secret
 				// branch below, which returns before reaching it. LLM requests do,
 				// as on that branch.
-				if llmRoute && cv.authHooks != nil && cv.authHooks.PostAuth != nil {
-					if blocked := runAuthHook(r, spanPostAuth, "post_auth", func() bool { return cv.authHooks.PostAuth(w, r, app.ID) }); blocked {
+				if llmRoute {
+					var blocked bool
+					if r, blocked = cv.postAuth(w, r, app.ID); blocked {
 						return
 					}
 				}
@@ -785,7 +779,8 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 					if cv.authHooks != nil && cv.authHooks.PostAuth != nil {
 						log.Debug().Ctx(r.Context()).Uint("app_id", app.ID).
 							Msg("Bearer token auth: Calling post-auth hook")
-						if blocked := runAuthHook(r, spanPostAuth, "post_auth", func() bool { return cv.authHooks.PostAuth(w, r, app.ID) }); blocked {
+						var blocked bool
+						if r, blocked = cv.postAuth(w, r, app.ID); blocked {
 							log.Debug().Ctx(r.Context()).
 								Msg("Bearer token auth: Post-auth hook blocked the request")
 							return // Post-auth hook blocked the request
@@ -952,7 +947,8 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 					appID := appWithID.GetID()
 					log.Debug().Ctx(r.Context()).Uint("app_id", appID).
 						Msg("Calling post-auth hook with authenticated app_id")
-					if blocked := runAuthHook(r, spanPostAuth, "post_auth", func() bool { return cv.authHooks.PostAuth(w, r, appID) }); blocked {
+					var blocked bool
+					if r, blocked = cv.postAuth(w, r, appID); blocked {
 						log.Debug().Ctx(r.Context()).Msg("Post-auth hook blocked the request")
 						return // Post-auth hook blocked the request
 					}
