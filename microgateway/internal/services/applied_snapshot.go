@@ -157,14 +157,6 @@ func (s *EdgeSyncService) storeAppliedSnapshot(tx *gorm.DB, raw *pb.Configuratio
 	if err != nil {
 		return fmt.Errorf("encode snapshot: %w", err)
 	}
-	// An edge starting from last-known-good applies the stored snapshot
-	// itself: the row already holds it (KeepStoredSnapshot). Anything else
-	// applied afterwards replaces the row as usual.
-	if restoring, ok := restoringSnapshots.LoadAndDelete(dbKey(s.db)); ok {
-		if restoring.([sha256.Size]byte) == sha256.Sum256(plain) {
-			return nil
-		}
-	}
 	row := &database.AppliedSnapshot{
 		ID:        database.AppliedSnapshotID,
 		Checksum:  appliedChecksum(raw.Checksum, skipped),

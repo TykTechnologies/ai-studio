@@ -143,7 +143,7 @@ func TestStreamingUpstream_ContentLengthOverHTTP2(t *testing.T) {
 	upstream := httptest.NewUnstartedServer(http.HandlerFunc(vendor.handler))
 	upstream.EnableHTTP2 = true
 	upstream.StartTLS()
-	t.Cleanup(upstream.Close)
+	cleanupOnce(t, upstream.Close)
 
 	prev := upstreamTransport
 	upstreamTransport = upstream.Client().Transport

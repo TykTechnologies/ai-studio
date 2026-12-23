@@ -50,7 +50,8 @@ type TokenAuthResult struct {
 	Subject    string // -> on_behalf_of
 	Actor      string // -> acting_agent
 	// Identity is the token's identity context, built by the issuer's
-	// adapter (tokenauth.Result.Identity).
+	// adapter (tokenauth.Result.Identity). An identity refusal of a token
+	// that validated carries it too.
 	Identity *authidentity.IdentityContext
 	// UserID is set for a token that acts as its user (TAS-84 znqr.27,
 	// identity contract R12): AppID is then the user's project member App,
@@ -133,27 +134,30 @@ func (cv *CredentialValidator) tokenAuth(w http.ResponseWriter, r *http.Request,
 		return true
 	case TokenAuthAccepted:
 	default:
-		// A project refusal of a token acting as its user (X-Tyk-Project
-		// names a project the user is not an active member of, no default
-		// project, personal access off).
-		if pe, ok := projects.AsError(res.Err); ok {
+		switch refusal := ClassifyRefusal(res.Err); refusal.Kind {
+		case RefusalProject:
+			// Of a token acting as its user (X-Tyk-Project names a project
+			// the user is not an active member of, no default project,
+			// personal access off).
 			tokenAuthSpan(r, res.IssuerSlug, "")
-			cv.refuseProject(w, r, pe)
+			cv.refuseProject(w, r, refusal.Project)
 			return true
-		}
-		// The gateway cannot tell right now whether the user's membership
-		// is active (its credential list is not current): retryable, not a
-		// refusal.
-		if errors.Is(res.Err, services.ErrCredentialCheckUnavailable) {
+		case RefusalCheckUnavailable:
+			// The gateway cannot tell right now whether the user's
+			// membership is active (its credential list is not current):
+			// retryable, not a refusal.
 			tokenAuthSpan(r, res.IssuerSlug, "")
 			respondCredentialCheckUnavailable(w, res.Err)
 			return true
-		}
-		// An identity refusal (a client bound to a suspended or revoked
-		// agent App, TAS-84 znqr.135; a subject with no user,
-		// subject_not_provisioned) is answered with its code.
-		var ie *authidentity.Error
-		if errors.As(res.Err, &ie) {
+		case RefusalAppInactive:
+			tokenAuthSpan(r, res.IssuerSlug, "")
+			respondWithError(w, http.StatusForbidden, services.AppInactiveMessage, nil, true)
+			return true
+		case RefusalIdentity:
+			// A client bound to a suspended or revoked agent App (TAS-84
+			// znqr.135), a subject with no user (subject_not_provisioned):
+			// answered with its code.
+			ie := refusal.Identity
 			tokenAuthSpan(r, res.IssuerSlug, res.Reason)
 			// A refused JWT-SVID has a token refusal's reason too.
 			if res.Reason != "" {
@@ -170,7 +174,15 @@ func (cv *CredentialValidator) tokenAuth(w http.ResponseWriter, r *http.Request,
 				ev = ev.Uint("app_id", res.AppID)
 			}
 			ev.Msg("identity refusal")
-			respondIdentityError(w, r, ie)
+			// Who the token verified as, for the span and the trace. The
+			// App may be known from the binding only.
+			if res.Identity != nil {
+				r = r.WithContext(WithAuthIdentity(r.Context(), tokenIdentity(res.AppID, res, nil)))
+			}
+			if ie.AppID == 0 && res.AppID != 0 {
+				ie = ie.ForApp(res.AppID)
+			}
+			cv.refuseIdentity(w, r, ie, nil)
 			return true
 		}
 		cv.refuseToken(w, r, target, res.IssuerSlug, res.Reason, res.Err)

@@ -50,7 +50,7 @@ func (a *TokenAuthenticator) authenticateWorkload(res *tokenauth.Result) (*Token
 		return nil, refuseWorkload(tokenauth.ReasonUnboundSPIFFEID, "no Agent is bound to the SPIFFE ID")
 	}
 	if !agent.Usable() {
-		return nil, agentSuspended(agent.AppID)
+		return nil, refusedToken(res, agent.AppID, agentSuspended(agent.AppID))
 	}
 	live, err := a.bindings.liveSPIFFEBinding(res.SPIFFEID, uint32(agent.AppID))
 	if err != nil {

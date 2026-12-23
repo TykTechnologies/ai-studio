@@ -33,6 +33,6 @@ func (cv *CredentialValidator) resolveAgent(w http.ResponseWriter, r *http.Reque
 	}
 	log.Warn().Ctx(r.Context()).Str("code", ie.Code).Str("reason", ie.Detail).Uint("app_id", id.AppID).
 		Msg("identity refusal")
-	respondIdentityError(w, r, ie)
+	cv.refuseIdentity(w, r, ie, nil)
 	return true
 }

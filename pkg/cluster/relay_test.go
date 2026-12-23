@@ -103,8 +103,7 @@ func TestRelay_CarriesEdgeAndObjectEventsToEveryReplica(t *testing.T) {
 
 // A burst keeps its order per publishing replica.
 // Stopping a relay while the log is delivering other replicas' events onto
-// its bus is safe (under -race): the bus library's Unsubscribe is not
-// synchronised with a Publish in flight on another goroutine.
+// its bus is safe (under -race).
 func TestRelay_StopWhileDelivering(t *testing.T) {
 	c := newTestCluster(t)
 	a := c.startRelayReplica("a", RelayOptions{})

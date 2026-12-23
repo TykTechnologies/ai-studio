@@ -686,7 +686,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "integer",
-                        "description": "App the span belongs to (ids are unique per App)",
+                        "description": "App the span belongs to (ids are unique per App); 0 for a call refused before it had one",
                         "name": "app_id",
                         "in": "query",
                         "required": true
@@ -808,7 +808,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "integer",
-                        "description": "App the trace belongs to (ids are unique per App)",
+                        "description": "App the trace belongs to (ids are unique per App); 0 for a call refused before it had one",
                         "name": "app_id",
                         "in": "query",
                         "required": true
@@ -42985,6 +42985,9 @@ const docTemplate = `{
                         "last_sync_ack": {
                             "type": "string"
                         },
+                        "license_state": {
+                            "type": "string"
+                        },
                         "loaded_checksum": {
                             "type": "string"
                         },
@@ -42996,7 +42999,6 @@ const docTemplate = `{
                             "additionalProperties": true
                         },
                         "namespace": {
-                            "description": "Always \"default\" in CE",
                             "type": "string"
                         },
                         "owner_label": {

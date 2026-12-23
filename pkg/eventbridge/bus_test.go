@@ -263,7 +263,11 @@ func TestBus_UnsubscribeWhilePublishing(t *testing.T) {
 		got := make(chan struct{})
 		once := sync.OnceFunc(func() { close(got) })
 		sub, all := bus.Subscribe("t", func(Event) { once() }), bus.SubscribeAll(func(Event) {})
-		<-got
+		select {
+		case <-got:
+		case <-time.After(30 * time.Second):
+			require.FailNow(t, "the event did not arrive")
+		}
 		bus.Unsubscribe(sub)
 		bus.Unsubscribe(all)
 		assert.False(t, sub.Subscribed())
