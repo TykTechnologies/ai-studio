@@ -39,6 +39,7 @@ Add issuers under **Settings > Token authentication > Issuers** (full administra
 | Identity adapter | How this provider's tokens name the person and the agent: **Generic** or **Microsoft Entra ID**. See [Who a token names](#who-a-token-names). |
 | Subject mode | For the generic adapter: whether a token without an `act` claim names a person. **Automatic** (the default), **Always a person** or **Never a person**. |
 | Create a user on first request, Email claim, Name claim, Groups claim | How people are matched to AI Studio users. See [Linking people to users](#linking-people-to-users). |
+| Accept ID-JAGs at AI Studio's OAuth server | Lets an MCP client bound to an agent exchange this provider's assertion for an AI Studio token. Off by default. See [ID-JAG](./mcp-oauth.md#tokens-from-your-identity-provider-id-jag-enterprise). |
 | Additional claims | Claims that must be present with exactly this value. |
 | Request headers | Headers sent with the discovery and key requests, for example `Authorization` for a private JWKS endpoint. Each value is stored encrypted or taken from a stored secret. |
 | CA bundle (PEM) | Extra CA certificates for an identity provider with a private CA. |

@@ -555,3 +555,38 @@ Run 7 (2026-09-17, after the UX round): **87 checks passed** with the driver swi
 
 What the run found and fixed (M8): Dashboard 5.14 persists dry runs (previews are now local; the probe writes nothing), the sync's re-probe reset learned capabilities (merge), soft-deleted servers blocked re-registration (partial unique indexes), connection deletes left servers and policies behind (cascade), an upstream URL pasted with its `/mcp` endpoint was proxied to `/mcp/mcp` (suffix removed with a warning), and `per_api`/MCP ACL field behaviour (§8.2, §8.3). Known Tyk timing: the Gateway loads a new proxy or policy within about ten seconds of the Dashboard change; a key update that references a policy created moments earlier fails until then and is retried on the next sync.
 
+
+## 20. Tyk 5.17 identity settings and governance (TAS-125)
+
+User documentation: `docs/site/docs/tyk-mcp-integration.md`. Per-agent Tyk keys are not built yet. This section overrides the older sections where they differ.
+
+**Capabilities.** `token_exchange_actor`, `mcp_aggregator`, `remote_tool_overrides`, `mcp_2026_07_28` (`models.TykMCP517Capabilities`), in the connection's capabilities JSON. A Dashboard is judged by markers in `GET /api/schemas/apidefs/mcp`; there is none for 2026-07-28, so the aggregator marker stands for it. A known gateway node or MDCB data plane older than 5.17 turns them to `no`; an unknown version to `unverified`. The UI offers a setting only for `ok` (`tykSupports`), and the service refuses it otherwise (`ErrCapabilityUnavailable`). `info.version` of proxies and aggregators is `2026-07-28` when supported, else `2025-11-25`.
+
+**Upstream identity** (schema 68, `mcp_servers.upstream_identity`). `models.MCPUpstreamIdentity`: `none`, `static_header` or `token_exchange`, parsed from the definition on sync and free of secrets. `RegisterInput.upstream_identity` renders it.
+- Token exchange goes on the proxy's `oauth21` scheme (`tokenExchange.providers[]`), so it needs OAuth 2.1 consumer authentication and a remote server.
+- Grants: `token-exchange` (RFC 8693) and `jwt-bearer` (RFC 7523 at the identity provider; not Tyk's upstream jwtBearer). Client authentication: `client_secret_basic`, `client_secret_post`, `private_key_jwt` (`certId`).
+- An actor token (source `client_credentials`, `header` or `static`; `requireMayAct`) turns impersonation into delegation. Tyk supports it with the `token-exchange` grant only.
+- `tool_overrides` become `x-tyk-mcp-server` primitives with `source.toolName`. They carry no `allow`: Tyk 5.17 refuses it on remote proxies.
+
+**OAuth 2.1 token validation.** `X-Tyk-OAuth2` publishes metadata and runs the exchange but does not validate the token, so AI Studio requires a JWT scheme (`jwtAuth`) with it.
+- Issuer, `jwks_uri` and algorithm family come from the authorization server's metadata, fetched under the URL policy. Refused: another issuer, no `jwks_uri`, HMAC keys, more than one family.
+- The audience is `token_audience`, else the protected resource, else the endpoint URL.
+- `defaultPolicies` holds `jwt_policy_id` (administrators only; never edited by AI Studio) or a policy AI Studio owns: tag `ai-studio-jwt`, `meta_data.studio_connection_id` and `studio_jwt_api_id`. Only a policy with all three marks is reused or deleted.
+- A push cannot change the OAuth 2.1 schemes (token exchange aside) or the security requirements (`checkPushedTokenValidation`); the live JWT scheme is written back.
+- `MCPAuthDetails.token_validation` is derived from the live definition.
+- Dashboard connections only.
+
+**Syncs that write.** On a full-mode Dashboard connection, a sync repairs proxies of origin `studio` or `submission`: missing `stripAuthorizationData` on key proxies (`restoreClientKeyStrip`) and missing token validation on OAuth 2.1 proxies (`restoreTokenValidation`). Proxies created on the Dashboard are never written. Both are audited; a failure is recorded on the sync run.
+
+**Pushes are read-modify-write.** The merge-patch from the definition last loaded to the edited one is applied to the live document. The live-hash conflict check still refuses a push over a changed proxy. `gateway_overrides` is a merge-patch of `x-tyk-api-gateway` at registration, limited to what the wizard does not own.
+
+**Masking.** Every `transformRequestHeaders.add` value is masked, whatever the header's name, and restored by header name on push. A name that occurs twice is refused. Rows stored before the change are masked by the next sync.
+
+**Aggregators** (schema 74, `mcp_aggregators`: one per App and connection). The proxy has the upstream `tyk://mcp-aggregator` and the listen path `/app-<id>-mcp/`, and is not catalogued by sync.
+- Members are the App's keyable servers on the connection (more than 50 is refused), with the key's tool allow-lists. An unreadable policy is an error, never "every tool".
+- The key gets it through a Studio-managed ACL policy (Dashboard) or inline rights (Gateway).
+- Additions wait for the next save. Removals are pushed before the key is granted the aggregator; if that fails, the key does not get it.
+- There is no drift sync.
+- TT-20027: no forwarding of the caller's identity and no token exchange behind it.
+
+**Governance mode.** `models.MCPGovernanceMode` is the only place the rule is written: `external` if any scheme is, else `idp`, else `studio`; an unknown scheme, or none, is `external`. `governance` is on the admin server response, the App's `mcp_servers`, the portal catalog item and the App MCP summary. The UI warns for any mode that is not `studio`, a missing one included.
