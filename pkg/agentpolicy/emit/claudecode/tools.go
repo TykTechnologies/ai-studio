@@ -21,6 +21,8 @@ func (c *compiler) mcp() {
 	}
 	if c.Locks(m.Section) && m.Allow == nil && m.Deny == nil && m.Required == nil {
 		c.NothingSet("mcp")
+	} else if c.Locks(m.Section) {
+		c.guarded = true
 	}
 	left := c.out.Unenforced
 	if m.Allow != nil {
@@ -38,6 +40,7 @@ func (c *compiler) mcp() {
 	if m.Deny != nil {
 		denied := c.matches("mcp.deny", m.Deny, left)
 		c.main["deniedMcpServers"] = denied
+		c.listed = c.listed || c.Managed() && len(denied) > 0
 		if len(denied) > 0 || len(m.Deny) == 0 {
 			c.Wrote("mcp.deny", m.Enforcement)
 		}
@@ -172,10 +175,12 @@ func (c *compiler) permissions() {
 		}
 		if c.Managed() && !c.Locks(p.Section) && l.name != "allow" && rules != nil {
 			c.out.Warn(emit.WarnAlwaysLocked, field, "The policy lets the user change this, but no rule of the user's can lift these.")
+			c.listed = true
 		}
 	}
 	if c.Locks(p.Section) {
 		c.main["allowManagedPermissionRulesOnly"] = true
+		c.guarded = true
 		// That mode skips the ask rules.
 		perms["disableBypassPermissionsMode"] = "disable"
 		if !set {
