@@ -246,7 +246,7 @@ const AppMCPAccess = ({ appId, credentialActive, onSummary }) => {
               {conn &&
                 replacedFor(conn.connection_id).map((old) => (
                   <Alert key={old.id} severity="warning" sx={{ mb: 1 }} data-testid={`replaced-key-error-${old.id}`}>
-                    Previous key{old.key_hint ? ` …${old.key_hint}` : ""}: {old.last_error}
+                    Previous key {old.key_hint ? `…${old.key_hint}` : old.tyk_key_hash?.slice(0, 8)}: {old.last_error}
                   </Alert>
                 ))}
               {group.map((server) => (
