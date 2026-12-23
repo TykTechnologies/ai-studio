@@ -111,10 +111,12 @@ type BudgetSyncHandler struct {
 	llmBlocksUnsaved bool
 	// identity receives the user and agent type budgets; nil means the
 	// shared edge set. identityUnsaved is as blocksUnsaved.
+	// identitySynced is set once a sync has brought the set.
 	// identityRecalculated is set by a price recalculation until the next
 	// set arrives: that sync may come without one.
 	identity             *IdentityBudgets
 	identityUnsaved      bool
+	identitySynced       bool
 	identityRecalculated bool
 	// ledger is raised with the control plane's figures; nil means the
 	// gateway's shared ledger.
@@ -160,7 +162,7 @@ func NewBudgetSyncHandler(db *gorm.DB) *BudgetSyncHandler {
 	// A restarted edge keeps refusing what it was last told to refuse.
 	loadBudgetBlocks(db, handler.budgetBlocks())
 	loadLLMBudgetBlocks(db, handler.llmBudgetBlocks())
-	loadIdentityBudgets(db, handler.identityBudgets())
+	handler.restoreIdentityBudgets(identityBudgetRetry)
 	return handler
 }
 

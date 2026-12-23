@@ -11,6 +11,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	gormlogger "github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/logger"
 	"github.com/rs/zerolog/log"
 )
 
@@ -176,6 +177,7 @@ func (e *identityBudget) sameConfig(o *identityBudget) bool {
 // syncIdentityBudgets applies the synced set and stores it when its limits,
 // periods or blocks changed (or the last write failed).
 func (h *BudgetSyncHandler) syncIdentityBudgets(list []budget.IdentityBudgetData, recalculated bool) {
+	h.identitySynced = true
 	if !h.identityBudgets().Sync(list, recalculated) && !h.identityUnsaved {
 		return
 	}
@@ -209,17 +211,46 @@ func persistIdentityBudgets(db *gorm.DB, list []budget.IdentityBudgetData) error
 	})
 }
 
-// loadIdentityBudgets fills the set from the stored one.
-func loadIdentityBudgets(db *gorm.DB, into *IdentityBudgets) {
-	var rows []database.IdentityBudget
-	if err := db.Find(&rows).Error; err != nil {
-		log.Warn().Err(err).Msg("Failed to load persisted user and agent type budgets")
+// identityBudgetRetry is how often a failed read of the stored set is tried
+// again.
+const identityBudgetRetry = 5 * time.Second
+
+// restoreIdentityBudgets fills the set from the stored one. When that cannot
+// be read it tries again every interval in the background, until it can or a
+// sync has brought the set: with the control plane away, the budgets would
+// otherwise stay unenforced. Requests are served meanwhile.
+func (h *BudgetSyncHandler) restoreIdentityBudgets(every time.Duration) {
+	err := h.loadIdentityBudgets()
+	if err == nil {
 		return
+	}
+	log.Error().Err(err).Msg("Failed to load the stored user and agent type budgets: they are not enforced until they can be read or the control plane sends them")
+	go func() {
+		for err != nil {
+			time.Sleep(every)
+			err = h.loadIdentityBudgets()
+		}
+	}()
+}
+
+// loadIdentityBudgets fills the set from the stored one, unless a sync has
+// brought it.
+func (h *BudgetSyncHandler) loadIdentityBudgets() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.identitySynced {
+		return nil
+	}
+	var rows []database.IdentityBudget
+	// The caller logs a failure once; gorm would log every try.
+	if err := h.db.Session(&gorm.Session{Logger: gormlogger.Discard}).Find(&rows).Error; err != nil {
+		return err
 	}
 	list := make([]budget.IdentityBudgetData, len(rows))
 	for i, r := range rows {
 		list[i] = budget.IdentityBudgetData{Scope: r.Scope, Key: r.IdentityKey, Limit: r.LimitAmount, Period: budget.PeriodKind(r.Period),
 			StartDate: r.StartDate, PeriodStart: r.PeriodStart, PeriodEnd: r.PeriodEnd, Block: r.Block}
 	}
-	into.Sync(list, false)
+	h.identityBudgets().Sync(list, false)
+	return nil
 }

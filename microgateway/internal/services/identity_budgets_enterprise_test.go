@@ -173,6 +173,33 @@ func TestIdentityBudgets_Restart(t *testing.T) {
 	require.Error(t, restarted.Check(7, "codex"), "counts from what it records itself")
 }
 
+// A stored set that cannot be read at startup is read again until it can be,
+// or until a sync has brought the set.
+func TestIdentityBudgets_FailedLoadIsRetried(t *testing.T) {
+	x := newIdentityBudgetTest(t)
+	x.syncBudgets(x.data(models.IdentityBudgetUser, "5", 0, 0, ""))
+	table := &database.IdentityBudget{}
+	restart := func() *BudgetSyncHandler {
+		require.NoError(t, x.svc.db.Migrator().RenameTable(table, "away"))
+		h := &BudgetSyncHandler{db: x.svc.db, identity: NewIdentityBudgets()}
+		h.restoreIdentityBudgets(5 * time.Millisecond)
+		require.NoError(t, h.identity.Check(5, ""), "unreadable: not known yet")
+		return h
+	}
+
+	h := restart()
+	require.NoError(t, x.svc.db.Migrator().RenameTable("away", table))
+	require.Eventually(t, func() bool { return h.identity.Check(5, "") != nil }, 5*time.Second, 5*time.Millisecond)
+
+	h = restart()
+	h.mu.Lock()
+	h.syncIdentityBudgets(nil, false)
+	h.mu.Unlock()
+	require.NoError(t, x.svc.db.Migrator().RenameTable("away", table))
+	require.NoError(t, h.loadIdentityBudgets())
+	require.NoError(t, h.identity.Check(5, ""), "the sync's set stays, though the stored one can be read again")
+}
+
 // What Studio and the other edges spent counts here too.
 func TestIdentityBudgets_ControlPlaneSpendCounts(t *testing.T) {
 	x := newIdentityBudgetTest(t)
