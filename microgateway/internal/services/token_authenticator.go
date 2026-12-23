@@ -146,14 +146,16 @@ type TokenAuthentication struct {
 	*tokenauth.Result
 	UserID  uint
 	Project *projects.Resolution
-	// ForUserID: the client is bound to an agent App and the token's
-	// verified subject is linked to this user, for whom the agent acts
-	// (TAS-84 znqr.25); AppID is the agent App.
+	// ForUserID: the client, or the actor of an unbound client's token, is
+	// bound to an agent App and the token's verified subject is linked to
+	// this user, for whom the agent acts (TAS-84 znqr.25); AppID is the
+	// agent App.
 	ForUserID uint
 }
 
 // Authenticate validates credential (an Authorization value) against the
-// issuers the endpoint accepts and looks its client up in the binding
+// issuers the endpoint accepts (and, when it names none, the SPIFFE trust
+// domains) and looks its client up in the binding
 // table. A refusal is a *tokenauth.RefusalError; ErrTokenAuthUnavailable
 // when this edge has no validator.
 func (a *TokenAuthenticator) Authenticate(ctx context.Context, credential string, setting EndpointTokenAuthSetting) (*TokenAuthentication, error) {
@@ -171,7 +173,16 @@ func (a *TokenAuthenticator) AuthenticateRequest(ctx context.Context, credential
 	a.feed()
 	res, err := a.validator.Validate(ctx, credential, setting.IssuerIDs)
 	if err != nil {
-		return nil, err
+		return nil, workloadRefusal(err)
+	}
+	if res.SPIFFEID != "" {
+		// An endpoint that names its issuers accepts tokens of those only.
+		// Refused before the Agent is looked up, so the answer does not
+		// tell whether the SPIFFE ID is bound.
+		if len(setting.IssuerIDs) > 0 {
+			return nil, refuseWorkload(tokenauth.ReasonUnknownIssuer, "the endpoint accepts only the issuers it names, so no JWT-SVID")
+		}
+		return a.authenticateWorkload(res)
 	}
 	// A client bound to a suspended or revoked agent App is refused as the
 	// agent (TAS-84 znqr.135): the hub takes it off the binding table, so
@@ -194,7 +205,18 @@ func (a *TokenAuthenticator) AuthenticateRequest(ctx context.Context, credential
 			return a.bound(res, appID, credential)
 		}
 	}
-	// Not bound: a token whose verified subject is linked to a user with a
+	// Not bound: the token's verified actor may be an agent of its own, which
+	// the request then runs as.
+	if !ok {
+		agentID, err := a.actorApp(res)
+		if err != nil {
+			return nil, err
+		}
+		if agentID != 0 {
+			return a.bound(res, agentID, credential)
+		}
+	}
+	// Else a token whose verified subject is linked to a user with a
 	// project member App acts as that user (TAS-84 znqr.27). A linked user
 	// with none is not one this edge can serve as its own access: the
 	// client may still be auto-provisioned an App, else the subject is not

@@ -331,7 +331,13 @@ func (s *PolicyPackService) Replace(agentType string, projectID *uint, packID st
 	var out PolicyAssignmentChange
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if agentType != "" {
-			if err := requireRow(tx, &models.CatalogAgentType{}, agentType, "agent type %q does not exist"); err != nil {
+			// Locked, as the project below: a delete of the type at the same
+			// time waits, and is then refused.
+			db := tx
+			if tx.Dialector.Name() == "postgres" {
+				db = tx.Clauses(clause.Locking{Strength: "KEY SHARE"})
+			}
+			if err := requireRow(db, &models.CatalogAgentType{}, agentType, "agent type %q does not exist"); err != nil {
 				return err
 			}
 		}
@@ -404,15 +410,21 @@ func requireRow(tx *gorm.DB, model, id any, missing string) error {
 	return nil
 }
 
-// Unassign removes an assignment. The next one in ResolveAgentPolicy's
-// order, if any, then applies there.
-func (s *PolicyPackService) Unassign(id uint) error {
-	res := s.db.Where("id = ?", id).Delete(&models.AgentPolicyAssignment{})
-	if res.Error != nil {
-		return res.Error
+// Unassign removes an assignment and returns it as it was then. The next one
+// in ResolveAgentPolicy's order, if any, then applies there.
+func (s *PolicyPackService) Unassign(id uint) (*models.AgentPolicyAssignment, error) {
+	var removed []models.AgentPolicyAssignment
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := lockRows(tx).Where("id = ?", id).Limit(1).Find(&removed).Error; err != nil {
+			return err
+		}
+		if len(removed) == 0 {
+			return ErrPolicyAssignmentNotFound
+		}
+		return tx.Delete(&removed[0]).Error
+	})
+	if err != nil {
+		return nil, err
 	}
-	if res.RowsAffected == 0 {
-		return ErrPolicyAssignmentNotFound
-	}
-	return nil
+	return &removed[0], nil
 }

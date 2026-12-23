@@ -228,6 +228,7 @@ func TestCutStream_UpstreamResetIsCharged(t *testing.T) {
 		panic(http.ErrAbortHandler) // drops the connection
 	}
 	h := newFailoverHarness(t, reset, serveOpenAIText("never"), noFailover)
+	h.breaksOff = true
 	h.addPrice("gpt-4o", models.OPENAI, 0.001)
 
 	resp, body := h.post("/llm/stream/primary/v1/chat/completions", `{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"Tell me a story"}]}`)
@@ -255,6 +256,7 @@ func TestCutStream_VendorUsageWins(t *testing.T) {
 		panic(http.ErrAbortHandler)
 	}
 	h := newFailoverHarness(t, reset, serveOpenAIText("never"), noFailover)
+	h.breaksOff = true
 	resp, _ := h.post("/llm/stream/primary/v1/chat/completions", `{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"Hi"}]}`)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	waitForAnalytics(t, h.db, 1)

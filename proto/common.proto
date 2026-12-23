@@ -578,6 +578,12 @@ message ConfigurationSnapshot {
   // older hub): edges send no user.id. Edges released before it ignore it.
   SpanUserIDPolicy span_user_id = 27;
 
+  // SPIFFE trust domains (contract R10, TAS-84 znqr.49): the enabled
+  // trust domains whose JWT-SVIDs authenticate Agents, global like token
+  // issuers. They count in the checksum. Edges released before it ignore
+  // them and accept no JWT-SVIDs.
+  repeated SPIFFETrustDomainConfig spiffe_trust_domains = 28;
+
   // read_at: the database's clock before the control plane read any of
   // this. An edge compares it with TokenBindingTable.read_at to tell which
   // has the newer agents; snapshot_time is the clock of the replica that
@@ -585,6 +591,31 @@ message ConfigurationSnapshot {
   // checksum. Unset when the clock could not be read, and by older control
   // planes.
   google.protobuf.Timestamp read_at = 29;
+
+  // How the custom agent types of the catalog are recognised (TAS-83).
+  // Empty when there are none. Detection is information only. Edges
+  // released before it ignore it and detect the built-in types.
+  repeated CustomAgentTypeConfig custom_agent_types = 30;
+}
+
+// CustomAgentTypeConfig is one custom agent type's detection.
+message CustomAgentTypeConfig {
+  string agent_type = 1;
+  // The User-Agent's product name, or its beginning followed by "*"
+  // (agentident.ParsePattern).
+  string user_agent_pattern = 2;
+}
+
+// SPIFFETrustDomainConfig is a SPIFFE trust domain as edges use it.
+message SPIFFETrustDomainConfig {
+  uint32 id = 1;
+  string name = 2;
+  string trust_domain = 3;          // example.org
+  repeated string audiences = 4;    // a JWT-SVID's aud includes one
+  string bundle_source = 5;         // static | https_web
+  string static_bundle = 6;         // SPIFFE bundle (JWKS JSON) of a static source
+  string bundle_endpoint_url = 7;   // https_web: fetched by the edge
+  string ca_bundle = 8;             // https_web: PEM trusted besides the system roots
 }
 
 // AgentAppConfig is an agent App as edges resolve and enforce it.

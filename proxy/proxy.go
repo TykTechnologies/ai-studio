@@ -632,7 +632,7 @@ func (p *Proxy) Reload() error {
 // Handler returns the HTTP handler for the proxy, allowing it to be used
 // with existing HTTP servers instead of starting its own server
 func (p *Proxy) Handler() http.Handler {
-	return withRequestID(fixDoubleSlash(p.limitRequestBody(p.createHandler())))
+	return withRequestID(fixDoubleSlash(p.limitRequestBody(p.signInIngress(p.createHandler()))))
 }
 
 func (p *Proxy) loadResources() error {
@@ -1110,16 +1110,19 @@ func writeErrorResponse(w http.ResponseWriter, response ErrorResponse, wwwAuthen
 	status := response.Status
 	w.Header().Set("Content-Type", "application/json")
 	if status == http.StatusUnauthorized && wwwAuthenticate {
-		appConf := config.Get("")
-		metadataURL := appConf.ProxyOAuthMetadataURL
-		if metadataURL != "" {
-			w.Header().Set("WWW-Authenticate", fmt.Sprintf("Bearer realm=\"MCPResources\", resource_metadata=\"%s\"", metadataURL))
-		} else {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="MCPResources"`)
-		}
+		w.Header().Set("WWW-Authenticate", bearerChallenge())
 	}
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(response)
+}
+
+// bearerChallenge is the WWW-Authenticate value of the gateway's 401s: where
+// an MCP client finds the authorization server, when that is configured.
+func bearerChallenge() string {
+	if metadataURL := config.Get("").ProxyOAuthMetadataURL; metadataURL != "" {
+		return fmt.Sprintf("Bearer realm=\"MCPResources\", resource_metadata=\"%s\"", metadataURL)
+	}
+	return `Bearer realm="MCPResources"`
 }
 
 // respondWithOAIError writes an OpenAI-shaped error envelope.
@@ -1144,13 +1147,7 @@ func respondWithOAIError(w http.ResponseWriter, status int, message string, err 
 	response := OAIErrorResponse{Error: apiError}
 	w.Header().Set("Content-Type", "application/json")
 	if status == http.StatusUnauthorized && wwwAuthenticate {
-		appConf := config.Get("")
-		metadataURL := appConf.ProxyOAuthMetadataURL
-		if metadataURL != "" {
-			w.Header().Set("WWW-Authenticate", fmt.Sprintf("Bearer realm=\"MCPResources\", resource_metadata=\"%s\"", metadataURL))
-		} else {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="MCPResources"`)
-		}
+		w.Header().Set("WWW-Authenticate", bearerChallenge())
 	}
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(response)
@@ -2506,6 +2503,9 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	// connection as soon as it has the finish event, so the last write here
 	// routinely fails after a complete response.
 	clientGone := false
+	// upstreamBroke is set when the upstream's connection failed in the middle
+	// of the stream. The client's then ends the same way (abortStream).
+	upstreamBroke := false
 	chunkIndex := 0
 	framer := newEventFramer(resp.Header.Get("Content-Type"))
 	// sent: how much of fullResponse the client has. blockEnding ends the
@@ -2533,8 +2533,19 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	}
 	// The text the response filters read, and what they could not.
 	textBuffer := newStreamText(dialect)
+	r = withStreamChecks(r)
 	// A stream cut short is charged from what arrived (analyzeCutStream).
 	cut := cutStream{upstreamStatus: resp.StatusCode, contentType: resp.Header.Get("Content-Type"), contentEncoding: resp.Header.Get("Content-Encoding"), dialect: dialect}
+	// leftMidStream: the client hung up before the answer's end arrived. Then
+	// nothing more is sent, and only the text it was sent is still checked
+	// (ExecuteLeftResponseFilters). A client that hung up after the end has the
+	// answer, whose last check is still due.
+	leftMidStream := func() bool {
+		return (clientGone || errors.Is(r.Context().Err(), context.Canceled)) && !streamEnded(fullResponse.Bytes(), cut)
+	}
+	// checkRest is for a stream that a block or the upstream ends: the text the
+	// client has may be more than each guardrail has read (goCheckRest).
+	checkRest := func() { p.goCheckRest(llm, resp.StatusCode, chunkIndex, textBuffer, upstreamBroke, r) }
 	// Streamed tool calls are held until classified only when a response
 	// guardrail scans tool calls (stream_toolcalls.go).
 	var hold *toolCallHold
@@ -2567,6 +2578,13 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 			if hasResponseFilters {
 				events := framer.feed(chunk)
 				landmarks.observeEvents(events, readAt)
+				if leftMidStream() {
+					for _, ev := range events {
+						textBuffer.observe(ev)
+					}
+					clientGone = true
+					break
+				}
 				chunk = nil
 				var delta strings.Builder
 				var release []byte
@@ -2576,12 +2594,14 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 						ev, _ = screenFailure(framer.wire, ev)
 					}
 					if hold == nil {
+						textBuffer.pass(nil)
 						release = append(release, ev.raw...)
 						continue
 					}
 					now, ready := hold.observe(ev)
 					release = append(release, now...)
 					if !ready {
+						textBuffer.pass(hold)
 						continue
 					}
 					held, calls, overflow := hold.take()
@@ -2596,6 +2616,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 						logger.Log.Warn().Ctx(r.Context()).
 							Msgf("Streamed tool call blocked by filter: %s", tcMsg)
 						release = textBuffer.release(release)
+						textBuffer.sent = textBuffer.passed
 						w.Write(release)
 						sent += len(release)
 						markStreamBlocked(w, r, tcMsg)
@@ -2608,9 +2629,11 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 						p.goAnalyzeFor(r, func() {
 							p.analyzeCutStream(llm, app, upstreamReq, cut.because(cutBlocked), http.StatusBadRequest, blockedResponseBody, fullResponse.Bytes(), reqBody, responses)
 						})
+						checkRest()
 						sc.complete(http.StatusBadRequest, resp.Header, fullResponse.Bytes(), chunkIndex)
 						return
 					}
+					textBuffer.pass(hold)
 					release = append(release, held...)
 				}
 				blocked, blockMsg, filterErr := false, "", error(nil)
@@ -2625,8 +2648,9 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 					// Fail open on error - continue streaming
 				} else if blocked {
 					recordPolicyBlock(r.Context(), "response_filter", "filter")
-					// Blocked mid-stream: the event that tripped it is never
-					// sent; the stream ends with the vendor's error event.
+					// Blocked mid-stream: nothing of this read is sent, neither
+					// the event that tripped it nor a clean one before it; the
+					// stream ends with the vendor's error event.
 					logger.Log.Warn().Ctx(r.Context()).
 						Msgf("Streaming response blocked by filter at chunk %d: %s", chunkIndex, blockMsg)
 					markStreamBlocked(w, r, blockMsg)
@@ -2640,6 +2664,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 					p.goAnalyzeFor(r, func() {
 						p.analyzeCutStream(llm, app, upstreamReq, cut.because(cutBlocked), http.StatusBadRequest, blockedResponseBody, fullResponse.Bytes(), reqBody, responses)
 					})
+					checkRest()
 					sc.complete(http.StatusBadRequest, resp.Header, fullResponse.Bytes(), chunkIndex)
 					return
 				}
@@ -2650,6 +2675,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 
 			// Filter passed or no filters - write chunk to client
 			if len(chunk) > 0 {
+				textBuffer.sent = textBuffer.passed // a write that fails may have sent some of it
 				if _, werr := w.Write(chunk); werr != nil {
 					clientGone = true
 					break
@@ -2673,7 +2699,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 				// write to it has a chance to fail.
 				clientGone = true
 			} else {
-				isErr = true
+				isErr, upstreamBroke = true, true
 			}
 			break
 		}
@@ -2705,11 +2731,13 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 			}
 		}
 	}
+	unsent := upstreamBroke && unsentEvents(framer, hold, textBuffer, tail)
+	unfinished := hasResponseFilters && leftMidStream()
 	// Calls still held when the stream ends are classified now; after an
 	// upstream failure they are not released at all.
 	if hold != nil && hold.holding {
 		held, calls, overflow := hold.take()
-		if !isErr {
+		if !isErr && !unfinished {
 			tcBlocked, tcMsg, tcErr := classifyHeldCalls(llm, p.gatewayService, calls, overflow, reqBody, string(dialect), resp.StatusCode, r)
 			if tcErr != nil {
 				logger.Log.Error().Ctx(r.Context()).Msgf("Tool call filter error at end of stream: %v", tcErr)
@@ -2727,6 +2755,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 				p.goAnalyzeFor(r, func() {
 					p.analyzeCutStream(llm, app, upstreamReq, cut.because(cutBlocked), http.StatusBadRequest, blockedResponseBody, fullResponse.Bytes(), reqBody, responses)
 				})
+				checkRest()
 				sc.complete(http.StatusBadRequest, resp.Header, fullResponse.Bytes(), chunkIndex)
 				return
 			}
@@ -2735,7 +2764,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	}
 	if !isErr && hasResponseFilters {
 		unread := textBuffer.unreadableAtEnd()
-		if unread != nil && screened {
+		if unread != nil && screened && !unfinished {
 			if failure := soFar().vendorFailure(unread); failure != nil {
 				// The upstream failed before it showed anything: its own
 				// error ends the stream, and nothing is blocked. What was
@@ -2748,7 +2777,13 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 				}
 			}
 		}
-		blocked, blockMsg, filterErr := ExecuteFinalResponseFilters(llm, p.gatewayService, resp.StatusCode, chunkIndex, textBuffer.String(), unread, r)
+		blocked, blockMsg, filterErr := false, "", error(nil)
+		if unfinished {
+			_ = resp.Body.Close() // the vendor need not go on meanwhile
+			blocked, blockMsg, filterErr = ExecuteLeftResponseFilters(llm, p.gatewayService, resp.StatusCode, chunkIndex, textBuffer, r)
+		} else {
+			blocked, blockMsg, filterErr = ExecuteFinalResponseFilters(llm, p.gatewayService, resp.StatusCode, chunkIndex, textBuffer.String(), unread, r)
+		}
 		if filterErr != nil {
 			logger.Log.Error().Ctx(r.Context()).
 				Msgf("Response filter execution error at end of stream: %v", filterErr)
@@ -2768,6 +2803,9 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 			p.goAnalyzeFor(r, func() {
 				p.analyzeCutStream(llm, app, upstreamReq, cut.because(cutBlocked), http.StatusBadRequest, blockedResponseBody, fullResponse.Bytes(), reqBody, responses)
 			})
+			if !unfinished { // else it was just done
+				checkRest()
+			}
 			sc.complete(http.StatusBadRequest, resp.Header, fullResponse.Bytes(), chunkIndex)
 			return
 		}
@@ -2776,6 +2814,13 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		// Events held because the stream showed no text go out once the
 		// final pass has passed them.
 		tail = append(textBuffer.takeHeld(), tail...)
+	}
+	if unsent {
+		// The filters have not read what is left.
+		tail = nil
+	}
+	if upstreamBroke {
+		checkRest()
 	}
 	if len(tail) > 0 && !clientGone {
 		w.Write(tail)
@@ -2811,6 +2856,10 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 			p.analyzeCutStream(llm, app, withUpstreamContentType(upstreamReq, resp), cut.because(cutUpstreamError), http.StatusBadGateway, nil, fullResponse.Bytes(), reqBody, responses)
 		})
 		sc.complete(http.StatusBadGateway, resp.Header, fullResponse.Bytes(), chunkIndex)
+	}
+	// A client that has the whole answer, its end included, has lost nothing.
+	if upstreamBroke && (unsent || !streamWhole(fullResponse.Bytes(), cut)) {
+		abortStream(w, r)
 	}
 }
 
@@ -2925,6 +2974,33 @@ func (p *Proxy) handleUnifiedLLMRequest(w http.ResponseWriter, r *http.Request) 
 			Msg("Unified handler routing to REST")
 		p.handleLLMRequest(w, r)
 	}
+}
+
+// goCheckRest is checkRest for a stream that a filter blocked, and
+// ExecuteLeftResponseFilters for one the upstream broke off. It does not hold
+// up the client, whose stream ends when the handler returns. What it finds is
+// recorded; the call stays what it is. The stream's handler calls it once at
+// most: two at a time would share what is noted as checked.
+func (p *Proxy) goCheckRest(llm *models.LLM, statusCode, chunkIndex int, text *streamText, broke bool, r *http.Request) {
+	if !hasResponseFilterList(llm) || text.Len() == 0 {
+		return
+	}
+	p.goAnalyzeFor(r, func() {
+		var blocked bool
+		var msg string
+		var err error
+		if broke {
+			blocked, msg, err = ExecuteLeftResponseFilters(llm, p.gatewayService, statusCode, chunkIndex, text, r)
+		} else {
+			blocked, msg = checkRest(llm, p.gatewayService, statusCode, chunkIndex, text.sentText(), r)
+		}
+		if err != nil {
+			log.Error().Ctx(r.Context()).Err(err).Msg("Response filter error after the stream ended")
+		}
+		if blocked {
+			log.Warn().Ctx(r.Context()).Str("reason", msg).Msg("Text sent before the stream ended is blocked by filter")
+		}
+	})
 }
 
 // goAnalyze runs post-response analysis (proxy logs, chat records, budget

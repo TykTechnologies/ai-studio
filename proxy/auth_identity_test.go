@@ -215,9 +215,29 @@ func TestIdentityBuilders(t *testing.T) {
 	})
 }
 
+// A JWT-SVID keeps its credential type, so its actor stays attested (R10);
+// any other context a validator builds is a JWT credential.
+func TestTokenIdentity_JWTSVIDIsAttested(t *testing.T) {
+	const spiffeID = "spiffe://example.org/bot"
+	svid := &authidentity.IdentityContext{
+		CredentialType: authidentity.CredentialSVIDJWT,
+		Actor:          &authidentity.Principal{Issuer: "spiffe://example.org", ID: spiffeID, Verification: authidentity.VerificationVerified},
+	}
+	id := tokenIdentity(9, TokenAuthResult{Actor: spiffeID, Identity: svid}, nil)
+	assert.Equal(t, authidentity.CredentialSVIDJWT, id.CredentialType)
+	assert.Equal(t, authidentity.AssuranceAttested, id.Assurance())
+	assert.Equal(t, uint(9), id.AppID)
+	assert.Equal(t, spiffeID, id.Actor.ID)
+	assert.Nil(t, id.Subject)
+
+	mtls := &authidentity.IdentityContext{CredentialType: authidentity.CredentialMTLS, Actor: svid.Actor}
+	id = tokenIdentity(9, TokenAuthResult{Identity: mtls}, nil)
+	assert.Equal(t, authidentity.CredentialJWT, id.CredentialType, "only a JWT-SVID raises a token above jwt")
+}
+
 // The /ai/ loopback hands the whole identity context to the inner hop; the
-// derived values are recomputed there, and an unreadable context is
-// dropped rather than trusted.
+// derived values are recomputed there, and one with an unreadable context
+// is no hand-off.
 func TestAuthHandoffCarriesTheContext(t *testing.T) {
 	p := &Proxy{failoverToken: "tok"}
 	uid := uint(118)
@@ -244,10 +264,8 @@ func TestAuthHandoffCarriesTheContext(t *testing.T) {
 	assert.Equal(t, authidentity.AssuranceKey, got.Assurance())
 
 	r.Header.Set(hdrAuthHandoffIdentity, `{"contract_version":"9"}`)
-	got, ok = p.parseAuthHandoff(r)
-	require.True(t, ok)
-	assert.Nil(t, got.Subject)
-	assert.Equal(t, uint(9), got.AppID)
+	_, ok = p.parseAuthHandoff(r)
+	assert.False(t, ok, "without the context the agent whose grants narrow the request is unknown: no hand-off")
 
 	r.Header.Set("X-Tyk-Auth-Subject", "mallory")
 	stripAuthHandoffHeaders(r.Header)

@@ -58,7 +58,7 @@ type TokenAuthResult struct {
 	// the user's default), as for the user's personal key.
 	UserID  uint
 	Project *projects.Resolution
-	// ForUserID is set for a token whose client is bound to an agent App
+	// ForUserID is set for a token whose client or actor is bound to an agent App
 	// and whose verified subject resolved to a user (TAS-84 znqr.25): the
 	// agent acts for that user. AppID stays the agent App, which is
 	// charged; access is narrowed to the user's entitlements.
@@ -154,7 +154,11 @@ func (cv *CredentialValidator) tokenAuth(w http.ResponseWriter, r *http.Request,
 		// subject_not_provisioned) is answered with its code.
 		var ie *authidentity.Error
 		if errors.As(res.Err, &ie) {
-			tokenAuthSpan(r, res.IssuerSlug, "")
+			tokenAuthSpan(r, res.IssuerSlug, res.Reason)
+			// A refused JWT-SVID has a token refusal's reason too.
+			if res.Reason != "" {
+				metrics.RecordTokenAuthRefusal(r.Context(), string(res.Reason), res.IssuerSlug)
+			}
 			// The client and the App it is bound to, when the gateway
 			// knows them, so an admin can tell whose tokens are refused;
 			// never the token.
@@ -218,9 +222,14 @@ func (cv *CredentialValidator) tokenAuth(w http.ResponseWriter, r *http.Request,
 }
 
 // refuseToken answers a refused token: a 401 with no detail
-// (RecordTokenAuthRefusal).
+// (RecordTokenAuthRefusal). A JWT gets invalid_token, whatever it was refused
+// for (contract section 5).
 func (cv *CredentialValidator) refuseToken(w http.ResponseWriter, r *http.Request, target AuthTarget, issuer string, reason tokenauth.Reason, err error) {
 	RecordTokenAuthRefusal(r, target, issuer, reason, err)
+	if tokenauth.LooksLikeJWT(r.Header.Get("Authorization")) {
+		respondIdentityError(w, r, authidentity.NewError(authidentity.ErrInvalidToken, string(reason)))
+		return
+	}
 	respondWithError(w, http.StatusUnauthorized, "invalid credential", nil, true)
 }
 
@@ -260,7 +269,8 @@ func tokenAuthSpan(r *http.Request, issuer string, reason tokenauth.Reason) {
 
 // tokenAuthUnsupported is token auth on a gateway that does not run it
 // (Studio's embedded gateway): an endpoint with token auth on is refused
-// with a 503, never served with app keys. It reports whether it answered.
+// with a 503, never served with app keys. When the endpoints with token auth
+// on cannot be read, every endpoint is. It reports whether it answered.
 func (cv *CredentialValidator) tokenAuthUnsupported(w http.ResponseWriter, r *http.Request) bool {
 	endpoints, ok := cv.service.(services.TokenAuthEndpoints)
 	if !ok {
@@ -277,8 +287,11 @@ func (cv *CredentialValidator) tokenAuthUnsupported(w http.ResponseWriter, r *ht
 	if err == nil && !set[models.EndpointKey(target.Kind, target.ID)] {
 		return false
 	}
-	log.Warn().Ctx(r.Context()).Err(err).Str("target_kind", target.Kind).Str("target_slug", target.Slug).
-		Msg("Token auth is on for this endpoint; only Microgateways run it, so this gateway refuses the request")
+	msg := "Token auth is on for this endpoint; only Microgateways run it, so this gateway refuses the request"
+	if err != nil {
+		msg = "The token auth settings could not be read, so whether this endpoint uses token auth is unknown; refusing the request"
+	}
+	log.Warn().Ctx(r.Context()).Err(err).Str("target_kind", target.Kind).Str("target_slug", target.Slug).Msg(msg)
 	respondWithError(w, http.StatusServiceUnavailable, TokenAuthUnavailableMessage, nil, false)
 	return true
 }

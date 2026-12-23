@@ -60,6 +60,7 @@ TABLE agent_policy_assignments
   column `created_at` datetime
   column `updated_at` datetime
   index CREATE INDEX `idx_agent_policy_assignments_agent_type` ON `agent_policy_assignments`(`agent_type`)
+  index CREATE INDEX `idx_agent_policy_assignments_pack_id` ON `agent_policy_assignments`(`pack_id`)
   index CREATE INDEX `idx_agent_policy_assignments_project_id` ON `agent_policy_assignments`(`project_id`)
   index CREATE UNIQUE INDEX idx_agent_policy_assignments_default ON agent_policy_assignments (agent_type) WHERE project_id IS NULL
   index CREATE UNIQUE INDEX idx_agent_policy_assignments_project ON agent_policy_assignments (agent_type, project_id) WHERE project_id IS NOT NULL
@@ -295,6 +296,8 @@ TABLE agent_types
   column `detection` text
   column `first_seen_at` datetime
   column `last_seen_at` datetime
+  column `last_seen_version` varchar(64) NOT NULL DEFAULT ""
+  column `request_count` integer NOT NULL DEFAULT 0
   column `created_at` datetime
   column `updated_at` datetime
   constraint PRIMARY KEY (`id`)
@@ -2482,6 +2485,19 @@ TABLE spend_rollup_hours
   constraint PRIMARY KEY (`scope_type`,`scope_id`,`hour`,`currency`)
   autoindex origin=pk unique=1 (scope_type, scope_id, hour, currency)
   index CREATE INDEX `idx_spend_rollup_hours_hour` ON `spend_rollup_hours`(`hour`)
+TABLE spiffe_trust_domains
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `created_at` datetime
+  column `updated_at` datetime
+  column `name` text NOT NULL
+  column `trust_domain` text NOT NULL
+  column `audiences` text
+  column `bundle_source` text NOT NULL DEFAULT "static"
+  column `static_bundle` text
+  column `bundle_endpoint_url` text
+  column `ca_bundle` text
+  column `enabled` numeric NOT NULL DEFAULT false
+  index CREATE UNIQUE INDEX `idx_spiffe_trust_domains_trust_domain` ON `spiffe_trust_domains`(`trust_domain`)
 TABLE studio_schema
   column `id` integer
   column `version` integer NOT NULL

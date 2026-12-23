@@ -128,6 +128,15 @@ func TestE2E_AgentCallsReachTheHub(t *testing.T) {
 	pulses.release(t) // sent again: nothing is stored twice
 
 	recs := hubRecords(t, s, app.ID, len(calls))
+	sessions := map[string]bool{}
+	for _, c := range calls {
+		sessions[c.want.session] = true
+	}
+	require.Eventually(t, func() bool {
+		var stored, linked int64
+		return s.db.Model(&models.WorkUnit{}).Where("app_id = ?", app.ID).Count(&stored).Error == nil && int(stored) == len(sessions) &&
+			s.db.Model(&models.WorkUnit{}).Where("app_id = ? AND parent_id IS NOT NULL", app.ID).Count(&linked).Error == nil && linked == 1
+	}, 10*time.Second, 20*time.Millisecond, "the sessions are written after the records")
 	units := map[string]models.WorkUnit{}
 	for i, c := range calls {
 		r := recs[i]

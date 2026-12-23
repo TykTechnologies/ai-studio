@@ -3,14 +3,18 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
+	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services"
 )
@@ -75,6 +79,52 @@ func TestSignInClients_Metadata(t *testing.T) {
 	withDeviceGrant(t, false)
 	w = performOAuthRequest(f.router, "GET", "/x/claude-code/.well-known/oauth-authorization-server", nil, nil)
 	assert.Equal(t, http.StatusPaymentRequired, w.Code, "Community Edition")
+}
+
+// A path under /x/ that nothing serves is a JSON 404, never the SPA: Claude
+// Code asks {gateway URL}/managed/settings at every start, runs without
+// managed settings on a 404, and refuses to run on a 200 it cannot read
+// (seen on 2.1.355).
+func TestSignInClients_UnknownPathIsNotTheSPA(t *testing.T) {
+	withDeviceGrant(t, true)
+	db := apitest.SetupTestDB(t)
+	require.NoError(t, models.EnsureSignInClients(db))
+	service := apitest.SetupTestService(db)
+	authConfig := apitest.SetupTestAuthConfig(db, service)
+	authService := apitest.SetupTestAuthService(db, service)
+	frontend := fstest.MapFS{
+		"index.html":     {Data: []byte("<html><head></head><body>SPA</body></html>")},
+		"static/x.js":    {Data: []byte("")},
+		"logos/logo.png": {Data: []byte("")},
+	}
+	r := NewAPI(service, true, authService, authConfig, nil, frontend, nil).router
+
+	for _, path := range []string{"/x/claude-code/managed/settings", "/x/claude-code/v1/models", "/x/claude-code", "/x/nope/anything", "/x"} {
+		w := apitest.PerformRequest(r, "GET", path, nil)
+		assert.Equal(t, http.StatusNotFound, w.Code, path)
+		assert.JSONEq(t, `{"error":"not_found"}`, w.Body.String(), path)
+	}
+	// The routes that exist are served, and other pages stay the SPA's.
+	w := apitest.PerformRequest(r, "GET", "/x/claude-code/.well-known/oauth-authorization-server", nil)
+	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	w = apitest.PerformRequest(r, "GET", "/xyz", nil)
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), "SPA")
+}
+
+// A failure is never a 404 under /x/: Claude Code would drop the policy it
+// has and run without one.
+func TestSignInClients_FailureIsNotNotFound(t *testing.T) {
+	withDeviceGrant(t, true)
+	f := newDeviceFixture(t)
+	const path = "/x/claude-code/.well-known/oauth-authorization-server"
+	require.NoError(t, f.db.Where("agent_type = ?", models.AgentTypeClaudeCode).Delete(&models.OAuthClient{}).Error)
+	w := performOAuthRequest(f.router, "GET", path, nil, nil)
+	assert.Equal(t, http.StatusForbidden, w.Code, "a removed client: %s", w.Body.String())
+
+	require.NoError(t, f.db.Migrator().DropTable(&models.OAuthClient{}))
+	w = performOAuthRequest(f.router, "GET", path, nil, nil)
+	assert.Equal(t, http.StatusInternalServerError, w.Code, "the client cannot be read: %s", w.Body.String())
 }
 
 // Claude Code sends no client_id and no scope: the path names the client,
@@ -827,4 +877,59 @@ func TestSignInClients_ApprovalUsesTheProjectsApp(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, code)
 		assert.Contains(t, body, models.ErrSignInAgentApp.Error())
 	})
+}
+
+// OpenCode asks for the metadata only where RFC 8414 puts it: after the
+// well-known path, followed by the issuer's path. Studio answers there with
+// and without its base path, and through the handler a host mounts.
+func TestSignInClients_MetadataAtTheRFC8414Path(t *testing.T) {
+	withDeviceGrant(t, true)
+	const wellKnown = "/.well-known/oauth-authorization-server"
+	frontend := fstest.MapFS{"index.html": {Data: []byte("<html><head></head><body>SPA</body></html>")}}
+	for _, base := range []string{"", "/ai-studio"} {
+		t.Run("base path "+base, func(t *testing.T) {
+			conf := config.Get("")
+			prev := conf.BasePath
+			conf.BasePath = base
+			t.Cleanup(func() { conf.BasePath = prev })
+			db := apitest.SetupTestDB(t)
+			require.NoError(t, models.EnsureSignInClients(db))
+			service := apitest.SetupTestService(db)
+			authConfig := apitest.SetupTestAuthConfig(db, service)
+			a := NewAPI(service, true, apitest.SetupTestAuthService(db, service), authConfig, nil, frontend, nil)
+			get := func(h http.Handler, path string) (int, OAuthServerMetadata, string) {
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+				var md OAuthServerMetadata
+				_ = json.Unmarshal(w.Body.Bytes(), &md)
+				return w.Code, md, w.Body.String()
+			}
+			status, want, body := get(a.Handler(), base+"/x/opencode"+wellKnown)
+			require.Equal(t, http.StatusOK, status, body)
+			require.True(t, strings.HasSuffix(want.Issuer, base+"/x/opencode"), want.Issuer)
+
+			for name, h := range map[string]http.Handler{"Studio": a.Handler(), "mounted by a host": a.OAuthMetadataHandler()} {
+				for _, path := range []string{wellKnown + base + "/x/", wellKnown + "/x/"} {
+					status, md, body := get(h, path+"opencode")
+					assert.Equal(t, http.StatusOK, status, "%s: %s: %s", name, path, body)
+					assert.Equal(t, want, md, "%s: %s", name, path)
+					status, _, body = get(h, path+"nope")
+					assert.Equal(t, http.StatusNotFound, status, "%s: %s", name, path)
+					assert.Contains(t, body, "Unknown agent type", "%s: %s", name, path)
+				}
+				status, md, body := get(h, wellKnown+base)
+				assert.Equal(t, http.StatusOK, status, "%s: %s", name, body)
+				assert.True(t, strings.HasSuffix(md.TokenEndpoint, base+"/oauth/token"), "Studio's own: %s", md.TokenEndpoint)
+			}
+
+			// As under /x/: a removed client is a 403, the Community Edition a 402.
+			require.NoError(t, db.Where("agent_type = ?", models.AgentTypeOpenCode).Delete(&models.OAuthClient{}).Error)
+			status, _, body = get(a.Handler(), wellKnown+base+"/x/opencode")
+			assert.Equal(t, http.StatusForbidden, status, body)
+			withDeviceGrant(t, false)
+			status, _, body = get(a.Handler(), wellKnown+base+"/x/codex")
+			assert.Equal(t, http.StatusPaymentRequired, status, body)
+			withDeviceGrant(t, true)
+		})
+	}
 }

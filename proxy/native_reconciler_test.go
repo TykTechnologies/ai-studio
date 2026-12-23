@@ -79,8 +79,8 @@ func TestNativeReconciler_AccountsUndownloadedBatchOnce(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, nativeAccountAccounted, out)
 
-	var recs []models.LLMChatRecord
-	require.Eventually(t, func() bool { recs = h.chatRecords(h.appA); return len(recs) == 2 }, 5*time.Second, 20*time.Millisecond)
+	recs := h.chatRecords(h.appA)
+	require.Len(t, recs, 2)
 	byModel := map[string]models.LLMChatRecord{}
 	for _, r := range recs {
 		byModel[r.Name] = r
@@ -534,11 +534,7 @@ func TestNativeReconciler_SettleStoreErrors(t *testing.T) {
 			assert.Equal(t, tc.want, out)
 			assert.Equal(t, tc.wantErr, err != nil, "err = %v", err)
 			assert.Equal(t, tc.state, h.ledgerRow(row.ID).AccountingState)
-			if tc.records > 0 {
-				require.Eventually(t, func() bool { return len(h.chatRecords(h.appA)) == tc.records }, 5*time.Second, 20*time.Millisecond)
-			} else {
-				assert.Empty(t, h.chatRecords(h.appA))
-			}
+			assert.Len(t, h.chatRecords(h.appA), tc.records)
 		})
 	}
 	assert.Equal(t, "failed", nativeAccountFailed.String())
@@ -564,8 +560,8 @@ func TestNativeReconciler_OversizedLineSkipped(t *testing.T) {
 	assert.Equal(t, nativeAccountAccounted, out, "settled on the first pass")
 	assert.Equal(t, models.NativeAccountingAccounted, h.ledgerRow(row.ID).AccountingState)
 
-	var recs []models.LLMChatRecord
-	require.Eventually(t, func() bool { recs = h.chatRecords(h.appA); return len(recs) == 1 }, 5*time.Second, 20*time.Millisecond)
+	recs := h.chatRecords(h.appA)
+	require.Len(t, recs, 1)
 	assert.Equal(t, 1500, recs[0].PromptTokens, "the lines around the oversized one are accounted")
 	assert.Equal(t, 300, recs[0].ResponseTokens)
 }

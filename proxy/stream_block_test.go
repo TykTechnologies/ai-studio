@@ -416,15 +416,16 @@ func TestStreamBlock_EndingFitsWhatTheClientHas(t *testing.T) {
 			assert.Contains(t, got, tc.want)
 		})
 	}
-	// Many open calls do not make reading them slow.
+	// Many open calls do not make reading them slow: for each part, only the
+	// last 101 are searched for the call it belongs to.
 	var many strings.Builder
-	for i := range 20000 {
+	for i := range 200 {
 		many.WriteString(gem(fmt.Sprintf(`{"functionCall":{"name":"run%d","willContinue":true}}`, i)))
 	}
-	began := time.Now()
-	assert.Len(t, streamDialect("google_ai").readSoFar("text/event-stream", []byte(many.String()), many.Len(), true).partial, 20000)
-	t.Log(time.Since(began))
-	assert.Less(t, time.Since(began), 20*time.Second)
+	for last, open := range map[int]int{199: 199, 99: 199, 98: 200} {
+		has := many.String() + gem(fmt.Sprintf(`{"functionCall":{"name":"run%d"}}`, last))
+		assert.Len(t, streamDialect("google_ai").readSoFar("text/event-stream", []byte(has), len(has), true).partial, open, "run%d ends", last)
+	}
 
 	// Thinking without its signature stays open, and the message is finished.
 	has := start + block("0", "thinking") + ant("content_block_delta", `,"index":0,"delta":{"type":"thinking_delta","thinking":"hm"}`)
@@ -433,6 +434,35 @@ func TestStreamBlock_EndingFitsWhatTheClientHas(t *testing.T) {
 	assert.NotContains(t, got, `"index":0`)
 	assert.Contains(t, got, `{"content_block":{"text":"","type":"text"},"index":1,`)
 	assert.Contains(t, got, `"type":"message_stop"`)
+}
+
+// A failure is one in any spelling, and an error event also without an object:
+// what no filter has read of it does not go out.
+func TestStreamFailure_AnySpelling(t *testing.T) {
+	t.Parallel()
+	const safe = `data: {"choices":[{"delta":{"content":"safe "}}]}` + "\n\n"
+	for name, c := range map[string]struct{ event, want string }{
+		"Error":         {`data: {"Error":{"Message":"broke","note":"UNREAD"},"note":"UNREAD"}`, `data: {"error":{"message":"broke"}}`},
+		"ERROR":         {`data: {"error":null,"ERROR":"broke","note":"UNREAD"}`, `data: {"error":"broke"}`},
+		"two spellings": {`data: {"Error":"second","ERROR":"first","note":"UNREAD"}`, `data: {"error":"first"}`},
+		"Type":          {`data: {"Type":"error","message":"broke","note":"UNREAD"}`, "event: error\n" + `data: {"message":"broke","type":"error"}`},
+		"named, list":   {"event: error\ndata: [\"UNREAD\"]", "event: error\n" + `data: {"type":"error"}`},
+		"named, text":   {"event: error\ndata: UNREAD", "event: error\n" + `data: {"type":"error"}`},
+		"only a word":   {`data: {"choices":[{"delta":{"content":"an Error"}}],"note":"kept"}`, `data: {"choices":[{"delta":{"content":"an Error"}}],"note":"kept"}`},
+		"says nothing":  {`data: {"Error":{},"note":"kept"}`, `data: {"Error":{},"note":"kept"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			filter := forbiddenResponseGuardrail()
+			filter.Config["fail_mode"] = "open"
+			h := newFailoverHarness(t, dribble("text/event-stream", safe+c.event+"\n\n"), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+				primary.Failover = models.LLMFailover{}
+				primary.Filters = []*models.Filter{filter}
+			})
+			_, got := h.post("/llm/stream/primary/v1/chat/completions", failoverStreamBody)
+			assert.Equal(t, safe+c.want+"\n\n", string(got))
+		})
+	}
 }
 
 // Some servers write an error member with nothing in it into every event: the

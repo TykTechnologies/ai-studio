@@ -33,6 +33,10 @@ type Profile struct {
 	// TokenText is the text of each streamed token. Its length times
 	// OutputTokens sets the response size.
 	TokenText string
+	// ToolCalls is how many tool calls follow the text of a streamed Anthropic
+	// answer. NoText leaves its text out if it has tool calls.
+	ToolCalls int
+	NoText    bool
 	// FailureRate is the probability (0-1) of answering 500 instead.
 	FailureRate float64
 	// Model is echoed when the request does not name one.
@@ -45,8 +49,8 @@ func DefaultProfile() Profile {
 }
 
 // ParseProfile applies "key=value,key=value" overrides onto base. Keys:
-// ttft, ttft_p99 (durations), tps (tokens/s), tokens, token_text,
-// failure_rate, model.
+// ttft, ttft_p99 (durations), tps (tokens/s), tokens, token_text, tool_calls,
+// no_text (bool), failure_rate, model.
 func ParseProfile(base Profile, spec string) (Profile, error) {
 	p := base
 	for _, part := range strings.Split(spec, ",") {
@@ -71,6 +75,10 @@ func ParseProfile(base Profile, spec string) (Profile, error) {
 			p.OutputTokens, err = strconv.Atoi(v)
 		case "token_text":
 			p.TokenText = v
+		case "tool_calls":
+			p.ToolCalls, err = strconv.Atoi(v)
+		case "no_text":
+			p.NoText, err = strconv.ParseBool(v)
 		case "failure_rate":
 			p.FailureRate, err = strconv.ParseFloat(v, 64)
 		case "model":

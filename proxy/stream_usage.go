@@ -138,9 +138,28 @@ func streamEnded(raw []byte, cut cutStream) bool {
 	if cut.upstreamStatus < 200 || cut.upstreamStatus >= 300 || !cut.dialect.marksItsEnd() {
 		return true
 	}
+	ended, _ := readStreamEnd(raw, cut)
+	return ended
+}
+
+// streamWhole reports that a stream the upstream broke off had arrived with
+// its end first. A dialect without an end event cannot tell. For a JSON array
+// the end is its closing bracket, which streamEnded does not look for.
+func streamWhole(raw []byte, cut cutStream) bool {
+	if !cut.dialect.marksItsEnd() {
+		return false
+	}
+	ended, closed := readStreamEnd(raw, cut)
+	return closed && (ended || cut.upstreamStatus < 200 || cut.upstreamStatus >= 300)
+}
+
+// readStreamEnd reads a stream as it arrived for its dialect's end event
+// (ended), and for the closing bracket of one framed as a JSON array (closed;
+// true for other wires).
+func readStreamEnd(raw []byte, cut cutStream) (ended, closed bool) {
 	stream, err := decompressResponseBody(raw, cut.contentEncoding)
 	if err != nil {
-		return false
+		return false, false
 	}
 	f := newEventFramer(cut.contentType)
 	events := f.feed(stream)
@@ -149,13 +168,14 @@ func streamEnded(raw []byte, cut cutStream) bool {
 	if ev := f.flush(); ev != nil {
 		events = append(events, *ev)
 	}
+	closed = f.wire != wireJSONArray || f.closed
 	// The end event is among the last: search from there.
 	for i := len(events) - 1; i >= 0; i-- {
 		if cut.dialect.ends(events[i]) {
-			return true
+			return true, closed
 		}
 	}
-	return false
+	return false, closed
 }
 
 // wholeEvents returns the whole events of a stream, as the vendor's parser

@@ -120,6 +120,18 @@ describe("MCPUpstreamIdentity", () => {
     expect(payload().tool_overrides).toEqual([{ tool_name: "get_order", name: "orders_get", description: "" }]);
   });
 
+  it("offers no actor token with the jwt-bearer grant", () => {
+    // Delegation was switched on before the grant changed.
+    const f = exchangeForm({ delegation: true, actor_source: "static", grant_type: "jwt-bearer" });
+    renderWithTheme(<Harness initial={f} connection={tyk517} />);
+    expect(screen.queryByTestId("delegation")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("actor-static-token")).not.toBeInTheDocument();
+    expect(screen.getByTestId("impersonation-only")).toHaveTextContent("needs the token exchange grant");
+    expect(payload().upstream_identity.token_exchange.grant_type).toBe("jwt-bearer");
+    expect(payload().upstream_identity.token_exchange.actor).toBeUndefined();
+    expect(upstreamIdentityProblem(f, tyk517)).toBeNull();
+  });
+
   it("shows nothing without OAuth 2.1 consumer authentication", () => {
     renderWithTheme(<Harness initial={{ ...exchangeForm(), consumer_auth: "auth_token" }} connection={tyk517} />);
     expect(screen.queryByTestId("token-exchange")).not.toBeInTheDocument();

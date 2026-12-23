@@ -1,0 +1,12 @@
+{
+  "agent_type": "codex",
+  "agent_slug": "codex",
+  "studio_url": "https://studio.example.com",
+  "sign_in_url": "https://studio.example.com/x/codex",
+  "project": "ACME",
+  "versions": {
+    "min": "0.173.0",
+    "max": "1.0.0"
+  },
+  "delivery": "machine"
+}

@@ -1,0 +1,6 @@
+[
+  {
+    "code": "requires",
+    "message": "OpenCode applies served settings once the user has run opencode auth login with Studio's address, and until they sign out there. It only gets changes while the token of that sign-in is valid."
+  }
+]

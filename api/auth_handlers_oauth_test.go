@@ -225,7 +225,7 @@ func setupTestAPIWithMocks(t *testing.T) (*API, *gin.Engine, *MockOAuthClientSer
 	router.GET("/auth/device_details", mockAuthSvc.AuthMiddleware(), apiInstance.handleDeviceDetails)
 	router.POST("/auth/device_decision", mockAuthSvc.AuthMiddleware(), apiInstance.handleDeviceDecision)
 	router.GET("/.well-known/oauth-authorization-server", apiInstance.handleOAuthMetadata)
-	signIn := router.Group(signInPrefix+"/:agentType", apiInstance.resolveSignInClient())
+	signIn := router.Group(models.SignInPathPrefix+"/:agentType", apiInstance.resolveSignInClient())
 	signIn.GET("/.well-known/oauth-authorization-server", apiInstance.handleSignInMetadata)
 	signIn.GET("/oauth/authorize", mockAuthSvc.AuthMiddleware(), apiInstance.handleOAuthAuthorize)
 	signIn.POST("/oauth/device_authorization", apiInstance.handleDeviceAuthorization)
@@ -234,6 +234,9 @@ func setupTestAPIWithMocks(t *testing.T) (*API, *gin.Engine, *MockOAuthClientSer
 
 	return apiInstance, router, mockOAuthClientSvc, mockAuthCodeSvc, mockAccessTokenSvc, mockPendingAuthReqSvc, mockAuthSvc
 }
+
+// testRemoteAddr is the client address of performOAuthRequest.
+const testRemoteAddr = "192.0.2.1"
 
 func performOAuthRequest(r http.Handler, method, path string, body interface{}, headers map[string]string) *httptest.ResponseRecorder {
 	var reqBodyBytes []byte
@@ -245,6 +248,7 @@ func performOAuthRequest(r http.Handler, method, path string, body interface{}, 
 		}
 	}
 	req, _ := http.NewRequest(method, path, bytes.NewBuffer(reqBodyBytes))
+	req.RemoteAddr = testRemoteAddr + ":1234"
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}

@@ -1,0 +1,27 @@
+[
+  {
+    "code": "not_lockable",
+    "field": "credential.mode",
+    "message": "The policy locks this, but the user can change it."
+  },
+  {
+    "code": "requires",
+    "field": "gateway.base_urls.anthropic",
+    "message": "The policy lists no models, so OpenCode asks the gateway for them at https://gw.example.com/a/v1/models. If the gateway has no list there, name the models in the policy."
+  },
+  {
+    "code": "not_lockable",
+    "field": "gateway.base_urls.anthropic",
+    "message": "The policy locks this, but the user can change it. If the policy locks the gateway, other providers are blocked. OpenCode's gateway setting can be overridden by user and project config, so limit the hosts that developer machines can reach."
+  },
+  {
+    "code": "requires",
+    "field": "gateway.base_urls.openai_responses",
+    "message": "The policy lists no models, so OpenCode asks the gateway for them at https://gw.example.com/llm/v1/models. If the gateway has no list there, name the models in the policy."
+  },
+  {
+    "code": "not_lockable",
+    "field": "gateway.base_urls.openai_responses",
+    "message": "The policy locks this, but the user can change it. If the policy locks the gateway, other providers are blocked. OpenCode's gateway setting can be overridden by user and project config, so limit the hosts that developer machines can reach."
+  }
+]

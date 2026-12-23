@@ -18,6 +18,10 @@ var agentSessionsNotRecordedTotal otelmetric.Int64Counter
 // Tokens of calls with a known agent type.
 var agentTokensTotal otelmetric.Int64Counter
 
+// Agent types seen in traffic that did not fit in the catalog.
+var agentTypesNotListedTotal otelmetric.Int64Counter
+var agentTypeCallsDroppedTotal otelmetric.Int64Counter
+
 func initAgentIdent(meter failSoftMeter) {
 	agentHeadersInvalidTotal, _ = meter.Int64Counter("aistudio_agent_headers_invalid_total",
 		otelmetric.WithDescription("Session headers of a recognised coding agent that were malformed and ignored, by agent type and header"),
@@ -27,6 +31,12 @@ func initAgentIdent(meter failSoftMeter) {
 	)
 	agentTokensTotal, _ = meter.Int64Counter("aistudio_agent_tokens_total",
 		otelmetric.WithDescription("Tokens consumed by calls with a known agent type, by agent type (other for one that is not built in), request class, vendor and token type"),
+	)
+	agentTypesNotListedTotal, _ = meter.Int64Counter("aistudio_agent_types_not_listed_total",
+		otelmetric.WithDescription("Unknown agent types seen in traffic that were not listed as discovered because the list is full"),
+	)
+	agentTypeCallsDroppedTotal, _ = meter.Int64Counter("aistudio_agent_type_calls_dropped_total",
+		otelmetric.WithDescription("Calls left out of the agent type catalog because too many different agent types were seen between two writes; their usage is recorded"),
 	)
 }
 
@@ -83,4 +93,22 @@ func RecordAgentTokens(ctx context.Context, agentType, requestClass, vendor, tok
 		attribute.String("vendor", vendor),
 		attribute.String("type", tokenType),
 	))
+}
+
+// RecordAgentTypesNotListed counts unknown agent types the full list of
+// discovered ones had no room for. Their names are in the log.
+func RecordAgentTypesNotListed(ctx context.Context, types int) {
+	if !initialized.Load() || types == 0 {
+		return
+	}
+	agentTypesNotListedTotal.Add(ctx, int64(types))
+}
+
+// RecordAgentTypeCallsDropped counts calls the agent type catalog does not
+// have, because there was no room to hold them until the next write.
+func RecordAgentTypeCallsDropped(ctx context.Context, calls int64) {
+	if !initialized.Load() || calls == 0 {
+		return
+	}
+	agentTypeCallsDroppedTotal.Add(ctx, calls)
 }

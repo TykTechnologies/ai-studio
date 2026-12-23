@@ -290,9 +290,28 @@ func (g generation) streamAnthropic(w http.ResponseWriter, r *http.Request) {
 		"delta": map[string]string{"type": "text_delta", "text": g.profile.TokenText},
 	})
 	blockStop := event("content_block_stop", map[string]any{"type": "content_block_stop", "index": 0})
+	stopReason, index := "end_turn", 1
+	if g.profile.ToolCalls > 0 {
+		stopReason = "tool_use"
+		if g.profile.NoText {
+			index = 0
+		}
+	}
+	var calls []byte
+	for i := range g.profile.ToolCalls {
+		calls = append(calls, event("content_block_start", map[string]any{
+			"type": "content_block_start", "index": index + i,
+			"content_block": map[string]any{"type": "tool_use", "id": fmt.Sprintf("toolu_%s_%d", id, i), "name": "tool_0", "input": map[string]any{}},
+		})...)
+		calls = append(calls, event("content_block_delta", map[string]any{
+			"type": "content_block_delta", "index": index + i,
+			"delta": map[string]string{"type": "input_json_delta", "partial_json": `{"command":"` + id + `"}`},
+		})...)
+		calls = append(calls, event("content_block_stop", map[string]any{"type": "content_block_stop", "index": index + i})...)
+	}
 	msgDelta := event("message_delta", map[string]any{
 		"type":  "message_delta",
-		"delta": map[string]any{"stop_reason": "end_turn", "stop_sequence": nil},
+		"delta": map[string]any{"stop_reason": stopReason, "stop_sequence": nil},
 		"usage": map[string]int{"output_tokens": g.profile.OutputTokens},
 	})
 	msgStop := event("message_stop", map[string]string{"type": "message_stop"})
@@ -303,6 +322,13 @@ func (g generation) streamAnthropic(w http.ResponseWriter, r *http.Request) {
 	}
 	var head []byte
 	head = append(head, start...)
+	if index == 0 {
+		if sw.write(append(head, calls...)) {
+			sw.write(msgDelta)
+			sw.write(msgStop)
+		}
+		return
+	}
 	head = append(head, blockStart...)
 	head = append(head, delta...)
 	if !sw.write(head) {
@@ -314,6 +340,9 @@ func (g generation) streamAnthropic(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	sw.write(blockStop)
+	if len(calls) > 0 {
+		sw.write(calls)
+	}
 	sw.write(msgDelta)
 	sw.write(msgStop)
 }

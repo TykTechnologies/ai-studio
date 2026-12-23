@@ -62,17 +62,38 @@ func skipOrFail(t testing.TB, format string, args ...any) {
 	t.Skipf(format, args...)
 }
 
+// MaxConns is the largest pool OpenPostgres gives a test. CI runs four
+// packages at a time on one server with Postgres's default of 100
+// connections (scripts/ci-postgres-tests.sh), and four pools of this size fit
+// with room to spare. A race of more calls than this queues for a connection.
+const MaxConns = 20
+
+// CloseAtEnd closes db's connections when the test ends. Every pool a test
+// opens on the shared server needs it: one left open keeps its connections
+// for the rest of the package's run, and the packages running beside it get
+// "too many clients already". Cleanups run last in, first out, so call it
+// right after opening the pool, before registering cleanups that use it.
+func CloseAtEnd(t testing.TB, db *gorm.DB) {
+	t.Helper()
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { sqlDB.Close() })
+}
+
 // OpenPostgres opens a fresh schema on DATABASE_URL, migrated with
 // models.InitModels, with maxConns open connections (at least 2: one would
-// serialise the work and hide what concurrency tests look for), all kept
-// when idle, and up to 10 of them opened before it returns (WarmPool).
+// serialise the work and hide what concurrency tests look for; at most
+// MaxConns), all kept when idle, and up to 10 of them opened before it
+// returns (WarmPool).
 func OpenPostgres(t testing.TB, maxConns int) *gorm.DB {
 	t.Helper()
+	require.LessOrEqual(t, maxConns, MaxConns, "a larger pool starves the packages tested beside this one (pgtest.MaxConns)")
 	base := DSN(t)
 	admin, err := gorm.Open(postgres.Open(base), quietConfig())
 	if err != nil {
 		skipOrFail(t, "Failed to connect to PostgreSQL: %v", err)
 	}
+	CloseAtEnd(t, admin)
 	schema := fmt.Sprintf("pgtest_%d", time.Now().UnixNano())
 	require.NoError(t, admin.Exec(`CREATE SCHEMA "`+schema+`"`).Error)
 
@@ -95,9 +116,6 @@ func OpenPostgres(t testing.TB, maxConns int) *gorm.DB {
 	t.Cleanup(func() {
 		sqlDB.Close()
 		admin.Exec(`DROP SCHEMA "` + schema + `" CASCADE`)
-		if a, err := admin.DB(); err == nil {
-			a.Close()
-		}
 	})
 	require.NoError(t, models.InitModels(db))
 	// Warm up to 10 connections (a Concurrently of 10 is the common case);
@@ -127,7 +145,7 @@ func OpenSQLite(t testing.TB) *gorm.DB {
 // "postgres"; the latter skips without DATABASE_URL).
 func ForEachEngine(t *testing.T, body func(t *testing.T, e Engine, db *gorm.DB)) {
 	t.Run(string(SQLite), func(t *testing.T) { body(t, SQLite, OpenSQLite(t)) })
-	t.Run(string(Postgres), func(t *testing.T) { body(t, Postgres, OpenPostgres(t, 40)) })
+	t.Run(string(Postgres), func(t *testing.T) { body(t, Postgres, OpenPostgres(t, MaxConns)) })
 }
 
 // WarmPool opens n connections of db's pool at once and returns them to it

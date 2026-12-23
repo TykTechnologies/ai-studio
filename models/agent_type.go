@@ -57,8 +57,16 @@ type CatalogAgentType struct {
 	// FirstSeenAt and LastSeenAt are nil until the type is seen in traffic.
 	FirstSeenAt *time.Time `json:"first_seen_at,omitempty"`
 	LastSeenAt  *time.Time `json:"last_seen_at,omitempty"`
-	CreatedAt   time.Time  `json:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at"`
+	// LastSeenVersion is the version the latest call gave, not the highest
+	// one seen; "" when no call gave a readable one. Clients report it
+	// themselves.
+	LastSeenVersion string `json:"last_seen_version" gorm:"type:varchar(64);not null;default:''"`
+	// RequestCount is about how many model calls were seen. It is written
+	// every few seconds, and what a Studio saw last can be lost when it ends,
+	// so it is approximate; usage reports read the chat records.
+	RequestCount int64     `json:"request_count" gorm:"not null;default:0"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 // TableName pins the table name.

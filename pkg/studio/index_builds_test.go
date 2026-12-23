@@ -184,6 +184,20 @@ func indexBuilders(t *testing.T, db *gorm.DB) []int {
 	return pids
 }
 
+// waitIndexBuildHeld waits until a build waits for the writer that
+// holdIndexBuild keeps open. The INVALID index is in the catalog by then.
+// Postgres lists the build from before that, so its being listed is not
+// enough.
+func waitIndexBuildHeld(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		var n int
+		db.Raw(`SELECT COUNT(*) FROM pg_stat_progress_create_index
+			WHERE relid = to_regclass('proxy_logs') AND phase = 'waiting for writers before build'`).Scan(&n)
+		return n > 0
+	}, 30*time.Second, 10*time.Millisecond, "the build waits for the open writer")
+}
+
 // Two replicas starting together on Postgres: the one holding the leader
 // lease builds the index; the other neither builds it nor drops the build
 // in progress.
@@ -210,7 +224,7 @@ func TestConcurrentIndexBuilds_TwoReplicasStartingTogether(t *testing.T) {
 
 	// The leader's build waits for the open writer; meanwhile nobody else
 	// builds, and the build is not dropped.
-	require.Eventually(t, func() bool { return len(indexBuilders(t, db)) > 0 }, 30*time.Second, 10*time.Millisecond)
+	waitIndexBuildHeld(t, db)
 	first := indexBuilders(t, db)
 	time.Sleep(500 * time.Millisecond)
 	assert.Equal(t, first, indexBuilders(t, db), "one build, still the same one")
@@ -286,7 +300,7 @@ func TestConcurrentIndexBuilds_LeaderDiesMidBuild(t *testing.T) {
 	}()
 
 	// A's build is under way (waiting for the open writer).
-	require.Eventually(t, func() bool { return len(indexBuilders(t, db)) > 0 }, 30*time.Second, 10*time.Millisecond)
+	waitIndexBuildHeld(t, db)
 	// A dies: its build is cancelled, its lease goes.
 	killA()
 	<-aDone

@@ -249,7 +249,7 @@ func TestTemplates_NoneRegisteredIsByteIdentical(t *testing.T) {
 			wantOut, wantCalls := run(nil)
 			for sname, src := range sources {
 				gotOut, gotCalls := run(src)
-				assert.Equal(t, wantOut, gotOut, "%s / %s / %s: output", action, rname, sname)
+				assert.Equal(t, withoutTimings(wantOut), withoutTimings(gotOut), "%s / %s / %s: output", action, rname, sname)
 				assert.True(t, reflect.DeepEqual(wantCalls, gotCalls), "%s / %s / %s: provider calls differ", action, rname, sname)
 			}
 		}
