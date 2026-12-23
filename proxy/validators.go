@@ -11,9 +11,10 @@ import (
 
 // PresentsKey reports whether r carries a credential anywhere a gateway
 // endpoint reads one from: the headers and query parameters of the validators
-// below, and those of tool and plugin endpoints.
+// below, and those of tool and plugin endpoints. A new validator's place is
+// added here (TestPresentsKey_EveryValidator).
 func PresentsKey(r *http.Request) bool {
-	for _, h := range []string{"Authorization", "X-Api-Key", "X-Goog-Api-Key"} {
+	for _, h := range []string{"Authorization", "X-Api-Key", "X-Goog-Api-Key", "Dummy-Authorization"} {
 		if r.Header.Get(h) != "" {
 			return true
 		}
