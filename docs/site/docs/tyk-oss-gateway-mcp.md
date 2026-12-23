@@ -184,6 +184,14 @@ Dashboard, with these differences:
   gateway secret reference as the value, for example
   `$secret_env.WEATHER_TOKEN` (read from the gateway's `TYK_SECRET_WEATHER_TOKEN`
   environment variable), over a literal token.
+- **OAuth 2.1** consumer authentication is not offered, and neither is the
+  token exchange that depends on it. Tyk needs an access policy to validate
+  the tokens, and AI Studio manages no policies on these connections.
+- [Advanced overrides](./tyk-mcp-integration.md#advanced-overrides) are
+  validated in the preview, by the node's dry run.
+- [Tool overrides](./tyk-mcp-integration.md#tool-names-and-descriptions) and
+  [aggregators](./tyk-mcp-integration.md#one-endpoint-for-an-app-s-servers)
+  need Tyk Gateway 5.17 on every node.
 
 ## MCP analytics
 
