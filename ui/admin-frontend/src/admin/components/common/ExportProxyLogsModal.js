@@ -23,6 +23,7 @@ const ExportProxyLogsModal = ({
   initialStartDate,
   initialEndDate,
   initialSearch = "",
+  agentFiltersActive = false, // the list is filtered by agent or session
 }) => {
   const { isEnterprise } = useEdition();
   const [startDate, setStartDate] = useState(initialStartDate || "");
@@ -211,6 +212,12 @@ const ExportProxyLogsModal = ({
                 : "Leave empty to export all logs within the date range"}
               sx={{ mb: 2 }}
             />
+
+            {agentFiltersActive && (
+              <Alert severity="warning" sx={{ mt: 2 }}>
+                The agent and session filters of the list don't apply to the export.
+              </Alert>
+            )}
 
             <Alert severity="info" sx={{ mt: 2 }}>
               Large exports may take several minutes to process. You will receive a notification with a download link when the export is complete. The download link will expire after 24 hours.

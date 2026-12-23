@@ -4,7 +4,9 @@ package cluster
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -30,7 +32,7 @@ import (
 )
 
 // svidValidator stands in for the Enterprise validator: the credential is
-// the SPIFFE ID of a JWT-SVID that checks out.
+// the SPIFFE ID of a JWT-SVID that checks out, or a certificate with it.
 type svidValidator struct{}
 
 func (svidValidator) Update(tokenauth.Config) {}
@@ -41,6 +43,14 @@ func (svidValidator) Validate(_ context.Context, credential string, _ []uint) (*
 		CredentialType: authidentity.CredentialSVIDJWT,
 		Actor:          &authidentity.Principal{Issuer: "spiffe://example.org", ID: id, Verification: authidentity.VerificationVerified},
 	}}, nil
+}
+
+func (v svidValidator) ValidateCertificate(ctx context.Context, chain []*x509.Certificate) (*tokenauth.Result, error) {
+	res, err := v.Validate(ctx, chain[0].URIs[0].String(), nil)
+	if err == nil {
+		res.Identity.CredentialType = authidentity.CredentialSVIDX509
+	}
+	return res, err
 }
 
 // spiffeEdge is an edge as cmd/microgateway wires it for tokens.
@@ -90,9 +100,31 @@ func startSPIFFEEdge(t *testing.T, addr string) *spiffeEdge {
 	return e
 }
 
-func (e *spiffeEdge) served(id string) bool {
-	_, err := e.auth.Authenticate(context.Background(), "Bearer "+id, services.EndpointTokenAuthSetting{})
-	return err == nil
+// authenticate returns what id is answered with a JWT-SVID (token) and with an
+// X.509-SVID (cert).
+func (e *spiffeEdge) authenticate(id string) (token, cert error) {
+	_, token = e.auth.Authenticate(context.Background(), "Bearer "+id, services.EndpointTokenAuthSetting{})
+	u, err := url.Parse(id)
+	if err != nil {
+		return token, err
+	}
+	_, cert = e.auth.AuthenticateCertificate(context.Background(), []*x509.Certificate{{URIs: []*url.URL{u}}}, services.EndpointTokenAuthSetting{})
+	return token, cert
+}
+
+func agentSuspended(err error) bool {
+	var refused *authidentity.Error
+	return errors.As(err, &refused) && refused.Code == authidentity.ErrAgentSuspended
+}
+
+func (e *spiffeEdge) servesBoth(id string) bool {
+	token, cert := e.authenticate(id)
+	return token == nil && cert == nil
+}
+
+func (e *spiffeEdge) servesNeither(id string) bool {
+	token, cert := e.authenticate(id)
+	return token != nil && cert != nil
 }
 
 // TAS-84 znqr.401: what ends a token client's access ends a workload's as
@@ -187,7 +219,7 @@ func TestE2E_SPIFFEAccessEndsWithoutAPush(t *testing.T) {
 		edge := startSPIFFEEdge(t, newForwarder(t, a.addr).addr())
 		waitOwner(t, a.db, "edge-1", "node-a")
 		for name, ag := range agents {
-			require.True(t, assertEventually401(func() bool { return edge.served(ag.binding.ClientID) }), "%s: before", name)
+			require.True(t, assertEventually401(func() bool { return edge.servesBoth(ag.binding.ClientID) }), "%s: before", name)
 		}
 		pushed := edge.last.Load().Version
 
@@ -201,17 +233,16 @@ func TestE2E_SPIFFEAccessEndsWithoutAPush(t *testing.T) {
 			t.Helper()
 			for name, ag := range agents {
 				if cases[name] == nil {
-					assert.True(t, edge.served(ag.binding.ClientID), "%s, %s", when, name)
+					assert.True(t, edge.servesBoth(ag.binding.ClientID), "%s, %s", when, name)
 					continue
 				}
-				assert.True(t, assertEventually401(func() bool { return !edge.served(ag.binding.ClientID) }), "%s, %s", when, name)
+				assert.True(t, assertEventually401(func() bool { return edge.servesNeither(ag.binding.ClientID) }), "%s, %s", when, name)
 				// An agent that is there and switched off gets the answer its
 				// token client gets, whichever way it was switched off (znqr.428).
 				if slices.Contains([]string{"switched off", "its credential switched off", "its owner disabled"}, name) {
 					assert.True(t, assertEventually401(func() bool {
-						_, err := edge.auth.Authenticate(context.Background(), "Bearer "+ag.binding.ClientID, services.EndpointTokenAuthSetting{})
-						var refused *authidentity.Error
-						return errors.As(err, &refused) && refused.Code == authidentity.ErrAgentSuspended
+						token, cert := edge.authenticate(ag.binding.ClientID)
+						return agentSuspended(token) && agentSuspended(cert)
 					}), "%s, %s: agent_suspended", when, name)
 				}
 			}

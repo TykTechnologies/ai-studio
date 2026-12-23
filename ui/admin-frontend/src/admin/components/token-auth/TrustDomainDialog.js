@@ -157,7 +157,7 @@ const TrustDomainDialog = ({ trustDomain, onClose, onSaved }) => {
                 {...params}
                 label="Audiences"
                 error={!!errors.audiences}
-                helperText={errors.audiences || "The JWT-SVID's aud must include one of these. Press Enter to add."}
+                helperText={errors.audiences || "A JWT-SVID's aud must include one of these; an X.509-SVID has none. Press Enter to add."}
               />
             )}
           />

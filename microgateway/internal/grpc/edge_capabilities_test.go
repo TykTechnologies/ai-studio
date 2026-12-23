@@ -6,6 +6,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/config"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
+	aiconfig "github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/stretchr/testify/assert"
 )
@@ -25,6 +26,9 @@ func TestEdgeCapabilities_PersonalKeysNeedFullCredentialSync(t *testing.T) {
 	// Only an Enterprise build enforces user and agent type budgets.
 	if services.IdentityBudgetsEnforced {
 		want = append(want, models.EdgeCapabilityIdentityBudgets)
+	}
+	if aiconfig.IsEnterprise() {
+		want = append(want, models.EdgeCapabilityContextLedger)
 	}
 	for _, mode := range []string{config.CredentialSyncOnDemand, ""} {
 		assert.Equal(t, want, caps(mode), "mode %q", mode)

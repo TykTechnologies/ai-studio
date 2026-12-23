@@ -21,7 +21,7 @@ import (
 const (
 	enforced = "enforced"
 	refused  = "refused" // the agent has rules of that kind, and none for this entry
-	warned   = "warned"  // the agent has no rules of that kind
+	warned   = "warned"  // the agent has no rules of that kind, or weaker ones
 )
 
 // Common entries of a policy, locked, in each agent.
@@ -50,7 +50,7 @@ func TestLockedEntries(t *testing.T) {
 		}},
 		{"permissions.ask", notCodex, []string{"read:**/.env", "write:**", "write:.github/workflows/**", "write:package.json", "mcp:github/create_*"}},
 		{"permissions.ask", outcome{enforced, warned, refused}, []string{"read:~/**", "mcp:*/*"}},
-		{"mcp.deny", notCodex, []string{`"deny":[{"name":"evil"}]`}},
+		{"mcp.deny", outcome{warned, warned, warned}, []string{`"deny":[{"name":"evil"}]`}},
 		// Every other server is blocked.
 		{"mcp.deny", all, []string{
 			`"allow":[],"deny":[{"url":"https://evil.example.com/*"}]`,

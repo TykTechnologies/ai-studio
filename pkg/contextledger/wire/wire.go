@@ -1,0 +1,208 @@
+// Package wire converts context ledger rows to and from the messages an edge
+// sends them in (proto.LedgerCallProto).
+package wire
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"strings"
+	"unicode/utf8"
+
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
+)
+
+// Call is a call as the hub stores it, with its blocks.
+type Call = models.LedgerCallRows
+
+// ToProto is the message for a call and its blocks. Names are cut to what their
+// columns take.
+func ToProto(c *models.LedgerCall, blocks []*models.LedgerBlock) *pb.LedgerCallProto {
+	p := &pb.LedgerCallProto{
+		CallId: c.CallID, CalledAt: timestamppb.New(c.CalledAt), RequestId: c.RequestID,
+		AppId: uint32(c.AppID), UserId: uint32(c.UserID), SessionId: c.SessionID, ThreadId: c.ThreadID, TurnId: c.TurnID,
+		LlmId: uint32(c.LLMID), Vendor: c.Vendor, Model: models.BoundTraceIdentity(c.Model), WireFormat: c.WireFormat,
+		FpVersion: uint32(c.FPVersion), KeyId: uint32(c.KeyID), TaxonomyVersionId: uint32(c.TaxonomyVersionID),
+		Delta: uint32(c.Delta), ParentCallId: c.ParentCallID, KeptBlocks: uint32(c.KeptBlocks), StaticCallId: c.StaticCallID,
+		StaticBlocks: uint32(c.StaticBlocks), MessageBlocks: uint32(c.MessageBlocks),
+		StaticSet: c.StaticSet, StaticDigest: c.StaticDigest, StaticDigestReceived: c.StaticDigestReceived,
+		ChainHash: c.ChainHash, ChainHashReceived: c.ChainHashReceived,
+		SettingsDigest: c.SettingsDigest, SettingsDigestReceived: c.SettingsDigestReceived,
+		PromptCacheKey: c.PromptCacheKey, PromptCacheKeyReceived: c.PromptCacheKeyReceived,
+		UncachedTokens: uint64(c.UncachedTokens), CacheReadTokens: uint64(c.CacheReadTokens), CacheWriteTokens: uint64(c.CacheWriteTokens),
+		CacheWrite_1HTokens: uint64(c.CacheWrite1hTokens), OutputTokens: uint64(c.OutputTokens),
+		Blocks: make([]*pb.LedgerBlockProto, len(blocks)),
+	}
+	if c.ReasoningTokens != nil {
+		n := uint64(*c.ReasoningTokens)
+		p.ReasoningTokens = &n
+	}
+	for _, m := range c.CacheMarkers {
+		p.CacheMarkers = append(p.CacheMarkers, &pb.CacheMarkerProto{Part: string(m.Part), Block: uint32(m.Block), TtlSeconds: uint32(m.TTLSeconds)})
+	}
+	for i, b := range blocks {
+		out := &pb.LedgerBlockProto{
+			Part: uint32(b.Part), Ordinal: uint32(b.Ordinal), Kind: uint32(b.Kind), Role: uint32(b.Role), Name: models.BoundTraceIdentity(b.Name),
+			Fingerprint: b.Fingerprint, ChainHash: b.ChainHash, ToolRef: b.ToolRef,
+			Bytes: uint32(b.Bytes), Tokens: uint32(b.Tokens), Apportioned: b.Apportioned,
+			CategoryId: uint32(b.CategoryID), Source: uint32(b.Source), Confidence: b.Confidence,
+		}
+		if b.ClassifierLLMID != nil {
+			id := uint32(*b.ClassifierLLMID)
+			out.ClassifierLlmId = &id
+		}
+		p.Blocks[i] = out
+	}
+	return p
+}
+
+// FromProto is the call an edge sent, or an error when the ledger's columns do
+// not take it or its parts do not fit together. The caller leaves such a call
+// out: a value that was cut or changed could make it part of another session.
+func FromProto(p *pb.LedgerCallProto, edgeID string) (*Call, error) {
+	if p == nil || p.CalledAt == nil || p.CalledAt.CheckValid() != nil {
+		return nil, errors.New("no time")
+	}
+	if len(p.Blocks) > contextledger.MaxBlocks || len(p.CacheMarkers) > contextledger.MaxCacheMarkers {
+		return nil, fmt.Errorf("%d blocks, %d cache markers", len(p.Blocks), len(p.CacheMarkers))
+	}
+	r := reader{}
+	c := models.LedgerCall{
+		CallID: r.hash("call_id", p.CallId), CalledAt: p.CalledAt.AsTime(),
+		RequestID: r.text("request_id", p.RequestId, 64), EdgeID: r.text("edge_id", edgeID, 255),
+		AppID: uint(p.AppId), UserID: uint(p.UserId),
+		SessionID: r.text("session_id", p.SessionId, 255), ThreadID: r.text("thread_id", p.ThreadId, 255), TurnID: r.text("turn_id", p.TurnId, 255),
+		LLMID: uint(p.LlmId), Vendor: r.text("vendor", p.Vendor, 64), Model: r.text("model", p.Model, 255),
+		WireFormat: r.text("wire_format", p.WireFormat, 32),
+		FPVersion:  int16(r.number("fp_version", p.FpVersion, 1, math.MaxInt16)), KeyID: int32(r.number("key_id", p.KeyId, 1, math.MaxInt32)),
+		TaxonomyVersionID: uint(p.TaxonomyVersionId),
+
+		Delta:        contextledger.Delta(r.number("delta", p.Delta, uint32(contextledger.DeltaFirst), uint32(contextledger.DeltaRewrite))),
+		ParentCallID: r.optional("parent_call_id", p.ParentCallId), KeptBlocks: r.count("kept_blocks", p.KeptBlocks),
+		StaticCallID: r.hash("static_call_id", p.StaticCallId),
+		StaticBlocks: r.count("static_blocks", p.StaticBlocks), MessageBlocks: r.count("message_blocks", p.MessageBlocks),
+
+		StaticSet: r.hash("static_set", p.StaticSet), StaticDigest: r.hash("static_digest", p.StaticDigest),
+		StaticDigestReceived: r.optional("static_digest_received", p.StaticDigestReceived),
+		ChainHash:            r.hash("chain_hash", p.ChainHash), ChainHashReceived: r.optional("chain_hash_received", p.ChainHashReceived),
+		SettingsDigest: r.hash("settings_digest", p.SettingsDigest), SettingsDigestReceived: r.optional("settings_digest_received", p.SettingsDigestReceived),
+		PromptCacheKey:         r.optional("prompt_cache_key", p.PromptCacheKey),
+		PromptCacheKeyReceived: r.optional("prompt_cache_key_received", p.PromptCacheKeyReceived),
+
+		UncachedTokens: r.tokens("uncached_tokens", p.UncachedTokens), CacheReadTokens: r.tokens("cache_read_tokens", p.CacheReadTokens),
+		CacheWriteTokens: r.tokens("cache_write_tokens", p.CacheWriteTokens), CacheWrite1hTokens: r.tokens("cache_write_1h_tokens", p.CacheWrite_1HTokens),
+		OutputTokens: r.tokens("output_tokens", p.OutputTokens),
+	}
+	if p.ReasoningTokens != nil {
+		n := r.tokens("reasoning_tokens", *p.ReasoningTokens)
+		c.ReasoningTokens = &n
+	}
+	switch {
+	case c.SessionID == "":
+		r.fail("session_id")
+	case (c.Delta == contextledger.DeltaFirst) != (c.ParentCallID == nil), c.ParentCallID == nil && c.KeptBlocks != 0, c.KeptBlocks > c.MessageBlocks:
+		r.fail("delta")
+	}
+	switch c.WireFormat {
+	case contextledger.FormatAnthropic, contextledger.FormatOpenAI, contextledger.FormatOpenAIResponses, contextledger.FormatGoogleAI:
+	default:
+		r.fail("wire_format")
+	}
+	for _, m := range p.CacheMarkers {
+		switch part := contextledger.MarkerPart(m.Part); part {
+		case contextledger.MarkerOnRequest, contextledger.MarkerInStatic, contextledger.MarkerInMessages:
+			c.CacheMarkers = append(c.CacheMarkers, contextledger.CacheMarker{Part: part, Block: r.count("cache_markers", m.Block), TTLSeconds: r.count("cache_markers", m.TtlSeconds)})
+		default:
+			r.fail("cache_markers")
+		}
+	}
+
+	type position struct {
+		part    contextledger.Part
+		ordinal int
+	}
+	seen := make(map[position]bool, len(p.Blocks))
+	blocks := make([]*models.LedgerBlock, len(p.Blocks))
+	for i, b := range p.Blocks {
+		out := &models.LedgerBlock{
+			CallID: c.CallID, CalledAt: c.CalledAt,
+			Part:    contextledger.Part(r.number("part", b.Part, uint32(contextledger.PartStatic), uint32(contextledger.PartOutput))),
+			Ordinal: r.count("ordinal", b.Ordinal),
+			Kind:    contextledger.Kind(r.number("kind", b.Kind, uint32(contextledger.KindToolDef), uint32(contextledger.KindOther))),
+			Role:    contextledger.Role(r.number("role", b.Role, uint32(contextledger.RoleNone), uint32(contextledger.RoleAssistant))),
+			Name:    r.text("name", b.Name, 255), Fingerprint: r.hash("fingerprint", b.Fingerprint),
+			ChainHash: r.optional("chain_hash", b.ChainHash), ToolRef: r.optional("tool_ref", b.ToolRef),
+			Bytes: r.count("bytes", b.Bytes), Tokens: r.count("tokens", b.Tokens), Apportioned: b.Apportioned,
+			CategoryID: contextledger.CategoryID(r.number("category_id", b.CategoryId, 1, math.MaxInt16)),
+			Source:     contextledger.Source(r.number("source", b.Source, uint32(contextledger.SourceRule), uint32(contextledger.SourceModel))),
+			Confidence: b.Confidence,
+		}
+		if b.ClassifierLlmId != nil {
+			id := uint(*b.ClassifierLlmId)
+			out.ClassifierLLMID = &id
+		}
+		at := position{out.Part, out.Ordinal}
+		if (out.Part == contextledger.PartInput) != (out.ChainHash != nil) || seen[at] {
+			r.fail("blocks")
+		}
+		seen[at] = true
+		blocks[i] = out
+	}
+	if r.bad != "" {
+		return nil, fmt.Errorf("invalid %s", r.bad)
+	}
+	return &Call{Call: &c, Blocks: blocks}, nil
+}
+
+// reader checks values against the ledger's columns and keeps the name of the
+// first that does not fit. The values themselves are the client's.
+type reader struct{ bad string }
+
+func (r *reader) fail(field string) {
+	if r.bad == "" {
+		r.bad = field
+	}
+}
+
+func (r *reader) hash(field string, v []byte) []byte {
+	if len(v) != len(contextledger.Hash{}) {
+		r.fail(field)
+	}
+	return v
+}
+
+func (r *reader) optional(field string, v []byte) []byte {
+	if v == nil {
+		return nil
+	}
+	return r.hash(field, v)
+}
+
+func (r *reader) text(field, v string, size int) string {
+	if len(v) > size || !utf8.ValidString(v) || strings.IndexByte(v, 0) >= 0 {
+		r.fail(field)
+	}
+	return v
+}
+
+func (r *reader) number(field string, v, low, high uint32) uint32 {
+	if v < low || v > high {
+		r.fail(field)
+	}
+	return v
+}
+
+func (r *reader) count(field string, v uint32) int {
+	return int(r.number(field, v, 0, math.MaxInt32))
+}
+
+func (r *reader) tokens(field string, v uint64) int64 {
+	if v > math.MaxInt64 {
+		r.fail(field)
+	}
+	return int64(v)
+}

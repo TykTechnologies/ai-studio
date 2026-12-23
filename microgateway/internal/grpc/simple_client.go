@@ -15,6 +15,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/config"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
+	aiconfig "github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/fipsinfo"
@@ -393,7 +394,8 @@ func (c *SimpleEdgeClient) registerWithControl() error {
 // identity_rate_limits_v1: it counts rate limits by signed-in user and by
 // agent type, and agent_identity_v1: it recognises coding agents and reports
 // their sessions. An Enterprise build also reports identity_budgets_v1: it
-// enforces budgets per signed-in user and per agent type.
+// enforces budgets per signed-in user and per agent type, and
+// context_ledger_v1: it sends the context ledger.
 func edgeCapabilities(cfg *config.Config) string {
 	caps := []string{models.EdgeCapabilityProjects, models.EdgeCapabilityIdentityRequirements, models.EdgeCapabilityIdentityRateLimits,
 		models.EdgeCapabilityAgentIdentity}
@@ -402,6 +404,9 @@ func edgeCapabilities(cfg *config.Config) string {
 	}
 	if cfg != nil && services.FullCredentialSyncConfigured(cfg.HubSpoke) {
 		caps = append(caps, models.EdgeCapabilityPersonalKeys)
+	}
+	if aiconfig.IsEnterprise() {
+		caps = append(caps, models.EdgeCapabilityContextLedger)
 	}
 	return strings.Join(caps, ",")
 }

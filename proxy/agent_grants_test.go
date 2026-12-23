@@ -105,6 +105,10 @@ func TestAgentGrants_FailsClosed(t *testing.T) {
 	code, body := f.serve(fast, "app-token", nil)
 	assert.Equal(t, http.StatusServiceUnavailable, code, body)
 
+	svc.apps[20] = nil // read without an error
+	code, body = f.serve(fast, "app-token", nil)
+	assert.Equal(t, http.StatusServiceUnavailable, code, body)
+
 	svc.apps[20] = agent
 	agent.IsActive = false
 	code, _ = f.serve(fast, "app-token", nil)

@@ -67,7 +67,7 @@ func (c *compiler) mcp() {
 			allowed[a.Name] = settings{"identity": settings{"url": settings{"match": "regex", "expression": ".*"}}}
 			if !setUp[a.Name] {
 				byName = append(byName, a.Name)
-				c.out.Partial(allowField, fmt.Sprintf("The server %s is allowed at any URL, but not as a local command: Codex allows a command only if the policy names it.", a.Name))
+				c.out.Warn(emit.WarnNotEnforced, allowField, fmt.Sprintf("The server %s is allowed at any URL, but not as a local command: Codex allows a command only if the policy names it.", a.Name))
 			}
 		}
 	}

@@ -1572,7 +1572,7 @@ func (s *ControlServer) SendAnalyticsPulse(ctx context.Context, req *pb.Analytic
 				UserID:                 uint(event.UserId),      // User ID synced from edge (via config sync)
 				ChatID:                 "",                      // Not applicable for proxy
 				Choices:                1,                       // Default
-				ToolCalls:              0,                       // Default for proxy
+				ToolCalls:              int(event.ToolCalls),
 				OnBehalfOf:             proxyLogs[i].OnBehalfOf,
 				ActingAgent:            proxyLogs[i].ActingAgent,
 				AnalyticsIdentity:      proxyLogs[i].AnalyticsIdentity,
@@ -1735,6 +1735,11 @@ func (s *ControlServer) SendAnalyticsPulse(ctx context.Context, req *pb.Analytic
 			Msg("Proxy summary from edge - processed")
 		processedRecords++
 	}
+
+	if records.ledgerCalls, err = s.ledgerCallsOf(ctx, req); err != nil {
+		return nil, err
+	}
+	processedRecords += uint64(len(records.ledgerCalls))
 
 	// Store what was built above. A batch this hub (any replica) has stored
 	// before is acknowledged without being stored again: the edge sent it

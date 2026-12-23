@@ -40,8 +40,8 @@ type Call struct {
 
 func (c *Call) size() int64 { return int64(len(c.Request) + len(c.Received) + c.ResponseBytes) }
 
-// Entry is a call with the rows of its blocks. Category, source and tokens of
-// the blocks are not set.
+// Entry is a call with the rows of its blocks, as the structural rules classify
+// them (contextledger.Rule). What those can't place is CategoryUnclassified.
 type Entry struct {
 	Call   models.LedgerCall
 	Blocks []Block
@@ -64,7 +64,8 @@ type Options struct {
 	// QueueBytes bounds the bodies waiting to be read (64 MiB) and BodyBytes
 	// those of one call (16 MiB).
 	QueueBytes, BodyBytes int64
-	// StateBytes bounds what is remembered of the sessions' last calls (64 MiB).
+	// StateBytes bounds what is remembered of the sessions' last calls (256 MiB).
+	// A session that does not fit writes all its blocks again with its next call.
 	StateBytes int64
 }
 
@@ -109,7 +110,7 @@ func New(sink Sink, opts Options) *Recorder {
 	}
 	def(&opts.QueueBytes, 64<<20)
 	def(&opts.BodyBytes, 16<<20)
-	def(&opts.StateBytes, 64<<20)
+	def(&opts.StateBytes, 256<<20)
 	r := &Recorder{opts: opts, sink: sink, seed: maphash.MakeSeed()}
 	for range opts.Workers {
 		s := &shard{queue: make(chan *Call, queuedCalls), state: newState(opts.StateBytes / int64(opts.Workers))}
@@ -224,6 +225,8 @@ func (r *Recorder) handle(s *shard, c *Call) {
 		metrics.RecordLedgerCall("not_covered")
 	case err != nil:
 		metrics.RecordLedgerCall("error")
+	case len(entry.Blocks) > contextledger.MaxBlocks:
+		metrics.RecordLedgerCall("too_large")
 	case !r.sink(entry):
 		metrics.RecordLedgerCall("sink_full")
 	default:
@@ -283,28 +286,47 @@ func build(cfg *config, c *Call, heads []*head) (*Entry, *head, error) {
 	// A call can get here after a later one of its thread: each is handed over by
 	// a goroutine of its own. The later one is not its parent.
 	heads = slices.DeleteFunc(slices.Clone(heads), func(h *head) bool { return h.calledAt.After(call.CalledAt) })
-	parent, kept := parentOf(heads, sent.chain)
-	call.Delta, call.StaticCallID = contextledger.DeltaFirst, call.CallID
-	if parent != nil {
+
+	// The rows of this call's kept blocks are those of others, so its tokens
+	// must add up with theirs.
+	input := call.UncachedTokens + call.CacheReadTokens + call.CacheWriteTokens
+	from := origin(call, heads, &sent)
+	if left := input - from.tokens(); left < 0 || left > 0 && from.whole(&sent) {
+		from = base{}
+	}
+	call.Delta, call.StaticCallID, call.KeptBlocks = contextledger.DeltaFirst, call.CallID, from.kept
+	if from.parent != nil {
 		call.Delta = contextledger.DeltaRewrite
-		if kept == len(parent.chain) {
+		if from.kept == len(from.parent.chain) {
 			call.Delta = contextledger.DeltaAppend
 		}
-		call.ParentCallID, call.KeptBlocks = raw(parent.callID), kept
-		for _, h := range heads {
-			if h.staticSet == sent.staticSet {
-				call.StaticCallID = raw(h.staticCallID)
-				break
+		call.ParentCallID = raw(from.parent.callID)
+	}
+	if from.static != nil {
+		call.StaticCallID = raw(from.static.staticCallID)
+	}
+
+	tools := map[string]string{} // names by the ids of their calls
+	for _, blocks := range [][]contextledger.Block{req.Messages, output} {
+		for _, b := range blocks {
+			if b.Kind == contextledger.KindToolCall && b.ToolID != "" {
+				tools[b.ToolID] = b.Name
 			}
 		}
 	}
-	newStatic := string(call.StaticCallID) == string(call.CallID)
-	newMeta := parent == nil || !slices.Equal(parent.meta, sent.meta)
-
 	row := func(part contextledger.Part, i int, b contextledger.Block, fp contextledger.Hash) *models.LedgerBlock {
+		tool := b.Name
+		if tool == "" {
+			tool = tools[b.ToolID]
+		}
+		category, ok := contextledger.Rule(part, b, tool)
+		if !ok {
+			category = contextledger.CategoryUnclassified
+		}
 		e.Blocks = append(e.Blocks, Block{Content: b, LedgerBlock: models.LedgerBlock{
 			CallID: call.CallID, CalledAt: call.CalledAt, Part: part, Ordinal: i,
 			Kind: b.Kind, Role: b.Role, Name: b.Name, Fingerprint: raw(fp), Bytes: len(b.Body),
+			CategoryID: category, Source: contextledger.SourceRule,
 		}})
 		out := &e.Blocks[len(e.Blocks)-1].LedgerBlock
 		if b.ToolID != "" {
@@ -314,20 +336,41 @@ func build(cfg *config, c *Call, heads []*head) (*Entry, *head, error) {
 		return out
 	}
 	for i, b := range req.Static {
-		if isMeta := b.Kind == contextledger.KindClientMeta; isMeta && newMeta || !isMeta && newStatic {
+		if isMeta := b.Kind == contextledger.KindClientMeta; isMeta && !from.meta || !isMeta && from.static == nil {
 			row(contextledger.PartStatic, i, b, sent.static[i])
 		}
 	}
-	for i := kept; i < len(req.Messages); i++ {
+	statics := len(e.Blocks)
+	for i := from.kept; i < len(req.Messages); i++ {
 		row(contextledger.PartInput, i, req.Messages[i], sent.messages[i]).ChainHash = raw(sent.chain[i])
 	}
-	for i, b := range output {
-		row(contextledger.PartOutput, i, b, key.Fingerprint(b))
-	}
-	return e, &head{
-		callID: id, calledAt: call.CalledAt, chain: sent.chain, meta: sent.meta,
+
+	next := &head{
+		callID: id, calledAt: call.CalledAt, chain: sent.chain, meta: sent.meta, settings: sent.settings,
 		staticSet: sent.staticSet, staticCallID: uuid.UUID(call.StaticCallID),
-	}, nil
+		vendor: call.Vendor, model: call.Model,
+		messageTokens: make([]int64, 0, len(req.Messages)),
+	}
+	if from.static != nil {
+		next.staticTokens = from.static.staticTokens
+	}
+	if from.parent != nil {
+		next.messageTokens = append(next.messageTokens, from.parent.messageTokens[:from.kept]...)
+		if from.meta {
+			next.metaTokens = from.parent.metaTokens
+		}
+	}
+	if err := inputTokens(e, next, from, req.Messages, statics, sent.messages[from.kept:], input-from.tokens()); err != nil {
+		return nil, nil, err
+	}
+	output, shares := outputShares(c.Row.WireFormat, output, call.OutputTokens, call.ReasoningTokens)
+	for i, b := range output {
+		fp := key.Fingerprint(b)
+		out := row(contextledger.PartOutput, i, b, fp)
+		out.Tokens, out.Apportioned = int(shares[i].tokens), shares[i].apportioned
+		next.output = append(next.output, outputBlock{fp, shares[i], b.Kind == contextledger.KindReasoning || b.Body == ""})
+	}
+	return e, next, nil
 }
 
 // digests are the hashes of a request.

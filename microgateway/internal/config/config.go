@@ -127,6 +127,11 @@ type ServerConfig struct {
 	TLSEnabled      bool          `env:"TLS_ENABLED" envDefault:"false"`
 	TLSCertPath     string        `env:"TLS_CERT_PATH"`
 	TLSKeyPath      string        `env:"TLS_KEY_PATH"`
+	// SPIFFEX509Enabled has the TLS listener ask for a client certificate and
+	// accept a workload's X.509-SVID on endpoints with token authentication on
+	// (Enterprise, TAS-84 znqr.65). Clients without one are served as before.
+	SPIFFEX509Enabled bool `env:"SPIFFE_X509_ENABLED" envDefault:"false"`
+
 	ReadTimeout     time.Duration `env:"READ_TIMEOUT" envDefault:"300s"`
 	WriteTimeout    time.Duration `env:"WRITE_TIMEOUT" envDefault:"300s"`
 	IdleTimeout     time.Duration `env:"IDLE_TIMEOUT" envDefault:"120s"`
@@ -548,6 +553,14 @@ func (c *Config) Validate() error {
 	if c.Server.TLSEnabled {
 		if c.Server.TLSCertPath == "" || c.Server.TLSKeyPath == "" {
 			return fmt.Errorf("TLS enabled but cert/key paths not provided")
+		}
+	}
+	if c.Server.SPIFFEX509Enabled {
+		if !c.IsEdge() {
+			return fmt.Errorf("SPIFFE_X509_ENABLED=true needs a Microgateway managed by AI Studio (GATEWAY_MODE=edge): the SPIFFE trust domains and agents come from the control plane")
+		}
+		if !c.Server.TLSEnabled {
+			return fmt.Errorf("SPIFFE_X509_ENABLED=true needs TLS_ENABLED=true: the client certificate comes with the TLS handshake")
 		}
 	}
 

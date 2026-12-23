@@ -1318,7 +1318,7 @@ func proxyLogSearch(query *gorm.DB, search string) *gorm.DB {
 
 // GetProxyLogsForAppID returns paginated proxy logs for a specific app
 // Optional search parameter: a request id, or text in request_body or response_body
-func GetProxyLogsForAppID(db *gorm.DB, startDate, endDate time.Time, appID uint, page, pageSize int, search string) ([]models.ProxyLog, int64, error) {
+func GetProxyLogsForAppID(db *gorm.DB, startDate, endDate time.Time, appID uint, page, pageSize int, search string, filters ...ProxyLogFilter) ([]models.ProxyLog, int64, error) {
 	var proxyLogs []models.ProxyLog
 	var totalCount int64
 
@@ -1330,9 +1330,13 @@ func GetProxyLogsForAppID(db *gorm.DB, startDate, endDate time.Time, appID uint,
 	if search != "" {
 		query = proxyLogSearch(query, search)
 	}
+	query, err := filterProxyLogs(query, filters)
+	if err != nil {
+		return nil, 0, err
+	}
 
 	// Count total records
-	err := query.Count(&totalCount).Error
+	err = query.Count(&totalCount).Error
 	if err != nil {
 		return nil, 0, err
 	}
@@ -1416,19 +1420,22 @@ func GetProxyLogsForLLM(db *gorm.DB, startDate, endDate time.Time, llmID uint, p
 // the same list without the latency, for callers that page through the
 // logs (log export). An unknown sort is an error.
 // Optional search parameter: a request id, or text in request_body or response_body
-func GetProxyLogsWithLatencyForLLM(db *gorm.DB, startDate, endDate time.Time, llmID uint, page, pageSize int, search, sort string) ([]ProxyLogLatency, int64, error) {
+func GetProxyLogsWithLatencyForLLM(db *gorm.DB, startDate, endDate time.Time, llmID uint, page, pageSize int, search, sort string, filters ...ProxyLogFilter) ([]ProxyLogLatency, int64, error) {
 	if !ValidProxyLogSort(sort) {
 		return nil, 0, fmt.Errorf("unknown proxy log sort %q", sort)
 	}
+	q, err := filterProxyLogs(proxyLogsForLLM(db, startDate, endDate, llmID, search), filters)
+	if err != nil {
+		return nil, 0, err
+	}
+	q = q.Session(&gorm.Session{})
 	var totalCount int64
-	if err := proxyLogsForLLM(db, startDate, endDate, llmID, search).Count(&totalCount).Error; err != nil {
+	if err := q.Count(&totalCount).Error; err != nil {
 		return nil, 0, err
 	}
 
 	offset := (page - 1) * pageSize
-	q := proxyLogsForLLM(db, startDate, endDate, llmID, search)
 	var proxyLogs []ProxyLogLatency
-	var err error
 	if sort == ProxyLogSortLatency {
 		proxyLogs, err = proxyLogsSlowestPage(db, q, llmID, offset, pageSize)
 	} else {

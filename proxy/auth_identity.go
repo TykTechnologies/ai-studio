@@ -110,15 +110,25 @@ func pluginIdentity(appID uint, result AuthResult, credential bool) *AuthIdentit
 	return id
 }
 
-// PluginIdentity is pluginIdentity's context for the Microgateway's plugin
-// endpoints, which auth plugins authenticate too, always with a credential.
-func PluginIdentity(result AuthResult) *authidentity.IdentityContext {
-	return &pluginIdentity(result.AppID, result, true).IdentityContext
+// AppKeyIdentity, PluginIdentity and TokenIdentity are the identities of the
+// Microgateway's plugin endpoints, which authenticate requests themselves: the
+// same as on the other routes. An auth plugin is always given a credential
+// there.
+func AppKeyIdentity(app *models.App, cred *models.Credential) *AuthIdentity {
+	return appKeyIdentity(app, cred)
+}
+
+func PluginIdentity(result AuthResult) *AuthIdentity {
+	return pluginIdentity(result.AppID, result, true)
+}
+
+func TokenIdentity(res TokenAuthResult) *AuthIdentity {
+	return tokenIdentity(res.AppID, res, TokenAuthClaims(res))
 }
 
 // tokenIdentity is the identity of a request native token auth accepted:
 // the context the issuer's adapter built from the validated token (contract
-// rules R2, R4), as a JWT credential (or a JWT-SVID, R10) of the App the
+// rules R2, R4), as a JWT credential (or an SVID, R10) of the App the
 // client or SPIFFE ID is bound to.
 //
 // Fallback, until the enterprise pin carries the adapters
@@ -148,8 +158,8 @@ func tokenIdentity(appID uint, res TokenAuthResult, claims map[string]string) *A
 		}
 	}
 	id.AppID = appID
-	// A JWT-SVID stays one: its actor is attested (R10).
-	if id.CredentialType != authidentity.CredentialSVIDJWT {
+	// An SVID stays one: its actor is attested (R10).
+	if !id.CredentialType.SVID() {
 		id.CredentialType = authidentity.CredentialJWT
 	}
 	return id

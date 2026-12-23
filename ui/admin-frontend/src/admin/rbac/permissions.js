@@ -22,6 +22,10 @@ export const P = Object.freeze({
   // Analytics
   ANALYTICS_READ: p('analytics', 'read'),
   PROXY_LOGS_READ: p('proxy-logs', 'read'),
+  // The coding-agent catalog (TAS-83), in both editions.
+  AGENT_TYPES_READ: p('agent-types', 'read'),
+  AGENT_TYPES_WRITE: p('agent-types', 'write'),
+  AGENT_TYPES_DELETE: p('agent-types', 'delete'),
   // Spend anomalies (TAS-64): read lists and settings, write acts on them.
   SPEND_ANOMALIES_READ: p('spend-anomalies', 'read'),
   SPEND_ANOMALIES_WRITE: p('spend-anomalies', 'write'),
@@ -123,8 +127,6 @@ export const P = Object.freeze({
   METADATA_WRITE: p('metadata', 'write'),
   METADATA_DELETE: p('metadata', 'delete'),
   METADATA_PUBLISH: p('metadata', 'publish'),
-  AGENT_TYPES_READ: p('agent-types', 'read'),
-  AGENT_TYPES_WRITE: p('agent-types', 'write'),
   EXPORTS_READ: p('exports', 'read'),
   EXPORTS_WRITE: p('exports', 'write'),
   WEBHOOKS_READ: p('webhooks', 'read'),

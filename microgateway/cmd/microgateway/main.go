@@ -22,7 +22,9 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/providers"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/server"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
+	aiconfig "github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/logger"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/capture"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/filterscript"
 	"github.com/TykTechnologies/midsommar/v2/pkg/fipsinfo"
@@ -499,6 +501,13 @@ func main() {
 		captureTarget = serviceContainer.PluginManager
 	}
 	startAgentTracing(cfg, captureTarget, licensingService.IsValid)
+
+	// The context ledger (Enterprise) records once the hub has sent its key.
+	if pm := serviceContainer.PluginManager; cfg.IsEdge() && aiconfig.IsEnterprise() && pm != nil && pm.HasAnalyticsPulse() {
+		ledger := capture.New(pm.BufferLedgerEntry, capture.Options{})
+		pm.EnableContextLedger(ledger.On)
+		services.StartContextLedger(ledger)
+	}
 
 	// Now that server is created, set the gateway reloader on edge reload handler
 	// This enables proper LLM cache refresh after configuration sync

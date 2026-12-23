@@ -582,6 +582,11 @@ type AppTokenBinding struct {
 	// the client metadata URL of a cimd, the SPIFFE ID of a spiffe.
 	ClientID string `json:"client_id" gorm:"size:255;not null;uniqueIndex:idx_app_token_bindings_kind_value,priority:4"`
 
+	// A pending spiffe binding is approved only by
+	// services.ApproveSPIFFEBindings, which needs an administrator: never
+	// set it approved elsewhere. (Apart from the field's comment, which is
+	// API documentation.)
+
 	// ApprovalStatus is approved, pending (an auto-provisioned App
 	// waiting for an approver) or rejected (an auto-provisioned agent
 	// member an approver refused: its App is revoked and the binding kept,

@@ -65,8 +65,8 @@ func TestManagedSettingsService(t *testing.T) {
 	assert.Len(t, s.compiled, 1, "the cache is bounded")
 }
 
-// A rule that Claude Code cannot follow is left out, and the log says so
-// once per version.
+// A rule that the agent cannot follow is left out, and the log says so once
+// per version.
 func TestManagedSettingsWarnings(t *testing.T) {
 	var log bytes.Buffer
 	before := slog.Default()
@@ -81,23 +81,45 @@ func TestManagedSettingsWarnings(t *testing.T) {
 	require.NoError(t, err)
 	_, err = packs.Publish("eng", []byte(`{"schema_version":1,"permissions":{"deny":["shell:word:x","shell:rm *"]}}`), 1)
 	require.NoError(t, err)
-	_, err = packs.Assign(models.AgentTypeClaudeCode, nil, "eng")
-	require.NoError(t, err)
+	for _, agentType := range []string{models.AgentTypeClaudeCode, models.AgentTypeCodex} {
+		_, err = packs.Assign(agentType, nil, "eng")
+		require.NoError(t, err)
+	}
 	for range 3 {
+		_, err := s.ForCodex(nil, studio, "https://studio.example.com/x/codex")
+		require.NoError(t, err)
 		got, err := s.ForClaudeCode(nil, studio, signIn)
 		require.NoError(t, err)
 		assert.Contains(t, string(got.Settings), "rm *")
 		assert.NotContains(t, string(got.Settings), "word:x")
 	}
-	var lines []string
-	for line := range strings.Lines(log.String()) {
-		if strings.Contains(line, "word:x") {
-			lines = append(lines, line)
+	// What each agent makes of the first rule.
+	for agentType, message := range map[string]string{
+		models.AgentTypeClaudeCode: "word:x: left out", models.AgentTypeCodex: "word:x also applies",
+	} {
+		var lines []string
+		for line := range strings.Lines(log.String()) {
+			if strings.Contains(line, message) {
+				lines = append(lines, line)
+			}
+		}
+		require.Len(t, lines, 1, log.String())
+		for _, want := range []string{"level=WARN", "agent_type=" + agentType, "pack_id=eng", "pack_version=1", "code=partial", "field=permissions.deny"} {
+			assert.Contains(t, lines[0], want)
 		}
 	}
-	require.Len(t, lines, 1, log.String())
-	for _, want := range []string{"level=WARN", "pack_id=eng", "pack_version=1", "code=partial", "field=permissions.deny"} {
-		assert.Contains(t, lines[0], want)
+	assert.NotContains(t, log.String(), "keyring", "true of every policy for Codex")
+
+	// What a policy needs is logged for both.
+	log.Reset()
+	_, err = packs.Publish("eng", []byte(`{"schema_version":1,"telemetry":{"enabled":true,"endpoint":"http://otel.example.com"}}`), 1)
+	require.NoError(t, err)
+	_, err = s.ForCodex(nil, studio, "https://studio.example.com/x/codex")
+	require.NoError(t, err)
+	_, err = s.ForClaudeCode(nil, studio, signIn)
+	require.NoError(t, err)
+	for _, agentType := range []string{models.AgentTypeClaudeCode, models.AgentTypeCodex} {
+		assert.Regexp(t, `agent_type=`+agentType+` .*code=requires .*without encryption`, log.String())
 	}
 }
 
@@ -125,19 +147,19 @@ func TestUnservablePolicyIsNotPutInForce(t *testing.T) {
 	}
 
 	// Without the edition's check of locks, for both editions.
-	require.NoError(t, makeCurrent(db, bad), "assigned nowhere")
+	require.NoError(t, makeCurrent(db, bad, nil), "assigned nowhere")
 	for name, a := range map[string]*models.AgentPolicyAssignment{
 		"Studio-wide": {AgentType: models.AgentTypeClaudeCode}, "in a project": {AgentType: models.AgentTypeClaudeCode, ProjectID: &project.ID},
 		"a project, for every agent type": {ProjectID: &project.ID},
 	} {
 		a.PackID, a.PackVersion = "eng", "1"
 		require.NoError(t, db.Create(a).Error)
-		refused(makeCurrent(db, bad), name)
+		refused(makeCurrent(db, bad, nil), name)
 		require.NoError(t, db.Delete(a).Error)
 	}
 	other := &models.AgentPolicyAssignment{AgentType: models.AgentTypeOpenCode, PackID: "eng", PackVersion: "1"}
 	require.NoError(t, db.Create(other).Error)
-	require.NoError(t, makeCurrent(db, bad), "another agent type")
+	require.NoError(t, makeCurrent(db, bad, []string{models.AgentTypeOpenCode}), "another agent type")
 	require.NoError(t, db.Delete(other).Error)
 
 	// The error says which assignments are in the way.
@@ -157,6 +179,17 @@ func TestUnservablePolicyIsNotPutInForce(t *testing.T) {
 		assert.Contains(t, err.Error(), tc.where)
 		assert.Equal(t, tc.whole, strings.Contains(err.Error(), "assign the pack per agent type"), tc.where)
 	}
+	// Codex needs a gateway it can speak to, also in a project's own pack.
+	noCodex := &models.PolicyPackVersion{PackID: "eng", Version: "3", Checksum: "c",
+		Content: `{"schema_version":1,"gateway":{"enforcement":"lock","base_urls":{"anthropic":"https://gw/x"}}}`}
+	assert.ErrorContains(t, checkServable(noCodex, []models.AgentPolicyAssignment{{AgentType: models.AgentTypeCodex}}), "codex (Studio-wide): ")
+	assert.ErrorContains(t, checkServable(noCodex, []models.AgentPolicyAssignment{{ProjectID: id(4)}}), "codex (all of project 4): ")
+	assert.NoError(t, checkServable(noCodex, []models.AgentPolicyAssignment{{AgentType: claude}}))
+	neither := *noCodex
+	neither.Content = `{"schema_version":1,"gateway":{"enforcement":"lock","base_urls":{"anthropic":"https://gw/x"}},"models":{"allow":["best"],"enforcement":"lock"}}`
+	err = checkServable(&neither, []models.AgentPolicyAssignment{{AgentType: claude}, {ProjectID: id(4)}})
+	assert.ErrorContains(t, err, "claude_code (Studio-wide, all of project 4): ")
+	assert.ErrorContains(t, err, "codex (all of project 4): ", "every agent type that fails")
 
 	if !config.IsEnterprise() {
 		return // where locks are refused first
