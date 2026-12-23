@@ -152,6 +152,8 @@ func (p *Proxy) recordAsyncUsage(row *models.NativeResource, llm *models.LLM, ap
 		rec.OnBehalfOf, rec.ActingAgent = row.OnBehalfOf, row.ActingAgent
 		if row.Identity != nil {
 			rec.AnalyticsIdentity = *row.Identity
+			// A Microgateway sends the context to the hub, not the fields.
+			rec.Identity = row.Identity.Context(row.OnBehalfOf, row.ActingAgent, app.ID)
 		}
 		// Charged to the creating request's project, not to whatever the
 		// App is pinned to now (the analytics writer adds its budget code).
@@ -177,7 +179,7 @@ func (p *Proxy) recordAsyncUsage(row *models.NativeResource, llm *models.LLM, ap
 			ProjectID:    copyUintPtr(row.ProjectID),
 			RequestID:    settleID,
 		}
-		l.AnalyticsIdentity = rec.AnalyticsIdentity
+		l.AnalyticsIdentity, l.Identity = rec.AnalyticsIdentity, rec.Identity
 		rec.RequestID = settleID
 		l.MarkBlock() // before the body is dropped
 		if llm.DontLogBodies {
