@@ -135,7 +135,7 @@ func FromProto(p *pb.LedgerCallProto, edgeID string) (*Call, error) {
 			Kind:    contextledger.Kind(r.number("kind", b.Kind, uint32(contextledger.KindToolDef), uint32(contextledger.KindOther))),
 			Role:    contextledger.Role(r.number("role", b.Role, uint32(contextledger.RoleNone), uint32(contextledger.RoleAssistant))),
 			Name:    r.text("name", b.Name, 255), Fingerprint: r.hash("fingerprint", b.Fingerprint),
-			ChainHash: r.optional("chain_hash", b.ChainHash), ToolRef: r.optional("tool_ref", b.ToolRef),
+			ChainHash: r.optional("chain_hash", b.ChainHash), ToolRef: r.toolRef(b.ToolRef),
 			Bytes: r.count("bytes", b.Bytes), Tokens: r.count("tokens", b.Tokens), Apportioned: b.Apportioned,
 			CategoryID: contextledger.CategoryID(r.number("category_id", b.CategoryId, 1, math.MaxInt16)),
 			Source:     contextledger.Source(r.number("source", b.Source, uint32(contextledger.SourceRule), uint32(contextledger.SourceModel))),
@@ -180,6 +180,13 @@ func (r *reader) optional(field string, v []byte) []byte {
 		return nil
 	}
 	return r.hash(field, v)
+}
+
+func (r *reader) toolRef(v []byte) []byte {
+	if v != nil && len(v) != contextledger.ToolRefSize {
+		r.fail("tool_ref")
+	}
+	return v
 }
 
 func (r *reader) text(field, v string, size int) string {
