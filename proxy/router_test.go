@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
@@ -89,6 +90,7 @@ func (f *fakeResolver) Models(ref RouterRef) []string {
 type routerHarness struct {
 	t                *testing.T
 	db               *gorm.DB
+	recorder         analytics.AnalyticsHandler
 	proxy            *Proxy
 	port             int
 	apiKey           string
@@ -120,7 +122,7 @@ func newRouterHarness(t *testing.T, o routerHarnessOpts) *routerHarness {
 	t.Helper()
 	db, recorder := setupParallelTest(t)
 
-	h := &routerHarness{t: t, db: db}
+	h := &routerHarness{t: t, db: db, recorder: recorder}
 	h.fastV = newFakeVendor(t, serveOpenAIText("fast answer"))
 	h.bigV = newFakeVendor(t, serveOpenAIText("big answer"))
 	h.spareV = newFakeVendor(t, serveOpenAIText("spare answer"))
