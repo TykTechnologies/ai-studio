@@ -13,6 +13,8 @@ weight: 31
 
 MCP clients such as Claude Code, Cursor, VS Code and MCP Inspector can connect to a tool's MCP endpoint (`/tools/{slug}/mcp`, see [Tools](./tools.md#access-methods)) by signing the user in with OAuth instead of using a pasted App credential. AI Studio is the authorization server. The client finds it through `/.well-known/oauth-authorization-server`, registers itself, sends the user to a consent page and exchanges the code it gets back for a token.
 
+Coding tools can also sign in to call models. That is a separate sign-in: see [Sign In from Coding Tools](./coding-agent-sign-in.md).
+
 This page is for people who build or configure such clients, and for administrators who want to limit which clients can register.
 
 ## The flow
@@ -148,6 +150,7 @@ A refresh is refused with `invalid_grant` when:
 - it was issued to another client (the token is left as it was);
 - the user who consented has been disabled;
 - the App has been deactivated, its credential deactivated, or it no longer belongs to that user;
+- a [coding tool](./coding-agent-sign-in.md)'s sign-in is older than `OAUTH_SIGN_IN_MAX_LIFETIME` (30 days by default), or the user is no longer a member of the project it is for;
 - it was already used (see below).
 
 The user then has to sign in again.
@@ -158,6 +161,8 @@ A refresh token or an authorization code that is presented a second time may hav
 
 - **A used refresh token presented again** gets `invalid_grant` and revokes every refresh token and access token of its family, including those issued by the refresh that used it first (RFC 6819 section 5.2.2.3).
 - **A used authorization code presented again** gets `invalid_grant` and revokes the tokens it was exchanged for, and everything refreshed from them.
+
+In the Enterprise Edition, the audit trail records this once for each revoked sign-in, as **OAuth Token Reuse**, with the endpoint that was used.
 
 Revoked access tokens stop working at once, on AI Studio and on [edges](#edges). The client's user has to sign in again.
 

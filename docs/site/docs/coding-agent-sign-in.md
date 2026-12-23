@@ -1,0 +1,225 @@
+# Sign In from Coding Tools (Enterprise)
+
+Developers can sign in to AI Studio from Claude Code, Codex or OpenCode and use the company's models through a Microgateway. No key is stored in the tool: it gets a short-lived token for one of the user's Apps and renews it by itself.
+
+| Tool | How to connect | Works at a public address |
+|---|---|---|
+| [Claude Code](#claude-code) | Its own sign-in | No, only at a private address |
+| [Codex](#codex) | Its own sign-in | Yes |
+| [OpenCode](#opencode) | Its own sign-in | Not checked |
+| Claude Code and Codex, where their own sign-in does not fit | [The `tyk-ai` helper](#the-tyk-ai-helper) | Yes |
+| [Gemini CLI and other tools](#gemini-cli-and-other-tools) | A stored key | Yes |
+| [CI and other unattended jobs](#ci-and-other-unattended-jobs) | An App key or a client-credentials token | Yes |
+
+> **Draft.** Three parts are still open and marked **To be completed**. They are filled in before this page is published.
+
+Signing in needs the Enterprise Edition. In the Community Edition, use a stored key.
+
+## Before you start
+
+- **A hub-managed Microgateway.** It serves the model requests. AI Studio's embedded gateway refuses sign-in tokens.
+- **An App for each user**, active and with an active key, that has the models the tool uses. The user picks it when signing in. A user in a project uses their own App in that project instead.
+- **LLM endpoints that take App keys.** A sign-in token is refused on an endpoint with auth plugins, and on one with [token authentication](./token-authentication.md) that does not also accept App keys.
+- **An address the tool can reach.** For Claude Code it must be a [private one](#claude-code).
+
+Requests use the company's LLM credentials from AI Studio, not the developer's own subscription. They count against the budget and limits of the App or project chosen at sign-in.
+
+## Set up the sign-in clients
+
+AI Studio has a ready-made client for each tool. A full administrator finds them under **Settings > Coding agent sign-in**:
+
+| Setting | Meaning |
+|---|---|
+| Gateway URL | The address the tool signs in at: `https://<studio>/x/claude-code`, `/x/codex`, `/x/opencode` or `/x/generic` |
+| Access token lifetime | 300 to 86400 seconds, one hour by default |
+| Default project | The project a sign-in is charged to, if the user is a member of it |
+| Redirect URIs | Where the browser returns to. Only addresses on the user's own machine are accepted |
+| Assign policy pack | The [settings](./coding-agent-policies.md) for the tool |
+
+**Keep the token lifetime at one hour.** A longer token is a bigger loss if it leaks. A shorter one ends open sessions sooner when AI Studio is down. Don't go below 15 minutes: Claude Code renews its token in the last five minutes, so with a very short one it renews before almost every request.
+
+### How long a sign-in lasts
+
+The tool renews its token as long as it is used, for at most **30 days from the sign-in**. After that the user signs in again. Change the limit with `OAUTH_SIGN_IN_MAX_LIFETIME` (default `720h`), see [Configuration](./configuration.md#mcp-oauth-tokens).
+
+A token issued just before the limit still works until it expires.
+
+## Approve a sign-in
+
+The tool opens AI Studio in the browser, or shows a code to enter there. The user then:
+
+1. Signs in to AI Studio, if needed.
+2. Checks that the code matches the one the tool shows, if there is one.
+3. Chooses the App, or the project if they are in several.
+4. Selects **Allow**.
+
+**Only allow a sign-in you started yourself.** Someone else's code gives them access with your App.
+
+The list has only active Apps with an active key. Users without one cannot finish the sign-in.
+
+## Claude Code
+
+**The host name must resolve to a private address on the developer's machine.** Claude Code refuses to sign in at a public address, and there is no workaround. These work:
+
+- a VPN or an internal network (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`)
+- Tailscale (`100.64.0.0/10`), the setup we recommend
+- a public host name that internal DNS resolves to a private address
+
+If you can't offer that, use [the `tyk-ai` helper](#the-tyk-ai-helper).
+
+**Use one host name for AI Studio and the Microgateway.** Claude Code sends model requests to the address it signed in at. Let your reverse proxy split them by path:
+
+| Path | Send to |
+|---|---|
+| `^/x/[^/]+/v1(/\|$)` | A hub-managed Microgateway |
+| Everything else | AI Studio |
+
+Set AI Studio's `SITE_URL`, and `AUTH_SERVER_URL` if you use it, to that host name. It needs HTTPS. If the certificate is from a private CA, set `NODE_EXTRA_CA_CERTS` on the developer's machine. If the machine uses a proxy, add the host to `NO_PROXY`.
+
+### Connect Claude Code
+
+For managed machines, use the file in [Set up Claude Code](./coding-agent-policies.md#set-up-claude-code). To try it on one machine, put this in `~/.claude/settings.json`:
+
+```json
+{
+  "forceLoginMethod": "gateway",
+  "forceLoginGatewayUrl": "https://studio.corp.internal/x/claude-code"
+}
+```
+
+Claude Code ignores these two settings in the user's file as soon as the machine has a managed one.
+
+Then run `/login` in Claude Code, accept the certificate, and [approve the sign-in](#approve-a-sign-in). When the server's certificate changes, Claude Code asks to sign in again.
+
+This was tested with Claude Code 2.1.355 on Linux. macOS and Windows have not been tested.
+
+### Avoid two providers for one model
+
+- **Two Anthropic LLMs in the App that both allow a model:** requests with the bare model name get a `400` that lists the choices. That includes the small model Claude Code uses in the background. Give the LLMs allowed models that don't overlap.
+- **An Anthropic and a Bedrock LLM:** a model that the Anthropic LLM does not allow goes to the Bedrock LLM. If that has no selectable models, its default model answers instead of the one asked for. Set its selectable models.
+
+## Codex
+
+Codex can sign in at a public address. It keeps its sign-in in the operating system's keyring, so it does not work on most servers.
+
+Place the file in [Set up Codex](./coding-agent-policies.md#set-up-codex) on the machine. Then run `codex login`, or `codex login --device-auth` to enter a code in a browser on another device.
+
+- **Sign in once interactively before you use `codex exec`.** It cannot start a sign-in.
+- **`codex logout` and `/logout` do not end the sign-in in AI Studio.** The token keeps working. See [End a sign-in](#end-a-sign-in).
+
+This was seen with Codex 0.179.0.
+
+> **To be completed.** Results of the full check of both ways to sign in, with the tested configuration and version.
+
+## OpenCode
+
+OpenCode signs in through the browser. The issuer is `https://<studio>/x/opencode`, and the client ID is on **Settings > Coding agent sign-in**. The sign-in, a model call, a refused sign-in, renewal and revocation were tested with OpenCode 2.6.6.
+
+If AI Studio runs under a base path, your reverse proxy must also forward OpenCode's discovery request. See [Serving under a path prefix](./configuration.md#serving-under-a-path-prefix).
+
+The gateway is a default in OpenCode, not a lock. See [Set up OpenCode](./coding-agent-policies.md#set-up-opencode).
+
+## The tyk-ai helper
+
+`tyk-ai` signs in for a tool and gives it valid tokens. Use it when:
+
+- AI Studio has no private address for Claude Code
+- Codex runs on a machine without a keyring
+- new sessions must start while AI Studio is down
+
+> **To be completed.** `tyk-ai` is not part of a release yet. This section will say where to get it.
+
+| Command | What it does |
+|---|---|
+| `tyk-ai login --agent <tool> --studio <url>` | Signs in with a code. Add `--browser` to use a browser on this machine |
+| `tyk-ai token --agent <tool> --studio <url>` | Prints a valid token, and renews it when needed |
+| `tyk-ai logout --agent <tool> --studio <url>` | Ends the sign-in in AI Studio and deletes it here |
+
+`<tool>` is `claude-code`, `codex`, `opencode` or `generic`. Each tool has its own sign-in on each AI Studio.
+
+Name the helper in the machine file, as shown in [Use a token helper instead](./coding-agent-policies.md#use-a-token-helper-instead). **Put the gateway's address in that file too**, so that a project's own settings cannot send requests elsewhere. This matters most in CI and with `claude -p`. For Claude Code, don't combine the helper with `forceLoginMethod`.
+
+Things to know:
+
+- **Give developers the exact login command** in your setup guide. When a sign-in is missing or has ended, the helper prints it, but a command copied from a narrow terminal can contain a line break.
+- **Tokens are kept in the system's keychain.** Without one they go to a file that only the user can read, and `tyk-ai` prints a warning.
+- **A user may have to sign in again** if `tyk-ai` is stopped while it renews a token, or if AI Studio takes more than 10 seconds to answer.
+- **It has only been run on Linux.** It was tested with Claude Code.
+
+> **To be completed.** Results with Codex, including what happens after a `401`.
+
+## Gemini CLI and other tools
+
+AI Studio has no sign-in for Gemini CLI. If a tool lets you set the gateway's address and a key, you can use a stored key:
+
+- **Address:** `https://<gateway>/llm/call/<llm-slug>` for the vendor's own API, or one of the [OpenAI-compatible endpoints](./proxy.md).
+- **Key:** the key of the user's App. In a project, use the user's project key or, if it is enabled, their [personal key](./projects-members.md#personal-key).
+
+Google AI endpoints accept the App key where a Google client sends its own, in the `x-goog-api-key` header. We have not tested Gemini CLI's own setup.
+
+A stored key does not expire by itself. Give it an App of its own with only the models the tool needs and a budget, so that you can switch it off without affecting anything else.
+
+Cursor and GitHub Copilot are not covered by this guide.
+
+## CI and other unattended jobs
+
+Nobody can approve a sign-in in CI, so don't use one there. Use either:
+
+- **an App key**, from an App made for the job and stored as a CI secret; or
+- **a token from your own identity provider**, with the client credentials flow. See [Token Authentication](./token-authentication.md).
+
+For Claude Code, put the gateway's address and the credential in the machine file of the CI image, not in the repository.
+
+## End a sign-in
+
+**Users can end their own sign-in from the tool that made it:**
+
+| Tool | Command | Ends the sign-in in AI Studio |
+|---|---|---|
+| Claude Code | `/logout` | Yes |
+| `tyk-ai` | `tyk-ai logout` | Yes. If AI Studio cannot be reached, it says so, and the sign-in stays valid there |
+| Codex | `codex logout`, `/logout` | **No** |
+| OpenCode | Its own logout | Not checked |
+
+This ends that one sign-in. Other machines and tools stay signed in.
+
+**Administrators cannot list sign-ins or end just one.** For Codex, OpenCode, a lost machine or a person who leaves, use one of these. Each ends more than one sign-in:
+
+| Do this in AI Studio | It also ends |
+|---|---|
+| Edit the App and switch **Credentials active (approved)** off | All sign-ins with that App, on every machine and tool, and everything that uses the App's key |
+| Rotate the key of a project App, in the project | All sign-ins with that App. The old key stops working |
+| Deactivate or delete the App | The same, and the App stops |
+| Disable or delete the user | All of the user's sign-ins, their keys and their access to AI Studio |
+
+To end the sign-ins but keep the App, switch its key off, save, and switch it on again. The key stays the same, and requests that use it fail in between. The sign-ins don't come back: the users sign in again.
+
+Removing a user from a project ends a sign-in for that project when the tool next renews its token.
+
+Microgateways refuse the tokens within a second or two. A Microgateway that is cut off from AI Studio accepts a token until it expires, one hour by default, or until the connection is back.
+
+## When AI Studio cannot be reached
+
+Microgateways keep serving the tokens they know, but tools cannot renew them. Run several AI Studio replicas.
+
+- **An open session** works until its token expires. Claude Code then says `Cloud gateway session expired - run /login to reconnect`. In our test it went on by itself with the next prompt once AI Studio was back.
+- **A new Claude Code session** does not start.
+- **A token that the Microgateway has not seen before** gets a `503`. `claude -p` retried for about three minutes and then stopped with an error.
+- **With `tyk-ai`,** new sessions start as long as the saved token is valid.
+
+## If something goes wrong
+
+| You see | Do this |
+|---|---|
+| Claude Code refuses the address | Check that the host name resolves to a private address on that machine |
+| The sign-in page offers no App | Give the user an active App with an active key |
+| `402` when signing in | Signing in needs the Enterprise Edition |
+| `This sign-in has reached its maximum lifetime` | Sign in again |
+| Requests are refused although the user is signed in | Check that they reach a hub-managed Microgateway, that the App has the model, and that the endpoint takes App keys |
+| A `400` that lists model names | See [Avoid two providers for one model](#avoid-two-providers-for-one-model) |
+
+## See also
+
+- [Coding Agent Policies](./coding-agent-policies.md): the settings files for managed machines
+- [Agent Identity](./agent-identity.md#sign-in-tokens-from-coding-tools-enterprise): how these requests appear in analytics, and where the tokens work
+- [MCP OAuth](./mcp-oauth.md): how tokens are renewed and revoked, and how MCP clients sign in
