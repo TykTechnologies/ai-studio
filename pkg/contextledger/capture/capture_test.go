@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"hash/maphash"
 	"math/rand/v2"
 	"runtime"
 	"strings"
@@ -466,6 +467,29 @@ func TestState_Eviction(t *testing.T) {
 	assert.Zero(t, s.bytes, "a thread over the limit on its own is not kept")
 	assert.Empty(t, s.threads)
 	assert.Zero(t, s.order.Len())
+}
+
+// By default a busy edge's threads are all remembered. This only counts bytes:
+// the threads share one chain.
+func TestState_HoldsABusyEdge(t *testing.T) {
+	r := New(nil, Options{})
+	t.Cleanup(func() { _ = r.Close(context.Background()) })
+	const threads = 6000
+	last := &head{chain: make([]contextledger.Hash, 260), meta: make([]contextledger.Hash, 1)}
+	for range maxHeads {
+		for i := range threads {
+			th := thread{app: 1, user: uint(i), session: fmt.Sprintf("0f9f0dbf-45dc-b558-46ab-%012d", i), id: "0000000000000a11"}
+			r.shards[maphash.Comparable(r.seed, th)%uint64(len(r.shards))].state.add(th, last)
+		}
+	}
+	kept := 0
+	for _, s := range r.shards {
+		for _, e := range s.state.threads {
+			require.Len(t, e.Value.(*remembered).heads, maxHeads)
+			kept++
+		}
+	}
+	assert.Equal(t, threads, kept)
 }
 
 // A long run with more sessions than fit stays within its limit, in its own
