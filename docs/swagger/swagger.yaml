@@ -18758,7 +18758,9 @@ paths:
     patch:
       consumes:
       - application/json
-      description: Update an existing app's information
+      description: Update an existing app's information. Setting is_active true on
+        an app that awaits approval approves it; if that approves a SPIFFE ID, an
+        administrator must do it (403 otherwise, and nothing is saved).
       parameters:
       - description: App ID
         in: path
@@ -18786,6 +18788,10 @@ paths:
           description: min_assurance is Enterprise
           schema:
             $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
         "409":
           description: 'min_assurance: Microgateways that would receive the App cannot
             enforce it'
@@ -18803,7 +18809,9 @@ paths:
   /apps/{id}/activate:
     post:
       description: Sets the app active so its credential is accepted by the gateway.
-        Requires apps:publish.
+        An app that awaits approval is approved by it; if that approves a SPIFFE ID,
+        an administrator must do it (403 otherwise, and nothing changes). Requires
+        apps:publish.
       parameters:
       - description: App ID
         in: path
@@ -19824,7 +19832,8 @@ paths:
         within the binding push. data is that binding, null for an agent with a generated
         key only. Activating the App also approves it. 409 when the App is not awaiting
         approval, or is an agent that was suspended or revoked meanwhile. Needs the
-        publish permission on apps, as activating an App does. Enterprise.'
+        publish permission on apps, as activating an App does, and an administrator
+        to approve a SPIFFE ID (403 otherwise). Enterprise.'
       parameters:
       - description: App ID
         in: path
@@ -19838,6 +19847,10 @@ paths:
           description: OK
           schema:
             $ref: '#/definitions/models.AppTokenBinding'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
         "404":
           description: Not Found
           schema:
@@ -19992,8 +20005,9 @@ paths:
       consumes:
       - application/json
       description: Apply one action to up to 100 apps. Each id is processed independently;
-        the response lists every id with ok or an error. Requires apps:publish for
-        activate/deactivate and apps:delete for delete.
+        the response lists every id with ok or an error. Activating an app whose SPIFFE
+        ID awaits approval needs an administrator. Requires apps:publish for activate/deactivate
+        and apps:delete for delete.
       parameters:
       - description: Action and ids
         in: body
@@ -35506,10 +35520,12 @@ paths:
     patch:
       consumes:
       - application/json
-      description: status suspends (the agent's status becomes suspended and its key
-        stops working) or reactivates an agent member; allocation sets its own allocation
-        and use_default drops it. A member's allocation needs a Project Lead or projects
-        write. Enterprise.
+      description: 'status suspends (the agent''s status becomes suspended and its
+        key stops working) or reactivates an agent member; allocation sets its own
+        allocation and use_default drops it. A member''s allocation needs a Project
+        Lead or projects write. Setting an agent that awaits approval active approves
+        it: this needs the publish permission on apps, and an administrator to approve
+        a SPIFFE ID (403 otherwise). Enterprise.'
       parameters:
       - description: Project ID
         in: path

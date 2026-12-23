@@ -340,6 +340,7 @@ func (a *API) getApp(c *gin.Context) {
 // @Success 200 {object} AppResponse
 // @Failure 400 {object} ErrorResponse
 // @Failure 402 {object} ErrorResponse "min_assurance is Enterprise"
+// @Failure 403 {object} ErrorResponse
 // @Failure 409 {object} IdentityRequirementsEdgesError "min_assurance: Microgateways that would receive the App cannot enforce it"
 // @Failure 500 {object} ErrorResponse
 // @Router /apps/{id} [patch]
