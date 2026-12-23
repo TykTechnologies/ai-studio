@@ -33,7 +33,6 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
-	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
@@ -153,17 +152,16 @@ func newLiveEdge(t *testing.T, o liveEdgeOpts) *confEdge {
 	t.Helper()
 	t.Setenv(netguard.EnvAllowInternal, "true") // the mock upstream is on 127.0.0.1
 	e := &confEdge{logs: &confLog{}, resolver: &pendingResolver{}}
-	confSinksOnce.Do(func() {
-		log.Logger = zerolog.New(&confLogs).With().Timestamp().Logger()
+	confSpansOnce.Do(func() {
 		otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(&confSpans)))
 	})
 	prevLevel := zerolog.GlobalLevel()
 	zerolog.SetGlobalLevel(zerolog.InfoLevel)
 	e.spans = tracetest.NewSpanRecorder()
-	confLogs.set(e.logs)
+	testLogs.set(e.logs)
 	confSpans.set(e.spans)
 	t.Cleanup(func() {
-		confLogs.set(nil)
+		testLogs.set(nil)
 		confSpans.set(nil)
 		zerolog.SetGlobalLevel(prevLevel)
 	})
