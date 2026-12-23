@@ -56,6 +56,7 @@ func TestAppKeyIsNotInSQLLogsOrEvents(t *testing.T) {
 
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "leak.db")), logger.GetGormConfig())
 	require.NoError(t, err)
+	studiodb.CloseAfter(t, db)
 	require.NoError(t, studiodb.Migrate(db))
 
 	svc := NewService(db)

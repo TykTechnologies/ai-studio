@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
@@ -20,6 +21,7 @@ import (
 func TestSetAppGovernanceStateWaitsForAConcurrentWriter(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "studio.db")), &gorm.Config{})
 	require.NoError(t, err)
+	studiodb.CloseAfter(t, db)
 	require.NoError(t, models.InitModels(db))
 	svc := NewService(db)
 	app := &models.App{Name: "Support bot", IsActive: true}
