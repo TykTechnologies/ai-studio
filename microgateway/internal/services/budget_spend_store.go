@@ -115,7 +115,10 @@ func (f *budgetSpendFlush) write(tx *gorm.DB) error {
 			spent = "CASE WHEN budget_spends.period_start = excluded.period_start AND budget_spends.period_end = excluded.period_end" +
 				" AND budget_spends.spent > excluded.spent THEN budget_spends.spent ELSE excluded.spent END"
 		}
+		// A row of a later period stays: another gateway on the database, or an
+		// earlier flush, is already past the period written here.
 		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "scope"}, {Name: "spend_key"}},
+			Where: clause.Where{Exprs: []clause.Expression{gorm.Expr("budget_spends.period_start < excluded.period_end")}},
 			DoUpdates: append(clause.Assignments(map[string]any{"spent": gorm.Expr(spent)}),
 				clause.AssignmentColumns([]string{"period_start", "period_end", "updated_at"})...)}).Create(&batch).Error; err != nil {
 			return err

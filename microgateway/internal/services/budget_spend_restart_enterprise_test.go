@@ -272,6 +272,42 @@ func TestBudgetSpend_WritesInKeyOrder(t *testing.T) {
 	})
 }
 
+// A write for an ended period never touches the row of the next one, neither
+// raising nor replacing; a period that overlaps the stored one takes its place.
+func TestBudgetSpend_LateWriteOfAnEndedPeriod(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		now := time.Now()
+		week := 7 * 24 * time.Hour
+		write := func(start, end time.Time, spent float64, replace bool) {
+			t.Helper()
+			f := &budgetSpendFlush{rows: [][]spendRow{{newSpendRow(budgetSpendLLM, "1", start, end, spent, replace)}}}
+			require.NoError(t, db.Transaction(f.write))
+		}
+		requireRow := func(start, end time.Time, spent float64) {
+			t.Helper()
+			var rows []database.BudgetSpend
+			require.NoError(t, db.Find(&rows).Error)
+			require.Len(t, rows, 1)
+			assert.True(t, samePeriod(rows[0], start, end), "%+v", rows[0])
+			assert.Equal(t, spent, rows[0].Spent)
+		}
+		start, end := now, now.Add(week)
+		write(start.Add(-week), start, 9, false)
+		requireRow(start.Add(-week), start, 9)
+		write(start, end, 1, false)
+		requireRow(start, end, 1)
+		for _, replace := range []bool{false, true} {
+			write(start.Add(-week), start, 9, replace)
+			requireRow(start, end, 1)
+			write(start.Add(-week), start.Add(-time.Nanosecond), 9, replace)
+			requireRow(start, end, 1)
+		}
+		// The budget's period changed: the new one started before the old one.
+		write(start.Add(-2*week), end.Add(week), 4, false)
+		requireRow(start.Add(-2*week), end.Add(week), 4)
+	})
+}
+
 // When the stored blocks and budgets could not be read at the start, a sync
 // that has none clears them: they do not come back with the next restart.
 func TestBudgetRestore_EmptySyncClearsUnreadRows(t *testing.T) {
