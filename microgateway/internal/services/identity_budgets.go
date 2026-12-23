@@ -135,7 +135,7 @@ func (b *IdentityBudgets) Record(userID uint, agentType string, dollars float64)
 	for _, k := range keys {
 		if e := b.current(k, now); e != nil {
 			e.spent += dollars
-			b.unsaved.add(k, false)
+			b.unsaved.add(k)
 		}
 	}
 }
@@ -157,6 +157,7 @@ func (b *IdentityBudgets) sync(list []budget.IdentityBudgetData, recalculated bo
 	next := make(map[identityBudgetKey]*identityBudget, len(list))
 	changed := len(list) != len(b.entries)
 	now := b.now()
+	at := recalculatedNow(recalculated)
 	for _, d := range list {
 		k := identityBudgetKey{d.Scope, d.Key}
 		e := &identityBudget{limit: d.Limit, period: d.Period, anchor: d.StartDate, start: d.PeriodStart, end: d.PeriodEnd,
@@ -169,7 +170,8 @@ func (b *IdentityBudgets) sync(list []budget.IdentityBudgetData, recalculated bo
 			e.spent = max(e.spent, old.spent)
 		}
 		if !kept || e.spent != old.spent {
-			b.unsaved.add(k, !kept)
+			// Of the period the figure is of, which may have ended.
+			b.unsaved.addFigure(k, at, d.PeriodStart.Unix(), d.PeriodEnd.Unix())
 		}
 		changed = changed || old == nil || !old.sameConfig(e)
 		next[k] = e

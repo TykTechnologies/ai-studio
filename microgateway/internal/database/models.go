@@ -692,14 +692,17 @@ type IdentityBudget struct {
 // BudgetSpend is the spend, in dollars, of an LLM's budget (Scope "llm", the
 // key its id) or of an IdentityBudget in one budget period, given in unix
 // seconds. The analytics writer stores it with its batches, so a restarted
-// edge counts on from it until the next sync.
+// edge counts on from it until the next sync. Each period has its own row: of
+// edges that share the database, one can be a sync behind and still write the
+// period before a budget reset.
 type BudgetSpend struct {
 	Scope       string  `gorm:"primaryKey;size:16"`
 	SpendKey    string  `gorm:"primaryKey;size:255"`
-	PeriodStart int64   `gorm:"not null"`
-	PeriodEnd   int64   `gorm:"not null"`
+	PeriodStart int64   `gorm:"primaryKey;autoIncrement:false"`
+	PeriodEnd   int64   `gorm:"primaryKey;autoIncrement:false"`
 	Spent       float64 `gorm:"not null"`
-	UpdatedAt   time.Time
+	// UpdatedAt is when the spend was taken from memory.
+	UpdatedAt time.Time
 }
 
 // ModelRouter represents a model router configuration (Enterprise)

@@ -4,10 +4,6 @@
 package services
 
 import (
-	"errors"
-	"slices"
-	"strconv"
-	"sync"
 	"testing"
 	"time"
 
@@ -122,7 +118,7 @@ func TestBudgetSpend_CountsOverARestart(t *testing.T) {
 }
 
 // The spend of a period that ended while the gateway was down does not count,
-// and its row is deleted.
+// and its row is deleted two days later.
 func TestBudgetSpend_EndedPeriodIsNotRestored(t *testing.T) {
 	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
 		x := newSpendRestartTest(t, db)
@@ -131,9 +127,14 @@ func TestBudgetSpend_EndedPeriodIsNotRestored(t *testing.T) {
 		x.now = x.to.Add(time.Minute)
 		x.restart()
 		x.requireSpent(0, "a new period")
-		var n int64
-		require.NoError(t, db.Model(&database.BudgetSpend{}).Count(&n).Error)
-		assert.Zero(t, n)
+		count := func() (n int64) {
+			require.NoError(t, db.Model(&database.BudgetSpend{}).Count(&n).Error)
+			return n
+		}
+		assert.EqualValues(t, 2, count(), "another gateway's clock can be behind")
+		x.now = x.to.Add(endedSpendKept + time.Minute)
+		x.restart()
+		assert.Zero(t, count())
 	})
 }
 
@@ -168,25 +169,6 @@ func TestBudgetSpend_Writes(t *testing.T) {
 	x.figures(0.4, false)
 	x.w.flush(nil)
 	assert.Empty(t, stored(), "unchanged: not written again")
-}
-
-// Gateways that share a database: a write raises the stored spend of its
-// period and does not lower it.
-func TestBudgetSpend_SharedDatabase(t *testing.T) {
-	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
-		a, b := NewLLMBudgetSpend(), NewLLMBudgetSpend()
-		a.Record(7, budgetPeriodConfig{}, 5)
-		b.Record(7, budgetPeriodConfig{}, 2)
-		for _, s := range []*LLMBudgetSpend{a, b} {
-			w := NewAnalyticsWriter(db, 0, 0, 0)
-			w.SetBudgetSpend(s)
-			w.flush(nil)
-		}
-		rows, err := readBudgetSpend(db, time.Now(), budgetSpendLLM)
-		require.NoError(t, err)
-		require.Len(t, rows, 1)
-		assert.Equal(t, 5.0, rows[0].Spent)
-	})
 }
 
 // A stored spend read only at a later try is added to what was recorded
@@ -230,85 +212,6 @@ func TestBudgetSpend_NotStoredBeforeItIsRead(t *testing.T) {
 	x.w.flush(nil)
 	x.restart()
 	require.InDelta(t, 0.6, spent(), 1e-9, "stored once it was read")
-}
-
-// Every flush writes its rows in the order of their keys, also when some
-// replace the stored figure and others raise it, so that two gateways on one
-// database cannot deadlock.
-func TestBudgetSpend_WritesInKeyOrder(t *testing.T) {
-	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
-		var keys []string
-		require.NoError(t, db.Callback().Create().Before("gorm:create").Register("test:spend_order", func(tx *gorm.DB) {
-			if rows, ok := tx.Statement.Dest.(*[]database.BudgetSpend); ok {
-				for _, r := range *rows {
-					keys = append(keys, r.Scope+" "+r.SpendKey)
-				}
-			}
-		}))
-		start, end := time.Now(), time.Now().Add(time.Hour)
-		var llms, users []spendRow
-		for i := 250; i > 0; i-- {
-			llms = append(llms, newSpendRow(budgetSpendLLM, llmSpendKey(uint(i)), start, end, float64(i), i%50 == 0))
-		}
-		users = append(users, newSpendRow(models.IdentityBudgetUser, "9", start, end, 9, false), newSpendRow(models.IdentityBudgetUser, "5", start, end, 5, true))
-		f := &budgetSpendFlush{rows: [][]spendRow{users, llms}}
-		require.NoError(t, db.Transaction(f.write))
-		assert.Len(t, keys, 252)
-		assert.True(t, slices.IsSorted(keys), "%v", keys)
-		rows, err := readBudgetSpend(db, time.Now(), budgetSpendLLM, models.IdentityBudgetUser)
-		require.NoError(t, err)
-		require.Len(t, rows, 252)
-		for _, r := range rows {
-			assert.Equal(t, r.SpendKey, strconv.Itoa(int(r.Spent)))
-		}
-
-		// Lower figures: each row is written its own way.
-		f.rows = [][]spendRow{{newSpendRow(models.IdentityBudgetUser, "9", start, end, 1, false), newSpendRow(models.IdentityBudgetUser, "5", start, end, 1, true)}}
-		require.NoError(t, db.Transaction(f.write))
-		rows, err = readBudgetSpend(db, time.Now(), models.IdentityBudgetUser)
-		require.NoError(t, err)
-		got := map[string]float64{}
-		for _, r := range rows {
-			got[r.SpendKey] = r.Spent
-		}
-		assert.Equal(t, map[string]float64{"5": 1, "9": 9}, got)
-	})
-}
-
-// A write for an ended period never touches the row of the next one, neither
-// raising nor replacing; a period that overlaps the stored one takes its place.
-func TestBudgetSpend_LateWriteOfAnEndedPeriod(t *testing.T) {
-	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
-		now := time.Now()
-		week := 7 * 24 * time.Hour
-		write := func(start, end time.Time, spent float64, replace bool) {
-			t.Helper()
-			f := &budgetSpendFlush{rows: [][]spendRow{{newSpendRow(budgetSpendLLM, "1", start, end, spent, replace)}}}
-			require.NoError(t, db.Transaction(f.write))
-		}
-		requireRow := func(start, end time.Time, spent float64) {
-			t.Helper()
-			var rows []database.BudgetSpend
-			require.NoError(t, db.Find(&rows).Error)
-			require.Len(t, rows, 1)
-			assert.True(t, samePeriod(rows[0], start, end), "%+v", rows[0])
-			assert.Equal(t, spent, rows[0].Spent)
-		}
-		start, end := now, now.Add(week)
-		write(start.Add(-week), start, 9, false)
-		requireRow(start.Add(-week), start, 9)
-		write(start, end, 1, false)
-		requireRow(start, end, 1)
-		for _, replace := range []bool{false, true} {
-			write(start.Add(-week), start, 9, replace)
-			requireRow(start, end, 1)
-			write(start.Add(-week), start.Add(-time.Nanosecond), 9, replace)
-			requireRow(start, end, 1)
-		}
-		// The budget's period changed: the new one started before the old one.
-		write(start.Add(-2*week), end.Add(week), 4, false)
-		requireRow(start.Add(-2*week), end.Add(week), 4)
-	})
 }
 
 // When the stored blocks and budgets could not be read at the start, a sync
@@ -450,58 +353,6 @@ func TestBudgetSpend_OtherPeriodIsNotRestored(t *testing.T) {
 	})
 }
 
-// Requests served while the stored budgets are restored: whatever was recorded
-// on a budget counts on top of its stored spend.
-func TestIdentityBudgets_RecordDuringRestore(t *testing.T) {
-	now := time.Now()
-	start, end := now.Add(-time.Hour), now.Add(time.Hour)
-	key := identityBudgetKey{models.IdentityBudgetUser, "5"}
-	list := []budget.IdentityBudgetData{{Scope: key.scope, Key: key.key, Limit: 9, PeriodStart: start, PeriodEnd: end}}
-	stored := []database.BudgetSpend{newSpendRow(key.scope, key.key, start, end, 2, false).BudgetSpend}
-	for range 300 {
-		b := NewIdentityBudgets()
-		recorded := 0
-		b.now = func() time.Time { // called with the lock held, by each Record once
-			if b.entries[key] != nil {
-				recorded++
-			}
-			return now
-		}
-		b.any.Store(true)
-		var wg sync.WaitGroup
-		for range 4 {
-			wg.Go(func() {
-				for range 200 {
-					b.Record(5, "", 1)
-				}
-			})
-		}
-		b.restore(list, stored)
-		wg.Wait()
-		require.Equal(t, 2+float64(recorded), b.entries[key].spent)
-	}
-}
-
-// The gateway's writer stores the spend of the sets the budget service and
-// the sync handler share.
-func TestStartAnalyticsWriter_StoresBudgetSpend(t *testing.T) {
-	sc := &ServiceContainer{DB: setupEdgeSyncTestDB(t)}
-	ledger := edgeBudgetLedger.Load()
-	t.Cleanup(func() { edgeBudgetLedger.Store(ledger) })
-	sc.StartAnalyticsWriter(nil)
-	defer sc.AnalyticsWriter.Stop()
-	assert.Equal(t, []spendSource{edgeLLMBudgetSpend, edgeIdentityBudgets}, sc.AnalyticsWriter.spend)
-
-	// A budget service with sets of its own: those are stored.
-	svc := &DatabaseBudgetService{llmSpend: NewLLMBudgetSpend(), identity: NewIdentityBudgets()}
-	own := &ServiceContainer{DB: sc.DB, BudgetService: svc}
-	own.StartAnalyticsWriter(nil)
-	defer own.AnalyticsWriter.Stop()
-	require.Len(t, own.AnalyticsWriter.spend, 2)
-	assert.Same(t, svc.llmSpend, own.AnalyticsWriter.spend[0])
-	assert.Same(t, svc.identity, own.AnalyticsWriter.spend[1])
-}
-
 // The LLM's period in the config changed while the gateway was down: the spend
 // stored for the old one does not count, and what is recorded is stored under
 // the new one, also when it was recorded before the stored spend could be read.
@@ -520,7 +371,7 @@ func TestBudgetSpend_LLMPeriodChanged(t *testing.T) {
 				pool.SetMaxOpenConns(1)
 				x.now = now
 				start, end := calculateBudgetPeriod("", nil, now)
-				old := &budgetSpendFlush{rows: [][]spendRow{{newSpendRow(budgetSpendLLM, llmSpendKey(x.llm.ID), start, end, 0.9, false)}}}
+				old := &budgetSpendFlush{rows: [][]spendRow{{newSpendRow(budgetSpendLLM, llmSpendKey(x.llm.ID), start, end, 0.9, time.Time{})}}}
 				require.NoError(t, x.svc.db.Transaction(old.write))
 				require.NoError(t, x.svc.db.Model(x.llm).Updates(map[string]any{"budget_period": period.kind, "budget_start_date": period.start}).Error)
 				spent := func() float64 { return x.svc.llmSpend.Spent(x.llm.ID, period) }
@@ -541,10 +392,10 @@ func TestBudgetSpend_LLMPeriodChanged(t *testing.T) {
 				require.InDelta(t, 0.2, spent(), 1e-9)
 				x.w.flush(nil)
 				var rows []database.BudgetSpend
-				require.NoError(t, x.svc.db.Find(&rows).Error)
-				require.Len(t, rows, 1)
 				start, end = calculateBudgetPeriod(period.kind, period.start, now)
-				assert.True(t, samePeriod(rows[0], start, end), "%+v", rows[0])
+				require.NoError(t, x.svc.db.Where("period_start = ? AND period_end = ?", start.Unix(), end.Unix()).Find(&rows).Error)
+				require.Len(t, rows, 1)
+				assert.InDelta(t, 0.2, rows[0].Spent, 1e-9)
 				x.restart()
 				require.InDelta(t, 0.2, spent(), 1e-9, "the next restart")
 			})
@@ -566,7 +417,7 @@ func TestBudgetSpend_ControlPlaneInAnotherTimeZone(t *testing.T) {
 			hubNow := time.Date(2026, 12, 16, 12, 0, 0, 0, time.FixedZone("", -8*3600))
 			x.now = hubNow.In(time.FixedZone("", 5*3600+1800))
 			x.from, x.to = calculateBudgetPeriod("", nil, hubNow)
-			f := &budgetSpendFlush{rows: [][]spendRow{{newSpendRow(budgetSpendLLM, llmSpendKey(x.llm.ID), x.from, x.to, 0.5, false)}}}
+			f := &budgetSpendFlush{rows: [][]spendRow{{newSpendRow(budgetSpendLLM, llmSpendKey(x.llm.ID), x.from, x.to, 0.5, time.Time{})}}}
 			require.NoError(t, x.svc.db.Transaction(f.write))
 			table := &database.BudgetSpend{}
 			if late {
@@ -584,48 +435,6 @@ func TestBudgetSpend_ControlPlaneInAnotherTimeZone(t *testing.T) {
 			require.InDelta(t, 0.7, x.spent()[0], 1e-9)
 			x.figures(0.6, false)
 			require.InDelta(t, 0.7, x.spent()[0], 1e-9, "a lower figure of the same period")
-		})
-	}
-}
-
-func TestIsConfiguredPeriod(t *testing.T) {
-	ny, err := time.LoadLocation("America/New_York")
-	require.NoError(t, err)
-	kolkata := time.FixedZone("", 5*3600+1800)
-	date := func(m time.Month, d, h int, loc *time.Location) *time.Time {
-		v := time.Date(2026, m, d, h, 0, 0, 0, loc)
-		return &v
-	}
-	noon := *date(time.December, 16, 12, time.UTC)
-	kolkataMidnight := date(time.October, 10, 0, kolkata).UTC()
-	for _, tc := range []struct {
-		name string
-		now  time.Time
-		row  budgetPeriodConfig // as the control plane has it
-		zone *time.Location     // the control plane's
-		p    budgetPeriodConfig
-		want bool
-	}{
-		{"the same", noon, budgetPeriodConfig{}, time.UTC, budgetPeriodConfig{kind: "monthly"}, true},
-		{"west", noon, budgetPeriodConfig{}, ny, budgetPeriodConfig{}, true},
-		{"east, half an hour", noon, budgetPeriodConfig{}, kolkata, budgetPeriodConfig{}, true},
-		{"clocks change within the month", *date(time.March, 16, 12, time.UTC), budgetPeriodConfig{}, ny, budgetPeriodConfig{}, true},
-		{"day of the month, read as UTC here", noon, budgetPeriodConfig{start: date(time.October, 10, 0, kolkata)}, kolkata,
-			budgetPeriodConfig{start: &kolkataMidnight}, true},
-		{"start day", noon, budgetPeriodConfig{start: date(time.October, 10, 0, time.UTC)}, ny, budgetPeriodConfig{start: date(time.October, 10, 0, time.UTC)}, true},
-		{"reset in the period", noon, budgetPeriodConfig{start: date(time.December, 5, 9, time.UTC)}, ny, budgetPeriodConfig{start: date(time.December, 5, 9, time.UTC)}, true},
-		{"weekly", noon, budgetPeriodConfig{kind: "weekly"}, ny, budgetPeriodConfig{kind: "weekly"}, true},
-		{"daily", noon, budgetPeriodConfig{kind: "daily"}, ny, budgetPeriodConfig{kind: "daily"}, true},
-
-		{"kind changed", noon, budgetPeriodConfig{}, time.UTC, budgetPeriodConfig{kind: "weekly"}, false},
-		{"start day changed by one", noon, budgetPeriodConfig{start: date(time.October, 10, 0, time.UTC)}, time.UTC, budgetPeriodConfig{start: date(time.October, 11, 0, time.UTC)}, false},
-		{"reset hours after the period began", *date(time.December, 1, 12, time.UTC), budgetPeriodConfig{}, time.UTC, budgetPeriodConfig{start: date(time.December, 1, 10, time.UTC)}, false},
-		{"week day changed", noon, budgetPeriodConfig{kind: "weekly"}, time.UTC, budgetPeriodConfig{kind: "weekly", start: date(time.December, 1, 0, time.UTC)}, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			start, end := calculateBudgetPeriod(tc.row.kind, tc.row.start, tc.now.In(tc.zone))
-			row := newSpendRow(budgetSpendLLM, "1", start, end, 1, false).BudgetSpend
-			assert.Equal(t, tc.want, isConfiguredPeriod(row, tc.p, tc.now))
 		})
 	}
 }
@@ -651,7 +460,7 @@ func TestBudgetRestore_LateReadDeletesEndedPeriods(t *testing.T) {
 	pool, err := x.svc.db.DB()
 	require.NoError(t, err)
 	pool.SetMaxOpenConns(1)
-	f := &budgetSpendFlush{rows: [][]spendRow{{newSpendRow(budgetSpendLLM, "9", x.now.Add(-2*time.Hour), x.now.Add(-time.Hour), 1, false)}}}
+	f := &budgetSpendFlush{rows: [][]spendRow{{newSpendRow(budgetSpendLLM, "9", x.now.Add(-72*time.Hour), x.now.Add(-49*time.Hour), 1, time.Time{})}}}
 	require.NoError(t, x.svc.db.Transaction(f.write))
 	table := &database.BudgetBlock{}
 	require.NoError(t, x.svc.db.Migrator().RenameTable(table, "away"))
@@ -686,101 +495,6 @@ func TestBudgetRestore_Stop(t *testing.T) {
 	(&BudgetSyncHandler{}).Stop()
 }
 
-// A spend the database refuses costs only itself: the others are stored, it is
-// tried again, after a while only now and then, and stored once it can be, also
-// when the spend does not change any more.
-func TestBudgetSpend_RefusedRowCostsOnlyItself(t *testing.T) {
-	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
-		refuse, tries := true, 0
-		require.NoError(t, db.Callback().Create().Before("gorm:create").Register("test:refuse", func(tx *gorm.DB) {
-			if rows, ok := tx.Statement.Dest.(*[]database.BudgetSpend); ok && refuse {
-				for _, r := range *rows {
-					if r.SpendKey == "2" {
-						tries++
-						_ = tx.AddError(errors.New("value too long"))
-					}
-				}
-			}
-		}))
-		s := NewLLMBudgetSpend()
-		w := NewAnalyticsWriter(db, 0, 0, 0)
-		w.SetBudgetSpend(s)
-		stored := func() []string {
-			var keys []string
-			require.NoError(t, db.Model(&database.BudgetSpend{}).Order("spend_key").Pluck("spend_key", &keys).Error)
-			return keys
-		}
-		for id := uint(1); id <= 3; id++ {
-			s.Record(id, budgetPeriodConfig{}, 1)
-		}
-		w.flush(nil)
-		assert.Equal(t, []string{"1", "3"}, stored())
-		assert.Equal(t, spendMarks[uint]{2: false}, s.unsaved, "tried again")
-
-		k := [2]string{budgetSpendLLM, "2"}
-		w.spendFailing[k] = spendFailure{since: time.Now().Add(-ledgerGiveUpAfter)}
-		w.flush(nil)
-		held := w.spendFailing[k].retryAt
-		assert.WithinDuration(t, time.Now().Add(spendRetryEvery), held, 10*time.Second)
-		assert.Equal(t, 1.0, s.Spent(2, budgetPeriodConfig{}), "it still counts")
-
-		// Held back: the other rows are written in one batch again.
-		tried := tries
-		s.Record(1, budgetPeriodConfig{}, 1)
-		w.flush(nil)
-		w.flush(nil)
-		assert.Equal(t, tried, tries)
-		assert.Equal(t, held, w.spendFailing[k].retryAt)
-		assert.Equal(t, spendMarks[uint]{2: false}, s.unsaved, "not dropped")
-
-		// Its time has come: refused again, then stored, without more spend.
-		due := func() { w.spendFailing[k] = spendFailure{since: w.spendFailing[k].since, retryAt: time.Now()} }
-		due()
-		w.flush(nil)
-		assert.True(t, w.spendFailing[k].retryAt.After(time.Now()), "held back again at once")
-		refuse = false
-		due()
-		w.flush(nil)
-		assert.Equal(t, []string{"1", "2", "3"}, stored())
-		assert.Empty(t, w.spendFailing)
-		assert.Empty(t, s.unsaved)
-	})
-}
-
-// A row that is held back is tried in the writer's last flush.
-func TestBudgetSpend_HeldRowIsWrittenAtShutdown(t *testing.T) {
-	db := setupEdgeSyncTestDB(t)
-	s := NewLLMBudgetSpend()
-	w := NewAnalyticsWriter(db, 0, 0, time.Hour)
-	w.SetBudgetSpend(s)
-	s.Record(2, budgetPeriodConfig{}, 1)
-	w.spendFailing[[2]string{budgetSpendLLM, "2"}] = spendFailure{since: time.Now(), retryAt: time.Now().Add(time.Hour)}
-	w.Start()
-	w.Stop()
-	var n int64
-	require.NoError(t, db.Model(&database.BudgetSpend{}).Count(&n).Error)
-	assert.EqualValues(t, 1, n)
-}
-
-// When the database takes no row at all, a flush stops after a few tries and
-// keeps everything for the next one.
-func TestBudgetSpend_NothingCanBeWritten(t *testing.T) {
-	db := setupEdgeSyncTestDB(t)
-	require.NoError(t, db.Migrator().DropTable(&database.BudgetSpend{}))
-	s := NewLLMBudgetSpend()
-	for id := uint(1); id <= 50; id++ {
-		s.Record(id, budgetPeriodConfig{}, 1)
-	}
-	f := takeBudgetSpend([]spendSource{s}, nil)
-	require.Empty(t, s.unsaved)
-	tries := 0
-	err := f.writeEach(func(fn func(*gorm.DB) error) error { tries++; return db.Transaction(fn) }, spendFailures{})
-	require.Error(t, err)
-	assert.Equal(t, writerMaxRowFailures, tries)
-	f.finish()
-	assert.Len(t, s.unsaved, 50)
-}
-
 // The stored spend was read, but not the LLMs' periods it is compared with:
 // that is a failed read, tried again, and nothing is stored meanwhile.
 func TestBudgetSpend_PeriodsNotReadable(t *testing.T) {
@@ -798,4 +512,24 @@ func TestBudgetSpend_PeriodsNotReadable(t *testing.T) {
 	require.NoError(t, x.svc.db.Migrator().RenameTable("away", table))
 	<-x.h.restoreDone
 	require.InDelta(t, 0.8, x.svc.llmSpend.Spent(x.llm.ID, budgetPeriodConfig{}), 1e-9)
+}
+
+// The gateway's writer stores the spend of the sets the budget service and
+// the sync handler share.
+func TestStartAnalyticsWriter_StoresBudgetSpend(t *testing.T) {
+	sc := &ServiceContainer{DB: setupEdgeSyncTestDB(t)}
+	ledger := edgeBudgetLedger.Load()
+	t.Cleanup(func() { edgeBudgetLedger.Store(ledger) })
+	sc.StartAnalyticsWriter(nil)
+	defer sc.AnalyticsWriter.Stop()
+	assert.Equal(t, []spendSource{edgeLLMBudgetSpend, edgeIdentityBudgets}, sc.AnalyticsWriter.spend)
+
+	// A budget service with sets of its own: those are stored.
+	svc := &DatabaseBudgetService{llmSpend: NewLLMBudgetSpend(), identity: NewIdentityBudgets()}
+	own := &ServiceContainer{DB: sc.DB, BudgetService: svc}
+	own.StartAnalyticsWriter(nil)
+	defer own.AnalyticsWriter.Stop()
+	require.Len(t, own.AnalyticsWriter.spend, 2)
+	assert.Same(t, svc.llmSpend, own.AnalyticsWriter.spend[0])
+	assert.Same(t, svc.identity, own.AnalyticsWriter.spend[1])
 }

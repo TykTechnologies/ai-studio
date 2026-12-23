@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
@@ -20,32 +21,106 @@ import (
 //
 // The stored figure is the whole spend of a period, not an increment.
 // Gateways that share a database each know their own spend and the control
-// plane's figure, so a write only raises the figure of its period, unless the
-// gateway took a lower one from the control plane.
+// plane's figure, so a write only raises the figure of its period, except after
+// a price recalculation: the control plane's figure then stands, even if lower,
+// against what was stored before. Nothing else lowers a figure within its
+// period: a budget reset, or another change of the period, gives other bounds,
+// and each period has its own row.
 
 // budgetSpendLLM is the scope of an LLM's spend in budget_spends; the others
 // are the identity budgets' (models.IdentityBudgetUser and so on).
 const budgetSpendLLM = "llm"
 
-// spendMarks are the keys of a set whose spend is not stored yet. The value is
-// true when the figure may be lower than the stored one and replaces it. The
-// lock of the set guards them.
-type spendMarks[K comparable] map[K]bool
+// spendMarks are the keys of a set whose spend is not stored yet. The lock of
+// the set guards them.
+type spendMarks[K comparable] map[K]spendMark
 
-func (m spendMarks[K]) add(k K, replace bool) { m[k] = m[k] || replace }
+// spendMark is when the control plane last recalculated the spend, if that is
+// not stored either, and of which period (unix seconds).
+type spendMark struct {
+	recalculated time.Time
+	start, end   int64
+}
 
-// spendRow is one spend to store.
+func (m spendMarks[K]) add(k K) { m[k] = m[k] }
+
+// addFigure marks k's figure in the period [start, end], recalculated then (or
+// zero).
+func (m spendMarks[K]) addFigure(k K, recalculated time.Time, start, end int64) {
+	mark := m[k]
+	if recalculated.After(mark.recalculated) {
+		mark = spendMark{recalculated, start, end}
+	}
+	m[k] = mark
+}
+
+// row returns the row to store for a marked spend. A recalculation of another
+// period says nothing about this one.
+func (m spendMark) row(scope, key string, start, end time.Time, spent float64) spendRow {
+	r := newSpendRow(scope, key, start, end, spent, m.recalculated)
+	if r.PeriodStart != m.start || r.PeriodEnd != m.end {
+		r.recalculated = time.Time{}
+	}
+	return r
+}
+
+// recalculatedNow is the mark of a sync's figure: now after a price
+// recalculation, else none.
+func recalculatedNow(recalculated bool) time.Time {
+	if !recalculated {
+		return time.Time{}
+	}
+	return spendClock.now()
+}
+
+// spendClock gives the times of spend and of recalculations. It is this
+// gateway's clock, but never goes back while the process runs, so the order of
+// its own times is right whatever happens to the clock. In UTC, as SQLite
+// compares times as text.
+var spendClock monotonicClock
+
+type monotonicClock struct {
+	mu   sync.Mutex
+	last time.Time
+	wall func() time.Time // time.Now, but for tests
+}
+
+func (c *monotonicClock) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	wall := time.Now
+	if c.wall != nil {
+		wall = c.wall
+	}
+	t := wall().UTC().Round(0)
+	if !t.After(c.last) {
+		t = c.last.Add(time.Nanosecond)
+	}
+	c.last = t
+	return t
+}
+
+// spendRow is one spend to store. If it was recalculated, it replaces a higher
+// figure that was taken before or at that time, but not one that another
+// gateway took since: that one has the new prices, or is replaced when that
+// gateway gets the recalculation. (One that is stopped before it does leaves a
+// figure at the old prices, which counts too much for a restarted gateway until
+// its first sync.)
+//
+// The other gateway's time is of its own clock. A time that is still to come,
+// from a clock that was ahead or was set back, says nothing: the recalculated
+// figure then replaces it too.
 type spendRow struct {
 	database.BudgetSpend
-	replace bool
+	recalculated time.Time
 }
 
 // id is the row's key in the table.
 func (r spendRow) id() [2]string { return [2]string{r.Scope, r.SpendKey} }
 
-func newSpendRow(scope, key string, start, end time.Time, spent float64, replace bool) spendRow {
-	return spendRow{BudgetSpend: database.BudgetSpend{Scope: scope, SpendKey: key,
-		PeriodStart: start.Unix(), PeriodEnd: end.Unix(), Spent: spent}, replace: replace}
+func newSpendRow(scope, key string, start, end time.Time, spent float64, recalculated time.Time) spendRow {
+	return spendRow{BudgetSpend: database.BudgetSpend{Scope: scope, SpendKey: key, PeriodStart: start.Unix(), PeriodEnd: end.Unix(),
+		Spent: spent, UpdatedAt: spendClock.now()}, recalculated: recalculated}
 }
 
 // samePeriod reports whether row is of the period [start, end].
@@ -188,25 +263,22 @@ func writeSpend(tx *gorm.DB, rows []spendRow) error {
 	slices.SortFunc(rows, func(a, b spendRow) int {
 		return cmp.Or(cmp.Compare(a.Scope, b.Scope), cmp.Compare(a.SpendKey, b.SpendKey))
 	})
-	now := time.Now()
 	for len(rows) > 0 {
 		// The next rows that are written the same way.
-		replace, batch := rows[0].replace, []database.BudgetSpend{}
-		for len(rows) > 0 && rows[0].replace == replace && len(batch) < budgetSpendBatch {
-			rows[0].UpdatedAt = now
+		recalculated, batch := rows[0].recalculated, []database.BudgetSpend{}
+		for len(rows) > 0 && rows[0].recalculated.Equal(recalculated) && len(batch) < budgetSpendBatch {
 			batch, rows = append(batch, rows[0].BudgetSpend), rows[1:]
 		}
-		spent := "excluded.spent"
-		if !replace {
-			spent = "CASE WHEN budget_spends.period_start = excluded.period_start AND budget_spends.period_end = excluded.period_end" +
-				" AND budget_spends.spent > excluded.spent THEN budget_spends.spent ELSE excluded.spent END"
+		// A stored figure that stays keeps its time, too.
+		replaces := gorm.Expr("excluded.spent >= budget_spends.spent")
+		if !recalculated.IsZero() {
+			replaces = gorm.Expr("excluded.spent >= budget_spends.spent OR budget_spends.updated_at <= ? OR budget_spends.updated_at > ?",
+				recalculated, spendClock.now())
 		}
-		// A row of a later period stays: another gateway on the database, or an
-		// earlier flush, is already past the period written here.
-		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "scope"}, {Name: "spend_key"}},
-			Where: clause.Where{Exprs: []clause.Expression{gorm.Expr("budget_spends.period_start < excluded.period_end")}},
-			DoUpdates: append(clause.Assignments(map[string]any{"spent": gorm.Expr(spent)}),
-				clause.AssignmentColumns([]string{"period_start", "period_end", "updated_at"})...)}).Create(&batch).Error; err != nil {
+		if err := tx.Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "scope"}, {Name: "spend_key"}, {Name: "period_start"}, {Name: "period_end"}},
+			Where:     clause.Where{Exprs: []clause.Expression{replaces}},
+			DoUpdates: clause.AssignmentColumns([]string{"spent", "updated_at"})}).Create(&batch).Error; err != nil {
 			return err
 		}
 	}
@@ -221,10 +293,18 @@ func readBudgetSpend(db *gorm.DB, now time.Time, scopes ...string) ([]database.B
 	return rows, err
 }
 
-// deleteEndedBudgetSpend deletes the spend of periods that have ended, which
-// nothing reads any more.
+// endedSpendEvery is how often a running gateway deletes the spend of periods
+// that have ended; it also does so at its start.
+const endedSpendEvery = time.Hour
+
+// endedSpendKept is how long the spend of an ended period stays: the clock of
+// another gateway on the database can be behind.
+const endedSpendKept = 48 * time.Hour
+
+// deleteEndedBudgetSpend deletes the spend of periods that have ended for every
+// gateway on the database.
 func deleteEndedBudgetSpend(db *gorm.DB, now time.Time) error {
-	return db.Where("period_end < ?", now.Unix()).Delete(&database.BudgetSpend{}).Error
+	return db.Where("period_end < ?", now.Add(-endedSpendKept).Unix()).Delete(&database.BudgetSpend{}).Error
 }
 
 // llmSpendKey is an LLM's key in budget_spends.
@@ -238,9 +318,9 @@ func (s *LLMBudgetSpend) takeUnsaved() []spendRow {
 		return nil
 	}
 	var rows []spendRow
-	for id, replace := range s.unsaved {
+	for id, mark := range s.unsaved {
 		if e := s.llms[id]; e != nil {
-			rows = append(rows, newSpendRow(budgetSpendLLM, llmSpendKey(id), e.start, e.end, e.spent, replace))
+			rows = append(rows, mark.row(budgetSpendLLM, llmSpendKey(id), e.start, e.end, e.spent))
 		}
 	}
 	clear(s.unsaved)
@@ -253,7 +333,7 @@ func (s *LLMBudgetSpend) putBack(rows []spendRow) {
 	defer s.mu.Unlock()
 	for _, r := range rows {
 		id, _ := strconv.ParseUint(r.SpendKey, 10, 64)
-		s.unsaved.add(uint(id), r.replace)
+		s.unsaved.addFigure(uint(id), r.recalculated, r.PeriodStart, r.PeriodEnd)
 	}
 }
 
@@ -305,6 +385,20 @@ func isConfiguredPeriod(row database.BudgetSpend, p budgetPeriodConfig, now time
 	return startOK && endOK
 }
 
+// newerSpend reports whether a, not b, is the spend to go on from, of two rows
+// of an LLM's configured period. Rows that begin further apart than the time
+// zones are of two periods, and the later one counts. Else they are the same
+// period in two time zones, from gateways that had a sync and that had none:
+// the higher one counts, so a gateway that knows little opens no used-up
+// budget. After a recalculation that can be one at the old prices, which counts
+// too much until the first sync.
+func newerSpend(a, b database.BudgetSpend) bool {
+	if apart := time.Duration(a.PeriodStart-b.PeriodStart) * time.Second; apart.Abs() > maxUTCOffset-minUTCOffset {
+		return apart > 0
+	}
+	return a.Spent > b.Spent
+}
+
 // restore adds the stored spend to what was recorded since the start. After a
 // sync the control plane's figures stand and it does nothing.
 //
@@ -312,7 +406,8 @@ func isConfiguredPeriod(row database.BudgetSpend, p budgetPeriodConfig, now time
 // the limit until a sync is the config's too: spend from before the kind or
 // the start date changed says nothing about that limit. The entry then has the
 // row's bounds, not those of this gateway's time zone: they are the control
-// plane's, and its next figure is for the same ones.
+// plane's, and its next figure is for the same ones. One row counts of several
+// (newerSpend), never their sum.
 func (s *LLMBudgetSpend) restore(rows []database.BudgetSpend, configured map[uint]budgetPeriodConfig) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -323,6 +418,7 @@ func (s *LLMBudgetSpend) restore(rows []database.BudgetSpend, configured map[uin
 	first := !s.restored
 	s.restored = true
 	now := s.now()
+	best := make(map[uint]database.BudgetSpend, len(rows))
 	for _, r := range rows {
 		id, err := strconv.ParseUint(r.SpendKey, 10, 64)
 		if err != nil {
@@ -332,20 +428,27 @@ func (s *LLMBudgetSpend) restore(rows []database.BudgetSpend, configured map[uin
 		if !known || !isConfiguredPeriod(r, p, now) {
 			continue
 		}
+		if other, ok := best[uint(id)]; !ok || newerSpend(r, other) {
+			best[uint(id)] = r
+		}
+	}
+	for id, r := range best {
 		e := &llmSpend{start: time.Unix(r.PeriodStart, 0), end: time.Unix(r.PeriodEnd, 0), spent: r.Spent}
-		if old := s.llms[uint(id)]; old != nil {
-			if old.start.After(e.end) {
+		if old := s.llms[id]; old != nil {
+			switch {
+			case old.start.After(e.end):
 				continue // the next period has begun meanwhile
-			}
-			if first {
+			case now.After(old.end):
+				// Recorded in a period that has ended: not part of this one.
+			case first:
 				e.spent += old.spent
-			} else {
+			default:
 				// Restored before: the count here has what was stored.
 				e.spent = max(e.spent, old.spent)
 			}
-			s.unsaved.add(uint(id), false)
+			s.unsaved.add(id)
 		}
-		s.llms[uint(id)] = e
+		s.llms[id] = e
 	}
 }
 
@@ -364,9 +467,9 @@ func (b *IdentityBudgets) takeUnsaved() []spendRow {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	var rows []spendRow
-	for k, replace := range b.unsaved {
+	for k, mark := range b.unsaved {
 		if e := b.entries[k]; e != nil {
-			rows = append(rows, newSpendRow(k.scope, k.key, e.start, e.end, e.spent, replace))
+			rows = append(rows, mark.row(k.scope, k.key, e.start, e.end, e.spent))
 		}
 	}
 	clear(b.unsaved)
@@ -378,6 +481,6 @@ func (b *IdentityBudgets) putBack(rows []spendRow) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, r := range rows {
-		b.unsaved.add(identityBudgetKey{r.Scope, r.SpendKey}, r.replace)
+		b.unsaved.addFigure(identityBudgetKey{r.Scope, r.SpendKey}, r.recalculated, r.PeriodStart, r.PeriodEnd)
 	}
 }

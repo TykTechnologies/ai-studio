@@ -206,8 +206,8 @@ TABLE budget_blocks
   column reason character varying(varchar) nullable=YES len=255
   column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE budget_spends
-  constraint budget_spends_pkey PRIMARY KEY (scope, spend_key)
-  index CREATE UNIQUE INDEX budget_spends_pkey ON budget_spends USING btree (scope, spend_key)
+  constraint budget_spends_pkey PRIMARY KEY (scope, spend_key, period_start, period_end)
+  index CREATE UNIQUE INDEX budget_spends_pkey ON budget_spends USING btree (scope, spend_key, period_start, period_end)
   column scope character varying(varchar) nullable=NO len=16
   column spend_key character varying(varchar) nullable=NO len=255
   column period_start bigint(int8) nullable=NO precision=64 scale=0

@@ -79,7 +79,7 @@ func (s *LLMBudgetSpend) Record(llmID uint, p budgetPeriodConfig, dollars float6
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.current(llmID, p, s.now()).spent += dollars
-	s.unsaved.add(llmID, false)
+	s.unsaved.add(llmID)
 }
 
 // Limit returns an LLM's monthly budget as the last sync gave it (0: none,
@@ -116,11 +116,12 @@ func (s *LLMBudgetSpend) Sync(budgets map[uint32]AppBudgetData, recalculated boo
 	for id, b := range budgets {
 		s.limits[uint(id)] = b.Limit
 	}
+	at := recalculatedNow(recalculated)
 	if recalculated {
 		for id, e := range s.llms {
 			if _, named := s.limits[id]; !named {
 				e.spent = 0
-				s.unsaved.add(id, true)
+				s.unsaved.addFigure(id, at, e.start.Unix(), e.end.Unix())
 			}
 		}
 	}
@@ -133,11 +134,11 @@ func (s *LLMBudgetSpend) Sync(budgets map[uint32]AppBudgetData, recalculated boo
 		if e == nil || recalculated || !e.start.Equal(b.PeriodStart) || !e.end.Equal(b.PeriodEnd) {
 			e = &llmSpend{start: b.PeriodStart, end: b.PeriodEnd}
 			s.llms[uint(id)] = e
-			s.unsaved.add(uint(id), true)
+			s.unsaved.addFigure(uint(id), at, e.start.Unix(), e.end.Unix())
 		}
 		if b.Usage > e.spent {
 			e.spent = b.Usage
-			s.unsaved.add(uint(id), false)
+			s.unsaved.add(uint(id))
 		}
 	}
 }

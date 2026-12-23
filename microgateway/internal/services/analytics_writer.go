@@ -55,6 +55,8 @@ type AnalyticsWriter struct {
 	spend []spendSource
 	// spendFailing are the spends the database refuses.
 	spendFailing spendFailures
+	// nextSpendCleanup is when the spend of ended periods is next deleted.
+	nextSpendCleanup time.Time
 	// retentionDays returns how many days of rows to keep; nil or <= 0
 	// keeps everything.
 	retentionDays func() int
@@ -85,13 +87,14 @@ func NewAnalyticsWriter(db *gorm.DB, queueSize, batchSize int, interval time.Dur
 		interval = defaultWriterFlushInterval
 	}
 	return &AnalyticsWriter{
-		db:           db,
-		queue:        make(chan *database.AnalyticsEvent, queueSize),
-		batchSize:    batchSize,
-		interval:     interval,
-		stop:         make(chan struct{}),
-		done:         make(chan struct{}),
-		spendFailing: spendFailures{},
+		db:               db,
+		queue:            make(chan *database.AnalyticsEvent, queueSize),
+		batchSize:        batchSize,
+		interval:         interval,
+		stop:             make(chan struct{}),
+		done:             make(chan struct{}),
+		spendFailing:     spendFailures{},
+		nextSpendCleanup: time.Now().Add(endedSpendEvery),
 	}
 }
 
@@ -158,6 +161,12 @@ func (w *AnalyticsWriter) run() {
 			if w.ledger != nil && time.Since(lastRefresh) >= ledgerRefreshInterval {
 				w.ledger.refresh()
 				lastRefresh = time.Now()
+			}
+			if len(w.spend) > 0 && !time.Now().Before(w.nextSpendCleanup) {
+				w.nextSpendCleanup = time.Now().Add(endedSpendEvery)
+				if err := deleteEndedBudgetSpend(w.db, time.Now()); err != nil && !database.IsStorageFull(err) {
+					log.Warn().Err(err).Msg("Failed to delete the stored budget spend of ended periods")
+				}
 			}
 			if w.retentionDays != nil && !time.Now().Before(nextRetention) {
 				if w.deleteExpired() == retentionChunk {
