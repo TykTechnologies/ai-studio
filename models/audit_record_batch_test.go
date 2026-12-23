@@ -41,9 +41,10 @@ func TestAuditRecords_OverlongTexts(t *testing.T) {
 		bad := AuditRecord{Status: 403}
 		v := reflect.ValueOf(&bad).Elem()
 		texts := 0
+		long := strings.Repeat("\u00e9", 4000) // two bytes each
 		for i := range v.NumField() {
 			if v.Field(i).Kind() == reflect.String {
-				v.Field(i).SetString("bad\x00\xff" + strings.Repeat("\u00e9", 4000))
+				v.Field(i).SetString("bad\x00\xff" + long)
 				texts++
 			}
 		}
@@ -55,10 +56,10 @@ func TestAuditRecords_OverlongTexts(t *testing.T) {
 		require.NoError(t, db.Order("id").Find(&got).Error)
 		require.Len(t, got, 3)
 		assert.Equal(t, []string{"before", "after"}, []string{got[0].RequestID, got[2].RequestID})
-		assert.LessOrEqual(t, len(got[1].UserName), 255)
-		assert.Greater(t, len(got[1].UserName), 250)
-		assert.LessOrEqual(t, len(got[1].ActorVerification), 16)
-		assert.Equal(t, 5+8000-2, len(got[1].Diff), "a column without a limit is not cut")
+		clean := "bad" + long
+		assert.Equal(t, clean[:255], got[1].UserName)
+		assert.Equal(t, clean[:15], got[1].ActorVerification, "16 bytes, less half a character")
+		assert.Equal(t, clean, string(got[1].Diff), "a column without a limit is not cut")
 	})
 }
 

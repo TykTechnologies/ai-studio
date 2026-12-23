@@ -83,6 +83,16 @@ func TestDenialReports(t *testing.T) {
 	assert.Zero(t, r.streamEnded(), "a failed send is the reporter's to count")
 }
 
+// A heartbeat that could not be sent is not waited for.
+func TestDenialReports_FailedHeartbeat(t *testing.T) {
+	c := NewSimpleEdgeClient(&config.Config{HubSpoke: config.HubSpokeConfig{EdgeID: "edge-1"}}, "test", "h", "t")
+	c.sendHeartbeatMessage() // no stream
+	assert.Empty(t, c.denialReports.heartbeats)
+	c.setStream(&recordingStream{})
+	c.sendHeartbeatMessage()
+	assert.Len(t, c.denialReports.heartbeats, 1)
+}
+
 // The receive loop takes the lock too: a send that blocks must not hold it.
 // A report still being sent is not covered by a heartbeat, and one whose
 // stream ended meanwhile is not counted on the next.
