@@ -543,6 +543,17 @@ func (a *API) setupRoutes() error {
 		public.GET("/.well-known/oauth-authorization-server"+a.basePath, a.handleOAuthMetadata)
 		public.OPTIONS("/.well-known/oauth-authorization-server"+a.basePath, a.handleOAuthMetadata)
 	}
+	// A sign-in client's issuer has a path (/x/{agent-type}), so RFC 8414
+	// clients such as OpenCode ask for its metadata here, not under /x/.
+	issuerPaths := []string{""}
+	if a.basePath != "" {
+		issuerPaths = append(issuerPaths, a.basePath)
+	}
+	for _, base := range issuerPaths {
+		path := oauthMetadataPath + base + models.SignInPathPrefix + "/:agentType"
+		public.GET(path, a.resolveSignInClient(), a.handleSignInMetadata)
+		public.OPTIONS(path, a.resolveSignInClient(), a.handleSignInMetadata)
+	}
 
 	// Serve index.html for all other routes, including /reset-password
 	a.router.NoRoute(func(c *gin.Context) {
