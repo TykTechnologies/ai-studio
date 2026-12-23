@@ -101,8 +101,12 @@ func (s *Service) ResolveTokenUser(ctx context.Context, req TokenUserRequest) (*
 	if req.Subject == "" {
 		return &TokenUserResult{Status: TokenUserNotProvisioned, Reason: "the token names no subject"}, nil
 	}
+	// Everything but provisioning ends with ctx: a caller holds a slot
+	// meanwhile. A new user is created and linked whatever happens to ctx, as
+	// one without its link would block the email for good.
+	db := s.DB.WithContext(ctx)
 	var issuer models.TokenIssuer
-	if err := s.DB.First(&issuer, req.IssuerID).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+	if err := db.First(&issuer, req.IssuerID).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 		return &TokenUserResult{Status: TokenUserRefused, Reason: "unknown issuer"}, nil
 	} else if err != nil {
 		return nil, err
@@ -115,7 +119,7 @@ func (s *Service) ResolveTokenUser(ctx context.Context, req TokenUserRequest) (*
 	lock.Lock()
 	defer lock.Unlock()
 
-	user, stale, err := s.linkedTokenUser(&issuer, req.Subject)
+	user, stale, err := s.linkedTokenUser(db, &issuer, req.Subject)
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +153,7 @@ func (s *Service) ResolveTokenUser(ctx context.Context, req TokenUserRequest) (*
 	case user.IsServiceAccount():
 		return &TokenUserResult{Status: TokenUserRefused, Reason: "the subject is linked to a service account"}, nil
 	}
-	refusal, err := s.syncTokenUserGroups(user, &issuer, req, created)
+	refusal, err := s.syncTokenUserGroups(db, user, &issuer, req, created)
 	if err != nil {
 		return nil, err
 	}
@@ -163,8 +167,8 @@ func (s *Service) ResolveTokenUser(ctx context.Context, req TokenUserRequest) (*
 // groups; nil when there is none. stale reports a link made under another
 // key of the issuer (models.UserExternalIdentity.MatchesLinkKey): it
 // resolves to no user, and its user is not returned.
-func (s *Service) linkedTokenUser(issuer *models.TokenIssuer, subject string) (user *models.User, stale bool, err error) {
-	link, err := models.FindExternalIdentity(s.DB, issuer.ID, subject)
+func (s *Service) linkedTokenUser(db *gorm.DB, issuer *models.TokenIssuer, subject string) (user *models.User, stale bool, err error) {
+	link, err := models.FindExternalIdentity(db, issuer.ID, subject)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, false, nil
 	}
@@ -175,11 +179,11 @@ func (s *Service) linkedTokenUser(issuer *models.TokenIssuer, subject string) (u
 		return nil, true, nil
 	}
 	var u models.User
-	err = s.DB.Preload("Groups").First(&u, link.UserID).Error
+	err = db.Preload("Groups").First(&u, link.UserID).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		// The user is gone but its link was left (a delete outside
 		// DeleteUser): drop it, so the subject is unlinked.
-		if err := s.DB.Delete(link).Error; err != nil {
+		if err := db.Delete(link).Error; err != nil {
 			return nil, false, err
 		}
 		return nil, false, nil
@@ -247,7 +251,7 @@ func (s *Service) provisionTokenUser(ctx context.Context, issuer *models.TokenIs
 		if derr := s.discardTokenUser(user); derr != nil {
 			logger.Errorf("Token user provisioning: could not remove user %d after a lost race: %v", user.ID, derr)
 		}
-		existing, stale, lerr := s.linkedTokenUser(issuer, req.Subject)
+		existing, stale, lerr := s.linkedTokenUser(s.DB, issuer, req.Subject)
 		if lerr != nil || existing == nil || stale {
 			return nil, "", fmt.Errorf("provision token user: %w", err)
 		}
@@ -350,16 +354,16 @@ func (s *Service) AuditIssuerUserLinksDropped(ctx context.Context, issuer *model
 // token that would change the groups must say when it was issued: without
 // an iat, or with one in the future, it is refused, with the reason
 // returned. A user the token just created has no groups to protect.
-func (s *Service) syncTokenUserGroups(user *models.User, issuer *models.TokenIssuer, req TokenUserRequest, created bool) (refusal string, err error) {
+func (s *Service) syncTokenUserGroups(db *gorm.DB, user *models.User, issuer *models.TokenIssuer, req TokenUserRequest, created bool) (refusal string, err error) {
 	if !issuer.ManagesGroups() || (req.KeepGroups && !created) {
 		return "", nil
 	}
 	for range 3 {
-		refusal, err = s.applyTokenUserGroups(user, issuer, req, created)
+		refusal, err = s.applyTokenUserGroups(db, user, issuer, req, created)
 		if !errors.Is(err, errTokenGroupsMoved) {
 			return refusal, err
 		}
-		if err := s.DB.Preload("Groups").First(user, user.ID).Error; err != nil {
+		if err := db.Preload("Groups").First(user, user.ID).Error; err != nil {
 			return "", err
 		}
 	}
@@ -371,13 +375,13 @@ func (s *Service) syncTokenUserGroups(user *models.User, issuer *models.TokenIss
 var errTokenGroupsMoved = errors.New("the user's token groups changed meanwhile")
 
 // applyTokenUserGroups is one try of syncTokenUserGroups.
-func (s *Service) applyTokenUserGroups(user *models.User, issuer *models.TokenIssuer, req TokenUserRequest, created bool) (refusal string, err error) {
+func (s *Service) applyTokenUserGroups(db *gorm.DB, user *models.User, issuer *models.TokenIssuer, req TokenUserRequest, created bool) (refusal string, err error) {
 	mapped := issuer.TokenUserGroups(req.Groups)
-	rec, err := models.FindUserTokenGroups(s.DB, user.ID)
+	rec, err := models.FindUserTokenGroups(db, user.ID)
 	if err != nil {
 		return "", err
 	}
-	want, err := s.tokenUserGroupIDs(user, mapped)
+	want, err := s.tokenUserGroupIDs(db, user, mapped)
 	if err != nil {
 		return "", err
 	}
@@ -390,7 +394,7 @@ func (s *Service) applyTokenUserGroups(user *models.User, issuer *models.TokenIs
 		if at <= rec.IssuedAt {
 			return "", nil
 		}
-		if advanced, err := models.AdvanceUserTokenGroups(s.DB, rec, at); err != nil {
+		if advanced, err := models.AdvanceUserTokenGroups(db, rec, at); err != nil {
 			return "", err
 		} else if !advanced {
 			return "", errTokenGroupsMoved
@@ -398,7 +402,7 @@ func (s *Service) applyTokenUserGroups(user *models.User, issuer *models.TokenIs
 		return "", nil
 	}
 	next := models.UserTokenGroups{UserID: user.ID, IssuerID: issuer.ID, Groups: mapped, IssuedAt: req.IssuedAt}
-	switch settings, err := models.GetTokenAuthSettings(s.DB); {
+	switch settings, err := models.GetTokenAuthSettings(db); {
 	case err != nil:
 		return "", err
 	case same:
@@ -423,7 +427,7 @@ func (s *Service) applyTokenUserGroups(user *models.User, issuer *models.TokenIs
 	}
 
 	recorded, changed := false, false
-	if err := s.inUserChange(func(tx *gorm.DB) error {
+	if err := s.inUserChangeOn(db, func(tx *gorm.DB) error {
 		// First: it locks the user's record until the transaction ends, so
 		// of two tokens the newer one's groups are written last.
 		var err error
@@ -450,26 +454,26 @@ func (s *Service) applyTokenUserGroups(user *models.User, issuer *models.TokenIs
 		// Edges compare a token's groups with the record.
 		s.emitTokenUserLinksChanged(user.ID)
 	}
-	return "", s.DB.Preload("Groups").First(user, user.ID).Error
+	return "", db.Preload("Groups").First(user, user.ID).Error
 }
 
 // tokenUserGroupIDs is the groups a user gets for mapped (what a token's
 // groups claim maps to): those that exist and the licensed seats allow, and
 // the Default group.
-func (s *Service) tokenUserGroupIDs(user *models.User, mapped []uint) ([]uint, error) {
+func (s *Service) tokenUserGroupIDs(db *gorm.DB, user *models.User, mapped []uint) ([]uint, error) {
 	want := mapped
 	if len(want) > 0 {
 		var existing []uint
-		if err := s.DB.Model(&models.Group{}).Where("id IN ?", want).Pluck("id", &existing).Error; err != nil {
+		if err := db.Model(&models.Group{}).Where("id IN ?", want).Pluck("id", &existing).Error; err != nil {
 			return nil, err
 		}
 		want = existing
 	}
-	want, err := s.applyDefaultGroup(want)
+	want, err := s.applyDefaultGroup(db, want)
 	if err != nil {
 		return nil, err
 	}
-	return s.grantableHostGroups(user.ID, user.Email, user.ExtractGroupIDs(), want), nil
+	return s.grantableHostGroups(db, user.ID, user.Email, user.ExtractGroupIDs(), want), nil
 }
 
 // ListUserExternalIdentities lists the token subjects linked to a user.

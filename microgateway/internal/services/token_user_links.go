@@ -328,7 +328,12 @@ func (s *TokenBindingStore) ReplaceUser(asked uint64, links []*pb.TokenUserLink)
 	}
 	for k := range next.links {
 		if old, ok := s.users.links[k]; ok { // another user's until now
-			s.users.byUser[old.UserID] = withoutKey(s.users.byUser[old.UserID], k)
+			if rest := withoutKey(s.users.byUser[old.UserID], k); len(rest) > 0 {
+				s.users.byUser[old.UserID] = rest
+			} else { // no link of the user is held any more
+				delete(s.users.byUser, old.UserID)
+				delete(s.users.entitlements, old.UserID)
+			}
 			s.userSeq[old.UserID] = s.usersSeq // an answer that still has it is late
 		}
 	}
@@ -354,15 +359,22 @@ func (s *TokenBindingStore) ReplaceUser(asked uint64, links []*pb.TokenUserLink)
 
 // KeepUserGroups ends the mark of a user's links as Outdated: the control
 // plane says nothing about the user's groups any more, so those held count.
-func (s *TokenBindingStore) KeepUserGroups(id uint) {
+// It reports false, and changes nothing, when a list or an answer about the
+// user was applied after asked (UserLinksSeq before the question), which may
+// say otherwise.
+func (s *TokenBindingStore) KeepUserGroups(asked uint64, id uint) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.usersListSeq > asked || s.userSeq[id] > asked {
+		return false
+	}
 	delete(s.answeredGroups, id)
 	for _, k := range s.users.byUser[id] {
 		l := s.users.links[k]
 		l.Outdated = false
 		s.users.links[k] = l
 	}
+	return true
 }
 
 // UserGroupsHash is the hash of the groups the links held carry ("" when no

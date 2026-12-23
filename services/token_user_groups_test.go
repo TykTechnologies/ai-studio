@@ -173,6 +173,52 @@ func TestTokenUserGroups_AnotherTokenMeanwhile(t *testing.T) {
 	}
 }
 
+// Resolving a linked user ends with the request's context, at whichever
+// statement that happens: every statement has the context, and the record and
+// the teams never differ.
+func TestTokenUserGroups_ContextEnds(t *testing.T) {
+	type requestKey struct{}
+	for at := 1; ; at++ {
+		require.Less(t, at, 100)
+		f := newTokenGroupsFixture(t)
+		f.use(300, nil, "eng")
+		ctx, cancel := context.WithCancel(context.WithValue(context.Background(), requestKey{}, true))
+		defer cancel()
+		on, n := true, 0
+		statement := func(tx *gorm.DB) {
+			if !on {
+				return
+			}
+			assert.NotNil(t, tx.Statement.Context.Value(requestKey{}), "a statement on %s without the request's context", tx.Statement.Table)
+			if n++; n == at {
+				cancel()
+			}
+		}
+		cb := f.svc.DB.Callback()
+		require.NoError(t, cb.Query().Before("gorm:query").Register("test:ctx", statement))
+		require.NoError(t, cb.Create().Before("gorm:create").Register("test:ctx", statement))
+		require.NoError(t, cb.Update().Before("gorm:update").Register("test:ctx", statement))
+		require.NoError(t, cb.Delete().Before("gorm:delete").Register("test:ctx", statement))
+		require.NoError(t, cb.Row().Before("gorm:row").Register("test:ctx", statement))
+		require.NoError(t, cb.Raw().Before("gorm:raw").Register("test:ctx", statement))
+		res, err := f.svc.ResolveTokenUser(ctx, services.TokenUserRequest{IssuerID: f.issuer.ID, Subject: "00u-ivy", Groups: []string{"ops"}, IssuedAt: f.now - 100})
+		on = false
+		want := "eng"
+		if f.record().IssuedAt == f.now-100 {
+			want = "ops"
+		}
+		assert.Equal(t, []string{want}, f.stored(), "ended at statement %d", at)
+		if n < at { // it was through before
+			require.NoError(t, err)
+			assert.Equal(t, services.TokenUserResolved, res.Status)
+			assert.Equal(t, "ops", want)
+			assert.Greater(t, at, 10)
+			return
+		}
+		assert.Error(t, err, "ended at statement %d", at)
+	}
+}
+
 // A token that would change the groups must say when it was issued.
 func TestTokenUserGroups_IssuedAt(t *testing.T) {
 	noIAT := func(r *services.TokenUserRequest) { r.IssuedAt = 0 }

@@ -262,6 +262,61 @@ func TestFollowGroups_LateListAndKeptAnswer(t *testing.T) {
 	assert.Equal(t, []uint{groupOps}, f.llms(t))
 }
 
+// A list that the hub read before its answer can also be applied right after
+// the answer, before the request goes on: its groups serve no token either.
+func TestFollowGroups_LateListAfterTheAnswer(t *testing.T) {
+	for _, tc := range []struct{ lists, asked int }{{1, 2}, {userSyncTries, userSyncTries}} {
+		t.Run(strconv.Itoa(tc.lists), func(t *testing.T) {
+			f := newGroupsFixture(t)
+			f.hold(t, linkWithGroups(100, groupEng))
+			f.hub.answer = synced(linkWithGroups(200, groupOps))
+			// ReplaceUser's write starts the list, which waits for it to end.
+			// Until the list is applied, the held mutex stops syncUser before
+			// it reads the link again.
+			var applying atomic.Bool
+			lists := 0
+			require.NoError(t, f.store.db.Callback().Create().Before("gorm:create").Register("test:late", func(tx *gorm.DB) {
+				if tx.Statement.Table != (database.TokenUserLink{}).TableName() || applying.Load() || lists == tc.lists {
+					return
+				}
+				lists++
+				applying.Store(true)
+				f.a.userSyncs.mu.Lock()
+				go func() {
+					defer f.a.userSyncs.mu.Unlock()
+					defer applying.Store(false)
+					assert.NoError(t, f.store.ApplyUserLinks(true, []*pb.TokenUserLink{linkWithGroups(100, groupEng)}))
+				}()
+			}))
+			err := f.auth("alice|cli|200|ops")
+			assert.Equal(t, tc.asked, f.hub.asked())
+			if tc.lists == userSyncTries {
+				assert.ErrorIs(t, err, ErrTokenUserUnavailable)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, []uint{groupOps}, f.llms(t))
+		})
+	}
+}
+
+// A control plane's word that it does not decide the groups can be late too:
+// it does not end the mark that a newer answer and a late list have set.
+func TestTokenBindingStore_KeepUserGroupsLate(t *testing.T) {
+	f := newGroupsFixture(t)
+	f.hold(t, linkWithGroups(100, groupEng))
+	asked := f.store.UserLinksSeq()
+	require.NoError(t, f.store.ReplaceUser(asked, []*pb.TokenUserLink{linkWithGroups(200, groupOps)}))
+	assert.False(t, f.store.KeepUserGroups(asked, edgeUser), "an answer about the user since")
+	f.hold(t, linkWithGroups(100, groupEng))
+	assert.False(t, f.store.KeepUserGroups(asked, edgeUser), "a list since")
+	l, _ := f.store.LookupUser(7, "alice")
+	assert.True(t, l.Outdated)
+	assert.True(t, f.store.KeepUserGroups(f.store.UserLinksSeq(), edgeUser))
+	l, _ = f.store.LookupUser(7, "alice")
+	assert.False(t, l.Outdated)
+}
+
 // The issuer was removed after the token was validated.
 func TestFollowGroups_IssuerGone(t *testing.T) {
 	f := newGroupsFixture(t)
@@ -776,17 +831,22 @@ func TestTokenBindingStore_ReplaceUserAfterAListWithoutEntitlements(t *testing.T
 	})
 }
 
-// checkUserLinkIndex checks that byUser names exactly the links held.
+// checkUserLinkIndex checks that byUser names exactly the links held, and
+// that entitlements are held of the users with a link and of no other.
 func checkUserLinkIndex(t *testing.T, s *TokenBindingStore) {
 	t.Helper()
 	n := 0
 	for id, keys := range s.users.byUser {
+		assert.NotEmpty(t, keys, "user %d", id)
+		_, ok := s.EntitlementsOf(id)
+		assert.True(t, ok, "user %d", id)
 		for _, k := range keys {
 			n++
 			assert.Equal(t, id, s.users.links[k].UserID, "%v", k)
 		}
 	}
 	assert.Len(t, s.users.links, n)
+	assert.Len(t, s.users.entitlements, len(s.users.byUser))
 }
 
 // A subject that moves to another user leaves the first one, who keeps the
@@ -805,6 +865,11 @@ func TestTokenBindingStore_ReplaceUserMovesASubject(t *testing.T) {
 		}
 		replace(link("b1", 43, 0), link("a2", 43, 0))
 		replace(link("a1", 42, 0), link("a3", 42, 0))
+		// All of a user's links go to others: nothing of the user stays.
+		require.NoError(t, store.ReplaceUser(store.UserLinksSeq(), []*pb.TokenUserLink{link("c1", 44, 0)}))
+		replace(link("c1", 45, 0))
+		_, ok := store.EntitlementsOf(44)
+		assert.False(t, ok, "the user has no link any more")
 
 		restarted, err := NewTokenBindingStore(db)
 		require.NoError(t, err)
@@ -813,7 +878,7 @@ func TestTokenBindingStore_ReplaceUserMovesASubject(t *testing.T) {
 			for k, l := range s.users.links {
 				got[k.subject] = l.UserID
 			}
-			assert.Equal(t, map[string]uint{"a1": 42, "a3": 42, "a2": 43, "b1": 43}, got)
+			assert.Equal(t, map[string]uint{"a1": 42, "a3": 42, "a2": 43, "b1": 43, "c1": 45}, got)
 		}
 	})
 }

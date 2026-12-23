@@ -59,9 +59,9 @@ type UserDTO struct {
 // subtractive, so adding a narrower team grants access on top rather than
 // narrowing anything. Restricting what someone can see is done by changing
 // what Default grants, not by moving them out of it.
-func (s *Service) applyDefaultGroup(groups []uint) ([]uint, error) {
+func (s *Service) applyDefaultGroup(db *gorm.DB, groups []uint) ([]uint, error) {
 	// Get or create default group by name (safe for any DB state)
-	defaultGroup, err := models.GetOrCreateDefaultGroup(s.DB)
+	defaultGroup, err := models.GetOrCreateDefaultGroup(db)
 	if err != nil {
 		return groups, err
 	}
@@ -158,7 +158,7 @@ func (s *Service) CreateUser(dto UserDTO) (*models.User, error) {
 			return nil, err
 		}
 		var err error
-		if groups, err = s.applyDefaultGroup(dto.Groups); err != nil {
+		if groups, err = s.applyDefaultGroup(s.DB, dto.Groups); err != nil {
 			return nil, err
 		}
 	}
@@ -1021,7 +1021,12 @@ func (s *Service) syncAdminBinding(user *models.User, wantAdmin bool) error {
 // (entitlements.GuardUserChange), for changes to users, team memberships
 // and role bindings.
 func (s *Service) inUserChange(fn func(tx *gorm.DB) error) error {
-	return s.DB.Transaction(func(tx *gorm.DB) error {
+	return s.inUserChangeOn(s.DB, fn)
+}
+
+// inUserChangeOn is inUserChange on db (with a context, for one).
+func (s *Service) inUserChangeOn(db *gorm.DB, fn func(tx *gorm.DB) error) error {
+	return db.Transaction(func(tx *gorm.DB) error {
 		return s.EntitlementsService().GuardUserChange(tx, fn)
 	})
 }

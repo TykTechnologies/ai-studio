@@ -334,9 +334,7 @@ func (a *TokenAuthenticator) syncUser(ctx context.Context, res *tokenauth.Result
 		case status.Code(err) == codes.Unimplemented:
 			// A control plane that predates it: as before, the groups follow
 			// when Studio next resolves the user.
-			a.bindings.KeepUserGroups(key.user)
-			a.userSyncs.remember(key, userSyncAnswer{groups: link.Groups, until: time.Now().Add(userSyncAnsweredTTL)})
-			return current()
+			resp = &pb.SyncTokenUserResponse{Status: pb.SyncTokenUserResponse_SYNCED}
 		case err != nil:
 			// The control plane says why: its fault, or that it is a
 			// headless one, which does not update users' groups.
@@ -351,21 +349,29 @@ func (a *TokenAuthenticator) syncUser(ctx context.Context, res *tokenauth.Result
 		default:
 			return unavailable(fmt.Errorf("unknown status %d", resp.Status))
 		}
+		groups := link.Groups
 		if len(resp.UserLinks) == 0 {
-			// The issuer no longer decides the groups on the control plane.
-			a.bindings.KeepUserGroups(key.user)
-			a.userSyncs.remember(key, userSyncAnswer{groups: link.Groups, until: time.Now().Add(userSyncAnsweredTTL)})
-			return current()
+			// The control plane does not decide the groups by the token: it
+			// predates that, or the issuer's settings there no longer say so.
+			if !a.bindings.KeepUserGroups(asked, key.user) {
+				continue
+			}
+		} else {
+			if err := a.bindings.ReplaceUser(asked, resp.UserLinks); errors.Is(err, errUserLinksChanged) {
+				log.Debug().Msg("Token auth: the user's links changed while the control plane was asked; asking again")
+				continue
+			} else if err != nil {
+				log.Error().Err(err).Msg("Token auth: a token user's links are used, but a restart before the next change loads the previous ones")
+			}
+			groups = userGroups(resp.UserLinks[0].Groups)
 		}
-		if err := a.bindings.ReplaceUser(asked, resp.UserLinks); errors.Is(err, errUserLinksChanged) {
-			log.Debug().Msg("Token auth: the user's links changed while the control plane was asked; asking again")
-			continue
-		} else if err != nil {
-			log.Error().Err(err).Msg("Token auth: a token user's links are used, but a restart before the next change loads the previous ones")
+		a.userSyncs.remember(key, userSyncAnswer{groups: groups, until: time.Now().Add(userSyncAnsweredTTL)})
+		// Read again, as a push may have changed the link since. A list that
+		// the control plane read before its answer has older groups: they
+		// serve no token.
+		if link, err = current(); err != nil || !link.Outdated {
+			return link, err
 		}
-		a.userSyncs.remember(key, userSyncAnswer{groups: userGroups(resp.UserLinks[0].Groups), until: time.Now().Add(userSyncAnsweredTTL)})
-		log.Debug().Msg("Token auth: the user's groups are up to date with the token")
-		return current()
 	}
 	return unavailable(errUserLinksChanged)
 }
