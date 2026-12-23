@@ -382,3 +382,57 @@ func TestRecordAgentTypeSightings_DeletedMeanwhile_Postgres(t *testing.T) {
 		assert.Zero(t, n)
 	})
 }
+
+// A type made custom between the first read and the lock no longer counts calls
+// that only name it; calls of the known type count.
+func TestRecordAgentTypeSightings_PromotedMeanwhile_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		if e != pgtest.Postgres {
+			t.Skip("SQLite has one writer")
+		}
+		now := time.Now().UTC()
+		for _, id := range []string{"mine", "other"} {
+			require.NoError(t, db.Create(&models.CatalogAgentType{ID: id, Kind: models.AgentTypeKindCodingAgent, Name: id, Status: models.AgentTypeStatusDiscovered}).Error)
+		}
+		promoted := false
+		require.NoError(t, db.Callback().Query().Before("gorm:query").Register("promote", func(tx *gorm.DB) {
+			if _, locks := tx.Statement.Clauses["FOR"]; !locks || promoted {
+				return
+			}
+			promoted = true
+			require.NoError(t, db.Session(&gorm.Session{NewDB: true}).Model(&models.CatalogAgentType{}).Where("id IN ?", []string{"mine", "other"}).
+				Update("status", models.AgentTypeStatusCustom).Error)
+		}))
+		_, _, err := models.RecordAgentTypeSightings(db, []models.AgentTypeSighting{
+			sighting("mine", "1.0", 5, now), {ID: "mine", Known: true, Requests: 2, FirstSeen: now, LastSeen: now}, sighting("other", "1.0", 3, now)}, now)
+		require.NoError(t, err)
+		require.True(t, promoted)
+		var counts []int64
+		require.NoError(t, db.Model(&models.CatalogAgentType{}).Where("id IN ?", []string{"mine", "other"}).Order("id").Pluck("request_count", &counts).Error)
+		assert.Equal(t, []int64{2, 0}, counts)
+	})
+}
+
+func TestPurgeDiscoveredAgentTypes_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		now := time.Now().UTC()
+		old, recent := now.Add(-models.DiscoveredAgentTypeRetention-time.Hour), now.Add(-models.DiscoveredAgentTypeRetention+time.Hour)
+		for id, row := range map[string]struct {
+			status models.AgentTypeStatus
+			seen   time.Time
+		}{
+			"old_a": {models.AgentTypeStatusDiscovered, old}, "old_b": {models.AgentTypeStatusDiscovered, old},
+			"packed": {models.AgentTypeStatusDiscovered, old}, "recent": {models.AgentTypeStatusDiscovered, recent},
+			"custom": {models.AgentTypeStatusCustom, old}, "built_in": {models.AgentTypeStatusBuiltin, old},
+		} {
+			require.NoError(t, db.Create(&models.CatalogAgentType{ID: id, Kind: models.AgentTypeKindCodingAgent, Name: id, Status: row.status, LastSeenAt: &row.seen}).Error)
+		}
+		require.NoError(t, db.Create(&models.AgentPolicyAssignment{AgentType: "packed", PackID: "p", PackVersion: "1"}).Error)
+		n, err := models.PurgeDiscoveredAgentTypes(db, now)
+		require.NoError(t, err)
+		assert.Equal(t, 2, n)
+		var ids []string
+		require.NoError(t, db.Model(&models.CatalogAgentType{}).Where("id IN ?", []string{"old_a", "old_b", "packed", "recent", "custom", "built_in"}).Order("id").Pluck("id", &ids).Error)
+		assert.Equal(t, []string{"built_in", "custom", "packed", "recent"}, ids)
+	})
+}

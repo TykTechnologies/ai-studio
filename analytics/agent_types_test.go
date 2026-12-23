@@ -1,6 +1,7 @@
 package analytics
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"regexp"
@@ -10,9 +11,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
@@ -702,5 +705,91 @@ func TestAgentTypes_StartStopWhileRecording(t *testing.T) {
 		}
 		wg.Wait()
 		h.Stop()
+	}
+}
+
+func TestAgentTypes_PurgesByItself(t *testing.T) {
+	was := agentTypesFlush
+	agentTypesFlush = 10 * time.Millisecond
+	t.Cleanup(func() { agentTypesFlush = was })
+	db := edgeBatchSQLite(t)
+	require.NoError(t, db.AutoMigrate(&models.CatalogAgentType{}, &models.AgentPolicyAssignment{}, &models.WorkUnit{}))
+	old := time.Now().UTC().Add(-models.DiscoveredAgentTypeRetention - time.Hour)
+	require.NoError(t, db.Create(&models.CatalogAgentType{ID: "gone", Kind: models.AgentTypeKindCodingAgent, Name: "gone",
+		Status: models.AgentTypeStatusDiscovered, LastSeenAt: &old}).Error)
+	edgeBatchHandler(t, db, WithAgentTypeCatalog())
+	require.Eventually(t, func() bool {
+		var n int64
+		return db.Model(&models.CatalogAgentType{}).Where("id = ?", "gone").Count(&n).Error == nil && n == 0
+	}, 10*time.Second, 5*time.Millisecond)
+}
+
+func TestAgentTypes_PurgesWhatIsNoLongerSeen(t *testing.T) {
+	h, db := agentTypesHandler(t)
+	a := h.agentTypes
+	old := time.Now().UTC().Add(-models.DiscoveredAgentTypeRetention - time.Hour)
+	for _, id := range []string{"gone", "back"} {
+		require.NoError(t, db.Create(&models.CatalogAgentType{ID: id, Kind: models.AgentTypeKindCodingAgent, Name: id,
+			Status: models.AgentTypeStatusDiscovered, LastSeenAt: &old}).Error)
+	}
+	listed := func() (ids []string) {
+		t.Helper()
+		require.NoError(t, db.Model(&models.CatalogAgentType{}).Where("status = ?", models.AgentTypeStatusDiscovered).Order("id").Pluck("id", &ids).Error)
+		return ids
+	}
+	// While what was seen cannot be written, nothing is removed.
+	a.note(clientRecord("back/1.0"))
+	require.NoError(t, db.Exec("ALTER TABLE agent_types RENAME TO away").Error)
+	a.flush(context.Background())
+	require.NoError(t, db.Exec("ALTER TABLE away RENAME TO agent_types").Error)
+	a.purge(context.Background())
+	assert.Equal(t, []string{"back", "gone"}, listed())
+
+	a.flush(context.Background())
+	a.purge(context.Background())
+	assert.Equal(t, []string{"back"}, listed())
+
+	// Not on every flush.
+	require.NoError(t, db.Model(&models.CatalogAgentType{ID: "back"}).Update("last_seen_at", old).Error)
+	a.purge(context.Background())
+	assert.Equal(t, []string{"back"}, listed())
+	a.purged = time.Now().Add(-agentTypesPurge)
+	a.purge(context.Background())
+	assert.Empty(t, listed())
+}
+
+func TestAgentTypes_FailedWritesAreLoggedOnce(t *testing.T) {
+	was := logger.Log.Logger()
+	t.Cleanup(func() { logger.Use(was) })
+	h, db := agentTypesHandler(t)
+	h.Stop() // the workers log too
+	var logged bytes.Buffer
+	logger.Use(zerolog.New(&logged))
+	outage := func() {
+		t.Helper()
+		require.NoError(t, db.Exec("ALTER TABLE agent_types RENAME TO away").Error)
+		for range 3 {
+			h.agentTypes.note(clientRecord("acme/1.0"))
+			h.agentTypes.flush(context.Background())
+		}
+		require.NoError(t, db.Exec("ALTER TABLE away RENAME TO agent_types").Error)
+		h.agentTypes.flush(context.Background())
+	}
+	outage()
+	assert.Equal(t, 1, strings.Count(logged.String(), "Seen agent types not written"))
+	outage()
+	assert.Equal(t, 2, strings.Count(logged.String(), "Seen agent types not written"), "each outage")
+}
+
+// An edge's record can declare what no request's header could. It belongs to
+// no type, so no type's version rules apply.
+func TestAgentTypes_ImpossibleDeclaredIDIsNotFlagged(t *testing.T) {
+	h, db := agentTypesHandler(t)
+	require.NoError(t, db.Model(&models.CatalogAgentType{ID: models.AgentTypeCodex}).Update("min_version", "2.0.0").Error)
+	h.agentTypes.refresh(context.Background())
+	for id, want := range map[string]models.AgentVersionFlag{"codex": models.AgentVersionBelowMin, "codex-": models.AgentVersionBelowMin, "Codex": "", " codex": "", "codex\n": ""} {
+		rec := agentRecord(id, "1.0.0", authidentity.AgentTypeDeclared)
+		h.agentTypes.flag(rec)
+		assert.Equal(t, want, rec.AgentVersionFlag, "%q", id)
 	}
 }
