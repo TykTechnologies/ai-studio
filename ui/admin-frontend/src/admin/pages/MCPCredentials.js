@@ -395,6 +395,11 @@ const AccessReportTab = ({ connections, initial }) => {
           row.credential_id ? (
             <Box>
               <CredentialStatusChip status={row.credential_status} />
+              {row.credential_status === "suspended" && (
+                <Typography variant="caption" display="block" color="text.secondary">
+                  The Credentials tab says if Tyk has not confirmed this.
+                </Typography>
+              )}
               <Typography variant="caption" display="block" sx={{ fontFamily: "monospace" }}>
                 {(row.credential_hash || "").slice(0, 10)}
               </Typography>
