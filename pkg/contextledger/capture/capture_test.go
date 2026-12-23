@@ -500,7 +500,7 @@ func TestState_HoldsABusyEdge(t *testing.T) {
 	r := New(nil, Options{})
 	t.Cleanup(func() { _ = r.Close(context.Background()) })
 	const threads = 6000
-	last := &head{chain: make([]contextledger.Hash, 260), meta: make([]contextledger.Hash, 1)}
+	last := &head{chain: make([]contextledger.Hash, 260), meta: make([]contextledger.Hash, 1), messageTokens: make([]int64, 260)}
 	for range maxHeads {
 		for i := range threads {
 			th := thread{app: 1, user: uint(i), session: fmt.Sprintf("0f9f0dbf-45dc-b558-46ab-%012d", i), id: "0000000000000a11"}

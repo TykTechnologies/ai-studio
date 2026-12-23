@@ -12,6 +12,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/TykTechnologies/midsommar/v2/config"
@@ -129,6 +131,12 @@ func TestSendAnalyticsPulse_ContextLedger_Postgres(t *testing.T) {
 		require.NoError(t, err)
 		calls, _ = countLedger(t, db)
 		assert.EqualValues(t, 2, calls)
+
+		// While the hub can't tell whether it is on, the edge keeps the pulse.
+		require.NoError(t, db.Migrator().DropTable(&models.LedgerSettings{}))
+		_, err = a.SendAnalyticsPulse(requestCtx("test"), &pb.AnalyticsPulse{EdgeId: "edge-1", EdgeNamespace: "test", BootId: "boot-1",
+			SequenceNumber: 3, LedgerCalls: []*pb.LedgerCallProto{wireCall("unknown", now, 1)}})
+		assert.Equal(t, codes.Unavailable, status.Code(err), "%v", err)
 	})
 }
 
