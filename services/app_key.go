@@ -94,13 +94,14 @@ func (s *Service) changeAppKey(appID uint, decide func(tx *gorm.DB, app *models.
 	})
 }
 
-// afterAppKeyChange tells the others about an App's key once the change is
-// committed: the Tyk MCP integration and the edges read the stored state,
-// so whichever of two concurrent changes comes last leaves them with it. A
-// key switched off (off) also ends the App's MCP OAuth tokens. It does no
-// harm when repeated.
+// afterAppKeyChange tells the edges about an App's key once the change is
+// committed: they read the stored state, so whichever of two concurrent
+// changes comes last leaves them with it. A key switched off (off) also
+// ends the App's MCP OAuth tokens. It does no harm when repeated. The
+// callers have the Tyk MCP integration follow last (syncAppMCPGrants, which
+// reads the stored state too): Tyk may be slow or not answer, and nothing
+// else waits for it.
 func (s *Service) afterAppKeyChange(app *models.App, off bool) error {
-	s.syncAppMCPGrants(app.ID)
 	s.appCredentialChanged(app)
 	if !off {
 		return nil

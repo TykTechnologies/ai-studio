@@ -207,7 +207,7 @@ func (s *Service) setAgentStatus(appID uint, status string, userID uint, admin b
 	}
 	// Read before the transaction: it asks the projects service.
 	pinErr := s.requireAppProject(app)
-	resumed := false
+	resumed, keyOn := false, false
 	err = s.changeAppKey(appID, func(tx *gorm.DB, app *models.App, key *models.Credential) (*appKeyState, error) {
 		if err := writeAgentStatus(tx, app, status, admin); err != nil {
 			return nil, err
@@ -222,6 +222,8 @@ func (s *Service) setAgentStatus(appID uint, status string, userID uint, admin b
 			}
 			resumed = true
 			return &appKeyState{active: true}, nil
+		case status == models.AgentStatusActive:
+			keyOn = key.Active
 		}
 		return nil, nil
 	})
@@ -231,9 +233,13 @@ func (s *Service) setAgentStatus(appID uint, status string, userID uint, admin b
 	if err != nil {
 		return nil, s.agentStatusFailure(appID, status, err)
 	}
+	defer s.syncAppMCPGrants(appID)
 	switch {
 	case resumed:
 		err = s.appActivated(appID)
+	case keyOn:
+		// Resuming again completes a resume that stopped after its commit.
+		err = s.afterAppKeyChange(app, false)
 	case status != models.AgentStatusActive:
 		// Also when the key was off already: suspending again completes a
 		// suspension that stopped after its commit.

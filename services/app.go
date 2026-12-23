@@ -887,6 +887,7 @@ func (s *Service) activateAppCredential(appID uint, projectHost bool) error {
 	if err != nil {
 		return err
 	}
+	defer s.syncAppMCPGrants(appID)
 	return s.appActivated(appID)
 }
 
@@ -937,6 +938,7 @@ func (s *Service) DeactivateAppCredential(appID uint) error {
 	if err != nil {
 		return err
 	}
+	defer s.syncAppMCPGrants(appID)
 	return s.afterAppKeyChange(app, true)
 }
 

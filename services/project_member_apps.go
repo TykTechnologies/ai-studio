@@ -443,6 +443,7 @@ func (s *Service) switchMemberApp(app *models.App, status string, next appKeySta
 	if err != nil {
 		return err
 	}
+	defer s.syncAppMCPGrants(app.ID)
 	if next.active {
 		err = s.appActivated(app.ID)
 	} else {

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/services/tykmcp"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -272,6 +273,145 @@ func TestAgentStatus_TykIsAskedAfterTheCommit_Postgres(t *testing.T) {
 		assert.NoError(t, err)
 	}
 	assert.Equal(t, []string{models.AgentStatusSuspended, models.AgentStatusActive}, probe.saw)
+}
+
+// lastProbeMCP is a Tyk MCP integration that records what Studio and the
+// edges already know when it is asked.
+type lastProbeMCP struct {
+	tykmcp.Service
+	look func()
+}
+
+func (p *lastProbeMCP) SyncAppGrants(context.Context, uint) error {
+	p.look()
+	return nil
+}
+
+// Tyk may be slow, so it is asked last: by then the edges were told and the
+// App's MCP OAuth tokens are gone.
+func TestAppKey_TykIsAskedLast(t *testing.T) {
+	ctx := context.Background()
+	newAgent := func(t *testing.T, s *Service) *models.App {
+		user := &models.User{Email: "tyk-last@example.com", Name: "Owner"}
+		require.NoError(t, user.Create(s.DB))
+		app, err := s.CreateApp("agent", "", user.ID, nil, nil, nil, nil, nil, nil, WithAgent(AgentSpec{}))
+		require.NoError(t, err)
+		return app
+	}
+	setStatus := func(status string) func(*Service, uint) error {
+		return func(s *Service, id uint) error {
+			_, err := s.SetAgentStatus(id, status, 0)
+			return err
+		}
+	}
+	none := func(*Service, uint) error { return nil }
+	for _, tc := range []struct {
+		name            string
+		member          bool
+		before, change  func(*Service, uint) error
+		off, appUpdated bool
+	}{
+		{name: "key switched on", before: none, change: (*Service).ActivateAppCredential},
+		{name: "key switched off", before: (*Service).ActivateAppCredential, change: (*Service).DeactivateAppCredential, off: true},
+		{name: "agent suspended", before: (*Service).ActivateAppCredential, change: setStatus(models.AgentStatusSuspended), off: true, appUpdated: true},
+		{name: "agent revoked", before: (*Service).ActivateAppCredential, change: setStatus(models.AgentStatusRevoked), off: true, appUpdated: true},
+		{name: "agent resumed", before: func(s *Service, id uint) error {
+			return errors.Join(s.ActivateAppCredential(id), setStatus(models.AgentStatusSuspended)(s, id))
+		}, change: setStatus(models.AgentStatusActive), appUpdated: true},
+		{name: "membership suspended", member: true, before: none, change: func(s *Service, id uint) error {
+			return s.SetMemberAppActive(ctx, id, false, models.CredentialSuspendedMembership)
+		}, off: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var s *Service
+			var app *models.App
+			if tc.member {
+				s, app, _, _ = memberAppFixture(t)
+			} else {
+				s = setupEmbedderService(t)
+				app = newAgent(t, s)
+			}
+			require.NoError(t, tc.before(s, app.ID))
+			SetEdgeCredentialHasher(edgeKey)
+			t.Cleanup(func() { SetEdgeCredentialHasher("") })
+			_, _, err := NewAccessTokenService(s.DB).CreateAccessToken(CreateAccessTokenArgs{
+				ClientID: "client", UserID: app.UserID, Scope: "mcp", ExpiresIn: time.Hour, AppID: &app.ID,
+			})
+			require.NoError(t, err)
+
+			bus := eventbridge.NewBus()
+			s.EventBus, s.SystemEvents = bus, NewSystemEventEmitter(bus, "test")
+			keyEvents, appEvents := make(chan struct{}, 8), make(chan struct{}, 8)
+			bus.Subscribe(eventbridge.CredentialChangedTopic, func(eventbridge.Event) { keyEvents <- struct{}{} })
+			bus.Subscribe(TopicAppUpdated, func(eventbridge.Event) { appEvents <- struct{}{} })
+			sent := func(what string, events chan struct{}) {
+				select {
+				case <-events:
+				case <-time.After(2 * time.Second):
+					t.Errorf("Tyk was asked before %s was sent", what)
+				}
+			}
+			asked := 0
+			s.TykMCP = &lastProbeMCP{Service: tykmcp.NewCommunityService(), look: func() {
+				asked++
+				sent("credential.changed", keyEvents)
+				if tc.appUpdated {
+					sent("system.app.updated", appEvents)
+				}
+				var tokens int64
+				assert.NoError(t, s.DB.Model(&models.AccessToken{}).Where("app_id = ?", app.ID).Count(&tokens).Error)
+				assert.Equal(t, tc.off, tokens == 0, "the App's OAuth tokens end with its key")
+			}}
+			require.NoError(t, tc.change(s, app.ID))
+			assert.Equal(t, 1, asked)
+		})
+	}
+}
+
+// A status change that stopped after its commit is completed by repeating
+// it: the edges are told about the key and Tyk is asked.
+func TestAgentStatus_RepeatingCompletesTheFollowUp(t *testing.T) {
+	for _, tc := range []struct{ from, to string }{
+		{models.AgentStatusActive, models.AgentStatusSuspended},
+		{models.AgentStatusSuspended, models.AgentStatusActive},
+	} {
+		t.Run(tc.to, func(t *testing.T) {
+			s, sink := credentialChangedService(t)
+			user := &models.User{Email: "repeat@example.com", Name: "Owner"}
+			require.NoError(t, user.Create(s.DB))
+			interrupted := 0
+			for n := 1; ; n++ {
+				s.TykMCP = nil
+				agent, err := s.CreateApp("agent", "", user.ID, nil, nil, nil, nil, nil, nil, WithAgent(AgentSpec{}))
+				require.NoError(t, err)
+				require.NoError(t, s.ActivateAppCredential(agent.ID))
+				_, err = s.SetAgentStatus(agent.ID, tc.from, 0)
+				require.NoError(t, err)
+
+				stop := failStatement(t, s.DB, n)
+				_, err = s.SetAgentStatus(agent.ID, tc.to, 0)
+				if !stop() {
+					require.NoError(t, err)
+					break
+				}
+				if err == nil || readAgentKeyState(t, s, agent.ID).Status != tc.to {
+					continue
+				}
+				interrupted++
+				time.Sleep(50 * time.Millisecond) // the events so far
+				sink.mu.Lock()
+				sink.events = nil
+				sink.mu.Unlock()
+				syncs := 0
+				s.TykMCP = &lastProbeMCP{Service: tykmcp.NewCommunityService(), look: func() { syncs++ }}
+				_, err = s.SetAgentStatus(agent.ID, tc.to, 0)
+				require.NoError(t, err)
+				sink.take(t, 1)
+				assert.Equal(t, 1, syncs, "statement %d", n)
+			}
+			assert.NotZero(t, interrupted, "no statement after the commit failed")
+		})
+	}
 }
 
 // Every pair of changes made at the same moment leaves a key on only for an
