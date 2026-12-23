@@ -39,9 +39,9 @@ type TokenBindingStore struct {
 	// an answer that was asked for before is older than. All under mu.
 	usersSeq, usersListSeq uint64
 	userSeq                map[uint]uint64
-	// answeredGroups is, by user, when the token was issued that the groups
-	// of ReplaceUser's last links followed, until a whole list has them.
-	answeredGroups map[uint]int64
+	// answeredGroups is, by user, the token that the groups of ReplaceUser's
+	// last links followed, until a whole list has them.
+	answeredGroups map[uint]answeredGroups
 	// agentApps is the bound Apps that are agents, as the last table said
 	// (TokenBindingTable.agent_apps, whole on every message, which
 	// replaces it). resolvedAgents is the agent Apps of clients the control

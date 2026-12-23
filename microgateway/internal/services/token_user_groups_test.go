@@ -345,6 +345,35 @@ func TestFollowGroups_LateListBeforeTheEntitlements(t *testing.T) {
 	assert.Nil(t, e, "no link: refused, not unavailable")
 }
 
+// The mark of a late list ends when the control plane confirms the list held
+// so long after its answer that the hashes cannot be from before it. No other
+// list may come: one that differs in a token's time only has the same hashes.
+func TestTokenBindingStore_ConfirmUserLinks(t *testing.T) {
+	f := newGroupsFixture(t)
+	f.hold(t, linkWithGroups(100, groupEng))
+	late := func() {
+		require.NoError(t, f.store.ReplaceUser(f.store.UserLinksSeq(), []*pb.TokenUserLink{linkWithGroups(300, groupOps)}))
+		f.hold(t, linkWithGroups(200, groupOps))
+	}
+	late()
+	answered := time.Now()
+	entitlements := func() error {
+		_, _, err := f.store.EntitlementsOf(edgeUser)
+		return err
+	}
+	f.store.confirmUserLinksAt(answered.Add(lateListMax - time.Second))
+	assert.ErrorIs(t, entitlements(), errEntitlementsLate, "the hashes may be from before the answer")
+	f.store.confirmUserLinksAt(answered.Add(lateListMax + time.Second))
+	assert.NoError(t, entitlements())
+	assert.Empty(t, f.store.answeredGroups)
+	f.hold(t, linkWithGroups(200, groupOps))
+	assert.NoError(t, entitlements(), "the same list again")
+
+	late()
+	f.store.ConfirmUserLinks()
+	assert.ErrorIs(t, entitlements(), errEntitlementsLate, "a new answer starts anew")
+}
+
 // The issuer was removed after the token was validated.
 func TestFollowGroups_IssuerGone(t *testing.T) {
 	f := newGroupsFixture(t)

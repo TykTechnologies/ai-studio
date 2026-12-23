@@ -281,7 +281,8 @@ func UserLinksHash(links []*pb.TokenUserLink) string {
 // UserLinksHash it is never empty; that one leaves the groups out, as edges
 // and control planes that predate them do. When the token was issued is left
 // out too: it moves with every newer token that has the same groups, and an
-// edge that holds an older time only asks the control plane more often.
+// edge that holds an older time only asks the control plane more often. With
+// the time in it, every edge would fetch the whole list for each such token.
 func UserGroupsHash(links []*pb.TokenUserLink) string {
 	h := sha256.New()
 	h.Write([]byte("user-groups\n"))

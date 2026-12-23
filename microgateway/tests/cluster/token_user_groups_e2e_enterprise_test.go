@@ -105,10 +105,12 @@ func TestE2E_TokenUserGroups(t *testing.T) {
 		reach := func(e *tokenEdge) []uint {
 			// Not with a second store: it would replace the agent lists of
 			// the running edges, which are the process's, with the stored ones.
-			var row database.TokenUserLink
-			require.NoError(t, e.db.Where("user_id = ?", alice.ID).First(&row).Error)
+			var rows []database.TokenUserLink
+			if err := e.db.Where("user_id = ?", alice.ID).Limit(1).Find(&rows).Error; !assert.NoError(t, err) || len(rows) == 0 {
+				return nil // not pushed yet
+			}
 			var ent delegation.Entitlements
-			require.NoError(t, json.Unmarshal([]byte(row.Entitlements), &ent))
+			assert.NoError(t, json.Unmarshal([]byte(rows[0].Entitlements), &ent))
 			return ent.LLMs
 		}
 		start := time.Now()

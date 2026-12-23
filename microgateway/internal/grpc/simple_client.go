@@ -604,6 +604,9 @@ type UserLinksSink interface {
 	ApplyUserLinksFrom(set, withEntitlements bool, links []*pb.TokenUserLink) error
 	// UserLinksHash is the hash of the links held, "" when none were sent.
 	UserLinksHash() string
+	// ConfirmUserLinks: the control plane's hashes are those of the links
+	// held.
+	ConfirmUserLinks()
 	// UserGroupsHash is the hash of the groups the links carry, "" when no
 	// links were sent.
 	UserGroupsHash() string
@@ -1332,6 +1335,9 @@ func (c *SimpleEdgeClient) handleHeartbeatResponse(resp *pb.HeartbeatResponse) e
 		if us, ok := sink.(UserLinksSink); ok {
 			linksDiffer = (resp.UserLinksHash != "" && resp.UserLinksHash != us.UserLinksHash()) ||
 				(resp.UserGroupsHash != "" && resp.UserGroupsHash != us.UserGroupsHash())
+			if resp.UserLinksHash != "" && !linksDiffer {
+				us.ConfirmUserLinks()
+			}
 		}
 		// And the SPIFFE bindings (TAS-84 znqr.401).
 		spiffeDiffers := false

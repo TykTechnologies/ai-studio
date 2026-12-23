@@ -337,6 +337,39 @@ func TestEdgeClient_SPIFFEBindings(t *testing.T) {
 	assert.Len(t, stream.tableRequests(), asked+1, "no hash: nothing asked")
 }
 
+// linksConfirmed counts the ConfirmUserLinks calls.
+type linksConfirmed struct {
+	*services.TokenBindingStore
+	n int
+}
+
+func (s *linksConfirmed) ConfirmUserLinks() { s.n++ }
+
+// A heartbeat confirms the token user links when it has their hash and no
+// other hash of them differs; a control plane that sends no groups hash
+// confirms them too.
+func TestEdgeClient_ConfirmsUserLinks(t *testing.T) {
+	c, store, _ := edgeWithTokenBindings(t)
+	sink := &linksConfirmed{TokenBindingStore: store}
+	c.SetTokenBindings(sink)
+	require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{{IssuerId: 1, Subject: "alice", UserId: 42, Groups: &pb.TokenUserGroups{IssuerId: 1, GroupIds: []uint32{3}, IssuedAt: 5}}}))
+	links, groups := store.UserLinksHash(), store.UserGroupsHash()
+	for _, tc := range []struct {
+		name, links, groups string
+		want                int
+	}{
+		{"both the same", links, groups, 1},
+		{"no groups hash", links, "", 1},
+		{"other links", "x", groups, 0},
+		{"other groups", links, "x", 0},
+		{"no links hash", "", groups, 0},
+	} {
+		sink.n = 0
+		require.NoError(t, c.handleHeartbeatResponse(&pb.HeartbeatResponse{Acknowledged: true, UserLinksHash: tc.links, UserGroupsHash: tc.groups}))
+		assert.Equal(t, tc.want, sink.n, tc.name)
+	}
+}
+
 // The token user links sent with the table (TAS-84 znqr.27): whole in a
 // full table and in a delta that carries them, kept by a delta that does
 // not, and dropped by a full table from an older control plane; a

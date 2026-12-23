@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/pkg/delegation"
@@ -214,9 +215,9 @@ func (s *TokenBindingStore) ApplyUserLinksFrom(set, withEntitlements bool, links
 		next = newUserLinks(links, !withEntitlements)
 	}
 	s.mu.Lock()
-	for id, at := range s.answeredGroups {
+	for id, answer := range s.answeredGroups {
 		keys := next.byUser[id]
-		if len(keys) == 0 || issuedAt(next.links[keys[0]].Groups) >= at {
+		if len(keys) == 0 || issuedAt(next.links[keys[0]].Groups) >= answer.issuedAt {
 			delete(s.answeredGroups, id)
 			continue
 		}
@@ -310,11 +311,11 @@ func (s *TokenBindingStore) ReplaceUser(asked uint64, links []*pb.TokenUserLink)
 		s.userSeq = map[uint]uint64{}
 	}
 	if s.answeredGroups == nil {
-		s.answeredGroups = map[uint]int64{}
+		s.answeredGroups = map[uint]answeredGroups{}
 	}
 	for id, keys := range next.byUser {
 		s.userSeq[id] = s.usersSeq
-		s.answeredGroups[id] = issuedAt(next.links[keys[0]].Groups)
+		s.answeredGroups[id] = answeredGroups{issuedAt: issuedAt(next.links[keys[0]].Groups), at: time.Now()}
 	}
 	s.users.hash, s.users.groupsHash = replacedLinksHash, replacedLinksHash
 	if s.users.links == nil {
@@ -368,13 +369,50 @@ func (s *TokenBindingStore) KeepUserGroups(asked uint64, id uint) bool {
 	if s.usersListSeq > asked || s.userSeq[id] > asked {
 		return false
 	}
+	s.useUserLinks(id)
+	return true
+}
+
+// answeredGroups is the iat of the token whose groups an answer of the
+// control plane has, and when the edge got the answer.
+type answeredGroups struct {
+	issuedAt int64
+	at       time.Time
+}
+
+// lateListMax is how long after an answer the control plane may still send a
+// list, or its hashes, from before it: what it sends is read from two caches
+// of 25 s each, one filled from the other (grpc.tokenBindingsCacheMaxAge),
+// and the rest is for the way here.
+const lateListMax = 2 * time.Minute
+
+// ConfirmUserLinks notes that the control plane's hashes of the links, their
+// entitlements and their groups are those of the list held. The list is then
+// current, also for a user whose links are Outdated, unless the answer about
+// the user is so new that the hashes may be from before it. Without this the
+// mark could stay: the hashes leave out when a token was issued, so a list
+// that differs only in that is not sent again, and neither is one of a
+// control plane whose database was restored.
+func (s *TokenBindingStore) ConfirmUserLinks() { s.confirmUserLinksAt(time.Now()) }
+
+func (s *TokenBindingStore) confirmUserLinksAt(now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, answer := range s.answeredGroups {
+		if now.Sub(answer.at) > lateListMax {
+			s.useUserLinks(id)
+		}
+	}
+}
+
+// useUserLinks ends the mark of a user's links as Outdated. Under mu.
+func (s *TokenBindingStore) useUserLinks(id uint) {
 	delete(s.answeredGroups, id)
 	for _, k := range s.users.byUser[id] {
 		l := s.users.links[k]
 		l.Outdated = false
 		s.users.links[k] = l
 	}
-	return true
 }
 
 // UserGroupsHash is the hash of the groups the links held carry ("" when no
