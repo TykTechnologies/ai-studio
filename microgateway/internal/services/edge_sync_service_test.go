@@ -35,6 +35,8 @@ func setupEdgeSyncTestDB(t *testing.T) *gorm.DB {
 	// Run migrations
 	err = database.Migrate(db)
 	require.NoError(t, err)
+	// As Connect does, before anything writes in the background.
+	require.NoError(t, database.EnsureConfigGenerationCallbacks(db))
 
 	return db
 }

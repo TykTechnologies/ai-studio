@@ -228,6 +228,8 @@ func TestTokenBindingStore_DeltaForAnotherTable(t *testing.T) {
 // rewritten. After one that could not be stored the whole table is, so the
 // stored table catches up. (Visor on #1256)
 func TestTokenBindingStore_DeltaWritesItsRowsOnly(t *testing.T) {
+	defer func(d time.Duration) { hubListRetryMin = d }(hubListRetryMin)
+	hubListRetryMin = 10 * time.Millisecond
 	db := setupEdgeSyncTestDB(t)
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
@@ -271,8 +273,6 @@ func TestTokenBindingStore_DeltaWritesItsRowsOnly(t *testing.T) {
 
 	// A delta that cannot be stored is used anyway, and tried again: then
 	// the whole table is stored.
-	defer func(d time.Duration) { hubListRetryMin = d }(hubListRetryMin)
-	hubListRetryMin = 10 * time.Millisecond
 	var full atomic.Bool
 	var refused atomic.Int32
 	full.Store(true)

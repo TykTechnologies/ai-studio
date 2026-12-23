@@ -65,7 +65,7 @@ const (
 	hubTableStopTimeout   = 5 * time.Second
 )
 
-// hubListRetryMin is a variable for tests.
+// hubListRetryMin is a variable for tests, read when a store is made.
 var hubListRetryMin = time.Second
 
 // hubLists stores the lists of one database.
@@ -90,6 +90,7 @@ type hubLists struct {
 	tables   []*hubTable // in the order of their first store
 	retrying bool
 	wake     chan struct{} // ends the wait between background writes
+	retryMin time.Duration
 }
 
 // hubTable is what a table is stored with.
@@ -107,7 +108,7 @@ type wantedList struct {
 
 func newHubLists(db *gorm.DB, namespace string) *hubLists {
 	sealer, _ := sealerOf(db, "the lists of the control plane (suspended agents)")
-	l := &hubLists{db: db, sealer: sealer, namespace: namespace, want: map[string]wantedList{}, stored: map[string]string{}, wake: make(chan struct{}, 1)}
+	l := &hubLists{db: db, sealer: sealer, namespace: namespace, want: map[string]wantedList{}, stored: map[string]string{}, wake: make(chan struct{}, 1), retryMin: hubListRetryMin}
 	l.stop, l.cancelStop = context.WithCancel(context.Background())
 	l.writes, l.cancelWrites = context.WithCancel(context.Background())
 	return l
@@ -263,21 +264,26 @@ func (l *hubLists) flushTables(ctx context.Context, timeout time.Duration) error
 
 // write writes until every row is the latest, or l is closed.
 func (l *hubLists) write() {
-	wait := hubListRetryMin
-	for l.stop.Err() == nil { // close writes what is left
+	wait := l.retryMin
+	for {
 		err := l.flush(l.writes, hubTableWriteTimeout)
 		if l.settled(err) {
+			return
+		}
+		if l.stop.Err() != nil {
+			// close writes what is left; what comes after it has one try.
+			l.mu.Lock()
+			l.retrying = false
+			l.mu.Unlock()
 			return
 		}
 		if err == nil {
 			continue // a newer list came meanwhile
 		}
-		if l.stop.Err() == nil {
-			log.Error().Err(err).Dur("retry_in", wait).Msg("The control plane's latest lists are used but not stored: a restart without the control plane would go by older ones")
-		}
+		log.Error().Err(err).Dur("retry_in", wait).Msg("The control plane's latest lists are used but not stored: a restart without the control plane would go by older ones")
 		select {
 		case <-l.stop.Done():
-			return
+			continue
 		case <-time.After(wait):
 		case <-l.wake:
 			continue // a newer list: at once
