@@ -109,6 +109,13 @@ func (s *Service) validateUserInput(dto UserDTO) error {
 }
 
 func (s *Service) CreateUser(dto UserDTO) (*models.User, error) {
+	return s.createUser(dto, models.AuthSourceAdmin, nil)
+}
+
+// createUser is CreateUser for a user of the given auth source. with, when
+// not nil, runs in the transaction that creates the user, so that both are
+// stored or neither is.
+func (s *Service) createUser(dto UserDTO, authSource string, with func(tx *gorm.DB, user *models.User) error) (*models.User, error) {
 	if err := validAccountType(dto.AccountType); err != nil {
 		return nil, err
 	}
@@ -141,7 +148,7 @@ func (s *Service) CreateUser(dto UserDTO) (*models.User, error) {
 		EmailVerified:        dto.EmailVerified,
 		NotificationsEnabled: dto.NotificationsEnabled,
 		AccessToSSOConfig:    dto.AccessToSSOConfig,
-		AuthSource:           models.AuthSourceAdmin,
+		AuthSource:           authSource,
 		AccountType:          dto.AccountType,
 	}
 
@@ -199,10 +206,15 @@ func (s *Service) CreateUser(dto UserDTO) (*models.User, error) {
 	}
 
 	// Provenance and the account type are not a plugin's to rewrite.
-	user.AuthSource = models.AuthSourceAdmin
+	user.AuthSource = authSource
 	keepServiceAccountInvariants(user, dto.AccountType, dto.Email)
 
-	if err := s.EntitlementsService().GuardUserChange(s.DB, func(tx *gorm.DB) error { return user.Create(tx) }); err != nil {
+	if err := s.inUserChange(func(tx *gorm.DB) error {
+		if err := user.Create(tx); err != nil || with == nil {
+			return err
+		}
+		return with(tx, user)
+	}); err != nil {
 		return nil, err
 	}
 

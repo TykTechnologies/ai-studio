@@ -2,6 +2,7 @@ package services_test
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 
 	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/audit"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -249,6 +251,74 @@ func TestResolveTokenUserJITConcurrent(t *testing.T) {
 	var n int64
 	svc.DB.Model(&models.User{}).Where("email = ?", "gus@example.com").Count(&n)
 	assert.EqualValues(t, 1, n)
+}
+
+// A database that goes away before the subject is linked leaves no user
+// behind: the subject's next token provisions it (k03q).
+func TestResolveTokenUserJITInterrupted(t *testing.T) {
+	svc, issuer, trail := newTokenUserService(t, func(i *models.TokenIssuer) { i.JITProvisioning = true })
+	interrupted, down := false, false
+	write := func(db *gorm.DB) {
+		if !interrupted && db.Statement.Table == "user_external_identities" {
+			interrupted, down = true, true
+		}
+		if down {
+			_ = db.AddError(errors.New("the database went away"))
+		}
+	}
+	require.NoError(t, svc.DB.Callback().Create().Before("gorm:create").Register("test:down", write))
+	require.NoError(t, svc.DB.Callback().Update().Before("gorm:update").Register("test:down", write))
+	require.NoError(t, svc.DB.Callback().Delete().Before("gorm:delete").Register("test:down", write))
+
+	req := services.TokenUserRequest{IssuerID: issuer.ID, Subject: "00u-ivy", Email: "ivy@example.com"}
+	_, err := svc.ResolveTokenUser(context.Background(), req)
+	require.Error(t, err)
+	require.True(t, interrupted)
+	down = false
+	var n int64
+	require.NoError(t, svc.DB.Unscoped().Model(&models.User{}).Where("email = ?", req.Email).Count(&n).Error)
+	assert.Zero(t, n, "no user without its link")
+	assert.Empty(t, trail.recs)
+
+	res := resolve(t, svc, req)
+	require.Equal(t, services.TokenUserResolved, res.Status, res.Reason)
+	assert.True(t, res.Created)
+	assert.Equal(t, models.AuthSourceToken, res.User.AuthSource)
+	assert.Len(t, trail.recs, 1)
+}
+
+// Two replicas provision the same subject at once: the second uses the user
+// of the first and leaves none of its own, whether the email or the link
+// stops it.
+func TestResolveTokenUserJITLostRace_Postgres(t *testing.T) {
+	for name, theirs := range map[string]string{"same email": "jo@example.com", "another email": "jo.old@example.com"} {
+		t.Run(name, func(t *testing.T) {
+			db := pgtest.OpenPostgres(t, 5)
+			svc := services.NewService(db)
+			issuer := &models.TokenIssuer{Name: "Okta", Slug: "okta", IssuerURL: "https://acme.okta.com", Audience: "api://ai", Enabled: true, JITProvisioning: true}
+			require.NoError(t, db.Create(issuer).Error)
+
+			var first *models.User
+			raced := false
+			require.NoError(t, db.Callback().Create().Before("gorm:create").Register("test:other_replica", func(tx *gorm.DB) {
+				if raced || tx.Statement.Table != "users" {
+					return
+				}
+				raced = true
+				first = &models.User{Email: theirs, Name: "Jo", AuthSource: models.AuthSourceToken}
+				assert.NoError(t, db.Create(first).Error)
+				assert.NoError(t, db.Create(&models.UserExternalIdentity{UserID: first.ID, IssuerID: issuer.ID, Subject: "00u-jo",
+					Source: models.ExternalIdentityLinkedByJIT, IssuerKey: issuer.LinkKey()}).Error)
+			}))
+			res := resolve(t, svc, services.TokenUserRequest{IssuerID: issuer.ID, Subject: "00u-jo", Email: "jo@example.com"})
+			require.True(t, raced)
+			require.Equal(t, services.TokenUserResolved, res.Status, res.Reason)
+			assert.Equal(t, first.ID, res.User.ID)
+			var n int64
+			require.NoError(t, db.Unscoped().Model(&models.User{}).Where("email LIKE ?", "jo%").Count(&n).Error)
+			assert.EqualValues(t, 1, n)
+		})
+	}
 }
 
 func TestLinkUserExternalIdentity(t *testing.T) {

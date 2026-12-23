@@ -237,15 +237,27 @@ func (s *Service) provisionTokenUser(ctx context.Context, issuer *models.TokenIs
 	if err != nil {
 		return nil, "", err
 	}
-	user, err := s.CreateUser(UserDTO{
+	// The user and its link are stored together: a user without the link
+	// would hold the email, and the subject could never be provisioned.
+	var stored uint
+	user, err := s.createUser(UserDTO{
 		Email:         email,
 		Name:          name,
 		Password:      password,
 		ShowChat:      true,
 		ShowPortal:    s.EntitlementsService().CanGrant(s.DB, entitlements.Seat{Email: email, Portal: true}),
 		EmailVerified: true,
+	}, models.AuthSourceToken, func(tx *gorm.DB, user *models.User) error {
+		stored = user.ID
+		return tx.Create(&models.UserExternalIdentity{UserID: user.ID, IssuerID: issuer.ID, Subject: req.Subject,
+			Source: models.ExternalIdentityLinkedByJIT, IssuerKey: key}).Error
 	})
 	if err != nil {
+		// Another replica provisioned the subject first: its user. (This
+		// one's, when a later step failed: the next token finds it.)
+		if existing, stale, lerr := s.linkedTokenUser(s.DB, issuer, req.Subject); lerr == nil && existing != nil && !stale && existing.ID != stored {
+			return existing, "", nil
+		}
 		var he helpers.ErrorResponse
 		if errors.As(err, &he) && he.StatusCode < 500 {
 			// Refused by the account rules (the allowed sign-up domains, a
@@ -254,23 +266,6 @@ func (s *Service) provisionTokenUser(ctx context.Context, issuer *models.TokenIs
 		}
 		return nil, "", fmt.Errorf("provision token user: %w", err)
 	}
-	link := models.UserExternalIdentity{UserID: user.ID, IssuerID: issuer.ID, Subject: req.Subject, Source: models.ExternalIdentityLinkedByJIT, IssuerKey: key}
-	if err := s.DB.Model(user).Update("auth_source", models.AuthSourceToken).Error; err != nil {
-		return nil, "", fmt.Errorf("provision token user: %w", err)
-	}
-	user.AuthSource = models.AuthSourceToken
-	if err := s.DB.Create(&link).Error; err != nil {
-		// Another replica linked the subject first: drop this user and use
-		// that one.
-		if derr := s.discardTokenUser(user); derr != nil {
-			logger.Errorf("Token user provisioning: could not remove user %d after a lost race: %v", user.ID, derr)
-		}
-		existing, stale, lerr := s.linkedTokenUser(s.DB, issuer, req.Subject)
-		if lerr != nil || existing == nil || stale {
-			return nil, "", fmt.Errorf("provision token user: %w", err)
-		}
-		return existing, "", nil
-	}
 	s.emitTokenUserLinksChanged(user.ID)
 	if err := s.DB.Preload("Groups").First(user, user.ID).Error; err != nil {
 		return nil, "", err
@@ -278,15 +273,6 @@ func (s *Service) provisionTokenUser(ctx context.Context, issuer *models.TokenIs
 	logger.Infof("Provisioned user %d for a subject of token issuer %q", user.ID, issuer.Slug)
 	s.auditTokenUserCreated(ctx, issuer, user)
 	return user, "", nil
-}
-
-// discardTokenUser removes a user just created for a subject another
-// replica linked first: its groups, then the row itself.
-func (s *Service) discardTokenUser(user *models.User) error {
-	if err := user.DeleteGroupAssociation(s.DB); err != nil {
-		return err
-	}
-	return s.DB.Unscoped().Delete(user).Error
 }
 
 // auditTokenUserCreated records a just-in-time provisioned user in the
