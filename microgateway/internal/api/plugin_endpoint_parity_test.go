@@ -186,11 +186,11 @@ func (tokenOnEveryEndpoint) Endpoint(string, uint) (services.EndpointTokenAuthSe
 	return services.EndpointTokenAuthSetting{}, true, nil
 }
 
-// fixedValidator verifies every token as res.
+// fixedValidator verifies every token as res, which a test may change.
 type fixedValidator struct{ res *tokenauth.Result }
 
-func (fixedValidator) Update(tokenauth.Config) {}
-func (v fixedValidator) Validate(context.Context, string, []uint) (*tokenauth.Result, error) {
+func (*fixedValidator) Update(tokenauth.Config) {}
+func (v *fixedValidator) Validate(context.Context, string, []uint) (*tokenauth.Result, error) {
 	res := *v.res
 	return &res, nil
 }
@@ -239,6 +239,16 @@ func TestPluginEndpoint_RefusesSwitchedOffAsTheLLMRoutes(t *testing.T) {
 	push(false, false, false)
 	onBoth := llmAndPluginRoutes(t, db)
 
+	validator := &fixedValidator{}
+	registered := tokenauth.New() // the enterprise one, for the tests after this one; nil in CE
+	tokenauth.Register(func() tokenauth.Validator { return validator })
+	t.Cleanup(func() {
+		if registered == nil {
+			tokenauth.Register(nil)
+			return
+		}
+		tokenauth.Register(func() tokenauth.Validator { return registered })
+	})
 	principal := func(id string) *authidentity.Principal {
 		if id == "" {
 			return nil
@@ -248,11 +258,8 @@ func TestPluginEndpoint_RefusesSwitchedOffAsTheLLMRoutes(t *testing.T) {
 	type token struct{ subject, actor, client string }
 	send := func(t *testing.T, tok token, status int, code string) {
 		t.Helper()
-		tokenauth.Register(func() tokenauth.Validator {
-			return fixedValidator{&tokenauth.Result{IssuerID: 7, IssuerSlug: "idp", ClientID: tok.client, Subject: tok.subject, Actor: tok.actor,
-				Identity: &authidentity.IdentityContext{Subject: principal(tok.subject), Actor: principal(tok.actor), Client: &authidentity.Client{ID: tok.client}}}}
-		})
-		t.Cleanup(func() { tokenauth.Register(nil) })
+		validator.res = &tokenauth.Result{IssuerID: 7, IssuerSlug: "idp", ClientID: tok.client, Subject: tok.subject, Actor: tok.actor,
+			Identity: &authidentity.IdentityContext{Subject: principal(tok.subject), Actor: principal(tok.actor), Client: &authidentity.Client{ID: tok.client}}}
 		a := services.NewTokenAuthenticator(db, func(s string) (string, error) { return s, nil }, store)
 		onBoth(t, newTokenAuthHook(tokenOnEveryEndpoint{a}), "", status, code)
 	}
