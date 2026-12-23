@@ -136,21 +136,32 @@ We have not tested the Application Load Balancer. The encoding of its `X-Amzn-Mt
 
 ### Test with a forged header
 
-Take the certificate of a workload that has access, `svid.pem`. Send it in the header, without using it for the connection:
+Use a workload that has access: its certificate `svid.pem` and its key `svid.key`. Use one URL for the whole test, and send no other credential. SPIRE's certificates are valid for an hour by default, so fetch a new one and run all the steps while it is valid.
 
 ```bash
-curl -si https://gateway.example.com/llm/rest/my-llm/v1/chat/completions \
-  -H "X-Client-Cert: $(jq -rn --rawfile c svid.pem '$c|@uri')" \
-  -H 'Content-Type: application/json' \
-  -d '{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}'
+URL=https://gateway.example.com/llm/rest/my-llm/v1/chat/completions
+BODY='{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}'
+FORGED="X-Client-Cert: $(jq -rn --rawfile c svid.pem '$c|@uri')"   # the header you configured
+
+# 1. The workload itself: must get in
+curl -si "$URL" -H 'Content-Type: application/json' -d "$BODY" --cert svid.pem --key svid.key
+
+# 2. The forged header, without a client certificate: must be refused
+curl -si "$URL" -H 'Content-Type: application/json' -d "$BODY" -H "$FORGED"
+
+# 3. The forged header, with another client's certificate: must be refused
+curl -si "$URL" -H 'Content-Type: application/json' -d "$BODY" -H "$FORGED" --cert other.pem --key other.key
+
+# 4. The workload itself again: must still get in
+curl -si "$URL" -H 'Content-Type: application/json' -d "$BODY" --cert svid.pem --key svid.key
 ```
 
-Use the header name you configured, and send no other credential. Run it twice:
+`other.pem` is the certificate of a client that is not bound to an Agent.
 
-1. As above, without a client certificate.
-2. With the certificate of another client for the connection (`--cert`, `--key`), one that is not bound to an Agent.
+- **Steps 1 and 4 must return the model's answer.** If they don't, the test says nothing: the certificate may have expired, or the endpoint may not accept it. Fix that and start again.
+- **Steps 2 and 3 must be refused**, with 401 or because the connection fails. If either gets another answer, clients can act as your workloads: unset `SPIFFE_X509_HEADER` until the load balancer is fixed.
 
-Both must be refused: with 401, or because the connection fails. If either gets another answer, clients can act as your workloads: unset `SPIFFE_X509_HEADER` until the load balancer is fixed. Then check that the workload itself gets in with its certificate. Repeat the test whenever you change the load balancer.
+Repeat the test whenever you change the load balancer.
 
 ## The trust domain's bundle
 
