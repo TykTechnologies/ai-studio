@@ -357,6 +357,17 @@ func TestCodexConfigBundle(t *testing.T) {
 	f.assign(t, nil, "general") // for Claude Code
 	assert.Equal(t, emptyCodexBundle, f.get(codexBundlePath, outside, "").Body.String(), "none is assigned")
 
+	// A policy whose settings for Codex are all on the machine is not "none".
+	_, err := f.packs.Create("machine", "machine", "")
+	require.NoError(t, err)
+	_, err = f.packs.Publish("machine", []byte(`{"schema_version":1,"gateway":{"base_urls":{"openai_responses":"https://gw.example.com/v1"}},"credential":{"mode":"gateway_login"}}`), f.user.ID)
+	require.NoError(t, err)
+	f.assignTo(t, models.AgentTypeCodex, nil, "machine")
+	requirements, configuration, source := bundled(t, f.get(codexBundlePath, outside, ""))
+	assert.Empty(t, requirements)
+	assert.Equal(t, "# This policy has no settings to serve.\n", configuration)
+	assert.Equal(t, "machine@1", source)
+
 	// The token was issued before any of this: the assignment is looked up now.
 	f.assignTo(t, models.AgentTypeCodex, nil, "general")
 	special := f.assignTo(t, models.AgentTypeCodex, &project, "special")
@@ -364,7 +375,7 @@ func TestCodexConfigBundle(t *testing.T) {
 	serves(inside, "model-b", "special@1")
 	publish("special", "model-c")
 	serves(inside, "model-c", "special@2")
-	_, err := f.packs.Rollback("special", "1")
+	_, err = f.packs.Rollback("special", "1")
 	require.NoError(t, err)
 	serves(inside, "model-b", "special@1")
 

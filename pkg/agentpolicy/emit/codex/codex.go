@@ -50,6 +50,9 @@ const LockPath = "~/.tyk-ai-sandbox-lock"
 // StaticKeyEnv is the environment variable for a key the user sets.
 const StaticKeyEnv = "TYK_API_KEY"
 
+// ServedNeedsKeyring is the warning that comes with all served settings.
+const ServedNeedsKeyring = "Codex fetches served settings with its built-in sign-in, which needs an operating system keyring. Without one, such as on a server or in CI, deliver the settings to the machine and use the token helper."
+
 const (
 	// headerProject is services/projects.HeaderProject and signInScope is
 	// models.SignInScope, not imported because those packages bring most of
@@ -207,7 +210,7 @@ func (c *compiler) configServer() error {
 	if cred := c.policy.Credential; cred != nil && !builtIn(cred.Mode) {
 		field = "credential.mode"
 	}
-	c.out.Warn(emit.WarnRequires, field, "Codex fetches served settings with its built-in sign-in, which needs an operating system keyring. Without one, such as on a server or in CI, deliver the settings to the machine and use the token helper.")
+	c.out.Warn(emit.WarnRequires, field, ServedNeedsKeyring)
 	return nil
 }
 

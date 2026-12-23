@@ -117,10 +117,9 @@ func (s *ManagedSettingsService) forAgent(agentType string, projectID *uint, stu
 		return other, nil
 	}
 	// What the client does not enforce as the policy says. Logged when a
-	// version is first served, not on every fetch. What it needs for the
-	// rest to work (WarnRequires) is not that.
+	// version is first served, not on every fetch.
 	for _, w := range warnings {
-		if w.Code == emit.WarnRequires {
+		if w.Message == codex.ServedNeedsKeyring { // true of every policy
 			continue
 		}
 		msg := "managed settings: the agent does not follow a policy pack in full"

@@ -108,7 +108,19 @@ func TestManagedSettingsWarnings(t *testing.T) {
 			assert.Contains(t, lines[0], want)
 		}
 	}
-	assert.NotContains(t, log.String(), "code=requires", "the keyring for Codex's sign-in")
+	assert.NotContains(t, log.String(), "keyring", "true of every policy for Codex")
+
+	// What a policy needs is logged for both.
+	log.Reset()
+	_, err = packs.Publish("eng", []byte(`{"schema_version":1,"telemetry":{"enabled":true,"endpoint":"http://otel.example.com"}}`), 1)
+	require.NoError(t, err)
+	_, err = s.ForCodex(nil, studio, "https://studio.example.com/x/codex")
+	require.NoError(t, err)
+	_, err = s.ForClaudeCode(nil, studio, signIn)
+	require.NoError(t, err)
+	for _, agentType := range []string{models.AgentTypeClaudeCode, models.AgentTypeCodex} {
+		assert.Regexp(t, `agent_type=`+agentType+` .*code=requires .*without encryption`, log.String())
+	}
 }
 
 // Claude Code ignores this name, so the lock could not be kept.
