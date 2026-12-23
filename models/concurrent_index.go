@@ -52,6 +52,9 @@ var ConcurrentIndexes = []ConcurrentIndex{
 	// session id is the client's own and can repeat between callers, so
 	// alone it can return another caller's calls.
 	{Name: ChatRecordSessionIndex, On: "ON llm_chat_records (session_id, time_stamp) WHERE session_id <> ''"},
+	// The agent trace calls of a declared end user, for an erasure; only rows
+	// that have one, so a query must repeat the condition (end_user <> '').
+	{Name: AgentTraceSpanEndUserIndex, On: "ON agent_trace_spans (end_user, app_id) WHERE end_user <> ''"},
 }
 
 // The ChatRecord indexes are on the identity columns of llm_chat_records
@@ -61,6 +64,9 @@ const (
 	ChatRecordIdentityUserIndex = "idx_llm_chat_records_identity_user_time"
 	ChatRecordSessionIndex      = "idx_llm_chat_records_session_time"
 )
+
+// AgentTraceSpanEndUserIndex is on the end_user column of agent_trace_spans.
+const AgentTraceSpanEndUserIndex = "idx_agent_trace_spans_end_user"
 
 // ComplianceEventActionIndex and ComplianceEventRequestIDIndex index the
 // action and request_id columns of compliance_events (ComplianceEvent).

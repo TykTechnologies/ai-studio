@@ -1,6 +1,8 @@
 package models
 
 import (
+	"context"
+	"fmt"
 	"sort"
 	"strings"
 	"testing"
@@ -98,5 +100,97 @@ func TestAgentTraceSessionsOfEndUser_LongSubject(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		assert.Equal(t, "bob", got[0].ID)
+	})
+}
+
+// The calls of an end user in a session of several are found through the
+// spans' end user, long identifiers as they are stored, and the lookup can use
+// its index on both engines. NULL (written before the column) matches nobody.
+func TestAgentTraceSessionsOfEndUser_SpanEndUser(t *testing.T) {
+	agentTraceDBs(t, func(t *testing.T, db *gorm.DB) {
+		require.NoError(t, EnsureConcurrentIndex(context.Background(), db, concurrentIndex(t, AgentTraceSpanEndUserIndex)))
+		now, long := time.Now().UTC(), strings.Repeat("j", 300)+"@example.com"
+		for i, user := range []*string{new("jane@example.com"), new(BoundTraceIdentity(long)), new(""), nil} {
+			id := string(rune('a' + i))
+			require.NoError(t, db.Create(&AgentTraceSession{ID: id, AppID: 7, EndUser: "bob@example.com", Source: "inferred", Status: "closed",
+				StartedAt: now, LastActivityAt: now, ContentMode: "metadata", RetentionUntil: now}).Error)
+			require.NoError(t, db.Create(&AgentTraceSpan{AppID: 7, SpanID: []byte{byte(i), 1}, TraceID: []byte{1}, SessionID: id, Kind: "llm",
+				Name: "chat", StartTime: now, Status: "ok", EndUser: user, ContentState: "metadata"}).Error)
+		}
+		for user, want := range map[string]string{"jane@example.com": "a", long: "b"} {
+			for _, scope := range []AgentTraceAppScope{{AppIDs: []uint{7}}, {AllApps: true}} {
+				got, err := AgentTraceSessionsOfEndUser(db, scope, user)
+				require.NoError(t, err)
+				require.Len(t, got, 1)
+				assert.Equal(t, want, got[0].ID)
+			}
+			got, err := AgentTraceSessionsOfEndUser(db, AgentTraceAppScope{AppIDs: []uint{8}}, user)
+			require.NoError(t, err)
+			assert.Empty(t, got)
+		}
+
+		explain, scan := "EXPLAIN QUERY PLAN ", ""
+		if db.Dialector.Name() == "postgres" {
+			explain, scan = "EXPLAIN ", "SET LOCAL enable_seqscan = off"
+		}
+		require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+			if scan != "" {
+				require.NoError(t, tx.Exec(scan).Error)
+			}
+			rows, err := tx.Raw(explain+"SELECT session_id FROM agent_trace_spans WHERE end_user = ? AND end_user <> ''", "jane@example.com").Rows()
+			require.NoError(t, err)
+			defer rows.Close()
+			cols, err := rows.Columns()
+			require.NoError(t, err)
+			var plan string
+			for rows.Next() {
+				vals := make([]any, len(cols))
+				for i := range vals {
+					vals[i] = new(any)
+				}
+				require.NoError(t, rows.Scan(vals...))
+				plan += fmt.Sprint(*vals[len(vals)-1].(*any)) + "\n"
+			}
+			assert.Contains(t, plan, AgentTraceSpanEndUserIndex)
+			return nil
+		}))
+	})
+}
+
+func concurrentIndex(t *testing.T, name string) ConcurrentIndex {
+	for _, idx := range ConcurrentIndexes {
+		if idx.Name == name {
+			return idx
+		}
+	}
+	t.Fatalf("no index %s", name)
+	return ConcurrentIndex{}
+}
+
+// Deleting a session that is in the middle of a long one keeps the chain: the
+// next session continues the one before it (SQLite and Postgres).
+func TestPurgeAgentTraceSession_KeepsTheChain(t *testing.T) {
+	agentTraceDBs(t, func(t *testing.T, db *gorm.DB) {
+		now := time.Now().UTC()
+		for _, s := range []struct{ id, previous string }{{"s1", ""}, {"s2", "s1"}, {"s3", "s2"}} {
+			require.NoError(t, db.Create(&AgentTraceSession{ID: s.id, AppID: 7, PreviousSessionID: s.previous, Source: "inferred",
+				Status: "closed", StartedAt: now, LastActivityAt: now, ContentMode: "metadata", RetentionUntil: now.Add(time.Hour)}).Error)
+		}
+		previous := func(id string) string {
+			var s AgentTraceSession
+			require.NoError(t, db.Where("id = ?", id).First(&s).Error)
+			return s.PreviousSessionID
+		}
+		_, err := PurgeAgentTraceSession(db, 8, "s2")
+		require.NoError(t, err)
+		assert.Equal(t, "s2", previous("s3"), "another App's id changes nothing")
+		_, err = PurgeAgentTraceSession(db, 7, "s2")
+		require.NoError(t, err)
+		assert.Equal(t, "s1", previous("s3"))
+		// A database from a development build can have NULL there.
+		require.NoError(t, db.Exec("UPDATE agent_trace_sessions SET previous_session_id = NULL WHERE id = 's1'").Error)
+		_, err = PurgeAgentTraceSession(db, 7, "s1")
+		require.NoError(t, err)
+		assert.Empty(t, previous("s3"))
 	})
 }

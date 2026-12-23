@@ -389,7 +389,13 @@ const (
 	//     session index; projects expected_agent_types
 	//     (nullable) and agent_type_mismatch_action (defaulted). Additive;
 	//     older code ignores them. 79 is allocated to TAS-84 (znqr.49).
-	SchemaVersion          = 80
+	// 88: agent_trace_spans.end_user (nullable; NULL on older rows, which are
+	//     not rewritten) and idx_agent_trace_spans_end_user (partial,
+	//     models.ConcurrentIndexes): an end-user erasure removes one person's
+	//     calls from a session of several (midsommar-clean-4p52). Additive.
+	//     Older code writes NULL there; 81 to 87 are allocated to TAS-83 and
+	//     TAS-84.
+	SchemaVersion          = 88
 	MinReaderSchemaVersion = 77
 )
 

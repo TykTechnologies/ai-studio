@@ -226,6 +226,7 @@ TABLE agent_trace_spans
   column `error_message` text
   column `credential_id` text
   column `user_id` integer
+  column `end_user` text
   column `on_behalf_of` text
   column `acting_agent` text
   column `resource_type` text
@@ -257,6 +258,7 @@ TABLE agent_trace_spans
   index CREATE INDEX `idx_agent_trace_spans_session_start` ON `agent_trace_spans`(`session_id`,`start_time`)
   index CREATE INDEX `idx_agent_trace_spans_span_id` ON `agent_trace_spans`(`span_id`)
   index CREATE INDEX `idx_agent_trace_spans_trace_start` ON `agent_trace_spans`(`app_id`,`trace_id`,`start_time`)
+  index CREATE INDEX idx_agent_trace_spans_end_user ON agent_trace_spans (end_user, app_id) WHERE end_user <> ''
 TABLE agent_trace_traces
   column `app_id` integer NOT NULL
   column `trace_id` blob
