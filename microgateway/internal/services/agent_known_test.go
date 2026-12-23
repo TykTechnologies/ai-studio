@@ -78,13 +78,13 @@ func TestPushedAgentsBeforeTheSnapshots(t *testing.T) {
 		agentCfg(11, models.AgentStatusActive, "", "eleven"),
 		agentCfg(12, models.AgentStatusActive, "", "twelve"),
 	})
-	require.NoError(t, installAgentLists(suspendedList(12)))
+	installAgentLists(suspendedList(12))
 	list := []*pb.AgentAppConfig{
 		agentCfg(10, models.AgentStatusActive, "jwt"),
 		agentCfg(11, models.AgentStatusSuspended, "", "eleven"),
 		agentCfg(20, models.AgentStatusActive, "delegated", "moved"),
 	}
-	require.NoError(t, installAgentLists(agentsList(list...)))
+	installAgentLists(agentsList(list...))
 	r := InstalledAgents()
 	assert.EqualValues(t, "jwt", r.Agent(10).MinAssurance, "live, whatever the snapshot says")
 	assert.False(t, r.Agent(11).Usable(), "suspended by its own status, though not on the suspended list")
@@ -98,19 +98,19 @@ func TestPushedAgentsBeforeTheSnapshots(t *testing.T) {
 
 	// .318: the suspended list alone (a namespace no longer licensed)
 	// suspends a pushed agent and reactivates none.
-	require.NoError(t, installAgentLists(suspendedList(10, 12)))
+	installAgentLists(suspendedList(10, 12))
 	r = InstalledAgents()
 	assert.False(t, r.Agent(10).Usable(), "suspended by the list")
 	assert.False(t, r.Agent(11).Usable(), "not reactivated by it")
 	assert.True(t, r.Agent(20).Usable())
 	assert.Equal(t, models.AgentStatusActive, list[0].Status, "the list passed in is not changed")
-	require.NoError(t, installAgentLists(suspendedList(12)))
+	installAgentLists(suspendedList(12))
 	assert.True(t, InstalledAgents().Agent(10).Usable())
 
 	// Not sent any more: held, and used first until a snapshot is applied.
 	notSent := suspendedList(12)
 	notSent.Full = true
-	require.NoError(t, installAgentLists(notSent))
+	installAgentLists(notSent)
 	assert.Empty(t, AgentsHash())
 	assert.EqualValues(t, "jwt", InstalledAgents().Agent(10).MinAssurance, "newer than the snapshot")
 	assert.EqualValues(t, 20, boundAgent("moved").AppID)
@@ -132,8 +132,8 @@ func TestPushedAgentsBeforeTheSnapshots(t *testing.T) {
 // suspended list, and the list the control plane pushes next replaces it.
 func TestSentAgentUntilTheTableListsIt(t *testing.T) {
 	resetAgents(t)
-	require.NoError(t, installAgentLists(suspendedList()))
-	require.NoError(t, installAgentLists(agentsList()))
+	installAgentLists(suspendedList())
+	installAgentLists(agentsList())
 	app := func(id uint32, a *pb.AgentAppConfig) *pb.AppConfig { return &pb.AppConfig{Id: id, Agent: a} }
 	noteSentAgents(app(10, agentCfg(10, models.AgentStatusActive, "jwt")), app(11, agentCfg(11, models.AgentStatusSuspended, "")), app(12, nil), nil)
 	r := InstalledAgents()
@@ -141,13 +141,13 @@ func TestSentAgentUntilTheTableListsIt(t *testing.T) {
 	assert.False(t, r.Agent(11).Usable())
 	assert.False(t, r.IsAgent(12))
 
-	require.NoError(t, installAgentLists(agentsList(agentCfg(10, models.AgentStatusActive, "delegated"), agentCfg(11, models.AgentStatusActive, ""))))
+	installAgentLists(agentsList(agentCfg(10, models.AgentStatusActive, "delegated"), agentCfg(11, models.AgentStatusActive, "")))
 	noteSentAgents(app(10, agentCfg(10, models.AgentStatusActive, "")))
 	r = InstalledAgents()
 	assert.EqualValues(t, "delegated", r.Agent(10).MinAssurance, "the table's entry wins")
 	assert.True(t, r.Agent(11).Usable(), "reactivated")
 
-	require.NoError(t, installAgentLists(agentsList()))
+	installAgentLists(agentsList())
 	assert.False(t, InstalledAgents().IsAgent(10), "the table no longer lists it")
 }
 
@@ -302,7 +302,7 @@ func TestAgentHashesWhileTheSnapshotIsNewer(t *testing.T) {
 		if !at.IsZero() {
 			msg.ReadAt = timestamppb.New(at)
 		}
-		require.NoError(t, installAgentLists(msg))
+		installAgentLists(msg)
 	}
 	push(at)
 	agentsHash, statusHash := AgentsHash(), AgentStatusHash()

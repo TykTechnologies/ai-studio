@@ -1,7 +1,6 @@
 package services
 
 import (
-	"errors"
 	"fmt"
 	"sync"
 
@@ -83,7 +82,8 @@ func NewNamespaceTokenBindingStore(db *gorm.DB, namespace string) (*TokenBinding
 	return &TokenBindingStore{db: db, table: t, hash: t.Hash(), users: users, agentApps: agents, lists: lists}, nil
 }
 
-// Close stops the store's background writes.
+// Close stops the store's background writes, after a last one of what is
+// not stored yet.
 func (s *TokenBindingStore) Close() { s.lists.close() }
 
 // AgentApp reports whether the App is known to be an agent from the
@@ -123,19 +123,19 @@ func (s *TokenBindingStore) Version() uint64 {
 // ApplyAgentLists holds and stores the agent lists sent with a table
 // (grpc.AgentListsSink): the edge's agent registry, which is process-wide
 // (installAgentLists), and which stored Apps are agents. They are used
-// before they are stored, and also when they cannot be, with the error
-// returned.
+// before they are stored, and also when they cannot be. The error is that of
+// the stored Apps' flags; the lists are stored in the background.
 func (s *TokenBindingStore) ApplyAgentLists(msg *pb.TokenBindingTable) error {
-	err := installAgentLists(msg)
+	installAgentLists(msg)
 	if !msg.AgentsSet {
-		return err
+		return nil
 	}
 	s.applyMu.Lock()
 	defer s.applyMu.Unlock()
-	if ferr := database.NoteWrite(database.WriteConfiguration, storeAgentAppFlags(s.db)); ferr != nil {
-		err = errors.Join(err, fmt.Errorf("store which Apps are agents: %w", ferr))
+	if err := database.NoteWrite(database.WriteConfiguration, storeAgentAppFlags(s.db)); err != nil {
+		return fmt.Errorf("store which Apps are agents: %w", err)
 	}
-	return err
+	return nil
 }
 
 // AgentsHash is the hash of the agent Apps held.

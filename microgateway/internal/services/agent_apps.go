@@ -61,9 +61,9 @@ var installedAgents atomic.Pointer[agentregistry.Registry]
 // statusSet false), as old as it was when it was read. That is stored too, so
 // that a restart answers the same.
 var agentState struct {
-	// applyMu is held over a change to the pushed or suspended list and its
-	// write, taken before mu, which is never held over a write: noteSentAgents
-	// takes it inside a transaction.
+	// applyMu is held over a change to the pushed or suspended list and
+	// handing it on to be stored, so that the latest is what is stored. It
+	// is taken before mu.
 	applyMu    sync.Mutex
 	mu         sync.Mutex
 	pushed     map[uint32]*pb.AgentAppConfig
@@ -162,10 +162,9 @@ func readAgainLocked(held, readAt time.Time) time.Time {
 	return held
 }
 
-// installAgentLists holds the agent lists of a token binding message, then
-// stores those that changed. All of them take effect at once, and before the
-// write: a suspension must not wait for the disk. The error is that of the
-// write, which is repeated in the background.
+// installAgentLists holds the agent lists of a token binding message, and
+// has those that changed stored in the background. All of them take effect
+// at once: a suspension must not wait for the disk.
 //
 //   - agents: every agent this edge may serve, so an App it does not list is
 //     no agent (unless it was sent since, sentAgentMinAge).
@@ -177,7 +176,7 @@ func readAgainLocked(held, readAt time.Time) time.Time {
 // (any more): the last one is held. An agent only it has stays one, and one
 // it has suspended stays so until a control plane says otherwise. A delta
 // without the agents says nothing about them.
-func installAgentLists(msg *pb.TokenBindingTable) error {
+func installAgentLists(msg *pb.TokenBindingTable) {
 	st := &agentState
 	st.applyMu.Lock()
 	defer st.applyMu.Unlock()
@@ -229,7 +228,7 @@ func installAgentLists(msg *pb.TokenBindingTable) error {
 		rows[hubListSentAgents] = sentListLocked()
 	}
 	st.mu.Unlock()
-	return lists.put(rows)
+	lists.put(rows)
 }
 
 func idSet(ids []uint32) map[uint32]bool {
@@ -323,7 +322,7 @@ func sortedAgents(m map[uint32]*pb.AgentAppConfig) []*pb.AgentAppConfig {
 // noteSentAgents may run inside the transaction that stores the Apps, which
 // stores that they are agents.
 func storeSentLocked() {
-	agentState.lists.putLater(hubListSentAgents, sentListLocked())
+	agentState.lists.put(map[string]proto.Message{hubListSentAgents: sentListLocked()})
 }
 
 // sentListLocked is the entries sent with an App, as they are stored.
@@ -517,13 +516,15 @@ func setAgentAppFlags(tx *gorm.DB, ids []uint32, agent bool) error {
 }
 
 // ForgetAgents drops every agent held in memory, as the end of the process
-// does. For tests, whose processes serve as several edges.
+// does, once their lists are stored (hubLists.close). For tests, whose
+// processes serve as several edges.
 func ForgetAgents() {
 	st := &agentState
 	st.applyMu.Lock()
 	defer st.applyMu.Unlock()
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	st.lists.close()
 	st.pushed, st.pushedHash, st.pushedHeld, st.pushedAt = nil, "", false, time.Time{}
 	st.sent, st.sentOver, st.snapshot, st.snapshotAt, st.snapshotTaken = nil, time.Time{}, nil, time.Time{}, time.Time{}
 	st.statusSet, st.suspended, st.statusAt, st.statusHash = false, nil, time.Time{}, ""

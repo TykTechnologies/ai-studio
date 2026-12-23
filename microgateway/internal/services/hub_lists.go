@@ -24,9 +24,9 @@ import (
 // last one of each kind, stored whole (database.HubList).
 //
 // A list takes effect in memory first (a suspension must not wait for the
-// disk) and is stored right after. One that cannot be stored is written
-// again in the background until it is. An edge that stops before a list is
-// stored starts from the one before it.
+// disk) and is stored right after, in the background, again until it is.
+// An edge that is stopped stores what is left first; one that crashes before
+// a list is stored starts from the one before it.
 //
 // Gateway processes that share an edge database each store what they
 // receive, and the last writer wins. They receive the same lists, so the
@@ -91,81 +91,78 @@ func newHubLists(db *gorm.DB, namespace string) *hubLists {
 	return l
 }
 
-// close stops the background writes.
+// close ends the background writes, after a last one of what is not stored
+// yet, so that an edge that is stopped starts again from the latest lists.
 func (l *hubLists) close() {
-	if l != nil {
-		l.cancel()
-	}
-}
-
-// put stores the latest lists by kind, unless the rows have them already. On
-// an error they are written again in the background; while that goes on it
-// takes these too, so a caller does not wait for the disk again.
-func (l *hubLists) put(lists map[string]proto.Message) error {
 	if l == nil {
-		return nil
+		return
 	}
-	for kind, msg := range lists {
-		if err := l.note(kind, msg); err != nil {
-			return err
-		}
-	}
+	l.cancel()
 	l.mu.Lock()
-	settled, retrying := l.settledLocked(), l.retrying
+	settled := l.settledLocked()
 	l.mu.Unlock()
-	switch {
-	case settled:
-		return nil
-	case retrying:
-		l.wakeRetry()
-		return nil
+	if settled {
+		return
 	}
-	ctx, cancel := context.WithTimeout(l.stop, hubListWriteTimeout)
-	defer cancel()
-	if err := l.flush(ctx); err != nil {
-		l.retry()
-		return fmt.Errorf("store the control plane's lists (they are used, and written again in the background): %w", err)
-	}
-	return nil
-}
-
-func (l *hubLists) wakeRetry() {
-	select {
-	case l.wake <- struct{}{}:
-	default:
+	if err := l.flush(); err != nil {
+		log.Error().Err(err).Msg("The control plane's latest lists are not stored: a start without the control plane goes by older ones")
 	}
 }
 
-// putLater is put in the background, for a caller inside a transaction on
-// the same database.
-func (l *hubLists) putLater(kind string, msg proto.Message) {
+// put has the latest lists stored, by kind, unless the rows have them
+// already. It never waits for the database: a locked or slow one must hold
+// up neither a request nor the control plane's next message. A list that
+// cannot be stored is written again until it is.
+func (l *hubLists) put(lists map[string]proto.Message) {
 	if l == nil {
 		return
 	}
-	if err := l.note(kind, msg); err != nil {
-		log.Error().Err(err).Msg("Control plane list not stored")
-		return
+	changed := false
+	for kind, msg := range lists {
+		c, err := l.note(kind, msg)
+		if err != nil {
+			log.Error().Err(err).Msg("Control plane list not stored")
+		}
+		changed = changed || c
 	}
-	l.retry()
-}
-
-func (l *hubLists) note(kind string, msg proto.Message) error {
-	data, err := proto.MarshalOptions{Deterministic: true}.Marshal(msg)
-	if err != nil {
-		return fmt.Errorf("encode the control plane's list %q: %w", kind, err)
-	}
-	sum := sha256.Sum256(data)
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.want[kind] = wantedList{data: data, hash: hex.EncodeToString(sum[:])}
-	return nil
+	switch {
+	case l.settledLocked():
+	case !l.retrying:
+		l.retrying = true
+		go l.write()
+	case changed:
+		select {
+		case l.wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+// note makes msg the latest list of kind, and reports whether it is another
+// one than before.
+func (l *hubLists) note(kind string, msg proto.Message) (bool, error) {
+	data, err := proto.MarshalOptions{Deterministic: true}.Marshal(msg)
+	if err != nil {
+		return false, fmt.Errorf("encode the control plane's list %q: %w", kind, err)
+	}
+	sum := sha256.Sum256(data)
+	hash := hex.EncodeToString(sum[:])
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	changed := l.want[kind].hash != hash
+	l.want[kind] = wantedList{data: data, hash: hash}
+	return changed, nil
 }
 
 // flush writes the lists whose row is not the latest. Writes are one at a
 // time and each takes the latest list, so an older one never replaces it.
-func (l *hubLists) flush(ctx context.Context) error {
+func (l *hubLists) flush() error {
 	l.writeMu.Lock()
 	defer l.writeMu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), hubListWriteTimeout)
+	defer cancel()
 	l.mu.Lock()
 	var rows []database.HubList
 	now := time.Now().UTC().Truncate(time.Second)
@@ -191,39 +188,28 @@ func (l *hubLists) flush(ctx context.Context) error {
 	return failed
 }
 
-// retry writes in the background until every row is the latest.
-func (l *hubLists) retry() {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.retrying {
-		l.wakeRetry()
-		return
-	}
-	l.retrying = true
-	go func() {
-		wait := hubListRetryMin
-		for {
-			ctx, cancel := context.WithTimeout(l.stop, hubListWriteTimeout)
-			err := l.flush(ctx)
-			cancel()
-			if l.settled(err) {
-				return
-			}
-			if err != nil {
-				log.Error().Err(err).Dur("retry_in", wait).Msg("The control plane's latest lists are used but not stored: a restart without the control plane would go by older ones")
-			}
-			select {
-			case <-l.stop.Done():
-				return
-			case <-time.After(wait):
-			case <-l.wake:
-				continue // a newer list: at once
-			}
-			if wait *= 2; wait > hubListRetryMax {
-				wait = hubListRetryMax
-			}
+// write writes until every row is the latest, or l is closed.
+func (l *hubLists) write() {
+	wait := hubListRetryMin
+	for {
+		err := l.flush()
+		if l.settled(err) {
+			return
 		}
-	}()
+		if err != nil && l.stop.Err() == nil {
+			log.Error().Err(err).Dur("retry_in", wait).Msg("The control plane's latest lists are used but not stored: a restart without the control plane would go by older ones")
+		}
+		select {
+		case <-l.stop.Done():
+			return // close writes what is left
+		case <-time.After(wait):
+		case <-l.wake:
+			continue // a newer list: at once
+		}
+		if wait *= 2; wait > hubListRetryMax {
+			wait = hubListRetryMax
+		}
+	}
 }
 
 // settled ends the background writes when nothing is left to write.
