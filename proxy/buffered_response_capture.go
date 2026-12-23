@@ -2,8 +2,10 @@ package proxy
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"unicode/utf8"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
 )
@@ -165,6 +167,20 @@ func (rc *bufferedResponseCapture) WriteToClient() {
 	}
 
 	rc.written = true
+}
+
+// loggedOriginal is a blocked answer as a JSON value for the proxy log: itself
+// when it is JSON, else a string, in base64 when it is not text.
+func loggedOriginal(body []byte) []byte {
+	if json.Valid(body) {
+		return body
+	}
+	var v any = body
+	if utf8.Valid(body) {
+		v = string(body)
+	}
+	out, _ := json.Marshal(v) // text or bytes always marshal
+	return out
 }
 
 func (rc *bufferedResponseCapture) tryDecompression() error {
