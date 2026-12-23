@@ -154,12 +154,26 @@ func (e Emitter) Emit(in emit.Input, out *emit.Output) error {
 	return nil
 }
 
+// lists: of the prefix rules that match, the strictest decides, and every
+// hook of an event runs.
+var lists = map[string]emit.ListMerge{
+	"allowed_model_providers":                emit.Union,
+	"config_server.oauth.scopes":             emit.Union,
+	"hooks.*":                                emit.Union,
+	"model_providers.*.gateway_oauth.scopes": emit.Union,
+	"permissions.filesystem.deny_read":       emit.Union,
+	"rules.prefix_rules":                     emit.Union,
+	"mcp_servers.*.args":                     emit.Ordered,
+	"mcp_servers.*.identity.command.args":    emit.Ordered,
+	"model_providers.*.auth.args":            emit.Ordered,
+}
+
 func (c *compiler) add(requirements, config string, f files) {
 	if len(f.requirements) > 0 {
-		c.out.Add(emit.Document{Name: requirements, Format: emit.TOML, Settings: f.requirements, NoSchema: noSchema})
+		c.out.Add(emit.Document{Name: requirements, Format: emit.TOML, Settings: f.requirements, NoSchema: noSchema, Lists: lists})
 	}
 	if len(f.config) > 0 {
-		c.out.Add(emit.Document{Name: config, Format: emit.TOML, Settings: f.config, Schema: vendorschema.Codex})
+		c.out.Add(emit.Document{Name: config, Format: emit.TOML, Settings: f.config, Schema: vendorschema.Codex, Lists: lists})
 	}
 }
 
@@ -519,15 +533,15 @@ func (c *compiler) network(s *agentpolicy.Sandbox, profiles bool) {
 	}
 	const allowField, denyField = "sandbox.network.allow", "sandbox.network.deny"
 	if s.Mode != agentpolicy.SandboxWorkspaceWrite {
-		reason := "Network rules only concern sandboxed commands, and the sandbox is off."
+		code, reason := emit.WarnNotEnforced, "Network rules only concern sandboxed commands, and the sandbox is off."
 		if s.Mode == agentpolicy.SandboxReadOnly {
-			reason = "In Codex's read-only sandbox, commands have no network at all."
+			code, reason = emit.WarnPartial, "In Codex's read-only sandbox, commands have no network at all."
 		}
 		if n.Allow != nil {
-			c.out.Partial(allowField, reason)
+			c.out.Warn(code, allowField, reason)
 		}
 		if n.Deny != nil {
-			c.out.Partial(denyField, reason)
+			c.out.Warn(code, denyField, reason)
 		}
 		return
 	}

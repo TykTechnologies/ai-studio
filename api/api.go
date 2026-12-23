@@ -1251,6 +1251,7 @@ func (a *API) setupRoutes() error {
 	v1.GET("/policy-packs/:id", authz.Read("policy-packs"), a.getPolicyPack)
 	v1.PUT("/policy-packs/:id", authz.Write("policy-packs"), a.updatePolicyPack)
 	v1.DELETE("/policy-packs/:id", authz.Delete("policy-packs"), a.deletePolicyPack)
+	v1.POST("/policy-packs/:id/preview", authz.Read("policy-packs"), a.previewPolicyPack)
 	v1.GET("/policy-packs/:id/versions", authz.Read("policy-packs"), a.listPolicyPackVersions)
 	v1.GET("/policy-packs/:id/versions/:version", authz.Read("policy-packs"), a.getPolicyPackVersion)
 	v1.POST("/policy-packs/:id/versions", authz.Publish("policy-packs"), a.publishPolicyPackVersion)

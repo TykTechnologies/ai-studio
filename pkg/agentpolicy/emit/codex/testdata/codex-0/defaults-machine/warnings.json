@@ -29,7 +29,7 @@
     "message": "The policy lets the user change this, but the agent only takes it as locked."
   },
   {
-    "code": "partial",
+    "code": "not_enforced",
     "field": "mcp.allow",
     "message": "The server wiki is allowed at any URL, but not as a local command: Codex allows a command only if the policy names it."
   },

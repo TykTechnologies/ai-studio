@@ -57,14 +57,6 @@ func NewManagedSettingsService(db *gorm.DB) *ManagedSettingsService {
 	return &ManagedSettingsService{db: db, compiled: map[managedSettingsKey]*ManagedSettings{}, failed: map[managedSettingsKey]error{}}
 }
 
-var servedEmitters = func() *emit.Registry {
-	r, err := emit.NewRegistry(claudecode.Emitter{}, codex.Emitter{})
-	if err != nil {
-		panic(fmt.Sprintf("managed settings: %v", err))
-	}
-	return r
-}()
-
 // ForClaudeCode returns the settings of the policy in force for Claude Code
 // in projectID now; projectID is nil outside any project.
 //
@@ -148,7 +140,6 @@ var managedAgentTypes = []string{models.AgentTypeClaudeCode, models.AgentTypeCod
 //
 // It is about the policy alone, so it does not use this Studio's own URLs.
 func checkServable(v *models.PolicyPackVersion, assignments []models.AgentPolicyAssignment) error {
-	const studio = "https://studio.example.com"
 	var refused []string
 	wholeProject := false
 	for _, t := range managedAgentTypes {
@@ -164,7 +155,7 @@ func checkServable(v *models.PolicyPackVersion, assignments []models.AgentPolicy
 		if len(where) == 0 {
 			continue
 		}
-		key := managedSettingsKey{agentType: t, packID: v.PackID, version: v.Version, studioURL: studio, signInURL: studio + emit.SignInPath + "/" + models.AgentTypeSlug(t)}
+		key := managedSettingsKey{agentType: t, packID: v.PackID, version: v.Version, studioURL: exampleStudio, signInURL: exampleSignIn(t)}
 		_, _, err := compileManagedSettings(key, v.Content)
 		if err == nil {
 			continue
@@ -206,7 +197,7 @@ func compileManagedSettings(key managedSettingsKey, content string) (*ManagedSet
 		return nil, nil, err
 	}
 	// The project is left out: it only shows in the machine's file.
-	res, err := servedEmitters.Compile(emit.Input{
+	res, err := policyEmitters.Compile(emit.Input{
 		Policy: policy, AgentType: key.agentType, Delivery: emit.Served,
 		AgentSlug: models.AgentTypeSlug(key.agentType),
 		StudioURL: key.studioURL, SignInURL: key.signInURL,

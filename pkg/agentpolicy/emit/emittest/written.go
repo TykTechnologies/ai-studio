@@ -116,6 +116,7 @@ func Written(t *testing.T, r *emit.Registry, but Exceptions, inputs ...emit.Inpu
 		if !assert.NoError(t, err, "%s", raw) {
 			return nil
 		}
+		assert.Empty(t, emit.UndeclaredLists(res), "%s", raw)
 		return res
 	}
 	warned := func(res *emit.Result, match func(emit.Field) bool) bool {

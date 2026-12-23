@@ -56,6 +56,7 @@ type AgentPolicyInput struct {
 	ProjectID   *uint  `json:"project_id"`
 	PackID      string `json:"pack_id" binding:"required"`
 	PackVersion string `json:"pack_version" binding:"required"`
+	PolicyConfirmation
 }
 
 func (a *API) serializeSignInClient(c models.OAuthClient, policies []models.AgentPolicyAssignment) SignInClientResponse {
@@ -97,6 +98,9 @@ func respondSignInError(c *gin.Context, err error) {
 	var invalid *services.SignInValidationError
 	var policy *agentpolicy.ValidationError
 	var locked *services.PolicyLockError
+	if respondPolicyConfirmation(c, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, services.ErrSignInClientNotFound):
 		jsonError(c, http.StatusNotFound, "Not Found", err.Error())
@@ -202,7 +206,7 @@ func (a *API) updateSignInClient(c *gin.Context) {
 }
 
 // @Summary Assign a policy pack to an agent type
-// @Description Studio-wide (no project_id) or for one project. In a project, the agent type's own assignment applies first, then the project's assignment for every agent type (PUT /policy-assignments), then the Studio-wide one. pack_version must be the pack's current version, which the assignment follows from then on; tokens issued afterwards carry it.
+// @Description Studio-wide (no project_id) or for one project. In a project, the agent type's own assignment applies first, then the project's assignment for every agent type (PUT /policy-assignments), then the Studio-wide one. pack_version must be the pack's current version, which the assignment follows from then on; tokens issued afterwards carry it. If the agent type does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type.
 // @Tags sign-in-clients
 // @Accept json
 // @Produce json
@@ -212,7 +216,7 @@ func (a *API) updateSignInClient(c *gin.Context) {
 // @Failure 400 {object} ErrorResponse
 // @Failure 402 {object} ErrorResponse
 // @Failure 404 {object} ErrorResponse
-// @Failure 409 {object} ErrorResponse
+// @Failure 409 {object} PolicyConfirmationResponse
 // @Router /sign-in-clients/{agentType}/policies [put]
 // @Security BearerAuth
 func (a *API) assignSignInPolicy(c *gin.Context) {
@@ -225,7 +229,7 @@ func (a *API) assignSignInPolicy(c *gin.Context) {
 		jsonError(c, http.StatusBadRequest, "Bad Request", "pack_id and pack_version are required")
 		return
 	}
-	change, err := services.NewSignInClientService(a.config.DB).AssignPolicy(t, in.ProjectID, in.PackID, in.PackVersion)
+	change, err := services.NewSignInClientService(a.config.DB).AssignPolicy(t, in.ProjectID, in.PackID, in.PackVersion, in.Confirmed...)
 	if err != nil {
 		respondSignInError(c, err)
 		return

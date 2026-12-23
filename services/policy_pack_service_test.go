@@ -265,7 +265,7 @@ func TestPolicyLocksAfterDowngrade(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, v.Checksum, got.Checksum, "still in force")
 
-	_, err = s.Assign(models.AgentTypeCodex, nil, "eng")
+	_, err = s.Assign(models.AgentTypeCodex, nil, "eng", models.AgentTypeCodex)
 	if config.IsEnterprise() {
 		require.NoError(t, err)
 		require.NoError(t, db.Where("agent_type = ?", models.AgentTypeCodex).Delete(&models.AgentPolicyAssignment{}).Error)
