@@ -2,9 +2,11 @@ package grpc
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/sqlitedsn"
 	pb "github.com/TykTechnologies/midsommar/v2/proto/ai_studio_management"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
@@ -20,14 +22,25 @@ func setupExtensionRPCTest(t *testing.T, scopes ...string) (*AIStudioManagementS
 	return setupExtensionRPCTestDSN(t, ":memory:", scopes...)
 }
 
-// setupExtensionRPCTestDSN is setupExtensionRPCTest on a given SQLite DSN.
-// Tests whose services write from background goroutines (the audit trail's
-// writer) need a named shared-cache database: every new connection to plain
-// ":memory:" is a fresh, empty database.
+// setupExtensionRPCTestFileDB is setupExtensionRPCTest on a file database with
+// the settings Studio opens one with. Tests whose services write from
+// background goroutines (the audit trail's writer) need it: every new
+// connection to plain ":memory:" is a fresh, empty database, and a shared-cache
+// one fails a write at once with "database table is locked" while another
+// connection reads the table.
+func setupExtensionRPCTestFileDB(t *testing.T, scopes ...string) (*AIStudioManagementServer, *services.Service, *models.Plugin, context.Context) {
+	t.Helper()
+	dsn, _ := sqlitedsn.Normalize(filepath.Join(t.TempDir(), "studio.db"))
+	return setupExtensionRPCTestDSN(t, dsn, scopes...)
+}
+
 func setupExtensionRPCTestDSN(t *testing.T, dsn string, scopes ...string) (*AIStudioManagementServer, *services.Service, *models.Plugin, context.Context) {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { sqlDB.Close() })
 	require.NoError(t, models.InitModels(db))
 
 	service := services.NewService(db)

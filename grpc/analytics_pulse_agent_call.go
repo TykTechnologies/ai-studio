@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 )
@@ -28,6 +29,11 @@ func edgeAgentCall(event *pb.AnalyticsEvent, id *authidentity.IdentityContext) m
 	if event.ReasoningTokens != nil {
 		n := int(min(event.GetReasoningTokens(), event.ResponseTokens))
 		c.ReasoningTokens = &n
+	}
+	if id == nil || id.AgentType == nil || id.AgentType.ID == "" {
+		if client, ok := agentident.ParseClient(event.AgentClient); ok {
+			c.Client = client.String()
+		}
 	}
 	if id != nil {
 		if p := id.ManagedPolicy; p != nil && p.ID != "" {

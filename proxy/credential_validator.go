@@ -11,6 +11,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/oauthscope"
 	"github.com/TykTechnologies/midsommar/v2/pkg/warnlimit"
@@ -434,6 +435,15 @@ func respondCredentialLookupError(w http.ResponseWriter, r *http.Request, err er
 	return false
 }
 
+// agentMatcher detects the coding agents, the custom ones included where the
+// gateway knows them.
+func (cv *CredentialValidator) agentMatcher() *agentident.Matcher {
+	if cv.authHooks == nil || cv.authHooks.AgentMatcher == nil {
+		return nil
+	}
+	return cv.authHooks.AgentMatcher()
+}
+
 // Middleware authenticates a request and hands it to next. With the hop span
 // recording, the whole of it, from the pre-auth hooks on, is the hop's
 // aistudio.auth span, and credential resolution runs with that span current.
@@ -441,7 +451,8 @@ func (cv *CredentialValidator) Middleware(next http.Handler) http.Handler {
 	authenticate := cv.authenticate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Every way in (App key, personal key, token client, auth plugin,
 		// the loopback hand-off) has put the App in the context by now.
-		r = withAgentCall(r, applyIdentitySources(r))
+		match := cv.agentMatcher()
+		r = withAgentCall(r, applyIdentitySources(r, match), match)
 		r, refused := cv.resolveProject(w, r)
 		if refused {
 			return
@@ -677,7 +688,7 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 					// identity before the policy point (PostAuth) runs;
 					// Middleware applies the same sources again, to the
 					// same result.
-					applyIdentitySources(r)
+					applyIdentitySources(r, cv.agentMatcher())
 				}
 
 				// Tool requests do not fire the post-auth hook, matching the app-secret
@@ -1007,9 +1018,19 @@ func apiKeyTargetDenied(t gatewayTarget) *apiKeyDenial {
 	return &apiKeyDenial{status: http.StatusForbidden, message: targetDeniedMessage(t)}
 }
 
+// errEmptyCredential is the answer for a request that presents no secret.
+var errEmptyCredential = errors.New("empty credential")
+
 // credentialBySecret looks up the credential for secret, passing ctx (the
 // request's) when the service takes it (services.CredentialBySecretContext).
+// A bearer header with no token names no credential, so it is refused without
+// a lookup, which on a Microgateway asks the control plane. It arrives as ""
+// or, with the header's trailing space trimmed, as the word Bearer itself.
+// Claude Code sends several when its key helper fails.
 func (cv *CredentialValidator) credentialBySecret(ctx context.Context, secret string) (*models.Credential, error) {
+	if s := strings.TrimSpace(secret); s == "" || strings.EqualFold(s, "Bearer") {
+		return nil, errEmptyCredential
+	}
 	if s, ok := cv.service.(services.CredentialBySecretContext); ok {
 		return s.GetCredentialBySecretContext(ctx, secret)
 	}

@@ -195,6 +195,7 @@ func setAgentCall(e *pb.AnalyticsEvent, m AnalyticsMetadata) {
 		e.Autonomy = c.Autonomy
 		e.AgentTypeMismatch = c.AgentTypeMismatch
 		e.SessionBinding = c.SessionBinding
+		e.AgentClient = c.Client
 	}
 }
 

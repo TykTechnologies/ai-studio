@@ -91,6 +91,17 @@ func setupControlServer(t *testing.T, db *gorm.DB) *ControlServer {
 	return server
 }
 
+// waitStored waits until n rows of model M are stored. The analytics handler
+// writes a pulse's records in the background, each kind on its own and in no
+// fixed order, so a test waits for every kind it reads.
+func waitStored[M any](t *testing.T, db *gorm.DB, n int64) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		var stored int64
+		return db.Model(new(M)).Count(&stored).Error == nil && stored >= n
+	}, 5*time.Second, 20*time.Millisecond, "%d rows of %T", n, *new(M))
+}
+
 func TestSendAnalyticsPulse_BatchProcessing(t *testing.T) {
 	db := setupPulseTestDB(t)
 	server := setupControlServer(t, db)
@@ -183,7 +194,8 @@ func TestSendAnalyticsPulse_BatchProcessing(t *testing.T) {
 	t.Logf("Batch processing completed in %v", processingTime)
 
 	// Wait for async analytics processing
-	time.Sleep(200 * time.Millisecond)
+	waitStored[models.LLMChatRecord](t, db, 3)
+	waitStored[models.ProxyLog](t, db, 3)
 
 	// Verify that all analytics events were processed in batch
 	var chatRecordCount int64
@@ -322,7 +334,7 @@ func TestSendAnalyticsPulse_ComplianceEvents(t *testing.T) {
 	assert.Equal(t, uint64(3), response.ProcessedRecords)
 
 	// Wait for async analytics processing
-	time.Sleep(200 * time.Millisecond)
+	waitStored[models.ComplianceEvent](t, db, 3)
 
 	// Verify compliance events were stored in the database
 	var complianceCount int64
@@ -381,7 +393,8 @@ func TestSendAnalyticsPulse_ComplianceEventsOnly(t *testing.T) {
 	assert.True(t, response.Success)
 	assert.Equal(t, uint64(1), response.ProcessedRecords)
 
-	time.Sleep(200 * time.Millisecond)
+	waitStored[models.ComplianceEvent](t, db, 1)
+	time.Sleep(200 * time.Millisecond) // a stray record of another kind would land by now
 
 	var count int64
 	db.Model(&models.ComplianceEvent{}).Count(&count)
@@ -419,7 +432,7 @@ func TestSendAnalyticsPulse_ComplianceEventsWithZeroFields(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, response.Success)
 
-	time.Sleep(200 * time.Millisecond)
+	waitStored[models.ComplianceEvent](t, db, 1)
 
 	var events []models.ComplianceEvent
 	db.Find(&events)
@@ -511,7 +524,8 @@ func TestSendAnalyticsPulse_MixedAnalyticsAndCompliance(t *testing.T) {
 	assert.Equal(t, uint64(3), response.ProcessedRecords) // 1 analytics + 1 compliance + 1 budget
 
 	// Wait for async processing
-	time.Sleep(200 * time.Millisecond)
+	waitStored[models.LLMChatRecord](t, db, 1)
+	waitStored[models.ComplianceEvent](t, db, 1)
 
 	// Verify both types of records were stored
 	var chatRecordCount int64

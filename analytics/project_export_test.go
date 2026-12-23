@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/postgres"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/logger"
@@ -317,6 +318,7 @@ func TestProjectExports_Postgres(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			admin, err := gorm.Open(postgres.Open(dsn), cfg)
 			require.NoError(t, err)
+			pgtest.CloseAtEnd(t, admin)
 			schema := fmt.Sprintf("project_export_%d", time.Now().UnixNano())
 			require.NoError(t, admin.Exec("CREATE SCHEMA "+schema).Error)
 			t.Cleanup(func() { admin.Exec("DROP SCHEMA " + schema + " CASCADE") })
@@ -326,6 +328,7 @@ func TestProjectExports_Postgres(t *testing.T) {
 			}
 			db, err := gorm.Open(postgres.Open(dsn+sep+"search_path="+schema), cfg)
 			require.NoError(t, err)
+			pgtest.CloseAtEnd(t, db)
 			require.NoError(t, models.InitModels(db))
 			run(t, db)
 		})

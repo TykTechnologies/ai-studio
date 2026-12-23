@@ -388,8 +388,16 @@ const (
 	//     agent_type_mismatch and agent_version_flag (nullable) and its
 	//     session index; projects expected_agent_types
 	//     (nullable) and agent_type_mismatch_action (defaulted). Additive;
-	//     older code ignores them. 79 is allocated to TAS-84 (znqr.49).
-	// 87: 81 to 86 are other changes in flight or unused. The context
+	//     older code ignores them. 79 was never used.
+	// 82: spiffe_trust_domains (new table): the SPIFFE trust domains whose
+	//     JWT-SVIDs authenticate Agents on Microgateways (contract R10,
+	//     midsommar-clean-znqr.49). Additive; the minimum reader stays 77:
+	//     older code ignores the table and accepts no JWT-SVIDs. 81 was never
+	//     used.
+	// 83: agent type catalog (TAS-83, midsommar-clean-d5wx.17): agent_types
+	//     last_seen_version and request_count (defaulted); an index on
+	//     agent_policy_assignments.pack_id. Additive.
+	// 87: 84 to 86 belong to TAS-84 (#1771, #1772, #1775). The context
 	//     ledger (Enterprise, TAS-103 to TAS-106; new tables, additive):
 	//     ledger_calls and ledger_blocks (partitioned by day on Postgres),
 	//     ledger_keys, ledger_fingerprints, ledger_fingerprint_categories,

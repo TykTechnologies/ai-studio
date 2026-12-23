@@ -119,6 +119,8 @@ type eventFramer struct {
 	elemStart   int
 	opened      bool
 	anyReleased bool
+	// closed: flush found the array's closing bracket.
+	closed bool
 	// jsonBody: the Content-Type is JSON, so a body whose first byte has
 	// not arrived is a JSON array (Google without alt=sse).
 	jsonBody bool
@@ -319,7 +321,8 @@ func (f *eventFramer) flush() *streamEvent {
 	case wireJSONArray:
 		// Only the array's closing bracket may be left over.
 		rest := bytes.TrimSpace(f.buf)
-		ev.undecoded = len(rest) > 0 && string(rest) != "]"
+		f.closed = string(rest) == "]"
+		ev.undecoded = len(rest) > 0 && !f.closed
 	}
 	f.buf = nil
 	return ev
@@ -759,6 +762,13 @@ func (s *streamText) takeHeld() []byte {
 	b := s.held
 	s.held = nil
 	return b
+}
+
+// unsentEvents reports, once f is flushed and before hold is taken, that a part
+// of the stream stays with the gateway: held events, or the tail f left. A JSON
+// array's closing bracket has nothing for a filter to read, and can still go.
+func unsentEvents(f *eventFramer, hold *toolCallHold, text *streamText, tail []byte) bool {
+	return hold != nil && hold.holding || len(text.held) > 0 || len(tail) > 0 && !f.closed
 }
 
 func newStreamText(d streamDialect) *streamText { return &streamText{dialect: d} }

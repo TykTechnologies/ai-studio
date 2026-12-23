@@ -298,7 +298,7 @@ func serializeCMessages(messages []models.CMessage) []CMessageResponse {
 // @Failure 400 {object} ErrorResponse
 // @Failure 401 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
-// @Router /common/sessions/{session_id}/messages [get]
+// @Router /chat-history-records/messages/{session_id} [get]
 func (a *API) getCMessagesForSession(c *gin.Context) {
 	sessionID := c.Param("session_id")
 	pageSize, pageNumber, _ := getPaginationParams(c)

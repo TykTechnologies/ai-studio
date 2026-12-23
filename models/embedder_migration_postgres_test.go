@@ -27,6 +27,7 @@ func setupIsolatedPostgres(t *testing.T) (*gorm.DB, func() *gorm.DB) {
 	if err != nil {
 		t.Skipf("Failed to connect to PostgreSQL: %v", err)
 	}
+	closeAtEnd(t, admin)
 	schema := fmt.Sprintf("emb_mig_%d", time.Now().UnixNano())
 	require.NoError(t, admin.Exec("CREATE SCHEMA "+schema).Error)
 	t.Cleanup(func() { admin.Exec("DROP SCHEMA " + schema + " CASCADE") })
@@ -38,6 +39,7 @@ func setupIsolatedPostgres(t *testing.T) (*gorm.DB, func() *gorm.DB) {
 	open := func() *gorm.DB {
 		db, err := gorm.Open(postgres.Open(dbURL+sep+"search_path="+schema), &gorm.Config{})
 		require.NoError(t, err)
+		closeAtEnd(t, db)
 		return db
 	}
 	db := open()

@@ -263,6 +263,37 @@ func assertIdentityFieldsStored(t *testing.T, db *gorm.DB) {
 	assert.Error(t, err)
 }
 
+// A guardrail's judge call has the identity of the request it judged, but is
+// the judge LLM's spend: the report shows only the requests. A row with no
+// interaction type is a request.
+func TestIdentityUsageLeavesOutJudgeCalls(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&models.LLMChatRecord{}))
+	day := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	add := func(typ models.InteractionType, app uint, tokens int, cost float64) *models.LLMChatRecord {
+		rec := &models.LLMChatRecord{AppID: app, TotalTokens: tokens, Cost: cost, Currency: "USD", TimeStamp: day, InteractionType: typ}
+		agent, user := uint(7), uint(118)
+		rec.AgentID, rec.IdentityUserID, rec.AgentTypeID = &agent, &user, "claude_code"
+		require.NoError(t, db.Create(rec).Error)
+		return rec
+	}
+	add(models.ProxyInteraction, 7, 5, 20000)
+	require.NoError(t, db.Model(add("", 7, 1, 10000)).Update("interaction_type", nil).Error)
+	judge := add(models.GuardrailJudgeInteraction, 0, 129, 70000)
+
+	for groupBy, key := range map[string]string{IdentityGroupAgent: "7", IdentityGroupUser: "118", IdentityGroupAgentType: "claude_code"} {
+		got, err := GetIdentityUsage(db, day.Add(-time.Hour), day.Add(time.Hour), groupBy, IdentityUsageFilter{})
+		require.NoError(t, err)
+		require.Len(t, got.Rows, 1, groupBy)
+		assert.Equal(t, IdentityUsageRow{Key: &key, Currency: "USD", Requests: 2, TotalTokens: 6, Cost: 3}, got.Rows[0], groupBy)
+	}
+
+	var stored models.LLMChatRecord
+	require.NoError(t, db.First(&stored, judge.ID).Error)
+	assert.Equal(t, uint(118), *stored.IdentityUserID, "the record still says whose request was judged")
+}
+
 // A report holds at most identityUsageMaxRows rows, the most expensive,
 // and says when it dropped some: agent types are declared by clients, so
 // their number has no bound.

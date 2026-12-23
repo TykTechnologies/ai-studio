@@ -10,6 +10,9 @@ export const usage = (over = {}) => ({
   ...over,
 });
 
+// access of an agent's detail (services.AgentAccess).
+export const access = (over = {}) => ({ models: [], tools: [], datasources: [], mcp_servers: [], ...over });
+
 export const agent = (id, over = {}) => ({
   id,
   name: `Agent ${id}`,

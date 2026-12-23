@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
+	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services"
 )
@@ -875,4 +877,59 @@ func TestSignInClients_ApprovalUsesTheProjectsApp(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, code)
 		assert.Contains(t, body, models.ErrSignInAgentApp.Error())
 	})
+}
+
+// OpenCode asks for the metadata only where RFC 8414 puts it: after the
+// well-known path, followed by the issuer's path. Studio answers there with
+// and without its base path, and through the handler a host mounts.
+func TestSignInClients_MetadataAtTheRFC8414Path(t *testing.T) {
+	withDeviceGrant(t, true)
+	const wellKnown = "/.well-known/oauth-authorization-server"
+	frontend := fstest.MapFS{"index.html": {Data: []byte("<html><head></head><body>SPA</body></html>")}}
+	for _, base := range []string{"", "/ai-studio"} {
+		t.Run("base path "+base, func(t *testing.T) {
+			conf := config.Get("")
+			prev := conf.BasePath
+			conf.BasePath = base
+			t.Cleanup(func() { conf.BasePath = prev })
+			db := apitest.SetupTestDB(t)
+			require.NoError(t, models.EnsureSignInClients(db))
+			service := apitest.SetupTestService(db)
+			authConfig := apitest.SetupTestAuthConfig(db, service)
+			a := NewAPI(service, true, apitest.SetupTestAuthService(db, service), authConfig, nil, frontend, nil)
+			get := func(h http.Handler, path string) (int, OAuthServerMetadata, string) {
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+				var md OAuthServerMetadata
+				_ = json.Unmarshal(w.Body.Bytes(), &md)
+				return w.Code, md, w.Body.String()
+			}
+			status, want, body := get(a.Handler(), base+"/x/opencode"+wellKnown)
+			require.Equal(t, http.StatusOK, status, body)
+			require.True(t, strings.HasSuffix(want.Issuer, base+"/x/opencode"), want.Issuer)
+
+			for name, h := range map[string]http.Handler{"Studio": a.Handler(), "mounted by a host": a.OAuthMetadataHandler()} {
+				for _, path := range []string{wellKnown + base + "/x/", wellKnown + "/x/"} {
+					status, md, body := get(h, path+"opencode")
+					assert.Equal(t, http.StatusOK, status, "%s: %s: %s", name, path, body)
+					assert.Equal(t, want, md, "%s: %s", name, path)
+					status, _, body = get(h, path+"nope")
+					assert.Equal(t, http.StatusNotFound, status, "%s: %s", name, path)
+					assert.Contains(t, body, "Unknown agent type", "%s: %s", name, path)
+				}
+				status, md, body := get(h, wellKnown+base)
+				assert.Equal(t, http.StatusOK, status, "%s: %s", name, body)
+				assert.True(t, strings.HasSuffix(md.TokenEndpoint, base+"/oauth/token"), "Studio's own: %s", md.TokenEndpoint)
+			}
+
+			// As under /x/: a removed client is a 403, the Community Edition a 402.
+			require.NoError(t, db.Where("agent_type = ?", models.AgentTypeOpenCode).Delete(&models.OAuthClient{}).Error)
+			status, _, body = get(a.Handler(), wellKnown+base+"/x/opencode")
+			assert.Equal(t, http.StatusForbidden, status, body)
+			withDeviceGrant(t, false)
+			status, _, body = get(a.Handler(), wellKnown+base+"/x/codex")
+			assert.Equal(t, http.StatusPaymentRequired, status, body)
+			withDeviceGrant(t, true)
+		})
+	}
 }

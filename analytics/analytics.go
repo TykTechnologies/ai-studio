@@ -96,6 +96,9 @@ func stampAgentCall(ctx context.Context, rec *models.LLMChatRecord) {
 	if p := id.ManagedPolicy; p != nil && p.ID != "" {
 		rec.ManagedPolicyChecksum = models.BoundPolicyChecksum(p.Checksum)
 	}
+	if client, ok := agentident.ClientFrom(ctx); ok && (id.AgentType == nil || id.AgentType.ID == "") {
+		rec.Client = client.String()
+	}
 	call := agentident.CallFrom(ctx)
 	if id.SessionID != "" {
 		rec.SessionBinding = models.WorkUnitAsserted // X-Tyk-Session-Id
@@ -558,12 +561,12 @@ func RecordProxyLogsBatch(ctx context.Context, logs []*models.ProxyLog) {
 }
 
 // InitDefault initializes the default database analytics handler
-func InitDefault(ctx context.Context, db *gorm.DB) {
+func InitDefault(ctx context.Context, db *gorm.DB, opts ...Option) {
 	handlerMu.Lock()
 	defer handlerMu.Unlock()
 
 	if globalHandler == nil {
-		globalHandler = NewDatabaseHandler(ctx, db)
+		globalHandler = NewDatabaseHandler(ctx, db, opts...)
 	}
 }
 
@@ -573,9 +576,9 @@ func Init(ctx context.Context, db *gorm.DB) {
 }
 
 // StartRecording is deprecated, use InitDefault instead
-func StartRecording(ctx context.Context, db *gorm.DB) {
+func StartRecording(ctx context.Context, db *gorm.DB, opts ...Option) {
 	// Just delegate to the new interface-based system
-	InitDefault(ctx, db)
+	InitDefault(ctx, db, opts...)
 
 	// Set the legacy flag for any code that checks it
 	recMutex.Lock()

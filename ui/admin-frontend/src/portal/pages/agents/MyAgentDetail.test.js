@@ -5,7 +5,7 @@ import { ThemeProvider } from "@mui/material/styles";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
 import testTheme from "../../../admin/utils/testTheme";
 import MyAgentDetail from "./MyAgentDetail";
-import { agent, usage } from "./fixtures";
+import { access, agent, usage } from "./fixtures";
 
 jest.mock("../../../admin/utils/pubClient", () => ({
   __esModule: true,
@@ -102,6 +102,125 @@ describe("MyAgentDetail", () => {
     answer({ data: agent(2, { key_active: false }), spend_tracked: true });
     renderAt();
     expect(await screen.findByText(/key is switched off/)).toBeInTheDocument();
+  });
+
+  const STUDIO = { mode: "studio" };
+  const IDP = { mode: "idp", issuers: ["https://idp.example"] };
+
+  it("lists what the agent can reach, each MCP server with who governs it", async () => {
+    answer({
+      data: agent(2, {
+        suspend_in: "studio",
+        access: access({
+          models: [
+            { kind: "llm", id: 1, name: "Claude EU", slug: "claude-eu", models: ["claude-*", "claude-x"], any_model: false },
+            { kind: "llm", id: 2, name: "OpenAI", slug: "openai", models: ["gpt-x"], any_model: true },
+            { kind: "model_router", id: 1, name: "Fast", slug: "fast", models: ["small"], any_model: false },
+          ],
+          tools: [{ id: 3, name: "Search", slug: "search", rest_access_enabled: true, mcp_access_enabled: true, operations: ["find", "get"] }],
+          datasources: [{ id: 4, name: "Handbook" }],
+          mcp_servers: [
+            { id: 5, name: "Weather", slug: "weather", governance: STUDIO },
+            { id: 6, name: "Tickets", slug: "tickets", governance: IDP },
+            { id: 7, name: "Open", slug: "open", governance: { mode: "external" } },
+            { id: 8, name: "Newer", slug: "newer", governance: { mode: "something" } },
+          ],
+        }),
+      }),
+      spend_tracked: true,
+    });
+    renderAt();
+    const rowText = async (section, name) => within(await screen.findByTestId(section)).findByRole("row", { name: new RegExp(`^${name}`) });
+    expect(await rowText("my-agent-models", "Claude EU")).toHaveTextContent("claude-*, claude-x");
+    expect(await rowText("my-agent-models", "OpenAI")).toHaveTextContent("Any model (default gpt-x)");
+    expect(await rowText("my-agent-models", "Fast")).toHaveTextContent("Model Router");
+    expect(await rowText("my-agent-tools", "Search")).toHaveTextContent("REST, MCP");
+    expect(await rowText("my-agent-tools", "Search")).toHaveTextContent("find, get");
+    expect(await rowText("my-agent-mcp-servers", "Weather")).toHaveTextContent("Access managed by AI Studio");
+    const tickets = await rowText("my-agent-mcp-servers", "Tickets");
+    expect(tickets).toHaveTextContent("Access managed by your identity provider");
+    expect(within(tickets).getByRole("link", { name: "https://idp.example" })).toBeInTheDocument();
+    expect(await rowText("my-agent-mcp-servers", "Open")).toHaveTextContent("Access managed outside AI Studio");
+    expect(await rowText("my-agent-mcp-servers", "Newer")).toHaveTextContent("cannot tell how access");
+    expect(within(screen.getByTestId("my-agent-datasources")).getByText("Handbook")).toBeInTheDocument();
+    expect(screen.queryByTestId("my-agent-suspend-at-provider")).not.toBeInTheDocument();
+  });
+
+  it("points to the identity provider when it governs everything the agent reaches", async () => {
+    const data = agent(2, { suspend_in: "idp", access: access({ mcp_servers: [{ id: 6, name: "Tickets", slug: "tickets", governance: IDP }] }) });
+    answer({ data, spend_tracked: true });
+    const { unmount } = renderAt();
+    const notice = await screen.findByTestId("my-agent-suspend-at-provider");
+    expect(notice).toHaveTextContent("suspend it at your identity provider (https://idp.example)");
+    expect(within(notice).getByRole("link", { name: "https://idp.example" })).toHaveAttribute("href", "https://idp.example");
+    unmount();
+
+    // Not to somebody who could not suspend it anyway.
+    answer({ data: { ...data, can_manage: false }, spend_tracked: true });
+    renderAt();
+    expect(await screen.findByTestId("my-agent-mcp-servers")).toBeInTheDocument();
+    expect(screen.queryByTestId("my-agent-suspend-at-provider")).not.toBeInTheDocument();
+  });
+
+  it("says that AI Studio refuses a suspended agent, and when it cannot tell", async () => {
+    answer({ data: agent(2, { agent_status: "suspended", access: access() }), spend_tracked: true });
+    const { unmount } = renderAt();
+    expect(await screen.findByTestId("my-agent-access-intro")).toHaveTextContent("The agent is suspended");
+    expect(screen.getByText("No MCP servers.")).toBeInTheDocument();
+    unmount();
+
+    answer({ data: agent(2, { suspend_in: "studio" }), spend_tracked: true });
+    renderAt();
+    expect(await screen.findByTestId("my-agent-access-unknown")).toBeInTheDocument();
+  });
+
+  const IDP_SERVER = { id: 6, name: "Tickets", slug: "tickets", governance: IDP };
+  const EXTERNAL_SERVER = { id: 7, name: "Open", slug: "open", governance: { mode: "external" } };
+  const STUDIO_SERVER = { id: 5, name: "Weather", slug: "weather", governance: STUDIO };
+
+  describe.each([
+    ["suspended", { agent_status: "suspended" }, /^Suspending does not stop/],
+    ["revoked", { agent_status: "revoked" }, /^Revoking does not stop/],
+    ["key off", { key_active: false }, /^Switching the key off does not stop/],
+  ])("%s", (_, state, stops) => {
+    it.each([
+      ["an identity provider's", [IDP_SERVER], "idp", ["Tickets"], ["by your identity provider, revoke"], ["outside AI Studio, or"]],
+      ["an externally governed", [EXTERNAL_SERVER], "studio", ["Open"], ["outside AI Studio, or"], ["by your identity provider, revoke"]],
+      ["a mix", [STUDIO_SERVER, IDP_SERVER, EXTERNAL_SERVER], "studio", ["Tickets", "Open"], ["by your identity provider, revoke", "outside AI Studio, or"], ["Weather"]],
+    ])("names the servers it does not stop: %s", async (_name, servers, suspendIn, names, says, not) => {
+      const data = agent(2, { ...state, suspend_in: suspendIn, access: access({ mcp_servers: servers }) });
+      // Also to somebody who cannot manage the agent.
+      answer({ data: { ...data, can_manage: false }, spend_tracked: true });
+      const { unmount } = renderAt();
+      const notice = await screen.findByTestId("my-agent-not-stopped");
+      expect(within(notice).getByText(stops)).toBeInTheDocument();
+      [...names, ...says].forEach((text) => expect(notice).toHaveTextContent(new RegExp(text)));
+      not.forEach((text) => expect(notice).not.toHaveTextContent(text));
+      // Whose gateways refuse its calls, once: not that all of them do.
+      expect(screen.getAllByText(/AI Studio's gateways refuse its calls/)).toHaveLength(1);
+      unmount();
+
+      // Once: the notice where to suspend it would repeat it.
+      answer({ data, spend_tracked: true });
+      renderAt();
+      expect(await screen.findByTestId("my-agent-not-stopped")).toBeInTheDocument();
+      expect(screen.queryByTestId("my-agent-suspend-at-provider")).not.toBeInTheDocument();
+    });
+
+    it("says nothing of the kind when AI Studio governs every server", async () => {
+      answer({ data: agent(2, { ...state, suspend_in: "studio", access: access({ mcp_servers: [STUDIO_SERVER] }) }), spend_tracked: true });
+      renderAt();
+      expect(await screen.findByTestId("my-agent-mcp-servers")).toBeInTheDocument();
+      expect(screen.queryByTestId("my-agent-not-stopped")).not.toBeInTheDocument();
+    });
+  });
+
+  it("does not suggest that a revoked agent comes back", async () => {
+    answer({ data: agent(2, { agent_status: "revoked", access: access() }), spend_tracked: true });
+    renderAt();
+    const intro = await screen.findByTestId("my-agent-access-intro");
+    expect(intro).toHaveTextContent("revoked for good");
+    expect(intro).not.toHaveTextContent("when it is active");
   });
 
   it("answers an agent that is not mine as not found", async () => {
