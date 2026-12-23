@@ -214,12 +214,75 @@ func TestLLMBudgetSpend_NewPeriodClearsLocalSpend(t *testing.T) {
 	s.Record(7, budgetPeriodConfig{}, 3)
 	s.Sync(map[uint32]AppBudgetData{7: {Usage: 1, PeriodStart: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
 		PeriodEnd: time.Date(2026, 1, 31, 23, 59, 59, 0, time.UTC)}})
-	assert.Equal(t, 3.0, s.Spent(7, budgetPeriodConfig{}), "the larger of the synced and the local figure")
+	assert.Equal(t, 3.0, s.Spent(7, budgetPeriodConfig{}), "a lower figure does not lower the spend")
 
 	now = time.Date(2026, 2, 1, 0, 0, 1, 0, time.UTC)
 	assert.Zero(t, s.Spent(7, budgetPeriodConfig{}), "a new period starts from nothing")
 	s.Record(7, budgetPeriodConfig{}, 0.25)
 	assert.Equal(t, 0.25, s.Spent(7, budgetPeriodConfig{}))
+}
+
+// What this gateway spends after a sync is added to the control plane's figure,
+// which has what Studio and the other edges spent; an older figure does not
+// lower it.
+func TestCheckBudgetStatus_LLMSpendAfterASyncIsAddedToTheFigure(t *testing.T) {
+	svc, h, app := newLLMBudgetTestService(t)
+	llm := &database.LLM{Name: "l", Slug: "l", Vendor: "openai", MonthlyBudget: 10, IsActive: true}
+	require.NoError(t, svc.db.Create(llm).Error)
+	now := time.Now()
+	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
+	seq := uint64(0)
+	sync := func(usage float64) {
+		seq++
+		llmBudgetSync(t, h, seq, BudgetSyncPayload{LLMBudgets: map[uint32]AppBudgetData{
+			uint32(llm.ID): {Usage: usage, Limit: limitOf(10), PeriodStart: start, PeriodEnd: start.AddDate(0, 1, 0).Add(-time.Second)}}})
+	}
+	record := func(dollars float64) {
+		require.NoError(t, svc.RecordUsage(app.ID, &llm.ID, 10, dollars*10000, 5, 5))
+	}
+	check := func() error {
+		_, _, err := svc.CheckBudgetStatus(app.ID, &llm.ID, 0)
+		return err
+	}
+	sync(5)
+	record(1)
+	sync(6)
+	record(3.9)
+	require.NoError(t, check(), "9.9 of 10")
+	record(0.1)
+	require.ErrorContains(t, check(), "LLM monthly budget exceeded", "others 5, this edge 5")
+	sync(7)
+	require.ErrorContains(t, check(), "LLM monthly budget exceeded", "an older figure")
+}
+
+// A higher figure in the same period, with what Studio and the other edges
+// spent since the last sync, raises the spend.
+func TestLLMBudgetSpend_HigherFigureRaisesTheSpend(t *testing.T) {
+	s := NewLLMBudgetSpend()
+	now := time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
+	s.now = func() time.Time { return now }
+	sync := func(usage float64) {
+		s.Sync(map[uint32]AppBudgetData{7: {Usage: usage, Limit: limitOf(10), PeriodStart: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+			PeriodEnd: time.Date(2026, 1, 31, 23, 59, 59, 0, time.UTC)}})
+	}
+	sync(5)
+	s.Record(7, budgetPeriodConfig{}, 1)
+	sync(10)
+	assert.Equal(t, 10.0, s.Spent(7, budgetPeriodConfig{}))
+}
+
+// Figures of a period that has ended here, arriving late, leave the spend of
+// the new period alone.
+func TestLLMBudgetSpend_LateFiguresOfTheEndedPeriod(t *testing.T) {
+	s := NewLLMBudgetSpend()
+	now := time.Date(2026, 2, 1, 0, 0, 1, 0, time.UTC)
+	s.now = func() time.Time { return now }
+	s.Record(7, budgetPeriodConfig{}, 3)
+	s.Sync(map[uint32]AppBudgetData{7: {Usage: 9, Limit: limitOf(10), PeriodStart: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		PeriodEnd: time.Date(2026, 1, 31, 23, 59, 59, 0, time.UTC)}})
+	assert.Equal(t, 3.0, s.Spent(7, budgetPeriodConfig{}))
+	limit, _ := s.Limit(7)
+	assert.Equal(t, 10.0, limit, "the limit is taken all the same")
 }
 
 // The LLM blocks a sync persisted are what a restarted edge loads.

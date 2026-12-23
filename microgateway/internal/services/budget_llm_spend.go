@@ -6,10 +6,11 @@ import (
 )
 
 // LLMBudgetSpend keeps the spend of each LLM with a monthly budget in its
-// budget period (ap6): the control plane's figure from the budget sync, which
-// counts Studio and every edge as of the sync, and what this gateway has
-// recorded in the period since it started. The budget check takes the larger,
-// as the App ledger takes the larger of the synced and the local figure.
+// budget period (ap6), as the App ledger keeps an App's: a budget sync raises
+// it to the control plane's figure, which counts Studio and every edge, and
+// never lowers it; what this gateway records is added on top. So nothing it
+// recorded is dropped or counted twice. The spend can be low by what others
+// spent until the control plane's figure has that and this gateway's spend.
 type LLMBudgetSpend struct {
 	mu   sync.Mutex
 	llms map[uint]*llmSpend
@@ -23,8 +24,7 @@ type LLMBudgetSpend struct {
 // llmSpend is one LLM's spend in dollars in the period [start, end].
 type llmSpend struct {
 	start, end time.Time
-	control    float64
-	local      float64
+	spent      float64
 }
 
 // edgeLLMBudgetSpend is shared by the budget sync handler and the budget
@@ -62,16 +62,15 @@ func (s *LLMBudgetSpend) current(llmID uint, p budgetPeriodConfig, now time.Time
 func (s *LLMBudgetSpend) Spent(llmID uint, p budgetPeriodConfig) float64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	e := s.current(llmID, p, s.now())
-	return max(e.control, e.local)
+	return s.current(llmID, p, s.now()).spent
 }
 
-// Record adds a request's cost, in dollars, to the LLM's local spend; p is
+// Record adds a request's cost, in dollars, to the LLM's spend; p is
 // the LLM's configured period (see current).
 func (s *LLMBudgetSpend) Record(llmID uint, p budgetPeriodConfig, dollars float64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.current(llmID, p, s.now()).local += dollars
+	s.current(llmID, p, s.now()).spent += dollars
 }
 
 // Limit returns an LLM's monthly budget as the last sync gave it (0: none,
@@ -93,22 +92,22 @@ func (s *LLMBudgetSpend) Limit(llmID uint) (float64, bool) {
 	return *limit, true
 }
 
-// ResetLocal drops the spend this gateway recorded, priced at the old
-// prices, after a price recalculation on the control plane: the next Sync's
-// figures, repriced and including this gateway's delivered spend, stand
-// alone, even when lower.
+// ResetLocal drops the spend kept here, priced at the old prices, after a
+// price recalculation on the control plane: the next Sync's figures, repriced
+// and including this gateway's delivered spend, stand alone, even when lower.
 func (s *LLMBudgetSpend) ResetLocal() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, e := range s.llms {
-		e.local = 0
+		e.spent = 0
 	}
 }
 
 // Sync takes the control plane's figures. An LLM it does not name has spent
 // nothing in its period as far as the control plane knows, and has no
-// budget. A new period (a new month, a budget reset) starts the local spend
-// again.
+// budget. A new period (a new month, a budget reset) starts from the control
+// plane's figure. Figures of a period that has ended here do not touch the
+// spend of the one that followed.
 func (s *LLMBudgetSpend) Sync(budgets map[uint32]AppBudgetData) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -117,15 +116,16 @@ func (s *LLMBudgetSpend) Sync(budgets map[uint32]AppBudgetData) {
 	for id, b := range budgets {
 		s.limits[uint(id)] = b.Limit
 	}
-	for _, e := range s.llms {
-		e.control = 0
-	}
+	now := s.now()
 	for id, b := range budgets {
 		e := s.llms[uint(id)]
+		if e != nil && now.After(b.PeriodEnd) && e.start.After(b.PeriodEnd) {
+			continue
+		}
 		if e == nil || !e.start.Equal(b.PeriodStart) || !e.end.Equal(b.PeriodEnd) {
 			e = &llmSpend{start: b.PeriodStart, end: b.PeriodEnd}
 			s.llms[uint(id)] = e
 		}
-		e.control = b.Usage
+		e.spent = max(e.spent, b.Usage)
 	}
 }
