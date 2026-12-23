@@ -133,6 +133,8 @@ func TestCreateAuthHooks_ReportsIdentityDenials(t *testing.T) {
 	require.NotNil(t, hooks.IdentityDenied)
 	hooks.IdentityDenied(identityaudit.Denial{AppID: 7})
 	assert.Equal(t, []identityaudit.Denial{{AppID: 7}}, got)
+
+	assert.Nil(t, CreateAuthHooks(&services.ServiceContainer{}, nil).IdentityDenied, "without a reporter there is nothing to call")
 }
 
 // znqr.39: the OAuthClientAgent hook names the Agent App an oauth_client

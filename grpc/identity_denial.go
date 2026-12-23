@@ -22,9 +22,6 @@ type IdentityDenialRecorder interface {
 // reports sent on time are not held back by network jitter.
 const edgeDenialInterval = identityaudit.Interval - 10*time.Second
 
-// identityDenialTimeout bounds recording one report.
-const identityDenialTimeout = 10 * time.Second
-
 // SetIdentityDenialRecorder has this replica audit the refusals edges
 // report. Without one reports are dropped, and logged with a count.
 func (s *ControlServer) SetIdentityDenialRecorder(r IdentityDenialRecorder) {
@@ -44,9 +41,7 @@ func (s *ControlServer) edgeIdentityDenials(edgeID, namespace string) *identitya
 		if rec == nil {
 			return errors.New("this control plane keeps no audit trail")
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), identityDenialTimeout)
-		defer cancel()
-		return (*rec).RecordIdentityDenial(ctx, d, &edge)
+		return (*rec).RecordIdentityDenial(context.Background(), d, &edge)
 	})
 }
 

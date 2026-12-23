@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,6 +20,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/audit"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 func (r *tokenUserAudit) take() []*models.AuditRecord {
@@ -305,4 +307,22 @@ func TestAgentStatusAudit_FailedWriteIsNotFatal(t *testing.T) {
 	got, err := svc.SetAgentStatus(agent.ID, models.AgentStatusSuspended, owner.ID)
 	require.NoError(t, err)
 	assert.Equal(t, models.AgentStatusSuspended, got.AgentStatus)
+}
+
+// A database that does not answer cannot hold a record past the shutdown's
+// wait for it (identityaudit.CloseWait), whatever context the caller has.
+func TestRecordIdentityDenial_GivesUpBeforeTheTrailStops(t *testing.T) {
+	svc, trail := identityAuditService(t)
+	require.NoError(t, svc.DB.Callback().Query().Before("*").Register("test:hang", func(tx *gorm.DB) {
+		select {
+		case <-tx.Statement.Context.Done():
+			_ = tx.AddError(tx.Statement.Context.Err())
+		case <-time.After(2 * identityaudit.CloseWait):
+		}
+	}))
+	start := time.Now()
+	err := svc.RecordIdentityDenial(context.Background(), identityaudit.Denial{Code: authidentity.ErrDelegationDepthExceeded, AppID: 1}, nil)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.Less(t, time.Since(start), identityaudit.CloseWait)
+	assert.Empty(t, trail.take())
 }

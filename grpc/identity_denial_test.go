@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
@@ -111,4 +112,55 @@ func TestEdgeIdentityDenialReports_UnlicensedNamespace(t *testing.T) {
 	got := rec.all()
 	require.Len(t, got, 1)
 	assert.Equal(t, "team-a", got[0].edge.Namespace)
+}
+
+type slowDenialRecorder struct {
+	fakeDenialRecorder
+	started, release chan struct{}
+}
+
+func (r *slowDenialRecorder) RecordIdentityDenial(ctx context.Context, d identityaudit.Denial, edge *services.IdentityDenialEdge) error {
+	close(r.started)
+	<-r.release
+	return r.fakeDenialRecorder.RecordIdentityDenial(ctx, d, edge)
+}
+
+// A report still being recorded when the stream ends is waited for by
+// receivers, and so by Stop, after which the audit trail stops; the edge is shown as disconnected
+// without waiting.
+func TestStreamEndWaitsForAnIdentityDenialBeingRecorded(t *testing.T) {
+	db := setupTestDB(t)
+	server := replicaServer(t, db, "node-a")
+	rec := &slowDenialRecorder{started: make(chan struct{}), release: make(chan struct{})}
+	server.SetIdentityDenialRecorder(rec)
+	registerEdge(t, server, "edge-1", "default")
+	stream := newFakeEdgeStream()
+	handler := make(chan struct{})
+	go func() {
+		defer close(handler)
+		_ = server.SubscribeToChanges(stream)
+	}()
+	stream.in <- registration("edge-1")
+	payload, err := json.Marshal(identityaudit.Denial{Code: authidentity.ErrDelegationDepthExceeded, AppID: 7})
+	require.NoError(t, err)
+	stream.in <- &pb.EdgeMessage{Message: &pb.EdgeMessage_Event{Event: &pb.EventFrame{Topic: eventbridge.IdentityDenialTopic, Payload: payload}}}
+	within(t, rec.started, "the report")
+
+	stream.cancel()
+	within(t, handler, "the handler")
+	assert.Equal(t, models.EdgeStatusDisconnected, streamEdgeRow(t, db, "edge-1").Status)
+	// Stop waits for the same loops, but only once it has a listener.
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		server.receivers.Wait()
+	}()
+	select {
+	case <-stopped:
+		t.Fatal("did not wait for the report")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(rec.release)
+	within(t, stopped, "the end of the stream")
+	assert.Len(t, rec.all(), 1)
 }

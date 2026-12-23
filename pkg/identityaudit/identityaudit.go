@@ -149,10 +149,10 @@ func NewReporter(every time.Duration, send func(Denial) error) *Reporter {
 // delivered, are not lost while a later report can (Suppressed).
 func (r *Reporter) Dropped() int64 { return r.dropped.Load() }
 
-// closeWait bounds how long Close waits for the reports being delivered.
-const closeWait = 5 * time.Second
+// CloseWait bounds how long Close waits for the reports being delivered.
+const CloseWait = 5 * time.Second
 
-// Close waits for the reports being delivered (closeWait at most) and logs
+// Close waits for the reports being delivered (CloseWait at most) and logs
 // how many refusals the rate limit still held back: no later report will
 // carry them. Close it before what send writes to.
 func (r *Reporter) Close() {
@@ -169,7 +169,7 @@ func (r *Reporter) Close() {
 	r.mu.Unlock()
 	r.lost(lost)
 
-	timeout := time.NewTimer(closeWait)
+	timeout := time.NewTimer(CloseWait)
 	defer timeout.Stop()
 	for i := range maxSends {
 		select {

@@ -1,7 +1,6 @@
 package models_test
 
 import (
-	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -24,24 +23,23 @@ func TestChangeAgentStatus_Concurrent_Postgres(t *testing.T) {
 			agent := &models.App{Name: "bot", UserID: owner.ID, Kind: models.AppKindAgent}
 			require.NoError(t, agent.Create(db))
 			var changed atomic.Int32
-			var wg sync.WaitGroup
-			for range 6 {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					if prev, err := models.ChangeAgentStatus(db, agent.ID, models.AgentStatusSuspended); err == nil && prev != models.AgentStatusSuspended && prev != "" {
-						changed.Add(1)
-					}
-				}()
+			for _, err := range pgtest.Concurrently(6, func(int) error {
+				prev, err := models.ChangeAgentStatus(db, agent.ID, models.AgentStatusSuspended)
+				if err == nil && prev != models.AgentStatusSuspended && prev != "" {
+					changed.Add(1)
+				}
+				return err
+			}) {
+				assert.NoError(t, err)
 			}
-			wg.Wait()
 			assert.EqualValues(t, 1, changed.Load())
 
-			for _, status := range []string{models.AgentStatusRevoked, models.AgentStatusActive, models.AgentStatusSuspended} {
-				wg.Add(1)
-				go func() { defer wg.Done(); _, _ = models.ChangeAgentStatus(db, agent.ID, status) }()
-			}
-			wg.Wait()
+			statuses := []string{models.AgentStatusRevoked, models.AgentStatusActive, models.AgentStatusSuspended}
+			errs := pgtest.Concurrently(len(statuses), func(i int) error {
+				_, err := models.ChangeAgentStatus(db, agent.ID, statuses[i])
+				return err
+			})
+			require.NoError(t, errs[0], "the revocation") // the others may come after it, and be refused
 			require.NoError(t, db.First(agent, agent.ID).Error)
 			assert.Equal(t, models.AgentStatusRevoked, agent.AgentStatus)
 		}

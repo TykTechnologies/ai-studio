@@ -122,6 +122,11 @@ var identityDenialActions = map[string]string{
 	authidentity.ErrDelegationDepthExceeded:       "Delegation depth denied",
 }
 
+// identityDenialTimeout bounds recording one refusal. It is under the time
+// identityaudit.Reporter.Close waits, so none is still being recorded when
+// the audit trail stops.
+const identityDenialTimeout = identityaudit.CloseWait - time.Second
+
 // maxDenialDetail bounds a refusal's reason, which may come from an edge.
 const maxDenialDetail = 512
 
@@ -155,13 +160,16 @@ func (s *IdentityDenialRecorder) RecordIdentityDenial(ctx context.Context, d ide
 	if !ok {
 		return ErrIdentityDenialRefused
 	}
-	app, err := s.denialObject("apps", d.AppID, edge)
+	ctx, cancel := context.WithTimeout(ctx, identityDenialTimeout)
+	defer cancel()
+	db := s.DB.WithContext(ctx)
+	app, err := denialObject(db, "apps", d.AppID, edge)
 	if err != nil {
 		return err
 	}
 	agent := auditObject{}
 	if d.AgentID != 0 {
-		if agent, err = s.denialObject("apps", d.AgentID, edge); err != nil {
+		if agent, err = denialObject(db, "apps", d.AgentID, edge); err != nil {
 			return err
 		}
 		if agent.Kind != models.AppKindAgent {
@@ -195,7 +203,7 @@ func (s *IdentityDenialRecorder) RecordIdentityDenial(ctx context.Context, d ide
 		if !ok {
 			return ErrIdentityDenialRefused
 		}
-		res, err := s.denialObject(table, d.ResourceID, edge)
+		res, err := denialObject(db, table, d.ResourceID, edge)
 		if err != nil {
 			return err
 		}
@@ -224,7 +232,7 @@ func (s *IdentityDenialRecorder) RecordIdentityDenial(ctx context.Context, d ide
 		rec.ActorType, rec.UserName, rec.OnBehalfOf = models.AuditActorAgent, models.BoundTraceIdentity(d.ActorID), subject
 		rec.ActorVerification = auditVerification(d.ActorVerification)
 	case d.UserID != 0:
-		setAuditUser(s.DB, rec, d.UserID)
+		setAuditUser(db, rec, d.UserID)
 		rec.ActorVerification = auditVerification(d.SubjectVerification)
 	default:
 		rec.OnBehalfOf = subject
@@ -297,13 +305,13 @@ type auditObject struct {
 
 // denialObject reads the object a refusal names from table. An edge may
 // name only one it serves: global, or in its namespace.
-func (s *IdentityDenialRecorder) denialObject(table string, id uint, edge *IdentityDenialEdge) (auditObject, error) {
+func denialObject(db *gorm.DB, table string, id uint, edge *IdentityDenialEdge) (auditObject, error) {
 	var o auditObject
 	cols := []string{"name", "namespace"}
 	if table == "apps" {
 		cols = append(cols, "kind")
 	}
-	err := s.DB.Table(table).Select(cols).Where("id = ? AND deleted_at IS NULL", id).Take(&o).Error
+	err := db.Table(table).Select(cols).Where("id = ? AND deleted_at IS NULL", id).Take(&o).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return o, ErrIdentityDenialRefused
 	}
