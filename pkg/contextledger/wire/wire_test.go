@@ -38,7 +38,7 @@ func fullCall() *Call {
 		},
 		Blocks: []*models.LedgerBlock{{
 			CallID: hash(1), CalledAt: at, Part: contextledger.PartInput, Ordinal: 1, Kind: contextledger.KindToolResult, Role: contextledger.RoleUser,
-			Name: "Read", Fingerprint: hash(13), ChainHash: hash(14), ToolRef: hash(15), Bytes: 100, Tokens: 25, Apportioned: true,
+			Name: "Read", Fingerprint: hash(13), ChainHash: hash(14), ToolRef: hash(15)[:contextledger.ToolRefSize], Bytes: 100, Tokens: 25, Apportioned: true,
 			CategoryID: contextledger.CategoryUserInput, Source: contextledger.SourceModel, ClassifierLLMID: ptr(uint(4)), Confidence: ptr(float32(0.5)),
 		}},
 	}
@@ -103,6 +103,8 @@ func TestFromProto_Refuses(t *testing.T) {
 		"call id":            func(p *pb.LedgerCallProto) { p.CallId = nil },
 		"short hash":         func(p *pb.LedgerCallProto) { p.ChainHashReceived = []byte{1} },
 		"empty hash":         func(p *pb.LedgerCallProto) { p.PromptCacheKey = []byte{} },
+		"long tool ref":      func(p *pb.LedgerCallProto) { p.Blocks[0].ToolRef = hash(15) },
+		"short tool ref":     func(p *pb.LedgerCallProto) { p.Blocks[0].ToolRef = []byte{1} },
 		"version":            func(p *pb.LedgerCallProto) { p.FpVersion = math.MaxUint32 },
 		"delta":              func(p *pb.LedgerCallProto) { p.Delta = 4 },
 		"first, with parent": func(p *pb.LedgerCallProto) { p.Delta = uint32(contextledger.DeltaFirst) },

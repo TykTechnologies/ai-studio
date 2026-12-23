@@ -35,15 +35,16 @@ func TestE2E_ContextLedgerReachesTheHub(t *testing.T) {
 	settings := &models.LedgerSettings{ID: 1, RetentionDays: 7}
 	require.NoError(t, s.db.Create(settings).Error)
 
+	const toolUse = `{"type":"tool_use","id":"toolu_1","name":"Read","input":{"path":"a"}}`
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		usage := `{"input_tokens":20,"output_tokens":5}`
+		usage, content := `{"input_tokens":20,"output_tokens":5}`, toolUse
 		if strings.Contains(string(body), "and now?") {
-			usage = `{"input_tokens":12,"cache_read_input_tokens":20,"output_tokens":7}`
+			usage, content = `{"input_tokens":12,"cache_read_input_tokens":20,"output_tokens":7}`, `{"type":"text","text":"done"}`
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"id":"msg_1","type":"message","role":"assistant","model":"`+model+`",`+
-			`"content":[{"type":"text","text":"hello"}],"stop_reason":"end_turn","usage":`+usage+`}`)
+			`"content":[`+content+`],"stop_reason":"end_turn","usage":`+usage+`}`)
 	}))
 	t.Cleanup(up.Close)
 	llm := &models.LLM{Name: "Ledger", Vendor: models.ANTHROPIC, Active: true, APIEndpoint: up.URL, APIKey: "upstream-key", DefaultModel: model, AllowInternalHost: true}
@@ -72,7 +73,7 @@ func TestE2E_ContextLedgerReachesTheHub(t *testing.T) {
 	const (
 		off   = `{"role":"user","content":"before it is on"}`
 		first = `{"role":"user","content":"hi"}`
-		then  = first + `,{"role":"assistant","content":"hello"},{"role":"user","content":"and now?"}`
+		then  = first + `,{"role":"assistant","content":[` + toolUse + `]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"and now?"}]}`
 	)
 	post := func(messages string) {
 		t.Helper()
@@ -139,5 +140,9 @@ func TestE2E_ContextLedgerReachesTheHub(t *testing.T) {
 	}
 	assert.Equal(t, 32, input, "the last call's input: its new blocks and those it kept")
 	assert.Equal(t, 12, output)
-	assert.Len(t, blocks, 6, "system, hi, hello; hello, and now?, hello")
+	assert.Len(t, blocks, 6, "system, hi, tool call; tool call, its result, done")
+	for _, b := range blocks[2:5] {
+		assert.Len(t, b.ToolRef, contextledger.ToolRefSize, "%s %s", b.Kind, b.Name)
+		assert.Equal(t, blocks[2].ToolRef, b.ToolRef)
+	}
 }
