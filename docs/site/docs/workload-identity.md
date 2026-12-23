@@ -191,7 +191,7 @@ federation {
 }
 ```
 
-> A Microgateway keeps a fetched bundle in memory only. If it restarts while the bundle endpoint is unreachable, it refuses that trust domain's SVIDs until it can fetch the bundle, up to 5 minutes after the endpoint is back. A static bundle is not affected.
+> A Microgateway keeps a fetched bundle in memory only. If it restarts while the bundle endpoint is unreachable, it answers that trust domain's SVIDs with 503 until it can fetch the bundle. It tries again after 5 seconds, then at growing intervals of up to 5 minutes. A static bundle is not affected.
 
 The `https_spiffe` profile is not supported. Use one of the two sources above.
 
@@ -200,6 +200,8 @@ The `https_spiffe` profile is not supported. Use one of the two sources above.
 ## Refusals
 
 A certificate or JWT-SVID that fails its check is answered with 401 `invalid_token`. The reason is in the Microgateway's log and on the request's span, not in the answer. A suspended Agent gets 403 `agent_suspended`. A token that does not go with the certificate is logged with the reason `agent_mismatch`.
+
+The answer is 503 `credential_check_unavailable` with `Retry-After` when the Microgateway has no usable bundle for the trust domain: it was never fetched, or it is too old. The same goes for the signing keys of a token's issuer. The client should retry.
 
 Behind nginx, an expired or not yet valid certificate is refused by nginx itself, with 400 `The SSL certificate error`, also with `ssl_verify_client optional_no_ca`. Such a request never reaches the Microgateway, so its log has no entry for it.
 

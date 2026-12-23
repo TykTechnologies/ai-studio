@@ -32,7 +32,7 @@ One identity context per authenticated gateway request: the subject it is for, t
 | Identity provider JWT (R2 to R4; Enterprise adapters) | from the issuer's adapter | from the adapter | `jwt` |
 | Auth plugin | what it returned: `verified` only if it was given a credential, else `declared` | the same | `api_key` |
 
-The contract's `session`, `svid_jwt`, `svid_x509` and `mtls` types are defined, but nothing sets them yet, so no request reaches `attested`. Likewise nothing produces an `asserted` subject.
+A SPIFFE SVID on a Microgateway (Enterprise) gives an attested actor: `svid_jwt` or `svid_x509`, also when it acts for the user of a token beside it ([TokenAuth.md](TokenAuth.md)). The contract's `session` and `mtls` types are defined, but nothing sets them yet. Likewise nothing produces an `asserted` subject.
 
 **Agent type, managed policy, session** (`sources.go`, `ApplySources`). Agent type precedence is registry, sign-in token, declared header, detected. A declared value that disagrees with a verified one sets `AgentTypeConflict` or `ManagedPolicyConflict`: information only. `X-Tyk-Agent-Type` and `X-Tyk-Policy` are stripped before the request goes upstream. Headers that are malformed or sent twice are ignored. Detection and sessions: [CodingAgents.md](CodingAgents.md).
 

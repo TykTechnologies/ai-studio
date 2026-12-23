@@ -151,7 +151,7 @@ In the API these are the `identity_requirements` object. Leave it out to keep th
 Before you set them:
 
 - **They cover gateway requests only.** Chats in AI Studio, and plugins that query a data source through the plugin SDK, are not checked.
-- **Do not set `attested` yet.** It refuses every request.
+- **`attested` lets only workloads in** that prove a [SPIFFE identity](./workload-identity.md) to a Microgateway. It refuses everybody else.
 - **Upgrade Microgateways first.** An older one ignores requirements, so saving is refused with 409 while one that would receive the resource is connected. The answer lists them.
 - **Behind a router**, the requirements of the LLM that the router picks apply.
 - **A Community Edition gateway** cannot check requirements, so it refuses every request to a resource that has any.
