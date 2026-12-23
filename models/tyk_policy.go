@@ -170,6 +170,9 @@ type TykPolicyResponse struct {
 	DashboardState string              `json:"dashboard_state"`
 	LastSeenAt     *time.Time          `json:"last_seen_at,omitempty"`
 	Raw            json.RawMessage     `json:"raw,omitempty"`
+	// Notice is set on the answer to an edit whose effects on the Apps' keys
+	// are still being worked out.
+	Notice string `json:"notice,omitempty"`
 }
 
 // ToResponse converts the policy to its API shape; raw is included on detail.

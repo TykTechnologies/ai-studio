@@ -53,6 +53,7 @@ func golden(t *testing.T, r *emit.Registry, dir string) {
 	res, err := r.Compile(in)
 	require.NoError(t, err)
 	require.Equal(t, filepath.Base(filepath.Dir(dir)), res.Emitter, "the emitter")
+	assert.Empty(t, emit.UndeclaredLists(res), "Document.Lists must say how the agent reads these lists")
 
 	got := map[string]string{}
 	for _, f := range res.Files {

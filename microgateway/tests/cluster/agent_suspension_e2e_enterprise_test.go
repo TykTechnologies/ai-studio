@@ -324,7 +324,7 @@ func TestE2E_AgentStatusMissedPushRecoversByHeartbeat(t *testing.T) {
 
 		// The fail-open direction: the agent is suspended, and the edge
 		// then holds the lists from before, as if it missed that push. The registry is
-		// checked, not a credential: the token's binding leaves the table
+		// checked, not a credential: the token's binding is marked off
 		// with the suspension, and the hub evicts and refuses the key, so
 		// those stay refused without the list.
 		usable := func() bool {

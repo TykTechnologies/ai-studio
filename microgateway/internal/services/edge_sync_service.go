@@ -220,6 +220,7 @@ func (s *EdgeSyncService) SyncConfigurationReport(raw *pb.ConfigurationSnapshot)
 	installAgentTracingKey(config.AgentTracingKeys)
 	installSpanUserID(config.SpanUserId)
 	installAgentTracingContent(config.AgentTracingContentPolicy, s.db)
+	installContextLedger(config.ContextLedger)
 	installPromptTemplates(config.PromptTemplates)
 	installGuardrailExceptions(config.GuardrailExceptions)
 	installGuardrailCapabilities(config.GuardrailCapabilities)
@@ -724,6 +725,9 @@ func (s *EdgeSyncService) syncApps(tx *gorm.DB, apps []*pb.AppConfig, kept []uin
 			ProjectArchived: pbApp.ProjectArchived,
 
 			ManagedByProject: pbApp.ManagedByProject,
+
+			ExpectedAgentTypes:      database.JSONList(pbApp.ExpectedAgentTypes),
+			AgentTypeMismatchAction: pbApp.AgentTypeMismatchAction,
 
 			Agent: wasAgent[pbApp.Id],
 		}

@@ -1071,15 +1071,16 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 					response := &pb.ControlMessage{
 						Message: &pb.ControlMessage_HeartbeatResponse{
 							HeartbeatResponse: &pb.HeartbeatResponse{
-								Acknowledged:     true,
-								Message:          "Heartbeat received by AI Studio",
-								ExpectedChecksum: expectedChecksum,
-								IsInSync:         isInSync,
-								RequestFullSync:  requestFullSync,
-								TokenBindingHash: s.tokenBindingHash(edgeConnection.Namespace),
-								AgentStatusHash:  s.agentStatusHash(edgeConnection.Namespace),
-								UserLinksHash:    s.userLinksHash(edgeConnection.Namespace),
-								AgentsHash:       s.agentsHash(edgeConnection.Namespace),
+								Acknowledged:       true,
+								Message:            "Heartbeat received by AI Studio",
+								ExpectedChecksum:   expectedChecksum,
+								IsInSync:           isInSync,
+								RequestFullSync:    requestFullSync,
+								TokenBindingHash:   s.tokenBindingHash(edgeConnection.Namespace),
+								AgentStatusHash:    s.agentStatusHash(edgeConnection.Namespace),
+								UserLinksHash:      s.userLinksHash(edgeConnection.Namespace),
+								AgentsHash:         s.agentsHash(edgeConnection.Namespace),
+								SpiffeBindingsHash: s.spiffeBindingsHash(edgeConnection.Namespace),
 							},
 						},
 					}
@@ -1566,7 +1567,7 @@ func (s *ControlServer) SendAnalyticsPulse(ctx context.Context, req *pb.Analytic
 				UserID:                 uint(event.UserId),      // User ID synced from edge (via config sync)
 				ChatID:                 "",                      // Not applicable for proxy
 				Choices:                1,                       // Default
-				ToolCalls:              0,                       // Default for proxy
+				ToolCalls:              int(event.ToolCalls),
 				OnBehalfOf:             proxyLogs[i].OnBehalfOf,
 				ActingAgent:            proxyLogs[i].ActingAgent,
 				AnalyticsIdentity:      proxyLogs[i].AnalyticsIdentity,
@@ -1729,6 +1730,11 @@ func (s *ControlServer) SendAnalyticsPulse(ctx context.Context, req *pb.Analytic
 			Msg("Proxy summary from edge - processed")
 		processedRecords++
 	}
+
+	if records.ledgerCalls, err = s.ledgerCallsOf(ctx, req); err != nil {
+		return nil, err
+	}
+	processedRecords += uint64(len(records.ledgerCalls))
 
 	// Store what was built above. A batch this hub (any replica) has stored
 	// before is acknowledged without being stored again: the edge sent it
@@ -2407,6 +2413,9 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 	snapshot.ProjectSettings = s.snapshotProjectSettings()
 	if snapshot.CustomAgentTypes, err = snapshotCustomAgentTypes(s.db); err != nil {
 		return nil, fmt.Errorf("failed to read custom agent types: %w", err)
+	}
+	if snapshot.ContextLedger, err = s.snapshotContextLedger(); err != nil {
+		return nil, fmt.Errorf("failed to read the context ledger's settings: %w", err)
 	}
 
 	// Get Filters for namespace

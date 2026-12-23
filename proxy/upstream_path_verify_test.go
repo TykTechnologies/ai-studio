@@ -52,18 +52,17 @@ func TestCanonicalVendorPath_EscapesAreTraversal(t *testing.T) {
 }
 
 // ut0.20 fix: a count_tokens call through the legacy native chain is logged
-// (honouring DontLogBodies) without a chat record, and an unrelated unknown
-// path still logs nothing, as on main.
+// (honouring DontLogBodies) without a chat record, and so is a path the
+// vendor's parser doesn't know.
 func TestAnalyzeResponse_CountTokensLogVerify(t *testing.T) {
 	for _, tc := range []struct {
 		path        string
 		dontLog     bool
-		logs, recs  int
 		wantBodyLog bool
 	}{
-		{"/llm/rest/claude/v1/messages/count_tokens", false, 1, 0, true},
-		{"/llm/call/claude/v1/messages/count_tokens/", true, 1, 0, false},
-		{"/llm/rest/claude/v1/models", false, 0, 0, false},
+		{"/llm/rest/claude/v1/messages/count_tokens", false, true},
+		{"/llm/call/claude/v1/messages/count_tokens/", true, false},
+		{"/llm/rest/claude/v1/models", false, true},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			h := &chatRecordCounter{}
@@ -73,17 +72,15 @@ func TestAnalyzeResponse_CountTokensLogVerify(t *testing.T) {
 			req, _ := http.NewRequest(http.MethodPost, "http://gw"+tc.path, nil)
 			AnalyzeResponse(svc, &models.LLM{ID: 1, Vendor: models.ANTHROPIC, DontLogBodies: tc.dontLog}, &models.App{ID: 2},
 				http.StatusOK, []byte(`{"input_tokens":42}`), []byte(`{"model":"m","messages":[]}`), req)
-			if len(h.logs) != tc.logs || h.count() != tc.recs {
-				t.Fatalf("logs=%d records=%d, want %d/%d", len(h.logs), h.count(), tc.logs, tc.recs)
+			if len(h.logs) != 1 || h.count() != 0 {
+				t.Fatalf("logs=%d records=%d, want 1/0", len(h.logs), h.count())
 			}
-			if tc.logs == 1 {
-				l := h.logs[0]
-				if (l.ResponseBody != "") != tc.wantBodyLog || (l.RequestBody != "") != tc.wantBodyLog {
-					t.Errorf("bodies logged = %v/%v, want %v", l.RequestBody != "", l.ResponseBody != "", tc.wantBodyLog)
-				}
-				if l.AppID != 2 || l.LLMID != 1 || l.ResponseCode != http.StatusOK {
-					t.Errorf("unexpected log %+v", l)
-				}
+			l := h.logs[0]
+			if (l.ResponseBody != "") != tc.wantBodyLog || (l.RequestBody != "") != tc.wantBodyLog {
+				t.Errorf("bodies logged = %v/%v, want %v", l.RequestBody != "", l.ResponseBody != "", tc.wantBodyLog)
+			}
+			if l.AppID != 2 || l.LLMID != 1 || l.ResponseCode != http.StatusOK {
+				t.Errorf("unexpected log %+v", l)
 			}
 		})
 	}

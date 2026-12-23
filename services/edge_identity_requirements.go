@@ -26,6 +26,14 @@ func (s *EdgeService) EdgesWithoutIdentityRateLimits(ctx context.Context, namesp
 	return s.edgesWithoutCapability(ctx, namespace, models.EdgeCapabilityIdentityRateLimits)
 }
 
+// EdgesWithoutIdentityBudgets lists the edges, other than disconnected ones,
+// that did not report models.EdgeCapabilityIdentityBudgets: they do not
+// enforce budgets per signed-in user and per agent type, which cover every
+// namespace.
+func (s *EdgeService) EdgesWithoutIdentityBudgets(ctx context.Context) ([]OlderProjectEdge, error) {
+	return s.edgesWithoutCapability(ctx, "", models.EdgeCapabilityIdentityBudgets)
+}
+
 // edgesWithoutCapability lists the edges, other than disconnected ones, that
 // would receive a resource of namespace and did not report capability.
 func (s *EdgeService) edgesWithoutCapability(ctx context.Context, namespace, capability string) ([]OlderProjectEdge, error) {

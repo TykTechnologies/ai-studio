@@ -45,6 +45,8 @@ func (m *tracedAppManagement) GetApp(id uint) (*database.App, error) {
 	return app, nil
 }
 
+func (m *tracedAppManagement) GetAppGrants(id uint) (*database.App, error) { return m.GetApp(id) }
+
 // An identity refusal on a custom endpoint carries the refusal on its span,
 // unless its App switched tracing off or cannot be read (znqr.320).
 func TestPluginEndpoint_IdentityRefusalTraced(t *testing.T) {

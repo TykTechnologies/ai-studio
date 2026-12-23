@@ -404,6 +404,12 @@ const (
 	//     ledger_session_rollups, ledger_daily_rollups, ledger_settings,
 	//     ledger_categories, taxonomies, taxonomy_versions, taxonomy_categories,
 	//     ledger_insights and whatif_results (midsommar-clean-d5wx.35).
+	// 85: identity_budgets (new table): budgets per signed-in user and per
+	//     agent type (midsommar-clean-znqr.28, TAS-121), and
+	//     idx_llm_chat_records_agent_type_time (partial,
+	//     models.ConcurrentIndexes); native_resources.identity (nullable
+	//     text). Additive. Older code ignores them and sends
+	//     edges no identity budgets: edges keep the last ones synced.
 	// 88: agent_trace_spans.end_user (nullable; NULL on older rows, which are
 	//     not rewritten) and idx_agent_trace_spans_end_user (partial,
 	//     models.ConcurrentIndexes): an end-user erasure removes one person's

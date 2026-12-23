@@ -35,7 +35,8 @@ const (
 
 // PaLMClient represents a Vertex AI based PaLM API client.
 type PaLMClient struct {
-	predict            predictor // Tyk: was client *aiplatform.PredictionClient.
+	predict            predictor    // Tyk: was client *aiplatform.PredictionClient.
+	closeClient        func() error // Tyk: see Close.
 	projectID          string
 	location           string // Tyk: the configured location, used in model paths.
 	embeddingModelName string
@@ -56,6 +57,7 @@ func New(ctx context.Context, projectID, location string, opts ...Option) (*PaLM
 	}
 
 	var predict predictor
+	var closeClient func() error
 	if pOpt.REST {
 		// Tyk: REST (see WithREST); the caller's endpoint is the base URL.
 		c, err := aiplatformbeta.NewPredictionRESTClient(ctx, pOpt.ClientOptions...)
@@ -63,6 +65,7 @@ func New(ctx context.Context, projectID, location string, opts ...Option) (*PaLM
 			return nil, err
 		}
 		predict = betaPredict(c)
+		closeClient = c.Close
 	} else {
 		// Tyk: an option.WithEndpoint in the caller's ClientOptions comes after
 		// this default and wins: {location}-aiplatform.googleapis.com does not
@@ -82,15 +85,27 @@ func New(ctx context.Context, projectID, location string, opts ...Option) (*PaLM
 		predict = func(ctx context.Context, req *aiplatformpb.PredictRequest) (*aiplatformpb.PredictResponse, error) {
 			return c.Predict(ctx, req)
 		}
+		closeClient = c.Close
 	}
 	return &PaLMClient{
 		predict:            predict,
+		closeClient:        closeClient,
 		projectID:          projectID,
 		location:           location,
 		embeddingModelName: pOpt.EmbeddingModelName,
 		textModelName:      pOpt.TextModelName,
 		chatModelName:      pOpt.ChatModelName,
 	}, nil
+}
+
+// Close closes the client's connections.
+//
+// Tyk: added; without it every client left its gRPC connections behind.
+func (c *PaLMClient) Close() error {
+	if c.closeClient == nil {
+		return nil
+	}
+	return c.closeClient()
 }
 
 // predictor is the Predict call of the v1 (gRPC) or v1beta1 (REST) client.

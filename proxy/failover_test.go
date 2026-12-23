@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -225,6 +226,7 @@ type failoverHarness struct {
 	// path it arrived on.
 	timingsMu sync.Mutex
 	timings   []pathTiming
+	inFlight  atomic.Int64 // requests whose handler has not returned
 }
 
 type received struct {
@@ -253,6 +255,8 @@ type pathTiming struct {
 // streaming handlers record on (streamTimingOn), and keeps it for the test.
 func (h *failoverHarness) withTimings(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.inFlight.Add(1)
+		defer h.inFlight.Add(-1)
 		t := newStreamTiming(time.Now())
 		h.timingsMu.Lock()
 		h.timings = append(h.timings, pathTiming{r.URL.Path, t})

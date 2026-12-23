@@ -290,8 +290,11 @@ func (k *Key) Settings(canonical []byte) Hash { return k.hash("se1", canonical) 
 // PromptCacheKey is the hash of a request's prompt_cache_key.
 func (k *Key) PromptCacheKey(value string) Hash { return k.hash("pk1", []byte(value)) }
 
+// ToolRefSize is the length of a ToolRef in bytes, half that of a Hash.
+const ToolRefSize = 8
+
 // ToolRef is the reference of a vendor's tool call id.
-func (k *Key) ToolRef(id string) [8]byte {
+func (k *Key) ToolRef(id string) [ToolRefSize]byte {
 	h := k.hash("tr1", []byte(id))
-	return [8]byte(h[:8])
+	return [ToolRefSize]byte(h[:ToolRefSize])
 }

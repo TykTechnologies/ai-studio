@@ -627,6 +627,12 @@ func (s *Service) DeleteUser(user *models.User) error {
 		return err
 	}
 
+	// And the user's own budget (TAS-121).
+	if err := models.DeleteUserIdentityBudget(tx, user.ID); err != nil {
+		tx.Rollback()
+		return err
+	}
+
 	if err := user.Delete(tx); err != nil {
 		tx.Rollback()
 		return err

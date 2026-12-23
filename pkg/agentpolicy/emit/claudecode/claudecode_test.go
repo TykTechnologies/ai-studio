@@ -467,8 +467,7 @@ func TestPartialValues(t *testing.T) {
 		{"denied prefix of an allowed model", `"models":{"enforcement":"lock","allow":["claude-opus-5-6"],"deny":["claude-opus-5"]}`, "claude-opus-5-6", "models.deny", false},
 		{"shortest denied prefix only", `"models":{"enforcement":"lock","allow":["a-b-c"],"deny":["a-b","a"]}`, `"a"`, "models.deny", false},
 		{"model URL that the login replaces", `"gateway":{"enforcement":"lock","base_urls":{"anthropic":"https://gw/x"}},"credential":{"enforcement":"lock","mode":"gateway_login"}`, "not to this one", "gateway.base_urls.anthropic", true},
-		{"names next to URLs", `"mcp":{"enforcement":"lock","allow":[{"name":"a"},{"url":"https://a"}]}`, "ignores the names", "mcp.allow", false},
-		{"names alone", `"mcp":{"enforcement":"lock","allow":[{"name":"a"}]}`, "any server", "mcp.allow", false},
+		{"names next to URLs and commands", `"mcp":{"enforcement":"lock","allow":[{"name":"a"},{"url":"https://a"},{"command":["x"]}]}`, "ignores the names", "mcp.allow", false},
 		{"dotted name", `"mcp":{"enforcement":"lock","allow":[{"name":"a.b"},{"url":"https://a"},{"command":["x"]}]}`, "no dot", "mcp.allow", false},
 		{"variable in a URL", `"mcp":{"enforcement":"lock","allow":[],"deny":[{"url":"https://a/${HOME}"}]}`, "expand", "mcp.deny", true},
 		{"required command", `"mcp":{"required":[{"name":"a","command":["x"]}]}`, "https URL", "mcp.required", true},
@@ -520,7 +519,7 @@ func TestRefusesWhatWouldNotLock(t *testing.T) {
 		{`"models":{"enforcement":"%s","deny":["best","m"]}`, `models.deny: Claude Code ignores the entry "best"`, true,
 			map[emit.Field][]emit.WarningCode{"models.deny": {emit.WarnPartial, emit.WarnAlwaysLocked}}},
 		{`"mcp":{"enforcement":"%s","deny":[{"url":"https://a/${HOME}"},{"name":"a"}]}`, "mcp.deny: https://a/${HOME} is left out", true,
-			map[emit.Field][]emit.WarningCode{"mcp.deny": {emit.WarnPartial, emit.WarnAlwaysLocked}}},
+			map[emit.Field][]emit.WarningCode{"mcp.deny": {emit.WarnPartial, emit.WarnNotEnforced, emit.WarnAlwaysLocked}}},
 		{`"permissions":{"enforcement":"%s","deny":["shell:rm *","shell:a:b"]}`, "permissions.deny: shell:a:b: left out", true,
 			map[emit.Field][]emit.WarningCode{"permissions.deny": {emit.WarnPartial, emit.WarnAlwaysLocked}}},
 		{`"permissions":{"enforcement":"%s","ask":["shell:)"]}`, "permissions.ask: shell:): left out", true,
@@ -610,7 +609,7 @@ func TestRequiredAndDenied(t *testing.T) {
 
 func TestDeniedNames(t *testing.T) {
 	r := mustCompile(t, emit.Machine, `"mcp":{"enforcement":"lock","deny":[{"name":"claude.ai"},{"name":"a"},{"url":"https://a/*"},{"command":["x","y"]}]}`)
-	assert.Empty(t, r.warnings["mcp.deny"])
+	assert.Equal(t, []emit.WarningCode{emit.WarnNotEnforced}, r.warnings["mcp.deny"], "the user picks the name")
 	assert.Equal(t, []any{
 		map[string]any{"serverName": "claude.ai"}, map[string]any{"serverName": "a"},
 		map[string]any{"serverUrl": "https://a/*"}, map[string]any{"serverCommand": []any{"x", "y"}},
@@ -641,13 +640,13 @@ func TestLockedSandbox(t *testing.T) {
 	r = mustCompile(t, emit.Machine, `"sandbox":{"mode":"off"}`)
 	assert.Equal(t, []emit.WarningCode{emit.WarnNotWritten}, r.warnings["sandbox.mode"])
 	r = mustCompile(t, emit.Machine, `"sandbox":{"mode":"off","network":{"allow":[]}}`)
-	assert.Equal(t, []emit.WarningCode{emit.WarnNotWritten}, r.warnings["sandbox.network.allow"])
+	assert.Equal(t, []emit.WarningCode{emit.WarnNotEnforced}, r.warnings["sandbox.network.allow"])
 	assert.Contains(t, r.messages, "sandbox is off")
 	r = mustCompile(t, emit.Machine, `"sandbox":{"mode":"workspace_write"}`)
 	assert.Equal(t, map[string]any{"enabled": true}, r.files[ManagedFile]["sandbox"])
 	assert.Equal(t, []emit.WarningCode{emit.WarnAlwaysLocked}, r.warnings["sandbox.mode"])
 	r = mustCompile(t, emit.Machine, `"sandbox":{"enforcement":"lock","mode":"read_only"}`)
-	assert.Contains(t, r.warnings["sandbox.mode"], emit.WarnPartial)
+	assert.Contains(t, r.warnings["sandbox.mode"], emit.WarnNotEnforced)
 
 	r = mustCompile(t, emit.Machine, `"sandbox":{"enforcement":"lock","mode":"workspace_write","network":{"deny":["a.com"]}}`)
 	assert.Equal(t, []emit.WarningCode{emit.WarnNotLockable}, r.warnings["sandbox.network.deny"])

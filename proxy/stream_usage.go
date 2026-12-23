@@ -89,6 +89,7 @@ func analyzeCutStream(service services.ServiceInterface, llm *models.LLM, app *m
 		var estimated bool
 		response, estimated = withEstimatedUsage(response, reqBody, text, true, true)
 		if estimated {
+			r = withoutLedger(r)
 			metrics.RecordEstimatedUsage(context.WithoutCancel(r.Context()), string(llm.Vendor), string(cut.reason))
 		}
 	}
@@ -138,6 +139,7 @@ func analyzeEndedStream(service services.ServiceInterface, llm *models.LLM, app 
 		var estimated bool
 		response, estimated = withEstimatedUsage(response, reqBody, text, missPrompt, missCompletion)
 		if estimated {
+			r = withoutLedger(r)
 			metrics.RecordEstimatedUsage(context.WithoutCancel(r.Context()), string(llm.Vendor), string(noUsage))
 		}
 	}
