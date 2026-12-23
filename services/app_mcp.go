@@ -158,6 +158,22 @@ func (s *Service) syncAppMCPGrants(appID uint) {
 	}
 }
 
+// syncMCPGrantsOfCredential is syncAppMCPGrants for the App a credential
+// belongs to.
+func (s *Service) syncMCPGrantsOfCredential(credentialID uint) {
+	if s.TykMCP == nil || credentialID == 0 {
+		return
+	}
+	var appIDs []uint
+	if err := s.DB.Model(&models.App{}).Where("credential_id = ?", credentialID).Pluck("id", &appIDs).Error; err != nil {
+		logger.Warnf("mcp access grants of credential %d not reconciled: %v", credentialID, err)
+		return
+	}
+	for _, id := range appIDs {
+		s.syncAppMCPGrants(id)
+	}
+}
+
 func logAppMCPGrantSyncFailure(appID uint, err error) {
 	logger.Warnf("mcp access grants for app %d not reconciled: %v", appID, err)
 }

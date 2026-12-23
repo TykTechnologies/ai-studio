@@ -154,5 +154,8 @@ func (a *API) getUserAppMCP(c *gin.Context) {
 		tykMCPErrorResponse(c, err, "Failed to load MCP access")
 		return
 	}
+	for i := range summary.Credentials {
+		summary.Credentials[i] = portalCredential(summary.Credentials[i])
+	}
 	c.JSON(http.StatusOK, summary)
 }

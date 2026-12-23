@@ -28,6 +28,8 @@ type keyedFakeDashboard struct {
 	mu   sync.Mutex
 	keys map[string]map[string]interface{} // by hash
 	seq  int
+	// refuse answers changes and deletions of keys as the Dashboard does by default.
+	refuse bool
 }
 
 func newKeyedFakeDashboard(t *testing.T, token string, mcps, policies []string) *keyedFakeDashboard {
@@ -72,6 +74,11 @@ func newKeyedFakeDashboard(t *testing.T, token string, mcps, policies []string) 
 			if !ok {
 				w.WriteHeader(404)
 				_, _ = w.Write([]byte(`{"Status":"Error","Message":"Could not retrieve key detail"}`))
+				return
+			}
+			if f.refuse && r.Method != "GET" {
+				w.WriteHeader(map[string]int{"PUT": 403, "DELETE": 500}[r.Method])
+				_, _ = w.Write([]byte(`{"Status":"Error","Message":"` + map[string]string{"PUT": "Failed to update session object to Tyk", "DELETE": "Could not delete key"}[r.Method] + `"}`))
 				return
 			}
 			switch r.Method {
@@ -242,6 +249,31 @@ func TestTykMCPEnterprise_CredentialFlow(t *testing.T) {
 	assert.Equal(t, "alert(1)audit Q3", suspended.RevokeReason, "markup is stripped from the stored reason")
 	w = apitest.PerformAuthRequest(r, "POST", "/api/v1/mcp-credentials/"+rotated.Credential.ID+"/resume", nil, adminKey)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	// Refused: the owner reads which settings, an administrator all of it.
+	refuse := func(v bool) { dash.mu.Lock(); dash.refuse = v; dash.mu.Unlock() }
+	refuse(true)
+	w = apitest.PerformAuthRequest(r, "POST", "/common/apps/"+app.ID+"/mcp/credentials/"+rotated.Credential.ID+"/revoke", nil, member.APIKey)
+	require.Equal(t, http.StatusBadGateway, w.Code, w.Body.String())
+	shown := []string{w.Body.String()}
+	w = apitest.PerformAuthRequest(r, "GET", "/common/apps/"+app.ID+"/mcp", nil, member.APIKey)
+	decodeWebhookJSON(t, w, &summary)
+	for _, c := range summary.Credentials {
+		if c.ID == rotated.Credential.ID {
+			shown = append(shown, c.LastError)
+		}
+	}
+	require.Len(t, shown, 2)
+	for _, text := range shown {
+		assert.Contains(t, text, "The key may still work")
+		assert.Contains(t, text, "enable_update_key_by_hash and enable_delete_key_by_hash")
+		assert.NotContains(t, text, "/api/keys")
+		assert.NotContains(t, text, rotated.Credential.TykKeyHash)
+	}
+	w = apitest.PerformAuthRequest(r, "GET", "/api/v1/mcp-credentials/"+rotated.Credential.ID, nil, adminKey)
+	assert.Contains(t, w.Body.String(), "/api/keys")
+	refuse(false)
+
 	w = apitest.PerformAuthRequest(r, "POST", "/common/apps/"+app.ID+"/mcp/credentials/"+rotated.Credential.ID+"/revoke", nil, member.APIKey)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	var revoked models.MCPCredentialResponse

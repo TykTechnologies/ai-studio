@@ -317,11 +317,12 @@ func (s *Service) SetUserDisabled(actorID, id uint, disabled bool) (*models.User
 	}
 
 	// Re-enabling gives the user back the seats their access counts under.
+	var changedApps []uint
 	// The keys deactivated are told to the edges once the change commits
 	// (credential.changed), so they stop at once there too (TAS-51).
 	var revoked []eventbridge.CredentialChanged
 	err = s.inUserChange(func(tx *gorm.DB) error {
-		revoked = revoked[:0]
+		revoked, changedApps = revoked[:0], changedApps[:0]
 		if err := models.SetDisabled(tx, id, disabled); err != nil {
 			return err
 		}
@@ -348,6 +349,7 @@ func (s *Service) SetUserDisabled(actorID, id uint, disabled bool) (*models.User
 			if err := credential.Deactivate(tx); err != nil {
 				return fmt.Errorf("failed to deactivate credential for app %d: %w", app.ID, err)
 			}
+			changedApps = append(changedApps, app.ID)
 			if change, ok := credentialChange(&credential); ok {
 				revoked = append(revoked, change)
 			}
@@ -376,6 +378,9 @@ func (s *Service) SetUserDisabled(actorID, id uint, disabled bool) (*models.User
 		return nil, err
 	}
 	s.publishCredentialChanged(revoked...)
+	for _, appID := range uniqueUintIDs(changedApps) {
+		s.syncAppMCPGrants(appID)
+	}
 	if disabled {
 		if err := s.revokeUserOAuthGrants(id); err != nil {
 			return nil, err
@@ -658,6 +663,9 @@ func (s *Service) DeleteUser(user *models.User) error {
 		return err
 	}
 	s.publishCredentialChanged(revoked...)
+	for _, app := range userApps {
+		s.syncAppMCPGrants(app.ID)
+	}
 	if err := s.revokeUserOAuthGrants(user.ID); err != nil {
 		return err
 	}

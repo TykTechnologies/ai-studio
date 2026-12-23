@@ -324,9 +324,10 @@ func (a *API) mintUserAppMCPCredential(c *gin.Context) {
 	actor := tykmcp.Actor{UserID: user.ID, Email: user.Email, Name: user.Name}
 	minted, err := a.tykMCPService().MintCredential(c.Request.Context(), actor, tykmcp.MintInput{AppID: app.ID, ConnectionID: in.ConnectionID})
 	if err != nil {
-		tykMCPErrorResponse(c, err, "Failed to mint credential")
+		tykMCPErrorResponse(c, portalMCPError(err), "Failed to mint credential")
 		return
 	}
+	minted.Credential = portalCredential(minted.Credential)
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusCreated, minted)
 }
@@ -413,9 +414,10 @@ func (a *API) rotateUserAppMCPCredential(c *gin.Context) {
 	actor := tykmcp.Actor{UserID: user.ID, Email: user.Email, Name: user.Name}
 	minted, err := a.tykMCPService().RotateCredential(c.Request.Context(), actor, cid)
 	if err != nil {
-		tykMCPErrorResponse(c, err, "Failed to rotate credential")
+		tykMCPErrorResponse(c, portalMCPError(err), "Failed to rotate credential")
 		return
 	}
+	minted.Credential = portalCredential(minted.Credential)
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusCreated, minted)
 }
@@ -440,10 +442,10 @@ func (a *API) revokeUserAppMCPCredential(c *gin.Context) {
 	actor := tykmcp.Actor{UserID: user.ID, Email: user.Email, Name: user.Name}
 	view, err := a.tykMCPService().RevokeCredential(c.Request.Context(), actor, cid, "revoked by the app owner")
 	if err != nil {
-		tykMCPErrorResponse(c, err, "Failed to revoke credential")
+		tykMCPErrorResponse(c, portalMCPError(err), "Failed to revoke credential")
 		return
 	}
-	c.JSON(http.StatusOK, view)
+	c.JSON(http.StatusOK, portalCredential(*view))
 }
 
 // mcpCredentialNotFound is the MCP credential routes' not-found answer, also

@@ -93,6 +93,7 @@ func (s *Service) updateCredential(credential *models.Credential) error {
 		s.publishCredentialChanged(*replaced)
 	}
 	s.credentialChanged(credential)
+	s.syncMCPGrantsOfCredential(credential.ID)
 	if rotated || !credential.Active {
 		return s.revokeCredentialOAuthGrants(credential.ID)
 	}
@@ -128,6 +129,7 @@ func (s *Service) deleteCredential(id uint) error {
 	if ok {
 		s.publishCredentialChanged(change)
 	}
+	s.syncMCPGrantsOfCredential(id)
 	return s.revokeCredentialOAuthGrants(id)
 }
 
@@ -153,6 +155,7 @@ func (s *Service) ActivateCredential(id uint) error {
 		return err
 	}
 	s.credentialChanged(credential)
+	s.syncMCPGrantsOfCredential(id)
 	return nil
 }
 
@@ -188,6 +191,7 @@ func (s *Service) DeactivateCredential(id uint) error {
 		return err
 	}
 	s.credentialChanged(credential)
+	s.syncMCPGrantsOfCredential(id)
 	return s.revokeCredentialOAuthGrants(credential.ID)
 }
 
