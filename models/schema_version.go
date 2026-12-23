@@ -392,8 +392,8 @@ const (
 	// 86: audit_records gains actor_type, on_behalf_of and how each was
 	//     established (actor_verification, subject_verification) (nullable,
 	//     additive; TAS-119, midsommar-clean-znqr.18), with
-	//     idx_audit_actor_type_time and idx_audit_on_behalf_of_time
-	//     (models.ConcurrentIndexes), and proxy_logs, llm_chat_records and
+	//     idx_audit_actor_type_time and
+	//     idx_audit_on_behalf_of_lower_time (models.ConcurrentIndexes), and proxy_logs, llm_chat_records and
 	//     tool_call_records prior_actors (nullable, no default; znqr.310).
 	//     Older code ignores them.
 	SchemaVersion          = 86

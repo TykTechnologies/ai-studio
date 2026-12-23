@@ -199,7 +199,7 @@ func (a *API) getAuditStatus(c *gin.Context) {
 // @Param ip query string false "Client IP"
 // @Param req_id query string false "Request ID"
 // @Param actor_type query string false "Kind of actor: user, service_account or agent"
-// @Param on_behalf_of query string false "Exact subject an agent acted for"
+// @Param on_behalf_of query string false "Subject an agent acted for: the whole value, ignoring case"
 // @Param search query string false "Free text over action, URL, user, resource name, IP, request ID"
 // @Param page query int false "Page (1-based)"
 // @Param page_size query int false "Page size (max 500)"

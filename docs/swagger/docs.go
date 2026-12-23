@@ -5922,7 +5922,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Exact subject an agent acted for",
+                        "description": "Subject an agent acted for: the whole value, ignoring case",
                         "name": "on_behalf_of",
                         "in": "query"
                     },

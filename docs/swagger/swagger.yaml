@@ -16687,7 +16687,7 @@ paths:
         in: query
         name: actor_type
         type: string
-      - description: Exact subject an agent acted for
+      - description: Subject an agent acted for: the whole value, ignoring case
         in: query
         name: on_behalf_of
         type: string
