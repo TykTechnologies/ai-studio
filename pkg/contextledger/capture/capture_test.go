@@ -70,10 +70,26 @@ func say(system any, texts ...string) request {
 func callOf(b []byte) *Call {
 	return &Call{
 		Row: models.LedgerCall{AppID: 1, UserID: 2, SessionID: "s", WireFormat: contextledger.FormatAnthropic,
-			CalledAt: time.Date(2026, 12, 22, 10, 0, 0, 1234, time.FixedZone("", 3600)), RequestID: "r", UncachedTokens: 10},
+			CalledAt: time.Date(2026, 12, 22, 10, 0, 0, 1234, time.FixedZone("", 3600)), RequestID: "r", UncachedTokens: vendorCount(b), OutputTokens: 5},
 		Request:  b,
 		Response: func() ([]contextledger.Block, error) { return answer("ok"), nil },
 	}
+}
+
+// vendorTokens is what the vendor of these tests counts for a block. It is no
+// fixed number of bytes per token.
+func vendorTokens(b contextledger.Block) int64 { return int64(len(b.Body)/4+len(b.Name)) + 3 }
+
+// vendorCount is its count of a request; 10 for one it can't read.
+func vendorCount(body []byte) (n int64) {
+	req, err := contextledger.ReadRequest(contextledger.FormatAnthropic, body)
+	if err != nil {
+		return 10
+	}
+	for _, b := range append(req.Static, req.Messages...) {
+		n += vendorTokens(b)
+	}
+	return n
 }
 
 func answer(text string) []contextledger.Block {
@@ -129,7 +145,7 @@ func TestRecord_FirstCall(t *testing.T) {
 	assert.Nil(t, call.ParentCallID)
 	assert.Equal(t, call.CallID, call.StaticCallID)
 	assert.Equal(t, []int{0, 3, 3}, []int{call.KeptBlocks, call.StaticBlocks, call.MessageBlocks})
-	assert.EqualValues(t, 10, call.UncachedTokens)
+	assert.Equal(t, c.Row.UncachedTokens, call.UncachedTokens)
 	assert.Equal(t, []contextledger.CacheMarker{{Part: contextledger.MarkerInStatic, Block: 2}}, call.CacheMarkers)
 	assert.Nil(t, call.PromptCacheKey)
 	for _, received := range [][]byte{call.StaticDigestReceived, call.ChainHashReceived, call.SettingsDigestReceived} {
@@ -371,6 +387,11 @@ func TestRecord_LateCall(t *testing.T) {
 	assert.Equal(t, []string{system}, contents(first, contextledger.PartStatic))
 	assert.Equal(t, []string{"q1"}, contents(first, contextledger.PartInput))
 
+	aside := at(0, "q1", "aside")
+	assert.Equal(t, contextledger.DeltaFirst, aside.Call.Delta)
+	assert.Nil(t, aside.Call.ParentCallID)
+	assert.Equal(t, []string{"q1", "aside"}, contents(aside, contextledger.PartInput))
+
 	third := at(3, "q1", "a1", "q2", "a2", "q3")
 	assert.Equal(t, second.Call.CallID, third.Call.ParentCallID)
 	assert.Equal(t, []string{"a2", "q3"}, contents(third, contextledger.PartInput))
@@ -444,6 +465,7 @@ func TestRecord_QueueIsBounded(t *testing.T) {
 }
 
 func TestState_Eviction(t *testing.T) {
+	assert.Equal(t, int64(100*8), (&head{messageTokens: make([]int64, 100)}).size()-(&head{}).size())
 	chain := func(n int) []contextledger.Hash { return make([]contextledger.Hash, n) }
 	s := newState(10_000)
 	th := func(i int) thread { return thread{app: 1, session: fmt.Sprint(i)} }
@@ -490,7 +512,7 @@ func TestState_Soak(t *testing.T) {
 			n = 5000
 		}
 		s.add(thread{app: 1, user: uint(rnd.IntN(50)), session: fmt.Sprintf("0f9f0dbf-45dc-b558-46ab-%012d", rnd.IntN(20_000))},
-			&head{chain: make([]contextledger.Hash, n), meta: make([]contextledger.Hash, 1)})
+			&head{chain: make([]contextledger.Hash, n), meta: make([]contextledger.Hash, 1), messageTokens: make([]int64, n), output: make([]outputBlock, n%20)})
 		require.LessOrEqual(t, s.bytes, s.max)
 	}
 	var counted int64

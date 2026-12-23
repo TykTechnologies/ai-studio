@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -125,12 +126,18 @@ func TestLedger_NativeCalls(t *testing.T) {
 	}
 }
 
-// Tokens the gateway estimated, a failed call, another API and a call without
-// a session leave no row.
+// Tokens the gateway estimated, a negative count, a failed call, another API
+// and a call without a session leave no row.
 func TestLedger_NoRow(t *testing.T) {
 	noUsage := func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, "data: {\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Once upon a time\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}
+	counts := func(input, output int) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"id":"m","type":"message","role":"assistant","model":"claude-x","content":[{"type":"text","text":"hello"}],"usage":{"input_tokens":%d,"cache_read_input_tokens":40,"output_tokens":%d}}`, input, output)
+		}
 	}
 	session := []string{"X-Tyk-Session-Id", "mine"}
 	const bridged = `{"model":"claude-x","messages":[{"role":"user","content":"hi"}]}`
@@ -144,6 +151,8 @@ func TestLedger_NoRow(t *testing.T) {
 		"no session":      {serveClaude("hello"), models.ANTHROPIC, "/llm/call/primary/v1/messages", ledgerBody, nil, 200},
 		"vendor error":    {serveStatus(500), models.ANTHROPIC, "/llm/call/primary/v1/messages", ledgerBody, claudeCodeHeaders, 500},
 		"estimated usage": {noUsage, models.OPENAI, "/llm/stream/primary/v1/chat/completions", failoverStreamBody, session, 200},
+		"negative input":  {counts(-6, 5), models.ANTHROPIC, "/llm/call/primary/v1/messages", ledgerBody, claudeCodeHeaders, 200},
+		"negative output": {counts(6, -5), models.ANTHROPIC, "/llm/call/primary/v1/messages", ledgerBody, claudeCodeHeaders, 200},
 		"bridge":          {serveClaude("hello"), models.ANTHROPIC, "/ai/primary/v1/chat/completions", bridged, session, 200},
 		"bridge, stream":  {serveClaude("hello"), models.ANTHROPIC, "/ai/primary/v1/chat/completions", `{"stream":true,` + bridged[1:], session, 200},
 	} {
