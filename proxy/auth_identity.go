@@ -356,9 +356,11 @@ func (p *Proxy) parseAuthHandoff(r *http.Request) (*AuthIdentity, bool) {
 		PluginName: r.Header.Get(hdrAuthHandoffName),
 	}
 	if c := r.Header.Get(hdrAuthHandoffIdentity); c != "" {
-		// A context that does not parse is dropped: the inner hop keeps
-		// the App, with no subject or actor (nothing is widened).
-		_ = json.Unmarshal([]byte(c), &id.IdentityContext)
+		// A context that does not parse is no hand-off: without the agent
+		// it names, the inner hop would not narrow to the agent's grants.
+		if err := json.Unmarshal([]byte(c), &id.IdentityContext); err != nil {
+			return nil, false
+		}
 	}
 	id.AppID = uint(appID)
 	if c := r.Header.Get(hdrAuthHandoffClaims); c != "" {

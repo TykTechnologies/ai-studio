@@ -15488,6 +15488,8 @@ paths:
         whether the user is entitled to it through their groups'' catalogues, and
         whether it is effective (both). The gateway enforces the same rule: a request
         for a resource that is not effective is refused with 403 subject_not_entitled.
+        When the agent uses a token whose client is bound to another App, the request
+        is also held to that App''s grants, which can only reduce what is listed here.
         A router both hold reaches its LLMs, and an LLM both may use reaches its failover
         rungs. In the Community Edition there is no group filtering, and an admin
         is entitled to everything (admin); either way the user is unrestricted and
