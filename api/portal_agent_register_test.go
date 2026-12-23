@@ -180,8 +180,7 @@ func (f *myAgentsFixture) appCount(t *testing.T) int64 {
 func (f *myAgentsFixture) takeClientOnWrite(t *testing.T, issuerID uint, client string) *bool {
 	t.Helper()
 	ran := new(bool)
-	name := "test:take-client-" + client
-	require.NoError(t, f.a.service.DB.Callback().Create().Before("gorm:create").Register(name, func(tx *gorm.DB) {
+	hook := func(tx *gorm.DB) {
 		b, ok := tx.Statement.Dest.(*models.AppTokenBinding)
 		if !ok || *ran || b.ClientID != client || b.AppID == f.zeusAgent.ID {
 			return
@@ -192,8 +191,9 @@ func (f *myAgentsFixture) takeClientOnWrite(t *testing.T, issuerID uint, client 
 		if err := tx.Session(&gorm.Session{NewDB: true}).Create(other).Error; err != nil {
 			t.Errorf("taking the client: %v", err)
 		}
-	}))
-	t.Cleanup(func() { _ = f.a.service.DB.Callback().Create().Remove(name) })
+	}
+	f.beforeCreate.Store(&hook)
+	t.Cleanup(func() { f.beforeCreate.Store(nil) })
 	return ran
 }
 
@@ -618,8 +618,7 @@ func TestRegisterMyAgent_MemberDescription(t *testing.T) {
 	assert.Equal(t, "Sorts the inbox", app.Description)
 
 	// The description's write fails: no agent is left without it.
-	const name = "test:fail-description"
-	require.NoError(t, db.Callback().Update().Before("gorm:update").Register(name, func(tx *gorm.DB) {
+	hook := func(tx *gorm.DB) {
 		if m, ok := tx.Statement.Dest.(map[string]interface{}); ok {
 			if _, ok := m["description"]; ok {
 				_ = tx.AddError(fmt.Errorf("disk full"))
@@ -628,8 +627,8 @@ func TestRegisterMyAgent_MemberDescription(t *testing.T) {
 		if col, ok := tx.Statement.Dest.(string); ok && col == "description" {
 			_ = tx.AddError(fmt.Errorf("disk full"))
 		}
-	}))
-	defer func() { _ = db.Callback().Update().Remove(name) }()
+	}
+	f.beforeUpdate.Store(&hook)
 	body = idpAgent("Undescribed", iss.ID, "undescribed-client", &f.apollo.ID)
 	body["description"] = "lost?"
 	code, _, raw = f.register(t, f.alice, body)
