@@ -9,7 +9,6 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
 	pb "github.com/TykTechnologies/midsommar/v2/proto/ai_studio_management"
 	"github.com/TykTechnologies/midsommar/v2/services"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -32,9 +31,7 @@ type brokerFixture struct {
 
 func newBrokerFixture(t *testing.T, serviceAccess bool, scopes ...string) *brokerFixture {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
-	require.NoError(t, studiodb.Migrate(db))
+	db := studiodb.Open(t)
 	service := services.NewService(db)
 
 	caller := &models.Plugin{Name: "caller", Command: "/usr/bin/caller", HookType: models.HookTypePostAuth,

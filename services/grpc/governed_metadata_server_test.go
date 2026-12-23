@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
 	pb "github.com/TykTechnologies/midsommar/v2/proto/ai_studio_management"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/governed_metadata"
@@ -21,6 +22,7 @@ func newGovernedMetadataTestServer(t *testing.T) (*GovernedMetadataServer, *serv
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
+	studiodb.CloseAfter(t, db)
 	require.NoError(t, db.AutoMigrate(&models.User{}, &models.LLM{}, &models.Plugin{}, &models.PluginResourceType{},
 		&models.MetadataSchema{}, &models.MetadataVocabulary{}, &models.ObjectMetadata{}, &models.ObjectMetadataAudit{}))
 	svc := &services.Service{DB: db, GovernedMetadataService: governed_metadata.NewService(db, governed_metadata.Deps{})}

@@ -11,6 +11,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/delegation"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/services"
@@ -96,6 +97,11 @@ type cachedTokenBindings struct {
 	// (HeartbeatResponse.agents_hash); "" when they are not sent.
 	agentCfgs     []*pb.AgentAppConfig
 	agentCfgsHash string
+	// spiffe is the namespace's live SPIFFE bindings
+	// (TokenBindingTable.spiffe_bindings), spiffeHash their hash
+	// (HeartbeatResponse.spiffe_bindings_hash).
+	spiffe     []*pb.SPIFFEBinding
+	spiffeHash string
 	// links is the namespace's token user links (TokenBindingTable.user_links,
 	// TAS-84 znqr.27), linkHash their hash (HeartbeatResponse.user_links_hash).
 	links    []*pb.TokenUserLink
@@ -164,6 +170,7 @@ func (s *ControlServer) namespaceTokenState(namespace string) (cachedTokenBindin
 		// sent, so a change to the withheld list sends nothing.
 		e.table, e.hash, e.agentApps, e.agentAppsHash = tokenbinding.Table{}, emptyTokenBindingsHash, nil, tokenbinding.AgentStatusHash(nil)
 		e.links, e.linkHash = nil, emptyUserLinksHash
+		e.spiffe, e.spiffeHash = nil, tokenbinding.SPIFFEBindingsHash(nil)
 		// Configuration: none is sent. The edge keeps the entries it has
 		// (after a full table, its snapshot's), and the suspended list
 		// suspends any of them.
@@ -213,7 +220,11 @@ func (s *ControlServer) readBindingState(ns string) (cachedTokenBindings, error)
 		return cachedTokenBindings{}, err
 	}
 	agents := suspendedAgentApps(agentCfgs)
-	e := cachedTokenBindings{readAt: s.readClock(), table: table, hash: table.Hash(), agents: agents, agentHash: tokenbinding.AgentStatusHash(agents), agentApps: agentApps,
+	spiffe, err := liveSPIFFEBindings(s.db, ns, agentCfgs)
+	if err != nil {
+		return cachedTokenBindings{}, err
+	}
+	e := cachedTokenBindings{spiffe: spiffe, spiffeHash: tokenbinding.SPIFFEBindingsHash(spiffe), readAt: s.readClock(), table: table, hash: table.Hash(), agents: agents, agentHash: tokenbinding.AgentStatusHash(agents), agentApps: agentApps,
 		agentAppsHash: tokenbinding.AgentStatusHash(agentApps), agentCfgs: agentCfgs, agentCfgsHash: tokenbinding.AgentsHash(agentCfgs), at: time.Now()}
 	c.mu.Lock()
 	if c.gen == gen {
@@ -570,8 +581,9 @@ func usersWithMemberApp(db *gorm.DB, namespace string, userIDs []uint) (map[uint
 // tokenBindingMsgKey names a binding table message: a namespace's table
 // with hash to, in full (from "") or as the delta from the table with hash
 // from, and the user links when it carries them (links, their hash).
-// and the agent Apps when it carries them (agentCfgs, their hash).
-type tokenBindingMsgKey struct{ namespace, from, to, agents, agentApps, agentCfgs, links string }
+// and the agent Apps and the SPIFFE bindings when it carries them (agentCfgs
+// and spiffe, their hashes).
+type tokenBindingMsgKey struct{ namespace, from, to, agents, agentApps, agentCfgs, links, spiffe string }
 
 // tokenBindingMsgs keeps the messages built for one push's edges, which
 // are sent concurrently.
@@ -612,6 +624,8 @@ type edgeTokenBindings struct {
 	agentCfgsHash string
 	// linkHash is the hash of the token user links sent last.
 	linkHash string
+	// spiffeHash is the hash of the SPIFFE bindings sent last.
+	spiffeHash string
 	// pushing: a push to this edge is still being sent (pushTokenBindings
 	// sends at most one at a time per edge).
 	pushing atomic.Bool
@@ -621,29 +635,18 @@ type edgeTokenBindings struct {
 }
 
 // liveTokenBindings reads the table of a canonical namespace
-// (models.CanonicalNamespace, never ""): the bindings of the Apps the
-// namespace's edges may serve, global Apps and the namespace's own, that
-// are approved, of an enabled issuer and of an App that is not deleted. One
-// whose App would not be served with its App key (appServed) is marked Off:
-// its client is refused, not unknown (znqr.428). Every replica pushes a
-// change to its edges within about a second (tokenBindingsChanged), as fast
-// as an App key is revoked.
-// As in snapshot_guardrail_exceptions, the default namespace also matches
-// Apps whose namespace is 'default'.
+// (models.CanonicalNamespace, never ""): the approved bindings
+// (approvedBindings) of token clients whose issuer is enabled. One whose App
+// would not be served with its App key is marked Off: its client is refused,
+// not unknown (znqr.428). Every replica pushes a change to its edges within
+// about a second (tokenBindingsChanged), as fast as an App key is revoked.
 // only, when given, limits the read to those clients.
 func liveTokenBindings(db *gorm.DB, namespace string, only ...tokenbinding.Key) (tokenbinding.Table, error) {
-	var rows []struct {
-		IssuerID uint
-		TenantID string
-		ClientID string
-		State    appState `gorm:"embedded"`
-	}
-	q := joinAppOwner(db.Model(&models.AppTokenBinding{}).
-		Joins("JOIN apps ON apps.id = app_token_bindings.app_id AND apps.deleted_at IS NULL").
-		Joins("JOIN token_issuers ON token_issuers.id = app_token_bindings.issuer_id")).
-		Where("app_token_bindings.kind = ? AND app_token_bindings.approval_status = ? AND token_issuers.enabled = ?", models.AppBindingTokenClient, models.TokenBindingApproved, true)
-	q = q.Where("(apps.namespace = '' OR apps.namespace = ?)", namespace)
-	if len(only) > 0 {
+	rows, err := approvedBindings(db, namespace, models.AppBindingTokenClient, func(q *gorm.DB) *gorm.DB {
+		q = q.Joins("JOIN token_issuers ON token_issuers.id = app_token_bindings.issuer_id").Where("token_issuers.enabled = ?", true)
+		if len(only) == 0 {
+			return q
+		}
 		const byKey = "app_token_bindings.issuer_id = ? AND app_token_bindings.tenant_id = ? AND app_token_bindings.client_id = ?"
 		match := db.Session(&gorm.Session{NewDB: true})
 		for i, k := range only {
@@ -653,13 +656,80 @@ func liveTokenBindings(db *gorm.DB, namespace string, only ...tokenbinding.Key) 
 				match = match.Or(byKey, k.IssuerID, k.TenantID, k.ClientID)
 			}
 		}
-		q = q.Where(match)
+		return q.Where(match)
+	})
+	if err != nil {
+		return nil, err
 	}
+	out := make(tokenbinding.Table, len(rows))
+	for _, r := range rows {
+		out[tokenbinding.Key{IssuerID: uint32(r.IssuerID), TenantID: r.TenantID, ClientID: r.ClientID}] = tokenbinding.Binding{AppID: uint32(r.State.AppID), Off: r.Off}
+	}
+	return out, nil
+}
+
+// liveSPIFFEBindings reads the SPIFFE bindings (approvedBindings) of a
+// canonical namespace's served agent Apps whose trust domain is enabled,
+// sorted (TokenBindingTable.spiffe_bindings, TAS-84 znqr.401). A switched off
+// agent is in the stream's suspended list, which refuses its SPIFFE ID as
+// agent_suspended (znqr.428). agents is the
+// namespace's agent Apps with their bindings: without a SPIFFE binding among
+// them nothing is read.
+func liveSPIFFEBindings(db *gorm.DB, namespace string, agents []*pb.AgentAppConfig) ([]*pb.SPIFFEBinding, error) {
+	if !slices.ContainsFunc(agents, func(a *pb.AgentAppConfig) bool {
+		return slices.ContainsFunc(a.Bindings, func(b *pb.AgentBindingConfig) bool { return b.Kind == models.AppBindingSPIFFE })
+	}) {
+		return nil, nil
+	}
+	var names []string
+	if err := db.Model(&models.SPIFFETrustDomain{}).Where("enabled = ?", true).Pluck("trust_domain", &names).Error; err != nil {
+		return nil, err
+	}
+	if len(names) == 0 {
+		return nil, nil
+	}
+	// A workload authenticates only as an agent App.
+	rows, err := approvedBindings(db, namespace, models.AppBindingSPIFFE, func(q *gorm.DB) *gorm.DB {
+		return q.Where("apps.kind = ?", models.AppKindAgent)
+	})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*pb.SPIFFEBinding, 0, len(rows))
+	for _, r := range rows {
+		if domain, ok := tokenauth.ParseSPIFFEID(r.ClientID); ok && !r.Off && slices.Contains(names, domain) {
+			out = append(out, &pb.SPIFFEBinding{SpiffeId: r.ClientID, AppId: uint32(r.State.AppID)})
+		}
+	}
+	return tokenbinding.SPIFFEBindings(out), nil
+}
+
+// approvedBinding is a binding approvedBindings found; Off when its App is
+// not served (appServed).
+type approvedBinding struct {
+	IssuerID uint
+	TenantID string
+	ClientID string
+	State    appState `gorm:"embedded"`
+	Off      bool     `gorm:"-"`
+}
+
+// approvedBindings reads the approved bindings of kind of the Apps a
+// canonical namespace's edges may serve, global Apps and the namespace's own,
+// that are not deleted.
+// As in snapshot_guardrail_exceptions, the default namespace also matches
+// Apps whose namespace is 'default'.
+// narrow adds to the query.
+func approvedBindings(db *gorm.DB, namespace, kind string, narrow func(*gorm.DB) *gorm.DB) ([]approvedBinding, error) {
+	var rows []approvedBinding
+	q := narrow(joinAppOwner(db.Model(&models.AppTokenBinding{}).
+		Joins("JOIN apps ON apps.id = app_token_bindings.app_id AND apps.deleted_at IS NULL")).
+		Where("app_token_bindings.kind = ? AND app_token_bindings.approval_status = ?", kind, models.TokenBindingApproved).
+		Where("(apps.namespace = '' OR apps.namespace = ?)", namespace))
 	if err := q.Select("app_token_bindings.issuer_id", "app_token_bindings.tenant_id", "app_token_bindings.client_id",
 		appStateColumns).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
-
 	states := make([]appState, len(rows))
 	for i, r := range rows {
 		states[i] = r.State
@@ -668,11 +738,10 @@ func liveTokenBindings(db *gorm.DB, namespace string, only ...tokenbinding.Key) 
 	if err != nil {
 		return nil, err
 	}
-	out := make(tokenbinding.Table, len(rows))
-	for _, r := range rows {
-		out[tokenbinding.Key{IssuerID: uint32(r.IssuerID), TenantID: r.TenantID, ClientID: r.ClientID}] = tokenbinding.Binding{AppID: uint32(r.State.AppID), Off: !served(r.State)}
+	for i := range rows {
+		rows[i].Off = !served(rows[i].State)
 	}
-	return out, nil
+	return rows, nil
 }
 
 // sendTokenBindings sends edge, on stream (the edge's current stream, read
@@ -704,7 +773,7 @@ func (s *ControlServer) sendTokenBindings(edge *EdgeInstanceConnection, stream p
 		// table without them says so.
 		key.from = "" // the full table
 	} else if tb.hash == hash && tb.agentHash == state.agentHash && tb.agentAppsHash == state.agentAppsHash && tb.linkHash == state.linkHash &&
-		tb.agentCfgsHash == state.agentCfgsHash {
+		tb.agentCfgsHash == state.agentCfgsHash && tb.spiffeHash == state.spiffeHash {
 		return nil
 	}
 	// The user links go whole, in a full table and in a delta when they
@@ -715,6 +784,10 @@ func (s *ControlServer) sendTokenBindings(edge *EdgeInstanceConnection, stream p
 	// So do the agent Apps; none are sent when their hash is "".
 	if key.from == "" || tb.agentCfgsHash != state.agentCfgsHash {
 		key.agentCfgs = state.agentCfgsHash
+	}
+	// And the SPIFFE bindings, also when there are none.
+	if key.from == "" || tb.spiffeHash != state.spiffeHash {
+		key.spiffe = state.spiffeHash
 	}
 	msg := msgs.get(key, func() *pb.TokenBindingTable {
 		var m *pb.TokenBindingTable
@@ -734,14 +807,17 @@ func (s *ControlServer) sendTokenBindings(edge *EdgeInstanceConnection, stream p
 		if key.agentCfgs != "" {
 			m.Agents, m.AgentsSet = state.agentCfgs, true
 		}
+		if key.spiffe != "" {
+			m.SpiffeBindings = &pb.SPIFFEBindings{Bindings: state.spiffe}
+		}
 		return m
 	})
 	if err := stream.Send(&pb.ControlMessage{Message: &pb.ControlMessage_TokenBindings{TokenBindings: msg}}); err != nil {
 		// Unknown to us now: the next send is in full.
-		tb.sent, tb.hash, tb.agentHash, tb.agentAppsHash, tb.linkHash, tb.agentCfgsHash = nil, "", "", "", "", ""
+		tb.sent, tb.hash, tb.agentHash, tb.agentAppsHash, tb.linkHash, tb.agentCfgsHash, tb.spiffeHash = nil, "", "", "", "", "", ""
 		return err
 	}
-	tb.sent, tb.hash, tb.agentHash, tb.agentAppsHash, tb.linkHash, tb.agentCfgsHash = table, hash, state.agentHash, state.agentAppsHash, state.linkHash, state.agentCfgsHash
+	tb.sent, tb.hash, tb.agentHash, tb.agentAppsHash, tb.linkHash, tb.agentCfgsHash, tb.spiffeHash = table, hash, state.agentHash, state.agentAppsHash, state.linkHash, state.agentCfgsHash, state.spiffeHash
 	return nil
 }
 
@@ -767,6 +843,18 @@ func (s *ControlServer) agentsHash(namespace string) string {
 		return ""
 	}
 	return e.agentCfgsHash
+}
+
+// spiffeBindingsHash is the hash of a namespace's live SPIFFE bindings for a
+// heartbeat response (cached); "" when they cannot be read (the edge then
+// keeps what it holds).
+func (s *ControlServer) spiffeBindingsHash(namespace string) string {
+	e, err := s.namespaceTokenState(namespace)
+	if err != nil {
+		logger.Log.Warn().Err(err).Str("namespace", namespace).Msg("Failed to read the SPIFFE bindings for a heartbeat")
+		return ""
+	}
+	return e.spiffeHash
 }
 
 // userLinksHash is the hash of a namespace's token user links for a

@@ -102,6 +102,13 @@
     ],
     "disableBypassPermissionsMode": "disable"
   },
+  "pluginConfigs": {
+    "cc-plugin-sec-default@builtin": {
+      "options": {
+        "allowManagedModsOnly": true
+      }
+    }
+  },
   "requiredMaximumVersion": "2.9.0",
   "requiredMinimumVersion": "2.1.295",
   "sandbox": {

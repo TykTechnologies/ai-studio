@@ -98,6 +98,11 @@ const EdgeCapabilityIdentityRateLimits = "identity_rate_limits_v1"
 // hub never requires it: records of other edges carry none.
 const EdgeCapabilityAgentIdentity = "agent_identity_v1"
 
+// EdgeCapabilityContextLedger: the edge writes the context ledger and sends
+// it in its analytics pulse (TAS-103). The hub never requires it: calls
+// through other edges are not covered.
+const EdgeCapabilityContextLedger = "context_ledger_v1"
+
 // HasCapability reports whether the edge listed capability in its last
 // registration's metadata. Registration replaces the metadata, so an edge
 // downgraded to a release without it no longer reports it.

@@ -15,6 +15,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -27,6 +28,7 @@ import (
 func TestEntitlementChangesPublish(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "studio.db")), &gorm.Config{})
 	require.NoError(t, err)
+	studiodb.CloseAfter(t, db)
 	require.NoError(t, models.InitModels(db))
 
 	mk := func(v any) { t.Helper(); require.NoError(t, db.Create(v).Error) }
@@ -147,6 +149,7 @@ func TestEntitlementChangesPublish(t *testing.T) {
 func TestEntitlementChangesRegisteredOnce(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "studio.db")), &gorm.Config{})
 	require.NoError(t, err)
+	studiodb.CloseAfter(t, db)
 	require.NoError(t, models.InitModels(db))
 	require.NoError(t, WatchEntitlementChanges(db))
 	require.NoError(t, WatchEntitlementChanges(db), "a second call registers nothing")
@@ -192,6 +195,7 @@ func TestEntitlementChangesRegisteredOnce(t *testing.T) {
 func TestEntitlementEventsStop(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "studio.db")), &gorm.Config{})
 	require.NoError(t, err)
+	studiodb.CloseAfter(t, db)
 	require.NoError(t, models.InitModels(db))
 	bus := eventbridge.NewBus()
 	var events atomic.Int32
@@ -285,6 +289,7 @@ func useFakeEmitClock(t *testing.T, db *gorm.DB) *fakeEmitClock {
 func TestEntitlementsNotifierDebounce(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "studio.db")), &gorm.Config{})
 	require.NoError(t, err)
+	studiodb.CloseAfter(t, db)
 	bus := eventbridge.NewBus()
 	var events atomic.Int32
 	bus.Subscribe(TopicEntitlementsChanged, func(eventbridge.Event) { events.Add(1) })
@@ -329,6 +334,7 @@ func TestEntitlementsNotifierDebounce(t *testing.T) {
 func TestFlushEntitlementEvents(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "studio.db")), &gorm.Config{})
 	require.NoError(t, err)
+	studiodb.CloseAfter(t, db)
 	require.NoError(t, models.InitModels(db))
 	bus := eventbridge.NewBus()
 	var events atomic.Int32

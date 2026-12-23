@@ -37,6 +37,8 @@ var (
 	limitResetPerIP    = authLimit{"reset-ip", 20, 15 * time.Minute}
 	limitRegisterPerIP = authLimit{"register-ip", 10, time.Hour}
 	limitOAuthPerIP    = authLimit{"oauth-token-ip", 120, time.Minute}
+	// Higher, because every start of Claude Code fetches its settings, and an office can share one IP.
+	limitSettingsPerIP = authLimit{"managed-settings-ip", 3000, time.Minute}
 )
 
 // A nil *authThrottle counts nothing and refuses nothing.

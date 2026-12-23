@@ -41,7 +41,9 @@ type TokenBindingStore struct {
 	// binding arrives. Both under mu.
 	agentApps      map[uint32]bool
 	resolvedAgents map[uint32]bool
-	// lists stores the agent lists (agentState).
+	// spiffe is the live SPIFFE bindings (spiffe_bindings.go), under mu.
+	spiffe spiffeBindings
+	// lists stores the agent lists (agentState) and the SPIFFE bindings.
 	lists *hubLists
 }
 
@@ -79,7 +81,7 @@ func NewNamespaceTokenBindingStore(db *gorm.DB, namespace string) (*TokenBinding
 	noteKnownAgents(true, known...)
 	lists := newHubLists(db, namespace)
 	restoreAgents(lists)
-	return &TokenBindingStore{db: db, table: t, hash: t.Hash(), users: users, agentApps: agents, lists: lists}, nil
+	return &TokenBindingStore{db: db, table: t, hash: t.Hash(), users: users, agentApps: agents, spiffe: loadSPIFFEBindings(lists), lists: lists}, nil
 }
 
 // Close stops the store's background writes, after a last one of what is
@@ -208,6 +210,8 @@ func (s *TokenBindingStore) Apply(msg *pb.TokenBindingTable) error {
 		agents[id] = true
 	}
 	s.mu.Unlock()
+	// Of this message only now that it is accepted, and in use at once too.
+	s.ApplySPIFFEBindings(msg)
 
 	// A full table replaces the stored one; a delta writes only its rows.
 	if msg.Full || s.unstored {

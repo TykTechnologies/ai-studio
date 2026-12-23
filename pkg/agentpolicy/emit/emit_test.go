@@ -346,6 +346,18 @@ func TestCompile_RefusesAnUnenforcedLock(t *testing.T) {
 	assert.NoError(t, err, "written, but wider")
 	_, err = compile(locked, emit.Range{Min: "2.0.0", Max: "2.5.0"}, func(out *emit.Output) { out.Unenforced("permissions.deny", "read:x is lost.") })
 	assert.NoError(t, err, "these versions have no such setting")
+
+	// Another setting can block it all, where the agent has none for it.
+	blocked := func(f emit.Field) (*emit.Result, error) {
+		return compile(locked, emit.Range{Min: "2.5.0"}, func(out *emit.Output) { out.Blocked(f) })
+	}
+	res, err = blocked("models.allow")
+	require.NoError(t, err)
+	assert.Equal(t, []emit.WarningCode{emit.WarnUnsupported}, codes(res, "models.allow"))
+	for _, f := range []emit.Field{"permissions.deny", "hooks.commands", "nope"} {
+		_, err = blocked(f)
+		assert.ErrorContains(t, err, string(f)+" was marked as blocked, which has no effect there")
+	}
 }
 
 // Output the vendor's schema refuses is an error and gives no result.

@@ -1,6 +1,7 @@
 package openaiVendor
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -136,31 +137,42 @@ func (v *OpenAI) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, stat
 	}
 	aggregate := &responses.GenericResponse{}
 	serviceTier := ""
-	strBody := string(resps)
-	parts := strings.Split(strBody, "\n")
-
-	for _, p := range parts {
-		pBody := strings.TrimPrefix(p, "data:")
-		if pBody != "" && strings.Trim(pBody, " ") != "[DONE]" {
-			tempResp := &responses.OpenAIStreamingResponse{}
-			err := json.Unmarshal([]byte(pBody), tempResp)
-			if err != nil {
-				return nil, nil, nil, fmt.Errorf("failed to unmarshal streaming chunk %v (%s)", err, pBody)
+	read, unread := 0, 0
+	for _, line := range bytes.Split(resps, []byte("\n")) {
+		data := bytes.TrimPrefix(line, []byte("data:"))
+		if len(data) > 0 && string(bytes.Trim(data, " ")) != "[DONE]" {
+			// A line that is not JSON (an SSE comment or event name, a broken
+			// event) carries no usage; the other events still do. One with a
+			// field of another type is read as far as it goes.
+			var tempResp struct {
+				responses.OpenAIStreamingResponse
+				serviceTierProbe
 			}
+			if !responses.ReadEvent(data, &tempResp) {
+				unread++
+				continue
+			}
+			read++
 
-			if strings.Contains(pBody, `"service_tier"`) {
-				var tier serviceTierProbe
-				if json.Unmarshal([]byte(pBody), &tier) == nil && tier.ServiceTier != "" {
-					serviceTier = tier.ServiceTier
-				}
+			if tempResp.ServiceTier != "" {
+				serviceTier = tempResp.ServiceTier
 			}
 
 			aggregate.Choices += tempResp.GetChoiceCount()
 			aggregate.ToolCalls += tempResp.GetToolCount()
 
 			if tempResp.Usage != nil {
+				var counts struct {
+					Usage struct {
+						Prompt     responses.ReadableCount `json:"prompt_tokens"`
+						Completion responses.ReadableCount `json:"completion_tokens"`
+					} `json:"usage"`
+				}
+				_ = json.Unmarshal(data, &counts)
 				aggregate.PromptTokens = tempResp.Usage.PromptTokens
+				aggregate.PromptMissing = !bool(counts.Usage.Prompt)
 				aggregate.CompletionTokens = tempResp.Usage.CompletionTokens
+				aggregate.CompletionMissing = !bool(counts.Usage.Completion)
 				aggregate.ReasoningTokens = tempResp.Usage.CompletionTokensDetails.ReasoningTokens
 				// Carry the prompt-cache breakdown too: prompt_tokens already
 				// includes these, and dropping them here would leave the streamed
@@ -172,6 +184,9 @@ func (v *OpenAI) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, stat
 		}
 	}
 
+	if read == 0 && unread > 0 {
+		return nil, nil, nil, responses.ErrNoEvent
+	}
 	return llm, app, withServiceTier(aggregate, serviceTier), nil
 }
 

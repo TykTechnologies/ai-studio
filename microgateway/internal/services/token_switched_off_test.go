@@ -91,8 +91,13 @@ func switchedOffBot(app uint32, status string) *pb.AgentAppConfig {
 func (e *switchedOffEdge) push(t *testing.T, appOff, botOff, aliceOff bool) {
 	t.Helper()
 	key := func(id string) tokenbinding.Key { return tokenbinding.Key{IssuerID: 7, TenantID: "t", ClientID: id} }
-	require.NoError(t, e.store.Apply(tokenbinding.Full(tokenbinding.Table{
-		key("bound-cli"): {AppID: 5, Off: appOff}, key("bot-client"): {AppID: e.bot, Off: botOff}})))
+	msg := tokenbinding.Full(tokenbinding.Table{
+		key("bound-cli"): {AppID: 5, Off: appOff}, key("bot-client"): {AppID: e.bot, Off: botOff}})
+	msg.SpiffeBindings = &pb.SPIFFEBindings{}
+	if !botOff { // the hub lists the SPIFFE IDs of agents it serves
+		msg.SpiffeBindings.Bindings = []*pb.SPIFFEBinding{{SpiffeId: switchedOffSPIFFE, AppId: e.bot}}
+	}
+	require.NoError(t, e.store.Apply(msg))
 	lists := agentsList(switchedOffBot(e.bot, models.AgentStatusActive))
 	lists.AgentStatusSet = true
 	if botOff {

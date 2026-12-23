@@ -132,8 +132,10 @@ func TestStreamedToolCalls_FlaggedNeverEmitted(t *testing.T) {
 	t.Parallel()
 	for _, tc := range callStreamCases() {
 		t.Run(tc.name, func(t *testing.T) {
-			before := len(theCallFlagger.calls())
-			h := callStreamHarness(t, tc, strings.ReplaceAll(tc.body, "{ARG}", "EXFIL"), true)
+			// The recorder is shared with the tests that run in parallel: this
+			// argument tells the test's own call from theirs.
+			arg := "EXFIL never emitted, " + tc.name
+			h := callStreamHarness(t, tc, strings.ReplaceAll(tc.body, "{ARG}", arg), true)
 			resp, body := h.post("/llm/stream/primary"+tc.path, tc.reqBody)
 			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 			got := string(body)
@@ -141,15 +143,15 @@ func TestStreamedToolCalls_FlaggedNeverEmitted(t *testing.T) {
 			assert.NotContains(t, got, "EXFIL")
 			assert.NotContains(t, got, `"send"`, "no part of the flagged call may be sent")
 			assert.Contains(t, got, tc.errMarker, got)
-			segs := theCallFlagger.calls()[before:]
-			require.NotEmpty(t, segs)
 			var send *guardrails.Segment
+			segs := theCallFlagger.calls()
 			for i := range segs {
-				if segs[i].ToolName == "send" {
+				if strings.Contains(segs[i].Text, arg) {
 					send = &segs[i]
 				}
 			}
-			require.NotNil(t, send, "%+v", segs)
+			require.NotNil(t, send, "the guardrail saw the assembled call")
+			assert.Equal(t, "send", send.ToolName)
 			require.NotNil(t, send.Context)
 			assert.Equal(t, "tidy my inbox", send.Context.UserGoal)
 		})

@@ -5,11 +5,10 @@ import (
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
 	pb "github.com/TykTechnologies/midsommar/v2/proto/ai_studio_management"
 	"github.com/TykTechnologies/midsommar/v2/secrets"
 	"github.com/TykTechnologies/midsommar/v2/services"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -20,8 +19,7 @@ import (
 // any secret they name); writing back a resolved reference keeps it.
 func TestUpdatePluginConfigSecretReferences(t *testing.T) {
 	t.Setenv("TYK_AI_SECRET_KEY", "test-encryption-key-for-secrets")
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
+	db := studiodb.OpenEmpty(t)
 	service := services.NewService(db)
 	require.NoError(t, db.AutoMigrate(&models.Plugin{}, &secrets.Secret{}))
 	secrets.SetDBRef(db)
@@ -36,7 +34,7 @@ func TestUpdatePluginConfigSecretReferences(t *testing.T) {
 	// before any reference check)
 	ctx := SetPluginIDInContext(context.Background(), plugin.ID)
 
-	_, err = server.UpdatePluginConfig(ctx, &pb.UpdatePluginConfigRequest{
+	_, err := server.UpdatePluginConfig(ctx, &pb.UpdatePluginConfigRequest{
 		PluginId: uint32(plugin.ID), ConfigJson: `{"vault_token":"$SECRET/VAULT_TOKEN","stolen":"$SECRET/OTHER"}`})
 	require.Error(t, err)
 	assert.Equal(t, codes.PermissionDenied, status.Code(err))

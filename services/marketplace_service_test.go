@@ -8,17 +8,12 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/marketplace"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 )
 
 func setupMarketplaceTest(t *testing.T) (*MarketplaceService, *gorm.DB) {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	assert.NoError(t, err)
-
-	err = studiodb.Migrate(db)
-	assert.NoError(t, err)
+	db := studiodb.Open(t)
 
 	// Create marketplace service with test configuration
 	ms := NewMarketplaceService(
@@ -35,8 +30,7 @@ func setupMarketplaceTest(t *testing.T) (*MarketplaceService, *gorm.DB) {
 }
 
 func TestNewMarketplaceService(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	assert.NoError(t, err)
+	db := studiodb.OpenEmpty(t)
 
 	t.Run("Create marketplace service with default sync interval", func(t *testing.T) {
 		ms := NewMarketplaceService(db, nil, nil, nil, "./cache", "https://example.com", 0)
@@ -71,7 +65,7 @@ func TestMarketplaceService_EnsureCacheDirectory(t *testing.T) {
 	})
 
 	t.Run("Ensure cache directory with empty path", func(t *testing.T) {
-		db, _ := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+		db := studiodb.OpenEmpty(t)
 		ms := NewMarketplaceService(db, nil, nil, nil, "", "https://example.com", 1*time.Hour)
 
 		err := ms.EnsureCacheDirectory()
@@ -591,8 +585,7 @@ func TestMarketplaceService_SyncAll(t *testing.T) {
 	})
 
 	t.Run("SyncAll with no default URL", func(t *testing.T) {
-		db, _ := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-		studiodb.Migrate(db)
+		db := studiodb.Open(t)
 
 		ms := NewMarketplaceService(db, nil, nil, nil, "./cache", "", 1*time.Hour)
 

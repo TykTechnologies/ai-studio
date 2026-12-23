@@ -8,8 +8,6 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
 	pb "github.com/TykTechnologies/midsommar/v2/proto/ai_studio_management"
 	"github.com/TykTechnologies/midsommar/v2/services"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -19,15 +17,13 @@ import (
 // Plugins may keep a stored $SECRET/ or $ENV/ reference but not set one:
 // creates and updates that add or change one are refused.
 func TestPluginAPIRefusesNewReferences(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
-	require.NoError(t, studiodb.Migrate(db))
+	db := studiodb.Open(t)
 	service := services.NewService(db)
 	ctx := context.Background()
 	spec := base64.StdEncoding.EncodeToString([]byte(slugTestSpec))
 
 	tools := NewToolsServer(service)
-	_, err = tools.CreateTool(ctx, &pb.CreateToolRequest{Name: "T", Description: "d", ToolType: "REST", OasSpec: spec, AuthKey: "$SECRET/PLATFORM_KEY"})
+	_, err := tools.CreateTool(ctx, &pb.CreateToolRequest{Name: "T", Description: "d", ToolType: "REST", OasSpec: spec, AuthKey: "$SECRET/PLATFORM_KEY"})
 	assert.Equal(t, codes.InvalidArgument, status.Code(err), "%v", err)
 
 	stored, err := service.CreateTool("Stored", "d", "REST", spec, 0, "apiKey", "$SECRET/TOOL_KEY")

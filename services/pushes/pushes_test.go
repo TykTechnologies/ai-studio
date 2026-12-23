@@ -18,6 +18,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/cluster"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/postgres"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
@@ -860,6 +861,7 @@ func TestIdleJanitorOnlyPrunes(t *testing.T) {
 func TestIdleJanitorLooksLessOften(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "p.db")+"?_busy_timeout=5000"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
+	studiodb.CloseAfter(t, db)
 	migrate(t, db)
 	var looks atomic.Int32
 	require.NoError(t, db.Callback().Row().After("gorm:row").Register("test:count_janitor_looks", func(tx *gorm.DB) {

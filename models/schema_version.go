@@ -397,7 +397,14 @@ const (
 	// 83: agent type catalog (TAS-83, midsommar-clean-d5wx.17): agent_types
 	//     last_seen_version and request_count (defaulted); an index on
 	//     agent_policy_assignments.pack_id. Additive.
-	SchemaVersion          = 83
+	// 84: the context ledger (Enterprise, TAS-103 to TAS-106; new tables,
+	//     additive): ledger_calls and ledger_blocks (partitioned by day on
+	//     Postgres), ledger_keys, ledger_fingerprints,
+	//     ledger_fingerprint_categories, ledger_turn_rollups,
+	//     ledger_session_rollups, ledger_daily_rollups, ledger_settings,
+	//     ledger_categories, taxonomies, taxonomy_versions, taxonomy_categories,
+	//     ledger_insights and whatif_results (midsommar-clean-d5wx.35).
+	SchemaVersion          = 84
 	MinReaderSchemaVersion = 77
 )
 

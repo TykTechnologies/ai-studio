@@ -223,7 +223,7 @@ func (a *API) deletePolicyPack(c *gin.Context) {
 }
 
 // @Summary Validate a policy
-// @Description Checks a policy document as publishing it would, and returns its canonical form and checksum. Nothing is stored.
+// @Description Checks the policy document alone, and returns its canonical form and checksum. Whether the agent types that a pack is assigned to can use it is checked when it is published or assigned. Nothing is stored.
 // @Tags policy-packs
 // @Accept json
 // @Produce json
@@ -287,7 +287,7 @@ func (a *API) getPolicyPackVersion(c *gin.Context) {
 }
 
 // @Summary Publish a version of a policy pack
-// @Description Stores the policy as the next version and makes it current, which also applies it wherever the pack is assigned. A version never changes. Policies that lock settings need the Enterprise Edition (402).
+// @Description Stores the policy as the next version and makes it current, which also applies it wherever the pack is assigned. A policy that an agent type there cannot use is refused (400). A version never changes. Policies that lock settings need the Enterprise Edition (402).
 // @Tags policy-packs
 // @Accept json
 // @Produce json
@@ -313,13 +313,14 @@ func (a *API) publishPolicyPackVersion(c *gin.Context) {
 }
 
 // @Summary Roll back a policy pack
-// @Description Makes an existing version current again, wherever the pack is assigned.
+// @Description Makes an existing version current again, wherever the pack is assigned. A policy that an agent type there cannot use is refused (400).
 // @Tags policy-packs
 // @Accept json
 // @Produce json
 // @Param id path string true "Pack ID"
 // @Param input body PolicyRollbackInput true "Version"
 // @Success 200 {object} map[string]PolicyPackVersionResponse
+// @Failure 400 {object} ErrorResponse
 // @Failure 402 {object} ErrorResponse
 // @Failure 404 {object} ErrorResponse
 // @Router /policy-packs/{id}/rollback [post]
@@ -354,7 +355,7 @@ func (a *API) listPolicyAssignments(c *gin.Context) {
 }
 
 // @Summary Assign a policy pack
-// @Description To an agent type Studio-wide, to a project, or to an agent type in a project, replacing the pack assigned there. The most specific assignment applies: agent type in the project, then the project, then the agent type Studio-wide. It follows the pack's current version.
+// @Description To an agent type Studio-wide, to a project, or to an agent type in a project, replacing the pack assigned there. The most specific assignment applies: agent type in the project, then the project, then the agent type Studio-wide. It follows the pack's current version. A policy that the agent type cannot use is refused (400).
 // @Tags policy-packs
 // @Accept json
 // @Produce json

@@ -8,10 +8,12 @@
 package tokenbinding
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/delegation"
@@ -200,6 +202,33 @@ func AgentsHash(agents []*pb.AgentAppConfig) string {
 				fmt.Fprintf(h, " %q %d %q %q\n", b.Kind, b.IssuerId, b.TenantId, b.Value)
 			}
 		}
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// SPIFFEBindings sorts a namespace's live SPIFFE bindings
+// (TokenBindingTable.spiffe_bindings, TAS-84 znqr.401) by SPIFFE ID.
+func SPIFFEBindings(bindings []*pb.SPIFFEBinding) []*pb.SPIFFEBinding {
+	out := slices.DeleteFunc(slices.Clone(bindings), func(b *pb.SPIFFEBinding) bool { return b == nil })
+	slices.SortFunc(out, func(a, b *pb.SPIFFEBinding) int {
+		return cmp.Or(cmp.Compare(a.SpiffeId, b.SpiffeId), cmp.Compare(a.AppId, b.AppId))
+	})
+	return out
+}
+
+// SPIFFEBindingsHash is the hash of a SPIFFE binding list
+// (HeartbeatResponse.spiffe_bindings_hash), in any order. No bindings are
+// "none", also on an edge that was never sent any: it refuses every JWT-SVID
+// either way, so it need not ask.
+func SPIFFEBindingsHash(bindings []*pb.SPIFFEBinding) string {
+	sorted := SPIFFEBindings(bindings)
+	if len(sorted) == 0 {
+		return "none"
+	}
+	h := sha256.New()
+	h.Write([]byte("spiffe\n"))
+	for _, b := range sorted {
+		fmt.Fprintf(h, "%q %d\n", b.SpiffeId, b.AppId)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }

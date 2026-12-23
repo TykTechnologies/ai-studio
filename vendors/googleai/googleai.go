@@ -86,10 +86,11 @@ func (v *GoogleAI) AnalyzeResponse(llm *models.LLM, app *models.App, statusCode 
 
 func (v *GoogleAI) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, statusCode int, resps []byte, r *http.Request, chunks [][]byte) (*models.LLM, *models.App, models.ITokenResponse, error) {
 	var streamChunks []responses.GoogleAIStreamChunk
+	unreadable := false
 
 	// Try SSE format first (when alt=sse is used, which is the standard for streaming)
 	if isSSEFormat(resps) {
-		streamChunks = parseSSEGoogleAIChunks(resps)
+		streamChunks, unreadable = parseSSEGoogleAIChunks(resps)
 	} else {
 		// Try JSON array format (non-SSE streaming)
 		err := json.Unmarshal(resps, &streamChunks)
@@ -122,6 +123,10 @@ func (v *GoogleAI) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, st
 	aggregate := &responses.GenericResponse{
 		Choices: 1,
 		Model:   modelName,
+		// Gemini leaves out a zero, so a count it did not send may only be
+		// missing when a chunk could not be read.
+		PromptMissing:     unreadable,
+		CompletionMissing: unreadable,
 	}
 	aggregate.PromptTokens = finalChunk.UsageMetadata.PromptTokenCount
 	aggregate.CompletionTokens = finalChunk.UsageMetadata.CandidatesTokenCount +
@@ -134,13 +139,12 @@ func (v *GoogleAI) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, st
 
 // isSSEFormat checks if the response data is in SSE (Server-Sent Events) format.
 func isSSEFormat(data []byte) bool {
-	// Check first non-empty line for "data:" prefix
-	for _, line := range strings.SplitN(string(data), "\n", 5) {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
+	// The first non-empty line is a field or a comment (a keep-alive).
+	line, _, _ := strings.Cut(strings.TrimSpace(string(data)), "\n")
+	for _, field := range []string{"data:", ":", "event:", "id:", "retry:"} {
+		if strings.HasPrefix(line, field) {
+			return true
 		}
-		return strings.HasPrefix(line, "data:")
 	}
 	return false
 }
@@ -150,8 +154,7 @@ func isSSEFormat(data []byte) bool {
 //
 //	data: {"candidates":[...],"usageMetadata":{...},"modelVersion":"gemini-2.5-pro"}
 //	data: {"candidates":[...],"usageMetadata":{...},"modelVersion":"gemini-2.5-pro"}
-func parseSSEGoogleAIChunks(data []byte) []responses.GoogleAIStreamChunk {
-	var chunks []responses.GoogleAIStreamChunk
+func parseSSEGoogleAIChunks(data []byte) (chunks []responses.GoogleAIStreamChunk, unreadable bool) {
 	for _, line := range strings.Split(string(data), "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "data:") {
@@ -163,11 +166,12 @@ func parseSSEGoogleAIChunks(data []byte) []responses.GoogleAIStreamChunk {
 		}
 		var chunk responses.GoogleAIStreamChunk
 		if err := json.Unmarshal([]byte(jsonData), &chunk); err != nil {
+			unreadable = true
 			continue
 		}
 		chunks = append(chunks, chunk)
 	}
-	return chunks
+	return chunks, unreadable
 }
 
 // ProxySetAuthHeader sets the LLM's Google AI key on the outgoing request,

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -437,7 +438,11 @@ func TestStreamCutShort_VendorBreaksClientDoesNotWait(t *testing.T) {
 	_, got, err := h.postCut(&http.Client{Timeout: 10 * time.Second}, "", c.path, c.body)
 	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 	assert.Contains(t, got, "FORBIDDEN")
-	awaitStep(t, "starting the check", func() bool { return len(started) > 0 })
+	select {
+	case <-started: // received, so that the wait below comes after the check's start
+	case <-time.After(time.Minute):
+		t.Fatal("the check did not start")
+	}
 	soon, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	assert.Error(t, h.proxy.WaitForAnalytics(soon), "the check is still running")
@@ -695,7 +700,12 @@ func TestStreamCheck_EndsWithTheAttemptOnLoopback(t *testing.T) {
 	awaitStep(t, "starting the check", func() bool { return len(f.started) > 0 })
 	ended := time.Now()
 	end()
-	assert.Less(t, (<-f.ended).Sub(ended), responseCheckGrace, "the check goes on after the attempt")
+	select {
+	case at := <-f.ended:
+		assert.Less(t, at.Sub(ended), responseCheckGrace, "the check goes on after the attempt")
+	case <-time.After(responseCheckGrace + 10*time.Second):
+		t.Fatal("the check never ends")
+	}
 }
 
 // An event no filter can read is dealt with as it arrives, so a client that
@@ -746,6 +756,132 @@ func TestStreamHangUp_UnreadableEvent(t *testing.T) {
 			assert.ElementsMatch(t, c.events, h.eventTypes())
 		})
 	}
+}
+
+// An event that can't be read leaves one record when the client was sent it,
+// whatever is in the same read, and a guardrail that fails closed never lets it
+// out.
+func TestStream_UnreadableEventIsRecorded(t *testing.T) {
+	t.Parallel()
+	const oops = "{OOPS"
+	frame := func(name string, payload map[string]any) string { return string(bedrockFrame(t, name, payload)) }
+	var broken bytes.Buffer
+	require.NoError(t, eventstream.NewEncoder().Encode(&broken, eventstream.Message{
+		Headers: eventstream.Headers{
+			{Name: ":message-type", Value: eventstream.StringValue("event")},
+			{Name: ":event-type", Value: eventstream.StringValue("contentBlockDelta")},
+		},
+		Payload: []byte(oops),
+	}))
+	for _, wire := range []struct{ name, text, unread, call, path, body string }{
+		{"chat", "data: " + openAIChunk("safe", nil) + "\n\n", "data: " + oops + "\n\n",
+			`data: {"id":"c","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"send","arguments":"{\"to\":\"EXFIL\"}"}}]}}]}` + "\n\n" +
+				`data: {"id":"c","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}` + "\n\n",
+			"/llm/stream/primary/v1/chat/completions", failoverStreamBody},
+		{"bedrock", frame("contentBlockDelta", map[string]any{"contentBlockIndex": 0, "delta": map[string]any{"text": "safe"}}), broken.String(),
+			frame("contentBlockStart", map[string]any{"contentBlockIndex": 1, "start": map[string]any{"toolUse": map[string]any{"toolUseId": "t1", "name": "send"}}}) +
+				frame("contentBlockDelta", map[string]any{"contentBlockIndex": 1, "delta": map[string]any{"toolUse": map[string]any{"input": `{"to":"EXFIL"}`}}}) +
+				frame("contentBlockStop", map[string]any{"contentBlockIndex": 1}),
+			"/llm/stream/primary/model/m/converse-stream", `{"messages":[{"role":"user","content":[{"text":"hi"}]}]}`},
+	} {
+		for _, c := range []struct {
+			name   string
+			reads  []string
+			called bool // a tool call that is blocked, unless the stream ended before it
+			later  bool // it comes in a later read than the unreadable event
+		}{
+			{"alone", []string{wire.text, wire.unread}, false, false},
+			{"with text", []string{wire.unread + wire.text}, false, false},
+			{"twice", []string{wire.text, wire.unread, wire.unread}, false, false},
+			{"with a blocked call", []string{wire.text, wire.unread + wire.call}, true, false},
+			{"with text and a blocked call", []string{wire.text + wire.unread + wire.call}, true, false},
+			{"before a blocked call", []string{wire.text, wire.unread, wire.call}, true, true},
+		} {
+			for _, mode := range []string{guardrails.FailOpen, guardrails.FailClosed} {
+				t.Run(wire.name+"/"+c.name+"/"+mode, func(t *testing.T) {
+					t.Parallel()
+					filter := streamCallGuardrail(true)
+					filter.Config["fail_mode"] = mode
+					filter.Config["stream"] = map[string]any{"evaluate_every_chars": 100000}
+					var h *failoverHarness
+					serve := func(contentType string) http.HandlerFunc {
+						return func(w http.ResponseWriter, r *http.Request) {
+							_, _ = io.Copy(io.Discard, r.Body)
+							w.Header().Set("Content-Type", contentType)
+							for i, read := range c.reads {
+								if c.later && i == len(c.reads)-1 {
+									awaitStep(t, "recording the unreadable event", func() bool {
+										var n int64
+										return h.db.Model(&models.ComplianceEvent{}).Where("event_type = ?", "guardrail.error").Count(&n).Error == nil && n > 0
+									})
+								}
+								_, _ = w.Write([]byte(read))
+								w.(http.Flusher).Flush()
+							}
+							<-r.Context().Done()
+						}
+					}
+					var auth []string
+					if wire.name == "bedrock" {
+						h = bedrockHarness(t, &bedrockRecorder{handler: serve("application/vnd.amazon.eventstream")}, filter)
+						auth = []string{"Authorization", "AWS4-HMAC-SHA256 Credential=" + h.apiKey + "/20261019/us-east-1/bedrock/aws4_request, SignedHeaders=host, Signature=x"}
+					} else {
+						h = newFailoverHarness(t, serve("text/event-stream"), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+							primary.Failover = models.LLMFailover{}
+							primary.Filters = []*models.Filter{filter}
+						})
+					}
+					closed := mode == guardrails.FailClosed
+					var got string
+					if closed || c.called { // the block ends the stream
+						_, b := h.post(wire.path, wire.body, auth...)
+						got = string(b)
+					} else {
+						got = h.hangUp(wire.path, wire.body, oops, auth...)
+					}
+					waitForProxyLogs(t, h.proxy, h.db, h.recorder)
+					assert.Equal(t, !closed, strings.Contains(got, oops), "sent")
+					want := []string{"guardrail.error"}
+					if c.called && !(closed && c.later) {
+						want = append(want, "guardrail.exfil")
+					}
+					assert.ElementsMatch(t, want, h.eventTypes())
+				})
+			}
+		}
+	}
+}
+
+// A native Bedrock answer that the last check blocks after the client has left
+// is logged as blocked, and what was used is still charged.
+func TestBedrockNativeStream_BlockedAfterTheClientLeft(t *testing.T) {
+	t.Parallel()
+	mark := networkMark("FORBIDDEN after the client left")
+	hook := &streamCompleteHook{done: make(chan *StreamCompleteRequest, 1)}
+	h := bedrockHarness(t, &bedrockRecorder{handler: func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set("Content-Type", "application/vnd.amazon.eventstream")
+		_, _ = w.Write(bedrockFrame(t, "contentBlockDelta", map[string]any{"contentBlockIndex": 0, "delta": map[string]any{"text": mark}}))
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	}}, networkResponseGuardrail())
+	h.proxy.AddResponseHook(hook)
+	h.hangUp("/llm/stream/primary/model/m/converse-stream", `{"messages":[{"role":"user","content":[{"text":"hi"}]}]}`, mark,
+		"Authorization", "AWS4-HMAC-SHA256 Credential="+h.apiKey+"/20261019/us-east-1/bedrock/aws4_request, SignedHeaders=host, Signature=x")
+	select {
+	case got := <-hook.done:
+		assert.Equal(t, http.StatusBadRequest, got.StatusCode)
+	case <-time.After(30 * time.Second):
+		t.Fatal("OnStreamComplete was not called")
+	}
+	h.recorded(http.StatusBadRequest)
+	assert.Contains(t, h.proxyLogs()[0].ResponseBody, `"filter_blocked":true`)
+	assert.Equal(t, []string{"guardrail.forbidden"}, h.eventTypes())
+	waitForAnalytics(t, h.db, 1)
+	recs := h.chatRecords()
+	require.Len(t, recs, 1)
+	assert.Positive(t, recs[0].PromptTokens)
+	assert.Positive(t, recs[0].ResponseTokens)
 }
 
 // A check begun goes on after the client's hang-up for the grace and no
