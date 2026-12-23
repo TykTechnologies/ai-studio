@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	mgwdb "github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
@@ -33,6 +34,7 @@ func TestAgentApps_TheUsersLimitsThroughEveryClient(t *testing.T) {
 		fmt.Fprint(w, `{"ok":true}`)
 	}))
 	t.Cleanup(upstream.Close)
+	t.Cleanup(services.ForgetAgents) // process-wide
 	spec := base64.StdEncoding.EncodeToString([]byte(`{"openapi":"3.0.0","info":{"title":"T","version":"1"},"servers":[{"url":"` + upstream.URL + `"}],
 		"paths":{"/run":{"get":{"operationId":"run","responses":{"200":{"description":"ok"}}}}}}`))
 	created := timestamppb.New(time.Now().Add(-time.Hour))
