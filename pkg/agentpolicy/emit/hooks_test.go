@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit"
 )
@@ -19,10 +20,16 @@ func TestHooks(t *testing.T) {
 		return nil
 	}
 	res, err := registry(t, e).Compile(input(t, policy, emit.Range{}))
-	if assert.NoError(t, err) {
-		assert.Equal(t, emit.WarnNotWritten, res.Warnings[len(res.Warnings)-1].Code)
-		assert.Contains(t, res.Warnings[len(res.Warnings)-1].Message, "session_end")
+	require.NoError(t, err)
+	var hooks []emit.Warning
+	for _, w := range res.Warnings {
+		if w.Field == "hooks.commands" {
+			hooks = append(hooks, w)
+		}
 	}
+	require.Len(t, hooks, 1)
+	assert.Equal(t, emit.WarnNotWritten, hooks[0].Code)
+	assert.Contains(t, hooks[0].Message, "session_end")
 	group := func(hook map[string]any) any { return map[string]any{"hooks": []any{hook}} }
 	assert.Equal(t, map[string]any{"Stop": []any{
 		group(map[string]any{"type": "command", "command": "a"}), group(map[string]any{"type": "command", "command": "b", "timeout": 5}),

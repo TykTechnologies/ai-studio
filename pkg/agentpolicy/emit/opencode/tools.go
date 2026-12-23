@@ -2,6 +2,7 @@ package opencode
 
 import (
 	"fmt"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -89,11 +90,6 @@ func describe(m agentpolicy.MCPMatch) string {
 	return "The command " + strings.Join(m.Command, " ")
 }
 
-// wildcard matches a string in which * stands for any characters.
-func wildcard(p string) *regexp.Regexp {
-	return regexp.MustCompile("^" + strings.ReplaceAll(regexp.QuoteMeta(p), `\*`, ".*") + "$")
-}
-
 // permissions writes the rules. A locked denial is a tool.use policy, and a
 // locked question takes away every way to skip it, the user's saved
 // approvals included. The others are ordinary rules, which an agent's own
@@ -129,7 +125,7 @@ func (c *compiler) permissions() {
 				continue // a parsed policy has none
 			}
 			t, problem := translate(r, asPolicy)
-			if problem == "" && placeholder(t.resources) != "" {
+			if problem == "" && slices.ContainsFunc(t.resources, variable) {
 				problem = "OpenCode would replace a part of it with another value."
 			}
 			if problem == "" && t.wider != "" && l.effect == "allow" {
@@ -211,12 +207,19 @@ func translate(r permission.Rule, asPolicy bool) (translation, string) {
 		return t, ""
 	case permission.MCP:
 		action := mcpSeparator.ReplaceAllString(r.Server+"_"+r.Tool, "_")
-		if r.Server == "*" && slices.ContainsFunc(builtin, wildcard(action).MatchString) {
+		own := slices.IndexFunc(builtin, func(name string) bool {
+			match, _ := path.Match(action, name) // neither has a character that is special there, but for *
+			return match
+		})
+		if own >= 0 && r.Server == "*" {
 			return translation{}, "OpenCode cannot tell the tools of all servers from its own by this pattern. To block every server, set an empty list of allowed servers."
 		}
 		t := translation{action: action, resources: []string{"*"}}
 		if strings.Contains(r.Server+r.Tool, ".") {
 			t.wider = "OpenCode reads the dot as _, so the names with a _ there match too."
+		}
+		if own >= 0 {
+			t.wider = strings.TrimSpace(t.wider + " It also matches OpenCode's own " + builtin[own] + ".")
 		}
 		return t, ""
 	}
@@ -224,21 +227,21 @@ func translate(r permission.Rule, asPolicy bool) (translation, string) {
 	if r.Kind == permission.Write {
 		t.action = "edit"
 	}
-	path := r.Pattern
+	file := r.Pattern
 	starts := []string{""}
-	if strings.HasPrefix(path, "/") {
-		starts, path = []string{"/"}, path[1:]
-	} else if rest, home := strings.CutPrefix(path, "~/"); home {
-		starts, path = []string{"~/"}, rest
+	if strings.HasPrefix(file, "/") {
+		starts, file = []string{"/"}, file[1:]
+	} else if rest, home := strings.CutPrefix(file, "~/"); home {
+		starts, file = []string{"~/"}, rest
 		if asPolicy {
 			starts = []string{"", "*/"}
 			t.wider = "Here OpenCode does not know the user's home directory, so the rule holds in every folder."
 		}
-	} else if path == "~" && asPolicy {
+	} else if file == "~" && asPolicy {
 		return translation{}, "OpenCode does not know the user's home directory here."
 	}
 	var ok, wider bool
-	if t.resources, wider, ok = paths(starts, path); !ok {
+	if t.resources, wider, ok = paths(starts, file); !ok {
 		return translation{}, "The path has more than three ** in it."
 	}
 	if t.wider != "" && slices.Contains(t.resources, "*") {

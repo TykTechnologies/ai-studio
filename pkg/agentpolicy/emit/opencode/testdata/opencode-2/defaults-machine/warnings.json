@@ -1,5 +1,9 @@
 [
   {
+    "code": "requires",
+    "message": "The user cannot change the MCP list, but OpenCode plugins stay allowed, and a plugin can add tools that are not in the list. To block plugins, lock the MCP section."
+  },
+  {
     "code": "unsupported",
     "field": "client_version.min",
     "message": "The agent has no such setting. OpenCode has no limit on its version."
@@ -42,7 +46,7 @@
   {
     "code": "partial",
     "field": "models.allow",
-    "message": "The policy does not say which wire format a model needs. Models whose name starts with claude are offered in the Anthropic format, the others in an OpenAI one."
+    "message": "The policy does not say which wire format a model needs, so this is a guess by its name: names that start with claude use the Anthropic format, all others the OpenAI Responses format."
   },
   {
     "code": "unsupported",

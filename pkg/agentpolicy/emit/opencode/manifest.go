@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/url"
+	"path"
+	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit"
 )
@@ -20,13 +22,16 @@ func Manifest(in emit.Input, settingsURL string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	// OpenCode sends the token there.
+	// OpenCode sends the token there, so it must be a route of Studio.
+	// TokenCommand has checked Studio's URL. An escaped character is refused
+	// because OpenCode's variables have some.
 	u, err := url.Parse(settingsURL)
-	if err != nil || u.User != nil || u.Host == "" || u.Scheme != "https" && !(u.Scheme == "http" && emit.Loopback(u.Hostname())) {
-		return nil, errors.New("the URL of the served settings must use https and have no credentials")
+	if err != nil || !strings.HasPrefix(settingsURL, strings.TrimSuffix(in.StudioURL, "/")+"/") ||
+		path.Clean(u.Path) != u.Path || u.EscapedPath() != u.Path {
+		return nil, errors.New("the URL of the served settings must be below Studio's base URL, with no empty, . or .. segment and no escaped character")
 	}
-	if placeholder(settingsURL) != "" {
-		return nil, errors.New("the URL of the served settings must not have one of OpenCode's variables")
+	if u.RawQuery != "" || u.ForceQuery || strings.Contains(settingsURL, "#") {
+		return nil, errors.New("the URL of the served settings must have no query or fragment")
 	}
 	return json.Marshal(settings{
 		"auth": settings{"command": []string(helper), "env": manifestEnv},

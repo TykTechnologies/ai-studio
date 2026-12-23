@@ -8,8 +8,12 @@
 package opencode
 
 import (
+	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
@@ -51,6 +55,8 @@ const (
 // provider is the gateway in one wire format.
 type provider struct {
 	id, format, pkg, name string
+	// label is the format in a warning.
+	label string
 	// path is what the client leaves out of the base URL, compared with the
 	// vendor's own client.
 	path string
@@ -61,9 +67,9 @@ func (p provider) field() emit.Field { return emit.Field("gateway.base_urls." + 
 // providers are in the order of preference for a model that could be used
 // with more than one.
 var providers = []provider{
-	{id: "tyk", format: "openai_responses", pkg: "@opencode/ai/providers/openai-compatible/responses", name: providerName},
-	{id: "tyk-chat", format: "openai", pkg: "@opencode/ai/providers/openai-compatible", name: providerName + " (Chat Completions)"},
-	{id: "tyk-anthropic", format: "anthropic", pkg: "@opencode/ai/providers/anthropic-compatible", name: providerName + " (Anthropic)", path: "/v1"},
+	{id: "tyk", format: "openai_responses", pkg: "@opencode/ai/providers/openai-compatible/responses", name: providerName, label: "the OpenAI Responses format"},
+	{id: "tyk-chat", format: "openai", pkg: "@opencode/ai/providers/openai-compatible", name: providerName + " (Chat Completions)", label: "the Chat Completions format"},
+	{id: "tyk-anthropic", format: "anthropic", pkg: "@opencode/ai/providers/anthropic-compatible", name: providerName + " (Anthropic)", label: "the Anthropic format", path: "/v1"},
 }
 
 // Emitter covers OpenCode 2 from 2.6.0, the first version with identities.
@@ -81,7 +87,9 @@ func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
 	}
 	// machine is a field of the provider, which is on the machine.
 	machine := func(note string) emit.Capability {
-		return emit.Capability{Support: emit.DefaultOnly, MachineOnly: d == emit.Served, Note: note}
+		c := d.OnMachine(emit.DefaultOnly)
+		c.Note = note
+		return c
 	}
 	// policy is one that OpenCode's policies enforce.
 	policy := func(s emit.Support) emit.Capability {
@@ -163,6 +171,8 @@ func (c *compiler) plugins() {
 	case c.in.Delivery == emit.Machine && c.guarded:
 		c.machine.rule("plugin.use", "*", "deny")
 		c.out.Warn(emit.WarnRequires, "", "Locked MCP servers or permissions block every OpenCode plugin, also those the user installed.")
+	case c.listed:
+		c.out.Warn(emit.WarnRequires, "", "The user cannot change the MCP list, but OpenCode plugins stay allowed, and a plugin can add tools that are not in the list. To block plugins, lock the MCP section.")
 	case len(c.policy.Locked()) > 0:
 		c.out.Warn(emit.WarnRequires, "", "These settings do not block OpenCode plugins. Only locked MCP servers or permissions in the machine file do.")
 	}
@@ -172,7 +182,11 @@ func (c *compiler) add(name string, s settings) error {
 	if len(s) == 0 {
 		return nil
 	}
-	if text := placeholder(s); text != "" {
+	text, err := placeholder(s)
+	if err != nil {
+		return err
+	}
+	if text != "" {
 		return fmt.Errorf("OpenCode would replace a part of %q with another value", text)
 	}
 	s["$schema"] = schemaURL
@@ -181,36 +195,47 @@ func (c *compiler) add(name string, s settings) error {
 }
 
 // placeholder returns a string in v that has one of OpenCode's variables, or
-// "". It would replace them with an environment variable, a file's content
-// or a token.
-func placeholder(v any) string {
-	switch v := v.(type) {
+// "". v is walked as JSON, so no type of list or object is missed.
+func placeholder(v any) (string, error) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return "", err
+	}
+	var node any
+	if err := json.Unmarshal(raw, &node); err != nil {
+		return "", err
+	}
+	return find(node, variable), nil
+}
+
+// find returns a string in decoded JSON, keys included, for which match is
+// true, or "".
+func find(node any, match func(string) bool) string {
+	switch node := node.(type) {
 	case string:
-		for _, name := range []string{"{env:", "{file:", "{identity:"} {
-			if strings.Contains(v, name) {
-				return v
+		if match(node) {
+			return node
+		}
+	case map[string]any:
+		for _, key := range slices.Sorted(maps.Keys(node)) {
+			if text := cmp.Or(find(key, match), find(node[key], match)); text != "" {
+				return text
 			}
 		}
-	case settings:
-		for key, e := range v {
-			if p := placeholder(key) + placeholder(e); p != "" {
-				return p
-			}
-		}
-	case []settings:
-		for _, e := range v {
-			if p := placeholder(e); p != "" {
-				return p
-			}
-		}
-	case []string:
-		for _, e := range v {
-			if p := placeholder(e); p != "" {
-				return p
+	case []any:
+		for _, e := range node {
+			if text := find(e, match); text != "" {
+				return text
 			}
 		}
 	}
 	return ""
+}
+
+// variable reports whether s has one of OpenCode's variables. It would
+// replace them with an environment variable, a file's content or a token.
+func variable(s string) bool {
+	return strings.Contains(s, "{env:") || strings.Contains(s, "{file:") || strings.Contains(s, "{identity:")
 }
 
 // settings is an object under construction.
@@ -237,12 +262,16 @@ type compiler struct {
 	// guarded: the policy locks MCP servers or permissions, which blocks
 	// plugins.
 	guarded bool
+	// listed: OpenCode takes an MCP list as locked. If the policy does not
+	// lock it, plugins stay, with a warning.
+	listed bool
 }
 
-// wrote is Wrote, and notes what blocks plugins.
+// wrote is Wrote, and notes what matters for plugins.
 func (c *compiler) wrote(f emit.Field, want agentpolicy.Enforcement) {
-	if c.Wrote(f, want) && want == agentpolicy.Lock {
-		c.guarded = true
+	if c.Wrote(f, want) {
+		c.listed = true
+		c.guarded = c.guarded || want == agentpolicy.Lock
 	}
 }
 
@@ -424,7 +453,18 @@ func (c *compiler) models(used []provider) {
 			c.machine.object("providers").object(p.id)["discovery"] = settings{"format": "openai"}
 			c.out.Warn(emit.WarnRequires, p.field(), "The policy lists no models, so OpenCode asks the gateway for them at "+strings.TrimRight(c.policy.Gateway.BaseURLs[p.format], "/")+p.path+"/models. If the gateway has no list there, name the models in the policy.")
 		}
-	} else if len(used) > 1 {
-		c.out.Partial(allowField, "The policy does not say which wire format a model needs. Models whose name starts with claude are offered in the Anthropic format, the others in an OpenAI one.")
+	}
+	if len(used) > 1 {
+		guess := "The policy does not say which wire format a model needs, so this is a guess by its name: "
+		if used[len(used)-1].format == "anthropic" {
+			guess += "names that start with claude use " + used[len(used)-1].label + ", all others " + used[0].label + "."
+		} else {
+			guess += "every model uses " + used[0].label + "."
+		}
+		if allow != nil {
+			c.out.Partial(allowField, guess)
+		} else if standard != "" {
+			c.out.Partial(defaultField, guess)
+		}
 	}
 }

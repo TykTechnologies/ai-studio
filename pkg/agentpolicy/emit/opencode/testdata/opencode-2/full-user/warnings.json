@@ -32,7 +32,7 @@
   {
     "code": "partial",
     "field": "models.allow",
-    "message": "The policy does not say which wire format a model needs. Models whose name starts with claude are offered in the Anthropic format, the others in an OpenAI one."
+    "message": "The policy does not say which wire format a model needs, so this is a guess by its name: names that start with claude use the Anthropic format, all others the OpenAI Responses format."
   },
   {
     "code": "unsupported",

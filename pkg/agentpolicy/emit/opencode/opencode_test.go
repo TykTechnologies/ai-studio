@@ -46,7 +46,7 @@ func compile(t *testing.T, d emit.Delivery, sections string, change ...func(*emi
 	p, err := agentpolicy.Parse([]byte(`{"schema_version":1` + sections + `}`))
 	require.NoError(t, err)
 	in := input(d)
-	in.Policy, in.Project = p, "ACME"
+	in.Policy = p
 	for _, f := range change {
 		f(&in)
 	}
@@ -70,7 +70,7 @@ func compile(t *testing.T, d emit.Delivery, sections string, change ...func(*emi
 
 func input(d emit.Delivery) emit.Input {
 	return emit.Input{
-		AgentType: AgentType, Delivery: d, Versions: Emitter{}.Versions(),
+		AgentType: AgentType, Delivery: d, Versions: Emitter{}.Versions(), Project: "ACME",
 		AgentSlug: models.AgentTypeSlug(AgentType), StudioURL: "https://studio.example.com", SignInURL: signIn,
 	}
 }
@@ -154,10 +154,8 @@ func TestSignInURL(t *testing.T) {
 	}
 }
 
-// A lock on the gateway blocks other providers. It never passes for a lock
-// on the gateway's address or credential.
 // models needs a provider for every wire format that a policy can have.
-func TestProviders(t *testing.T) {
+func TestEveryFormatHasAProvider(t *testing.T) {
 	var formats, want []string
 	for _, p := range providers {
 		formats = append(formats, string(p.field()))
@@ -171,6 +169,8 @@ func TestProviders(t *testing.T) {
 	assert.ElementsMatch(t, want, formats)
 }
 
+// A lock on the gateway blocks other providers. It never passes for a lock
+// on the gateway's address or credential.
 func TestGatewayIsNotLockable(t *testing.T) {
 	const field = "gateway.base_urls.openai_responses"
 	const section = `"credential":{"enforcement":"lock","mode":"helper"},"headers":{"enforcement":"lock","project":true},"models":{"allow":["m"]}`
@@ -189,7 +189,7 @@ func TestGatewayIsNotLockable(t *testing.T) {
 	}
 }
 
-func TestEveryFormatHasAProvider(t *testing.T) {
+func TestProviders(t *testing.T) {
 	const all = `"gateway":{"enforcement":"lock","base_urls":{"anthropic":"https://gw/a/","openai":"https://gw/o/v1","openai_responses":"https://gw/r/v1/"}}`
 	r := mustCompile(t, emit.Machine, all+`,"credential":{"mode":"helper"},"models":{"allow":["claude-x","gpt-x"],"default":"claude-x"}`)
 	assert.Equal(t, object{"baseURL": "https://gw/a/v1"}, r.provider("tyk-anthropic")["settings"])
@@ -202,6 +202,28 @@ func TestEveryFormatHasAProvider(t *testing.T) {
 	assert.Contains(t, r.warnings["models.allow"], emit.WarnPartial)
 	for _, p := range providers {
 		assert.NotContains(t, r.provider(p.id), "discovery")
+	}
+
+	// What is said about the choice of a format is what is done.
+	const responses, chat, anthropic = `"openai_responses":"https://gw/r"`, `"openai":"https://gw/o"`, `"anthropic":"https://gw/a"`
+	for _, c := range []struct{ urls, claude, other, message string }{
+		{responses + "," + chat + "," + anthropic, "tyk-anthropic", "tyk", "claude use the Anthropic format, all others the OpenAI Responses format."},
+		{chat + "," + anthropic, "tyk-anthropic", "tyk-chat", "claude use the Anthropic format, all others the Chat Completions format."},
+		{responses + "," + chat, "tyk", "tyk", "every model uses the OpenAI Responses format."},
+		{anthropic, "tyk-anthropic", "tyk-anthropic", ""},
+	} {
+		for model, id := range map[string]string{"claude-x": c.claude, "gpt-x": c.other} {
+			for field, body := range map[emit.Field]string{"models.default": `"default":"` + model + `"`, "models.allow": `"allow":["` + model + `"],"default":"` + model + `"`} {
+				r := mustCompile(t, emit.Machine, `"gateway":{"base_urls":{`+c.urls+`}},"models":{`+body+`}`)
+				assert.Equal(t, id+"/"+model, r.files[SettingsFile]["model"], c.urls)
+				assert.Contains(t, r.provider(id)["models"], model, c.urls)
+				assert.Equal(t, c.message != "", strings.Contains(r.messages, "which wire format"), "%s %s", c.urls, body)
+				if c.message != "" {
+					assert.Contains(t, r.messages, c.message)
+					assert.Contains(t, r.warnings[field], emit.WarnPartial, c.urls)
+				}
+			}
+		}
 	}
 
 	// Without a list the gateway is asked, and the default is offered anyway.
@@ -239,6 +261,21 @@ func TestPlaceholders(t *testing.T) {
 			assert.ErrorContains(t, err, "would replace", "%s %s", d, sections)
 		}
 	}
+
+	// Whatever type a list or an object has.
+	for _, v := range []any{
+		"{env:A}", []string{"a", "{env:A}"}, []any{"{env:A}"}, map[string]any{"a": []any{"{env:A}"}}, map[string]string{"{env:A}": "b"},
+		settings{"a": []settings{{"b": map[string][]string{"c": {"{env:A}"}}}}}, struct{ A string }{"{env:A}"},
+	} {
+		text, err := placeholder(v)
+		assert.NoError(t, err)
+		assert.Equal(t, "{env:A}", text, "%#v", v)
+	}
+	text, err := placeholder(settings{"a": []any{"{x}", 1, nil}})
+	assert.NoError(t, err)
+	assert.Empty(t, text)
+	_, err = placeholder(settings{"a": func() {}})
+	assert.Error(t, err, "a type that cannot be checked")
 
 	// A permission rule is left out, and the rest stays.
 	for _, enforcement := range []string{"default", "lock"} {
@@ -280,9 +317,20 @@ func TestManifest(t *testing.T) {
 		"auth": {"command": ["tyk-ai","token","--agent","opencode","--studio","https://studio.example.com"], "env": "TYK_AI_TOKEN"},
 		"remote_config": {"url": "`+settingsURL+`", "headers": {"Authorization": "Bearer {env:TYK_AI_TOKEN}"}}
 	}`, string(got))
-	_, err = Manifest(input(emit.Served), "http://localhost:8080/x")
-	assert.NoError(t, err)
-	for _, bad := range []string{"", "/settings", "http://studio.example.com/x", "https://u:p@studio.example.com/x", "https://studio.example.com/{env:HOME}"} {
+	for studio, url := range map[string]string{"http://localhost:8080": "http://localhost:8080/x", "https://example.com/studio/": "https://example.com/studio/x"} {
+		in := input(emit.Served)
+		in.StudioURL = studio
+		_, err = Manifest(in, url)
+		assert.NoError(t, err, url)
+		_, err = Manifest(in, settingsURL)
+		assert.Error(t, err, "not on %s", studio)
+	}
+	for _, bad := range []string{
+		"", "/settings", "http://studio.example.com/x", "https://u:p@studio.example.com/x", "https://studio.example.com",
+		"https://studio.example.com.evil.example/x", "https://studio.example.com@evil.example/x", "https://studio.example.com/../x",
+		settingsURL + "?t=1", settingsURL + "?", settingsURL + "#a", settingsURL + "#",
+		"https://studio.example.com/{env:HOME}", "https://studio.example.com/%7Benv:HOME%7D",
+	} {
 		_, err = Manifest(input(emit.Served), bad)
 		assert.Error(t, err, bad)
 	}
@@ -329,7 +377,7 @@ func TestMCP(t *testing.T) {
 	assert.Empty(t, r.files)
 	assert.Equal(t, []emit.WarningCode{emit.WarnNotWritten}, r.warnings["mcp"])
 	r = mustCompile(t, emit.Machine, `"mcp":{"allow":[]}`)
-	assert.Equal(t, map[emit.Field][]emit.WarningCode{"mcp.allow": {emit.WarnAlwaysLocked}}, r.warnings)
+	assert.Equal(t, map[emit.Field][]emit.WarningCode{"": {emit.WarnRequires}, "mcp.allow": {emit.WarnAlwaysLocked}}, r.warnings, "the plugins")
 }
 
 func TestPermissions(t *testing.T) {
@@ -366,13 +414,24 @@ func TestPermissions(t *testing.T) {
 	assert.Equal(t, []string{"deny read src/*.go", "deny shell ls ?"}, r.rules(SettingsFile, "permissions"))
 	assert.Equal(t, []emit.WarningCode{emit.WarnNotWritten, emit.WarnNotWritten, emit.WarnNotWritten}, r.warnings["permissions.allow"])
 	assert.Contains(t, r.messages, "read:src/*.go applies to more than it says.")
+
+	// The names of a server and its tool can make up one of OpenCode's own.
+	const own = `["mcp:external/directory","mcp:external/*","mcp:generate/image","mcp:opencode/*","mcp:open.code/x"]`
+	r = mustCompile(t, emit.Machine, `"permissions":{"allow":`+own+`}`)
+	assert.Empty(t, r.files, "an allow rule never allows OpenCode's own tool")
+	assert.Contains(t, r.messages, "mcp:external/directory is left out: in OpenCode it would allow more. It also matches OpenCode's own external_directory.")
+	r = mustCompile(t, emit.Machine, `"permissions":{"deny":`+own+`}`)
+	assert.Contains(t, r.rules(SettingsFile, "permissions"), "deny external_* *")
+	assert.Contains(t, r.messages, "mcp:external/* applies to more than it says. It also matches OpenCode's own external_directory.")
 }
 
 // A lock on MCP servers or permissions in the machine's file blocks plugins.
-// Where nothing is locked, they stay.
+// Otherwise they stay, with a warning if something is locked, or if OpenCode
+// takes it so.
 func TestPlugins(t *testing.T) {
 	const deny = "deny plugin.use *"
 	const blocked, open = "block every OpenCode plugin", "do not block OpenCode plugins"
+	const listed = "a plugin can add tools that are not in the list"
 	for _, c := range []struct {
 		delivery emit.Delivery
 		sections string
@@ -385,7 +444,13 @@ func TestPlugins(t *testing.T) {
 		{emit.Machine, gw, open},
 		{emit.Served, `"mcp":{"enforcement":"lock","allow":[]}`, open},
 		{emit.User, `"mcp":{"enforcement":"lock","allow":[]}`, open},
-		{emit.Machine, `"mcp":{"allow":[]},"permissions":{"deny":["shell:rm *"]}`, ""},
+		{emit.Machine, `"mcp":{"allow":[]},"permissions":{"deny":["shell:rm *"]}`, listed},
+		{emit.Machine, `"mcp":{"deny":[{"name":"a"}]}`, listed},
+		{emit.Machine, `"mcp":{"allow":[]},"permissions":{"enforcement":"lock","deny":["shell:rm *"]}`, blocked},
+		{emit.Machine, `"mcp":{"deny":[{"command":["x"]}]}`, ""}, // no list is written
+		{emit.Served, `"mcp":{"allow":[]}`, ""},
+		{emit.User, `"mcp":{"allow":[]}`, ""},
+		{emit.Machine, `"permissions":{"deny":["shell:rm *"]}`, ""},
 	} {
 		r := mustCompile(t, c.delivery, c.sections)
 		rules := append(r.rules(SettingsFile, "policies"), r.rules(ServedSettingsFile, "policies")...)
@@ -394,7 +459,7 @@ func TestPlugins(t *testing.T) {
 		} else {
 			assert.NotContains(t, rules, deny, c.sections)
 		}
-		for _, m := range []string{blocked, open} {
+		for _, m := range []string{blocked, open, listed} {
 			assert.Equal(t, m == c.message, strings.Contains(r.messages, m), "%s %s: %s", c.delivery, c.sections, m)
 		}
 	}
@@ -434,6 +499,12 @@ func TestTranslate(t *testing.T) {
 		{"mcp:jira/get.x", false, []string{"*"}, true},
 		{"mcp:*/*", true, nil, false},
 		{"mcp:*/directory", true, nil, false},
+		// OpenCode's own tools
+		{"mcp:external/directory", true, []string{"*"}, true},
+		{"mcp:external/*", false, []string{"*"}, true},
+		{"mcp:external/files", false, []string{"*"}, false},
+		{"mcp:generate/image", false, []string{"*"}, true},
+		{"mcp:opencode/*", true, []string{"*"}, true},
 	} {
 		r, err := permission.Parse(c.rule)
 		require.NoError(t, err)
