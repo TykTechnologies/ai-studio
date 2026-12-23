@@ -30,6 +30,7 @@ type pendingAgentsSpy struct {
 	*agentProjectsSpy
 	f          *myAgentsFixture
 	added      []uint // actor ids
+	approved   []uint // App ids
 	rejected   []uint // App ids
 	pendingErr error  // PendingAgentApp fails with it
 	updated    []string
@@ -84,15 +85,31 @@ func (s *pendingAgentsSpy) PendingAgentApp(_ context.Context, appID uint) (bool,
 	return n > 0, err
 }
 
-func (s *pendingAgentsSpy) ApprovePendingAgentMember(context.Context, uint) error {
-	return fmt.Errorf("not in this test")
+// ApprovePendingAgentMember makes the member active and approves its
+// bindings, as the Enterprise service does.
+func (s *pendingAgentsSpy) ApprovePendingAgentMember(_ context.Context, appID uint) error {
+	s.approved = append(s.approved, appID)
+	db := s.f.a.service.DB
+	var app models.App
+	if err := db.First(&app, appID).Error; err != nil {
+		return err
+	}
+	return errors.Join(
+		db.Model(&models.ProjectMember{}).Where("app_id = ?", appID).Update("status", models.ProjectMemberActive).Error,
+		db.Model(&models.AppTokenBinding{}).Where("app_id = ?", appID).Update("approval_status", models.TokenBindingApproved).Error,
+		db.Model(&models.App{}).Where("id = ?", appID).UpdateColumn("agent_status", models.AgentStatusActive).Error,
+		db.Model(&models.Credential{}).Where("id = ?", app.CredentialID).
+			Updates(map[string]interface{}{"active": true, "suspended_reason": ""}).Error)
 }
 
 func (s *pendingAgentsSpy) RejectPendingAgentMember(ctx context.Context, appID uint) error {
 	s.noteContext(ctx)
 	s.rejected = append(s.rejected, appID)
-	return s.f.a.service.DB.Model(&models.ProjectMember{}).Where("app_id = ?", appID).
-		Update("status", models.ProjectMemberRemoved).Error
+	db := s.f.a.service.DB
+	return errors.Join(
+		db.Model(&models.ProjectMember{}).Where("app_id = ?", appID).Update("status", models.ProjectMemberRemoved).Error,
+		db.Model(&models.AppTokenBinding{}).Where("app_id = ?", appID).Update("approval_status", models.TokenBindingRejected).Error,
+		db.Model(&models.App{}).Where("id = ?", appID).UpdateColumn("agent_status", models.AgentStatusRevoked).Error)
 }
 
 func (s *pendingAgentsSpy) ListAgentMembers(context.Context, *models.User, uint) ([]projects.AgentMember, error) {
@@ -317,30 +334,6 @@ func TestRegisterMyAgent_Refusals(t *testing.T) {
 	f := newMyAgentsFixture(t)
 	before := f.appCount(t)
 
-	t.Run("not available yet: a SPIFFE ID", func(t *testing.T) {
-		for _, pid := range []*uint{nil, &f.apollo.ID} {
-			f.setRoles(t, f.alice, map[uint]string{f.apollo.ID: authz.ProjectLead})
-			body := map[string]interface{}{"name": "w", "identity": map[string]interface{}{"kind": "spiffe", "spiffe_id": "spiffe://example.org/w"}}
-			if pid != nil {
-				body["project_id"] = *pid
-			}
-			code, _, raw := f.register(t, f.alice, body)
-			assert.Equal(t, http.StatusBadRequest, code, raw)
-			assert.Contains(t, raw, "not available yet")
-			assert.Contains(t, raw, "SPIFFE")
-		}
-		f.setRoles(t, f.alice, nil)
-	})
-
-	t.Run("not available yet: a key for a project's agent", func(t *testing.T) {
-		f.setRoles(t, f.alice, map[uint]string{f.apollo.ID: authz.ProjectLead})
-		body := keyAgent("k")
-		body["project_id"] = f.apollo.ID
-		code, _, raw := f.register(t, f.alice, body)
-		assert.Equal(t, http.StatusBadRequest, code, raw)
-		assert.Contains(t, raw, "not available yet")
-	})
-
 	t.Run("a project the caller does not lead", func(t *testing.T) {
 		for name, roles := range map[string]map[uint]string{
 			"no role":                nil,
@@ -361,23 +354,31 @@ func TestRegisterMyAgent_Refusals(t *testing.T) {
 
 	t.Run("invalid fields", func(t *testing.T) {
 		for name, body := range map[string]map[string]interface{}{
-			"no name":        {"identity": map[string]interface{}{"kind": "key"}},
-			"unknown kind":   {"name": "n", "identity": map[string]interface{}{"kind": "password"}},
-			"no identity":    {"name": "n"},
-			"bad assurance":  {"name": "n", "min_assurance": "great", "identity": map[string]interface{}{"kind": "key"}},
-			"idp, no client": {"name": "n", "identity": map[string]interface{}{"kind": "idp_client", "issuer_id": 1, "tenant_id": "t"}},
+			"no name":         {"identity": map[string]interface{}{"kind": "key"}},
+			"unknown kind":    {"name": "n", "identity": map[string]interface{}{"kind": "password"}},
+			"no identity":     {"name": "n"},
+			"bad assurance":   {"name": "n", "min_assurance": "great", "identity": map[string]interface{}{"kind": "key"}},
+			"idp, no client":  {"name": "n", "identity": map[string]interface{}{"kind": "idp_client", "issuer_id": 1, "tenant_id": "t"}},
+			"no SPIFFE ID":    {"name": "n", "identity": map[string]interface{}{"kind": "spiffe"}},
+			"not a SPIFFE ID": {"name": "n", "identity": map[string]interface{}{"kind": "spiffe", "spiffe_id": "https://example.org/w"}},
 		} {
 			code, _, raw := f.register(t, f.alice, body)
 			assert.Equal(t, http.StatusBadRequest, code, "%s: %s", name, raw)
 		}
 	})
 
-	t.Run("Community Edition: no identity provider clients", func(t *testing.T) {
+	t.Run("Community Edition: no identity provider clients or SPIFFE IDs", func(t *testing.T) {
 		if services.EnterpriseBindingsAvailable() {
 			t.Skip("Enterprise build")
 		}
 		code, _, raw := f.register(t, f.alice, idpAgent("x", 1, "c", nil))
 		assert.Equal(t, http.StatusPaymentRequired, code, raw)
+		f.setRoles(t, f.alice, map[uint]string{f.apollo.ID: authz.ProjectLead})
+		for _, pid := range []*uint{nil, &f.apollo.ID} {
+			code, _, raw = f.register(t, f.alice, spiffeAgent("x", "spiffe://example.org/x", pid))
+			assert.Equal(t, http.StatusPaymentRequired, code, raw)
+		}
+		f.setRoles(t, f.alice, nil)
 		w := apitest.PerformAuthRequest(f.a.router, "GET", "/common/agent-identity-issuers", nil, f.alice.APIKey)
 		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 		assert.JSONEq(t, `{"data":[]}`, w.Body.String())

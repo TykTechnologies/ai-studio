@@ -45,7 +45,7 @@ type PortalAgentRegisteredBody struct {
 }
 
 // @Summary Register an agent
-// @Description Registers an agent the caller owns (no project_id) or, in Enterprise, an agent member of a project the caller leads (project_id; a Project Lead in force, else 403). Its identity is a generated key (identity.kind key: the key is in this response once and never returned again) or, in Enterprise, an identity provider client (idp_client: issuer_id, tenant_id, client_id; 409 when the client is bound to any App). min_assurance needs Enterprise token authentication (402), and is 409, listing them in edges, while a connected Microgateway cannot enforce it. The agent serves nothing until an administrator approves it: a key agent's key is switched on, an identity provider client is approved in the token approvals. Not available yet (400): a SPIFFE ID, and a key for a project's agent. A standalone agent has no LLMs, tools or datasources until an administrator grants them; a project's agent has the project's.
+// @Description Registers an agent the caller owns (no project_id) or, in Enterprise, an agent member of a project the caller leads (project_id; a Project Lead in force, else 403). Its identity is a generated key (identity.kind key: the key is in this response once and never returned again) or, in Enterprise, an identity provider client (idp_client: issuer_id, tenant_id, client_id) or a workload's SPIFFE ID (spiffe: spiffe_id); 409 when the client or SPIFFE ID is bound to any App. min_assurance needs Enterprise token authentication (402), and is 409, listing them in edges, while a connected Microgateway cannot enforce it. The agent serves nothing until an administrator approves it: the key of a standalone agent registered with one is switched on, every other agent is approved in the token approvals. A standalone agent has no LLMs, tools or datasources until an administrator grants them; a project's agent has the project's.
 // @Tags portal
 // @Accept json
 // @Produce json
@@ -125,11 +125,11 @@ func (a *API) portalAgentIssuer() services.IssuerLookup {
 // writePortalAgentError answers a registration or status change failure.
 func writePortalAgentError(c *gin.Context, err error) {
 	switch {
-	case errors.Is(err, services.ErrPortalAgentNotAvailable), errors.Is(err, services.ErrPortalAgentInvalid):
+	case errors.Is(err, services.ErrPortalAgentInvalid):
 		simpleError(c, http.StatusBadRequest, "Bad Request", err.Error())
 	case errors.Is(err, models.ErrBindingTaken):
 		// Which App holds it is not said.
-		simpleError(c, http.StatusConflict, "Conflict", "this identity provider client is already bound to an App")
+		simpleError(c, http.StatusConflict, "Conflict", "this identity is already bound to an App")
 	case writeAgentError(c, err):
 	case writeProjectErrorIfKnown(c, err):
 	default:

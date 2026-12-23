@@ -849,6 +849,7 @@ func serializeApp(app *models.App) AppResponse {
 	resp.Attributes.OwnerType = app.OwnerType
 	resp.Attributes.AgentType = app.AgentType
 	resp.Attributes.AgentStatus = app.AgentStatus
+	resp.Attributes.AwaitingPortalApproval = services.IsPortalAgentRegistered(app)
 	resp.Attributes.MinAssurance = app.MinAssurance
 	resp.Attributes.MayAssertSubject = app.MayAssertSubject
 	resp.Attributes.AssertSubjectPattern = app.AssertSubjectPattern
@@ -1127,7 +1128,7 @@ func (a *API) resetAppBudget(c *gin.Context) {
 // @Param page_size query int false "Page size"
 // @Param search query string false "Search term (searches name, description, and user)"
 // @Param external_id query string false "Only the object with this caller-defined external_id (declarative management)"
-// @Param token_approval query string false "pending: only Apps whose token client awaits approval (TAS-51)"
+// @Param token_approval query string false "pending: only Apps an approver decides about: a token client or a SPIFFE ID awaiting approval, or an agent registered into a project with a generated key"
 // @Param kind query string false "app, project_member or agent: only Apps of this kind"
 // @Param agent_status query string false "active, suspended or revoked: only agent Apps in this status"
 // @Param agent_type query string false "Only agent Apps of this agent type"
@@ -1174,10 +1175,7 @@ func (a *API) listApps(c *gin.Context) {
 	switch c.Query("token_approval") {
 	case "":
 	case models.TokenBindingPending:
-		scopes = append(scopes, func(db *gorm.DB) *gorm.DB {
-			return db.Where("apps.id IN (?)", a.service.DB.Model(&models.AppTokenBinding{}).
-				Select("app_id").Where("kind = ? AND approval_status = ?", models.AppBindingTokenClient, models.TokenBindingPending))
-		})
+		scopes = append(scopes, models.AppsInTokenApprovals(a.service.DB))
 	default:
 		jsonError(c, http.StatusBadRequest, "Bad Request", "token_approval must be pending")
 		return

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -24,6 +25,10 @@ import (
 // service (projects.PendingAgentMembers). A rejected one keeps its App,
 // revoked, and its binding, rejected, so the client is refused and never
 // provisioned again.
+//
+// An agent registered in the portal with a SPIFFE ID, or in a project with a
+// generated key, has no token client: PortalAgentRegisteredFlag marks it,
+// and it is approved and rejected the same way (znqr.275).
 
 // TokenClientPendingApprovalFlag is the governance flag an auto-provisioned
 // App carries while it awaits an approver.
@@ -40,14 +45,42 @@ const tokenClientFlagSetter = "token-auth"
 // ErrTokenBindingNotPending: the App has no binding awaiting approval.
 var ErrTokenBindingNotPending = errors.New("the App is not awaiting approval")
 
-// setTokenBindingStatus moves an App's token_client binding from one
-// approval status to another; false when it was not in from (or there is
-// none). The App's other bindings are left alone.
-func (s *Service) setTokenBindingStatus(appID uint, from, to string) (bool, error) {
-	res := s.DB.Model(&models.AppTokenBinding{}).
-		Where("app_id = ? AND kind = ? AND approval_status = ?", appID, models.AppBindingTokenClient, from).
-		Update("approval_status", to)
-	return res.RowsAffected > 0, res.Error
+// approvalBindings are the App's bindings its approval decides about: its
+// token client or, for an agent registered in the portal without one, its
+// SPIFFE IDs. Its other bindings are left alone.
+func (s *Service) approvalBindings(app *models.App) (*gorm.DB, error) {
+	kind := models.AppBindingTokenClient
+	if IsPortalAgentRegistered(app) {
+		var n int64
+		if err := s.DB.Model(&models.AppTokenBinding{}).Where("app_id = ? AND kind = ?", app.ID, models.AppBindingTokenClient).
+			Count(&n).Error; err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			kind = models.AppBindingSPIFFE
+		}
+	}
+	return s.DB.Model(&models.AppTokenBinding{}).Where("app_id = ? AND kind = ?", app.ID, kind), nil
+}
+
+// approvePendingBindings approves the App's pending bindings
+// (approvalBindings) and returns their ids, for a failed approval to put
+// back; none when nothing was pending, or another approval took them.
+func (s *Service) approvePendingBindings(app *models.App) ([]uint, error) {
+	q, err := s.approvalBindings(app)
+	if err != nil {
+		return nil, err
+	}
+	var ids []uint
+	if err := q.Where("approval_status = ?", models.TokenBindingPending).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
+		return nil, err
+	}
+	res := s.DB.Model(&models.AppTokenBinding{}).Where("id IN ? AND approval_status = ?", ids, models.TokenBindingPending).
+		Update("approval_status", models.TokenBindingApproved)
+	if res.Error != nil || res.RowsAffected == 0 {
+		return nil, res.Error
+	}
+	return ids, nil
 }
 
 // ApproveTokenBinding accepts an App awaiting approval: its binding is
@@ -72,31 +105,35 @@ func (s *Service) ApproveTokenBinding(appID, userID uint) (*models.App, error) {
 		}
 		return s.GetAppByID(appID)
 	}
-	moved, err := s.setTokenBindingStatus(appID, models.TokenBindingPending, models.TokenBindingApproved)
+	approved, err := s.approvePendingBindings(app)
 	if err != nil {
 		return nil, err
 	}
-	if !moved {
+	if len(approved) == 0 {
 		return nil, ErrTokenBindingNotPending
 	}
-	app, err = s.activateApprovedTokenClient(context.Background(), appID, true)
+	activated, err := s.activateApprovedTokenClient(context.Background(), appID, true)
 	if err != nil {
 		// The binding first, so the client authenticates nothing, then the
 		// App as it was: activation may have stopped after clearing the flag
 		// or activating the App.
-		if _, rerr := s.setTokenBindingStatus(appID, models.TokenBindingApproved, models.TokenBindingPending); rerr != nil {
+		if rerr := s.DB.Model(&models.AppTokenBinding{}).Where("id IN ? AND approval_status = ?", approved, models.TokenBindingApproved).
+			Update("approval_status", models.TokenBindingPending).Error; rerr != nil {
 			logger.Error(fmt.Sprintf("App %d could not be marked pending again after a failed approval: %v", appID, rerr))
 		}
 		inactive := false
-		if _, _, rerr := s.SetAppGovernanceState(appID, &inactive,
-			map[string]string{TokenClientPendingApprovalFlag: TokenClientPendingApprovalValue},
+		flags := map[string]string{TokenClientPendingApprovalFlag: TokenClientPendingApprovalValue}
+		if IsPortalAgentRegistered(app) {
+			flags[PortalAgentRegisteredFlag] = portalAgentRegisteredValue
+		}
+		if _, _, rerr := s.setAppGovernanceState(appID, &inactive, flags,
 			"Approval failed; still awaiting approval", tokenClientFlagSetter); rerr != nil {
 			logger.Error(fmt.Sprintf("App %d could not be made inactive and flagged again after a failed approval: %v", appID, rerr))
 		}
 		return nil, fmt.Errorf("activating App %d: %w", appID, err)
 	}
 	s.emitTokenBindingChanged(appID, userID)
-	return app, nil
+	return activated, nil
 }
 
 // activateApprovedTokenClient clears the pending flag and activates the
@@ -124,13 +161,14 @@ func (s *Service) activateApprovedTokenClient(ctx context.Context, appID uint, a
 
 // approveTokenBindingOnActivation is SetAppActive's: an approver may accept
 // an App awaiting approval by activating it in the Apps UI.
-func (s *Service) approveTokenBindingOnActivation(ctx context.Context, appID, userID uint) {
-	moved, err := s.setTokenBindingStatus(appID, models.TokenBindingPending, models.TokenBindingApproved)
+func (s *Service) approveTokenBindingOnActivation(ctx context.Context, app *models.App, userID uint) {
+	appID := app.ID
+	approved, err := s.approvePendingBindings(app)
 	if err != nil {
 		logger.Error(fmt.Sprintf("App %d was activated, but its token binding could not be approved: %v", appID, err))
 		return
 	}
-	if !moved {
+	if len(approved) == 0 {
 		return
 	}
 	logger.Info(fmt.Sprintf("App %d was activated while awaiting approval; its token binding is approved", appID))
@@ -140,7 +178,7 @@ func (s *Service) approveTokenBindingOnActivation(ctx context.Context, appID, us
 	s.emitTokenBindingChanged(appID, userID)
 }
 
-// RejectTokenBinding refuses an App awaiting approval of its token client:
+// RejectTokenBinding refuses an App awaiting approval of its identity:
 // it is deleted, with its bindings.
 func (s *Service) RejectTokenBinding(appID, userID uint) error {
 	app, err := s.GetAppByID(appID)
@@ -155,13 +193,16 @@ func (s *Service) RejectTokenBinding(appID, userID uint) error {
 	if done, err := s.finishProjectAgentRejection(app, userID); err != nil || done {
 		return err
 	}
-	var b models.AppTokenBinding
-	err = s.DB.Where("app_id = ? AND kind = ? AND approval_status = ?", appID, models.AppBindingTokenClient, models.TokenBindingPending).First(&b).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return ErrTokenBindingNotPending
-	}
+	q, err := s.approvalBindings(app)
 	if err != nil {
 		return err
+	}
+	var pending int64
+	if err := q.Where("approval_status = ?", models.TokenBindingPending).Count(&pending).Error; err != nil {
+		return err
+	}
+	if pending == 0 {
+		return ErrTokenBindingNotPending
 	}
 	if err := s.DeleteApp(appID); err != nil {
 		return err
@@ -209,19 +250,30 @@ func (s *Service) approvePendingAgentMember(pm projects.PendingAgentMembers, app
 	return s.GetAppByID(appID)
 }
 
-// hasTokenBindingStatus reports whether the App's token_client binding is
-// in status.
-func (s *Service) hasTokenBindingStatus(appID uint, status string) (bool, error) {
-	var n int64
-	err := s.DB.Model(&models.AppTokenBinding{}).
-		Where("app_id = ? AND kind = ? AND approval_status = ?", appID, models.AppBindingTokenClient, status).Count(&n).Error
-	return n > 0, err
+// identityDecided reports whether the identity a project agent was held for
+// is in status: its token client or, registered in the portal without one,
+// its SPIFFE IDs. A generated key needs no binding: the key and the agent
+// themselves, which the callers check, say what was decided. An approval
+// needs the registration to be complete; a rejection does not.
+func (s *Service) identityDecided(app *models.App, status string) (bool, error) {
+	q, err := s.approvalBindings(app)
+	if err != nil {
+		return false, err
+	}
+	var statuses []string
+	if err := q.Pluck("approval_status", &statuses).Error; err != nil {
+		return false, err
+	}
+	if len(statuses) == 0 {
+		return status == models.TokenBindingRejected || IsPortalAgentRegistered(app), nil
+	}
+	return !slices.ContainsFunc(statuses, func(s string) bool { return s != status }), nil
 }
 
 // finishProjectAgentApproval finishes an agent member approval that
 // stopped after the member and its key were made active but before the
-// awaiting-approval flag was cleared (a crash): the binding is approved,
-// the key on, the agent active and the App still flagged. The flag is
+// awaiting-approval flag was cleared (a crash): the binding, if it has one,
+// is approved, the key on, the agent active and the App still flagged. The flag is
 // cleared and the edges told; true when that was the case. A completed
 // approval (no flag) is not touched, and neither is one whose key or
 // agent is not on (the caller then answers ErrTokenBindingNotPending).
@@ -232,7 +284,7 @@ func (s *Service) finishProjectAgentApproval(app *models.App, userID uint) (bool
 	if !app.Credential.Active || app.AgentStatus != models.AgentStatusActive {
 		return false, nil
 	}
-	approved, err := s.hasTokenBindingStatus(app.ID, models.TokenBindingApproved)
+	approved, err := s.identityDecided(app, models.TokenBindingApproved)
 	if err != nil || !approved {
 		return false, err
 	}
@@ -247,7 +299,7 @@ func (s *Service) finishProjectAgentApproval(app *models.App, userID uint) (bool
 // finishProjectAgentRejection finishes a project agent member's rejection
 // that stopped after it was stored and its App revoked, but before the
 // awaiting-approval flag was cleared (rejectPendingAgentMember reported
-// that failure): the binding is rejected, the agent revoked, its key off and
+// that failure): the binding, if it has one, is rejected, the agent revoked, its key off and
 // the App still flagged. The flag is cleared and the edges told; true when
 // that was the case.
 func (s *Service) finishProjectAgentRejection(app *models.App, userID uint) (bool, error) {
@@ -257,7 +309,7 @@ func (s *Service) finishProjectAgentRejection(app *models.App, userID uint) (boo
 	if app.Credential.Active || app.AgentStatus != models.AgentStatusRevoked {
 		return false, nil
 	}
-	rejected, err := s.hasTokenBindingStatus(app.ID, models.TokenBindingRejected)
+	rejected, err := s.identityDecided(app, models.TokenBindingRejected)
 	if err != nil || !rejected {
 		return false, err
 	}

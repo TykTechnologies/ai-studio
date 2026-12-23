@@ -976,7 +976,7 @@ func respondTokenBindingApprovalError(c *gin.Context, err error) {
 }
 
 // @Summary Approve an App awaiting approval for its token client
-// @Description Accepts an App auto-provisioned for a token client while approval was required: the App and its key are activated and the binding approved, so the client authenticates within the binding push. Activating the App also approves it. 409 when the App is not awaiting approval, or is an agent that was suspended or revoked meanwhile. Needs the publish permission on apps, as activating an App does. Enterprise.
+// @Description Accepts an App auto-provisioned for a token client while approval was required, or an agent registered in the portal: the App and its key are activated and its token client or SPIFFE ID approved, so it authenticates within the binding push. data is that binding, null for an agent with a generated key only. Activating the App also approves it. 409 when the App is not awaiting approval, or is an agent that was suspended or revoked meanwhile. Needs the publish permission on apps, as activating an App does. Enterprise.
 // @Tags apps
 // @Produce json
 // @Param id path int true "App ID"
@@ -995,6 +995,10 @@ func (a *API) approveAppTokenBinding(c *gin.Context) {
 		return
 	}
 	b, err := a.tokenAuth.GetBinding(id)
+	if errors.Is(err, tokenauth.ErrNotFound) {
+		// An agent registered in the portal without a token client.
+		b, err = a.approvedSPIFFEBinding(id)
+	}
 	if err != nil {
 		respondTokenAuthError(c, err)
 		return
@@ -1002,8 +1006,23 @@ func (a *API) approveAppTokenBinding(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": b})
 }
 
+// approvedSPIFFEBinding is the App's approved SPIFFE binding, or nil (an
+// agent with a generated key has none).
+func (a *API) approvedSPIFFEBinding(appID uint) (*models.AppTokenBinding, error) {
+	bs, err := models.ListAppBindings(a.service.DB, appID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range bs {
+		if bs[i].Kind == models.AppBindingSPIFFE && bs[i].ApprovalStatus == models.TokenBindingApproved {
+			return &bs[i], nil
+		}
+	}
+	return nil, nil
+}
+
 // @Summary Reject an App awaiting approval for its token client
-// @Description Refuses an App auto-provisioned for a token client while approval was required: the App is deleted. 409 when the App is not awaiting approval. Needs the delete permission on apps, as deleting an App does. Enterprise.
+// @Description Refuses an App auto-provisioned for a token client while approval was required, or an agent registered in the portal: the App is deleted, or for a project's agent revoked. 409 when the App is not awaiting approval. Needs the delete permission on apps, as deleting an App does. Enterprise.
 // @Tags apps
 // @Param id path int true "App ID"
 // @Success 204

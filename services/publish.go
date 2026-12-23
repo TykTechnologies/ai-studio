@@ -131,9 +131,9 @@ func (s *Service) setAppActive(ctx context.Context, id uint, active bool, userID
 		}
 	}
 	if active {
-		// Activating an App awaiting approval for its token client
-		// approves it (TAS-51).
-		s.approveTokenBindingOnActivation(ctx, id, userID)
+		// Activating an App awaiting approval for its identity approves it
+		// (TAS-51).
+		s.approveTokenBindingOnActivation(ctx, app, userID)
 	}
 	return app, nil
 }

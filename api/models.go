@@ -675,6 +675,10 @@ type AppResponse struct {
 		// TokenClient summarises the App's token client binding (TAS-51) in
 		// the Apps list, for its badges; absent without one, and elsewhere.
 		TokenClient *AppTokenClientSummary `json:"token_client,omitempty"`
+		// AwaitingPortalApproval: an agent registered in the portal with a
+		// SPIFFE ID, or in a project with a generated key, awaits an
+		// approver. It is approved and rejected as a token client is.
+		AwaitingPortalApproval bool `json:"awaiting_portal_approval,omitempty"`
 		Metadata         map[string]interface{} `json:"metadata,omitempty"`
 		Namespace        string                 `json:"namespace,omitempty"`
 		// WorkspaceID is the Workspace that owns the App (Enterprise
