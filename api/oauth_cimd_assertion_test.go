@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/oauthcimd"
 	"github.com/TykTechnologies/midsommar/v2/services"
@@ -125,7 +126,7 @@ func TestOAuthToken_PrivateKeyJWTAssertion(t *testing.T) {
 	require.Equal(t, "invalid_grant", oe.Error)
 	require.Equal(t, pkClientID, v.got.ClientID)
 	require.Equal(t, "https://agent.example.com/jwks.json", v.got.JWKSURI)
-	require.Contains(t, v.got.Audience, "/oauth/token")
+	requireOwnAudiences(t, f, v.got.Audiences)
 
 	t.Run("replayed jti", func(t *testing.T) {
 		status, oe, body := f.token(refreshForm(assertionForm(pkClientID, "good-jti-1")), nil)
@@ -192,8 +193,24 @@ func TestOAuthToken_PrivateKeyJWTAssertion(t *testing.T) {
 	})
 }
 
-// The revocation endpoint authenticates the client the same way: the token
-// endpoint is the audience there too, and a jti used at one endpoint is used
+// requireOwnAudiences checks that an assertion may name the issuer and the
+// token endpoint of the configured server, as the metadata gives them, and
+// nothing taken from the request.
+func requireOwnAudiences(t *testing.T, f *tokenFixture, got []string) {
+	t.Helper()
+	w := performOAuthRequest(f.router, "GET", "/.well-known/oauth-authorization-server", nil, nil)
+	require.Equal(t, http.StatusOK, w.Code)
+	var metadata OAuthServerMetadata
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &metadata))
+	require.Equal(t, config.Get("").AuthServerURL, metadata.Issuer)
+	require.Equal(t, []string{metadata.Issuer, metadata.TokenEndpoint}, got)
+	for _, aud := range got {
+		require.NotContains(t, aud, "//example.com", "the request's host")
+	}
+}
+
+// The revocation endpoint authenticates the client the same way: the same
+// audiences count there, and a jti used at one endpoint is used
 // at the other.
 func TestOAuthRevoke_PrivateKeyJWTAssertion(t *testing.T) {
 	f := newTokenFixture(t)
@@ -208,7 +225,7 @@ func TestOAuthRevoke_PrivateKeyJWTAssertion(t *testing.T) {
 
 	status, _ := f.revoke(form("good-revoke-1"), nil)
 	require.Equal(t, http.StatusOK, status)
-	require.Contains(t, v.got.Audience, "/oauth/token")
+	requireOwnAudiences(t, f, v.got.Audiences)
 
 	for name, assertion := range map[string]string{"replayed": "good-revoke-1", "forged": "forged"} {
 		status, oe := f.revoke(form(assertion), nil)

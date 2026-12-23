@@ -85,10 +85,12 @@ func cimdClientHost(clientID string) string {
 
 // verifyClientAssertion authenticates a private_key_jwt document client
 // (where names the endpoint in the log): the Enterprise verifier checks
-// the assertion against the keys the client's document published, with
-// the token endpoint as audience at every endpoint (RFC 7523 section 3), and its jti is then used once across
-// every replica (models.ConsumeClientAssertionJTI). It answers the request
-// and reports false on a refusal.
+// the assertion against the keys the client's document published, and its
+// jti is then used once across every replica
+// (models.ConsumeClientAssertionJTI). At every endpoint the audience is the
+// issuer (MCP authorization) or the token endpoint (RFC 7523 section 3), as
+// the metadata names them. It answers the request and reports false on a
+// refusal.
 func (a *API) verifyClientAssertion(c *gin.Context, where string, client *models.OAuthClient, assertion string) bool {
 	verifier := oauthcimd.ClientAssertionVerifierOf()
 	if verifier == nil {
@@ -96,7 +98,8 @@ func (a *API) verifyClientAssertion(c *gin.Context, where string, client *models
 		invalidClient(c, "Client authentication with private_key_jwt needs the Enterprise Edition.")
 		return false
 	}
-	audience, err := a.publicURL(config.Get("").AuthServerURL, "/oauth/token")
+	issuer := config.Get("").AuthServerURL
+	tokenEndpoint, err := a.publicURL(issuer, "/oauth/token")
 	if err != nil {
 		log.Printf("%s: AuthServerURL: %v", where, err)
 		c.JSON(http.StatusInternalServerError, OAuthErrorResponse{Error: "server_error", ErrorDescription: "Invalid authorization server URL configured."})
@@ -105,7 +108,7 @@ func (a *API) verifyClientAssertion(c *gin.Context, where string, client *models
 	in := oauthcimd.ClientAssertion{
 		Assertion: assertion,
 		ClientID:  client.ClientID,
-		Audience:  audience.String(),
+		Audiences: []string{issuer, tokenEndpoint.String()},
 		JWKSURI:   client.JWKSURI,
 	}
 	if client.JWKS != "" {

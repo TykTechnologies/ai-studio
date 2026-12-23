@@ -38,8 +38,10 @@ type ClientAssertion struct {
 	Assertion string
 	// ClientID is the client_id URL: iss and sub must both equal it.
 	ClientID string
-	// Audience is the token endpoint URL: aud must contain it.
-	Audience string
+	// Audiences are the values aud may name, this authorization server's
+	// issuer and its token endpoint: aud must name at least one and nothing
+	// else, compared as whole strings.
+	Audiences []string
 	// JWKS is the document's inline jwks; JWKSURI its jwks_uri.
 	JWKS    json.RawMessage
 	JWKSURI string
@@ -55,7 +57,7 @@ type VerifiedAssertion struct {
 // ClientAssertionVerifier verifies a client assertion's signature against
 // the document's keys (inline, or fetched from jwks_uri under the outbound
 // URL policy and cached), with an RS, PS or ES 256 to 512 algorithm only,
-// and its claims: iss = sub = ClientID, aud contains Audience, exp in the
+// and its claims: iss = sub = ClientID, aud only names Audiences, exp in the
 // future and at most MaxAssertionLifetime ahead, jti present. A refusal
 // wraps ErrAssertion. Replay is the caller's: it holds the jti until
 // ExpiresAt across replicas.
