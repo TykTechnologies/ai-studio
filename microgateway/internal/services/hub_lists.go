@@ -233,33 +233,39 @@ func (l *hubLists) settledLocked() bool {
 // load reads the stored list of kind into msg: false without an error when
 // none is stored for this edge's namespace, an error when it cannot be read.
 func (l *hubLists) load(kind string, msg proto.Message) (bool, error) {
+	at, err := l.loadStored(kind, msg)
+	return !at.IsZero(), err
+}
+
+// loadStored is load, with when the list was stored: zero when none is.
+func (l *hubLists) loadStored(kind string, msg proto.Message) (time.Time, error) {
 	if l == nil {
-		return false, nil
+		return time.Time{}, nil
 	}
 	var row database.HubList
 	res := l.db.Where("kind = ?", kind).Limit(1).Find(&row)
 	if res.Error != nil {
-		return false, fmt.Errorf("read the stored list %q: %w", kind, res.Error)
+		return time.Time{}, fmt.Errorf("read the stored list %q: %w", kind, res.Error)
 	}
 	if res.RowsAffected == 0 {
-		return false, nil
+		return time.Time{}, nil
 	}
 	if row.Namespace != l.namespace {
 		log.Warn().Str("list", kind).Str("stored_for", row.Namespace).Str("namespace", l.namespace).
 			Msg("The stored list of the control plane is for another EDGE_NAMESPACE; not used")
-		return false, nil
+		return time.Time{}, nil
 	}
 	data, err := l.sealer.aead.Open(nil, nil, row.Data, hubListAAD(&row))
 	if err != nil {
-		return false, fmt.Errorf("the stored list %q does not decrypt with this ENCRYPTION_KEY (it was stored with another key, or its row was changed in the database): %w", kind, err)
+		return time.Time{}, fmt.Errorf("the stored list %q does not decrypt with this ENCRYPTION_KEY (it was stored with another key, or its row was changed in the database): %w", kind, err)
 	}
 	if err := proto.Unmarshal(data, msg); err != nil {
-		return false, fmt.Errorf("decode the stored list %q: %w", kind, err)
+		return time.Time{}, fmt.Errorf("decode the stored list %q: %w", kind, err)
 	}
 	l.mu.Lock()
 	l.stored[kind] = row.Hash
 	l.mu.Unlock()
-	return true, nil
+	return row.StoredAt, nil
 }
 
 // hubListAAD binds a row's columns to its ciphertext (appliedSnapshotAAD).

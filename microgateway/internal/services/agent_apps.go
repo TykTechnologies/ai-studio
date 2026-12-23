@@ -343,9 +343,9 @@ func restoreAgents(lists *hubLists) {
 	defer agentState.mu.Unlock()
 	st := &agentState
 	st.lists, st.unchecked = lists, false
-	read := func(kind string) *pb.TokenBindingTable {
+	read := func(kind string) (*pb.TokenBindingTable, time.Time) {
 		msg := &pb.TokenBindingTable{}
-		found, err := lists.load(kind, msg)
+		storedAt, err := lists.loadStored(kind, msg)
 		switch {
 		case err != nil:
 			// Also the entries sent with an App: its own key is refused
@@ -353,28 +353,34 @@ func restoreAgents(lists *hubLists) {
 			// as its actor is not.
 			st.unchecked = true
 			log.Error().Err(err).Msg("Agent Apps, and tokens with an actor, are refused with 503 until the control plane sends its agents")
-		case found:
-			return msg
+		case !storedAt.IsZero():
+			return msg, storedAt
 		}
-		return nil
+		return nil, time.Time{}
 	}
 	known := st.known
-	if msg := read(hubListAgents); msg != nil {
+	if msg, _ := read(hubListAgents); msg != nil {
 		holdPushedLocked(msg.Agents, readTime(msg.ReadAt))
 		if !msg.AgentsSet {
 			st.pushedHeld, st.pushedHash = true, ""
 		}
 	}
-	if msg := read(hubListSentAgents); msg != nil {
+	if msg, storedAt := read(hubListSentAgents); msg != nil {
+		// None is younger than the row: a list without one that is old by
+		// now drops it, as it would have without the restart.
+		at := time.Now()
+		if storedAt.Before(at) {
+			at = storedAt
+		}
 		st.sent, st.sentOver = make(map[uint32]sentAgent, len(msg.Agents)), readTime(msg.ReadAt)
 		for _, c := range msg.Agents {
 			// The list has it, unless it is held: sent since then.
 			if st.pushed[c.AppId] == nil || st.pushedHeld {
-				st.sent[c.AppId] = sentAgent{cfg: c, at: time.Now()}
+				st.sent[c.AppId] = sentAgent{cfg: c, at: at}
 			}
 		}
 	}
-	if msg := read(hubListSuspendedAgents); msg != nil {
+	if msg, _ := read(hubListSuspendedAgents); msg != nil {
 		st.statusSet, st.statusAt, st.suspended = msg.AgentStatusSet, readTime(msg.ReadAt), idSet(msg.SuspendedAgentApps)
 	}
 	if st.known == nil {
