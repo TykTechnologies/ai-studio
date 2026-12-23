@@ -65,6 +65,10 @@ const (
 	sizeCap     = 10 // a block is at most this many times its mean size
 	summaryText = 4  // a compaction's summary is this many mean texts long
 	maxTools    = 1000
+	maxSessions = 100_000
+	maxBlocks   = 10_000     // of max_blocks: one request resends them all
+	maxHeld     = 50_000_000 // of sessions * max_blocks, held in memory: up to 600 MB
+	maxParallel = 100
 	maxMean     = 1 << 20 // of the byte sizes; keeps the filler in memory
 	spread      = 1 << 16 // offsets into the filler at which a block can start
 )
@@ -79,6 +83,12 @@ func (s Spec) Validate() error {
 		return errors.New("coding: sessions must be at least 1")
 	case s.MinBlocks < 8 || s.MaxBlocks < s.MinBlocks:
 		return errors.New("coding: need 8 <= min_blocks <= max_blocks")
+	case s.Sessions > maxSessions || s.MaxBlocks > maxBlocks:
+		return fmt.Errorf("coding: at most %d sessions and %d max_blocks", maxSessions, maxBlocks)
+	case s.Sessions*s.MaxBlocks > maxHeld:
+		return fmt.Errorf("coding: sessions times max_blocks can be at most %d", maxHeld)
+	case s.ParallelMax > maxParallel:
+		return fmt.Errorf("coding: parallel_max can be at most %d", maxParallel)
 	case s.Tools < 1 || s.StaticBytes < 1 || s.TextBytes < 1 || s.ResultBytes < 1:
 		return errors.New("coding: tools, static_bytes, text_bytes and result_bytes must be set")
 	case s.Tools > maxTools:

@@ -64,6 +64,10 @@ type AgentCall struct {
 	// SessionBinding is where the record's session id came from, for its
 	// work unit (SessionBatch). It is not stored on the record.
 	SessionBinding WorkUnitBinding `gorm:"-" json:"-"`
+	// Client is the client that sent the call when no agent type is known
+	// (agentident.Client.String), for the agent type catalog. It is not
+	// stored on the record.
+	Client string `gorm:"-" json:"-"`
 }
 
 // Known reports whether c is one of the values above; an edge's values are

@@ -331,7 +331,13 @@ func (s *PolicyPackService) Replace(agentType string, projectID *uint, packID st
 	var out PolicyAssignmentChange
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if agentType != "" {
-			if err := requireRow(tx, &models.CatalogAgentType{}, agentType, "agent type %q does not exist"); err != nil {
+			// Locked, as the project below: a delete of the type at the same
+			// time waits, and is then refused.
+			db := tx
+			if tx.Dialector.Name() == "postgres" {
+				db = tx.Clauses(clause.Locking{Strength: "KEY SHARE"})
+			}
+			if err := requireRow(db, &models.CatalogAgentType{}, agentType, "agent type %q does not exist"); err != nil {
 				return err
 			}
 		}

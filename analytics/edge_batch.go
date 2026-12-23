@@ -109,6 +109,7 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 	}
 
 	h.teams.stampBatch(b.ChatRecords)
+	h.agentTypes.flag(b.ChatRecords...)
 	h.teams.stampLogs(b.ProxyLogs)
 	markOwnerVisible(b.ComplianceEvents)
 
@@ -160,7 +161,9 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 
 	// Not in the transaction: sessions' rows that are locked or slow must not
 	// hold up the spend, nor this batch's locks other replicas.
-	h.queueSessions(storedRecords(b.ChatRecords))
+	records := storedRecords(b.ChatRecords)
+	h.queueSessions(records)
+	h.agentTypes.note(records...)
 
 	complianceEventsStored(b.ComplianceEvents)
 	for _, e := range b.ComplianceEvents {

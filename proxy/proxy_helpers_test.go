@@ -8,6 +8,7 @@ import (
 	"math"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -145,6 +146,7 @@ func setupParallelTest(t *testing.T) (*gorm.DB, analytics.AnalyticsHandler) {
 	t.Cleanup(func() {
 		cancel()
 		recorder.Stop()
+		serving.Delete(recorder)
 		if sqlDB, err := db.DB(); err == nil {
 			_ = sqlDB.Close()
 		}
@@ -164,9 +166,39 @@ func requireSerial(t *testing.T) {
 // serveWithRecorder serves next with recorder on every request's context, so
 // the analytics of the requests it handles go to the test's own recorder.
 func serveWithRecorder(next http.Handler, recorder analytics.AnalyticsHandler) http.Handler {
+	serving := servingInto(recorder)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serving.Add(1)
+		defer serving.Done()
 		next.ServeHTTP(w, r.WithContext(analytics.WithHandler(r.Context(), recorder)))
 	})
+}
+
+// serving counts, for each test's recorder, the requests being handled.
+var serving sync.Map // analytics.AnalyticsHandler -> *sync.WaitGroup
+
+func servingInto(recorder analytics.AnalyticsHandler) *sync.WaitGroup {
+	wg, _ := serving.LoadOrStore(recorder, &sync.WaitGroup{})
+	return wg.(*sync.WaitGroup)
+}
+
+// waitForProxyLogs waits until the proxy logs of every request answered so far
+// are stored, so a missing one is missing for good. It waits for the steps
+// between the answer and the row, not for a time: the handlers' return, their
+// analysis, and a log of our own, which the recorder writes after theirs. The
+// limit only ends a test that hangs.
+func waitForProxyLogs(t *testing.T, p *Proxy, db *gorm.DB, recorder analytics.AnalyticsHandler) {
+	t.Helper()
+	servingInto(recorder).Wait()
+	p.waitForAnalyzers()
+	const marker = "test.marker"
+	stored := func() (n int64) {
+		_ = db.Model(&models.ProxyLog{}).Where("vendor = ?", marker).Count(&n).Error
+		return n
+	}
+	before := stored()
+	recorder.RecordProxyLog(context.Background(), &models.ProxyLog{Vendor: marker, TimeStamp: time.Now()})
+	awaitStep(t, "storing the proxy logs", func() bool { return stored() > before })
 }
 
 // tearDownTest stops the analytics recorder, waiting for its writer so it

@@ -35,11 +35,11 @@ func edgeBatchSQLite(t *testing.T) *gorm.DB {
 	return db
 }
 
-func edgeBatchHandler(t *testing.T, db *gorm.DB) *DatabaseHandler {
+func edgeBatchHandler(t *testing.T, db *gorm.DB, opts ...Option) *DatabaseHandler {
 	t.Helper()
 	require.NoError(t, db.AutoMigrate(&models.LLMChatRecord{}, &models.ProxyLog{}, &models.ComplianceEvent{},
 		&models.ToolCallRecord{}, &models.EdgeAnalyticsBatch{}))
-	h := NewDatabaseHandler(context.Background(), db)
+	h := NewDatabaseHandler(context.Background(), db, opts...)
 	t.Cleanup(h.Stop)
 	return h
 }

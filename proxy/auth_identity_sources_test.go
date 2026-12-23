@@ -111,7 +111,7 @@ func TestIdentitySources_ConflictOnTheSpan(t *testing.T) {
 		for i := 0; i+1 < len(headers); i += 2 {
 			r.Header.Set(headers[i], headers[i+1])
 		}
-		applyIdentitySources(r)
+		applyIdentitySources(r, nil)
 		span.End()
 		ended := rec.Ended()
 		attrs := map[attribute.Key]attribute.Value{}
@@ -135,5 +135,5 @@ func TestIdentitySources_ConflictOnTheSpan(t *testing.T) {
 	assert.NotContains(t, attrs, attribute.Key(identityspan.AttrManagedPolicyConflict))
 
 	// No identity: nothing to fill.
-	applyIdentitySources(httptest.NewRequest(http.MethodPost, "/llm/call/x", nil))
+	applyIdentitySources(httptest.NewRequest(http.MethodPost, "/llm/call/x", nil), nil)
 }

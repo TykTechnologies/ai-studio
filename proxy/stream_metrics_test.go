@@ -68,20 +68,25 @@ const (
 	metricInferenceTime = "gen_ai_client_inference_duration_seconds"
 )
 
+func seconds(s float64) time.Duration { return time.Duration(s * float64(time.Second)) }
+
 // The OTel landmarks (TAS-135 LP5): a vendor that opens with message_start at
-// once and sends its first text 800 ms later reads about 0.8 s on the
+// once and sends its first text 800 ms later reads that time on the
 // corrected time to first token, and the same on the first answer token and
 // the provider's first chunk; the provider's duration is recorded too. Every
 // series carries the required gen_ai.* attributes. Not parallel:
 // metrics.Init resets the process-wide registry.
 func TestLandmarkMetrics_MockVendor(t *testing.T) {
 	metrics.Init()
-	h := newFailoverHarness(t, slowAnthropic(800*time.Millisecond), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+	clock := &callClock{}
+	h := newFailoverHarness(t, clock.vendor(slowAnthropic(800*time.Millisecond)), serveOpenAIText("never"), func(primary, _ *models.LLM) {
 		primary.Vendor = models.ANTHROPIC
 		primary.Failover = models.LLMFailover{}
 		primary.DefaultModel = "lp5-mock-model"
 	})
-	resp, body := h.post("/llm/stream/primary/v1/messages", anthropicStreamReq)
+	resp, body := clock.call(func() (*http.Response, []byte) {
+		return h.post("/llm/stream/primary/v1/messages", anthropicStreamReq)
+	})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 
 	scraped := scrapePrometheusMetrics(t)
@@ -90,7 +95,7 @@ func TestLandmarkMetrics_MockVendor(t *testing.T) {
 		got, ok := scrapeHistogram(t, scraped, name, `gen_ai_provider_name="anthropic"`)
 		require.True(t, ok, "%s missing", name)
 		assert.Equal(t, 1, got.count, name)
-		assert.InDelta(t, 0.8, got.sum, 0.05, name)
+		assertBetween(t, clock.vendorTook(t, 2), seconds(got.sum), clock.whole(), name)
 		for _, a := range attrs {
 			assert.Contains(t, got.labels, a, name)
 		}
@@ -127,16 +132,19 @@ func TestLandmarkMetrics_NonStreaming(t *testing.T) {
 // provider's first chunk.
 func TestLandmarkMetrics_BridgeRecordsCallerOnce(t *testing.T) {
 	metrics.Init()
-	serve := pacedSSE("text/event-stream",
+	clock := &callClock{}
+	serve := clock.vendor(pacedSSE("text/event-stream",
 		"data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\n",
 		300*time.Millisecond,
 		"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello\"}}]}\n\n",
 		"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
-		"data: [DONE]\n\n")
+		"data: [DONE]\n\n"))
 	h := newFailoverHarness(t, serve, serveOpenAIText("never"), func(primary, _ *models.LLM) {
 		primary.Failover = models.LLMFailover{}
 	})
-	resp, body := h.post("/ai/primary/v1/chat/completions", openAIStreamReq)
+	resp, body := clock.call(func() (*http.Response, []byte) {
+		return h.post("/ai/primary/v1/chat/completions", openAIStreamReq)
+	})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 
 	scraped := scrapePrometheusMetrics(t)
@@ -144,7 +152,7 @@ func TestLandmarkMetrics_BridgeRecordsCallerOnce(t *testing.T) {
 		got, ok := scrapeHistogram(t, scraped, name, `gen_ai_provider_name="openai"`)
 		require.True(t, ok, "%s missing", name)
 		assert.Equal(t, 1, got.count, name)
-		assert.InDelta(t, 0.3, got.sum, 0.1, name)
+		assertBetween(t, clock.vendorTook(t, 1), seconds(got.sum), clock.whole(), name)
 		assert.Contains(t, got.labels, `gen_ai_request_model="gpt-4o"`, name)
 	}
 }

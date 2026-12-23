@@ -2897,8 +2897,14 @@ type AnalyticsEvent struct {
 	// headers) | asserted (X-Tyk-Session-Id). Empty from older edges, which
 	// only ever took it from X-Tyk-Session-Id.
 	SessionBinding string `protobuf:"bytes,75,opt,name=session_binding,json=sessionBinding,proto3" json:"session_binding,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// The client of a call no agent type is known for, as it names itself in
+	// its User-Agent: "product" or "product/version" and never more of the
+	// header. At most 64 lowercase letters, digits, '-', '_' and '.', and a
+	// version. The hub lists it as a discovered agent type; it is not the
+	// record's agent type. Empty otherwise, and from older edges.
+	AgentClient   string `protobuf:"bytes,76,opt,name=agent_client,json=agentClient,proto3" json:"agent_client,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *AnalyticsEvent) Reset() {
@@ -3452,6 +3458,13 @@ func (x *AnalyticsEvent) GetAgentTypeMismatch() string {
 func (x *AnalyticsEvent) GetSessionBinding() string {
 	if x != nil {
 		return x.SessionBinding
+	}
+	return ""
+}
+
+func (x *AnalyticsEvent) GetAgentClient() string {
+	if x != nil {
+		return x.AgentClient
 	}
 	return ""
 }
@@ -6590,7 +6603,7 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\x0fmax_buffer_size\x18\x05 \x01(\rR\rmaxBufferSize\x126\n" +
 	"\x17include_proxy_summaries\x18\x06 \x01(\bR\x15includeProxySummaries\x120\n" +
 	"\x14edge_retention_hours\x18\a \x01(\rR\x12edgeRetentionHours\x12)\n" +
-	"\x10excluded_vendors\x18\b \x03(\tR\x0fexcludedVendors\"\xa8\x19\n" +
+	"\x10excluded_vendors\x18\b \x03(\tR\x0fexcludedVendors\"\xcb\x19\n" +
 	"\x0eAnalyticsEvent\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x15\n" +
@@ -6680,7 +6693,8 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\bautonomy\x18H \x01(\tR\bautonomy\x12.\n" +
 	"\x10reasoning_tokens\x18I \x01(\rH\x0fR\x0freasoningTokens\x88\x01\x01\x12.\n" +
 	"\x13agent_type_mismatch\x18J \x01(\tR\x11agentTypeMismatch\x12'\n" +
-	"\x0fsession_binding\x18K \x01(\tR\x0esessionBindingB\x13\n" +
+	"\x0fsession_binding\x18K \x01(\tR\x0esessionBinding\x12!\n" +
+	"\fagent_client\x18L \x01(\tR\vagentClientB\x13\n" +
 	"\x11_price_multiplierB\n" +
 	"\n" +
 	"\b_blockedB\f\n" +

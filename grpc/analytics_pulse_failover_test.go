@@ -40,7 +40,7 @@ func TestSendAnalyticsPulse_FailoverMarkerPersisted(t *testing.T) {
 	resp, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
 	require.NoError(t, err)
 	require.True(t, resp.Success)
-	time.Sleep(200 * time.Millisecond) // async analytics
+	waitStored[models.ProxyLog](t, db, 2)
 
 	var logs []models.ProxyLog
 	require.NoError(t, db.Order("time_stamp asc").Find(&logs).Error)
@@ -77,7 +77,7 @@ func TestSendAnalyticsPulse_FailoverAttemptWithoutFromID(t *testing.T) {
 	resp, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
 	require.NoError(t, err)
 	require.True(t, resp.Success)
-	time.Sleep(200 * time.Millisecond) // async analytics
+	waitStored[models.ProxyLog](t, db, 1)
 
 	var logs []models.ProxyLog
 	require.NoError(t, db.Find(&logs).Error)

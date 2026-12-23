@@ -110,3 +110,66 @@ func TestStreamEndDuringRegistrationLeavesTheEdgeDisconnected(t *testing.T) {
 		require.False(t, local, "iteration %d: the replica still lists the closed stream", i)
 	}
 }
+
+// Stop ends the handlers of streams that are still open, so their receive
+// loops still run. The handler must not read what the loop writes without
+// synchronisation, which only the race detector sees, and only when nothing
+// else orders the two: the test waits for the registration by time, not by
+// asking the server.
+func TestStopWithAnOpenStreamDoesNotRaceWithItsRegistration(t *testing.T) {
+	db := setupTestDB(t)
+	for i := range 5 {
+		server := replicaServer(t, db, "node-a")
+		const edgeID = "edge-stop-race"
+		if i == 0 {
+			registerEdge(t, server, edgeID, "default")
+		}
+		stream := newFakeEdgeStream()
+		t.Cleanup(stream.cancel)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = server.SubscribeToChanges(stream)
+		}()
+		stream.in <- &pb.EdgeMessage{Message: &pb.EdgeMessage_Registration{Registration: &pb.EdgeRegistrationRequest{EdgeId: edgeID, EdgeNamespace: "default", Version: "test"}}}
+		time.Sleep(200 * time.Millisecond)
+		server.Stop()
+		select {
+		case <-done:
+		case <-time.After(30 * time.Second):
+			t.Fatal("stream handler did not return")
+		}
+	}
+}
+
+// Stop releases a registered edge although its stream is still open: the
+// handler does not wait for a Recv that ends only when the stream does.
+func TestStopReleasesTheEdgeOfAnOpenStream(t *testing.T) {
+	db := setupTestDB(t)
+	server := replicaServer(t, db, "node-a")
+	const edgeID = "edge-stop"
+	registerEdge(t, server, edgeID, "default")
+	stream := newFakeEdgeStream()
+	t.Cleanup(stream.cancel)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = server.SubscribeToChanges(stream)
+	}()
+	stream.in <- &pb.EdgeMessage{Message: &pb.EdgeMessage_Registration{Registration: &pb.EdgeRegistrationRequest{EdgeId: edgeID, EdgeNamespace: "default", Version: "test"}}}
+	require.Eventually(t, func() bool { return len(stream.sent()) > 0 }, 30*time.Second, 5*time.Millisecond, "stream registration")
+	require.Equal(t, models.EdgeStatusConnected, streamEdgeRow(t, db, edgeID).Status)
+
+	server.Stop()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("stream handler did not return")
+	}
+	require.NoError(t, stream.ctx.Err(), "the stream is still open")
+	row := streamEdgeRow(t, db, edgeID)
+	require.Equal(t, models.EdgeStatusDisconnected, row.Status)
+	require.Empty(t, row.StreamSessionID)
+	_, local := server.LocalStreams()[edgeID]
+	require.False(t, local)
+}

@@ -174,17 +174,21 @@ func TestMeanBlocksPerRequest(t *testing.T) {
 
 func TestSpecValidate(t *testing.T) {
 	for name, change := range map[string]func(*Spec){
-		"no sessions":      func(s *Spec) { s.Sessions = 0 },
-		"limits reversed":  func(s *Spec) { s.MaxBlocks = s.MinBlocks - 1 },
-		"no tools":         func(s *Spec) { s.Tools = 0 },
-		"share above one":  func(s *Spec) { s.TurnShare = 1.5 },
-		"parallel of none": func(s *Spec) { s.ParallelMax = 1 },
-		"few blocks":       func(s *Spec) { s.MinBlocks = 7 },
-		"no text":          func(s *Spec) { s.TextBytes = 0 },
-		"too many tools":   func(s *Spec) { s.Tools = maxTools + 1 },
-		"huge results":     func(s *Spec) { s.ResultBytes = maxMean + 1 },
-		"negative share":   func(s *Spec) { s.SubagentShare = -0.1 },
-		"share not number": func(s *Spec) { s.OpenCodeShare = math.NaN() },
+		"no sessions":       func(s *Spec) { s.Sessions = 0 },
+		"limits reversed":   func(s *Spec) { s.MaxBlocks = s.MinBlocks - 1 },
+		"no tools":          func(s *Spec) { s.Tools = 0 },
+		"share above one":   func(s *Spec) { s.TurnShare = 1.5 },
+		"parallel of none":  func(s *Spec) { s.ParallelMax = 1 },
+		"few blocks":        func(s *Spec) { s.MinBlocks = 7 },
+		"no text":           func(s *Spec) { s.TextBytes = 0 },
+		"too many tools":    func(s *Spec) { s.Tools = maxTools + 1 },
+		"too many sessions": func(s *Spec) { s.Sessions = maxSessions + 1 },
+		"sessions too long": func(s *Spec) { s.MaxBlocks = maxBlocks + 1 },
+		"too much to hold":  func(s *Spec) { s.Sessions, s.MaxBlocks = maxHeld/maxBlocks+1, maxBlocks },
+		"too many calls":    func(s *Spec) { s.ParallelMax = maxParallel + 1 },
+		"huge results":      func(s *Spec) { s.ResultBytes = maxMean + 1 },
+		"negative share":    func(s *Spec) { s.SubagentShare = -0.1 },
+		"share not number":  func(s *Spec) { s.OpenCodeShare = math.NaN() },
 	} {
 		s := testSpec()
 		change(&s)

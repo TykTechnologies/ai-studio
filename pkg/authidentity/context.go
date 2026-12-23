@@ -119,6 +119,10 @@ type Client struct {
 }
 
 // AgentType is the software class of the caller, such as claude_code.
+//
+// Source speaks for the ID only. Version is always self-reported, whatever
+// the source: it must never be used to allow, refuse, limit or budget
+// anything.
 type AgentType struct {
 	ID      string          `json:"id"`
 	Version string          `json:"version,omitempty"`
@@ -181,6 +185,11 @@ type IdentityContext struct {
 	// only, never policy inputs.
 	AgentTypeConflict     bool
 	ManagedPolicyConflict bool
+
+	// detected is the agent type harness detection found, for the version of
+	// a type a later ApplySources verifies. Not part of the contract, and not
+	// serialized.
+	detected *AgentType
 }
 
 // DelegationDepth is 0 with no actor, 1 with an actor, plus one for each
