@@ -44,14 +44,16 @@ import (
 const mockReply = "pong from the mock vendor"
 
 // stack is Studio, a Microgateway, the vendor and the front, seeded with one
-// probe user who owns one App with one Anthropic LLM.
+// probe user who owns one App with one LLM: Anthropic, or OpenAI for Codex.
 type stack struct {
+	agent   string // the agent type in the paths, such as "codex"
 	dir     string
 	front   *front
 	studio  string // Studio's own address, for the admin
 	edge    string // the Microgateway's own address
 	vendor  *mockVendor
 	model   string
+	admin   *session
 	probe   *session
 	userID  uint
 	appID   uint
@@ -87,20 +89,27 @@ func newStack(t *testing.T, agentType string, tokenTTL time.Duration) *stack {
 	studioBin, gatewayBin := requireEnv(t, "SIGNIN_STUDIO_BIN"), requireEnv(t, "SIGNIN_GATEWAY_BIN")
 	license := requireEnv(t, "TYK_AI_LICENSE")
 
-	s := &stack{dir: workDir(t)}
+	s := &stack{agent: agentType, dir: workDir(t)}
 	studioPort, grpcPort, edgePort := freePort(t), freePort(t), freePort(t)
 	s.studio = "http://127.0.0.1:" + studioPort
 	s.edge = "http://127.0.0.1:" + edgePort
 	s.front = newFront(t, s.dir, s.studio, s.edge)
 
-	key, endpoint := "mock-"+random(t), ""
-	if os.Getenv("SIGNIN_VENDOR") == "anthropic" {
-		key, s.model = requireEnv(t, "VT_ANTHROPIC_API_KEY"), requireEnv(t, "VT_ANTHROPIC_MODEL_LATEST")
-		endpoint = env("VT_ANTHROPIC_ENDPOINT", "https://api.anthropic.com")
+	vendor, prefix, endpoint := "anthropic", "VT_ANTHROPIC_", "https://api.anthropic.com"
+	s.model = "claude-haiku-4-5-20251001"
+	if agentType == "codex" {
+		vendor, prefix, endpoint, s.model = "openai", "VT_OPENAI_", "https://api.openai.com/v1", "gpt-5.5"
+	}
+	key := "mock-" + random(t)
+	if os.Getenv("SIGNIN_VENDOR") == vendor {
+		key, s.model = requireEnv(t, prefix+"API_KEY"), requireEnv(t, prefix+"MODEL_LATEST")
+		endpoint = env(prefix+"ENDPOINT", endpoint)
 	} else {
-		s.model = "claude-haiku-4-5-20251001"
 		s.vendor = newMockVendor(t, key)
 		endpoint = s.vendor.URL
+		if vendor == "openai" {
+			endpoint += "/v1"
+		}
 	}
 
 	encKey, grpcToken := random(t)[:32], random(t)
@@ -123,7 +132,7 @@ func newStack(t *testing.T, agentType string, tokenTTL time.Duration) *stack {
 		waitHTTP(t, s.studio+"/ready")
 	}
 	s.startStudio()
-	s.seed(t, agentType, key, endpoint, tokenTTL)
+	s.seed(t, vendor, key, endpoint, tokenTTL)
 
 	s.edgeD = filepath.Join(s.dir, "edge.db")
 	s.run(t, "gateway", gatewayBin, []string{
@@ -219,10 +228,11 @@ func (s *stack) run(t *testing.T, name, bin string, environ []string) (stop func
 
 // seed makes the administrator, the probe user, their App and the LLM over
 // the API, and shortens the sign-in client's token lifetime.
-func (s *stack) seed(t *testing.T, agentType, vendorKey, vendorEndpoint string, tokenTTL time.Duration) {
+func (s *stack) seed(t *testing.T, vendor, vendorKey, vendorEndpoint string, tokenTTL time.Duration) {
 	t.Helper()
 	password := "Aa1!" + random(t)
-	admin := newSession(t, s.front)
+	s.admin = newSession(t, s.front)
+	admin := s.admin
 	admin.do("POST", "/auth/register", attrs("register", map[string]any{
 		"email": "admin@signin.example", "name": "Admin", "password": password}), http.StatusCreated, nil)
 	admin.login("admin@signin.example", password)
@@ -236,17 +246,17 @@ func (s *stack) seed(t *testing.T, agentType, vendorKey, vendorEndpoint string, 
 		"email": "probe@signin.example", "name": "Probe", "password": password,
 		"show_portal": true, "email_verified": true}), http.StatusCreated, &user)
 	admin.do("POST", "/api/v1/llms", attrs("llms", map[string]any{
-		"name": "signin", "vendor": "anthropic", "api_key": vendorKey, "api_endpoint": vendorEndpoint,
+		"name": "signin", "vendor": vendor, "api_key": vendorKey, "api_endpoint": vendorEndpoint,
 		"default_model": s.model, "active": true, "privacy_score": 50}), http.StatusCreated, &llm)
 	admin.do("POST", "/api/v1/model-prices", attrs("model-prices", map[string]any{
-		"model_name": s.model, "vendor": "anthropic", "cpt": 0.00001, "cpit": 0.00001,
+		"model_name": s.model, "vendor": vendor, "cpt": 0.00001, "cpit": 0.00001,
 		"currency": "USD"}), http.StatusCreated, nil)
 	s.userID = id(t, user.Data.ID)
 	admin.do("POST", "/api/v1/apps", attrs("apps", map[string]any{
 		"name": "probe-app", "user_id": s.userID, "llm_ids": []uint{id(t, llm.Data.ID)}}), http.StatusCreated, &app)
 	s.appID = id(t, app.Data.ID)
 	admin.do("POST", "/api/v1/apps/"+app.Data.ID+"/activate-credential", nil, 0, nil)
-	admin.do("PUT", "/api/v1/sign-in-clients/"+agentType, map[string]any{
+	admin.do("PUT", "/api/v1/sign-in-clients/"+s.agent, map[string]any{
 		"token_ttl_seconds": int(tokenTTL.Seconds())}, http.StatusOK, nil)
 
 	s.probeEmail, s.probePassword = "probe@signin.example", password
@@ -279,10 +289,26 @@ func (s *stack) approve(t *testing.T, userCode string) {
 		} `json:"apps"`
 	}
 	s.probe.do("GET", "/auth/device_details?user_code="+url.QueryEscape(userCode), nil, http.StatusOK, &details)
-	require.Equal(t, "claude_code", details.AgentType)
+	require.Equal(t, strings.ReplaceAll(s.agent, "-", "_"), details.AgentType)
 	require.Len(t, details.Apps, 1)
 	s.probe.do("POST", "/auth/device_decision", map[string]any{
 		"user_code": userCode, "decision": "approve", "app_id": s.appID}, http.StatusNoContent, nil)
+}
+
+// consent does what the probe user does with a sign-in page an agent opened in
+// a browser: signs in, allows the App, and goes back to the agent, which must
+// answer 200.
+func (s *stack) consent(t *testing.T, authorizeURL string) {
+	t.Helper()
+	path, ok := strings.CutPrefix(authorizeURL, s.front.url)
+	require.True(t, ok, "not Studio's address: %s", authorizeURL)
+	res, err := s.probe.http.Get(s.front.url + path)
+	require.NoError(t, err)
+	res.Body.Close()
+	request := res.Request.URL.Query().Get("auth_req_id")
+	require.NotEmpty(t, request, "no consent page: %d %s", res.StatusCode, res.Request.URL.Path)
+	s.probe.do("POST", "/oauth/submit_consent", map[string]any{
+		"auth_req_id": request, "decision": "approved", "selected_app_id": s.appID}, http.StatusOK, nil)
 }
 
 // usage is what Studio recorded for a user and App: the calls to the session's
@@ -416,8 +442,9 @@ func (c call) String() string {
 	return strings.TrimRight(fmt.Sprintf("%s %-6s %-4s %s %d %s %s", c.At.Format("15:04:05"), c.To, c.Method, c.Path, c.Status, c.Grant, c.Token), " ")
 }
 
-// edgePath is the whole routing rule.
-var edgePath = regexp.MustCompile(`^/x/[^/]+/v1(/|$)`)
+// edgePath is the whole routing rule: the sign-in clients' model paths, and the
+// gateway's own LLM routes, which Codex is configured with.
+var edgePath = regexp.MustCompile(`^/(x/[^/]+/v1|llm)(/|$)`)
 
 func newFront(t *testing.T, dir, studio, edge string) *front {
 	t.Helper()
@@ -564,7 +591,7 @@ func (w *statusWriter) WriteHeader(code int) {
 
 func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-// mockVendor answers Anthropic's Messages API.
+// mockVendor answers Anthropic's Messages API and OpenAI's Responses API.
 type mockVendor struct {
 	*httptest.Server
 	mu    sync.Mutex
@@ -583,13 +610,21 @@ func newMockVendor(t *testing.T, key string) *mockVendor {
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		// The vendor must see the LLM's key, never the user's token.
-		if r.URL.Path != "/v1/messages" || r.Header.Get("X-Api-Key") != key || r.Header.Get("Authorization") != "" {
-			m.bad = append(m.bad, fmt.Sprintf("%s %s: key ok %t, has Authorization %t", r.Method, r.URL.Path,
-				r.Header.Get("X-Api-Key") == key, r.Header.Get("Authorization") != ""))
+		apiKey, auth, wantKey, wantAuth := r.Header.Get("X-Api-Key"), r.Header.Get("Authorization"), key, ""
+		responses := r.URL.Path == "/v1/responses"
+		if responses {
+			wantKey, wantAuth = "", "Bearer "+key
+		}
+		if (r.URL.Path != "/v1/messages" && !responses) || apiKey != wantKey || auth != wantAuth {
+			m.bad = append(m.bad, fmt.Sprintf("%s %s: X-Api-Key ok %t, Authorization ok %t", r.Method, r.URL.Path, apiKey == wantKey, auth == wantAuth))
 			http.Error(w, `{"type":"error","error":{"type":"invalid_request_error","message":"unexpected request"}}`, http.StatusBadRequest)
 			return
 		}
 		m.calls++
+		if responses {
+			answerResponses(w, in.Model)
+			return
+		}
 		msg := map[string]any{"id": "msg_mock", "type": "message", "role": "assistant", "model": in.Model,
 			"content": []any{map[string]any{"type": "text", "text": mockReply}}, "stop_reason": "end_turn", "stop_sequence": nil,
 			"usage": map[string]any{"input_tokens": 11, "output_tokens": 7}}
@@ -615,6 +650,29 @@ func newMockVendor(t *testing.T, key string) *mockVendor {
 	}))
 	t.Cleanup(m.Close)
 	return m
+}
+
+// answerResponses streams mockReply as OpenAI's Responses API does.
+func answerResponses(w http.ResponseWriter, model string) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	item := map[string]any{"id": "msg_mock", "type": "message", "role": "assistant", "status": "completed",
+		"content": []any{map[string]any{"type": "output_text", "text": mockReply, "annotations": []any{}}}}
+	done := map[string]any{"id": "resp_mock", "object": "response", "created_at": time.Now().Unix(), "status": "completed",
+		"model": model, "output": []any{item}, "usage": map[string]any{"input_tokens": 11, "output_tokens": 7, "total_tokens": 18}}
+	started := map[string]any{"id": "resp_mock", "object": "response", "created_at": done["created_at"], "status": "in_progress",
+		"model": model, "output": []any{}}
+	for i, e := range []map[string]any{
+		{"type": "response.created", "response": started},
+		{"type": "response.output_item.added", "output_index": 0, "item": map[string]any{"id": "msg_mock", "type": "message",
+			"role": "assistant", "status": "in_progress", "content": []any{}}},
+		{"type": "response.output_text.delta", "item_id": "msg_mock", "output_index": 0, "content_index": 0, "delta": mockReply},
+		{"type": "response.output_item.done", "output_index": 0, "item": item},
+		{"type": "response.completed", "response": done},
+	} {
+		e["sequence_number"] = i
+		b, _ := json.Marshal(e)
+		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e["type"], b)
+	}
 }
 
 func (m *mockVendor) refused() []string {
@@ -651,4 +709,22 @@ func random(t *testing.T) string {
 	_, err := rand.Read(b)
 	require.NoError(t, err)
 	return hex.EncodeToString(b)
+}
+
+// lockedBuffer collects a running command's output.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }
