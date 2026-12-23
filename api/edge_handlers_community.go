@@ -15,18 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// @Summary List edge instances
-// @Description Get a list of registered edge instances (Community Edition - all in "default" namespace)
-// @Tags edges
-// @Accept json
-// @Produce json
-// @Param status query string false "Filter by status (registered, connected, disconnected, unhealthy)"
-// @Param page query int false "Page number" default(1)
-// @Param limit query int false "Items per page" default(20)
-// @Success 200 {object} EdgeListResponse
-// @Failure 500 {object} ErrorResponse
-// @Router /edges [get]
-// @Security BearerAuth
+// Swagger: the Enterprise handler documents /edges [get].
 func (a *API) listEdges(c *gin.Context) {
 	// CE: Ignore namespace query param (all edges are in "default")
 	status := c.Query("status")
@@ -78,17 +67,7 @@ func (a *API) listEdges(c *gin.Context) {
 	c.JSON(http.StatusOK, response)
 }
 
-// @Summary Get edge instance by ID
-// @Description Get details of a specific edge instance
-// @Tags edges
-// @Accept json
-// @Produce json
-// @Param edge_id path string true "Edge ID"
-// @Success 200 {object} object{data=EdgeResponse}
-// @Failure 404 {object} ErrorResponse
-// @Failure 500 {object} ErrorResponse
-// @Router /edges/{edge_id} [get]
-// @Security BearerAuth
+// Swagger: the Enterprise handler documents /edges/{edge_id} [get].
 func (a *API) getEdge(c *gin.Context) {
 	edgeID := c.Param("edge_id")
 
@@ -115,21 +94,7 @@ func (a *API) getEdge(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": response[0]})
 }
 
-// @Summary Reload edge configuration
-// @Description Trigger a configuration reload for a specific edge instance
-// @Tags edges
-// @Accept json
-// @Produce json
-// @Param edge_id path string true "Edge ID"
-// @Success 202 {object} map[string]interface{}
-// @Failure 404 {object} ErrorResponse
-// @Failure 503 {object} ErrorResponse
-// @Failure 500 {object} ErrorResponse
-// @Param body body PushPreconditionInput false "Optional push precondition (Enterprise Workspaces): refuse the push while changes from outside this Workspace are pending"
-// @Failure 409 {object} PushStainedBody "push_stained (only_workspace_id), or no edges to push to"
-// @Failure 422 {object} ErrorResponse "only_workspace_id names no Workspace"
-// @Router /edges/{edge_id}/reload [post]
-// @Security BearerAuth
+// Swagger: the Enterprise handler documents /edges/{edge_id}/reload [post].
 func (a *API) triggerEdgeReload(c *gin.Context) {
 	edgeID := c.Param("edge_id")
 
@@ -148,17 +113,7 @@ func (a *API) triggerEdgeReload(c *gin.Context) {
 	pushAccepted(c, res)
 }
 
-// @Summary Delete edge instance
-// @Description Delete a specific edge instance
-// @Tags edges
-// @Accept json
-// @Produce json
-// @Param edge_id path string true "Edge ID"
-// @Success 200 {object} map[string]interface{}
-// @Failure 404 {object} ErrorResponse
-// @Failure 500 {object} ErrorResponse
-// @Router /edges/{edge_id} [delete]
-// @Security BearerAuth
+// Swagger: the Enterprise handler documents /edges/{edge_id} [delete].
 func (a *API) deleteEdge(c *gin.Context) {
 	edgeID := c.Param("edge_id")
 
@@ -184,30 +139,12 @@ func (a *API) deleteEdge(c *gin.Context) {
 	})
 }
 
-// @Summary List reload operations
-// @Description Get a list of reload operations and their status
-// @Tags edges
-// @Accept json
-// @Produce json
-// @Success 200 {object} map[string]interface{}
-// @Router /edges/reload-operations [get]
-// @Security BearerAuth
+// Swagger: the Enterprise handler documents /edges/reload-operations [get].
 func (a *API) listReloadOperations(c *gin.Context) {
 	a.listPushes(c)
 }
 
-// @Summary Reload all edge gateways
-// @Description Trigger a configuration reload for all edge gateways (CE: works for single "default" namespace). 409 when there is no edge to push to.
-// @Tags edges
-// @Accept json
-// @Produce json
-// @Success 202 {object} map[string]interface{}
-// @Failure 500 {object} ErrorResponse
-// @Param body body PushPreconditionInput false "Optional push precondition (Enterprise Workspaces): refuse the push while changes from outside this Workspace are pending"
-// @Failure 409 {object} PushStainedBody "push_stained (only_workspace_id), or no edges to push to"
-// @Failure 422 {object} ErrorResponse "only_workspace_id names no Workspace"
-// @Router /edges/reload-all [post]
-// @Security BearerAuth
+// Swagger: the Enterprise handler documents /edges/reload-all [post].
 func (a *API) reloadAllEdges(c *gin.Context) {
 	// CE: every edge is in the "default" namespace.
 	res, ok := a.push(c, func(only ...uint) (*pushes.Result, error) {

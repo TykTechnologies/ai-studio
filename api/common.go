@@ -166,19 +166,9 @@ func (a *API) getDataCatalogueDatasources(c *gin.Context) {
 	c.JSON(http.StatusOK, response)
 }
 
-// getCommonToolCatalogueTools godoc
-// @Summary Get tools in a tool catalogue
-// @Description Get the list of tools in a tool catalogue by catalogue ID, excluding sensitive information
-// @Tags common
-// @Accept json
-// @Produce json
-// @Param id path int true "Tool Catalogue ID"
-// @Success 200 {array} ToolResponse
-// @Failure 400 {object} ErrorResponse
-// @Failure 403 {object} ErrorResponse
-// @Failure 404 {object} ErrorResponse
-// @Failure 500 {object} ErrorResponse
-// @Router /common/tool-catalogues/{id}/tools [get]
+// getCommonToolCatalogueTools returns a tool catalogue's tools without sensitive
+// information. No route uses it: getToolCatalogueToolsSecure serves and documents
+// /common/tool-catalogues/{id}/tools [get].
 func (a *API) getCommonToolCatalogueTools(c *gin.Context) {
 	user, exists := c.Get("user")
 	if !exists {
@@ -970,20 +960,19 @@ type SuccessResponse struct {
 	Message string `json:"message"`
 }
 
-// listChatHistoryRecords godoc
-// @Summary List chat history records
-// @Description List chat history records for a given user
+// listChatHistoryRecordsForMe godoc
+// @Summary List my chat history records
+// @Description List the signed-in user's chat history records
 // @Tags chat-history
 // @Accept json
 // @Produce json
-// @Param user_id query int true "User ID"
 // @Param page query int false "Page number"
 // @Param page_size query int false "Page size"
 // @Param all query bool false "Retrieve all records"
 // @Success 200 {object} ChatHistoryRecordListResponse
 // @Failure 400 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
-// @Router /chat-history-records [get]
+// @Router /common/history [get]
 func (a *API) listChatHistoryRecordsForMe(c *gin.Context) {
 	user, ok := c.Get("user")
 	if !ok {
