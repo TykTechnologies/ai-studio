@@ -41,6 +41,9 @@ import (
 // id of the request it judged. It never gets a ledger row, and counts neither
 // in Calls nor in CoveredCalls, in any rollup.
 //
+// The daily rollup counts the calls with a session id or an agent type. Other
+// API traffic can have no ledger row, so it is not in the figure either.
+//
 // A call can arrive when the partition of its day is gone, or was never made
 // because the ledger was just turned on. The hub leaves out that call's rows
 // and stores the rest of the pulse.
@@ -223,8 +226,6 @@ func SessionLedgerBlocks(db *gorm.DB, appID, userID uint, sessionID string) ([]L
 	if err != nil {
 		return nil, err
 	}
-	covered := coveredLedgerCalls(calls)
-
 	var rows []LedgerBlock
 	err = db.Raw(`SELECT b.* FROM ledger_calls c JOIN ledger_blocks b ON b.call_id = c.call_id AND b.called_at = c.called_at
 		WHERE c.app_id = ? AND c.user_id = ? AND c.session_id = ? AND b.part IN (?, ?)
@@ -233,6 +234,18 @@ func SessionLedgerBlocks(db *gorm.DB, appID, userID uint, sessionID string) ([]L
 	if err != nil {
 		return nil, err
 	}
+	counted := CountedLedgerBlocks(CoveredLedgerCalls(calls), rows)
+	out := make([]LedgerBlock, len(counted))
+	for i, row := range counted {
+		out[i] = *row
+	}
+	return out, nil
+}
+
+// CountedLedgerBlocks returns the rows that count in Blocks and Bytes, of a
+// session's rows in the order they were sent. covered is CoveredLedgerCalls of
+// all its calls.
+func CountedLedgerBlocks(covered map[string]*LedgerCall, rows []LedgerBlock) (out []*LedgerBlock) {
 	type content struct {
 		fpVersion int16
 		keyID     int32
@@ -241,10 +254,10 @@ func SessionLedgerBlocks(db *gorm.DB, appID, userID uint, sessionID string) ([]L
 		hash      string
 	}
 	seen := map[content]bool{}
-	var out []LedgerBlock
-	for _, row := range rows {
+	for i := range rows {
+		row := &rows[i]
 		call := covered[string(row.CallID)]
-		if call == nil {
+		if call == nil || row.Part == contextledger.PartOutput {
 			continue
 		}
 		c := content{call.FPVersion, call.KeyID, row.Part, "", string(row.Fingerprint)}
@@ -256,12 +269,12 @@ func SessionLedgerBlocks(db *gorm.DB, appID, userID uint, sessionID string) ([]L
 			out = append(out, row)
 		}
 	}
-	return out, nil
+	return out
 }
 
-// coveredLedgerCalls returns, by CallID, the calls of a session that build
+// CoveredLedgerCalls returns, by CallID, the calls of a session that build
 // only on calls that are covered too.
-func coveredLedgerCalls(calls []LedgerCall) map[string]*LedgerCall {
+func CoveredLedgerCalls(calls []LedgerCall) map[string]*LedgerCall {
 	needs, dependents := make(map[*LedgerCall]int, len(calls)), map[string][]*LedgerCall{}
 	var next []*LedgerCall
 	for i := range calls {
@@ -387,7 +400,8 @@ type LedgerTotals struct {
 }
 
 // LedgerTurnRollup is one turn of a session. TurnID is the harness's id of
-// the user prompt, or one the roller makes when it names none. It is final
+// the user prompt, or one the roller makes when it names none. A call that
+// names no turn belongs to the one before it. The rollup is final
 // when its session is (LedgerSessionRollup.RawExpiredOn).
 type LedgerTurnRollup struct {
 	ID        uint      `gorm:"primaryKey"`
@@ -398,6 +412,9 @@ type LedgerTurnRollup struct {
 	StartedAt time.Time `gorm:"not null;index"`
 	EndedAt   time.Time `gorm:"not null"`
 	LedgerTotals
+	// TaxonomyVersionID is that of the last covered call, 0 for none. Earlier
+	// calls can have been classified by another version; a category id means
+	// the same in all.
 	TaxonomyVersionID uint `gorm:"not null"`
 	UpdatedAt         time.Time
 }
@@ -426,7 +443,7 @@ type LedgerSessionRollup struct {
 	// breakdown is final once it is set.
 	RawExpiredOn *time.Time `gorm:"type:date"`
 	LedgerTotals
-	TaxonomyVersionID uint `gorm:"not null"`
+	TaxonomyVersionID uint `gorm:"not null"` // as in LedgerTurnRollup
 	UpdatedAt         time.Time
 }
 
