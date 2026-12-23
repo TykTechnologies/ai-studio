@@ -252,19 +252,19 @@ This was tried with Codex 0.179.0. Claude Code under a base path has not been tr
 
 **In review** (#1729). Where the agent's own sign-in does not work, such as in CI, on a server without a keyring, or when AI Studio has no private address for Claude Code, use `tyk-ai` to sign in and get tokens. The settings then come from the machine file, not from AI Studio, so new sessions start during an AI Studio outage as long as the token is valid.
 
-1. Sign in once per machine and agent. A machine set up by device management has no sign-in yet:
+1. [Install `tyk-ai`](./tyk-ai-install.md) and sign in once per machine and agent. A machine set up by device management has no sign-in yet:
 
    ```bash
    tyk-ai login --agent claude-code --studio https://studio.example.com
    ```
 
-2. Name the helper in the machine file. For Claude Code:
+2. Name the helper in the machine file, with its full path. On Windows that is [another one](./tyk-ai-install.md#install). For Claude Code:
 
    ```json
    {
      "allowManagedHooksOnly": true,
      "allowedProviders": ["customEndpoint"],
-     "apiKeyHelper": "tyk-ai token --agent claude-code --studio \"https://studio.example.com\"",
+     "apiKeyHelper": "/opt/tyk-ai/tyk-ai token --agent claude-code --studio \"https://studio.example.com\"",
      "env": {
        "ANTHROPIC_BASE_URL": "https://gateway.example.com/llm/call/anthropic",
        "NODE_TLS_REJECT_UNAUTHORIZED": "1"
@@ -276,7 +276,7 @@ This was tried with Codex 0.179.0. Claude Code under a base path has not been tr
 
    ```toml
    [model_providers.tyk.auth]
-   command = 'tyk-ai'
+   command = '/opt/tyk-ai/tyk-ai'
    args = ['token', '--agent', 'codex', '--studio', 'https://studio.example.com']
    ```
 

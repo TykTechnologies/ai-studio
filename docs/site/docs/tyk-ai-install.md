@@ -1,0 +1,150 @@
+# Install tyk-ai
+
+`tyk-ai` signs a coding agent in to AI Studio and gives it valid tokens. You need it on every machine where an agent uses [the `tyk-ai` helper](./coding-agent-sign-in.md#the-tyk-ai-helper).
+
+It is a single file for Linux, macOS and Windows. The Community and Enterprise Editions use the same one, but signing in needs the Enterprise Edition.
+
+> **Draft.** Releases do not contain `tyk-ai` yet: the release job still needs approval. Before this page is published, this note goes away and the download address is added.
+
+## Download
+
+Get the file for your machine from the GitHub release of your AI Studio version, together with `tyk-ai_checksums.txt`:
+
+| System | Processor | File |
+|---|---|---|
+| Linux | Intel or AMD | `tyk-ai_linux_amd64.tar.gz` |
+| Linux | ARM | `tyk-ai_linux_arm64.tar.gz` |
+| macOS | Apple silicon | `tyk-ai_darwin_arm64.tar.gz` |
+| macOS | Intel | `tyk-ai_darwin_amd64.tar.gz` |
+| Windows | Intel or AMD | `tyk-ai_windows_amd64.zip` |
+| Windows | ARM | `tyk-ai_windows_arm64.zip` |
+
+The names are the same in every release.
+
+## Check the download
+
+Run this in the folder with both files.
+
+Linux:
+
+```bash
+sha256sum --check --ignore-missing tyk-ai_checksums.txt
+```
+
+macOS:
+
+```bash
+shasum -a 256 --check --ignore-missing tyk-ai_checksums.txt
+```
+
+Both print the file name and `OK`.
+
+Windows, in PowerShell. Compare the result with the line for your file in `tyk-ai_checksums.txt`; upper and lower case don't matter:
+
+```powershell
+Get-FileHash .\tyk-ai_windows_amd64.zip -Algorithm SHA256
+```
+
+If the checksum is wrong, delete the file and download it again. The check finds a damaged download. It does not prove who made the file, because the checksums come from the same place.
+
+## Install
+
+Install `tyk-ai` where only an administrator can change it:
+
+| System | Path |
+|---|---|
+| Linux, macOS | `/opt/tyk-ai/tyk-ai` |
+| Windows | `C:\Program Files\tyk-ai\tyk-ai.exe` |
+
+**Use this full path in the settings files of managed machines**, not just `tyk-ai`. Otherwise a user can put another program of that name first.
+
+The commands below are for Intel and AMD on Linux and Windows, and for Apple silicon on macOS. Change the file name for other machines. To update, run the same commands with the new file.
+
+### Linux
+
+```bash
+tar -xzf tyk-ai_linux_amd64.tar.gz tyk-ai
+sudo install -d -o root -g root -m 0755 /opt/tyk-ai
+sudo install -o root -g root -m 0755 tyk-ai /opt/tyk-ai/tyk-ai
+sudo ln -sf /opt/tyk-ai/tyk-ai /usr/local/bin/tyk-ai
+```
+
+### macOS
+
+```bash
+tar -xzf tyk-ai_darwin_arm64.tar.gz tyk-ai
+sudo install -d -o root -g wheel -m 0755 /opt/tyk-ai
+sudo install -o root -g wheel -m 0755 tyk-ai /opt/tyk-ai/tyk-ai
+sudo mkdir -p /usr/local/bin
+sudo ln -sf /opt/tyk-ai/tyk-ai /usr/local/bin/tyk-ai
+```
+
+### Windows
+
+In PowerShell, opened with **Run as administrator**:
+
+```powershell
+$dir = "C:\Program Files\tyk-ai"
+Expand-Archive .\tyk-ai_windows_amd64.zip -DestinationPath .\tyk-ai -Force
+New-Item -ItemType Directory -Force $dir | Out-Null
+Copy-Item .\tyk-ai\tyk-ai.exe $dir -Force
+
+# Once per machine: add the folder to the PATH
+$path = [Environment]::GetEnvironmentVariable("Path", "Machine")
+if ($path -notlike "*$dir*") {
+  [Environment]::SetEnvironmentVariable("Path", "$path;$dir", "Machine")
+}
+```
+
+Then open a new terminal. In a settings file, put quotes around the path, because it contains a space.
+
+## Warnings on macOS and Windows
+
+The macOS and Windows files are not signed yet, so the system may warn about them or block them. That happens mostly with files downloaded in a browser. Check the checksum first, and only then allow the file.
+
+- **macOS** says that it cannot check `tyk-ai` for malicious software. Choose **Done**, not **Move to Trash**. Then open **System Settings > Privacy & Security** and select **Open Anyway**. Or remove the download mark:
+
+  ```bash
+  sudo xattr -d com.apple.quarantine /opt/tyk-ai/tyk-ai
+  ```
+
+  If this answers `No such xattr`, the file had no mark.
+
+- **Windows** may show **Windows protected your PC**. Select **More info**, then **Run anyway**. Or remove the mark before you unpack the file:
+
+  ```powershell
+  Unblock-File .\tyk-ai_windows_amd64.zip
+  ```
+
+Your company's device management may not allow either of these. In that case, ask your administrator to allow or install `tyk-ai`.
+
+## Check the version
+
+```bash
+tyk-ai --version
+```
+
+It prints the AI Studio version that the file belongs to, such as `2.4.0`.
+
+## Sign in for the first time
+
+Sign in once for each machine and agent. For Claude Code:
+
+```bash
+tyk-ai login --agent claude-code --studio https://studio.example.com
+```
+
+`tyk-ai` shows an address and a code. Open the address in a browser and [approve the sign-in](./coding-agent-sign-in.md#approve-a-sign-in). Add `--browser` to use a browser on this machine without a code.
+
+For Codex use `--agent codex`, and for OpenCode `--agent opencode`.
+
+Then [name the helper in the agent's settings](./coding-agent-policies.md#use-a-token-helper-instead), if your administrator has not done that yet.
+
+## What was tested
+
+The commands for Linux were run on an Intel or AMD machine. The files for macOS, Windows and ARM are built the same way but have not been run yet, and the commands for macOS and Windows have not been tried.
+
+## See also
+
+- [Sign In from Coding Tools](./coding-agent-sign-in.md): what the helper does, and how to end a sign-in
+- [Coding Agent Policies](./coding-agent-policies.md): the settings files for managed machines

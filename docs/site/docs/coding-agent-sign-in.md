@@ -11,8 +11,6 @@ Developers can sign in to AI Studio from Claude Code, Codex or OpenCode and use 
 | [Gemini CLI and other tools](#gemini-cli-and-other-tools) | A stored key | Yes |
 | [CI and other unattended jobs](#ci-and-other-unattended-jobs) | An App key or a client-credentials token | Yes |
 
-> **Draft.** One part is still open and marked **To be completed**. It is filled in before this page is published.
-
 Signing in needs the Enterprise Edition. In the Community Edition, use a stored key.
 
 ## Before you start
@@ -150,7 +148,7 @@ The gateway is a default in OpenCode, not a lock. See [Set up OpenCode](./coding
 - Codex runs on a machine without a keyring
 - new sessions must start while AI Studio is down
 
-> **To be completed.** `tyk-ai` is not part of a release yet. This section will say where to get it.
+**[Install `tyk-ai`](./tyk-ai-install.md)** on each machine first.
 
 | Command | What it does |
 |---|---|
