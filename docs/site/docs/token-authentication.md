@@ -242,7 +242,7 @@ A waiting client is not asked about on every request: Microgateways remember a p
 
 ## Revocation
 
-A client stops being accepted when its App is deactivated or deleted, its App's key is deactivated, the App's owner is disabled or deleted, its binding is removed or changed, or its issuer is disabled or deleted. Connected Microgateways refuse it within about a second, as for App keys. Disabling a user stops the tokens that name them just as fast, through every client. A Microgateway that was disconnected catches up within one heartbeat (30 s) of reconnecting. Microgateways keep the last list of bound clients across restarts, so a revoked client stays refused from the first request after a restart.
+A client stops being accepted when its App is deactivated or deleted, its App's key is deactivated, the App's owner is disabled or deleted, its binding is removed or changed, or its issuer is disabled or deleted. Connected Microgateways refuse it within about a second, as for App keys. Disabling a user stops the tokens that name them just as fast, through every client. A suspension that arrives while a Microgateway stores a new configuration takes effect when that is done, which can take a few seconds with thousands of Apps. A Microgateway that was disconnected catches up within one heartbeat (30 s) of reconnecting. Microgateways keep the last list of bound clients across restarts, so a revoked client stays refused from the first request after a restart.
 
 ## FIPS
 
