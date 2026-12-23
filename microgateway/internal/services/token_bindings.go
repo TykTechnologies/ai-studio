@@ -136,7 +136,7 @@ func (s *TokenBindingStore) Version() uint64 {
 func (s *TokenBindingStore) ApplyAgentLists(msg *pb.TokenBindingTable) error {
 	installAgentLists(msg)
 	if msg.AgentsSet {
-		s.lists.store("which Apps are agents", func(ctx context.Context) error { return storeAgentAppFlags(s.db.WithContext(ctx)) })
+		s.lists.storeAgentAppFlags()
 	}
 	return nil
 }

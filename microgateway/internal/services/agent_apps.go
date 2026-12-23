@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"maps"
 	"slices"
 	"strconv"
@@ -111,6 +112,11 @@ func installAgentApps(cfgs []*pb.AgentAppConfig, readAt, taken time.Time) {
 	defer agentState.mu.Unlock()
 	agentState.snapshot, agentState.snapshotAt, agentState.snapshotTaken = cfgs, readAt, taken
 	rebuildAgentsLocked()
+	if agentState.pushed != nil && snapshotAfterLocked(agentState.pushedAt) {
+		// The snapshot's Apps are stored by now. The flags of the list from
+		// before it may have been written since, without this snapshot.
+		agentState.lists.storeAgentAppFlags()
+	}
 }
 
 // snapshotAfterLocked reports whether the snapshot was read after a list
@@ -477,6 +483,14 @@ func loadAgentFlags(db *gorm.DB) ([]uint32, error) {
 	return ids, err
 }
 
+// storeAgentAppFlags has the stored Apps' agent flags written.
+func (l *hubLists) storeAgentAppFlags() {
+	if l == nil {
+		return
+	}
+	l.store("which Apps are agents", func(ctx context.Context) error { return storeAgentAppFlags(l.db.WithContext(ctx)) })
+}
+
 // storeAgentAppFlags makes the stored Apps' agent flags those of known, the
 // agents a pushed list left (installAgentLists). Apps stored later bring
 // their own. With nothing to change it writes nothing.
@@ -513,6 +527,16 @@ func agentAppFlagChanges(db *gorm.DB) (promoted, demoted []uint32, err error) {
 	// stored meanwhile is not taken for one the list dropped.
 	agentState.mu.Lock()
 	known := maps.Clone(agentState.known)
+	if known == nil {
+		known = map[uint32]bool{}
+	}
+	if snapshotAfterLocked(agentState.pushedAt) {
+		for _, c := range agentState.snapshot {
+			if c != nil {
+				known[c.AppId] = true
+			}
+		}
+	}
 	agentState.mu.Unlock()
 	for _, id := range stored {
 		if !known[id] {
