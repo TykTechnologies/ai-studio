@@ -104,6 +104,8 @@ func TestUserLinksHash(t *testing.T) {
 		"user":    {IssuerId: 1, IssuerKey: "k", Subject: "alice", UserId: 99, DefaultProjectId: 1},
 		"project": {IssuerId: 1, IssuerKey: "k", Subject: "alice", UserId: 42, DefaultProjectId: 2},
 		"member":  {IssuerId: 1, IssuerKey: "k", Subject: "alice", UserId: 42, DefaultProjectId: 1, HasMemberApp: true},
+		// A user without a project, App or entitlement: nothing else changes.
+		"disabled": {IssuerId: 1, IssuerKey: "k", Subject: "alice", UserId: 42, DefaultProjectId: 1, Disabled: true},
 		"unrestricted": {IssuerId: 1, IssuerKey: "k", Subject: "alice", UserId: 42, DefaultProjectId: 1,
 			Entitlements: &pb.UserEntitlements{Unrestricted: true}},
 		"llms": {IssuerId: 1, IssuerKey: "k", Subject: "alice", UserId: 42, DefaultProjectId: 1,

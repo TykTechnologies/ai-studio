@@ -301,7 +301,12 @@ func (a *TokenAuthenticator) agentApp(appID uint32) bool {
 // 0 when there is none. A suspended or revoked agent is refused, and so is an
 // actor that is a client whose App is switched off. While the edge cannot
 // read the agents it last held, any verified actor is a retryable 503.
-func (a *TokenAuthenticator) actingAgent(res *tokenauth.Result) (uint32, error) {
+//
+// So is one that the binding table has as an agent before the registry does:
+// the proxy limits the request to the acting agent's grants by the registry,
+// and would not limit it at all. clientApp is the App the token's own client
+// is bound to, if any, whose access the request has anyway.
+func (a *TokenAuthenticator) actingAgent(res *tokenauth.Result, clientApp uint32) (uint32, error) {
 	registry := InstalledAgents()
 	agent, kind := registry.ActorAgent(agentregistry.Request{Identity: res.Identity, IssuerID: res.IssuerID, TenantID: res.TenantID})
 	if agent != nil && !agent.Usable() {
@@ -321,6 +326,9 @@ func (a *TokenAuthenticator) actingAgent(res *tokenauth.Result) (uint32, error) 
 			return 0, a.clientAppOff(res, b.AppID)
 		}
 		if ok && a.agentApp(b.AppID) {
+			if b.AppID != clientApp && (agent == nil || uint32(agent.AppID) != b.AppID) {
+				return 0, fmt.Errorf("the acting agent %d is not in this gateway's agent list yet: %w", b.AppID, coresvc.ErrCredentialCheckUnavailable)
+			}
 			return b.AppID, nil
 		}
 	}
@@ -331,7 +339,7 @@ func (a *TokenAuthenticator) actingAgent(res *tokenauth.Result) (uint32, error) 
 // actingAgent (contract section 2, TAS-84 znqr.308). One whose App this edge
 // does not hold is a retryable 503, never the user's own access.
 func (a *TokenAuthenticator) actorApp(res *tokenauth.Result) (uint32, error) {
-	appID, err := a.actingAgent(res)
+	appID, err := a.actingAgent(res, 0)
 	if err != nil || appID == 0 {
 		return 0, err
 	}
@@ -359,17 +367,15 @@ func (a *TokenAuthenticator) actorApp(res *tokenauth.Result) (uint32, error) {
 // recorded only.
 func (a *TokenAuthenticator) bound(res *tokenauth.Result, appID uint32, user tokenUser, credential string) (*TokenAuthentication, error) {
 	auth := &TokenAuthentication{AppID: uint(appID), Result: res}
-	if user.subject == "" {
-		return auth, nil
-	}
-	if !a.agentApp(appID) {
-		acting, err := a.actingAgent(res)
-		if err != nil {
+	var acting uint32
+	if user.subject != "" || res.Identity != nil && res.Identity.Actor.Verified() && res.Identity.Actor.ID != res.ClientID {
+		var err error
+		if acting, err = a.actingAgent(res, appID); err != nil {
 			return nil, err
 		}
-		if acting == 0 {
-			return auth, nil
-		}
+	}
+	if user.subject == "" || acting == 0 && !a.agentApp(appID) {
+		return auth, nil
 	}
 	if !user.linked {
 		return nil, refusedToken(res, uint(appID), a.notProvisioned(res, user.subject, credential))

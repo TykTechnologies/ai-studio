@@ -37,6 +37,7 @@ import (
 //	asserted:<subject>:<client> the same subject, asserted
 //	cc:<client>                 a client-credentials token (no subject)
 //	act:<subject>:<client>:<actor> a delegated token with a verified actor
+//	                               (no subject: one without a person)
 type userValidator struct{}
 
 func (userValidator) Update(tokenauth.Config) {}
@@ -57,6 +58,9 @@ func (userValidator) Validate(_ context.Context, credential string, _ []uint) (*
 		res.ClientID, res.Subject, res.Actor = parts[2], parts[1], parts[3]
 		res.Identity = &authidentity.IdentityContext{Subject: &authidentity.Principal{ID: parts[1], Verification: authidentity.VerificationVerified},
 			Actor: &authidentity.Principal{ID: parts[3], Verification: authidentity.VerificationVerified}, Client: &authidentity.Client{ID: parts[2]}}
+		if parts[1] == "" {
+			res.Identity.Subject = nil
+		}
 	case len(parts) == 2 && parts[0] == "cc":
 		res.ClientID = parts[1]
 		res.Identity = &authidentity.IdentityContext{Actor: &authidentity.Principal{ID: parts[1], Verification: authidentity.VerificationVerified}, Client: &authidentity.Client{ID: parts[1]}}

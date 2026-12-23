@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -237,6 +238,50 @@ func TestTokenAuthenticator_SwitchedOffAgent(t *testing.T) {
 			assert.Equal(t, authidentity.ErrAgentSuspended, identityCode(t, err), token)
 		}
 	})
+}
+
+// An acting agent that the binding table names before the edge's agent list
+// has it is a retryable 503, through an ordinary App's client and through
+// another agent's, with and without a person: the proxy finds the agent's
+// grants by the list, and would leave them out.
+func TestTokenAuthenticator_ActingAgentNotListedYet(t *testing.T) {
+	eachCredentialSync(t, func(t *testing.T, e *switchedOffEdge) {
+		const late = 501
+		key := func(id string) tokenbinding.Key { return tokenbinding.Key{IssuerID: 7, TenantID: "t", ClientID: id} }
+		msg := tokenbinding.Full(tokenbinding.Table{key("bound-cli"): {AppID: 5}, key("bot-client"): {AppID: e.bot}, key("late-client"): {AppID: late}})
+		msg.AgentApps, msg.AgentAppsSet = []uint32{e.bot, late}, true
+		require.NoError(t, e.store.Apply(msg))
+		tokens := map[string]uint32{"act:alice:bound-cli:late-client": 5, "act:alice:bot-client:late-client": e.bot,
+			"act::bound-cli:late-client": 5, "act::bot-client:late-client": e.bot}
+		for token := range tokens {
+			_, err := e.auth(token)
+			assert.ErrorIs(t, err, coresvc.ErrCredentialCheckUnavailable, token)
+		}
+		for token, app := range map[string]uint32{"cc:bound-cli": 5, "act:alice:bot-client:bot-client": e.bot, "act:alice:bound-cli:bot-client": 5} {
+			got, err := e.auth(token)
+			require.NoError(t, err, "%s: not affected", token)
+			assert.EqualValues(t, app, got.AppID, token)
+		}
+
+		lists := agentsList(switchedOffBot(e.bot, models.AgentStatusActive), &pb.AgentAppConfig{AppId: late, Status: models.AgentStatusActive,
+			Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingTokenClient, IssuerId: 7, TenantId: "t", Value: "late-client"}}})
+		require.NoError(t, e.store.ApplyAgentLists(lists))
+		for token, app := range tokens {
+			got, err := e.auth(token)
+			require.NoError(t, err, "listed: %s", token)
+			assert.EqualValues(t, app, got.AppID, token)
+		}
+	})
+}
+
+// A client whose App is switched off while a request resolves it.
+func TestResolveClient_SwitchedOffMeanwhile(t *testing.T) {
+	e := newSwitchedOffEdge(t, setupEdgeSyncTestDB(t), true)
+	e.push(t, true, false, false)
+	a := NewTokenAuthenticator(e.db, tokenFakeDecrypt, e.store)
+	_, err := a.resolveClientOnce(context.Background(), &tokenauth.Result{IssuerID: 7, IssuerSlug: "idp", TenantID: "t", ClientID: "bound-cli"},
+		tokenbinding.Key{IssuerID: 7, TenantID: "t", ClientID: "bound-cli"}, false, time.Second)
+	assert.Equal(t, tokenauth.ReasonUnknownClient, tokenauth.ReasonOf(err))
 }
 
 // An edge restarted without its hub goes on refusing what was switched off,
