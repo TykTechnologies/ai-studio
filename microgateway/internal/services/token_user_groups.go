@@ -68,10 +68,6 @@ const (
 	// userSyncTries is how often one request asks when the user's links
 	// change while the control plane answers.
 	userSyncTries = 3
-	// userSyncLogEvery is how often one reason for a 503 is logged as a
-	// warning; userSyncLoggedMax bounds the reasons remembered.
-	userSyncLogEvery  = time.Minute
-	userSyncLoggedMax = 100
 	// userSeenMax bounds the users whose newest token is noted.
 	userSeenMax = 100000
 )
@@ -132,11 +128,12 @@ type userSyncs struct {
 	syncer TokenUserSyncer
 	// flights make the requests with one token share one question.
 	flights singleflight.Group
+	// answered, when set (tests only), is called with an answer held and
+	// before the link it gave is read.
+	answered func()
 
 	mu      sync.Mutex
 	answers map[userSyncKey]userSyncAnswer
-	// logged is when each reason for a 503 was last logged as a warning.
-	logged map[string]time.Time
 
 	// seenMu is apart from mu: every request reads seen.
 	seenMu sync.RWMutex
@@ -177,22 +174,6 @@ func (u *userSyncs) see(user uint, held *UserGroups, issuedAt int64, now time.Ti
 	u.seen[user] = seenGroups{issuerID: held.IssuerID, groupIDs: held.GroupIDs, issuedAt: issuedAt}
 }
 
-// logDue reports whether reason is to be logged as a warning now: once per
-// userSyncLogEvery, however many requests it refuses.
-func (u *userSyncs) logDue(reason string, now time.Time) bool {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if last, ok := u.logged[reason]; ok && now.Sub(last) < userSyncLogEvery {
-		return false
-	}
-	if u.logged == nil {
-		u.logged = map[string]time.Time{}
-	}
-	makeRoom(u.logged, userSyncLoggedMax, func(last time.Time) bool { return now.Sub(last) >= userSyncLogEvery })
-	u.logged[reason] = now
-	return true
-}
-
 func (u *userSyncs) answer(k userSyncKey, held *UserGroups, now time.Time) (userSyncAnswer, bool) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -203,14 +184,13 @@ func (u *userSyncs) answer(k userSyncKey, held *UserGroups, now time.Time) (user
 	return a, true
 }
 
-func (u *userSyncs) remember(k userSyncKey, a userSyncAnswer) {
+func (u *userSyncs) remember(k userSyncKey, a userSyncAnswer, now time.Time) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.answers == nil {
 		u.answers = map[userSyncKey]userSyncAnswer{}
 	}
 	if _, ok := u.answers[k]; !ok {
-		now := time.Now()
 		makeRoom(u.answers, userSyncsMax, func(a userSyncAnswer) bool { return now.After(a.until) })
 	}
 	u.answers[k] = a
@@ -233,7 +213,7 @@ func (a *TokenAuthenticator) followGroups(ctx context.Context, res *tokenauth.Re
 		return link, nil
 	}
 	token := tokenauth.GroupsOf(res, is.GroupsClaim)
-	if token.Keep && !link.Outdated {
+	if token.Keep {
 		return link, nil
 	}
 	mapped := issuerGroups(is, token.Values)
@@ -241,11 +221,11 @@ func (a *TokenAuthenticator) followGroups(ctx context.Context, res *tokenauth.Re
 		return held != nil && held.IssuerID == is.Id && slices.Equal(held.GroupIDs, mapped)
 	}
 	upToDate := func(l UserLink) bool {
-		return !l.Outdated && (token.Keep || same(l.Groups) ||
-			l.Groups != nil && token.IssuedAt != 0 && token.IssuedAt < a.userSyncs.newest(l.UserID, l.Groups))
+		return same(l.Groups) ||
+			l.Groups != nil && token.IssuedAt != 0 && token.IssuedAt < a.userSyncs.newest(l.UserID, l.Groups)
 	}
-	if same(link.Groups) && !link.Outdated {
-		a.userSyncs.see(link.UserID, link.Groups, token.IssuedAt, time.Now())
+	if same(link.Groups) {
+		a.userSyncs.see(link.UserID, link.Groups, token.IssuedAt, a.now())
 	}
 	if upToDate(link) {
 		return link, nil
@@ -256,7 +236,7 @@ func (a *TokenAuthenticator) followGroups(ctx context.Context, res *tokenauth.Re
 
 	bearer := tokenauth.BearerToken(credential)
 	key := userSyncKey{user: link.UserID, token: sha256.Sum256([]byte(bearer)), groups: fmt.Sprint(is.Id, mapped)}
-	if ans, ok := a.userSyncs.answer(key, link.Groups, time.Now()); ok && (ans.err != nil || !link.Outdated) {
+	if ans, ok := a.userSyncs.answer(key, link.Groups, a.now()); ok {
 		return link, ownRefusal(ans.err)
 	}
 	// The question runs to its own timeout, for every request that waits;
@@ -299,8 +279,8 @@ func (a *TokenAuthenticator) syncUser(ctx context.Context, res *tokenauth.Result
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), userSyncTimeout)
 	defer cancel()
 	log := log.With().Uint("issuer_id", res.IssuerID).Str("issuer", res.IssuerSlug).Uint("user_id", key.user).Logger()
-	// current is the user's link as held now, which the answer or a push may
-	// have changed or taken away.
+	// current is the subject's link as held now, which the answer or a push
+	// may have changed or taken away.
 	current := func() (UserLink, error) {
 		user := a.tokenUser(res)
 		if !user.linked {
@@ -311,12 +291,13 @@ func (a *TokenAuthenticator) syncUser(ctx context.Context, res *tokenauth.Result
 		}
 		return user.link, nil
 	}
-	unavailable := func(err error) (UserLink, error) {
+	// kind is one of a few: the warnings are limited by it.
+	unavailable := func(kind string, err error) (UserLink, error) {
 		event := log.Debug()
-		if a.userSyncs.logDue(err.Error(), time.Now()) {
+		if a.warnings.Allow("token-user-groups " + kind) {
 			event = log.Warn()
 		}
-		event.Err(err).Msg("Token auth: the control plane could not bring a token user's groups up to date; tokens whose groups changed are answered 503 (each reason is logged once a minute)")
+		event.Err(err).Msg("Token auth: the control plane could not bring a token user's groups up to date; tokens whose groups changed are answered 503")
 		return UserLink{}, fmt.Errorf("%w: %w", ErrTokenUserUnavailable, err)
 	}
 	for try := range userSyncTries {
@@ -325,8 +306,13 @@ func (a *TokenAuthenticator) syncUser(ctx context.Context, res *tokenauth.Result
 		if err != nil || (try > 0 && upToDate(link)) {
 			return link, err
 		}
+		key.user = link.UserID // the subject may be another user's by now
+		remember := func(groups *UserGroups, err error, ttl time.Duration) {
+			now := a.now()
+			a.userSyncs.remember(key, userSyncAnswer{groups: groups, err: err, until: now.Add(ttl)}, now)
+		}
 		refuse := func(err error) (UserLink, error) {
-			a.userSyncs.remember(key, userSyncAnswer{groups: link.Groups, err: err, until: time.Now().Add(userSyncRefusedTTL)})
+			remember(link.Groups, err, userSyncRefusedTTL)
 			return UserLink{}, err
 		}
 		resp, err := a.userSyncs.syncer.SyncTokenUser(ctx, &pb.SyncTokenUserRequest{IssuerId: uint32(res.IssuerID), Token: token})
@@ -338,7 +324,7 @@ func (a *TokenAuthenticator) syncUser(ctx context.Context, res *tokenauth.Result
 		case err != nil:
 			// The control plane says why: its fault, or that it is a
 			// headless one, which does not update users' groups.
-			return unavailable(err)
+			return unavailable(status.Code(err).String(), err)
 		}
 		switch resp.Status {
 		case pb.SyncTokenUserResponse_SYNCED:
@@ -347,31 +333,33 @@ func (a *TokenAuthenticator) syncUser(ctx context.Context, res *tokenauth.Result
 		case pb.SyncTokenUserResponse_REFUSED:
 			return refuse(authidentity.NewError(authidentity.ErrSubjectNotProvisioned, "the control plane has no user for the subject: "+resp.Reason))
 		default:
-			return unavailable(fmt.Errorf("unknown status %d", resp.Status))
+			return unavailable("status", fmt.Errorf("unknown status %d", resp.Status))
 		}
-		groups := link.Groups
-		if len(resp.UserLinks) == 0 {
-			// The control plane does not decide the groups by the token: it
-			// predates that, or the issuer's settings there no longer say so.
-			if !a.bindings.KeepUserGroups(asked, key.user) {
-				continue
+		answer := link // the control plane does not decide the groups by the token: it predates that, or its settings of the issuer say so
+		if len(resp.UserLinks) > 0 {
+			if resp.ReadAt == nil {
+				return unavailable("time", errors.New("the control plane's answer does not say when it read the user's links"))
 			}
-		} else {
-			if err := a.bindings.ReplaceUser(asked, resp.UserLinks); errors.Is(err, errUserLinksChanged) {
+			err := a.bindings.ReplaceUser(asked, resp.UserLinks, resp.ReadAt.AsTime())
+			if errors.Is(err, errUserLinksChanged) {
 				log.Debug().Msg("Token auth: the user's links changed while the control plane was asked; asking again")
 				continue
 			} else if err != nil {
 				log.Error().Err(err).Msg("Token auth: a token user's links are used, but a restart before the next change loads the previous ones")
 			}
-			groups = userGroups(resp.UserLinks[0].Groups)
+			answer = UserLink{UserID: uint(resp.UserLinks[0].UserId), Groups: userGroups(resp.UserLinks[0].Groups)}
 		}
-		a.userSyncs.remember(key, userSyncAnswer{groups: groups, until: time.Now().Add(userSyncAnsweredTTL)})
-		// Read again, as a push may have changed the link since. A list that
-		// the control plane read before its answer has older groups: they
-		// serve no token.
-		if link, err = current(); err != nil || !link.Outdated {
+		key.user = answer.UserID
+		remember(answer.Groups, nil, userSyncAnsweredTTL)
+		if a.userSyncs.answered != nil {
+			a.userSyncs.answered()
+		}
+		// Read again, as a push may have changed the link since: it serves
+		// the token only as the answer has it, or when it is up to date.
+		link, err = current()
+		if err != nil || link.UserID == answer.UserID && link.Groups.equal(answer.Groups) || upToDate(link) {
 			return link, err
 		}
 	}
-	return unavailable(errUserLinksChanged)
+	return unavailable("changed", errUserLinksChanged)
 }

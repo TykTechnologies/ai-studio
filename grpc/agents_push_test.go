@@ -183,8 +183,8 @@ func TestAgentsNotSentToUnlicensedNamespaces(t *testing.T) {
 	require.NoError(t, db.Create(&models.App{Name: "agent-b", Namespace: "team-b", IsActive: true, Kind: models.AppKindAgent}).Error)
 	require.False(t, server.namespaceLicensed("team-b"))
 
-	assert.Empty(t, server.agentsHash("team-b"))
-	assert.NotEmpty(t, server.agentsHash("team-a"))
+	assert.Empty(t, server.heartbeatTokenState("team-b").agentCfgsHash)
+	assert.NotEmpty(t, server.heartbeatTokenState("team-a").agentCfgsHash)
 	stream := newFakeEdgeStream()
 	server.edgeMutex.Lock()
 	server.edgeConnections["b"] = &EdgeInstanceConnection{EdgeID: "b", Namespace: "team-b", Stream: stream, LastHeartbeat: time.Now()}

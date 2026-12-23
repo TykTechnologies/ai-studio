@@ -113,11 +113,11 @@ func TestTokenAuthenticator_AgentsActForUsers(t *testing.T) {
 	assert.Zero(t, bound.AppID, "a client bound to no App names none")
 	assert.Equal(t, "alice", bound.Identity.Subject.ID)
 
-	ents, ok, _ := store.EntitlementsOf(42)
+	ents, ok := store.EntitlementsOf(42)
 	require.True(t, ok)
 	assert.True(t, ents.HasLLM(1))
 	assert.False(t, ents.HasLLM(2))
-	_, ok, _ = store.EntitlementsOf(99)
+	_, ok = store.EntitlementsOf(99)
 	assert.False(t, ok, "a user with no link: no entitlements")
 
 	// Suspended: the refusal names the agent App and who was verified.
@@ -304,10 +304,10 @@ func TestEdgeUserEntitlementsFailClosed(t *testing.T) {
 	require.NoError(t, db.Model(&database.TokenUserLink{}).Where("user_id = ?", 42).Update("entitlements", "{not json").Error)
 	reloaded, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
-	ents, ok, _ := reloaded.EntitlementsOf(43)
+	ents, ok := reloaded.EntitlementsOf(43)
 	require.True(t, ok)
 	assert.True(t, ents.Unrestricted)
-	ents, ok, _ = reloaded.EntitlementsOf(42)
+	ents, ok = reloaded.EntitlementsOf(42)
 	require.True(t, ok, "alice is still linked")
 	assert.False(t, ents.Unrestricted, "undecodable entitlements are not everything")
 	assert.False(t, ents.HasLLM(1))

@@ -601,13 +601,12 @@ type UserLinksSink interface {
 	// ApplyUserLinksFrom holds the links of a table message (set false: a
 	// full table from a control plane that sends none). withEntitlements:
 	// the links carry has_member_app and the users'
-	// entitlements (TokenBindingTable.entitlements_set).
-	ApplyUserLinksFrom(set, withEntitlements bool, links []*pb.TokenUserLink) error
+	// entitlements (TokenBindingTable.entitlements_set). readAt: when the
+	// control plane began to read them (user_links_read_at), zero when it
+	// did not say.
+	ApplyUserLinksFrom(set, withEntitlements bool, links []*pb.TokenUserLink, readAt time.Time) error
 	// UserLinksHash is the hash of the links held, "" when none were sent.
 	UserLinksHash() string
-	// ConfirmUserLinks: the control plane's hashes, in its response to a
-	// heartbeat sent at sent (zero: not known), are those of the links held.
-	ConfirmUserLinks(sent time.Time)
 	// UserGroupsHash is the hash of the groups the links carry, "" when no
 	// links were sent.
 	UserGroupsHash() string
@@ -651,7 +650,11 @@ func (c *SimpleEdgeClient) handleTokenBindings(msg *pb.TokenBindingTable) error 
 	// The token user links come whole when they changed, and in every full
 	// table; a delta without them leaves those held.
 	if us, ok := sink.(UserLinksSink); ok && (msg.UserLinksSet || msg.Full) {
-		if err := us.ApplyUserLinksFrom(msg.UserLinksSet, msg.EntitlementsSet, msg.UserLinks); err != nil {
+		var readAt time.Time
+		if msg.UserLinksReadAt != nil {
+			readAt = msg.UserLinksReadAt.AsTime()
+		}
+		if err := us.ApplyUserLinksFrom(msg.UserLinksSet, msg.EntitlementsSet, msg.UserLinks, readAt); err != nil {
 			log.Error().Err(err).Msg("Token user links from the control plane")
 		}
 	}
@@ -1131,7 +1134,7 @@ func (c *SimpleEdgeClient) handleIncomingMessages() {
 		}
 
 		// Process message with error handling
-		if err := c.processStreamMessage(stream, msg); err != nil {
+		if err := c.processControlMessage(msg); err != nil {
 			log.Error().Err(err).Msg("Failed to process control message")
 			// Continue processing other messages rather than failing the entire stream
 		}
@@ -1184,17 +1187,6 @@ func (c *SimpleEdgeClient) handleStreamError(err error, category string) {
 	}
 }
 
-// processStreamMessage is processControlMessage for a message of stream, which
-// knows when the heartbeat that a response answers was sent.
-func (c *SimpleEdgeClient) processStreamMessage(stream pb.ConfigurationSyncService_SubscribeToChangesClient, msg *pb.ControlMessage) error {
-	if resp := msg.GetHeartbeatResponse(); resp != nil {
-		if s, ok := stream.(*serialSendStream); ok {
-			return c.handleHeartbeatResponse(resp, s.heartbeatAnswered())
-		}
-	}
-	return c.processControlMessage(msg)
-}
-
 // processControlMessage processes individual control messages with error handling
 func (c *SimpleEdgeClient) processControlMessage(msg *pb.ControlMessage) error {
 	switch m := msg.Message.(type) {
@@ -1208,7 +1200,7 @@ func (c *SimpleEdgeClient) processControlMessage(msg *pb.ControlMessage) error {
 		return c.handleConfigurationChange(m.Change)
 
 	case *pb.ControlMessage_HeartbeatResponse:
-		return c.handleHeartbeatResponse(m.HeartbeatResponse, time.Time{})
+		return c.handleHeartbeatResponse(m.HeartbeatResponse)
 
 	case *pb.ControlMessage_Error:
 		return c.handleControlError(m.Error)
@@ -1312,10 +1304,8 @@ func (c *SimpleEdgeClient) handleConfigurationChange(change *pb.ConfigurationCha
 	return nil
 }
 
-// handleHeartbeatResponse processes heartbeat responses. sent is when the
-// heartbeat was sent, zero when that is not known: the response says how things
-// were at some time after it, which can be long ago when messages had to wait.
-func (c *SimpleEdgeClient) handleHeartbeatResponse(resp *pb.HeartbeatResponse, sent time.Time) error {
+// handleHeartbeatResponse processes heartbeat responses
+func (c *SimpleEdgeClient) handleHeartbeatResponse(resp *pb.HeartbeatResponse) error {
 	log.Debug().
 		Bool("acknowledged", resp.Acknowledged).
 		Str("message", resp.Message).
@@ -1358,9 +1348,6 @@ func (c *SimpleEdgeClient) handleHeartbeatResponse(resp *pb.HeartbeatResponse, s
 		if us, ok := sink.(UserLinksSink); ok {
 			linksDiffer = (resp.UserLinksHash != "" && resp.UserLinksHash != us.UserLinksHash()) ||
 				(resp.UserGroupsHash != "" && resp.UserGroupsHash != us.UserGroupsHash())
-			if resp.UserLinksHash != "" && !linksDiffer {
-				us.ConfirmUserLinks(sent)
-			}
 		}
 		// And the SPIFFE bindings (TAS-84 znqr.401).
 		spiffeDiffers := false
@@ -2200,52 +2187,11 @@ func (c *SimpleEdgeClient) authStreamInterceptor() grpc.StreamClientInterceptor 
 type serialSendStream struct {
 	pb.ConfigurationSyncService_SubscribeToChangesClient
 	mu sync.Mutex
-
-	// heartbeats is when each heartbeat without a response yet was sent. The
-	// control plane sends at most one response per heartbeat, in order; a
-	// missing one makes the times of later responses older, which is safe. Its
-	// lock is apart from mu, which a Send that waits for the network holds.
-	heartbeatsMu sync.Mutex
-	heartbeats   []time.Time
-	// heartbeatsLost: more than unansweredHeartbeatsMax had no response, so
-	// which one a response answers is no longer known.
-	heartbeatsLost bool
-}
-
-// unansweredHeartbeatsMax bounds the send times kept of a stream.
-const unansweredHeartbeatsMax = 100
-
-// heartbeatSent notes a heartbeat that is about to be sent.
-func (s *serialSendStream) heartbeatSent(at time.Time) {
-	s.heartbeatsMu.Lock()
-	defer s.heartbeatsMu.Unlock()
-	if len(s.heartbeats) == unansweredHeartbeatsMax {
-		s.heartbeats, s.heartbeatsLost = nil, true
-	}
-	if !s.heartbeatsLost {
-		s.heartbeats = append(s.heartbeats, at)
-	}
-}
-
-// heartbeatAnswered returns when the heartbeat was sent that the next response
-// answers, zero when that is not known. One call per response.
-func (s *serialSendStream) heartbeatAnswered() time.Time {
-	s.heartbeatsMu.Lock()
-	defer s.heartbeatsMu.Unlock()
-	if len(s.heartbeats) == 0 {
-		return time.Time{}
-	}
-	at := s.heartbeats[0]
-	s.heartbeats = s.heartbeats[1:]
-	return at
 }
 
 func (s *serialSendStream) Send(msg *pb.EdgeMessage) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if msg.GetHeartbeat() != nil {
-		s.heartbeatSent(time.Now())
-	}
 	return s.ConfigurationSyncService_SubscribeToChangesClient.Send(msg)
 }
 

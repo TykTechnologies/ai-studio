@@ -44,9 +44,6 @@ type UserLink struct {
 	Groups *UserGroups
 	// Disabled: the user is disabled, so the subject's tokens are refused.
 	Disabled bool
-	// Outdated: the control plane has already answered with newer groups than
-	// these. It read the list they came with before that, so the list is late.
-	Outdated bool
 }
 
 // UserGroups is the last token a user's groups followed (TokenUserGroups):
@@ -88,6 +85,10 @@ type userLinks struct {
 	// byUser is the keys in links of each user, so that a change of one user
 	// does not read the others' links.
 	byUser map[uint][]userLinkKey
+	// answered is, by user, when the control plane had read the links of its
+	// last answer about the user (SyncTokenUserResponse.read_at). A list that
+	// it began to read no later leaves what is held of the user (keep).
+	answered map[uint]time.Time
 	// entitlements is each linked user's entitlements, none for a disabled
 	// user.
 	entitlements map[uint]*delegation.Entitlements
@@ -115,15 +116,22 @@ func loadUserLinks(db *gorm.DB) (userLinks, error) {
 		return userLinks{}, nil
 	}
 	pbs := make([]*pb.TokenUserLink, 0, len(rows))
+	answered := map[uint]time.Time{}
 	legacy := false
 	for _, r := range rows {
+		groups, at := decodeUserGroups(r.Groups)
+		if !at.IsZero() {
+			answered[uint(r.UserID)] = at
+		}
 		pbs = append(pbs, &pb.TokenUserLink{IssuerId: r.IssuerID, IssuerKey: r.IssuerKey, Subject: r.Subject, UserId: r.UserID, DefaultProjectId: r.DefaultProjectID,
-			HasMemberApp: r.HasMemberApp, Disabled: r.Disabled, Entitlements: decodeEntitlements(r.Entitlements), Groups: decodeUserGroups(r.Groups)})
+			HasMemberApp: r.HasMemberApp, Disabled: r.Disabled, Entitlements: decodeEntitlements(r.Entitlements), Groups: groups})
 		if !r.EntitlementsSet {
 			legacy = true
 		}
 	}
-	return newUserLinks(pbs, legacy), nil
+	u := newUserLinks(pbs, legacy)
+	u.answered = answered
+	return u, nil
 }
 
 // decodeEntitlements reads stored entitlements; none, or ones that do not
@@ -148,22 +156,40 @@ func encodeEntitlements(e *delegation.Entitlements) string {
 	return string(b)
 }
 
-// decodeUserGroups reads a stored record; one that does not decode is none,
-// so the user's next token is taken to the control plane.
-func decodeUserGroups(s string) *pb.TokenUserGroups {
-	var g UserGroups
-	if s == "" || json.Unmarshal([]byte(s), &g) != nil {
-		return nil
-	}
-	return &pb.TokenUserGroups{IssuerId: g.IssuerID, GroupIds: g.GroupIDs, IssuedAt: g.IssuedAt}
+// storedUserGroups is TokenUserLink.Groups: the link's groups, and when the
+// control plane answered about its user (userLinks.answered), Unix
+// nanoseconds.
+type storedUserGroups struct {
+	Groups     *UserGroups `json:"groups,omitempty"`
+	AnsweredAt int64       `json:"answered_at,omitempty"`
 }
 
-// encodeUserGroups is g as stored.
-func encodeUserGroups(g *UserGroups) string {
-	if g == nil {
+// decodeUserGroups reads a stored record; one that does not decode is none,
+// so the user's next token is taken to the control plane.
+func decodeUserGroups(s string) (groups *pb.TokenUserGroups, answered time.Time) {
+	var r storedUserGroups
+	if s == "" || json.Unmarshal([]byte(s), &r) != nil {
+		return nil, time.Time{}
+	}
+	if r.AnsweredAt != 0 {
+		answered = time.Unix(0, r.AnsweredAt)
+	}
+	if g := r.Groups; g != nil {
+		groups = &pb.TokenUserGroups{IssuerId: g.IssuerID, GroupIds: g.GroupIDs, IssuedAt: g.IssuedAt}
+	}
+	return groups, answered
+}
+
+// encodeUserGroups is g and answered as stored.
+func encodeUserGroups(g *UserGroups, answered time.Time) string {
+	r := storedUserGroups{Groups: g}
+	if !answered.IsZero() {
+		r.AnsweredAt = answered.UnixNano()
+	}
+	if r == (storedUserGroups{}) {
 		return ""
 	}
-	b, err := json.Marshal(g)
+	b, err := json.Marshal(r)
 	if err != nil {
 		return ""
 	}
@@ -196,18 +222,71 @@ func newUserLinks(links []*pb.TokenUserLink, legacy bool) userLinks {
 	return userLinks{links: m, byUser: byUser, entitlements: ents, hash: tokenbinding.UserLinksHash(links), groupsHash: tokenbinding.UserGroupsHash(links)}
 }
 
+// drop removes a user's links and entitlements.
+func (u *userLinks) drop(id uint) {
+	for _, k := range u.byUser[id] {
+		delete(u.links, k)
+	}
+	delete(u.byUser, id)
+	delete(u.entitlements, id)
+}
+
+// dropLink removes a link, and the entitlements of its user when it was the
+// last one.
+func (u *userLinks) dropLink(k userLinkKey) {
+	id := u.links[k].UserID
+	delete(u.links, k)
+	if u.byUser[id] = withoutKey(u.byUser[id], k); len(u.byUser[id]) == 0 {
+		u.drop(id)
+	}
+}
+
+// keep has u, a list that the control plane began to read at readAt, leave
+// what held has of each user it has answered about since: the list may be
+// from before that answer. What it has of the other users is used, except a
+// subject that is such a user's. A user the list has as disabled is disabled
+// all the same, as that only takes access away.
+func (u *userLinks) keep(held *userLinks, readAt time.Time) {
+	u.answered = held.answered
+	for id, at := range held.answered {
+		if readAt.After(at) {
+			continue
+		}
+		disabled := len(u.byUser[id]) > 0 && u.links[u.byUser[id][0]].Disabled // every link of a user, or none
+		u.drop(id)
+		for _, k := range held.byUser[id] {
+			l := held.links[k]
+			l.Disabled = l.Disabled || disabled
+			if l.Disabled {
+				l.HasMemberApp, l.DefaultProjectID = false, 0
+			}
+			u.dropLink(k)
+			u.links[k] = l
+			u.byUser[id] = append(u.byUser[id], k)
+		}
+		if e, ok := held.entitlements[id]; ok && !disabled {
+			u.entitlements[id] = e
+		}
+		u.hash, u.groupsHash = replacedLinksHash, replacedLinksHash
+	}
+}
+
 // ApplyUserLinks holds the token user links sent with a table
 // (grpc.UserLinksSink): set false (a full table from a control plane that
 // sends none) drops them, so no token acts as a user. Like the table, they
 // are in use at once and then stored; a failed store is returned, and the
 // links held are used anyway.
 func (s *TokenBindingStore) ApplyUserLinks(set bool, links []*pb.TokenUserLink) error {
-	return s.ApplyUserLinksFrom(set, true, links)
+	return s.ApplyUserLinksFrom(set, true, links, time.Time{})
 }
 
 // ApplyUserLinksFrom is ApplyUserLinks for a message that says whether its
-// links carry the entitlements (TokenBindingTable.entitlements_set).
-func (s *TokenBindingStore) ApplyUserLinksFrom(set, withEntitlements bool, links []*pb.TokenUserLink) error {
+// links carry the entitlements (TokenBindingTable.entitlements_set) and when
+// the control plane began to read them (user_links_read_at). A list from
+// before its last answer about a user (ReplaceUser) leaves what is held of
+// that user, but for a disabled one. A zero readAt is an older control plane,
+// or an unlicensed namespace: the whole list is used, whatever was answered.
+func (s *TokenBindingStore) ApplyUserLinksFrom(set, withEntitlements bool, links []*pb.TokenUserLink, readAt time.Time) error {
 	s.applyMu.Lock()
 	defer s.applyMu.Unlock()
 	next := userLinks{}
@@ -215,17 +294,8 @@ func (s *TokenBindingStore) ApplyUserLinksFrom(set, withEntitlements bool, links
 		next = newUserLinks(links, !withEntitlements)
 	}
 	s.mu.Lock()
-	for id, answer := range s.answeredGroups {
-		keys := next.byUser[id]
-		if len(keys) == 0 || issuedAt(next.links[keys[0]].Groups) >= answer.issuedAt {
-			delete(s.answeredGroups, id)
-			continue
-		}
-		for _, k := range keys {
-			l := next.links[k]
-			l.Outdated = true
-			next.links[k] = l
-		}
+	if !readAt.IsZero() {
+		next.keep(&s.users, readAt)
 	}
 	s.users = next
 	s.usersSeq++
@@ -258,7 +328,7 @@ func (u userLinks) rows() []database.TokenUserLink {
 			encoded[l.UserID] = e
 		}
 		rows = append(rows, database.TokenUserLink{IssuerID: k.issuerID, Subject: k.subject, IssuerKey: l.IssuerKey, UserID: uint32(l.UserID), DefaultProjectID: uint32(l.DefaultProjectID),
-			HasMemberApp: l.HasMemberApp, Disabled: l.Disabled, Entitlements: e, EntitlementsSet: !u.legacy, Groups: encodeUserGroups(l.Groups)})
+			HasMemberApp: l.HasMemberApp, Disabled: l.Disabled, Entitlements: e, EntitlementsSet: !u.legacy, Groups: encodeUserGroups(l.Groups, u.answered[l.UserID])})
 	}
 	return rows
 }
@@ -268,7 +338,8 @@ func (u userLinks) rows() []database.TokenUserLink {
 // be older than what is held, and is not used.
 var errUserLinksChanged = errors.New("the user's links changed while the control plane was asked")
 
-// replacedLinksHash is the hash held once ReplaceUser has changed the list.
+// replacedLinksHash is the hash held when the links are not one list of the
+// control plane: ReplaceUser has changed them, or a list has left a user's.
 // No control plane sends it, so if no push follows, the next heartbeat asks
 // for the whole list.
 const replacedLinksHash = "replaced"
@@ -287,9 +358,15 @@ func (s *TokenBindingStore) UserLinksSeq() uint64 {
 // a list, or an answer about the user or about one who holds or gave up one of
 // the subjects, was applied since, the links are dropped with
 // errUserLinksChanged. They could bring back what that change
-// took away, such as the link of a disabled user (znqr.363). As in
+// took away, such as the link of a disabled user (znqr.363). readAt is when
+// the control plane had read the links, for the lists that come later
+// (ApplyUserLinksFrom); it takes the place of an earlier answer's, also when
+// the control plane's clock was set back between the two. As in
 // ApplyUserLinksFrom, a failed store is returned and the links are used.
-func (s *TokenBindingStore) ReplaceUser(asked uint64, links []*pb.TokenUserLink) error {
+func (s *TokenBindingStore) ReplaceUser(asked uint64, links []*pb.TokenUserLink, readAt time.Time) error {
+	if len(links) == 0 || readAt.IsZero() {
+		return errors.New("the control plane's answer has no links or no time")
+	}
 	s.applyMu.Lock()
 	defer s.applyMu.Unlock()
 	next := newUserLinks(links, false)
@@ -311,31 +388,24 @@ func (s *TokenBindingStore) ReplaceUser(asked uint64, links []*pb.TokenUserLink)
 	if s.userSeq == nil {
 		s.userSeq = map[uint]uint64{}
 	}
-	if s.answeredGroups == nil {
-		s.answeredGroups = map[uint]answeredGroups{}
+	if s.users.answered == nil {
+		s.users.answered = map[uint]time.Time{}
 	}
-	for id, keys := range next.byUser {
+	next.answered = map[uint]time.Time{}
+	for id := range next.byUser {
 		s.userSeq[id] = s.usersSeq
-		s.answeredGroups[id] = answeredGroups{issuedAt: issuedAt(next.links[keys[0]].Groups), at: time.Now()}
+		s.users.answered[id], next.answered[id] = readAt, readAt
 	}
 	s.users.hash, s.users.groupsHash = replacedLinksHash, replacedLinksHash
 	if s.users.links == nil {
 		s.users.links, s.users.byUser, s.users.entitlements = map[userLinkKey]UserLink{}, map[uint][]userLinkKey{}, map[uint]*delegation.Entitlements{}
 	}
 	for id := range next.byUser {
-		for _, k := range s.users.byUser[id] {
-			delete(s.users.links, k)
-		}
-		delete(s.users.entitlements, id) // a disabled user has none
+		s.users.drop(id)
 	}
 	for k := range next.links {
 		if old, ok := s.users.links[k]; ok { // another user's until now
-			if rest := withoutKey(s.users.byUser[old.UserID], k); len(rest) > 0 {
-				s.users.byUser[old.UserID] = rest
-			} else { // no link of the user is held any more
-				delete(s.users.byUser, old.UserID)
-				delete(s.users.entitlements, old.UserID)
-			}
+			s.users.dropLink(k)
 			s.userSeq[old.UserID] = s.usersSeq // an answer that still has it is late
 		}
 	}
@@ -344,9 +414,6 @@ func (s *TokenBindingStore) ReplaceUser(asked uint64, links []*pb.TokenUserLink)
 	maps.Copy(s.users.entitlements, next.entitlements)
 	s.mu.Unlock()
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		if len(next.links) == 0 {
-			return nil
-		}
 		if err := tx.Where("user_id IN ?", slices.Collect(maps.Keys(next.byUser))).Delete(&database.TokenUserLink{}).Error; err != nil {
 			return err
 		}
@@ -354,68 +421,10 @@ func (s *TokenBindingStore) ReplaceUser(asked uint64, links []*pb.TokenUserLink)
 		return tx.Clauses(clause.OnConflict{UpdateAll: true}).CreateInBatches(next.rows(), 100).Error
 	})
 	if err = database.NoteWrite(database.WriteConfiguration, err); err != nil {
+		s.linksUnstored = true // until a whole list is stored
 		return fmt.Errorf("store a token user's links: %w", err)
 	}
 	return nil
-}
-
-// KeepUserGroups ends the mark of a user's links as Outdated: the control
-// plane says nothing about the user's groups any more, so those held count.
-// It reports false, and changes nothing, when a list or an answer about the
-// user was applied after asked (UserLinksSeq before the question), which may
-// say otherwise.
-func (s *TokenBindingStore) KeepUserGroups(asked uint64, id uint) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.usersListSeq > asked || s.userSeq[id] > asked {
-		return false
-	}
-	s.useUserLinks(id)
-	return true
-}
-
-// answeredGroups is the iat of the token whose groups an answer of the
-// control plane has, and when the edge got the answer.
-type answeredGroups struct {
-	issuedAt int64
-	at       time.Time
-}
-
-// lateListMax is how long after an answer the hashes that the control plane
-// puts together may still be of links read before it. It reads them from two
-// caches of 25 s each, one filled from the other
-// (grpc.tokenBindingsCacheMaxAge). The rest is for reading its database, as
-// the second cache counts from the end of the read. How long a response takes
-// to get here does not count (ConfirmUserLinks).
-const lateListMax = 2 * time.Minute
-
-// ConfirmUserLinks notes that the control plane's hashes of the links, their
-// entitlements and their groups, in its response to a heartbeat sent at sent,
-// are those of the list held. The list is then current, also for a user whose
-// links are Outdated, unless the heartbeat was sent so soon after the answer
-// about the user that the hashes may be from before it. A zero time, for one
-// that is not known, confirms nothing. Without this the
-// mark could stay: the hashes leave out when a token was issued, so a list
-// that differs only in that is not sent again, and neither is one of a
-// control plane whose database was restored.
-func (s *TokenBindingStore) ConfirmUserLinks(sent time.Time) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for id, answer := range s.answeredGroups {
-		if sent.Sub(answer.at) > lateListMax {
-			s.useUserLinks(id)
-		}
-	}
-}
-
-// useUserLinks ends the mark of a user's links as Outdated. Under mu.
-func (s *TokenBindingStore) useUserLinks(id uint) {
-	delete(s.answeredGroups, id)
-	for _, k := range s.users.byUser[id] {
-		l := s.users.links[k]
-		l.Outdated = false
-		s.users.links[k] = l
-	}
 }
 
 // UserGroupsHash is the hash of the groups the links held carry ("" when no
@@ -442,29 +451,21 @@ func (s *TokenBindingStore) LookupUser(issuerID uint32, subject string) (UserLin
 	return l, ok
 }
 
-// errEntitlementsNotSent: the control plane predates delegation and sends
-// no entitlements, so a delegated request cannot be checked (503).
-var errEntitlementsNotSent = errors.New("the control plane sends no user entitlements (it predates delegation); upgrade it")
-
-// errEntitlementsLate: the entitlements held came with a list from before the
-// control plane's last answer about the user (UserLink.Outdated), and may be
-// wider than the user's are now.
-var errEntitlementsLate = errors.New("the user's entitlements held are older than the control plane's last answer; waiting for the current list")
+// EntitlementsKnown reports whether the control plane sends the users'
+// entitlements (false: one that predates them; a delegated request is
+// then answered 503, as no user's entitlements can be checked).
+func (s *TokenBindingStore) EntitlementsKnown() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return !s.users.legacy
+}
 
 // EntitlementsOf returns the entitlements of a linked user (TAS-84
 // znqr.25). ok is false for a user this edge holds no link of: the caller
-// refuses, never lets the request through. An error means that they cannot be
-// checked now (503). A request reads them after its token was accepted, so the
-// links may have changed since: what makes them unusable is read with them.
-func (s *TokenBindingStore) EntitlementsOf(userID uint) (e *delegation.Entitlements, ok bool, err error) {
+// refuses, never lets the request through.
+func (s *TokenBindingStore) EntitlementsOf(userID uint) (e *delegation.Entitlements, ok bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if s.users.legacy {
-		return nil, false, errEntitlementsNotSent
-	}
-	if keys := s.users.byUser[userID]; len(keys) > 0 && s.users.links[keys[0]].Outdated { // all of a user's links are, or none
-		return nil, false, errEntitlementsLate
-	}
 	e, ok = s.users.entitlements[userID]
-	return e, ok, nil
+	return e, ok
 }

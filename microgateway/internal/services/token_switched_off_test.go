@@ -156,7 +156,7 @@ func TestTokenAuthenticator_DisabledUser(t *testing.T) {
 		require.ErrorAs(t, err, &refusal, "the refusal names the App, for the log")
 		assert.EqualValues(t, 5, refusal.AppID)
 		assert.Empty(t, e.asks.all(), "the hub is not asked to provision a disabled user")
-		_, ok, _ := e.store.EntitlementsOf(edgeUser)
+		_, ok := e.store.EntitlementsOf(edgeUser)
 		assert.False(t, ok, "no entitlements are held for her")
 
 		// Not affected: an asserted subject, an unknown one, the client's own token.

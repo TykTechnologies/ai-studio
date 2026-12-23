@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -83,6 +84,11 @@ type syncFixture struct {
 func newSyncFixture(t *testing.T) *syncFixture {
 	t.Helper()
 	server, db := setupTestServer(t, nil)
+	return newSyncFixtureOn(t, server, db)
+}
+
+func newSyncFixtureOn(t *testing.T, server *ControlServer, db *gorm.DB) *syncFixture {
+	t.Helper()
 	t.Cleanup(server.Stop)
 	issuer := bindingIssuer(t, db)
 	eng, ops := &models.Group{Name: "Eng"}, &models.Group{Name: "Ops"}
@@ -347,13 +353,13 @@ func TestTokenUserLinksCarryTheGroups(t *testing.T) {
 	stream := newFakeEdgeStream()
 	edge := &EdgeInstanceConnection{EdgeID: "e", Namespace: models.DefaultNamespace, Stream: stream}
 	require.NoError(t, f.server.sendTokenBindings(edge, stream, false, nil))
-	links, groups := f.server.userLinksHash(""), f.server.userGroupsHash("")
+	links, groups := f.server.heartbeatTokenState("").linkHash, f.server.heartbeatTokenState("").groupsHash
 
 	_, err = f.sync(tokenAt(now, "none-mapped"))
 	require.NoError(t, err)
 	f.server.tokenBindingTables.invalidateUsers()
-	assert.Equal(t, links, f.server.userLinksHash(""))
-	assert.NotEqual(t, groups, f.server.userGroupsHash(""))
+	assert.Equal(t, links, f.server.heartbeatTokenState("").linkHash)
+	assert.NotEqual(t, groups, f.server.heartbeatTokenState("").groupsHash)
 	require.NoError(t, f.server.sendTokenBindings(edge, stream, false, nil))
 	msgs := tokenBindingMessages(stream)
 	require.Len(t, msgs, 2)
@@ -365,6 +371,91 @@ func TestTokenUserLinksCarryTheGroups(t *testing.T) {
 	f.server.tokenBindingTables.invalidateUsers()
 	require.NoError(t, f.server.sendTokenBindings(edge, stream, false, nil))
 	assert.Len(t, tokenBindingMessages(stream), 2, "nothing changed since")
+}
+
+// The times that an edge compares, by the database's clock: a list's is from
+// before its first row was read, also once it comes from the cache, and an
+// answer's from after its last. Without the clock neither is sent.
+func TestReadTimesOfTokenUserLinks(t *testing.T) {
+	forEachBudgetSyncDB(t, func(t *testing.T, db *gorm.DB) {
+		pg := db.Dialector.Name() == "postgres"
+		if pg {
+			require.NoError(t, models.InitModels(db))
+			sqlDB, err := db.DB()
+			require.NoError(t, err)
+			sqlDB.SetMaxOpenConns(1)
+			require.NoError(t, db.Exec(`SELECT set_config('search_path', current_schema() || ', pg_catalog', false)`).Error)
+		} else {
+			db = setupTestDB(t)
+		}
+		f := newSyncFixtureOn(t, tokenAuthServer(t, db), db)
+		send := func(ns string) (*pb.TokenBindingTable, error) {
+			stream := newFakeEdgeStream()
+			err := f.server.sendTokenBindings(&EdgeInstanceConnection{EdgeID: "e", Namespace: ns, Stream: stream}, stream, true, nil)
+			if msgs := tokenBindingMessages(stream); len(msgs) > 0 {
+				return msgs[0], err
+			}
+			return nil, err
+		}
+		list := func(ns string) time.Time {
+			t.Helper()
+			msg, err := send(ns)
+			require.NoError(t, err)
+			require.NotEmpty(t, msg.UserLinks)
+			require.NotNil(t, msg.UserLinksReadAt)
+			return msg.UserLinksReadAt.AsTime()
+		}
+		// Each read, with the time just before it, by this machine's clock,
+		// which is the test database's too.
+		type read struct {
+			table string
+			at    time.Time
+		}
+		var reads []read
+		watching := false
+		note := func(tx *gorm.DB) {
+			if watching && tx.Statement.Table != "" {
+				reads = append(reads, read{tx.Statement.Table, time.Now()})
+			}
+		}
+		require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:reads", note))
+		require.NoError(t, db.Callback().Row().Before("gorm:row").Register("test:rows", note))
+		links := func() int {
+			return slices.IndexFunc(reads, func(r read) bool { return r.table == (models.UserExternalIdentity{}).TableName() })
+		}
+		watching = true
+		one := list("default")
+		require.GreaterOrEqual(t, links(), 0)
+		assert.True(t, one.Before(reads[links()].at))
+
+		reads = nil
+		resp, err := f.sync(tokenAt(time.Now().Unix(), "eng"))
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, links(), 0)
+		require.NotNil(t, resp.ReadAt)
+		assert.True(t, resp.ReadAt.AsTime().After(reads[len(reads)-1].at), "after the last row")
+		watching = false
+
+		// This replica has heard of no change: both what it cached and what it
+		// makes of that for another namespace are from before the answer.
+		assert.True(t, one.Equal(list("default")))
+		assert.True(t, one.Equal(list("team-x")), "read of the users, not of the namespace")
+		f.server.tokenBindingTables.invalidateUsers()
+		assert.True(t, list("default").After(resp.ReadAt.AsTime()))
+		if !pg {
+			return
+		}
+
+		require.NoError(t, db.Exec(`CREATE FUNCTION now() RETURNS timestamptz LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no clock'; END $$`).Error)
+		require.NoError(t, db.Exec("DISCARD PLANS").Error) // SELECT now() is prepared
+		f.server.tokenBindingTables.invalidateUsers()
+		msg, err := send("default")
+		assert.Error(t, err)
+		assert.Nil(t, msg, "never a full table that says there are no links")
+		assert.Empty(t, f.server.heartbeatTokenState("default").linkHash, "and an edge keeps what it holds")
+		_, err = f.sync(tokenAt(time.Now().Unix()+1, "eng"))
+		assert.Equal(t, codes.Unavailable, status.Code(err))
+	})
 }
 
 // An issuer that decides its users' groups tells edges how; one without a

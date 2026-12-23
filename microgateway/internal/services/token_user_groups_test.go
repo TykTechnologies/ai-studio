@@ -25,6 +25,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // groupsValidator authenticates alice|<client>|<iat>|<group>,... for
@@ -132,15 +133,44 @@ func (f *groupsFixture) auth(token string) error {
 
 func (f *groupsFixture) llms(t *testing.T) []uint {
 	t.Helper()
-	e, ok, _ := f.store.EntitlementsOf(edgeUser)
+	e, ok := f.store.EntitlementsOf(edgeUser)
 	require.True(t, ok)
 	return e.LLMs
 }
 
 func synced(l ...*pb.TokenUserLink) func(string) (*pb.SyncTokenUserResponse, error) {
 	return func(string) (*pb.SyncTokenUserResponse, error) {
-		return &pb.SyncTokenUserResponse{Status: pb.SyncTokenUserResponse_SYNCED, UserLinks: l}, nil
+		return &pb.SyncTokenUserResponse{Status: pb.SyncTokenUserResponse_SYNCED, UserLinks: l, ReadAt: timestamppb.Now()}, nil
 	}
+}
+
+// hubClock is the hub's database clock at n in a test's order of events.
+func hubClock(n int) time.Time { return time.Unix(1_700_000_000, int64(n)) }
+
+// answerAt is synced with links read at n.
+func answerAt(n int, l ...*pb.TokenUserLink) func(string) (*pb.SyncTokenUserResponse, error) {
+	return func(string) (*pb.SyncTokenUserResponse, error) {
+		return &pb.SyncTokenUserResponse{Status: pb.SyncTokenUserResponse_SYNCED, UserLinks: l, ReadAt: timestamppb.New(hubClock(n))}, nil
+	}
+}
+
+// listAt applies the hub's list, which it began to read at n.
+func listAt(t *testing.T, s *TokenBindingStore, n int, l ...*pb.TokenUserLink) {
+	t.Helper()
+	require.NoError(t, s.ApplyUserLinksFrom(true, true, l, hubClock(n)))
+	checkUserLinkIndex(t, s)
+}
+
+// replaceAt applies an answer of the hub, whose links it had read at n.
+func replaceAt(t *testing.T, s *TokenBindingStore, n int, l ...*pb.TokenUserLink) {
+	t.Helper()
+	require.NoError(t, s.ReplaceUser(s.UserLinksSeq(), l, hubClock(n)))
+	checkUserLinkIndex(t, s)
+}
+
+// disabledUser is l as the hub sends it for a disabled user.
+func disabledUser(l *pb.TokenUserLink) *pb.TokenUserLink {
+	return &pb.TokenUserLink{IssuerId: l.IssuerId, IssuerKey: l.IssuerKey, Subject: l.Subject, UserId: l.UserId, Disabled: true}
 }
 
 // znqr.312: a token whose groups differ from the ones the user was last
@@ -166,8 +196,8 @@ func TestFollowGroups(t *testing.T) {
 	require.NoError(t, f.auth("alice|cli|300|eng,ops"))
 	assert.Equal(t, []uint{groupEng, groupOps}, f.llms(t), "an added group")
 
-	// A push read before the change arrives after it: the token is taken
-	// to the hub again.
+	// A list without a time counts, whatever the hub answered: the token is
+	// taken to it again.
 	f.hold(t, linkWithGroups(200, groupOps))
 	require.NoError(t, f.auth("alice|cli|300|eng,ops"))
 	assert.Equal(t, 3, f.hub.asked())
@@ -220,160 +250,304 @@ func TestFollowGroups_NewestTokenSeen(t *testing.T) {
 	})
 }
 
-// A list that the hub read before a change can come after its answer. The
-// groups in it then count for no token, not even one that says nothing about
-// them; the hub is asked again.
+// A list that the hub read before its answer can come after it, once or
+// again and again from its cache. It serves no token the old groups and asks
+// no question, whatever the times of the tokens are: a token without one, or
+// two of the same second, used to make it count.
 func TestFollowGroups_LateList(t *testing.T) {
-	for _, token := range []string{"alice|cli|100|eng", "alice|cli|50|ops", "alice|cli|300|act:helper", "alice|cli|200|ops"} {
-		f := newGroupsFixture(t)
-		f.hold(t, linkWithGroups(100, groupEng))
-		f.hub.answer = synced(linkWithGroups(200, groupOps))
-		require.NoError(t, f.auth("alice|cli|200|ops"))
-		f.hold(t, linkWithGroups(100, groupEng)) // late
-		f.hub.answer = func(string) (*pb.SyncTokenUserResponse, error) { return nil, errors.New("down") }
-		assert.ErrorIs(t, f.auth(token), ErrTokenUserUnavailable, token)
-		f.hub.answer = synced(linkWithGroups(200, groupOps))
-		for range 2 {
-			require.NoError(t, f.auth(token), token)
-		}
-		assert.Equal(t, 3, f.hub.asked(), "%s: asked once more", token)
-		assert.Equal(t, []uint{groupOps}, f.llms(t), token)
-
-		f.hold(t, linkWithGroups(100, groupEng))
-		f.hold(t, linkWithGroups(200, groupOps)) // the current list
-		require.NoError(t, f.auth(token), token)
-		assert.Equal(t, 3, f.hub.asked(), "%s: up to date", token)
-		assert.Empty(t, f.store.answeredGroups)
+	for name, iat := range map[string]int64{"newer token": 200, "same second": 100, "no iat": 0} {
+		t.Run(name, func(t *testing.T) {
+			f := newGroupsFixture(t)
+			adapter := &GatewayServiceAdapter{}
+			adapter.SetUserEntitlements(f.store)
+			listAt(t, f.store, 1, linkWithGroups(100, groupEng))
+			f.hub.answer = answerAt(3, linkWithGroups(iat, groupOps))
+			require.NoError(t, f.auth("alice|cli|200|ops"))
+			for range 2 {
+				listAt(t, f.store, 2, linkWithGroups(100, groupEng))
+				for _, token := range []string{"alice|cli|200|ops", "alice|cli|300|act:helper"} {
+					require.NoError(t, f.auth(token), token)
+				}
+				e, err := adapter.UserEntitlements(context.Background(), edgeUser)
+				require.NoError(t, err)
+				assert.Equal(t, []uint{groupOps}, e.LLMs, "of a delegated request too")
+				assert.Equal(t, replacedLinksHash, f.store.UserLinksHash(), "the next heartbeat asks for the list")
+			}
+			assert.Equal(t, 1, f.hub.asked())
+			now := []*pb.TokenUserLink{linkWithGroups(400, groupEng, groupOps)}
+			listAt(t, f.store, 4, now...)
+			assert.Equal(t, []uint{groupEng, groupOps}, f.llms(t), "a newer list counts")
+			assert.Equal(t, tokenbinding.UserLinksHash(now), f.store.UserLinksHash())
+		})
 	}
 }
 
-// An answer kept for a token does not count for the groups of a late list,
-// though it once gave the same.
-func TestFollowGroups_LateListAndKeptAnswer(t *testing.T) {
-	f := newGroupsFixture(t)
-	f.hold(t, linkWithGroups(100, groupEng))
-	f.hub.answer = synced(linkWithGroups(200, groupEng)) // the hub has a newer token
-	require.NoError(t, f.auth("alice|cli|150|ops"))
-	f.hub.answer = synced(linkWithGroups(300, groupOps))
-	require.NoError(t, f.auth("alice|cli|300|ops"))
-	f.hold(t, linkWithGroups(200, groupEng)) // late
-	require.NoError(t, f.auth("alice|cli|150|ops"))
-	assert.Equal(t, 3, f.hub.asked())
-	assert.Equal(t, []uint{groupOps}, f.llms(t))
+// Which of a list and an answer the hub read later, by its clock. On equal
+// times the answer stays: the list's is from before it was read. A list
+// without a time comes from an older control plane, or says that the
+// namespace is not licensed: it counts, and so does any list after it.
+func TestTokenBindingStore_ListAgainstAnswer(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		answer, list := linkWithGroups(200, groupOps), linkWithGroups(100, groupEng)
+		bob, bobNow := tokenUserLink("bob", 43, 0), tokenUserLink("bob", 43, 8)
+		start := func(t *testing.T) *TokenBindingStore {
+			s, err := NewTokenBindingStore(db)
+			require.NoError(t, err)
+			require.NoError(t, s.ApplyUserLinks(true, []*pb.TokenUserLink{list, bob}))
+			replaceAt(t, s, 5, answer)
+			return s
+		}
+		has := func(t *testing.T, s *TokenBindingStore, want *pb.TokenUserLink, when string) {
+			t.Helper()
+			for _, s := range []*TokenBindingStore{s, reopened(t, db)} {
+				l, ok := s.LookupUser(7, "alice")
+				require.True(t, ok, when)
+				assert.Equal(t, userGroups(want.Groups), l.Groups, when)
+				e, _ := s.EntitlementsOf(edgeUser)
+				require.NotNil(t, e, when)
+				assert.Equal(t, tokenbinding.Entitlements(want.Entitlements), e, when)
+			}
+		}
+		t.Run("times", func(t *testing.T) {
+			for at, want := range map[int]*pb.TokenUserLink{4: answer, 5: answer, 6: list} {
+				s := start(t)
+				listAt(t, s, at, list, bobNow)
+				has(t, s, want, strconv.Itoa(at))
+				b, _ := s.LookupUser(7, "bob")
+				assert.EqualValues(t, 8, b.DefaultProjectID, "the list counts for the others")
+			}
+		})
+		t.Run("no time", func(t *testing.T) {
+			s := start(t)
+			require.NoError(t, s.ApplyUserLinks(true, []*pb.TokenUserLink{list, bob}))
+			has(t, s, list, "an older control plane's")
+			listAt(t, s, 4, answer, bob)
+			has(t, s, answer, "the next one")
+			replaceAt(t, s, 5, answer)
+			require.NoError(t, s.ApplyUserLinks(true, nil))
+			assert.Empty(t, s.users.links, "not licensed")
+			assert.Error(t, s.ReplaceUser(s.UserLinksSeq(), []*pb.TokenUserLink{answer}, time.Time{}), "an answer needs one")
+			assert.Error(t, s.ReplaceUser(s.UserLinksSeq(), nil, hubClock(9)), "and links")
+			assert.Empty(t, s.users.links)
+		})
+		t.Run("a restart", func(t *testing.T) {
+			start(t)
+			s := reopened(t, db)
+			listAt(t, s, 4, list, bob)
+			has(t, s, answer, "of the edge, then a list of another replica's cache")
+
+			bare := linkWithGroups(0, groupOps)
+			bare.Groups = nil
+			replaceAt(t, s, 5, bare)
+			s = reopened(t, db)
+			listAt(t, s, 4, list, bob)
+			has(t, s, bare, "no groups recorded")
+			listAt(t, s, 6, list, bob)
+			has(t, s, list, "a newer list")
+		})
+		t.Run("a newer list, then an older one", func(t *testing.T) {
+			s := start(t)
+			newest := linkWithGroups(300, groupEng, groupOps)
+			listAt(t, s, 6, newest, bob)
+			listAt(t, s, 4, list, bob)
+			has(t, s, newest, "a reconnect to another replica")
+			s = reopened(t, db)
+			listAt(t, s, 4, list, bob)
+			has(t, s, newest, "after a restart")
+		})
+		t.Run("the clock is set back", func(t *testing.T) {
+			s := start(t)
+			replaceAt(t, s, 2, linkWithGroups(300, groupOps))
+			listAt(t, s, 3, list, bob)
+			has(t, s, list, "the last answer's time counts, not the highest")
+		})
+	})
 }
 
-// A list that the hub read before its answer can also be applied right after
-// the answer, before the request goes on: its groups serve no token either.
-func TestFollowGroups_LateListAfterTheAnswer(t *testing.T) {
-	for _, tc := range []struct{ lists, asked int }{{1, 2}, {userSyncTries, userSyncTries}} {
-		t.Run(strconv.Itoa(tc.lists), func(t *testing.T) {
+// reopened is the store as an edge that starts now loads it.
+func reopened(t *testing.T, db *gorm.DB) *TokenBindingStore {
+	t.Helper()
+	s, err := NewTokenBindingStore(db)
+	require.NoError(t, err)
+	checkUserLinkIndex(t, s)
+	return s
+}
+
+// An older list that has the user as disabled disables the user all the same,
+// until a newer one. A user enabled again meanwhile waits for that one.
+func TestTokenBindingStore_OlderListDisables(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		s, err := NewTokenBindingStore(db)
+		require.NoError(t, err)
+		alice := linkWithGroups(200, groupOps)
+		alice.DefaultProjectId, alice.HasMemberApp = 1, true
+		replaceAt(t, s, 5, alice)
+		listAt(t, s, 4, disabledUser(alice))
+		listAt(t, s, 4, linkWithGroups(100, groupEng)) // older still
+		for _, s := range []*TokenBindingStore{s, reopened(t, db)} {
+			l, ok := s.LookupUser(7, "alice")
+			require.True(t, ok)
+			assert.True(t, l.Disabled)
+			assert.False(t, l.HasMemberApp)
+			assert.Zero(t, l.DefaultProjectID)
+			_, ok = s.EntitlementsOf(edgeUser)
+			assert.False(t, ok)
+		}
+		assert.Equal(t, replacedLinksHash, s.UserLinksHash(), "so the next heartbeat asks for the list")
+		listAt(t, s, 6, alice)
+		l, _ := s.LookupUser(7, "alice")
+		assert.False(t, l.Disabled)
+	})
+}
+
+// A subject has moved from bob to alice, as the answer about her says. An
+// older list has it as bob's: it stays hers, and bob, who has no other, has
+// no link. A newer list takes it away.
+func TestTokenBindingStore_OlderListOfAMovedSubject(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		s, err := NewTokenBindingStore(db)
+		require.NoError(t, err)
+		link := tokenUserLink
+		before := []*pb.TokenUserLink{link("a", 42, 0), link("s", 43, 0), link("c", 44, 0)}
+		listAt(t, s, 1, before...)
+		replaceAt(t, s, 5, link("a", 42, 0), link("s", 42, 0))
+		listAt(t, s, 4, before...)
+		holders := func(s *TokenBindingStore) map[string]uint {
+			got := map[string]uint{}
+			for k, l := range s.users.links {
+				got[k.subject] = l.UserID
+			}
+			return got
+		}
+		for _, s := range []*TokenBindingStore{s, reopened(t, db)} {
+			assert.Equal(t, map[string]uint{"a": 42, "s": 42, "c": 44}, holders(s))
+			_, ok := s.EntitlementsOf(43)
+			assert.False(t, ok)
+		}
+		listAt(t, s, 6, link("a", 42, 0), link("c", 44, 0))
+		listAt(t, s, 4, before...)
+		assert.Equal(t, map[string]uint{"a": 42, "s": 43, "c": 44}, holders(s), "of alice, only what the newer one had")
+	})
+}
+
+// What is applied between the answer and the reading of its link: the token
+// is served when that has the answer's groups or the token's, else the hub is
+// asked again.
+func TestFollowGroups_ListAfterTheAnswer(t *testing.T) {
+	const token = "alice|cli|200|ops"
+	for name, tc := range map[string]struct {
+		list  *pb.TokenUserLink
+		at    int
+		asked int
+		code  string
+	}{
+		"older":                  {linkWithGroups(100, groupEng), 2, 1, ""},
+		"newer, the same groups": {linkWithGroups(300, groupOps), 4, 1, ""},
+		"newer, other groups":    {linkWithGroups(150, groupEng), 4, 2, ""},
+		"newer, disabled":        {disabledUser(linkWithGroups(0)), 4, 1, authidentity.ErrSubjectNotProvisioned},
+		"older, disabled":        {disabledUser(linkWithGroups(0)), 2, 1, authidentity.ErrSubjectNotProvisioned},
+	} {
+		t.Run(name, func(t *testing.T) {
 			f := newGroupsFixture(t)
-			f.hold(t, linkWithGroups(100, groupEng))
-			f.hub.answer = synced(linkWithGroups(200, groupOps))
-			// ReplaceUser's write starts the list, which waits for it to end.
-			// Until the list is applied, the held mutex stops syncUser before
-			// it reads the link again.
-			var applying atomic.Bool
-			lists := 0
-			require.NoError(t, f.store.db.Callback().Create().Before("gorm:create").Register("test:late", func(tx *gorm.DB) {
-				if tx.Statement.Table != (database.TokenUserLink{}).TableName() || applying.Load() || lists == tc.lists {
-					return
-				}
-				lists++
-				applying.Store(true)
-				f.a.userSyncs.mu.Lock()
-				go func() {
-					defer f.a.userSyncs.mu.Unlock()
-					defer applying.Store(false)
-					assert.NoError(t, f.store.ApplyUserLinks(true, []*pb.TokenUserLink{linkWithGroups(100, groupEng)}))
-				}()
-			}))
-			err := f.auth("alice|cli|200|ops")
+			listAt(t, f.store, 1, linkWithGroups(100, groupEng))
+			f.hub.answer = answerAt(3, linkWithGroups(200, groupOps))
+			var once sync.Once
+			f.a.userSyncs.answered = func() {
+				once.Do(func() { listAt(t, f.store, tc.at, tc.list) })
+			}
+			err := f.auth(token)
 			assert.Equal(t, tc.asked, f.hub.asked())
-			if tc.lists == userSyncTries {
-				assert.ErrorIs(t, err, ErrTokenUserUnavailable)
+			if tc.code != "" {
+				assert.Equal(t, tc.code, identityCode(t, err))
 				return
 			}
 			require.NoError(t, err)
 			assert.Equal(t, []uint{groupOps}, f.llms(t))
 		})
 	}
+	t.Run("it never ends", func(t *testing.T) {
+		f := newGroupsFixture(t)
+		listAt(t, f.store, 1, linkWithGroups(100, groupEng))
+		f.hub.answer = answerAt(3, linkWithGroups(200, groupOps))
+		f.a.userSyncs.answered = func() { listAt(t, f.store, 4, linkWithGroups(150, groupEng)) }
+		assert.ErrorIs(t, f.auth(token), ErrTokenUserUnavailable)
+		assert.Equal(t, userSyncTries, f.hub.asked())
+	})
+	// The answer was about alice's user; the link the subject has now is
+	// another one's, whose groups it says nothing about.
+	t.Run("the subject is another user's", func(t *testing.T) {
+		f := newGroupsFixture(t)
+		listAt(t, f.store, 1, linkWithGroups(100, groupEng))
+		f.hub.answer = answerAt(3, linkWithGroups(200, 99)) // the hub maps the token otherwise
+		other := linkWithGroups(200, 99)
+		other.UserId = 43
+		var once sync.Once
+		f.a.userSyncs.answered = func() { once.Do(func() { listAt(t, f.store, 4, other) }) }
+		_ = f.auth(token)
+		assert.Equal(t, 2, f.hub.asked())
+	})
 }
 
-// A control plane's word that it does not decide the groups can be late too:
-// it does not end the mark that a newer answer and a late list have set.
-func TestTokenBindingStore_KeepUserGroupsLate(t *testing.T) {
-	f := newGroupsFixture(t)
-	f.hold(t, linkWithGroups(100, groupEng))
-	asked := f.store.UserLinksSeq()
-	require.NoError(t, f.store.ReplaceUser(asked, []*pb.TokenUserLink{linkWithGroups(200, groupOps)}))
-	assert.False(t, f.store.KeepUserGroups(asked, edgeUser), "an answer about the user since")
-	f.hold(t, linkWithGroups(100, groupEng))
-	assert.False(t, f.store.KeepUserGroups(asked, edgeUser), "a list since")
-	l, _ := f.store.LookupUser(7, "alice")
-	assert.True(t, l.Outdated)
-	assert.True(t, f.store.KeepUserGroups(f.store.UserLinksSeq(), edgeUser))
-	l, _ = f.store.LookupUser(7, "alice")
-	assert.False(t, l.Outdated)
+// The clock orders a list after an answer, never an answer after a list: a
+// list is read over some time, so one with an earlier time than the answer
+// can have a later change.
+func TestFollowGroups_ListDuringTheQuestion(t *testing.T) {
+	const token = "alice|cli|200|ops"
+	t.Run("the user is disabled", func(t *testing.T) {
+		f := newGroupsFixture(t)
+		listAt(t, f.store, 0, linkWithGroups(100, groupEng))
+		f.hub.answer = func(tok string) (*pb.SyncTokenUserResponse, error) {
+			listAt(t, f.store, 1, disabledUser(linkWithGroups(0)))
+			return answerAt(2, linkWithGroups(200, groupOps))(tok)
+		}
+		for range 2 {
+			assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, f.auth(token)))
+		}
+		assert.Equal(t, 1, f.hub.asked())
+	})
+	t.Run("the clock was set back", func(t *testing.T) {
+		f := newGroupsFixture(t)
+		listAt(t, f.store, 9, linkWithGroups(100, groupEng))
+		f.hub.answer = answerAt(3, linkWithGroups(200, groupOps))
+		require.NoError(t, f.auth(token))
+		assert.Equal(t, []uint{groupOps}, f.llms(t), "the answer counts all the same")
+		assert.Equal(t, 1, f.hub.asked())
+	})
 }
 
-// A delegated request reads the user's entitlements after its token was
-// accepted. When a late list is applied in between, they cannot be checked.
-func TestFollowGroups_LateListBeforeTheEntitlements(t *testing.T) {
-	f := newGroupsFixture(t)
-	adapter := &GatewayServiceAdapter{}
-	adapter.SetUserEntitlements(f.store)
-	f.hold(t, linkWithGroups(100, groupEng))
-	f.hub.answer = synced(linkWithGroups(200, groupOps))
-	require.NoError(t, f.auth("alice|cli|200|ops"))
-	e, err := adapter.UserEntitlements(context.Background(), edgeUser)
-	require.NoError(t, err)
-	assert.Equal(t, []uint{groupOps}, e.LLMs)
-
-	require.NoError(t, f.auth("alice|cli|200|ops"), "accepted without a question")
-	f.hold(t, linkWithGroups(100, groupEng)) // late
-	e, err = adapter.UserEntitlements(context.Background(), edgeUser)
-	assert.ErrorIs(t, err, errEntitlementsLate)
-	assert.Nil(t, e)
-
-	f.hold(t, linkWithGroups(200, groupOps)) // the current list
-	e, err = adapter.UserEntitlements(context.Background(), edgeUser)
-	require.NoError(t, err)
-	assert.Equal(t, []uint{groupOps}, e.LLMs)
-	e, err = adapter.UserEntitlements(context.Background(), 99)
-	assert.NoError(t, err)
-	assert.Nil(t, e, "no link: refused, not unavailable")
-}
-
-// The mark of a late list ends when the control plane confirms the list held
-// so long after its answer that the hashes cannot be from before it. No other
-// list may come: one that differs in a token's time only has the same hashes.
-func TestTokenBindingStore_ConfirmUserLinks(t *testing.T) {
+// An answer that does not say when its links were read is a fault.
+func TestFollowGroups_AnswerWithoutATime(t *testing.T) {
 	f := newGroupsFixture(t)
 	f.hold(t, linkWithGroups(100, groupEng))
-	late := func() {
-		require.NoError(t, f.store.ReplaceUser(f.store.UserLinksSeq(), []*pb.TokenUserLink{linkWithGroups(300, groupOps)}))
-		f.hold(t, linkWithGroups(200, groupOps))
+	f.hub.answer = func(string) (*pb.SyncTokenUserResponse, error) {
+		return &pb.SyncTokenUserResponse{Status: pb.SyncTokenUserResponse_SYNCED, UserLinks: []*pb.TokenUserLink{linkWithGroups(200, groupOps)}}, nil
 	}
-	late()
-	answered := time.Now()
-	entitlements := func() error {
-		_, _, err := f.store.EntitlementsOf(edgeUser)
-		return err
+	assert.ErrorIs(t, f.auth("alice|cli|200|ops"), coresvc.ErrCredentialCheckUnavailable)
+	assert.Equal(t, []uint{groupEng}, f.llms(t))
+}
+
+// A failed write of an answer leaves the older links stored, so what is
+// stored is not what the control plane confirms (znqr.430).
+func TestTokenBindingStore_ReplaceUserNotStored(t *testing.T) {
+	f := newGroupsFixture(t)
+	f.hold(t, linkWithGroups(100, groupEng))
+	fail := true
+	require.NoError(t, f.store.db.Callback().Create().Before("gorm:create").Register("test:fail", func(tx *gorm.DB) {
+		if fail && tx.Statement.Table == (database.TokenUserLink{}).TableName() {
+			_ = tx.AddError(errors.New("no space"))
+		}
+	}))
+	replace := func() error {
+		return f.store.ReplaceUser(f.store.UserLinksSeq(), []*pb.TokenUserLink{linkWithGroups(200, groupOps)}, hubClock(1))
 	}
-	f.store.ConfirmUserLinks(time.Time{})
-	assert.ErrorIs(t, entitlements(), errEntitlementsLate, "no send time")
-	f.store.ConfirmUserLinks(answered.Add(lateListMax - time.Second))
-	assert.ErrorIs(t, entitlements(), errEntitlementsLate, "the hashes may be from before the answer")
-	f.store.ConfirmUserLinks(answered.Add(lateListMax + time.Second))
-	assert.NoError(t, entitlements())
-	assert.Empty(t, f.store.answeredGroups)
+	assert.Error(t, replace())
+	assert.Equal(t, []uint{groupOps}, f.llms(t), "used all the same")
+	assert.True(t, f.store.linksUnstored)
+	fail = false
+	require.NoError(t, replace())
+	assert.True(t, f.store.linksUnstored, "one user's links are not the whole list")
 	f.hold(t, linkWithGroups(200, groupOps))
-	assert.NoError(t, entitlements(), "the same list again")
-
-	late()
-	f.store.ConfirmUserLinks(time.Now())
-	assert.ErrorIs(t, entitlements(), errEntitlementsLate, "a new answer starts anew")
+	assert.False(t, f.store.linksUnstored)
 }
 
 // The issuer was removed after the token was validated.
@@ -385,7 +559,7 @@ func TestFollowGroups_IssuerGone(t *testing.T) {
 
 // znqr.451: a control plane that has answered, and then says nothing about the
 // groups any more, is asked once per token, not on every request.
-func TestFollowGroups_LateListAndNoAnswer(t *testing.T) {
+func TestFollowGroups_NoAnswerAnyMore(t *testing.T) {
 	for name, answer := range map[string]func(string) (*pb.SyncTokenUserResponse, error){
 		"rolled back":              func(string) (*pb.SyncTokenUserResponse, error) { return nil, status.Error(codes.Unimplemented, "") },
 		"no longer manages groups": synced(),
@@ -563,10 +737,7 @@ func TestFollowGroups_AskedOnce(t *testing.T) {
 			assert.Equal(t, 2, f.hub.asked())
 			// The hub's settings may change without this edge's: no answer
 			// stands for ever.
-			for k, a := range f.a.userSyncs.answers {
-				a.until = a.until.Add(-userSyncAnsweredTTL)
-				f.a.userSyncs.answers[k] = a
-			}
+			f.a.now = func() time.Time { return time.Now().Add(userSyncAnsweredTTL + time.Second) }
 			f.hub.answer = synced(linkWithGroups(200, 13))
 			require.NoError(t, f.auth("alice|cli|200|ops"))
 			assert.Equal(t, 3, f.hub.asked())
@@ -687,7 +858,7 @@ func TestFollowGroups_LinksChangeDuringTheCall(t *testing.T) {
 			assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, f.auth(token)))
 		}
 		assert.Equal(t, 1, f.hub.asked(), "then refused without a question")
-		_, ok, _ := f.store.EntitlementsOf(edgeUser)
+		_, ok := f.store.EntitlementsOf(edgeUser)
 		assert.False(t, ok, "no entitlements are held for a disabled user")
 	}
 	t.Run("the user is marked disabled", func(t *testing.T) {
@@ -724,7 +895,7 @@ func TestFollowGroups_LinksChangeDuringTheCall(t *testing.T) {
 		f := newGroupsFixture(t)
 		f.hold(t, linkWithGroups(100, groupEng))
 		during(f, func() {
-			assert.NoError(t, f.store.ReplaceUser(f.store.UserLinksSeq(), []*pb.TokenUserLink{linkWithGroups(300)}))
+			assert.NoError(t, f.store.ReplaceUser(f.store.UserLinksSeq(), []*pb.TokenUserLink{linkWithGroups(300)}, time.Now()))
 		}, linkWithGroups(200, groupOps))
 		require.NoError(t, f.auth(token), "the token is the older one now")
 		assert.Empty(t, f.llms(t))
@@ -743,7 +914,7 @@ func TestFollowGroups_LinksChangeDuringTheCall(t *testing.T) {
 		f := newGroupsFixture(t)
 		f.hold(t, linkWithGroups(100, groupEng))
 		during(f, func() {
-			assert.NoError(t, f.store.ReplaceUser(f.store.UserLinksSeq(), []*pb.TokenUserLink{tokenUserLink("bob", 43, 0)}))
+			assert.NoError(t, f.store.ReplaceUser(f.store.UserLinksSeq(), []*pb.TokenUserLink{tokenUserLink("bob", 43, 0)}, time.Now()))
 		}, linkWithGroups(200, groupOps))
 		require.NoError(t, f.auth(token))
 		assert.Equal(t, 1, f.hub.asked())
@@ -795,10 +966,6 @@ func TestFollowGroups_LogsTheReasonOnce(t *testing.T) {
 	}
 	assert.ErrorIs(t, f.auth("alice|cli|200|ops"), ErrTokenUserUnavailable)
 	assert.Contains(t, out.String(), errUserLinksChanged.Error())
-
-	now := time.Now()
-	assert.False(t, f.a.userSyncs.logDue("rpc error: code = FailedPrecondition desc = this is a headless control plane", now))
-	assert.True(t, f.a.userSyncs.logDue("rpc error: code = FailedPrecondition desc = this is a headless control plane", now.Add(userSyncLogEvery)))
 }
 
 // One user's links are replaced in memory and in the store; the others stay.
@@ -812,7 +979,7 @@ func TestTokenBindingStore_ReplaceUser(t *testing.T) {
 	bob := tokenUserLink("bob", 43, 0)
 	require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{old, gone, bob}))
 	next := linkWithGroups(200, groupOps)
-	require.NoError(t, store.ReplaceUser(store.UserLinksSeq(), []*pb.TokenUserLink{next}))
+	require.NoError(t, store.ReplaceUser(store.UserLinksSeq(), []*pb.TokenUserLink{next}, time.Now()))
 	for _, l := range [][]*pb.TokenUserLink{{old, gone, bob}, {next, bob}} {
 		assert.NotEqual(t, tokenbinding.UserLinksHash(l), store.UserLinksHash(), "the next heartbeat asks for the list, whatever the control plane has")
 		assert.NotEqual(t, tokenbinding.UserGroupsHash(l), store.UserGroupsHash())
@@ -822,7 +989,7 @@ func TestTokenBindingStore_ReplaceUser(t *testing.T) {
 		l, ok := s.LookupUser(7, "alice")
 		require.True(t, ok)
 		assert.Equal(t, &UserGroups{IssuerID: 7, GroupIDs: []uint32{groupOps}, IssuedAt: 200}, l.Groups)
-		e, ok, _ := s.EntitlementsOf(edgeUser)
+		e, ok := s.EntitlementsOf(edgeUser)
 		require.True(t, ok)
 		assert.Equal(t, []uint{groupOps}, e.LLMs)
 		_, ok = s.LookupUser(7, "alice-old")
@@ -850,17 +1017,17 @@ func TestTokenBindingStore_ReplaceUserLateAnswer(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{link("s", 42, 0), link("a", 42, 0), link("b", 43, 0)}))
 		asked := store.UserLinksSeq()
-		require.NoError(t, store.ReplaceUser(store.UserLinksSeq(), []*pb.TokenUserLink{link("s", 43, 0), link("b", 43, 0)}))
+		require.NoError(t, store.ReplaceUser(store.UserLinksSeq(), []*pb.TokenUserLink{link("s", 43, 0), link("b", 43, 0)}, time.Now()))
 		late := []*pb.TokenUserLink{link("s", 42, 0), link("a", 42, 0)}
-		assert.ErrorIs(t, store.ReplaceUser(asked, late), errUserLinksChanged)
+		assert.ErrorIs(t, store.ReplaceUser(asked, late, time.Now()), errUserLinksChanged)
 		assert.EqualValues(t, 43, holder(store, "s"))
 		// The subject's new holder alone is reason enough: 44 is about no user
 		// whose links changed.
-		assert.ErrorIs(t, store.ReplaceUser(asked, []*pb.TokenUserLink{link("s", 44, 0)}), errUserLinksChanged)
+		assert.ErrorIs(t, store.ReplaceUser(asked, []*pb.TokenUserLink{link("s", 44, 0)}, time.Now()), errUserLinksChanged)
 		assert.EqualValues(t, 43, holder(store, "s"))
 		// Then it is removed, so nobody holds it.
-		require.NoError(t, store.ReplaceUser(store.UserLinksSeq(), []*pb.TokenUserLink{link("b", 43, 0)}))
-		assert.ErrorIs(t, store.ReplaceUser(asked, late), errUserLinksChanged)
+		require.NoError(t, store.ReplaceUser(store.UserLinksSeq(), []*pb.TokenUserLink{link("b", 43, 0)}, time.Now()))
+		assert.ErrorIs(t, store.ReplaceUser(asked, late, time.Now()), errUserLinksChanged)
 		assert.Zero(t, holder(store, "s"))
 		checkUserLinkIndex(t, store)
 
@@ -877,10 +1044,9 @@ func TestTokenBindingStore_ReplaceUserAfterAListWithoutEntitlements(t *testing.T
 	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
 		store, err := NewTokenBindingStore(db)
 		require.NoError(t, err)
-		require.NoError(t, store.ApplyUserLinksFrom(true, false, []*pb.TokenUserLink{tokenUserLink("alice", edgeUser, 1), tokenUserLink("bob", 43, 1)}))
-		require.NoError(t, store.ReplaceUser(store.UserLinksSeq(), []*pb.TokenUserLink{linkWithGroups(100, groupEng)}))
-		_, _, err = store.EntitlementsOf(43)
-		assert.ErrorIs(t, err, errEntitlementsNotSent, "bob's are not known")
+		require.NoError(t, store.ApplyUserLinksFrom(true, false, []*pb.TokenUserLink{tokenUserLink("alice", edgeUser, 1), tokenUserLink("bob", 43, 1)}, time.Time{}))
+		require.NoError(t, store.ReplaceUser(store.UserLinksSeq(), []*pb.TokenUserLink{linkWithGroups(100, groupEng)}, time.Now()))
+		assert.False(t, store.EntitlementsKnown(), "bob's are not known")
 		var rows []database.TokenUserLink
 		require.NoError(t, db.Find(&rows).Error)
 		require.Len(t, rows, 2)
@@ -892,21 +1058,27 @@ func TestTokenBindingStore_ReplaceUserAfterAListWithoutEntitlements(t *testing.T
 }
 
 // checkUserLinkIndex checks that byUser names exactly the links held, and
-// that entitlements are held of the users with a link and of no other.
+// that entitlements are held of the users with a link who are not disabled,
+// and of no other.
 func checkUserLinkIndex(t *testing.T, s *TokenBindingStore) {
 	t.Helper()
-	n := 0
+	n, enabled := 0, 0
 	for id, keys := range s.users.byUser {
 		assert.NotEmpty(t, keys, "user %d", id)
-		_, ok, _ := s.EntitlementsOf(id)
-		assert.True(t, ok, "user %d", id)
+		disabled := s.users.links[keys[0]].Disabled
+		if !disabled {
+			enabled++
+		}
+		_, ok := s.EntitlementsOf(id)
+		assert.Equal(t, !disabled, ok, "user %d", id)
 		for _, k := range keys {
 			n++
+			assert.Equal(t, disabled, s.users.links[k].Disabled, "%v", k)
 			assert.Equal(t, id, s.users.links[k].UserID, "%v", k)
 		}
 	}
 	assert.Len(t, s.users.links, n)
-	assert.Len(t, s.users.entitlements, len(s.users.byUser))
+	assert.Len(t, s.users.entitlements, enabled)
 }
 
 // A subject that moves to another user leaves the first one, who keeps the
@@ -920,15 +1092,15 @@ func TestTokenBindingStore_ReplaceUserMovesASubject(t *testing.T) {
 		checkUserLinkIndex(t, store)
 		replace := func(links ...*pb.TokenUserLink) {
 			t.Helper()
-			require.NoError(t, store.ReplaceUser(store.UserLinksSeq(), links))
+			require.NoError(t, store.ReplaceUser(store.UserLinksSeq(), links, time.Now()))
 			checkUserLinkIndex(t, store)
 		}
 		replace(link("b1", 43, 0), link("a2", 43, 0))
 		replace(link("a1", 42, 0), link("a3", 42, 0))
 		// All of a user's links go to others: nothing of the user stays.
-		require.NoError(t, store.ReplaceUser(store.UserLinksSeq(), []*pb.TokenUserLink{link("c1", 44, 0)}))
+		require.NoError(t, store.ReplaceUser(store.UserLinksSeq(), []*pb.TokenUserLink{link("c1", 44, 0)}, time.Now()))
 		replace(link("c1", 45, 0))
-		_, ok, _ := store.EntitlementsOf(44)
+		_, ok := store.EntitlementsOf(44)
 		assert.False(t, ok, "the user has no link any more")
 
 		restarted, err := NewTokenBindingStore(db)

@@ -219,7 +219,7 @@ func TestSimpleEdgeClient_MessageHandlers(t *testing.T) {
 			Acknowledged: true,
 			Message:      "OK",
 		}
-		err := client.handleHeartbeatResponse(resp, time.Time{})
+		err := client.handleHeartbeatResponse(resp)
 		assert.NoError(t, err)
 
 		// Test full sync request (will fail without connection but handler should work)
@@ -229,7 +229,7 @@ func TestSimpleEdgeClient_MessageHandlers(t *testing.T) {
 		}
 		// Skip this test as it would panic without a connection
 		// In a real integration test with servers, this would be tested
-		// err = client.handleHeartbeatResponse(resp, time.Time{})
+		// err = client.handleHeartbeatResponse(resp)
 		// assert.Error(t, err) // Would fail without gRPC connection
 	})
 

@@ -1072,6 +1072,7 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 					}
 
 					// Send heartbeat response with sync info
+					tokens := s.heartbeatTokenState(edgeConnection.Namespace)
 					response := &pb.ControlMessage{
 						Message: &pb.ControlMessage_HeartbeatResponse{
 							HeartbeatResponse: &pb.HeartbeatResponse{
@@ -1080,12 +1081,12 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 								ExpectedChecksum:   expectedChecksum,
 								IsInSync:           isInSync,
 								RequestFullSync:    requestFullSync,
-								TokenBindingHash:   s.tokenBindingHash(edgeConnection.Namespace),
-								AgentStatusHash:    s.agentStatusHash(edgeConnection.Namespace),
-								UserLinksHash:      s.userLinksHash(edgeConnection.Namespace),
-								AgentsHash:         s.agentsHash(edgeConnection.Namespace),
-								SpiffeBindingsHash: s.spiffeBindingsHash(edgeConnection.Namespace),
-								UserGroupsHash:     s.userGroupsHash(edgeConnection.Namespace),
+								TokenBindingHash:   tokens.hash,
+								AgentStatusHash:    tokens.agentHash,
+								UserLinksHash:      tokens.linkHash,
+								AgentsHash:         tokens.agentCfgsHash,
+								SpiffeBindingsHash: tokens.spiffeHash,
+								UserGroupsHash:     tokens.groupsHash,
 							},
 						},
 					}

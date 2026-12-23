@@ -263,7 +263,10 @@ type SyncTokenUserResponse struct {
 	// SYNCED: every link of the user, as in TokenBindingTable.user_links; they
 	// replace those the edge holds for the user. Empty: the issuer no longer
 	// decides its users' groups, and the edge keeps what it holds.
-	UserLinks     []*TokenUserLink `protobuf:"bytes,3,rep,name=user_links,json=userLinks,proto3" json:"user_links,omitempty"`
+	UserLinks []*TokenUserLink `protobuf:"bytes,3,rep,name=user_links,json=userLinks,proto3" json:"user_links,omitempty"`
+	// With user_links: the database's clock once they were read
+	// (TokenBindingTable.user_links_read_at).
+	ReadAt        *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=read_at,json=readAt,proto3" json:"read_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -315,6 +318,13 @@ func (x *SyncTokenUserResponse) GetReason() string {
 func (x *SyncTokenUserResponse) GetUserLinks() []*TokenUserLink {
 	if x != nil {
 		return x.UserLinks
+	}
+	return nil
+}
+
+func (x *SyncTokenUserResponse) GetReadAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ReadAt
 	}
 	return nil
 }
@@ -1561,8 +1571,15 @@ type TokenBindingTable struct {
 	// agent App it is bound to, whatever the snapshot says. Not part of hash
 	// (spiffe_bindings_hash on the heartbeat covers it).
 	SpiffeBindings *SPIFFEBindings `protobuf:"bytes,16,opt,name=spiffe_bindings,json=spiffeBindings,proto3" json:"spiffe_bindings,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// With user_links: the database's clock before the control plane read the
+	// first of them, up to 50 s ago (TAS-84 znqr.312). When it is not later
+	// than SyncTokenUserResponse.read_at of the edge's last answer about a
+	// user, the list may be from before that answer: the edge keeps what it
+	// holds of the user. Unset with no links, and by older control planes: the
+	// edge then uses the whole list.
+	UserLinksReadAt *timestamppb.Timestamp `protobuf:"bytes,17,opt,name=user_links_read_at,json=userLinksReadAt,proto3" json:"user_links_read_at,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *TokenBindingTable) Reset() {
@@ -1703,6 +1720,13 @@ func (x *TokenBindingTable) GetReadAt() *timestamppb.Timestamp {
 func (x *TokenBindingTable) GetSpiffeBindings() *SPIFFEBindings {
 	if x != nil {
 		return x.SpiffeBindings
+	}
+	return nil
+}
+
+func (x *TokenBindingTable) GetUserLinksReadAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.UserLinksReadAt
 	}
 	return nil
 }
@@ -7377,12 +7401,13 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\aedge_id\x18\x01 \x01(\tR\x06edgeId\x12%\n" +
 	"\x0eedge_namespace\x18\x02 \x01(\tR\redgeNamespace\x12\x1b\n" +
 	"\tissuer_id\x18\x03 \x01(\rR\bissuerId\x12\x14\n" +
-	"\x05token\x18\x04 \x01(\tR\x05token\"\xfd\x01\n" +
+	"\x05token\x18\x04 \x01(\tR\x05token\"\xb2\x02\n" +
 	"\x15SyncTokenUserResponse\x12B\n" +
 	"\x06status\x18\x01 \x01(\x0e2*.microgateway.SyncTokenUserResponse.StatusR\x06status\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12:\n" +
 	"\n" +
-	"user_links\x18\x03 \x03(\v2\x1b.microgateway.TokenUserLinkR\tuserLinks\"L\n" +
+	"user_links\x18\x03 \x03(\v2\x1b.microgateway.TokenUserLinkR\tuserLinks\x123\n" +
+	"\aread_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x06readAt\"L\n" +
 	"\x06Status\x12\x16\n" +
 	"\x12STATUS_UNSPECIFIED\x10\x00\x12\n" +
 	"\n" +
@@ -7490,7 +7515,7 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x1b\n" +
 	"\tclient_id\x18\x03 \x01(\tR\bclientId\x12\x15\n" +
 	"\x06app_id\x18\x04 \x01(\rR\x05appId\x12\x17\n" +
-	"\aapp_off\x18\x05 \x01(\bR\x06appOff\"\xc5\x05\n" +
+	"\aapp_off\x18\x05 \x01(\bR\x06appOff\"\x8e\x06\n" +
 	"\x11TokenBindingTable\x12\x12\n" +
 	"\x04full\x18\x01 \x01(\bR\x04full\x126\n" +
 	"\bbindings\x18\x02 \x03(\v2\x1a.microgateway.TokenBindingR\bbindings\x124\n" +
@@ -7511,7 +7536,8 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\n" +
 	"agents_set\x18\x0e \x01(\bR\tagentsSet\x123\n" +
 	"\aread_at\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\x06readAt\x12E\n" +
-	"\x0fspiffe_bindings\x18\x10 \x01(\v2\x1c.microgateway.SPIFFEBindingsR\x0espiffeBindings\"I\n" +
+	"\x0fspiffe_bindings\x18\x10 \x01(\v2\x1c.microgateway.SPIFFEBindingsR\x0espiffeBindings\x12G\n" +
+	"\x12user_links_read_at\x18\x11 \x01(\v2\x1a.google.protobuf.TimestampR\x0fuserLinksReadAt\"I\n" +
 	"\x0eSPIFFEBindings\x127\n" +
 	"\bbindings\x18\x01 \x03(\v2\x1b.microgateway.SPIFFEBindingR\bbindings\"C\n" +
 	"\rSPIFFEBinding\x12\x1b\n" +
@@ -8259,10 +8285,10 @@ var file_proto_config_sync_proto_goTypes = []any{
 	nil,                                      // 70: microgateway.CaptureEventProto.AttributesEntry
 	nil,                                      // 71: microgateway.CaptureDeclaredContextProto.BaggageEntry
 	nil,                                      // 72: microgateway.PluginControlPayload.MetadataEntry
-	(*AppConfig)(nil),                        // 73: microgateway.AppConfig
-	(*HealthStatus)(nil),                     // 74: microgateway.HealthStatus
-	(*ConfigurationSnapshot)(nil),            // 75: microgateway.ConfigurationSnapshot
-	(*timestamppb.Timestamp)(nil),            // 76: google.protobuf.Timestamp
+	(*timestamppb.Timestamp)(nil),            // 73: google.protobuf.Timestamp
+	(*AppConfig)(nil),                        // 74: microgateway.AppConfig
+	(*HealthStatus)(nil),                     // 75: microgateway.HealthStatus
+	(*ConfigurationSnapshot)(nil),            // 76: microgateway.ConfigurationSnapshot
 	(*ConfigurationChange)(nil),              // 77: microgateway.ConfigurationChange
 	(*AgentAppConfig)(nil),                   // 78: microgateway.AgentAppConfig
 	(*AccessTokenConfig)(nil),                // 79: microgateway.AccessTokenConfig
@@ -8272,129 +8298,131 @@ var file_proto_config_sync_proto_goTypes = []any{
 var file_proto_config_sync_proto_depIdxs = []int32{
 	1,   // 0: microgateway.SyncTokenUserResponse.status:type_name -> microgateway.SyncTokenUserResponse.Status
 	19,  // 1: microgateway.SyncTokenUserResponse.user_links:type_name -> microgateway.TokenUserLink
-	2,   // 2: microgateway.ProvisionTokenClientResponse.status:type_name -> microgateway.ProvisionTokenClientResponse.Status
-	73,  // 3: microgateway.ProvisionTokenClientResponse.app:type_name -> microgateway.AppConfig
-	66,  // 4: microgateway.EdgeRegistrationRequest.metadata:type_name -> microgateway.EdgeRegistrationRequest.MetadataEntry
-	74,  // 5: microgateway.EdgeRegistrationRequest.health:type_name -> microgateway.HealthStatus
-	75,  // 6: microgateway.EdgeRegistrationResponse.initial_config:type_name -> microgateway.ConfigurationSnapshot
-	76,  // 7: microgateway.ConfigurationRequest.last_sync_time:type_name -> google.protobuf.Timestamp
-	7,   // 8: microgateway.EdgeMessage.registration:type_name -> microgateway.EdgeRegistrationRequest
-	13,  // 9: microgateway.EdgeMessage.heartbeat:type_name -> microgateway.HeartbeatRequest
-	9,   // 10: microgateway.EdgeMessage.config_request:type_name -> microgateway.ConfigurationRequest
-	23,  // 11: microgateway.EdgeMessage.unregistration:type_name -> microgateway.EdgeUnregistrationRequest
-	31,  // 12: microgateway.EdgeMessage.reload_response:type_name -> microgateway.ConfigurationReloadResponse
-	12,  // 13: microgateway.EdgeMessage.event:type_name -> microgateway.EventFrame
-	22,  // 14: microgateway.EdgeMessage.token_binding_request:type_name -> microgateway.TokenBindingTableRequest
-	8,   // 15: microgateway.ControlMessage.registration_response:type_name -> microgateway.EdgeRegistrationResponse
-	75,  // 16: microgateway.ControlMessage.configuration:type_name -> microgateway.ConfigurationSnapshot
-	77,  // 17: microgateway.ControlMessage.change:type_name -> microgateway.ConfigurationChange
-	14,  // 18: microgateway.ControlMessage.heartbeat_response:type_name -> microgateway.HeartbeatResponse
-	25,  // 19: microgateway.ControlMessage.error:type_name -> microgateway.ErrorMessage
-	30,  // 20: microgateway.ControlMessage.reload_request:type_name -> microgateway.ConfigurationReloadRequest
-	12,  // 21: microgateway.ControlMessage.event:type_name -> microgateway.EventFrame
-	16,  // 22: microgateway.ControlMessage.token_bindings:type_name -> microgateway.TokenBindingTable
-	74,  // 23: microgateway.HeartbeatRequest.health:type_name -> microgateway.HealthStatus
-	24,  // 24: microgateway.HeartbeatRequest.metrics:type_name -> microgateway.EdgeMetrics
-	76,  // 25: microgateway.HeartbeatRequest.timestamp:type_name -> google.protobuf.Timestamp
-	67,  // 26: microgateway.HeartbeatRequest.guardrail_exception_hit_counts:type_name -> microgateway.HeartbeatRequest.GuardrailExceptionHitCountsEntry
-	15,  // 27: microgateway.TokenBindingTable.bindings:type_name -> microgateway.TokenBinding
-	15,  // 28: microgateway.TokenBindingTable.removed:type_name -> microgateway.TokenBinding
-	19,  // 29: microgateway.TokenBindingTable.user_links:type_name -> microgateway.TokenUserLink
-	78,  // 30: microgateway.TokenBindingTable.agents:type_name -> microgateway.AgentAppConfig
-	76,  // 31: microgateway.TokenBindingTable.read_at:type_name -> google.protobuf.Timestamp
-	17,  // 32: microgateway.TokenBindingTable.spiffe_bindings:type_name -> microgateway.SPIFFEBindings
-	18,  // 33: microgateway.SPIFFEBindings.bindings:type_name -> microgateway.SPIFFEBinding
-	21,  // 34: microgateway.TokenUserLink.entitlements:type_name -> microgateway.UserEntitlements
-	20,  // 35: microgateway.TokenUserLink.groups:type_name -> microgateway.TokenUserGroups
-	68,  // 36: microgateway.EdgeMetrics.custom_metrics:type_name -> microgateway.EdgeMetrics.CustomMetricsEntry
-	76,  // 37: microgateway.TokenValidationResponse.expires_at:type_name -> google.protobuf.Timestamp
-	73,  // 38: microgateway.TokenValidationResponse.app:type_name -> microgateway.AppConfig
-	76,  // 39: microgateway.ConfigurationReloadRequest.initiated_at:type_name -> google.protobuf.Timestamp
-	0,   // 40: microgateway.ConfigurationReloadResponse.phase:type_name -> microgateway.ReloadPhase
-	76,  // 41: microgateway.ConfigurationReloadResponse.timestamp:type_name -> google.protobuf.Timestamp
-	76,  // 42: microgateway.AnalyticsPulse.pulse_timestamp:type_name -> google.protobuf.Timestamp
-	76,  // 43: microgateway.AnalyticsPulse.data_from:type_name -> google.protobuf.Timestamp
-	76,  // 44: microgateway.AnalyticsPulse.data_to:type_name -> google.protobuf.Timestamp
-	35,  // 45: microgateway.AnalyticsPulse.analytics_events:type_name -> microgateway.AnalyticsEvent
-	43,  // 46: microgateway.AnalyticsPulse.budget_events:type_name -> microgateway.BudgetUsageEvent
-	44,  // 47: microgateway.AnalyticsPulse.proxy_summaries:type_name -> microgateway.ProxyLogSummary
-	45,  // 48: microgateway.AnalyticsPulse.compliance_events:type_name -> microgateway.ComplianceEventProto
-	46,  // 49: microgateway.AnalyticsPulse.tool_calls:type_name -> microgateway.ToolCallProto
-	47,  // 50: microgateway.AnalyticsPulse.capture_events:type_name -> microgateway.CaptureEventProto
-	69,  // 51: microgateway.AnalyticsPulse.capture_dropped:type_name -> microgateway.AnalyticsPulse.CaptureDroppedEntry
-	36,  // 52: microgateway.AnalyticsPulse.ledger_calls:type_name -> microgateway.LedgerCallProto
-	76,  // 53: microgateway.AnalyticsPulseResponse.processed_at:type_name -> google.protobuf.Timestamp
-	34,  // 54: microgateway.AnalyticsPulseResponse.updated_config:type_name -> microgateway.AnalyticsPulseConfig
-	76,  // 55: microgateway.AnalyticsEvent.timestamp:type_name -> google.protobuf.Timestamp
-	39,  // 56: microgateway.AnalyticsEvent.identity:type_name -> microgateway.IdentityContextProto
-	76,  // 57: microgateway.LedgerCallProto.called_at:type_name -> google.protobuf.Timestamp
-	37,  // 58: microgateway.LedgerCallProto.cache_markers:type_name -> microgateway.CacheMarkerProto
-	38,  // 59: microgateway.LedgerCallProto.blocks:type_name -> microgateway.LedgerBlockProto
-	40,  // 60: microgateway.IdentityContextProto.subject:type_name -> microgateway.IdentityPrincipalProto
-	40,  // 61: microgateway.IdentityContextProto.actor:type_name -> microgateway.IdentityPrincipalProto
-	40,  // 62: microgateway.IdentityContextProto.prior_actors:type_name -> microgateway.IdentityPrincipalProto
-	41,  // 63: microgateway.IdentityContextProto.agent_type:type_name -> microgateway.IdentityAgentTypeProto
-	42,  // 64: microgateway.IdentityContextProto.managed_policy:type_name -> microgateway.IdentityManagedPolicyProto
-	76,  // 65: microgateway.BudgetUsageEvent.timestamp:type_name -> google.protobuf.Timestamp
-	76,  // 66: microgateway.BudgetUsageEvent.period_start:type_name -> google.protobuf.Timestamp
-	76,  // 67: microgateway.BudgetUsageEvent.period_end:type_name -> google.protobuf.Timestamp
-	76,  // 68: microgateway.ProxyLogSummary.first_request:type_name -> google.protobuf.Timestamp
-	76,  // 69: microgateway.ProxyLogSummary.last_request:type_name -> google.protobuf.Timestamp
-	76,  // 70: microgateway.ComplianceEventProto.timestamp:type_name -> google.protobuf.Timestamp
-	76,  // 71: microgateway.ToolCallProto.timestamp:type_name -> google.protobuf.Timestamp
-	48,  // 72: microgateway.CaptureEventProto.identity:type_name -> microgateway.CaptureIdentityProto
-	49,  // 73: microgateway.CaptureEventProto.resource:type_name -> microgateway.CaptureResourceProto
-	50,  // 74: microgateway.CaptureEventProto.usage:type_name -> microgateway.CaptureUsageProto
-	51,  // 75: microgateway.CaptureEventProto.declared:type_name -> microgateway.CaptureDeclaredContextProto
-	54,  // 76: microgateway.CaptureEventProto.extracts:type_name -> microgateway.CaptureExtractsProto
-	55,  // 77: microgateway.CaptureEventProto.gateway_events:type_name -> microgateway.CaptureGatewayEventProto
-	56,  // 78: microgateway.CaptureEventProto.parts:type_name -> microgateway.CapturePayloadPartProto
-	70,  // 79: microgateway.CaptureEventProto.attributes:type_name -> microgateway.CaptureEventProto.AttributesEntry
-	39,  // 80: microgateway.CaptureIdentityProto.context:type_name -> microgateway.IdentityContextProto
-	71,  // 81: microgateway.CaptureDeclaredContextProto.baggage:type_name -> microgateway.CaptureDeclaredContextProto.BaggageEntry
-	52,  // 82: microgateway.CaptureExtractsProto.tool_calls:type_name -> microgateway.CaptureToolCallProto
-	53,  // 83: microgateway.CaptureExtractsProto.tool_results:type_name -> microgateway.CaptureToolResultProto
-	76,  // 84: microgateway.PluginControlPayload.timestamp:type_name -> google.protobuf.Timestamp
-	72,  // 85: microgateway.PluginControlPayload.metadata:type_name -> microgateway.PluginControlPayload.MetadataEntry
-	57,  // 86: microgateway.PluginControlBatch.payloads:type_name -> microgateway.PluginControlPayload
-	76,  // 87: microgateway.PluginControlBatch.batch_timestamp:type_name -> google.protobuf.Timestamp
-	76,  // 88: microgateway.PluginControlBatchResponse.processed_at:type_name -> google.protobuf.Timestamp
-	60,  // 89: microgateway.PluginControlBatchResponse.errors:type_name -> microgateway.PluginPayloadError
-	76,  // 90: microgateway.SyncedCredential.updated_at:type_name -> google.protobuf.Timestamp
-	62,  // 91: microgateway.CredentialSyncPage.credentials:type_name -> microgateway.SyncedCredential
-	73,  // 92: microgateway.CredentialSyncPage.apps:type_name -> microgateway.AppConfig
-	79,  // 93: microgateway.AccessTokenValidationResponse.token:type_name -> microgateway.AccessTokenConfig
-	73,  // 94: microgateway.AccessTokenValidationResponse.app:type_name -> microgateway.AppConfig
-	80,  // 95: microgateway.AccessTokenValidationResponse.client:type_name -> microgateway.OAuthClientConfig
-	7,   // 96: microgateway.ConfigurationSyncService.RegisterEdge:input_type -> microgateway.EdgeRegistrationRequest
-	9,   // 97: microgateway.ConfigurationSyncService.GetFullConfiguration:input_type -> microgateway.ConfigurationRequest
-	10,  // 98: microgateway.ConfigurationSyncService.SubscribeToChanges:input_type -> microgateway.EdgeMessage
-	13,  // 99: microgateway.ConfigurationSyncService.SendHeartbeat:input_type -> microgateway.HeartbeatRequest
-	23,  // 100: microgateway.ConfigurationSyncService.UnregisterEdge:input_type -> microgateway.EdgeUnregistrationRequest
-	28,  // 101: microgateway.ConfigurationSyncService.ValidateToken:input_type -> microgateway.TokenValidationRequest
-	32,  // 102: microgateway.ConfigurationSyncService.SendAnalyticsPulse:input_type -> microgateway.AnalyticsPulse
-	58,  // 103: microgateway.ConfigurationSyncService.SendPluginControlBatch:input_type -> microgateway.PluginControlBatch
-	61,  // 104: microgateway.ConfigurationSyncService.SyncCredentials:input_type -> microgateway.CredentialSyncRequest
-	5,   // 105: microgateway.ConfigurationSyncService.ProvisionTokenClient:input_type -> microgateway.ProvisionTokenClientRequest
-	64,  // 106: microgateway.ConfigurationSyncService.ValidateAccessToken:input_type -> microgateway.AccessTokenValidationRequest
-	3,   // 107: microgateway.ConfigurationSyncService.SyncTokenUser:input_type -> microgateway.SyncTokenUserRequest
-	8,   // 108: microgateway.ConfigurationSyncService.RegisterEdge:output_type -> microgateway.EdgeRegistrationResponse
-	75,  // 109: microgateway.ConfigurationSyncService.GetFullConfiguration:output_type -> microgateway.ConfigurationSnapshot
-	11,  // 110: microgateway.ConfigurationSyncService.SubscribeToChanges:output_type -> microgateway.ControlMessage
-	14,  // 111: microgateway.ConfigurationSyncService.SendHeartbeat:output_type -> microgateway.HeartbeatResponse
-	81,  // 112: microgateway.ConfigurationSyncService.UnregisterEdge:output_type -> google.protobuf.Empty
-	29,  // 113: microgateway.ConfigurationSyncService.ValidateToken:output_type -> microgateway.TokenValidationResponse
-	33,  // 114: microgateway.ConfigurationSyncService.SendAnalyticsPulse:output_type -> microgateway.AnalyticsPulseResponse
-	59,  // 115: microgateway.ConfigurationSyncService.SendPluginControlBatch:output_type -> microgateway.PluginControlBatchResponse
-	63,  // 116: microgateway.ConfigurationSyncService.SyncCredentials:output_type -> microgateway.CredentialSyncPage
-	6,   // 117: microgateway.ConfigurationSyncService.ProvisionTokenClient:output_type -> microgateway.ProvisionTokenClientResponse
-	65,  // 118: microgateway.ConfigurationSyncService.ValidateAccessToken:output_type -> microgateway.AccessTokenValidationResponse
-	4,   // 119: microgateway.ConfigurationSyncService.SyncTokenUser:output_type -> microgateway.SyncTokenUserResponse
-	108, // [108:120] is the sub-list for method output_type
-	96,  // [96:108] is the sub-list for method input_type
-	96,  // [96:96] is the sub-list for extension type_name
-	96,  // [96:96] is the sub-list for extension extendee
-	0,   // [0:96] is the sub-list for field type_name
+	73,  // 2: microgateway.SyncTokenUserResponse.read_at:type_name -> google.protobuf.Timestamp
+	2,   // 3: microgateway.ProvisionTokenClientResponse.status:type_name -> microgateway.ProvisionTokenClientResponse.Status
+	74,  // 4: microgateway.ProvisionTokenClientResponse.app:type_name -> microgateway.AppConfig
+	66,  // 5: microgateway.EdgeRegistrationRequest.metadata:type_name -> microgateway.EdgeRegistrationRequest.MetadataEntry
+	75,  // 6: microgateway.EdgeRegistrationRequest.health:type_name -> microgateway.HealthStatus
+	76,  // 7: microgateway.EdgeRegistrationResponse.initial_config:type_name -> microgateway.ConfigurationSnapshot
+	73,  // 8: microgateway.ConfigurationRequest.last_sync_time:type_name -> google.protobuf.Timestamp
+	7,   // 9: microgateway.EdgeMessage.registration:type_name -> microgateway.EdgeRegistrationRequest
+	13,  // 10: microgateway.EdgeMessage.heartbeat:type_name -> microgateway.HeartbeatRequest
+	9,   // 11: microgateway.EdgeMessage.config_request:type_name -> microgateway.ConfigurationRequest
+	23,  // 12: microgateway.EdgeMessage.unregistration:type_name -> microgateway.EdgeUnregistrationRequest
+	31,  // 13: microgateway.EdgeMessage.reload_response:type_name -> microgateway.ConfigurationReloadResponse
+	12,  // 14: microgateway.EdgeMessage.event:type_name -> microgateway.EventFrame
+	22,  // 15: microgateway.EdgeMessage.token_binding_request:type_name -> microgateway.TokenBindingTableRequest
+	8,   // 16: microgateway.ControlMessage.registration_response:type_name -> microgateway.EdgeRegistrationResponse
+	76,  // 17: microgateway.ControlMessage.configuration:type_name -> microgateway.ConfigurationSnapshot
+	77,  // 18: microgateway.ControlMessage.change:type_name -> microgateway.ConfigurationChange
+	14,  // 19: microgateway.ControlMessage.heartbeat_response:type_name -> microgateway.HeartbeatResponse
+	25,  // 20: microgateway.ControlMessage.error:type_name -> microgateway.ErrorMessage
+	30,  // 21: microgateway.ControlMessage.reload_request:type_name -> microgateway.ConfigurationReloadRequest
+	12,  // 22: microgateway.ControlMessage.event:type_name -> microgateway.EventFrame
+	16,  // 23: microgateway.ControlMessage.token_bindings:type_name -> microgateway.TokenBindingTable
+	75,  // 24: microgateway.HeartbeatRequest.health:type_name -> microgateway.HealthStatus
+	24,  // 25: microgateway.HeartbeatRequest.metrics:type_name -> microgateway.EdgeMetrics
+	73,  // 26: microgateway.HeartbeatRequest.timestamp:type_name -> google.protobuf.Timestamp
+	67,  // 27: microgateway.HeartbeatRequest.guardrail_exception_hit_counts:type_name -> microgateway.HeartbeatRequest.GuardrailExceptionHitCountsEntry
+	15,  // 28: microgateway.TokenBindingTable.bindings:type_name -> microgateway.TokenBinding
+	15,  // 29: microgateway.TokenBindingTable.removed:type_name -> microgateway.TokenBinding
+	19,  // 30: microgateway.TokenBindingTable.user_links:type_name -> microgateway.TokenUserLink
+	78,  // 31: microgateway.TokenBindingTable.agents:type_name -> microgateway.AgentAppConfig
+	73,  // 32: microgateway.TokenBindingTable.read_at:type_name -> google.protobuf.Timestamp
+	17,  // 33: microgateway.TokenBindingTable.spiffe_bindings:type_name -> microgateway.SPIFFEBindings
+	73,  // 34: microgateway.TokenBindingTable.user_links_read_at:type_name -> google.protobuf.Timestamp
+	18,  // 35: microgateway.SPIFFEBindings.bindings:type_name -> microgateway.SPIFFEBinding
+	21,  // 36: microgateway.TokenUserLink.entitlements:type_name -> microgateway.UserEntitlements
+	20,  // 37: microgateway.TokenUserLink.groups:type_name -> microgateway.TokenUserGroups
+	68,  // 38: microgateway.EdgeMetrics.custom_metrics:type_name -> microgateway.EdgeMetrics.CustomMetricsEntry
+	73,  // 39: microgateway.TokenValidationResponse.expires_at:type_name -> google.protobuf.Timestamp
+	74,  // 40: microgateway.TokenValidationResponse.app:type_name -> microgateway.AppConfig
+	73,  // 41: microgateway.ConfigurationReloadRequest.initiated_at:type_name -> google.protobuf.Timestamp
+	0,   // 42: microgateway.ConfigurationReloadResponse.phase:type_name -> microgateway.ReloadPhase
+	73,  // 43: microgateway.ConfigurationReloadResponse.timestamp:type_name -> google.protobuf.Timestamp
+	73,  // 44: microgateway.AnalyticsPulse.pulse_timestamp:type_name -> google.protobuf.Timestamp
+	73,  // 45: microgateway.AnalyticsPulse.data_from:type_name -> google.protobuf.Timestamp
+	73,  // 46: microgateway.AnalyticsPulse.data_to:type_name -> google.protobuf.Timestamp
+	35,  // 47: microgateway.AnalyticsPulse.analytics_events:type_name -> microgateway.AnalyticsEvent
+	43,  // 48: microgateway.AnalyticsPulse.budget_events:type_name -> microgateway.BudgetUsageEvent
+	44,  // 49: microgateway.AnalyticsPulse.proxy_summaries:type_name -> microgateway.ProxyLogSummary
+	45,  // 50: microgateway.AnalyticsPulse.compliance_events:type_name -> microgateway.ComplianceEventProto
+	46,  // 51: microgateway.AnalyticsPulse.tool_calls:type_name -> microgateway.ToolCallProto
+	47,  // 52: microgateway.AnalyticsPulse.capture_events:type_name -> microgateway.CaptureEventProto
+	69,  // 53: microgateway.AnalyticsPulse.capture_dropped:type_name -> microgateway.AnalyticsPulse.CaptureDroppedEntry
+	36,  // 54: microgateway.AnalyticsPulse.ledger_calls:type_name -> microgateway.LedgerCallProto
+	73,  // 55: microgateway.AnalyticsPulseResponse.processed_at:type_name -> google.protobuf.Timestamp
+	34,  // 56: microgateway.AnalyticsPulseResponse.updated_config:type_name -> microgateway.AnalyticsPulseConfig
+	73,  // 57: microgateway.AnalyticsEvent.timestamp:type_name -> google.protobuf.Timestamp
+	39,  // 58: microgateway.AnalyticsEvent.identity:type_name -> microgateway.IdentityContextProto
+	73,  // 59: microgateway.LedgerCallProto.called_at:type_name -> google.protobuf.Timestamp
+	37,  // 60: microgateway.LedgerCallProto.cache_markers:type_name -> microgateway.CacheMarkerProto
+	38,  // 61: microgateway.LedgerCallProto.blocks:type_name -> microgateway.LedgerBlockProto
+	40,  // 62: microgateway.IdentityContextProto.subject:type_name -> microgateway.IdentityPrincipalProto
+	40,  // 63: microgateway.IdentityContextProto.actor:type_name -> microgateway.IdentityPrincipalProto
+	40,  // 64: microgateway.IdentityContextProto.prior_actors:type_name -> microgateway.IdentityPrincipalProto
+	41,  // 65: microgateway.IdentityContextProto.agent_type:type_name -> microgateway.IdentityAgentTypeProto
+	42,  // 66: microgateway.IdentityContextProto.managed_policy:type_name -> microgateway.IdentityManagedPolicyProto
+	73,  // 67: microgateway.BudgetUsageEvent.timestamp:type_name -> google.protobuf.Timestamp
+	73,  // 68: microgateway.BudgetUsageEvent.period_start:type_name -> google.protobuf.Timestamp
+	73,  // 69: microgateway.BudgetUsageEvent.period_end:type_name -> google.protobuf.Timestamp
+	73,  // 70: microgateway.ProxyLogSummary.first_request:type_name -> google.protobuf.Timestamp
+	73,  // 71: microgateway.ProxyLogSummary.last_request:type_name -> google.protobuf.Timestamp
+	73,  // 72: microgateway.ComplianceEventProto.timestamp:type_name -> google.protobuf.Timestamp
+	73,  // 73: microgateway.ToolCallProto.timestamp:type_name -> google.protobuf.Timestamp
+	48,  // 74: microgateway.CaptureEventProto.identity:type_name -> microgateway.CaptureIdentityProto
+	49,  // 75: microgateway.CaptureEventProto.resource:type_name -> microgateway.CaptureResourceProto
+	50,  // 76: microgateway.CaptureEventProto.usage:type_name -> microgateway.CaptureUsageProto
+	51,  // 77: microgateway.CaptureEventProto.declared:type_name -> microgateway.CaptureDeclaredContextProto
+	54,  // 78: microgateway.CaptureEventProto.extracts:type_name -> microgateway.CaptureExtractsProto
+	55,  // 79: microgateway.CaptureEventProto.gateway_events:type_name -> microgateway.CaptureGatewayEventProto
+	56,  // 80: microgateway.CaptureEventProto.parts:type_name -> microgateway.CapturePayloadPartProto
+	70,  // 81: microgateway.CaptureEventProto.attributes:type_name -> microgateway.CaptureEventProto.AttributesEntry
+	39,  // 82: microgateway.CaptureIdentityProto.context:type_name -> microgateway.IdentityContextProto
+	71,  // 83: microgateway.CaptureDeclaredContextProto.baggage:type_name -> microgateway.CaptureDeclaredContextProto.BaggageEntry
+	52,  // 84: microgateway.CaptureExtractsProto.tool_calls:type_name -> microgateway.CaptureToolCallProto
+	53,  // 85: microgateway.CaptureExtractsProto.tool_results:type_name -> microgateway.CaptureToolResultProto
+	73,  // 86: microgateway.PluginControlPayload.timestamp:type_name -> google.protobuf.Timestamp
+	72,  // 87: microgateway.PluginControlPayload.metadata:type_name -> microgateway.PluginControlPayload.MetadataEntry
+	57,  // 88: microgateway.PluginControlBatch.payloads:type_name -> microgateway.PluginControlPayload
+	73,  // 89: microgateway.PluginControlBatch.batch_timestamp:type_name -> google.protobuf.Timestamp
+	73,  // 90: microgateway.PluginControlBatchResponse.processed_at:type_name -> google.protobuf.Timestamp
+	60,  // 91: microgateway.PluginControlBatchResponse.errors:type_name -> microgateway.PluginPayloadError
+	73,  // 92: microgateway.SyncedCredential.updated_at:type_name -> google.protobuf.Timestamp
+	62,  // 93: microgateway.CredentialSyncPage.credentials:type_name -> microgateway.SyncedCredential
+	74,  // 94: microgateway.CredentialSyncPage.apps:type_name -> microgateway.AppConfig
+	79,  // 95: microgateway.AccessTokenValidationResponse.token:type_name -> microgateway.AccessTokenConfig
+	74,  // 96: microgateway.AccessTokenValidationResponse.app:type_name -> microgateway.AppConfig
+	80,  // 97: microgateway.AccessTokenValidationResponse.client:type_name -> microgateway.OAuthClientConfig
+	7,   // 98: microgateway.ConfigurationSyncService.RegisterEdge:input_type -> microgateway.EdgeRegistrationRequest
+	9,   // 99: microgateway.ConfigurationSyncService.GetFullConfiguration:input_type -> microgateway.ConfigurationRequest
+	10,  // 100: microgateway.ConfigurationSyncService.SubscribeToChanges:input_type -> microgateway.EdgeMessage
+	13,  // 101: microgateway.ConfigurationSyncService.SendHeartbeat:input_type -> microgateway.HeartbeatRequest
+	23,  // 102: microgateway.ConfigurationSyncService.UnregisterEdge:input_type -> microgateway.EdgeUnregistrationRequest
+	28,  // 103: microgateway.ConfigurationSyncService.ValidateToken:input_type -> microgateway.TokenValidationRequest
+	32,  // 104: microgateway.ConfigurationSyncService.SendAnalyticsPulse:input_type -> microgateway.AnalyticsPulse
+	58,  // 105: microgateway.ConfigurationSyncService.SendPluginControlBatch:input_type -> microgateway.PluginControlBatch
+	61,  // 106: microgateway.ConfigurationSyncService.SyncCredentials:input_type -> microgateway.CredentialSyncRequest
+	5,   // 107: microgateway.ConfigurationSyncService.ProvisionTokenClient:input_type -> microgateway.ProvisionTokenClientRequest
+	64,  // 108: microgateway.ConfigurationSyncService.ValidateAccessToken:input_type -> microgateway.AccessTokenValidationRequest
+	3,   // 109: microgateway.ConfigurationSyncService.SyncTokenUser:input_type -> microgateway.SyncTokenUserRequest
+	8,   // 110: microgateway.ConfigurationSyncService.RegisterEdge:output_type -> microgateway.EdgeRegistrationResponse
+	76,  // 111: microgateway.ConfigurationSyncService.GetFullConfiguration:output_type -> microgateway.ConfigurationSnapshot
+	11,  // 112: microgateway.ConfigurationSyncService.SubscribeToChanges:output_type -> microgateway.ControlMessage
+	14,  // 113: microgateway.ConfigurationSyncService.SendHeartbeat:output_type -> microgateway.HeartbeatResponse
+	81,  // 114: microgateway.ConfigurationSyncService.UnregisterEdge:output_type -> google.protobuf.Empty
+	29,  // 115: microgateway.ConfigurationSyncService.ValidateToken:output_type -> microgateway.TokenValidationResponse
+	33,  // 116: microgateway.ConfigurationSyncService.SendAnalyticsPulse:output_type -> microgateway.AnalyticsPulseResponse
+	59,  // 117: microgateway.ConfigurationSyncService.SendPluginControlBatch:output_type -> microgateway.PluginControlBatchResponse
+	63,  // 118: microgateway.ConfigurationSyncService.SyncCredentials:output_type -> microgateway.CredentialSyncPage
+	6,   // 119: microgateway.ConfigurationSyncService.ProvisionTokenClient:output_type -> microgateway.ProvisionTokenClientResponse
+	65,  // 120: microgateway.ConfigurationSyncService.ValidateAccessToken:output_type -> microgateway.AccessTokenValidationResponse
+	4,   // 121: microgateway.ConfigurationSyncService.SyncTokenUser:output_type -> microgateway.SyncTokenUserResponse
+	110, // [110:122] is the sub-list for method output_type
+	98,  // [98:110] is the sub-list for method input_type
+	98,  // [98:98] is the sub-list for extension type_name
+	98,  // [98:98] is the sub-list for extension extendee
+	0,   // [0:98] is the sub-list for field type_name
 }
 
 func init() { file_proto_config_sync_proto_init() }

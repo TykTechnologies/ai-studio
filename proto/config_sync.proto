@@ -93,6 +93,9 @@ message SyncTokenUserResponse {
   // replace those the edge holds for the user. Empty: the issuer no longer
   // decides its users' groups, and the edge keeps what it holds.
   repeated TokenUserLink user_links = 3;
+  // With user_links: the database's clock once they were read
+  // (TokenBindingTable.user_links_read_at).
+  google.protobuf.Timestamp read_at = 4;
 }
 
 // ProvisionTokenClientRequest names a client whose token validated on the
@@ -337,6 +340,13 @@ message TokenBindingTable {
   // agent App it is bound to, whatever the snapshot says. Not part of hash
   // (spiffe_bindings_hash on the heartbeat covers it).
   SPIFFEBindings spiffe_bindings = 16;
+  // With user_links: the database's clock before the control plane read the
+  // first of them, up to 50 s ago (TAS-84 znqr.312). When it is not later
+  // than SyncTokenUserResponse.read_at of the edge's last answer about a
+  // user, the list may be from before that answer: the edge keeps what it
+  // holds of the user. Unset with no links, and by older control planes: the
+  // edge then uses the whole list.
+  google.protobuf.Timestamp user_links_read_at = 17;
 }
 
 // SPIFFEBindings is a list of SPIFFE bindings, which may be empty.

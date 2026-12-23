@@ -156,5 +156,11 @@ func (s *ControlServer) SyncTokenUser(ctx context.Context, req *pb.SyncTokenUser
 	if len(links) == 0 {
 		return answer(pb.SyncTokenUserResponse_REFUSED, "the user has no link that an edge may resolve")
 	}
-	return &pb.SyncTokenUserResponse{Status: pb.SyncTokenUserResponse_SYNCED, UserLinks: links}, nil
+	// After the read: a list that an edge takes for newer was then read
+	// entirely after these links.
+	readAt, err := s.DatabaseTime(ctx)
+	if err != nil {
+		return unavailable(err, "the database's clock could not be read")
+	}
+	return &pb.SyncTokenUserResponse{Status: pb.SyncTokenUserResponse_SYNCED, UserLinks: links, ReadAt: readAtProto(readAt)}, nil
 }
