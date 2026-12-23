@@ -11,9 +11,9 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
-// An edge event's latency is kept on the hub's chat record (total_time_ms);
-// the hub dropped it, so edge traffic had none in analytics.
-func TestSendAnalyticsPulse_LatencyPersisted(t *testing.T) {
+// An edge event's latency (total_time_ms) and count of tool calls are kept on
+// the hub's chat record.
+func TestSendAnalyticsPulse_LatencyAndToolCallsPersisted(t *testing.T) {
 	db := setupPulseTestDB(t)
 	server := setupControlServer(t, db)
 
@@ -21,7 +21,7 @@ func TestSendAnalyticsPulse_LatencyPersisted(t *testing.T) {
 		EdgeId: "edge-1", EdgeNamespace: "test", SequenceNumber: 1, TotalRecords: 1,
 		AnalyticsEvents: []*pb.AnalyticsEvent{
 			{RequestId: "r1", AppId: 1, LlmId: 1, ModelName: "gpt-4o", Vendor: "openai", StatusCode: 200,
-				TotalTokens: 9, LatencyMs: 432, Timestamp: timestamppb.New(time.Now())},
+				TotalTokens: 9, LatencyMs: 432, ToolCalls: 3, Timestamp: timestamppb.New(time.Now())},
 		},
 	}
 
@@ -35,4 +35,5 @@ func TestSendAnalyticsPulse_LatencyPersisted(t *testing.T) {
 		return db.Find(&recs).Error == nil && len(recs) == 1
 	}, 5*time.Second, 50*time.Millisecond)
 	assert.Equal(t, 432, recs[0].TotalTimeMS)
+	assert.Equal(t, 3, recs[0].ToolCalls)
 }

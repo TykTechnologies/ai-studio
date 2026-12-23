@@ -1567,7 +1567,7 @@ func (s *ControlServer) SendAnalyticsPulse(ctx context.Context, req *pb.Analytic
 				UserID:                 uint(event.UserId),      // User ID synced from edge (via config sync)
 				ChatID:                 "",                      // Not applicable for proxy
 				Choices:                1,                       // Default
-				ToolCalls:              0,                       // Default for proxy
+				ToolCalls:              int(event.ToolCalls),
 				OnBehalfOf:             proxyLogs[i].OnBehalfOf,
 				ActingAgent:            proxyLogs[i].ActingAgent,
 				AnalyticsIdentity:      proxyLogs[i].AnalyticsIdentity,
