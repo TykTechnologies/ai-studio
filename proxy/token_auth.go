@@ -222,9 +222,14 @@ func (cv *CredentialValidator) tokenAuth(w http.ResponseWriter, r *http.Request,
 }
 
 // refuseToken answers a refused token: a 401 with no detail
-// (RecordTokenAuthRefusal).
+// (RecordTokenAuthRefusal). A JWT gets invalid_token, whatever it was refused
+// for (contract section 5).
 func (cv *CredentialValidator) refuseToken(w http.ResponseWriter, r *http.Request, target AuthTarget, issuer string, reason tokenauth.Reason, err error) {
 	RecordTokenAuthRefusal(r, target, issuer, reason, err)
+	if tokenauth.LooksLikeJWT(r.Header.Get("Authorization")) {
+		respondIdentityError(w, r, authidentity.NewError(authidentity.ErrInvalidToken, string(reason)))
+		return
+	}
 	respondWithError(w, http.StatusUnauthorized, "invalid credential", nil, true)
 }
 

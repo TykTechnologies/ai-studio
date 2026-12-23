@@ -723,7 +723,11 @@ func TestTokenAuthConformance(t *testing.T) {
 				upstream := e.backend.GetRequestCount()
 				status, body := e.chat(t, tc.token)
 				require.Equal(t, http.StatusUnauthorized, status, "%s", body)
-				assert.JSONEq(t, `{"status":401,"message":"invalid credential"}`, string(body), "no detail beyond this")
+				want := `{"status":401,"message":"invalid_token","error":"invalid_token"}`
+				if tc.reason == "missing_credential" || tc.reason == "malformed_token" { // not a JWT
+					want = `{"status":401,"message":"invalid credential"}`
+				}
+				assert.JSONEq(t, want, string(body), "no detail beyond this")
 				assert.Equal(t, upstream, e.backend.GetRequestCount(), "nothing went upstream")
 				line := e.refusalLogged(t, before, tc.reason)
 				if tc.issuer != "" {

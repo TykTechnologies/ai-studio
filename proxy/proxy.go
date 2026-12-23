@@ -1110,16 +1110,19 @@ func writeErrorResponse(w http.ResponseWriter, response ErrorResponse, wwwAuthen
 	status := response.Status
 	w.Header().Set("Content-Type", "application/json")
 	if status == http.StatusUnauthorized && wwwAuthenticate {
-		appConf := config.Get("")
-		metadataURL := appConf.ProxyOAuthMetadataURL
-		if metadataURL != "" {
-			w.Header().Set("WWW-Authenticate", fmt.Sprintf("Bearer realm=\"MCPResources\", resource_metadata=\"%s\"", metadataURL))
-		} else {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="MCPResources"`)
-		}
+		w.Header().Set("WWW-Authenticate", bearerChallenge())
 	}
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(response)
+}
+
+// bearerChallenge is the WWW-Authenticate value of the gateway's 401s: where
+// an MCP client finds the authorization server, when that is configured.
+func bearerChallenge() string {
+	if metadataURL := config.Get("").ProxyOAuthMetadataURL; metadataURL != "" {
+		return fmt.Sprintf("Bearer realm=\"MCPResources\", resource_metadata=\"%s\"", metadataURL)
+	}
+	return `Bearer realm="MCPResources"`
 }
 
 // respondWithOAIError writes an OpenAI-shaped error envelope.
@@ -1144,13 +1147,7 @@ func respondWithOAIError(w http.ResponseWriter, status int, message string, err 
 	response := OAIErrorResponse{Error: apiError}
 	w.Header().Set("Content-Type", "application/json")
 	if status == http.StatusUnauthorized && wwwAuthenticate {
-		appConf := config.Get("")
-		metadataURL := appConf.ProxyOAuthMetadataURL
-		if metadataURL != "" {
-			w.Header().Set("WWW-Authenticate", fmt.Sprintf("Bearer realm=\"MCPResources\", resource_metadata=\"%s\"", metadataURL))
-		} else {
-			w.Header().Set("WWW-Authenticate", `Bearer realm="MCPResources"`)
-		}
+		w.Header().Set("WWW-Authenticate", bearerChallenge())
 	}
 	w.WriteHeader(status)
 	json.NewEncoder(w).Encode(response)

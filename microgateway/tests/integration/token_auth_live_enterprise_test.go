@@ -273,7 +273,7 @@ func runLiveIDP(t *testing.T, idp liveIDP) {
 		e := newLiveEdge(t, o)
 		status, body := e.chat(t, tok)
 		require.Equal(t, http.StatusUnauthorized, status, "%s", body)
-		assert.JSONEq(t, `{"status":401,"message":"invalid credential"}`, string(body))
+		assert.JSONEq(t, `{"status":401,"message":"invalid_token","error":"invalid_token"}`, string(body))
 		assert.Zero(t, e.backend.GetRequestCount(), "nothing went upstream")
 		e.refusalLogged(t, 0, reason)
 		for _, s := range tokens {

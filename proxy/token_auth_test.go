@@ -18,10 +18,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity/identityspan"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/services"
@@ -542,4 +544,53 @@ func TestTokenAuth_JWTSVIDIsAttestedEndToEnd(t *testing.T) {
 		assert.Equal(t, string(authidentity.AssuranceAttested), rec.Assurance, path)
 		assert.Equal(t, spiffeID, rec.ActingAgent, path)
 	}
+}
+
+// TAS-84 znqr.309: a refused JWT answers invalid_token, the same for every
+// reason, with the resource metadata an MCP client looks for, and its span
+// says why it was denied. A credential that is no JWT keeps its answer.
+func TestTokenAuth_InvalidTokenAnswer(t *testing.T) {
+	const sent = "Bearer eyJhbGciOiJSUzI1NiJ9.e30.c2ln" // a JWT
+	h := newFailoverHarness(t, serveOpenAIText("never"), serveOpenAIText("never"), nil)
+	tokens := newFakeTokenAuth().enable(AuthTargetLLM, "primary")
+	h.proxy.credValidator.SetAuthHooks(&AuthHooks{TokenAuth: tokens.hook})
+	refusal := func(reason tokenauth.Reason) TokenAuthResult {
+		return TokenAuthResult{Outcome: TokenAuthRefused, Reason: reason, Err: errors.New("secret detail")}
+	}
+	const (
+		path      = "/llm/rest/primary/v1/chat/completions"
+		metadata  = "https://edge.example/.well-known/oauth-protected-resource"
+		challenge = `Bearer realm="MCPResources", resource_metadata="` + metadata + `"`
+	)
+	prev := config.Get("").ProxyOAuthMetadataURL
+	config.Get("").ProxyOAuthMetadataURL = metadata
+	defer func() { config.Get("").ProxyOAuthMetadataURL = prev }()
+
+	for name, res := range map[string]TokenAuthResult{
+		"expired":       refusal(tokenauth.ReasonExpired),
+		"bad signature": refusal(tokenauth.ReasonBadSignature),
+		"no reason":     {Outcome: TokenAuthRefused},
+		"JWT-SVID": {Outcome: TokenAuthRefused, Reason: tokenauth.ReasonUntrustedDomain,
+			Err: authidentity.NewError(authidentity.ErrInvalidToken, "secret detail")},
+		"App gone": {Outcome: TokenAuthAccepted, AppID: 987654},
+	} {
+		t.Run(name, func(t *testing.T) {
+			recorder := withSpanRecorder(t)
+			tokens.results[sent] = res
+			resp, body := h.post(path, failoverChatBody, "Authorization", sent)
+			assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+			assert.JSONEq(t, `{"status":401,"message":"invalid_token","error":"invalid_token"}`, string(body))
+			assert.Equal(t, challenge+`, error="invalid_token"`, resp.Header.Get("WWW-Authenticate"))
+			denied := false
+			for _, s := range recorder.Ended() {
+				got := identityAttrs(s.Attributes())
+				denied = denied || got[identityspan.AttrDecision].AsString() == "deny" && got[identityspan.AttrDenyReason].AsString() == authidentity.ErrInvalidToken
+			}
+			assert.True(t, denied, "a span records the refusal")
+		})
+	}
+
+	resp, body := h.post(path, failoverChatBody, "Authorization", "Bearer "+h.apiKey)
+	assert.JSONEq(t, `{"status":401,"message":"invalid credential"}`, string(body))
+	assert.Equal(t, challenge, resp.Header.Get("WWW-Authenticate"))
 }
