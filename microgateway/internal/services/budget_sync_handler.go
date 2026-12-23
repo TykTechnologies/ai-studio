@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"math"
@@ -126,6 +127,10 @@ type BudgetSyncHandler struct {
 	// ledger is raised with the control plane's figures; nil means the
 	// gateway's shared ledger.
 	ledger *BudgetLedger
+	// stopRestore ends the tries of restoreBudgets; restoreDone is closed
+	// when they have ended.
+	stopRestore context.CancelFunc
+	restoreDone chan struct{}
 }
 
 func (h *BudgetSyncHandler) budgetBlocks() *BudgetBlocks {
@@ -175,12 +180,15 @@ const budgetRestoreRetry = 5 * time.Second
 
 // restoreBudgets reads the stored blocks, budgets and spend. What cannot be
 // read is tried again every interval in the background, until it can be or a
-// sync has brought it: with the control plane away, it would otherwise stay
-// unenforced. Requests are served meanwhile.
+// sync has brought it, or Stop: with the control plane away, it would otherwise
+// stay unenforced. Requests are served meanwhile. Then the spend of ended
+// periods is deleted.
 func (h *BudgetSyncHandler) restoreBudgets(every time.Duration) {
 	pending := []func(*gorm.DB) error{h.loadAppBlocks, h.loadLLMBlocks, h.loadLLMSpend, h.loadIdentityBudgets}
 	// A failure is logged once here; gorm would log every try.
-	db := h.db.Session(&gorm.Session{Logger: gormlogger.Discard})
+	ctx, cancel := context.WithCancel(context.Background())
+	h.stopRestore, h.restoreDone = cancel, make(chan struct{})
+	db := h.db.Session(&gorm.Session{Logger: gormlogger.Discard, Context: ctx})
 	load := func() error {
 		var errs []error
 		left := pending[:0:0]
@@ -192,22 +200,44 @@ func (h *BudgetSyncHandler) restoreBudgets(every time.Duration) {
 			}
 		}
 		pending = left
-		return errors.Join(errs...)
+		if len(errs) > 0 {
+			return errors.Join(errs...)
+		}
+		if err := deleteEndedBudgetSpend(db, h.identityBudgets().now()); err != nil && ctx.Err() == nil {
+			log.Warn().Err(err).Msg("Failed to delete the stored budget spend of ended periods")
+		}
+		return nil
 	}
 	err := load()
 	if err == nil {
-		if err := deleteEndedBudgetSpend(db, h.identityBudgets().now()); err != nil {
-			log.Warn().Err(err).Msg("Failed to delete the stored budget spend of ended periods")
-		}
+		cancel()
+		close(h.restoreDone)
 		return
 	}
 	log.Error().Err(err).Msg("Failed to load stored budgets, blocks or spend: they are not enforced until they can be read or the control plane sends them")
 	go func() {
+		defer close(h.restoreDone)
+		defer cancel()
+		ticker := time.NewTicker(every)
+		defer ticker.Stop()
 		for err != nil {
-			time.Sleep(every)
-			err = load()
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				err = load()
+			}
 		}
 	}()
+}
+
+// Stop ends the tries to read the stored budgets, and waits for one that is
+// running. Call it before the database is closed.
+func (h *BudgetSyncHandler) Stop() {
+	if h.stopRestore != nil {
+		h.stopRestore()
+		<-h.restoreDone
+	}
 }
 
 // loadAppBlocks fills the App blocks from the stored ones, unless a sync has
@@ -240,11 +270,15 @@ func (h *BudgetSyncHandler) loadLLMSpend(db *gorm.DB) error {
 	}
 	s := h.llmBudgetSpend()
 	rows, err := readBudgetSpend(db, s.now(), budgetSpendLLM)
+	var configured map[uint]budgetPeriodConfig
+	if err == nil {
+		configured, err = configuredLLMPeriods(db, rows)
+	}
 	if err != nil {
 		s.notRead()
 		return err
 	}
-	s.restore(rows)
+	s.restore(rows, configured)
 	return nil
 }
 

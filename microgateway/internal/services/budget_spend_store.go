@@ -9,6 +9,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
+	"github.com/rs/zerolog/log"
 )
 
 // The spend of the LLM budgets and of the budgets per user and per agent type
@@ -80,25 +81,76 @@ func (f *budgetSpendFlush) empty() bool {
 	return true
 }
 
-// finish puts the rows back when they were not written.
-func (f *budgetSpendFlush) finish(ok bool) {
-	if ok {
-		return
-	}
+// written notes that every row was written.
+func (f *budgetSpendFlush) written() { clear(f.rows) }
+
+// finish puts back the rows that were not written.
+func (f *budgetSpendFlush) finish() {
 	for i, s := range f.sources {
-		s.putBack(f.rows[i])
+		if len(f.rows[i]) > 0 {
+			s.putBack(f.rows[i])
+		}
 	}
+}
+
+// spendFailures is since when the database has refused a row, by its scope and
+// key.
+type spendFailures map[[2]string]time.Time
+
+// writeEach writes every row in a transaction of its own, run by run, so one
+// the database refuses costs only itself, as BudgetLedger's writeEach. It
+// keeps the rows that were not written, for finish, and returns the last
+// error. A row refused for ledgerGiveUpAfter is no longer tried until its
+// spend changes again; it still counts here. When no row can be written, the
+// database is the problem: it stops after writerMaxRowFailures.
+func (f *budgetSpendFlush) writeEach(run func(func(tx *gorm.DB) error) error, failing spendFailures) error {
+	var last error
+	written, failed := 0, 0
+	for i, rows := range f.rows {
+		var left []spendRow
+		for j, r := range rows {
+			if written == 0 && failed >= writerMaxRowFailures {
+				left = append(left, rows[j:]...)
+				break
+			}
+			k := [2]string{r.Scope, r.SpendKey}
+			err := run(func(tx *gorm.DB) error { return writeSpend(tx, []spendRow{r}) })
+			if err == nil {
+				written++
+				delete(failing, k)
+				continue
+			}
+			failed++
+			last = err
+			now := time.Now()
+			if failing[k].IsZero() {
+				failing[k] = now
+			}
+			if now.Sub(failing[k]) >= ledgerGiveUpAfter {
+				delete(failing, k)
+				log.Error().Err(err).Str("scope", r.Scope).Str("key", r.SpendKey).
+					Msg("Budget spend: giving up storing it until it changes; it still counts towards the budget")
+				continue
+			}
+			left = append(left, r)
+		}
+		f.rows[i] = left
+	}
+	return last
 }
 
 // budgetSpendBatch bounds one multi-row INSERT (SQLite allows 999 variables;
 // a row binds 6).
 const budgetSpendBatch = 100
 
-// write stores the rows inside tx. It writes them in the order of their keys,
-// so that gateways sharing a database do not wait for each other's rows in a
-// circle.
+// write stores the rows inside tx.
 func (f *budgetSpendFlush) write(tx *gorm.DB) error {
-	rows := slices.Concat(f.rows...)
+	return writeSpend(tx, slices.Concat(f.rows...))
+}
+
+// writeSpend stores rows inside tx, in the order of their keys, so that
+// gateways sharing a database do not wait for each other's rows in a circle.
+func writeSpend(tx *gorm.DB, rows []spendRow) error {
 	slices.SortFunc(rows, func(a, b spendRow) int {
 		return cmp.Or(cmp.Compare(a.Scope, b.Scope), cmp.Compare(a.SpendKey, b.SpendKey))
 	})
@@ -171,23 +223,92 @@ func (s *LLMBudgetSpend) putBack(rows []spendRow) {
 	}
 }
 
+// configuredLLMPeriods returns the budget periods the config gives the
+// gateway's LLMs. Without rows to compare with, it reads nothing.
+func configuredLLMPeriods(db *gorm.DB, rows []database.BudgetSpend) (map[uint]budgetPeriodConfig, error) {
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	var llms []database.LLM
+	if err := db.Select("id", "budget_period", "budget_start_date").Find(&llms).Error; err != nil {
+		return nil, err
+	}
+	periods := make(map[uint]budgetPeriodConfig, len(llms))
+	for _, l := range llms {
+		periods[l.ID] = budgetPeriodConfig{kind: l.BudgetPeriod, start: l.BudgetStartDate}
+	}
+	return periods, nil
+}
+
+// The UTC offsets in use, and the step between them.
+const (
+	minUTCOffset  = -12 * time.Hour
+	maxUTCOffset  = 14 * time.Hour
+	utcOffsetStep = 15 * time.Minute
+)
+
+// isConfiguredPeriod reports whether row is of the period p gives at now. A
+// monthly period begins at midnight local time, and the row can have the
+// control plane's, which may be in another time zone: so it is the period in
+// any time zone. Its start and its end are compared on their own, as daylight
+// saving time can begin in between.
+func isConfiguredPeriod(row database.BudgetSpend, p budgetPeriodConfig, now time.Time) bool {
+	var startOK, endOK bool
+	for offset := minUTCOffset; offset <= maxUTCOffset; offset += utcOffsetStep {
+		zone := time.FixedZone("", int(offset/time.Second))
+		starts := []*time.Time{p.start}
+		if p.start != nil {
+			// Its day of the month, too, is that of a time zone.
+			local := p.start.In(zone)
+			starts = append(starts, &local)
+		}
+		for _, anchor := range starts {
+			start, end := calculateBudgetPeriod(p.kind, anchor, now.In(zone))
+			startOK = startOK || row.PeriodStart == start.Unix()
+			endOK = endOK || row.PeriodEnd == end.Unix()
+		}
+	}
+	return startOK && endOK
+}
+
 // restore adds the stored spend to what was recorded since the start. After a
 // sync the control plane's figures stand and it does nothing.
-func (s *LLMBudgetSpend) restore(rows []database.BudgetSpend) {
+//
+// A row counts only in the period the LLM's config gives now (configured), as
+// the limit until a sync is the config's too: spend from before the kind or
+// the start date changed says nothing about that limit. The entry then has the
+// row's bounds, not those of this gateway's time zone: they are the control
+// plane's, and its next figure is for the same ones.
+func (s *LLMBudgetSpend) restore(rows []database.BudgetSpend, configured map[uint]budgetPeriodConfig) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.unread = false
 	if s.synced {
 		return
 	}
+	first := !s.restored
+	s.restored = true
+	now := s.now()
 	for _, r := range rows {
 		id, err := strconv.ParseUint(r.SpendKey, 10, 64)
 		if err != nil {
 			continue
 		}
+		p, known := configured[uint(id)]
+		if !known || !isConfiguredPeriod(r, p, now) {
+			continue
+		}
 		e := &llmSpend{start: time.Unix(r.PeriodStart, 0), end: time.Unix(r.PeriodEnd, 0), spent: r.Spent}
 		if old := s.llms[uint(id)]; old != nil {
-			e.spent += old.spent
+			if old.start.After(e.end) {
+				continue // the next period has begun meanwhile
+			}
+			if first {
+				e.spent += old.spent
+			} else {
+				// Restored before: the count here has what was stored.
+				e.spent = max(e.spent, old.spent)
+			}
 			s.unsaved.add(uint(id), false)
 		}
 		s.llms[uint(id)] = e

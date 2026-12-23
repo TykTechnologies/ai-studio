@@ -4,6 +4,7 @@
 package services
 
 import (
+	"errors"
 	"slices"
 	"strconv"
 	"sync"
@@ -51,6 +52,7 @@ func (x *spendRestartTest) restart() {
 	x.h = &BudgetSyncHandler{db: x.svc.db, blocks: &BudgetBlocks{blocks: map[uint]string{}}, llmBlocks: x.svc.llmBlocks,
 		llmSpend: x.svc.llmSpend, identity: x.svc.identity}
 	x.h.restoreBudgets(5 * time.Millisecond)
+	x.t.Cleanup(x.h.Stop)
 	x.writer()
 }
 
@@ -398,7 +400,7 @@ func TestBudgetSpend_RetryKeepsSyncedFigures(t *testing.T) {
 	x.h.mu.Unlock()
 	require.NoError(t, err)
 	require.InDelta(t, 0.2, x.spent()[0], 1e-9, "a later try")
-	x.svc.llmSpend.restore(old)
+	x.svc.llmSpend.restore(old, map[uint]budgetPeriodConfig{x.llm.ID: {}})
 	require.InDelta(t, 0.2, x.spent()[0], 1e-9, "a read under way")
 }
 
@@ -489,4 +491,244 @@ func TestStartAnalyticsWriter_StoresBudgetSpend(t *testing.T) {
 	sc.StartAnalyticsWriter(nil)
 	defer sc.AnalyticsWriter.Stop()
 	assert.Equal(t, []spendSource{edgeLLMBudgetSpend, edgeIdentityBudgets}, sc.AnalyticsWriter.spend)
+
+	// A budget service with sets of its own: those are stored.
+	svc := &DatabaseBudgetService{llmSpend: NewLLMBudgetSpend(), identity: NewIdentityBudgets()}
+	own := &ServiceContainer{DB: sc.DB, BudgetService: svc}
+	own.StartAnalyticsWriter(nil)
+	defer own.AnalyticsWriter.Stop()
+	require.Len(t, own.AnalyticsWriter.spend, 2)
+	assert.Same(t, svc.llmSpend, own.AnalyticsWriter.spend[0])
+	assert.Same(t, svc.identity, own.AnalyticsWriter.spend[1])
+}
+
+// The LLM's period in the config changed while the gateway was down: the spend
+// stored for the old one does not count, and what is recorded is stored under
+// the new one, also when it was recorded before the stored spend could be read.
+func TestBudgetSpend_LLMPeriodChanged(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC) // a Wednesday
+	reset := now.Add(-time.Hour)
+	for name, period := range map[string]budgetPeriodConfig{
+		"kind":       {kind: "daily"},
+		"start date": {start: &reset},
+	} {
+		for _, late := range []bool{false, true} {
+			t.Run(name+map[bool]string{false: "", true: ", read after a request"}[late], func(t *testing.T) {
+				x := newSpendRestartTest(t, setupEdgeSyncTestDB(t))
+				pool, err := x.svc.db.DB()
+				require.NoError(t, err)
+				pool.SetMaxOpenConns(1)
+				x.now = now
+				start, end := calculateBudgetPeriod("", nil, now)
+				old := &budgetSpendFlush{rows: [][]spendRow{{newSpendRow(budgetSpendLLM, llmSpendKey(x.llm.ID), start, end, 0.9, false)}}}
+				require.NoError(t, x.svc.db.Transaction(old.write))
+				require.NoError(t, x.svc.db.Model(x.llm).Updates(map[string]any{"budget_period": period.kind, "budget_start_date": period.start}).Error)
+				spent := func() float64 { return x.svc.llmSpend.Spent(x.llm.ID, period) }
+
+				table := &database.BudgetSpend{}
+				if late {
+					require.NoError(t, x.svc.db.Migrator().RenameTable(table, "away"))
+				}
+				x.restart()
+				x.svc.llmSpend.Record(x.llm.ID, period, 0.2)
+				if late {
+					require.NoError(t, x.svc.db.Migrator().RenameTable("away", table))
+					x.h.mu.Lock()
+					err = x.h.loadLLMSpend(x.svc.db)
+					x.h.mu.Unlock()
+					require.NoError(t, err)
+				}
+				require.InDelta(t, 0.2, spent(), 1e-9)
+				x.w.flush(nil)
+				var rows []database.BudgetSpend
+				require.NoError(t, x.svc.db.Find(&rows).Error)
+				require.Len(t, rows, 1)
+				start, end = calculateBudgetPeriod(period.kind, period.start, now)
+				assert.True(t, samePeriod(rows[0], start, end), "%+v", rows[0])
+				x.restart()
+				require.InDelta(t, 0.2, spent(), 1e-9, "the next restart")
+			})
+		}
+	}
+}
+
+// The stored row has the control plane's period, the config gives that of this
+// gateway's time zone. The spend counts, with the control plane's bounds: the
+// next sync brings the same ones, so it raises the spend and does not replace
+// it with a lower figure.
+func TestBudgetSpend_ControlPlaneInAnotherTimeZone(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		t.Run(map[bool]string{false: "read at the start", true: "read after a request"}[late], func(t *testing.T) {
+			x := newSpendRestartTest(t, setupEdgeSyncTestDB(t))
+			pool, err := x.svc.db.DB()
+			require.NoError(t, err)
+			pool.SetMaxOpenConns(1)
+			hubNow := time.Date(2026, 12, 16, 12, 0, 0, 0, time.FixedZone("", -8*3600))
+			x.now = hubNow.In(time.FixedZone("", 5*3600+1800))
+			x.from, x.to = calculateBudgetPeriod("", nil, hubNow)
+			f := &budgetSpendFlush{rows: [][]spendRow{{newSpendRow(budgetSpendLLM, llmSpendKey(x.llm.ID), x.from, x.to, 0.5, false)}}}
+			require.NoError(t, x.svc.db.Transaction(f.write))
+			table := &database.BudgetSpend{}
+			if late {
+				require.NoError(t, x.svc.db.Migrator().RenameTable(table, "away"))
+			}
+			x.restart()
+			x.spend(0.2)
+			if late {
+				require.NoError(t, x.svc.db.Migrator().RenameTable("away", table))
+				x.h.mu.Lock()
+				err = x.h.loadLLMSpend(x.svc.db)
+				x.h.mu.Unlock()
+				require.NoError(t, err)
+			}
+			require.InDelta(t, 0.7, x.spent()[0], 1e-9)
+			x.figures(0.6, false)
+			require.InDelta(t, 0.7, x.spent()[0], 1e-9, "a lower figure of the same period")
+		})
+	}
+}
+
+func TestIsConfiguredPeriod(t *testing.T) {
+	ny, err := time.LoadLocation("America/New_York")
+	require.NoError(t, err)
+	kolkata := time.FixedZone("", 5*3600+1800)
+	date := func(m time.Month, d, h int, loc *time.Location) *time.Time {
+		v := time.Date(2026, m, d, h, 0, 0, 0, loc)
+		return &v
+	}
+	noon := *date(time.December, 16, 12, time.UTC)
+	kolkataMidnight := date(time.October, 10, 0, kolkata).UTC()
+	for _, tc := range []struct {
+		name string
+		now  time.Time
+		row  budgetPeriodConfig // as the control plane has it
+		zone *time.Location     // the control plane's
+		p    budgetPeriodConfig
+		want bool
+	}{
+		{"the same", noon, budgetPeriodConfig{}, time.UTC, budgetPeriodConfig{kind: "monthly"}, true},
+		{"west", noon, budgetPeriodConfig{}, ny, budgetPeriodConfig{}, true},
+		{"east, half an hour", noon, budgetPeriodConfig{}, kolkata, budgetPeriodConfig{}, true},
+		{"clocks change within the month", *date(time.March, 16, 12, time.UTC), budgetPeriodConfig{}, ny, budgetPeriodConfig{}, true},
+		{"day of the month, read as UTC here", noon, budgetPeriodConfig{start: date(time.October, 10, 0, kolkata)}, kolkata,
+			budgetPeriodConfig{start: &kolkataMidnight}, true},
+		{"start day", noon, budgetPeriodConfig{start: date(time.October, 10, 0, time.UTC)}, ny, budgetPeriodConfig{start: date(time.October, 10, 0, time.UTC)}, true},
+		{"reset in the period", noon, budgetPeriodConfig{start: date(time.December, 5, 9, time.UTC)}, ny, budgetPeriodConfig{start: date(time.December, 5, 9, time.UTC)}, true},
+		{"weekly", noon, budgetPeriodConfig{kind: "weekly"}, ny, budgetPeriodConfig{kind: "weekly"}, true},
+		{"daily", noon, budgetPeriodConfig{kind: "daily"}, ny, budgetPeriodConfig{kind: "daily"}, true},
+
+		{"kind changed", noon, budgetPeriodConfig{}, time.UTC, budgetPeriodConfig{kind: "weekly"}, false},
+		{"start day changed by one", noon, budgetPeriodConfig{start: date(time.October, 10, 0, time.UTC)}, time.UTC, budgetPeriodConfig{start: date(time.October, 11, 0, time.UTC)}, false},
+		{"reset hours after the period began", *date(time.December, 1, 12, time.UTC), budgetPeriodConfig{}, time.UTC, budgetPeriodConfig{start: date(time.December, 1, 10, time.UTC)}, false},
+		{"week day changed", noon, budgetPeriodConfig{kind: "weekly"}, time.UTC, budgetPeriodConfig{kind: "weekly", start: date(time.December, 1, 0, time.UTC)}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			start, end := calculateBudgetPeriod(tc.row.kind, tc.row.start, tc.now.In(tc.zone))
+			row := newSpendRow(budgetSpendLLM, "1", start, end, 1, false).BudgetSpend
+			assert.Equal(t, tc.want, isConfiguredPeriod(row, tc.p, tc.now))
+		})
+	}
+}
+
+// A second restore into sets that are in use neither loses the spend that is
+// not stored yet nor counts the stored spend twice.
+func TestBudgetSpend_RestoredTwice(t *testing.T) {
+	x := newSpendRestartTest(t, setupEdgeSyncTestDB(t))
+	x.figures(0.2, false)
+	x.w.flush(nil)
+	x.restart()
+	x.spend(0.4)
+	x.h.restoreBudgets(time.Hour)
+	x.requireSpent(0.6, "restored again")
+	x.w.flush(nil)
+	x.restart()
+	x.requireSpent(0.6, "still marked to be stored")
+}
+
+// The spend of ended periods is deleted once a later try has read the rest.
+func TestBudgetRestore_LateReadDeletesEndedPeriods(t *testing.T) {
+	x := newSpendRestartTest(t, setupEdgeSyncTestDB(t))
+	pool, err := x.svc.db.DB()
+	require.NoError(t, err)
+	pool.SetMaxOpenConns(1)
+	f := &budgetSpendFlush{rows: [][]spendRow{{newSpendRow(budgetSpendLLM, "9", x.now.Add(-2*time.Hour), x.now.Add(-time.Hour), 1, false)}}}
+	require.NoError(t, x.svc.db.Transaction(f.write))
+	table := &database.BudgetBlock{}
+	require.NoError(t, x.svc.db.Migrator().RenameTable(table, "away"))
+	x.restart()
+	count := func() (n int64) {
+		require.NoError(t, x.svc.db.Model(&database.BudgetSpend{}).Count(&n).Error)
+		return n
+	}
+	require.EqualValues(t, 1, count())
+	require.NoError(t, x.svc.db.Migrator().RenameTable("away", table))
+	<-x.h.restoreDone
+	assert.Zero(t, count())
+}
+
+// Stop ends the tries to read stored budgets that stay unreadable.
+func TestBudgetRestore_Stop(t *testing.T) {
+	x := newSpendRestartTest(t, setupEdgeSyncTestDB(t))
+	require.NoError(t, x.svc.db.Migrator().DropTable(&database.BudgetBlock{}))
+	x.restart()
+	select {
+	case <-x.h.restoreDone:
+		t.Fatal("it is still trying")
+	default:
+	}
+	x.h.Stop()
+	select {
+	case <-x.h.restoreDone:
+	default:
+		t.Fatal("Stop returned before the last try ended")
+	}
+	x.h.Stop()
+	(&BudgetSyncHandler{}).Stop()
+}
+
+// A spend the database refuses costs only itself: the others are stored, it is
+// tried again, and given up after a while until it changes.
+func TestBudgetSpend_RefusedRowCostsOnlyItself(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		refuse := true
+		require.NoError(t, db.Callback().Create().Before("gorm:create").Register("test:refuse", func(tx *gorm.DB) {
+			if rows, ok := tx.Statement.Dest.(*[]database.BudgetSpend); ok && refuse {
+				for _, r := range *rows {
+					if r.SpendKey == "2" {
+						_ = tx.AddError(errors.New("value too long"))
+					}
+				}
+			}
+		}))
+		s := NewLLMBudgetSpend()
+		w := NewAnalyticsWriter(db, 0, 0, 0)
+		w.SetBudgetSpend(s)
+		stored := func() []string {
+			var keys []string
+			require.NoError(t, db.Model(&database.BudgetSpend{}).Order("spend_key").Pluck("spend_key", &keys).Error)
+			return keys
+		}
+		for id := uint(1); id <= 3; id++ {
+			s.Record(id, budgetPeriodConfig{}, 1)
+		}
+		w.flush(nil)
+		assert.Equal(t, []string{"1", "3"}, stored())
+		assert.Equal(t, spendMarks[uint]{2: false}, s.unsaved, "tried again")
+
+		k := [2]string{budgetSpendLLM, "2"}
+		w.spendFailing[k] = time.Now().Add(-ledgerGiveUpAfter)
+		w.flush(nil)
+		assert.Empty(t, s.unsaved, "given up")
+		assert.Empty(t, w.spendFailing)
+		assert.Equal(t, 1.0, s.Spent(2, budgetPeriodConfig{}), "it still counts")
+
+		s.Record(2, budgetPeriodConfig{}, 1)
+		w.flush(nil)
+		assert.Contains(t, w.spendFailing, k)
+		refuse = false
+		w.flush(nil)
+		assert.Equal(t, []string{"1", "2", "3"}, stored())
+		assert.Empty(t, w.spendFailing)
+		assert.Empty(t, s.unsaved)
+	})
 }

@@ -108,6 +108,11 @@ func (s *DatabaseBudgetService) llmBudgetSpend() *LLMBudgetSpend {
 	return edgeLLMBudgetSpend
 }
 
+// spendSources implements spendStorer.
+func (s *DatabaseBudgetService) spendSources() []spendSource {
+	return []spendSource{s.llmBudgetSpend(), s.identityBudgets()}
+}
+
 // IdentityBudgetsEnforced: this build enforces budgets per signed-in user
 // and per agent type (models.EdgeCapabilityIdentityBudgets).
 const IdentityBudgetsEnforced = true

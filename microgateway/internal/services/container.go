@@ -274,6 +274,12 @@ type ledgerSetter interface {
 	SetLedger(*BudgetLedger)
 }
 
+// spendStorer is implemented by budget services with budgets whose spend the
+// writer stores.
+type spendStorer interface {
+	spendSources() []spendSource
+}
+
 // StartAnalyticsWriter starts the single writer for analytics rows and budget
 // usage on the writer handle, and moves the budget service's usage recording
 // to an in-memory ledger that the writer flushes. Call it after SetWriteDB.
@@ -294,7 +300,11 @@ func (sc *ServiceContainer) StartAnalyticsWriter(acfg *config.AnalyticsConfig) {
 	}
 	ledger := NewBudgetLedger(sc.DB)
 	w.SetLedger(ledger)
-	w.SetBudgetSpend(edgeLLMBudgetSpend, edgeIdentityBudgets)
+	if s, ok := sc.BudgetService.(spendStorer); ok {
+		w.SetBudgetSpend(s.spendSources()...)
+	} else {
+		w.SetBudgetSpend(edgeLLMBudgetSpend, edgeIdentityBudgets)
+	}
 	if s, ok := sc.BudgetService.(ledgerSetter); ok {
 		s.SetLedger(ledger)
 	}

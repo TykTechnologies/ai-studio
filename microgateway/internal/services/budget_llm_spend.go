@@ -25,6 +25,8 @@ type LLMBudgetSpend struct {
 	// stored then: restore would add this gateway's spend to a figure that
 	// has it.
 	unread bool
+	// restored is set once the stored spend was taken.
+	restored bool
 }
 
 // llmSpend is one LLM's spend in dollars in the period [start, end].

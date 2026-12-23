@@ -2,6 +2,7 @@ package services
 
 import (
 	"errors"
+	"maps"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -180,15 +181,16 @@ func (b *IdentityBudgets) sync(list []budget.IdentityBudgetData, recalculated bo
 
 // restore takes the stored budgets and their stored spend, at a start. Requests
 // may be served meanwhile: what they spend is recorded before or after, never
-// in between.
+// in between. Spend that is here already stays, as do its marks.
 func (b *IdentityBudgets) restore(list []budget.IdentityBudgetData, spend []database.BudgetSpend) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	unsaved := maps.Clone(b.unsaved)
 	b.sync(list, false)
-	clear(b.unsaved) // it is what is stored
+	b.unsaved = unsaved // what sync marked is what is stored
 	for _, r := range spend {
 		if e := b.entries[identityBudgetKey{r.Scope, r.SpendKey}]; e != nil && samePeriod(r, e.start, e.end) {
-			e.spent = r.Spent
+			e.spent = max(e.spent, r.Spent)
 		}
 	}
 }
