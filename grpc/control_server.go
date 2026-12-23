@@ -105,6 +105,8 @@ type EdgeInstanceConnection struct {
 	// identityDenials records the refusals the edge reports
 	// (identity_denial.go).
 	identityDenials *identityaudit.Reporter
+	// denialIntake limits what the edge's reports cost before that.
+	denialIntake denialIntake
 }
 
 // ControlServer implements the ConfigurationSyncService for AI Studio control instances
@@ -833,6 +835,7 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 			// recorded, which Stop does through receivers, but the cleanup
 			// of the stream (recvDone) does not.
 			if c := registered.Load(); c != nil {
+				c.denialIntake.logHeld(c.EdgeID)
 				c.identityDenials.Close()
 			}
 		}()

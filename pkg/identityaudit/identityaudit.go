@@ -29,9 +29,9 @@ const Interval = time.Minute
 const retryAfter = 10 * time.Second
 
 const (
-	// maxKeys bounds the agent, resource and code combinations a Reporter
+	// MaxKeys bounds the agent, resource and code combinations a Reporter
 	// follows at once.
-	maxKeys = 1024
+	MaxKeys = 1024
 	// maxSends bounds the reports a Reporter is delivering at once.
 	maxSends = 4
 )
@@ -247,7 +247,7 @@ func (r *Reporter) admit(d *Denial) (time.Time, bool) {
 	}
 	w := r.seen[key]
 	if w == nil {
-		if len(r.seen) >= maxKeys && !r.evict(now) {
+		if len(r.seen) >= MaxKeys && !r.evict(now) {
 			r.drop(*d, "too many different denials")
 			return now, false
 		}

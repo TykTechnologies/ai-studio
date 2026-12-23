@@ -170,16 +170,16 @@ func TestReporter_CountsAreBounded(t *testing.T) {
 func TestReporter_BoundsWhatItFollows(t *testing.T) {
 	s := &sink{}
 	r, now := testReporter(s)
-	for i := range uint(maxKeys) {
+	for i := range uint(MaxKeys) {
 		d := denial(7, i, authidentity.ErrDelegationDepthExceeded)
 		_, ok := r.admit(&d)
 		require.True(t, ok)
 	}
-	d := denial(7, maxKeys, authidentity.ErrDelegationDepthExceeded)
+	d := denial(7, MaxKeys, authidentity.ErrDelegationDepthExceeded)
 	_, ok := r.admit(&d)
 	assert.False(t, ok)
 	assert.EqualValues(t, 1, r.Dropped())
-	assert.Len(t, r.seen, maxKeys)
+	assert.Len(t, r.seen, MaxKeys)
 	*now = now.Add(time.Minute)
 	_, ok = r.admit(&d)
 	assert.True(t, ok)

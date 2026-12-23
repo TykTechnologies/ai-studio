@@ -3,6 +3,7 @@ package grpc
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"strings"
 	"sync"
 	"testing"
@@ -164,4 +165,70 @@ func TestStreamEndWaitsForAnIdentityDenialBeingRecorded(t *testing.T) {
 	close(rec.release)
 	within(t, stopped, "the end of the stream")
 	assert.Len(t, rec.all(), 1)
+}
+
+// What an edge sends is limited before it is looked at: the number of
+// reports, their size, and how often its license is read.
+func TestIdentityDenialIntake(t *testing.T) {
+	server, db := licensedTestServer(t, 1)
+	t.Cleanup(server.Stop)
+	admitted, err := server.entitlementsService().AdmitNamespace(db, "team-a")
+	require.NoError(t, err)
+	require.True(t, admitted)
+	payload := func(d identityaudit.Denial) []byte {
+		b, err := json.Marshal(d)
+		require.NoError(t, err)
+		return b
+	}
+	valid := payload(identityaudit.Denial{Code: authidentity.ErrDelegationDepthExceeded, AppID: 7})
+	// setup gives a connection, and what was recorded once it is closed.
+	setup := func(ns string) (*EdgeInstanceConnection, func() []denialReport) {
+		rec := &fakeDenialRecorder{}
+		server.SetIdentityDenialRecorder(rec)
+		conn := &EdgeInstanceConnection{EdgeID: "edge-1", Namespace: ns, identityDenials: server.edgeIdentityDenials("edge-1", ns)}
+		return conn, func() []denialReport { conn.identityDenials.Close(); return rec.all() }
+	}
+
+	t.Run("number", func(t *testing.T) {
+		conn, recorded := setup("team-a")
+		for range maxDenialFrames + 5 {
+			server.handleIdentityDenialFrame(conn, []byte("{"))
+		}
+		server.handleIdentityDenialFrame(conn, valid)
+		assert.Equal(t, 6, conn.denialIntake.held, "counted for the log")
+		conn.denialIntake.windowStart = time.Now().Add(-identityaudit.Interval)
+		server.handleIdentityDenialFrame(conn, valid)
+		assert.Zero(t, conn.denialIntake.held, "logged")
+		assert.Len(t, recorded(), 1, "only the one of the next interval")
+	})
+
+	t.Run("size", func(t *testing.T) {
+		conn, recorded := setup("team-a")
+		server.handleIdentityDenialFrame(conn, payload(identityaudit.Denial{Code: authidentity.ErrDelegationDepthExceeded, AppID: 8, Detail: strings.Repeat("x", maxDenialPayload)}))
+		// The largest report an edge sends: control characters take the most
+		// room in JSON.
+		long := strings.Repeat("\x01", 1<<20)
+		d := identityaudit.Denial{Code: authidentity.ErrInsufficientIdentityAssurance, Detail: long, AppID: math.MaxUint32, AgentID: math.MaxUint32, UserID: math.MaxUint32,
+			ActorID: long, SubjectID: long, SubjectIssuer: long, ActorVerification: authidentity.Verification(long), SubjectVerification: authidentity.Verification(long),
+			ResourceType: "semantic_router", ResourceID: math.MaxUint32, RequestID: long, Suppressed: math.MaxInt32}
+		require.True(t, services.BoundEdgeDenial(&d))
+		server.handleIdentityDenialFrame(conn, payload(d))
+		got := recorded()
+		require.Len(t, got, 1)
+		assert.Equal(t, uint(math.MaxUint32), got[0].d.AppID)
+		assert.Equal(t, d, got[0].d, "cut once, not again")
+	})
+
+	t.Run("license", func(t *testing.T) {
+		conn, recorded := setup("team-b")
+		server.handleIdentityDenialFrame(conn, valid)
+		// The answer is kept, whatever the license says now.
+		conn.Namespace = "team-a"
+		server.handleIdentityDenialFrame(conn, valid)
+		conn.denialIntake.licensedAt = time.Now().Add(-identityaudit.Interval)
+		server.handleIdentityDenialFrame(conn, payload(identityaudit.Denial{Code: authidentity.ErrDelegationDepthExceeded, AppID: 9}))
+		got := recorded()
+		require.Len(t, got, 1, "read again after an interval")
+		assert.Equal(t, uint(9), got[0].d.AppID)
+	})
 }

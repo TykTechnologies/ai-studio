@@ -3,6 +3,7 @@ package grpc
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 
@@ -38,6 +39,12 @@ func TestSendIdentityDenial(t *testing.T) {
 	var got identityaudit.Denial
 	require.NoError(t, json.Unmarshal(frame.Payload, &got))
 	assert.Equal(t, d, got)
+
+	// Overlong texts are cut: the control plane refuses a large report.
+	d.SubjectID, d.Detail = strings.Repeat("s", 1<<20), strings.Repeat("d", 1<<20)
+	require.NoError(t, c.SendIdentityDenial(d))
+	require.Len(t, stream.events(), 2)
+	assert.Less(t, len(stream.events()[1].Payload), 2048)
 	mu.Lock()
 	defer mu.Unlock()
 	assert.Zero(t, onBus)

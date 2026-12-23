@@ -8,6 +8,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/google/uuid"
 	"github.com/rs/zerolog/log"
 )
@@ -23,6 +24,11 @@ import (
 func (c *SimpleEdgeClient) SendIdentityDenial(d identityaudit.Denial) error {
 	if !c.connected.Load() {
 		return errors.New("not connected to the control plane")
+	}
+	// The control plane refuses a report that is too large, so cut the texts
+	// to what it keeps.
+	if !services.BoundEdgeDenial(&d) {
+		return errors.New("not a refusal the audit trail records")
 	}
 	payload, err := json.Marshal(d)
 	if err != nil {
