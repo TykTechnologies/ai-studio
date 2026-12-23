@@ -259,6 +259,12 @@ func TestPolicyConfirmation_EveryWarning(t *testing.T) {
 			"codex":       {"mcp.allow": {partial}, "mcp.deny": {emit.WarnUnsupported}},
 			"opencode":    {"mcp.allow": {partial}, "mcp.deny": {emit.WarnNotWritten}},
 		},
+		// With an allowlist, another name does not help the user.
+		`"mcp":{"enforcement":"lock","allow":[{"url":"https://b.example.com/*"}],"deny":[{"name":"a"}]}`: {
+			"claude_code": {},
+			"codex":       {"mcp.allow": {partial}, "mcp.deny": {emit.WarnUnsupported}},
+			"opencode":    {"mcp.allow": {partial}},
+		},
 		`"mcp":{"enforcement":"lock","deny":[{"name":"a"}]}`: {
 			"claude_code": {"mcp.deny": {notEnforced}},
 			"codex":       {"mcp.deny": {notEnforced}},
