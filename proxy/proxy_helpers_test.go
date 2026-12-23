@@ -143,7 +143,7 @@ func setupParallelTest(t *testing.T) (*gorm.DB, analytics.AnalyticsHandler) {
 	db := setupDB(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	recorder := analytics.NewDatabaseHandler(ctx, db)
-	t.Cleanup(func() {
+	cleanupOnce(t, func() {
 		cancel()
 		recorder.Stop()
 		serving.Delete(recorder)
@@ -152,6 +152,20 @@ func setupParallelTest(t *testing.T) (*gorm.DB, analytics.AnalyticsHandler) {
 		}
 	})
 	return db, recorder
+}
+
+// cleanupOnce is t.Cleanup for a function that holds a harness, a server or a
+// database. The testing package keeps every finished parallel test, with the
+// cleanup functions it has already run, until the last one is done: through
+// t.Cleanup alone, all the parallel tests' databases and proxies would stay in
+// memory together. cleanupOnce lets go of fn once it has run.
+func cleanupOnce(t testing.TB, fn func()) {
+	t.Helper()
+	t.Cleanup(func() {
+		run := fn
+		fn = nil
+		run()
+	})
 }
 
 // requireSerial makes t fail if it is, or later becomes, a parallel test:

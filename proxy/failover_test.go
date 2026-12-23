@@ -190,7 +190,7 @@ func newFakeVendor(t *testing.T, serve http.HandlerFunc) *fakeVendor {
 		v.mu.Unlock()
 		serve(w, r)
 	}))
-	t.Cleanup(v.server.Close)
+	cleanupOnce(t, v.server.Close)
 	return v
 }
 
@@ -319,7 +319,7 @@ func newFailoverHarness(t *testing.T, servePrimary, serveFallback http.HandlerFu
 	// Handler, as Start, Studio embedders and the Microgateway serve it (request ids included).
 	srv := &http.Server{Handler: h.withTimings(serveWithRecorder(p.Handler(), recorder))}
 	go func() { _ = srv.Serve(ln) }()
-	t.Cleanup(func() {
+	cleanupOnce(t, func() {
 		// Shutdown (not Close) waits for in-flight handlers. A streaming inner
 		// hop abandoned by a timed-out or aborted attempt is still unwinding
 		// when the test ends, and its goAnalyze must not race waitForAnalyzers.
