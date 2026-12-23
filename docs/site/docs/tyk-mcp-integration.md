@@ -318,6 +318,9 @@ evaluates that on the spot and on every sync:
   server left on the key, the key is switched off until the approval.
 - A **vanished policy** is dropped; a key left without an access policy is
   switched off rather than left open.
+- If an access policy is deleted in Tyk and its replacement waits for approval,
+  a key with no other access policy is suspended until an administrator
+  approves it.
 - Policies someone added to the key on the Dashboard are preserved,
   reported as external, and never removed.
 
@@ -361,8 +364,8 @@ the App's own key for the connection, at `/app-<app id>-mcp/` on the gateway.
 - **Limits:** all servers in the aggregator share one rate limit and one
   quota, the strictest of theirs. A server without a limit shares them too.
   On a Dashboard connection a consumption policy limits the whole key in Tyk,
-  so every one on the key counts, also that of a server outside the
-  aggregator. If two of them cannot be ranked, such as 100 calls a day and
+  so every one on the key counts for each server without a limit in its own
+  access policy, also the policy of a server outside the aggregator. If two of them cannot be ranked, such as 100 calls a day and
   1,000 a month, the aggregator's limit is at least as strict as each.
   Calls through the aggregator count separately from direct calls, so an App
   can use its allowance once directly and once through the aggregator.
@@ -384,7 +387,9 @@ the App's own key for the connection, at `/app-<app id>-mcp/` on the gateway.
   keys. Changes made there by hand are overwritten and do not apply through
   the aggregator.
 - **Changing limits or tool rules:** a change in AI Studio applies at once, and
-  one made on the Dashboard at the next sync. Servers already in the
+  one made on the Dashboard at the next sync. If many keys have the policy, AI
+  Studio may still be checking them when you get the answer, and says so.
+  Servers already in the
   aggregator get more tools the same way; you don't need to save it again.
   The aggregator allows more only after the App's key does.
 - **If a change cannot be written:** the App page shows a message, and AI
