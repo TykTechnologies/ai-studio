@@ -4,6 +4,8 @@
 package services
 
 import (
+	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -200,6 +202,74 @@ func TestBudgetSpend_FailedLoadIsRetried(t *testing.T) {
 	require.NoError(t, x.svc.CheckLLMBudget(x.llm.ID))
 	require.NoError(t, x.svc.db.Migrator().RenameTable("away", table))
 	require.Eventually(t, func() bool { return x.svc.CheckLLMBudget(x.llm.ID) != nil }, 5*time.Second, 5*time.Millisecond)
+}
+
+// While the stored spend was not read, a flush does not store what was
+// recorded since the start: it would count twice once it is read.
+func TestBudgetSpend_NotStoredBeforeItIsRead(t *testing.T) {
+	x := newSpendRestartTest(t, setupEdgeSyncTestDB(t))
+	pool, err := x.svc.db.DB()
+	require.NoError(t, err)
+	pool.SetMaxOpenConns(1)
+	x.figures(0.2, false)
+	x.w.flush(nil)
+	table := &database.BudgetSpend{}
+	require.NoError(t, x.svc.db.Migrator().RenameTable(table, "away"))
+	x.restart()
+	x.h.mu.Lock() // keeps the retry out until the flush is done
+	require.NoError(t, x.svc.db.Migrator().RenameTable("away", table))
+	x.svc.llmSpend.Record(x.llm.ID, budgetPeriodConfig{}, 0.4)
+	x.w.flush(nil)
+	x.h.mu.Unlock()
+	spent := func() float64 { return x.svc.llmSpend.Spent(x.llm.ID, budgetPeriodConfig{}) }
+	require.Eventually(t, func() bool { return spent() != 0.4 }, 5*time.Second, 5*time.Millisecond)
+	require.InDelta(t, 0.6, spent(), 1e-9)
+	x.w.flush(nil)
+	x.restart()
+	require.InDelta(t, 0.6, spent(), 1e-9, "stored once it was read")
+}
+
+// Every flush writes its rows in the order of their keys, also when some
+// replace the stored figure and others raise it, so that two gateways on one
+// database cannot deadlock.
+func TestBudgetSpend_WritesInKeyOrder(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		var keys []string
+		require.NoError(t, db.Callback().Create().Before("gorm:create").Register("test:spend_order", func(tx *gorm.DB) {
+			if rows, ok := tx.Statement.Dest.(*[]database.BudgetSpend); ok {
+				for _, r := range *rows {
+					keys = append(keys, r.Scope+" "+r.SpendKey)
+				}
+			}
+		}))
+		start, end := time.Now(), time.Now().Add(time.Hour)
+		var llms, users []spendRow
+		for i := 250; i > 0; i-- {
+			llms = append(llms, newSpendRow(budgetSpendLLM, llmSpendKey(uint(i)), start, end, float64(i), i%50 == 0))
+		}
+		users = append(users, newSpendRow(models.IdentityBudgetUser, "9", start, end, 9, false), newSpendRow(models.IdentityBudgetUser, "5", start, end, 5, true))
+		f := &budgetSpendFlush{rows: [][]spendRow{users, llms}}
+		require.NoError(t, db.Transaction(f.write))
+		assert.Len(t, keys, 252)
+		assert.True(t, slices.IsSorted(keys), "%v", keys)
+		rows, err := readBudgetSpend(db, time.Now(), budgetSpendLLM, models.IdentityBudgetUser)
+		require.NoError(t, err)
+		require.Len(t, rows, 252)
+		for _, r := range rows {
+			assert.Equal(t, r.SpendKey, strconv.Itoa(int(r.Spent)))
+		}
+
+		// Lower figures: each row is written its own way.
+		f.rows = [][]spendRow{{newSpendRow(models.IdentityBudgetUser, "9", start, end, 1, false), newSpendRow(models.IdentityBudgetUser, "5", start, end, 1, true)}}
+		require.NoError(t, db.Transaction(f.write))
+		rows, err = readBudgetSpend(db, time.Now(), models.IdentityBudgetUser)
+		require.NoError(t, err)
+		got := map[string]float64{}
+		for _, r := range rows {
+			got[r.SpendKey] = r.Spent
+		}
+		assert.Equal(t, map[string]float64{"5": 1, "9": 9}, got)
+	})
 }
 
 // When the stored blocks and budgets could not be read at the start, a sync

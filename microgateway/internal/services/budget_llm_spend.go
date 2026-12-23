@@ -21,6 +21,10 @@ type LLMBudgetSpend struct {
 	limits map[uint]*float64
 	// unsaved are the LLMs whose spend is to be stored (budget_spend_store.go).
 	unsaved spendMarks[uint]
+	// unread is set while the stored spend could not be read. Nothing is
+	// stored then: restore would add this gateway's spend to a figure that
+	// has it.
+	unread bool
 }
 
 // llmSpend is one LLM's spend in dollars in the period [start, end].
@@ -105,7 +109,7 @@ func (s *LLMBudgetSpend) Limit(llmID uint) (float64, bool) {
 func (s *LLMBudgetSpend) Sync(budgets map[uint32]AppBudgetData, recalculated bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.synced = true
+	s.synced, s.unread = true, false
 	s.limits = make(map[uint]*float64, len(budgets))
 	for id, b := range budgets {
 		s.limits[uint(id)] = b.Limit

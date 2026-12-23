@@ -1,6 +1,8 @@
 package services
 
 import (
+	"cmp"
+	"slices"
 	"strconv"
 	"time"
 
@@ -92,36 +94,34 @@ func (f *budgetSpendFlush) finish(ok bool) {
 // a row binds 6).
 const budgetSpendBatch = 100
 
-// write stores the rows inside tx.
+// write stores the rows inside tx. It writes them in the order of their keys,
+// so that gateways sharing a database do not wait for each other's rows in a
+// circle.
 func (f *budgetSpendFlush) write(tx *gorm.DB) error {
-	var raise, replace []database.BudgetSpend
+	rows := slices.Concat(f.rows...)
+	slices.SortFunc(rows, func(a, b spendRow) int {
+		return cmp.Or(cmp.Compare(a.Scope, b.Scope), cmp.Compare(a.SpendKey, b.SpendKey))
+	})
 	now := time.Now()
-	for _, rows := range f.rows {
-		for _, r := range rows {
-			r.UpdatedAt = now
-			if r.replace {
-				replace = append(replace, r.BudgetSpend)
-			} else {
-				raise = append(raise, r.BudgetSpend)
-			}
+	for len(rows) > 0 {
+		// The next rows that are written the same way.
+		replace, batch := rows[0].replace, []database.BudgetSpend{}
+		for len(rows) > 0 && rows[0].replace == replace && len(batch) < budgetSpendBatch {
+			rows[0].UpdatedAt = now
+			batch, rows = append(batch, rows[0].BudgetSpend), rows[1:]
 		}
-	}
-	key := []clause.Column{{Name: "scope"}, {Name: "spend_key"}}
-	set := func(spent any) clause.OnConflict {
-		return clause.OnConflict{Columns: key, DoUpdates: append(clause.Assignments(map[string]any{"spent": spent}),
-			clause.AssignmentColumns([]string{"period_start", "period_end", "updated_at"})...)}
-	}
-	if len(replace) > 0 {
-		if err := tx.Clauses(set(gorm.Expr("excluded.spent"))).CreateInBatches(replace, budgetSpendBatch).Error; err != nil {
+		spent := "excluded.spent"
+		if !replace {
+			spent = "CASE WHEN budget_spends.period_start = excluded.period_start AND budget_spends.period_end = excluded.period_end" +
+				" AND budget_spends.spent > excluded.spent THEN budget_spends.spent ELSE excluded.spent END"
+		}
+		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "scope"}, {Name: "spend_key"}},
+			DoUpdates: append(clause.Assignments(map[string]any{"spent": gorm.Expr(spent)}),
+				clause.AssignmentColumns([]string{"period_start", "period_end", "updated_at"})...)}).Create(&batch).Error; err != nil {
 			return err
 		}
 	}
-	if len(raise) == 0 {
-		return nil
-	}
-	return tx.Clauses(set(gorm.Expr("CASE WHEN budget_spends.period_start = excluded.period_start AND budget_spends.period_end = excluded.period_end"+
-		" AND budget_spends.spent > excluded.spent THEN budget_spends.spent ELSE excluded.spent END"))).
-		CreateInBatches(raise, budgetSpendBatch).Error
+	return nil
 }
 
 // readBudgetSpend returns the stored spend of the scopes in periods that have
@@ -145,6 +145,9 @@ func llmSpendKey(id uint) string { return strconv.FormatUint(uint64(id), 10) }
 func (s *LLMBudgetSpend) takeUnsaved() []spendRow {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.unread {
+		return nil
+	}
 	var rows []spendRow
 	for id, replace := range s.unsaved {
 		if e := s.llms[id]; e != nil {
@@ -170,6 +173,7 @@ func (s *LLMBudgetSpend) putBack(rows []spendRow) {
 func (s *LLMBudgetSpend) restore(rows []database.BudgetSpend) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.unread = false
 	if s.synced {
 		return
 	}
@@ -185,6 +189,13 @@ func (s *LLMBudgetSpend) restore(rows []database.BudgetSpend) {
 		}
 		s.llms[uint(id)] = e
 	}
+}
+
+// notRead keeps the spend from being stored until it is restored or synced.
+func (s *LLMBudgetSpend) notRead() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.unread = !s.synced
 }
 
 // takeUnsaved implements spendSource.

@@ -241,6 +241,7 @@ func (h *BudgetSyncHandler) loadLLMSpend(db *gorm.DB) error {
 	s := h.llmBudgetSpend()
 	rows, err := readBudgetSpend(db, s.now(), budgetSpendLLM)
 	if err != nil {
+		s.notRead()
 		return err
 	}
 	s.restore(rows)
