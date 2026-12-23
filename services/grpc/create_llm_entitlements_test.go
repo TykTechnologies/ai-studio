@@ -5,10 +5,10 @@ import (
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
 	pb "github.com/TykTechnologies/midsommar/v2/proto/ai_studio_management"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/entitlements"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -31,8 +31,7 @@ func (r *refusingLLMEntitlements) GuardLLMCreate(tx *gorm.DB, fn func(*gorm.DB) 
 // A plugin SDK LLM create over the licence limit gets ResourceExhausted with
 // the entitlements message rather than Internal.
 func TestCreateLLMGuardedOverGRPC(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
+	db := studiodb.OpenEmpty(t)
 	require.NoError(t, models.InitModels(db))
 	service := services.NewService(db)
 	ent := &refusingLLMEntitlements{Service: entitlements.NewCommunityService()}
@@ -42,7 +41,7 @@ func TestCreateLLMGuardedOverGRPC(t *testing.T) {
 	req := func(name string) *pb.CreateLLMRequest {
 		return &pb.CreateLLMRequest{Name: name, Vendor: string(models.OPENAI), DefaultModel: "gpt-4o", ApiEndpoint: "https://api.openai.com/v1"}
 	}
-	_, err = server.CreateLLM(context.Background(), req("first"))
+	_, err := server.CreateLLM(context.Background(), req("first"))
 	require.NoError(t, err)
 
 	ent.refuse = "Your organisation has reached its licensed limit of 1 LLM."

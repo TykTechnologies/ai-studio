@@ -8,10 +8,9 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
 	pb "github.com/TykTechnologies/midsommar/v2/proto/ai_studio_management"
 	"github.com/TykTechnologies/midsommar/v2/services"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -36,8 +35,7 @@ func waitForObjectEvent(t *testing.T, events <-chan eventbridge.Event) uint {
 // recomputes the edge config checksums and edges show as pending a push
 // (53e.27). The event bus is attached after the server is built, as in Studio.
 func TestPluginSDKConfigWritesEmitSystemEvents(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
+	db := studiodb.OpenEmpty(t)
 	require.NoError(t, db.AutoMigrate(&models.Plugin{}, &models.LLM{}, &models.LLMPlugin{}))
 	service := services.NewService(db)
 	server := NewAIStudioManagementServer(service)

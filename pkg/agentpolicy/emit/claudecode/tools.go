@@ -19,26 +19,33 @@ func (c *compiler) mcp() {
 	if m == nil {
 		return
 	}
-	if c.locks(m.Section) && m.Allow == nil && m.Deny == nil && m.Required == nil {
-		c.out.Partial("mcp", nothingSet)
+	if c.Locks(m.Section) && m.Allow == nil && m.Deny == nil && m.Required == nil {
+		c.NothingSet("mcp")
+	} else if c.Locks(m.Section) {
+		c.guarded = true
 	}
+	left := c.out.Unenforced
 	if m.Allow != nil {
-		entries := c.matches("mcp.allow", m.Allow)
+		entries := c.matches("mcp.allow", m.Allow, c.out.Partial)
+		if len(entries) == 0 {
+			left = c.out.Partial // no server is allowed
+		}
 		c.main["allowedMcpServers"] = entries
-		if c.locks(m.Section) {
+		if c.Locks(m.Section) {
 			c.main["allowManagedMcpServersOnly"] = true
 		}
-		c.wrote("mcp.allow", m.Enforcement)
+		c.Wrote("mcp.allow", m.Enforcement)
 		c.warnNames(m.Allow)
 	}
 	if m.Deny != nil {
-		denied := c.matches("mcp.deny", m.Deny)
+		denied := c.matches("mcp.deny", m.Deny, left)
 		c.main["deniedMcpServers"] = denied
+		c.listed = c.listed || c.Managed() && len(denied) > 0
 		if len(denied) > 0 || len(m.Deny) == 0 {
-			c.wrote("mcp.deny", m.Enforcement)
+			c.Wrote("mcp.deny", m.Enforcement)
 		}
 	}
-	if m.Required != nil && c.managed {
+	if m.Required != nil && c.Managed() {
 		servers := settings{}
 		denied := emit.MatchServers(anyPath(m.Deny))
 		for _, s := range m.Required {
@@ -57,7 +64,7 @@ func (c *compiler) mcp() {
 			c.main["managedMcpServers"] = servers
 		}
 		if len(servers) > 0 || len(m.Required) == 0 {
-			c.wrote("mcp.required", m.Enforcement)
+			c.Wrote("mcp.required", m.Enforcement)
 		}
 	}
 }
@@ -74,18 +81,19 @@ func anyPath(list []agentpolicy.MCPMatch) []agentpolicy.MCPMatch {
 	return out
 }
 
-// matches never returns nil: an empty allowlist allows no server.
-func (c *compiler) matches(f emit.Field, in []agentpolicy.MCPMatch) []settings {
+// matches never returns nil: an empty allowlist allows no server. left warns
+// about an entry that is left out.
+func (c *compiler) matches(f emit.Field, in []agentpolicy.MCPMatch, left func(emit.Field, string)) []settings {
 	out := []settings{}
 	for _, m := range in {
 		switch {
 		case m.Name != "" && f == "mcp.allow" && !serverName.MatchString(m.Name):
 			// Denied names may have any character.
-			c.out.Partial(f, fmt.Sprintf("The name %s is left out: Claude Code allows no dot in a server's name.", m.Name))
+			left(f, fmt.Sprintf("The name %s is left out: Claude Code allows no dot in a server's name.", m.Name))
 		case m.Name != "":
 			out = append(out, settings{"serverName": m.Name})
 		case strings.Contains(m.URL, "${"):
-			c.out.Partial(f, fmt.Sprintf("%s is left out: Claude Code would expand the ${...} in it.", m.URL))
+			left(f, fmt.Sprintf("%s is left out: Claude Code would expand the ${...} in it.", m.URL))
 		case m.URL != "":
 			out = append(out, settings{"serverUrl": m.URL})
 		default:
@@ -145,8 +153,12 @@ func (c *compiler) permissions() {
 				continue
 			}
 			translated, problem := translate(r, l.name == "allow")
-			if problem != "" {
-				c.out.Partial(field, fmt.Sprintf("%s: %s", raw, problem))
+			switch message := raw + ": " + problem; {
+			case problem == "":
+			case translated == nil:
+				c.out.Unenforced(field, message)
+			default:
+				c.out.Partial(field, message)
 			}
 			for _, t := range translated {
 				if !seen[t] {
@@ -159,14 +171,16 @@ func (c *compiler) permissions() {
 			perms[l.name] = rules
 		}
 		if rules != nil || len(l.rules) == 0 {
-			c.wrote(field, p.Enforcement)
+			c.Wrote(field, p.Enforcement)
 		}
-		if c.managed && !c.locks(p.Section) && l.name != "allow" && rules != nil {
+		if c.Managed() && !c.Locks(p.Section) && l.name != "allow" && rules != nil {
 			c.out.Warn(emit.WarnAlwaysLocked, field, "The policy lets the user change this, but no rule of the user's can lift these.")
+			c.listed = true
 		}
 	}
-	if c.locks(p.Section) {
+	if c.Locks(p.Section) {
 		c.main["allowManagedPermissionRulesOnly"] = true
+		c.guarded = true
 		// That mode skips the ask rules.
 		perms["disableBypassPermissionsMode"] = "disable"
 		if !set {

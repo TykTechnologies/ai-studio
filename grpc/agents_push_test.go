@@ -219,9 +219,9 @@ func TestAppSentOnDemandCarriesItsAgentEntry(t *testing.T) {
 }
 
 // .318: a namespace that loses its license slot while its edge is connected
-// gets a delta without the agents (agents_set false, so the edge keeps its
-// entries), and one suspended after that is on the suspended list the delta
-// carries, which suspends it there.
+// gets a full table without the agents, once (.329: a delta without them
+// would only say that they are unchanged), and an agent suspended after that
+// is on the suspended list every message carries.
 func TestAgentSuspendedAfterItsNamespaceLosesItsSlot(t *testing.T) {
 	server, db, ent := licensedTestServerWith(t, 1)
 	t.Cleanup(server.Stop)
@@ -242,13 +242,23 @@ func TestAgentSuspendedAfterItsNamespaceLosesItsSlot(t *testing.T) {
 	delete(ent.slots, "team-a")
 	ent.mu.Unlock()
 	require.False(t, server.namespaceLicensed("team-a"))
+	next := func() *pb.TokenBindingTable {
+		t.Helper()
+		before := len(tokenBindingMessages(stream))
+		server.tokenBindingsChanged()
+		<-server.pushTokenBindings()
+		msgs := tokenBindingMessages(stream)
+		require.Len(t, msgs, before+1)
+		assert.False(t, msgs[before].AgentsSet)
+		assert.True(t, msgs[before].AgentStatusSet)
+		return msgs[before]
+	}
+	lost := next()
+	assert.True(t, lost.Full)
+	assert.Empty(t, lost.SuspendedAgentApps)
+
 	require.NoError(t, models.SetAgentStatus(db, agent.ID, models.AgentStatusSuspended))
-	server.tokenBindingsChanged()
-	<-server.pushTokenBindings()
-	msgs := tokenBindingMessages(stream)
-	last := msgs[len(msgs)-1]
+	last := next()
 	assert.False(t, last.Full)
-	assert.False(t, last.AgentsSet)
-	assert.True(t, last.AgentStatusSet)
 	assert.Equal(t, []uint32{uint32(agent.ID)}, last.SuspendedAgentApps)
 }

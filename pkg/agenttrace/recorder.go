@@ -52,6 +52,9 @@ type Recorder struct {
 	// discarded is set by Discard; From then returns nil, so every hook on
 	// the request stops at its first check.
 	discarded atomic.Bool
+	// noContent is set by DropContent: the capture keeps no content and no
+	// extracts of any, whatever is added before or after.
+	noContent bool
 	// sink is the Sink installed when the capture began (nil: none was).
 	// Finish hands the events to it rather than to the Sink installed by
 	// then: work that outlives the request (Hold) finishes the capture late,
@@ -234,6 +237,24 @@ func (r *Recorder) TraceID() TraceID {
 	return r.span.TraceID
 }
 
+// DropContent makes the primary span one without content, whatever content
+// mode applies to it: payload parts already added are dropped, later ones
+// are ignored, and the extracts of the request and response (tool names,
+// call ids, fingerprints) are cleared when the capture finishes. For a
+// request refused for its identity (TAS-84 znqr.320).
+func (r *Recorder) DropContent() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.finished {
+		return
+	}
+	r.noContent = true
+	r.span.Parts, r.span.Raw = nil, nil
+}
+
 // Update runs fn on the primary span under the Recorder's lock. fn must not
 // retain the pointer or call back into the Recorder. Ignored after Finish.
 func (r *Recorder) Update(fn func(ev *Event)) {
@@ -256,6 +277,9 @@ func (r *Recorder) AddPart(p PayloadPart) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.finished {
+		return
+	}
+	if r.noContent {
 		return
 	}
 	r.span.Parts = append(r.span.Parts, p)
@@ -321,6 +345,9 @@ func (r *Recorder) Finish() {
 	var primary *Event
 	if r.span.Kind != "" {
 		primary = &r.span
+		if r.noContent {
+			primary.Parts, primary.Raw, primary.Extracts = nil, nil, Extracts{}
+		}
 		if primary.EndTime.IsZero() {
 			primary.EndTime = now
 		}

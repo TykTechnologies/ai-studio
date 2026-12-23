@@ -169,10 +169,12 @@ func autoMigrate(db *gorm.DB) error {
 		&ControlPayload{},
 		&SyncState{},
 		&AppliedSnapshot{},
+		&HubList{},
 		&SyncedCredential{},
 		&SyncedAppFingerprint{},
 		&BudgetBlock{},
 		&LLMBudgetBlock{},
+		&IdentityBudget{},
 		// Model Router models (Enterprise)
 		&ModelRouter{},
 		&ModelPool{},

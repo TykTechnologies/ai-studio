@@ -221,12 +221,12 @@ func (s *streamSoFar) googleCalls(data []byte) {
 func screenFailure(wire streamWire, ev streamEvent) (_ streamEvent, failure bool) {
 	// Most events are neither, and are not parsed for it.
 	named := wire == wireSSE && ev.name == "error"
-	if wire == wireEventStream || !named && !bytes.Contains(ev.data, []byte("error")) && !bytes.Contains(ev.data, []byte("failed")) && !bytes.Contains(ev.data, []byte(`\u00`)) {
+	if wire == wireEventStream || !named && !containsError(ev.data) && !bytes.Contains(ev.data, []byte("failed")) && !bytes.Contains(ev.data, []byte(`\u00`)) {
 		return ev, false
 	}
 	m := object(ev.data)
 	var typ string
-	if raw, ok := m["type"]; m == nil || ok && json.Unmarshal(raw, &typ) != nil && !named {
+	if raw, ok := m["type"]; !named && (m == nil || ok && json.Unmarshal(raw, &typ) != nil) {
 		return ev, false
 	}
 	const errorMembers = "type code status message param"
@@ -300,9 +300,31 @@ func saysSomething(raw json.RawMessage) bool {
 }
 
 // object is raw as an object, or nil.
+// Its keys are in lower case: elsewhere events are read into structs, which
+// take a member in any case. Of several spellings one that says something
+// counts: the usual one if it does, else the first in byte order.
 func object(raw json.RawMessage) (m map[string]json.RawMessage) {
 	_ = json.Unmarshal(raw, &m)
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		if lower := strings.ToLower(k); lower != k {
+			if !saysSomething(m[lower]) {
+				m[lower] = m[k]
+			}
+			delete(m, k)
+		}
+	}
 	return m
+}
+
+// containsError reports whether data has the word error, in any case.
+func containsError(data []byte) bool {
+	const word = "error"
+	for i := 0; i+len(word) <= len(data); i++ {
+		if data[i]|0x20 == 'e' && strings.EqualFold(string(data[i:i+len(word)]), word) {
+			return true
+		}
+	}
+	return false
 }
 
 // maxCopied is the longest value the gateway copies from an upstream's event

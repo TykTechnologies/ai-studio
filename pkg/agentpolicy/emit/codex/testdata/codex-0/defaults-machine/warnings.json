@@ -1,5 +1,9 @@
 [
   {
+    "code": "requires",
+    "message": "The user cannot change the list of allowed MCP servers, but can still install Codex plugins, and the list does not cover the MCP servers of a plugin. To block plugins, lock the MCP section."
+  },
+  {
     "code": "unsupported",
     "field": "client_version.min",
     "message": "The agent has no such setting. Codex has no limit on its version."
@@ -40,9 +44,9 @@
     "message": "The agent has no such setting. If the policy also lists the allowed servers, a denied name is left out of that list, and so is a server the policy sets up that a denied URL or command matches."
   },
   {
-    "code": "unsupported",
+    "code": "not_enforced",
     "field": "models.allow",
-    "message": "The agent has no such setting. The gateway enforces its own model list."
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. The gateway enforces its own model list."
   },
   {
     "code": "unsupported",
@@ -55,14 +59,14 @@
     "message": "The policy lets the user change this, but the agent only takes it as locked."
   },
   {
-    "code": "partial",
+    "code": "not_enforced",
     "field": "permissions.deny",
-    "message": "write:/etc/** is left out: Codex has no managed rule for it."
+    "message": "write:/etc/** has no effect: Codex has no managed rules for writing files. Unless its sandbox prevents it, the agent can still do what this rule forbids."
   },
   {
-    "code": "partial",
+    "code": "not_enforced",
     "field": "permissions.deny",
-    "message": "mcp:jira/delete_* is left out: Codex has no managed rules for the tools of MCP servers."
+    "message": "mcp:jira/delete_* has no effect: Codex has no managed rules for the tools of MCP servers, so the agent can still do what this rule forbids."
   },
   {
     "code": "requires",

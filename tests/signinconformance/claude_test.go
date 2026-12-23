@@ -245,7 +245,7 @@ func modelCall(c call) bool {
 
 func tokenGrant(grant string, status int) func(call) bool {
 	return func(c call) bool {
-		return c.Path == claudePath+"/oauth/token" && c.Grant == grant && c.Status == status
+		return strings.HasSuffix(c.Path, "/oauth/token") && c.Grant == grant && c.Status == status
 	}
 }
 
@@ -269,7 +269,7 @@ func (s *stack) billed(t *testing.T, calls int) usage {
 // request that needs one.
 func (s *stack) models(t *testing.T, token string) int {
 	t.Helper()
-	req, err := http.NewRequest(http.MethodGet, s.edge+claudePath+"/v1/models", nil)
+	req, err := http.NewRequest(http.MethodGet, s.edge+"/x/"+s.agent+"/v1/models", nil)
 	require.NoError(t, err)
 	req.Header.Set("Authorization", "Bearer "+token)
 	res, err := http.DefaultClient.Do(req)
@@ -281,14 +281,14 @@ func (s *stack) models(t *testing.T, token string) int {
 func (s *stack) refresh(t *testing.T, token string) int {
 	t.Helper()
 	require.NotEmpty(t, token)
-	res, err := http.PostForm(s.studio+claudePath+"/oauth/token", url.Values{
+	res, err := http.PostForm(s.studio+"/x/"+s.agent+"/oauth/token", url.Values{
 		"grant_type": {"refresh_token"}, "refresh_token": {token}})
 	require.NoError(t, err)
 	res.Body.Close()
 	return res.StatusCode
 }
 
-// terminal is a tmux session of its own server running Claude Code.
+// terminal is a tmux session of its own server running an agent.
 type terminal struct {
 	t      *testing.T
 	socket string
@@ -307,14 +307,19 @@ func startClaude(t *testing.T, s *stack, bin string) *terminal {
 		"forceLoginMethod": "gateway", "forceLoginGatewayUrl": s.front.url + claudePath, "model": s.model})
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(config, "settings.json"), settings, 0o600))
+	return newTerminal(t, s, work, claudeEnv(s, home), bin)
+}
 
+// newTerminal runs a command, with only the environment given, in a terminal.
+func newTerminal(t *testing.T, s *stack, work string, environ []string, argv ...string) *terminal {
+	t.Helper()
 	// A unix socket path is limited to about 100 characters.
 	sock, err := os.MkdirTemp(tmpRoot, "")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(sock) })
 	term := &terminal{t: t, socket: filepath.Join(sock, "tmux"), dir: s.dir}
 	args := []string{"-f", "/dev/null", "new-session", "-d", "-x", "160", "-y", "60", "-c", work, "env", "-i"}
-	term.tmux(append(append(args, claudeEnv(s, home)...), bin)...)
+	term.tmux(append(append(args, environ...), argv...)...)
 	t.Cleanup(func() {
 		if t.Failed() {
 			out, _ := term.command("capture-pane", "-p").Output()

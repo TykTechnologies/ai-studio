@@ -397,13 +397,26 @@ const (
 	// 83: agent type catalog (TAS-83, midsommar-clean-d5wx.17): agent_types
 	//     last_seen_version and request_count (defaulted); an index on
 	//     agent_policy_assignments.pack_id. Additive.
-	// 85: user_token_groups (new table): the groups a user's last token
+	// 84: the context ledger (Enterprise, TAS-103 to TAS-106; new tables,
+	//     additive): ledger_calls and ledger_blocks (partitioned by day on
+	//     Postgres), ledger_keys, ledger_fingerprints,
+	//     ledger_fingerprint_categories, ledger_turn_rollups,
+	//     ledger_session_rollups, ledger_daily_rollups, ledger_settings,
+	//     ledger_categories, taxonomies, taxonomy_versions, taxonomy_categories,
+	//     ledger_insights and whatif_results (midsommar-clean-d5wx.35).
+	// 85: identity_budgets (new table): budgets per signed-in user and per
+	//     agent type (midsommar-clean-znqr.28, TAS-121), and
+	//     idx_llm_chat_records_agent_type_time (partial,
+	//     models.ConcurrentIndexes); native_resources.identity (nullable
+	//     text). Additive. Older code ignores them and sends
+	//     edges no identity budgets: edges keep the last ones synced.
+	// 86: user_token_groups (new table): the groups a user's last token
 	//     mapped to, its issuer and issue time, so an older token never
 	//     undoes a newer one's groups (midsommar-clean-znqr.312). Additive:
 	//     older code ignores it and records nothing, so groups follow
 	//     whichever token was used last while it runs; after the upgrade
 	//     back, tokens newer than the record count again.
-	SchemaVersion          = 85
+	SchemaVersion          = 86
 	MinReaderSchemaVersion = 77
 )
 

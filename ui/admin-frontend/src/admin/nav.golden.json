@@ -39,6 +39,12 @@
           "permission": "groups:read"
         },
         {
+          "id": "identity-budgets",
+          "text": "Identity budgets",
+          "path": "/admin/identity-budgets",
+          "permission": "users:read"
+        },
+        {
           "id": "roles",
           "text": "Roles",
           "path": "/admin/roles",

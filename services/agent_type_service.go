@@ -62,7 +62,6 @@ var agentTypeIDPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9_]{0,62}[a-z0-9])?
 
 const (
 	maxBlockedVersions   = 100
-	maxAgentTypeVersion  = 64
 	maxAgentTypeNameSize = 255
 )
 
@@ -205,7 +204,7 @@ func (in *AgentTypeInput) normalize() error {
 	}
 	if in.MinVersion != nil {
 		v := strings.TrimSpace(*in.MinVersion)
-		if v != "" && !validAgentVersion(v) {
+		if v != "" && !agentident.ValidVersion(v) {
 			return agentTypeInvalid("min_version must be a version such as 2.1.0")
 		}
 		in.MinVersion = &v
@@ -217,7 +216,7 @@ func (in *AgentTypeInput) normalize() error {
 		blocked, seen := []string{}, map[string]bool{}
 		for _, v := range *in.BlockedVersions {
 			v = strings.TrimSpace(v)
-			if !validAgentVersion(v) {
+			if !agentident.ValidVersion(v) {
 				return agentTypeInvalid("blocked_versions: %.80q is not a version such as 2.1.0", v)
 			}
 			if !seen[v] {
@@ -228,10 +227,6 @@ func (in *AgentTypeInput) normalize() error {
 		in.BlockedVersions = &blocked
 	}
 	return nil
-}
-
-func validAgentVersion(v string) bool {
-	return len(v) <= maxAgentTypeVersion && agentident.ValidVersion(v)
 }
 
 // agentTypePatternFree refuses a pattern another custom type has. Patterns

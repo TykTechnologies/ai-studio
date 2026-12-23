@@ -278,7 +278,15 @@ func (s *PolicyPackService) Rollback(id, version string) (*models.PolicyPackVers
 	return out, nil
 }
 
+// makeCurrent puts v in force wherever its pack is assigned.
 func makeCurrent(tx *gorm.DB, v *models.PolicyPackVersion) error {
+	var assignments []models.AgentPolicyAssignment
+	if err := tx.Where("pack_id = ?", v.PackID).Order("project_id IS NOT NULL, project_id").Find(&assignments).Error; err != nil {
+		return err
+	}
+	if err := checkServable(v, assignments); err != nil {
+		return err
+	}
 	if err := tx.Model(&models.PolicyPack{}).Where("id = ?", v.PackID).Update("current_version", v.Version).Error; err != nil {
 		return err
 	}
@@ -374,6 +382,9 @@ func (s *PolicyPackService) Replace(agentType string, projectID *uint, packID st
 		if _, _, err := ValidatePolicy([]byte(v.Content)); err != nil {
 			return err
 		}
+		if err := checkServable(v, []models.AgentPolicyAssignment{{AgentType: agentType, ProjectID: projectID}}); err != nil {
+			return err
+		}
 		var a models.AgentPolicyAssignment
 		err = policyTarget(lockRows(tx), agentType, projectID).Take(&a).Error
 		switch {
@@ -410,15 +421,21 @@ func requireRow(tx *gorm.DB, model, id any, missing string) error {
 	return nil
 }
 
-// Unassign removes an assignment. The next one in ResolveAgentPolicy's
-// order, if any, then applies there.
-func (s *PolicyPackService) Unassign(id uint) error {
-	res := s.db.Where("id = ?", id).Delete(&models.AgentPolicyAssignment{})
-	if res.Error != nil {
-		return res.Error
+// Unassign removes an assignment and returns it as it was then. The next one
+// in ResolveAgentPolicy's order, if any, then applies there.
+func (s *PolicyPackService) Unassign(id uint) (*models.AgentPolicyAssignment, error) {
+	var removed []models.AgentPolicyAssignment
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := lockRows(tx).Where("id = ?", id).Limit(1).Find(&removed).Error; err != nil {
+			return err
+		}
+		if len(removed) == 0 {
+			return ErrPolicyAssignmentNotFound
+		}
+		return tx.Delete(&removed[0]).Error
+	})
+	if err != nil {
+		return nil, err
 	}
-	if res.RowsAffected == 0 {
-		return ErrPolicyAssignmentNotFound
-	}
-	return nil
+	return &removed[0], nil
 }

@@ -6,7 +6,6 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
 	"github.com/TykTechnologies/midsommar/v2/secrets"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -31,9 +30,7 @@ func TestDeletePlugin_RemovesEndpointTokenAuth(t *testing.T) {
 // gone it can.
 func TestTokenIssuerHoldsSecret(t *testing.T) {
 	t.Setenv("TYK_AI_SECRET_KEY", "test-encryption-key-for-secrets")
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
-	require.NoError(t, studiodb.Migrate(db))
+	db := studiodb.Open(t)
 	svc := NewService(db)
 
 	secret := &secrets.Secret{VarName: "JWKS_TOKEN", Value: "private"}

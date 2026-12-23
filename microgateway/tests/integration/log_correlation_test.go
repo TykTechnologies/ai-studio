@@ -10,8 +10,10 @@ package integration
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +23,39 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/require"
 )
+
+// testLogs is what the global logger writes to in this package. The logger is
+// built here, before any test runs, as the microgateway's setupEarlyLogging
+// builds it (with the trace hook), and never replaced: goroutines of an earlier
+// test's gateway (a stream's completion hooks) may log at any time, and would
+// race with a test that swaps it. A test that reads the log points testLogs at
+// its own buffer instead.
+var testLogs = func() *logSink {
+	s := &logSink{}
+	log.Logger = zerolog.New(s).With().Timestamp().Logger().Hook(logger.TraceHook)
+	return s
+}()
+
+// logSink writes to the writer a test has set, or to stderr.
+type logSink struct {
+	mu sync.Mutex
+	to io.Writer
+}
+
+func (s *logSink) set(w io.Writer) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.to = w
+}
+
+func (s *logSink) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.to == nil {
+		return os.Stderr.Write(p)
+	}
+	return s.to.Write(p)
+}
 
 // syncBuffer is a log sink the gateway's goroutines may write to while the
 // test reads it.
@@ -54,16 +89,15 @@ func (b *syncBuffer) take(t *testing.T) []map[string]any {
 }
 
 func TestEdgeLogLinesCarryTheRequestTrace(t *testing.T) {
-	// The global logger as the microgateway's setupEarlyLogging builds it
-	// (with the trace hook), at debug level. Registered before the gateway so
-	// it is restored only after the gateway has shut down.
+	// At debug level. Registered before the gateway so that both are restored
+	// only after the gateway has shut down.
 	logged := &syncBuffer{}
-	prevLogger, prevLevel := log.Logger, zerolog.GlobalLevel()
+	prevLevel := zerolog.GlobalLevel()
 	t.Cleanup(func() {
-		log.Logger = prevLogger
+		testLogs.set(nil)
 		zerolog.SetGlobalLevel(prevLevel)
 	})
-	log.Logger = zerolog.New(logged).Hook(logger.TraceHook)
+	testLogs.set(logged)
 	zerolog.SetGlobalLevel(zerolog.DebugLevel)
 
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

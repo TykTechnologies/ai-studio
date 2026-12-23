@@ -138,15 +138,21 @@ func (f blockFormat) ending(t *testing.T, body string) (names []string) {
 	return names
 }
 
-// pause, in a stream for serveParts, separates what the client has when the
-// rest arrives.
-const pause = "\x00"
+// pause, in a stream for serveParts, sends the rest once the client has text,
+// or with none once the gateway has read the start.
+func pause(text string) string { return "\x00" + text + "\x00" }
 
-func serveParts(w http.ResponseWriter, sse string) {
+func serveParts(h *failoverHarness, w http.ResponseWriter, sse string) {
 	w.Header().Set("Content-Type", "text/event-stream")
-	for i, part := range strings.Split(sse, pause) {
-		if i > 0 {
-			time.Sleep(150 * time.Millisecond)
+	for i, part := range strings.Split(sse, "\x00") {
+		if i%2 == 1 {
+			awaitStep(h.t, "passing on "+part, func() bool {
+				if part == "" {
+					return !h.timingFor("/llm/stream/").landmarks().ProviderFirstByte.IsZero()
+				}
+				return h.received.has(part)
+			})
+			continue
 		}
 		_, _ = w.Write([]byte(part))
 		w.(http.Flusher).Flush()
@@ -218,9 +224,9 @@ func TestStreamBlock_FinalInEveryFormat(t *testing.T) {
 			blocked bool
 		}{
 			"block, before text":             {f.start + text("FORBIDDEN") + f.end, forbiddenResponseGuardrail(), true},
-			"block, after text":              {f.start + text("safe ") + pause + text("FORBIDDEN") + f.end, forbiddenResponseGuardrail(), true},
+			"block, after text":              {f.start + text("safe ") + pause("safe ") + text("FORBIDDEN") + f.end, forbiddenResponseGuardrail(), true},
 			"block, nothing to read":         {f.start + f.end, forbiddenResponseGuardrail(), true},
-			"block in a half-sent call":      {f.start + f.call + pause + "data: {oops\n\n" + f.end, forbiddenResponseGuardrail(), true},
+			"block in a half-sent call":      {f.start + f.call + pause(`"run"`) + "data: {oops\n\n" + f.end, forbiddenResponseGuardrail(), true},
 			"block, client has the end":      {f.start + text("safe ") + text("FORBIDDEN") + f.end, atEnd, true},
 			"block, unreadable end":          {f.start + "data: {oops", forbiddenResponseGuardrail(), true},
 			"block, unreadable, then failed": {f.start + "data: {oops\n" + f.failed, forbiddenResponseGuardrail(), true},
@@ -241,7 +247,8 @@ func TestStreamBlock_FinalInEveryFormat(t *testing.T) {
 			t.Run(f.name+"/"+name, func(t *testing.T) {
 				t.Parallel()
 				calls := 0
-				h := newFailoverHarness(t, func(w http.ResponseWriter, _ *http.Request) { calls++; serveParts(w, tc.sse) }, serveOpenAIText("never"), func(primary, _ *models.LLM) {
+				var h *failoverHarness
+				h = newFailoverHarness(t, func(w http.ResponseWriter, _ *http.Request) { calls++; serveParts(h, w, tc.sse) }, serveOpenAIText("never"), func(primary, _ *models.LLM) {
 					primary.Vendor = f.vendor
 					primary.Failover = models.LLMFailover{}
 					primary.Filters = []*models.Filter{tc.filter}
@@ -436,6 +443,35 @@ func TestStreamBlock_EndingFitsWhatTheClientHas(t *testing.T) {
 	assert.Contains(t, got, `"type":"message_stop"`)
 }
 
+// A failure is one in any spelling, and an error event also without an object:
+// what no filter has read of it does not go out.
+func TestStreamFailure_AnySpelling(t *testing.T) {
+	t.Parallel()
+	const safe = `data: {"choices":[{"delta":{"content":"safe "}}]}` + "\n\n"
+	for name, c := range map[string]struct{ event, want string }{
+		"Error":         {`data: {"Error":{"Message":"broke","note":"UNREAD"},"note":"UNREAD"}`, `data: {"error":{"message":"broke"}}`},
+		"ERROR":         {`data: {"error":null,"ERROR":"broke","note":"UNREAD"}`, `data: {"error":"broke"}`},
+		"two spellings": {`data: {"Error":"second","ERROR":"first","note":"UNREAD"}`, `data: {"error":"first"}`},
+		"Type":          {`data: {"Type":"error","message":"broke","note":"UNREAD"}`, "event: error\n" + `data: {"message":"broke","type":"error"}`},
+		"named, list":   {"event: error\ndata: [\"UNREAD\"]", "event: error\n" + `data: {"type":"error"}`},
+		"named, text":   {"event: error\ndata: UNREAD", "event: error\n" + `data: {"type":"error"}`},
+		"only a word":   {`data: {"choices":[{"delta":{"content":"an Error"}}],"note":"kept"}`, `data: {"choices":[{"delta":{"content":"an Error"}}],"note":"kept"}`},
+		"says nothing":  {`data: {"Error":{},"note":"kept"}`, `data: {"Error":{},"note":"kept"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			filter := forbiddenResponseGuardrail()
+			filter.Config["fail_mode"] = "open"
+			h := newFailoverHarness(t, dribble("text/event-stream", safe+c.event+"\n\n"), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+				primary.Failover = models.LLMFailover{}
+				primary.Filters = []*models.Filter{filter}
+			})
+			_, got := h.post("/llm/stream/primary/v1/chat/completions", failoverStreamBody)
+			assert.Equal(t, safe+c.want+"\n\n", string(got))
+		})
+	}
+}
+
 // Some servers write an error member with nothing in it into every event: the
 // event is no failure, and goes out as it came.
 func TestStreamFailure_EmptyErrorIsNone(t *testing.T) {
@@ -444,7 +480,8 @@ func TestStreamFailure_EmptyErrorIsNone(t *testing.T) {
 		return `data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":"` + text + `"}}],"error":` + err + "}\n\n"
 	}
 	post := func(t *testing.T, path, sse string, vendor models.Vendor) string {
-		h := newFailoverHarness(t, func(w http.ResponseWriter, _ *http.Request) { serveParts(w, sse) }, serveOpenAIText("never"), func(primary, _ *models.LLM) {
+		var h *failoverHarness
+		h = newFailoverHarness(t, func(w http.ResponseWriter, _ *http.Request) { serveParts(h, w, sse) }, serveOpenAIText("never"), func(primary, _ *models.LLM) {
 			primary.Vendor = vendor
 			primary.Failover = models.LLMFailover{}
 			primary.Filters = []*models.Filter{forbiddenResponseGuardrail()}
@@ -459,7 +496,7 @@ func TestStreamFailure_EmptyErrorIsNone(t *testing.T) {
 			healthy := chunk("one ", none) + chunk("two ", none)
 			assert.Equal(t, healthy+"data: [DONE]\n\n", post(t, native, healthy+"data: [DONE]\n\n", models.OPENAI))
 			// Nor does it end the answer: the block that follows has its ending.
-			blocked := post(t, native, `data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant"}}],"error":`+none+"}\n\n"+pause+chunk("FORBIDDEN", none), models.OPENAI)
+			blocked := post(t, native, `data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant"}}],"error":`+none+"}\n\n"+pause("")+chunk("FORBIDDEN", none), models.OPENAI)
 			assert.Equal(t, 2, strings.Count(blocked, blockPrefix), blocked)
 		})
 	}
@@ -481,7 +518,7 @@ func TestStreamFailure_EmptyErrorIsNone(t *testing.T) {
 		require.Equal(t, models.ANTHROPIC, f.vendor)
 		text := func(s string) string { return strings.ReplaceAll(f.text, "{T}", s) }
 		for _, bad := range []string{text("FORBIDDEN"), "data: {oops\n\n"} {
-			raw := post(t, "/ai/primary/v1/chat/completions", f.start+text("safe ")+pause+bad+f.end, f.vendor)
+			raw := post(t, "/ai/primary/v1/chat/completions", f.start+text("safe ")+pause("safe ")+bad+f.end, f.vendor)
 			assert.Contains(t, raw, "safe ")
 			assert.Equal(t, 1, strings.Count(raw, "Response blocked by policy"), raw)
 		}

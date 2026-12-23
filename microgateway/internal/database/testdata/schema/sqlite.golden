@@ -317,6 +317,26 @@ TABLE filters
   column `namespace` text DEFAULT ""
   index CREATE INDEX `idx_filter_namespace` ON `filters`(`namespace`)
   index CREATE INDEX `idx_filters_deleted_at` ON `filters`(`deleted_at`)
+TABLE hub_lists
+  column `kind` text
+  column `hash` text
+  column `namespace` text
+  column `stored_at` datetime
+  column `data` blob
+  constraint PRIMARY KEY (`kind`)
+  autoindex origin=pk unique=1 (kind)
+TABLE identity_budgets
+  column `scope` text
+  column `identity_key` text
+  column `limit_amount` real NOT NULL
+  column `period` text
+  column `start_date` datetime
+  column `period_start` datetime
+  column `period_end` datetime
+  column `block` text
+  column `updated_at` datetime
+  constraint PRIMARY KEY (`scope`,`identity_key`)
+  autoindex origin=pk unique=1 (scope, identity_key)
 TABLE llm_budget_blocks
   column `llm_id` integer
   column `reason` text
@@ -452,6 +472,7 @@ TABLE native_resources
   column `user_id` integer
   column `on_behalf_of` text
   column `acting_agent` text
+  column `identity` text
   column `project_id` integer
   column `resource_type` text NOT NULL
   column `vendor_resource_id` text NOT NULL

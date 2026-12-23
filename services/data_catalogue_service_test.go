@@ -4,17 +4,12 @@ import (
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 )
 
 func setupTestDBForDataCatalogues(t *testing.T) *gorm.DB {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	assert.NoError(t, err)
-
-	err = studiodb.Migrate(db)
-	assert.NoError(t, err)
+	db := studiodb.Open(t)
 
 	return db
 }

@@ -2,17 +2,20 @@ package services
 
 import (
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -25,6 +28,7 @@ import (
 func TestEntitlementChangesPublish(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "studio.db")), &gorm.Config{})
 	require.NoError(t, err)
+	studiodb.CloseAfter(t, db)
 	require.NoError(t, models.InitModels(db))
 
 	mk := func(v any) { t.Helper(); require.NoError(t, db.Create(v).Error) }
@@ -145,6 +149,7 @@ func TestEntitlementChangesPublish(t *testing.T) {
 func TestEntitlementChangesRegisteredOnce(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "studio.db")), &gorm.Config{})
 	require.NoError(t, err)
+	studiodb.CloseAfter(t, db)
 	require.NoError(t, models.InitModels(db))
 	require.NoError(t, WatchEntitlementChanges(db))
 	require.NoError(t, WatchEntitlementChanges(db), "a second call registers nothing")
@@ -190,6 +195,7 @@ func TestEntitlementChangesRegisteredOnce(t *testing.T) {
 func TestEntitlementEventsStop(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "studio.db")), &gorm.Config{})
 	require.NoError(t, err)
+	studiodb.CloseAfter(t, db)
 	require.NoError(t, models.InitModels(db))
 	bus := eventbridge.NewBus()
 	var events atomic.Int32
@@ -283,6 +289,7 @@ func useFakeEmitClock(t *testing.T, db *gorm.DB) *fakeEmitClock {
 func TestEntitlementsNotifierDebounce(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "studio.db")), &gorm.Config{})
 	require.NoError(t, err)
+	studiodb.CloseAfter(t, db)
 	bus := eventbridge.NewBus()
 	var events atomic.Int32
 	bus.Subscribe(TopicEntitlementsChanged, func(eventbridge.Event) { events.Add(1) })
@@ -327,6 +334,7 @@ func TestEntitlementsNotifierDebounce(t *testing.T) {
 func TestFlushEntitlementEvents(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "studio.db")), &gorm.Config{})
 	require.NoError(t, err)
+	studiodb.CloseAfter(t, db)
 	require.NoError(t, models.InitModels(db))
 	bus := eventbridge.NewBus()
 	var events atomic.Int32
@@ -348,4 +356,68 @@ func TestFlushEntitlementEvents(t *testing.T) {
 	clk.drain()
 	assert.EqualValues(t, 2, events.Load(), "the next burst is published as usual")
 	(&Service{}).FlushEntitlementEvents() // no database: nothing to do
+}
+
+// openEntitlementsDB returns a migrated database that is closed when the test
+// ends.
+func openEntitlementsDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "studio.db")), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { sqlDB.Close() })
+	require.NoError(t, models.InitModels(db))
+	return db
+}
+
+// entitlementsPublisher returns a Service that publishes db's entitlement
+// changes, and the count of the events it has published.
+func entitlementsPublisher(db *gorm.DB) (*Service, *atomic.Int32) {
+	events := new(atomic.Int32)
+	bus := eventbridge.NewBus()
+	bus.Subscribe(TopicEntitlementsChanged, func(eventbridge.Event) { events.Add(1) })
+	s := &Service{DB: db, SystemEvents: NewSystemEventEmitter(bus, "test")}
+	watchEntitlementChanges(db, s.SystemEvents)
+	return s, events
+}
+
+// Two Studios in one process: when one stops and its database handle is
+// collected, the other's entitlement changes are still published.
+func TestEntitlementEvents_AnotherStudioStops(t *testing.T) {
+	db := openEntitlementsDB(t)
+	running, events := entitlementsPublisher(db)
+
+	stopped := func() weak.Pointer[gorm.Config] {
+		otherDB := openEntitlementsDB(t)
+		other, _ := entitlementsPublisher(otherDB)
+		other.StopEntitlementEvents()
+		return weak.Make(otherDB.Config)
+	}()
+	require.Eventually(t, func() bool {
+		runtime.GC()
+		entitlementNotifiersMu.Lock()
+		defer entitlementNotifiersMu.Unlock()
+		_, kept := entitlementNotifiers[stopped]
+		return !kept
+	}, 10*time.Second, 10*time.Millisecond, "the stopped Studio's database handle and notifier are released")
+
+	require.NoError(t, db.Create(&models.Group{Name: "Engineering"}).Error)
+	running.FlushEntitlementEvents()
+	assert.Equal(t, int32(1), events.Load())
+}
+
+// Two Services on one database handle: when the first stops, the second still
+// publishes each change, once.
+func TestEntitlementEvents_FirstServiceOnTheHandleStops(t *testing.T) {
+	db := openEntitlementsDB(t)
+	first, firstEvents := entitlementsPublisher(db)
+	second, events := entitlementsPublisher(db)
+	first.StopEntitlementEvents()
+	runtime.GC()
+
+	require.NoError(t, db.Create(&models.Group{Name: "Engineering"}).Error)
+	second.FlushEntitlementEvents()
+	assert.Equal(t, int32(1), events.Load())
+	assert.Zero(t, firstEvents.Load())
 }

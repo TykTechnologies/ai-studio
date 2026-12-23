@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -195,6 +196,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 		hold = newToolCallHold(dialect)
 	}
 	textBuffer := newStreamText(dialect)
+	r = withStreamChecks(r)
 	bt := newBedrockTrace(r, "bedrock")
 	defer bt.abandon()
 	var capture *streamCapture
@@ -234,8 +236,15 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 	var full bytes.Buffer
 	chunkIndex := 0
 	// completeBlocked completes a stream a filter ended, with the 400 its
-	// analytics records.
-	completeBlocked := func() { sc.complete(http.StatusBadRequest, resp.Header, full.Bytes(), chunkIndex) }
+	// analytics records. Other guardrails may not have read all that was sent,
+	// unless restChecked.
+	restChecked := false
+	completeBlocked := func() {
+		if !restChecked {
+			p.goCheckRest(llm, http.StatusOK, chunkIndex, textBuffer, false, r)
+		}
+		sc.complete(http.StatusBadRequest, resp.Header, full.Bytes(), chunkIndex)
+	}
 	block := func(msg string) {
 		recordPolicyBlock(r.Context(), "response_filter", "filter")
 		log.Warn().Ctx(r.Context()).Str("reason", msg).Msg("Bedrock stream blocked by filter")
@@ -247,6 +256,11 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 	isErr, clientGone := false, false
 	// upstreamBroke and unsent: as in handleStreamingLLMRequest.
 	upstreamBroke, unsent := false, false
+	leftBlocked := "" // why the last check blocked the answer of a client that had left
+	// leftMidStream: as in handleStreamingLLMRequest.
+	leftMidStream := func() bool {
+		return !ended && (clientGone || errors.Is(r.Context().Err(), context.Canceled))
+	}
 	for {
 		n, readErr := resp.Body.Read(buf)
 		if n > 0 {
@@ -261,21 +275,32 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 			}
 			events := framer.feed(chunk)
 			tokens := landmarks.observeEvents(events, readAt)
+			for _, ev := range events {
+				usageFrom(ev)
+			}
+			if hasResponseFilters && leftMidStream() {
+				for _, ev := range events {
+					textBuffer.observe(ev)
+				}
+				clientGone = true
+				break
+			}
 			var delta strings.Builder
 			var release []byte
 			for _, ev := range events {
-				usageFrom(ev)
 				if hooks {
 					full.Write(converseEventLine(ev))
 				}
 				delta.WriteString(textBuffer.observe(ev))
 				if hold == nil {
+					textBuffer.pass(nil)
 					release = append(release, ev.raw...)
 					continue
 				}
 				now, ready := hold.observe(ev)
 				release = append(release, now...)
 				if !ready {
+					textBuffer.pass(hold)
 					continue
 				}
 				held, calls, overflow := hold.take()
@@ -284,10 +309,13 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 					log.Error().Ctx(r.Context()).Err(ferr).Msg("Tool call filter error on a Bedrock stream")
 				}
 				if blocked {
-					_, _ = w.Write(textBuffer.release(release))
+					if release = releaseBeforeBlock(llm, textBuffer, release, http.StatusOK, r); len(release) > 0 {
+						_, _ = w.Write(release)
+					}
 					block(msg)
 					return
 				}
+				textBuffer.pass(hold)
 				release = append(release, held...)
 			}
 			if hasResponseFilters && len(events) > 0 {
@@ -307,6 +335,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 				release = chunk
 			}
 			if len(release) > 0 {
+				textBuffer.sent = textBuffer.passed
 				if _, werr := w.Write(release); werr != nil {
 					clientGone = true
 					break
@@ -336,6 +365,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 	// filters pass; held calls are classified first.
 	var tail []byte
 	if hasResponseFilters {
+		unfinished := leftMidStream()
 		if ev := framer.flush(); ev != nil {
 			textBuffer.observe(*ev)
 			tail = ev.raw
@@ -343,33 +373,43 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 		unsent = upstreamBroke && unsentEvents(framer, hold, textBuffer, tail)
 		if hold != nil && hold.holding {
 			held, calls, overflow := hold.take()
-			if !isErr {
+			if !isErr && !unfinished {
 				blocked, msg, ferr := classifyHeldCalls(llm, p.gatewayService, calls, overflow, body, "bedrock", http.StatusOK, r)
 				if ferr != nil {
 					log.Error().Ctx(r.Context()).Err(ferr).
 						Msg("Tool call filter error at the end of a Bedrock stream")
 				}
 				if blocked {
-					if !clientGone {
+					if clientGone {
+						completeBlocked()
+					} else {
 						block(msg)
 					}
-					completeBlocked()
 					return
 				}
 				tail = append(held, tail...)
 			}
 		}
 		if !isErr {
-			blocked, msg, ferr := ExecuteFinalResponseFilters(llm, p.gatewayService, http.StatusOK, chunkIndex, textBuffer.String(), textBuffer.unreadableAtEnd(), r)
+			blocked, msg, ferr := false, "", error(nil)
+			if unfinished {
+				_ = resp.Body.Close() // as in handleStreamingLLMRequest
+				blocked, msg, ferr = ExecuteLeftResponseFilters(llm, p.gatewayService, http.StatusOK, chunkIndex, textBuffer, r)
+				restChecked = true
+			} else {
+				blocked, msg, ferr = ExecuteFinalResponseFilters(llm, p.gatewayService, http.StatusOK, chunkIndex, textBuffer.String(), textBuffer.unreadableAtEnd(), r)
+			}
 			if ferr != nil {
 				log.Error().Ctx(r.Context()).Err(ferr).
 					Msg("Response filter error at the end of a Bedrock stream")
-			} else if blocked {
-				if !clientGone {
-					block(msg)
-				}
-				completeBlocked()
+			} else if blocked && !clientGone {
+				block(msg)
 				return
+			} else if blocked {
+				// Nobody to tell; what was used is charged as without the block.
+				recordPolicyBlock(r.Context(), "response_filter", "filter")
+				log.Warn().Ctx(r.Context()).Str("reason", msg).Msg("Bedrock stream blocked by filter")
+				leftBlocked = msg
 			}
 		}
 		if !isErr {
@@ -380,6 +420,9 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 		if unsent {
 			// The filters have not read what is left.
 			tail = nil
+		}
+		if upstreamBroke {
+			p.goCheckRest(llm, http.StatusOK, chunkIndex, textBuffer, true, r)
 		}
 		if len(tail) > 0 && !clientGone {
 			_, _ = w.Write(tail)
@@ -410,13 +453,19 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	if usage.prompt > 0 || usage.response > 0 || usage.cacheWrite > 0 || usage.cacheRead > 0 {
-		responseText := textBuffer.String()
+		responseText, status := textBuffer.String(), http.StatusOK
+		if isErr {
+			status = http.StatusBadGateway // as sc.complete has it below
+		}
+		if leftBlocked != "" {
+			responseText, status = string(buildFilterBlockedAnalyticsBody(leftBlocked, chunkIndex, responseText)), http.StatusBadRequest
+		}
 		if capture != nil {
 			bt.setExtracts(capture.Finish().Extracts)
 		}
 		bt.handOff()
 		go func() {
-			recordBedrockStreamAnalytics(p, llm, app, modelID, reqBody, responseText, usage, r, startTime, bt)
+			recordBedrockStreamAnalytics(p, llm, app, modelID, reqBody, responseText, status, usage, r, startTime, bt)
 		}()
 	}
 	if isErr {
@@ -426,6 +475,10 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 		if upstreamBroke && (!ended || unsent) {
 			abortStream(w, r)
 		}
+		return
+	}
+	if leftBlocked != "" {
+		completeBlocked()
 		return
 	}
 	sc.complete(resp.StatusCode, resp.Header, full.Bytes(), chunkIndex)

@@ -6,7 +6,8 @@ import "github.com/TykTechnologies/midsommar/v2/scripting/engine"
 // register itself without importing this package (see engine's doc).
 type (
 	// ScriptInput provides rich context to scripts including messages, metadata, and vendor info
-	ScriptInput = engine.ScriptInput
+	ScriptInput  = engine.ScriptInput
+	StreamChecks = engine.StreamChecks
 	// ComplianceEventOutput represents a compliance event reported by a filter script.
 	ComplianceEventOutput = engine.ComplianceEventOutput
 	// ScriptOutput represents the result of script execution

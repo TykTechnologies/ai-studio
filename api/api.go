@@ -91,6 +91,9 @@ type API struct {
 	perfReader     *performance.Reader
 	// dbReadyGrace is DATABASE_READY_GRACE (see SetDatabaseReadyGrace).
 	dbReadyGrace time.Duration
+	// managedSettings serves policies to Claude Code (managedSettingsService).
+	managedSettingsOnce sync.Once
+	managedSettings     *services.ManagedSettingsService
 	// frontend holds the built admin UI, rooted at its build directory.
 	frontend fs.FS
 	// basePath is the path prefix the API and UI are served under ("" for
@@ -523,6 +526,7 @@ func (a *API) setupRoutes() error {
 	{
 		signIn.GET("/.well-known/oauth-authorization-server", a.handleSignInMetadata)
 		signIn.OPTIONS("/.well-known/oauth-authorization-server", a.handleSignInMetadata)
+		signIn.GET("/managed/settings", a.authThrottle.perIP(limitSettingsPerIP), a.handleManagedSettings)
 		signIn.GET("/oauth/authorize", a.auth.AuthMiddleware(), refuseServiceAccount(), a.handleOAuthAuthorize)
 		signIn.OPTIONS("/oauth/authorize", a.handleOAuthAuthorize)
 		signIn.POST("/oauth/device_authorization", a.authThrottle.perIP(limitOAuthPerIP), a.handleDeviceAuthorization)
@@ -578,8 +582,7 @@ func (a *API) setupRoutes() error {
 		}
 
 		// A sign-in client's path that no route serves is a 404: the coding
-		// agent asks for optional endpoints there (Claude Code's
-		// managed/settings) and refuses to run on a page.
+		// agent that asks for it cannot read a page.
 		if p := c.Request.URL.Path; p == models.SignInPathPrefix || strings.HasPrefix(p, models.SignInPathPrefix+"/") {
 			c.JSON(http.StatusNotFound, OAuthErrorResponse{Error: "not_found"})
 			return
@@ -816,6 +819,7 @@ func (a *API) setupRoutes() error {
 	v1.GET("/team-budgets/settings", authz.Read("groups"), a.getTeamBudgetSettings)
 	v1.PUT("/team-budgets/settings", authz.Write("groups"), a.setTeamBudgetSettings)
 	v1.PUT("/users/:id/budget-team", authz.Write("users"), a.setUserBudgetTeam)
+	a.registerIdentityBudgetRoutes(v1)
 	// Projects (Enterprise; CE answers 402)
 	a.registerProjectRoutes(v1)
 	// Licence (Owner only; the handlers check; CE answers 402)

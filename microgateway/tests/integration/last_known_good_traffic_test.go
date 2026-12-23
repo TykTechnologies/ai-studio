@@ -127,9 +127,7 @@ func TestLastKnownGood_ProxiesCachedKeysAnd503sUnknownOnes(t *testing.T) {
 	}
 	db := open()
 	t.Cleanup(func() { _ = mgwdb.Close(db) })
-	// Nothing of the first run is left but the stored snapshot: the tables
-	// the gateway serves from are refilled by the restore.
-	require.NoError(t, db.Exec("DELETE FROM app_llms").Error)
+	// The restore refills the tables that only a snapshot writes.
 	require.NoError(t, db.Exec("DELETE FROM llms").Error)
 
 	// Start-up, as cmd/microgateway does it.

@@ -112,7 +112,7 @@ func TestRespondIdentityError_RecordsDenyOnHopSpan(t *testing.T) {
 			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
 			assert.Contains(t, w.Body.String(), tc.code)
 			if tc.challenged {
-				assert.Equal(t, `Bearer error="invalid_token"`, w.Header().Get("WWW-Authenticate"))
+				assert.Equal(t, bearerChallenge()+`, error="invalid_token"`, w.Header().Get("WWW-Authenticate"))
 			} else {
 				assert.Empty(t, w.Header().Get("WWW-Authenticate"))
 			}

@@ -232,6 +232,7 @@ func TestPolicyAssignment_ReportsTheChange(t *testing.T) {
 	r.PUT("/policy-assignments", f.api.assignPolicyPack)
 	r.PUT("/sign-in-clients/:agentType/policies", f.api.assignSignInPolicy)
 	r.DELETE("/sign-in-clients/:agentType/policies", f.api.removeSignInPolicy)
+	r.DELETE("/policy-assignments/:id", f.api.removePolicyAssignment)
 
 	const signIn = "/sign-in-clients/claude-code/policies"
 	pack := func(row any) string {
@@ -254,7 +255,13 @@ func TestPolicyAssignment_ReportsTheChange(t *testing.T) {
 		{"PUT", "/policy-assignments", `{"agent_type":"claude_code","pack_id":"nope"}`, http.StatusBadRequest, "", ""},
 		{"DELETE", signIn, "", http.StatusNoContent, "a", ""},
 		{"DELETE", signIn, "", http.StatusNotFound, "", ""},
+		{"DELETE", "/policy-assignments/", "", http.StatusNotFound, "", ""},
+		{"PUT", "/policy-assignments", `{"agent_type":"claude_code","pack_id":"b"}`, http.StatusOK, "", "b"},
+		{"DELETE", "/policy-assignments/", "", http.StatusNoContent, "b", ""},
 	} {
+		if tc.path == "/policy-assignments/" {
+			tc.path += id
+		}
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body)))
 		name := tc.method + " " + tc.path + " " + tc.body
@@ -265,7 +272,7 @@ func TestPolicyAssignment_ReportsTheChange(t *testing.T) {
 		}
 		assert.Equal(t, tc.from, pack(change.Old), name)
 		assert.Equal(t, tc.to, pack(change.New), name)
-		if id == "" {
+		if tc.from == "" {
 			id = change.ID
 			require.NotEmpty(t, id)
 		}

@@ -269,6 +269,9 @@ func TestSimpleEdgeClient_MessageHandlers(t *testing.T) {
 	})
 
 	t.Run("Reload Request Handler", func(t *testing.T) {
+		// Its own client: the fatal error above stopped the shared one, and a
+		// stopping client hands over no more requests.
+		client := NewSimpleEdgeClient(edgeConfig, "v1.0.0", "test-hash", "2024-01-01")
 		// Test with no reload handler set
 		req := &pb.ConfigurationReloadRequest{
 			OperationId:     "test-op-123",

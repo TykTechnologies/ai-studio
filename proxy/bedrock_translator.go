@@ -532,8 +532,8 @@ func recordBedrockFailedAttempt(llm *models.LLM, app *models.App, modelID string
 // recordBedrockStreamAnalytics records the proxy log and chat record for
 // Bedrock streaming paths where recordBedrockAnalytics (which expects a
 // ConverseOutput) cannot be used.
-func recordBedrockStreamAnalytics(p *Proxy, llm *models.LLM, app *models.App, modelID string, reqBody []byte, responseText string, usage bedrockUsage, r *http.Request, timestamp time.Time, bt *bedrockTrace) {
-	proxyLog := bedrockProxyLog(llm, app, modelID, reqBody, responseText, r, timestamp)
+func recordBedrockStreamAnalytics(p *Proxy, llm *models.LLM, app *models.App, modelID string, reqBody []byte, responseText string, status int, usage bedrockUsage, r *http.Request, timestamp time.Time, bt *bedrockTrace) {
+	proxyLog := bedrockProxyLog(llm, app, modelID, reqBody, responseText, status, r, timestamp)
 	record := bedrockChatRecord(p, llm, app, modelID, usage, timestamp)
 	stampChatTimings(record, r)
 	recordBedrockExchange(p, llm, app, proxyLog, record, r)
@@ -556,7 +556,7 @@ func recordBedrockExchange(p *Proxy, llm *models.LLM, app *models.App, proxyLog 
 }
 
 // bedrockProxyLog builds the proxy log entry for a Bedrock streaming path.
-func bedrockProxyLog(llm *models.LLM, app *models.App, modelID string, reqBody []byte, responseText string, r *http.Request, timestamp time.Time) *models.ProxyLog {
+func bedrockProxyLog(llm *models.LLM, app *models.App, modelID string, reqBody []byte, responseText string, status int, r *http.Request, timestamp time.Time) *models.ProxyLog {
 	const maxBodySize = 65535
 
 	proxyLog := &models.ProxyLog{
@@ -568,7 +568,7 @@ func bedrockProxyLog(llm *models.LLM, app *models.App, modelID string, reqBody [
 		ModelName:    modelID,
 		RequestBody:  truncateString(string(reqBody), maxBodySize),
 		ResponseBody: truncateString(responseText, maxBodySize),
-		ResponseCode: http.StatusOK,
+		ResponseCode: status,
 	}
 	proxyLog.MarkBlock() // before the body is dropped
 	if llm.DontLogBodies {

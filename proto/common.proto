@@ -596,6 +596,10 @@ message ConfigurationSnapshot {
   // Empty when there are none. Detection is information only. Edges
   // released before it ignore it and detect the built-in types.
   repeated CustomAgentTypeConfig custom_agent_types = 30;
+
+  // The context ledger (Enterprise, TAS-103), set only while it is on.
+  // Absent: edges record nothing. Edges released before it ignore it.
+  ContextLedgerConfig context_ledger = 31;
 }
 
 // CustomAgentTypeConfig is one custom agent type's detection.
@@ -616,6 +620,24 @@ message SPIFFETrustDomainConfig {
   string static_bundle = 6;         // SPIFFE bundle (JWKS JSON) of a static source
   string bundle_endpoint_url = 7;   // https_web: fetched by the edge
   string ca_bundle = 8;             // https_web: PEM trusted besides the system roots
+}
+
+// ContextLedgerConfig is what an edge needs to write the context ledger. An
+// edge that cannot open the key writes no ledger rows. It holds the key in
+// memory only.
+message ContextLedgerConfig {
+  uint32 fp_version = 1;          // contextledger.FPVersion; an edge without that version writes no rows
+  uint32 key_id = 2;
+  string key_encrypted = 3;       // base64 key, encrypted like LLM API keys
+  uint32 taxonomy_version_id = 4; // stamped on every call
+  // Categories of known static blocks, sorted by fingerprint, bounded.
+  repeated KnownFingerprintConfig known_fingerprints = 5;
+}
+
+// KnownFingerprintConfig is the category of a block many sessions share.
+message KnownFingerprintConfig {
+  bytes fingerprint = 1;
+  uint32 category_id = 2;
 }
 
 // AgentAppConfig is an agent App as edges resolve and enforce it.

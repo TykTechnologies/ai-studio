@@ -4,6 +4,10 @@
     "message": "Codex fetches served settings with its built-in sign-in, which needs an operating system keyring. Without one, such as on a server or in CI, deliver the settings to the machine and use the token helper."
   },
   {
+    "code": "requires",
+    "message": "A locked list of allowed MCP servers blocks every Codex plugin. To allow plugins, leave the MCP section on default."
+  },
+  {
     "code": "unsupported",
     "field": "client_version.min",
     "message": "The agent has no such setting. Codex has no limit on its version."
@@ -34,9 +38,9 @@
     "message": "The policy locks this, but the user can change it."
   },
   {
-    "code": "unsupported",
+    "code": "not_enforced",
     "field": "models.allow",
-    "message": "The agent has no such setting. The gateway enforces its own model list."
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. The gateway enforces its own model list."
   },
   {
     "code": "not_lockable",
@@ -49,14 +53,14 @@
     "message": "The agent has no such setting. Codex's own allow rules also take the command out of the sandbox, so none are written."
   },
   {
-    "code": "partial",
+    "code": "not_enforced",
     "field": "permissions.deny",
-    "message": "write:/etc/** is left out: Codex has no managed rule for it."
+    "message": "write:/etc/** has no effect: Codex has no managed rules for writing files. Unless its sandbox prevents it, the agent can still do what this rule forbids."
   },
   {
-    "code": "partial",
+    "code": "not_enforced",
     "field": "permissions.deny",
-    "message": "mcp:jira/delete_* is left out: Codex has no managed rules for the tools of MCP servers."
+    "message": "mcp:jira/delete_* has no effect: Codex has no managed rules for the tools of MCP servers, so the agent can still do what this rule forbids."
   },
   {
     "code": "requires",

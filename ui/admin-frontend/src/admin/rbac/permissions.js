@@ -123,6 +123,8 @@ export const P = Object.freeze({
   METADATA_WRITE: p('metadata', 'write'),
   METADATA_DELETE: p('metadata', 'delete'),
   METADATA_PUBLISH: p('metadata', 'publish'),
+  AGENT_TYPES_READ: p('agent-types', 'read'),
+  AGENT_TYPES_WRITE: p('agent-types', 'write'),
   EXPORTS_READ: p('exports', 'read'),
   EXPORTS_WRITE: p('exports', 'write'),
   WEBHOOKS_READ: p('webhooks', 'read'),

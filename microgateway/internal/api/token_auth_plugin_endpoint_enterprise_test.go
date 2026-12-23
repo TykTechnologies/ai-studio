@@ -32,6 +32,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/credhash"
 	"github.com/TykTechnologies/midsommar/v2/pkg/netguard"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
@@ -167,7 +168,13 @@ func TestPluginEndpoint_TokenAuthRealTokens(t *testing.T) {
 		t.Run("refused: "+name, func(t *testing.T) {
 			rr, pm := serve(authorization)
 			require.Equal(t, http.StatusUnauthorized, rr.Code, rr.Body.String())
-			assert.JSONEq(t, `{"error":"invalid credential"}`, rr.Body.String())
+			want, challenge := `{"error":"invalid credential"}`, ""
+			if tokenauth.LooksLikeJWT(authorization) {
+				want = `{"error":"invalid_token"}`
+				challenge = proxy.IdentityChallenge(authidentity.NewError(authidentity.ErrInvalidToken, ""))
+			}
+			assert.JSONEq(t, want, rr.Body.String())
+			assert.Equal(t, challenge, rr.Header().Get("WWW-Authenticate"))
 			assert.Nil(t, pm.got)
 		})
 	}

@@ -71,6 +71,75 @@ func TestDrainText(t *testing.T) {
 	}
 }
 
+// A run whose load generator dropped calls did not offer the scenario's load.
+func TestDroppedCallsMakeACodingRunInvalid(t *testing.T) {
+	arms := func(dropped int) []ArmSummary {
+		return []ArmSummary{{Arm: "direct", Requests: 10}, {Arm: "a", Requests: 100000, Errors: dropped, ErrorKinds: map[string]int{sched.Overflow: dropped}}}
+	}
+	failed := func(c CellSummary) (n int) {
+		for _, ch := range checks("open", false, "direct", 1, []CellSummary{c}) {
+			if ch.Severity == "fail" && !ch.Passed {
+				n++
+			}
+		}
+		return n
+	}
+	for _, tc := range []struct {
+		name string
+		cell CellSummary
+		want int
+	}{
+		{"all sent", CellSummary{Arms: arms(0), Sessions: &SessionLoad{}}, 0},
+		{"one dropped", CellSummary{Arms: arms(1), Sessions: &SessionLoad{NotSent: 1}}, 1},
+		{"another workload", CellSummary{Arms: arms(1)}, 0},
+	} {
+		if got := failed(tc.cell); got != tc.want {
+			t.Errorf("%s: %d failed checks, want %d", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Rows written between the last regular sample and the end of the load are
+// not late: the sample taken when the load ended has them. Without one (runs
+// from before it was taken) the last regular sample ends the load.
+func TestHubLoadEndsWithItsOwnSample(t *testing.T) {
+	start := time.Unix(1000, 0)
+	cells := []run.CellRecord{{Name: "first", Finished: start.Add(20 * time.Second)}, {Name: "last", Finished: start.Add(48 * time.Second)}}
+	for _, tc := range []struct {
+		mark string
+		late int64
+		perS float64
+	}{
+		{"last", 500, 4800. / 48.2},
+		{"", 800, 4500. / 45},
+	} {
+		path := filepath.Join(t.TempDir(), "hub.jsonl")
+		f, err := os.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		enc := json.NewEncoder(f)
+		for _, s := range []struct {
+			at   time.Duration
+			rows int64
+			end  string
+		}{
+			{0, 0, ""}, {20200 * time.Millisecond, 2000, "first"}, {45 * time.Second, 4500, ""},
+			{48200 * time.Millisecond, 4800, tc.mark}, {50 * time.Second, 5300, ""},
+		} {
+			_ = enc.Encode(hubdb.Sample{T: start.Add(s.at).UnixNano(), LoadEnd: s.end, Tables: map[string]hubdb.Table{"rows": {Inserted: s.rows}}})
+		}
+		f.Close()
+		h, err := analyzeHub(path, cells)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r := h.Tables[0]; r.Inserted != 5300 || r.InsertedLate != tc.late || !near(r.PerS, tc.perS) {
+			t.Errorf("marked %q: %+v, want %d late, %.1f per second", tc.mark, r, tc.late, tc.perS)
+		}
+	}
+}
+
 func TestHubGrowth(t *testing.T) {
 	sc := &scenario.Scenario{Name: "t", Mode: "open", Baseline: "direct"}
 	dir := writeRun(t, sc, 100, 0)
