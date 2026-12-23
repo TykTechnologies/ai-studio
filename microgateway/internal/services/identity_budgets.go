@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
@@ -24,6 +25,8 @@ import (
 // records itself. A gateway that never had a sync has none and refuses
 // nothing.
 type IdentityBudgets struct {
+	// any is false without a budget: requests then take no lock.
+	any     atomic.Bool
 	mu      sync.Mutex
 	entries map[identityBudgetKey]*identityBudget
 	now     func() time.Time
@@ -80,15 +83,15 @@ func (b *IdentityBudgets) current(k identityBudgetKey, now time.Time) *identityB
 // has a budget that is spent, or 0. The error names the kind of budget, never
 // the user or the amounts.
 func (b *IdentityBudgets) Check(userID uint, agentType string) error {
+	if !b.any.Load() {
+		return nil
+	}
 	keys := identityBudgetKeys(userID, agentType)
 	if len(keys) == 0 {
 		return nil
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if len(b.entries) == 0 {
-		return nil
-	}
 	now := b.now()
 	for _, k := range keys {
 		e := b.current(k, now)
@@ -108,6 +111,9 @@ func (b *IdentityBudgets) Check(userID uint, agentType string) error {
 // Record adds a request's cost, in dollars, to the budgets of its verified
 // user and agent type.
 func (b *IdentityBudgets) Record(userID uint, agentType string, dollars float64) {
+	if !b.any.Load() {
+		return
+	}
 	keys := identityBudgetKeys(userID, agentType)
 	if len(keys) == 0 {
 		return
@@ -144,6 +150,7 @@ func (b *IdentityBudgets) Sync(list []budget.IdentityBudgetData, recalculated bo
 		next[k] = e
 	}
 	b.entries = next
+	b.any.Store(len(next) > 0)
 	return changed
 }
 

@@ -309,6 +309,9 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 	spend, err := s.usage.usage(s.db, apps, now)
 	if err != nil {
 		logger.Log.Error().Err(err).Msg("Failed to query budget usage")
+		if recalculated {
+			s.recalculated.Store(true) // tell edges at the next cycle
+		}
 		return
 	}
 	s.published.Store(&spend)

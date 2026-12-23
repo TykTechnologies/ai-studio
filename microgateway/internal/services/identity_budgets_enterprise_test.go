@@ -263,3 +263,29 @@ func TestIdentityBudgets_AgentAppBudgetBlocksThatAgentOnly(t *testing.T) {
 	require.NoError(t, x.svc.CheckBudget(other.ID, nil, 0))
 	require.NoError(t, x.svc.CheckIdentityBudget(0, "support"), "the type has no budget")
 }
+
+// A gateway without identity budgets takes no lock and allocates nothing for
+// them on a request; the first budget counts at once, and the last one's
+// removal ends it.
+func TestIdentityBudgets_NoneCostNothing(t *testing.T) {
+	b := NewIdentityBudgets()
+	request := func() {
+		assert.NoError(t, b.Check(5, "codex"))
+		b.Record(5, "codex", 1)
+	}
+	b.mu.Lock()
+	done := make(chan struct{})
+	go func() { defer close(done); request() }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Error("a request waits for the lock")
+	}
+	b.mu.Unlock()
+	assert.Zero(t, testing.AllocsPerRun(100, request))
+
+	b.Sync([]budget.IdentityBudgetData{{Scope: models.IdentityBudgetUser, Key: "5", PeriodEnd: time.Now().Add(time.Hour)}}, false)
+	assert.Error(t, b.Check(5, "codex"))
+	b.Sync(nil, false)
+	assert.NoError(t, b.Check(5, "codex"))
+}
