@@ -6,9 +6,11 @@ type FactoryFunc func(Signing) Service
 
 var enterpriseFactory FactoryFunc
 
-// RegisterEnterpriseFactory is called by the enterprise implementation's init().
-func RegisterEnterpriseFactory(f FactoryFunc) {
-	enterpriseFactory = f
+// RegisterEnterpriseFactory is called by the enterprise implementation's
+// init(). It returns the factory it replaced, so that a test can put it back.
+func RegisterEnterpriseFactory(f FactoryFunc) (previous FactoryFunc) {
+	previous, enterpriseFactory = enterpriseFactory, f
+	return previous
 }
 
 // NewService returns the enterprise implementation when registered, otherwise

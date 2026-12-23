@@ -27227,13 +27227,16 @@ const docTemplate = `{
             }
         },
         "/policy-packs/{id}/versions/{version}/mdm-pack": {
-            "get": {
+            "post": {
                 "security": [
                     {
                         "BearerAuth": []
                     }
                 ],
-                "description": "A zip archive with what puts the version in force on the machines of one platform: a configuration profile for macOS, registry and Group Policy files for Windows, or root-owned files with an install script for Linux. Every file carries the pack's id, version and checksum, or has them next to it. If the agent type does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type. Enterprise Edition (402).",
+                "description": "A zip archive with what puts the version in force on the machines of one platform: a configuration profile for macOS, registry and Group Policy files for Windows, or root-owned files with an install script for Linux. Every file carries the pack's id, version and checksum, or has them next to it. If the agent type does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type. project_id needs read access to that project. Enterprise Edition (402).",
+                "consumes": [
+                    "application/json"
+                ],
                 "produces": [
                     "application/zip"
                 ],
@@ -27257,49 +27260,13 @@ const docTemplate = `{
                         "required": true
                     },
                     {
-                        "type": "string",
-                        "description": "Agent type, such as claude_code",
-                        "name": "agent_type",
-                        "in": "query",
-                        "required": true
-                    },
-                    {
-                        "enum": [
-                            "macos",
-                            "windows",
-                            "linux"
-                        ],
-                        "type": "string",
-                        "description": "Platform",
-                        "name": "platform",
-                        "in": "query",
-                        "required": true
-                    },
-                    {
-                        "enum": [
-                            "machine",
-                            "served"
-                        ],
-                        "type": "string",
-                        "description": "machine for settings that are complete on the machine, served for what the machine needs where Studio serves the rest; by default how the agent type gets an assigned policy",
-                        "name": "delivery",
-                        "in": "query"
-                    },
-                    {
-                        "type": "integer",
-                        "description": "Project that the settings are for",
-                        "name": "project_id",
-                        "in": "query"
-                    },
-                    {
-                        "type": "array",
-                        "items": {
-                            "type": "string"
-                        },
-                        "collectionFormat": "multi",
-                        "description": "Agent types for which it is accepted that they do not enforce all that the policy locks",
-                        "name": "confirmed_agent_types",
-                        "in": "query"
+                        "description": "Agent type, platform and project",
+                        "name": "input",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.PolicyMDMPackInput"
+                        }
                     }
                 ],
                 "responses": {
@@ -46819,6 +46786,41 @@ const docTemplate = `{
             "properties": {
                 "policy": {
                     "type": "object"
+                }
+            }
+        },
+        "api.PolicyMDMPackInput": {
+            "type": "object",
+            "properties": {
+                "agent_type": {
+                    "description": "AgentType is an id in the agent type catalog, such as \"claude_code\".",
+                    "type": "string"
+                },
+                "confirmed_agent_types": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "delivery": {
+                    "description": "Delivery is \"machine\" for settings that are complete on the machine, or\n\"served\" for what the machine needs where Studio serves the rest. By\ndefault it is how the agent type gets an assigned policy.",
+                    "type": "string",
+                    "enum": [
+                        "machine",
+                        "served"
+                    ]
+                },
+                "platform": {
+                    "type": "string",
+                    "enum": [
+                        "macos",
+                        "windows",
+                        "linux"
+                    ]
+                },
+                "project_id": {
+                    "description": "ProjectID is the project that the settings are for.",
+                    "type": "integer"
                 }
             }
         },

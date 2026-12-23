@@ -189,6 +189,7 @@ func TestPolicyPackAPI_Permissions(t *testing.T) {
 		{"GET", "/policy-packs/x/versions/1", "read"},
 		{"POST", "/policy-packs/x/versions", "publish"},
 		{"POST", "/policy-packs/x/rollback", "publish"},
+		{"POST", "/policy-packs/x/versions/1/mdm-pack", "publish"},
 		{"GET", "/policy-assignments", "read"},
 		{"PUT", "/policy-assignments", "assign"},
 		{"DELETE", "/policy-assignments/1", "assign"},
@@ -278,6 +279,48 @@ func TestPolicyAssignment_ReportsTheChange(t *testing.T) {
 			require.NotEmpty(t, id)
 		}
 		assert.Equal(t, id, change.ID, name)
+	}
+}
+
+// The audit trail gets the agent types that a request confirmed, if the
+// request succeeds.
+func TestPolicyPackAPI_ReportsTheConfirmation(t *testing.T) {
+	f := setupLifecycleAPI(t)
+	db := f.api.service.DB
+	require.NoError(t, models.EnsureAgentTypes(db))
+	require.NoError(t, models.EnsureSignInClients(db))
+	_, err := services.NewPolicyPackService(db).Create("eng", "Engineering", "")
+	require.NoError(t, err)
+	var change audit.Change
+	var reported bool
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Next()
+		change, reported = audit.ReportedChange(c)
+	})
+	r.POST("/policy-packs/:id/versions", f.api.publishPolicyPackVersion)
+	r.POST("/policy-packs/:id/rollback", f.api.rollbackPolicyPack)
+	r.PUT("/policy-assignments", f.api.assignPolicyPack)
+	r.PUT("/sign-in-clients/:agentType/policies", f.api.assignSignInPolicy)
+	const confirmed = `"confirmed_agent_types":["codex","opencode"]`
+	for _, tc := range []struct {
+		method, path, body string
+		status             int
+	}{
+		{"POST", "/policy-packs/eng/versions", `"policy":{"schema_version":1}`, http.StatusCreated},
+		{"POST", "/policy-packs/eng/versions", `"policy":{"schema_version":2}`, http.StatusBadRequest},
+		{"POST", "/policy-packs/eng/rollback", `"version":"1"`, http.StatusOK},
+		{"POST", "/policy-packs/eng/rollback", `"version":"9"`, http.StatusNotFound},
+		{"PUT", "/policy-assignments", `"agent_type":"codex","pack_id":"eng"`, http.StatusOK},
+		{"PUT", "/sign-in-clients/codex/policies", `"pack_id":"eng","pack_version":"1"`, http.StatusOK},
+	} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, strings.NewReader("{"+tc.body+","+confirmed+"}")))
+		require.Equal(t, tc.status, w.Code, "%s %s: %s", tc.path, tc.body, w.Body.String())
+		require.Equal(t, tc.status < 400, reported, "%s %s", tc.path, tc.body)
+		if reported {
+			assert.Equal(t, []string{"codex", "opencode"}, change.Confirmed, tc.path)
+		}
 	}
 }
 
