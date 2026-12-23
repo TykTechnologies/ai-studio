@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"slices"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/delegation"
@@ -215,8 +216,10 @@ func (s *Service) AppEffectivePermissions(app *models.App, userID uint) (*Effect
 		return nil, err
 	}
 	// The edges of an unlicensed namespace are sent no links (nor any
-	// configuration), so none of them resolves the user.
-	linked := len(links) > 0 && s.EntitlementsService().IsNamespaceLicensed(s.DB, models.CanonicalNamespace(app.Namespace))
+	// configuration), so none of them resolves the user. A disabled user is
+	// refused by all of them.
+	linked := slices.ContainsFunc(links, func(l EdgeTokenUserLink) bool { return !l.Disabled }) &&
+		s.EntitlementsService().IsNamespaceLicensed(s.DB, models.CanonicalNamespace(app.Namespace))
 	return &EffectivePermissions{AppID: app.ID, UserID: userID, Unrestricted: e.Unrestricted, Admin: user.IsAdmin, Linked: linked,
 		Permissions: delegation.Preview(GrantedResources(app), e)}, nil
 }
@@ -233,6 +236,8 @@ type EdgeTokenUserLink struct {
 	// Groups is the last token the user's groups followed; nil when none
 	// has (models.UserTokenGroups).
 	Groups *models.UserTokenGroups
+	// Disabled: the user is disabled. An edge refuses the subject's tokens.
+	Disabled bool
 }
 
 // EdgeTokenUserLinks returns the token identities an edge can resolve, of
@@ -241,14 +246,14 @@ type EdgeTokenUserLink struct {
 // delegation preview's linked flag, so the two cannot differ. A link is
 // eligible when its issuer is enabled, it was made under the issuer's
 // current link key (a rotated issuer URL, subject claim or adapter leaves
-// older links unresolvable), and its user is not deleted, not disabled
-// and not a service account. Edges of a namespace whose license does not
-// cover token bindings receive none.
+// older links unresolvable), and its user is not deleted and not a service
+// account; a disabled user's link is marked, not left out (znqr.427). Edges
+// of a namespace whose license does not cover token bindings receive none.
 func EdgeTokenUserLinks(db *gorm.DB, userIDs ...uint) ([]EdgeTokenUserLink, error) {
 	q := db.Model(&models.UserExternalIdentity{}).
 		Joins("JOIN users ON users.id = user_external_identities.user_id AND users.deleted_at IS NULL").
 		Joins("JOIN token_issuers ON token_issuers.id = user_external_identities.issuer_id").
-		Where("token_issuers.enabled = ? AND users.disabled = ? AND users.account_type <> ?", true, false, models.AccountTypeService)
+		Where("token_issuers.enabled = ? AND users.account_type <> ?", true, models.AccountTypeService)
 	if len(userIDs) > 0 {
 		q = q.Where("user_external_identities.user_id IN ?", userIDs)
 	}
@@ -258,9 +263,10 @@ func EdgeTokenUserLinks(db *gorm.DB, userIDs ...uint) ([]EdgeTokenUserLink, erro
 		Subject          string
 		UserID           uint
 		DefaultProjectID *uint
+		Disabled         bool
 	}
 	if err := q.Select("user_external_identities.issuer_id", "user_external_identities.issuer_key", "user_external_identities.subject",
-		"user_external_identities.user_id", "users.default_project_id").
+		"user_external_identities.user_id", "users.default_project_id", "users.disabled").
 		Scan(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -283,7 +289,7 @@ func EdgeTokenUserLinks(db *gorm.DB, userIDs ...uint) ([]EdgeTokenUserLink, erro
 	for _, r := range rows {
 		if k := keys[r.IssuerID]; k != "" && k == r.IssuerKey {
 			out = append(out, EdgeTokenUserLink{IssuerID: r.IssuerID, IssuerKey: r.IssuerKey, Subject: r.Subject,
-				UserID: r.UserID, DefaultProjectID: r.DefaultProjectID, Groups: groups[r.UserID]})
+				UserID: r.UserID, DefaultProjectID: r.DefaultProjectID, Groups: groups[r.UserID], Disabled: r.Disabled})
 		}
 	}
 	return out, nil

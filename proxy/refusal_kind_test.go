@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 )
@@ -32,6 +33,8 @@ func TestClassifyRefusal_KeysAndTokensAnswerAlike(t *testing.T) {
 		{"check unavailable", fmt.Errorf("%w: app 7", services.ErrCredentialCheckUnavailable), RefusalCheckUnavailable, http.StatusServiceUnavailable, "credential_check_unavailable"},
 		{"inactive App", fmt.Errorf("invalid token: %w", services.ErrAppInactive), RefusalAppInactive, http.StatusForbidden, services.AppInactiveMessage},
 		{"suspended agent", fmt.Errorf("invalid token: %w", authidentity.NewError(authidentity.ErrAgentSuspended, "app 7")), RefusalIdentity, http.StatusForbidden, authidentity.ErrAgentSuspended},
+		{"disabled user", authidentity.NewError(authidentity.ErrSubjectNotProvisioned, "user 42 is disabled"), RefusalIdentity, http.StatusForbidden, authidentity.ErrSubjectNotProvisioned},
+		{"client of a switched-off App", &tokenauth.RefusalError{Reason: tokenauth.ReasonUnknownClient, Err: errors.New("app 7 is switched off")}, RefusalInvalid, http.StatusUnauthorized, "invalid credential"},
 		{"invalid", errors.New("invalid token: app 7"), RefusalInvalid, http.StatusUnauthorized, "invalid credential"},
 		{"no detail", nil, RefusalInvalid, http.StatusUnauthorized, "invalid credential"},
 	} {

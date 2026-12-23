@@ -11,20 +11,20 @@ import (
 )
 
 func TestHash(t *testing.T) {
-	a := Table{{1, "t", "c1"}: 10, {2, "", "c2"}: 20}
+	a := Table{{1, "t", "c1"}: {AppID: 10}, {2, "", "c2"}: {AppID: 20}}
 	b := FromProto([]*pb.TokenBinding{{IssuerId: 2, ClientId: "c2", AppId: 20}, {IssuerId: 1, TenantId: "t", ClientId: "c1", AppId: 10}})
 	assert.Equal(t, a.Hash(), b.Hash(), "order does not matter")
 	assert.Len(t, a.Hash(), 64)
 	assert.NotEqual(t, Table{}.Hash(), a.Hash())
 
 	// Field boundaries are part of the hash.
-	assert.NotEqual(t, Table{{1, "ab", "c"}: 1}.Hash(), Table{{1, "a", "bc"}: 1}.Hash())
-	assert.NotEqual(t, Table{{1, "t", "c"}: 1}.Hash(), Table{{1, "t", "c"}: 2}.Hash(), "the App counts")
+	assert.NotEqual(t, Table{{1, "ab", "c"}: {AppID: 1}}.Hash(), Table{{1, "a", "bc"}: {AppID: 1}}.Hash())
+	assert.NotEqual(t, Table{{1, "t", "c"}: {AppID: 1}}.Hash(), Table{{1, "t", "c"}: {AppID: 2}}.Hash(), "the App counts")
 }
 
 func TestDeltaAndApply(t *testing.T) {
-	old := Table{{1, "t", "keep"}: 1, {1, "t", "move"}: 2, {1, "t", "gone"}: 3}
-	updated := Table{{1, "t", "keep"}: 1, {1, "t", "move"}: 4, {2, "", "new"}: 5}
+	old := Table{{1, "t", "keep"}: {AppID: 1}, {1, "t", "move"}: {AppID: 2}, {1, "t", "gone"}: {AppID: 3}}
+	updated := Table{{1, "t", "keep"}: {AppID: 1}, {1, "t", "move"}: {AppID: 4}, {2, "", "new"}: {AppID: 5}}
 
 	d := Delta(old, old.Hash(), updated)
 	assert.False(t, d.Full)
@@ -49,7 +49,7 @@ func TestDeltaAndApply(t *testing.T) {
 	assert.ErrorIs(t, err, ErrNeedFull)
 
 	// A full table replaces whatever is there.
-	got, err = Apply(Table{{9, "", "x"}: 9}, "whatever", Full(updated))
+	got, err = Apply(Table{{9, "", "x"}: {AppID: 9}}, "whatever", Full(updated))
 	require.NoError(t, err)
 	assert.Equal(t, updated, got)
 	corrupt := Full(updated)
@@ -64,7 +64,7 @@ func TestNilEntries(t *testing.T) {
 	_, err := Apply(Table{}, Table{}.Hash(), nil)
 	assert.Error(t, err)
 
-	table := Table{{1, "t", "c"}: 1}
+	table := Table{{1, "t", "c"}: {AppID: 1}}
 	full := Full(table)
 	full.Bindings = append(full.Bindings, nil)
 	got, err := Apply(nil, "", full)
@@ -124,6 +124,8 @@ func TestUserLinksHash(t *testing.T) {
 		"user":    {IssuerId: 1, IssuerKey: "k", Subject: "alice", UserId: 99, DefaultProjectId: 1},
 		"project": {IssuerId: 1, IssuerKey: "k", Subject: "alice", UserId: 42, DefaultProjectId: 2},
 		"member":  {IssuerId: 1, IssuerKey: "k", Subject: "alice", UserId: 42, DefaultProjectId: 1, HasMemberApp: true},
+		// A user without a project, App or entitlement: nothing else changes.
+		"disabled": {IssuerId: 1, IssuerKey: "k", Subject: "alice", UserId: 42, DefaultProjectId: 1, Disabled: true},
 		"unrestricted": {IssuerId: 1, IssuerKey: "k", Subject: "alice", UserId: 42, DefaultProjectId: 1,
 			Entitlements: &pb.UserEntitlements{Unrestricted: true}},
 		"llms": {IssuerId: 1, IssuerKey: "k", Subject: "alice", UserId: 42, DefaultProjectId: 1,

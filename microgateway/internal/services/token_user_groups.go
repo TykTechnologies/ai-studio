@@ -217,11 +217,14 @@ func (a *TokenAuthenticator) syncUser(ctx context.Context, res *tokenauth.Result
 	// current is the user's link as held now, which the answer or a push may
 	// have changed or taken away.
 	current := func() (UserLink, error) {
-		_, link, ok := a.tokenUser(res)
-		if !ok {
+		user := a.tokenUser(res)
+		if !user.linked {
 			return UserLink{}, authidentity.NewError(authidentity.ErrSubjectNotProvisioned, "no user is linked to the subject on this gateway")
 		}
-		return link, nil
+		if user.link.Disabled { // since the request was checked
+			return UserLink{}, authidentity.NewError(authidentity.ErrSubjectNotProvisioned, userDisabledDetail)
+		}
+		return user.link, nil
 	}
 	unavailable := func(err error) (UserLink, error) {
 		event := log.Debug()

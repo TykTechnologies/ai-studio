@@ -251,12 +251,20 @@ message HeartbeatResponse {
 }
 
 // TokenBinding maps an issuer's client to the App it authenticates as
-// (TAS-51). Only live bindings are sent.
+// (TAS-51). Only approved bindings of an enabled issuer are sent.
 message TokenBinding {
   uint32 issuer_id = 1;
   string tenant_id = 2;
   string client_id = 3;
   uint32 app_id = 4;  // 0 in TokenBindingTable.removed
+  // app_off: the App is not served: it, its credential or its owner is
+  // switched off, or it is a suspended or revoked agent. Its client's
+  // tokens are refused; left out, the client would look unbound, and its
+  // tokens be served as the user's or the actor's own (TAS-84 znqr.428).
+  // Every release with a token binding table has this field and
+  // TokenUserLink.disabled (the table is new in 2.4), so no released edge
+  // reads an entry without knowing the mark.
+  bool app_off = 5;
 }
 
 // TokenBindingTable is the token binding table of an edge's namespace, or a
@@ -269,7 +277,8 @@ message TokenBindingTable {
   repeated TokenBinding removed = 3;    // delta only: keys no longer bound
   string base_hash = 4;                 // delta only
   string hash = 5;
-  // The agent Apps of the namespace that are suspended or revoked, the
+  // The agent Apps of the namespace that are suspended or revoked, or
+  // switched off like TokenBinding.app_off, the
   // whole list on every full table and delta (TAS-124): an edge refuses
   // them with agent_suspended within a push, before the next snapshot
   // brings their status. Not part of hash (agent_status_hash on the
@@ -364,6 +373,10 @@ message TokenUserLink {
   UserEntitlements entitlements = 7;
   // The groups a token last gave the user. Absent: no token has.
   TokenUserGroups groups = 8;
+  // disabled: the user is disabled, so a token with this verified subject
+  // is refused, whichever App or agent carries it (TAS-84 znqr.427). Such a
+  // link has no entitlements, default project or member App.
+  bool disabled = 9;
 }
 
 // TokenUserGroups is the last token a user's groups followed

@@ -169,7 +169,7 @@ func TestFollowGroups(t *testing.T) {
 // narrowed to the entitlements the user has with the token's groups.
 func TestFollowGroups_Delegated(t *testing.T) {
 	f := newGroupsFixture(t)
-	table := tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "agent"}: 5})
+	table := tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "agent"}: {AppID: 5}})
 	table.AgentApps, table.AgentAppsSet = []uint32{5}, true
 	require.NoError(t, f.store.Apply(table))
 	f.hold(t, linkWithGroups(100, groupEng, groupOps))
@@ -390,6 +390,28 @@ func TestFollowGroups_LinksChangeDuringTheCall(t *testing.T) {
 			return nil, status.Error(codes.Unimplemented, "")
 		}
 		assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, f.auth(token)))
+	})
+	disabled := &pb.TokenUserLink{IssuerId: 7, IssuerKey: linkWithGroups(0).IssuerKey, Subject: "alice", UserId: edgeUser, Disabled: true}
+	refusedAsDisabled := func(t *testing.T, f *groupsFixture) {
+		t.Helper()
+		for range 2 {
+			assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, f.auth(token)))
+		}
+		assert.Equal(t, 1, f.hub.asked(), "then refused without a question")
+		_, ok := f.store.EntitlementsOf(edgeUser)
+		assert.False(t, ok, "no entitlements are held for a disabled user")
+	}
+	t.Run("the user is marked disabled", func(t *testing.T) {
+		f := newGroupsFixture(t)
+		f.hold(t, linkWithGroups(100, groupEng))
+		during(f, func() { f.hold(t, disabled) }, linkWithGroups(200, groupOps))
+		refusedAsDisabled(t, f)
+	})
+	t.Run("the answer has the user disabled", func(t *testing.T) {
+		f := newGroupsFixture(t)
+		f.hold(t, linkWithGroups(100, groupEng))
+		f.hub.answer = synced(disabled)
+		refusedAsDisabled(t, f)
 	})
 	t.Run("an entitlement is removed", func(t *testing.T) {
 		f := newGroupsFixture(t)

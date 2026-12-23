@@ -41,6 +41,8 @@ type UserLink struct {
 	// Groups is the last token the user's groups followed (znqr.312); nil
 	// when none has. Shared: never modified.
 	Groups *UserGroups
+	// Disabled: the user is disabled, so the subject's tokens are refused.
+	Disabled bool
 }
 
 // UserGroups is the last token a user's groups followed (TokenUserGroups):
@@ -74,7 +76,8 @@ type userLinks struct {
 	// byUser is the keys in links of each user, so that a change of one user
 	// does not read the others' links.
 	byUser map[uint][]userLinkKey
-	// entitlements is each linked user's entitlements.
+	// entitlements is each linked user's entitlements, none for a disabled
+	// user.
 	entitlements map[uint]*delegation.Entitlements
 	hash         string
 	// groupsHash is the hash of the groups the links carry, "" like hash.
@@ -103,7 +106,7 @@ func loadUserLinks(db *gorm.DB) (userLinks, error) {
 	legacy := false
 	for _, r := range rows {
 		pbs = append(pbs, &pb.TokenUserLink{IssuerId: r.IssuerID, IssuerKey: r.IssuerKey, Subject: r.Subject, UserId: r.UserID, DefaultProjectId: r.DefaultProjectID,
-			HasMemberApp: r.HasMemberApp, Entitlements: decodeEntitlements(r.Entitlements), Groups: decodeUserGroups(r.Groups)})
+			HasMemberApp: r.HasMemberApp, Disabled: r.Disabled, Entitlements: decodeEntitlements(r.Entitlements), Groups: decodeUserGroups(r.Groups)})
 		if !r.EntitlementsSet {
 			legacy = true
 		}
@@ -167,7 +170,10 @@ func newUserLinks(links []*pb.TokenUserLink, legacy bool) userLinks {
 		k := userLinkKey{l.IssuerId, l.Subject}
 		byUser[uint(l.UserId)] = append(byUser[uint(l.UserId)], k)
 		m[k] = UserLink{IssuerKey: l.IssuerKey, UserID: uint(l.UserId), DefaultProjectID: uint(l.DefaultProjectId),
-			HasMemberApp: l.HasMemberApp || legacy, Groups: userGroups(l.Groups)}
+			HasMemberApp: l.HasMemberApp || legacy, Disabled: l.Disabled, Groups: userGroups(l.Groups)}
+		if l.Disabled {
+			continue
+		}
 		if _, ok := ents[uint(l.UserId)]; !ok && !legacy {
 			ents[uint(l.UserId)] = tokenbinding.Entitlements(l.Entitlements)
 		}
@@ -227,7 +233,7 @@ func (u userLinks) rows() []database.TokenUserLink {
 			encoded[l.UserID] = e
 		}
 		rows = append(rows, database.TokenUserLink{IssuerID: k.issuerID, Subject: k.subject, IssuerKey: l.IssuerKey, UserID: uint32(l.UserID), DefaultProjectID: uint32(l.DefaultProjectID),
-			HasMemberApp: l.HasMemberApp, Entitlements: e, EntitlementsSet: !u.legacy, Groups: encodeUserGroups(l.Groups)})
+			HasMemberApp: l.HasMemberApp, Disabled: l.Disabled, Entitlements: e, EntitlementsSet: !u.legacy, Groups: encodeUserGroups(l.Groups)})
 	}
 	return rows
 }
@@ -262,7 +268,7 @@ func (s *TokenBindingStore) ReplaceUser(asked uint64, links []*pb.TokenUserLink)
 	next := newUserLinks(links, false)
 	s.mu.Lock()
 	changed := s.usersListSeq > asked
-	for id := range next.entitlements {
+	for id := range next.byUser {
 		changed = changed || s.userSeq[id] > asked
 	}
 	if changed {
@@ -273,7 +279,7 @@ func (s *TokenBindingStore) ReplaceUser(asked uint64, links []*pb.TokenUserLink)
 	if s.userSeq == nil {
 		s.userSeq = map[uint]uint64{}
 	}
-	for id := range next.entitlements {
+	for id := range next.byUser {
 		s.userSeq[id] = s.usersSeq
 	}
 	s.users.hash, s.users.groupsHash = replacedLinksHash, replacedLinksHash
@@ -285,6 +291,7 @@ func (s *TokenBindingStore) ReplaceUser(asked uint64, links []*pb.TokenUserLink)
 		for _, k := range s.users.byUser[id] {
 			delete(s.users.links, k)
 		}
+		delete(s.users.entitlements, id) // a disabled user has none
 	}
 	for k := range next.links {
 		if old, ok := s.users.links[k]; ok { // another user's until now
