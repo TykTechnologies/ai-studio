@@ -60,7 +60,9 @@ A load balancer that ends the clients' TLS connections can pass their certificat
 ::: danger The load balancer must set or remove the header on every request
 A certificate is public. If the load balancer lets a header through that the client wrote, anybody who has seen a workload's certificate can act as that workload. The Microgateway cannot tell the difference.
 
-Trust only addresses that clients cannot connect from, and don't let clients in before the [forged header test](#test-with-a-forged-header) has passed.
+- **Name only the load balancers in `SPIFFE_X509_TRUSTED_PROXIES`.** Anyone who can connect from a trusted address can claim any certificate they have a copy of.
+- **Remove or overwrite both headers**: the one with the certificate, and with `rfc9440` also the one with `-Chain`.
+- Don't let clients in before the [forged header test](#test-with-a-forged-header) has passed.
 :::
 
 1. Configure the load balancer: see [nginx](#nginx) and [Envoy](#envoy).
@@ -69,11 +71,11 @@ Trust only addresses that clients cannot connect from, and don't let clients in 
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `SPIFFE_X509_HEADER` | none | The header's name. Empty: no header is read. |
+| `SPIFFE_X509_HEADER` | none | The header's name. Empty: no header is read. It cannot be a header that the Microgateway itself uses, such as `Authorization` or any `X-Tyk-` header. |
 | `SPIFFE_X509_HEADER_FORMAT` | `pem` | `pem`: URL-encoded PEM. `rfc9440`: `Client-Cert` as in RFC 9440, with intermediates in the header of the same name plus `-Chain`. |
-| `SPIFFE_X509_TRUSTED_PROXIES` | none | The load balancers' addresses or CIDR ranges, separated by commas. Required. |
+| `SPIFFE_X509_TRUSTED_PROXIES` | none | The load balancers' addresses or CIDR ranges, separated by commas. Required. The widest ranges accepted are `/8` for IPv4 and `/16` for IPv6. |
 
-The header is read only on connections from the trusted addresses, and is removed from every request before it goes any further. `X-Forwarded-For` plays no part. From a trusted address, an empty header means that the client has no certificate, and a malformed or repeated one is refused. With `rfc9440`, the load balancer must also set or remove the `-Chain` header.
+The header is read only on connections from the trusted addresses, and is removed from every request before it goes any further. `X-Forwarded-For` plays no part. From a trusted address, an empty header means that the client has no certificate, and a malformed or repeated one is refused. So is one with more than 10 certificates or 64 KiB, intermediates included.
 
 Don't use `X-Forwarded-Client-Cert`: its format is not supported.
 
