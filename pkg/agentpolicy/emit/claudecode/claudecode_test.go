@@ -467,7 +467,6 @@ func TestPartialValues(t *testing.T) {
 		{"denied prefix of an allowed model", `"models":{"enforcement":"lock","allow":["claude-opus-5-6"],"deny":["claude-opus-5"]}`, "claude-opus-5-6", "models.deny", false},
 		{"shortest denied prefix only", `"models":{"enforcement":"lock","allow":["a-b-c"],"deny":["a-b","a"]}`, `"a"`, "models.deny", false},
 		{"model URL that the login replaces", `"gateway":{"enforcement":"lock","base_urls":{"anthropic":"https://gw/x"}},"credential":{"enforcement":"lock","mode":"gateway_login"}`, "not to this one", "gateway.base_urls.anthropic", true},
-		{"names next to URLs and commands", `"mcp":{"enforcement":"lock","allow":[{"name":"a"},{"url":"https://a"},{"command":["x"]}]}`, "ignores the names", "mcp.allow", false},
 		{"dotted name", `"mcp":{"enforcement":"lock","allow":[{"name":"a.b"},{"url":"https://a"},{"command":["x"]}]}`, "no dot", "mcp.allow", false},
 		{"variable in a URL", `"mcp":{"enforcement":"lock","allow":[],"deny":[{"url":"https://a/${HOME}"}]}`, "expand", "mcp.deny", true},
 		{"required command", `"mcp":{"required":[{"name":"a","command":["x"]}]}`, "https URL", "mcp.required", true},
@@ -503,6 +502,24 @@ func TestPartialValues(t *testing.T) {
 	assert.NotContains(t, r.files[ManagedFile]["env"], "ANTHROPIC_CUSTOM_HEADERS")
 	_, err := compile(t, emit.Machine, gateway+`,"headers":{"project":true}`, func(in *emit.Input) { in.Project = "A\nX-Evil: 1" })
 	assert.ErrorContains(t, err, "header")
+}
+
+// A name in the allowlist holds nobody back, unless the list also has both
+// URLs and commands.
+func TestAllowedNames(t *testing.T) {
+	for more, want := range map[string]struct {
+		code    emit.WarningCode
+		message string
+	}{
+		``:                                       {emit.WarnNotEnforced, "can give any server an allowed name"},
+		`,{"url":"https://a"}`:                   {emit.WarnNotEnforced, "can give any local server an allowed name"},
+		`,{"command":["x"]}`:                     {emit.WarnNotEnforced, "can give any remote server an allowed name"},
+		`,{"url":"https://a"},{"command":["x"]}`: {emit.WarnPartial, "ignores the names"},
+	} {
+		r := mustCompile(t, emit.Machine, `"mcp":{"enforcement":"lock","allow":[{"name":"a"}`+more+`]}`)
+		assert.Equal(t, []emit.WarningCode{want.code}, r.warnings["mcp.allow"], more)
+		assert.Contains(t, r.messages, want.message, more)
+	}
 }
 
 // A locked list or gateway that Claude Code could not enforce is refused.
