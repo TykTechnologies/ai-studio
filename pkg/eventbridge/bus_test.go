@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/simonfxr/pubsub"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -236,6 +237,64 @@ func TestBus_Unsubscribe(t *testing.T) {
 	mu.Lock()
 	assert.Equal(t, 1, callCount)
 	mu.Unlock()
+}
+
+// A bridge unsubscribes when its edge's stream ends, while any request may be
+// publishing. The race detector checks this one.
+func TestBus_UnsubscribeWhilePublishing(t *testing.T) {
+	bus := NewBus()
+	stop := make(chan struct{})
+	var publishers sync.WaitGroup
+	for range 2 {
+		publishers.Add(1)
+		go func() {
+			defer publishers.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+					bus.Publish(Event{ID: "1", Topic: "t"})
+				}
+			}
+		}()
+	}
+	for range 200 {
+		got := make(chan struct{})
+		once := sync.OnceFunc(func() { close(got) })
+		sub, all := bus.Subscribe("t", func(Event) { once() }), bus.SubscribeAll(func(Event) {})
+		<-got
+		bus.Unsubscribe(sub)
+		bus.Unsubscribe(all)
+		assert.False(t, sub.Subscribed())
+		assert.False(t, all.Subscribed())
+	}
+	close(stop)
+	publishers.Wait()
+}
+
+// The newest subscriber is called first. A subscriber may subscribe and
+// unsubscribe, itself too: one that is gone is not called any more, and a new
+// one gets the next event.
+func TestBus_SubscribersChangeDuringAnEvent(t *testing.T) {
+	bus := NewBus()
+	var calls []string
+	note := func(name string) func(Event) { return func(Event) { calls = append(calls, name) } }
+	gone := bus.Subscribe("t", note("gone"))
+	bus.Subscribe("t", note("first"))
+	var self *pubsub.Subscription
+	self = bus.Subscribe("t", func(Event) {
+		calls = append(calls, "self")
+		bus.Unsubscribe(self)
+		bus.Unsubscribe(gone)
+		bus.Unsubscribe(gone)
+		bus.Subscribe("t", note("new"))
+	})
+	bus.Publish(Event{Topic: "t"})
+	assert.Equal(t, []string{"self", "first"}, calls)
+	calls = nil
+	bus.Publish(Event{Topic: "t"})
+	assert.Equal(t, []string{"new", "first"}, calls)
 }
 
 func TestPublishLocal(t *testing.T) {

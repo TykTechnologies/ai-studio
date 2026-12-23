@@ -548,6 +548,7 @@ func agentCallOf(record *models.LLMChatRecord) *interfaces.AgentCall {
 		Autonomy:          string(record.Autonomy),
 		AgentTypeMismatch: string(record.AgentTypeMismatch),
 		SessionBinding:    string(record.SessionBinding),
+		Client:            record.Client,
 	}
 	if c == (interfaces.AgentCall{}) {
 		return nil

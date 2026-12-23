@@ -137,8 +137,11 @@ func TestEdgeTokenUserProvisioningValidatesTheToken(t *testing.T) {
 	ask("valid:00u-carol:cli-x")
 	require.Eventually(t, func() bool { return usersWithEmail(t, db, "00u-carol@example.test") == 1 }, 5*time.Second, 10*time.Millisecond,
 		"a valid token's user is created from the claims the hub verified")
-	_, err := models.FindExternalIdentity(db, issuer.ID, "00u-carol")
-	assert.NoError(t, err, "and linked to its subject")
+	// The link is written after the user.
+	require.Eventually(t, func() bool {
+		_, err := models.FindExternalIdentity(db, issuer.ID, "00u-carol")
+		return err == nil
+	}, 5*time.Second, 10*time.Millisecond, "and linked to its subject")
 
 	_, seen := onBus.Load(tokenauth.UserProvisionTopic)
 	assert.False(t, seen, "the request never reaches the event bus")

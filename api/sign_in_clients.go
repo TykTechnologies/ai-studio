@@ -24,22 +24,22 @@ import (
 // another client is refused. The endpoints at the root still need a
 // client_id.
 
-// signInPrefix is the route prefix of the sign-in clients.
-const signInPrefix = "/x"
-
 // ctxSignInClient is the gin context key of the sign-in client resolved
 // from the path.
 const ctxSignInClient = "sign_in_client"
 
 // signInPath is the path of an endpoint of agentType's sign-in client.
 func signInPath(agentType, p string) string {
-	return signInPrefix + "/" + models.AgentTypeSlug(agentType) + p
+	return models.SignInPathPrefix + "/" + models.AgentTypeSlug(agentType) + p
 }
 
 // resolveSignInClient is the middleware of the /x/:agentType group: it
-// resolves the agent type and its sign-in client (404 when the path names
-// none), needs the Enterprise Edition (the device grant), and fills or checks
-// client_id in the query and the form.
+// resolves the agent type and its sign-in client, needs the Enterprise
+// Edition (the device grant), and fills or checks client_id in the query and
+// the form. 404 means only that the path names no
+// agent type: Claude Code takes a 404 from managed/settings as "no policy"
+// and runs without the one it had, so a removed client is a 403 and a
+// failure here a 500.
 func (a *API) resolveSignInClient() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		agentType, ok := models.AgentTypeFromSlug(c.Param("agentType"))
@@ -56,7 +56,7 @@ func (a *API) resolveSignInClient() gin.HandlerFunc {
 		}
 		client, err := services.NewSignInClientService(a.config.DB).Get(agentType)
 		if errors.Is(err, services.ErrSignInClientNotFound) {
-			c.AbortWithStatusJSON(http.StatusNotFound, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "The sign-in client of this agent type was removed."})
+			c.AbortWithStatusJSON(http.StatusForbidden, OAuthErrorResponse{Error: "unauthorized_client", ErrorDescription: "The sign-in client of this agent type was removed."})
 			return
 		}
 		if err != nil {
@@ -100,14 +100,16 @@ func bindSignInClientID(c *gin.Context, v url.Values, clientID string) bool {
 }
 
 // @Summary Sign-in client authorization server metadata
-// @Description RFC 8414 metadata of a coding agent's sign-in client, served at {gateway URL}/.well-known/oauth-authorization-server where the gateway URL is /x/{agent-type} (Enterprise). The endpoints are under the same path and need no client_id.
+// @Description RFC 8414 metadata of a coding agent's sign-in client, served at {gateway URL}/.well-known/oauth-authorization-server where the gateway URL is /x/{agent-type}, and at the RFC 8414 path /.well-known/oauth-authorization-server/x/{agent-type} (Enterprise). The endpoints are under the same path and need no client_id.
 // @Tags oauth
 // @Produce json
 // @Param agentType path string true "Agent type: claude-code, codex, opencode or generic"
 // @Success 200 {object} OAuthServerMetadata
 // @Failure 402 {object} OAuthErrorResponse
+// @Failure 403 {object} OAuthErrorResponse
 // @Failure 404 {object} OAuthErrorResponse
 // @Router /x/{agentType}/.well-known/oauth-authorization-server [get]
+// @Router /.well-known/oauth-authorization-server/x/{agentType} [get]
 func (a *API) handleSignInMetadata(c *gin.Context) {
 	corsutil.SetCORSHeaders(c.Writer.Header(), c.GetHeader("Origin"), "GET, OPTIONS")
 	if c.Request.Method == http.MethodOptions {
@@ -167,7 +169,7 @@ func clientScope(client *models.OAuthClient, requested string) (string, string) 
 		return oauthscope.Default, ""
 	}
 	if slices.Contains(fields, oauthscope.LLM) {
-		return "", "Scope llm is issued only to the sign-in clients under " + signInPrefix + "/{agent-type}/"
+		return "", "Scope llm is issued only to the sign-in clients under " + models.SignInPathPrefix + "/{agent-type}/"
 	}
 	return strings.Join(fields, " "), ""
 }

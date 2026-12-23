@@ -55,6 +55,11 @@ type AppConf struct {
 	// refresh issues a new one with a fresh TTL (OAUTH_REFRESH_TOKEN_TTL,
 	// default 720h).
 	OAuthRefreshTokenTTL time.Duration `json:"-"`
+	// OAuthSignInMaxLifetime is how long a sign-in from a coding tool can be
+	// renewed, counted from the sign-in itself; then the user signs in again
+	// (OAUTH_SIGN_IN_MAX_LIFETIME, default 720h). It does not apply to other
+	// MCP OAuth clients.
+	OAuthSignInMaxLifetime time.Duration `json:"-"`
 	// AllowInternalUpstreams is LLM_UPSTREAM_BLOCK_INTERNAL=false: outbound
 	// connections to internal addresses (LLM upstreams, guardrail providers,
 	// filter HTTP calls) are allowed. The zero value blocks them; studio.New
@@ -962,6 +967,7 @@ func loadFrom(fromEnv bool, getenv func(string) string) *AppConf {
 	// refuses to start rather than falling back to the default.
 	conf.OAuthAccessTokenTTL = parseSecurityTTL(getenv, &conf.ConfigErrors, "OAUTH_ACCESS_TOKEN_TTL", time.Hour)
 	conf.OAuthRefreshTokenTTL = parseSecurityTTL(getenv, &conf.ConfigErrors, "OAUTH_REFRESH_TOKEN_TTL", 720*time.Hour)
+	conf.OAuthSignInMaxLifetime = parseSecurityTTL(getenv, &conf.ConfigErrors, "OAUTH_SIGN_IN_MAX_LIFETIME", 720*time.Hour)
 
 	// Internal-address blocking for outbound calls (pkg/netguard), on unless
 	// LLM_UPSTREAM_BLOCK_INTERNAL=false. A security setting, so an invalid

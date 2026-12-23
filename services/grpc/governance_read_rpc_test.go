@@ -224,7 +224,7 @@ func TestListObjectMetadataAudit_ResolvesSelfType(t *testing.T) {
 }
 
 func TestListAuditRecords_FollowsEdition(t *testing.T) {
-	server, service, _, ctx := setupExtensionRPCTestDSN(t, "file:"+t.Name()+"?mode=memory&cache=shared", models.ServiceScopeAuditRead)
+	server, service, _, ctx := setupExtensionRPCTestFileDB(t, models.ServiceScopeAuditRead)
 	_, err := server.ListAuditRecords(ctx, &pb.ListAuditRecordsRequest{ResourceType: "llm"})
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
 
@@ -320,7 +320,7 @@ func TestResourceInstanceGroupRPCs(t *testing.T) {
 }
 
 func TestSetAppGovernanceState(t *testing.T) {
-	server, service, _, ctx := setupExtensionRPCTestDSN(t, "file:"+t.Name()+"?mode=memory&cache=shared", models.ServiceScopeAppsLifecycle, models.ServiceScopeAuditRead)
+	server, service, _, ctx := setupExtensionRPCTestFileDB(t, models.ServiceScopeAppsLifecycle, models.ServiceScopeAuditRead)
 	db := service.GetDB()
 	app := &models.App{Name: "Support bot", UserID: 1, IsActive: true, Metadata: map[string]interface{}{"owner_note": "keep"}}
 	require.NoError(t, db.Create(app).Error)

@@ -1,0 +1,13 @@
+{
+  "allowedProviders": [
+    "gateway"
+  ],
+  "env": {
+    "NODE_TLS_REJECT_UNAUTHORIZED": "1"
+  },
+  "forceLoginGatewayUrl": "https://studio.example.com/x/claude-code",
+  "forceLoginMethod": "gateway",
+  "gatewayInternalNetworks": [
+    "11.0.0.0/8"
+  ]
+}

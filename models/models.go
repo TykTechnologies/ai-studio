@@ -185,6 +185,8 @@ func InitModels(db *gorm.DB) error {
 		&TokenIssuer{},
 		&TokenAuthSettings{},
 		&TokenAuthTemplateMapping{},
+		// SPIFFE trust domains (contract R10)
+		&SPIFFETrustDomain{},
 		&AppTokenBinding{},
 		&EndpointTokenAuth{},
 		// Users of verified token subjects (contract R12)

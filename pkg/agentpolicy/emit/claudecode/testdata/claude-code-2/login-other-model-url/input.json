@@ -1,0 +1,13 @@
+{
+  "agent_type": "claude_code",
+  "versions": {
+    "min": "2.1.295",
+    "max": "3.0.0"
+  },
+  "delivery": "machine",
+  "sign_in_url": "https://studio.corp.internal/x/claude-code",
+  "sign_in_addrs": [
+    "10.0.0.8"
+  ],
+  "agent_slug": "claude-code"
+}

@@ -1,1 +1,1 @@
-{ "agent_type": "fake", "project": "alpha" }
+{ "agent_type": "fake", "delivery": "machine", "project": "alpha" }

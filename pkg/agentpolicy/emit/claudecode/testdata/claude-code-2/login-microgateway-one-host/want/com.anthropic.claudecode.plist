@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>allowedProviders</key>
+  <array>
+    <string>gateway</string>
+  </array>
+  <key>env</key>
+  <dict>
+    <key>NODE_TLS_REJECT_UNAUTHORIZED</key>
+    <string>1</string>
+  </dict>
+  <key>forceLoginGatewayUrl</key>
+  <string>https://ai.corp.internal/x/claude-code</string>
+  <key>forceLoginMethod</key>
+  <string>gateway</string>
+</dict>
+</plist>

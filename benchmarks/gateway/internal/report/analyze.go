@@ -36,6 +36,8 @@ type rec struct {
 	// Server-Timing, NaN when absent.
 	gw, gwPre, gwTTFB, upstream float64
 	gwConn                      string
+	// Coding cells only.
+	reqBytes, blocks, newBlocks, answerBlocks int
 }
 
 // Summary is the machine-readable result of a run.
@@ -58,6 +60,7 @@ type Summary struct {
 	Description string            `json:"description,omitempty"`
 	Targets     map[string]string `json:"targets"`
 	Analytics   *run.Analytics    `json:"analytics,omitempty"`
+	Hub         *Hub              `json:"hub,omitempty"`
 }
 
 // Check is one validity check. A failed "fail" check invalidates the run.
@@ -78,6 +81,7 @@ type CellSummary struct {
 	Knee      *Knee        `json:"knee,omitempty"`
 	StoppedBy string       `json:"stopped_by,omitempty"`
 	Resources *Resources   `json:"resources,omitempty"`
+	Sessions  *SessionLoad `json:"sessions,omitempty"`
 	Started   time.Time    `json:"started"`
 	Finished  time.Time    `json:"finished"`
 }
@@ -267,7 +271,11 @@ func Analyze(dir string) (*Summary, error) {
 			}
 		}
 		cs.Resources = resources(samples, cell.Started, cell.Finished)
+		cs.Sessions = sessionLoad(sc, cell, recs, samples)
 		s.Cells = append(s.Cells, cs)
+	}
+	if s.Hub, err = analyzeHub(filepath.Join(dir, "hub.jsonl"), m.Cells); err != nil {
+		return nil, err
 	}
 
 	maxLag := sc.Open.MaxLagMS
@@ -325,6 +333,7 @@ func readResults(path string) (map[string][]rec, error) {
 			arm: r.Arm, seq: r.Seq, intended: r.Intended, ok: r.OK(), status: r.Status, err: r.Err,
 			ttfb: r.TTFB, ttft: r.TTFT, total: r.Total, lag: r.Lag,
 			gw: t("gw"), gwPre: t("gw-pre"), gwTTFB: t("gw-ttfb"), upstream: t("upstream"), gwConn: r.ConnGw,
+			reqBytes: r.ReqBytes, blocks: r.Blocks, newBlocks: r.NewBlocks, answerBlocks: r.AnswerBlocks,
 		})
 	}
 	return out, sc.Err()

@@ -1,6 +1,7 @@
 package services
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
 // Member Apps (DESIGN D5, section 6): the App a user gets on joining a
@@ -197,6 +199,11 @@ func memberAppDescription(spec projects.MemberAppSpec) string {
 // quota: the project is administrator-made). A failure after the insert
 // removes the App again.
 func (s *Service) CreateMemberApp(_ context.Context, spec projects.MemberAppSpec) (*models.App, error) {
+	if spec.Agent == nil {
+		if err := s.refuseWithoutAccount(spec.OwnerID); err != nil {
+			return nil, err
+		}
+	}
 	set, err := s.memberAppSet(spec.Assets)
 	if err != nil {
 		return nil, err
@@ -229,7 +236,57 @@ func (s *Service) CreateMemberApp(_ context.Context, spec projects.MemberAppSpec
 	if err := s.activateAppCredential(app.ID, true); err != nil {
 		return undo(err)
 	}
+	if err := s.refuseMemberKeyWithoutAccount(app); err != nil {
+		return undo(err)
+	}
 	return s.GetAppByID(app.ID)
+}
+
+// refuseMemberKeyWithoutAccount refuses to switch on the key of a member
+// whose account is disabled or deleted. Disabling an account switches its
+// keys off, but a membership that could not be ended then may still be
+// active. An agent's key does not follow its owner's account.
+//
+// It is called before the key is switched on and again afterwards, for an
+// account disabled in between. On Postgres it waits for a transaction that
+// is disabling or deleting the account (both lock its row first): one that
+// starts after this check finds the key and switches it off.
+func (s *Service) refuseMemberKeyWithoutAccount(app *models.App) error {
+	if app.Kind != models.AppKindProjectMember {
+		return nil
+	}
+	return s.refuseWithoutAccount(app.UserID)
+}
+
+// refuseWithoutAccount is refuseMemberKeyWithoutAccount for the member userID.
+func (s *Service) refuseWithoutAccount(userID uint) error {
+	q := s.DB
+	if q.Dialector.Name() == "postgres" {
+		q = q.Clauses(clause.Locking{Strength: "SHARE"})
+	}
+	var users []models.User
+	if err := q.Unscoped().Select("id", "name", "email", "disabled", "deleted_at").
+		Where("id = ?", userID).Limit(1).Find(&users).Error; err != nil {
+		return err
+	}
+	if len(users) == 0 {
+		return fmt.Errorf("%w: the account of user %d no longer exists, so their key stays off: remove them from the project",
+			projects.ErrConflict, userID)
+	}
+	u := users[0]
+	name := u.Name
+	if name == "" {
+		name = u.Email
+	}
+	switch {
+	case u.DeletedAt.Valid:
+		return fmt.Errorf("%w: the account of %s (user %d) is deleted, so their key stays off: remove them from the project",
+			projects.ErrConflict, name, u.ID)
+	case u.Disabled:
+		return fmt.Errorf("%w: the account of %s (user %d) is disabled, so their key stays off: remove them from the project or enable the account",
+			projects.ErrConflict, name, u.ID)
+	}
+	return nil
 }
 
 // SyncMemberApp brings a member App in line with spec (name, owner,
@@ -345,8 +402,15 @@ func (s *Service) SetMemberAppActive(_ context.Context, appID uint, active bool,
 		if agent {
 			app.AgentStatus = models.AgentStatusActive
 		}
+		if err := s.refuseMemberKeyWithoutAccount(app); err != nil {
+			return err
+		}
 		if err := s.resumeAppCredential(app, true); err != nil {
 			return err
+		}
+		if err := s.refuseMemberKeyWithoutAccount(app); err != nil {
+			// Off again, with the reason it had before.
+			return errors.Join(err, s.suspendAppCredential(app, cmp.Or(prevReason, models.CredentialSuspendedMembershipRemoved), true))
 		}
 		if !agent {
 			return nil

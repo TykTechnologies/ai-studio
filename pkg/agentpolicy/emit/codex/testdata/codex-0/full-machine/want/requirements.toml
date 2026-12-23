@@ -1,0 +1,129 @@
+allow_managed_hooks_only = true
+allowed_model_providers = ['tyk']
+default_permissions = 'tyk'
+model_provider = 'tyk'
+
+[allowed_permission_profiles]
+tyk = true
+tyk-read-only = true
+
+[experimental_network]
+enabled = true
+managed_allowed_domains_only = true
+
+[experimental_network.domains]
+'*.example.com' = 'allow'
+'evil.example.com' = 'deny'
+'github.com' = 'allow'
+
+[features]
+hooks = true
+
+[hooks]
+[[hooks.PreToolUse]]
+[[hooks.PreToolUse.hooks]]
+command = 'tyk-ai hook'
+timeout = 10
+type = 'command'
+
+[[hooks.SessionStart]]
+[[hooks.SessionStart.hooks]]
+command = 'tyk-ai hook'
+type = 'command'
+
+[mcp_servers]
+[mcp_servers.files]
+[mcp_servers.files.identity]
+[mcp_servers.files.identity.command]
+executable = '/usr/local/bin/files-mcp'
+
+[[mcp_servers.files.identity.command.args]]
+match = 'exact'
+value = '--root'
+
+[[mcp_servers.files.identity.command.args]]
+match = 'exact'
+value = '/srv'
+
+[mcp_servers.jira]
+[mcp_servers.jira.identity]
+url = 'https://jira.example.com/mcp'
+
+[mcp_servers.wiki]
+[mcp_servers.wiki.identity]
+[mcp_servers.wiki.identity.url]
+expression = '.*'
+match = 'regex'
+
+[model_providers]
+[model_providers.tyk]
+base_url = 'https://gw.example.com/llm/v1'
+name = 'Tyk AI Studio'
+wire_api = 'responses'
+
+[model_providers.tyk.gateway_oauth]
+authorization_url = 'https://studio.example.com/x/codex/oauth/authorize'
+client_id = 'codex'
+device_authorization_url = 'https://studio.example.com/x/codex/oauth/device_authorization'
+scopes = ['llm']
+token_url = 'https://studio.example.com/x/codex/oauth/token'
+
+[model_providers.tyk.http_headers]
+X-Tyk-Agent-Type = 'codex'
+X-Tyk-Project = 'ACME'
+
+[otel]
+log_user_prompt = true
+trace_exporter = 'none'
+
+[otel.exporter]
+[otel.exporter.otlp-http]
+endpoint = 'https://otel.example.com/v1/logs'
+protocol = 'binary'
+
+[otel.metrics_exporter]
+[otel.metrics_exporter.otlp-http]
+endpoint = 'https://otel.example.com/v1/metrics'
+protocol = 'binary'
+
+[permissions]
+[permissions.filesystem]
+deny_read = ['~/.ssh']
+
+[permissions.tyk]
+extends = ':workspace'
+
+[permissions.tyk.filesystem]
+[permissions.tyk.filesystem.':workspace_roots']
+'**/.env' = 'deny'
+
+[permissions.tyk.network]
+enabled = true
+
+[permissions.tyk-read-only]
+extends = ':read-only'
+
+[permissions.tyk-read-only.filesystem]
+[permissions.tyk-read-only.filesystem.':workspace_roots']
+'**/.env' = 'deny'
+
+[rules]
+[[rules.prefix_rules]]
+decision = 'forbidden'
+justification = "Set by your organization's policy."
+
+[[rules.prefix_rules.pattern]]
+token = 'rm'
+
+[[rules.prefix_rules.pattern]]
+token = '-rf'
+
+[[rules.prefix_rules]]
+decision = 'prompt'
+justification = "Set by your organization's policy."
+
+[[rules.prefix_rules.pattern]]
+token = 'git'
+
+[[rules.prefix_rules.pattern]]
+token = 'push'
