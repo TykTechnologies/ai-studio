@@ -131,6 +131,15 @@ type ServerConfig struct {
 	// accept a workload's X.509-SVID on endpoints with token authentication on
 	// (Enterprise, TAS-84 znqr.65). Clients without one are served as before.
 	SPIFFEX509Enabled bool `env:"SPIFFE_X509_ENABLED" envDefault:"false"`
+	// SPIFFEX509Header names the request header in which a load balancer that
+	// ends the clients' mTLS connections passes the client certificate
+	// (Enterprise, TAS-84 znqr.65); empty: none is read. It works with or
+	// without the gateway's own TLS listener, and is read only from the peers
+	// in SPIFFEX509TrustedProxies (addresses and CIDR ranges), which must set
+	// or remove it on every request.
+	SPIFFEX509Header         string   `env:"SPIFFE_X509_HEADER"`
+	SPIFFEX509HeaderFormat   string   `env:"SPIFFE_X509_HEADER_FORMAT" envDefault:"pem"` // pem (URL-encoded) or rfc9440
+	SPIFFEX509TrustedProxies []string `env:"SPIFFE_X509_TRUSTED_PROXIES" envSeparator:","`
 
 	ReadTimeout     time.Duration `env:"READ_TIMEOUT" envDefault:"300s"`
 	WriteTimeout    time.Duration `env:"WRITE_TIMEOUT" envDefault:"300s"`
@@ -562,6 +571,9 @@ func (c *Config) Validate() error {
 		if !c.Server.TLSEnabled {
 			return fmt.Errorf("SPIFFE_X509_ENABLED=true needs TLS_ENABLED=true: the client certificate comes with the TLS handshake")
 		}
+	}
+	if err := c.validateSPIFFEX509Header(); err != nil {
+		return err
 	}
 
 	// Validate cache configuration

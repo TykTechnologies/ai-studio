@@ -36,6 +36,13 @@ type certificateValidator struct {
 	ca *x509.CertPool
 }
 
+func (v certificateValidator) Validate(ctx context.Context, credential string, issuerIDs []uint) (*tokenauth.Result, error) {
+	if tokenauth.BearerToken(credential) == "" {
+		return nil, &tokenauth.RefusalError{Reason: tokenauth.ReasonMalformedToken}
+	}
+	return v.workloadValidator.Validate(ctx, credential, issuerIDs)
+}
+
 func (v certificateValidator) ValidateCertificate(_ context.Context, chain []*x509.Certificate) (*tokenauth.Result, error) {
 	if _, err := chain[0].Verify(x509.VerifyOptions{Roots: v.ca, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}}); err != nil {
 		return nil, &tokenauth.RefusalError{Reason: tokenauth.ReasonExpired, SPIFFE: true, Err: err}
@@ -143,7 +150,9 @@ func TestEdge_ClientCertificates(t *testing.T) {
 	})
 	t.Run("without a certificate", func(t *testing.T) {
 		plain := newMTLSClient(t, nil, false)
-		status, body := plain.post(t, url(call, "keys"), trafficTestToken)
+		status, _ := plain.post(t, url(call, "open"), "")
+		assert.Equal(t, http.StatusUnauthorized, status, "no credential at all")
+		status, body := plain.post(t, url(call, "keys"), trafficTestToken) // an App key
 		assert.Equal(t, http.StatusOK, status, body)
 		status, body = plain.post(t, url(call, "open"), "svid")
 		assert.Equal(t, http.StatusOK, status, "a JWT-SVID: %s", body)

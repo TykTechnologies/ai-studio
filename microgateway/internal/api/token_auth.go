@@ -49,14 +49,18 @@ func newTokenAuthHook(a tokenAuthenticator) func(*http.Request, proxy.AuthTarget
 		}
 		token := tokenauth.LooksLikeJWT(authorization)
 		chain := services.ClientCertificate(r.Context())
-		if setting.AllowAppKeys && !token && (chain == nil || proxy.PresentsKey(r)) {
+		unreadable := services.UnreadableClientCertificate(r.Context())
+		none := chain == nil && unreadable == nil
+		if setting.AllowAppKeys && !token && (none || proxy.PresentsKey(r)) {
 			return proxy.TokenAuthResult{Outcome: proxy.TokenAuthAppKeys}
 		}
 		var auth *services.TokenAuthentication
-		if chain != nil && (!token || len(setting.IssuerIDs) == 0) {
-			auth, err = a.AuthenticateCertificate(r.Context(), chain, setting)
+		if !none && (!token || len(setting.IssuerIDs) == 0) {
+			if err = unreadable; err == nil {
+				auth, err = a.AuthenticateCertificate(r.Context(), chain, setting)
+			}
 		}
-		if err == nil && (token || chain == nil) {
+		if err == nil && (token || none) {
 			auth, err = a.AuthenticateRequest(r.Context(), authorization, setting, strings.TrimSpace(r.Header.Get(projects.HeaderProject)))
 		}
 		if errors.Is(err, services.ErrTokenAuthUnavailable) {
