@@ -178,6 +178,8 @@ See [App guardrail capability](./guardrails.md#app-guardrail-capability) for the
    - **Request**: Details of the inbound request.
    - **Response**: The response returned by the upstream LLM or tool.
 
+- **Agent and session**: Under the timestamp, the [agent type](./coding-agents.md), its version and source, and the session, when they are known. You can filter by them. The log export ignores these filters.
+
 - **Pagination**:
    - Allows administrators to navigate through logs in batches.
 

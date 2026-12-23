@@ -1,0 +1,123 @@
+# Coding Agents
+
+Which coding agent made a call, and the session it belongs to, in both editions and with agent tracing off. **Jira:** TAS-99. **User docs:** `docs/site/docs/coding-agents.md`.
+
+**Everything a client says about itself is information.** Detection, sessions and version flags never grant or refuse anything, and no decision (budget, limit, access) reads a session row.
+
+## Parts
+
+| Part | Where |
+|---|---|
+| Detection and session headers | `pkg/agentident` (header-only; runs on every authenticated gateway request) |
+| Precedence of the sources | `pkg/authidentity/sources.go` (`ApplySources`), called from `proxy/auth_identity.go` |
+| Columns on chat records | `models/agent_call.go` (`AgentCall`), next to `AnalyticsIdentity` |
+| Sessions | `models/work_unit.go`, `work_unit_store.go`; written by `analytics/sessions.go` |
+| Session figures | `models/session_usage.go`, `api/coding_session_handlers.go` |
+| Agent type catalog | `models/agent_type.go`, `agent_type_sighting.go`, `services/agent_type_service.go`, `analytics/agent_types.go`, `api/agent_type_handlers.go` |
+| Custom types on edges | `grpc/snapshot_agent_types.go`, `microgateway/internal/services/custom_agent_types.go` |
+| Span attributes | `pkg/agentident/agentspan`, `pkg/authidentity/identityspan` |
+| Metrics | `metrics/agentident.go` |
+| UI | `ui/admin-frontend/src/admin/pages/CodingSessions.js`, `CodingSessionDetail.js`, `AgentTypes.js`, `components/coding-agents/` |
+
+## Terms
+
+- **AgentType:** a class of agent software, such as `claude_code`. An entry of the catalog (`agent_types`). Records, sign-in bindings and policy assignments hold its ID as a plain string.
+- **Session:** the calls with one session ID, within one App and one resolved user.
+- **WorkUnit:** a typed, nestable piece of work (`work_units`). Sessions are the only type written today. `turn` is defined; a turn is `turn_id` on the chat record.
+
+## Agent type precedence
+
+1. `registry`: the agent App's own type (verified)
+2. `token`: the sign-in token's binding (verified)
+3. `declared`: `X-Tyk-Agent-Type`
+4. `detected`: the harness's own headers
+
+- A verified type without a version takes the detected version, if both have the same ID. A declared type has no version, also when it names the detected agent.
+- A declared type that differs from a verified one sets `AgentTypeConflict`.
+- **Session ID:** the harness's own, else `X-Tyk-Session-Id`. The work unit's `binding_source` is `inferred` or `asserted` accordingly.
+- A header that is sent twice or malformed is ignored.
+
+## Detection
+
+| Type | Recognised by | Session headers read from | Verified with |
+|---|---|---|---|
+| `claude_code` | `User-Agent: claude-cli/` | 2.1.0 | 2.1.304, 2.1.355 |
+| `codex` | Codex's product names in `User-Agent` or `Originator` | 0.160.0 | 0.160.1, 0.179.0 |
+| `opencode` | `User-Agent: opencode/` | 1.18.0 | 1.18.23, 1.19.6, 2.6.6 |
+| `goose` | the format of `Agent-Session-Id` | any (sends no version) | 1.64.0 |
+
+The recordings are in `testdata/agent_tracing/harness`. An older version is recognised, but its session headers are not read. Agent tracing uses the same functions, so the two never disagree on a header's value.
+
+## Coverage
+
+| | Claude Code | Codex | OpenCode | Goose |
+|---|---|---|---|---|
+| `session_id` | yes | yes | yes | yes, a counter per installation and day |
+| `turn_id` | hint headers | yes; a sub-agent has the root turn | no | no |
+| `request_class` | `subagent`; all four with hint headers | `main`, `subagent`, `compaction` | `subagent` | no |
+| Sub-agents | same session, `subagent_id` | same session, `subagent_id` | own session with `parent_session_id` | own session, no parent |
+| `autonomy` | `interactive`, `autonomous` | `autonomous` (`codex exec`) | unknown | unknown |
+
+- **Goose sub-agents:** their spend is not in the session that started them.
+- **Claude Code's hint headers** (`CLAUDE_CODE_GATEWAY_HINT_HEADERS=1`) are off by default for a custom base URL. A class we don't define, such as `workflow`, is left empty.
+- **`supervised`** is defined, but no harness reports it.
+- **Cursor, Warp, Amp and Windsurf** cannot be governed per session: they are not detected, and no session header of theirs is read.
+- **Custom types** have no session of their own, only `X-Tyk-Session-Id`.
+
+## Chat records
+
+`turn_id`, `parent_session_id`, `request_class`, `autonomy`, `reasoning_tokens`, `managed_policy_checksum`, `agent_version_flag` and `agent_type_mismatch`, all nullable. Edges send them in the analytics pulse; the hub checks every value against the known ones.
+
+- `reasoning_tokens` is NULL when the vendor doesn't report it, as on Bedrock Converse.
+- `agent_type_mismatch` and the projects' `expected_agent_types` are part of the schema only. Nothing sets or checks them yet.
+
+## Sessions
+
+- **Key:** App, resolved user (0 for none), session ID. A caller can't join the session of another App or another resolved user. Callers of one App with no resolved user who send the same ID share one: show it as an unknown user's.
+- **Start and end** are the first and last call seen. Nothing says a session is over.
+- **Writing:** the analytics handler queues sessions in memory and writes them every second, apart from the chat records, so a slow session table never delays usage. A normal stop writes the rest for up to 4 s. A crash loses at most about a second of updates. Sessions that can't be stored count in `aistudio_agent_sessions_not_recorded_total`.
+- **Figures** are computed from the chat records when read, per currency. A session includes the sessions it started, which are listed as well, so the list must not be added up. Guardrail judge calls are left out.
+
+### API
+
+| Route | Permission |
+|---|---|
+| `GET /analytics/coding-sessions` | `analytics` read; the `session_id` filter also needs `proxy-logs` read |
+| `GET /analytics/coding-sessions/{id}`, `/{id}/calls` | `analytics` read |
+
+`session_id` and a call's `request_id` are only in the answer with `proxy-logs` read. No route returns content.
+
+`proxy-logs-for-app` and `proxy-logs-for-llm` filter by `agent_type_id`, `agent_type_source` and `session_id`. The log export does not.
+
+## Agent type catalog
+
+- **Status:** `builtin` (seeded at start, existing rows are never changed), `custom`, `discovered`. Writing to a discovered type makes it custom.
+- **ID:** `^[a-z0-9]([a-z0-9_]{0,62}[a-z0-9])?$`. A name from traffic is lowercased, and every other character becomes `_`. The records keep the ID as it was sent.
+- **Limits:** 100 custom types, 200 discovered, 100 blocked versions per type. A discovered type not seen for 30 days is removed, or makes room when the list is full; one with a policy pack assigned stays.
+- **`detection.user_agent_pattern`** is a product name, or its first three or more characters and `*`. It is no regular expression, because it is matched on every request. It travels in the edge snapshot, only for types that have one. Studio's embedded gateway doesn't use it.
+- **Version rules** (`min_version`, `blocked_versions`) set `agent_version_flag` to `below_min` or `blocked` on the hub when the record is stored. The rules are read once a minute. A call without a version is never flagged.
+- **Sightings** come from chat records and are written every 10 s with statements that end after one second, so `request_count` is approximate. `last_seen_version` is the latest call's.
+
+| Route | Permission |
+|---|---|
+| `GET /agent-types`, `/agent-types/{id}` | `agent-types` read |
+| `POST /agent-types`, `PUT /agent-types/{id}` | `agent-types` write |
+| `DELETE /agent-types/{id}` | `agent-types` delete; 409 for a built-in type or while a policy pack is assigned |
+
+## Spans
+
+`agentspan` puts `tyk.turn.id`, `tyk.session.parent_external_id`, `tyk.subagent.id`, `tyk.request.class` and `tyk.session.autonomy` on the live hop span. Unknown values are left out. They are for spans only: IDs never become metric labels.
+
+Three known differences to the agent trace, kept on purpose:
+
+1. **OpenCode v2 sub-agent:** the live `gen_ai.conversation.id` is its own session, the trace's is the root session, so that a run is one trace.
+2. **`X-Tyk-Session-Id` from a coding agent:** the live span has the agent's own ID, the trace the header's.
+3. **Codex sub-agent:** the live `tyk.turn.id` and the chat record have the root turn, the trace its own.
+
+## Metrics
+
+`aistudio_agent_tokens_total` has the labels `agent_type`, `request_class`, `vendor` and `type`. A type that isn't built in is `other`, because clients can make up names. There is no App or model label: with at most 120 series per vendor, 16 vendors fit in the SDK's 2,000 series. Existing metrics got no agent labels, because these would use up series that Apps and models need. Guardrail judge calls are not counted.
+
+## Schema versions
+
+80 the `agent_types` and `work_units` tables and the chat record columns, 83 `last_seen_version` and `request_count`. Both are additive; the minimum reader stays 77.

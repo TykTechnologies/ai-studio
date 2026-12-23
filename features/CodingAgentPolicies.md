@@ -4,6 +4,8 @@ One neutral policy document for coding agents, compiled into each agent's own se
 
 > **In review**, not on main yet: the emitters, the emitter framework (#1740) and the served settings.
 
+How agents are recognised, and the agent type catalog: [CodingAgents.md](CodingAgents.md).
+
 ## Parts
 
 | Part | Where |
