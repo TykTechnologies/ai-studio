@@ -31692,6 +31692,93 @@ paths:
       summary: Get a version of a policy pack
       tags:
       - policy-packs
+  /policy-packs/{id}/versions/{version}/mdm-pack:
+    get:
+      description: 'A zip archive with what puts the version in force on the machines
+        of one platform: a configuration profile for macOS, registry and Group Policy
+        files for Windows, or root-owned files with an install script for Linux. Every
+        file carries the pack''s id, version and checksum, or has them next to it.
+        If the agent type does not enforce all that the policy locks, the answer is
+        a 409 that says what, until confirmed_agent_types names the agent type. Enterprise
+        Edition (402).'
+      parameters:
+      - description: Pack ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Version
+        in: path
+        name: version
+        required: true
+        type: string
+      - description: Agent type, such as claude_code
+        in: query
+        name: agent_type
+        required: true
+        type: string
+      - description: Platform
+        enum:
+        - macos
+        - windows
+        - linux
+        in: query
+        name: platform
+        required: true
+        type: string
+      - description: machine for settings that are complete on the machine, served
+          for what the machine needs where Studio serves the rest; by default how
+          the agent type gets an assigned policy
+        enum:
+        - machine
+        - served
+        in: query
+        name: delivery
+        type: string
+      - description: Project that the settings are for
+        in: query
+        name: project_id
+        type: integer
+      - collectionFormat: multi
+        description: Agent types for which it is accepted that they do not enforce
+          all that the policy locks
+        in: query
+        items:
+          type: string
+        name: confirmed_agent_types
+        type: array
+      produces:
+      - application/zip
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: file
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.PolicyConfirmationResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Download a version of a policy pack for managed machines
+      tags:
+      - policy-packs
   /policy-packs/validate:
     post:
       consumes:

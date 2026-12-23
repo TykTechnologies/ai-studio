@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/audit"
+	"github.com/TykTechnologies/midsommar/v2/services/mdmpack"
 	"github.com/gin-gonic/gin"
 )
 
@@ -356,20 +358,28 @@ func (a *API) policyProjectVisible(c *gin.Context, id *uint) bool {
 
 // previewPolicy is PolicyPackService.Preview with this Studio's URLs.
 func (a *API) previewPolicy(id string, in services.PolicyPreviewInput) (*services.PolicyPreview, error) {
+	var err error
+	if in.StudioURL, in.SignInURL, err = a.policyURLs(); err != nil {
+		return nil, err
+	}
+	return a.policyPacks().Preview(id, in)
+}
+
+// policyURLs returns this Studio's base URL and the ones that agent types
+// sign in at.
+func (a *API) policyURLs() (studioURL string, signInURL func(agentType string) string, err error) {
 	base := config.Get("").AuthServerURL
 	studio, err := a.publicURL(base, "")
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
-	in.StudioURL = studio.String()
-	in.SignInURL = func(agentType string) string {
+	return studio.String(), func(agentType string) string {
 		u, err := a.publicURL(base, signInPath(agentType, ""))
 		if err != nil { // the same base URL as above
 			return ""
 		}
 		return u.String()
-	}
-	return a.policyPacks().Preview(id, in)
+	}, nil
 }
 
 // policyInForceResponse is v, which was just put in force, with what becomes
@@ -429,6 +439,67 @@ func (a *API) getPolicyPackVersion(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": policyPackVersionResponse(*v, true)})
+}
+
+// @Summary Download a version of a policy pack for managed machines
+// @Description A zip archive with what puts the version in force on the machines of one platform: a configuration profile for macOS, registry and Group Policy files for Windows, or root-owned files with an install script for Linux. Every file carries the pack's id, version and checksum, or has them next to it. If the agent type does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type. Enterprise Edition (402).
+// @Tags policy-packs
+// @Produce application/zip
+// @Param id path string true "Pack ID"
+// @Param version path string true "Version"
+// @Param agent_type query string true "Agent type, such as claude_code"
+// @Param platform query string true "Platform" Enums(macos, windows, linux)
+// @Param delivery query string false "machine for settings that are complete on the machine, served for what the machine needs where Studio serves the rest; by default how the agent type gets an assigned policy" Enums(machine, served)
+// @Param project_id query int false "Project that the settings are for"
+// @Param confirmed_agent_types query []string false "Agent types for which it is accepted that they do not enforce all that the policy locks" collectionFormat(multi)
+// @Success 200 {file} file
+// @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} PolicyConfirmationResponse
+// @Failure 500 {object} ErrorResponse
+// @Router /policy-packs/{id}/versions/{version}/mdm-pack [get]
+// @Security BearerAuth
+func (a *API) getPolicyMDMPack(c *gin.Context) {
+	if !mdmpack.IsEnterpriseAvailable() {
+		c.JSON(http.StatusPaymentRequired, authz.EnterpriseRequired(mdmpack.ErrEnterpriseFeature.Error()))
+		return
+	}
+	in := services.PolicyMDMPackInput{
+		Version: c.Param("version"), AgentType: c.Query("agent_type"),
+		Platform: mdmpack.Platform(c.Query("platform")), Delivery: emit.Delivery(c.Query("delivery")),
+		Confirmed: c.QueryArray("confirmed_agent_types"),
+	}
+	if c.Query("project_id") != "" {
+		id, ok := parseUintQuery(c, "project_id")
+		if !ok {
+			return
+		}
+		in.ProjectID = &id
+	}
+	if !a.policyProjectVisible(c, in.ProjectID) {
+		return
+	}
+	var err error
+	if in.StudioURL, in.SignInURL, err = a.policyURLs(); err != nil {
+		respondPolicyPackError(c, err)
+		return
+	}
+	conf := config.Get("")
+	packs := mdmpack.NewService(mdmpack.Signing{CertPath: conf.MDMSigningCertPath, KeyPath: conf.MDMSigningKeyPath})
+	pack, err := a.policyPacks().MDMPack(packs, c.Param("id"), in)
+	if errors.Is(err, mdmpack.ErrSigning) {
+		slog.Error("a policy pack's configuration profile could not be signed", "error", err)
+		jsonError(c, http.StatusInternalServerError, "Internal Server Error", mdmpack.ErrSigning.Error())
+		return
+	}
+	if err != nil {
+		respondPolicyPackError(c, err)
+		return
+	}
+	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", pack.Name))
+	c.Header("Cache-Control", "no-store")
+	c.Data(http.StatusOK, "application/zip", pack.Content)
 }
 
 // @Summary Publish a version of a policy pack
