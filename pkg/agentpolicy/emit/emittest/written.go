@@ -73,6 +73,10 @@ var gateways = map[string]string{
 	"alone": ``,
 	"with a gateway": `"gateway":{"base_urls":{"anthropic":"https://gw.example.com/a","openai_responses":"https://gw.example.com/v1"}},` +
 		`"credential":{"mode":"helper"}`,
+	// Each format alone: an agent may not use it.
+	"with an anthropic gateway":        `"gateway":{"base_urls":{"anthropic":"https://gw.example.com/a"}}`,
+	"with an openai gateway":           `"gateway":{"base_urls":{"openai":"https://gw.example.com/o"}}`,
+	"with an openai_responses gateway": `"gateway":{"base_urls":{"openai_responses":"https://gw.example.com/v1"}}`,
 }
 
 // Exceptions are what Written accepts of an emitter.

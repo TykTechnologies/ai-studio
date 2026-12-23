@@ -384,6 +384,9 @@ func (c *compiler) headers(def settings) error {
 
 // models lists the policy's models, each at one provider. Without a list,
 // OpenCode asks the gateway for it.
+//
+// used is never empty: Compile refuses a gateway without a base URL, and
+// providers has every wire format of the policy.
 func (c *compiler) models(used []provider) {
 	const allowField, defaultField = "models.allow", "models.default"
 	m := c.policy.Models

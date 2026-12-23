@@ -156,6 +156,21 @@ func TestSignInURL(t *testing.T) {
 
 // A lock on the gateway blocks other providers. It never passes for a lock
 // on the gateway's address or credential.
+// models needs a provider for every wire format that a policy can have.
+func TestProviders(t *testing.T) {
+	var formats, want []string
+	for _, p := range providers {
+		formats = append(formats, string(p.field()))
+	}
+	for _, f := range emit.Fields() {
+		if strings.HasPrefix(string(f), "gateway.base_urls.") {
+			want = append(want, string(f))
+		}
+	}
+	require.NotEmpty(t, want)
+	assert.ElementsMatch(t, want, formats)
+}
+
 func TestGatewayIsNotLockable(t *testing.T) {
 	const field = "gateway.base_urls.openai_responses"
 	const section = `"credential":{"enforcement":"lock","mode":"helper"},"headers":{"enforcement":"lock","project":true},"models":{"allow":["m"]}`
@@ -174,7 +189,7 @@ func TestGatewayIsNotLockable(t *testing.T) {
 	}
 }
 
-func TestProviders(t *testing.T) {
+func TestEveryFormatHasAProvider(t *testing.T) {
 	const all = `"gateway":{"enforcement":"lock","base_urls":{"anthropic":"https://gw/a/","openai":"https://gw/o/v1","openai_responses":"https://gw/r/v1/"}}`
 	r := mustCompile(t, emit.Machine, all+`,"credential":{"mode":"helper"},"models":{"allow":["claude-x","gpt-x"],"default":"claude-x"}`)
 	assert.Equal(t, object{"baseURL": "https://gw/a/v1"}, r.provider("tyk-anthropic")["settings"])
