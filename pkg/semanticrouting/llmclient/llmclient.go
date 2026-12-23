@@ -78,11 +78,12 @@ func New(lookup LLMLookup, opts ...Option) *Clients {
 // Deps is these clients as the engine's dependencies.
 func (c *Clients) Deps() sr.Deps { return sr.Deps{Embedder: c, Completer: c} }
 
-// Close closes the clients made so far, each when the last call using it has
-// ended. A later call makes a new one.
+// Close closes the cached clients, each when the last call using it has ended,
+// and ends the caching. A later call, such as a router's warm-up that is still
+// running, works, but its client is closed when the call ends.
 func (c *Clients) Close() {
-	c.embedders.clear()
-	c.drivers.clear()
+	c.embedders.close()
+	c.drivers.close()
 }
 
 // maxCachedClients bounds each of the two caches.
@@ -95,6 +96,7 @@ const maxCachedClients = 64
 type clientCache[T any] struct {
 	mu      sync.Mutex
 	entries map[string]cachedClient[T]
+	closed  bool // clients are no longer kept
 }
 
 type cachedClient[T any] struct {
@@ -120,6 +122,12 @@ func (cc *clientCache[T]) acquire(source, config string, build func() (T, error)
 
 	cc.mu.Lock()
 	defer cc.mu.Unlock()
+	shared := switches.NewSharedClient(built)
+	client, release, _ := shared.Acquire()
+	if cc.closed {
+		shared.Retire() // closed by release
+		return client, release, nil
+	}
 	old, replaces := cc.entries[source]
 	switch {
 	case replaces:
@@ -130,9 +138,7 @@ func (cc *clientCache[T]) acquire(source, config string, build func() (T, error)
 	if cc.entries == nil {
 		cc.entries = map[string]cachedClient[T]{}
 	}
-	shared := switches.NewSharedClient(built)
 	cc.entries[source] = cachedClient[T]{config: config, client: shared}
-	client, release, _ := shared.Acquire()
 	return client, release, nil
 }
 
@@ -145,9 +151,10 @@ func (cc *clientCache[T]) lookup(source, config string) (client T, release func(
 	return client, nil, false
 }
 
-func (cc *clientCache[T]) clear() {
+func (cc *clientCache[T]) close() {
 	cc.mu.Lock()
 	defer cc.mu.Unlock()
+	cc.closed = true
 	cc.clearLocked()
 }
 

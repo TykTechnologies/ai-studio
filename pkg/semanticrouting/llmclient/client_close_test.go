@@ -49,9 +49,12 @@ func TestClients_ClosesReplacedClients(t *testing.T) {
 	c.Close()
 	assert.Equal(t, v.Built(), v.Closed())
 	assert.Zero(t, v.Misused())
-	ask(1, "k") // still usable
-	c.Close()
-	assert.Equal(t, v.Built(), v.Closed())
+	built := v.Built()
+	ask(1, "k")
+	embed(1, "k")
+	assert.Equal(t, built+2, v.Built(), "a late call still works")
+	assert.Equal(t, v.Built(), v.Closed(), "and leaves no client behind")
+	assert.Zero(t, v.Misused())
 }
 
 // Calls in flight finish on the client they started with while the LLM is
