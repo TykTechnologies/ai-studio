@@ -632,7 +632,7 @@ func (p *Proxy) Reload() error {
 // Handler returns the HTTP handler for the proxy, allowing it to be used
 // with existing HTTP servers instead of starting its own server
 func (p *Proxy) Handler() http.Handler {
-	return withRequestID(fixDoubleSlash(p.limitRequestBody(p.createHandler())))
+	return withRequestID(fixDoubleSlash(p.limitRequestBody(p.signInIngress(p.createHandler()))))
 }
 
 func (p *Proxy) loadResources() error {

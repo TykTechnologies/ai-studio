@@ -2324,6 +2324,9 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 	if snapshot.TokenAuthSettings, err = snapshotTokenAuthSettings(s.db); err != nil {
 		return nil, fmt.Errorf("failed to read token auth settings: %w", err)
 	}
+	if snapshot.SpiffeTrustDomains, err = snapshotSPIFFETrustDomains(s.db); err != nil {
+		return nil, fmt.Errorf("failed to read SPIFFE trust domains: %w", err)
+	}
 	snapshot.ProjectSettings = s.snapshotProjectSettings()
 
 	// Get Filters for namespace

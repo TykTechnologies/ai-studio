@@ -1,6 +1,7 @@
 package run
 
 import (
+	"context"
 	"math"
 	"math/rand/v2"
 	"testing"
@@ -61,5 +62,31 @@ func TestStopCatchesRealOverhead(t *testing.T) {
 	}
 	if reason == "" {
 		t.Fatal("no stop reason")
+	}
+}
+
+// Edges are known by the arm's target; its name is free.
+func TestEdgeArms(t *testing.T) {
+	got := edgeArms(&scenario.Scenario{Cells: []scenario.Cell{
+		{Name: "c", Arms: []scenario.Arm{{Name: "l1", Target: FirstEdge}, {Name: "b", Target: SecondEdge}, {Name: "direct", Target: "mock"}}},
+		{Name: "d", Arms: []scenario.Arm{{Name: "gateway", Target: "gateway-minimal"}}}, // another app's rows
+	}})
+	if len(got) != 2 || !got[[2]string{"c", "l1"}] || !got[[2]string{"c", "b"}] {
+		t.Fatalf("%v", got)
+	}
+}
+
+func TestDrainIsZeroWithoutRows(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // one look is enough
+	for after, arrived := range map[int]bool{7: false, 8: true} {
+		a := &Analytics{Before: 7, Expected: 3}
+		waitForAnalytics(ctx, Options{Log: t.Logf, AnalyticsCount: func(context.Context) (int, error) {
+			time.Sleep(time.Millisecond)
+			return after, nil
+		}}, a)
+		if a.After != after || (a.DrainS > 0) != arrived {
+			t.Errorf("%d rows after 7: %+v", after, a)
+		}
 	}
 }

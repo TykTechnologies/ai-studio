@@ -12,7 +12,7 @@ import (
 
 // The emitters only take a sign-in URL that is one of the routes here.
 func TestSignInURLIsTheRoute(t *testing.T) {
-	assert.Equal(t, signInPrefix, emit.SignInPath)
+	assert.Equal(t, models.SignInPathPrefix, emit.SignInPath)
 	for _, agentType := range models.SignInAgentTypes {
 		want := "https://studio.example.com" + signInPath(agentType, "")
 		u, err := emit.SignInURL(emit.Input{AgentType: agentType, AgentSlug: models.AgentTypeSlug(agentType), SignInURL: want})

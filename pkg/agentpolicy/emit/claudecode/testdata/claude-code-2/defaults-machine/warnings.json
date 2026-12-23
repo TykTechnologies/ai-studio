@@ -16,6 +16,11 @@
   },
   {
     "code": "always_locked",
+    "field": "gateway.base_urls.anthropic",
+    "message": "The policy lets the user change this, but the gateway login fixes it."
+  },
+  {
+    "code": "always_locked",
     "field": "headers.agent_type",
     "message": "The policy lets the user change this, but the agent only takes it as locked."
   },
