@@ -13405,7 +13405,8 @@ paths:
         name: span_id
         required: true
         type: string
-      - description: App the span belongs to (ids are unique per App)
+      - description: App the span belongs to (ids are unique per App); 0 for a call
+          refused before it had one
         in: query
         name: app_id
         required: true
@@ -13491,7 +13492,8 @@ paths:
         name: trace_id
         required: true
         type: string
-      - description: App the trace belongs to (ids are unique per App)
+      - description: App the trace belongs to (ids are unique per App); 0 for a call
+          refused before it had one
         in: query
         name: app_id
         required: true

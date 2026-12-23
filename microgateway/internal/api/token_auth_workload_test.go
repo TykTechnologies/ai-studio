@@ -19,6 +19,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
@@ -93,4 +94,28 @@ func TestPluginEndpoint_WorkloadIdentity(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, rr.Code, rr.Body.String())
 	assert.JSONEq(t, `{"error":"invalid_token"}`, rr.Body.String())
 	assert.Nil(t, pm.got, "the plugin is not called")
+
+	// A suspended agent's is on the agent trace, with its App and SPIFFE ID
+	// (znqr.320).
+	sync(&pb.ConfigurationSnapshot{
+		Apps: []*pb.AppConfig{{Id: 7401, Name: "bot", IsActive: true, CreatedAt: created, UpdatedAt: created}},
+		AgentApps: []*pb.AgentAppConfig{{AppId: 7401, Status: models.AgentStatusSuspended,
+			Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingSPIFFE, Value: bot}}}},
+	})
+	sink := &endpointSink{}
+	agenttrace.SetSink(sink)
+	agenttrace.SetEnabled(true)
+	t.Cleanup(func() { agenttrace.SetSink(nil); agenttrace.SetEnabled(false) })
+	rr, pm = serve(open)
+	assert.Equal(t, http.StatusForbidden, rr.Code, rr.Body.String())
+	assert.JSONEq(t, `{"error":"agent_suspended"}`, rr.Body.String())
+	assert.Nil(t, pm.got, "the plugin is not called")
+	require.Len(t, sink.events, 1)
+	ev := sink.events[0]
+	require.Len(t, ev.GatewayEvents, 1)
+	assert.Equal(t, authidentity.ErrAgentSuspended, ev.GatewayEvents[0].Name)
+	assert.EqualValues(t, 7401, ev.Identity.AppID)
+	require.NotNil(t, ev.Identity.Context)
+	require.NotNil(t, ev.Identity.Context.Actor)
+	assert.Equal(t, bot, ev.Identity.Context.Actor.ID)
 }

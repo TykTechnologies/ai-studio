@@ -40,7 +40,7 @@ func (a *TokenAuthenticator) authenticateWorkload(res *tokenauth.Result) (*Token
 		return nil, refuseWorkload(tokenauth.ReasonUnboundSPIFFEID, "no Agent is bound to the SPIFFE ID")
 	}
 	if !agent.Usable() {
-		return nil, agentSuspended(agent.AppID)
+		return nil, refusedToken(res, agent.AppID, agentSuspended(agent.AppID))
 	}
 	held, err := a.hasApp(uint32(agent.AppID))
 	if err != nil {

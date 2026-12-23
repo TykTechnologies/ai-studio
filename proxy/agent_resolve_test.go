@@ -102,7 +102,7 @@ func TestResolveAgentHook_ConflictAndName(t *testing.T) {
 	for _, kv := range ended[len(ended)-1].Attributes() {
 		attrs[kv.Key] = kv.Value
 	}
-	assert.True(t, attrs[spanAttrAgentTypeConflict].AsBool())
+	assert.True(t, attrs[identityspan.AttrAgentTypeConflict].AsBool())
 
 	live := map[attribute.Key]string{}
 	for _, kv := range liveSpanAttributes(r, &models.LLM{Vendor: models.OPENAI, DefaultModel: "gpt-4o"}) {
