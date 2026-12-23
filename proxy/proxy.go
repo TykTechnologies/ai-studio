@@ -2625,8 +2625,9 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 					// Fail open on error - continue streaming
 				} else if blocked {
 					recordPolicyBlock(r.Context(), "response_filter", "filter")
-					// Blocked mid-stream: the event that tripped it is never
-					// sent; the stream ends with the vendor's error event.
+					// Blocked mid-stream: nothing of this read is sent, neither
+					// the event that tripped it nor a clean one before it; the
+					// stream ends with the vendor's error event.
 					logger.Log.Warn().Ctx(r.Context()).
 						Msgf("Streaming response blocked by filter at chunk %d: %s", chunkIndex, blockMsg)
 					markStreamBlocked(w, r, blockMsg)
