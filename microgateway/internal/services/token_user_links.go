@@ -248,11 +248,18 @@ func (u *userLinks) dropLink(k userLinkKey) {
 // all the same, as that only takes access away.
 func (u *userLinks) keep(held *userLinks, readAt time.Time) {
 	u.answered = held.answered
+	// First: below, a subject that has moved takes its former user's link.
+	off := map[uint]bool{}
+	for _, l := range u.links {
+		if l.Disabled {
+			off[l.UserID] = true
+		}
+	}
 	for id, at := range held.answered {
 		if readAt.After(at) {
 			continue
 		}
-		disabled := len(u.byUser[id]) > 0 && u.links[u.byUser[id][0]].Disabled // every link of a user, or none
+		disabled := off[id]
 		u.drop(id)
 		for _, k := range held.byUser[id] {
 			l := held.links[k]

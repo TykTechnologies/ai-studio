@@ -355,9 +355,9 @@ func (a *TokenAuthenticator) syncUser(ctx context.Context, res *tokenauth.Result
 			a.userSyncs.answered()
 		}
 		// Read again, as a push may have changed the link since: it serves
-		// the token only as the answer has it, or when it is up to date.
+		// the token only as the answer has it.
 		link, err = current()
-		if err != nil || link.UserID == answer.UserID && link.Groups.equal(answer.Groups) || upToDate(link) {
+		if err != nil || link.UserID == answer.UserID && link.Groups.equal(answer.Groups) {
 			return link, err
 		}
 	}

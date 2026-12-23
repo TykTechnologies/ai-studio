@@ -400,6 +400,21 @@ func TestTokenBindingStore_OlderListDisables(t *testing.T) {
 	})
 }
 
+// Bob is disabled in an older list that has him by a subject only, which has
+// moved to alice since: he is disabled by the one he has now.
+func TestTokenBindingStore_OlderListDisablesWithAMovedSubject(t *testing.T) {
+	link := func(subject string, user uint32) *pb.TokenUserLink { return tokenUserLink(subject, user, 0) }
+	for range 30 { // the users are read in any order
+		held := newUserLinks([]*pb.TokenUserLink{link("s", 42), link("b", 43)}, false)
+		held.answered = map[uint]time.Time{42: hubClock(5), 43: hubClock(5)}
+		list := newUserLinks([]*pb.TokenUserLink{disabledUser(link("s", 43))}, false)
+		list.keep(&held, hubClock(4))
+		require.True(t, list.links[userLinkKey{7, "b"}].Disabled, "the list has the user as disabled")
+		require.False(t, list.links[userLinkKey{7, "s"}].Disabled, "the subject is another user's now")
+		require.NotContains(t, list.entitlements, uint(43))
+	}
+}
+
 // A subject has moved from bob to alice, as the answer about her says. An
 // older list has it as bob's: it stays hers, and bob, who has no other, has
 // no link. A newer list takes it away.
@@ -512,6 +527,34 @@ func TestFollowGroups_ListDuringTheQuestion(t *testing.T) {
 		require.NoError(t, f.auth(token))
 		assert.Equal(t, []uint{groupOps}, f.llms(t), "the answer counts all the same")
 		assert.Equal(t, 1, f.hub.asked())
+	})
+}
+
+// The hub's clock is set back after an answer, so its lists look older. A
+// disabled user is refused at once all the same. One who is deleted, whom a
+// list only leaves out, is served until a list is newer than the answer.
+func TestFollowGroups_ClockSetBackAfterTheAnswer(t *testing.T) {
+	const token = "alice|cli|200|ops"
+	start := func(t *testing.T) *groupsFixture {
+		f := newGroupsFixture(t)
+		listAt(t, f.store, 1, linkWithGroups(100, groupEng))
+		f.hub.answer = answerAt(5, linkWithGroups(200, groupOps))
+		require.NoError(t, f.auth(token))
+		return f
+	}
+	t.Run("disabled", func(t *testing.T) {
+		f := start(t)
+		listAt(t, f.store, 3, disabledUser(linkWithGroups(0)))
+		assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, f.auth(token)))
+		assert.Equal(t, 1, f.hub.asked(), "without a question")
+	})
+	t.Run("deleted", func(t *testing.T) {
+		f := start(t)
+		listAt(t, f.store, 3)
+		assert.NoError(t, f.auth(token))
+		assert.Equal(t, replacedLinksHash, f.store.UserLinksHash(), "each heartbeat asks for the list")
+		listAt(t, f.store, 6)
+		assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, f.auth(token)))
 	})
 }
 
@@ -1029,6 +1072,9 @@ func TestTokenBindingStore_ReplaceUserLateAnswer(t *testing.T) {
 		require.NoError(t, store.ReplaceUser(store.UserLinksSeq(), []*pb.TokenUserLink{link("b", 43, 0)}, time.Now()))
 		assert.ErrorIs(t, store.ReplaceUser(asked, late, time.Now()), errUserLinksChanged)
 		assert.Zero(t, holder(store, "s"))
+		// Nor one that its user has lost, which nobody has now.
+		assert.ErrorIs(t, store.ReplaceUser(asked, []*pb.TokenUserLink{link("c", 43, 0)}, time.Now()), errUserLinksChanged)
+		assert.Zero(t, holder(store, "c"))
 		checkUserLinkIndex(t, store)
 
 		restarted, err := NewTokenBindingStore(db)
