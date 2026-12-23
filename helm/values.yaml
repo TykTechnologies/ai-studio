@@ -1,7 +1,7 @@
 midsommar:
   image:
     repository: tykio/tyk-ai-studio
-    tag: v2.3.1
+    tag: v2.3.2
     pullPolicy: IfNotPresent
 
   # Deployment strategy. Empty (the default) means Recreate for one replica
@@ -225,7 +225,7 @@ microgateway:
   enabled: true
   image:
     repository: tykio/tyk-microgateway    # Enterprise: tykio/tyk-microgateway-ent
-    tag: v2.3.1
+    tag: v2.3.2
   service:
     type: ClusterIP
     port: 8080

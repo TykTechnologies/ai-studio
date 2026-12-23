@@ -363,6 +363,72 @@ definitions:
       data:
         $ref: '#/definitions/api.AppResponse'
     type: object
+  api.AgentTypeCreateInput:
+    properties:
+      blocked_versions:
+        items:
+          type: string
+        type: array
+      detection:
+        allOf:
+        - $ref: '#/definitions/models.AgentTypeDetection'
+        description: |-
+          Detection holds user_agent_pattern: the product name at the start of
+          the User-Agent, or its beginning followed by "*". Only hub-managed
+          Microgateways use it.
+      id:
+        type: string
+      min_version:
+        description: |-
+          MinVersion and BlockedVersions flag requests of other versions; they
+          block nothing.
+        type: string
+      name:
+        type: string
+    type: object
+  api.AgentTypeInput:
+    properties:
+      blocked_versions:
+        items:
+          type: string
+        type: array
+      detection:
+        allOf:
+        - $ref: '#/definitions/models.AgentTypeDetection'
+        description: |-
+          Detection holds user_agent_pattern: the product name at the start of
+          the User-Agent, or its beginning followed by "*". Only hub-managed
+          Microgateways use it.
+      min_version:
+        description: |-
+          MinVersion and BlockedVersions flag requests of other versions; they
+          block nothing.
+        type: string
+      name:
+        type: string
+    type: object
+  api.AgentTypeListMeta:
+    properties:
+      discovered:
+        type: integer
+      discovered_full:
+        description: |-
+          DiscoveredFull is set when the list is at its limit; a new type is only
+          added if an old unused one can make room. Delete discovered types, or
+          make them custom ones, to make room.
+        type: boolean
+      discovered_limit:
+        type: integer
+    type: object
+  api.AgentTypeListResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/models.CatalogAgentType'
+        type: array
+      meta:
+        $ref: '#/definitions/api.AgentTypeListMeta'
+    type: object
   api.AppActivityResponse:
     properties:
       data:
@@ -2286,8 +2352,6 @@ definitions:
             type: string
           last_sync_ack:
             type: string
-          license_state:
-            type: string
           loaded_checksum:
             type: string
           loaded_version:
@@ -2296,6 +2360,7 @@ definitions:
             additionalProperties: true
             type: object
           namespace:
+            description: Always "default" in CE
             type: string
           owner_label:
             description: |-
@@ -4264,6 +4329,12 @@ definitions:
     type: object
   api.PortalAgent:
     properties:
+      access:
+        allOf:
+        - $ref: '#/definitions/services.AgentAccess'
+        description: |-
+          Access is what the agent can reach through the gateways (detail
+          only; nil when it could not be read).
       agent_status:
         type: string
       agent_type:
@@ -4314,6 +4385,13 @@ definitions:
           user's agent, only when it is one of the caller's projects.
         type: integer
       project_name:
+        type: string
+      suspend_in:
+        description: |-
+          SuspendIn says where the agent is suspended (detail only): studio, or
+          idp when all it reaches is MCP servers whose access an identity
+          provider alone governs, so that suspending it in AI Studio would stop
+          nothing. It is studio when that cannot be told.
         type: string
       usage:
         allOf:
@@ -8305,6 +8383,30 @@ definitions:
       updated_at:
         type: string
     type: object
+  models.AgentTypeDetection:
+    properties:
+      user_agent_pattern:
+        type: string
+    type: object
+  models.AgentTypeKind:
+    enum:
+    - coding_agent
+    type: string
+    x-enum-varnames:
+    - AgentTypeKindCodingAgent
+  models.AgentTypeStatus:
+    enum:
+    - builtin
+    - custom
+    - discovered
+    type: string
+    x-enum-comments:
+      AgentTypeStatusBuiltin: seeded by Studio
+      AgentTypeStatusCustom: created by an admin
+    x-enum-varnames:
+    - AgentTypeStatusBuiltin
+    - AgentTypeStatusCustom
+    - AgentTypeStatusDiscovered
   models.AppBudgetUsageResponse:
     properties:
       current_usage:
@@ -8500,6 +8602,50 @@ definitions:
       user_id:
         description: ID of the user who owns the app
         type: integer
+    type: object
+  models.CatalogAgentType:
+    properties:
+      blocked_versions:
+        items:
+          type: string
+        type: array
+      created_at:
+        type: string
+      detection:
+        $ref: '#/definitions/models.AgentTypeDetection'
+      first_seen_at:
+        description: FirstSeenAt and LastSeenAt are nil until the type is seen in
+          traffic.
+        type: string
+      id:
+        type: string
+      kind:
+        $ref: '#/definitions/models.AgentTypeKind'
+      last_seen_at:
+        type: string
+      last_seen_version:
+        description: |-
+          LastSeenVersion is the version the latest call gave, not the highest
+          one seen; "" when no call gave a readable one. Clients report it
+          themselves.
+        type: string
+      min_version:
+        description: |-
+          MinVersion is the lowest version in good standing ("" for any), and
+          BlockedVersions the exact versions that are not.
+        type: string
+      name:
+        type: string
+      request_count:
+        description: |-
+          RequestCount is about how many model calls were seen. It is written
+          every few seconds and not at shutdown, so it is approximate; usage
+          reports read the chat records.
+        type: integer
+      status:
+        $ref: '#/definitions/models.AgentTypeStatus'
+      updated_at:
+        type: string
     type: object
   models.Dataset:
     properties:
@@ -11016,6 +11162,83 @@ definitions:
     x-enum-varnames:
     - TargetLLM
     - TargetModelRouter
+  services.AgentAccess:
+    properties:
+      datasources:
+        items:
+          $ref: '#/definitions/services.AgentDatasource'
+        type: array
+      mcp_servers:
+        items:
+          $ref: '#/definitions/services.AgentMCPServer'
+        type: array
+      models:
+        items:
+          $ref: '#/definitions/services.AgentModelRoute'
+        type: array
+      tools:
+        items:
+          $ref: '#/definitions/services.AgentTool'
+        type: array
+    type: object
+  services.AgentDatasource:
+    properties:
+      id:
+        type: integer
+      name:
+        type: string
+    type: object
+  services.AgentMCPServer:
+    properties:
+      governance:
+        $ref: '#/definitions/models.MCPGovernance'
+      id:
+        type: integer
+      name:
+        type: string
+      slug:
+        type: string
+    type: object
+  services.AgentModelRoute:
+    properties:
+      any_model:
+        description: AnyModel is true for an LLM without a list of allowed models.
+        type: boolean
+      id:
+        type: integer
+      kind:
+        description: llm, model_router or semantic_router
+        type: string
+      models:
+        description: |-
+          Models are the model names the route lists: an LLM's allowed models
+          (patterns included) and its default if they allow it, or what a router
+          advertises.
+        items:
+          type: string
+        type: array
+      name:
+        type: string
+      slug:
+        type: string
+    type: object
+  services.AgentTool:
+    properties:
+      id:
+        type: integer
+      mcp_access_enabled:
+        type: boolean
+      name:
+        type: string
+      operations:
+        items:
+          type: string
+        type: array
+      rest_access_enabled:
+        type: boolean
+      slug:
+        type: string
+    type: object
   services.CatalogueGroup:
     properties:
       id:
@@ -12740,6 +12963,40 @@ paths:
       summary: OAuth Authorization Server Metadata
       tags:
       - oauth
+  /.well-known/oauth-authorization-server/x/{agentType}:
+    get:
+      description: RFC 8414 metadata of a coding agent's sign-in client, served at
+        {gateway URL}/.well-known/oauth-authorization-server where the gateway URL
+        is /x/{agent-type}, and at the RFC 8414 path /.well-known/oauth-authorization-server/x/{agent-type}
+        (Enterprise). The endpoints are under the same path and need no client_id.
+      parameters:
+      - description: 'Agent type: claude-code, codex, opencode or generic'
+        in: path
+        name: agentType
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.OAuthServerMetadata'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+      summary: Sign-in client authorization server metadata
+      tags:
+      - oauth
   /agent-tracing/config:
     get:
       description: The effective content and retention settings (from AGENT_TRACING_*
@@ -13148,7 +13405,8 @@ paths:
         name: span_id
         required: true
         type: string
-      - description: App the span belongs to (ids are unique per App)
+      - description: App the span belongs to (ids are unique per App); 0 for a call
+          refused before it had one
         in: query
         name: app_id
         required: true
@@ -13234,7 +13492,8 @@ paths:
         name: trace_id
         required: true
         type: string
-      - description: App the trace belongs to (ids are unique per App)
+      - description: App the trace belongs to (ids are unique per App); 0 for a call
+          refused before it had one
         in: query
         name: app_id
         required: true
@@ -13308,6 +13567,165 @@ paths:
       summary: Export an agent trace (turn)
       tags:
       - agent-tracing
+  /agent-types:
+    get:
+      description: 'The catalog of coding agents: built-in, custom, and discovered
+        in traffic. request_count is approximate; usage reports have the exact numbers.
+        last_seen_version is the version the latest call gave, not the highest one,
+        as the client reports it. meta.discovered_full says that the list of discovered
+        types is at its limit; a new type is only added if an old unused one can make
+        room.'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.AgentTypeListResponse'
+      security:
+      - BearerAuth: []
+      summary: List agent types
+      tags:
+      - agent-types
+    post:
+      consumes:
+      - application/json
+      description: The id of a discovered type makes that a custom one. detection.user_agent_pattern
+        is the product name at the start of the User-Agent, or its beginning followed
+        by "*"; it is used on hub-managed Microgateways only, not by the gateway embedded
+        in AI Studio. Without a pattern, a type is known only from clients that declare
+        it and from verified agents. A client that declares its type with "-" or "."
+        (X-Tyk-Agent-Type) belongs to the id with "_" instead; usage records keep
+        the id as it was sent. min_version and blocked_versions flag requests and
+        block nothing. At most 100 custom types.
+      parameters:
+      - description: Agent type
+        in: body
+        name: input
+        required: true
+        schema:
+          $ref: '#/definitions/api.AgentTypeCreateInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/models.CatalogAgentType'
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create a custom agent type
+      tags:
+      - agent-types
+  /agent-types/{id}:
+    delete:
+      description: A custom or discovered one. If it is still used, it comes back
+        as a discovered type. Refused for a built-in type and while a policy pack
+        is assigned to it. Usage records keep the id.
+      parameters:
+      - description: Agent type ID
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete an agent type
+      tags:
+      - agent-types
+    get:
+      description: request_count is approximate. last_seen_version is the version
+        the latest call gave, not the highest one, as the client reports it.
+      parameters:
+      - description: Agent type ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/models.CatalogAgentType'
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get an agent type
+      tags:
+      - agent-types
+    put:
+      consumes:
+      - application/json
+      description: A field left out keeps its value. A built-in type has only min_version
+        and blocked_versions to change; a discovered type becomes a custom one. detection.user_agent_pattern
+        is used on hub-managed Microgateways only. min_version and blocked_versions
+        flag requests and block nothing.
+      parameters:
+      - description: Agent type ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Changes
+        in: body
+        name: input
+        required: true
+        schema:
+          $ref: '#/definitions/api.AgentTypeInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/models.CatalogAgentType'
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Update an agent type
+      tags:
+      - agent-types
   /analytics/app-activity:
     get:
       description: 'The Agents list''s per-row figures (TAS-118) in one call: each
@@ -15489,6 +15907,8 @@ paths:
         whether the user is entitled to it through their groups'' catalogues, and
         whether it is effective (both). The gateway enforces the same rule: a request
         for a resource that is not effective is refused with 403 subject_not_entitled.
+        When the agent uses a token whose client is bound to another App, the request
+        is also held to that App''s grants, which can only reduce what is listed here.
         A router both hold reaches its LLMs, and an LLM both may use reaches its failover
         rungs. In the Community Edition there is no group filtering, and an admin
         is entitled to everything (admin); either way the user is unrestricted and
@@ -18180,6 +18600,48 @@ paths:
       summary: Get a chat history record
       tags:
       - chat-history
+  /chat-history-records/messages/{session_id}:
+    get:
+      consumes:
+      - application/json
+      description: Get paginated messages for a given session ID, ordered from oldest
+        to newest
+      parameters:
+      - description: Session ID
+        in: path
+        name: session_id
+        required: true
+        type: string
+      - description: Page number (default 1)
+        in: query
+        name: page
+        type: integer
+      - description: Page size (default 10)
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.CMessageListResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      summary: Get messages for a session
+      tags:
+      - common
   /cluster/status:
     get:
       description: Live Studio replicas, the edges each holds, the leader, the cluster
@@ -18345,8 +18807,11 @@ paths:
   /common/agent-identities/{id}:
     get:
       description: 'An agent the caller can see (as GET /common/agent-identities lists
-        them) with its identity bindings: identifiers only, never a secret. Any other
-        App answers 404.'
+        them) with its identity bindings (identifiers only, never a secret) and what
+        it can reach: the models, tools, datasources and MCP servers the gateways
+        serve to its App, each MCP server with who governs access to it. suspend_in
+        is idp when an identity provider alone governs everything it reaches, so suspending
+        it in AI Studio would stop nothing. Any other App answers 404.'
       parameters:
       - description: Agent App ID
         in: path
@@ -19405,6 +19870,42 @@ paths:
       summary: Get datasources in a data catalogue
       tags:
       - common
+  /common/history:
+    get:
+      consumes:
+      - application/json
+      description: List the signed-in user's chat history records
+      parameters:
+      - description: Page number
+        in: query
+        name: page
+        type: integer
+      - description: Page size
+        in: query
+        name: page_size
+        type: integer
+      - description: Retrieve all records
+        in: query
+        name: all
+        type: boolean
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ChatHistoryRecordListResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      summary: List my chat history records
+      tags:
+      - chat-history
   /common/mcp/connections:
     get:
       produces:
@@ -20016,7 +20517,7 @@ paths:
     get:
       consumes:
       - application/json
-      description: Get paginated messages for a given session ID, ordered from oldest
+      description: Get the last X messages for a given session ID, ordered from oldest
         to newest
       parameters:
       - description: Session ID
@@ -20024,13 +20525,9 @@ paths:
         name: session_id
         required: true
         type: string
-      - description: Page number (default 1)
+      - description: Number of messages to retrieve (default 10)
         in: query
-        name: page
-        type: integer
-      - description: Page size (default 10)
-        in: query
-        name: page_size
+        name: limit
         type: integer
       produces:
       - application/json
@@ -20038,7 +20535,9 @@ paths:
         "200":
           description: OK
           schema:
-            $ref: '#/definitions/api.CMessageListResponse'
+            items:
+              $ref: '#/definitions/api.CMessageResponse'
+            type: array
         "400":
           description: Bad Request
           schema:
@@ -20051,7 +20550,7 @@ paths:
           description: Internal Server Error
           schema:
             $ref: '#/definitions/api.ErrorResponse'
-      summary: Get messages for a session
+      summary: Get last messages for a session
       tags:
       - common
   /common/spend-anomalies:
@@ -22551,8 +23050,8 @@ paths:
     get:
       consumes:
       - application/json
-      description: Get a list of registered edge instances with optional namespace
-        filtering
+      description: 'Get a list of registered edge instances with optional namespace
+        filtering. Community Edition ignores namespace: all its edges are in "default".'
       parameters:
       - description: Filter by namespace
         in: query
@@ -22592,7 +23091,8 @@ paths:
     delete:
       consumes:
       - application/json
-      description: Remove an edge instance registration
+      description: Remove an edge instance registration. Community Edition answers
+        200 with a status and a message instead of 204.
       parameters:
       - description: Edge ID
         in: path
@@ -22602,6 +23102,11 @@ paths:
       produces:
       - application/json
       responses:
+        "200":
+          description: Community Edition
+          schema:
+            additionalProperties: true
+            type: object
         "204":
           description: No Content
         "404":
@@ -22705,10 +23210,11 @@ paths:
       consumes:
       - application/json
       description: 'Push the current configuration to every edge gateway in every
-        namespace, as one operation. The response carries the operation under data.attributes
-        and, for clients written against v2.2, data.message, data.operations (one
-        entry per namespace, all with the same operation_id) and data.operations_count.
-        409 when there is no edge to push to (up to v2.2: 202 with no operations).'
+        namespace, as one operation. In Enterprise the response carries the operation
+        under data.attributes and, for clients written against v2.2, data.message,
+        data.operations (one entry per namespace, all with the same operation_id)
+        and data.operations_count; Community Edition answers with data.attributes
+        only. 409 when there is no edge to push to (up to v2.2: 202 with no operations).'
       parameters:
       - description: 'Optional push precondition (Enterprise Workspaces): refuse the
           push while changes from outside this Workspace are pending'
@@ -22745,15 +23251,16 @@ paths:
     get:
       consumes:
       - application/json
-      description: Get list of active reload operations
+      description: List the last day's reload operations (pushes) with their status
+        and per-edge outcome counts, under data
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            items: {}
-            type: array
+            additionalProperties: true
+            type: object
       security:
       - BearerAuth: []
       summary: Get edge reload operations
@@ -28192,17 +28699,21 @@ paths:
     get:
       consumes:
       - application/json
-      description: List all namespaces (Enterprise Edition only)
+      description: Get a list of available namespaces with statistics (Enterprise;
+        402 in Community Edition)
       produces:
       - application/json
       responses:
         "200":
           description: OK
           schema:
-            additionalProperties: true
-            type: object
+            $ref: '#/definitions/api.NamespaceListResponse'
         "402":
-          description: Payment Required
+          description: Community Edition
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
           schema:
             $ref: '#/definitions/api.ErrorResponse'
       security:
@@ -28214,9 +28725,10 @@ paths:
     get:
       consumes:
       - application/json
-      description: Get all edges in a namespace (Enterprise Edition only)
+      description: Get all edge instances in a specific namespace (Enterprise; 402
+        in Community Edition)
       parameters:
-      - description: Namespace name
+      - description: Namespace name (use 'global' for global namespace)
         in: path
         name: namespace
         required: true
@@ -28227,44 +28739,76 @@ paths:
         "200":
           description: OK
           schema:
-            additionalProperties: true
-            type: object
+            $ref: '#/definitions/api.EdgeListResponse'
         "402":
-          description: Payment Required
+          description: Community Edition
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
           schema:
             $ref: '#/definitions/api.ErrorResponse'
       security:
       - BearerAuth: []
-      summary: Get namespace edges
+      summary: Get edges in namespace
       tags:
       - namespaces
   /namespaces/{namespace}/reload:
     post:
       consumes:
       - application/json
-      description: Trigger reload for all edges in a namespace (Enterprise Edition
-        only)
+      description: 'Push the current configuration to every edge in a namespace (connected,
+        registered, or offline for less than 5 minutes; offline edges are waited for
+        until the push''s deadline). Returns the push operation (ID "push-..."); follow
+        it with GET /api/v1/reload-operations/{operation_id}/status. 409 when the
+        namespace has no edge to push to (up to v2.2: 404). Enterprise; 402 in Community
+        Edition.'
       parameters:
-      - description: Namespace name
+      - description: Namespace name (use 'global' for global namespace)
         in: path
         name: namespace
         required: true
         type: string
+      - description: 'Optional push precondition (Enterprise Workspaces): refuse the
+          push while changes from outside this Workspace are pending'
+        in: body
+        name: body
+        schema:
+          $ref: '#/definitions/api.PushPreconditionInput'
       produces:
       - application/json
       responses:
-        "200":
-          description: OK
+        "202":
+          description: Accepted
           schema:
-            additionalProperties: true
-            type: object
+            $ref: '#/definitions/api.ReloadResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
         "402":
-          description: Payment Required
+          description: Community Edition
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: push_stained (only_workspace_id), or no edges to push to
+          schema:
+            $ref: '#/definitions/api.PushStainedBody'
+        "422":
+          description: only_workspace_id names no Workspace
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: Service Unavailable
           schema:
             $ref: '#/definitions/api.ErrorResponse'
       security:
       - BearerAuth: []
-      summary: Reload namespace
+      summary: Trigger namespace reload
       tags:
       - namespaces
   /oauth/authorize:
@@ -31660,7 +32204,10 @@ paths:
     get:
       consumes:
       - application/json
-      description: Get status of a specific reload operation
+      description: 'Get the status of a push ("reload") operation, per edge (Enterprise;
+        402 in Community Edition). status is in_progress until every edge has answered
+        or the deadline passed, then one of succeeded, succeeded_with_warnings, partially_failed,
+        failed or expired (up to v2.2: completed, failed or timed_out).'
       parameters:
       - description: Operation ID
         in: path
@@ -31673,8 +32220,11 @@ paths:
         "200":
           description: OK
           schema:
-            additionalProperties: true
-            type: object
+            $ref: '#/definitions/api.ReloadResponse'
+        "402":
+          description: Community Edition
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
         "404":
           description: Not Found
           schema:
@@ -38819,8 +39369,8 @@ paths:
     get:
       description: RFC 8414 metadata of a coding agent's sign-in client, served at
         {gateway URL}/.well-known/oauth-authorization-server where the gateway URL
-        is /x/{agent-type} (Enterprise). The endpoints are under the same path and
-        need no client_id.
+        is /x/{agent-type}, and at the RFC 8414 path /.well-known/oauth-authorization-server/x/{agent-type}
+        (Enterprise). The endpoints are under the same path and need no client_id.
       parameters:
       - description: 'Agent type: claude-code, codex, opencode or generic'
         in: path

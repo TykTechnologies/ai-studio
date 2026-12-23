@@ -190,7 +190,7 @@ func newFakeVendor(t *testing.T, serve http.HandlerFunc) *fakeVendor {
 		v.mu.Unlock()
 		serve(w, r)
 	}))
-	t.Cleanup(v.server.Close)
+	cleanupOnce(t, v.server.Close)
 	return v
 }
 
@@ -214,7 +214,10 @@ type failoverHarness struct {
 	primaryVendor     *fakeVendor
 	fallbackVendor    *fakeVendor
 	proxy             *Proxy
+	service           *services.Service
 	recorder          analytics.AnalyticsHandler
+	// breaksOff: the vendor breaks off its streams, and so does the gateway.
+	breaksOff bool
 
 	// timings: each request's stream timing (stream_landmarks.go), by the
 	// path it arrived on.
@@ -250,6 +253,16 @@ func (h *failoverHarness) timingFor(prefix string) *streamTiming {
 		}
 	}
 	return nil
+}
+
+// noTokenAuthEndpoints is the harness's service: no endpoint has token auth
+// on. The real one reads that from the database within five seconds and
+// refuses the request otherwise, so on a runner that stood still for longer
+// a test about something else got a 503.
+type noTokenAuthEndpoints struct{ *services.Service }
+
+func (noTokenAuthEndpoints) EndpointsWithTokenAuth(context.Context) (map[string]bool, error) {
+	return nil, nil
 }
 
 func newFailoverHarness(t *testing.T, servePrimary, serveFallback http.HandlerFunc, mutate func(primary, fallback *models.LLM)) *failoverHarness {
@@ -300,11 +313,13 @@ func newFailoverHarness(t *testing.T, servePrimary, serveFallback http.HandlerFu
 
 	p := NewProxy(service, &Config{Port: h.port}, budgetSvc)
 	require.NoError(t, p.loadResources())
+	h.service = service
+	p.credValidator.service = noTokenAuthEndpoints{service}
 	h.proxy = p
 	// Handler, as Start, Studio embedders and the Microgateway serve it (request ids included).
 	srv := &http.Server{Handler: h.withTimings(serveWithRecorder(p.Handler(), recorder))}
 	go func() { _ = srv.Serve(ln) }()
-	t.Cleanup(func() {
+	cleanupOnce(t, func() {
 		// Shutdown (not Close) waits for in-flight handlers. A streaming inner
 		// hop abandoned by a timed-out or aborted attempt is still unwinding
 		// when the test ends, and its goAnalyze must not race waitForAnalyzers.
@@ -329,7 +344,11 @@ func (h *failoverHarness) post(path, body string, headers ...string) (*http.Resp
 	require.NoError(h.t, err)
 	defer resp.Body.Close()
 	respBody, err := io.ReadAll(resp.Body)
-	require.NoError(h.t, err)
+	if h.breaksOff {
+		require.ErrorIs(h.t, err, io.ErrUnexpectedEOF)
+	} else {
+		require.NoError(h.t, err)
+	}
 	return resp, respBody
 }
 

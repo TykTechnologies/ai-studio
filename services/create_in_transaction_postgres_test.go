@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/postgres"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
@@ -36,6 +37,7 @@ func setupPostgresServiceTest(t *testing.T) *Service {
 	if err != nil {
 		t.Skipf("Failed to connect to PostgreSQL: %v", err)
 	}
+	pgtest.CloseAtEnd(t, db)
 
 	sqlDB, err := db.DB()
 	if err != nil {

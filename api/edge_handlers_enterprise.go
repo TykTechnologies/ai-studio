@@ -15,45 +15,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// EdgeResponse represents an edge instance in API responses
-type EdgeResponse struct {
-	Type       string `json:"type"`
-	ID         string `json:"id"`
-	Attributes struct {
-		EdgeID         string                 `json:"edge_id"`
-		Namespace      string                 `json:"namespace"`
-		Version        string                 `json:"version"`
-		BuildHash      string                 `json:"build_hash"`
-		Metadata       map[string]interface{} `json:"metadata"`
-		LastHeartbeat  *time.Time             `json:"last_heartbeat"`
-		Status         string                 `json:"status"`
-		SessionID      string                 `json:"session_id"`
-		// Sync status fields for configuration sync tracking
-		SyncStatus     string     `json:"sync_status"`
-		LoadedChecksum string     `json:"loaded_checksum"`
-		LoadedVersion  string     `json:"loaded_version"`
-		LastSyncAck    *time.Time `json:"last_sync_ack"`
-		CreatedAt      time.Time  `json:"created_at"`
-		UpdatedAt      time.Time  `json:"updated_at"`
-		EdgeOwner
-		EdgeFIPS
-		EdgeLicence
-	} `json:"attributes"`
-}
-
-// EdgeListResponse represents a list of edges
-type EdgeListResponse struct {
-	Data []EdgeResponse `json:"data"`
-	Meta struct {
-		TotalCount int64 `json:"total_count"`
-		TotalPages int   `json:"total_pages"`
-		PageSize   int   `json:"page_size"`
-		PageNumber int   `json:"page_number"`
-	} `json:"meta"`
-}
-
 // @Summary List edge instances
-// @Description Get a list of registered edge instances with optional namespace filtering
+// @Description Get a list of registered edge instances with optional namespace filtering. Community Edition ignores namespace: all its edges are in "default".
 // @Tags edges
 // @Accept json
 // @Produce json
@@ -207,11 +170,11 @@ func (a *API) triggerEdgeReload(c *gin.Context) {
 }
 
 // @Summary Get edge reload operations
-// @Description Get list of active reload operations
+// @Description List the last day's reload operations (pushes) with their status and per-edge outcome counts, under data
 // @Tags edges
 // @Accept json
 // @Produce json
-// @Success 200 {array} interface{}
+// @Success 200 {object} map[string]interface{}
 // @Router /edges/reload-operations [get]
 // @Security BearerAuth
 func (a *API) listReloadOperations(c *gin.Context) {
@@ -219,11 +182,12 @@ func (a *API) listReloadOperations(c *gin.Context) {
 }
 
 // @Summary Delete edge instance
-// @Description Remove an edge instance registration
+// @Description Remove an edge instance registration. Community Edition answers 200 with a status and a message instead of 204.
 // @Tags edges
 // @Accept json
 // @Produce json
 // @Param edge_id path string true "Edge ID"
+// @Success 200 {object} map[string]interface{} "Community Edition"
 // @Success 204 "No Content"
 // @Failure 404 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
@@ -267,7 +231,7 @@ func (a *API) deleteEdge(c *gin.Context) {
 }
 
 // @Summary Reload all edge gateways
-// @Description Push the current configuration to every edge gateway in every namespace, as one operation. The response carries the operation under data.attributes and, for clients written against v2.2, data.message, data.operations (one entry per namespace, all with the same operation_id) and data.operations_count. 409 when there is no edge to push to (up to v2.2: 202 with no operations).
+// @Description Push the current configuration to every edge gateway in every namespace, as one operation. In Enterprise the response carries the operation under data.attributes and, for clients written against v2.2, data.message, data.operations (one entry per namespace, all with the same operation_id) and data.operations_count; Community Edition answers with data.attributes only. 409 when there is no edge to push to (up to v2.2: 202 with no operations).
 // @Tags edges
 // @Accept json
 // @Produce json

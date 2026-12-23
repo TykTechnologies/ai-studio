@@ -2,8 +2,10 @@ package services
 
 import (
 	"fmt"
+	"runtime"
 	"sync"
 	"time"
+	"weak"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -240,12 +242,27 @@ func (n *entitlementsNotifier) detach(e *SystemEventEmitter) {
 	n.emitting.Unlock() //nolint:staticcheck // waits for an emission in flight
 }
 
-// entitlementNotifiers holds each database's notifier, by its *gorm.Config:
-// every session of a database shares it, and its callbacks.
+// entitlementNotifiers holds the notifier of each database handle that is
+// watched, by its *gorm.Config. Session, WithContext and Debug copy the
+// Config, so a handle made with them is not found here: watch and look up the
+// handle the Service was made with.
+//
+// The key is weak and the entry goes when the handle is collected. An entry
+// is not removed when a Service stops (StopEntitlementEvents): the callbacks
+// stay registered on the handle, so another Service on it needs the same
+// notifier and must not register them again. Until that stop the notifier
+// holds its publisher's bus, and with it whatever the subscribers refer to.
 var (
 	entitlementNotifiersMu sync.Mutex
-	entitlementNotifiers   = map[*gorm.Config]*entitlementsNotifier{}
+	entitlementNotifiers   = map[weak.Pointer[gorm.Config]]*entitlementsNotifier{}
 )
+
+// entitlementsNotifierOf returns db's notifier, or nil when nobody watches it.
+func entitlementsNotifierOf(db *gorm.DB) *entitlementsNotifier {
+	entitlementNotifiersMu.Lock()
+	defer entitlementNotifiersMu.Unlock()
+	return entitlementNotifiers[weak.Make(db.Config)]
+}
 
 // WatchEntitlementChanges registers the callbacks that publish
 // TopicEntitlementsChanged on db, once; they publish nothing until a
@@ -266,7 +283,8 @@ func entitlementsNotifierFor(db *gorm.DB) (*entitlementsNotifier, error) {
 	}
 	entitlementNotifiersMu.Lock()
 	defer entitlementNotifiersMu.Unlock()
-	if n, ok := entitlementNotifiers[db.Config]; ok {
+	key := weak.Make(db.Config)
+	if n, ok := entitlementNotifiers[key]; ok {
 		return n, nil
 	}
 	n := &entitlementsNotifier{}
@@ -295,7 +313,12 @@ func entitlementsNotifierFor(db *gorm.DB) (*entitlementsNotifier, error) {
 			return nil, fmt.Errorf("watch the entitlement tables: %w", err)
 		}
 	}
-	entitlementNotifiers[db.Config] = n
+	entitlementNotifiers[key] = n
+	runtime.AddCleanup(db.Config, func(key weak.Pointer[gorm.Config]) {
+		entitlementNotifiersMu.Lock()
+		defer entitlementNotifiersMu.Unlock()
+		delete(entitlementNotifiers, key)
+	}, key)
 	return n, nil
 }
 
@@ -323,10 +346,7 @@ func (s *Service) FlushEntitlementEvents() {
 	if s.DB == nil {
 		return
 	}
-	entitlementNotifiersMu.Lock()
-	n := entitlementNotifiers[s.DB.Config]
-	entitlementNotifiersMu.Unlock()
-	if n != nil {
+	if n := entitlementsNotifierOf(s.DB); n != nil {
 		n.flush()
 	}
 }
@@ -338,10 +358,7 @@ func (s *Service) StopEntitlementEvents() {
 	if s.DB == nil || s.SystemEvents == nil {
 		return
 	}
-	entitlementNotifiersMu.Lock()
-	n := entitlementNotifiers[s.DB.Config]
-	entitlementNotifiersMu.Unlock()
-	if n != nil {
+	if n := entitlementsNotifierOf(s.DB); n != nil {
 		n.detach(s.SystemEvents)
 	}
 }

@@ -1434,17 +1434,18 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 	}
 
 	// Access tokens live OAUTH_ACCESS_TOKEN_TTL and refresh tokens
-	// OAUTH_REFRESH_TOKEN_TTL. Unset (a configuration not built by
+	// OAUTH_REFRESH_TOKEN_TTL; a coding tool's sign-in can be renewed for
+	// OAUTH_SIGN_IN_MAX_LIFETIME. Unset (a configuration not built by
 	// config.Load) issues nothing rather than tokens that never expire or
 	// are born expired.
 	appConf := config.Get("")
-	if appConf.OAuthAccessTokenTTL <= 0 || appConf.OAuthRefreshTokenTTL <= 0 {
+	if appConf.OAuthAccessTokenTTL <= 0 || appConf.OAuthRefreshTokenTTL <= 0 || appConf.OAuthSignInMaxLifetime <= 0 {
 		log.Printf("Token endpoint: OAuth token lifetimes are not configured")
 		c.JSON(http.StatusInternalServerError, OAuthErrorResponse{Error: "server_error", ErrorDescription: "Token issuance is not configured."})
 		return
 	}
 	tokens := services.NewOAuthTokenService(a.config.DB, appConf.OAuthAccessTokenTTL, appConf.OAuthRefreshTokenTTL).
-		WithEvents(a.service.EventBus)
+		WithSignInLifetime(appConf.OAuthSignInMaxLifetime).WithEvents(a.service.EventBus)
 
 	client, ok := a.authenticateOAuthClient(c, "Token endpoint", clientID, clientSecret, authMethod)
 	if !ok {
@@ -1475,7 +1476,7 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 		// Never log the code itself: it is a bearer credential until used.
 		log.Printf("Token endpoint: authorization code lookup for client %s failed: %v", clientID, err_auth_code)
 		// A code presented again after it was redeemed revokes what it issued.
-		a.revokeReusedAuthCode(tokens, code, clientID)
+		a.revokeReusedAuthCode(c, tokens, code, clientID)
 		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "Invalid or expired authorization code."})
 		return
 	}
@@ -1533,7 +1534,7 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 	}
 	if errors.Is(err, services.ErrAuthCodeNotRedeemable) {
 		log.Printf("Token endpoint: auth code for client %s was already redeemed or expired", clientID)
-		a.revokeReusedAuthCode(tokens, code, clientID)
+		a.revokeReusedAuthCode(c, tokens, code, clientID)
 		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "Invalid or expired authorization code."})
 		return
 	}
@@ -1586,8 +1587,17 @@ func (a *API) refreshOAuthToken(c *gin.Context, tokens *services.OAuthTokenServi
 	}
 	switch {
 	case errors.Is(err, services.ErrRefreshTokenReused):
-		log.Printf("Token endpoint: reused refresh token presented by client %s; token family %s revoked", clientID, rt.FamilyID)
+		// Audited once: a token of a family that was revoked before, by the
+		// first reuse or a sign-out, is only logged.
+		if !errors.Is(err, services.ErrRefreshTokenRevoked) {
+			a.reportTokenReuse(c, services.ReusedRefreshToken, clientID, rt)
+		} else {
+			log.Printf("Token endpoint: refresh token of token family %s, revoked before, presented by client %s", rt.FamilyID, clientID)
+		}
 		c.JSON(http.StatusBadRequest, invalid)
+		return
+	case errors.Is(err, services.ErrSignInEnded):
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "This sign-in has reached its maximum lifetime. Sign in again."})
 		return
 	case errors.Is(err, services.ErrRefreshTokenInvalid):
 		log.Printf("Token endpoint: expired refresh token presented by client %s", clientID)
@@ -1652,15 +1662,30 @@ func (a *API) checkOAuthGrantApp(appID *uint, userID uint, clientID string) (int
 // revokeReusedAuthCode revokes the token family of a code presented again
 // after it was redeemed. A failure is logged: the request is refused
 // either way.
-func (a *API) revokeReusedAuthCode(tokens *services.OAuthTokenService, code, clientID string) {
-	revoked, err := tokens.RevokeReusedAuthCode(code)
+func (a *API) revokeReusedAuthCode(c *gin.Context, tokens *services.OAuthTokenService, code, clientID string) {
+	rt, revoked, err := tokens.RevokeReusedAuthCode(code)
 	if err != nil {
 		log.Printf("Token endpoint: revoking the tokens of a reused auth code (client %s) failed: %v", clientID, err)
 		return
 	}
-	if len(revoked) > 0 {
-		log.Printf("Token endpoint: reused auth code presented by client %s; %d access token(s) of its family revoked", clientID, len(revoked))
+	switch {
+	case revoked:
+		a.reportTokenReuse(c, services.ReusedAuthCode, clientID, rt)
+	case rt != nil:
+		log.Printf("Token endpoint: used authorization code of token family %s, revoked before, presented by client %s", rt.FamilyID, clientID)
 	}
+}
+
+// reportTokenReuse logs, and records in the audit trail, that a used
+// refresh token or authorization code came back and its token family was
+// revoked: another party may hold a copy. rt is a token of the family. The
+// credential itself is never written anywhere.
+func (a *API) reportTokenReuse(c *gin.Context, what, presentedBy string, rt *models.RefreshToken) {
+	log.Printf("Token endpoint: used %s presented again by client %s from %s; token family %s of user %d (client %s, agent type %q) revoked",
+		what, presentedBy, c.ClientIP(), rt.FamilyID, rt.UserID, rt.ClientID, rt.AgentType)
+	a.service.AuditTokenReuse(c.Request.Context(), services.TokenReuse{
+		What: what, PresentedBy: presentedBy, IP: c.ClientIP(), UserAgent: c.Request.UserAgent(),
+		Path: c.Request.URL.Path, Route: c.FullPath(), Token: rt})
 }
 
 // writeIssuedTokens sends the token response. It never carries the App's

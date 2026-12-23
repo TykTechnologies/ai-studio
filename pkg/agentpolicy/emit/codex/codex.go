@@ -1,0 +1,562 @@
+// Package codex compiles a policy into the settings of Codex.
+//
+// Codex has two files: requirements.toml, which only an administrator can
+// place and the user cannot override, and config.toml, which holds defaults.
+// What the client does with each setting comes from the vendor's
+// documentation, its tagged source and runs of the real client.
+package codex
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/vendorschema"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+)
+
+// AgentType is Codex's id in the agent type catalog.
+const AgentType = "codex"
+
+// Names of the files.
+const (
+	// RequirementsFile and ConfigFile go to /etc/codex on Linux and macOS,
+	// and to %ProgramData%\OpenAI\Codex on Windows. With User delivery there
+	// is only ConfigFile, for ~/.codex.
+	RequirementsFile = "requirements.toml"
+	ConfigFile       = "config.toml"
+	// ServedRequirementsFile and ServedConfigFile are the parts of the
+	// bundle Studio answers with (Bundle).
+	ServedRequirementsFile = "served-requirements.toml"
+	ServedConfigFile       = "served-config.toml"
+)
+
+// ProviderID is the id of the gateway in model_providers.
+const ProviderID = "tyk"
+
+// Permission profiles in requirements.toml. A user's own profile of the same
+// name is an error in Codex, so nobody can change them.
+const (
+	WorkspaceProfile = "tyk"
+	ReadOnlyProfile  = "tyk-read-only"
+)
+
+// LockPath is a path that need not exist. A locked sandbox denies reading it
+// if the policy denies no other path. Don't remove it.
+const LockPath = "~/.tyk-ai-sandbox-lock"
+
+// StaticKeyEnv is the environment variable for a key the user sets.
+const StaticKeyEnv = "TYK_API_KEY"
+
+const (
+	// headerProject is services/projects.HeaderProject and signInScope is
+	// models.SignInScope, not imported because those packages bring most of
+	// Studio with them.
+	headerProject = "X-Tyk-Project"
+	signInScope   = "llm"
+
+	noSchema = "Codex publishes no schema for requirements.toml."
+)
+
+// Emitter covers Codex from 0.173.0, the oldest version seen to fetch
+// settings from a server.
+type Emitter struct{}
+
+var _ emit.Emitter = Emitter{}
+
+func (Emitter) Name() string         { return "codex-0" }
+func (Emitter) AgentType() string    { return AgentType }
+func (Emitter) Versions() emit.Range { return emit.Range{Min: "0.173.0", Max: "1.0.0"} }
+
+func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
+	user := d == emit.User
+	if !user && d != emit.Machine && d != emit.Served {
+		return nil
+	}
+	// machine is a field of the model provider, which is on the machine.
+	managed, machine, no := d.InManaged, d.OnMachine, emit.No
+	// required is one that only requirements.toml has.
+	required := func() emit.Capability {
+		if user {
+			return emit.Capability{Support: emit.Unsupported, Note: "Codex reads it from requirements.toml only."}
+		}
+		return emit.Capability{Support: emit.LockOnly}
+	}
+	const responses = "Codex only speaks the OpenAI Responses format."
+	const atGateway = "The gateway enforces its own model list."
+	const noVersion = "Codex has no limit on its version."
+	return map[emit.Field]emit.Capability{
+		"gateway.base_urls.anthropic":        no(responses),
+		"gateway.base_urls.openai":           no(responses),
+		"gateway.base_urls.openai_responses": machine(emit.Lockable),
+		"gateway.internal_networks":          no("Codex accepts a gateway at any address."),
+		"credential.mode":                    machine(emit.Lockable),
+		"models.allow":                       no(atGateway),
+		"models.deny":                        no(atGateway),
+		"models.default":                     {Support: emit.DefaultOnly},
+		"mcp.allow":                          required(),
+		"mcp.deny":                           no("If the policy also lists the allowed servers, a denied name is left out of that list, and so is a server the policy sets up that a denied URL or command matches."),
+		// The user can still turn a server off.
+		"mcp.required":          {Support: emit.DefaultOnly},
+		"permissions.allow":     no("Codex's own allow rules also take the command out of the sandbox, so none are written."),
+		"permissions.ask":       required(),
+		"permissions.deny":      required(),
+		"hooks.commands":        managed(emit.LockOnly),
+		"client_version.min":    no(noVersion),
+		"client_version.max":    no(noVersion),
+		"telemetry.enabled":     managed(emit.Lockable),
+		"telemetry.endpoint":    managed(emit.Lockable),
+		"telemetry.log_prompts": managed(emit.Lockable),
+		"sandbox.mode":          managed(emit.Lockable),
+		"sandbox.network.allow": required(),
+		"sandbox.network.deny":  required(),
+		"headers.hints":         no("Codex has no such headers."),
+		"headers.project":       machine(emit.Lockable),
+		"headers.agent_type":    machine(emit.Lockable),
+	}
+}
+
+// Emit writes a requirements and a config file, and with Served delivery
+// both once more for the machine, with what has to be there. Empty ones are
+// left out.
+func (e Emitter) Emit(in emit.Input, out *emit.Output) error {
+	c := &compiler{
+		Marker: emit.NewMarker(e, in.Delivery, out),
+		in:     in, out: out, policy: in.Policy,
+		machine: files{settings{}, settings{}}, workspaceDeny: settings{},
+	}
+	c.main = c.machine
+	if in.Delivery == emit.Served {
+		c.main = files{settings{}, settings{}}
+		if err := c.configServer(); err != nil {
+			return err
+		}
+	}
+	if err := c.provider(); err != nil {
+		return err
+	}
+	c.models()
+	c.mcp()
+	c.permissions()
+	c.hooks()
+	c.telemetry()
+	c.sandbox()
+
+	if in.Delivery == emit.Served {
+		c.add(ServedRequirementsFile, ServedConfigFile, c.main)
+	}
+	c.add(RequirementsFile, ConfigFile, c.machine)
+	return nil
+}
+
+func (c *compiler) add(requirements, config string, f files) {
+	if len(f.requirements) > 0 {
+		c.out.Add(emit.Document{Name: requirements, Format: emit.TOML, Settings: f.requirements, NoSchema: noSchema})
+	}
+	if len(f.config) > 0 {
+		c.out.Add(emit.Document{Name: config, Format: emit.TOML, Settings: f.config, Schema: vendorschema.Codex})
+	}
+}
+
+// settings is a table under construction.
+type settings map[string]any
+
+// table returns the nested table key, creating it.
+func (s settings) table(key string) settings {
+	t, ok := s[key].(settings)
+	if !ok {
+		t = settings{}
+		s[key] = t
+	}
+	return t
+}
+
+type files struct{ requirements, config settings }
+
+// at is where a setting that both files have goes.
+func (f files) at(lock bool) settings {
+	if lock {
+		return f.requirements
+	}
+	return f.config
+}
+
+type compiler struct {
+	emit.Marker
+	in     emit.Input
+	out    *emit.Output
+	policy *agentpolicy.Policy
+	// main takes what a server may carry; machine what must be on the
+	// machine. They are the same unless the delivery is Served.
+	main, machine files
+	// workspaceDeny is the paths in the workspace that may not be read.
+	workspaceDeny settings
+}
+
+// configServer makes the client fetch the served settings. It signs in for
+// them on its own, also when the model provider uses another credential.
+func (c *compiler) configServer() error {
+	login, err := signInURL(c.in)
+	if err != nil {
+		return err
+	}
+	c.machine.requirements["config_server"] = settings{"base_url": login, "oauth": c.oauth(login)}
+	var field emit.Field
+	if cred := c.policy.Credential; cred != nil && !builtIn(cred.Mode) {
+		field = "credential.mode"
+	}
+	c.out.Warn(emit.WarnRequires, field, "Codex fetches served settings with its built-in sign-in, which needs an operating system keyring. Without one, such as on a server or in CI, deliver the settings to the machine and use the token helper.")
+	return nil
+}
+
+func builtIn(m agentpolicy.CredentialMode) bool {
+	return m == agentpolicy.CredentialGatewayLogin || m == agentpolicy.CredentialOAuth
+}
+
+// oauth names every endpoint. With only the client id, the client looks them
+// up at each start and does not start while Studio is down.
+func (c *compiler) oauth(login string) settings {
+	return settings{
+		"authorization_url":        login + "/oauth/authorize",
+		"token_url":                login + "/oauth/token",
+		"device_authorization_url": login + "/oauth/device_authorization",
+		"client_id":                c.in.AgentSlug,
+		"scopes":                   []string{signInScope},
+	}
+}
+
+// signInURL is Studio's sign-in URL. Codex takes no http there, not even on
+// this machine.
+func signInURL(in emit.Input) (string, error) {
+	u, err := emit.SignInURL(in)
+	if err != nil {
+		return "", err
+	}
+	if u.Scheme != "https" {
+		return "", errors.New("the sign-in URL must use https")
+	}
+	return u.String(), nil
+}
+
+// provider writes the gateway as a model provider, with its credential and
+// headers. Codex takes the definition as a whole from one file.
+func (c *compiler) provider() error {
+	const urlField, credField = "gateway.base_urls.openai_responses", "credential.mode"
+	g, cred, h := c.policy.Gateway, c.policy.Credential, c.policy.Headers
+	if h != nil && c.Locks(h.Section) && !h.Hints && !h.Project && !h.AgentType {
+		c.NothingSet("headers")
+	}
+	baseURL := ""
+	if g != nil {
+		baseURL = g.BaseURLs["openai_responses"]
+	}
+	if baseURL == "" {
+		if g != nil && c.Locks(g.Section) {
+			return errors.New("the policy locks the gateway, but has no OpenAI Responses base URL for Codex: add one, or do not lock the gateway")
+		}
+		const missing = "It is part of the gateway's settings in Codex, and the policy has no OpenAI Responses base URL."
+		if cred != nil {
+			c.out.Partial(credField, missing)
+		}
+		if h != nil && h.Project {
+			c.out.Partial("headers.project", missing)
+		}
+		if h != nil && h.AgentType {
+			c.out.Partial("headers.agent_type", missing)
+		}
+		return nil
+	}
+
+	def := settings{"name": "Tyk AI Studio", "base_url": baseURL, "wire_api": "responses"}
+	pinned := c.Locks(g.Section)
+	inRequirements := pinned
+	// part marks a field of the definition.
+	part := func(f emit.Field, s agentpolicy.Section) {
+		c.Wrote(f, s.Enforcement)
+		if c.Locks(s) {
+			inRequirements = true
+			if !pinned {
+				c.out.Warn(emit.WarnNotLockable, f, "The policy locks this, but not the gateway, so the user can choose another model provider.")
+			}
+		} else if pinned {
+			c.out.Warn(emit.WarnAlwaysLocked, f, "The policy lets the user change this, but Codex takes it together with the gateway, which is locked.")
+		}
+	}
+	c.Wrote(urlField, g.Enforcement)
+
+	if cred != nil {
+		if err := c.credential(def, cred.Mode); err != nil {
+			return err
+		}
+		part(credField, cred.Section)
+	} else {
+		c.out.Warn(emit.WarnRequires, urlField, "The policy sets no credential mode, so Codex sends the gateway no credential.")
+	}
+	headers := settings{}
+	if h != nil && h.Project {
+		switch {
+		case c.in.Project == "":
+			c.out.Partial("headers.project", "These settings are not for one project, so the header is left out.")
+		case strings.ContainsFunc(c.in.Project, func(r rune) bool { return r < ' ' || r > '~' }):
+			return fmt.Errorf("project %q cannot be sent in a header", c.in.Project)
+		default:
+			headers[headerProject] = c.in.Project
+			part("headers.project", h.Section)
+		}
+	}
+	if h != nil && h.AgentType {
+		headers[authidentity.HeaderAgentType] = AgentType
+		part("headers.agent_type", h.Section)
+	}
+	if len(headers) > 0 {
+		def["http_headers"] = headers
+	}
+
+	c.machine.at(inRequirements).table("model_providers")[ProviderID] = def
+	c.machine.at(pinned)["model_provider"] = ProviderID
+	if pinned {
+		// Versions before 0.176.0 only know the line above.
+		c.machine.requirements["allowed_model_providers"] = []string{ProviderID}
+	}
+	return nil
+}
+
+func (c *compiler) credential(def settings, mode agentpolicy.CredentialMode) error {
+	const field = "credential.mode"
+	switch {
+	case builtIn(mode):
+		login, err := signInURL(c.in)
+		if err != nil {
+			return err
+		}
+		def["gateway_oauth"] = c.oauth(login)
+		if c.in.Delivery != emit.Served { // which says so already
+			c.out.Warn(emit.WarnRequires, field, "Codex's built-in sign-in needs an operating system keyring. Without one, such as on a server or in CI, use the token helper.")
+		}
+	case mode == agentpolicy.CredentialHelper:
+		helper, err := emit.TokenCommand(c.in)
+		if err != nil {
+			return err
+		}
+		def["auth"] = settings{"command": helper[0], "args": []string(helper[1:])}
+	case mode == agentpolicy.CredentialStatic:
+		def["env_key"] = StaticKeyEnv
+		def["env_key_instructions"] = "Set " + StaticKeyEnv + " to your gateway key."
+		c.out.Warn(emit.WarnRequires, field, "The user must set the environment variable "+StaticKeyEnv+" to their key.")
+	}
+	return nil
+}
+
+func (c *compiler) models() {
+	m := c.policy.Models
+	if m == nil || m.Default == "" {
+		return
+	}
+	c.main.config["model"] = m.Default
+	c.Wrote("models.default", m.Enforcement)
+}
+
+// hookEvents are Codex's names of the events.
+var hookEvents = map[string]string{
+	"session_start": "SessionStart", "session_end": "SessionEnd", "user_prompt": "UserPromptSubmit",
+	"pre_tool_use": "PreToolUse", "post_tool_use": "PostToolUse", "stop": "Stop",
+}
+
+func (c *compiler) hooks() {
+	h := c.policy.Hooks
+	if h == nil {
+		return
+	}
+	target := c.main.at(c.Managed())
+	events := emit.Hooks(c.out, h, hookEvents)
+	if len(events) > 0 {
+		target["hooks"] = events
+	}
+	if c.Managed() {
+		if len(events) > 0 {
+			// Otherwise the user can turn all hooks off.
+			target.table("features")["hooks"] = true
+		}
+		if c.Locks(h.Section) {
+			target["allow_managed_hooks_only"] = true
+		}
+	} else if len(events) > 0 {
+		c.out.Warn(emit.WarnRequires, "hooks.commands", "Codex asks the user to trust these hooks before it runs them.")
+	}
+	if len(events) > 0 || c.Locks(h.Section) {
+		c.Wrote("hooks.commands", h.Enforcement)
+	} else {
+		c.out.Partial("hooks.commands", "There is no command to write.")
+	}
+}
+
+func (c *compiler) telemetry() {
+	t := c.policy.Telemetry
+	if t == nil {
+		return
+	}
+	exporter := func(path string) any {
+		if !t.Enabled || t.Endpoint == "" {
+			return "none"
+		}
+		return settings{"otlp-http": settings{"endpoint": strings.TrimRight(t.Endpoint, "/") + path, "protocol": "binary"}}
+	}
+	if t.Enabled && t.Endpoint == "" {
+		c.out.Partial("telemetry.enabled", "Codex only exports telemetry to an endpoint, and the policy names none.")
+	} else {
+		c.Wrote("telemetry.enabled", t.Enforcement)
+	}
+	c.main.at(c.Locks(t.Section))["otel"] = settings{
+		"exporter":         exporter("/v1/logs"),
+		"metrics_exporter": exporter("/v1/metrics"),
+		"trace_exporter":   "none",
+		"log_user_prompt":  t.Enabled && t.Endpoint != "" && t.LogPrompts,
+	}
+	for _, f := range []struct {
+		field emit.Field
+		set   bool
+	}{{"telemetry.endpoint", t.Endpoint != ""}, {"telemetry.log_prompts", t.LogPrompts}} {
+		switch {
+		case !f.set:
+		case !t.Enabled:
+			c.out.Partial(f.field, "It is left out, because the policy turns telemetry off.")
+		case t.Endpoint == "":
+			c.out.Partial(f.field, "It has no effect, because the policy names no endpoint and Codex exports nothing without one.")
+		default:
+			c.Wrote(f.field, t.Enforcement)
+		}
+	}
+}
+
+// sandboxModes is Codex's names of the modes.
+var sandboxModes = map[agentpolicy.SandboxMode]string{
+	agentpolicy.SandboxReadOnly:       "read-only",
+	agentpolicy.SandboxWorkspaceWrite: "workspace-write",
+	agentpolicy.SandboxOff:            "danger-full-access",
+}
+
+func (c *compiler) sandbox() {
+	const mode = "sandbox.mode"
+	s := c.policy.Sandbox
+	locked := s != nil && c.Locks(s.Section) && s.Mode != agentpolicy.SandboxOff
+	// Only a profile can allow all hosts but the denied ones.
+	onlyDeny := c.Managed() && s != nil && s.Mode == agentpolicy.SandboxWorkspaceWrite &&
+		s.Network != nil && s.Network.Allow == nil && len(s.Network.Deny) > 0
+	profiles := locked || onlyDeny || len(c.workspaceDeny) > 0
+	if profiles {
+		c.profiles(locked)
+	}
+	if s == nil {
+		return
+	}
+	switch {
+	case locked:
+		c.out.Warn(emit.WarnNotLockable, mode, "The policy locks this, but the user can still start Codex with more folders in the workspace, and approve single commands to run with more access. Codex's automatic review can approve them too, if the user turns it on.")
+		if req := c.main.requirements.table("permissions"); req["filesystem"] == nil && len(c.workspaceDeny) == 0 {
+			req["filesystem"] = settings{"deny_read": []string{LockPath}}
+			c.out.Warn(emit.WarnRequires, mode, "The policy denies reading no path, so "+LockPath+" is denied. It need not exist. Don't remove this entry.")
+		}
+		if s.Mode == agentpolicy.SandboxWorkspaceWrite && s.Network == nil {
+			c.out.Partial(mode, "Sandboxed commands have no network, and the user cannot turn it on. To allow it, set network rules.")
+		}
+	case profiles && s.Mode == agentpolicy.SandboxOff:
+		c.out.Partial(mode, "The sandbox stays on to enforce the denied paths.")
+		c.network(s, profiles)
+		return
+	default:
+		if !profiles {
+			c.main.config["sandbox_mode"] = sandboxModes[s.Mode]
+		}
+		if c.Locks(s.Section) { // and off
+			c.out.Warn(emit.WarnNotLockable, mode, "The policy locks this, but the user can still turn the sandbox on.")
+		}
+	}
+	c.Wrote(mode, s.Enforcement)
+	c.network(s, profiles)
+}
+
+// profiles limits the user to the policy's own permission profiles. The older
+// allowed_sandbox_modes is not enough: the user can still add writable
+// folders and network access to the workspace mode.
+func (c *compiler) profiles(locked bool) {
+	readOnly := c.policy.Sandbox != nil && c.policy.Sandbox.Mode == agentpolicy.SandboxReadOnly
+	req := c.main.requirements
+	allowed := settings{}
+	add := func(name, extends string) {
+		profile := settings{"extends": extends}
+		if len(c.workspaceDeny) > 0 {
+			profile["filesystem"] = settings{":workspace_roots": c.workspaceDeny}
+		}
+		req.table("permissions")[name] = profile
+		allowed[name] = true
+	}
+	add(ReadOnlyProfile, ":read-only")
+	req["default_permissions"] = ReadOnlyProfile
+	if !locked || !readOnly {
+		add(WorkspaceProfile, ":workspace")
+	}
+	if !readOnly {
+		req["default_permissions"] = WorkspaceProfile
+	}
+	req["allowed_permission_profiles"] = allowed
+	const limited = "Codex enforces this only in the policy's own sandboxes, so the user can choose between a read-only and a workspace sandbox, but no other."
+	if !locked && len(c.workspaceDeny) > 0 {
+		c.out.Partial("permissions.deny", limited)
+	} else if !locked {
+		c.out.Partial("sandbox.network.deny", limited)
+	}
+}
+
+func (c *compiler) network(s *agentpolicy.Sandbox, profiles bool) {
+	n := s.Network
+	if n == nil || !c.Managed() {
+		return
+	}
+	const allowField, denyField = "sandbox.network.allow", "sandbox.network.deny"
+	if s.Mode != agentpolicy.SandboxWorkspaceWrite {
+		reason := "Network rules only concern sandboxed commands, and the sandbox is off."
+		if s.Mode == agentpolicy.SandboxReadOnly {
+			reason = "In Codex's read-only sandbox, commands have no network at all."
+		}
+		if n.Allow != nil {
+			c.out.Partial(allowField, reason)
+		}
+		if n.Deny != nil {
+			c.out.Partial(denyField, reason)
+		}
+		return
+	}
+	domains := settings{}
+	for _, host := range n.Allow {
+		domains[host] = "allow"
+	}
+	for _, host := range n.Deny {
+		domains[host] = "deny"
+	}
+	// The name network_proxy is newer.
+	network := settings{"enabled": true, "domains": domains}
+	if n.Allow != nil {
+		c.Wrote(allowField, s.Enforcement)
+		if c.Locks(s.Section) {
+			network["managed_allowed_domains_only"] = true
+		}
+	}
+	if n.Deny != nil {
+		c.Wrote(denyField, s.Enforcement)
+	}
+	c.main.requirements["experimental_network"] = network
+	// Without this, commands have no network, whatever the proxy allows.
+	if on := len(domains) > 0; profiles {
+		access := settings{"enabled": on}
+		if n.Allow == nil && len(n.Deny) > 0 {
+			// The proxy lets nothing through that is not allowed. Codex does
+			// not start with a * in the rules above.
+			access["domains"] = settings{"*": "allow"}
+		}
+		c.main.requirements.table("permissions").table(WorkspaceProfile)["network"] = access
+	} else {
+		c.main.config.table("sandbox_workspace_write")["network_access"] = on
+	}
+}

@@ -1,0 +1,9 @@
+[config_server]
+base_url = 'https://studio.example.com/x/codex'
+
+[config_server.oauth]
+authorization_url = 'https://studio.example.com/x/codex/oauth/authorize'
+client_id = 'codex'
+device_authorization_url = 'https://studio.example.com/x/codex/oauth/device_authorization'
+scopes = ['llm']
+token_url = 'https://studio.example.com/x/codex/oauth/token'

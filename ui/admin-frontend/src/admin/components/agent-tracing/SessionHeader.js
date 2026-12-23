@@ -6,7 +6,7 @@ import LinkIcon from "@mui/icons-material/Link";
 import { useSessionDetail } from "./SessionDetailContext";
 import CorrelationQualityBar from "./CorrelationQualityBar";
 import SessionUser from "./SessionUser";
-import { formatCost, formatDuration, formatTokens, shortId } from "./sessionFilters";
+import { formatCost, formatDuration, formatTokens, sessionAppLabel, shortId } from "./sessionFilters";
 import agentTracingService from "../../services/agentTracingService";
 import { copyToClipboard } from "../../utils/clipboardUtils";
 
@@ -119,7 +119,7 @@ export const SessionHeader = ({ onNotify }) => {
         </Button>
       </Stack>
       <Stack direction="row" spacing={4} sx={{ mt: 1.5 }} flexWrap="wrap" useFlexGap>
-        <Fact label="App">{s.app_name || `App ${s.app_id}`}</Fact>
+        <Fact label="App">{sessionAppLabel(s)}</Fact>
         <Fact label="User">
           <SessionUser session={s} masked={!viewer.can_read_content} />
         </Fact>

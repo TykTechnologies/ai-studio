@@ -56,7 +56,7 @@ func newTimingHarness(t *testing.T, serve http.HandlerFunc, serverTiming bool) *
 	require.NoError(t, p.loadResources())
 	srv := &http.Server{Handler: serveWithRecorder(p.createHandler(), recorder)}
 	go func() { _ = srv.Serve(ln) }()
-	t.Cleanup(func() {
+	cleanupOnce(t, func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(ctx)
@@ -107,6 +107,8 @@ func durOf(t *testing.T, m map[string]string, name string) float64 {
 	return f
 }
 
+func msFloat(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
+
 // delayedOpenAI waits before answering, then streams or returns JSON.
 func delayedOpenAI(delay time.Duration, chunks int, gap time.Duration) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -139,14 +141,17 @@ func readAll(r *http.Request) string {
 
 func TestServerTiming_RESTHeaderSplitsGatewayFromUpstream(t *testing.T) {
 	t.Parallel()
-	h := newTimingHarness(t, delayedOpenAI(60*time.Millisecond, 0, 0), true)
+	clock := &callClock{}
+	h := newTimingHarness(t, clock.vendor(delayedOpenAI(60*time.Millisecond, 0, 0)), true)
 
-	resp, _ := h.do("/llm/rest/primary/v1/chat/completions", failoverChatBody)
+	resp, _ := clock.call(func() (*http.Response, []byte) {
+		return h.do("/llm/rest/primary/v1/chat/completions", failoverChatBody)
+	})
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 
 	m := parseServerTiming(resp.Header.Get("Server-Timing"))
 	assert.GreaterOrEqual(t, durOf(t, m, "upstream-ttfb"), 60.0)
-	assert.Less(t, durOf(t, m, "gw-pre"), 60.0)
+	assert.LessOrEqual(t, durOf(t, m, "gw-pre"), msFloat(clock.beforeVendor()), "the vendor's wait is not in it")
 	assert.GreaterOrEqual(t, durOf(t, m, "elapsed"), durOf(t, m, "gw-pre")+durOf(t, m, "upstream-ttfb"))
 	assert.Equal(t, "new", m["conn"], "first request opens a connection")
 	assert.Empty(t, resp.Header.Get(internalTimingHeader))
@@ -186,10 +191,11 @@ func TestServerTiming_SecondRequestReusesUpstreamConnection(t *testing.T) {
 // not leak the internal header either as a header or a trailer.
 func TestServerTiming_LoopbackReportsVendorTiming(t *testing.T) {
 	t.Parallel()
-	h := newTimingHarness(t, delayedOpenAI(60*time.Millisecond, 3, 20*time.Millisecond), true)
+	clock := &callClock{}
+	h := newTimingHarness(t, clock.vendor(delayedOpenAI(60*time.Millisecond, 3, 20*time.Millisecond)), true)
 
 	for _, body := range []string{failoverChatBody, failoverStreamBody} {
-		resp, _ := h.do("/ai/primary/v1/chat/completions", body)
+		resp, _ := clock.call(func() (*http.Response, []byte) { return h.do("/ai/primary/v1/chat/completions", body) })
 		require.Equal(t, http.StatusOK, resp.StatusCode, body)
 		assert.Empty(t, resp.Header.Get(internalTimingHeader))
 		assert.Empty(t, resp.Trailer.Get(internalTimingHeader))
@@ -201,10 +207,10 @@ func TestServerTiming_LoopbackReportsVendorTiming(t *testing.T) {
 		m := parseServerTiming(st)
 		assert.GreaterOrEqual(t, durOf(t, m, "upstream-ttfb"), 60.0, body)
 		// gw-pre spans the outer handler, the loopback and the inner hop's
-		// pre-upstream work, so it is positive but well under the vendor wait.
+		// pre-upstream work, and ends before the vendor has the request.
 		pre := durOf(t, m, "gw-pre")
 		assert.Greater(t, pre, 0.0)
-		assert.Less(t, pre, 60.0)
+		assert.LessOrEqual(t, pre, msFloat(clock.beforeVendor()))
 	}
 }
 

@@ -37,6 +37,7 @@ func TestPostAuth_SeesTheAgent(t *testing.T) {
 			Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingTokenClient, IssuerId: 7, Value: agentClient}}}
 	}
 	const other = 9001 // an agent App that is not the credential's
+	require.NoError(t, h.db.Create(&models.App{ID: other, Name: "bot", IsActive: true, LLMs: []models.LLM{*h.primary}}).Error)
 	ownKey := agentregistry.New([]*pb.AgentAppConfig{agent(h.app.ID, models.AgentStatusActive)})
 	untyped := agentregistry.New([]*pb.AgentAppConfig{{AppId: uint32(h.app.ID), Name: "bot", Status: models.AgentStatusActive}})
 	suspended := agentregistry.New([]*pb.AgentAppConfig{agent(h.app.ID, models.AgentStatusSuspended)})

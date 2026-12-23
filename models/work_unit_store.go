@@ -2,7 +2,9 @@ package models
 
 import (
 	"fmt"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -33,19 +35,25 @@ func SessionKeyOf(rec *LLMChatRecord) (key SessionKey, ok bool) {
 	return key, true
 }
 
-// RecordSessions creates or extends the work unit of every session recs
-// belong to, and links a sub-agent's session to its parent. It is idempotent.
-// Call it after the records are stored; a failure costs only the session
-// list, never spend. db may be a transaction.
-//
-// It is the only writer of session rows. Several replicas run it at once, so
-// it takes the rows' locks in one order: App, user, then session id by bytes.
-// Anything else that comes to write or delete several of them must do the
-// same (in SQL: ORDER BY app_id, user_id, external_key COLLATE "C"), and call
-// it at most once in a transaction.
-func RecordSessions(db *gorm.DB, recs []*LLMChatRecord) error {
-	units := map[SessionKey]*WorkUnit{}
-	parents := map[SessionKey]string{}
+// SessionBatch is what some chat records say about their sessions, one entry
+// per session however many calls it had. The zero value is empty. It is not
+// safe for concurrent use.
+type SessionBatch struct {
+	units   map[SessionKey]*WorkUnit
+	parents map[SessionKey]string
+	// elsewhere is the units of parents whose own calls are in another part of
+	// the batch this one was split from. That part may be stored already.
+	elsewhere map[SessionKey]*WorkUnit
+}
+
+// Len is the number of sessions in b.
+func (b *SessionBatch) Len() int { return len(b.units) }
+
+// Has reports whether b has the session.
+func (b *SessionBatch) Has(key SessionKey) bool { return b.units[key] != nil }
+
+// Add adds the sessions recs belong to. The records are not kept.
+func (b *SessionBatch) Add(recs ...*LLMChatRecord) {
 	for _, rec := range recs {
 		key, ok := SessionKeyOf(rec)
 		if !ok {
@@ -53,50 +61,141 @@ func RecordSessions(db *gorm.DB, recs []*LLMChatRecord) error {
 		}
 		// UTC, at the precision Postgres keeps: SQLite compares times as text.
 		at := rec.TimeStamp.UTC().Truncate(time.Microsecond)
-		u := units[key]
-		if u == nil {
-			end := at
-			u = &WorkUnit{Type: WorkUnitSession, AppID: key.AppID, UserID: key.UserID, ExternalKey: key.SessionID,
-				BindingSource: WorkUnitInferred, StartedAt: at, EndedAt: &end}
-			units[key] = u
-		}
-		if at.Before(u.StartedAt) {
-			u.StartedAt = at
-		}
-		if at.After(*u.EndedAt) {
-			*u.EndedAt = at
-		}
+		end := at
+		u := &WorkUnit{Type: WorkUnitSession, AppID: key.AppID, UserID: key.UserID, ExternalKey: key.SessionID,
+			BindingSource: WorkUnitInferred, StartedAt: at, EndedAt: &end}
 		if rec.SessionBinding == WorkUnitAsserted {
 			u.BindingSource = WorkUnitAsserted
 		}
 		// An id over the catalog's width is no catalog type.
-		if u.AgentType == "" && len(rec.AgentTypeID) <= maxWorkUnitAgentType {
-			u.AgentType, u.AgentTypeVersion = rec.AgentTypeID, ""
-			if rec.AgentTypeID != "" {
-				u.AgentTypeVersion = rec.AgentTypeVersion
-			}
+		if rec.AgentTypeID != "" && len(rec.AgentTypeID) <= maxWorkUnitAgentType {
+			u.AgentType, u.AgentTypeVersion = rec.AgentTypeID, rec.AgentTypeVersion
 		}
-		if u.ProjectID == nil && rec.ProjectID != nil {
+		if rec.ProjectID != nil {
 			id := *rec.ProjectID
 			u.ProjectID = &id
 		}
-		if p := rec.ParentSessionID; p != "" && p != key.SessionID && parents[key] == "" {
-			parents[key] = p
+		parent := rec.ParentSessionID
+		if parent == key.SessionID {
+			parent = ""
+		}
+		b.merge(key, u, parent)
+	}
+}
+
+// Merge adds the sessions of newer, whose calls were seen after b's. newer
+// must not be used afterwards.
+func (b *SessionBatch) Merge(newer *SessionBatch) {
+	for key, u := range newer.units {
+		b.merge(key, u, newer.parents[key])
+	}
+	for key, u := range newer.elsewhere {
+		if b.elsewhere[key] == nil {
+			b.setElsewhere(key, u)
 		}
 	}
-	if len(units) == 0 {
+}
+
+func (b *SessionBatch) setElsewhere(key SessionKey, u *WorkUnit) {
+	if b.elsewhere == nil {
+		b.elsewhere = map[SessionKey]*WorkUnit{}
+	}
+	b.elsewhere[key] = u
+}
+
+// merge is extendWorkUnit for units that are not stored yet: the times widen,
+// and the agent type, project and parent are those first seen.
+func (b *SessionBatch) merge(key SessionKey, u *WorkUnit, parent string) {
+	if b.units == nil {
+		b.units, b.parents = map[SessionKey]*WorkUnit{}, map[SessionKey]string{}
+	}
+	if parent != "" && b.parents[key] == "" {
+		b.parents[key] = parent
+	}
+	have := b.units[key]
+	if have == nil {
+		b.units[key] = u
+		return
+	}
+	if u.StartedAt.Before(have.StartedAt) {
+		have.StartedAt = u.StartedAt
+	}
+	if u.EndedAt.After(*have.EndedAt) {
+		have.EndedAt = u.EndedAt
+	}
+	if u.BindingSource == WorkUnitAsserted {
+		have.BindingSource = WorkUnitAsserted
+	}
+	if have.AgentType == "" {
+		have.AgentType, have.AgentTypeVersion = u.AgentType, u.AgentTypeVersion
+	}
+	if have.ProjectID == nil {
+		have.ProjectID = u.ProjectID
+	}
+}
+
+// Split returns b's sessions in batches of at most n, in the order they are
+// written. A batch still knows the parents that are in another one, so they
+// can be recorded in any order. b must not be changed afterwards.
+func (b *SessionBatch) Split(n int) []*SessionBatch {
+	var out []*SessionBatch
+	for keys := range slices.Chunk(sortedSessionKeys(b.units), n) {
+		part := &SessionBatch{}
+		for _, k := range keys {
+			part.merge(k, b.units[k], b.parents[k])
+		}
+		for _, k := range keys {
+			parent := k
+			if parent.SessionID = b.parents[k]; parent.SessionID == "" || part.Has(parent) {
+				continue
+			}
+			if u := b.units[parent]; u != nil {
+				part.setElsewhere(parent, u)
+			} else if u := b.elsewhere[parent]; u != nil {
+				part.setElsewhere(parent, u)
+			}
+		}
+		out = append(out, part)
+	}
+	return out
+}
+
+// Record creates or extends the work unit of every session in b, and links a
+// sub-agent's session to its parent, all or nothing. It is idempotent and
+// leaves b as it is. Call it after the records are stored; a failure costs
+// only the session list, never spend. db may be a transaction.
+//
+// It is the only writer of session rows. Several replicas run it at once, so
+// it takes the rows' locks in one order: App, user, then session id by bytes.
+// Anything else that comes to write or delete several of them must do the
+// same (in SQL: ORDER BY app_id, user_id, external_key COLLATE "C"), and call
+// it at most once in a transaction.
+func (b *SessionBatch) Record(db *gorm.DB) error {
+	if b.Len() == 0 {
 		return nil
+	}
+	units := make(map[SessionKey]*WorkUnit, len(b.units))
+	for k, u := range b.units {
+		row := *u // the database sets its id
+		units[k] = &row
 	}
 
 	// A parent whose own calls are not here gets its unit with the others, not
-	// when it is linked: every unit must be written in the one order below. It
+	// when it is linked: every unit must be written in the one order below. One
+	// whose calls are in another part of the batch is written as it is there,
+	// because the first agent type and project stored are never replaced. If
+	// the database refuses that row, this part goes with it. Any other parent
 	// started no later than its child, and has no end until its own calls come.
 	// Only the direct parent's start is widened; a grandparent has its own
 	// calls for that.
 	for _, k := range sortedSessionKeys(units) {
 		child, parentKey := units[k], k
-		if parentKey.SessionID = parents[k]; parentKey.SessionID == "" {
+		if parentKey.SessionID = b.parents[k]; parentKey.SessionID == "" {
 			continue
+		}
+		if own := b.elsewhere[parentKey]; units[parentKey] == nil && own != nil {
+			row := *own
+			units[parentKey] = &row
 		}
 		switch parent := units[parentKey]; {
 		case parent == nil:
@@ -114,17 +213,17 @@ func RecordSessions(db *gorm.DB, recs []*LLMChatRecord) error {
 	for i, k := range keys {
 		rows[i] = units[k]
 	}
-	if err := db.Clauses(extendWorkUnit).CreateInBatches(rows, 100).Error; err != nil {
-		return fmt.Errorf("recording sessions: %w", err)
-	}
-	for _, k := range keys {
-		if p := parents[k]; p != "" {
-			if err := linkSessionParent(db, k, p); err != nil {
-				return fmt.Errorf("linking a session to its parent: %w", err)
-			}
+	// One transaction: the links are updated in no particular order, so their
+	// rows must still be locked by the upsert.
+	return db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(extendWorkUnit).CreateInBatches(rows, 100).Error; err != nil {
+			return fmt.Errorf("recording sessions: %w", err)
 		}
-	}
-	return nil
+		if err := linkSessionParents(tx, keys, b.parents); err != nil {
+			return fmt.Errorf("linking sessions to their parents: %w", err)
+		}
+		return nil
+	})
 }
 
 func sortedSessionKeys(units map[SessionKey]*WorkUnit) []SessionKey {
@@ -164,40 +263,154 @@ var extendWorkUnit = clause.OnConflict{
 	}),
 }
 
-// linkSessionParent sets the parent of the session child, once. The client
-// declares the parent id, so it is looked up only within the child's App and
-// user, and a link that would close a loop is not made.
-func linkSessionParent(db *gorm.DB, child SessionKey, parentID string) error {
-	stored, err := findSession(db, child)
-	if err != nil || stored == nil || stored.ParentID != nil {
+// sessionChunk is how many sessions one lookup or update names.
+const sessionChunk = 500
+
+// linkSessionParents sets the parent of each session in parents that has none
+// yet, in the order of keys. The client declares the parent id, so a parent is
+// looked up only within the child's App and user, and a link that would close
+// a loop is not made. Links already stored cost one query for all.
+func linkSessionParents(db *gorm.DB, keys []SessionKey, parents map[SessionKey]string) error {
+	if len(parents) == 0 {
+		return nil
+	}
+	var wanted []SessionKey
+	named := map[SessionKey]bool{} // siblings have the same parent
+	for _, k := range keys {
+		p := parents[k]
+		if p == "" {
+			continue
+		}
+		for _, w := range [...]SessionKey{k, {AppID: k.AppID, UserID: k.UserID, SessionID: p}} {
+			if !named[w] {
+				named[w] = true
+				wanted = append(wanted, w)
+			}
+		}
+	}
+	stored, err := storedSessions(db, wanted)
+	if err != nil {
 		return err
 	}
-	parentKey := child
-	parentKey.SessionID = parentID
-	parent, err := findSession(db, parentKey)
-	if err != nil || parent == nil {
+
+	type link struct{ child, parent uint }
+	var links []link
+	up := map[uint]uint{} // session to parent, for the loop check
+	var climb []uint      // sessions whose own parents are to be loaded
+	for _, k := range keys {
+		p := parents[k]
+		if p == "" {
+			continue
+		}
+		child, parent := stored[k], stored[SessionKey{AppID: k.AppID, UserID: k.UserID, SessionID: p}]
+		if child == nil || parent == nil || child.ParentID != nil {
+			continue
+		}
+		links = append(links, link{child.ID, parent.ID})
+		if _, seen := up[parent.ID]; parent.ParentID != nil && !seen {
+			up[parent.ID] = *parent.ParentID
+			climb = append(climb, *parent.ParentID)
+		}
+	}
+	if err := loadAncestors(db, climb, up); err != nil {
 		return err
 	}
-	// Is child an ancestor of parent? UNION drops rows already seen, so this
-	// ends even if two replicas ever stored a loop between them.
-	var loops int64
-	if err := db.Raw(`WITH RECURSIVE up(id, parent_id) AS (
-			SELECT id, parent_id FROM work_units WHERE id = ?
-			UNION
-			SELECT w.id, w.parent_id FROM work_units w JOIN up ON w.id = up.parent_id
-		) SELECT COUNT(*) FROM up WHERE id = ?`, parent.ID, stored.ID).Scan(&loops).Error; err != nil || loops > 0 {
-		return err
+	isParent := make(map[uint]bool, len(up))
+	for _, id := range up {
+		isParent[id] = true
 	}
-	return db.Model(&WorkUnit{}).Where("id = ? AND parent_id IS NULL", stored.ID).Update("parent_id", parent.ID).Error
+	var safe []link
+	for _, l := range links {
+		// Only a session with children can close a loop. Checking that first
+		// spares most links the climb.
+		if l.child == l.parent || isParent[l.child] && closesLoop(up, l.child, l.parent) {
+			continue
+		}
+		up[l.child], isParent[l.parent] = l.parent, true
+		safe = append(safe, l)
+	}
+
+	for chunk := range slices.Chunk(safe, sessionChunk) {
+		var set strings.Builder
+		var args []any
+		ids := make([]uint, len(chunk))
+		set.WriteString("CASE id")
+		for i, l := range chunk {
+			set.WriteString(" WHEN ? THEN CAST(? AS BIGINT)")
+			args = append(args, l.child, l.parent)
+			ids[i] = l.child
+		}
+		set.WriteString(" END")
+		if err := db.Model(&WorkUnit{}).Where("id IN ? AND parent_id IS NULL", ids).
+			Update("parent_id", gorm.Expr(set.String(), args...)).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// findSession returns the session's work unit, or nil.
-func findSession(db *gorm.DB, k SessionKey) (*WorkUnit, error) {
-	var found []WorkUnit
-	err := db.Where("type = ? AND app_id = ? AND user_id = ? AND external_key = ?", WorkUnitSession, k.AppID, k.UserID, k.SessionID).
-		Limit(1).Find(&found).Error
-	if err != nil || len(found) == 0 {
-		return nil, err
+// closesLoop reports whether child is parent or one of its ancestors in up.
+func closesLoop(up map[uint]uint, child, parent uint) bool {
+	// Two replicas could have stored a loop between them: stop when back at
+	// a session already passed.
+	passed := map[uint]bool{}
+	for id := parent; id != 0 && !passed[id]; id = up[id] {
+		if id == child {
+			return true
+		}
+		passed[id] = true
 	}
-	return &found[0], nil
+	return false
+}
+
+// loadAncestors adds the stored parents of ids, and theirs, to up.
+func loadAncestors(db *gorm.DB, ids []uint, up map[uint]uint) error {
+	for chunk := range slices.Chunk(ids, sessionChunk) {
+		var found []struct{ ID, ParentID uint }
+		// UNION drops rows already seen, so this ends on a stored loop too.
+		if err := db.Raw(`WITH RECURSIVE up(id, parent_id) AS (
+				SELECT id, parent_id FROM work_units WHERE id IN ?
+				UNION
+				SELECT w.id, w.parent_id FROM work_units w JOIN up ON w.id = up.parent_id
+			) SELECT id, parent_id FROM up WHERE parent_id IS NOT NULL`, chunk).Scan(&found).Error; err != nil {
+			return err
+		}
+		for _, f := range found {
+			up[f.ID] = f.ParentID
+		}
+	}
+	return nil
+}
+
+// storedSessions returns the ids and parents of the sessions' work units.
+func storedSessions(db *gorm.DB, keys []SessionKey) (map[SessionKey]*WorkUnit, error) {
+	out := make(map[SessionKey]*WorkUnit, len(keys))
+	for chunk := range slices.Chunk(keys, sessionChunk) {
+		// Session ids are the clients' own, and many users have the same ones:
+		// name exactly the sessions wanted.
+		type owner struct{ app, user uint }
+		ids := map[owner][]string{}
+		for _, k := range chunk {
+			o := owner{k.AppID, k.UserID}
+			ids[o] = append(ids[o], k.SessionID)
+		}
+		var where []string
+		var args []any
+		for o, of := range ids {
+			// All of the unique index in every term, or SQLite reads every session.
+			where = append(where, "type = ? AND app_id = ? AND user_id = ? AND external_key IN ?")
+			args = append(args, WorkUnitSession, o.app, o.user, of)
+		}
+		var found []WorkUnit
+		if err := db.Select("id", "parent_id", "app_id", "user_id", "external_key").
+			Where("("+strings.Join(where, ") OR (")+")", args...).
+			Find(&found).Error; err != nil {
+			return nil, err
+		}
+		for i := range found {
+			u := &found[i]
+			out[SessionKey{AppID: u.AppID, UserID: u.UserID, SessionID: u.ExternalKey}] = u
+		}
+	}
+	return out, nil
 }

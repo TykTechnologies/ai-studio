@@ -238,6 +238,9 @@ func TestControlServer_StopEndsEdgeStreams(t *testing.T) {
 	stream.in <- &pb.EdgeMessage{Message: &pb.EdgeMessage_Registration{Registration: &pb.EdgeRegistrationRequest{EdgeId: "edge-1", EdgeNamespace: "default"}}}
 	require.Eventually(t, func() bool { return server.LocalStreams()["edge-1"] != "" }, 5*time.Second, 10*time.Millisecond)
 	session := server.LocalStreams()["edge-1"]
+	// The stream is listed just before its row is claimed; a Stop in between
+	// has no claimed row to release.
+	require.Eventually(t, func() bool { return streamEdgeRow(t, db, "edge-1").StreamSessionID == session }, 5*time.Second, 10*time.Millisecond)
 
 	stopped := make(chan struct{})
 	go func() { server.Stop(); close(stopped) }()
@@ -248,6 +251,11 @@ func TestControlServer_StopEndsEdgeStreams(t *testing.T) {
 			t.Fatal("Stop waited for the edge to disconnect")
 		}
 	}
+	// The registration may still be handled: LocalStreams lists a stream
+	// before it is claimed. Over gRPC the handler's return ends the stream,
+	// and Stop waits for that.
+	stream.cancel()
+	server.receivers.Wait()
 	_, closed, _ := rec.snapshot()
 	assert.Equal(t, [][2]string{{"edge-1", session}}, closed)
 	assert.Equal(t, models.EdgeStatusDisconnected, streamEdgeRow(t, db, "edge-1").Status)

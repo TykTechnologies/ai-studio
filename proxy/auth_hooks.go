@@ -3,6 +3,7 @@ package proxy
 import (
 	"net/http"
 
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 )
 
@@ -48,7 +49,7 @@ type AuthHooks struct {
 	// policy. Not called for tool (MCP) requests.
 	// The AuthIdentity has the request's Agent and agent type
 	// (ResolveAgent). The project of an App key, the assurance an Agent
-	// needs and the user's entitlements are checked after it.
+	// needs, its own grants and the user's entitlements are checked after it.
 	// Like PreAuth, it runs before the request's place in a coding agent's
 	// session (agentident.CallFrom) is on the context, on the inner hop of
 	// the /ai/ loopback too.
@@ -84,6 +85,12 @@ type AuthHooks struct {
 	// (models.SignInAppRefusal; zcgh). Only the Microgateway sets it, from
 	// its agent registry; where it is nil, the App's own kind answers.
 	AgentApp func(appID uint) bool
+
+	// AgentMatcher returns the current matcher of coding agents, with the
+	// custom agent types of the catalog. It runs on every request. Only the
+	// Microgateway sets it: its custom types come with the snapshot. Where
+	// it is nil, the built-in agents are detected.
+	AgentMatcher func() *agentident.Matcher
 }
 
 // Kinds of endpoint an auth plugin can be attached to (AuthTarget.Kind).

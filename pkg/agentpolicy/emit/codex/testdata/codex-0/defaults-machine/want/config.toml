@@ -1,0 +1,41 @@
+model = 'gpt-6-sol'
+model_provider = 'tyk'
+
+[mcp_servers]
+[mcp_servers.files]
+args = ['--root', '/srv']
+command = '/usr/local/bin/files-mcp'
+
+[mcp_servers.jira]
+url = 'https://jira.example.com/mcp'
+
+[model_providers]
+[model_providers.tyk]
+base_url = 'https://gw.example.com/llm/v1'
+name = 'Tyk AI Studio'
+wire_api = 'responses'
+
+[model_providers.tyk.gateway_oauth]
+authorization_url = 'https://studio.example.com/x/codex/oauth/authorize'
+client_id = 'codex'
+device_authorization_url = 'https://studio.example.com/x/codex/oauth/device_authorization'
+scopes = ['llm']
+token_url = 'https://studio.example.com/x/codex/oauth/token'
+
+[model_providers.tyk.http_headers]
+X-Tyk-Agent-Type = 'codex'
+X-Tyk-Project = 'ACME'
+
+[otel]
+log_user_prompt = true
+trace_exporter = 'none'
+
+[otel.exporter]
+[otel.exporter.otlp-http]
+endpoint = 'https://otel.example.com/v1/logs'
+protocol = 'binary'
+
+[otel.metrics_exporter]
+[otel.metrics_exporter.otlp-http]
+endpoint = 'https://otel.example.com/v1/metrics'
+protocol = 'binary'

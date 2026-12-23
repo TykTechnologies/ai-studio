@@ -45,7 +45,6 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
-	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
@@ -290,28 +289,6 @@ func (b *confLog) lines(msg string) []map[string]any {
 	return out
 }
 
-// confSink is the package's log writer: it writes to the current test's
-// log, or nowhere.
-type confSink struct {
-	mu sync.Mutex
-	to io.Writer
-}
-
-func (c *confSink) set(w io.Writer) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.to = w
-}
-
-func (c *confSink) Write(p []byte) (int, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.to == nil {
-		return len(p), nil
-	}
-	return c.to.Write(p)
-}
-
 // confSpanSink is the package's span processor: it forwards to the current
 // test's recorder, or nowhere.
 type confSpanSink struct {
@@ -347,8 +324,7 @@ func (c *confSpanSink) Shutdown(context.Context) error   { return nil }
 func (c *confSpanSink) ForceFlush(context.Context) error { return nil }
 
 var (
-	confSinksOnce sync.Once
-	confLogs      confSink
+	confSpansOnce sync.Once
 	confSpans     confSpanSink
 )
 
@@ -403,22 +379,21 @@ func newConfEdge(t *testing.T, capture bool) *confEdge {
 	t.Setenv(netguard.EnvAllowInternal, "true") // the IdPs and upstreams are on 127.0.0.1
 	e := &confEdge{logs: &confLog{}, resolver: &pendingResolver{}, idps: map[uint32]*confIDP{}}
 
-	// The gateway's log, in JSON, and its spans.
-	// The global logger and tracer provider are installed once and never
-	// written again: gateway goroutines (a stream's completion) may still
-	// log after a test's server has shut down. Each test points them at
-	// its own sinks.
-	confSinksOnce.Do(func() {
-		log.Logger = zerolog.New(&confLogs).With().Timestamp().Logger()
+	// The gateway's log, in JSON (testLogs), and its spans. The tracer
+	// provider is installed once and never written again, like the global
+	// logger: gateway goroutines (a stream's completion) may still use them
+	// after a test's server has shut down. Each test points them at its own
+	// sinks.
+	confSpansOnce.Do(func() {
 		otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(&confSpans)))
 	})
 	prevLevel := zerolog.GlobalLevel()
 	zerolog.SetGlobalLevel(zerolog.InfoLevel)
 	e.spans = tracetest.NewSpanRecorder()
-	confLogs.set(e.logs)
+	testLogs.set(e.logs)
 	confSpans.set(e.spans)
 	t.Cleanup(func() {
-		confLogs.set(nil)
+		testLogs.set(nil)
 		confSpans.set(nil)
 		zerolog.SetGlobalLevel(prevLevel)
 	})
@@ -723,7 +698,11 @@ func TestTokenAuthConformance(t *testing.T) {
 				upstream := e.backend.GetRequestCount()
 				status, body := e.chat(t, tc.token)
 				require.Equal(t, http.StatusUnauthorized, status, "%s", body)
-				assert.JSONEq(t, `{"status":401,"message":"invalid credential"}`, string(body), "no detail beyond this")
+				want := `{"status":401,"message":"invalid_token","error":"invalid_token"}`
+				if tc.reason == "missing_credential" || tc.reason == "malformed_token" { // not a JWT
+					want = `{"status":401,"message":"invalid credential"}`
+				}
+				assert.JSONEq(t, want, string(body), "no detail beyond this")
 				assert.Equal(t, upstream, e.backend.GetRequestCount(), "nothing went upstream")
 				line := e.refusalLogged(t, before, tc.reason)
 				if tc.issuer != "" {

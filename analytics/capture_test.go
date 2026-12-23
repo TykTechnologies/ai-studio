@@ -13,6 +13,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/postgres"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -38,6 +39,7 @@ func captureDBs(t *testing.T, fn func(t *testing.T, db *gorm.DB)) {
 		}
 		admin, err := gorm.Open(postgres.Open(dsn), cfg)
 		require.NoError(t, err)
+		pgtest.CloseAtEnd(t, admin)
 		schema := fmt.Sprintf("capture_%d", time.Now().UnixNano())
 		require.NoError(t, admin.Exec("CREATE SCHEMA "+schema).Error)
 		t.Cleanup(func() { admin.Exec("DROP SCHEMA " + schema + " CASCADE") })
@@ -47,6 +49,7 @@ func captureDBs(t *testing.T, fn func(t *testing.T, db *gorm.DB)) {
 		}
 		db, err := gorm.Open(postgres.Open(dsn+sep+"search_path="+schema), cfg)
 		require.NoError(t, err)
+		pgtest.CloseAtEnd(t, db)
 		require.NoError(t, Migrate(db))
 		fn(t, db)
 	})

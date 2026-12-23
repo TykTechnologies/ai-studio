@@ -57,7 +57,7 @@ func streamCallGuardrail(scan bool) *models.Filter {
 		guardrails.RegisterSpec(guardrails.Spec{Name: "test_call_flagger", DisplayName: "calls", OpenDetectors: true})
 		guardrails.RegisterFactory("test_call_flagger", func(guardrails.Config) (guardrails.Provider, error) { return theCallFlagger, nil })
 	})
-	cfg := models.JSONMap{"provider": "test_call_flagger", "detectors": []any{map[string]any{"name": "exfil"}}, "on_detect": "block"}
+	cfg := models.JSONMap{"provider": "test_call_flagger", "detectors": []any{map[string]any{"name": "exfil"}}, "on_detect": "block", "timeout_ms": noTimeoutMs}
 	if scan {
 		cfg["tool_calls"] = map[string]any{"scan": true}
 	}

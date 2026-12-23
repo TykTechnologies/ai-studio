@@ -100,7 +100,7 @@ func bindSignInClientID(c *gin.Context, v url.Values, clientID string) bool {
 }
 
 // @Summary Sign-in client authorization server metadata
-// @Description RFC 8414 metadata of a coding agent's sign-in client, served at {gateway URL}/.well-known/oauth-authorization-server where the gateway URL is /x/{agent-type} (Enterprise). The endpoints are under the same path and need no client_id.
+// @Description RFC 8414 metadata of a coding agent's sign-in client, served at {gateway URL}/.well-known/oauth-authorization-server where the gateway URL is /x/{agent-type}, and at the RFC 8414 path /.well-known/oauth-authorization-server/x/{agent-type} (Enterprise). The endpoints are under the same path and need no client_id.
 // @Tags oauth
 // @Produce json
 // @Param agentType path string true "Agent type: claude-code, codex, opencode or generic"
@@ -109,6 +109,7 @@ func bindSignInClientID(c *gin.Context, v url.Values, clientID string) bool {
 // @Failure 403 {object} OAuthErrorResponse
 // @Failure 404 {object} OAuthErrorResponse
 // @Router /x/{agentType}/.well-known/oauth-authorization-server [get]
+// @Router /.well-known/oauth-authorization-server/x/{agentType} [get]
 func (a *API) handleSignInMetadata(c *gin.Context) {
 	corsutil.SetCORSHeaders(c.Writer.Header(), c.GetHeader("Origin"), "GET, OPTIONS")
 	if c.Request.Method == http.MethodOptions {

@@ -51,7 +51,7 @@ func (r *Recorder) CaptureRaw(part, mediaType string, data []byte) {
 		return
 	}
 	r.mu.Lock()
-	done := r.finished
+	done := r.finished || r.noContent
 	r.mu.Unlock()
 	if done { // discarded or finished: never pay for the copy
 		return
@@ -73,7 +73,7 @@ func (r *Recorder) CaptureRaw(part, mediaType string, data []byte) {
 	raw := RawPart{Part: part, MediaType: mediaType, Data: append([]byte(nil), keep...), Bytes: int64(len(data))}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.finished {
+	if r.finished || r.noContent {
 		return
 	}
 	r.span.Raw = append(r.span.Raw, raw)

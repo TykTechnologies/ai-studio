@@ -69,7 +69,7 @@ func TestResolveAgentHook(t *testing.T) {
 		}, request())
 		require.True(t, refused)
 		assert.Equal(t, http.StatusUnauthorized, w.Code)
-		assert.Equal(t, `Bearer error="invalid_token"`, w.Header().Get("WWW-Authenticate"))
+		assert.Equal(t, bearerChallenge()+`, error="invalid_token"`, w.Header().Get("WWW-Authenticate"))
 		assert.NotContains(t, w.Body.String(), "subject_is_agent")
 	})
 	t.Run("not a refusal: 503", func(t *testing.T) {
@@ -102,7 +102,7 @@ func TestResolveAgentHook_ConflictAndName(t *testing.T) {
 	for _, kv := range ended[len(ended)-1].Attributes() {
 		attrs[kv.Key] = kv.Value
 	}
-	assert.True(t, attrs[spanAttrAgentTypeConflict].AsBool())
+	assert.True(t, attrs[identityspan.AttrAgentTypeConflict].AsBool())
 
 	live := map[attribute.Key]string{}
 	for _, kv := range liveSpanAttributes(r, &models.LLM{Vendor: models.OPENAI, DefaultModel: "gpt-4o"}) {

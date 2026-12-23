@@ -16,7 +16,8 @@ import (
 // as the response hooks do (TAS-84 znqr.322), and a suspended or revoked Agent
 // is refused before it. It sees them on a copy of the identity: Middleware
 // resolves the original after the hook, from the headers the plugins leave,
-// and checks the project, assurance and entitlements there.
+// and checks the project, assurance, the Agent's grants and the user's
+// entitlements there.
 func (cv *CredentialValidator) postAuth(w http.ResponseWriter, r *http.Request, appID uint) (*http.Request, bool) {
 	if cv.authHooks == nil || cv.authHooks.PostAuth == nil {
 		return r, false
@@ -25,7 +26,7 @@ func (cv *CredentialValidator) postAuth(w http.ResponseWriter, r *http.Request, 
 	if id != nil {
 		seen := *id
 		r = r.WithContext(WithAuthIdentity(r.Context(), &seen))
-		applyIdentitySources(r)
+		applyIdentitySources(r, cv.agentMatcher())
 		if cv.resolveAgent(w, r) {
 			return r, true
 		}
@@ -64,6 +65,6 @@ func (cv *CredentialValidator) resolveAgent(w http.ResponseWriter, r *http.Reque
 	}
 	log.Warn().Ctx(r.Context()).Str("code", ie.Code).Str("reason", ie.Detail).Uint("app_id", id.AppID).
 		Msg("identity refusal")
-	respondIdentityError(w, r, ie)
+	cv.refuseIdentity(w, r, ie, nil)
 	return true
 }

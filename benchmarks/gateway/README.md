@@ -217,10 +217,11 @@ The session sizes are design assumptions, listed in the scenario files, not
 measured traffic. The mock answers with the tool calls and texts the session's
 next request resends. The **Coding sessions offered** table shows what a run
 really sent, with the calls per second and the ledger rows per call and per
-second. A session's calls come `sessions` divided by the arm's rate apart;
-keep the warmup longer than that, because an edge sees each session's whole
-history as new the first time. The seed changes with every run and is in the
-manifest; set `seed` in the scenario to repeat the sessions on a fresh stack.
+second. A run in which the load generator could not send a call
+(`max_in_flight`) is not valid. A session's calls come `sessions` divided by
+the arm's rate apart; keep the warmup longer than that, because an edge sees
+each session's whole history as new the first time. The seed changes with every
+run and is in the manifest; set `seed` in the scenario to repeat the sessions on a fresh stack.
 
 ## Reading a report
 

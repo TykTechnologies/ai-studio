@@ -137,7 +137,7 @@ func (c *SimpleEdgeClient) UseLastKnownGood(lkg *services.LastKnownGood) {
 // without a control plane. It returns at once; the loop runs until a control
 // plane accepts the edge or the client stops.
 func (c *SimpleEdgeClient) StartReconnecting() {
-	go c.attemptReconnection()
+	c.goWork(c.attemptReconnection)
 }
 
 // hookList holds the functions several parts of the edge ask to have called

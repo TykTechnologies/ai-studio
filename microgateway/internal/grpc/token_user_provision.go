@@ -37,12 +37,14 @@ func (c *SimpleEdgeClient) RequestUserProvision(req tokenauth.UserProvisionReque
 		log.Warn().Uint("issuer_id", req.IssuerID).Msg("Token user provisioning: too many requests in flight; request dropped")
 		return
 	}
-	go func() {
+	if !c.goWork(func() {
 		defer func() { <-c.userProvisionSends }()
 		if err := c.sendUserProvision(payload); err != nil {
 			log.Warn().Uint("issuer_id", req.IssuerID).Msg("Token user provisioning: could not send the request to the control plane")
 		}
-	}()
+	}) {
+		<-c.userProvisionSends // stopping
+	}
 }
 
 // sendUserProvision writes a provision request frame on the control
