@@ -42,7 +42,14 @@ The Microgateway checks the certificate on every request, not once per connectio
 |---|---|
 | An App key, and the endpoint accepts App keys | The App key, at assurance `key`. An endpoint that requires `attested` refuses the request. |
 | An App key, and the endpoint does not accept App keys | The certificate |
-| A token | The token. If the certificate has a SPIFFE ID and fails its check, the request is refused. |
+| A user's token | Both. See below. |
+
+**With a user's token**, the Agent of the certificate acts for that user, at assurance `attested`. The request may use only what [both the user and the Agent may use](./agent-identity.md#what-an-agent-may-reach-for-a-user). It is refused when:
+
+- the certificate has a SPIFFE ID and fails its check. The token alone is not enough then;
+- the token belongs to another Agent, or names an actor that is not this Agent.
+
+An endpoint that names its accepted issuers accepts no SVID. There the token decides alone, and the certificate is not looked at.
 
 > Many SDKs always send an API key, even a placeholder. If your endpoint accepts App keys, turn **App keys** off for it or have the workload send none. Otherwise the placeholder is taken for an App key and refused.
 
