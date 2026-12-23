@@ -200,6 +200,11 @@ message HeartbeatResponse {
   // tokenbinding.AgentsHash). An edge holding another asks for the full
   // table. Empty from an older control plane.
   string agents_hash = 10;
+  // The hash of the namespace's live SPIFFE bindings
+  // (TokenBindingTable.spiffe_bindings, tokenbinding.SPIFFEBindingsHash;
+  // TAS-84 znqr.401). An edge holding others asks for the full table. Empty
+  // when they could not be read.
+  string spiffe_bindings_hash = 12;
 }
 
 // TokenBinding maps an issuer's client to the App it authenticates as
@@ -272,6 +277,26 @@ message TokenBindingTable {
   // it read up to 25 s ago. Unset when the clock could not be read, and by
   // older control planes: agents are then used first.
   google.protobuf.Timestamp read_at = 15;
+  // The live SPIFFE bindings of the namespace (TAS-84 znqr.401): which
+  // workload (JWT-SVID) authenticates as which agent App. Whole on every full
+  // table, also when there are none, and on a delta when they changed since
+  // the table this replica last sent the edge; unset on a delta otherwise. An
+  // edge accepts a JWT-SVID only while its SPIFFE ID is listed with the
+  // agent App it is bound to, whatever the snapshot says. Not part of hash
+  // (spiffe_bindings_hash on the heartbeat covers it).
+  SPIFFEBindings spiffe_bindings = 16;
+}
+
+// SPIFFEBindings is a list of SPIFFE bindings, which may be empty.
+message SPIFFEBindings {
+  repeated SPIFFEBinding bindings = 1;
+}
+
+// SPIFFEBinding maps a workload's SPIFFE ID to the agent App it
+// authenticates as. Only live bindings are sent.
+message SPIFFEBinding {
+  string spiffe_id = 1;
+  uint32 app_id = 2;
 }
 
 // TokenUserLink is a verified token subject linked to a Studio user
