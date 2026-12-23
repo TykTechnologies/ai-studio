@@ -378,14 +378,17 @@ the App's own key for the connection, at `/app-<app id>-mcp/` on the gateway.
 - **Tyk Gateway connections:** AI Studio owns the entries it writes on its
   keys. Changes made there by hand are overwritten and do not apply through
   the aggregator.
-- **Changing limits or rules:** a change in AI Studio applies at once, and one
-  made on the Dashboard at the next sync. If the change cannot be written:
-  - On a Tyk Dashboard connection, the key loses the aggregator until it can.
-  - On a Tyk Gateway connection, the key keeps the old limits and tools until
-    a sync succeeds.
-
-  AI Studio tries again at every sync, and the App page shows a message until
-  then.
+- **Changing limits or tool rules:** a change in AI Studio applies at once, and
+  one made on the Dashboard at the next sync. Servers already in the
+  aggregator get more tools the same way; you don't need to save it again.
+  The aggregator allows more only after the App's key does.
+- **If a change cannot be written:** the App page shows a message, and AI
+  Studio tries again at every sync. Until then:
+  - If the key cannot be written, it keeps its old limits and tools for direct
+    calls. The aggregator allows only what is in both the old and the new
+    ones, and you cannot save it.
+  - If the aggregator cannot be written, the key keeps it only if Tyk shows
+    that it allows no more than the key. Otherwise the key loses it.
 - **Adding a server:** choose **Save again** on the App page. A server the App
   gains does not join by itself. If it is waiting for an administrator to add
   it to the App's key, it can join only after that.
