@@ -586,11 +586,12 @@ User documentation: `docs/site/docs/tyk-mcp-integration.md`. Per-agent Tyk keys 
 - Members are the App's keyable servers on the connection (more than 50 is refused), with the key's tool allow-lists. An unreadable policy is an error, never "every tool".
 - The key gets it through a Studio-managed ACL policy (Dashboard) or inline rights (Gateway).
 - Additions wait for the next save. Removals are pushed before the key is granted the aggregator; if that fails, the key does not get it.
-- There is no drift sync.
+- What a sync corrects, because it evaluates every live key: members and tools the key no longer reaches, and the aggregator's limits and tool rules (its policy on a Dashboard, the key's entry on a Gateway), also when they were changed on the Tyk side or saved by an earlier build.
+- What a sync does not correct: the aggregator proxy itself. A proxy edited or deleted on the Tyk side stays that way until the next save, and new servers join only then.
 - Tyk applies nothing of the members' consumer policies to a call through an aggregator (its hop into a member runs with a fresh session), so `aggregator_access.go` states them on the aggregator: the strictest rate limit and quota (`strictestLimit`, a partial order) and the tool rules as `<alias>__(?:rule)`. On a Dashboard this is the aggregator's policy, on a Gateway the key's entry, whose fingerprint includes the limit. Allow-lists with patterns go into the policy, because `upstreams[].tools` takes names only.
 - One allowance per aggregator, apart from direct calls: Tyk sets `allowance_scope` per API.
 - A member whose limits or rules cannot be stated is left out, with the reason in `left_out`.
-- The access is compared on every evaluation of the key, so a sync also corrects aggregators saved earlier.
+- A failed write is tried again at every sync. On a Dashboard the key loses the aggregator until its policy is written. On a Gateway one key write carries everything, so a failed one leaves the old entry in place. `aggregatorKeyWarnings` puts a message in the aggregator's `warnings` on the App page in both cases; a failed key write also has its reason in the credential's `last_error`.
 - TT-20027: no forwarding of the caller's identity and no token exchange behind it.
 
 **Governance mode.** `models.MCPGovernanceMode` is the only place the rule is written: `external` if any scheme is, else `idp`, else `studio`; an unknown scheme, or none, is `external`. `governance` is on the admin server response, the App's `mcp_servers`, the portal catalog item and the App MCP summary. The UI warns for any mode that is not `studio`, a missing one included.

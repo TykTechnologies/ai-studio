@@ -362,13 +362,19 @@ the App's own key for the connection, at `/app-<app id>-mcp/` on the gateway.
   aggregator cannot apply, or if its limit cannot be ranked against the
   others, such as 100 calls a day and 1,000 a month.
 - **Changing limits or rules:** a change in AI Studio applies at once, and one
-  made on the Dashboard at the next sync. If it cannot be written, the key
-  loses the aggregator until it can.
+  made on the Dashboard at the next sync. If the change cannot be written:
+  - On a Tyk Dashboard connection, the key loses the aggregator until it can.
+  - On a Tyk Gateway connection, the key keeps the old limits and tools until
+    a sync succeeds.
+
+  AI Studio tries again at every sync, and the App page shows a message until
+  then.
 - **Adding a server:** choose **Save again** on the App page. A server the App
   gains does not join by itself.
 - **Removing a server:** a server the App's key no longer reaches leaves the
-  aggregator at once, and so does a tool. If Tyk cannot be updated, the key
-  loses the aggregator instead.
+  aggregator at once, and so does a tool. If the aggregator cannot be updated,
+  the key loses it instead. If the key cannot be updated either, it keeps what
+  it had until a sync succeeds.
 - **Different deployment targets:** the aggregator is loaded wherever any of
   its servers is, and reaches only the servers loaded on the same gateway.
 - **`per_api` policies:** the aggregator cannot be used with a server that has
