@@ -144,3 +144,24 @@ func TestAgentTypeService_Limit_Postgres(t *testing.T) {
 		assert.NoError(t, err)
 	})
 }
+
+// An admin can make a custom type of every discovered one: its id is one that
+// Create accepts.
+func TestDiscoveredAgentTypeIDIsAccepted(t *testing.T) {
+	const chars = "aZ9_-.~é"
+	var names []string
+	for _, a := range chars {
+		for _, b := range chars {
+			for _, n := range []int{0, 1, 61, 62, 63, 64, 100} {
+				names = append(names, string(a)+strings.Repeat("x", n)+string(b)+"y", string(a)+strings.Repeat("-", n)+string(b))
+			}
+		}
+	}
+	for _, name := range names {
+		if id := models.DiscoveredAgentTypeID(name); id != "" {
+			assert.Regexp(t, agentTypeIDPattern, id, "%q", name)
+		} else {
+			assert.NotRegexp(t, "[a-zA-Z0-9]", name)
+		}
+	}
+}

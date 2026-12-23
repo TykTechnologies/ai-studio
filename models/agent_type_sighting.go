@@ -1,6 +1,7 @@
 package models
 
 import (
+	"bytes"
 	"fmt"
 	"hash/fnv"
 	"maps"
@@ -40,16 +41,18 @@ type AgentTypeSighting struct {
 }
 
 // DiscoveredAgentTypeID is the catalog id for a name seen in traffic: lower
-// case, with '_' for every other character than a letter or digit, and at
-// most 64 characters.
+// case, with '_' for every other character than a letter or digit, none of them
+// at either end, and at most 64 characters. An admin can use the id as it is.
+// It is "" for a name without a letter or digit.
 func DiscoveredAgentTypeID(name string) string {
-	id := []byte(strings.ToLower(name[:min(len(name), 64)]))
+	id := []byte(strings.ToLower(name))
 	for i, b := range id {
 		if (b < 'a' || b > 'z') && (b < '0' || b > '9') {
 			id[i] = '_'
 		}
 	}
-	return string(id)
+	id = bytes.Trim(id, "_")
+	return string(bytes.TrimRight(id[:min(len(id), 64)], "_"))
 }
 
 // Add adds a later or earlier sighting of the same type to s.

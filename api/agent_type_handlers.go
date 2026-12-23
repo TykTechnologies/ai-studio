@@ -37,8 +37,9 @@ type AgentTypeCreateInput struct {
 type AgentTypeListMeta struct {
 	Discovered      int `json:"discovered"`
 	DiscoveredLimit int `json:"discovered_limit"`
-	// DiscoveredFull is set when unknown agents that are seen are no longer
-	// listed. Delete discovered types, or make them custom ones, to make room.
+	// DiscoveredFull is set when the list is at its limit; a new type is only
+	// added if an old unused one can make room. Delete discovered types, or
+	// make them custom ones, to make room.
 	DiscoveredFull bool `json:"discovered_full"`
 }
 
@@ -81,7 +82,7 @@ func respondAgentTypeError(c *gin.Context, err error) {
 }
 
 // @Summary List agent types
-// @Description The catalog of coding agents: built-in, custom, and discovered in traffic. request_count is approximate; usage reports have the exact numbers. last_seen_version is the version the latest call gave, not the highest one, as the client reports it. meta.discovered_full says that unknown agents are no longer added.
+// @Description The catalog of coding agents: built-in, custom, and discovered in traffic. request_count is approximate; usage reports have the exact numbers. last_seen_version is the version the latest call gave, not the highest one, as the client reports it. meta.discovered_full says that the list of discovered types is at its limit; a new type is only added if an old unused one can make room.
 // @Tags agent-types
 // @Produce json
 // @Success 200 {object} AgentTypeListResponse

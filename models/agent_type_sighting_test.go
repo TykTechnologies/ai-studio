@@ -20,6 +20,13 @@ import (
 func TestDiscoveredAgentTypeID(t *testing.T) {
 	assert.Equal(t, "acme_agent_x", models.DiscoveredAgentTypeID("Acme-Agent.x"))
 	assert.Equal(t, strings.Repeat("a", 64), models.DiscoveredAgentTypeID(strings.Repeat("a", 100)))
+	for name, want := range map[string]string{
+		"_acme": "acme", "acme-": "acme", "--acme.cli__": "acme_cli", "a": "a", "_7_": "7",
+		strings.Repeat("a", 63) + "-b": strings.Repeat("a", 63), // cut at the '-'
+		"":                             "", "_": "", "-.-": "", "é": "",
+	} {
+		assert.Equal(t, want, models.DiscoveredAgentTypeID(name), "%q", name)
+	}
 }
 
 func sighting(name, version string, n int64, at time.Time) models.AgentTypeSighting {

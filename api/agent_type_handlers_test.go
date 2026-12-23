@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -55,11 +56,24 @@ func TestAgentTypeAPI(t *testing.T) {
 	require.NoError(t, db.Create(&rows).Error)
 	var list AgentTypeListResponse
 	call("GET", "", nil, http.StatusOK, &list)
-	assert.Equal(t, AgentTypeListMeta{Discovered: 200, DiscoveredLimit: 200, DiscoveredFull: true}, list.Meta)
+	assert.Equal(t, AgentTypeListMeta{Discovered: models.MaxDiscoveredAgentTypes, DiscoveredLimit: models.MaxDiscoveredAgentTypes, DiscoveredFull: true}, list.Meta)
 	call("DELETE", "/"+rows[0].ID, nil, http.StatusNoContent, nil)
 	call("DELETE", "/acme", nil, http.StatusNoContent, nil)
 	call("GET", "", nil, http.StatusOK, &list)
-	assert.Equal(t, AgentTypeListMeta{Discovered: 199, DiscoveredLimit: 200}, list.Meta)
+	assert.Equal(t, AgentTypeListMeta{Discovered: models.MaxDiscoveredAgentTypes - 1, DiscoveredLimit: models.MaxDiscoveredAgentTypes}, list.Meta)
+
+	require.NoError(t, db.Create(&models.AgentPolicyAssignment{PackID: "pack", PackVersion: "1", AgentType: rows[1].ID}).Error)
+	call("DELETE", "/"+rows[1].ID, nil, http.StatusConflict, nil)
+	call("GET", "/"+rows[1].ID, nil, http.StatusOK, nil)
+
+	custom := make([]models.CatalogAgentType, models.MaxCustomAgentTypes)
+	for i := range custom {
+		id := fmt.Sprintf("custom_%d", i)
+		custom[i] = models.CatalogAgentType{ID: id, Kind: models.AgentTypeKindCodingAgent, Name: id, Status: models.AgentTypeStatusCustom}
+	}
+	require.NoError(t, db.Create(&custom).Error)
+	call("POST", "", map[string]any{"id": "one_more", "name": "One more"}, http.StatusConflict, nil)
+	call("GET", "/one_more", nil, http.StatusNotFound, nil)
 }
 
 func TestAgentTypeAPI_Permissions(t *testing.T) {
