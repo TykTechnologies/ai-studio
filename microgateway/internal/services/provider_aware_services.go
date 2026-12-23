@@ -152,6 +152,10 @@ func (s *ProviderAwareManagementService) GetApp(id uint) (*database.App, error) 
 	return s.provider.GetApp(id)
 }
 
+func (s *ProviderAwareManagementService) GetAppGrants(id uint) (*database.App, error) {
+	return s.provider.GetApp(id)
+}
+
 func (s *ProviderAwareManagementService) ListApps(page, limit int, isActive bool) ([]database.App, int64, error) {
 	apps, err := s.provider.ListApps("", isActive)
 	if err != nil {

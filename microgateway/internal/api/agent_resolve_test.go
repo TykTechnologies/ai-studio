@@ -183,6 +183,12 @@ func TestPluginEndpoint_SuspendedAgentAppRefusedWithoutItsRow(t *testing.T) {
 	assert.Contains(t, rr.Body.String(), authidentity.ErrAgentSuspended)
 	assert.Nil(t, pm.got, "the plugin is not called")
 
+	// Without its row an active agent App is not served either.
+	rr, pm = serve(7302)
+	assert.Equal(t, http.StatusServiceUnavailable, rr.Code)
+	assert.Nil(t, pm.got, "the plugin is not called")
+	dropCachedApps(t, 7302)
+	endpointAppCache.set(7302, &pb.App{Id: 7302, IsActive: true})
 	rr, pm = serve(7302)
 	assert.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	assert.NotNil(t, pm.got, "an active agent App is served")

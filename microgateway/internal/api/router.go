@@ -204,14 +204,18 @@ type AppProjectSource interface {
 	GetAppProject(ctx context.Context, id uint) (*models.App, error)
 }
 
+// errEndpointAppGone: the App of a custom endpoint's request does not exist
+// (any more).
+var errEndpointAppGone = errors.New("the App does not exist")
+
 // appProjectRefusal applies the project rules every gateway route applies
 // (proxy.ResolveAppProject) to a custom endpoint's App, with code, the
 // request's X-Tyk-Project (DESIGN D9: it may name only the App's own
 // project, and an App charged to no project cannot name one; a gateway
 // without projects refuses it). It answers the budget code the request is
 // charged to ("" for none), or an error: a *projects.Error refuses it, any
-// other means the rules could not be applied (the caller fails closed). An
-// App that does not exist is left to the App checks that follow.
+// other means the rules could not be applied (the caller fails closed), and
+// errEndpointAppGone that the App does not exist.
 func appProjectRefusal(ctx context.Context, src AppProjectSource, appID uint, code string) (string, error) {
 	if appID == 0 {
 		return "", nil
@@ -225,7 +229,7 @@ func appProjectRefusal(ctx context.Context, src AppProjectSource, appID uint, co
 		var err error
 		if app, err = src.GetAppProject(ctx, appID); err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return "", nil
+				err = errEndpointAppGone
 			}
 			return "", err
 		}
@@ -823,7 +827,7 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 			capture.SetApp(appID)
 
 			// Fetch the full App object for the plugin (cached, 30s TTL)
-			var appLoadErr error // set when the App could not be read (not when it does not exist)
+			var appLoadErr error // set when the App could not be read (not when it does not exist): refused below
 			if appID > 0 {
 				if cached, ok := endpointAppCache.get(appID); ok {
 					endpointReq.App = cached
@@ -877,12 +881,14 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 
 						// Populate plugin resource associations from synced data
 						if pbApp.PluginResources, err = appPluginResources(dbApp); err != nil {
-							log.Warn().Uint("app_id", uint(dbApp.ID)).Err(err).Msg("Failed to unmarshal plugin resources JSON from synced app data")
+							appLoadErr = fmt.Errorf("its plugin resources: %w", err)
+						} else {
+							endpointAppCache.set(appID, pbApp, appTracingOff(dbApp.Tracing))
+							endpointReq.App = pbApp
 						}
-
-						endpointAppCache.set(appID, pbApp, appTracingOff(dbApp.Tracing))
-						endpointReq.App = pbApp
 					}
+				} else {
+					appLoadErr = errors.New("no App store")
 				}
 			}
 
@@ -891,34 +897,33 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 				capture.Discard()
 			}
 
-			// An auth plugin authenticates; the app it names must exist and be
-			// active. (App tokens of inactive apps are refused by
-			// ValidateAPIToken.)
-			// A token's App that is missing or inactive is a token refusal:
-			// a 401 with its reason logged.
-			// The App could not be read: not a refusal, a 503.
-			if tokenAuthenticated {
-				reason, unavailable := proxy.TokenAuthAppCheck(endpointReq.App != nil, endpointReq.App != nil && endpointReq.App.IsActive, appLoadErr)
-				if unavailable {
-					log.Error().Err(appLoadErr).Uint("app_id", appID).Str("issuer", tokenIssuer).Msg("Token auth: the App the client is bound to could not be read; answering 503")
-					c.JSON(http.StatusServiceUnavailable, gin.H{"error": proxy.TokenAuthAppUnreadableMessage})
-					return
-				}
-				if reason != "" {
+			// Whatever the credential, its App must exist and be active: the
+			// plugin never gets a request without its App. For a token that is
+			// a token refusal, a 401 with its reason logged. refuseApp reports
+			// whether it refused. An App that could not be read is refused
+			// below.
+			refuseApp := func(found, active bool) bool {
+				if tokenAuthenticated {
+					reason, _ := proxy.TokenAuthAppCheck(found, active, nil)
+					if reason == "" {
+						return false
+					}
 					proxy.RecordTokenAuthRefusal(c.Request, target, tokenIssuer, reason, nil)
 					respondTokenRefused(c)
-					return
+					return true
 				}
-			}
-			if pluginAuthenticated {
-				if endpointReq.App == nil {
+				switch {
+				case !found:
 					c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credential"})
-					return
+				case !active:
+					c.JSON(http.StatusForbidden, gin.H{"error": coresvc.AppInactiveMessage})
+				default:
+					return false
 				}
-				if !endpointReq.App.IsActive {
-					c.JSON(http.StatusForbidden, gin.H{"error": "app is inactive"})
-					return
-				}
+				return true
+			}
+			if appLoadErr == nil && refuseApp(endpointReq.App != nil, endpointReq.App.GetIsActive()) {
+				return
 			}
 
 			// From here on, the checks and the order of the LLM routes, where
@@ -947,6 +952,13 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 				return
 			}
 
+			// The App could not be read: not a refusal, a 503, for every
+			// credential.
+			if appLoadErr != nil {
+				refuse(fmt.Errorf("the App %d: %w", appID, appLoadErr))
+				return
+			}
+
 			// The project rules of the other routes: a member App of an
 			// archived project is refused, should its key still be on here
 			// (the hub switches it off), and X-Tyk-Project must name the
@@ -959,7 +971,11 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 			} else {
 				var err error
 				if budget, err = appProjectRefusal(c.Request.Context(), config.AppProjects, appID, strings.TrimSpace(c.GetHeader(projects.HeaderProject))); err != nil {
-					refuse(err)
+					if errors.Is(err, errEndpointAppGone) {
+						refuseApp(false, false)
+					} else {
+						refuse(err)
+					}
 					return
 				}
 			}
@@ -979,7 +995,7 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 				}
 				return &models.App{ID: acting.ID, IsActive: acting.IsActive}, nil
 			})
-			if err == nil && other != nil && endpointReq.App != nil {
+			if err == nil && other != nil {
 				endpointReq.App, err = sharedWithAgent(endpointReq.App, acting)
 			}
 			if err != nil {
@@ -1019,13 +1035,13 @@ func appPluginResources(app *database.App) ([]*pb.AppPluginResourceAssociation, 
 	return out, nil
 }
 
-// endpointAgentApp reads the App of a request's acting agent, never from the
-// endpoint cache: a grant the agent lost is gone at once.
+// endpointAgentApp reads what the checks need of the App of a request's acting
+// agent, never from the endpoint cache: a grant the agent lost is gone at once.
 func endpointAgentApp(config *RouterConfig, id uint) (*database.App, error) {
 	if config.Services == nil || config.Services.Management == nil {
 		return nil, fmt.Errorf("the App of acting agent %d: no App store", id)
 	}
-	app, err := config.Services.Management.GetApp(id)
+	app, err := config.Services.Management.GetAppGrants(id)
 	if err == nil && app == nil {
 		err = gorm.ErrRecordNotFound
 	}

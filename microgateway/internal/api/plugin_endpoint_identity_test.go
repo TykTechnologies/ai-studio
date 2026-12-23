@@ -245,14 +245,14 @@ func dropCachedApps(t *testing.T, ids ...uint) {
 	t.Cleanup(drop)
 }
 
-// agentGrantsManagement answers GetApp with one acting agent's App.
+// agentGrantsManagement answers GetAppGrants with one acting agent's App.
 type agentGrantsManagement struct {
 	services.ManagementServiceInterface
 	app *database.App
 	err error
 }
 
-func (m *agentGrantsManagement) GetApp(uint) (*database.App, error) { return m.app, m.err }
+func (m *agentGrantsManagement) GetAppGrants(uint) (*database.App, error) { return m.app, m.err }
 
 // TestPluginEndpoint_ActingAgentGrants: a token whose client is App A's and
 // whose actor is agent B gives the plugin App A with only the plugin
