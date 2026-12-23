@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -250,25 +249,24 @@ func appProjectRefusal(ctx context.Context, src AppProjectSource, appID uint, co
 // endpointPersonalKey resolves the personal key a custom endpoint was called
 // with to the user's member App in the project X-Tyk-Project (code) names, or
 // in the default one, as the other routes do (proxy.ResolvePersonalKey). It
-// answers that App's identity and the budget code the request is charged to.
-func endpointPersonalKey(ctx context.Context, src AppProjectSource, key *services.TokenValidationResult, code string) (*proxy.AuthIdentity, string, error) {
+// answers that App's identity and the project it resolved.
+func endpointPersonalKey(ctx context.Context, src AppProjectSource, key *services.TokenValidationResult, code string) (*proxy.AuthIdentity, *projects.Resolution, error) {
 	var ps projects.Service
 	if src != nil {
 		ps = src.ProjectsService()
 	}
-	user := key.PersonalUserID
-	cred := &models.Credential{ID: key.TokenID, KeyID: key.TokenName, Active: true, Kind: models.CredentialKindPersonal, UserID: &user}
+	cred := key.PersonalCredential()
 	res, err := proxy.ResolvePersonalKey(ctx, ps, cred, code)
 	if err != nil {
 		if _, refused := projects.AsError(err); !refused {
 			err = fmt.Errorf("%w: %w", coresvc.ErrCredentialCheckUnavailable, err)
 		}
-		return nil, "", err
+		return nil, nil, err
 	}
 	if !res.App.IsActive {
-		return nil, "", coresvc.ErrAppInactive
+		return nil, nil, coresvc.ErrAppInactive
 	}
-	return proxy.AppKeyIdentity(res.App, cred), res.BudgetCode, nil
+	return proxy.AppKeyIdentity(res.App, cred), res, nil
 }
 
 // refuseEndpointCredential answers a custom endpoint's refused token, App key
@@ -723,8 +721,7 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 			tokenAuthenticated := false      // native token auth accepted the request
 			tokenIssuer := ""                // its issuer's slug
 			var identity *proxy.AuthIdentity // who authentication found
-			personalKey := false             // the caller sent a personal key
-			budget := ""                     // the project's budget code the request is charged to
+			var project *projects.Resolution // the project authentication resolved: a personal key's
 			target := proxy.AuthTarget{Kind: proxy.AuthTargetPlugin, ID: route.PluginID, Slug: pluginName}
 			// Native token auth first, so that a missing token is refused
 			// with its reason too (missing_credential).
@@ -805,8 +802,7 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 				case err != nil:
 					identity = proxy.AppKeyIdentity(&models.App{}, nil) // a refused agent's; its App is the refusal's
 				case tokenResult.PersonalUserID != 0:
-					personalKey = true
-					identity, budget, err = endpointPersonalKey(c.Request.Context(), config.AppProjects, tokenResult, strings.TrimSpace(c.GetHeader(projects.HeaderProject)))
+					identity, project, err = endpointPersonalKey(c.Request.Context(), config.AppProjects, tokenResult, strings.TrimSpace(c.GetHeader(projects.HeaderProject)))
 				default:
 					identity = proxy.AppKeyIdentity(&models.App{ID: tokenResult.AppID}, nil)
 				}
@@ -829,54 +825,6 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 
 			endpointReq.Authenticated = true
 			capture.SetApp(appID)
-
-			// The request's Agent is resolved as on the other routes
-			// (TAS-84 znqr.12), from the actor, the client or the App: a
-			// suspended or revoked one is refused before the App is read,
-			// whether or not that read succeeds. So is a request below the
-			// Agent's minimum assurance.
-			err := resolveAgent(c.Request, identity)
-			if err == nil {
-				if ie := authidentity.Enforce(authidentity.Requirements{MinAssurance: identity.AgentMinAssurance}, &identity.IdentityContext); ie != nil {
-					err = ie
-				}
-			}
-			if err != nil {
-				var ie *authidentity.Error
-				if errors.As(err, &ie) {
-					err = ie.ForApp(appID) // the trace is the caller's App's
-				} else {
-					err = fmt.Errorf("%w: %w", coresvc.ErrCredentialCheckUnavailable, err)
-				}
-				if !refuseEndpointCredential(c, config, refusalWarnings, capture, route.PluginID,
-					proxy.TokenAuthResult{Err: err, Identity: &identity.IdentityContext, IssuerSlug: tokenIssuer,
-						ClientID: identity.Claims[proxy.ClaimTokenClientID]}) {
-					proxy.WriteCredentialCheckUnavailable(c.Writer) // never an empty 200
-				}
-				return
-			}
-			// The project rules of the other routes: a member App of an
-			// archived project is refused, should its key still be on here
-			// (the hub switches it off), and X-Tyk-Project must name the
-			// App's own project. Fails closed if they cannot run. The
-			// plugin and the response get the resolved code. A personal key's
-			// App was found by these rules.
-			var pe *projects.Error
-			if !personalKey {
-				budget, pe, err = appProjectRefusal(c.Request.Context(), config.AppProjects, appID, strings.TrimSpace(c.GetHeader(projects.HeaderProject)))
-			}
-			if err != nil {
-				log.Error().Err(err).Uint("app_id", appID).Msg("Custom endpoint: the App's project could not be checked; answering 503")
-				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "the credential could not be checked, retry shortly"})
-				return
-			} else if pe != nil {
-				log.Warn().Str("code", string(pe.Code)).Uint("app_id", appID).Msg("project refusal")
-				c.JSON(pe.Status, gin.H{"error": string(pe.Code)})
-				return
-			} else if budget != "" {
-				endpointProjectHeader(hdrs, budget)
-				c.Header(projects.HeaderProject, budget)
-			}
 
 			// Fetch the full App object for the plugin (cached, 30s TTL)
 			var appLoadErr error // set when the App could not be read (not when it does not exist)
@@ -977,16 +925,78 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 				}
 			}
 
-			// The plugin gets only the plugin resources the acting agent
-			// holds too, when that is another App (TAS-84 znqr.307).
-			if other := proxy.OtherAgentID(identity); other != "" && endpointReq.App != nil {
+			// From here on, the checks and the order of the LLM routes, where
+			// the App above is checked while the request authenticates:
+			// the request's Agent (TAS-84 znqr.12), its project, then what
+			// the Agent demands of the request.
+			refuse := func(err error) {
+				var ie *authidentity.Error
+				if errors.As(err, &ie) {
+					err = ie.ForApp(appID) // the trace is the caller's App's
+				} else if proxy.ClassifyRefusal(err).Kind == proxy.RefusalInvalid {
+					err = fmt.Errorf("%w: %w", coresvc.ErrCredentialCheckUnavailable, err)
+				}
+				if !refuseEndpointCredential(c, config, refusalWarnings, capture, route.PluginID,
+					proxy.TokenAuthResult{Err: err, Identity: &identity.IdentityContext, IssuerSlug: tokenIssuer,
+						ClientID: identity.Claims[proxy.ClaimTokenClientID]}) {
+					proxy.WriteCredentialCheckUnavailable(c.Writer) // never an empty 200
+				}
+			}
+
+			// A suspended or revoked Agent, from the actor, the client or
+			// the App, is refused; an App key's whether or not its App
+			// could be read.
+			if err := proxy.ResolveRequestAgent(c.Request, identity, resolveAgent); err != nil {
+				refuse(err)
+				return
+			}
+
+			// The project rules of the other routes: a member App of an
+			// archived project is refused, should its key still be on here
+			// (the hub switches it off), and X-Tyk-Project must name the
+			// App's own project. Fails closed if they cannot run. The
+			// plugin and the response get the resolved code. A personal
+			// key's project was resolved by these rules already.
+			budget := ""
+			if project != nil {
+				budget = project.BudgetCode
+			} else {
+				var pe *projects.Error
 				var err error
-				if endpointReq.App, err = sharedWithAgent(config, endpointReq.App, other); err != nil {
-					if !refuseEndpointCredential(c, config, refusalWarnings, capture, route.PluginID, proxy.TokenAuthResult{Err: err}) {
-						proxy.WriteCredentialCheckUnavailable(c.Writer) // never an empty 200
-					}
+				budget, pe, err = appProjectRefusal(c.Request.Context(), config.AppProjects, appID, strings.TrimSpace(c.GetHeader(projects.HeaderProject)))
+				if err != nil {
+					log.Error().Err(err).Uint("app_id", appID).Msg("Custom endpoint: the App's project could not be checked; answering 503")
+					c.JSON(http.StatusServiceUnavailable, gin.H{"error": "the credential could not be checked, retry shortly"})
 					return
 				}
+				if pe != nil {
+					log.Warn().Str("code", string(pe.Code)).Uint("app_id", appID).Msg("project refusal")
+					c.JSON(pe.Status, gin.H{"error": string(pe.Code)})
+					return
+				}
+			}
+			if budget != "" {
+				endpointProjectHeader(hdrs, budget)
+				c.Header(projects.HeaderProject, budget)
+			}
+
+			// The Agent's minimum assurance, and the App of an acting
+			// agent that is another one: the plugin gets only the plugin
+			// resources that App holds too (TAS-84 znqr.307).
+			var acting *database.App
+			other, err := proxy.CheckAgent(identity, func(id uint) (*models.App, error) {
+				var err error
+				if acting, err = endpointAgentApp(config, id); err != nil {
+					return nil, err
+				}
+				return &models.App{ID: acting.ID, IsActive: acting.IsActive}, nil
+			})
+			if err == nil && other != nil && endpointReq.App != nil {
+				endpointReq.App, err = sharedWithAgent(endpointReq.App, acting)
+			}
+			if err != nil {
+				refuse(err)
+				return
 			}
 		}
 
@@ -1021,34 +1031,28 @@ func appPluginResources(app *database.App) ([]*pb.AppPluginResourceAssociation, 
 	return out, nil
 }
 
-// sharedWithAgent returns app with only the plugin resource instances that the
-// acting agent, the App agentID, holds too. app itself is cached, so it is
-// copied. The error is a refusal for refuseEndpointCredential: the agent's App
-// is inactive, or what it holds could not be read.
-func sharedWithAgent(config *RouterConfig, app *pb.App, agentID string) (*pb.App, error) {
-	unavailable := func(err error) error {
-		return fmt.Errorf("%w: the grants of acting agent %s: %w", coresvc.ErrCredentialCheckUnavailable, agentID, err)
-	}
-	id, err := strconv.ParseUint(agentID, 10, 32)
-	if err != nil {
-		return nil, unavailable(err)
-	}
+// endpointAgentApp reads the App of a request's acting agent, never from the
+// endpoint cache: a grant the agent lost is gone at once.
+func endpointAgentApp(config *RouterConfig, id uint) (*database.App, error) {
 	if config.Services == nil || config.Services.Management == nil {
-		return nil, unavailable(errors.New("no App store"))
+		return nil, fmt.Errorf("the App of acting agent %d: no App store", id)
 	}
-	agent, err := config.Services.Management.GetApp(uint(id))
+	app, err := config.Services.Management.GetApp(id)
+	if err == nil && app == nil {
+		err = gorm.ErrRecordNotFound
+	}
 	if err != nil {
-		return nil, unavailable(err)
+		return nil, fmt.Errorf("the App of acting agent %d: %w", id, err)
 	}
-	if agent == nil {
-		return nil, unavailable(gorm.ErrRecordNotFound)
-	}
-	if !agent.IsActive {
-		return nil, coresvc.ErrAppInactive
-	}
+	return app, nil
+}
+
+// sharedWithAgent returns app with only the plugin resource instances that
+// agent holds too. app itself is cached, so it is copied.
+func sharedWithAgent(app *pb.App, agent *database.App) (*pb.App, error) {
 	held, err := appPluginResources(agent)
 	if err != nil {
-		return nil, unavailable(err)
+		return nil, fmt.Errorf("the plugin resources of acting agent %d: %w", agent.ID, err)
 	}
 	out, _ := proto.Clone(app).(*pb.App)
 	out.PluginResources = slices.DeleteFunc(out.PluginResources, func(a *pb.AppPluginResourceAssociation) bool {
