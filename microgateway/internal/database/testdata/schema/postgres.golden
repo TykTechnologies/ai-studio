@@ -655,6 +655,7 @@ TABLE token_bindings
   column client_id character varying(varchar) nullable=NO len=255
   column app_id bigint(int8) nullable=NO precision=64 scale=0
   column agent boolean(bool) nullable=NO default=false
+  column app_off boolean(bool) nullable=NO default=false
 TABLE token_user_links
   constraint token_user_links_pkey PRIMARY KEY (issuer_id, subject)
   index CREATE UNIQUE INDEX token_user_links_pkey ON token_user_links USING btree (issuer_id, subject)
@@ -666,6 +667,7 @@ TABLE token_user_links
   column has_member_app boolean(bool) nullable=NO default=false
   column entitlements text(text) nullable=NO default=''::text
   column entitlements_set boolean(bool) nullable=NO default=false
+  column disabled boolean(bool) nullable=NO default=false
 TABLE tool_filters
   constraint tool_filters_pkey PRIMARY KEY (tool_id, filter_id)
   index CREATE UNIQUE INDEX tool_filters_pkey ON tool_filters USING btree (tool_id, filter_id)

@@ -128,8 +128,9 @@ func (s *ControlServer) readyTokenClient(namespace string, key tokenbinding.Key)
 		logger.Log.Error().Err(err).Msg("Reading a token client's live binding failed")
 		return nil, status.Error(codes.Internal, "reading the client's binding failed")
 	}
-	appID, ok := table[key]
-	if !ok {
+	binding, ok := table[key]
+	appID := binding.AppID
+	if !ok || binding.Off {
 		return nil, nil
 	}
 	var app models.App
