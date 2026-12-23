@@ -1,6 +1,8 @@
 package studio
 
 import (
+	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -38,18 +40,40 @@ func TestStudioRunsTheLedgerRetention_Postgres(t *testing.T) {
 	forEachStudioDatabase(t, func(t *testing.T, opts Options) {
 		require.NoError(t, models.InitModels(opts.DB))
 		postgres := opts.DB.Dialector.Name() == "postgres"
-		done := func() bool {
-			var n int64
-			if postgres {
-				require.NoError(t, opts.DB.Raw("SELECT COUNT(*) FROM pg_inherits WHERE inhparent = to_regclass('ledger_calls')").Scan(&n).Error)
-				return n >= 8
+		started := time.Now().UTC()
+		// partitions are those of both tables from the day before now to 7
+		// days after it.
+		partitions := func(now time.Time) (out []string) {
+			for _, table := range []string{"ledger_blocks", "ledger_calls"} {
+				for d := -1; d <= 7; d++ {
+					out = append(out, table+"_p"+now.AddDate(0, 0, d).Format("20060102"))
+				}
 			}
-			require.NoError(t, opts.DB.Model(&models.LedgerBlock{}).Count(&n).Error)
-			return n == 0
+			return out
+		}
+		// done runs on a goroutine of assert.Eventually, so it must not stop
+		// the test.
+		done := func() bool {
+			if postgres {
+				var have []string
+				err := opts.DB.Raw(`SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid
+					WHERE i.inhparent IN (to_regclass('ledger_calls'), to_regclass('ledger_blocks')) ORDER BY c.relname`).Scan(&have).Error
+				// The day can change while Studio starts.
+				return err == nil && (slices.Equal(have, partitions(started)) || slices.Equal(have, partitions(time.Now().UTC())))
+			}
+			var calls, blocks int64
+			err := errors.Join(opts.DB.Model(&models.LedgerCall{}).Count(&calls).Error, opts.DB.Model(&models.LedgerBlock{}).Count(&blocks).Error)
+			return err == nil && calls == 0 && blocks == 0
 		}
 		if !postgres {
-			require.NoError(t, opts.DB.Create(&models.LedgerBlock{CallID: []byte("0123456789abcdef"), CalledAt: time.Now().UTC().AddDate(0, 0, -9),
-				Fingerprint: []byte("0123456789abcdef"), ChainHash: []byte("0123456789abcdef")}).Error)
+			id, at := []byte("0123456789abcdef"), started.AddDate(0, 0, -9)
+			refused, why, err := models.StoreLedgerCalls(opts.DB, []*models.LedgerCallRows{{
+				Call: &models.LedgerCall{CallID: id, CalledAt: at, RequestID: "r", SessionID: "s", Vendor: "v", Model: "m", WireFormat: "f",
+					StaticCallID: id, StaticSet: id, StaticDigest: id, ChainHash: id, SettingsDigest: id},
+				Blocks: []*models.LedgerBlock{{CallID: id, CalledAt: at, Fingerprint: id, ChainHash: id}},
+			}})
+			require.NoError(t, err)
+			require.Zero(t, refused, "%v", why)
 		}
 		s, err := New(opts)
 		require.NoError(t, err)

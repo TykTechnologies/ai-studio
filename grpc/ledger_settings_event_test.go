@@ -31,26 +31,20 @@ func TestLedgerSettingsChangeMarksEdgesPending(t *testing.T) {
 	require.NoError(t, db.Create(&edge).Error)
 	server.onConfigurationChanged(topicLedgerSettingsChanged, eventbridge.Event{ID: "seed"})
 
-	save := func(enabled bool, days int) (syncStatus func() string) {
+	// save returns the edge's status after the recompute the change causes.
+	save := func(enabled bool, days int) string {
+		t.Helper()
 		require.NoError(t, db.Model(&edge).Update("sync_status", models.EdgeSyncStatusInSync).Error)
 		_, _, err := ledger.Save(db, enabled, days)
 		require.NoError(t, err)
-		runs := server.configCoalesce.recomputes.Load()
+		runs := server.configCoalesce.finished.Load()
 		emit.EmitLedgerSettingsChanged(1)
-		require.Eventually(t, func() bool { return server.configCoalesce.recomputes.Load() > runs }, 10*time.Second, 20*time.Millisecond)
-		return func() string {
-			var e models.EdgeInstance
-			require.NoError(t, db.First(&e, edge.ID).Error)
-			return e.SyncStatus
-		}
+		require.Eventually(t, func() bool { return server.configCoalesce.finished.Load() > runs }, 10*time.Second, 20*time.Millisecond)
+		var e models.EdgeInstance
+		require.NoError(t, db.First(&e, edge.ID).Error)
+		return e.SyncStatus
 	}
-	pending := func(enabled bool, days int) {
-		t.Helper()
-		status := save(enabled, days)
-		assert.Eventually(t, func() bool { return status() == models.EdgeSyncStatusPending }, 5*time.Second, 20*time.Millisecond)
-	}
-	pending(true, 3)
-	status := save(true, 2)
-	assert.Never(t, func() bool { return status() == models.EdgeSyncStatusPending }, 500*time.Millisecond, 50*time.Millisecond)
-	pending(false, 2)
+	assert.Equal(t, models.EdgeSyncStatusPending, save(true, 3), "switched on")
+	assert.Equal(t, models.EdgeSyncStatusInSync, save(true, 2), "only the retention")
+	assert.Equal(t, models.EdgeSyncStatusPending, save(false, 2), "switched off")
 }

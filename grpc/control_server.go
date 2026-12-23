@@ -3786,6 +3786,7 @@ func (s *ControlServer) subscribeToConfigChanges() {
 // checksums for all namespaces and marking affected edges as pending.
 func (s *ControlServer) onConfigurationChanged(topic string, event eventbridge.Event) {
 	s.configCoalesce.recomputes.Add(1)
+	defer s.configCoalesce.finished.Add(1)
 	logger.Log.Info().
 		Str("topic", topic).
 		Str("event_id", event.ID).
