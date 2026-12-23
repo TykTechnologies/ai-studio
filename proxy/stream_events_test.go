@@ -131,15 +131,15 @@ func TestEventFramerSniffsTheWire(t *testing.T) {
 // raises: OpenAI an error object then [DONE], Anthropic and Responses an
 // error event, Google an error object (closing the array), Ollama an error
 // line.
-func TestBlockEventShapes(t *testing.T) {
+func TestErrorEventShapes(t *testing.T) {
 	sse := newEventFramer("text/event-stream")
 	sse.feed([]byte("data: {}\n\n"))
 
-	openai := string(streamDialect("openai").blockEvent(sse, "no"))
+	openai := string(streamDialect("openai").errorEvent(sse, "no", true))
 	if !strings.HasPrefix(openai, "data: {\"error\":") || !strings.HasSuffix(openai, "\n\ndata: [DONE]\n\n") {
 		t.Errorf("openai: %q", openai)
 	}
-	anth := string(streamDialect("anthropic").blockEvent(sse, "no"))
+	anth := string(streamDialect("anthropic").errorEvent(sse, "no", true))
 	if !strings.HasPrefix(anth, "event: error\ndata: ") {
 		t.Errorf("anthropic: %q", anth)
 	}
@@ -151,7 +151,7 @@ func TestBlockEventShapes(t *testing.T) {
 	if json.Unmarshal(data, &a) != nil || a.Type != "error" || !strings.Contains(a.Error.Message, "no") {
 		t.Errorf("anthropic data %s", data)
 	}
-	resp := string(streamDialect("openai_responses").blockEvent(sse, "no"))
+	resp := string(streamDialect("openai_responses").errorEvent(sse, "no", true))
 	_, data = parseSSEFields([]byte(resp))
 	var r map[string]any
 	if json.Unmarshal(data, &r) != nil || r["type"] != "error" || r["error"] == nil || r["message"] == nil {
@@ -160,19 +160,19 @@ func TestBlockEventShapes(t *testing.T) {
 
 	arr := newEventFramer("application/json")
 	arr.feed([]byte("[{\"candidates\":[]}\n"))
-	closed := append([]byte("[{\"candidates\":[]}\n"), streamDialect("google_ai").blockEvent(arr, "no")...)
+	closed := append([]byte("[{\"candidates\":[]}\n"), streamDialect("google_ai").errorEvent(arr, "no", true)...)
 	var elems []map[string]any
 	if err := json.Unmarshal(closed, &elems); err != nil || len(elems) != 2 || elems[1]["error"] == nil {
 		t.Errorf("google array: %s (%v)", closed, err)
 	}
 	fresh := newEventFramer("application/json")
-	if b := streamDialect("google_ai").blockEvent(fresh, "no"); !json.Valid(b) || b[0] != '[' {
+	if b := streamDialect("google_ai").errorEvent(fresh, "no", true); !json.Valid(b) || b[0] != '[' {
 		t.Errorf("google array before any byte: %s", b)
 	}
 
 	nd := newEventFramer("application/x-ndjson")
 	nd.feed([]byte("{}\n"))
-	line := streamDialect("ollama").blockEvent(nd, "no")
+	line := streamDialect("ollama").errorEvent(nd, "no", true)
 	if !bytes.HasSuffix(line, []byte("\n")) || !json.Valid(bytes.TrimSpace(line)) || !bytes.Contains(line, []byte(`"error"`)) {
 		t.Errorf("ollama: %q", line)
 	}

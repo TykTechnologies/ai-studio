@@ -1015,6 +1015,7 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 								TokenBindingHash: s.tokenBindingHash(edgeConnection.Namespace),
 								AgentStatusHash:  s.agentStatusHash(edgeConnection.Namespace),
 								UserLinksHash:    s.userLinksHash(edgeConnection.Namespace),
+								AgentsHash:       s.agentsHash(edgeConnection.Namespace),
 							},
 						},
 					}
@@ -1537,6 +1538,7 @@ func (s *ControlServer) SendAnalyticsPulse(ctx context.Context, req *pb.Analytic
 			// Performance timings and attempt markers (TAS-135); NULL from
 			// older edges.
 			applyEdgePerformance(event, proxyLogs[i], chatRecords[i])
+			chatRecords[i].AgentCall = edgeAgentCall(event, proxyLogs[i].Identity)
 			// The spend record links to its proxy log by the same id, and
 			// says it came from an edge.
 			chatRecords[i].RequestID = proxyLogs[i].RequestID
@@ -1939,6 +1941,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 	// Taken before any row is read: an edge keeps Apps created after it,
 	// which it learnt of from token validation (see EdgeSyncService).
 	takenAt := time.Now()
+	readAt := s.readClock() // before the reads on purpose: cachedTokenBindings.readAt
 	llmPluginOrder, endpointAuthPlugins, err := s.snapshotPluginAttachments()
 	if err != nil {
 		return nil, fmt.Errorf("failed to read plugin attachments: %w", err)
@@ -1946,6 +1949,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 	snapshot := &pb.ConfigurationSnapshot{
 		Version:      fmt.Sprintf("%d", takenAt.Unix()),
 		SnapshotTime: timestamppb.New(takenAt),
+		ReadAt:       readAtProto(readAt),
 		Llms:         []*pb.LLMConfig{},
 		Apps:         []*pb.AppConfig{},
 		ModelPrices:  []*pb.ModelPriceConfig{},
@@ -2321,6 +2325,9 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 	}
 	if snapshot.TokenAuthSettings, err = snapshotTokenAuthSettings(s.db); err != nil {
 		return nil, fmt.Errorf("failed to read token auth settings: %w", err)
+	}
+	if snapshot.SpiffeTrustDomains, err = snapshotSPIFFETrustDomains(s.db); err != nil {
+		return nil, fmt.Errorf("failed to read SPIFFE trust domains: %w", err)
 	}
 	snapshot.ProjectSettings = s.snapshotProjectSettings()
 
@@ -3838,6 +3845,8 @@ func (s *ControlServer) convertAppToProto(app *models.App) *pb.AppConfig {
 		Tracing:            app.Tracing.EdgeJSON(),
 		CreatedAt:          timestamppb.New(app.CreatedAt),
 		UpdatedAt:          timestamppb.New(app.UpdatedAt),
+		// Its bindings come with the token binding table.
+		Agent: agentAppConfig(app),
 	}
 	s.setAppProject(out, app)
 	return out

@@ -11,12 +11,17 @@ import (
 	"testing"
 )
 
-// inBothPlaces calls f with body builders that offer the tools array at the
-// top level and in an additional_tools item, the shapes Codex sends.
-func inBothPlaces(t *testing.T, f func(t *testing.T, body func(tools string) string)) {
+// inEveryPlace calls f with body builders that offer the tools array at the
+// top level and in each input item that holds tools, the shapes Codex sends.
+func inEveryPlace(t *testing.T, f func(t *testing.T, body func(tools string) string)) {
 	t.Run("top level", func(t *testing.T) {
 		f(t, func(tools string) string {
 			return `{"model":"m","input":[{"role":"user","content":"hi"}],"tools":` + tools + `,"tool_choice":"auto"}`
+		})
+	})
+	t.Run("tool_search_output", func(t *testing.T) {
+		f(t, func(tools string) string {
+			return `{"model":"m","input":[{"role":"user","content":"hi"},{"type":"tool_search_call","call_id":"c","arguments":{"query":"q"}},{"type":"tool_search_output","call_id":"c","execution":"client","tools":` + tools + `}],"tools":[{"type":"tool_search"}],"tool_choice":"auto"}`
 		})
 	})
 	t.Run("additional_tools", func(t *testing.T) {
@@ -39,7 +44,7 @@ func nsTool(name, tools string) string {
 
 // A namespace is a definition of its own, and so is each tool in it.
 func TestResponsesNamespaceDefinitions(t *testing.T) {
-	inBothPlaces(t, func(t *testing.T, body func(string) string) {
+	inEveryPlace(t, func(t *testing.T, body func(string) string) {
 		for name, tc := range map[string]struct {
 			tools       string
 			names, text []string
@@ -91,7 +96,7 @@ func TestResponsesNamespaceDefinitions(t *testing.T) {
 // A removal leaves the rest of the tools byte for byte. A namespace left
 // without tools goes too, as OpenAI answers 400 to an empty one.
 func TestResponsesNamespaceRemoval(t *testing.T) {
-	inBothPlaces(t, func(t *testing.T, body func(string) string) {
+	inEveryPlace(t, func(t *testing.T, body func(string) string) {
 		mixed := `[` + nsTool("a", `[`+nsEvil+`, `+nsWait+`]`) + `, ` + nsPlain + `,` + nsTool("b", `[`+nsExec+`]`) + `]`
 		for name, tc := range map[string]struct {
 			tools string
@@ -115,6 +120,9 @@ func TestResponsesNamespaceRemoval(t *testing.T) {
 				t.Fatal(err)
 			}
 			edits, err := RemovalEdits(FormatOpenAIResponses, src, definitionUnits(units, tc.drop...))
+			if tc.want == "" && strings.Contains(string(src), responsesToolSearchOutput) {
+				tc.want = "[]" // the search found nothing; OpenAI accepts that
+			}
 			if tc.want == "" {
 				if !errors.Is(err, ErrUnremovable) {
 					t.Errorf("%s: err = %v, want ErrUnremovable", name, err)
@@ -139,7 +147,7 @@ func TestResponsesNamespaceRemoval(t *testing.T) {
 // edits never overlap.
 func TestResponsesNestedNamespaceRemoval(t *testing.T) {
 	bc := nsTool("b", `[`+nsTool("c", `[`+nsEvil+`]`)+`,`+nsWait+`]`)
-	inBothPlaces(t, func(t *testing.T, body func(string) string) {
+	inEveryPlace(t, func(t *testing.T, body func(string) string) {
 		src := []byte(body(`[` + nsTool("a", `[`+bc+`]`) + `,` + nsPlain + `,` + nsExec + `]`))
 		for name, tc := range map[string]struct {
 			drop []string
@@ -151,6 +159,9 @@ func TestResponsesNestedNamespaceRemoval(t *testing.T) {
 			"in a removed namespace":  {[]string{"evil", "a"}, `[` + nsPlain + `,` + nsExec + `]`},
 			"everything, from inside": {[]string{"evil", "wait", "plain", "exec"}, ""},
 		} {
+			if tc.want == "" && strings.Contains(string(src), responsesToolSearchOutput) {
+				tc.want = "[]" // a search may find nothing
+			}
 			var drop []Unit
 			for _, u := range nestedTools(t, src) {
 				if slices.Contains(tc.drop, u.ToolName) {
@@ -180,7 +191,7 @@ func TestResponsesNestedNamespaceRemoval(t *testing.T) {
 // removed itself, lost its last tool or is in another namespace.
 func TestResponsesNamespaceRemovalForcedTool(t *testing.T) {
 	tools := `[` + nsTool("a", `[`+nsEvil+`,`+nsTool("b", `[`+nsWait+`]`)+`]`) + `,` + nsTool("c", `[`+nsExec+`]`) + `,` + nsPlain + `]`
-	inBothPlaces(t, func(t *testing.T, body func(string) string) {
+	inEveryPlace(t, func(t *testing.T, body func(string) string) {
 		for name, tc := range map[string]struct {
 			forced string
 			drop   []string

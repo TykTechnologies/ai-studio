@@ -2,7 +2,6 @@ package services
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -63,7 +62,7 @@ func TestRevocation_FailedDeleteIsRefusedAndRetried(t *testing.T) {
 			}
 			db, other := open(), open()
 			require.NoError(t, database.Migrate(db))
-			hub := &fakeTokenHub{answer: func(string) (*pb.AccessTokenValidationResponse, error) { return nil, errors.New("not asked") }}
+			hub := &fakeTokenHub{answer: accepted}
 			revokedTokens = newRevokedAccessTokens()
 			a := newCachingAdapter(db)
 			a.SetAccessTokenResolver(hub)
@@ -75,6 +74,7 @@ func TestRevocation_FailedDeleteIsRefusedAndRetried(t *testing.T) {
 			require.NoError(t, db.Create(row(token)).Error)
 			_, err := a.GetValidAccessTokenByToken(token)
 			require.NoError(t, err)
+			asked := hub.calls.Load()
 
 			failures := make(chan string, 100)
 			require.NoError(t, db.Callback().Delete().After("gorm:delete").Register("test:failures", func(tx *gorm.DB) {
@@ -109,7 +109,7 @@ func TestRevocation_FailedDeleteIsRefusedAndRetried(t *testing.T) {
 			}
 			_, err = a.GetValidAccessTokenByToken(token)
 			assert.Error(t, err, "refused although its row is still here")
-			assert.Zero(t, hub.calls.Load(), "a revoked token is not asked about")
+			assert.Equal(t, asked, hub.calls.Load(), "a revoked token is not asked about")
 
 			require.NoError(t, lock.Rollback().Error)
 			require.Eventually(t, func() bool {
@@ -146,7 +146,7 @@ func TestRevocation_LookupInFlightDoesNotStoreTheToken(t *testing.T) {
 
 // A snapshot taken before the revocation does not bring the token back.
 func TestRevocation_OlderSnapshotDoesNotBringTheTokenBack(t *testing.T) {
-	a := newLookupAdapter(t, &fakeTokenHub{})
+	a := newLookupAdapter(t, &fakeTokenHub{answer: accepted})
 	revoked, kept := mintedToken(31503), mintedToken(31504)
 	OAuthTokensRevokedHandler(a.db)(revokedEvent(t, revoked))
 	now := timestamppb.Now()

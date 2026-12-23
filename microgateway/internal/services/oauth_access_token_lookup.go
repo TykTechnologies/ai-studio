@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -16,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
@@ -58,17 +60,33 @@ type accessTokenLookup struct {
 	flight   singleflight.Group
 	mu       sync.Mutex
 	notFound map[string]time.Time // token hash -> kept until
+
+	// The check of held tokens (confirm).
+	checked      atomic.Pointer[checkedAccessTokens]
+	checkFlight  singleflight.Group
+	checks       chan struct{}
+	checkAfter   atomic.Int64 // unix nanoseconds; no check before
+	checkTimeout time.Duration
+	undeleted    sync.Map // hashes of refused tokens whose rows could not be deleted
 }
 
 func newAccessTokenLookup(resolver AccessTokenResolver, db *gorm.DB) *accessTokenLookup {
-	return &accessTokenLookup{
+	l := &accessTokenLookup{
 		resolver: resolver,
 		db:       db,
 		now:      time.Now,
 		ttl:      accessTokenNotFoundTTL,
 		max:      accessTokenNotFoundMax,
 		notFound: map[string]time.Time{},
+
+		checks:       make(chan struct{}, accessTokenChecksMax),
+		checkTimeout: accessTokenCheckTimeout,
 	}
+	l.streamReady()
+	if s, ok := resolver.(AccessTokenStream); ok {
+		s.AddStreamReadyHook(l.streamReady)
+	}
+	return l
 }
 
 // lookup asks the control plane about the token with hash tokenHash (hex
@@ -79,14 +97,15 @@ func (l *accessTokenLookup) lookup(tokenHash string) (*database.AccessTokenEdge,
 		return nil, errAccessTokenInvalid
 	}
 	v, err, _ := l.flight.Do(tokenHash, func() (interface{}, error) {
+		checked := l.checked.Load()
 		resp, err := l.resolver.ValidateAccessToken(context.Background(), &pb.AccessTokenValidationRequest{TokenHash: tokenHash})
 		if err != nil {
 			if status.Code(err) == codes.Unimplemented {
 				log.Debug().Msg("OAuth access token lookup: the control plane does not offer it")
-			} else {
-				log.Warn().Err(err).Msg("OAuth access token lookup on the control plane failed")
+				return nil, fmt.Errorf("%w: the control plane does not look tokens up", errAccessTokenInvalid)
 			}
-			return nil, fmt.Errorf("%w: the control plane could not be asked", errAccessTokenInvalid)
+			log.Warn().Err(err).Msg("OAuth access token lookup on the control plane failed")
+			return nil, fmt.Errorf("%w: the control plane could not be asked about an access token", coresvc.ErrCredentialCheckUnavailable)
 		}
 		if !resp.Valid {
 			if resp.NotFound {
@@ -108,13 +127,15 @@ func (l *accessTokenLookup) lookup(tokenHash string) (*database.AccessTokenEdge,
 		row, err := l.store(resp)
 		if err != nil {
 			log.Error().Err(err).Msg("OAuth access token lookup: storing the token failed")
-			return nil, fmt.Errorf("%w: it could not be stored", errAccessTokenInvalid)
+			return nil, fmt.Errorf("%w: an access token could not be stored", coresvc.ErrCredentialCheckUnavailable)
 		}
 		// Revoked while the control plane answered: its answer is older.
 		if revokedTokens.has(tokenHash) {
 			revokedTokens.remove(l.db, []string{tokenHash})
 			return nil, errAccessTokenInvalid
 		}
+		l.undeleted.Delete(tokenHash)
+		checked.add(tokenHash, row.ExpiresAt, l.now())
 		return row, nil
 	})
 	if err != nil {

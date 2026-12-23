@@ -1,0 +1,32 @@
+[
+  {
+    "code": "unsupported",
+    "field": "client_version.max",
+    "message": "The agent has no such setting. Claude Code reads it from managed settings only."
+  },
+  {
+    "code": "unsupported",
+    "field": "client_version.min",
+    "message": "The agent has no such setting. Claude Code reads it from managed settings only."
+  },
+  {
+    "code": "requires",
+    "field": "credential.mode",
+    "message": "Put the gateway URL and the token helper in the machine file, and lock the gateway."
+  },
+  {
+    "code": "ignored",
+    "field": "headers.hints",
+    "message": "The client ignores this setting silently: the user is not governed by it. Claude Code reads it from managed settings only."
+  },
+  {
+    "code": "unsupported",
+    "field": "mcp.required",
+    "message": "The agent has no such setting. Claude Code reads it from managed settings only."
+  },
+  {
+    "code": "unsupported",
+    "field": "models.deny",
+    "message": "The agent has no such setting. Claude Code reads it from managed settings only."
+  }
+]

@@ -219,6 +219,9 @@ func TestGuardrailToolDefinitions_ResponsesWithoutText(t *testing.T) {
 		"additional_tools": func(key, tools string) string {
 			return `{"model":"m","input":[{"type":"additional_tools","` + key + `":[` + tools + `]}]}`
 		},
+		"tool_search_output": func(key, tools string) string {
+			return `{"model":"m","previous_response_id":"r","input":[{"type":"tool_search_output","call_id":"c","` + key + `":[` + tools + `]}]}`
+		},
 	} {
 		poisoned := body("tools", evil+","+ok)
 		for name, tc := range map[string]struct {
@@ -242,6 +245,9 @@ func TestGuardrailToolDefinitions_ResponsesWithoutText(t *testing.T) {
 			out, err := NewFilterRunner(f).RunScript(&ScriptInput{RawInput: tc.body, Format: "openai_responses", Context: map[string]interface{}{"app_id": int64(1)}}, nil)
 			if err != nil {
 				t.Fatalf("%s/%s: %v", place, name, err)
+			}
+			if place == "tool_search_output" && name == "only tool" {
+				tc.block, tc.want = false, body("tools", "") // a search may find nothing
 			}
 			payload := out.Payload
 			if payload == tc.body {

@@ -135,6 +135,26 @@ type AnalyticsData struct {
 	// Performance is the request's performance analytics record (TAS-135);
 	// nil when the gateway recorded none.
 	Performance *RequestPerformance `json:"performance,omitempty"`
+
+	// AgentCall is where the call sits in a coding agent's session, and
+	// ReasoningTokens how many of ResponseTokens were spent on reasoning;
+	// each is nil when unknown. Like Identity and Performance, only built-in
+	// collectors get them, not plugins in a process of their own.
+	AgentCall       *AgentCall `json:"agent_call,omitempty"`
+	ReasoningTokens *int       `json:"reasoning_tokens,omitempty"`
+}
+
+// AgentCall is the coding-agent part of a call, as in the llm_chat_records
+// columns of the same names (models.AgentCall). The agent type and session id
+// are in AnalyticsData.Identity; SessionBinding is where the session id came
+// from ("inferred": the agent's own headers, "asserted": X-Tyk-Session-Id).
+type AgentCall struct {
+	TurnID            string `json:"turn_id,omitempty"`
+	ParentSessionID   string `json:"parent_session_id,omitempty"`
+	RequestClass      string `json:"request_class,omitempty"`
+	Autonomy          string `json:"autonomy,omitempty"`
+	AgentTypeMismatch string `json:"agent_type_mismatch,omitempty"`
+	SessionBinding    string `json:"session_binding,omitempty"`
 }
 
 // RequestPerformance is what a gateway recorded about a request for

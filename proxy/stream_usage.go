@@ -204,6 +204,7 @@ func withEstimatedUsage(response models.ITokenResponse, reqBody []byte, text str
 		g.CacheWritePromptTokens = response.GetCacheWritePromptTokens()
 		g.CacheReadPromptTokens = response.GetCacheReadPromptTokens()
 		g.CacheWrite1hPromptTokens = models.CacheWrite1hPromptTokens(response)
+		g.ReasoningTokens = models.ReasoningTokens(response)
 	}
 	estimated := false
 	if g.PromptTokens == 0 && g.CacheWritePromptTokens == 0 && g.CacheReadPromptTokens == 0 {
@@ -213,7 +214,8 @@ func withEstimatedUsage(response models.ITokenResponse, reqBody []byte, text str
 	}
 	if g.CompletionTokens == 0 && text != "" {
 		if n := estimateTokens(text); n > 0 {
-			g.CompletionTokens, estimated = n, true
+			// The estimate counts the text only, so it says nothing of reasoning.
+			g.CompletionTokens, g.ReasoningTokens, estimated = n, nil, true
 		}
 	}
 	if !estimated {

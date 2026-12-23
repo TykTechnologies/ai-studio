@@ -2,12 +2,15 @@ package analytics
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -332,4 +335,160 @@ func TestRecordEdgeBatch_HandlerForContext(t *testing.T) {
 
 	_, err = RecordEdgeBatch(WithHandler(context.Background(), &teeRecorder{}), testEdgeBatch("k2"))
 	assert.ErrorIs(t, err, ErrEdgeBatchUnsupported)
+}
+
+// The sessions of a batch's records are recorded with it, once.
+func testEdgeBatchRecordsSessions(t *testing.T, db *gorm.DB) {
+	require.NoError(t, db.AutoMigrate(&models.WorkUnit{}))
+	h := edgeBatchHandler(t, db)
+	batch := func() *EdgeBatch {
+		b := testEdgeBatch("k1")
+		r := b.ChatRecords[0]
+		r.SessionID, r.ParentSessionID, r.SessionBinding = "child", "root", models.WorkUnitInferred
+		return b
+	}
+	for _, want := range []bool{true, false} {
+		stored, err := h.RecordEdgeBatch(context.Background(), batch())
+		require.NoError(t, err)
+		require.Equal(t, want, stored)
+		var units []models.WorkUnit
+		require.NoError(t, db.Order("external_key").Find(&units).Error)
+		require.Len(t, units, 2)
+		assert.Equal(t, "root", units[1].ExternalKey)
+		require.NotNil(t, units[0].ParentID)
+		assert.Equal(t, units[1].ID, *units[0].ParentID)
+		assert.Equal(t, oneEdgeBatch, countEdgeBatchRows(t, db))
+	}
+}
+
+func TestRecordEdgeBatch_Sessions(t *testing.T) {
+	testEdgeBatchRecordsSessions(t, edgeBatchSQLite(t))
+}
+func TestRecordEdgeBatch_Sessions_Postgres(t *testing.T) {
+	testEdgeBatchRecordsSessions(t, postgresSchemaDB(t))
+}
+
+// A call the database refused belongs to no session: it neither makes one nor
+// extends one, also when the sessions are tried again after the commit.
+func TestRecordEdgeBatch_RefusedRecordHasNoSession_Postgres(t *testing.T) {
+	for _, failures := range []int{0, 1} {
+		db := postgresSchemaDB(t)
+		require.NoError(t, db.AutoMigrate(&models.WorkUnit{}))
+		h := edgeBatchHandler(t, db)
+		if failures > 0 {
+			sessionsFailFirst(t, db, failures)
+		}
+		b := testEdgeBatch("k1")
+		at := b.ChatRecords[0].TimeStamp
+		record := func(session string, at time.Time, turn string) *models.LLMChatRecord {
+			r := *b.ChatRecords[0]
+			r.SessionID, r.TimeStamp, r.TurnID = session, at, turn
+			return &r
+		}
+		tooLong := strings.Repeat("x", 300) // the column is 255 wide
+		b.ChatRecords = []*models.LLMChatRecord{record("kept", at, ""), record("kept", at.Add(time.Hour), tooLong), record("refused", at, tooLong)}
+		stored, err := h.RecordEdgeBatch(context.Background(), b)
+		require.NoError(t, err)
+		require.True(t, stored)
+		var units []models.WorkUnit
+		require.NoError(t, db.Find(&units).Error)
+		require.Len(t, units, 1)
+		assert.Equal(t, "kept", units[0].ExternalKey)
+		require.NotNil(t, units[0].EndedAt)
+		assert.WithinDuration(t, at, *units[0].EndedAt, time.Second)
+	}
+}
+
+// A session that cannot be recorded (here its table is missing) costs no
+// spend: on Postgres a failed statement would otherwise abort the batch.
+func testEdgeBatchSessionFailure(t *testing.T, db *gorm.DB) {
+	h := edgeBatchHandler(t, db)
+	b := testEdgeBatch("k1")
+	b.ChatRecords[0].SessionID = "s"
+	stored, err := h.RecordEdgeBatch(context.Background(), b)
+	require.NoError(t, err)
+	require.True(t, stored)
+	assert.Equal(t, oneEdgeBatch, countEdgeBatchRows(t, db))
+}
+
+func TestRecordEdgeBatch_SessionFailureKeepsTheSpend(t *testing.T) {
+	testEdgeBatchSessionFailure(t, edgeBatchSQLite(t))
+}
+func TestRecordEdgeBatch_SessionFailureKeepsTheSpend_Postgres(t *testing.T) {
+	testEdgeBatchSessionFailure(t, postgresSchemaDB(t))
+}
+
+// sessionsFailFirst makes the first n writes of session rows fail with a
+// deadlock. A sequence keeps its count through a rollback.
+func sessionsFailFirst(t *testing.T, db *gorm.DB, n int) {
+	t.Helper()
+	require.NoError(t, db.AutoMigrate(&models.WorkUnit{}))
+	for _, sql := range []string{
+		`CREATE SEQUENCE wu_writes`,
+		fmt.Sprintf(`CREATE FUNCTION wu_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+			IF nextval('wu_writes') <= %d THEN RAISE EXCEPTION 'deadlock detected' USING ERRCODE = '40P01'; END IF;
+			RETURN NEW; END $$`, n),
+		`CREATE TRIGGER wu_fail BEFORE INSERT ON work_units FOR EACH STATEMENT EXECUTE FUNCTION wu_fail()`,
+	} {
+		require.NoError(t, db.Exec(sql).Error)
+	}
+}
+
+func countSessions(t *testing.T, db *gorm.DB) (n int64) {
+	t.Helper()
+	require.NoError(t, db.Model(&models.WorkUnit{}).Count(&n).Error)
+	return n
+}
+
+// A deadlock costs neither the sessions nor the spend, in an edge's batch and
+// in Studio's own records. A lasting failure is counted.
+func TestRecordSessions_RetriesAPassingError_Postgres(t *testing.T) {
+	metrics.Init()
+	lost := func() string {
+		return regexp.MustCompile(`(?m)^aistudio_agent_sessions_not_recorded_total\S* .*$`).FindString(scrapeMetrics(t))
+	}
+	batch := func() *EdgeBatch {
+		b := testEdgeBatch("k1")
+		b.ChatRecords[0].SessionID, b.ChatRecords[0].ParentSessionID = "child", "root"
+		return b
+	}
+	t.Run("edge batch", func(t *testing.T) {
+		db := postgresSchemaDB(t)
+		sessionsFailFirst(t, db, 3)
+		h := edgeBatchHandler(t, db)
+		before := lost()
+		stored, err := h.RecordEdgeBatch(context.Background(), batch())
+		require.NoError(t, err)
+		require.True(t, stored)
+		assert.Equal(t, oneEdgeBatch, countEdgeBatchRows(t, db))
+		assert.EqualValues(t, 2, countSessions(t, db))
+		assert.Equal(t, before, lost())
+	})
+	t.Run("own records", func(t *testing.T) {
+		db := postgresSchemaDB(t)
+		sessionsFailFirst(t, db, 3)
+		h := edgeBatchHandler(t, db)
+		h.recordSessions(batch().ChatRecords)
+		assert.EqualValues(t, 2, countSessions(t, db))
+	})
+	t.Run("lasting", func(t *testing.T) {
+		db := postgresSchemaDB(t)
+		sessionsFailFirst(t, db, 1000)
+		h := edgeBatchHandler(t, db)
+		before := lost()
+		stored, err := h.RecordEdgeBatch(context.Background(), batch())
+		require.NoError(t, err)
+		require.True(t, stored)
+		assert.Equal(t, oneEdgeBatch, countEdgeBatchRows(t, db))
+		assert.Zero(t, countSessions(t, db))
+		assert.NotEqual(t, before, lost())
+
+		// The session's next call makes the row and the link after all.
+		require.NoError(t, db.Exec(`DROP TRIGGER wu_fail ON work_units`).Error)
+		h.recordSessions(batch().ChatRecords)
+		assert.EqualValues(t, 2, countSessions(t, db))
+		var child models.WorkUnit
+		require.NoError(t, db.First(&child, "external_key = ?", "child").Error)
+		assert.NotNil(t, child.ParentID)
+	})
 }

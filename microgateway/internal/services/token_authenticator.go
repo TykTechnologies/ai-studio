@@ -153,7 +153,8 @@ type TokenAuthentication struct {
 }
 
 // Authenticate validates credential (an Authorization value) against the
-// issuers the endpoint accepts and looks its client up in the binding
+// issuers the endpoint accepts (and, when it names none, the SPIFFE trust
+// domains) and looks its client up in the binding
 // table. A refusal is a *tokenauth.RefusalError; ErrTokenAuthUnavailable
 // when this edge has no validator.
 func (a *TokenAuthenticator) Authenticate(ctx context.Context, credential string, setting EndpointTokenAuthSetting) (*TokenAuthentication, error) {
@@ -171,7 +172,16 @@ func (a *TokenAuthenticator) AuthenticateRequest(ctx context.Context, credential
 	a.feed()
 	res, err := a.validator.Validate(ctx, credential, setting.IssuerIDs)
 	if err != nil {
-		return nil, err
+		return nil, workloadRefusal(err)
+	}
+	if res.SPIFFEID != "" {
+		// An endpoint that names its issuers accepts tokens of those only.
+		// Refused before the Agent is looked up, so the answer does not
+		// tell whether the SPIFFE ID is bound.
+		if len(setting.IssuerIDs) > 0 {
+			return nil, refuseWorkload(tokenauth.ReasonUnknownIssuer, "the endpoint accepts only the issuers it names, so no JWT-SVID")
+		}
+		return a.authenticateWorkload(res)
 	}
 	// A client bound to a suspended or revoked agent App is refused as the
 	// agent (TAS-84 znqr.135): the hub takes it off the binding table, so

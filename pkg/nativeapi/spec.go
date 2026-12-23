@@ -206,6 +206,9 @@ type Usage struct {
 	OutputTokens             int
 	CacheCreationInputTokens int
 	CacheReadInputTokens     int
+	// ReasoningTokens is how many of OutputTokens were spent on reasoning; nil
+	// when the vendor did not say.
+	ReasoningTokens *int
 	// Tier is the vendor service tier the usage was billed at, e.g. "batch".
 	Tier string
 	// Multiplier scales the list price (0.5 for batch). Zero means 1.
@@ -215,7 +218,10 @@ type Usage struct {
 	Billed bool
 }
 
-var _ models.IPriceAdjustedResponse = Usage{}
+var (
+	_ models.IPriceAdjustedResponse = Usage{}
+	_ models.IReasoningResponse     = Usage{}
+)
 
 func (u Usage) GetPromptTokens() int           { return u.InputTokens }
 func (u Usage) GetResponseTokens() int         { return u.OutputTokens }
@@ -224,6 +230,7 @@ func (u Usage) GetToolCount() int              { return 0 }
 func (u Usage) GetModel() string               { return u.Model }
 func (u Usage) GetCacheWritePromptTokens() int { return u.CacheCreationInputTokens }
 func (u Usage) GetCacheReadPromptTokens() int  { return u.CacheReadInputTokens }
+func (u Usage) GetReasoningTokens() *int       { return u.ReasoningTokens }
 func (u Usage) ServiceTier() string            { return u.Tier }
 func (u Usage) PriceMultiplier() float64 {
 	if u.Multiplier == 0 {

@@ -459,6 +459,9 @@ func registerGatewayRoutes(router *gin.Engine, config *RouterConfig) {
 		// all live inside the gateway handler (proxy.createHandler); the data plane just
 		// needs to forward this path prefix, same as /ai/.
 		gateway.Any("/anthropic/*path", gin.WrapH(config.Gateway.Handler()))
+		// Coding agents signed in at {studio}/x/{agent-type} send their model
+		// calls there: the ingress in front routes /x/*/v1/* here (znqr.34).
+		gateway.Any("/x/*path", gin.WrapH(config.Gateway.Handler()))
 		// Unified router: OpenAI-compatible ingress ({base}/chat/completions,
 		// {base}/completions) taking "vendor/model" model strings and dispatching to the
 		// matching /ai/{slug}/ shim inside the gateway handler. Distinct from the
@@ -757,10 +760,17 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 			if agents == nil {
 				agents = services.InstalledAgents
 			}
-			if ie := agentAppRefusal(agents(), appID); ie != nil {
+			registry := agents()
+			if ie := agentAppRefusal(registry, appID); ie != nil {
 				log.Warn().Str("code", ie.Code).Uint("app_id", appID).Msg("identity refusal")
 				capture.RefuseIdentity(ie, tokenIdentity, config.tracingOff)
 				c.JSON(ie.Status(), gin.H{"error": ie.Code})
+				return
+			}
+			if registry.Unresolved(appID) {
+				log.Warn().Err(agentregistry.ErrUnresolved).Uint("app_id", appID).Msg("Custom endpoint: answering 503")
+				c.Header("Retry-After", "5")
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "the credential could not be checked, retry shortly"})
 				return
 			}
 			// The project rules of the other routes: a member App of an

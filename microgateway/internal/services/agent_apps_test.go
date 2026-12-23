@@ -2,6 +2,7 @@ package services
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,7 +16,7 @@ import (
 // snapshot replaces it, so a suspension reaches the edge with the sync, and
 // a snapshot without agents leaves none.
 func TestEdgeSync_AgentApps(t *testing.T) {
-	t.Cleanup(func() { installAgentApps(nil) })
+	t.Cleanup(func() { installAgentApps(nil, time.Time{}) })
 	db := setupToolsSyncTestDB(t)
 	sync := NewEdgeSyncService(db, "")
 	snap := exceptionSnapshot()
@@ -58,20 +59,20 @@ func TestEdgeSync_AgentApps(t *testing.T) {
 // a list (an older control plane) the snapshot's statuses hold.
 func TestAgentStatusOverlay(t *testing.T) {
 	t.Cleanup(func() {
-		InstallAgentStatus(false, nil)
-		installAgentApps(nil)
+		InstallAgentStatus(false, nil, time.Time{})
+		installAgentApps(nil, time.Time{})
 	})
 	snapshot := []*pb.AgentAppConfig{
 		{AppId: 10, Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingTokenClient, IssuerId: 1, Value: "bot"}}},
 		{AppId: 11, Status: models.AgentStatusSuspended},
 		{AppId: 12, Status: models.AgentStatusRevoked},
 	}
-	installAgentApps(snapshot)
+	installAgentApps(snapshot, time.Time{})
 	bot := agentregistry.Key{Kind: models.AppBindingTokenClient, IssuerID: 1, Value: "bot"}
 	assert.True(t, InstalledAgents().Bound(bot).Usable())
 	assert.Empty(t, AgentStatusHash())
 
-	InstallAgentStatus(true, []uint32{10, 12})
+	InstallAgentStatus(true, []uint32{10, 12}, time.Time{})
 	assert.False(t, InstalledAgents().Agent(10).Usable(), "suspended by the list")
 	assert.False(t, InstalledAgents().Bound(bot).Usable(), "and so is its token client")
 	assert.NotNil(t, suspendedAgentApp(10))
@@ -81,12 +82,12 @@ func TestAgentStatusOverlay(t *testing.T) {
 	require.NotEmpty(t, AgentStatusHash())
 
 	// The next snapshot (older than the list) keeps the list's statuses.
-	installAgentApps(snapshot)
+	installAgentApps(snapshot, time.Time{})
 	assert.False(t, InstalledAgents().Agent(10).Usable())
 	assert.True(t, InstalledAgents().Agent(11).Usable())
 
 	// An older control plane: the snapshot's statuses hold again.
-	InstallAgentStatus(false, nil)
+	InstallAgentStatus(false, nil, time.Time{})
 	assert.True(t, InstalledAgents().Agent(10).Usable())
 	assert.False(t, InstalledAgents().Agent(11).Usable())
 	assert.Empty(t, AgentStatusHash())

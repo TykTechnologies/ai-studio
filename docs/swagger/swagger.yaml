@@ -2462,8 +2462,9 @@ definitions:
       enabled:
         type: boolean
       issuer_ids:
-        description: IssuerIDs are the accepted issuers; empty accepts every enabled
-          one.
+        description: |-
+          IssuerIDs are the accepted issuers; empty accepts every enabled one
+          and every enabled SPIFFE trust domain.
         items:
           type: integer
         type: array
@@ -4191,6 +4192,63 @@ definitions:
       upgrade:
         $ref: '#/definitions/services.PluginUpgradeResult'
     type: object
+  api.PolicyAssignmentInput:
+    properties:
+      agent_type:
+        type: string
+      pack_id:
+        type: string
+      project_id:
+        type: integer
+    type: object
+  api.PolicyDocumentInput:
+    properties:
+      policy:
+        type: object
+    type: object
+  api.PolicyPackCreateInput:
+    properties:
+      description:
+        type: string
+      id:
+        type: string
+      name:
+        type: string
+    type: object
+  api.PolicyPackUpdateInput:
+    properties:
+      description:
+        type: string
+      name:
+        type: string
+    type: object
+  api.PolicyPackVersionResponse:
+    properties:
+      checksum:
+        type: string
+      pack_id:
+        type: string
+      policy:
+        type: object
+      published_at:
+        type: string
+      published_by:
+        type: integer
+      version:
+        type: string
+    type: object
+  api.PolicyRollbackInput:
+    properties:
+      version:
+        type: string
+    type: object
+  api.PolicyValidationResponse:
+    properties:
+      checksum:
+        type: string
+      policy:
+        type: object
+    type: object
   api.PoolVendorInput:
     properties:
       active:
@@ -5298,6 +5356,96 @@ definitions:
           Omitted: 720 (30 days). 0 revokes it at once. At most 8760.
         type: integer
     type: object
+  api.SPIFFETrustDomainInput:
+    properties:
+      audiences:
+        description: 'Audiences: a JWT-SVID''s aud must include one of them; at least
+          one.'
+        items:
+          type: string
+        type: array
+      bundle_endpoint_url:
+        description: |-
+          BundleEndpointURL is the trust domain's https SPIFFE bundle
+          endpoint, fetched by each edge.
+        type: string
+      bundle_source:
+        description: |-
+          BundleSource is static (StaticBundle) or https_web
+          (BundleEndpointURL, CABundle). https_spiffe is not supported yet.
+        enum:
+        - static
+        - https_web
+        type: string
+      ca_bundle:
+        description: |-
+          CABundle is optional PEM certificates trusted for the bundle
+          endpoint besides the system roots.
+        type: string
+      enabled:
+        type: boolean
+      name:
+        type: string
+      static_bundle:
+        description: |-
+          StaticBundle is the SPIFFE bundle (JWKS JSON) with at least one
+          jwt-svid key. Public keys only: a bundle with a private or symmetric
+          key is refused, whichever the source.
+        type: string
+      trust_domain:
+        description: |-
+          TrustDomain is the trust domain name (example.org), without
+          spiffe://; unique.
+        type: string
+    type: object
+  api.SPIFFETrustDomainResponse:
+    properties:
+      audiences:
+        description: 'Audiences: a JWT-SVID''s aud must include one of them; at least
+          one.'
+        items:
+          type: string
+        type: array
+      bundle_endpoint_url:
+        description: |-
+          BundleEndpointURL is the trust domain's https SPIFFE bundle
+          endpoint, fetched by each edge.
+        type: string
+      bundle_source:
+        description: |-
+          BundleSource is static (StaticBundle) or https_web
+          (BundleEndpointURL, CABundle). https_spiffe is not supported yet.
+        enum:
+        - static
+        - https_web
+        type: string
+      ca_bundle:
+        description: |-
+          CABundle is optional PEM certificates trusted for the bundle
+          endpoint besides the system roots.
+        type: string
+      created_at:
+        type: string
+      enabled:
+        type: boolean
+      id:
+        type: integer
+      name:
+        type: string
+      static_bundle:
+        description: |-
+          StaticBundle is the SPIFFE bundle (JWKS JSON) with at least one
+          jwt-svid key. Public keys only: a bundle with a private or symmetric
+          key is refused, whichever the source.
+        type: string
+      trust_domain:
+        description: |-
+          TrustDomain is the trust domain name (example.org), without
+          spiffe://; unique.
+        type: string
+      updated_at:
+        type: string
+    type: object
   api.SecretInput:
     description: Secret input model
     properties:
@@ -5533,6 +5681,15 @@ definitions:
         type: string
       default_project_id:
         type: integer
+      effective_policies:
+        description: |-
+          EffectivePolicies is what sign-in uses: the assignment in force for
+          projects in general (no project_id) and in each project with one of
+          its own. It includes packs assigned to a project for every agent type
+          (assignment.agent_type ""), which are not in Policies.
+        items:
+          $ref: '#/definitions/models.EffectiveAgentPolicy'
+        type: array
       gateway_url:
         type: string
       grant_types:
@@ -8125,6 +8282,7 @@ definitions:
   models.AgentPolicyAssignment:
     properties:
       agent_type:
+        description: AgentType "" is every agent type of the project.
         type: string
       checksum:
         type: string
@@ -8132,6 +8290,11 @@ definitions:
         type: string
       id:
         type: integer
+      invalid:
+        description: |-
+          Invalid is set in lists when PackID names no published pack
+          (SetCurrentPolicyVersions). Not stored.
+        type: boolean
       pack_id:
         type: string
       pack_version:
@@ -8348,6 +8511,14 @@ definitions:
         type: string
       yAxisID:
         type: string
+    type: object
+  models.EffectiveAgentPolicy:
+    properties:
+      assignment:
+        $ref: '#/definitions/models.AgentPolicyAssignment'
+      project_id:
+        description: ProjectID nil is every project without an entry of its own.
+        type: integer
     type: object
   models.ErrorResponse:
     properties:
@@ -9042,6 +9213,24 @@ definitions:
           total_pages:
             type: integer
         type: object
+    type: object
+  models.PolicyPack:
+    properties:
+      created_at:
+        type: string
+      current_version:
+        description: |-
+          CurrentVersion is the PolicyPackVersion.Version in force, "" before
+          the first one is published. A rollback sets it to an earlier version.
+        type: string
+      description:
+        type: string
+      id:
+        type: string
+      name:
+        type: string
+      updated_at:
+        type: string
     type: object
   models.ProjectSettings:
     properties:
@@ -9878,10 +10067,15 @@ definitions:
     properties:
       id:
         type: string
+      left_out:
+        description: |-
+          LeftOut is filled on reads (ignored on writes) when member Apps do not
+          get this asset, with the reason: AssetLeftOutChatOnly.
+        type: string
       members:
         description: |-
-          Members is how many active members hold it (every active member's
-          App carries the project's assets).
+          Members is how many active members hold it: every active member's App
+          carries the project's assets, except one with LeftOut, which none does.
         type: integer
       name:
         description: Name is filled on reads; ignored on writes.
@@ -9961,6 +10155,11 @@ definitions:
   projects.Asset:
     properties:
       id:
+        type: string
+      left_out:
+        description: |-
+          LeftOut is filled on reads (ignored on writes) when member Apps do not
+          get this asset, with the reason: AssetLeftOutChatOnly.
         type: string
       name:
         description: Name is filled on reads; ignored on writes.
@@ -21996,9 +22195,10 @@ paths:
       consumes:
       - application/json
       description: 'Turns token authentication on or off for gateway requests to the
-        datasource. issuer_ids limits the accepted issuers (empty: every enabled issuer);
-        allow_app_keys keeps App keys working alongside tokens. Needs datasources
-        write; Enterprise (402 otherwise).'
+        datasource. issuer_ids limits the accepted issuers (empty: every enabled issuer
+        and SPIFFE trust domain; otherwise JWT-SVIDs are refused); allow_app_keys
+        keeps App keys working alongside tokens. Needs datasources write; Enterprise
+        (402 otherwise).'
       parameters:
       - description: Datasource ID
         in: path
@@ -25668,9 +25868,9 @@ paths:
       consumes:
       - application/json
       description: 'Turns token authentication on or off for gateway requests to the
-        LLM. issuer_ids limits the accepted issuers (empty: every enabled issuer);
-        allow_app_keys keeps App keys working alongside tokens. Needs llms write;
-        Enterprise (402 otherwise).'
+        LLM. issuer_ids limits the accepted issuers (empty: every enabled issuer and
+        SPIFFE trust domain; otherwise JWT-SVIDs are refused); allow_app_keys keeps
+        App keys working alongside tokens. Needs llms write; Enterprise (402 otherwise).'
       parameters:
       - description: LLM ID
         in: path
@@ -27911,8 +28111,9 @@ paths:
       - application/json
       description: 'Turns token authentication on or off for gateway requests to the
         model router. issuer_ids limits the accepted issuers (empty: every enabled
-        issuer); allow_app_keys keeps App keys working alongside tokens. Needs model-routers
-        write; Enterprise (402 otherwise).'
+        issuer and SPIFFE trust domain; otherwise JWT-SVIDs are refused); allow_app_keys
+        keeps App keys working alongside tokens. Needs model-routers write; Enterprise
+        (402 otherwise).'
       parameters:
       - description: Model router ID
         in: path
@@ -29078,9 +29279,10 @@ paths:
       consumes:
       - application/json
       description: 'Turns token authentication on or off for gateway requests to the
-        plugin. issuer_ids limits the accepted issuers (empty: every enabled issuer);
-        allow_app_keys keeps App keys working alongside tokens. Needs plugins write;
-        Enterprise (402 otherwise).'
+        plugin. issuer_ids limits the accepted issuers (empty: every enabled issuer
+        and SPIFFE trust domain; otherwise JWT-SVIDs are refused); allow_app_keys
+        keeps App keys working alongside tokens. Needs plugins write; Enterprise (402
+        otherwise).'
       parameters:
       - description: Plugin ID
         in: path
@@ -29599,6 +29801,413 @@ paths:
       summary: Get UI registry
       tags:
       - plugins
+  /policy-assignments:
+    get:
+      parameters:
+      - description: Only this pack's
+        in: query
+        name: pack_id
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              items:
+                $ref: '#/definitions/models.AgentPolicyAssignment'
+              type: array
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List policy pack assignments
+      tags:
+      - policy-packs
+    put:
+      consumes:
+      - application/json
+      description: 'To an agent type Studio-wide, to a project, or to an agent type
+        in a project, replacing the pack assigned there. The most specific assignment
+        applies: agent type in the project, then the project, then the agent type
+        Studio-wide. It follows the pack''s current version.'
+      parameters:
+      - description: Assignment
+        in: body
+        name: input
+        required: true
+        schema:
+          $ref: '#/definitions/api.PolicyAssignmentInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/models.AgentPolicyAssignment'
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Assign a policy pack
+      tags:
+      - policy-packs
+  /policy-assignments/{id}:
+    delete:
+      description: Where no other assignment applies, agents that are signed in lose
+        their managed policy.
+      parameters:
+      - description: Assignment ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Remove a policy pack assignment
+      tags:
+      - policy-packs
+  /policy-packs:
+    get:
+      description: Managed policies of coding agents.
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              items:
+                $ref: '#/definitions/models.PolicyPack'
+              type: array
+            type: object
+      security:
+      - BearerAuth: []
+      summary: List policy packs
+      tags:
+      - policy-packs
+    post:
+      consumes:
+      - application/json
+      description: The pack has no version yet; publish one before assigning it. The
+        id cannot be changed, and that of a deleted pack that had versions cannot
+        be used again.
+      parameters:
+      - description: Pack
+        in: body
+        name: input
+        required: true
+        schema:
+          $ref: '#/definitions/api.PolicyPackCreateInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/models.PolicyPack'
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create a policy pack
+      tags:
+      - policy-packs
+  /policy-packs/{id}:
+    delete:
+      description: Refused while it is assigned. If it had versions, its id cannot
+        be used again.
+      parameters:
+      - description: Pack ID
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete a policy pack
+      tags:
+      - policy-packs
+    get:
+      parameters:
+      - description: Pack ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/models.PolicyPack'
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a policy pack
+      tags:
+      - policy-packs
+    put:
+      consumes:
+      - application/json
+      description: Its name and description. The policy itself changes by publishing
+        a version.
+      parameters:
+      - description: Pack ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Name and description
+        in: body
+        name: input
+        required: true
+        schema:
+          $ref: '#/definitions/api.PolicyPackUpdateInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/models.PolicyPack'
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Update a policy pack
+      tags:
+      - policy-packs
+  /policy-packs/{id}/rollback:
+    post:
+      consumes:
+      - application/json
+      description: Makes an existing version current again, wherever the pack is assigned.
+      parameters:
+      - description: Pack ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Version
+        in: body
+        name: input
+        required: true
+        schema:
+          $ref: '#/definitions/api.PolicyRollbackInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/api.PolicyPackVersionResponse'
+            type: object
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Roll back a policy pack
+      tags:
+      - policy-packs
+  /policy-packs/{id}/versions:
+    get:
+      description: Newest first, without the policy documents.
+      parameters:
+      - description: Pack ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              items:
+                $ref: '#/definitions/api.PolicyPackVersionResponse'
+              type: array
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List the versions of a policy pack
+      tags:
+      - policy-packs
+    post:
+      consumes:
+      - application/json
+      description: Stores the policy as the next version and makes it current, which
+        also applies it wherever the pack is assigned. A version never changes. Policies
+        that lock settings need the Enterprise Edition (402).
+      parameters:
+      - description: Pack ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Policy document
+        in: body
+        name: input
+        required: true
+        schema:
+          $ref: '#/definitions/api.PolicyDocumentInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/api.PolicyPackVersionResponse'
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Publish a version of a policy pack
+      tags:
+      - policy-packs
+  /policy-packs/{id}/versions/{version}:
+    get:
+      parameters:
+      - description: Pack ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Version
+        in: path
+        name: version
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/api.PolicyPackVersionResponse'
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a version of a policy pack
+      tags:
+      - policy-packs
+  /policy-packs/validate:
+    post:
+      consumes:
+      - application/json
+      description: Checks a policy document as publishing it would, and returns its
+        canonical form and checksum. Nothing is stored.
+      parameters:
+      - description: Policy document
+        in: body
+        name: input
+        required: true
+        schema:
+          $ref: '#/definitions/api.PolicyDocumentInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/api.PolicyValidationResponse'
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Validate a policy
+      tags:
+      - policy-packs
   /project-invites/{id}:
     delete:
       description: The invitee no longer sees it. A closed invite is refused (409).
@@ -29942,8 +30551,9 @@ paths:
   /projects/{id}/assets:
     get:
       description: 'The asset set every member App holds (type: llm, tool, datasource,
-        mcp_server, model_router, semantic_router, plugin_resource with id plugin_id:slug:instance_id).
-        Enterprise.'
+        mcp_server, model_router, semantic_router, plugin_resource with id plugin_id:slug:instance_id),
+        except those with left_out: chat_only is a tool with REST and MCP access off,
+        which no App can hold. Enterprise.'
       parameters:
       - description: Project ID
         in: path
@@ -30005,7 +30615,9 @@ paths:
       description: 'What PUT /projects/{id}/assets with this set would change, without
         changing anything: the assets added and removed, the member Apps it updates
         (active and suspended members), and those of them that reach edges, with the
-        edge namespaces that will show Pending until an administrator pushes. Enterprise.'
+        edge namespaces that will show Pending until an administrator pushes. An added
+        asset member Apps do not get carries left_out with the reason (chat_only:
+        a tool with REST and MCP access off). Enterprise.'
       parameters:
       - description: Project ID
         in: path
@@ -31935,8 +32547,9 @@ paths:
       - application/json
       description: 'Turns token authentication on or off for gateway requests to the
         semantic router. issuer_ids limits the accepted issuers (empty: every enabled
-        issuer); allow_app_keys keeps App keys working alongside tokens. Needs semantic-routers
-        write; Enterprise (402 otherwise).'
+        issuer and SPIFFE trust domain; otherwise JWT-SVIDs are refused); allow_app_keys
+        keeps App keys working alongside tokens. Needs semantic-routers write; Enterprise
+        (402 otherwise).'
       parameters:
       - description: Semantic router ID
         in: path
@@ -32102,7 +32715,9 @@ paths:
       - sign-in-clients
   /sign-in-clients/{agentType}/policies:
     delete:
-      description: The Studio-wide one without project_id, else the project's.
+      description: The Studio-wide one without project_id, else the one of this agent
+        type in the project. A project's assignment for every agent type is removed
+        with DELETE /policy-assignments/{id}.
       parameters:
       - description: Agent type
         in: path
@@ -32128,9 +32743,11 @@ paths:
     put:
       consumes:
       - application/json
-      description: Studio-wide (no project_id) or for one project, which overrides
-        the Studio-wide one. The pack reference is not validated yet; tokens issued
-        afterwards carry it.
+      description: Studio-wide (no project_id) or for one project. In a project, the
+        agent type's own assignment applies first, then the project's assignment for
+        every agent type (PUT /policy-assignments), then the Studio-wide one. pack_version
+        must be the pack's current version, which the assignment follows from then
+        on; tokens issued afterwards carry it.
       parameters:
       - description: Agent type
         in: path
@@ -32156,8 +32773,16 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
         "404":
           description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
           schema:
             $ref: '#/definitions/api.ErrorResponse'
       security:
@@ -33734,6 +34359,168 @@ paths:
       security:
       - BearerAuth: []
       summary: Replace a token authentication template mapping
+      tags:
+      - token-auth
+  /token-auth/trust-domains:
+    get:
+      description: 'Lists the SPIFFE trust domains whose JWT-SVIDs Microgateways accept
+        (contract R10): a JWT-SVID from one, with one of its audiences, authenticates
+        the Agent its SPIFFE ID is bound to. An endpoint with token authentication
+        on accepts every enabled trust domain when it names no issuers (issuer_ids);
+        one that names issuers refuses JWT-SVIDs. Full administrators; Enterprise
+        (402 otherwise).'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            items:
+              $ref: '#/definitions/api.SPIFFETrustDomainResponse'
+            type: array
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: SPIFFE trust domains are not available in this build
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List SPIFFE trust domains
+      tags:
+      - token-auth
+    post:
+      consumes:
+      - application/json
+      description: 'The bundle is static (a SPIFFE bundle with at least one jwt-svid
+        key) or fetched by each edge from an https bundle endpoint (https_web), refreshed
+        and kept when unreachable as issuers'' JWKS are (the JWKS cache TTL and max
+        staleness settings). https_spiffe is refused (400): it comes with X.509-SVID
+        support. Full administrators.'
+      parameters:
+      - description: Trust domain
+        in: body
+        name: trust_domain
+        required: true
+        schema:
+          $ref: '#/definitions/api.SPIFFETrustDomainInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.SPIFFETrustDomainResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: SPIFFE trust domains are not available in this build
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create a SPIFFE trust domain
+      tags:
+      - token-auth
+  /token-auth/trust-domains/{id}:
+    delete:
+      description: The SPIFFE bindings of its workloads stay; they authenticate nothing
+        until a trust domain vouches for them again. Full administrators.
+      parameters:
+      - description: Trust domain ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      responses:
+        "204":
+          description: No Content
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: SPIFFE trust domains are not available in this build
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete a SPIFFE trust domain
+      tags:
+      - token-auth
+    get:
+      parameters:
+      - description: Trust domain ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SPIFFETrustDomainResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: SPIFFE trust domains are not available in this build
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a SPIFFE trust domain
+      tags:
+      - token-auth
+    put:
+      consumes:
+      - application/json
+      description: Replaces every field. Full administrators.
+      parameters:
+      - description: Trust domain ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Trust domain
+        in: body
+        name: trust_domain
+        required: true
+        schema:
+          $ref: '#/definitions/api.SPIFFETrustDomainInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.SPIFFETrustDomainResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: SPIFFE trust domains are not available in this build
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Replace a SPIFFE trust domain
       tags:
       - token-auth
   /tool-catalogues:
@@ -35420,9 +36207,10 @@ paths:
       consumes:
       - application/json
       description: 'Turns token authentication on or off for gateway requests to the
-        tool. issuer_ids limits the accepted issuers (empty: every enabled issuer);
-        allow_app_keys keeps App keys working alongside tokens. Needs tools write;
-        Enterprise (402 otherwise).'
+        tool. issuer_ids limits the accepted issuers (empty: every enabled issuer
+        and SPIFFE trust domain; otherwise JWT-SVIDs are refused); allow_app_keys
+        keeps App keys working alongside tokens. Needs tools write; Enterprise (402
+        otherwise).'
       parameters:
       - description: Tool ID
         in: path
@@ -38049,6 +38837,10 @@ paths:
             $ref: '#/definitions/api.OAuthServerMetadata'
         "402":
           description: Payment Required
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "403":
+          description: Forbidden
           schema:
             $ref: '#/definitions/api.OAuthErrorResponse'
         "404":

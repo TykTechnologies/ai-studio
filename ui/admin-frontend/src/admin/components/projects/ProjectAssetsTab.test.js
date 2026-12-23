@@ -83,6 +83,17 @@ describe('ProjectAssetsTab', () => {
     expect(screen.queryByTestId('edit-project-assets')).toBeNull();
   });
 
+  it('names the assets member Apps do not get', async () => {
+    getProjectAssets.mockResolvedValue([
+      { type: 'tool', id: '1', name: 'Generative UI', left_out: 'chat_only' },
+      { type: 'tool', id: '2', name: 'Search' },
+    ]);
+    renderTab({ canEdit: false });
+    const note = await screen.findByTestId('project-assets-left-out');
+    expect(note).toHaveTextContent('Member Apps do not get Generative UI (chat only');
+    expect(note).not.toHaveTextContent('Search');
+  });
+
   it("offers a Project Lead only their own entitlements", async () => {
     renderTab({ canEdit: true, entitledOnly: true });
     fireEvent.click(await screen.findByTestId('edit-project-assets'));

@@ -17,7 +17,7 @@ import (
 // repeats the index's own condition. With only session_id = <parameter>,
 // SQLite and a generic Postgres plan cannot tell that the parameter is not
 // empty, and read the whole table.
-func TestChatRecordSessionIndex_NeedsItsConditionInTheQuery(t *testing.T) {
+func TestChatRecordSessionIndex_NeedsItsCondition_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		require.NoError(t, db.AutoMigrate(models.AnalyticsModels()...))
 		require.NoError(t, models.EnsureConcurrentIndexes(context.Background(), db))

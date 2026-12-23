@@ -228,7 +228,7 @@ func TestRBAC_PublishIsSeparateFromWrite(t *testing.T) {
 			offers = offers || a == authz.ActionPublish
 		}
 		switch r.Key {
-		case "llms", "tools", "datasources", "apps", "agents", "model-routers", "semantic-routers", "plugins", "metadata", "mcp-servers":
+		case "llms", "tools", "datasources", "apps", "agents", "model-routers", "semantic-routers", "plugins", "metadata", "mcp-servers", "policy-packs":
 			assert.True(t, offers, r.Key)
 		default:
 			assert.False(t, offers, r.Key)

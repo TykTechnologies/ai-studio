@@ -599,7 +599,8 @@ func (a *API) deleteTokenAuthMapping(c *gin.Context) {
 // EndpointTokenAuthInput sets token authentication on a gateway endpoint.
 type EndpointTokenAuthInput struct {
 	Enabled bool `json:"enabled"`
-	// IssuerIDs are the accepted issuers; empty accepts every enabled one.
+	// IssuerIDs are the accepted issuers; empty accepts every enabled one
+	// and every enabled SPIFFE trust domain.
 	IssuerIDs []uint `json:"issuer_ids"`
 	// AllowAppKeys also accepts App keys (off: refused, as with auth
 	// plugins).
@@ -691,7 +692,7 @@ func (a *API) updateEndpointTokenAuth(objectType string) gin.HandlerFunc {
 func _docLLMTokenAuthGet() {}
 
 // @Summary Set an LLM's token authentication
-// @Description Turns token authentication on or off for gateway requests to the LLM. issuer_ids limits the accepted issuers (empty: every enabled issuer); allow_app_keys keeps App keys working alongside tokens. Needs llms write; Enterprise (402 otherwise).
+// @Description Turns token authentication on or off for gateway requests to the LLM. issuer_ids limits the accepted issuers (empty: every enabled issuer and SPIFFE trust domain; otherwise JWT-SVIDs are refused); allow_app_keys keeps App keys working alongside tokens. Needs llms write; Enterprise (402 otherwise).
 // @Tags llms
 // @Accept json
 // @Produce json
@@ -718,7 +719,7 @@ func _docLLMTokenAuthPut() {}
 func _docDatasourceTokenAuthGet() {}
 
 // @Summary Set a datasource's token authentication
-// @Description Turns token authentication on or off for gateway requests to the datasource. issuer_ids limits the accepted issuers (empty: every enabled issuer); allow_app_keys keeps App keys working alongside tokens. Needs datasources write; Enterprise (402 otherwise).
+// @Description Turns token authentication on or off for gateway requests to the datasource. issuer_ids limits the accepted issuers (empty: every enabled issuer and SPIFFE trust domain; otherwise JWT-SVIDs are refused); allow_app_keys keeps App keys working alongside tokens. Needs datasources write; Enterprise (402 otherwise).
 // @Tags datasources
 // @Accept json
 // @Produce json
@@ -745,7 +746,7 @@ func _docDatasourceTokenAuthPut() {}
 func _docToolTokenAuthGet() {}
 
 // @Summary Set a tool's token authentication
-// @Description Turns token authentication on or off for gateway requests to the tool. issuer_ids limits the accepted issuers (empty: every enabled issuer); allow_app_keys keeps App keys working alongside tokens. Needs tools write; Enterprise (402 otherwise).
+// @Description Turns token authentication on or off for gateway requests to the tool. issuer_ids limits the accepted issuers (empty: every enabled issuer and SPIFFE trust domain; otherwise JWT-SVIDs are refused); allow_app_keys keeps App keys working alongside tokens. Needs tools write; Enterprise (402 otherwise).
 // @Tags tools
 // @Accept json
 // @Produce json
@@ -772,7 +773,7 @@ func _docToolTokenAuthPut() {}
 func _docModelRouterTokenAuthGet() {}
 
 // @Summary Set a model router's token authentication
-// @Description Turns token authentication on or off for gateway requests to the model router. issuer_ids limits the accepted issuers (empty: every enabled issuer); allow_app_keys keeps App keys working alongside tokens. Needs model-routers write; Enterprise (402 otherwise).
+// @Description Turns token authentication on or off for gateway requests to the model router. issuer_ids limits the accepted issuers (empty: every enabled issuer and SPIFFE trust domain; otherwise JWT-SVIDs are refused); allow_app_keys keeps App keys working alongside tokens. Needs model-routers write; Enterprise (402 otherwise).
 // @Tags model-routers
 // @Accept json
 // @Produce json
@@ -799,7 +800,7 @@ func _docModelRouterTokenAuthPut() {}
 func _docSemanticRouterTokenAuthGet() {}
 
 // @Summary Set a semantic router's token authentication
-// @Description Turns token authentication on or off for gateway requests to the semantic router. issuer_ids limits the accepted issuers (empty: every enabled issuer); allow_app_keys keeps App keys working alongside tokens. Needs semantic-routers write; Enterprise (402 otherwise).
+// @Description Turns token authentication on or off for gateway requests to the semantic router. issuer_ids limits the accepted issuers (empty: every enabled issuer and SPIFFE trust domain; otherwise JWT-SVIDs are refused); allow_app_keys keeps App keys working alongside tokens. Needs semantic-routers write; Enterprise (402 otherwise).
 // @Tags semantic-routers
 // @Accept json
 // @Produce json
@@ -826,7 +827,7 @@ func _docSemanticRouterTokenAuthPut() {}
 func _docPluginTokenAuthGet() {}
 
 // @Summary Set a plugin's token authentication
-// @Description Turns token authentication on or off for gateway requests to the plugin. issuer_ids limits the accepted issuers (empty: every enabled issuer); allow_app_keys keeps App keys working alongside tokens. Needs plugins write; Enterprise (402 otherwise).
+// @Description Turns token authentication on or off for gateway requests to the plugin. issuer_ids limits the accepted issuers (empty: every enabled issuer and SPIFFE trust domain; otherwise JWT-SVIDs are refused); allow_app_keys keeps App keys working alongside tokens. Needs plugins write; Enterprise (402 otherwise).
 // @Tags plugins
 // @Accept json
 // @Produce json

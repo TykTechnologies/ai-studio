@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services"
@@ -213,6 +214,7 @@ type failoverHarness struct {
 	primaryVendor     *fakeVendor
 	fallbackVendor    *fakeVendor
 	proxy             *Proxy
+	recorder          analytics.AnalyticsHandler
 
 	// timings: each request's stream timing (stream_landmarks.go), by the
 	// path it arrived on.
@@ -254,7 +256,7 @@ func newFailoverHarness(t *testing.T, servePrimary, serveFallback http.HandlerFu
 	t.Helper()
 	db, recorder := setupParallelTest(t)
 
-	h := &failoverHarness{t: t, db: db}
+	h := &failoverHarness{t: t, db: db, recorder: recorder}
 	h.primaryVendor = newFakeVendor(t, servePrimary)
 	h.fallbackVendor = newFakeVendor(t, serveFallback)
 
@@ -329,6 +331,23 @@ func (h *failoverHarness) post(path, body string, headers ...string) (*http.Resp
 	respBody, err := io.ReadAll(resp.Body)
 	require.NoError(h.t, err)
 	return resp, respBody
+}
+
+// complianceEvents counts the events recorded for the requests answered so
+// far. The recorder writes in the background, in order, so once a marker of
+// our own is stored, everything recorded before it is too.
+func (h *failoverHarness) complianceEvents() int64 {
+	h.t.Helper()
+	h.proxy.waitForAnalyzers()
+	const marker = "test.marker"
+	var before, markers, events int64
+	require.NoError(h.t, h.db.Model(&models.ComplianceEvent{}).Where("event_type = ?", marker).Count(&before).Error)
+	h.recorder.RecordComplianceEvents(context.Background(), []*models.ComplianceEvent{{EventType: marker, TimeStamp: time.Now()}})
+	require.Eventually(h.t, func() bool {
+		return h.db.Model(&models.ComplianceEvent{}).Where("event_type = ?", marker).Count(&markers).Error == nil && markers > before
+	}, 10*time.Second, 5*time.Millisecond)
+	require.NoError(h.t, h.db.Model(&models.ComplianceEvent{}).Where("event_type <> ?", marker).Count(&events).Error)
+	return events
 }
 
 func (h *failoverHarness) proxyLogs() []models.ProxyLog {

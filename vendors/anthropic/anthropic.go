@@ -158,6 +158,7 @@ func (v *Anthropic) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, s
 				// message_start reported. Take it, never add it.
 				if deltaMsg.Usage.OutputTokens > 0 {
 					aggregate.CompletionTokens = deltaMsg.Usage.OutputTokens
+					aggregate.ReasoningTokens = deltaMsg.Usage.OutputTokensDetails.ThinkingTokens
 				}
 
 			case "content_block_start":

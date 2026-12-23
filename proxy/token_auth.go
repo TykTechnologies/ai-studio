@@ -155,7 +155,11 @@ func (cv *CredentialValidator) tokenAuth(w http.ResponseWriter, r *http.Request,
 		// subject_not_provisioned) is answered with its code.
 		var ie *authidentity.Error
 		if errors.As(res.Err, &ie) {
-			tokenAuthSpan(r, res.IssuerSlug, "")
+			tokenAuthSpan(r, res.IssuerSlug, res.Reason)
+			// A refused JWT-SVID has a token refusal's reason too.
+			if res.Reason != "" {
+				metrics.RecordTokenAuthRefusal(r.Context(), string(res.Reason), res.IssuerSlug)
+			}
 			// The client and the App it is bound to, when the gateway
 			// knows them, so an admin can tell whose tokens are refused;
 			// never the token.

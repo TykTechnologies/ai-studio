@@ -20,13 +20,22 @@ import (
 // fanOutFixture makes n member Apps of one project holding llm and tool.
 func fanOutFixture(t *testing.T, n int) (svc *Service, p *models.Project, appIDs []uint, llm *models.LLM, tool *models.Tool) {
 	t.Helper()
-	svc, db := setupAppTest(t)
-	llm = createTestAppLLM(t, svc, "fan-llm", 10)
-	tool = createTestAppToolWithPrivacy(t, svc, "fan-tool", 5)
-	p = &models.Project{Name: "Apollo", BudgetCode: "APL-7", Status: models.ProjectStatusActive}
+	svc, _ = setupAppTest(t)
+	p, appIDs, llm, tool = fanOutOn(t, svc, n)
+	return svc, p, appIDs, llm, tool
+}
+
+// fanOutOn is fanOutFixture on a given service.
+func fanOutOn(t *testing.T, svc *Service, n int) (p *models.Project, appIDs []uint, llm *models.LLM, tool *models.Tool) {
+	t.Helper()
+	db := svc.DB
+	run := fmt.Sprint(time.Now().UnixNano()) // a shared Postgres keeps earlier runs
+	llm = createTestAppLLM(t, svc, "fan-llm-"+run, 10)
+	tool = createTestAppToolWithPrivacy(t, svc, "fan-tool-"+run, 5)
+	p = &models.Project{Name: "Apollo", BudgetCode: "APL-" + run, Status: models.ProjectStatusActive}
 	require.NoError(t, db.Create(p).Error)
 	for i := 0; i < n; i++ {
-		owner := createTestAppUser(t, svc, fmt.Sprintf("m%d@example.test", i), fmt.Sprintf("M%d", i))
+		owner := createTestAppUser(t, svc, fmt.Sprintf("m%d-%s@example.test", i, run), fmt.Sprintf("M%d", i))
 		app, err := svc.CreateMemberApp(context.Background(), projects.MemberAppSpec{
 			ProjectID: p.ID, OwnerID: owner.ID, Name: fmt.Sprintf("Apollo: M%d", i),
 			Assets: []projects.Asset{assetOf(models.ProjectAssetLLM, llm.ID), assetOf(models.ProjectAssetTool, tool.ID)},
@@ -34,7 +43,7 @@ func fanOutFixture(t *testing.T, n int) (svc *Service, p *models.Project, appIDs
 		require.NoError(t, err)
 		appIDs = append(appIDs, app.ID)
 	}
-	return svc, p, appIDs, llm, tool
+	return p, appIDs, llm, tool
 }
 
 // appAssetIDs lists an App's LLM and tool ids.

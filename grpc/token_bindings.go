@@ -1,6 +1,7 @@
 package grpc
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -14,6 +15,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"golang.org/x/sync/singleflight"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // The token binding table (TAS-51): which issuer
@@ -88,11 +90,26 @@ type cachedTokenBindings struct {
 	// its hash: a change is sent even if the table's hash is the same.
 	agentApps     []uint32
 	agentAppsHash string
+	// agentCfgs is the namespace's agent Apps with what an edge enforces
+	// for each (TokenBindingTable.agents), agentCfgsHash their hash
+	// (HeartbeatResponse.agents_hash); "" when they are not sent.
+	agentCfgs     []*pb.AgentAppConfig
+	agentCfgsHash string
 	// links is the namespace's token user links (TokenBindingTable.user_links,
 	// TAS-84 znqr.27), linkHash their hash (HeartbeatResponse.user_links_hash).
 	links    []*pb.TokenUserLink
 	linkHash string
 	at       time.Time
+	// readAt is the database's clock after the last row was read, zero when
+	// it could not be read (TokenBindingTable.read_at). A snapshot's
+	// (ConfigurationSnapshot.read_at) is taken before its first row. Keep the
+	// two different: a snapshot then counts as newer only when it was read
+	// entirely after the table. When the two were read at the same time the
+	// table wins; if it is the older after all, the next read has another
+	// hash and is sent, within about 55 s (tokenBindingsCacheMaxAge and a
+	// heartbeat). A table wrongly set aside for a snapshot would never be
+	// sent again, as its hash is the one the edge holds.
+	readAt time.Time
 }
 
 // invalidate drops the cached tables and token user links.
@@ -146,6 +163,10 @@ func (s *ControlServer) namespaceTokenState(namespace string) (cachedTokenBindin
 		// sent, so a change to the withheld list sends nothing.
 		e.table, e.hash, e.agentApps, e.agentAppsHash = tokenbinding.Table{}, emptyTokenBindingsHash, nil, tokenbinding.AgentStatusHash(nil)
 		e.links, e.linkHash = nil, emptyUserLinksHash
+		// Configuration: none is sent. The edge keeps the entries it has
+		// (after a full table, its snapshot's), and the suspended list
+		// suspends any of them.
+		e.agentCfgs, e.agentCfgsHash = nil, ""
 		return e, nil
 	}
 	return s.readTokenState(ns)
@@ -190,8 +211,12 @@ func (s *ControlServer) readBindingState(ns string) (cachedTokenBindings, error)
 	if err != nil {
 		return cachedTokenBindings{}, err
 	}
-	e := cachedTokenBindings{table: table, hash: table.Hash(), agents: agents, agentHash: tokenbinding.AgentStatusHash(agents), agentApps: agentApps,
-		agentAppsHash: tokenbinding.AgentStatusHash(agentApps), at: time.Now()}
+	agentCfgs, err := namespaceAgentApps(s.db, ns)
+	if err != nil {
+		return cachedTokenBindings{}, err
+	}
+	e := cachedTokenBindings{readAt: s.readClock(), table: table, hash: table.Hash(), agents: agents, agentHash: tokenbinding.AgentStatusHash(agents), agentApps: agentApps,
+		agentAppsHash: tokenbinding.AgentStatusHash(agentApps), agentCfgs: agentCfgs, agentCfgsHash: tokenbinding.AgentsHash(agentCfgs), at: time.Now()}
 	c.mu.Lock()
 	if c.gen == gen {
 		if c.tables == nil {
@@ -201,6 +226,26 @@ func (s *ControlServer) readBindingState(ns string) (cachedTokenBindings, error)
 	}
 	c.mu.Unlock()
 	return e, nil
+}
+
+// readClock is the database's clock, which every replica shares: what one
+// replica read is compared on the edge with what another did. Zero when it
+// cannot be read.
+func (s *ControlServer) readClock() time.Time {
+	now, err := s.DatabaseTime(context.Background())
+	if err != nil {
+		logger.Log.Warn().Err(err).Msg("Failed to read the database's clock; edges use the pushed agent Apps before the snapshot's")
+		return time.Time{}
+	}
+	return now
+}
+
+// readAtProto is a readClock for a message, unset when it is not known.
+func readAtProto(t time.Time) *timestamppb.Timestamp {
+	if t.IsZero() {
+		return nil
+	}
+	return timestamppb.New(t)
 }
 
 // namespaceLinks is a canonical namespace's token user links and their
@@ -324,14 +369,15 @@ func boundAgentApps(db *gorm.DB, table tokenbinding.Table) ([]uint32, error) {
 
 // suspendedAgentApps lists the agent Apps a canonical namespace's edges may
 // serve (global Apps and the namespace's own, not deleted) that are
-// suspended or revoked (TAS-124). Suspending one changes the token binding
-// table only when it has a token client, so the list travels with the
-// table on every push: edges refuse its key and tokens with agent_suspended
-// within a push, not at the next snapshot.
+// suspended or revoked (TAS-124), or switched off (edgeAgentStatus).
+// Suspending one changes the token binding table only when it has a token
+// client, so the list travels with the table on every push: edges refuse its
+// key and tokens with agent_suspended within a push, not at the next
+// snapshot.
 func suspendedAgentApps(db *gorm.DB, namespace string) ([]uint32, error) {
 	var ids []uint32
 	if err := db.Model(&models.App{}).
-		Where("kind = ? AND agent_status <> ?", models.AppKindAgent, models.AgentStatusActive).
+		Where("kind = ? AND (agent_status <> ? OR is_active = ?)", models.AppKindAgent, models.AgentStatusActive, false).
 		Where("(namespace = '' OR namespace = ?)", namespace).
 		Pluck("id", &ids).Error; err != nil {
 		return nil, err
@@ -472,7 +518,8 @@ func usersWithMemberApp(db *gorm.DB, namespace string, userIDs []uint) (map[uint
 // tokenBindingMsgKey names a binding table message: a namespace's table
 // with hash to, in full (from "") or as the delta from the table with hash
 // from, and the user links when it carries them (links, their hash).
-type tokenBindingMsgKey struct{ namespace, from, to, agents, agentApps, links string }
+// and the agent Apps when it carries them (agentCfgs, their hash).
+type tokenBindingMsgKey struct{ namespace, from, to, agents, agentApps, agentCfgs, links string }
 
 // tokenBindingMsgs keeps the messages built for one push's edges, which
 // are sent concurrently.
@@ -508,6 +555,9 @@ type edgeTokenBindings struct {
 	// agentAppsHash that of the bound agent Apps.
 	agentHash     string
 	agentAppsHash string
+	// agentCfgsHash is the hash of the agent Apps (TokenBindingTable.agents)
+	// sent last.
+	agentCfgsHash string
 	// linkHash is the hash of the token user links sent last.
 	linkHash string
 	// pushing: a push to this edge is still being sent (pushTokenBindings
@@ -623,13 +673,18 @@ func (s *ControlServer) sendTokenBindings(edge *EdgeInstanceConnection, stream p
 	key := tokenBindingMsgKey{namespace: models.CanonicalNamespace(edge.Namespace), from: tb.hash, to: hash, agents: state.agentHash, agentApps: state.agentAppsHash}
 	if full || tb.sent == nil {
 		key.from = "" // the full table
-	} else if tb.hash == hash && tb.agentHash == state.agentHash && tb.agentAppsHash == state.agentAppsHash && tb.linkHash == state.linkHash {
+	} else if tb.hash == hash && tb.agentHash == state.agentHash && tb.agentAppsHash == state.agentAppsHash && tb.linkHash == state.linkHash &&
+		tb.agentCfgsHash == state.agentCfgsHash {
 		return nil
 	}
 	// The user links go whole, in a full table and in a delta when they
 	// changed since those sent last.
 	if key.from == "" || tb.linkHash != state.linkHash {
 		key.links = state.linkHash
+	}
+	// So do the agent Apps; none are sent when their hash is "".
+	if key.from == "" || tb.agentCfgsHash != state.agentCfgsHash {
+		key.agentCfgs = state.agentCfgsHash
 	}
 	msg := msgs.get(key, func() *pb.TokenBindingTable {
 		var m *pb.TokenBindingTable
@@ -640,19 +695,23 @@ func (s *ControlServer) sendTokenBindings(edge *EdgeInstanceConnection, stream p
 			// empty delta.
 			m = tokenbinding.Delta(tb.sent, tb.hash, table)
 		}
+		m.ReadAt = readAtProto(state.readAt)
 		m.SuspendedAgentApps, m.AgentStatusSet = state.agents, true
 		m.AgentApps, m.AgentAppsSet = state.agentApps, true
 		if key.links != "" {
 			m.UserLinks, m.UserLinksSet, m.EntitlementsSet = state.links, true, true
 		}
+		if key.agentCfgs != "" {
+			m.Agents, m.AgentsSet = state.agentCfgs, true
+		}
 		return m
 	})
 	if err := stream.Send(&pb.ControlMessage{Message: &pb.ControlMessage_TokenBindings{TokenBindings: msg}}); err != nil {
 		// Unknown to us now: the next send is in full.
-		tb.sent, tb.hash, tb.agentHash, tb.agentAppsHash, tb.linkHash = nil, "", "", "", ""
+		tb.sent, tb.hash, tb.agentHash, tb.agentAppsHash, tb.linkHash, tb.agentCfgsHash = nil, "", "", "", "", ""
 		return err
 	}
-	tb.sent, tb.hash, tb.agentHash, tb.agentAppsHash, tb.linkHash = table, hash, state.agentHash, state.agentAppsHash, state.linkHash
+	tb.sent, tb.hash, tb.agentHash, tb.agentAppsHash, tb.linkHash, tb.agentCfgsHash = table, hash, state.agentHash, state.agentAppsHash, state.linkHash, state.agentCfgsHash
 	return nil
 }
 
@@ -666,6 +725,18 @@ func (s *ControlServer) agentStatusHash(namespace string) string {
 		return ""
 	}
 	return e.agentHash
+}
+
+// agentsHash is the hash of a namespace's agent Apps for a heartbeat
+// response (cached); "" when they are not sent to it or cannot be read (the
+// edge then keeps what it holds).
+func (s *ControlServer) agentsHash(namespace string) string {
+	e, err := s.namespaceTokenState(namespace)
+	if err != nil {
+		logger.Log.Warn().Err(err).Str("namespace", namespace).Msg("Failed to read the agent Apps for a heartbeat")
+		return ""
+	}
+	return e.agentCfgsHash
 }
 
 // userLinksHash is the hash of a namespace's token user links for a
