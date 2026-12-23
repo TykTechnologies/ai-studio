@@ -6,12 +6,12 @@ Developers can sign in to AI Studio from Claude Code, Codex or OpenCode and use 
 |---|---|---|
 | [Claude Code](#claude-code) | Its own sign-in | No, only at a private address |
 | [Codex](#codex) | Its own sign-in | Yes |
-| [OpenCode](#opencode) | Its own sign-in | Not checked |
+| [OpenCode](#opencode) | Its own sign-in | Yes |
 | Claude Code and Codex, where their own sign-in does not fit | [The `tyk-ai` helper](#the-tyk-ai-helper) | Yes |
 | [Gemini CLI and other tools](#gemini-cli-and-other-tools) | A stored key | Yes |
 | [CI and other unattended jobs](#ci-and-other-unattended-jobs) | An App key or a client-credentials token | Yes |
 
-> **Draft.** Three parts are still open and marked **To be completed**. They are filled in before this page is published.
+> **Draft.** One part is still open and marked **To be completed**. It is filled in before this page is published.
 
 Signing in needs the Enterprise Edition. In the Community Edition, use a stored key.
 
@@ -100,20 +100,43 @@ This was tested with Claude Code 2.1.355 on Linux. macOS and Windows have not be
 
 ## Codex
 
-Codex can sign in at a public address. It keeps its sign-in in the operating system's keyring, so it does not work on most servers.
+Codex can sign in at a public address. It keeps its sign-in in the operating system's keyring, so it does not work on most servers. There, use [the `tyk-ai` helper](#the-tyk-ai-helper).
 
-Place the file in [Set up Codex](./coding-agent-policies.md#set-up-codex) on the machine. Then run `codex login`, or `codex login --device-auth` to enter a code in a browser on another device.
+Put this in `/etc/codex/requirements.toml`, the file for the whole machine:
 
-- **Sign in once interactively before you use `codex exec`.** It cannot start a sign-in.
-- **`codex logout` and `/logout` do not end the sign-in in AI Studio.** The token keeps working. See [End a sign-in](#end-a-sign-in).
+```toml
+model_provider = 'tyk'
+allowed_model_providers = ['tyk']
 
-This was seen with Codex 0.179.0.
+[model_providers.tyk]
+name = 'Tyk AI Studio'
+base_url = 'https://<gateway>/llm/call/<llm-slug>/v1'
+wire_api = 'responses'
 
-> **To be completed.** Results of the full check of both ways to sign in, with the tested configuration and version.
+[model_providers.tyk.gateway_oauth]
+client_id = 'codex'
+scopes = ['llm']
+authorization_url = 'https://<studio>/x/codex/oauth/authorize'
+token_url = 'https://<studio>/x/codex/oauth/token'
+# With this line Codex shows a code to enter in a browser on any device.
+# Without it, Codex opens the browser on this machine.
+device_authorization_url = 'https://<studio>/x/codex/oauth/device_authorization'
+```
+
+Then **start `codex` and follow the sign-in it shows**. With this file, don't use `codex login`: it signs in to ChatGPT.
+
+If Codex also gets its settings from AI Studio (`[config_server]`), `codex login` does sign in to AI Studio. See [Set up Codex](./coding-agent-policies.md#set-up-codex).
+
+- **Choose a model that the App allows**, with `codex -m <model>` or `model` in Codex's settings. Codex's own default may not be one of them.
+- **Sign in once interactively before you use `codex exec`.** Set up for a code, it stops with `Gateway sign-in required` when there is no valid sign-in. Set up for the browser, it can open one and wait until somebody answers, so don't use that for unattended jobs.
+- **`codex logout` and `/logout` do not end the sign-in**, in AI Studio or on the machine. Codex can still make calls. See [End a sign-in](#end-a-sign-in).
+- **After a sign-in is ended in AI Studio, Codex keeps getting `401`** until its token is due for renewal, up to an hour by default. After that, start `codex` to sign in again.
+
+Both ways to sign in, a model call, and renewal after the token expired were tested with Codex 0.179.0 on Linux.
 
 ## OpenCode
 
-OpenCode signs in through the browser. The issuer is `https://<studio>/x/opencode`, and the client ID is on **Settings > Coding agent sign-in**. The sign-in, a model call, a refused sign-in, renewal and revocation were tested with OpenCode 2.6.6.
+OpenCode signs in through the browser. The issuer is `https://<studio>/x/opencode`, and the client ID is on **Settings > Coding agent sign-in**. The sign-in, a model call, a refused sign-in, renewal and revocation were tested with OpenCode 2.6.6. It does not need a private address.
 
 If AI Studio runs under a base path, your reverse proxy must also forward OpenCode's discovery request. See [Serving under a path prefix](./configuration.md#serving-under-a-path-prefix).
 
@@ -144,9 +167,8 @@ Things to know:
 - **Give developers the exact login command** in your setup guide. When a sign-in is missing or has ended, the helper prints it, but a command copied from a narrow terminal can contain a line break.
 - **Tokens are kept in the system's keychain.** Without one they go to a file that only the user can read, and `tyk-ai` prints a warning.
 - **A user may have to sign in again** if `tyk-ai` is stopped while it renews a token, or if AI Studio takes more than 10 seconds to answer.
-- **It has only been run on Linux.** It was tested with Claude Code.
-
-> **To be completed.** Results with Codex, including what happens after a `401`.
+- **When the gateway answers `401`, Codex runs the helper again** and repeats the request with the new token. The user notices nothing.
+- **It has only been run on Linux.** It was tested with Claude Code and with Codex 0.179.0.
 
 ## Gemini CLI and other tools
 
@@ -179,9 +201,16 @@ For Claude Code, put the gateway's address and the credential in the machine fil
 | Claude Code | `/logout` | Yes |
 | `tyk-ai` | `tyk-ai logout` | Yes. If AI Studio cannot be reached, it says so, and the sign-in stays valid there |
 | Codex | `codex logout`, `/logout` | **No** |
-| OpenCode | Its own logout | Not checked |
+| OpenCode | `opencode auth logout` | **No**. It only removes the sign-in from the machine |
 
-This ends that one sign-in. Other machines and tools stay signed in.
+Claude Code's and `tyk-ai`'s command ends that one sign-in. Other machines and tools stay signed in.
+
+After `opencode auth logout` the machine has no sign-in left, but the last access token keeps working until it expires, one hour by default. If somebody may have copied the sign-in, that is not enough. After Codex's commands even the sign-in on the machine is still there. In both cases the user can end the sign-in by:
+
+- **rotating their project key**, for a sign-in with a project; or
+- **deleting the App** under **My Apps**, for a sign-in with an App of their own.
+
+Both also end every other sign-in with that project or App, and the old key stops working.
 
 **Administrators cannot list sign-ins or end just one.** For Codex, OpenCode, a lost machine or a person who leaves, use one of these. Each ends more than one sign-in:
 
