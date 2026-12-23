@@ -105,6 +105,8 @@ import SemanticRouterForm from "./components/semantic-routers/SemanticRouterForm
 import ComplianceOverview from "./pages/ComplianceOverview";
 import AuditTrail from "./pages/AuditTrail";
 import AgentSessions from "./pages/AgentSessions";
+import CodingSessions from "./pages/CodingSessions";
+import CodingSessionDetail from "./pages/CodingSessionDetail";
 import AgentSessionDetail from "./pages/AgentSessionDetail";
 import Webhooks from "./pages/Webhooks";
 import WebhookDeliveries from "./pages/WebhookDeliveries";
@@ -251,6 +253,9 @@ const mainAdminRoutes = [
 
   { path: "compliance", element: <ComplianceOverview />, permission: P.COMPLIANCE_READ },
   { path: "audit", element: <AuditTrail />, permission: P.AUDIT_READ },
+  // Sessions of coding agents (TAS-83), in both editions.
+  { path: "coding-sessions", element: <CodingSessions />, permission: P.ANALYTICS_READ },
+  { path: "coding-sessions/:id", element: <CodingSessionDetail />, permission: P.ANALYTICS_READ },
   // Agent Call Tracing (Enterprise). Always registered: a CE deep link shows the badge.
   { path: "agent-sessions", element: <AgentSessions />, permission: P.TRACES_READ },
   { path: "agent-sessions/:sessionId", element: <AgentSessionDetail />, permission: P.TRACES_READ },

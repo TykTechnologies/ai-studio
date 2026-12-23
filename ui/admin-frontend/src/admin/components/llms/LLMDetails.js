@@ -40,6 +40,8 @@ import { rateLimitModelOptions } from "./rate-limits/rateLimitRules";
 import FiberManualRecordIcon from "@mui/icons-material/FiberManualRecord";
 import DownloadIcon from "@mui/icons-material/Download";
 import ExportProxyLogsModal from "../common/ExportProxyLogsModal";
+import AgentCaption from "../coding-agents/AgentCaption";
+import ProxyLogAgentFilters, { useProxyLogAgentFilters } from "../coding-agents/ProxyLogAgentFilters";
 import { useEdition } from "../../context/EditionContext";
 import Can from "../rbac/Can";
 import { usePermissions } from "../../context/PermissionsContext";
@@ -260,6 +262,7 @@ const LLMDetails = () => {
   );
   const [proxyLogSearchTerm, setProxyLogSearchTerm] = useState("");
   const [debouncedProxyLogSearch] = useDebounce(proxyLogSearchTerm, 500);
+  const { filters: agentFilters, setFilters: setAgentFilters, params: agentParams } = useProxyLogAgentFilters();
   const isFirstSearchRender = useRef(true);
   const { id } = useParams();
   const navigate = useNavigate();
@@ -292,6 +295,7 @@ const LLMDetails = () => {
         llm_id: id,
         page,
         page_size: pageSize,
+        ...agentParams,
       };
 
       // Only include search param if 2+ characters entered
@@ -309,7 +313,7 @@ const LLMDetails = () => {
     } catch (error) {
       console.error("Error fetching proxy logs", error);
     }
-  }, [startDate, endDate, id, page, pageSize, debouncedProxyLogSearch, proxyLogSort, updatePaginationData, canReadProxyLogs]);
+  }, [startDate, endDate, id, page, pageSize, debouncedProxyLogSearch, agentParams, proxyLogSort, updatePaginationData, canReadProxyLogs]);
 
   useEffect(() => {
     fetchLLMDetails();
@@ -338,14 +342,14 @@ const LLMDetails = () => {
     }
   }, [llm, fetchProxyLogs]);
 
-  // Reset to page 1 when proxy log search term changes (but not on initial render)
+  // Reset to page 1 when the proxy log search or filters change (but not on initial render)
   useEffect(() => {
     if (isFirstSearchRender.current) {
       isFirstSearchRender.current = false;
       return;
     }
     handlePageChange(1);
-  }, [debouncedProxyLogSearch, handlePageChange]);
+  }, [debouncedProxyLogSearch, agentParams, handlePageChange]);
 
   const fetchVendorModelCost = async () => {
     try {
@@ -1163,6 +1167,7 @@ const LLMDetails = () => {
               placeholder="Search request or response..."
             />
           </Box>
+          {canReadProxyLogs && <ProxyLogAgentFilters filters={agentFilters} onChange={setAgentFilters} />}
           <TableContainer sx={{ maxWidth: "100%", overflowX: "auto" }}>
             <Table sx={{ tableLayout: "fixed", width: "100%" }}>
               <TableHead>
@@ -1218,6 +1223,7 @@ const LLMDetails = () => {
                       {new Date(log.attributes.time_stamp).toLocaleString()}
                       <OnBehalfOfCaption attributes={log.attributes} />
                         <RequestIdCaption attributes={log.attributes} />
+                        <AgentCaption attributes={log.attributes} />
                     </StyledTableCell>
                     <StyledTableCell sx={{ verticalAlign: "top" }}>
                       {log.attributes.vendor}
@@ -1296,6 +1302,7 @@ const LLMDetails = () => {
         initialStartDate={startDate}
         initialEndDate={endDate}
         initialSearch={debouncedProxyLogSearch}
+        agentFiltersActive={Object.keys(agentParams).length > 0}
       />
     </>
   );

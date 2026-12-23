@@ -84,6 +84,16 @@ const AccountTreeSvg = React.forwardRef((props, ref) => (
 AccountTreeSvg.displayName = 'AccountTreeSvg';
 iconComponents['account-tree'] = AccountTreeSvg;
 
+// Coding sessions use "terminal", where most coding agents run. Material's
+// "Terminal" glyph, inlined for the same reason as the puzzle piece.
+const TerminalSvg = React.forwardRef((props, ref) => (
+  <svg viewBox="0 0 24 24" ref={ref} {...props}>
+    <path d="M20 4H4c-1.11 0-2 .9-2 2v12c0 1.1.89 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.89-2-2-2m0 14H4V8h16zm-2-1h-6v-2h6zM7.5 17l-1.41-1.41L8.67 13l-2.59-2.59L7.5 9l4 4z" />
+  </svg>
+));
+TerminalSvg.displayName = 'TerminalSvg';
+iconComponents['terminal'] = TerminalSvg;
+
 const Icon = ({ name, ...svgProps }) => {
   const IconComponent = iconComponents[name];
   
