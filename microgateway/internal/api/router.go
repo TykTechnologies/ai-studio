@@ -209,12 +209,12 @@ type AppProjectSource interface {
 // request's X-Tyk-Project (DESIGN D9: it may name only the App's own
 // project, and an App charged to no project cannot name one; a gateway
 // without projects refuses it). It answers the budget code the request is
-// charged to ("" for none), the refusal, or an error when the rules could
-// not be applied (the caller fails closed). An App that does not exist is
-// left to the App checks that follow.
-func appProjectRefusal(ctx context.Context, src AppProjectSource, appID uint, code string) (string, *projects.Error, error) {
+// charged to ("" for none), or an error: a *projects.Error refuses it, any
+// other means the rules could not be applied (the caller fails closed). An
+// App that does not exist is left to the App checks that follow.
+func appProjectRefusal(ctx context.Context, src AppProjectSource, appID uint, code string) (string, error) {
 	if appID == 0 {
-		return "", nil, nil
+		return "", nil
 	}
 	var ps projects.Service
 	if src != nil {
@@ -225,25 +225,21 @@ func appProjectRefusal(ctx context.Context, src AppProjectSource, appID uint, co
 		var err error
 		if app, err = src.GetAppProject(ctx, appID); err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return "", nil, nil
+				return "", nil
 			}
-			return "", nil, err
+			return "", err
 		}
 	} else if code == "" {
-		return "", nil, nil // no projects on this gateway, as on the other routes
+		return "", nil // no projects on this gateway, as on the other routes
 	}
 	res, err := proxy.ResolveAppProject(ctx, ps, app, code)
 	if err != nil {
-		var pe *projects.Error
-		if errors.As(err, &pe) {
-			return "", pe, nil
-		}
-		return "", nil, err
+		return "", err
 	}
 	if res == nil {
-		return "", nil, nil
+		return "", nil
 	}
-	return res.BudgetCode, nil, nil
+	return res.BudgetCode, nil
 }
 
 // endpointPersonalKey resolves the personal key a custom endpoint was called
@@ -281,8 +277,8 @@ func refuseEndpointCredential(c *gin.Context, config *RouterConfig, warnings *wa
 		return false
 	case proxy.RefusalProject:
 		pe := refusal.Project
-		if warnings.Allow(fmt.Sprintf("%s/%d", pe.Code, pluginID)) {
-			log.Warn().Str("code", string(pe.Code)).Uint("plugin_id", pluginID).Msg("project refusal")
+		if warnings.Allow(fmt.Sprintf("%s/%d/%d", pe.Code, pluginID, res.AppID)) {
+			log.Warn().Str("code", string(pe.Code)).Uint("app_id", res.AppID).Uint("plugin_id", pluginID).Msg("project refusal")
 		}
 		c.JSON(pe.Status, gin.H{"error": string(pe.Code)})
 		return true
@@ -937,7 +933,7 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 					err = fmt.Errorf("%w: %w", coresvc.ErrCredentialCheckUnavailable, err)
 				}
 				if !refuseEndpointCredential(c, config, refusalWarnings, capture, route.PluginID,
-					proxy.TokenAuthResult{Err: err, Identity: &identity.IdentityContext, IssuerSlug: tokenIssuer,
+					proxy.TokenAuthResult{Err: err, AppID: appID, Identity: &identity.IdentityContext, IssuerSlug: tokenIssuer,
 						ClientID: identity.Claims[proxy.ClaimTokenClientID]}) {
 					proxy.WriteCredentialCheckUnavailable(c.Writer) // never an empty 200
 				}
@@ -961,17 +957,9 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 			if project != nil {
 				budget = project.BudgetCode
 			} else {
-				var pe *projects.Error
 				var err error
-				budget, pe, err = appProjectRefusal(c.Request.Context(), config.AppProjects, appID, strings.TrimSpace(c.GetHeader(projects.HeaderProject)))
-				if err != nil {
-					log.Error().Err(err).Uint("app_id", appID).Msg("Custom endpoint: the App's project could not be checked; answering 503")
-					c.JSON(http.StatusServiceUnavailable, gin.H{"error": "the credential could not be checked, retry shortly"})
-					return
-				}
-				if pe != nil {
-					log.Warn().Str("code", string(pe.Code)).Uint("app_id", appID).Msg("project refusal")
-					c.JSON(pe.Status, gin.H{"error": string(pe.Code)})
+				if budget, err = appProjectRefusal(c.Request.Context(), config.AppProjects, appID, strings.TrimSpace(c.GetHeader(projects.HeaderProject))); err != nil {
+					refuse(err)
 					return
 				}
 			}
