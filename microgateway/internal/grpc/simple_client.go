@@ -125,10 +125,6 @@ type SimpleEdgeClient struct {
 	// ended and cleaned up after itself (guarded by streamMu). A failback
 	// waits for it before it opens the stream on the first endpoint.
 	streamDone   chan struct{}
-	// heartbeatDone is closed when the heartbeat worker of the current stream
-	// has returned (guarded by streamMu). Only Stop waits for it.
-	heartbeatDone chan struct{}
-	streamCtx    context.Context
 	streamCancel context.CancelFunc
 
 	// Callback for configuration updates
@@ -177,7 +173,36 @@ type SimpleEdgeClient struct {
 
 	// Shutdown channel - closed when Close() is called to stop reconnection
 	stopCh chan struct{}
+
+	// work counts the goroutines started with goWork: every goroutine of the
+	// client, whichever stream or connection it belongs to. Stop waits for
+	// them. workMu makes closing stopCh and the last Add one after the other.
+	// runCtx ends when Stop is called; the client's calls to the control
+	// plane use it, so none of them holds Stop up.
+	workMu    sync.Mutex
+	work      sync.WaitGroup
+	runCtx    context.Context
+	runCancel context.CancelFunc
 }
+
+// goWork runs fn on a goroutine that Stop waits for. It reports false, and
+// does not run fn, once Stop has been called.
+func (c *SimpleEdgeClient) goWork(fn func()) bool {
+	c.workMu.Lock()
+	defer c.workMu.Unlock()
+	if c.stopping() {
+		return false
+	}
+	c.work.Add(1)
+	go func() {
+		defer c.work.Done()
+		fn()
+	}()
+	return true
+}
+
+// errClientStopped ends what was under way when Stop was called.
+var errClientStopped = errors.New("the edge client is stopping")
 
 // NewSimpleEdgeClient creates a basic edge client
 func NewSimpleEdgeClient(cfg *config.Config, version, buildHash, buildTime string) *SimpleEdgeClient {
@@ -194,6 +219,8 @@ func NewSimpleEdgeClient(cfg *config.Config, version, buildHash, buildTime strin
 		tokenBindingsReady: make(chan struct{}),
 		userProvisionSends: make(chan struct{}, userProvisionSendsMax),
 	}
+
+	client.runCtx, client.runCancel = context.WithCancel(context.Background())
 
 	// EDGE_RECONNECT_INTERVAL is the base of the reconnect backoff, which
 	// doubles per attempt up to maxReconnectBackoff.
@@ -331,7 +358,7 @@ func (c *SimpleEdgeClient) registerWithControl() error {
 	if client == nil {
 		return fmt.Errorf("not connected to control server")
 	}
-	ctx := context.Background()
+	ctx := c.runCtx
 	if !c.startupDeadline.IsZero() {
 		// StartWithin: a control plane that accepts the connection and then
 		// does not answer must not hold the start-up past its limit.
@@ -346,6 +373,9 @@ func (c *SimpleEdgeClient) registerWithControl() error {
 	resp, err := c.registerOn(ctx, client)
 	if err != nil {
 		return err
+	}
+	if c.stopping() {
+		return errClientStopped
 	}
 	c.applyRegistration(resp)
 	return nil
@@ -783,11 +813,11 @@ func (c *SimpleEdgeClient) SetReloadHandler(handler interface{}) {
 
 	if len(held) > 0 {
 		log.Info().Int("count", len(held)).Msg("Handing pushes received during start-up to the reload handler")
-		go func() {
+		c.goWork(func() {
 			for _, req := range held {
 				dispatchReload(handler, req)
 			}
-		}()
+		})
 	}
 }
 
@@ -862,7 +892,7 @@ func (c *SimpleEdgeClient) RequestFullSync() error {
 		return fmt.Errorf("not connected to control server")
 	}
 
-	ctx := context.Background()
+	ctx := c.runCtx
 	// EdgeId lets control resolve the namespace this edge registered under
 	// and mark it in sync once the snapshot is handed over, instead of
 	// waiting for the next heartbeat.
@@ -898,8 +928,7 @@ func (c *SimpleEdgeClient) RequestFullSync() error {
 func (c *SimpleEdgeClient) establishStream() error {
 	log.Debug().Str("edge_id", c.config.HubSpoke.EdgeID).Msg("Establishing bidirectional stream with control")
 
-	ctx, cancel := context.WithCancel(context.Background())
-	c.streamCtx = ctx
+	ctx, cancel := context.WithCancel(c.runCtx)
 	c.streamCancel = cancel
 
 	// Start streaming (with authentication)
@@ -923,13 +952,20 @@ func (c *SimpleEdgeClient) establishStream() error {
 		h.StreamStarted()
 	}
 	done := make(chan struct{})
-	heartbeatDone := make(chan struct{})
 	c.streamMu.Lock()
-	c.streamDone, c.heartbeatDone = done, heartbeatDone
+	c.streamDone = done
 	c.streamMu.Unlock()
 
 	// Setup event bridge for this connection
 	c.setupEventBridge()
+
+	// abandon cleans up when no receive loop will run for this stream.
+	abandon := func() {
+		cancel()
+		c.stopEventBridge()
+		c.eventBridge.Wait(stopWaitTimeout)
+		close(done)
+	}
 
 	// Send initial registration via stream to establish connection
 	regMsg := &pb.EdgeMessage{
@@ -950,9 +986,7 @@ func (c *SimpleEdgeClient) establishStream() error {
 	}
 
 	if err := c.send(regMsg); err != nil {
-		cancel()
-		close(done) // no receive loop will run for this stream
-		close(heartbeatDone)
+		abandon()
 		return fmt.Errorf("failed to send stream registration: %w", err)
 	}
 
@@ -969,18 +1003,18 @@ func (c *SimpleEdgeClient) establishStream() error {
 	c.connected.Store(true)
 
 	// Start message handling goroutines
-	go func() {
+	if !c.goWork(func() {
 		defer close(done)
 		c.handleIncomingMessages()
-	}()
+	}) {
+		c.connected.Store(false)
+		abandon()
+		return errClientStopped
+	}
 
-	// Start heartbeat worker for this stream. It gets the stream's context
-	// rather than reading c.streamCtx, which the next reconnect replaces:
-	// the old worker would then wait on the new stream and never stop.
-	go func() {
-		defer close(heartbeatDone)
-		c.heartbeatWorker(ctx)
-	}()
+	// Start heartbeat worker for this stream. It gets this stream's context:
+	// a worker that followed the client's current stream would never stop.
+	c.goWork(func() { c.heartbeatWorker(ctx) })
 
 	log.Debug().Msg("Bidirectional stream established successfully")
 	return nil
@@ -1012,6 +1046,8 @@ func (c *SimpleEdgeClient) setupEventBridge() {
 		IsControl: false,
 	}, c.eventBus, c.streamAdapter)
 	c.eventBridge.Start(c.bridgeCtx)
+	bridge := c.eventBridge
+	c.goWork(func() { bridge.Wait(math.MaxInt64) }) // the bridge starts its own goroutines
 
 	log.Debug().Str("edge_id", c.config.HubSpoke.EdgeID).Msg("Event bridge started for edge client")
 }
@@ -1050,7 +1086,7 @@ func (c *SimpleEdgeClient) handleIncomingMessages() {
 
 		// Start reconnection process if not already stopping
 		if !c.stopping() {
-			go c.attemptReconnection()
+			c.goWork(c.attemptReconnection)
 		}
 	}()
 
@@ -1399,63 +1435,48 @@ func dispatchReload(handler interface{}, req *pb.ConfigurationReloadRequest) {
 }
 
 // Stop closes the connection to control server
+//
+// It waits until every goroutine of the client has ended (goWork), so that
+// nothing of it runs, logs or writes to the edge's database once Stop returns:
+// the receive loop, heartbeat worker and event bridge of the current stream
+// and of any it replaced, and a reconnect or failback under way. It waits
+// stopWaitTimeout at most.
 func (c *SimpleEdgeClient) Stop() error {
 	log.Debug().Msg("Stopping SimpleEdgeClient")
 
-	// Signal shutdown to stop reconnection attempts
-	select {
-	case <-c.stopCh:
-		// Already closed
-	default:
+	// Signal shutdown: no goroutine and no reconnect starts after this, and
+	// every stream and call to control ends.
+	c.workMu.Lock()
+	if !c.stopping() {
 		close(c.stopCh)
 	}
+	c.workMu.Unlock()
+	c.runCancel()
 
-	// Cancel stream context
-	if c.streamCancel != nil {
-		c.streamCancel()
-	}
-
-	// Close connection
+	// Close connection. A reconnect that sets a new one after this closes it
+	// itself.
 	var err error
 	if conn, _ := c.connection(); conn != nil {
 		log.Debug().Msg("Closing connection to control server")
 		err = conn.Close()
 	}
 
-	// Let the receive loop of the stream end and clean up (it stops the
-	// event bridge and closes its stream adapter), then let the bridge's
-	// loops and the heartbeat worker end, so nothing of this client runs
-	// once Stop returns. Only Stop waits (process shutdown, or the control
-	// plane asking the edge to stop): a reconnect or a move to another
-	// control endpoint does not, and at most stopWaitTimeout in all.
-	deadline := time.Now().Add(stopWaitTimeout)
-	c.streamMu.RLock()
-	done, heartbeatDone := c.streamDone, c.heartbeatDone
-	c.streamMu.RUnlock()
-	if done != nil {
-		timer := time.NewTimer(stopWaitTimeout)
-		defer timer.Stop()
-		select {
-		case <-done:
-		case <-timer.C:
-			log.Warn().Msg("Stopping the edge client: the stream's receive loop did not end in time")
-			return err
-		}
-		if b := c.eventBridge; b != nil && !b.Wait(time.Until(deadline)) {
-			log.Warn().Msg("Stopping the edge client: the event bridge did not stop in time")
-		}
-	}
-	if heartbeatDone != nil {
-		select {
-		case <-heartbeatDone:
-		case <-time.After(time.Until(deadline)):
-			log.Warn().Msg("Stopping the edge client: the heartbeat worker did not stop in time")
-		}
+	ended := make(chan struct{})
+	go func() {
+		c.work.Wait()
+		close(ended)
+	}()
+	timer := time.NewTimer(stopWaitTimeout)
+	defer timer.Stop()
+	select {
+	case <-ended:
+	case <-timer.C:
+		log.Warn().Dur("waited", stopWaitTimeout).Msg("Stopping the edge client: not all of its work ended in time")
 	}
 	return err
 }
 
-// stopWaitTimeout bounds how long Stop waits for the stream's goroutines.
+// stopWaitTimeout bounds how long Stop waits for the client's goroutines.
 const stopWaitTimeout = 5 * time.Second
 
 // heartbeatWorker sends periodic heartbeats to the control instance until
@@ -1571,7 +1592,7 @@ func (c *SimpleEdgeClient) sendPendingControlPayloads() {
 		Msg("Sending pending control payloads to control server")
 
 	// Create context with timeout
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(c.runCtx, 30*time.Second)
 	defer cancel()
 
 	// Send the batch
@@ -1809,6 +1830,12 @@ func (c *SimpleEdgeClient) reconnectWithRetry() error {
 	// Everything that talks to control (token validation, the analytics
 	// pulse, the payload queue) picks the new client up from here.
 	c.setConnection(conn, endpoint)
+	if c.stopping() {
+		// Stop may have looked for a connection to close before this one.
+		c.setConnection(nil, "")
+		conn.Close()
+		return errClientStopped
+	}
 
 	// Re-wire the control payload queue's gRPC client if set
 	if c.controlPayloadQueue != nil {
@@ -1848,7 +1875,7 @@ func (c *SimpleEdgeClient) awaitReady(conn *grpc.ClientConn) error {
 	if len(c.endpoints) < 2 {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), controlConnectTimeout)
+	ctx, cancel := context.WithTimeout(c.runCtx, controlConnectTimeout)
 	defer cancel()
 	conn.Connect()
 	for {
@@ -1881,7 +1908,9 @@ func (c *SimpleEdgeClient) startFailback() {
 	if c.config == nil || c.config.HubSpoke.ControlFailbackInterval <= 0 || len(c.endpoints) < 2 {
 		return
 	}
-	c.failbackOnce.Do(func() { go c.failbackWorker(c.config.HubSpoke.ControlFailbackInterval) })
+	c.failbackOnce.Do(func() {
+		c.goWork(func() { c.failbackWorker(c.config.HubSpoke.ControlFailbackInterval) })
+	})
 }
 
 // failbackWorker tries, every interval, to return an edge that is not on
@@ -1917,7 +1946,7 @@ func (c *SimpleEdgeClient) tryFailback() {
 		// A stream that ended while the failback held the guard found it
 		// taken and did not start a reconnection: start it now.
 		if !c.connected.Load() && !c.stopping() {
-			go c.attemptReconnection()
+			c.goWork(c.attemptReconnection)
 		}
 	}()
 	if c.endpointIdx.Load() == 0 || !c.connected.Load() {
@@ -1936,7 +1965,7 @@ func (c *SimpleEdgeClient) tryFailback() {
 		log.Debug().Err(err).Str("control_endpoint", first).Msg("Failback: the first control endpoint is not reachable yet")
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), failbackProbeTimeout)
+	ctx, cancel := context.WithTimeout(c.runCtx, failbackProbeTimeout)
 	resp, err := c.registerOn(ctx, pb.NewConfigurationSyncServiceClient(conn))
 	cancel()
 	if err != nil {
@@ -1968,6 +1997,15 @@ func (c *SimpleEdgeClient) tryFailback() {
 
 	c.endpointIdx.Store(0)
 	c.setConnection(conn, first)
+	if c.stopping() {
+		// As in reconnectWithRetry.
+		c.setConnection(nil, "")
+		conn.Close()
+		if old != nil {
+			old.Close()
+		}
+		return
+	}
 	if c.controlPayloadQueue != nil {
 		c.controlPayloadQueue.SetGRPCClient(c.GetGRPCClient(), c.createAuthContext)
 	}
@@ -1987,13 +2025,15 @@ func (c *SimpleEdgeClient) tryFailback() {
 	c.logConnected(first)
 
 	if old != nil {
-		go func() {
+		if !c.goWork(func() {
 			select {
 			case <-time.After(failbackDrain):
 			case <-c.stopCh:
 			}
 			old.Close()
-		}()
+		}) {
+			old.Close()
+		}
 	}
 }
 
