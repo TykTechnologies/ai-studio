@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -41,11 +42,26 @@ type IdentityBudgetBody struct {
 }
 
 func (a *API) registerIdentityBudgetRoutes(v1 *permRouter) {
-	v1.GET("/identity-budgets", authz.Read("users"), a.listIdentityBudgets)
+	v1.HandleAny("GET", "/identity-budgets", []authz.Permission{authz.Read("users"), authz.Read("agent-types")}, a.listIdentityBudgets)
 	// The key is the rest of the path: an agent type is free text and may
 	// hold a slash.
-	v1.PUT("/identity-budgets/:scope/*key", authz.Write("users"), a.setIdentityBudget)
-	v1.DELETE("/identity-budgets/:scope/*key", authz.Write("users"), a.deleteIdentityBudget)
+	v1.HandleFn("PUT", "/identity-budgets/:scope/*key", writeIdentityBudget, a.setIdentityBudget)
+	v1.HandleFn("DELETE", "/identity-budgets/:scope/*key", writeIdentityBudget, a.deleteIdentityBudget)
+}
+
+// identityBudgetResource is the permission resource of a budget's scope: an
+// agent type's budget covers everybody who uses that agent, so managing users
+// is not enough for it.
+func identityBudgetResource(scope string) string {
+	if scope == models.IdentityBudgetAgentType {
+		return "agent-types"
+	}
+	return "users"
+}
+
+// writeIdentityBudget is what setting or removing the budget in the path needs.
+func writeIdentityBudget(c *gin.Context) authz.Permission {
+	return authz.Write(identityBudgetResource(c.Param("scope")))
 }
 
 // identityBudgetsLicensed answers 402 in the Community Edition.
@@ -91,11 +107,12 @@ func identityBudgetError(c *gin.Context, err error) {
 }
 
 // @Summary List budgets per user and per agent type
-// @Description Every budget of a signed-in user (across all Apps and projects) or an agent type, with its spend this period (Enterprise). Microgateways enforce them; Studio's embedded gateway does not, but its spend counts. Studio chat is neither counted nor refused. They count requests with a verified user or agent type: a personal key counts for its owner, an App key names no user. An agent's own budget is its App's.
+// @Description Every budget of a signed-in user (across all Apps and projects) or an agent type, with its spend this period (Enterprise). Microgateways enforce them; Studio's embedded gateway does not, but its spend counts. Studio chat is neither counted nor refused. They count requests with a verified user or agent type: a personal key counts for its owner, an App key names no user. An agent's own budget is its App's. User budgets need users:read, agent type budgets agent-types:read; a caller with one of them gets those budgets only.
 // @Tags identity-budgets
 // @Produce json
 // @Success 200 {object} IdentityBudgetsResponse
 // @Failure 402 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
 // @Router /identity-budgets [get]
 // @Security BearerAuth
 func (a *API) listIdentityBudgets(c *gin.Context) {
@@ -107,6 +124,9 @@ func (a *API) listIdentityBudgets(c *gin.Context) {
 		identityBudgetError(c, err)
 		return
 	}
+	views = slices.DeleteFunc(views, func(v services.IdentityBudgetView) bool {
+		return !a.holds(c, authz.Read(identityBudgetResource(v.Scope)))
+	})
 	out := IdentityBudgetsResponse{Data: views}
 	edges, err := a.service.EdgeService.EdgesWithoutIdentityBudgets(c.Request.Context())
 	if err != nil {
@@ -122,7 +142,7 @@ func (a *API) listIdentityBudgets(c *gin.Context) {
 }
 
 // @Summary Set the budget of a user or agent type
-// @Description Creates or replaces the budget (Enterprise). Microgateways apply it, and lift a block it no longer justifies, with the next budget sync. Needs users:write, and a full administrator when the user is one.
+// @Description Creates or replaces the budget (Enterprise). Microgateways apply it, and lift a block it no longer justifies, with the next budget sync. A user's budget needs users:write, and a full administrator when the user is one; an agent type's needs agent-types:write.
 // @Tags identity-budgets
 // @Accept json
 // @Produce json
@@ -158,7 +178,7 @@ func (a *API) setIdentityBudget(c *gin.Context) {
 }
 
 // @Summary Remove the budget of a user or agent type
-// @Description Microgateways stop applying it, and lift its block, with the next budget sync (Enterprise). Needs users:write, and a full administrator when the user is one.
+// @Description Microgateways stop applying it, and lift its block, with the next budget sync (Enterprise). A user's budget needs users:write, and a full administrator when the user is one; an agent type's needs agent-types:write.
 // @Tags identity-budgets
 // @Param scope path string true "user or agent_type"
 // @Param key path string true "User id or agent type id"

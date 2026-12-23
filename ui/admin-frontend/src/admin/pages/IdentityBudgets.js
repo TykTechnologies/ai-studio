@@ -46,8 +46,22 @@ import { PERIOD_OPTIONS, formatApiPeriod, periodLabel } from "../utils/budgetFor
 // its App's: the Agents page shows it.
 
 const SCOPES = [
-  { scope: SCOPE_USER, title: "Users", noun: "user", empty: "No user has a budget." },
-  { scope: SCOPE_AGENT_TYPE, title: "Agent types", noun: "agent type", empty: "No agent type has a budget." },
+  {
+    scope: SCOPE_USER,
+    title: "Users",
+    noun: "user",
+    empty: "No user has a budget.",
+    read: P.USERS_READ,
+    write: P.USERS_WRITE,
+  },
+  {
+    scope: SCOPE_AGENT_TYPE,
+    title: "Agent types",
+    noun: "agent type",
+    empty: "No agent type has a budget.",
+    read: P.AGENT_TYPES_READ,
+    write: P.AGENT_TYPES_WRITE,
+  },
 ];
 
 const START_DATE_HELP = {
@@ -234,7 +248,7 @@ const BudgetTable = ({ budgets, canWrite, title, empty, onEdit, onRemove }) => {
 
 const IdentityBudgets = () => {
   const { can } = usePermissions();
-  const canWrite = can(P.USERS_WRITE);
+  const canWriteUsers = can(P.USERS_WRITE);
   const [budgets, setBudgets] = useState(null);
   const [olderEdges, setOlderEdges] = useState({ some: false, edges: [] });
   const [users, setUsers] = useState([]);
@@ -258,7 +272,7 @@ const IdentityBudgets = () => {
   }, [load]);
 
   useEffect(() => {
-    if (!canWrite) return;
+    if (!canWriteUsers) return;
     apiClient
       .get("/users", { params: { all: true } })
       .then((r) =>
@@ -270,7 +284,7 @@ const IdentityBudgets = () => {
         ),
       )
       .catch(() => setUsers([]));
-  }, [canWrite]);
+  }, [canWriteUsers]);
 
   const remove = async () => {
     const b = removing;
@@ -312,17 +326,17 @@ const IdentityBudgets = () => {
           )}
           {!budgets && !error && <CircularProgress size={24} />}
           {budgets &&
-            SCOPES.map(({ scope, title, noun, empty }) => (
+            SCOPES.filter((s) => can(s.read)).map(({ scope, title, noun, empty, write }) => (
               <Section key={scope} title={title}>
                 <BudgetTable
                   budgets={ofScope(scope)}
-                  canWrite={canWrite}
+                  canWrite={can(write)}
                   title={title}
                   empty={empty}
                   onEdit={setEditing}
                   onRemove={setRemoving}
                 />
-                {canWrite && (
+                {can(write) && (
                   <Button startIcon={<AddIcon />} onClick={() => setEditing({ scope })} sx={{ mt: 1 }}>
                     {`Add ${noun} budget`}
                   </Button>

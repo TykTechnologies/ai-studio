@@ -166,7 +166,7 @@ const mainAdminRoutes = [
   { path: "users/:id/chat-log/:sessionId", element: <UserMessageLog />, permission: P.CHAT_HISTORY_READ },
   { path: "users/edit/:id", element: <UserForm />, permission: P.USERS_WRITE },
   { path: "users/new", element: <UserForm />, permission: P.USERS_WRITE },
-  { path: "identity-budgets", element: <IdentityBudgets />, permission: P.USERS_READ },
+  { path: "identity-budgets", element: <IdentityBudgets />, permission: [P.USERS_READ, P.AGENT_TYPES_READ] },
 
   { path: "llms", element: <LLMList />, permission: P.LLMS_READ },
   { path: "llms/:id", element: <LLMDetails />, permission: P.LLMS_READ },

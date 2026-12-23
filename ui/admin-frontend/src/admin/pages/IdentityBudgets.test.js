@@ -160,13 +160,27 @@ describe("IdentityBudgets", () => {
     await waitFor(() => expect(apiClient.delete).toHaveBeenCalledWith("/identity-budgets/user/5"));
   });
 
-  test("is read-only without users:write", async () => {
-    mockCan = (p) => p !== "users:write";
+  test("is read-only without the write permissions", async () => {
+    mockCan = (p) => !p.endsWith(":write");
     respond([budget()]);
     renderPage();
     await row("user-5");
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
     expect(apiClient.get).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([
+    ["users", "Users", "Agent types", "Add user budget", "Add agent type budget"],
+    ["agent-types", "Agent types", "Users", "Add agent type budget", "Add user budget"],
+  ])("shows and edits only the budgets %s permissions cover", async (resource, shown, hidden, add, notAdd) => {
+    mockCan = (p) => p.startsWith(`${resource}:`);
+    respond([]);
+    renderPage();
+    expect(await screen.findByText(shown)).toBeInTheDocument();
+    expect(screen.queryByText(hidden)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: add })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: notAdd })).not.toBeInTheDocument();
+    expect(apiClient.get.mock.calls.some(([path]) => path === "/users")).toBe(resource === "users");
   });
 
   test("shows the reason when the budgets cannot be loaded", async () => {

@@ -248,3 +248,81 @@ func TestUserAdminGuard_IdentityBudgets(t *testing.T) {
 	assert.False(t, ok)
 	assert.Equal(t, http.StatusInternalServerError, code)
 }
+
+// An agent type's budget covers everybody who uses that agent: it needs the
+// agent-types permissions, and managing users is not enough. Each of the two
+// permissions gives its own budgets only.
+func TestIdentityBudgets_PermissionPerScope(t *testing.T) {
+	f := setupAdminGuardFixture(t)
+	custom := func(email string, perms ...string) *models.User {
+		u := models.NewUser()
+		u.Email, u.Name, u.Password, u.EmailVerified = email, email, "hash", true
+		require.NoError(t, u.Create(f.api.service.DB))
+		w := f.do("POST", "/api/v1/rbac/roles", RoleInput{Name: email, Permissions: perms}, f.owner)
+		require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+		var role struct{ Data RoleResponse }
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &role))
+		f.bind(t, "user", u.ID, uintFromString(t, role.Data.ID))
+		return u
+	}
+	agents := custom("agents@tyk.io", "agent-types:read", "agent-types:write")
+	reader := custom("reader@tyk.io", "agent-types:read")
+	neither := custom("neither@tyk.io", "llms:read", "llms:write")
+	both := custom("both@tyk.io", "users:read", "agent-types:read")
+	const list, agentType = "/api/v1/identity-budgets", "/api/v1/identity-budgets/agent_type/codex"
+	user := fmt.Sprintf("/api/v1/identity-budgets/user/%d", f.member.ID)
+	body := map[string]any{"amount": 0}
+
+	for name, tc := range map[string]struct {
+		who             *models.User
+		user, agentType int // status of a write
+	}{
+		"users:write only":       {f.manager, http.StatusOK, http.StatusForbidden},
+		"agent-types:write only": {agents, http.StatusForbidden, http.StatusOK},
+		"agent-types:read only":  {reader, http.StatusForbidden, http.StatusForbidden},
+		"neither":                {neither, http.StatusForbidden, http.StatusForbidden},
+	} {
+		t.Run(name, func(t *testing.T) {
+			for path, want := range map[string]int{user: tc.user, agentType: tc.agentType} {
+				require.Equal(t, http.StatusOK, f.do("PUT", path, body, f.owner).Code)
+				assert.Equal(t, want, f.do("PUT", path, body, tc.who).Code, path)
+				if want == http.StatusOK {
+					want = http.StatusNoContent
+				}
+				assert.Equal(t, want, f.do("DELETE", path, nil, tc.who).Code, path)
+			}
+		})
+	}
+	// An unknown scope opens nothing.
+	assert.Equal(t, http.StatusForbidden, f.do("PUT", "/api/v1/identity-budgets/AGENT_TYPE/codex", body, agents).Code)
+	assert.Equal(t, http.StatusBadRequest, f.do("PUT", "/api/v1/identity-budgets/AGENT_TYPE/codex", body, f.manager).Code)
+
+	for _, path := range []string{user, agentType} {
+		require.Equal(t, http.StatusOK, f.do("PUT", path, body, f.owner).Code)
+	}
+	for who, want := range map[*models.User][]string{f.manager: {"user"}, reader: {"agent_type"}, both: {"agent_type", "user"}} {
+		w := f.do("GET", list, nil, who)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var out struct{ Data []struct{ Scope string } }
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+		var got []string
+		for _, b := range out.Data {
+			got = append(got, b.Scope)
+		}
+		assert.ElementsMatch(t, want, got, who.Email)
+	}
+	assert.Equal(t, http.StatusForbidden, f.do("GET", list, nil, neither).Code)
+
+	// The page is in the menu of whoever can read one of the two.
+	for who, want := range map[*models.User]string{f.manager: "users:read", reader: "agent-types:read", both: "users:read", neither: ""} {
+		w := f.do("GET", "/common/nav", nil, who)
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var nav NavManifest
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &nav))
+		got := ""
+		if page := find(nav.Admin, "identity-budgets"); page != nil {
+			got = page.Permission
+		}
+		assert.Equal(t, want, got, who.Email)
+	}
+}
