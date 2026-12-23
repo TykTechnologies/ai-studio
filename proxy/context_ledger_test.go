@@ -13,8 +13,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	ledgercapture "github.com/TykTechnologies/midsommar/v2/pkg/contextledger/capture"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
@@ -161,6 +163,33 @@ func TestLedger_NoRow(t *testing.T) {
 	}
 }
 
+// sessionRequest is a call of a coding agent with a known session.
+func sessionRequest(session string) *http.Request {
+	r := httptest.NewRequest(http.MethodPost, "/llm/call/primary/v1/messages", nil)
+	return r.WithContext(authidentity.With(r.Context(), &authidentity.Identity{IdentityContext: authidentity.IdentityContext{SessionID: session}}))
+}
+
+// takingHandler does with a record what a handler may once it has it.
+type takingHandler struct{ analytics.AnalyticsHandler }
+
+func (takingHandler) RecordExchange(_ context.Context, _ *models.ProxyLog, rec *models.LLMChatRecord) {
+	*rec = models.LLMChatRecord{}
+}
+
+// The analytics handler owns the chat record once it has it.
+func TestLedger_ReadsTheRecordBeforeItsHandOff(t *testing.T) {
+	h := ledgerHarness(t, serveClaude("hello"))
+	rows := ledgerRows(t, h)
+	r := sessionRequest("s")
+	r = r.WithContext(analytics.WithHandler(r.Context(), takingHandler{h.recorder}))
+	answer := []byte(`{"type":"message","role":"assistant","model":"claude-x","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":6,"output_tokens":5}}`)
+	AnalyzeResponse(h.service, h.primary, h.app, http.StatusOK, answer, []byte(ledgerBody), r)
+	entries := rows()
+	require.Len(t, entries, 1)
+	assert.Equal(t, "s", entries[0].Call.SessionID)
+	assert.Equal(t, []int64{6, 5}, []int64{entries[0].Call.UncachedTokens, entries[0].Call.OutputTokens})
+}
+
 // A judge's call is recorded with its own interaction type and never passes the
 // proxy. Even one that names the session has no row.
 func TestLedger_JudgeHasNoRow(t *testing.T) {
@@ -168,8 +197,7 @@ func TestLedger_JudgeHasNoRow(t *testing.T) {
 	rows := ledgerRows(t, h)
 	answer := []byte(`{"content":[{"type":"text","text":"ok"}]}`)
 	for _, kind := range []models.InteractionType{models.GuardrailJudgeInteraction, models.ProxyInteraction} {
-		r := httptest.NewRequest(http.MethodPost, "/llm/call/primary/v1/messages", nil)
-		recordLedgerCall(r, h.primary, &models.LLMChatRecord{AnalyticsIdentity: models.AnalyticsIdentity{SessionID: string(kind)}, InteractionType: kind, PromptTokens: 1}, 200, []byte(ledgerBody), answer)
+		recordLedgerCall(sessionRequest(string(kind)), h.primary, &models.LLMChatRecord{InteractionType: kind, PromptTokens: 1}, 200, []byte(ledgerBody), answer)
 	}
 	entries := rows()
 	require.Len(t, entries, 1)
@@ -188,9 +216,8 @@ func TestLedger_InputTheGatewayCannotSee(t *testing.T) {
 		{Name: "all cached", CacheReadPromptTokens: 1},
 		{Name: "profile", PromptTokens: 1, RequestedModel: "arn:aws:bedrock:us-east-1:123456789012:inference-profile/us.anthropic.claude-x"},
 	} {
-		rec.SessionID, rec.InteractionType = "s", models.ProxyInteraction
-		r := httptest.NewRequest(http.MethodPost, "/llm/call/primary/v1/messages", nil)
-		recordLedgerCall(r, h.primary, &rec, 200, []byte(ledgerBody), answer)
+		rec.InteractionType = models.ProxyInteraction
+		recordLedgerCall(sessionRequest("s"), h.primary, &rec, 200, []byte(ledgerBody), answer)
 	}
 	var got []string
 	for _, e := range rows() {

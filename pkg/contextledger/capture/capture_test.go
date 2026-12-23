@@ -355,6 +355,27 @@ func TestRecord_Received(t *testing.T) {
 	assert.Equal(t, same.SettingsDigest, call.SettingsDigestReceived)
 }
 
+// A call that is handed over after the next one of its thread.
+func TestRecord_LateCall(t *testing.T) {
+	e := newEdge(t, Options{})
+	at := func(second int, texts ...string) *Entry {
+		c := callOf(body(t, say(system, texts...)))
+		c.Row.CalledAt = c.Row.CalledAt.Add(time.Duration(second) * time.Second)
+		return e.record(c)
+	}
+	second := at(2, "q1", "a1", "q2")
+	first := at(1, "q1")
+	assert.Equal(t, contextledger.DeltaFirst, first.Call.Delta)
+	assert.Nil(t, first.Call.ParentCallID)
+	assert.Equal(t, first.Call.CallID, first.Call.StaticCallID)
+	assert.Equal(t, []string{system}, contents(first, contextledger.PartStatic))
+	assert.Equal(t, []string{"q1"}, contents(first, contextledger.PartInput))
+
+	third := at(3, "q1", "a1", "q2", "a2", "q3")
+	assert.Equal(t, second.Call.CallID, third.Call.ParentCallID)
+	assert.Equal(t, []string{"a2", "q3"}, contents(third, contextledger.PartInput))
+}
+
 // Whatever a harness does to its messages, a call's blocks can be put together
 // from its rows and its parents'.
 func TestRecord_RowsRebuildEveryCall(t *testing.T) {

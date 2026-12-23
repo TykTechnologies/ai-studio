@@ -98,6 +98,10 @@ func TestReadStream_NotCovered(t *testing.T) {
 		{"no events", FormatOpenAI, ``},
 		{"chat ended early", FormatOpenAI, `{"choices":[{"delta":{"content":"a"}}]}`},
 		{"google ended early", FormatGoogleAI, `{"candidates":[{"content":{"parts":[{"text":"a"}]}}]}`},
+		{"chat ended early, with empty reasons", FormatOpenAI, `{"choices":[{"delta":{"content":"a"},"finish_reason":""}]}
+			{"choices":[{"delta":{"content":"b"},"finish_reason":""}]}`},
+		{"google ended early, with empty reasons", FormatGoogleAI, `{"candidates":[{"content":{"parts":[{"text":"a"}]},"finishReason":""}]}
+			{"candidates":[{"content":{"parts":[{"text":"b"}]},"finishReason":""}]}`},
 		{"an error event", FormatAnthropic, `{"type":"error","error":{"type":"overloaded_error"}}
 			{"type":"message_stop"}`},
 		{"a failed response", FormatOpenAIResponses, `{"type":"response.failed","response":{"output":[]}}`},

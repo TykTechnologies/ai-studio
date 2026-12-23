@@ -157,7 +157,7 @@ func (s *assembler) anthropic(e *object) {
 func (s *assembler) chat(e *object) {
 	for _, c := range objects(list(e, "choices")) {
 		p := s.part(c, "index")
-		if c.get("finish_reason") != nil {
+		if str(c, "finish_reason") != "" { // some servers send an empty one with every chunk
 			s.done = true
 		}
 		d := obj(c, "delta")
@@ -232,7 +232,7 @@ func (s *assembler) responses(e *object) {
 func (s *assembler) google(e *object) {
 	for _, c := range loose(e.get("candidates")) {
 		p := s.part(c, "index")
-		if either(c, "finishReason") != nil {
+		if reason := either(c, "finishReason"); reason != nil && reason != "" {
 			s.done = true
 		}
 		if m := obj(c, "content"); m != nil {

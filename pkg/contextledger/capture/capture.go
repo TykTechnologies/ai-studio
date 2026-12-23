@@ -280,6 +280,9 @@ func build(cfg *config, c *Call, heads []*head) (*Entry, *head, error) {
 		call.SettingsDigestReceived = unlessEqual(received.settings, sent.settings)
 	}
 
+	// A call can get here after a later one of its thread: each is handed over by
+	// a goroutine of its own. The later one is not its parent.
+	heads = slices.DeleteFunc(slices.Clone(heads), func(h *head) bool { return h.calledAt.After(call.CalledAt) })
 	parent, kept := parentOf(heads, sent.chain)
 	call.Delta, call.StaticCallID = contextledger.DeltaFirst, call.CallID
 	if parent != nil {
@@ -322,7 +325,7 @@ func build(cfg *config, c *Call, heads []*head) (*Entry, *head, error) {
 		row(contextledger.PartOutput, i, b, key.Fingerprint(b))
 	}
 	return e, &head{
-		callID: id, chain: sent.chain, meta: sent.meta,
+		callID: id, calledAt: call.CalledAt, chain: sent.chain, meta: sent.meta,
 		staticSet: sent.staticSet, staticCallID: uuid.UUID(call.StaticCallID),
 	}, nil
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	ledgercapture "github.com/TykTechnologies/midsommar/v2/pkg/contextledger/capture"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
@@ -17,17 +18,22 @@ import (
 // ledger (Enterprise, hub-managed Microgateways). It runs on the analytics
 // goroutine; reading the bodies is the recorder's work. reqBody is the body the
 // gateway sent on, before any translation, and respBody the response as the
-// caller got it.
+// caller got it. The record is not stamped yet: the session, user and turn come
+// from the request, as analytics stamps them.
 //
 // A call without a row is not covered (models/ledger.go, Coverage). That is also
 // so for a call through the /ai/, /anthropic/ and /v1 bridges: this hop sees it
 // after its translation, not in the format the caller spoke.
 func recordLedgerCall(r *http.Request, llm *models.LLM, record *models.LLMChatRecord, status int, reqBody, respBody []byte) {
 	ledger := ledgercapture.Installed()
-	if !ledger.On() || record == nil || record.SessionID == "" || record.InteractionType != models.ProxyInteraction ||
-		status < 200 || status > 299 {
+	if !ledger.On() || record == nil || record.InteractionType != models.ProxyInteraction || status < 200 || status > 299 {
 		return
 	}
+	id := authidentity.From(r.Context())
+	if id == nil || id.SessionID == "" {
+		return
+	}
+	identity := models.NewAnalyticsIdentity(&id.IdentityContext)
 	if off, _ := r.Context().Value(noLedgerKey{}).(bool); off {
 		return
 	}
@@ -39,13 +45,13 @@ func recordLedgerCall(r *http.Request, llm *models.LLM, record *models.LLMChatRe
 		return
 	}
 
-	var threadID string
+	var threadID, turnID string
 	if call := agentident.CallFrom(r.Context()); call != nil {
-		threadID = models.BoundTraceIdentity(call.SubagentID)
+		threadID, turnID = models.BoundTraceIdentity(call.SubagentID), models.BoundTraceIdentity(call.TurnID)
 	}
 	var userID uint
-	if record.IdentityUserID != nil {
-		userID = *record.IdentityUserID
+	if identity.IdentityUserID != nil {
+		userID = *identity.IdentityUserID
 	}
 	var reasoning *int64
 	if record.ReasoningTokens != nil {
@@ -59,7 +65,7 @@ func recordLedgerCall(r *http.Request, llm *models.LLM, record *models.LLMChatRe
 	ledger.Record(&ledgercapture.Call{
 		Row: models.LedgerCall{
 			CalledAt: calledAt, RequestID: requestid.FromContext(r.Context()),
-			AppID: record.AppID, UserID: userID, SessionID: record.SessionID, ThreadID: threadID, TurnID: record.TurnID,
+			AppID: record.AppID, UserID: userID, SessionID: identity.SessionID, ThreadID: threadID, TurnID: turnID,
 			LLMID: llm.ID, Vendor: record.Vendor, Model: models.BoundTraceIdentity(record.Name), WireFormat: format,
 			UncachedTokens:     int64(record.PromptTokens),
 			CacheReadTokens:    int64(record.CacheReadPromptTokens),

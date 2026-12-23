@@ -3,6 +3,7 @@ package capture
 import (
 	"container/list"
 	"slices"
+	"time"
 	"unsafe"
 
 	"github.com/google/uuid"
@@ -23,6 +24,7 @@ type thread struct {
 // head is what is remembered of a call.
 type head struct {
 	callID       uuid.UUID
+	calledAt     time.Time
 	chain        []contextledger.Hash // chain[i] covers messages 0 to i
 	meta         []contextledger.Hash
 	staticSet    contextledger.Hash

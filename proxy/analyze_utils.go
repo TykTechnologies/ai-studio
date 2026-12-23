@@ -73,9 +73,8 @@ func AnalyzeResponse(service services.ServiceInterface, llm *models.LLM, app *mo
 		captureLLM(r, llm, app, statusCode, nil, reqBody, body, false)
 		return
 	}
-	record := analyzeExchange(service, llm, app, response, ctx, r, l, time.Now())
+	record := analyzeExchange(service, llm, app, response, ctx, r, l, time.Now(), reqBody, body)
 	captureLLM(r, llm, app, statusCode, record, reqBody, body, false)
-	recordLedgerCall(r, llm, record, statusCode, reqBody, body)
 }
 
 func AnalyzeStreamingResponse(service services.ServiceInterface, llm *models.LLM, app *models.App, statusCode int, responses []byte, reqBody []byte, r *http.Request, chunks [][]byte, timestamp time.Time, contentEncoding string) {
@@ -130,17 +129,18 @@ func recordStreamExchange(service services.ServiceInterface, llm *models.LLM, ap
 		captureLLM(r, llm, app, statusCode, nil, reqBody, body, true)
 		return
 	}
-	record := analyzeExchange(service, llm, app, response, ctx, r, l, timestamp)
+	record := analyzeExchange(service, llm, app, response, ctx, r, l, timestamp, reqBody, body)
 	captureLLM(r, llm, app, statusCode, record, reqBody, body, true)
-	recordLedgerCall(r, llm, record, statusCode, reqBody, body)
 }
 
 // analyzeExchange records a request's proxy log and chat record in one call
-// (analytics.RecordExchange), then runs the steps that follow a chat record.
-func analyzeExchange(service services.ServiceInterface, llm *models.LLM, app *models.App, response models.ITokenResponse, ctx context.Context, r *http.Request, l *models.ProxyLog, timestamp time.Time) *models.LLMChatRecord {
+// (analytics.RecordExchange), then runs the steps that follow a chat record. The
+// context ledger gets the call with its whole bodies.
+func analyzeExchange(service services.ServiceInterface, llm *models.LLM, app *models.App, response models.ITokenResponse, ctx context.Context, r *http.Request, l *models.ProxyLog, timestamp time.Time, reqBody, body []byte) *models.LLMChatRecord {
 	rec := buildChatRecord(service, llm, app, response, r, timestamp)
 	stampChatTimings(rec, r)
 	noteAnalyzeUsage(r.Context(), response.GetModel(), rec)
+	recordLedgerCall(r, llm, rec, l.ResponseCode, reqBody, body) // before the handler has rec
 	analytics.RecordExchange(ctx, l, rec)
 	afterChatRecord(service, llm, app, rec, ctx, r, timestamp)
 	return rec
