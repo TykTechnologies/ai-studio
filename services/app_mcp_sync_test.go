@@ -60,4 +60,16 @@ func TestAppAccessChanges_SyncTheMCPGrants(t *testing.T) {
 	_, err = s.SetUserDisabled(owner.ID+1, owner.ID, true)
 	require.NoError(t, err)
 	assert.Equal(t, []bool{false}, syncs.usable)
+
+	require.NoError(t, s.ActivateCredential(app.CredentialID))
+	syncs.usable = nil
+	require.NoError(t, s.DeleteCredential(app.CredentialID))
+	assert.Equal(t, []bool{false}, syncs.usable)
+
+	other := &models.App{Name: "B", UserID: owner.ID}
+	require.NoError(t, other.Create(db))
+	require.NoError(t, other.ActivateCredential(db))
+	syncs.usable = nil
+	require.NoError(t, s.DeleteUser(owner))
+	assert.Equal(t, []bool{false, false}, syncs.usable, "both of the owner's apps")
 }

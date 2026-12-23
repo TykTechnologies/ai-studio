@@ -583,6 +583,9 @@ func (s *Service) DeleteUser(user *models.User) error {
 	// Orphaned Apps live on without an owner; their team allocations go
 	// back to the pool.
 	s.releaseTeamAllocations(userApps)
+	for _, app := range userApps {
+		s.syncAppMCPGrants(app.ID)
+	}
 
 	// Execute "after_delete" hooks
 	if s.HookManager != nil {

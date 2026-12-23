@@ -209,8 +209,11 @@ func (c *MCPCredential) ToResponse() MCPCredentialResponse {
 		RevokedByUserID: c.RevokedByUserID, RevokedAt: c.RevokedAt, RevokeReason: c.RevokeReason, RevokeMode: c.RevokeMode,
 		LastSyncedAt: c.LastSyncedAt, LastError: c.LastError, LockVersion: c.LockVersion, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt,
 	}
-	if r.RevokeMode == "switched_off" { // inactive_only, confirmed by a read
+	if r.RevokeMode == "switched_off" { // confirmed by a read
 		r.RevokeMode = MCPRevokeModeInactiveOnly
+		if c.Status == MCPCredentialSuspended {
+			r.RevokeMode = ""
+		}
 	}
 	if c.App != nil {
 		r.AppName = c.App.Name

@@ -13,4 +13,5 @@ func TestMCPCredentialResponse_RevokeMode(t *testing.T) {
 	} {
 		assert.Equal(t, shown, (&MCPCredential{RevokeMode: stored}).ToResponse().RevokeMode, stored)
 	}
+	assert.Empty(t, (&MCPCredential{Status: MCPCredentialSuspended, RevokeMode: "switched_off"}).ToResponse().RevokeMode)
 }

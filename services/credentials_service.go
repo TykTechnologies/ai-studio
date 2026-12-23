@@ -94,6 +94,7 @@ func (s *Service) DeleteCredential(id uint) error {
 	if ok {
 		s.publishCredentialChanged(change)
 	}
+	s.syncMCPGrantsOfCredential(id)
 	return nil
 }
 
