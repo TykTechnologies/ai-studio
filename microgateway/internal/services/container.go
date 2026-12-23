@@ -294,6 +294,7 @@ func (sc *ServiceContainer) StartAnalyticsWriter(acfg *config.AnalyticsConfig) {
 	}
 	ledger := NewBudgetLedger(sc.DB)
 	w.SetLedger(ledger)
+	w.SetBudgetSpend(edgeLLMBudgetSpend, edgeIdentityBudgets)
 	if s, ok := sc.BudgetService.(ledgerSetter); ok {
 		s.SetLedger(ledger)
 	}

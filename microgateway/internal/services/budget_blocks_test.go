@@ -57,7 +57,7 @@ func TestBudgetSyncHandler_BlocksSurviveRestart(t *testing.T) {
 	}))
 
 	restarted := &BudgetBlocks{blocks: map[uint]string{}}
-	loadBudgetBlocks(db, restarted)
+	require.NoError(t, loadBudgetBlocks(db, restarted))
 	reason, blocked := restarted.Reason(4)
 	assert.True(t, blocked)
 	assert.Equal(t, "app monthly budget is 0", reason)
@@ -95,7 +95,7 @@ func TestBudgetBlocks_BatchedAndOnlyOnChange(t *testing.T) {
 	assert.LessOrEqual(t, atomic.LoadInt64(&inserts), int64(1200/budgetBlockBatch+1), "batched, not one INSERT per App")
 
 	restarted := &BudgetBlocks{blocks: map[uint]string{}}
-	loadBudgetBlocks(db, restarted)
+	require.NoError(t, loadBudgetBlocks(db, restarted))
 	_, blocked := restarted.Reason(1200)
 	assert.True(t, blocked)
 

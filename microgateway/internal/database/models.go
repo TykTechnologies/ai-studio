@@ -669,8 +669,8 @@ type LLMBudgetBlock struct {
 // IdentityBudget is the budget of a signed-in user or an agent type as the
 // last budget sync gave it (Enterprise): its limit, its period, and why it
 // must be refused until PeriodEnd, if it must. Written only when one of these
-// changes, never for spend alone, so a restarted edge keeps enforcing until
-// the next sync.
+// changes, never for spend alone (BudgetSpend has that), so a restarted edge
+// keeps enforcing until the next sync.
 type IdentityBudget struct {
 	Scope       string  `gorm:"primaryKey;size:16"`
 	IdentityKey string  `gorm:"primaryKey;size:255"`
@@ -680,6 +680,19 @@ type IdentityBudget struct {
 	PeriodStart time.Time
 	PeriodEnd   time.Time
 	Block       string `gorm:"size:255"`
+	UpdatedAt   time.Time
+}
+
+// BudgetSpend is the spend, in dollars, of an LLM's budget (Scope "llm", the
+// key its id) or of an IdentityBudget in one budget period, given in unix
+// seconds. The analytics writer stores it with its batches, so a restarted
+// edge counts on from it until the next sync.
+type BudgetSpend struct {
+	Scope       string  `gorm:"primaryKey;size:16"`
+	SpendKey    string  `gorm:"primaryKey;size:255"`
+	PeriodStart int64   `gorm:"not null"`
+	PeriodEnd   int64   `gorm:"not null"`
+	Spent       float64 `gorm:"not null"`
 	UpdatedAt   time.Time
 }
 

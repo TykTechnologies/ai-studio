@@ -50,6 +50,8 @@ type AnalyticsWriter struct {
 	batchSize int
 	interval  time.Duration
 	ledger    *BudgetLedger
+	// spend are the budgets whose spend is stored with the batches.
+	spend []spendSource
 	// retentionDays returns how many days of rows to keep; nil or <= 0
 	// keeps everything.
 	retentionDays func() int
@@ -92,6 +94,10 @@ func NewAnalyticsWriter(db *gorm.DB, queueSize, batchSize int, interval time.Dur
 // SetLedger makes each batch also write the ledger's accumulated budget usage.
 // Call it before Start.
 func (w *AnalyticsWriter) SetLedger(l *BudgetLedger) { w.ledger = l }
+
+// SetBudgetSpend makes each batch also store the spend of these budgets that
+// changed. Call it before Start.
+func (w *AnalyticsWriter) SetBudgetSpend(sources ...spendSource) { w.spend = sources }
 
 // SetRetention makes the writer delete rows older than days() days. Call it
 // before Start.
@@ -175,18 +181,20 @@ func (w *AnalyticsWriter) run() {
 	}
 }
 
-// flush writes the events and the ledger's pending usage in one transaction.
+// flush writes the events, the ledger's pending usage and the budgets' changed
+// spend in one transaction.
 // Busy errors are retried. Any other error is taken to be a bad row (a
 // foreign key to a configuration row deleted meanwhile, on databases that
 // enforce them): each App's usage and then each event are written on their
-// own, so only the bad rows are lost. Failed events are counted; failed usage
+// own, as is the budgets' spend, so only the bad rows are lost. Failed events are counted; failed usage
 // stays in the ledger for the next flush (see BudgetLedger.finishEach).
 func (w *AnalyticsWriter) flush(events []*database.AnalyticsEvent) {
 	var usage *ledgerFlush
 	if w.ledger != nil {
 		usage = w.ledger.take()
 	}
-	if len(events) == 0 && usage.empty() {
+	spend := takeBudgetSpend(w.spend)
+	if len(events) == 0 && usage.empty() && spend.empty() {
 		return
 	}
 
@@ -195,8 +203,12 @@ func (w *AnalyticsWriter) flush(events []*database.AnalyticsEvent) {
 		if err := insertEvents(tx, events); err != nil {
 			return err
 		}
-		return usage.write(tx)
+		if err := usage.write(tx); err != nil {
+			return err
+		}
+		return spend.write(tx)
 	})
+	spendErr := err
 	// A database with no room left shows here first: analytics rows are
 	// what grows it. Noted for /ready and the metrics; the rows are handled
 	// as before.
@@ -223,6 +235,11 @@ func (w *AnalyticsWriter) flush(events []*database.AnalyticsEvent) {
 				}
 			}
 		}
+		if !spend.empty() {
+			if spendErr = w.withBusyRetry(spend.write); spendErr != nil {
+				err = spendErr
+			}
+		}
 		written = 0
 		for i, e := range events {
 			rowErr := w.withBusyRetry(func(tx *gorm.DB) error { return insertEvents(tx, []*database.AnalyticsEvent{e}) })
@@ -247,6 +264,7 @@ func (w *AnalyticsWriter) flush(events []*database.AnalyticsEvent) {
 	w.commitNanos.Add(uint64(time.Since(start)))
 	w.batches.Add(1)
 
+	spend.finish(spendErr == nil)
 	if w.ledger != nil && usage != nil {
 		if usageOK != nil {
 			w.ledger.finishEach(usage, usageOK)
