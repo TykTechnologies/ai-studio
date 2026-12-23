@@ -334,6 +334,7 @@ func (a *TokenAuthenticator) syncUser(ctx context.Context, res *tokenauth.Result
 		case status.Code(err) == codes.Unimplemented:
 			// A control plane that predates it: as before, the groups follow
 			// when Studio next resolves the user.
+			a.bindings.KeepUserGroups(key.user)
 			a.userSyncs.remember(key, userSyncAnswer{groups: link.Groups, until: time.Now().Add(userSyncAnsweredTTL)})
 			return current()
 		case err != nil:
@@ -352,6 +353,7 @@ func (a *TokenAuthenticator) syncUser(ctx context.Context, res *tokenauth.Result
 		}
 		if len(resp.UserLinks) == 0 {
 			// The issuer no longer decides the groups on the control plane.
+			a.bindings.KeepUserGroups(key.user)
 			a.userSyncs.remember(key, userSyncAnswer{groups: link.Groups, until: time.Now().Add(userSyncAnsweredTTL)})
 			return current()
 		}

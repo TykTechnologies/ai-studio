@@ -354,6 +354,24 @@ func (s *Service) syncTokenUserGroups(user *models.User, issuer *models.TokenIss
 	if !issuer.ManagesGroups() || (req.KeepGroups && !created) {
 		return "", nil
 	}
+	for range 3 {
+		refusal, err = s.applyTokenUserGroups(user, issuer, req, created)
+		if !errors.Is(err, errTokenGroupsMoved) {
+			return refusal, err
+		}
+		if err := s.DB.Preload("Groups").First(user, user.ID).Error; err != nil {
+			return "", err
+		}
+	}
+	return "", err
+}
+
+// errTokenGroupsMoved: another token was applied to the user since the record
+// was read, so what was decided by it does not count.
+var errTokenGroupsMoved = errors.New("the user's token groups changed meanwhile")
+
+// applyTokenUserGroups is one try of syncTokenUserGroups.
+func (s *Service) applyTokenUserGroups(user *models.User, issuer *models.TokenIssuer, req TokenUserRequest, created bool) (refusal string, err error) {
 	mapped := issuer.TokenUserGroups(req.Groups)
 	rec, err := models.FindUserTokenGroups(s.DB, user.ID)
 	if err != nil {
@@ -365,11 +383,17 @@ func (s *Service) syncTokenUserGroups(user *models.User, issuer *models.TokenIss
 	}
 	inLine := models.SameIDs(user.ExtractGroupIDs(), want)
 	same := rec.Same(issuer.ID, mapped)
+	at := min(req.IssuedAt, time.Now().Unix())
 	if inLine && same {
 		// Nothing changes but how new a token with these groups is. Edges
 		// are not told: they learn it when they next ask.
-		if at := min(req.IssuedAt, time.Now().Unix()); at > rec.IssuedAt {
-			return "", models.AdvanceUserTokenGroups(s.DB, rec, at)
+		if at <= rec.IssuedAt {
+			return "", nil
+		}
+		if advanced, err := models.AdvanceUserTokenGroups(s.DB, rec, at); err != nil {
+			return "", err
+		} else if !advanced {
+			return "", errTokenGroupsMoved
 		}
 		return "", nil
 	}
@@ -378,7 +402,7 @@ func (s *Service) syncTokenUserGroups(user *models.User, issuer *models.TokenIss
 	case err != nil:
 		return "", err
 	case same:
-		next.IssuedAt = rec.IssuedAt
+		next.IssuedAt = max(rec.IssuedAt, at)
 	case created && req.KeepGroups:
 		// The token says nothing about the groups: the next that does
 		// decides them, whenever it was issued.
@@ -393,7 +417,7 @@ func (s *Service) syncTokenUserGroups(user *models.User, issuer *models.TokenIss
 		if rec != nil {
 			return "", nil // the groups are the token's already
 		}
-		next.IssuedAt = min(req.IssuedAt, time.Now().Unix())
+		next.IssuedAt = at
 	case rec != nil && req.IssuedAt < rec.IssuedAt:
 		return "", nil
 	}

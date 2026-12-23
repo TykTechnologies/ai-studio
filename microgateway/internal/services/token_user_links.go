@@ -352,6 +352,19 @@ func (s *TokenBindingStore) ReplaceUser(asked uint64, links []*pb.TokenUserLink)
 	return nil
 }
 
+// KeepUserGroups ends the mark of a user's links as Outdated: the control
+// plane says nothing about the user's groups any more, so those held count.
+func (s *TokenBindingStore) KeepUserGroups(id uint) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.answeredGroups, id)
+	for _, k := range s.users.byUser[id] {
+		l := s.users.links[k]
+		l.Outdated = false
+		s.users.links[k] = l
+	}
+}
+
 // UserGroupsHash is the hash of the groups the links held carry ("" when no
 // links were ever sent), compared with HeartbeatResponse.user_groups_hash.
 func (s *TokenBindingStore) UserGroupsHash() string {

@@ -247,6 +247,56 @@ func TestFollowGroups_LateList(t *testing.T) {
 	}
 }
 
+// An answer kept for a token does not count for the groups of a late list,
+// though it once gave the same.
+func TestFollowGroups_LateListAndKeptAnswer(t *testing.T) {
+	f := newGroupsFixture(t)
+	f.hold(t, linkWithGroups(100, groupEng))
+	f.hub.answer = synced(linkWithGroups(200, groupEng)) // the hub has a newer token
+	require.NoError(t, f.auth("alice|cli|150|ops"))
+	f.hub.answer = synced(linkWithGroups(300, groupOps))
+	require.NoError(t, f.auth("alice|cli|300|ops"))
+	f.hold(t, linkWithGroups(200, groupEng)) // late
+	require.NoError(t, f.auth("alice|cli|150|ops"))
+	assert.Equal(t, 3, f.hub.asked())
+	assert.Equal(t, []uint{groupOps}, f.llms(t))
+}
+
+// The issuer was removed after the token was validated.
+func TestFollowGroups_IssuerGone(t *testing.T) {
+	f := newGroupsFixture(t)
+	_, err := f.a.followGroups(context.Background(), &tokenauth.Result{IssuerID: 8}, UserLink{UserID: edgeUser}, "t")
+	assert.ErrorIs(t, err, ErrTokenUserUnavailable)
+}
+
+// znqr.451: a control plane that has answered, and then says nothing about the
+// groups any more, is asked once per token, not on every request.
+func TestFollowGroups_LateListAndNoAnswer(t *testing.T) {
+	for name, answer := range map[string]func(string) (*pb.SyncTokenUserResponse, error){
+		"rolled back":              func(string) (*pb.SyncTokenUserResponse, error) { return nil, status.Error(codes.Unimplemented, "") },
+		"no longer manages groups": synced(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newGroupsFixture(t)
+			f.hold(t, linkWithGroups(100, groupEng))
+			f.hub.answer = synced(linkWithGroups(200, groupOps))
+			require.NoError(t, f.auth("alice|cli|200|ops"))
+			bare := linkWithGroups(0, groupEng)
+			bare.Groups = nil
+			f.hub.answer = answer
+			for range 2 { // the list comes again
+				f.hold(t, bare)
+				before := f.hub.asked()
+				for range 20 {
+					require.NoError(t, f.auth("alice|cli|200|ops"))
+				}
+				assert.LessOrEqual(t, f.hub.asked()-before, 1)
+			}
+			assert.Equal(t, 2, f.hub.asked())
+		})
+	}
+}
+
 // A token that says nothing about the groups is served with those held.
 func TestFollowGroups_Keep(t *testing.T) {
 	f := newGroupsFixture(t)

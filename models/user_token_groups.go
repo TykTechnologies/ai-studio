@@ -65,17 +65,18 @@ func RecordUserTokenGroups(db *gorm.DB, g UserTokenGroups) (bool, error) {
 }
 
 // AdvanceUserTokenGroups notes that a token issued at issuedAt has the groups
-// of g too, unless g is no longer the user's record: an older token then no
-// longer changes them.
-func AdvanceUserTokenGroups(db *gorm.DB, g *UserTokenGroups, issuedAt int64) error {
+// of g too, so an older one no longer changes them. It reports false, and
+// changes nothing, when g is no longer the user's record.
+func AdvanceUserTokenGroups(db *gorm.DB, g *UserTokenGroups, issuedAt int64) (bool, error) {
 	groups, err := json.Marshal(g.Groups)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return db.Model(&UserTokenGroups{}).
+	res := db.Model(&UserTokenGroups{}).
 		Where("user_id = ? AND issuer_id = ? AND issued_at = ? AND issued_at < ?", g.UserID, g.IssuerID, g.IssuedAt, issuedAt).
 		Where(clause.Eq{Column: clause.Column{Name: "groups"}, Value: string(groups)}).
-		Update("issued_at", issuedAt).Error
+		Update("issued_at", issuedAt)
+	return res.RowsAffected > 0, res.Error
 }
 
 // tokenGroupsSkew is how far an identity provider's clock may be behind

@@ -117,6 +117,62 @@ func TestTokenUserGroups_NewerTokenWithTheSameGroups(t *testing.T) {
 	assert.InDelta(t, time.Now().Unix(), f.record().IssuedAt, 5, "never in the future")
 }
 
+// znqr.451: the newest token also gives back a team that was removed by hand,
+// and still makes older ones older.
+func TestTokenUserGroups_NewerTokenRepairs(t *testing.T) {
+	f := newTokenGroupsFixture(t)
+	f.use(300, nil, "eng")
+	require.NoError(t, f.svc.DB.Exec("DELETE FROM user_groups WHERE user_id = ? AND group_id = ?", f.user.ID, f.teams["eng"]).Error)
+	_, teams := f.use(100, nil, "eng")
+	assert.Equal(t, []string{"eng"}, teams)
+	assert.Equal(t, f.now-100, f.record().IssuedAt)
+	_, teams = f.use(200, nil, "eng", "ops")
+	assert.Equal(t, []string{"eng"}, teams)
+	require.NoError(t, f.svc.DB.Exec("DELETE FROM user_groups WHERE user_id = ? AND group_id = ?", f.user.ID, f.teams["eng"]).Error)
+	_, teams = f.use(150, nil, "eng")
+	assert.Equal(t, []string{"eng"}, teams)
+	assert.Equal(t, f.now-100, f.record().IssuedAt, "never back")
+}
+
+// znqr.451: another replica applies a token with other groups while the
+// newest one held, whose groups the user had, is resolved: the newer of the
+// two counts, also in the user returned.
+func TestTokenUserGroups_AnotherTokenMeanwhile(t *testing.T) {
+	for name, tc := range map[string]struct {
+		age  int64 // of the other token, which has ops
+		want string
+		at   int64
+	}{
+		"older": {200, "eng", 100},
+		"newer": {50, "ops", 50},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTokenGroupsFixture(t)
+			f.use(300, nil, "eng")
+			done := false
+			require.NoError(t, f.svc.DB.Callback().Update().Before("gorm:begin_transaction").Register("test:meanwhile", func(tx *gorm.DB) {
+				if done || tx.Statement.Table != (models.UserTokenGroups{}).TableName() {
+					return
+				}
+				done = true
+				// Written directly: within one replica a lock keeps the two apart.
+				rec := *f.record()
+				rec.IssuedAt, rec.Groups = f.now-tc.age, []uint{f.teams["ops"]}
+				ok, err := models.RecordUserTokenGroups(f.svc.DB, rec)
+				assert.NoError(t, err)
+				assert.True(t, ok)
+				assert.NoError(t, f.svc.DB.Exec("UPDATE user_groups SET group_id = ? WHERE user_id = ? AND group_id = ?", f.teams["ops"], f.user.ID, f.teams["eng"]).Error)
+			}))
+			res := resolve(t, f.svc, services.TokenUserRequest{IssuerID: f.issuer.ID, Subject: "00u-ivy", Groups: []string{"eng"}, IssuedAt: f.now - 100})
+			assert.True(t, done)
+			assert.Equal(t, services.TokenUserResolved, res.Status)
+			assert.Equal(t, []string{tc.want}, f.stored())
+			assert.ElementsMatch(t, []string{models.DefaultGroupName, tc.want}, groupNames(res.User))
+			assert.Equal(t, f.now-tc.at, f.record().IssuedAt)
+		})
+	}
+}
+
 // A token that would change the groups must say when it was issued.
 func TestTokenUserGroups_IssuedAt(t *testing.T) {
 	noIAT := func(r *services.TokenUserRequest) { r.IssuedAt = 0 }

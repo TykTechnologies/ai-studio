@@ -39,16 +39,22 @@ func testRecordUserTokenGroups(t *testing.T, db *gorm.DB) {
 
 	assert.True(t, record(2, 100, 5, 6))
 	g := held()
-	require.NoError(t, AdvanceUserTokenGroups(db, g, 200))
+	advance := func(g *UserTokenGroups, at int64) bool {
+		t.Helper()
+		ok, err := AdvanceUserTokenGroups(db, g, at)
+		require.NoError(t, err)
+		return ok
+	}
+	assert.True(t, advance(g, 200))
 	assert.Equal(t, int64(200), held().IssuedAt)
 	assert.True(t, held().Same(2, []uint{5, 6}))
-	require.NoError(t, AdvanceUserTokenGroups(db, g, 300))
+	assert.False(t, advance(g, 300))
 	assert.Equal(t, int64(200), held().IssuedAt, "the record has moved since")
-	require.NoError(t, AdvanceUserTokenGroups(db, held(), 150))
+	assert.False(t, advance(held(), 150))
 	assert.Equal(t, int64(200), held().IssuedAt, "never back")
 	g = held()
 	assert.True(t, record(2, 200, 5))
-	require.NoError(t, AdvanceUserTokenGroups(db, g, 300))
+	assert.False(t, advance(g, 300))
 	assert.Equal(t, int64(200), held().IssuedAt, "the user has other groups since")
 
 	now := time.Now().Unix()
