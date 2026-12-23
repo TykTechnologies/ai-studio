@@ -79,6 +79,7 @@ func TestStreamCompletion_EveryExitCompletesOnce(t *testing.T) {
 				primary.Failover = models.LLMFailover{}
 				primary.Filters = tc.filters
 			})
+			h.breaksOff = tc.name == "broken stream"
 			hook := &streamCompleteHook{done: make(chan *StreamCompleteRequest, 4)}
 			h.proxy.AddResponseHook(hook)
 			if tc.down {
@@ -141,6 +142,7 @@ func TestBedrockNativeStream_EveryExitCompletesOnce(t *testing.T) {
 				primary.Metadata = models.JSONMap{"aws_access_key_id": "AKIDTEST", "aws_secret_access_key": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "aws_region": "us-east-1"}
 				primary.Filters = tc.filters
 			})
+			h.breaksOff = tc.name == "broken stream"
 			hook := &streamCompleteHook{done: make(chan *StreamCompleteRequest, 4)}
 			h.proxy.AddResponseHook(hook)
 			if tc.down {

@@ -215,6 +215,8 @@ type failoverHarness struct {
 	fallbackVendor    *fakeVendor
 	proxy             *Proxy
 	recorder          analytics.AnalyticsHandler
+	// breaksOff: the vendor breaks off its streams, and so does the gateway.
+	breaksOff bool
 
 	// timings: each request's stream timing (stream_landmarks.go), by the
 	// path it arrived on.
@@ -329,7 +331,11 @@ func (h *failoverHarness) post(path, body string, headers ...string) (*http.Resp
 	require.NoError(h.t, err)
 	defer resp.Body.Close()
 	respBody, err := io.ReadAll(resp.Body)
-	require.NoError(h.t, err)
+	if h.breaksOff {
+		require.ErrorIs(h.t, err, io.ErrUnexpectedEOF)
+	} else {
+		require.NoError(h.t, err)
+	}
 	return resp, respBody
 }
 

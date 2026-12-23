@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -356,6 +357,9 @@ func (p *Proxy) bedrockPumpStream(
 		}
 		p.failStreamBlocked(w, flusher, framesSent, msg)
 		return nil
+	}
+	if streamErr == nil && relay.streamBroke() {
+		streamErr = io.ErrUnexpectedEOF
 	}
 	if streamErr != nil {
 		// The stream broke: end it with an OpenAI error object and [DONE],
