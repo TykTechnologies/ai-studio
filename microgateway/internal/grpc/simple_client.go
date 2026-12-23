@@ -125,6 +125,9 @@ type SimpleEdgeClient struct {
 	// ended and cleaned up after itself (guarded by streamMu). A failback
 	// waits for it before it opens the stream on the first endpoint.
 	streamDone   chan struct{}
+	// heartbeatDone is closed when the heartbeat worker of the current stream
+	// has returned (guarded by streamMu). Only Stop waits for it.
+	heartbeatDone chan struct{}
 	streamCtx    context.Context
 	streamCancel context.CancelFunc
 
@@ -920,8 +923,9 @@ func (c *SimpleEdgeClient) establishStream() error {
 		h.StreamStarted()
 	}
 	done := make(chan struct{})
+	heartbeatDone := make(chan struct{})
 	c.streamMu.Lock()
-	c.streamDone = done
+	c.streamDone, c.heartbeatDone = done, heartbeatDone
 	c.streamMu.Unlock()
 
 	// Setup event bridge for this connection
@@ -948,6 +952,7 @@ func (c *SimpleEdgeClient) establishStream() error {
 	if err := c.send(regMsg); err != nil {
 		cancel()
 		close(done) // no receive loop will run for this stream
+		close(heartbeatDone)
 		return fmt.Errorf("failed to send stream registration: %w", err)
 	}
 
@@ -972,7 +977,10 @@ func (c *SimpleEdgeClient) establishStream() error {
 	// Start heartbeat worker for this stream. It gets the stream's context
 	// rather than reading c.streamCtx, which the next reconnect replaces:
 	// the old worker would then wait on the new stream and never stop.
-	go c.heartbeatWorker(ctx)
+	go func() {
+		defer close(heartbeatDone)
+		c.heartbeatWorker(ctx)
+	}()
 
 	log.Debug().Msg("Bidirectional stream established successfully")
 	return nil
@@ -1416,13 +1424,13 @@ func (c *SimpleEdgeClient) Stop() error {
 
 	// Let the receive loop of the stream end and clean up (it stops the
 	// event bridge and closes its stream adapter), then let the bridge's
-	// loops end, so nothing of this client runs once Stop returns. Only
-	// Stop waits (process shutdown, or the control plane asking the edge
-	// to stop): a reconnect or a move to another control endpoint does not,
-	// and at most stopWaitTimeout in all.
+	// loops and the heartbeat worker end, so nothing of this client runs
+	// once Stop returns. Only Stop waits (process shutdown, or the control
+	// plane asking the edge to stop): a reconnect or a move to another
+	// control endpoint does not, and at most stopWaitTimeout in all.
 	deadline := time.Now().Add(stopWaitTimeout)
 	c.streamMu.RLock()
-	done := c.streamDone
+	done, heartbeatDone := c.streamDone, c.heartbeatDone
 	c.streamMu.RUnlock()
 	if done != nil {
 		timer := time.NewTimer(stopWaitTimeout)
@@ -1435,6 +1443,13 @@ func (c *SimpleEdgeClient) Stop() error {
 		}
 		if b := c.eventBridge; b != nil && !b.Wait(time.Until(deadline)) {
 			log.Warn().Msg("Stopping the edge client: the event bridge did not stop in time")
+		}
+	}
+	if heartbeatDone != nil {
+		select {
+		case <-heartbeatDone:
+		case <-time.After(time.Until(deadline)):
+			log.Warn().Msg("Stopping the edge client: the heartbeat worker did not stop in time")
 		}
 	}
 	return err

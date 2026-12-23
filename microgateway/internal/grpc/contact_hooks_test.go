@@ -236,3 +236,29 @@ func TestEdgeClientStop_HungReceiveLoopIsBounded(t *testing.T) {
 	assert.GreaterOrEqual(t, took, stopWaitTimeout)
 	assert.Less(t, took, stopWaitTimeout+time.Second)
 }
+
+// Nothing of the client runs, or logs, once Stop has returned: the heartbeat
+// worker, here at work when Stop is called, has ended too.
+func TestEdgeClientStop_WaitsForTheHeartbeatWorker(t *testing.T) {
+	cp := &ackingControl{}
+	cp.name = "a"
+	cp.snapshot.Store(lkgSnapshot("live"))
+	addr, _ := cp.serveAcking(t)
+	client := lkgClient(t, lkgEdgeDB(t, filepath.Join(t.TempDir(), "edge.db")), nil, addr)
+	require.NoError(t, client.Start())
+
+	inHeartbeat := make(chan struct{})
+	var once sync.Once
+	var finished atomic.Bool
+	client.SetAppliedConfigSource(func() (string, string, bool) {
+		once.Do(func() {
+			close(inHeartbeat)
+			time.Sleep(300 * time.Millisecond)
+			finished.Store(true)
+		})
+		return "", "", false
+	})
+	<-inHeartbeat
+	require.NoError(t, client.Stop())
+	assert.True(t, finished.Load(), "Stop returned while the heartbeat worker was still running")
+}
