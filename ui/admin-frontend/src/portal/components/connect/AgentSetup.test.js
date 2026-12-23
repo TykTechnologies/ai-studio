@@ -1,0 +1,131 @@
+import React from "react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import "@testing-library/jest-dom";
+import { ThemeProvider } from "@mui/material/styles";
+import testTheme from "../../../admin/utils/testTheme";
+import AgentSetup from "./AgentSetup";
+
+jest.mock("../../../admin/utils/pubClient", () => ({ __esModule: true, default: {} }));
+
+const claude = (over = {}) => ({
+  agent_type: "claude_code",
+  name: "Claude Code",
+  providers: [{ id: 1, name: "Claude", base_url: "https://gw.example/llm/call/claude" }],
+  provider_id: 1,
+  policy: null,
+  files: [{ path: "~/.claude/settings.json", content: '{"env":{}}' }],
+  sign_in_command: "tyk-ai login --agent claude-code",
+  notice: "This setup is not enforced. Mind claude -p.",
+  warnings: [
+    { code: "requires", field: "credential.mode", message: "Sign-in needs a Microgateway address." },
+    { code: "unsupported", field: "headers.hints", message: "No such setting." },
+  ],
+  ...over,
+});
+const codex = (over = {}) => ({
+  agent_type: "codex",
+  name: "Codex",
+  unavailable: "This project has no OpenAI provider.",
+  providers: [],
+  policy: null,
+  files: [],
+  notice: "Not enforced.",
+  warnings: [],
+  ...over,
+});
+
+const renderSetup = (load) =>
+  render(
+    <ThemeProvider theme={testTheme}>
+      <AgentSetup load={load} keyName="your project key" />
+    </ThemeProvider>
+  );
+
+describe("AgentSetup", () => {
+  it("shows the settings, the sign-in command and what is not enforced", async () => {
+    renderSetup(jest.fn().mockResolvedValue([claude(), codex()]));
+    expect(await screen.findByTestId("agent-setup-file")).toHaveTextContent('{"env":{}}');
+    expect(screen.getByText("~/.claude/settings.json")).toBeInTheDocument();
+    expect(screen.getByTestId("agent-setup-sign-in")).toHaveTextContent("tyk-ai login --agent claude-code");
+    expect(screen.getByTestId("agent-setup-notice")).toHaveTextContent("claude -p");
+    expect(screen.getByText("Sign-in needs a Microgateway address.")).toBeInTheDocument();
+    expect(screen.getByText("About these settings (1)")).toBeInTheDocument();
+    expect(screen.queryByText(/password manager/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Model provider")).not.toBeInTheDocument();
+  });
+
+  it("says why an agent cannot be set up", async () => {
+    renderSetup(jest.fn().mockResolvedValue([claude(), codex()]));
+    fireEvent.click(await screen.findByRole("tab", { name: "Codex" }));
+    expect(screen.getByText("This project has no OpenAI provider.")).toBeInTheDocument();
+    expect(screen.queryByTestId("agent-setup-file")).not.toBeInTheDocument();
+  });
+
+  it("asks for the provider when several fit, and loads its settings", async () => {
+    const providers = [
+      { id: 1, name: "Claude", base_url: "a" },
+      { id: 2, name: "Bedrock", base_url: "b" },
+    ];
+    const load = jest.fn((id) =>
+      Promise.resolve([
+        id ? claude({ providers, provider_id: id }) : claude({ providers, provider_id: undefined, files: [], warnings: [] }),
+        codex(),
+      ])
+    );
+    renderSetup(load);
+    fireEvent.mouseDown(await screen.findByLabelText("Model provider"));
+    fireEvent.click(within(screen.getByRole("listbox")).getByText("Bedrock"));
+    await waitFor(() => expect(load).toHaveBeenLastCalledWith(2));
+    expect(await screen.findByTestId("agent-setup-file")).toBeInTheDocument();
+  });
+
+  it("keeps the choice after an error, and other agents as they are", async () => {
+    const providers = [
+      { id: 1, name: "Claude", base_url: "a" },
+      { id: 2, name: "Bedrock", base_url: "b" },
+    ];
+    const load = jest
+      .fn()
+      .mockResolvedValueOnce([claude({ providers, provider_id: undefined, files: [], warnings: [] }), codex()])
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce([claude({ providers, provider_id: 2 }), codex({ unavailable: "Changed." })]);
+    renderSetup(load);
+    const pick = async (name) => {
+      fireEvent.mouseDown(await screen.findByLabelText("Model provider"));
+      fireEvent.click(within(screen.getByRole("listbox")).getByText(name));
+    };
+    await pick("Bedrock");
+    expect(await screen.findByText("Could not load the setup")).toBeInTheDocument();
+    await pick("Bedrock");
+    expect(await screen.findByTestId("agent-setup-file")).toBeInTheDocument();
+    expect(screen.queryByText("Could not load the setup")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Codex" }));
+    expect(screen.getByText("This project has no OpenAI provider.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Claude Code" }));
+    expect(screen.getByTestId("agent-setup-file")).toBeInTheDocument();
+    expect(load).toHaveBeenCalledTimes(3);
+  });
+
+  it("shows the policy, what is locked, and the key to set", async () => {
+    renderSetup(
+      jest.fn().mockResolvedValue([
+        claude({
+          policy: { pack_id: "eng", pack_version: "3", locked: ["credential", "models"] },
+          sign_in_command: undefined,
+          key_env: "ANTHROPIC_AUTH_TOKEN",
+        }),
+      ])
+    );
+    expect(await screen.findByTestId("agent-setup-policy")).toHaveTextContent(
+      "policy eng, version 3. Do not change: sign-in, models."
+    );
+    expect(screen.getByText("ANTHROPIC_AUTH_TOKEN")).toBeInTheDocument();
+    expect(screen.getByText(/set to your project key.*never in a repository/)).toBeInTheDocument();
+    expect(screen.queryByTestId("agent-setup-sign-in")).not.toBeInTheDocument();
+  });
+
+  it("shows why the setup could not be loaded", async () => {
+    renderSetup(jest.fn().mockRejectedValue({ response: { data: { errors: [{ detail: "Not for you" }] } } }));
+    expect(await screen.findByText("Not for you")).toBeInTheDocument();
+  });
+});
