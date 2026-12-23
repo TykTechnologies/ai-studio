@@ -1,0 +1,60 @@
+import React from "react";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import "@testing-library/jest-dom";
+import AgentCaption from "./AgentCaption";
+import ProxyLogAgentFilters, { useProxyLogAgentFilters } from "./ProxyLogAgentFilters";
+
+const Harness = ({ seen }) => {
+  const { filters, setFilters, params } = useProxyLogAgentFilters();
+  seen.add(params);
+  return (
+    <>
+      <ProxyLogAgentFilters filters={filters} onChange={setFilters} />
+      <div data-testid="params">{JSON.stringify(params)}</div>
+    </>
+  );
+};
+
+const params = () => JSON.parse(screen.getByTestId("params").textContent);
+
+describe("ProxyLogAgentFilters", () => {
+  it("turns the inputs into request params, once per change", async () => {
+    const seen = new Set();
+    const { rerender } = render(<Harness seen={seen} />);
+    expect(params()).toEqual({});
+    await userEvent.type(screen.getByLabelText("Agent type"), "acme_bot");
+    await userEvent.type(screen.getByLabelText("Session ID"), " s 1 ");
+    await userEvent.click(screen.getByLabelText("Agent type source"));
+    await userEvent.click(await screen.findByRole("option", { name: "Declared by the client" }));
+    await waitFor(() => expect(params()).toEqual({ agent_type_id: "acme_bot", agent_type_source: "declared", session_id: "s 1" }));
+    const count = seen.size;
+    rerender(<Harness seen={seen} />);
+    expect(seen.size).toBe(count);
+  });
+
+  it("does not send an agent type the API would refuse", async () => {
+    render(<Harness seen={new Set()} />);
+    await userEvent.type(screen.getByLabelText("Session ID"), "x");
+    await userEvent.type(screen.getByLabelText("Agent type"), "claude code");
+    expect(screen.getByText("An agent type ID, such as claude_code")).toBeInTheDocument();
+    await waitFor(() => expect(params()).toEqual({ session_id: "x" }));
+  });
+});
+
+describe("AgentCaption", () => {
+  it("shows the agent and session of a log row", () => {
+    render(
+      <AgentCaption
+        attributes={{ identity: { agent_type_id: "codex", agent_type_version: "1.2.3", agent_type_source: "declared", session_id: "s1" } }}
+      />,
+    );
+    expect(screen.getByText("Agent: codex 1.2.3 (declared by the client)")).toBeInTheDocument();
+    expect(screen.getByText("Session: s1")).toBeInTheDocument();
+  });
+
+  it("is empty for a row without them", () => {
+    const { container } = render(<AgentCaption attributes={{}} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+});
