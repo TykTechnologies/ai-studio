@@ -1808,6 +1808,12 @@ definitions:
         items:
           $ref: '#/definitions/api.AppWithTools'
         type: array
+      client_host:
+        description: |-
+          ClientHost is set for a client identified by a metadata document
+          URL: the host serving it, which is what vouches for the client (its
+          name is whatever the document says).
+        type: string
       client_name:
         type: string
       default_project_id:
@@ -3962,6 +3968,11 @@ definitions:
     properties:
       authorization_endpoint:
         type: string
+      client_id_metadata_document_supported:
+        description: |-
+          ClientIDMetadataDocumentSupported says an https client_id names a
+          Client ID Metadata Document (MCP authorization 2026-07-28).
+        type: boolean
       code_challenge_methods_supported:
         items:
           type: string
@@ -4002,6 +4013,10 @@ definitions:
         items:
           type: string
         type: array
+      revocation_endpoint_auth_signing_alg_values_supported:
+        items:
+          type: string
+        type: array
       scopes_supported:
         items:
           type: string
@@ -4013,6 +4028,13 @@ definitions:
       token_endpoint:
         type: string
       token_endpoint_auth_methods_supported:
+        items:
+          type: string
+        type: array
+      token_endpoint_auth_signing_alg_values_supported:
+        description: |-
+          The JWS algorithms a private_key_jwt client assertion may use at the
+          token and revocation endpoints (RFC 8414); set with private_key_jwt.
         items:
           type: string
         type: array

@@ -1850,6 +1850,16 @@ TABLE notifications
   column read boolean(bool) nullable=YES
   column sent_at timestamp with time zone(timestamptz) nullable=YES
   column link text(text) nullable=YES
+TABLE o_auth_client_assertion_jtis
+  constraint o_auth_client_assertion_jtis_pkey PRIMARY KEY (id)
+  index CREATE INDEX idx_o_auth_client_assertion_jtis_expires_at ON o_auth_client_assertion_jtis USING btree (expires_at)
+  index CREATE UNIQUE INDEX idx_oauth_assertion_jti ON o_auth_client_assertion_jtis USING btree (client_id, jti)
+  index CREATE UNIQUE INDEX o_auth_client_assertion_jtis_pkey ON o_auth_client_assertion_jtis USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('o_auth_client_assertion_jtis_id_seq'::regclass)
+  column client_id character varying(varchar) nullable=NO len=255
+  column jti character varying(varchar) nullable=NO len=255
+  column expires_at timestamp with time zone(timestamptz) nullable=NO
+  column created_at timestamp with time zone(timestamptz) nullable=YES
 TABLE o_auth_clients
   constraint fk_o_auth_clients_user FOREIGN KEY (user_id) REFERENCES users(id)
   constraint o_auth_clients_pkey PRIMARY KEY (id)
@@ -1874,6 +1884,8 @@ TABLE o_auth_clients
   column agent_type character varying(varchar) nullable=NO len=64 default=''::character varying
   column token_ttl_seconds bigint(int8) nullable=NO precision=64 scale=0 default=0
   column default_project_id bigint(int8) nullable=YES precision=64 scale=0
+  column jwks text(text) nullable=NO default=''::text
+  column jwks_uri character varying(varchar) nullable=NO len=2048 default=''::character varying
 TABLE object_metadata
   constraint object_metadata_pkey PRIMARY KEY (id)
   index CREATE INDEX idx_object_metadata_deleted_at ON object_metadata USING btree (deleted_at)

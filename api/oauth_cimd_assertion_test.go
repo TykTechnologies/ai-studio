@@ -75,8 +75,8 @@ func assertionForm(clientID, assertion string) url.Values {
 }
 
 // A private_key_jwt client has no secret, but never takes the public
-// client path: no credentials, empty Basic credentials (what schema < 82
-// code let through, hence MinReader 82) or a secret are all refused before
+// client path: no credentials, empty Basic credentials (what schema < 89
+// code let through, hence MinReader 89) or a secret are all refused before
 // the grant is looked at.
 func TestOAuthToken_PrivateKeyJWTClientNeedsAnAssertion(t *testing.T) {
 	f := newTokenFixture(t)
