@@ -301,16 +301,62 @@ func TestPermissions(t *testing.T) {
 	}
 }
 
+var noMods = map[string]any{"cc-plugin-sec-default@builtin": map[string]any{"options": map[string]any{"allowManagedModsOnly": true}}}
+
+// Locked MCP servers or permissions block the user's mods. Without a lock
+// they stay, with a warning where the user cannot lift the policy's rules.
+func TestMods(t *testing.T) {
+	const blocked, open = "block every Claude Code mod", "can still install Claude Code mods"
+	for sections, message := range map[string]string{
+		`"mcp":{"enforcement":"lock","allow":[]}`:                                                          blocked,
+		`"mcp":{"enforcement":"lock","deny":[{"name":"a"}]}`:                                               blocked,
+		`"mcp":{"enforcement":"lock","required":[{"name":"a","url":"https://a/mcp"}]}`:                     blocked,
+		`"permissions":{"enforcement":"lock","allow":["shell:ls"]}`:                                        blocked,
+		`"mcp":{"deny":[{"name":"a"}]},"permissions":{"enforcement":"lock"}`:                               blocked,
+		`"sandbox":{"enforcement":"lock","mode":"workspace_write"}`:                                        blocked,
+		`"sandbox":{"enforcement":"lock","mode":"read_only"},"hooks":{"enforcement":"lock","commands":[]}`: blocked,
+		`"sandbox":{"mode":"workspace_write"}`:                                                             open,
+		`"sandbox":{"mode":"workspace_write"},"hooks":{"enforcement":"lock","commands":[]}`:                "",
+		`"sandbox":{"enforcement":"lock","mode":"off"}`:                                                    "", // no sandbox
+		`"mcp":{"deny":[{"name":"a"}]}`:                                                                    open,
+		`"permissions":{"ask":["shell:a"]}`:                                                                open,
+		`"permissions":{"deny":["shell:a"]},"hooks":{"commands":[{"event":"stop","command":"x"}]}`:         open,
+		`"permissions":{"deny":["shell:a"]},"hooks":{"enforcement":"lock","commands":[]}`:                  "", // blocks them too
+		`"mcp":{"allow":[{"url":"https://a/*"}],"deny":[]},"permissions":{"allow":["shell:ls"]}`:           "",
+		`"mcp":{"enforcement":"lock"},"models":{"enforcement":"lock","allow":["m"]}`:                       "",
+	} {
+		for _, d := range []emit.Delivery{emit.Machine, emit.Served, emit.User} {
+			r := mustCompile(t, d, sections)
+			want := message
+			if d == emit.User {
+				want = "" // the client ignores the setting there
+			}
+			for _, m := range []string{blocked, open} {
+				assert.Equal(t, m == want, strings.Contains(r.messages, m), "%s %s: %s", d, sections, m)
+			}
+			main := map[emit.Delivery]string{emit.Machine: ManagedFile, emit.Served: ServedFile, emit.User: UserFile}[d]
+			for name, f := range r.files {
+				if want == blocked && (name == main || d == emit.Machine) {
+					assert.Equal(t, noMods, f["pluginConfigs"], "%s %s %s", d, sections, name)
+				} else {
+					assert.NotContains(t, f, "pluginConfigs", "%s %s %s", d, sections, name)
+				}
+			}
+		}
+	}
+}
+
 // A locked section that sets nothing still locks what it can, and is in a
 // warning where that is nothing.
 func TestEmptyLockedSections(t *testing.T) {
 	const sections = `"permissions":{"enforcement":"lock"},"mcp":{"enforcement":"lock"},"models":{"enforcement":"lock"},"headers":{"enforcement":"lock"}`
 	r := mustCompile(t, emit.Machine, sections)
 	nothing := []emit.WarningCode{emit.WarnNotWritten}
-	assert.Equal(t, map[emit.Field][]emit.WarningCode{"mcp": nothing, "models": nothing, "headers": nothing}, r.warnings)
+	assert.Equal(t, map[emit.Field][]emit.WarningCode{"": {emit.WarnRequires}, "mcp": nothing, "models": nothing, "headers": nothing}, r.warnings)
 	assert.Equal(t, map[string]any{
 		"allowManagedPermissionRulesOnly": true,
 		"permissions":                     map[string]any{"disableBypassPermissionsMode": "disable"},
+		"pluginConfigs":                   noMods,
 	}, r.files[ManagedFile])
 	cannot := []emit.WarningCode{emit.WarnUnsupported}
 	assert.Equal(t, map[emit.Field][]emit.WarningCode{"permissions": cannot, "mcp": cannot, "models": cannot, "headers": cannot},
@@ -564,7 +610,7 @@ func TestRequiredAndDenied(t *testing.T) {
 
 func TestDeniedNames(t *testing.T) {
 	r := mustCompile(t, emit.Machine, `"mcp":{"enforcement":"lock","deny":[{"name":"claude.ai"},{"name":"a"},{"url":"https://a/*"},{"command":["x","y"]}]}`)
-	assert.Empty(t, r.warnings)
+	assert.Empty(t, r.warnings["mcp.deny"])
 	assert.Equal(t, []any{
 		map[string]any{"serverName": "claude.ai"}, map[string]any{"serverName": "a"},
 		map[string]any{"serverUrl": "https://a/*"}, map[string]any{"serverCommand": []any{"x", "y"}},
@@ -587,7 +633,7 @@ func TestLockedSandbox(t *testing.T) {
 		"filesystem": map[string]any{"disabled": false},
 		"network":    map[string]any{"allowAllUnixSockets": false, "allowLocalBinding": false},
 	}, r.files[ManagedFile]["sandbox"])
-	assert.Equal(t, map[emit.Field][]emit.WarningCode{"sandbox.mode": {emit.WarnNotLockable, emit.WarnRequires}}, r.warnings)
+	assert.Equal(t, map[emit.Field][]emit.WarningCode{"": {emit.WarnRequires}, "sandbox.mode": {emit.WarnNotLockable, emit.WarnRequires}}, r.warnings)
 
 	r = mustCompile(t, emit.Machine, `"sandbox":{"enforcement":"lock","mode":"off"}`)
 	assert.Empty(t, r.files[ManagedFile])
@@ -614,7 +660,7 @@ func TestLockedSandbox(t *testing.T) {
 func TestDefaultsTheUserCannotChange(t *testing.T) {
 	const sections = `"hooks":{"commands":[{"event":"stop","command":"x"}]},"permissions":{"allow":["shell:ls"],"ask":["shell:a"],"deny":["shell:b"]}`
 	always := []emit.WarningCode{emit.WarnAlwaysLocked}
-	assert.Equal(t, map[emit.Field][]emit.WarningCode{"hooks.commands": always, "permissions.ask": always, "permissions.deny": always},
+	assert.Equal(t, map[emit.Field][]emit.WarningCode{"": {emit.WarnRequires}, "hooks.commands": always, "permissions.ask": always, "permissions.deny": always},
 		mustCompile(t, emit.Machine, sections).warnings)
 	assert.Empty(t, mustCompile(t, emit.User, sections).warnings)
 }

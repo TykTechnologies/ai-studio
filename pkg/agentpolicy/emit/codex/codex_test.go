@@ -296,6 +296,39 @@ func TestMCP(t *testing.T) {
 	assert.Empty(t, r.warnings["mcp.allow"])
 }
 
+// A locked list of allowed MCP servers turns plugins off. An empty one
+// already blocks their servers.
+func TestPlugins(t *testing.T) {
+	const blocked, open = "blocks every Codex plugin", "can still install Codex plugins"
+	const hooks = `,"hooks":{"commands":[{"event":"stop","command":"a"}]}`
+	for sections, message := range map[string]string{
+		`"mcp":{"enforcement":"lock","allow":[{"name":"a"}]}`:             blocked,
+		`"mcp":{"enforcement":"lock","allow":[]}`:                         "",
+		`"mcp":{"enforcement":"lock","allow":[{"url":"https://a/*"}]}`:    "", // no entry is written
+		`"mcp":{"enforcement":"lock","deny":[{"name":"a"}]}`:              "", // Codex cannot deny one
+		`"mcp":{"allow":[{"name":"a"}]}`:                                  open,
+		`"mcp":{"allow":[]}`:                                              "",
+		`"permissions":{"enforcement":"lock","ask":["shell:git push *"]}`: "",
+	} {
+		for d, file := range map[emit.Delivery]string{emit.Machine: RequirementsFile, emit.Served: ServedRequirementsFile, emit.User: ConfigFile} {
+			r := mustCompile(t, d, sections+hooks)
+			want := message
+			if d == emit.User {
+				want = ""
+			}
+			for _, m := range []string{blocked, open} {
+				assert.Equal(t, m == want, strings.Contains(r.messages, m), "%s %s: %s", d, sections, m)
+			}
+			features, _ := r.files[file]["features"].(map[string]any)
+			if want == blocked {
+				assert.Equal(t, false, features["plugins"], "%s %s", d, sections)
+			} else {
+				assert.NotContains(t, features, "plugins", "%s %s", d, sections)
+			}
+		}
+	}
+}
+
 func TestPermissions(t *testing.T) {
 	r := mustCompile(t, emit.Machine, `"permissions":{
 		"allow":["shell:make *"],"ask":["shell:git push *","mcp:a/*"],
