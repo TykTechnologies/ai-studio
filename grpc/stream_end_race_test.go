@@ -152,10 +152,11 @@ func TestStopDuringARegistrationLeavesNothingBehind(t *testing.T) {
 		name, op  string
 		match     func(*gorm.DB) bool
 		elsewhere bool // the edge has reconnected to another replica since
+		want      string
 	}{
-		{"before the stream is known", "query", func(*gorm.DB) bool { return true }, false},
-		{"before the stream is known, edge elsewhere", "query", func(*gorm.DB) bool { return true }, true},
-		{"before the stream is claimed", "update", claim, false},
+		{"before the stream is known", "query", func(*gorm.DB) bool { return true }, false, models.EdgeStatusRegistered}, // it had no stream
+		{"before the stream is known, edge elsewhere", "query", func(*gorm.DB) bool { return true }, true, models.EdgeStatusConnected},
+		{"before the stream is claimed", "update", claim, false, models.EdgeStatusDisconnected},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := setupTestDB(t)
@@ -194,11 +195,10 @@ func TestStopDuringARegistrationLeavesNothingBehind(t *testing.T) {
 			row := streamEdgeRow(t, db, edgeID)
 			if tc.elsewhere {
 				require.Equal(t, "newer", row.StreamSessionID)
-				require.Equal(t, models.EdgeStatusConnected, row.Status)
 			} else {
-				require.NotEqual(t, models.EdgeStatusConnected, row.Status)
 				require.Empty(t, row.StreamSessionID)
 			}
+			require.Equal(t, tc.want, row.Status)
 			require.Empty(t, stream.sent(), "nothing is sent on a stream whose handler has returned")
 			_, local := server.LocalStreams()[edgeID]
 			require.False(t, local)

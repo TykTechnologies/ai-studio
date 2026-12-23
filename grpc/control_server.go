@@ -92,6 +92,9 @@ type EdgeInstanceConnection struct {
 	bridgeCtx     context.Context
 	bridgeCancel  context.CancelFunc
 
+	// reportClosed: the push coordinator hears once that the stream ended.
+	reportClosed sync.Once
+
 	// Mutex to protect concurrent access to EdgeInstanceConnection fields
 	mu sync.RWMutex
 
@@ -1208,9 +1211,11 @@ func (s *ControlServer) endEdgeStream(conn *EdgeInstanceConnection) {
 
 	// Pushes sent on this stream and not yet answered are retried on
 	// the edge's next stream, on whichever replica it reaches.
-	if p := s.pushDelivery(); p != nil {
-		p.StreamClosed(edgeID, conn.SessionID)
-	}
+	conn.reportClosed.Do(func() {
+		if p := s.pushDelivery(); p != nil {
+			p.StreamClosed(edgeID, conn.SessionID)
+		}
+	})
 
 	logger.Log.Debug().Str("edge_id", edgeID).Msg("Event bridge stopped for edge connection")
 }
