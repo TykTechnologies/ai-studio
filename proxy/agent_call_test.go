@@ -106,11 +106,13 @@ func TestAgentCall_AIRoute(t *testing.T) {
 		"X-Codex-Turn-Metadata", `{"turn_id":"`+callTurn+`","request_kind":"turn","workspaces":{"/secret":{}}}`)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	assert.EqualValues(t, 2, postAuth.Load())
-	require.Len(t, calls, 2)
+	require.Len(t, calls, 4, "the agent is resolved before and after post-auth")
 	want := &agentident.Call{Agent: agentident.Codex, SessionID: callSession, TurnID: callTurn, SubagentID: callTurn,
 		RequestClass: agentident.ClassSubagent, Autonomy: agentident.AutonomyAutonomous}
-	assert.Equal(t, want, <-calls, "outer hop")
-	assert.Equal(t, want, <-calls, "inner hop")
+	for _, hop := range []string{"outer hop", "inner hop"} {
+		assert.Nil(t, <-calls, hop+", before post-auth")
+		assert.Equal(t, want, <-calls, hop)
+	}
 }
 
 // Without the loopback's trust, a client cannot hand in a call.
