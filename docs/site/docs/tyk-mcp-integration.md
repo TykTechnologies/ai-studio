@@ -351,8 +351,19 @@ the App's own key for the connection, at `/app-<app id>-mcp/` on the gateway.
 - **MCP version:** Tyk's aggregators speak MCP 2026-07-28 only, and offer tools
   only. The tools of a remote server that does not support that version are
   missing.
-- **Limits:** Tyk does not apply the servers' own policies, quotas and per-key
-  limits to calls through the aggregator.
+- **Limits:** all servers in the aggregator share one rate limit and one
+  quota, the strictest of theirs. A server without a limit shares them too.
+  Calls through the aggregator count separately from direct calls, so an App
+  can use its allowance once directly and once through the aggregator.
+- **Allowed and blocked tools** of the servers' access policies apply in the
+  aggregator as well.
+- **Servers it cannot take:** a server is left out if its policies limit
+  single tools, methods or endpoints, if its access policy has rules an
+  aggregator cannot apply, or if its limit cannot be ranked against the
+  others, such as 100 calls a day and 1,000 a month.
+- **Changing limits or rules:** a change in AI Studio applies at once, and one
+  made on the Dashboard at the next sync. If it cannot be written, the key
+  loses the aggregator until it can.
 - **Adding a server:** choose **Save again** on the App page. A server the App
   gains does not join by itself.
 - **Removing a server:** a server the App's key no longer reaches leaves the
