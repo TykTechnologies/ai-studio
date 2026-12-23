@@ -31,7 +31,7 @@ import (
 // groupsValidator authenticates alice|<client>|<iat>|<group>,... for
 // issuer 7; "-" for the groups leaves the claim out, "left-out" says that the
 // identity provider did, and "act:<id>" that it is a delegated token without
-// one. An iat of 0 is none.
+// one. An iat of 0 is none. A fifth part is the exp.
 type groupsValidator struct{}
 
 func (groupsValidator) Update(tokenauth.Config) {}
@@ -41,6 +41,9 @@ func (groupsValidator) Validate(_ context.Context, credential string, _ []uint) 
 	claims := map[string]any{}
 	if iat, _ := strconv.ParseFloat(p[2], 64); iat != 0 {
 		claims["iat"] = iat
+	}
+	if len(p) > 4 {
+		claims["exp"], _ = strconv.ParseFloat(p[4], 64)
 	}
 	id := &authidentity.IdentityContext{Subject: &authidentity.Principal{ID: p[0], Verification: authidentity.VerificationVerified}, Client: &authidentity.Client{ID: p[1]}}
 	actor, delegated := strings.CutPrefix(p[3], "act:")
@@ -60,14 +63,22 @@ func (groupsValidator) Validate(_ context.Context, credential string, _ []uint) 
 	return &tokenauth.Result{IssuerID: 7, IssuerSlug: "idp", TenantID: "t", ClientID: p[1], Subject: p[0], Claims: claims, Identity: id}, nil
 }
 
-// fakeHub answers SyncTokenUser with answer, and records the tokens.
+// fakeHub answers SyncTokenUser with answer, and records the tokens. Reports
+// are apart: they get report's answer, or are taken.
 type fakeHub struct {
 	mu     sync.Mutex
 	tokens []string
+	report func(token string) (*pb.SyncTokenUserResponse, error)
 	answer func(token string) (*pb.SyncTokenUserResponse, error)
 }
 
 func (h *fakeHub) SyncTokenUser(_ context.Context, req *pb.SyncTokenUserRequest) (*pb.SyncTokenUserResponse, error) {
+	if req.Report {
+		if h.report != nil {
+			return h.report(req.Token)
+		}
+		return &pb.SyncTokenUserResponse{Status: pb.SyncTokenUserResponse_SYNCED}, nil
+	}
 	h.mu.Lock()
 	h.tokens = append(h.tokens, req.Token)
 	answer := h.answer

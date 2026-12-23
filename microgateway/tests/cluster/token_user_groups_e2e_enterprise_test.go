@@ -137,6 +137,26 @@ func TestE2E_TokenUserGroups(t *testing.T) {
 
 		require.NoError(t, serve(two, at(time.Minute, "eng")))
 		assert.Equal(t, []uint{llms["eng"]}, reach(two), "the added group is there with this very request")
+
+		// znqr.453: a token with a group that was given and removed again is
+		// first used once a newer one was served elsewhere, without a
+		// question. That one was reported, so the group does not come back.
+		record := func() int64 {
+			rec, err := models.FindUserTokenGroups(a.db, alice.ID)
+			if err != nil || rec == nil {
+				return 0
+			}
+			return rec.IssuedAt
+		}
+		require.Eventually(t, func() bool { return assert.ObjectsAreEqual([]uint{llms["eng"]}, reach(one)) }, 3*time.Second, 20*time.Millisecond)
+		require.NoError(t, serve(one, at(30*time.Second, "eng")))
+		require.Eventually(t, func() bool { return record() == start.Add(-30*time.Second).Unix() }, 5*time.Second, 20*time.Millisecond, "reported")
+		require.NoError(t, serve(two, at(45*time.Second, "eng", "ops")))
+		assert.Equal(t, []uint{llms["eng"]}, reach(two))
+		var teams []uint
+		require.NoError(t, a.db.Table("user_groups").Where("user_id = ?", alice.ID).Pluck("group_id", &teams).Error)
+		assert.NotContains(t, teams, groups["ops"])
+
 		current, narrower := at(0, "eng"), at(0, "none")
 		require.NoError(t, serve(two, current))
 

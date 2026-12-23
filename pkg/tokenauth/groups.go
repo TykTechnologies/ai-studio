@@ -22,12 +22,14 @@ type TokenGroups struct {
 	Keep bool
 	// IssuedAt is the token's iat in Unix seconds; 0 when it has none.
 	IssuedAt int64
+	// ExpiresAt is its exp, likewise.
+	ExpiresAt int64
 }
 
 // GroupsOf reads the groups of a validated token's user from claim (a dot
 // path), the issuer's groups claim.
 func GroupsOf(res *Result, claim string) TokenGroups {
-	g := TokenGroups{Values: ClaimTexts(res.Claims, claim), IssuedAt: issuedAt(res.Claims)}
+	g := TokenGroups{Values: ClaimTexts(res.Claims, claim), IssuedAt: unixSeconds(res.Claims, "iat"), ExpiresAt: unixSeconds(res.Claims, "exp")}
 	if claimAt(res.Claims, claim) == nil {
 		g.Keep = groupsLeftOut(res.Claims, claim) || (res.Identity != nil && res.Identity.Actor != nil)
 	}
@@ -53,11 +55,11 @@ func groupsLeftOut(claims map[string]any, claim string) bool {
 	return false
 }
 
-// issuedAt is the iat claim in Unix seconds, 0 when there is none or it is
+// unixSeconds is a time claim in Unix seconds, 0 when there is none or it is
 // not a positive number.
-func issuedAt(claims map[string]any) int64 {
+func unixSeconds(claims map[string]any, name string) int64 {
 	var f float64
-	switch v := claims["iat"].(type) {
+	switch v := claims[name].(type) {
 	case json.Number:
 		f, _ = v.Float64()
 	case float64:
