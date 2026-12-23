@@ -245,6 +245,7 @@ func (s *Service) TestDatasourceConnectivity(embedVendor, embedURL, embedAPIKey,
 		result.EmbedderError = err.Error()
 		return result, nil
 	}
+	defer switches.CloseClient(embedder)
 	result.EmbedderValid = true
 
 	// Step 2: Attempt a test embedding to verify actual connectivity (with timeout)
