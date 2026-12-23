@@ -91,8 +91,8 @@ func newAgentTypes(db *gorm.DB) *agentTypes {
 
 // run reads the rules and writes what was seen until ctx is done. Then it
 // writes once more, after the writer of the records has returned
-// (writerDone), or without it if that takes too long.
-func (a *agentTypes) run(ctx context.Context, writerDone <-chan struct{}) {
+// (recordsDone), or without it if that takes too long.
+func (a *agentTypes) run(ctx context.Context, recordsDone <-chan struct{}) {
 	flush := time.NewTicker(a.every)
 	defer flush.Stop()
 	next := func() time.Duration {
@@ -114,7 +114,7 @@ func (a *agentTypes) run(ctx context.Context, writerDone <-chan struct{}) {
 		}
 	}
 	select {
-	case <-writerDone:
+	case <-recordsDone:
 	case <-time.After(a.dbTime):
 	}
 	a.flush(context.WithoutCancel(ctx))
