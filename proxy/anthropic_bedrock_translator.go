@@ -13,6 +13,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/helpers"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	bedrockVendor "github.com/TykTechnologies/midsommar/v2/vendors/bedrock"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
@@ -206,6 +207,7 @@ func (p *Proxy) handleBedrockAnthropicMessages(w http.ResponseWriter, r *http.Re
 	w.WriteHeader(http.StatusOK)
 	w.Write(respBody)
 	p.captureOuterCallAs(r, requestFilterFormatAnthropic, a, 1, http.StatusOK, reqBody, respBody)
+	recordBridgedLedgerCall(r, contextledger.FormatAnthropic, relay, reqBody, respBody)
 }
 
 // handleBedrockAnthropicMessagesStream handles a streaming /v1/messages request, translating
@@ -222,6 +224,7 @@ func (p *Proxy) handleBedrockAnthropicMessagesStream(w http.ResponseWriter, r *h
 	timing.markStreaming()
 	defer timing.releaseLoopback()
 	r = r.WithContext(withStreamTiming(r.Context(), timing))
+	w, tee := teeForLedger(w, r)
 	w = newCallerMarkWriter(w, timing, "text/event-stream", requestFilterFormatAnthropic)
 	// The caller's metrics are this hop's to record; the inner hop records
 	// the provider's.
@@ -292,6 +295,7 @@ func (p *Proxy) handleBedrockAnthropicMessagesStream(w http.ResponseWriter, r *h
 	}
 
 	st.finish()
+	recordBridgedLedgerCall(r, contextledger.FormatAnthropic, relay, reqBody, tee.written())
 	if agenttrace.From(r.Context()) != nil {
 		p.captureOuterCallAs(r, requestFilterFormatAnthropic, a, 1, http.StatusOK, reqBody, st.answer())
 	}

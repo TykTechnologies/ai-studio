@@ -43,6 +43,9 @@ func TestCheckClientCertificates(t *testing.T) {
 	assert.ErrorIs(t, checkClientCertificates(on), errNoCertificateValidator)
 	tokenauth.Register(func() tokenauth.Validator { return withCertificates{} })
 	assert.NoError(t, checkClientCertificates(on))
+
+	tokenauth.Register(nil)
+	assert.ErrorIs(t, checkClientCertificates(&config.Config{Server: config.ServerConfig{SPIFFEX509Header: "Client-Cert"}}), errNoCertificateValidator)
 }
 
 // Off (the default), the listener asks for no certificate.

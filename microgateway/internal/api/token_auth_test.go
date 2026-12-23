@@ -206,6 +206,23 @@ func TestTokenAuthHook_ClientCertificate(t *testing.T) {
 		})
 	}
 
+	// One that cannot be read is refused where a failing one is.
+	for credential, want := range map[string]proxy.TokenAuthOutcome{"": proxy.TokenAuthRefused, testJWT: proxy.TokenAuthRefused, key: proxy.TokenAuthAppKeys} {
+		f := &fakeAuthenticator{endpoints: map[string]services.EndpointTokenAuthSetting{"llm": withKeys}, auth: &services.TokenAuthentication{AppID: token, Result: &tokenauth.Result{}}}
+		req := httptest.NewRequest(http.MethodPost, "/llm/rest/gpt/v1/chat/completions", nil)
+		if credential != "" {
+			req.Header.Set("Authorization", credential)
+		}
+		req = req.WithContext(services.WithUnreadableClientCertificate(req.Context(), errors.New("no certificate")))
+		res := newTokenAuthHook(f)(req, llm, credential)
+		assert.Equal(t, want, res.Outcome, credential)
+		if want == proxy.TokenAuthRefused {
+			assert.Equal(t, tokenauth.ReasonMalformedToken, res.Reason)
+		}
+		assert.Zero(t, f.certs)
+		assert.Empty(t, f.asked)
+	}
+
 	// A certificate that claims no SPIFFE ID counts as none.
 	f := &fakeAuthenticator{endpoints: map[string]services.EndpointTokenAuthSetting{"llm": withKeys}}
 	req := httptest.NewRequest(http.MethodPost, "/llm/rest/gpt/v1/chat/completions", nil)
