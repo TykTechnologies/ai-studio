@@ -6,17 +6,12 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 )
 
 func setupPluginKVTest(t *testing.T) (*PluginKVService, *gorm.DB, uint) {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	assert.NoError(t, err)
-
-	err = studiodb.Migrate(db)
-	assert.NoError(t, err)
+	db := studiodb.Open(t)
 
 	// Create a test plugin
 	plugin := &models.Plugin{
@@ -26,7 +21,7 @@ func setupPluginKVTest(t *testing.T) (*PluginKVService, *gorm.DB, uint) {
 		HookType:    "pre_request",
 		IsActive:    true,
 	}
-	err = db.Create(plugin).Error
+	err := db.Create(plugin).Error
 	assert.NoError(t, err)
 
 	kvService := NewPluginKVService(db)

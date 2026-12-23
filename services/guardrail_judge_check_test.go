@@ -7,15 +7,13 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
 	"github.com/TykTechnologies/midsommar/v2/models"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
 	"github.com/stretchr/testify/require"
 )
 
 func judgeTestService(t *testing.T) *Service {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
+	db := studiodb.OpenEmpty(t)
 	require.NoError(t, db.AutoMigrate(&models.LLM{}, &models.Filter{}))
 	return &Service{DB: db}
 }

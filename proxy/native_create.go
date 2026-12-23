@@ -101,7 +101,7 @@ func (c *nativeCall) acquireCreate(w http.ResponseWriter) (release func(), ok bo
 
 // checkBudget is the synchronous calls' budget pre-check, with their denial.
 func (c *nativeCall) checkBudget(w http.ResponseWriter) bool {
-	_, _, err := c.p.budgetService.CheckBudget(c.app, c.nr.llm)
+	err := c.p.checkBudget(c.r, c.app, c.nr.llm)
 	if err == nil {
 		return true
 	}
@@ -509,6 +509,8 @@ func (c *nativeCall) ledgerCreated(rt nativeapi.ResourceType, raw, wrapped []byt
 	if id := authidentity.From(c.r.Context()); id != nil {
 		row.OnBehalfOf = models.BoundTraceIdentity(id.OnBehalfOf())
 		row.ActingAgent = models.BoundTraceIdentity(id.ActingAgent())
+		identity := models.NewAnalyticsIdentity(&id.IdentityContext)
+		row.Identity = &identity
 	}
 	row.SetRequestedModels(c.createdRequestedModels())
 	if c.op.Admit != nil {

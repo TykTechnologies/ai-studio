@@ -194,6 +194,7 @@ func registerInstruments(m otelmetric.Meter) {
 	initNative(meter)
 	initTokenAuth(meter)
 	initAgentIdent(meter)
+	initLedger(meter)
 	initDatabaseHold(meter)
 	initAgentTracing(meter)
 	initAgentMetrics(meter)

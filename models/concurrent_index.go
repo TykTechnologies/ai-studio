@@ -52,6 +52,8 @@ var ConcurrentIndexes = []ConcurrentIndex{
 	// session id is the client's own and can repeat between callers, so
 	// alone it can return another caller's calls.
 	{Name: ChatRecordSessionIndex, On: "ON llm_chat_records (session_id, time_stamp) WHERE session_id <> ''"},
+	// Spend by agent type (IdentityBudget).
+	{Name: ChatRecordAgentTypeIndex, On: "ON llm_chat_records (agent_type_id, time_stamp) WHERE agent_type_id <> ''"},
 }
 
 // The ChatRecord indexes are on the identity columns of llm_chat_records
@@ -60,6 +62,7 @@ const (
 	ChatRecordAgentIndex        = "idx_llm_chat_records_agent_time"
 	ChatRecordIdentityUserIndex = "idx_llm_chat_records_identity_user_time"
 	ChatRecordSessionIndex      = "idx_llm_chat_records_session_time"
+	ChatRecordAgentTypeIndex    = "idx_llm_chat_records_agent_type_time"
 )
 
 // ComplianceEventActionIndex and ComplianceEventRequestIDIndex index the

@@ -414,25 +414,28 @@ func WriteCredentialCheckUnavailable(w http.ResponseWriter) {
 }
 
 // respondCredentialLookupError answers a GetCredentialBySecret error that is
-// not a plain rejection: a check that could not run (503), an inactive App
-// (403) or an identity refusal (*authidentity.Error: the key of a suspended
-// or revoked agent App, TAS-84 znqr.135). It reports false, having written
-// nothing, for a plain rejection, which each branch answers in its own words.
-func respondCredentialLookupError(w http.ResponseWriter, r *http.Request, err error) bool {
-	var ie *authidentity.Error
-	switch {
-	case errors.As(err, &ie):
-		log.Warn().Ctx(r.Context()).Str("code", ie.Code).Str("reason", ie.Detail).Msg("identity refusal")
-		respondIdentityError(w, r, ie)
-		return true
-	case errors.Is(err, services.ErrCredentialCheckUnavailable):
+// not a plain rejection: a project refusal (a personal key this gateway
+// cannot resolve: a Microgateway without full credential sync), a check that
+// could not run (503), an inactive App (403) or an identity refusal (the key
+// of a suspended or revoked agent App, TAS-84 znqr.135). It reports false,
+// having written nothing, for a plain rejection, which each branch answers in
+// its own words.
+func (cv *CredentialValidator) respondCredentialLookupError(w http.ResponseWriter, r *http.Request, err error) bool {
+	switch refusal := ClassifyRefusal(err); refusal.Kind {
+	case RefusalProject:
+		cv.refuseProject(w, r, refusal.Project)
+	case RefusalCheckUnavailable:
 		respondCredentialCheckUnavailable(w, err)
-		return true
-	case errors.Is(err, services.ErrAppInactive):
+	case RefusalAppInactive:
 		respondWithError(w, http.StatusForbidden, services.AppInactiveMessage, nil, true)
-		return true
+	case RefusalIdentity:
+		ie := refusal.Identity
+		log.Warn().Ctx(r.Context()).Str("code", ie.Code).Str("reason", ie.Detail).Msg("identity refusal")
+		cv.refuseIdentity(w, r, ie, nil)
+	default:
+		return false
 	}
-	return false
+	return true
 }
 
 // agentMatcher detects the coding agents, the custom ones included where the
@@ -623,7 +626,10 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 					return
 				}
 				if ie := agentAppRefusal(app); ie != nil {
-					respondIdentityError(w, r, ie)
+					if id, err := oauthIdentity(app, user.ID, oauthClient.ClientID, accessToken); err == nil {
+						r = r.WithContext(WithAuthIdentity(r.Context(), id))
+					}
+					cv.refuseIdentity(w, r, ie, app)
 					return
 				}
 
@@ -686,19 +692,13 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 				ctx = WithAuthIdentity(ctx, oauthID)
 				ctx = withSignInBinding(ctx, accessToken.SignInBinding)
 				r = r.WithContext(ctx)
-				if llmRoute {
-					// The binding's agent type and policy pack go into the
-					// identity before the policy point (PostAuth) runs;
-					// Middleware applies the same sources again, to the
-					// same result.
-					applyIdentitySources(r, cv.agentMatcher())
-				}
 
 				// Tool requests do not fire the post-auth hook, matching the app-secret
 				// branch below, which returns before reaching it. LLM requests do,
 				// as on that branch.
-				if llmRoute && cv.authHooks != nil && cv.authHooks.PostAuth != nil {
-					if blocked := runAuthHook(r, spanPostAuth, "post_auth", func() bool { return cv.authHooks.PostAuth(w, r, app.ID) }); blocked {
+				if llmRoute {
+					var blocked bool
+					if r, blocked = cv.postAuth(w, r, app.ID); blocked {
 						return
 					}
 				}
@@ -739,7 +739,8 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 				}
 				if err == nil {
 					if ie := agentAppRefusal(app); ie != nil {
-						respondIdentityError(w, r, ie)
+						r = r.WithContext(WithAuthIdentity(r.Context(), appKeyIdentity(app, cred)))
+						cv.refuseIdentity(w, r, ie, app)
 						return
 					}
 				}
@@ -778,7 +779,8 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 					if cv.authHooks != nil && cv.authHooks.PostAuth != nil {
 						log.Debug().Ctx(r.Context()).Uint("app_id", app.ID).
 							Msg("Bearer token auth: Calling post-auth hook")
-						if blocked := runAuthHook(r, spanPostAuth, "post_auth", func() bool { return cv.authHooks.PostAuth(w, r, app.ID) }); blocked {
+						var blocked bool
+						if r, blocked = cv.postAuth(w, r, app.ID); blocked {
 							log.Debug().Ctx(r.Context()).
 								Msg("Bearer token auth: Post-auth hook blocked the request")
 							return // Post-auth hook blocked the request
@@ -792,14 +794,9 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 			}
 
 			// The app secret could not be checked, or belongs to an inactive
-			// App: neither is "invalid token".
-			if err != nil && respondCredentialLookupError(w, r, err) {
-				return
-			}
-			// A personal key this gateway cannot resolve (a Microgateway
-			// without full credential sync): refused as such.
-			if pe, ok := projects.AsError(err); ok {
-				cv.refuseProject(w, r, pe)
+			// App, or is a personal key refused as such: none is "invalid
+			// token".
+			if err != nil && cv.respondCredentialLookupError(w, r, err) {
 				return
 			}
 
@@ -930,11 +927,11 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 				cv.respondPersonalKeyError(w, reqWithCtx, denial.project)
 				return
 			}
-			if denial.err != nil && respondCredentialLookupError(w, reqWithCtx, denial.err) {
+			if denial.err != nil && cv.respondCredentialLookupError(w, reqWithCtx, denial.err) {
 				return
 			}
 			if denial.identity != nil {
-				respondIdentityError(w, reqWithCtx, denial.identity)
+				cv.refuseIdentity(w, reqWithCtx, denial.identity, denial.app)
 				return
 			}
 			respondWithError(w, denial.status, denial.message, nil, denial.status == http.StatusUnauthorized) // wwwAuth on 401 only
@@ -950,7 +947,8 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 					appID := appWithID.GetID()
 					log.Debug().Ctx(r.Context()).Uint("app_id", appID).
 						Msg("Calling post-auth hook with authenticated app_id")
-					if blocked := runAuthHook(r, spanPostAuth, "post_auth", func() bool { return cv.authHooks.PostAuth(w, r, appID) }); blocked {
+					var blocked bool
+					if r, blocked = cv.postAuth(w, r, appID); blocked {
 						log.Debug().Ctx(r.Context()).Msg("Post-auth hook blocked the request")
 						return // Post-auth hook blocked the request
 					}
@@ -986,8 +984,10 @@ type apiKeyDenial struct {
 	// project, when set, is why a personal key could not be resolved: a
 	// project refusal, or a lookup that failed (respondPersonalKeyError).
 	project error
-	// identity, when set, is an identity refusal (respondIdentityError).
+	// identity, when set, is an identity refusal (refuseIdentity).
 	identity *authidentity.Error
+	// app is the App identity was refused for.
+	app *models.App
 }
 
 // agentAppRefusal refuses a request authenticated as an agent App that is
@@ -1003,7 +1003,7 @@ func agentAppRefusal(app *models.App) *authidentity.Error {
 	if app.AgentUsable() {
 		return nil
 	}
-	return authidentity.NewError(authidentity.ErrAgentSuspended, fmt.Sprintf("agent_suspended: app %d", app.ID))
+	return authidentity.NewError(authidentity.ErrAgentSuspended, fmt.Sprintf("agent_suspended: app %d", app.ID)).ForApp(app.ID)
 }
 
 // invalidBearerMessage is the answer for a bearer token this gateway does
@@ -1114,7 +1114,8 @@ func (cv *CredentialValidator) checkAPICredential(apiKey, dsSlug, llmSlug, route
 	if ie := agentAppRefusal(app); ie != nil {
 		log.Debug().Ctx(reqLogCtx(r)).Uint("app_id", app.ID).Str("agent_status", app.AgentStatus).
 			Msg("CheckAPICredential: agent is not active")
-		return &apiKeyDenial{status: ie.Status(), message: ie.Code, identity: ie}, r
+		return &apiKeyDenial{status: ie.Status(), message: ie.Code, identity: ie, app: app},
+			r.WithContext(WithAuthIdentity(r.Context(), appKeyIdentity(app, cred)))
 	}
 
 	log.Debug().Ctx(reqLogCtx(r)).

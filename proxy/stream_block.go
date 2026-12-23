@@ -301,8 +301,8 @@ func saysSomething(raw json.RawMessage) bool {
 
 // object is raw as an object, or nil.
 // Its keys are in lower case: elsewhere events are read into structs, which
-// take a member in any case. Of several spellings the first that says something
-// counts, the usual one before the others.
+// take a member in any case. Of several spellings one that says something
+// counts: the usual one if it does, else the first in byte order.
 func object(raw json.RawMessage) (m map[string]json.RawMessage) {
 	_ = json.Unmarshal(raw, &m)
 	for _, k := range slices.Sorted(maps.Keys(m)) {

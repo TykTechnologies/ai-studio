@@ -7,6 +7,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/config"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -298,6 +299,20 @@ func newStaleGraceService(t *testing.T, grace time.Duration) *HybridGatewayServi
 			TokenCacheStaleGrace: grace,
 		},
 		stopCleanup: make(chan bool),
+	}
+}
+
+// The hub's answer for a suspended agent's key names the App, for the agent
+// trace; an older hub's names none.
+func TestHybridGatewayService_ValidateAPIToken_SuspendedAgentNamesApp(t *testing.T) {
+	for _, appID := range []uint32{7, 0} {
+		h := newStaleGraceService(t, time.Hour)
+		h.SetEdgeClient(&fakeEdgeClient{resp: &pb.TokenValidationResponse{ErrorMessage: authidentity.ErrAgentSuspended, AppId: appID}})
+		_, err := h.ValidateAPIToken("tok-suspended")
+		var ie *authidentity.Error
+		require.ErrorAs(t, err, &ie)
+		assert.Equal(t, authidentity.ErrAgentSuspended, ie.Code)
+		assert.EqualValues(t, appID, ie.AppID)
 	}
 }
 

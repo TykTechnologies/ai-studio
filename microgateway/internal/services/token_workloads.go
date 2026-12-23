@@ -2,19 +2,24 @@ package services
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
+	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 )
 
 // Workload identity (identity contract R10, TAS-84 znqr.49). A JWT-SVID
 // that a configured SPIFFE trust domain vouched for (the validator checks
 // its signature against the trust domain's bundle, its times and its
 // audience) authenticates the Agent its SPIFFE ID is bound to
-// (models.AppBindingSPIFFE, in the snapshot's agent Apps): the request
+// (models.AppBindingSPIFFE, in the agent registry), while the control plane
+// lists that binding as live (TokenBindingStore.liveSPIFFEBinding): the
+// agent registry alone may be as old as the last push of the configuration,
+// from before the agent was deleted or its trust domain disabled. The request
 // runs as that agent App, its actor the SPIFFE ID, verified, at the
 // attested assurance level. An endpoint with token auth
 // on accepts every trust domain when it names no issuers; one that names
@@ -25,7 +30,8 @@ import (
 // the JWKS max staleness, an unbound SPIFFE ID) is the contract's
 // invalid_token (401); the reason goes to the log, the auth span and the
 // refusal metric only. A suspended or
-// revoked agent is agent_suspended.
+// revoked agent is agent_suspended. While the edge cannot read the lists it last
+// held, the answer is a retryable 503.
 
 // authenticateWorkload resolves a JWT-SVID's agent App.
 func (a *TokenAuthenticator) authenticateWorkload(res *tokenauth.Result) (*TokenAuthentication, error) {
@@ -35,12 +41,23 @@ func (a *TokenAuthenticator) authenticateWorkload(res *tokenauth.Result) (*Token
 		id.Actor == nil || id.Actor.ID != res.SPIFFEID || id.Actor.Verification != authidentity.VerificationVerified {
 		return nil, refuseWorkload(tokenauth.ReasonMalformedToken, "the validator returned no attested identity for the SPIFFE ID")
 	}
-	agent := InstalledAgents().Bound(agentregistry.Key{Kind: models.AppBindingSPIFFE, Value: res.SPIFFEID})
+	registry := InstalledAgents()
+	agent := registry.Bound(agentregistry.Key{Kind: models.AppBindingSPIFFE, Value: res.SPIFFEID})
+	if (agent == nil || agent.Usable()) && registry.Unchecked() {
+		return nil, fmt.Errorf("the agents this gateway last held cannot be read: %w", coresvc.ErrCredentialCheckUnavailable)
+	}
 	if agent == nil {
 		return nil, refuseWorkload(tokenauth.ReasonUnboundSPIFFEID, "no Agent is bound to the SPIFFE ID")
 	}
 	if !agent.Usable() {
-		return nil, agentSuspended(agent.AppID)
+		return nil, refusedToken(res, agent.AppID, agentSuspended(agent.AppID))
+	}
+	live, err := a.bindings.liveSPIFFEBinding(res.SPIFFEID, uint32(agent.AppID))
+	if err != nil {
+		return nil, err
+	}
+	if !live {
+		return nil, refuseWorkload(tokenauth.ReasonUnboundSPIFFEID, "the control plane does not list the SPIFFE ID as live for agent App "+strconv.FormatUint(uint64(agent.AppID), 10))
 	}
 	held, err := a.hasApp(uint32(agent.AppID))
 	if err != nil {

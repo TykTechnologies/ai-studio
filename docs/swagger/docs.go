@@ -686,7 +686,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "integer",
-                        "description": "App the span belongs to (ids are unique per App)",
+                        "description": "App the span belongs to (ids are unique per App); 0 for a call refused before it had one",
                         "name": "app_id",
                         "in": "query",
                         "required": true
@@ -808,7 +808,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "integer",
-                        "description": "App the trace belongs to (ids are unique per App)",
+                        "description": "App the trace belongs to (ids are unique per App); 0 for a call refused before it had one",
                         "name": "app_id",
                         "in": "query",
                         "required": true
@@ -18392,6 +18392,177 @@ const docTemplate = `{
                 }
             }
         },
+        "/identity-budgets": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Every budget of a signed-in user (across all Apps and projects) or an agent type, with its spend this period (Enterprise). Microgateways enforce them; Studio's embedded gateway does not, but its spend counts. Studio chat is neither counted nor refused. They count requests with a verified user or agent type: a personal key counts for its owner, an App key names no user. An agent's own budget is its App's. User budgets need users:read, agent type budgets agent-types:read; a caller with one of them gets those budgets only.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "identity-budgets"
+                ],
+                "summary": "List budgets per user and per agent type",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.IdentityBudgetsResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/identity-budgets/{scope}/{key}": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Creates or replaces the budget (Enterprise). Microgateways apply it, and lift a block it no longer justifies, with the next budget sync. A user's budget needs users:write, and a full administrator when the user is one; an agent type's needs agent-types:write.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "identity-budgets"
+                ],
+                "summary": "Set the budget of a user or agent type",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "user or agent_type",
+                        "name": "scope",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "User id or agent type id",
+                        "name": "key",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Budget",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.IdentityBudgetBody"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/services.IdentityBudgetView"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Microgateways stop applying it, and lift its block, with the next budget sync (Enterprise). A user's budget needs users:write, and a full administrator when the user is one; an agent type's needs agent-types:write.",
+                "tags": [
+                    "identity-budgets"
+                ],
+                "summary": "Remove the budget of a user or agent type",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "user or agent_type",
+                        "name": "scope",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "User id or agent type id",
+                        "name": "key",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/ingest/tyk-analytics": {
             "post": {
                 "description": "Machine-to-machine endpoint for Tyk Pump (the http pump, or the stdout pump through a log shipper). The body is a JSON array of Tyk AnalyticsRecord, optionally gzip-encoded (Content-Encoding: gzip). Only MCP records are kept. Authenticated with the connection's ingest token (Authorization: Bearer). A bad or revoked token gets 401 so the pump drops the batch. Enterprise Edition; 404 in Community Edition.",
@@ -26124,7 +26295,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "To an agent type Studio-wide, to a project, or to an agent type in a project, replacing the pack assigned there. The most specific assignment applies: agent type in the project, then the project, then the agent type Studio-wide. It follows the pack's current version.",
+                "description": "To an agent type Studio-wide, to a project, or to an agent type in a project, replacing the pack assigned there. The most specific assignment applies: agent type in the project, then the project, then the agent type Studio-wide. It follows the pack's current version. A policy that the agent type cannot use is refused (400).",
                 "consumes": [
                     "application/json"
                 ],
@@ -26301,7 +26472,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Checks a policy document as publishing it would, and returns its canonical form and checksum. Nothing is stored.",
+                "description": "Checks the policy document alone, and returns its canonical form and checksum. Whether the agent types that a pack is assigned to can use it is checked when it is published or assigned. Nothing is stored.",
                 "consumes": [
                     "application/json"
                 ],
@@ -26494,7 +26665,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Makes an existing version current again, wherever the pack is assigned.",
+                "description": "Makes an existing version current again, wherever the pack is assigned. A policy that an agent type there cannot use is refused (400).",
                 "consumes": [
                     "application/json"
                 ],
@@ -26531,6 +26702,12 @@ const docTemplate = `{
                             "additionalProperties": {
                                 "$ref": "#/definitions/api.PolicyPackVersionResponse"
                             }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
                         }
                     },
                     "402": {
@@ -26599,7 +26776,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Stores the policy as the next version and makes it current, which also applies it wherever the pack is assigned. A version never changes. Policies that lock settings need the Enterprise Edition (402).",
+                "description": "Stores the policy as the next version and makes it current, which also applies it wherever the pack is assigned. A policy that an agent type there cannot use is refused (400). A version never changes. Policies that lock settings need the Enterprise Edition (402).",
                 "consumes": [
                     "application/json"
                 ],
@@ -39728,6 +39905,77 @@ const docTemplate = `{
                     }
                 }
             }
+        },
+        "/x/{agentType}/managed/settings": {
+            "get": {
+                "description": "The settings of the policy pack in force for the project and agent type of the sign-in token (Enterprise). 204 when none is assigned.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "oauth"
+                ],
+                "summary": "Managed settings for Claude Code",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "claude-code",
+                        "name": "agentType",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "ETag of the settings the client has",
+                        "name": "If-None-Match",
+                        "in": "header"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ManagedSettingsResponse"
+                        }
+                    },
+                    "204": {
+                        "description": "No policy is assigned"
+                    },
+                    "304": {
+                        "description": "The client has the current settings"
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    }
+                }
+            }
         }
     },
     "definitions": {
@@ -42985,6 +43233,9 @@ const docTemplate = `{
                         "last_sync_ack": {
                             "type": "string"
                         },
+                        "license_state": {
+                            "type": "string"
+                        },
                         "loaded_checksum": {
                             "type": "string"
                         },
@@ -42996,7 +43247,6 @@ const docTemplate = `{
                             "additionalProperties": true
                         },
                         "namespace": {
-                            "description": "Always \"default\" in CE",
                             "type": "string"
                         },
                         "owner_label": {
@@ -44025,6 +44275,50 @@ const docTemplate = `{
                 }
             }
         },
+        "api.IdentityBudgetBody": {
+            "type": "object",
+            "required": [
+                "amount"
+            ],
+            "properties": {
+                "amount": {
+                    "description": "Amount is the budget per period, 0 or more; 0 allows nothing.",
+                    "type": "number"
+                },
+                "budget_period": {
+                    "description": "BudgetPeriod is monthly (the default), weekly or daily.",
+                    "type": "string"
+                },
+                "budget_start_date": {
+                    "description": "BudgetStartDate anchors the period; null is the calendar one.",
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
+        "api.IdentityBudgetsResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.IdentityBudgetView"
+                    }
+                },
+                "edges_without_identity_budgets": {
+                    "description": "EdgesWithoutIdentityBudgets lists those Microgateways, only for\ncallers who may list Microgateways (edges:read, as GET /edges).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.OlderProjectEdge"
+                    }
+                },
+                "some_edges_without_identity_budgets": {
+                    "description": "SomeEdgesWithoutIdentityBudgets says that a connected Microgateway\ndoes not enforce these budgets, because it predates them or is a\nCommunity Edition build; null when it could not be checked.",
+                    "type": "boolean",
+                    "x-nullable": true
+                }
+            }
+        },
         "api.IdentityRequirementsEdgesError": {
             "type": "object",
             "properties": {
@@ -44602,6 +44896,20 @@ const docTemplate = `{
                 },
                 "meta": {
                     "$ref": "#/definitions/api.MCPPageMeta"
+                }
+            }
+        },
+        "api.ManagedSettingsResponse": {
+            "type": "object",
+            "properties": {
+                "checksum": {
+                    "type": "string"
+                },
+                "settings": {
+                    "type": "object"
+                },
+                "uuid": {
+                    "type": "string"
                 }
             }
         },
@@ -51573,7 +51881,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "request_count": {
-                    "description": "RequestCount is about how many model calls were seen. It is written\nevery few seconds and not at shutdown, so it is approximate; usage\nreports read the chat records.",
+                    "description": "RequestCount is about how many model calls were seen. It is written\nevery few seconds, and what a Studio saw last can be lost when it ends,\nso it is approximate; usage reports read the chat records.",
                     "type": "integer"
                 },
                 "status": {
@@ -55434,6 +55742,63 @@ const docTemplate = `{
                 },
                 "user_id": {
                     "type": "integer"
+                }
+            }
+        },
+        "services.IdentityBudgetView": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "description": "Amount is the budget per period; 0 allows nothing.",
+                    "type": "number"
+                },
+                "blocked": {
+                    "description": "Blocked says that Microgateways refuse its requests: the budget is 0,\nspent, or its spend mixes currencies.",
+                    "type": "boolean"
+                },
+                "budget_period": {
+                    "description": "BudgetPeriod is monthly, weekly or daily.",
+                    "type": "string"
+                },
+                "budget_start_date": {
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "current_usage": {
+                    "description": "CurrentUsage is the spend this period, in Currency. It is 0 when the\nperiod mixes currencies: MixedCurrencySpend then has the spend of each.",
+                    "type": "number"
+                },
+                "key": {
+                    "description": "Key is the user id or the agent type id.",
+                    "type": "string"
+                },
+                "mixed_currency_spend": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "name": {
+                    "description": "Name is the user's name (or email) or the agent type's name; empty\nwhen Studio has none for the key.",
+                    "type": "string"
+                },
+                "percentage": {
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "period_end": {
+                    "description": "PeriodEnd is the start of the next period.",
+                    "type": "string"
+                },
+                "period_start": {
+                    "type": "string"
+                },
+                "scope": {
+                    "description": "Scope is user or agent_type.",
+                    "type": "string"
                 }
             }
         },

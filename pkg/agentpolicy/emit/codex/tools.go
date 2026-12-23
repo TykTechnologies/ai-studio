@@ -82,21 +82,32 @@ func (c *compiler) mcp() {
 	open := false
 	slices.Sort(byName)
 	byName = slices.Compact(byName)
-	names := strings.Join(byName, ", ")
+	shown, more := byName, ""
 	if len(byName) > 5 { // the names are in one warning per entry
-		names = fmt.Sprintf("%s and %d more", strings.Join(byName[:5], ", "), len(byName)-5)
+		shown, more = byName[:5], fmt.Sprintf(" and %d more", len(byName)-5)
 	}
+	names := strings.Join(shown, ", ") + more
 	for _, d := range m.Deny {
 		if d.URL != "" && len(byName) > 0 {
 			open = true
 			c.out.Warn(emit.WarnNotEnforced, "mcp.deny", fmt.Sprintf("The user can still add the URL %s, which this entry forbids, under a name the policy allows: %s.", d.URL, names))
 		}
 	}
-	if !open {
+	if m.Deny != nil && !open {
 		c.out.Blocked("mcp.deny")
 	}
 	// Empty, it blocks every server.
 	c.main.requirements["mcp_servers"] = allowed
+	// Codex has a list of its own for the servers of each plugin.
+	// https://learn.chatgpt.com/docs/config-file/config-reference#requirementstoml
+	switch {
+	case len(allowed) == 0:
+	case c.Locks(m.Section):
+		c.main.requirements.table("features")["plugins"] = false
+		c.out.Warn(emit.WarnRequires, "", "A locked list of allowed MCP servers blocks every Codex plugin. To allow plugins, leave the MCP section on default.")
+	default:
+		c.out.Warn(emit.WarnRequires, "", "The user cannot change the list of allowed MCP servers, but can still install Codex plugins, and the list does not cover the MCP servers of a plugin. To block plugins, lock the MCP section.")
+	}
 	c.Wrote(allowField, m.Enforcement)
 }
 

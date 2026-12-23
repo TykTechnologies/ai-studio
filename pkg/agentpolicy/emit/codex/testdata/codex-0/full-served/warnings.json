@@ -4,6 +4,10 @@
     "message": "Codex fetches served settings with its built-in sign-in, which needs an operating system keyring. Without one, such as on a server or in CI, deliver the settings to the machine and use the token helper."
   },
   {
+    "code": "requires",
+    "message": "A locked list of allowed MCP servers blocks every Codex plugin. To allow plugins, leave the MCP section on default."
+  },
+  {
     "code": "unsupported",
     "field": "client_version.min",
     "message": "The agent has no such setting. Codex has no limit on its version."
