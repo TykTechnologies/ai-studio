@@ -7,7 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -46,6 +45,7 @@ func TestAgentTypes_VersionFlag(t *testing.T) {
 	require.NoError(t, db.Model(&models.CatalogAgentType{ID: models.AgentTypeClaudeCode}).
 		Select("min_version", "blocked_versions").
 		Updates(&models.CatalogAgentType{MinVersion: "2.1.100", BlockedVersions: []string{"2.1.200", "2.0.0"}}).Error)
+	h.agentTypes.refresh(context.Background())
 	const claude, detected = models.AgentTypeClaudeCode, authidentity.AgentTypeDetected
 	for _, tc := range []struct {
 		rec  *models.LLMChatRecord
@@ -103,8 +103,8 @@ func TestAgentTypes_Sightings(t *testing.T) {
 		_, err := h.RecordEdgeBatch(context.Background(), b)
 		require.NoError(t, err)
 	}
-	h.agentTypes.flush(h)
-	h.agentTypes.flush(h) // nothing left
+	h.agentTypes.flush(context.Background())
+	h.agentTypes.flush(context.Background()) // nothing left
 
 	var rows []models.CatalogAgentType
 	require.NoError(t, db.Where("request_count > 0").Order("id").Find(&rows).Error)
@@ -121,6 +121,7 @@ func TestAgentTypes_Sightings(t *testing.T) {
 func TestAgentTypes_JudgeCallsAreNotTheAgents(t *testing.T) {
 	h, db := agentTypesHandler(t)
 	require.NoError(t, db.Model(&models.CatalogAgentType{ID: models.AgentTypeCodex}).Update("min_version", "1.0.0").Error)
+	h.agentTypes.refresh(context.Background())
 	judge := func(id string, source authidentity.AgentTypeSource) *models.LLMChatRecord {
 		r := agentRecord(id, "0.1.0", source)
 		r.InteractionType = models.GuardrailJudgeInteraction
@@ -139,12 +140,14 @@ func TestAgentTypes_JudgeCallsAreNotTheAgents(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return db.Find(&recs).Error == nil && len(recs) == 3
 	}, 5*time.Second, 10*time.Millisecond)
-	h.Stop() // the worker has noted what it stored
+	h.Stop() // everything stored is noted and in the catalog
 	for _, r := range recs {
 		assert.NotEmpty(t, r.AgentTypeID, "the record keeps the judged request's identity")
 		assert.Empty(t, r.AgentVersionFlag, r.AgentTypeID)
 	}
-	assert.Empty(t, h.agentTypes.pending)
+	var seen int64
+	require.NoError(t, db.Model(&models.CatalogAgentType{}).Where("request_count > 0 OR status = ?", models.AgentTypeStatusDiscovered).Count(&seen).Error)
+	assert.Zero(t, seen)
 }
 
 // What could not be written is written the next time.
@@ -152,10 +155,10 @@ func TestAgentTypes_FlushFailureKeepsTheCounts(t *testing.T) {
 	h, db := agentTypesHandler(t)
 	h.agentTypes.note(clientRecord("acme/1.0"))
 	require.NoError(t, db.Exec("ALTER TABLE agent_types RENAME TO away").Error)
-	h.agentTypes.flush(h)
+	h.agentTypes.flush(context.Background())
 	h.agentTypes.note(clientRecord("acme/1.1"))
 	require.NoError(t, db.Exec("ALTER TABLE away RENAME TO agent_types").Error)
-	h.agentTypes.flush(h)
+	h.agentTypes.flush(context.Background())
 	var got models.CatalogAgentType
 	require.NoError(t, db.Where("id = ?", "acme").Take(&got).Error)
 	assert.EqualValues(t, 2, got.RequestCount)
@@ -192,12 +195,12 @@ func TestAgentTypes_FlushDoesNotWaitLong_Postgres(t *testing.T) {
 			require.NoError(t, tc.lock(other))
 			h.agentTypes.note(tc.rec)
 			start := time.Now()
-			h.agentTypes.flush(h)
-			assert.Less(t, time.Since(start), 5*agentTypesFlushTime)
+			h.agentTypes.flush(context.Background())
+			assert.Less(t, time.Since(start), 5*agentTypesDBTime)
 			assert.Len(t, h.agentTypes.pending, 1)
 
 			require.NoError(t, other.Rollback().Error)
-			h.agentTypes.flush(h)
+			h.agentTypes.flush(context.Background())
 			assert.Empty(t, h.agentTypes.pending)
 			var n int64
 			require.NoError(t, db.Model(&models.CatalogAgentType{}).Where("id = ?", tc.id).Pluck("request_count", &n).Error)
@@ -233,7 +236,7 @@ func TestAgentTypes_FailedFlushesStayBounded(t *testing.T) {
 			calls(fmt.Sprintf("r%d-%d", round, i), 1)
 		}
 		calls(fmt.Sprintf("r%d-0", round), 1)
-		a.flush(h)
+		a.flush(context.Background())
 		assert.Len(t, a.pending, maxPendingAgentTypes, "round %d", round)
 	}
 
@@ -248,15 +251,14 @@ func TestAgentTypes_FailedFlushesStayBounded(t *testing.T) {
 	assert.Len(t, a.pending, maxPendingAgentTypes)
 }
 
-// The worker writes on its own, with no later record needed.
-func TestAgentTypes_WorkerFlushes(t *testing.T) {
+// The catalog is written with no later record needed.
+func TestAgentTypes_FlushesByItself(t *testing.T) {
 	was := agentTypesFlush
 	agentTypesFlush = 20 * time.Millisecond
 	t.Cleanup(func() { agentTypesFlush = was })
 	db := edgeBatchSQLite(t)
 	require.NoError(t, db.AutoMigrate(&models.CatalogAgentType{}, &models.AgentPolicyAssignment{}, &models.WorkUnit{}))
 	h := edgeBatchHandler(t, db)
-	t.Cleanup(h.Stop) // before agentTypesFlush is set back
 	h.RecordChatRecord(context.Background(), clientRecord("acme/1.0"))
 	require.Eventually(t, func() bool {
 		var n int64
@@ -286,10 +288,10 @@ func TestStampIdentity_Client(t *testing.T) {
 func TestAgentTypes_DeclaredIDMatchesThePromotedType(t *testing.T) {
 	h, db := agentTypesHandler(t)
 	h.agentTypes.note(agentRecord("my-agent.x", "", authidentity.AgentTypeDeclared))
-	h.agentTypes.flush(h)
+	h.agentTypes.flush(context.Background())
 	require.NoError(t, db.Model(&models.CatalogAgentType{}).Where("id = ?", "my_agent_x").
 		Updates(map[string]any{"status": models.AgentTypeStatusCustom, "min_version": "2.0"}).Error)
-	h.agentTypes.loadedAt = time.Time{} // the catalog is read again
+	h.agentTypes.refresh(context.Background())
 
 	rec := agentRecord("my-agent.x", "1.0", authidentity.AgentTypeDeclared)
 	verified := agentRecord("my-agent.x", "1.0", authidentity.AgentTypeRegistry)
@@ -298,7 +300,7 @@ func TestAgentTypes_DeclaredIDMatchesThePromotedType(t *testing.T) {
 	assert.Equal(t, "my-agent.x", rec.AgentTypeID, "the record keeps what was sent")
 	assert.Empty(t, verified.AgentVersionFlag)
 	h.agentTypes.note(rec, verified)
-	h.agentTypes.flush(h)
+	h.agentTypes.flush(context.Background())
 	var n int64
 	require.NoError(t, db.Model(&models.CatalogAgentType{}).Where("id = ?", "my_agent_x").Pluck("request_count", &n).Error)
 	assert.EqualValues(t, 2, n)
@@ -316,7 +318,7 @@ func TestAgentTypes_DeclaredNameIsChecked(t *testing.T) {
 	stored, err := h.RecordEdgeBatch(context.Background(), b)
 	require.NoError(t, err)
 	require.True(t, stored)
-	h.agentTypes.flush(h)
+	h.agentTypes.flush(context.Background())
 	var names []string
 	require.NoError(t, db.Model(&models.CatalogAgentType{}).Where("status = ?", models.AgentTypeStatusDiscovered).Pluck("name", &names).Error)
 	assert.Equal(t, []string{"good-cli.x"}, names)
@@ -340,7 +342,7 @@ func TestAgentTypes_ImplausibleTimeIsNow(t *testing.T) {
 			known, fresh := agentRecord(models.AgentTypeCodex, "", authidentity.AgentTypeDetected), clientRecord("acme/1.0")
 			known.TimeStamp, fresh.TimeStamp = tc.at, tc.at
 			h.agentTypes.note(known, fresh)
-			h.agentTypes.flush(h)
+			h.agentTypes.flush(context.Background())
 			want := now
 			if tc.kept {
 				want = tc.at
@@ -376,7 +378,7 @@ func TestAgentTypes_FullListAndDroppedCallsAreReportedApart(t *testing.T) {
 
 	h.agentTypes.add(models.AgentTypeSighting{ID: "acme", Name: "acme", Requests: 1, FirstSeen: time.Now(), LastSeen: time.Now()})
 	h.agentTypes.dropped = 3
-	h.agentTypes.flush(h)
+	h.agentTypes.flush(context.Background())
 	assert.Equal(t, 0, count(notListed)-listedBefore, "the catalog has room")
 	assert.Equal(t, 3, count(dropped)-droppedBefore)
 	assert.True(t, h.agentTypes.fullLogged.IsZero())
@@ -385,72 +387,202 @@ func TestAgentTypes_FullListAndDroppedCallsAreReportedApart(t *testing.T) {
 	for i := range models.MaxDiscoveredAgentTypes + 1 { // acme is listed already
 		h.agentTypes.note(clientRecord(fmt.Sprintf("a%d/1.0", i)))
 	}
-	h.agentTypes.flush(h)
+	h.agentTypes.flush(context.Background())
 	assert.Equal(t, 2, count(notListed)-listedBefore)
 	assert.Equal(t, 3, count(dropped)-droppedBefore)
 	assert.False(t, h.agentTypes.fullLogged.IsZero())
 }
 
-// While the version rules are read again, records are noted and flagged with
-// the ones there are. Only the first read is waited for.
-func TestAgentTypes_SlowReloadHoldsUpNobody(t *testing.T) {
-	h, db := agentTypesHandler(t)
-	a := h.agentTypes
-	var reads atomic.Int32
-	started, release := make(chan struct{}, 10), make(chan struct{})
-	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:slow", func(tx *gorm.DB) {
-		if _, ok := tx.Statement.Dest.(*[]models.CatalogAgentType); ok {
-			reads.Add(1)
-			started <- struct{}{}
-			<-release
+// blockAgentTypes makes every read of agent_types wait until release is called
+// or its time is up.
+func blockAgentTypes(t *testing.T, db *gorm.DB) (release func()) {
+	t.Helper()
+	released := make(chan struct{})
+	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:block", func(tx *gorm.DB) {
+		if _, ok := tx.Statement.Dest.(*[]models.CatalogAgentType); !ok {
+			return
+		}
+		select {
+		case <-released:
+		case <-tx.Statement.Context.Done():
+			_ = tx.AddError(tx.Statement.Context.Err())
 		}
 	}))
-	let := sync.OnceFunc(func() { close(release) })
-	t.Cleanup(let)
-	within := func(done <-chan map[string]agentVersionRule) map[string]agentVersionRule {
-		t.Helper()
-		select {
-		case rules := <-done:
-			return rules
-		case <-time.After(5 * time.Second):
-			require.Fail(t, "held up by the read")
-			return nil
+	release = sync.OnceFunc(func() { close(released) })
+	t.Cleanup(release)
+	return release
+}
+
+// No record waits for the agent_types table, whether there are rules yet or
+// not, and also while it is being read or written.
+func TestAgentTypes_BlockedTableDelaysNoRecord(t *testing.T) {
+	for _, loaded := range []bool{false, true} {
+		t.Run(fmt.Sprintf("sqlite, rules loaded %t", loaded), func(t *testing.T) {
+			h, db := agentTypesHandler(t)
+			recordWhileBlocked(t, h, db, loaded, func() { blockAgentTypes(t, db) })
+		})
+		t.Run(fmt.Sprintf("postgres, rules loaded %t", loaded), func(t *testing.T) {
+			db := postgresSchemaDB(t)
+			require.NoError(t, db.AutoMigrate(&models.CatalogAgentType{}, &models.AgentPolicyAssignment{}, &models.WorkUnit{}))
+			require.NoError(t, models.EnsureAgentTypes(db))
+			recordWhileBlocked(t, edgeBatchHandler(t, db), db, loaded, func() {
+				other := db.Begin()
+				require.NoError(t, other.Exec("LOCK TABLE agent_types IN ACCESS EXCLUSIVE MODE").Error)
+				t.Cleanup(func() { other.Rollback() })
+			})
+		})
+	}
+}
+
+func recordWhileBlocked(t *testing.T, h *DatabaseHandler, db *gorm.DB, loaded bool, block func()) {
+	a := h.agentTypes
+	require.NoError(t, db.Model(&models.CatalogAgentType{ID: models.AgentTypeCodex}).Update("min_version", "1.0.0").Error)
+	a.refresh(context.Background())
+	if !loaded {
+		a.rules.Store(nil)
+	}
+	block()
+	ctx, cancel := context.WithCancel(context.Background())
+	busy, reading := make(chan struct{}), make(chan struct{})
+	go func() { // as the catalog's goroutine
+		defer close(busy)
+		close(reading)
+		for ctx.Err() == nil {
+			a.refresh(ctx)
+			if db.Dialector.Name() == "postgres" { // on SQLite every write takes the one lock
+				a.flush(ctx)
+			}
 		}
-	}
-	read := func() <-chan map[string]agentVersionRule {
-		done := make(chan map[string]agentVersionRule, 1)
-		go func() { done <- a.catalog() }()
-		return done
-	}
-
-	// The first read: a second caller waits for it and does not read itself.
-	first := read()
-	<-started
-	second := read()
-	select {
-	case <-second:
-		require.Fail(t, "answered without any rules")
-	case <-time.After(50 * time.Millisecond):
-	}
-	release <- struct{}{}
-	assert.Contains(t, within(first), models.AgentTypeCodex)
-	assert.Contains(t, within(second), models.AgentTypeCodex)
-	assert.EqualValues(t, 1, reads.Load())
-
-	// A later one.
-	a.mu.Lock()
-	a.loadedAt = time.Now().Add(-2 * agentTypesTTL)
-	a.mu.Unlock()
-	reload := read()
-	<-started
-	assert.Contains(t, within(read()), models.AgentTypeCodex)
-	noted := make(chan map[string]agentVersionRule)
-	go func() {
-		a.note(agentRecord("acme-cli", "", authidentity.AgentTypeDeclared))
-		close(noted)
 	}()
-	within(noted)
-	assert.EqualValues(t, 2, reads.Load())
-	let()
-	assert.Contains(t, within(reload), models.AgentTypeCodex)
+	defer func() { cancel(); <-busy }()
+	<-reading
+
+	old := func() *models.LLMChatRecord {
+		return agentRecord(models.AgentTypeCodex, "0.1.0", authidentity.AgentTypeDetected)
+	}
+	for round := range 5 {
+		start := time.Now()
+		h.RecordChatRecord(context.Background(), old())
+		h.RecordChatRecord(context.Background(), agentRecord("acme-cli", "", authidentity.AgentTypeDeclared)) // note looks this one up
+		b := testEdgeBatch(fmt.Sprintf("k%d", round))
+		b.ChatRecords = []*models.LLMChatRecord{old(), agentRecord("acme-cli", "", authidentity.AgentTypeDeclared)}
+		stored, err := h.RecordEdgeBatch(context.Background(), b)
+		require.NoError(t, err)
+		require.True(t, stored)
+		var n int64
+		require.Eventually(t, func() bool {
+			return db.Model(&models.LLMChatRecord{}).Count(&n).Error == nil && n == int64(4*(round+1))
+		}, 5*time.Second, time.Millisecond)
+		assert.Less(t, time.Since(start), agentTypesDBTime, "not one read was waited for")
+	}
+	var flagged int64
+	require.NoError(t, db.Model(&models.LLMChatRecord{}).Where("agent_version_flag = ?", models.AgentVersionBelowMin).Count(&flagged).Error)
+	if loaded {
+		assert.EqualValues(t, 10, flagged)
+	} else {
+		assert.Zero(t, flagged)
+	}
+}
+
+// A start does not wait long for the table. The rules are read soon after.
+func TestAgentTypes_StartsWithoutRules(t *testing.T) {
+	was := agentTypesRetry
+	agentTypesRetry = 20 * time.Millisecond
+	t.Cleanup(func() { agentTypesRetry = was })
+	db := edgeBatchSQLite(t)
+	require.NoError(t, db.AutoMigrate(&models.CatalogAgentType{}, &models.AgentPolicyAssignment{}, &models.WorkUnit{}))
+	require.NoError(t, models.EnsureAgentTypes(db))
+	release := blockAgentTypes(t, db)
+	start := time.Now()
+	h := edgeBatchHandler(t, db)
+	assert.Less(t, time.Since(start), 5*agentTypesDBTime)
+	assert.Nil(t, h.agentTypes.catalog())
+	release()
+	require.Eventually(t, func() bool { return len(h.agentTypes.catalog()) > 0 }, 5*time.Second, 5*time.Millisecond)
+}
+
+func TestAgentTypes_FailedRefreshKeepsTheRules(t *testing.T) {
+	h, db := agentTypesHandler(t)
+	a := h.agentTypes
+	floor := func(v string) {
+		t.Helper()
+		require.NoError(t, db.Model(&models.CatalogAgentType{ID: models.AgentTypeCodex}).Update("min_version", v).Error)
+	}
+	flagged := func(version string) bool {
+		rec := agentRecord(models.AgentTypeCodex, version, authidentity.AgentTypeDetected)
+		a.flag(rec)
+		return rec.AgentVersionFlag == models.AgentVersionBelowMin
+	}
+	floor("1.0.0")
+	a.refresh(context.Background())
+	require.True(t, flagged("0.9.0"))
+
+	floor("2.0.0")
+	require.NoError(t, db.Exec("ALTER TABLE agent_types RENAME TO away").Error)
+	a.refresh(context.Background())
+	assert.True(t, flagged("0.9.0"))
+	assert.False(t, flagged("1.5.0"))
+	require.NoError(t, db.Exec("ALTER TABLE away RENAME TO agent_types").Error)
+	a.refresh(context.Background())
+	assert.True(t, flagged("1.5.0"))
+}
+
+// Stop writes what was seen since the last write, and does not wait long for
+// the table.
+func TestAgentTypes_Stop(t *testing.T) {
+	h, db := agentTypesHandler(t)
+	for range 20 {
+		h.RecordChatRecord(context.Background(), clientRecord("acme/1.0"))
+	}
+	var stored int64
+	require.Eventually(t, func() bool {
+		return db.Model(&models.LLMChatRecord{}).Count(&stored).Error == nil && stored == 20
+	}, 5*time.Second, time.Millisecond)
+	start := time.Now()
+	h.Stop() // the last record may not be noted yet
+	assert.Less(t, time.Since(start), agentTypesDBTime)
+	var got models.CatalogAgentType
+	require.NoError(t, db.Where("id = ?", "acme").Take(&got).Error)
+	assert.EqualValues(t, 20, got.RequestCount)
+
+	h = edgeBatchHandler(t, db)
+	blockAgentTypes(t, db)
+	h.agentTypes.note(clientRecord("late/1.0"))
+	start = time.Now()
+	h.Stop()
+	assert.Less(t, time.Since(start), stopWait)
+	select {
+	case <-h.workerDone:
+	default:
+		assert.Fail(t, "still running")
+	}
+}
+
+// Handlers start and stop while records arrive (run with -race).
+func TestAgentTypes_StartStopWhileRecording(t *testing.T) {
+	was := agentTypesFlush
+	agentTypesFlush = time.Millisecond
+	t.Cleanup(func() { agentTypesFlush = was })
+	db := edgeBatchSQLite(t)
+	require.NoError(t, db.AutoMigrate(&models.CatalogAgentType{}, &models.AgentPolicyAssignment{}, &models.WorkUnit{}))
+	require.NoError(t, models.EnsureAgentTypes(db))
+	for i := range 5 {
+		h := edgeBatchHandler(t, db)
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for range 20 {
+					h.RecordChatRecord(context.Background(), agentRecord("acme-cli", "1.0", authidentity.AgentTypeDeclared))
+					h.agentTypes.note(clientRecord("other/1.0"))
+				}
+			}()
+		}
+		if i%2 == 0 {
+			h.Stop()
+		}
+		wg.Wait()
+		h.Stop()
+	}
 }

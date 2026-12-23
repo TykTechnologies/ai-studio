@@ -84,6 +84,10 @@ func TestE2E_CustomAgentType(t *testing.T) {
 	name, pattern, floor := "Acme", "acme-*", "1.5"
 	_, err := catalog.Create("acme_cli", coresvc.AgentTypeInput{Name: &name, UserAgentPattern: &pattern, MinVersion: &floor}, 1)
 	require.NoError(t, err)
+	// The hub reads the floor once a minute, and at its start.
+	hub.Stop()
+	hub = analytics.NewDatabaseHandler(context.Background(), db)
+	t.Cleanup(hub.Stop)
 	require.Eventually(t, func() bool { return s.edgeStatus(t, e.id) == models.EdgeSyncStatusPending }, 10*time.Second, 50*time.Millisecond,
 		"the change marks the edge pending")
 	s.push(t, e.id)

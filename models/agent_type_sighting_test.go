@@ -1,6 +1,7 @@
 package models_test
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -279,5 +280,98 @@ func TestRecordAgentTypeSightings_AssignedMeanwhile_Postgres(t *testing.T) {
 		assert.True(t, done)
 		assert.Equal(t, []string{"new"}, notListed)
 		stays()
+	})
+}
+
+// When only the new names could not be written, the listed types are not
+// returned: they would count twice.
+func TestRecordAgentTypeSightings_ReturnsOnlyWhatIsMissing(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	require.NoError(t, models.EnsureAgentTypes(db))
+	now := time.Now().UTC()
+	fail := true
+	require.NoError(t, db.Callback().Create().Before("gorm:create").Register("fail", func(tx *gorm.DB) {
+		if rows, ok := tx.Statement.Dest.(*[]models.CatalogAgentType); ok && fail && (*rows)[0].Status == models.AgentTypeStatusDiscovered {
+			_ = tx.AddError(errors.New("no"))
+		}
+	}))
+	codex := models.AgentTypeSighting{ID: models.AgentTypeCodex, Known: true, Requests: 3, FirstSeen: now, LastSeen: now}
+	fresh := sighting("new", "", 1, now)
+	_, unrecorded, err := models.RecordAgentTypeSightings(db, []models.AgentTypeSighting{codex, fresh}, now)
+	require.Error(t, err)
+	assert.Equal(t, []models.AgentTypeSighting{fresh}, unrecorded)
+	fail = false
+	_, _, err = models.RecordAgentTypeSightings(db, unrecorded, now)
+	require.NoError(t, err)
+	var n int64
+	require.NoError(t, db.Model(&models.CatalogAgentType{}).Where("id = ?", models.AgentTypeCodex).Pluck("request_count", &n).Error)
+	assert.EqualValues(t, 3, n)
+	assert.EqualValues(t, 1, discovered(t, db))
+}
+
+// Stale types go only for a name there is no room for.
+func TestRecordAgentTypeSightings_DropsNoMoreThanNeeded_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		now := time.Now().UTC()
+		old := now.Add(-2 * models.DiscoveredAgentTypeRetention)
+		var fill []models.AgentTypeSighting
+		for i := range models.MaxDiscoveredAgentTypes - 2 {
+			at := now
+			if i < 10 {
+				at = old
+			}
+			fill = append(fill, sighting(fmt.Sprintf("agent-%03d", i), "", 1, at))
+		}
+		_, _, err := models.RecordAgentTypeSightings(db, fill, now)
+		require.NoError(t, err)
+		stale := func() (n int64) {
+			t.Helper()
+			require.NoError(t, db.Model(&models.CatalogAgentType{}).Where("last_seen_at < ?", now.Add(-models.DiscoveredAgentTypeRetention)).Count(&n).Error)
+			return n
+		}
+		require.EqualValues(t, 10, stale())
+		notListed, _, err := models.RecordAgentTypeSightings(db, []models.AgentTypeSighting{
+			sighting("new-a", "", 1, now), sighting("new-b", "", 1, now), sighting("new-c", "", 1, now)}, now)
+		require.NoError(t, err)
+		assert.Empty(t, notListed)
+		assert.EqualValues(t, 9, stale(), "two had room")
+		assert.EqualValues(t, models.MaxDiscoveredAgentTypes, discovered(t, db))
+	})
+}
+
+// A type an admin deletes while a sighting of it is recorded does not come
+// back.
+func TestRecordAgentTypeSightings_DeletedMeanwhile_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		if e != pgtest.Postgres {
+			t.Skip("SQLite has one writer")
+		}
+		now := time.Now().UTC()
+		require.NoError(t, db.Create(&models.CatalogAgentType{ID: "mine", Kind: models.AgentTypeKindCodingAgent, Name: "Mine", Status: models.AgentTypeStatusCustom}).Error)
+		// Deleted, by someone else, between the read of its row and the write.
+		// With the row locked the delete has to wait for the write.
+		deleted, started := make(chan error, 1), false
+		require.NoError(t, db.Callback().Create().Before("gorm:create").Register("delete", func(tx *gorm.DB) {
+			if tx.Statement.Table != "agent_types" || started {
+				return
+			}
+			started = true
+			go func() {
+				deleted <- db.Session(&gorm.Session{NewDB: true}).Delete(&models.CatalogAgentType{ID: "mine"}).Error
+			}()
+			select {
+			case err := <-deleted:
+				deleted <- err
+			case <-time.After(300 * time.Millisecond):
+			}
+		}))
+		_, _, err := models.RecordAgentTypeSightings(db, []models.AgentTypeSighting{
+			{ID: "mine", Known: true, Requests: 1, FirstSeen: now, LastSeen: now}}, now)
+		require.NoError(t, err)
+		require.True(t, started)
+		require.NoError(t, <-deleted)
+		var n int64
+		require.NoError(t, db.Model(&models.CatalogAgentType{}).Where("id = ?", "mine").Count(&n).Error)
+		assert.Zero(t, n)
 	})
 }

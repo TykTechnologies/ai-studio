@@ -101,6 +101,8 @@ func NewDatabaseHandler(ctx context.Context, db *gorm.DB) *DatabaseHandler {
 		agentTypes: newAgentTypes(db),
 	}
 
+	h.agentTypes.refresh(ctx) // so that the first records can be flagged
+
 	// Initialize and start the handler
 	h.start()
 
@@ -154,16 +156,23 @@ func (h *DatabaseHandler) start() {
 	// in batches of thousands) have a writer of their own, so a burst of
 	// them never delays, or crowds out, the chat records budgets are
 	// computed from.
+	// The agent type catalog has one too: no record waits for that table.
 	h.workerDone = make(chan struct{})
+	writerDone := make(chan struct{})
 	var workers sync.WaitGroup
-	workers.Add(2)
+	workers.Add(3)
 	go func() {
 		defer workers.Done()
+		defer close(writerDone)
 		safe.Loop("analytics writer", h.ctx.Done(), h.startWorker)
 	}()
 	go func() {
 		defer workers.Done()
 		safe.Loop("analytics MCP writer", h.ctx.Done(), h.mcpWorker)
+	}()
+	go func() {
+		defer workers.Done()
+		safe.Loop("agent type catalog", h.ctx.Done(), func() { h.agentTypes.run(h.ctx, writerDone) })
 	}()
 	go func() {
 		workers.Wait()
@@ -205,8 +214,6 @@ func (h *DatabaseHandler) waitStopped(d time.Duration) {
 
 // startWorker runs the main worker loop for handling database writes
 func (h *DatabaseHandler) startWorker() {
-	seen := time.NewTicker(agentTypesFlush)
-	defer seen.Stop()
 	for {
 		// Stopping wins over buffered records: select picks among ready
 		// cases at random, so without this a stopped handler could go on
@@ -328,8 +335,6 @@ func (h *DatabaseHandler) startWorker() {
 			}
 		case b := <-h.captureBatchChan:
 			h.writeCaptureBatch(b)
-		case <-seen.C:
-			h.agentTypes.flush(h)
 		case <-h.ctx.Done():
 			h.shutdown()
 			return

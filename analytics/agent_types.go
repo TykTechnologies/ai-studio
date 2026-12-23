@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
@@ -16,8 +17,11 @@ import (
 )
 
 const (
-	// agentTypesTTL is how long the catalog's version rules are kept.
-	agentTypesTTL = time.Minute
+	// agentTypesRefresh is how often the catalog's version rules are read.
+	agentTypesRefresh = time.Minute
+	// agentTypesDBTime is how long one read or write of the catalog may take,
+	// waiting for locks included.
+	agentTypesDBTime = time.Second
 	// maxPendingAgentTypes bounds the sightings held between two writes.
 	// Names come from request headers.
 	maxPendingAgentTypes = 1000
@@ -26,32 +30,43 @@ const (
 	// models.DiscoveredAgentTypeRetention, so that a type is not dropped for
 	// an edge's wrong clock as soon as it is listed.
 	maxSightingAge = 7 * 24 * time.Hour
-	// agentTypesFlushTime is how long a write to the catalog may take, waiting
-	// for locks included: the writer of the records does it.
-	agentTypesFlushTime = time.Second
 	// fullLogInterval is how often a full list is logged, and how often
 	// sightings there was no room for.
 	fullLogInterval = time.Hour
 )
 
-// agentTypesFlush is how often what was seen is written to the catalog.
-var agentTypesFlush = 10 * time.Second
+var (
+	// agentTypesFlush is how often what was seen is written to the catalog.
+	agentTypesFlush = 10 * time.Second
+	// agentTypesRetry is when the version rules are read again after a failure.
+	agentTypesRetry = 5 * time.Second
+)
 
 // agentTypes keeps the agent type catalog up to date from the chat records:
 // which types were seen, and which clients no type is known for. It also
 // flags records whose agent version the catalog does not accept. All of it is
-// information; nothing is blocked. The counts are approximate: what was not
-// yet written when the process ends is lost.
+// information; nothing is blocked. The counts are approximate: what is noted
+// while the process ends can be lost.
+//
+// Recording never waits for the catalog: flag and note use only what is in
+// memory. The handler's catalog goroutine (run) reads and writes the table,
+// with statements that end after agentTypesDBTime and are not held while the
+// database is away.
 type agentTypes struct {
-	db *gorm.DB
+	db           *gorm.DB      // not held
+	every, retry time.Duration // agentTypesFlush and agentTypesRetry
 
-	loading sync.Mutex // held while rules are read; taken before mu
+	// rules are the version rules last read, nil before the first time. They
+	// stay in use when a later read fails. Until there are any, a record gets
+	// no AgentVersionFlag, also not later, and a call that declares a built-in
+	// or custom type does not count as a sighting of it.
+	rules atomic.Pointer[map[string]agentVersionRule]
 
-	mu       sync.Mutex // never held during a query
-	rules    map[string]agentVersionRule
-	loadedAt time.Time
-	pending  map[agentTypeKey]*models.AgentTypeSighting
-	dropped  int64 // calls of names there was no room for in pending
+	mu      sync.Mutex // never held during a query
+	pending map[agentTypeKey]*models.AgentTypeSighting
+	dropped int64 // calls of names there was no room for in pending
+
+	refreshFailed atomic.Bool // whether the last read of the rules failed
 
 	// The last warnings about a full list and about dropped calls; flush only.
 	fullLogged, droppedLogged time.Time
@@ -68,7 +83,57 @@ type agentTypeKey struct {
 }
 
 func newAgentTypes(db *gorm.DB) *agentTypes {
-	return &agentTypes{db: db, pending: map[agentTypeKey]*models.AgentTypeSighting{}}
+	return &agentTypes{db: dbhold.Unheld(db), every: agentTypesFlush, retry: agentTypesRetry, pending: map[agentTypeKey]*models.AgentTypeSighting{}}
+}
+
+// run reads the rules and writes what was seen until ctx is done. Then it
+// writes once more, after the writer of the records has returned
+// (writerDone), or without it if that takes too long.
+func (a *agentTypes) run(ctx context.Context, writerDone <-chan struct{}) {
+	flush := time.NewTicker(a.every)
+	defer flush.Stop()
+	next := func() time.Duration {
+		if a.refreshFailed.Load() {
+			return a.retry
+		}
+		return agentTypesRefresh
+	}
+	refresh := time.NewTimer(next())
+	defer refresh.Stop()
+	for ctx.Err() == nil {
+		select {
+		case <-refresh.C:
+			a.refresh(ctx)
+			refresh.Reset(next())
+		case <-flush.C:
+			a.flush(ctx)
+		case <-ctx.Done():
+		}
+	}
+	select {
+	case <-writerDone:
+	case <-time.After(agentTypesDBTime):
+	}
+	a.flush(context.WithoutCancel(ctx))
+}
+
+// refresh reads the version rules. If that fails, the last ones stay.
+func (a *agentTypes) refresh(ctx context.Context) {
+	dbCtx, cancel := context.WithTimeout(ctx, agentTypesDBTime)
+	defer cancel()
+	var rows []models.CatalogAgentType
+	if err := a.db.WithContext(dbCtx).Select("id", "min_version", "blocked_versions").Find(&rows).Error; err != nil {
+		if !a.refreshFailed.Swap(true) && ctx.Err() == nil { // once, not every agentTypesRetry
+			logger.Warnf("Could not read the agent types; agent versions are flagged by the rules last read, if any: %s", sanitizeError(err))
+		}
+		return
+	}
+	a.refreshFailed.Store(false)
+	rules := make(map[string]agentVersionRule, len(rows))
+	for _, t := range rows {
+		rules[t.ID] = agentVersionRule{min: t.MinVersion, blocked: t.BlockedVersions}
+	}
+	a.rules.Store(&rules)
 }
 
 // flag sets AgentVersionFlag on records, before they are written. A version
@@ -100,7 +165,8 @@ func judgeCall(rec *models.LLMChatRecord) bool {
 // an id with '-' or '.', which catalog ids do not have: it belongs to the type
 // it would be discovered as. The record keeps the id as it was sent.
 func (a *agentTypes) lookup(rec *models.LLMChatRecord) (id string, rule agentVersionRule, listed bool) {
-	id, catalog := rec.AgentTypeID, a.catalog()
+	id = rec.AgentTypeID
+	catalog := a.catalog()
 	rule, listed = catalog[id]
 	if !listed && rec.AgentTypeSource == string(authidentity.AgentTypeDeclared) {
 		id = models.DiscoveredAgentTypeID(id)
@@ -109,45 +175,13 @@ func (a *agentTypes) lookup(rec *models.LLMChatRecord) (id string, rule agentVer
 	return id, rule, listed
 }
 
-// catalog is the version rule of every type in the catalog, at most
-// agentTypesTTL old, or older while it is being read or cannot be. Only the
-// first read is waited for. The map is never changed.
+// catalog is the version rule of every type in the catalog, as last read. The
+// map is never changed.
 func (a *agentTypes) catalog() map[string]agentVersionRule {
-	rules, fresh := a.cached()
-	if fresh {
-		return rules
+	if rules := a.rules.Load(); rules != nil {
+		return *rules
 	}
-	if rules == nil {
-		a.loading.Lock()
-	} else if !a.loading.TryLock() {
-		return rules
-	}
-	defer a.loading.Unlock()
-	if rules, fresh = a.cached(); fresh { // read in the meantime
-		return rules
-	}
-	var rows []models.CatalogAgentType
-	err := a.db.Select("id", "min_version", "blocked_versions").Find(&rows).Error
-	if err != nil {
-		logger.Warnf("Could not read the agent types; agent versions may not be flagged: %s", sanitizeError(err))
-	} else {
-		rules = make(map[string]agentVersionRule, len(rows))
-		for _, t := range rows {
-			rules[t.ID] = agentVersionRule{min: t.MinVersion, blocked: t.BlockedVersions}
-		}
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.rules, a.loadedAt = rules, time.Now() // after an error too: not tried for every record
-	return rules
-}
-
-// cached is what catalog last read; fresh is false when it is to be read
-// again.
-func (a *agentTypes) cached() (rules map[string]agentVersionRule, fresh bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.rules, !a.loadedAt.IsZero() && time.Since(a.loadedAt) < agentTypesTTL
+	return nil
 }
 
 // note remembers the agent types of stored records until the next write.
@@ -210,10 +244,9 @@ func (a *agentTypes) add(s models.AgentTypeSighting) {
 	p.Add(s)
 }
 
-// flush writes what was seen. What cannot be written in agentTypesFlushTime is
-// kept for the next time. On SQLite a wait for the lock can take longer, but
-// there the records wait for the same lock.
-func (a *agentTypes) flush(h *DatabaseHandler) {
+// flush writes what was seen. What cannot be written in agentTypesDBTime is
+// kept for the next time. On SQLite a wait for the lock can take longer.
+func (a *agentTypes) flush(ctx context.Context) {
 	a.mu.Lock()
 	pending, dropped := a.pending, a.dropped
 	a.pending, a.dropped = map[agentTypeKey]*models.AgentTypeSighting{}, 0
@@ -225,13 +258,12 @@ func (a *agentTypes) flush(h *DatabaseHandler) {
 	for _, s := range pending {
 		sightings = append(sightings, *s)
 	}
-	ctx, cancel := context.WithTimeout(h.ctx, agentTypesFlushTime)
+	dbCtx, cancel := context.WithTimeout(ctx, agentTypesDBTime)
 	defer cancel()
-	// Not held while the database is away: it is tried again anyway.
-	notListed, unrecorded, err := models.RecordAgentTypeSightings(dbhold.Unheld(a.db).WithContext(ctx), sightings, time.Now().UTC())
+	notListed, unrecorded, err := models.RecordAgentTypeSightings(a.db.WithContext(dbCtx), sightings, time.Now().UTC())
 	if err != nil {
-		if h.ctx.Err() == nil {
-			logger.Warnf("Seen agent types not written, trying again in %s: %s", agentTypesFlush, sanitizeError(err))
+		if ctx.Err() == nil {
+			logger.Warnf("Seen agent types not written: %s", sanitizeError(err))
 		}
 		for _, s := range unrecorded {
 			a.add(s)
@@ -239,7 +271,7 @@ func (a *agentTypes) flush(h *DatabaseHandler) {
 	}
 	// Both can go on until someone acts; the metrics have every one.
 	if n := len(notListed); n > 0 {
-		metrics.RecordAgentTypesNotListed(h.ctx, n)
+		metrics.RecordAgentTypesNotListed(ctx, n)
 		if time.Since(a.fullLogged) >= fullLogInterval {
 			a.fullLogged = time.Now()
 			logger.Log.Warn().Strs("agent_types", notListed[:min(n, 20)]).Int("count", n).Int("limit", models.MaxDiscoveredAgentTypes).
@@ -247,7 +279,7 @@ func (a *agentTypes) flush(h *DatabaseHandler) {
 		}
 	}
 	if dropped > 0 {
-		metrics.RecordAgentTypeCallsDropped(h.ctx, dropped)
+		metrics.RecordAgentTypeCallsDropped(ctx, dropped)
 		if time.Since(a.droppedLogged) >= fullLogInterval {
 			a.droppedLogged = time.Now()
 			logger.Log.Warn().Int64("calls", dropped).Int("limit", maxPendingAgentTypes).
