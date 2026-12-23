@@ -219,6 +219,32 @@ func TestTokenUserGroups_ContextEnds(t *testing.T) {
 	}
 }
 
+// A request waits for another one of the same subject no longer than its own
+// context allows.
+func TestTokenUserGroups_ContextEndsWhileWaiting(t *testing.T) {
+	f := newTokenGroupsFixture(t)
+	reached, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	require.NoError(t, f.svc.DB.Callback().Query().Before("gorm:query").Register("test:hold", func(tx *gorm.DB) {
+		if tx.Statement.Table == (models.UserTokenGroups{}).TableName() {
+			once.Do(func() { close(reached); <-release })
+		}
+	}))
+	req := services.TokenUserRequest{IssuerID: f.issuer.ID, Subject: "00u-ivy", Groups: []string{"eng"}, IssuedAt: f.now - 100}
+	first := make(chan error, 1)
+	go func() {
+		_, err := f.svc.ResolveTokenUser(context.Background(), req)
+		first <- err
+	}()
+	<-reached
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	_, err := f.svc.ResolveTokenUser(ctx, req)
+	assert.ErrorIs(t, err, context.DeadlineExceeded)
+	close(release)
+	require.NoError(t, <-first)
+}
+
 // A token that would change the groups must say when it was issued.
 func TestTokenUserGroups_IssuedAt(t *testing.T) {
 	noIAT := func(r *services.TokenUserRequest) { r.IssuedAt = 0 }

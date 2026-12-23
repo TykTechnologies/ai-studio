@@ -17,9 +17,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	studiogrpc "github.com/TykTechnologies/midsommar/v2/grpc"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/delegation"
 	"github.com/TykTechnologies/midsommar/v2/pkg/netguard"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
@@ -101,9 +103,12 @@ func TestE2E_TokenUserGroups(t *testing.T) {
 		// reach is what the edge lets alice reach, from its own database: a
 		// restart keeps it.
 		reach := func(e *tokenEdge) []uint {
-			store, err := services.NewTokenBindingStore(e.db)
-			require.NoError(t, err)
-			ent, _ := store.EntitlementsOf(alice.ID)
+			// Not with a second store: it would replace the agent lists of
+			// the running edges, which are the process's, with the stored ones.
+			var row database.TokenUserLink
+			require.NoError(t, e.db.Where("user_id = ?", alice.ID).First(&row).Error)
+			var ent delegation.Entitlements
+			require.NoError(t, json.Unmarshal([]byte(row.Entitlements), &ent))
 			return ent.LLMs
 		}
 		start := time.Now()

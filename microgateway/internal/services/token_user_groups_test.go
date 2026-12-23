@@ -132,7 +132,7 @@ func (f *groupsFixture) auth(token string) error {
 
 func (f *groupsFixture) llms(t *testing.T) []uint {
 	t.Helper()
-	e, ok := f.store.EntitlementsOf(edgeUser)
+	e, ok, _ := f.store.EntitlementsOf(edgeUser)
 	require.True(t, ok)
 	return e.LLMs
 }
@@ -315,6 +315,34 @@ func TestTokenBindingStore_KeepUserGroupsLate(t *testing.T) {
 	assert.True(t, f.store.KeepUserGroups(f.store.UserLinksSeq(), edgeUser))
 	l, _ = f.store.LookupUser(7, "alice")
 	assert.False(t, l.Outdated)
+}
+
+// A delegated request reads the user's entitlements after its token was
+// accepted. When a late list is applied in between, they cannot be checked.
+func TestFollowGroups_LateListBeforeTheEntitlements(t *testing.T) {
+	f := newGroupsFixture(t)
+	adapter := &GatewayServiceAdapter{}
+	adapter.SetUserEntitlements(f.store)
+	f.hold(t, linkWithGroups(100, groupEng))
+	f.hub.answer = synced(linkWithGroups(200, groupOps))
+	require.NoError(t, f.auth("alice|cli|200|ops"))
+	e, err := adapter.UserEntitlements(context.Background(), edgeUser)
+	require.NoError(t, err)
+	assert.Equal(t, []uint{groupOps}, e.LLMs)
+
+	require.NoError(t, f.auth("alice|cli|200|ops"), "accepted without a question")
+	f.hold(t, linkWithGroups(100, groupEng)) // late
+	e, err = adapter.UserEntitlements(context.Background(), edgeUser)
+	assert.ErrorIs(t, err, errEntitlementsLate)
+	assert.Nil(t, e)
+
+	f.hold(t, linkWithGroups(200, groupOps)) // the current list
+	e, err = adapter.UserEntitlements(context.Background(), edgeUser)
+	require.NoError(t, err)
+	assert.Equal(t, []uint{groupOps}, e.LLMs)
+	e, err = adapter.UserEntitlements(context.Background(), 99)
+	assert.NoError(t, err)
+	assert.Nil(t, e, "no link: refused, not unavailable")
 }
 
 // The issuer was removed after the token was validated.
@@ -628,7 +656,7 @@ func TestFollowGroups_LinksChangeDuringTheCall(t *testing.T) {
 			assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, f.auth(token)))
 		}
 		assert.Equal(t, 1, f.hub.asked(), "then refused without a question")
-		_, ok := f.store.EntitlementsOf(edgeUser)
+		_, ok, _ := f.store.EntitlementsOf(edgeUser)
 		assert.False(t, ok, "no entitlements are held for a disabled user")
 	}
 	t.Run("the user is marked disabled", func(t *testing.T) {
@@ -763,7 +791,7 @@ func TestTokenBindingStore_ReplaceUser(t *testing.T) {
 		l, ok := s.LookupUser(7, "alice")
 		require.True(t, ok)
 		assert.Equal(t, &UserGroups{IssuerID: 7, GroupIDs: []uint32{groupOps}, IssuedAt: 200}, l.Groups)
-		e, ok := s.EntitlementsOf(edgeUser)
+		e, ok, _ := s.EntitlementsOf(edgeUser)
 		require.True(t, ok)
 		assert.Equal(t, []uint{groupOps}, e.LLMs)
 		_, ok = s.LookupUser(7, "alice-old")
@@ -820,7 +848,8 @@ func TestTokenBindingStore_ReplaceUserAfterAListWithoutEntitlements(t *testing.T
 		require.NoError(t, err)
 		require.NoError(t, store.ApplyUserLinksFrom(true, false, []*pb.TokenUserLink{tokenUserLink("alice", edgeUser, 1), tokenUserLink("bob", 43, 1)}))
 		require.NoError(t, store.ReplaceUser(store.UserLinksSeq(), []*pb.TokenUserLink{linkWithGroups(100, groupEng)}))
-		assert.False(t, store.EntitlementsKnown(), "bob's are not")
+		_, _, err = store.EntitlementsOf(43)
+		assert.ErrorIs(t, err, errEntitlementsNotSent, "bob's are not known")
 		var rows []database.TokenUserLink
 		require.NoError(t, db.Find(&rows).Error)
 		require.Len(t, rows, 2)
@@ -838,7 +867,7 @@ func checkUserLinkIndex(t *testing.T, s *TokenBindingStore) {
 	n := 0
 	for id, keys := range s.users.byUser {
 		assert.NotEmpty(t, keys, "user %d", id)
-		_, ok := s.EntitlementsOf(id)
+		_, ok, _ := s.EntitlementsOf(id)
 		assert.True(t, ok, "user %d", id)
 		for _, k := range keys {
 			n++
@@ -868,7 +897,7 @@ func TestTokenBindingStore_ReplaceUserMovesASubject(t *testing.T) {
 		// All of a user's links go to others: nothing of the user stays.
 		require.NoError(t, store.ReplaceUser(store.UserLinksSeq(), []*pb.TokenUserLink{link("c1", 44, 0)}))
 		replace(link("c1", 45, 0))
-		_, ok := store.EntitlementsOf(44)
+		_, ok, _ := store.EntitlementsOf(44)
 		assert.False(t, ok, "the user has no link any more")
 
 		restarted, err := NewTokenBindingStore(db)

@@ -401,21 +401,29 @@ func (s *TokenBindingStore) LookupUser(issuerID uint32, subject string) (UserLin
 	return l, ok
 }
 
-// EntitlementsKnown reports whether the control plane sends the users'
-// entitlements (false: one that predates them; a delegated request is
-// then answered 503, as no user's entitlements can be checked).
-func (s *TokenBindingStore) EntitlementsKnown() bool {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return !s.users.legacy
-}
+// errEntitlementsNotSent: the control plane predates delegation and sends
+// no entitlements, so a delegated request cannot be checked (503).
+var errEntitlementsNotSent = errors.New("the control plane sends no user entitlements (it predates delegation); upgrade it")
+
+// errEntitlementsLate: the entitlements held came with a list from before the
+// control plane's last answer about the user (UserLink.Outdated), and may be
+// wider than the user's are now.
+var errEntitlementsLate = errors.New("the user's entitlements held are older than the control plane's last answer; waiting for the current list")
 
 // EntitlementsOf returns the entitlements of a linked user (TAS-84
 // znqr.25). ok is false for a user this edge holds no link of: the caller
-// refuses, never lets the request through.
-func (s *TokenBindingStore) EntitlementsOf(userID uint) (e *delegation.Entitlements, ok bool) {
+// refuses, never lets the request through. An error means that they cannot be
+// checked now (503). A request reads them after its token was accepted, so the
+// links may have changed since: what makes them unusable is read with them.
+func (s *TokenBindingStore) EntitlementsOf(userID uint) (e *delegation.Entitlements, ok bool, err error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if s.users.legacy {
+		return nil, false, errEntitlementsNotSent
+	}
+	if keys := s.users.byUser[userID]; len(keys) > 0 && s.users.links[keys[0]].Outdated { // all of a user's links are, or none
+		return nil, false, errEntitlementsLate
+	}
 	e, ok = s.users.entitlements[userID]
-	return e, ok
+	return e, ok, nil
 }

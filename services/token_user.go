@@ -82,9 +82,17 @@ var ErrExternalIdentityTaken = errors.New("the subject is already linked to anot
 // replica; across replicas the unique index on issuer and subject decides.
 var tokenUserLocks sync.Map
 
-func tokenUserLock(issuerID uint, subject string) *sync.Mutex {
-	m, _ := tokenUserLocks.LoadOrStore(strconv.FormatUint(uint64(issuerID), 10)+"\x00"+subject, &sync.Mutex{})
-	return m.(*sync.Mutex)
+// lockTokenUser takes the lock of a subject and returns what releases it, or
+// ctx's error when ctx ends first.
+func lockTokenUser(ctx context.Context, issuerID uint, subject string) (unlock func(), err error) {
+	l, _ := tokenUserLocks.LoadOrStore(strconv.FormatUint(uint64(issuerID), 10)+"\x00"+subject, make(chan struct{}, 1))
+	lock := l.(chan struct{})
+	select {
+	case lock <- struct{}{}:
+		return func() { <-lock }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // ResolveTokenUser returns the Studio user of a verified subject. A linked
@@ -115,9 +123,11 @@ func (s *Service) ResolveTokenUser(ctx context.Context, req TokenUserRequest) (*
 		return &TokenUserResult{Status: TokenUserRefused, Reason: fmt.Sprintf("issuer %q is disabled", issuer.Slug)}, nil
 	}
 
-	lock := tokenUserLock(issuer.ID, req.Subject)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock, err := lockTokenUser(ctx, issuer.ID, req.Subject)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 
 	user, stale, err := s.linkedTokenUser(db, &issuer, req.Subject)
 	if err != nil {
@@ -511,9 +521,11 @@ func (s *Service) LinkUserExternalIdentity(userID, issuerID uint, subject string
 	if key == "" {
 		return nil, helpers.NewBadRequestError("the issuer URL does not resolve")
 	}
-	lock := tokenUserLock(issuerID, subject)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock, err := lockTokenUser(context.Background(), issuerID, subject)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	if _, err := models.FindExternalIdentity(s.DB, issuerID, subject); err == nil {
 		return nil, ErrExternalIdentityTaken
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {

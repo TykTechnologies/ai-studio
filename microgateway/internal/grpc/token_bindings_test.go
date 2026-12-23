@@ -381,7 +381,10 @@ func TestEdgeClient_TokenUserLinks(t *testing.T) {
 	legacy.UserLinks, legacy.UserLinksSet = []*pb.TokenUserLink{alice}, true
 	require.NoError(t, c.processControlMessage(bindingsMessage(legacy)))
 	assert.Equal(t, tokenbinding.LegacyUserLinksHash([]*pb.TokenUserLink{alice}), store.UserLinksHash())
-	assert.False(t, store.EntitlementsKnown(), "a legacy hub's links carry no entitlements")
+	link, ok := store.LookupUser(1, "alice")
+	require.True(t, ok)
+	_, _, err := store.EntitlementsOf(link.UserID)
+	assert.Error(t, err, "a legacy hub's links carry no entitlements")
 
 	// An older control plane: a full table without links drops them.
 	require.NoError(t, c.processControlMessage(bindingsMessage(tokenbinding.Full(table))))

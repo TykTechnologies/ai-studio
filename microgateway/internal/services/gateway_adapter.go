@@ -1256,22 +1256,15 @@ func (a *GatewayServiceAdapter) SetUserEntitlements(store *TokenBindingStore) {
 // gateway answers 503 rather than refusing the user as not entitled.
 var errNoUserEntitlements = errors.New("no token user links store is attached")
 
-// errEntitlementsNotSent: the control plane predates delegation and sends
-// no entitlements, so a delegated request cannot be checked (503).
-var errEntitlementsNotSent = errors.New("the control plane sends no user entitlements (it predates delegation); upgrade it")
-
 // UserEntitlements returns the entitlements of a user this edge holds a
 // link of; nil (refused) for one it holds none of. With no store it fails.
 func (a *GatewayServiceAdapter) UserEntitlements(_ context.Context, userID uint) (*delegation.Entitlements, error) {
 	if a.userEntitlements == nil {
 		return nil, errNoUserEntitlements
 	}
-	if !a.userEntitlements.EntitlementsKnown() {
-		return nil, errEntitlementsNotSent
-	}
-	e, ok := a.userEntitlements.EntitlementsOf(userID)
-	if !ok {
-		return nil, nil
+	e, ok, err := a.userEntitlements.EntitlementsOf(userID)
+	if err != nil || !ok {
+		return nil, err
 	}
 	return e, nil
 }

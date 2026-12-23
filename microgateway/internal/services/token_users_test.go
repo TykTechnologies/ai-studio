@@ -631,7 +631,6 @@ func TestUserLinksFromAHubBeforeDelegation(t *testing.T) {
 	current := tokenUserLink("alice", edgeUser, 1)
 	current.Entitlements = &pb.UserEntitlements{LlmIds: []uint32{3}}
 	require.NoError(t, reloaded.ApplyUserLinksFrom(true, true, []*pb.TokenUserLink{current}))
-	assert.True(t, reloaded.EntitlementsKnown(), "a current hub's links")
 	adapter.SetUserEntitlements(reloaded)
 	e, err := adapter.UserEntitlements(context.Background(), edgeUser)
 	require.NoError(t, err)
