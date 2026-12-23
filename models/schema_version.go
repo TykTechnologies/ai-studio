@@ -404,7 +404,13 @@ const (
 	//     ledger_session_rollups, ledger_daily_rollups, ledger_settings,
 	//     ledger_categories, taxonomies, taxonomy_versions, taxonomy_categories,
 	//     ledger_insights and whatif_results (midsommar-clean-d5wx.35).
-	SchemaVersion          = 84
+	// 85: identity_budgets (new table): budgets per signed-in user and per
+	//     agent type (midsommar-clean-znqr.28, TAS-121), and
+	//     idx_llm_chat_records_agent_type_time (partial,
+	//     models.ConcurrentIndexes); native_resources.identity (nullable
+	//     text). Additive. Older code ignores them and sends
+	//     edges no identity budgets: edges keep the last ones synced.
+	SchemaVersion          = 85
 	MinReaderSchemaVersion = 77
 )
 

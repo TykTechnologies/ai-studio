@@ -1267,7 +1267,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 		p.goAnalyzeFor(r, func() { p.analyzeResponse(llm, app, status, body, reqBody, r) })
 		return
 	}
-	if _, _, err := p.budgetService.CheckBudget(app, llm); err != nil {
+	if err := p.checkBudget(r, app, llm); err != nil {
 		status, msg := budgetDenial(err, "Budget limit exceeded")
 		if status == http.StatusForbidden && !errors.Is(err, services.ErrAppInactive) {
 			recordPolicyBlock(r.Context(), "budget", "budget")
@@ -2256,7 +2256,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		})
 		return
 	}
-	if _, _, err := p.budgetService.CheckBudget(app, llm); err != nil {
+	if err := p.checkBudget(r, app, llm); err != nil {
 		status, msg := budgetDenial(err, "Budget limit exceeded")
 		if status == http.StatusForbidden && !errors.Is(err, services.ErrAppInactive) {
 			recordPolicyBlock(r.Context(), "budget", "budget")
