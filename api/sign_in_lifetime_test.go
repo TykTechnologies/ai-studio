@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -142,6 +143,8 @@ func TestTokenReuseIsAudited(t *testing.T) {
 		assert.Equal(t, "refresh token", d["reused"])
 		assert.Equal(t, models.AgentTypeClaudeCode, d["agent_type"])
 		assert.Equal(t, rec.IP, d["address"])
+		assert.Equal(t, "/x/claude-code/oauth/token", rec.URL)
+		assert.Equal(t, "/x/:agentType/oauth/token", rec.Route)
 		assert.EqualValues(t, f.user.ID, d["user_id"])
 		secretFree(t, all, first.RefreshToken, second.RefreshToken, first.AccessToken, second.AccessToken)
 	})
@@ -150,11 +153,17 @@ func TestTokenReuseIsAudited(t *testing.T) {
 		code := f.code(t, testPKCEChallenge)
 		status, _, body := f.token(f.form(code, testPKCEVerifier), nil)
 		require.Equal(t, http.StatusOK, status, body)
-		for range 2 {
+		for i := range 2 {
+			stop := captureLogs(t)
 			status, _, _ = f.token(f.form(code, testPKCEVerifier), nil)
+			logs := stop()
 			assert.Equal(t, http.StatusBadRequest, status)
+			assert.Equal(t, i > 0, strings.Contains(logs, "revoked before, presented by client"), "attempt %d", i+1)
+			secretFree(t, logs, code)
 		}
 		rec, all := only(t)
+		assert.Equal(t, "/oauth/token", rec.URL)
+		assert.Equal(t, "/oauth/token", rec.Route)
 		assert.Equal(t, f.client.ClientID, rec.ResourceID)
 		assert.Contains(t, string(rec.Diff), "authorization code")
 		secretFree(t, all, code)

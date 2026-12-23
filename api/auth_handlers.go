@@ -1663,13 +1663,16 @@ func (a *API) checkOAuthGrantApp(appID *uint, userID uint, clientID string) (int
 // after it was redeemed. A failure is logged: the request is refused
 // either way.
 func (a *API) revokeReusedAuthCode(c *gin.Context, tokens *services.OAuthTokenService, code, clientID string) {
-	revoked, err := tokens.RevokeReusedAuthCode(code)
+	rt, revoked, err := tokens.RevokeReusedAuthCode(code)
 	if err != nil {
 		log.Printf("Token endpoint: revoking the tokens of a reused auth code (client %s) failed: %v", clientID, err)
 		return
 	}
-	if revoked != nil {
-		a.reportTokenReuse(c, services.ReusedAuthCode, clientID, revoked)
+	switch {
+	case revoked:
+		a.reportTokenReuse(c, services.ReusedAuthCode, clientID, rt)
+	case rt != nil:
+		log.Printf("Token endpoint: used authorization code of token family %s, revoked before, presented by client %s", rt.FamilyID, clientID)
 	}
 }
 
@@ -1681,7 +1684,8 @@ func (a *API) reportTokenReuse(c *gin.Context, what, presentedBy string, rt *mod
 	log.Printf("Token endpoint: used %s presented again by client %s from %s; token family %s of user %d (client %s, agent type %q) revoked",
 		what, presentedBy, c.ClientIP(), rt.FamilyID, rt.UserID, rt.ClientID, rt.AgentType)
 	a.service.AuditTokenReuse(c.Request.Context(), services.TokenReuse{
-		What: what, PresentedBy: presentedBy, IP: c.ClientIP(), UserAgent: c.Request.UserAgent(), Token: rt})
+		What: what, PresentedBy: presentedBy, IP: c.ClientIP(), UserAgent: c.Request.UserAgent(),
+		Path: c.Request.URL.Path, Route: c.FullPath(), Token: rt})
 }
 
 // writeIssuedTokens sends the token response. It never carries the App's

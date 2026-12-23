@@ -162,18 +162,31 @@ func TestOAuthTokenService(t *testing.T) {
 		_, err = tokens.RedeemAuthCode(code, &row)
 		require.ErrorIs(t, err, services.ErrAuthCodeNotRedeemable)
 
-		revoked, err := tokens.RevokeReusedAuthCode(code)
+		reused, revoked, err := tokens.RevokeReusedAuthCode(code)
 		require.NoError(t, err)
-		require.NotNil(t, revoked)
-		require.Equal(t, rt.FamilyID, revoked.FamilyID)
-		require.Equal(t, user.ID, revoked.UserID)
+		require.True(t, revoked)
+		require.Equal(t, rt.FamilyID, reused.FamilyID)
+		require.Equal(t, user.ID, reused.UserID)
 		access, live := familyState(t, db, rt.FamilyID)
 		require.Zero(t, access)
 		require.Zero(t, live)
 
-		revoked, err = tokens.RevokeReusedAuthCode(code)
+		reused, revoked, err = tokens.RevokeReusedAuthCode(code)
 		require.NoError(t, err)
-		require.Nil(t, revoked, "revoked before")
+		require.False(t, revoked, "revoked before")
+		require.Equal(t, rt.FamilyID, reused.FamilyID)
+	})
+
+	t.Run("a reused refresh token without a family revokes no other", func(t *testing.T) {
+		used := time.Now()
+		row := models.RefreshToken{TokenHash: "sha256:no-family-used", ClientID: "c", UserID: user.ID, ExpiresAt: used.Add(time.Hour), UsedAt: &used}
+		other := models.RefreshToken{TokenHash: "sha256:no-family-other", ClientID: "c", UserID: user.ID + 1, ExpiresAt: used.Add(time.Hour)}
+		require.NoError(t, db.Create(&row).Error)
+		require.NoError(t, db.Create(&other).Error)
+		_, err := tokens.Refresh("reused", &row)
+		require.ErrorIs(t, err, services.ErrRefreshTokenRevoked, "nothing was revoked, so nothing is audited")
+		require.NoError(t, db.First(&other, other.ID).Error)
+		require.Nil(t, other.RevokedAt)
 	})
 
 	t.Run("a redeemed code is used; it, an expired and an unknown code are not redeemable", func(t *testing.T) {
@@ -197,12 +210,12 @@ func TestOAuthTokenService(t *testing.T) {
 
 	t.Run("an unused, unknown or expired code revokes nothing", func(t *testing.T) {
 		code, _ := newRedeemableCode(t, db, user.ID, &appID)
-		revoked, err := tokens.RevokeReusedAuthCode(code)
-		require.NoError(t, err)
-		require.Empty(t, revoked)
-		revoked, err = tokens.RevokeReusedAuthCode("no-such-code")
-		require.NoError(t, err)
-		require.Empty(t, revoked)
+		for _, c := range []string{code, "no-such-code"} {
+			reused, revoked, err := tokens.RevokeReusedAuthCode(c)
+			require.NoError(t, err)
+			require.False(t, revoked)
+			require.Nil(t, reused)
+		}
 	})
 
 	t.Run("revoking one family leaves others alone", func(t *testing.T) {
@@ -297,8 +310,8 @@ func TestOAuthReuse_ReportedOnce_Postgres(t *testing.T) {
 			require.NoError(t, err)
 			reported := errors.New("reported")
 			errs = pgtest.Concurrently(n, func(int) error {
-				revoked, err := tokens.RevokeReusedAuthCode(code)
-				if err == nil && revoked != nil {
+				_, revoked, err := tokens.RevokeReusedAuthCode(code)
+				if err == nil && revoked {
 					return reported
 				}
 				return err
@@ -331,6 +344,8 @@ func TestRevokeFamily_DuringARefresh_Postgres(t *testing.T) {
 
 	refresh := db.Begin()
 	defer refresh.Rollback()
+	var refreshPID int
+	require.NoError(t, refresh.Raw("SELECT pg_backend_pid()").Scan(&refreshPID).Error)
 	require.NoError(t, refresh.Model(&models.RefreshToken{}).Where("id = ?", rt.ID).Update("used_at", time.Now()).Error)
 	next := *rt
 	next.ID, next.TokenHash = 0, "sha256:next"
@@ -343,7 +358,7 @@ func TestRevokeFamily_DuringARefresh_Postgres(t *testing.T) {
 	}()
 	require.Eventually(t, func() bool {
 		var waiting int64
-		require.NoError(t, db.Raw("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%refresh_tokens%'").Scan(&waiting).Error)
+		require.NoError(t, db.Raw("SELECT count(*) FROM pg_stat_activity WHERE ? = ANY(pg_blocking_pids(pid))", refreshPID).Scan(&waiting).Error)
 		return waiting > 0
 	}, 10*time.Second, 20*time.Millisecond, "the revocation waits for the refresh")
 	require.NoError(t, refresh.Commit().Error)

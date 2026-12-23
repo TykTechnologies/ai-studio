@@ -27,6 +27,10 @@ type TokenReuse struct {
 	PresentedBy string
 	IP          string
 	UserAgent   string
+	// Path and Route are the token endpoint it was presented at, without a
+	// query: a client may have put the credential there.
+	Path  string
+	Route string
 	// Token is a token of the revoked family: whose sign-in it was.
 	Token *models.RefreshToken
 }
@@ -53,8 +57,8 @@ func (s *Service) AuditTokenReuse(ctx context.Context, r TokenReuse) {
 		UserAgent:    userAgent,
 		Action:       "OAuth Token Reuse",
 		Method:       http.MethodPost,
-		URL:          "/oauth/token",
-		Route:        "/oauth/token",
+		URL:          r.Path,
+		Route:        r.Route,
 		Status:       http.StatusBadRequest,
 		ResourceType: "oauth_client",
 		ResourceID:   r.Token.ClientID,

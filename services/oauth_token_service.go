@@ -136,30 +136,34 @@ func (s *OAuthTokenService) RedeemAuthCode(codeValue string, authCode *models.Au
 // RevokeReusedAuthCode revokes the family of an authorization code that
 // was presented again after it was redeemed (RFC 6749 section 4.1.2). A
 // code that is unknown, unused or carries no family revokes nothing.
-// It returns a refresh token of the family it revoked, for the log and the
-// audit trail; nil when it revoked none, as for a family revoked before. Of
-// several requests with one code, one gets the token.
-func (s *OAuthTokenService) RevokeReusedAuthCode(codeValue string) (*models.RefreshToken, error) {
+// It returns a refresh token of the code's family, for the log and the audit
+// trail, nil when there is none; revoked is false when the family had been
+// revoked before. Of several requests with one code, one gets revoked true.
+func (s *OAuthTokenService) RevokeReusedAuthCode(codeValue string) (rt *models.RefreshToken, revoked bool, err error) {
 	var authCode models.AuthCode
-	err := s.db.Where("code = ?", models.HashOAuthSecret(codeValue)).First(&authCode).Error
+	err = s.db.Where("code = ?", models.HashOAuthSecret(codeValue)).First(&authCode).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if !authCode.Used || authCode.FamilyID == "" {
-		return nil, nil
+		return nil, false, nil
 	}
 	_, n, err := s.revoke("family_id = ?", authCode.FamilyID)
-	if err != nil || n == 0 {
-		return nil, err
+	if err != nil {
+		return nil, false, err
 	}
-	var rt models.RefreshToken
-	if err := s.db.Where("family_id = ?", authCode.FamilyID).Order("id").Take(&rt).Error; err != nil {
-		return nil, err
+	var first models.RefreshToken
+	err = s.db.Where("family_id = ?", authCode.FamilyID).Order("id").Take(&first).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, false, nil
 	}
-	return &rt, nil
+	if err != nil {
+		return nil, false, err
+	}
+	return &first, n > 0, nil
 }
 
 // FindRefreshToken returns the refresh token with value refreshValue,
@@ -263,8 +267,11 @@ func (s *OAuthTokenService) familyStart(familyID string) (time.Time, error) {
 
 // reused revokes familyID after a reused refresh token and returns
 // ErrRefreshTokenReused, ErrRefreshTokenRevoked when it was revoked before, or
-// the revocation's error.
+// the revocation's error. No family is nothing to revoke, as in RevokeFamily.
 func (s *OAuthTokenService) reused(familyID string) error {
+	if familyID == "" {
+		return ErrRefreshTokenRevoked
+	}
 	_, n, err := s.revoke("family_id = ?", familyID)
 	if err != nil {
 		return fmt.Errorf("revoking the token family of a reused refresh token: %w", err)
