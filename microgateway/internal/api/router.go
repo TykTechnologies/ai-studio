@@ -243,6 +243,29 @@ func appProjectRefusal(ctx context.Context, src AppProjectSource, appID uint, co
 	return res.BudgetCode, nil, nil
 }
 
+// endpointPersonalKey resolves the personal key a custom endpoint was called
+// with to the user's member App in the project X-Tyk-Project (code) names, or
+// in the default one, as the other routes do (proxy.ResolvePersonalKey).
+func endpointPersonalKey(ctx context.Context, src AppProjectSource, key *services.TokenValidationResult, code string) (*proxy.AuthIdentity, error) {
+	var ps projects.Service
+	if src != nil {
+		ps = src.ProjectsService()
+	}
+	user := key.PersonalUserID
+	cred := &models.Credential{ID: key.TokenID, KeyID: key.TokenName, Active: true, Kind: models.CredentialKindPersonal, UserID: &user}
+	res, err := proxy.ResolvePersonalKey(ctx, ps, cred, code)
+	if err != nil {
+		if _, refused := projects.AsError(err); !refused {
+			err = fmt.Errorf("%w: %w", coresvc.ErrCredentialCheckUnavailable, err)
+		}
+		return nil, err
+	}
+	if !res.App.IsActive {
+		return nil, coresvc.ErrAppInactive
+	}
+	return proxy.AppKeyIdentity(res.App, cred), nil
+}
+
 // refuseEndpointCredential answers a custom endpoint's refused token, App key
 // or personal key that is more than an invalid credential, classified as on
 // the other routes (proxy.ClassifyRefusal). The client gets the code; the detail is for the log. It reports
@@ -586,6 +609,11 @@ func respondTokenRefused(c *gin.Context) {
 // handlePluginEndpoint dispatches HTTP requests to the appropriate plugin's custom endpoint handler.
 // URL format: /plugins/{pluginName}/{subPath...}
 func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
+	agents := config.Agents
+	if agents == nil {
+		agents = services.InstalledAgents
+	}
+	resolveAgent := newResolveAgentHook(agents, services.TokenIssuerID)
 	// Limits the warnings of refusals that repeat on every request, per
 	// refusal and plugin.
 	refusalWarnings := &warnlimit.Limiter{}
@@ -687,9 +715,9 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 		if route.RequireAuth {
 			var appID uint
 			pluginAuthenticated := false
-			tokenAuthenticated := false                // native token auth accepted the request
-			tokenIssuer := ""                          // its issuer's slug
-			var identity *authidentity.IdentityContext // who authentication found, for a refusal's trace
+			tokenAuthenticated := false      // native token auth accepted the request
+			tokenIssuer := ""                // its issuer's slug
+			var identity *proxy.AuthIdentity // who authentication found
 			target := proxy.AuthTarget{Kind: proxy.AuthTargetPlugin, ID: route.PluginID, Slug: pluginName}
 			// Native token auth first, so that a missing token is refused
 			// with its reason too (missing_credential).
@@ -730,7 +758,7 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 					pluginAuthenticated = true
 					tokenAuthenticated = true
 					tokenIssuer = res.IssuerSlug
-					identity = res.Identity
+					identity = proxy.TokenIdentity(res)
 					endpointReq.Subject = res.Subject
 					endpointReq.Claims = proxy.TokenAuthClaims(res)
 				}
@@ -765,10 +793,21 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 			}
 
 			if !pluginAuthenticated {
-				identity = &authidentity.IdentityContext{CredentialType: authidentity.CredentialAppSecret}
 				tokenResult, err := config.Services.GatewayService.ValidateAPIToken(token)
+				switch {
+				case err != nil:
+					identity = proxy.AppKeyIdentity(&models.App{}, nil) // a refused agent's; its App is the refusal's
+				case tokenResult.PersonalUserID != 0:
+					identity, err = endpointPersonalKey(c.Request.Context(), config.AppProjects, tokenResult, strings.TrimSpace(c.GetHeader(projects.HeaderProject)))
+				default:
+					identity = proxy.AppKeyIdentity(&models.App{ID: tokenResult.AppID}, nil)
+				}
 				if err != nil {
-					if refuseEndpointCredential(c, config, refusalWarnings, capture, route.PluginID, proxy.TokenAuthResult{Err: err, Identity: identity}) {
+					refused := proxy.TokenAuthResult{Err: err}
+					if identity != nil {
+						refused.Identity = &identity.IdentityContext
+					}
+					if refuseEndpointCredential(c, config, refusalWarnings, capture, route.PluginID, refused) {
 						return
 					}
 					// The error's text is for the log: it can name an App
@@ -777,30 +816,32 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 					c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credential"})
 					return
 				}
-				appID = tokenResult.AppID
+				appID = identity.AppID
 			}
 
 			endpointReq.Authenticated = true
 			capture.SetApp(appID)
 
-			// A suspended or revoked agent App is refused here too
-			// (TAS-84 znqr.12), however it authenticated, before its App
-			// is read: whether or not that read succeeds.
-			agents := config.Agents
-			if agents == nil {
-				agents = services.InstalledAgents
+			// The request's Agent is resolved as on the other routes
+			// (TAS-84 znqr.12), from the actor, the client or the App: a
+			// suspended or revoked one is refused before the App is read,
+			// whether or not that read succeeds. So is a request below the
+			// Agent's minimum assurance.
+			err := resolveAgent(c.Request, identity)
+			if err == nil {
+				if ie := authidentity.Enforce(authidentity.Requirements{MinAssurance: identity.AgentMinAssurance}, &identity.IdentityContext); ie != nil {
+					err = ie
+				}
 			}
-			registry := agents()
-			if ie := agentAppRefusal(registry, appID); ie != nil {
-				log.Warn().Str("code", ie.Code).Uint("app_id", appID).Msg("identity refusal")
-				capture.RefuseIdentity(ie, identity, config.tracingOff)
-				c.JSON(ie.Status(), gin.H{"error": ie.Code})
-				return
-			}
-			if registry.Unresolved(appID) {
-				log.Warn().Err(agentregistry.ErrUnresolved).Uint("app_id", appID).Msg("Custom endpoint: answering 503")
-				c.Header("Retry-After", "5")
-				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "the credential could not be checked, retry shortly"})
+			if err != nil {
+				var ie *authidentity.Error
+				if errors.As(err, &ie) {
+					err = ie.ForApp(appID) // the trace is the caller's App's
+				} else {
+					err = fmt.Errorf("%w: %w", coresvc.ErrCredentialCheckUnavailable, err)
+				}
+				refuseEndpointCredential(c, config, refusalWarnings, capture, route.PluginID,
+					proxy.TokenAuthResult{Err: err, Identity: &identity.IdentityContext, IssuerSlug: tokenIssuer})
 				return
 			}
 			// The project rules of the other routes: a member App of an

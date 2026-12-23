@@ -101,13 +101,6 @@ func TestResolveAgentHook(t *testing.T) {
 		assert.Equal(t, authidentity.ErrAgentSuspended, ie.Code)
 		assert.Empty(t, id.AgentID)
 	})
-	t.Run("custom endpoints refuse a suspended agent App", func(t *testing.T) {
-		ie := agentAppRefusal(reg, 22)
-		require.NotNil(t, ie)
-		assert.Equal(t, 403, ie.Status())
-		assert.Nil(t, agentAppRefusal(reg, 21))
-		assert.Nil(t, agentAppRefusal(reg, 5))
-	})
 }
 
 // zcgh: the AgentApp hook says which Apps the agent registry holds,
