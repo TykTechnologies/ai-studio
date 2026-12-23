@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"net/http"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
@@ -541,32 +543,51 @@ func TestFollowGroups_ListDuringTheQuestion(t *testing.T) {
 	})
 }
 
-// The hub's clock is set back after an answer, so its lists look older. A
-// disabled user is refused at once all the same. One who is deleted, whom a
-// list only leaves out, is served until a list is newer than the answer.
+// The hub's clock is set back after an answer, so its lists look older and the
+// time held is in the future, also after a restart of the edge. A disabled
+// user is refused at once all the same. One who is deleted, whom a list only
+// leaves out, is served until a list is newer than the answer.
 func TestFollowGroups_ClockSetBackAfterTheAnswer(t *testing.T) {
 	const token = "alice|cli|200|ops"
-	start := func(t *testing.T) *groupsFixture {
-		f := newGroupsFixture(t)
-		listAt(t, f.store, 1, linkWithGroups(100, groupEng))
-		f.hub.answer = answerAt(5, linkWithGroups(200, groupOps))
-		require.NoError(t, f.auth(token))
-		return f
+	restart := func(t *testing.T, f *groupsFixture) {
+		f.store.Close()
+		store, err := NewTokenBindingStore(f.store.db)
+		require.NoError(t, err)
+		f.store, f.a = store, NewTokenAuthenticator(store.db, tokenFakeDecrypt, store)
+		f.a.SetCredentialSync(currentCredentialList(t, store.db))
+		f.a.SetTokenUserSyncer(f.hub)
 	}
-	t.Run("disabled", func(t *testing.T) {
-		f := start(t)
-		listAt(t, f.store, 3, disabledUser(linkWithGroups(0)))
-		assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, f.auth(token)))
-		assert.Equal(t, 1, f.hub.asked(), "without a question")
-	})
-	t.Run("deleted", func(t *testing.T) {
-		f := start(t)
-		listAt(t, f.store, 3)
-		assert.NoError(t, f.auth(token))
-		assert.Equal(t, replacedLinksHash, f.store.UserLinksHash(), "each heartbeat asks for the list")
-		listAt(t, f.store, 6)
-		assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, f.auth(token)))
-	})
+	for name, then := range map[string]func(*testing.T, *groupsFixture){
+		"running":   func(*testing.T, *groupsFixture) {},
+		"restarted": restart,
+	} {
+		start := func(t *testing.T) *groupsFixture {
+			f := newGroupsFixture(t)
+			listAt(t, f.store, 1, linkWithGroups(100, groupEng))
+			f.hub.answer = answerAt(5, linkWithGroups(200, groupOps))
+			require.NoError(t, f.auth(token))
+			then(t, f)
+			return f
+		}
+		t.Run(name+", disabled", func(t *testing.T) {
+			f := start(t)
+			listAt(t, f.store, 3, disabledUser(linkWithGroups(0)))
+			assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, f.auth(token)))
+			then(t, f)
+			assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, f.auth(token)))
+			assert.Equal(t, 1, f.hub.asked(), "without a question")
+		})
+		t.Run(name+", deleted", func(t *testing.T) {
+			f := start(t)
+			listAt(t, f.store, 3)
+			assert.NoError(t, f.auth(token))
+			assert.Equal(t, replacedLinksHash, f.store.UserLinksHash(), "each heartbeat asks for the list")
+			then(t, f)
+			assert.NoError(t, f.auth(token))
+			listAt(t, f.store, 6)
+			assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, f.auth(token)))
+		})
+	}
 }
 
 // An answer that does not say when its links were read is a fault.
@@ -695,6 +716,73 @@ func TestFollowGroups_Delegated(t *testing.T) {
 	var refused *BoundRefusal
 	require.ErrorAs(t, err, &refused)
 	assert.EqualValues(t, 5, refused.AppID, "the agent trace has the agent's App")
+}
+
+// certGroupsValidator is groupsValidator with certStub's X.509-SVIDs.
+type certGroupsValidator struct{ groupsValidator }
+
+func (certGroupsValidator) ValidateCertificate(ctx context.Context, chain []*x509.Certificate) (*tokenauth.Result, error) {
+	return (&certStub{}).ValidateCertificate(ctx, chain)
+}
+
+// znqr.452: with a workload's certificate beside it, a token changes its
+// user's groups as it does alone. The workload is the request's actor, not the
+// token's: a token without the claim still says that the user has no groups,
+// and only one that names an actor itself says nothing about them.
+func TestFollowGroups_WithACertificate(t *testing.T) {
+	const bot, agent = "spiffe://example.org/bot", 5
+	for name, tc := range map[string]struct {
+		token string
+		asked int
+		llms  []uint
+	}{
+		"no groups claim":                           {"alice|web|200|-", 1, nil},
+		"other groups":                              {"alice|web|200|ops", 1, []uint{groupOps}},
+		"the same groups":                           {"alice|web|200|eng", 0, []uint{groupEng}},
+		"the claim left out for its size":           {"alice|web|200|left-out", 0, []uint{groupEng}},
+		"a delegated token that names the bot":      {"alice|web|200|act:bot-sub", 0, []uint{groupEng}},
+		"no groups claim, the agent's client":       {"alice|bot-cli|200|-", 1, nil},
+		"no groups claim, an ordinary App's client": {"alice|app-cli|200|-", 1, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newGroupsFixture(t)
+			tokenauth.Register(func() tokenauth.Validator { return certGroupsValidator{} })
+			f.a = NewTokenAuthenticator(f.a.db, tokenFakeDecrypt, f.store)
+			f.a.SetTokenUserSyncer(f.hub)
+			t.Cleanup(func() { installAgentApps(nil, time.Time{}, time.Time{}) })
+			installAgentApps([]*pb.AgentAppConfig{{AppId: agent, Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{
+				{Kind: models.AppBindingSPIFFE, Value: bot},
+				{Kind: models.AppBindingTokenSubject, IssuerId: 7, TenantId: "t", Value: "bot-sub"},
+			}}}, time.Time{}, time.Time{})
+			require.NoError(t, f.store.Apply(tokenbinding.Full(tokenbinding.Table{
+				{IssuerID: 7, TenantID: "t", ClientID: "bot-cli"}: {AppID: agent},
+				{IssuerID: 7, TenantID: "t", ClientID: "app-cli"}: {AppID: 1},
+			})))
+			holdSPIFFE(t, f.store, &pb.SPIFFEBinding{SpiffeId: bot, AppId: agent})
+			auth := func() (*TokenAuthentication, error) {
+				return f.a.AuthenticateCertificateAndToken(context.Background(), certFor(t, bot), "Bearer "+tc.token, EndpointTokenAuthSetting{})
+			}
+
+			f.hold(t, linkWithGroups(100, groupEng))
+			if tc.asked > 0 {
+				f.hub.answer = func(string) (*pb.SyncTokenUserResponse, error) { return nil, errors.New("down") }
+				_, err := auth()
+				require.ErrorIs(t, err, ErrTokenUserUnavailable, "not served with the groups held")
+				f.hub.tokens = nil
+			}
+			var groups []uint32
+			for _, id := range tc.llms {
+				groups = append(groups, uint32(id))
+			}
+			f.hub.answer = synced(linkWithGroups(200, groups...))
+			got, err := auth()
+			require.NoError(t, err)
+			assert.EqualValues(t, edgeUser, got.ForUserID)
+			assert.Equal(t, bot, got.Identity.Actor.ID, "the agent acts, whatever the token names")
+			assert.Equal(t, tc.asked, f.hub.asked())
+			assert.ElementsMatch(t, tc.llms, f.llms(t))
+		})
+	}
 }
 
 // Without a verdict of the hub a token that would change the groups is not

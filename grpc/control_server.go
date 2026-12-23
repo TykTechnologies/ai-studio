@@ -3661,6 +3661,10 @@ const (
 	// the snapshot while one is on (snapshot_projects.go).
 	topicProjectSettingsChanged = "system.project_settings.changed"
 
+	// Context ledger settings: the ledger is in the snapshot while it is on
+	// (snapshot_context_ledger.go).
+	topicLedgerSettingsChanged = services.TopicLedgerSettingsChanged
+
 	// Agent types: how the custom ones are recognised is in the snapshot
 	// (snapshot_agent_types.go).
 	topicAgentTypesChanged = services.TopicAgentTypesChanged
@@ -3753,6 +3757,7 @@ func (s *ControlServer) subscribeToConfigChanges() {
 		topicRateLimitSettingsChanged,
 		topicTokenAuthChanged,
 		topicProjectSettingsChanged,
+		topicLedgerSettingsChanged,
 		topicAgentTypesChanged,
 	}
 
@@ -3787,6 +3792,7 @@ func (s *ControlServer) subscribeToConfigChanges() {
 // checksums for all namespaces and marking affected edges as pending.
 func (s *ControlServer) onConfigurationChanged(topic string, event eventbridge.Event) {
 	s.configCoalesce.recomputes.Add(1)
+	defer s.configCoalesce.finished.Add(1)
 	logger.Log.Info().
 		Str("topic", topic).
 		Str("event_id", event.ID).

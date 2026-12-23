@@ -128,8 +128,9 @@ func (p *Proxy) bedrockChatCompletionAttempt(ctx context.Context, r *http.Reques
 // stream was opened: once it is, the response is committed to this rung and
 // the pump writes everything including [DONE]. A failure to open (the inner
 // hop's refusal included) is returned with nothing written, so the loop can
-// move on to the next rung. answer is the reply as the pump assembled it,
-// for the agent tracing capture (nil with tracing off).
+// move on to the next rung. whole is the relay of a stream that came to its
+// end, nil when it broke or was blocked. answer is the reply as the pump
+// assembled it, for the agent tracing capture (nil with tracing off).
 func (p *Proxy) bedrockStreamAttempt(
 	w http.ResponseWriter,
 	flusher http.Flusher,
@@ -138,10 +139,10 @@ func (p *Proxy) bedrockStreamAttempt(
 	req *ChatCompletionRequest,
 	completionID string,
 	created int64,
-) (opened bool, answer []byte, failure attemptFailure) {
+) (opened bool, whole *loopbackRelay, answer []byte, failure attemptFailure) {
 	converseInput, fail := translateConverse(r, a, req)
 	if fail.err != nil {
-		return false, nil, fail
+		return false, nil, nil, fail
 	}
 
 	// Call ConverseStream
@@ -159,25 +160,30 @@ func (p *Proxy) bedrockStreamAttempt(
 		// Nothing has been written yet, so the caller can still be given the
 		// status the inner hop or Bedrock returned instead of a 200 whose
 		// only frame says the request failed.
-		return false, nil, classifyBedrockError(fmt.Errorf("Bedrock ConverseStream failed: %w", err), nil).withLoopback(relay)
+		return false, nil, nil, classifyBedrockError(fmt.Errorf("Bedrock ConverseStream failed: %w", err), nil).withLoopback(relay)
 	}
 
 	stream := output.GetStream()
 	if stream == nil {
-		return false, nil, attemptFailure{err: fmt.Errorf("Bedrock returned no stream"), status: http.StatusBadGateway}
+		return false, nil, nil, attemptFailure{err: fmt.Errorf("Bedrock returned no stream"), status: http.StatusBadGateway}
 	}
 	defer stream.Close()
 
 	// The inner hop's plugin headers go out with the first frame.
 	relay.applyTo(w.Header())
-	return true, p.bedrockPumpStream(w, flusher, r, relay, stream, a.model, completionID, created), attemptFailure{}
+	ended, answer := p.bedrockPumpStream(w, flusher, r, relay, stream, a.model, completionID, created)
+	if ended {
+		whole = relay
+	}
+	return true, whole, answer, attemptFailure{}
 }
 
 // bedrockPumpStream re-encodes a Converse event stream as OpenAI SSE frames.
 // servedModel is echoed on every chunk. The inner hop screened the stream; a
 // block it ended the stream with (its trailer, read through relay) ends this
-// one as on every other vendor's bridge. It returns the reply it relayed in
-// the non-streamed shape while agent tracing is on, else nil.
+// one as on every other vendor's bridge. ended is false for that and for a
+// stream that broke. answer is the reply it relayed in the non-streamed shape
+// while agent tracing is on, else nil.
 func (p *Proxy) bedrockPumpStream(
 	w http.ResponseWriter,
 	flusher http.Flusher,
@@ -187,7 +193,7 @@ func (p *Proxy) bedrockPumpStream(
 	servedModel string,
 	completionID string,
 	created int64,
-) []byte {
+) (ended bool, answer []byte) {
 	isFirstChunk := true
 	var textBuffer strings.Builder
 	var finishReason string
@@ -356,7 +362,7 @@ func (p *Proxy) bedrockPumpStream(
 			framesSent = 1
 		}
 		p.failStreamBlocked(w, flusher, framesSent, msg)
-		return nil
+		return false, nil
 	}
 	if streamErr == nil && relay.streamBroke() {
 		streamErr = io.ErrUnexpectedEOF
@@ -370,7 +376,7 @@ func (p *Proxy) bedrockPumpStream(
 			Message: "the Bedrock stream failed before it completed", Type: "upstream_error"}})
 		fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", b)
 		flusher.Flush()
-		return nil
+		return false, nil
 	}
 
 	// Send [DONE] marker
@@ -378,7 +384,7 @@ func (p *Proxy) bedrockPumpStream(
 	flusher.Flush()
 
 	if agenttrace.From(r.Context()) == nil {
-		return nil
+		return true, nil
 	}
 	// The stream was relayed as it came; the capture reads the answer in
 	// the non-streamed shape.
@@ -389,15 +395,15 @@ func (p *Proxy) bedrockPumpStream(
 	if len(toolCalls) > 0 {
 		msg.Content = ""
 	}
-	answer := &ChatCompletionResponse{
+	reply := &ChatCompletionResponse{
 		ID: completionID, Object: "chat.completion", Created: created, Model: servedModel,
 		Choices: []ChatCompletionChoice{{Index: 0, Message: msg, FinishReason: finishReason}},
 	}
 	if usage != nil {
-		answer.Usage = *usage
+		reply.Usage = *usage
 	}
-	b, _ := json.Marshal(answer)
-	return b
+	b, _ := json.Marshal(reply)
+	return true, b
 }
 
 // --- Helper functions ---
@@ -536,6 +542,7 @@ func recordBedrockStreamAnalytics(p *Proxy, llm *models.LLM, app *models.App, mo
 	proxyLog := bedrockProxyLog(llm, app, modelID, reqBody, responseText, status, r, timestamp)
 	record := bedrockChatRecord(p, llm, app, modelID, usage, timestamp)
 	stampChatTimings(record, r)
+	recordLedgerCall(r, llm, record, status, reqBody, nil) // before the handler has record
 	recordBedrockExchange(p, llm, app, proxyLog, record, r)
 	if bt != nil {
 		bt.setResponse([]byte(responseText))
