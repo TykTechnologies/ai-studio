@@ -34,16 +34,20 @@ func TestTokenAuthenticator_BindingTableTooOld(t *testing.T) {
 				}
 				check := func(served bool, when string) {
 					t.Helper()
-					for _, token := range append(tokens, "certificate") {
+					for _, token := range append(tokens, "certificate", "certificate and token") {
 						var err error
-						if token == "certificate" {
-							jwts := e.a.validator
+						jwts, chain := e.a.validator, certFor(t, switchedOffSPIFFE)
+						switch token {
+						case "certificate":
 							e.a.validator = &certStub{}
-							_, err = e.a.AuthenticateCertificate(context.Background(), certFor(t, switchedOffSPIFFE), EndpointTokenAuthSetting{})
-							e.a.validator = jwts
-						} else {
+							_, err = e.a.AuthenticateCertificate(context.Background(), chain, EndpointTokenAuthSetting{})
+						case "certificate and token":
+							e.a.validator = certUserValidator{}
+							_, err = e.a.AuthenticateCertificateAndToken(context.Background(), chain, "Bearer cc:bot-client", EndpointTokenAuthSetting{})
+						default:
 							_, err = e.auth(token)
 						}
+						e.a.validator = jwts
 						if served {
 							assert.NoError(t, err, "%s: %s", when, token)
 						} else {

@@ -40,7 +40,7 @@ func sampleEvent(topic string) EventV1 {
 		Severity:      detect.SeverityHigh,
 		Confidence:    detect.ConfidenceNormal,
 		Driver:        detect.DriverVolume,
-		Contributors: []Contributor{
+		Contributors: []EventContributor{
 			{Dimension: "model", Value: "gpt-4o", Expected: 0.1, Actual: 5.9},
 			{Dimension: "user", Value: "17", Expected: 0.05, Actual: 0.4},
 		},

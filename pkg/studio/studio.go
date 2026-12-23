@@ -60,6 +60,7 @@ import (
 	_ "github.com/TykTechnologies/midsommar/v2/services/grpc" // Registers the AIStudioManagementServer factory
 	"github.com/TykTechnologies/midsommar/v2/services/licensing"
 	"github.com/TykTechnologies/midsommar/v2/services/log_export"
+	"github.com/TykTechnologies/midsommar/v2/services/ledger"
 	"github.com/TykTechnologies/midsommar/v2/services/performance"
 	"github.com/TykTechnologies/midsommar/v2/services/pushes"
 	"github.com/TykTechnologies/midsommar/v2/services/scheduler"
@@ -237,6 +238,9 @@ type Studio struct {
 	// performance keeps the hourly LLM performance rollups (TAS-135): the
 	// leader rolls chat records and proxy logs up; every replica prunes.
 	performance *performance.Roller
+	// stopLedger stops the retention of the raw context ledger, which runs
+	// on the leader.
+	stopLedger func()
 	// notifications is the SMTP-configured notification service.
 	notifications *services.NotificationService
 	// relayed applies other replicas' changes to this replica's caches.
@@ -1017,6 +1021,10 @@ func (s *Studio) wireEventBus(bus eventbridge.Bus) {
 	})
 	s.performance = performance.NewRoller(s.db, s.conf.Performance)
 	s.performance.Start()
+	var err error
+	if s.stopLedger, err = ledger.StartRetention(s.db, studioLeader{lease: s.leadership}); err != nil {
+		logger.Errorf("Context ledger: retention not started: %v", err)
+	}
 }
 
 // controlServerConfig is the gRPC control server's configuration, for a full
@@ -1144,6 +1152,9 @@ func (s *Studio) stop(ctx context.Context) error {
 	s.spendAnomalies.stop()
 	// Before the cluster: the leader lease gates the roller's writes.
 	s.performance.Stop()
+	if s.stopLedger != nil {
+		s.stopLedger()
+	}
 	if s.service != nil {
 		// Before the bus's subscriptions go: no entitlement event is
 		// published while they are taken down.
