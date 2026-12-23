@@ -46,8 +46,9 @@ type PolicyDocumentInput struct {
 }
 
 // PolicyConfirmation names the agent types for which the admin accepts that
-// they do not enforce all that the policy locks. Without one that is needed,
-// the answer is a 409 with a PolicyConfirmationResponse.
+// they do not enforce all that the policy locks, or let the user loosen it.
+// Without one that is needed, the answer is a 409 with a
+// PolicyConfirmationResponse.
 type PolicyConfirmation struct {
 	Confirmed []string `json:"confirmed_agent_types"`
 }
@@ -103,6 +104,9 @@ type PolicyPackVersionResponse struct {
 	// Agents is what becomes of the policy in the agent types that the pack
 	// is assigned to. Only publishing and rolling back answer with it.
 	Agents []services.AgentPolicyReport `json:"agents,omitempty"`
+	// Note says which agent types get nothing from the pack, if it is
+	// assigned to a whole project. It comes with Agents.
+	Note string `json:"note,omitempty"`
 }
 
 // PolicyAssignmentInput assigns a pack to an agent type Studio-wide (no
@@ -113,6 +117,14 @@ type PolicyAssignmentInput struct {
 	ProjectID *uint  `json:"project_id"`
 	PackID    string `json:"pack_id"`
 	PolicyConfirmation
+}
+
+// PolicyAssignmentResponse is an assignment that was just made.
+type PolicyAssignmentResponse struct {
+	models.AgentPolicyAssignment
+	// Note says which agent types get nothing from the pack, if it is
+	// assigned to a whole project.
+	Note string `json:"note,omitempty"`
 }
 
 func policyPackVersionResponse(v models.PolicyPackVersion, withPolicy bool) PolicyPackVersionResponse {
@@ -305,7 +317,7 @@ func (a *API) validatePolicy(c *gin.Context) {
 }
 
 // @Summary Preview a policy
-// @Description Shows a draft, a published version, or the current version as the settings of each agent type, with what the agent does differently, and the changes from the current version as the agent reads them. An agent type with needs_confirmation has to be in confirmed_agent_types to publish or assign the policy. One with refused gets no settings; if Studio serves them and the reason is in the policy, the policy cannot be published while the pack is assigned to it. Nothing is stored.
+// @Description Shows a draft, a published version, or the current version as the settings of each agent type, with what the agent does differently, and the changes from the current version as the agent reads them. An agent type with needs_confirmation has to be in confirmed_agent_types to assign the policy to it, and to publish the policy or roll back to it if the pack is assigned to it; this is set for every agent type shown, assigned or not. One with refused gets no settings; if Studio serves them and the reason is in the policy, the policy cannot be published while the pack is assigned to it. project_id needs read access to that project. Nothing is stored.
 // @Tags policy-packs
 // @Accept json
 // @Produce json
@@ -322,6 +334,9 @@ func (a *API) previewPolicyPack(c *gin.Context) {
 	if !bindPolicyInput(c, &in) {
 		return
 	}
+	if !a.policyProjectVisible(c, in.ProjectID) {
+		return
+	}
 	out, err := a.previewPolicy(c.Param("id"), services.PolicyPreviewInput{
 		Policy: in.Policy, Version: in.Version, ProjectID: in.ProjectID,
 		AgentTypes: in.AgentTypes, Delivery: emit.Delivery(in.Delivery),
@@ -331,6 +346,12 @@ func (a *API) previewPolicyPack(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": out})
+}
+
+// policyProjectVisible is false, with an answer written, when the caller may
+// not read the project that settings are asked for. nil is no project.
+func (a *API) policyProjectVisible(c *gin.Context, id *uint) bool {
+	return id == nil || a.requireVisibleObject(c, "projects", &models.Project{}, *id, authz.Read("projects"), projectNotFound)
 }
 
 // previewPolicy is PolicyPackService.Preview with this Studio's URLs.
@@ -361,6 +382,7 @@ func (a *API) policyInForceResponse(v models.PolicyPackVersion) PolicyPackVersio
 		slog.Error("the agents' settings for a published policy could not be checked", "pack_id", v.PackID, "pack_version", v.Version, "error", err)
 		return out
 	}
+	out.Note = preview.Note
 	for _, agent := range preview.Agents {
 		if agent.Assigned {
 			out.Agents = append(out.Agents, agent.AgentPolicyReport)
@@ -485,7 +507,7 @@ func (a *API) listPolicyAssignments(c *gin.Context) {
 // @Accept json
 // @Produce json
 // @Param input body PolicyAssignmentInput true "Assignment"
-// @Success 200 {object} map[string]models.AgentPolicyAssignment
+// @Success 200 {object} map[string]PolicyAssignmentResponse
 // @Failure 400 {object} ErrorResponse
 // @Failure 402 {object} ErrorResponse
 // @Failure 409 {object} PolicyConfirmationResponse
@@ -502,7 +524,11 @@ func (a *API) assignPolicyPack(c *gin.Context) {
 		return
 	}
 	reportPolicyChange(c, change)
-	c.JSON(http.StatusOK, gin.H{"data": change.New})
+	out := PolicyAssignmentResponse{AgentPolicyAssignment: *change.New}
+	if in.AgentType == "" {
+		out.Note = services.WholeProjectNote
+	}
+	c.JSON(http.StatusOK, gin.H{"data": out})
 }
 
 // reportPolicyChange puts a changed assignment on the audit record. Only the

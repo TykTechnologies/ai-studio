@@ -611,7 +611,7 @@ func (c *compiler) sandbox() {
 			c.out.Warn(emit.WarnAlwaysLocked, mode, "The policy lets the user change this, but the user cannot turn off a sandbox that managed settings turn on.")
 		}
 		if s.Mode == agentpolicy.SandboxReadOnly {
-			c.out.Partial(mode, "Claude Code has no read-only sandbox: commands may still write to the workspace.")
+			c.out.Warn(emit.WarnNotEnforced, mode, "Claude Code has no read-only sandbox: commands may still write to the workspace.")
 		}
 	}
 
@@ -628,7 +628,7 @@ func (c *compiler) sandbox() {
 			continue
 		}
 		if !on {
-			c.out.Partial(l.field, "Network rules only concern sandboxed commands, and the sandbox is off.")
+			c.out.Warn(emit.WarnNotEnforced, l.field, "Network rules only concern sandboxed commands, and the sandbox is off.")
 			continue
 		}
 		network := c.main.object("sandbox").object("network")

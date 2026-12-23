@@ -15,9 +15,6 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
-// policyAgentTypes are the agent types that policyEmitters has settings for.
-var policyAgentTypes = []string{models.AgentTypeClaudeCode, models.AgentTypeCodex, models.AgentTypeOpenCode}
-
 var policyEmitters = func() *emit.Registry {
 	r, err := emit.NewRegistry(claudecode.Emitter{}, codex.Emitter{}, opencode.Emitter{})
 	if err != nil {
@@ -25,6 +22,9 @@ var policyEmitters = func() *emit.Registry {
 	}
 	return r
 }()
+
+// policyAgentTypes are the agent types that policyEmitters has settings for.
+var policyAgentTypes = policyEmitters.AgentTypes()
 
 // policyDelivery is how agentType gets the policy that is assigned to it.
 func policyDelivery(agentType string) emit.Delivery {
@@ -45,11 +45,13 @@ type AgentPolicyReport struct {
 	// Warnings are the differences between the policy and what the agent does.
 	Warnings []emit.Warning `json:"warnings"`
 	// NotEnforced are those of Warnings about something that a locked section
-	// forbids and the agent can still do.
+	// forbids: the agent can still do it (not_enforced), or the user can
+	// loosen it (not_lockable).
 	NotEnforced []emit.Warning `json:"not_enforced"`
-	// NeedsConfirmation: the policy is only put in force for this agent type
-	// if the admin confirms it, because of NotEnforced, or because the policy
-	// has locks and this agent type gets no settings from it.
+	// NeedsConfirmation: where the pack is assigned to this agent type, the
+	// policy is only put in force if the admin confirms it, because of
+	// NotEnforced, or because the policy has locks and this agent type gets no
+	// settings from it.
 	NeedsConfirmation bool `json:"needs_confirmation"`
 }
 
@@ -62,7 +64,7 @@ func (e *PolicyConfirmationError) Error() string {
 	for _, r := range e.Reports {
 		types = append(types, r.AgentType)
 	}
-	return "Nothing was changed. Agents of these types can still do things that the policy forbids and locks: " +
+	return "Nothing was changed. These agent types do not enforce all that the policy locks: " +
 		strings.Join(types, ", ") + ". To use the policy for them anyway, confirm each of these agent types."
 }
 
@@ -87,7 +89,7 @@ func reportPolicy(in emit.Input) (AgentPolicyReport, *emit.Result) {
 	}
 	r.Warnings = res.Warnings
 	for _, w := range res.Warnings {
-		if w.Code == emit.WarnNotEnforced && slices.Contains(locked, w.Field.Section()) {
+		if unenforced(w.Code) && emit.Restricts(w.Field, in.Policy) && slices.Contains(locked, w.Field.Section()) {
 			r.NotEnforced = append(r.NotEnforced, w)
 		}
 	}
@@ -95,8 +97,33 @@ func reportPolicy(in emit.Input) (AgentPolicyReport, *emit.Result) {
 	return r, res
 }
 
+// unenforced says whether a warning with code about a locked restriction
+// means that it does not hold.
+func unenforced(code emit.WarningCode) bool {
+	switch code {
+	case emit.WarnNotEnforced:
+		return true
+	case emit.WarnNotLockable: // the user can loosen it
+		return true
+	}
+	return false
+}
+
+// wholeProject says whether a pack is assigned to all agent types of a
+// project.
+func wholeProject(assignments []models.AgentPolicyAssignment) bool {
+	return slices.ContainsFunc(assignments, func(a models.AgentPolicyAssignment) bool { return a.AgentType == "" })
+}
+
+// WholeProjectNote is what an admin has to know about a pack that is assigned
+// to all agent types of a project. Nobody confirms it, because every project
+// has such agent types.
+var WholeProjectNote = "The pack is assigned to all agent types of a project, but only these get settings from it: " +
+	strings.Join(policyAgentTypes, ", ") + ". Agents of any other type run without them, also where the policy locks something."
+
 // assignedAgentTypes are the agent types that assignments put a policy in
-// force for. One for a whole project stands for those with settings.
+// force for. One for a whole project stands for those with settings; for the
+// others there is WholeProjectNote.
 func assignedAgentTypes(assignments []models.AgentPolicyAssignment) []string {
 	var out []string
 	for _, a := range assignments {
@@ -172,8 +199,8 @@ type AgentPolicyPreview struct {
 	// publishing the policy puts it in force there.
 	Assigned bool        `json:"assigned"`
 	Files    []emit.File `json:"files"`
-	// Changes are the differences from the current version, or from no
-	// settings at all if there is none, or none that can be compiled.
+	// Changes are the differences from the current version. One that is
+	// refused, or a missing current version, counts as no settings at all.
 	Changes []emit.Change `json:"changes"`
 }
 
@@ -185,6 +212,8 @@ type PolicyPreview struct {
 	CurrentVersion string               `json:"current_version,omitempty"`
 	Checksum       string               `json:"checksum"`
 	Agents         []AgentPolicyPreview `json:"agents"`
+	// Note is WholeProjectNote, if the pack is assigned that way.
+	Note string `json:"note,omitempty"`
 }
 
 // Preview compiles a draft or a published version of a pack for each agent
@@ -246,7 +275,10 @@ func (s *PolicyPackService) Preview(id string, in PolicyPreviewInput) (*PolicyPr
 	if err != nil {
 		return nil, err
 	}
-	assigned := assignedAgentTypes(assignments)
+	assigned, whole := assignedAgentTypes(assignments), wholeProject(assignments)
+	if whole {
+		out.Note = WholeProjectNote
+	}
 	types := in.AgentTypes
 	if len(types) == 0 {
 		types = append(slices.Clone(policyAgentTypes), assigned...)
@@ -264,16 +296,19 @@ func (s *PolicyPackService) Preview(id string, in PolicyPreviewInput) (*PolicyPr
 		if input.Delivery == "" {
 			input.Delivery = policyDelivery(t)
 		}
-		a := AgentPolicyPreview{Assigned: slices.Contains(assigned, t), Files: []emit.File{}, Changes: []emit.Change{}}
-		var now *emit.Result
+		direct := slices.Contains(assigned, t)
+		a := AgentPolicyPreview{Assigned: direct || whole, Files: []emit.File{}}
+		var now, before *emit.Result
 		if a.AgentPolicyReport, now = reportPolicy(input); now != nil {
 			a.Files = now.Files
-			var before *emit.Result
-			if input.Policy = current; current != nil {
-				_, before = reportPolicy(input)
-			}
-			a.Changes = emit.Diff(before, now)
 		}
+		if whole && !direct {
+			a.NeedsConfirmation = false // out.Note says it
+		}
+		if input.Policy = current; current != nil {
+			_, before = reportPolicy(input)
+		}
+		a.Changes = emit.Diff(before, now)
 		out.Agents = append(out.Agents, a)
 	}
 	return out, nil

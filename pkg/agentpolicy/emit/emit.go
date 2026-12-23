@@ -139,7 +139,8 @@ const (
 	// value has an equivalent.
 	WarnNotWritten WarningCode = "not_written"
 	// WarnNotEnforced: the agent can still do what the policy forbids, because
-	// it has no such setting, or no rules of the kind that an entry needs.
+	// it has no such setting, no rules of the kind that an entry needs, or
+	// rules that allow more than the entry says.
 	WarnNotEnforced WarningCode = "not_enforced"
 	// WarnRequires: it only works under a condition that the compiler cannot
 	// check, which the message names.
@@ -268,6 +269,9 @@ func (o *Output) Unenforced(f Field, message string) {
 func (o *Output) Warn(code WarningCode, f Field, message string) {
 	o.warnings = append(o.warnings, Warning{Code: code, Field: f, Message: message})
 }
+
+// AgentTypes are the agent types that r has an emitter for, sorted.
+func (r *Registry) AgentTypes() []string { return slices.Sorted(maps.Keys(r.byType)) }
 
 // ErrNoEmitter is returned for an agent type without an emitter.
 var ErrNoEmitter = errors.New("no settings can be compiled for this agent type")
@@ -689,6 +693,10 @@ func versionWarnings(covered, asked Range) []Warning {
 	}
 	return out
 }
+
+// Restricts says whether f forbids something in p, so that a warning about it
+// can mean that the agent or its user may do more than the policy says.
+func Restricts(f Field, p *agentpolicy.Policy) bool { return unenforcedText(f, p) != "" }
 
 // unenforcedText says what the agent can do if it has no setting for f, or ""
 // if f restricts nothing in p.

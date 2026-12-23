@@ -26323,7 +26323,7 @@ const docTemplate = `{
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
-                                "$ref": "#/definitions/models.AgentPolicyAssignment"
+                                "$ref": "#/definitions/api.PolicyAssignmentResponse"
                             }
                         }
                     },
@@ -26665,7 +26665,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Shows a draft, a published version, or the current version as the settings of each agent type, with what the agent does differently, and the changes from the current version as the agent reads them. An agent type with needs_confirmation has to be in confirmed_agent_types to publish or assign the policy. One with refused gets no settings; if Studio serves them and the reason is in the policy, the policy cannot be published while the pack is assigned to it. Nothing is stored.",
+                "description": "Shows a draft, a published version, or the current version as the settings of each agent type, with what the agent does differently, and the changes from the current version as the agent reads them. An agent type with needs_confirmation has to be in confirmed_agent_types to assign the policy to it, and to publish the policy or roll back to it if the pack is assigned to it; this is set for every agent type shown, assigned or not. One with refused gets no settings; if Studio serves them and the reason is in the policy, the policy cannot be published while the pack is assigned to it. project_id needs read access to that project. Nothing is stored.",
                 "consumes": [
                     "application/json"
                 ],
@@ -46151,6 +46151,45 @@ const docTemplate = `{
                 }
             }
         },
+        "api.PolicyAssignmentResponse": {
+            "type": "object",
+            "properties": {
+                "agent_type": {
+                    "description": "AgentType \"\" is every agent type of the project.",
+                    "type": "string"
+                },
+                "checksum": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "invalid": {
+                    "description": "Invalid is set in lists when PackID names no published pack\n(SetCurrentPolicyVersions). Not stored.",
+                    "type": "boolean"
+                },
+                "note": {
+                    "description": "Note says which agent types get nothing from the pack, if it is\nassigned to a whole project.",
+                    "type": "string"
+                },
+                "pack_id": {
+                    "type": "string"
+                },
+                "pack_version": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "description": "ProjectID nil is the Studio-wide assignment for the agent type.",
+                    "type": "integer"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
         "api.PolicyConfirmationResponse": {
             "type": "object",
             "properties": {
@@ -46220,6 +46259,10 @@ const docTemplate = `{
                     }
                 },
                 "checksum": {
+                    "type": "string"
+                },
+                "note": {
+                    "description": "Note says which agent types get nothing from the pack, if it is\nassigned to a whole project. It comes with Agents.",
                     "type": "string"
                 },
                 "pack_id": {
@@ -55952,7 +55995,7 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "changes": {
-                    "description": "Changes are the differences from the current version, or from no\nsettings at all if there is none, or none that can be compiled.",
+                    "description": "Changes are the differences from the current version. One that is\nrefused, or a missing current version, counts as no settings at all.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/emit.Change"
@@ -55968,11 +56011,11 @@ const docTemplate = `{
                     }
                 },
                 "needs_confirmation": {
-                    "description": "NeedsConfirmation: the policy is only put in force for this agent type\nif the admin confirms it, because of NotEnforced, or because the policy\nhas locks and this agent type gets no settings from it.",
+                    "description": "NeedsConfirmation: where the pack is assigned to this agent type, the\npolicy is only put in force if the admin confirms it, because of\nNotEnforced, or because the policy has locks and this agent type gets no\nsettings from it.",
                     "type": "boolean"
                 },
                 "not_enforced": {
-                    "description": "NotEnforced are those of Warnings about something that a locked section\nforbids and the agent can still do.",
+                    "description": "NotEnforced are those of Warnings about something that a locked section\nforbids: the agent can still do it (not_enforced), or the user can\nloosen it (not_lockable).",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/emit.Warning"
@@ -56001,11 +56044,11 @@ const docTemplate = `{
                     "$ref": "#/definitions/emit.Delivery"
                 },
                 "needs_confirmation": {
-                    "description": "NeedsConfirmation: the policy is only put in force for this agent type\nif the admin confirms it, because of NotEnforced, or because the policy\nhas locks and this agent type gets no settings from it.",
+                    "description": "NeedsConfirmation: where the pack is assigned to this agent type, the\npolicy is only put in force if the admin confirms it, because of\nNotEnforced, or because the policy has locks and this agent type gets no\nsettings from it.",
                     "type": "boolean"
                 },
                 "not_enforced": {
-                    "description": "NotEnforced are those of Warnings about something that a locked section\nforbids and the agent can still do.",
+                    "description": "NotEnforced are those of Warnings about something that a locked section\nforbids: the agent can still do it (not_enforced), or the user can\nloosen it (not_lockable).",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/emit.Warning"
@@ -56520,6 +56563,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "current_version": {
+                    "type": "string"
+                },
+                "note": {
+                    "description": "Note is WholeProjectNote, if the pack is assigned that way.",
                     "type": "string"
                 },
                 "version": {

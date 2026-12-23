@@ -184,6 +184,7 @@ func TestPolicyPackAPI_Permissions(t *testing.T) {
 		{"GET", "/policy-packs/x", "read"},
 		{"PUT", "/policy-packs/x", "write"},
 		{"DELETE", "/policy-packs/x", "delete"},
+		{"POST", "/policy-packs/x/preview", "read"},
 		{"GET", "/policy-packs/x/versions", "read"},
 		{"GET", "/policy-packs/x/versions/1", "read"},
 		{"POST", "/policy-packs/x/versions", "publish"},
@@ -318,4 +319,15 @@ func TestPolicyPackAPI_Preview(t *testing.T) {
 	assert.Equal(t, "opencode", v.Agents[0].AgentType)
 	assert.NotEmpty(t, v.Agents[0].Warnings)
 	assert.False(t, v.Agents[0].NeedsConfirmation, "a default")
+	assert.Empty(t, v.Note)
+
+	// To a whole project, the answers say which types get no settings.
+	project := &models.Project{Name: "Payments", BudgetCode: "PAY-1"}
+	require.NoError(t, f.api.service.DB.Create(project).Error)
+	body = call("PUT", "/policy-assignments", map[string]any{"project_id": project.ID, "pack_id": "eng"}, http.StatusOK, nil)
+	assert.Contains(t, body, `"note":"The pack is assigned to all agent types of a project`)
+	assert.Contains(t, body, `"pack_id":"eng"`)
+	call("POST", "/policy-packs/eng/versions", map[string]any{"policy": draft}, http.StatusCreated, &v)
+	assert.Len(t, v.Agents, 3)
+	assert.Equal(t, services.WholeProjectNote, v.Note)
 }

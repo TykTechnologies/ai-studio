@@ -533,15 +533,15 @@ func (c *compiler) network(s *agentpolicy.Sandbox, profiles bool) {
 	}
 	const allowField, denyField = "sandbox.network.allow", "sandbox.network.deny"
 	if s.Mode != agentpolicy.SandboxWorkspaceWrite {
-		reason := "Network rules only concern sandboxed commands, and the sandbox is off."
+		code, reason := emit.WarnNotEnforced, "Network rules only concern sandboxed commands, and the sandbox is off."
 		if s.Mode == agentpolicy.SandboxReadOnly {
-			reason = "In Codex's read-only sandbox, commands have no network at all."
+			code, reason = emit.WarnPartial, "In Codex's read-only sandbox, commands have no network at all."
 		}
 		if n.Allow != nil {
-			c.out.Partial(allowField, reason)
+			c.out.Warn(code, allowField, reason)
 		}
 		if n.Deny != nil {
-			c.out.Partial(denyField, reason)
+			c.out.Warn(code, denyField, reason)
 		}
 		return
 	}
