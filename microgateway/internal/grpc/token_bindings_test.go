@@ -1,6 +1,7 @@
 package grpc
 
 import (
+	"io"
 	"strconv"
 	"sync"
 	"testing"
@@ -377,6 +378,48 @@ func TestEdgeClient_ResponseCountsFromItsHeartbeat(t *testing.T) {
 	assert.False(t, respond(c.currentStream()).Before(after))
 	assert.Zero(t, respond(old), "no heartbeat is left")
 	assert.Equal(t, 5, sink.n)
+}
+
+// answeringStream answers each heartbeat, then ends. sending is when the last
+// heartbeat reached it.
+type answeringStream struct {
+	recordingStream
+	hash    string
+	sending time.Time
+	answers []*pb.ControlMessage
+}
+
+func (s *answeringStream) Send(m *pb.EdgeMessage) error {
+	s.sending = time.Now()
+	s.answers = append(s.answers, &pb.ControlMessage{Message: &pb.ControlMessage_HeartbeatResponse{
+		HeartbeatResponse: &pb.HeartbeatResponse{Acknowledged: true, UserLinksHash: s.hash}}})
+	return s.recordingStream.Send(m)
+}
+
+func (s *answeringStream) Recv() (*pb.ControlMessage, error) {
+	if len(s.answers) == 0 {
+		return nil, io.EOF
+	}
+	m := s.answers[0]
+	s.answers = s.answers[1:]
+	return m, nil
+}
+
+// The receive loop passes on when the heartbeat was sent, noted before the
+// send, which can wait for the network.
+func TestEdgeClient_ReceiveLoopKnowsTheHeartbeat(t *testing.T) {
+	c, store, _ := edgeWithTokenBindings(t)
+	sink := &linksConfirmed{TokenBindingStore: store}
+	c.SetTokenBindings(sink)
+	require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{{IssuerId: 1, Subject: "alice", UserId: 42}}))
+	stream := &answeringStream{hash: store.UserLinksHash()}
+	c.setStream(stream)
+	before := time.Now()
+	c.sendHeartbeatMessage()
+	require.NoError(t, c.Stop()) // the loop ends without a reconnect
+	c.handleIncomingMessages()
+	require.Equal(t, 1, sink.n)
+	assert.False(t, sink.sent.Before(before) || sink.sent.After(stream.sending))
 }
 
 // Send times that no response takes are not kept without a limit. Once some

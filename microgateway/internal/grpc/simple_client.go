@@ -2190,8 +2190,9 @@ type serialSendStream struct {
 	mu sync.Mutex
 
 	// heartbeats is when each heartbeat without a response yet was sent. The
-	// control plane answers every heartbeat of a stream, in order. Its lock is
-	// apart from mu, which a Send that waits for the network holds.
+	// control plane sends at most one response per heartbeat, in order; a
+	// missing one makes the times of later responses older, which is safe. Its
+	// lock is apart from mu, which a Send that waits for the network holds.
 	heartbeatsMu sync.Mutex
 	heartbeats   []time.Time
 	// heartbeatsLost: more than unansweredHeartbeatsMax had no response, so
