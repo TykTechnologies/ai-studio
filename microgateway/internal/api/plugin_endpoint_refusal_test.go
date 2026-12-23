@@ -207,6 +207,31 @@ func TestPluginEndpoint_TokenIdentityRefusal(t *testing.T) {
 			assert.True(t, strings.HasSuffix(series[0], " 1"), series[0])
 		})
 	}
+
+	// Not an identity refusal: the token of an issuer without usable keys.
+	t.Run("no keys", func(t *testing.T) {
+		const issuer = "ep-refusal-no-keys"
+		pm := &endpointPluginManager{route: &EndpointRouteInfo{PluginID: 37, PluginName: "tok-ref", RequireAuth: true}}
+		router := gin.New()
+		router.Any("/plugins/*path", handlePluginEndpoint(&RouterConfig{
+			PluginManager: pm,
+			Services:      &services.ServiceContainer{Management: &tracedAppManagement{}},
+			TokenAuth: func(*http.Request, proxy.AuthTarget, string) proxy.TokenAuthResult {
+				return proxy.TokenAuthResult{Outcome: proxy.TokenAuthRefused, IssuerSlug: issuer,
+					Reason: tokenauth.ReasonJWKSUnavailable, Err: coresvc.ErrCredentialCheckUnavailable}
+			},
+		}))
+		req := httptest.NewRequest(http.MethodGet, "/plugins/tok-ref/things", nil)
+		req.Header.Set("Authorization", "Bearer "+testJWT)
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, req)
+		assert.Equal(t, http.StatusServiceUnavailable, rr.Code, rr.Body.String())
+		assert.Nil(t, pm.got)
+		series := counted(issuer)
+		require.Len(t, series, 1)
+		assert.Contains(t, series[0], `reason="jwks_unavailable"`)
+		assert.True(t, strings.HasSuffix(series[0], " 1"), series[0])
+	})
 }
 
 // refusingKeyGateway refuses every App key and personal key with err.
