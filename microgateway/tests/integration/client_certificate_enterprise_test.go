@@ -224,8 +224,8 @@ func openTestDBFile(t *testing.T, file string) *gorm.DB {
 }
 
 // A trust domain whose bundle comes from an endpoint. A gateway that has the
-// bundle goes on without the endpoint; one that restarts has none, and refuses
-// the workload until it can fetch it. The control plane is not needed for it.
+// bundle goes on without the endpoint; one that restarts has none, and answers
+// the workload a retryable 503 until it can fetch it. The control plane is not needed for it.
 func TestEdge_X509SVIDs_RestartWithoutTheBundleEndpoint(t *testing.T) {
 	t.Setenv(netguard.EnvAllowInternal, "true") // the bundle endpoint is on 127.0.0.1
 	const bot = "spiffe://example.org/bot"
@@ -286,13 +286,17 @@ func TestEdge_X509SVIDs_RestartWithoutTheBundleEndpoint(t *testing.T) {
 	before, asked := backend.GetRequestCount(), fetches.Load()
 	for range 3 {
 		status, body := client.post(t, restarted+"/llm/call/open/v1/chat/completions", "")
-		assert.Equal(t, http.StatusUnauthorized, status, "restarted, the endpoint down: %s", body)
-		assert.Contains(t, body, authidentity.ErrInvalidToken)
+		assert.Equal(t, http.StatusServiceUnavailable, status, "restarted, the endpoint down: %s", body)
+		assert.Contains(t, body, "credential_check_unavailable")
 	}
 	assert.Equal(t, before, backend.GetRequestCount(), "not sent to the vendor")
 	assert.Equal(t, asked+1, fetches.Load(), "asked once, not by every request")
 
 	down.Store(false)
+	assert.Eventually(t, func() bool {
+		status, _ := client.post(t, restarted+"/llm/call/open/v1/chat/completions", "")
+		return status == http.StatusOK
+	}, 30*time.Second, 500*time.Millisecond, "it fetches the bundle within seconds once the endpoint is back")
 	restarted, _ = restartedEdge(t, db, gateway, store)
 	served(restarted, "restarted without the control plane, the endpoint up")
 }
