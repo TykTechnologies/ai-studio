@@ -339,6 +339,7 @@ When a policy asks for something an agent cannot do, that rule is left out and t
 
 ## See also
 
+- [Sign In from Coding Tools](./coding-agent-sign-in.md): set up, approve and end sign-ins
 - [Agent Identity](./agent-identity.md): how sign-in tokens appear in analytics, and what they reach
 - [Projects](./projects-admin.md)
 - [Configuration](./configuration.md): `BASE_PATH`

@@ -176,7 +176,7 @@ A token for a user that AI Studio does not know is refused with `subject_not_pro
 
 ## Sign-in tokens from coding tools (Enterprise)
 
-A coding tool such as Claude Code or Codex can sign its user in to AI Studio and call models with the token it gets, instead of a stored key. Such a request is recorded with:
+A coding tool such as Claude Code or Codex can sign its user in to AI Studio and call models with the token it gets, instead of a stored key. To set it up, see [Sign In from Coding Tools](./coding-agent-sign-in.md). Such a request is recorded with:
 
 - the **user** as a verified subject, and the tool's sign-in client as the client, so its assurance level is `delegated`;
 - the **agent type** the sign-in client is for, such as `claude_code`, as verified (`agent_type_source` is `token`);
