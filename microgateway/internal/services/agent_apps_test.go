@@ -72,7 +72,7 @@ func TestAgentStatusOverlay(t *testing.T) {
 	assert.True(t, InstalledAgents().Bound(bot).Usable())
 	assert.Empty(t, AgentStatusHash())
 
-	require.NoError(t, installAgentLists(suspendedList(10, 12)))
+	installAgentLists(suspendedList(10, 12))
 	assert.False(t, InstalledAgents().Agent(10).Usable(), "suspended by the list")
 	assert.False(t, InstalledAgents().Bound(bot).Usable(), "and so is its token client")
 	assert.NotNil(t, suspendedAgentApp(10))
@@ -88,7 +88,7 @@ func TestAgentStatusOverlay(t *testing.T) {
 
 	// An older control plane: the snapshot's statuses hold again, but its
 	// silence reactivates nobody (v8zi).
-	require.NoError(t, installAgentLists(noLists()))
+	installAgentLists(noLists())
 	assert.False(t, InstalledAgents().Agent(10).Usable())
 	assert.False(t, InstalledAgents().Agent(11).Usable())
 	assert.Empty(t, AgentStatusHash())

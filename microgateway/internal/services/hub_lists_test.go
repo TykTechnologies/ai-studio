@@ -30,7 +30,7 @@ func keepLists(t *testing.T, db *gorm.DB) *hubLists {
 	sqlDB.SetMaxOpenConns(1) // a :memory: database is one connection's, and writes run in the background
 	require.NoError(t, PersistAppliedSnapshots(db, snapshotTestKey))
 	t.Cleanup(func() { snapshotSealers.Delete(dbKey(db)) })
-	l := newHubLists(db)
+	l := newHubLists(db, "")
 	require.NotNil(t, l)
 	t.Cleanup(l.close)
 	return l
@@ -64,6 +64,16 @@ func failWrites(t *testing.T, db *gorm.DB) (writes func() int, recover func()) {
 	return func() int { return len(n) }, func() { close(fail) }
 }
 
+// waitStored waits until l's latest lists are stored and its writes ended.
+func waitStored(t *testing.T, l *hubLists) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		return !l.retrying && l.settledLocked()
+	}, 10*time.Second, time.Millisecond)
+}
+
 func TestHubLists_StoredAndLoaded(t *testing.T) {
 	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
 		l := keepLists(t, db)
@@ -73,21 +83,24 @@ func TestHubLists_StoredAndLoaded(t *testing.T) {
 		writes, recover := failWrites(t, db)
 		recover()
 		list := suspendedList(7, 9)
-		require.NoError(t, l.put(map[string]proto.Message{hubListSuspendedAgents: list}))
-		require.NoError(t, l.put(map[string]proto.Message{hubListSuspendedAgents: list}))
-		require.NoError(t, l.put(map[string]proto.Message{hubListAgents: &pb.TokenBindingTable{AgentsSet: true}}))
+		l.put(map[string]proto.Message{hubListSuspendedAgents: list})
+		waitStored(t, l)
+		l.put(map[string]proto.Message{hubListSuspendedAgents: list})
+		l.put(map[string]proto.Message{hubListAgents: &pb.TokenBindingTable{AgentsSet: true}})
+		waitStored(t, l)
 		assert.Equal(t, 2, writes(), "an unchanged list is not written again; a row per kind")
 
-		again := newHubLists(db)
+		again := newHubLists(db, "")
 		t.Cleanup(again.close)
 		assert.Equal(t, []uint32{7, 9}, storedSuspended(t, again))
-		require.NoError(t, again.put(map[string]proto.Message{hubListSuspendedAgents: list}))
+		again.put(map[string]proto.Message{hubListSuspendedAgents: list})
+		waitStored(t, again)
 		assert.Equal(t, 2, writes(), "nor after a restart")
 
 		var row database.HubList
 		require.NoError(t, db.First(&row, "kind = ?", hubListSuspendedAgents).Error)
 		for name, change := range map[string]map[string]any{
-			"data": {"data": append([]byte{1}, row.Data[1:]...)}, "time": {"stored_at": row.StoredAt.Add(-time.Hour)}, "hash": {"hash": "x"},
+			"data": {"data": append([]byte{row.Data[0] ^ 1}, row.Data[1:]...)}, "time": {"stored_at": row.StoredAt.Add(-time.Hour)}, "hash": {"hash": "x"},
 		} {
 			require.NoError(t, db.Model(&database.HubList{}).Where("kind = ?", row.Kind).Updates(change).Error)
 			_, err := again.load(hubListSuspendedAgents, &pb.TokenBindingTable{})
@@ -103,8 +116,24 @@ func TestHubLists_StoredAndLoaded(t *testing.T) {
 		assert.Error(t, err)
 		require.NoError(t, db.Save(&row).Error)
 
+		// Another namespace's list is none, and gives way to this one's. Its
+		// row passed off as this one's does not decrypt.
+		eu := newHubLists(db, "eu")
+		t.Cleanup(eu.close)
+		found, err = eu.load(hubListSuspendedAgents, &pb.TokenBindingTable{})
+		require.NoError(t, err)
+		assert.False(t, found, "another namespace's list")
+		require.NoError(t, db.Model(&database.HubList{}).Where("kind = ?", row.Kind).Update("namespace", "eu").Error)
+		_, err = eu.load(hubListSuspendedAgents, &pb.TokenBindingTable{})
+		assert.Error(t, err, "the namespace changed in the database")
+		require.NoError(t, db.Save(&row).Error)
+		eu.put(map[string]proto.Message{hubListSuspendedAgents: list})
+		waitStored(t, eu)
+		assert.Equal(t, []uint32{7, 9}, storedSuspended(t, eu), "the same list, stored for this namespace")
+		require.NoError(t, db.Save(&row).Error)
+
 		require.NoError(t, PersistAppliedSnapshots(db, "another-key-another-key-another!"))
-		other := newHubLists(db)
+		other := newHubLists(db, "")
 		t.Cleanup(other.close)
 		_, err = other.load(hubListSuspendedAgents, &pb.TokenBindingTable{})
 		assert.ErrorContains(t, err, "ENCRYPTION_KEY")
@@ -123,25 +152,21 @@ func TestHubLists_FailedWriteIsRepeated(t *testing.T) {
 	holdSnapshotAgents([]*pb.AgentAppConfig{agentCfg(7, models.AgentStatusActive, ""), agentCfg(9, models.AgentStatusActive, "")})
 	writes, recover := failWrites(t, db)
 
-	require.Error(t, store.ApplyAgentLists(suspendedList(7)))
+	require.NoError(t, store.ApplyAgentLists(suspendedList(7)))
 	assert.NotNil(t, suspendedAgentApp(7), "used though not stored")
-	require.NoError(t, store.ApplyAgentLists(suspendedList(9)), "left to the background writes")
+	require.NoError(t, store.ApplyAgentLists(suspendedList(9)))
 	assert.NotNil(t, suspendedAgentApp(9))
 	assert.Nil(t, suspendedAgentApp(7))
 	before := writes()
 	require.Eventually(t, func() bool { return writes() > before }, 5*time.Second, 5*time.Millisecond, "repeated without a new list")
 	recover()
-	read := newHubLists(db)
+	read := newHubLists(db, "")
 	t.Cleanup(read.close)
 	require.Eventually(t, func() bool {
 		s := storedSuspended(t, read)
 		return len(s) == 1 && s[0] == 9
 	}, 5*time.Second, 10*time.Millisecond, "the latest list, not the first that failed")
-	require.Eventually(t, func() bool {
-		store.lists.mu.Lock()
-		defer store.lists.mu.Unlock()
-		return !store.lists.retrying
-	}, 5*time.Second, 10*time.Millisecond, "the background writes end")
+	waitStored(t, store.lists)
 	settled := writes()
 	time.Sleep(100 * time.Millisecond)
 	assert.Equal(t, settled, writes())
@@ -170,8 +195,8 @@ func TestAgentsRestoredAfterARestart(t *testing.T) {
 		sent.Agent = agentCfg(12, models.AgentStatusActive, "delegated")
 		require.NoError(t, storePulledApp(db, sent))
 		// The next suspension is stored in the first list only.
-		require.NoError(t, store.lists.put(map[string]proto.Message{hubListSuspendedAgents: suspendedList(10, 11)}))
-		read := newHubLists(db)
+		store.lists.put(map[string]proto.Message{hubListSuspendedAgents: suspendedList(10, 11)})
+		read := newHubLists(db, "")
 		t.Cleanup(read.close)
 		require.Eventually(t, func() bool {
 			found, err := read.load(hubListSentAgents, &pb.TokenBindingTable{})
@@ -230,20 +255,46 @@ func TestSuspensionDoesNotWaitForTheDatabase(t *testing.T) {
 	locker := open().Begin()
 	require.NoError(t, locker.Error)
 	require.NoError(t, locker.Create(&database.HubList{Kind: "lock", Hash: "x", StoredAt: time.Now(), Data: []byte("x")}).Error)
+	// Neither the message nor the next one waits: each suspension is in
+	// effect when its call returns.
+	for id := uint32(7); id <= 8; id++ {
+		start := time.Now()
+		require.NoError(t, store.ApplyAgentLists(suspendedList(id)))
+		assert.Less(t, time.Since(start), time.Second)
+		assert.NotNil(t, suspendedAgentApp(uint(id)))
+	}
+	assert.Nil(t, suspendedAgentApp(7), "the second list has it no longer")
+	require.Empty(t, storedSuspended(t, store.lists), "not stored yet")
+
+	// Both lists of a message at once, before the Apps' flags are stored.
 	msg := suspendedList(7)
 	msg.Agents, msg.AgentsSet = []*pb.AgentAppConfig{agentCfg(7, models.AgentStatusSuspended, ""), agentCfg(8, models.AgentStatusActive, "jwt")}, true
 	done := make(chan error, 1)
 	go func() { done <- store.ApplyAgentLists(msg) }()
 	require.Eventually(t, func() bool { return suspendedAgentApp(7) != nil }, 2*time.Second, time.Millisecond)
-	assert.EqualValues(t, "jwt", InstalledAgents().Agent(8).MinAssurance, "both lists of the message at once")
-	select {
-	case err := <-done:
-		t.Fatalf("the write did not wait for the lock: %v", err)
-	default:
-	}
+	assert.EqualValues(t, "jwt", InstalledAgents().Agent(8).MinAssurance)
 	require.NoError(t, locker.Rollback().Error)
-	<-done // stored, or left to the background when it had waited too long
-	require.Eventually(t, func() bool { return slices.Equal(storedSuspended(t, store.lists), []uint32{7}) }, 10*time.Second, 20*time.Millisecond)
+	<-done
+	require.Eventually(t, func() bool { return slices.Equal(storedSuspended(t, store.lists), []uint32{7}) }, 20*time.Second, 20*time.Millisecond)
+}
+
+// An edge that is stopped while a list waits to be stored stores it first:
+// the next start has the suspension.
+func TestStoppedEdgeStoresTheLatestLists(t *testing.T) {
+	resetAgents(t)
+	defer func(d time.Duration) { hubListRetryMin = d }(hubListRetryMin)
+	hubListRetryMin = time.Hour // only the stop writes again
+	db := setupEdgeSyncTestDB(t)
+	keepLists(t, db)
+	store := restartEdge(t, db)
+	writes, recover := failWrites(t, db)
+	require.NoError(t, store.ApplyAgentLists(suspendedList(7)))
+	require.Eventually(t, func() bool { return writes() == 1 }, 5*time.Second, time.Millisecond)
+	recover()
+	store.Close()
+	read := newHubLists(db, "")
+	t.Cleanup(read.close)
+	assert.Equal(t, []uint32{7}, storedSuspended(t, read))
 }
 
 // What a control plane no longer sends is stored as such, so a restart
@@ -480,13 +531,16 @@ func TestHeldAgentListsWrittenOnce(t *testing.T) {
 	msg := suspendedList(10)
 	msg.Agents, msg.AgentsSet = []*pb.AgentAppConfig{agentCfg(10, models.AgentStatusSuspended, "")}, true
 	require.NoError(t, store.ApplyAgentLists(msg))
+	waitStored(t, store.lists)
 	require.Equal(t, 2, writes())
 	again := proto.Clone(msg).(*pb.TokenBindingTable)
 	again.ReadAt = timestamppb.New(nextHubTime())
 	require.NoError(t, store.ApplyAgentLists(again))
+	waitStored(t, store.lists)
 	assert.Equal(t, 2, writes(), "the same lists, read again")
 	for range 3 {
 		require.NoError(t, store.ApplyAgentLists(noLists()))
+		waitStored(t, store.lists)
 	}
 	assert.Equal(t, 4, writes())
 }
@@ -545,4 +599,25 @@ func TestUnreadableAgentLists(t *testing.T) {
 			require.NoError(t, db.Where("1 = 1").Delete(&database.HubList{}).Error)
 		}
 	})
+}
+
+// An edge whose EDGE_NAMESPACE changed starts without the lists of the
+// namespace it was in.
+func TestAgentListsOfAnotherNamespace(t *testing.T) {
+	resetAgents(t)
+	db := setupEdgeSyncTestDB(t)
+	keepLists(t, db)
+	store := restartEdge(t, db)
+	require.NoError(t, store.ApplyAgentLists(suspendedList(7)))
+	store.Close()
+
+	for ns, suspended := range map[string]bool{"eu": false, "": true} {
+		resetAgents(t)
+		again, err := NewNamespaceTokenBindingStore(db, ns)
+		require.NoError(t, err)
+		t.Cleanup(again.Close)
+		holdSnapshotAgents([]*pb.AgentAppConfig{agentCfg(7, models.AgentStatusActive, "")})
+		assert.Equal(t, suspended, suspendedAgentApp(7) != nil, "namespace %q", ns)
+		assert.False(t, agentState.unchecked, "nothing is unreadable")
+	}
 }

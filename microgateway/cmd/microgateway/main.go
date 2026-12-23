@@ -159,7 +159,7 @@ func main() {
 		// is. A key they cannot be stored with is left for the service
 		// container to report.
 		_ = services.PersistAppliedSnapshots(db, cfg.Security.EncryptionKey)
-		tokenBindings, err = services.NewTokenBindingStore(db)
+		tokenBindings, err = services.NewNamespaceTokenBindingStore(db, cfg.HubSpoke.EdgeNamespace)
 		if err != nil {
 			log.Fatal().Err(err).Msg("Failed to load the token binding table")
 		}

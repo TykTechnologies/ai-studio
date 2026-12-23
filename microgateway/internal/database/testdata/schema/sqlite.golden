@@ -320,6 +320,7 @@ TABLE filters
 TABLE hub_lists
   column `kind` text
   column `hash` text
+  column `namespace` text
   column `stored_at` datetime
   column `data` blob
   constraint PRIMARY KEY (`kind`)

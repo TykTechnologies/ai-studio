@@ -344,6 +344,7 @@ TABLE hub_lists
   index CREATE UNIQUE INDEX hub_lists_pkey ON hub_lists USING btree (kind)
   column kind character varying(varchar) nullable=NO len=64
   column hash character varying(varchar) nullable=YES len=64
+  column namespace character varying(varchar) nullable=YES len=255
   column stored_at timestamp with time zone(timestamptz) nullable=YES
   column data bytea(bytea) nullable=YES
 TABLE llm_budget_blocks
