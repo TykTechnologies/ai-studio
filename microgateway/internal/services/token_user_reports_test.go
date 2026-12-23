@@ -1,13 +1,13 @@
 package services
 
 import (
-	"bytes"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
@@ -77,11 +77,11 @@ func (f *reportsFixture) idle(t *testing.T) {
 // without a question, once, and no other.
 func TestReportToken(t *testing.T) {
 	f := newReportsFixture(t)
-	for _, token := range []string{f.token(300, "eng"), f.token(400, "eng"), f.token(350, "ops"), f.token(-60, "eng"), f.token(0, "act:helper"), "alice|cli|0|eng"} {
+	for _, token := range []string{f.token(300, "eng"), f.token(400, "eng"), f.token(350, "ops"), f.token(-600, "eng"), f.token(0, "act:helper"), "alice|cli|0|eng"} {
 		require.NoError(t, f.auth(token))
 	}
 	f.idle(t)
-	f.a.userSyncs.seen = nil // of the token from the future
+	f.a.userSyncs.seen = nil // of the token from the far future
 
 	require.NoError(t, f.auth(f.token(200, "eng")))
 	assert.Equal(t, f.token(200, "eng"), <-f.sent)
@@ -99,9 +99,80 @@ func TestReportToken(t *testing.T) {
 	f.idle(t)
 	assert.Zero(t, f.hub.asked())
 
+	// One that is not reported, from the far future, does not have the ones
+	// before it reported again.
+	require.NoError(t, f.auth(f.token(-600, "eng")))
+	require.NoError(t, f.auth(f.token(50, "eng")))
+	f.idle(t)
+
+	// The issuer's clock is a little ahead.
+	require.NoError(t, f.auth(f.token(-2, "eng")))
+	f.answers(t, f.token(-2, "eng"), nil)
+	require.NoError(t, f.auth(f.token(-2, "eng")))
+	f.goOn <- struct{}{}
+	f.idle(t)
+
+	// The control plane counts it as issued now, and has said so.
+	f.a.userSyncs.seen = nil // a restart
+	f.hold(t, linkWithGroups(f.now, groupEng))
+	require.NoError(t, f.auth(f.token(-2, "eng")))
+	f.idle(t)
+
 	// A list with the groups the user had does not start it again.
 	f.hold(t, linkWithGroups(f.now-300, groupEng))
 	require.NoError(t, f.auth(f.token(50, "eng")))
+	f.answers(t, f.token(50, "eng"), nil)
+	f.hold(t, linkWithGroups(f.now-300, groupEng))
+	require.NoError(t, f.auth(f.token(50, "eng")))
+	f.goOn <- struct{}{}
+	f.idle(t)
+}
+
+// The issuer of one token cannot be checked by the control plane. Its reports
+// wait a minute after each try; those of other issuers go on.
+func TestReportToken_OneIssuerFails(t *testing.T) {
+	f := newReportsFixture(t)
+	q := &f.a.userSyncs.reports
+	far := time.Unix(f.now, 0).Add(time.Hour)
+	for i := range 60 {
+		_, _ = q.add(userReport{user: uint(1000 + i), issuerID: 8, token: "broken", issuedAt: 1, expires: far})
+	}
+	_, _ = q.add(userReport{user: 1, issuerID: 7, token: "healthy", issuedAt: 1, expires: far})
+	go f.a.sendReports()
+	away := status.Error(codes.Unavailable, "the token could not be checked")
+	assert.Equal(t, userReportInterval, f.answers(t, "broken", away))
+	f.goOn <- struct{}{}
+	assert.Equal(t, userReportInterval, f.answers(t, "healthy", nil), "the next report")
+	for range 3 {
+		f.goOn <- struct{}{}
+		assert.Equal(t, userReportWait, <-f.waits, "nothing is due")
+	}
+	_, _ = q.add(userReport{user: 1, issuerID: 7, token: "healthy again", issuedAt: 2, expires: far})
+	f.goOn <- struct{}{}
+	f.answers(t, "healthy again", nil)
+	f.clock.Store(60)
+	f.goOn <- struct{}{}
+	f.answers(t, "broken", away)
+	f.clock.Store(3600)
+	f.goOn <- struct{}{}
+	f.idle(t)
+}
+
+// A control plane with too many reports gets the next one after a second,
+// and another token than the one it did not take.
+func TestReportToken_TooManyReports(t *testing.T) {
+	f := newReportsFixture(t)
+	q := &f.a.userSyncs.reports
+	far := time.Unix(f.now, 0).Add(time.Hour)
+	_, _ = q.add(userReport{user: 1, issuerID: 7, token: "one", issuedAt: 1, expires: far})
+	_, _ = q.add(userReport{user: 2, issuerID: 7, token: "two", issuedAt: 1, expires: far})
+	go f.a.sendReports()
+	assert.Equal(t, userReportWait, f.answers(t, "one", status.Error(codes.ResourceExhausted, "too many reports")))
+	f.goOn <- struct{}{}
+	f.answers(t, "two", nil)
+	f.goOn <- struct{}{}
+	f.answers(t, "one", nil)
+	f.goOn <- struct{}{}
 	f.idle(t)
 }
 
@@ -112,43 +183,48 @@ func TestReportToken_AfterTheGroupsChanged(t *testing.T) {
 	require.NoError(t, f.auth(f.token(100, "eng")))
 	f.answers(t, f.token(100, "eng"), status.Error(codes.Unavailable, "restarting"))
 	f.hold(t, linkWithGroups(f.now-200, groupEng, groupOps))
+	f.clock.Store(60)
 	f.goOn <- struct{}{}
 	f.answers(t, f.token(100, "eng"), nil)
 	f.goOn <- struct{}{}
 	f.idle(t)
 }
 
-// While the control plane fails, the report is kept, with longer and longer
-// pauses, until the token expires or is an hour old. Neither the token nor a
-// part of it is logged.
+// While the control plane fails, the report is kept and sent once a minute,
+// until the token expires or is an hour old. Neither the token nor a part of
+// it is logged.
 func TestReportToken_ControlPlaneAway(t *testing.T) {
-	var logs bytes.Buffer
+	var logs lockedBuffer
 	old := log.Logger
-	log.Logger = zerolog.New(zerolog.SyncWriter(&logs)).Level(zerolog.DebugLevel)
+	log.Logger = zerolog.New(&logs).Level(zerolog.DebugLevel)
 	t.Cleanup(func() { log.Logger = old })
 	f := newReportsFixture(t)
 	away := status.Error(codes.Unavailable, "no connection")
 
 	token := f.token(100, "eng") + "|" + strconv.FormatInt(f.now+600, 10)
 	require.NoError(t, f.auth(token))
-	var pauses []time.Duration
-	for range 7 {
-		pauses = append(pauses, f.answers(t, token, away))
+	for minute := int64(1); minute <= 7; minute++ {
+		f.answers(t, token, away)
 		require.NoError(t, f.auth(token), "requests are served")
 		f.goOn <- struct{}{}
+		assert.Equal(t, userReportWait, <-f.waits)
+		f.clock.Store(60 * minute)
+		f.goOn <- struct{}{}
 	}
-	assert.Equal(t, []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 30 * time.Second, 30 * time.Second}, pauses)
 	f.answers(t, token, away)
 	f.clock.Store(600)
+	require.NoError(t, f.auth(f.token(90, "eng")+"|"+strconv.FormatInt(f.now+500, 10)))
+	assert.Equal(t, token, f.a.userSyncs.reports.order.Front().Value.(userReport).token, "an expired one is not queued")
 	f.goOn <- struct{}{}
 	f.idle(t) // expired
+	assert.Eventually(t, func() bool { return logs.count(`"reports":1`) == 1 }, 10*time.Second, time.Millisecond)
 	require.NoError(t, f.auth(token))
 	f.idle(t) // and not queued again
 
 	f.clock.Store(0)
 	long := f.token(50, "eng")
 	require.NoError(t, f.auth(long))
-	assert.Equal(t, time.Second, f.answers(t, long, away), "a new sender starts over")
+	f.answers(t, long, away)
 	f.clock.Store(3600)
 	f.goOn <- struct{}{}
 	f.idle(t) // too old
@@ -157,8 +233,9 @@ func TestReportToken_ControlPlaneAway(t *testing.T) {
 	f.goOn <- struct{}{}
 	f.idle(t)
 
-	assert.Contains(t, logs.String(), "could not be reported")
-	assert.NotContains(t, logs.String(), "alice|cli")
+	assert.NotZero(t, logs.count("could not be reported"))
+	assert.Equal(t, 1, logs.count(`{"level":"warn","issuer_id":`), "each further failure at debug")
+	assert.Zero(t, logs.count("alice|cli"))
 }
 
 // A token that the control plane refuses is not sent again.
@@ -189,17 +266,17 @@ func TestReportToken_OnePerUser(t *testing.T) {
 		ok, _ := q.add(r(iat))
 		assert.True(t, ok)
 	}
-	sent, ok := q.next()
+	sent, _, ok, _ := q.next(time.Now())
 	require.True(t, ok)
 	assert.Equal(t, r(7), sent)
 	assert.Empty(t, q.byUser)
 	_, _ = q.add(r(9)) // while 7 is being sent
 	_, _ = q.add(sent)
 	assert.Equal(t, 9, q.bytes)
-	next, ok := q.next()
+	next, _, ok, _ := q.next(time.Now())
 	require.True(t, ok)
 	assert.Equal(t, r(9), next)
-	_, ok = q.next()
+	_, _, ok, _ = q.next(time.Now())
 	assert.False(t, ok)
 	assert.Zero(t, q.bytes)
 }
@@ -221,9 +298,23 @@ func TestReportToken_QueueFull(t *testing.T) {
 	ok, _ := q.add(userReport{user: 1000, token: "newer", issuedAt: 2, expires: far})
 	assert.True(t, ok, "a user in the queue keeps the place")
 	assert.Equal(t, "newer", q.order.Front().Value.(userReport).token)
-	_, _ = q.next()
+	_, _, _, _ = q.next(time.Now())
+	// The control plane has heard of a newer one meanwhile.
+	f.hold(t, linkWithGroups(f.now-50, groupEng))
+	require.NoError(t, f.auth(f.token(100, "eng")))
+	assert.NotContains(t, q.byUser, uint(edgeUser))
+	f.hold(t, linkWithGroups(f.now-300, groupEng))
 	require.NoError(t, f.auth(f.token(100, "eng")))
 	assert.Contains(t, q.byUser, uint(edgeUser))
+
+	link := UserLink{UserID: edgeUser + 1, Groups: &UserGroups{IssuerID: 7, GroupIDs: []uint32{groupEng}, IssuedAt: f.now - 300}}
+	for _, size := range []int{userReportTokenMax + 1, userReportTokenMax} {
+		_, _, _, _ = q.next(time.Now()) // makes room
+		f.a.userSyncs.see(link.UserID, link.Groups, f.now-100, f.a.now())
+		f.a.reportToken(link, tokenauth.TokenGroups{IssuedAt: f.now - 100}, 7, "Bearer "+strings.Repeat("x", size))
+		_, queued := q.byUser[link.UserID]
+		assert.Equal(t, size == userReportTokenMax, queued, "the control plane reads no longer one")
+	}
 
 	q = &userReports{}
 	token := strings.Repeat("x", userReportTokenMax)
@@ -233,14 +324,14 @@ func TestReportToken_QueueFull(t *testing.T) {
 	}
 	assert.Equal(t, userReportBytesMax/userReportTokenMax, n-1)
 	assert.Equal(t, userReportBytesMax, q.bytes)
-	assert.Equal(t, 1, q.takeRefused())
+	assert.Equal(t, 1, q.takeDropped())
 	ok, _ = q.add(userReport{user: 1, token: token[1:], issuedAt: 2, expires: far})
 	assert.True(t, ok)
 	for range n - 1 {
-		_, ok = q.next()
+		_, _, ok, _ = q.next(time.Now())
 		assert.True(t, ok)
 	}
-	_, ok = q.next()
+	_, _, ok, _ = q.next(time.Now())
 	assert.False(t, ok)
 	assert.Zero(t, q.bytes)
 

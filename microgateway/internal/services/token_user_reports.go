@@ -8,7 +8,10 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // Reports of served tokens (TAS-84 znqr.453). A token with the groups its
@@ -24,10 +27,16 @@ import (
 const (
 	// userReportInterval is the time between two reports of this edge.
 	userReportInterval = 100 * time.Millisecond
-	// userReportRetryMin and userReportRetryMax are how long it waits after
-	// a report that failed, doubled each time.
-	userReportRetryMin = time.Second
-	userReportRetryMax = 30 * time.Second
+	// userReportPause is how long an issuer's reports wait after one failed.
+	// The control plane may be away, or unable to check this issuer's tokens
+	// only: the other issuers' go on.
+	userReportPause = time.Minute
+	// userReportWait is the wait when the control plane has too many reports,
+	// and between two looks at a queue of which every issuer waits.
+	userReportWait = time.Second
+	// userReportSkew is how far ahead the issuer's clock may be. The control
+	// plane counts such a token as issued now.
+	userReportSkew = time.Minute
 	// userReportMaxAge is how long a token is held at most.
 	userReportMaxAge = time.Hour
 	// userReportsMax and userReportBytesMax bound the tokens held.
@@ -38,7 +47,7 @@ const (
 )
 
 // userReport is a token to report. The token is a live credential: it is
-// held in memory only, never logged, and dropped when it expires.
+// held in memory only, never logged, and dropped once it has expired.
 type userReport struct {
 	user     uint
 	issuerID uint32
@@ -55,7 +64,8 @@ type userReports struct {
 	order   list.List
 	bytes   int
 	sending bool
-	refused int // for want of room, since the last warning
+	paused  map[uint32]time.Time // until when, by issuer
+	dropped int                  // unsent, since the last warning
 	// wait is time.Sleep, but in tests.
 	wait func(time.Duration)
 }
@@ -76,7 +86,7 @@ func (q *userReports) add(r userReport) (ok, start bool) {
 		held = len(old.token)
 	}
 	if (e == nil && len(q.byUser) >= userReportsMax) || q.bytes-held+len(r.token) > userReportBytesMax {
-		q.refused++
+		q.dropped++
 		return false, false
 	}
 	q.bytes += len(r.token) - held
@@ -93,34 +103,63 @@ func (q *userReports) add(r userReport) (ok, start bool) {
 	return true, start
 }
 
-// next takes the first report out; false, and the sender ends, when there is
-// none.
-func (q *userReports) next() (userReport, bool) {
+// next takes out the first report whose issuer is not paused, and the ones
+// that are over: expired, or held for too long. ok is false when no report is
+// due now; the sender ends when it is told so with done, as none is left.
+func (q *userReports) next(now time.Time) (r userReport, over []userReport, ok, done bool) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	e := q.order.Front()
-	if e == nil {
-		q.sending = false
-		return userReport{}, false
+	for id, until := range q.paused {
+		if !now.Before(until) {
+			delete(q.paused, id)
+		}
 	}
-	r := q.order.Remove(e).(userReport)
-	delete(q.byUser, r.user)
-	q.bytes -= len(r.token)
-	return r, true
+	take := func(e *list.Element) userReport {
+		r := q.order.Remove(e).(userReport)
+		delete(q.byUser, r.user)
+		q.bytes -= len(r.token)
+		return r
+	}
+	var first *list.Element
+	for e := q.order.Front(); e != nil; {
+		cur, held := e, e.Value.(userReport)
+		e = e.Next()
+		if !now.Before(held.expires) {
+			over = append(over, take(cur))
+		} else if _, paused := q.paused[held.issuerID]; first == nil && !paused {
+			first = cur
+		}
+	}
+	q.dropped += len(over)
+	if first != nil {
+		return take(first), over, true, false
+	}
+	done = q.order.Len() == 0
+	q.sending = !done
+	return userReport{}, over, false, done
 }
 
-// takeRefused is how many reports had no room since the last call.
-func (q *userReports) takeRefused() int {
+// pause has an issuer's reports wait until then.
+func (q *userReports) pause(issuerID uint32, until time.Time) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	n := q.refused
-	q.refused = 0
+	if q.paused == nil {
+		q.paused = map[uint32]time.Time{}
+	}
+	q.paused[issuerID] = until
+}
+
+// takeDropped is how many reports were dropped unsent since the last call.
+func (q *userReports) takeDropped() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	n := q.dropped
+	q.dropped = 0
 	return n
 }
 
-// reportDue reports whether a token with the groups held is the newest that
-// this edge has served, newer than the control plane's record, and not
-// reported yet.
+// reportDue reports whether a token with the groups held is newer than the
+// control plane's record and than the last one reported.
 func (u *userSyncs) reportDue(user uint, held *UserGroups, issuedAt int64) bool {
 	if issuedAt <= held.IssuedAt {
 		return false
@@ -128,7 +167,7 @@ func (u *userSyncs) reportDue(user uint, held *UserGroups, issuedAt int64) bool 
 	u.seenMu.RLock()
 	defer u.seenMu.RUnlock()
 	s := u.seen[user]
-	return s.of(held) && s.issuedAt == issuedAt && s.reported < issuedAt
+	return s.of(held) && s.reported < issuedAt
 }
 
 // setReported notes the last token of a user taken for a report. A token that
@@ -143,11 +182,11 @@ func (u *userSyncs) setReported(user uint, from, to int64) {
 }
 
 // reportToken queues a token that link's groups are the ones of, when the
-// control plane has to hear of it. One without an iat, or from the future,
-// says nothing about its age.
+// control plane has to hear of it. One from the far future says nothing about
+// its age, and one without an iat (0) is never newer.
 func (a *TokenAuthenticator) reportToken(link UserLink, token tokenauth.TokenGroups, issuerID uint32, credential string) {
 	u, now := &a.userSyncs, a.now()
-	if u.syncer == nil || token.IssuedAt == 0 || token.IssuedAt > now.Unix() || !u.reportDue(link.UserID, link.Groups, token.IssuedAt) {
+	if u.syncer == nil || token.IssuedAt > now.Add(userReportSkew).Unix() || !u.reportDue(link.UserID, link.Groups, token.IssuedAt) {
 		return
 	}
 	r := userReport{user: link.UserID, issuerID: issuerID, token: tokenauth.BearerToken(credential), issuedAt: token.IssuedAt, expires: now.Add(userReportMaxAge)}
@@ -159,14 +198,20 @@ func (a *TokenAuthenticator) reportToken(link UserLink, token tokenauth.TokenGro
 	}
 	ok, start := u.reports.add(r)
 	if !ok { // the user's next request tries again
-		if a.warnings.Allow("token-user-reports full") {
-			log.Warn().Int("reports", u.reports.takeRefused()).Msg("Token auth: too many tokens wait to be reported to the control plane; until they are, an older token can give their users groups that were removed since")
-		}
+		a.warnReportsDropped()
 		return
 	}
 	u.setReported(link.UserID, 0, r.issuedAt)
 	if start {
 		go a.sendReports()
+	}
+}
+
+// warnReportsDropped says now and then how many reports were dropped.
+func (a *TokenAuthenticator) warnReportsDropped() {
+	if a.warnings.Allow("token-user-reports dropped") {
+		log.Warn().Int("reports", a.userSyncs.reports.takeDropped()).
+			Msg("Token auth: served tokens were not reported to the control plane, as too many wait or they expired first; an older token can give their users groups that were removed since")
 	}
 }
 
@@ -177,48 +222,57 @@ func (a *TokenAuthenticator) sendReports() {
 	if wait == nil {
 		wait = time.Sleep
 	}
-	retry := userReportRetryMin
 	for {
-		r, ok := q.next()
-		if !ok {
+		r, over, ok, done := q.next(a.now())
+		for _, o := range over { // one that has not expired yet is queued again when it is used
+			a.userSyncs.setReported(o.user, o.issuedAt, 0)
+		}
+		if len(over) > 0 {
+			a.warnReportsDropped()
+		}
+		if done {
 			return
 		}
-		if !a.now().Before(r.expires) {
-			a.userSyncs.setReported(r.user, r.issuedAt, 0) // one that has not expired yet is queued again when it is used
+		if !ok {
+			wait(userReportWait)
 			continue
 		}
-		if a.sendReport(r) {
-			retry = userReportRetryMin
+		err := a.sendReport(r)
+		if err == nil {
 			wait(userReportInterval)
 			continue
 		}
 		if ok, _ := q.add(r); !ok { // behind the others
 			a.userSyncs.setReported(r.user, r.issuedAt, 0)
+			a.warnReportsDropped()
 		}
-		wait(retry)
-		if retry *= 2; retry > userReportRetryMax {
-			retry = userReportRetryMax
+		if status.Code(err) == codes.ResourceExhausted {
+			wait(userReportWait)
+			continue
 		}
+		q.pause(r.issuerID, a.now().Add(userReportPause))
+		wait(userReportInterval)
 	}
 }
 
-// sendReport sends one; false when it has to be sent again.
-func (a *TokenAuthenticator) sendReport(r userReport) bool {
+// sendReport sends one. An error means that it has to be sent again.
+func (a *TokenAuthenticator) sendReport(r userReport) error {
 	ctx, cancel := context.WithTimeout(context.Background(), userSyncTimeout)
 	defer cancel()
+	// The kinds are few: the warnings are limited by them.
+	event := func(kind string, level zerolog.Level) *zerolog.Event {
+		if !a.warnings.Allow("token-user-reports " + kind) {
+			level = zerolog.DebugLevel
+		}
+		return log.WithLevel(level).Uint32("issuer_id", r.issuerID).Uint("user_id", r.user)
+	}
 	resp, err := a.userSyncs.syncer.SyncTokenUser(ctx, &pb.SyncTokenUserRequest{IssuerId: r.issuerID, Token: r.token, Report: true})
 	if err != nil {
-		event := log.Debug()
-		if a.warnings.Allow("token-user-reports failed") {
-			event = log.Warn()
-		}
-		event.Err(err).Uint32("issuer_id", r.issuerID).Uint("user_id", r.user).
-			Msg("Token auth: a served token could not be reported to the control plane; it is sent again until it expires")
-		return false
+		event("failed", zerolog.WarnLevel).Err(err).Msg("Token auth: a served token could not be reported to the control plane; it is sent again until it expires")
+		return err
 	}
 	if resp.Status != pb.SyncTokenUserResponse_SYNCED {
-		log.Info().Uint32("issuer_id", r.issuerID).Uint("user_id", r.user).Str("reason", resp.Reason).
-			Msg("Token auth: the control plane refused a token this gateway has served")
+		event("refused", zerolog.InfoLevel).Str("reason", resp.Reason).Msg("Token auth: the control plane refused a token this gateway has served")
 	}
-	return true
+	return nil
 }
