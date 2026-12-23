@@ -1,6 +1,7 @@
 package grpc
 
 import (
+	"sync"
 	"testing"
 	"time"
 
@@ -8,6 +9,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // cancelOnHeartbeat ends the stream at the moment a heartbeat is received,
@@ -111,35 +113,133 @@ func TestStreamEndDuringRegistrationLeavesTheEdgeDisconnected(t *testing.T) {
 	}
 }
 
-// Stop ends the handlers of streams that are still open, so their receive
-// loops still run. The handler must not read what the loop writes without
+// holdEdgeRow makes the first statement of kind op ("query" or "update") on
+// edge_instances for which match holds wait until the channel is closed.
+// Reaching it closes held.
+func holdEdgeRow(t *testing.T, db *gorm.DB, op string, match func(*gorm.DB) bool, until <-chan struct{}) (held chan struct{}) {
+	t.Helper()
+	held = make(chan struct{})
+	var once sync.Once
+	hold := func(tx *gorm.DB) {
+		if tx.Statement.Table != "edge_instances" || !match(tx) {
+			return
+		}
+		once.Do(func() {
+			close(held)
+			<-until
+		})
+	}
+	var err error
+	if op == "query" {
+		err = db.Callback().Query().Before("*").Register("test:hold", hold)
+	} else {
+		err = db.Callback().Update().Before("*").Register("test:hold", hold)
+	}
+	require.NoError(t, err)
+	return held
+}
+
+// Stop ends the handler of an open stream while its registration is handled.
+// Whatever the registration still does, the edge ends up disconnected and
+// nothing of its stream is left.
+func TestStopDuringARegistrationLeavesNothingBehind(t *testing.T) {
+	const edgeID = "edge-stop-late"
+	claim := func(tx *gorm.DB) bool {
+		values, ok := tx.Statement.Dest.(map[string]interface{})
+		return ok && values["owner_node_id"] == "node-a"
+	}
+	for _, tc := range []struct {
+		name, op  string
+		match     func(*gorm.DB) bool
+		elsewhere bool // the edge has reconnected to another replica since
+	}{
+		{"before the stream is known", "query", func(*gorm.DB) bool { return true }, false},
+		{"before the stream is known, edge elsewhere", "query", func(*gorm.DB) bool { return true }, true},
+		{"before the stream is claimed", "update", claim, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := setupTestDB(t)
+			server := replicaServer(t, db, "node-a")
+			registerEdge(t, server, edgeID, "default")
+			release := make(chan struct{})
+			held := holdEdgeRow(t, db, tc.op, tc.match, release)
+
+			stream := newFakeEdgeStream()
+			t.Cleanup(stream.cancel)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				_ = server.SubscribeToChanges(stream)
+			}()
+			stream.in <- registration(edgeID)
+			<-held
+			server.Stop()
+			<-done // the handler has cleaned up
+			if tc.elsewhere {
+				_, err := models.ClaimEdgeStream(db, edgeID, "node-b", "newer")
+				require.NoError(t, err)
+			}
+			close(release)
+			received := make(chan struct{})
+			go func() {
+				server.receivers.Wait()
+				close(received)
+			}()
+			select {
+			case <-received: // without another Recv: the stream is open
+			case <-time.After(30 * time.Second):
+				require.Fail(t, "the receive loop goes on", "sent: %v", stream.sent())
+			}
+
+			row := streamEdgeRow(t, db, edgeID)
+			if tc.elsewhere {
+				require.Equal(t, "newer", row.StreamSessionID)
+				require.Equal(t, models.EdgeStatusConnected, row.Status)
+			} else {
+				require.NotEqual(t, models.EdgeStatusConnected, row.Status)
+				require.Empty(t, row.StreamSessionID)
+			}
+			require.Empty(t, stream.sent(), "nothing is sent on a stream whose handler has returned")
+			_, local := server.LocalStreams()[edgeID]
+			require.False(t, local)
+			server.edgeMutex.RLock()
+			conn := server.edgeConnections[edgeID]
+			server.edgeMutex.RUnlock()
+			if conn != nil {
+				require.Error(t, conn.bridgeCtx.Err())
+				require.True(t, conn.streamAdapter.IsClosed())
+			}
+		})
+	}
+}
+
+// The handler must not read what the receive loop writes without
 // synchronisation, which only the race detector sees, and only when nothing
-// else orders the two: the test waits for the registration by time, not by
-// asking the server.
+// else orders the two. So the registration goes on when Stop begins, not when
+// the test says so.
 func TestStopWithAnOpenStreamDoesNotRaceWithItsRegistration(t *testing.T) {
 	db := setupTestDB(t)
-	for i := range 5 {
-		server := replicaServer(t, db, "node-a")
-		const edgeID = "edge-stop-race"
-		if i == 0 {
-			registerEdge(t, server, edgeID, "default")
-		}
-		stream := newFakeEdgeStream()
-		t.Cleanup(stream.cancel)
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			_ = server.SubscribeToChanges(stream)
-		}()
-		stream.in <- &pb.EdgeMessage{Message: &pb.EdgeMessage_Registration{Registration: &pb.EdgeRegistrationRequest{EdgeId: edgeID, EdgeNamespace: "default", Version: "test"}}}
-		time.Sleep(200 * time.Millisecond)
-		server.Stop()
-		select {
-		case <-done:
-		case <-time.After(30 * time.Second):
-			t.Fatal("stream handler did not return")
-		}
-	}
+	server := replicaServer(t, db, "node-a")
+	const edgeID = "edge-stop-race"
+	registerEdge(t, server, edgeID, "default")
+	held := holdEdgeRow(t, db, "query", func(*gorm.DB) bool { return true }, server.stopping)
+	stream := newFakeEdgeStream()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = server.SubscribeToChanges(stream)
+	}()
+	stream.in <- registration(edgeID)
+	<-held
+	server.Stop()
+	<-done
+	stream.cancel()
+	server.receivers.Wait()
+	require.NotEqual(t, models.EdgeStatusConnected, streamEdgeRow(t, db, edgeID).Status)
+}
+
+func registration(edgeID string) *pb.EdgeMessage {
+	return &pb.EdgeMessage{Message: &pb.EdgeMessage_Registration{Registration: &pb.EdgeRegistrationRequest{EdgeId: edgeID, EdgeNamespace: "default", Version: "test"}}}
 }
 
 // Stop releases a registered edge although its stream is still open: the
