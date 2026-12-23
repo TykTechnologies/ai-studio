@@ -436,6 +436,35 @@ func TestStreamBlock_EndingFitsWhatTheClientHas(t *testing.T) {
 	assert.Contains(t, got, `"type":"message_stop"`)
 }
 
+// A failure is one in any spelling, and an error event also without an object:
+// what no filter has read of it does not go out.
+func TestStreamFailure_AnySpelling(t *testing.T) {
+	t.Parallel()
+	const safe = `data: {"choices":[{"delta":{"content":"safe "}}]}` + "\n\n"
+	for name, c := range map[string]struct{ event, want string }{
+		"Error":         {`data: {"Error":{"Message":"broke","note":"UNREAD"},"note":"UNREAD"}`, `data: {"error":{"message":"broke"}}`},
+		"ERROR":         {`data: {"error":null,"ERROR":"broke","note":"UNREAD"}`, `data: {"error":"broke"}`},
+		"two spellings": {`data: {"Error":"second","ERROR":"first","note":"UNREAD"}`, `data: {"error":"first"}`},
+		"Type":          {`data: {"Type":"error","message":"broke","note":"UNREAD"}`, "event: error\n" + `data: {"message":"broke","type":"error"}`},
+		"named, list":   {"event: error\ndata: [\"UNREAD\"]", "event: error\n" + `data: {"type":"error"}`},
+		"named, text":   {"event: error\ndata: UNREAD", "event: error\n" + `data: {"type":"error"}`},
+		"only a word":   {`data: {"choices":[{"delta":{"content":"an Error"}}],"note":"kept"}`, `data: {"choices":[{"delta":{"content":"an Error"}}],"note":"kept"}`},
+		"says nothing":  {`data: {"Error":{},"note":"kept"}`, `data: {"Error":{},"note":"kept"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			filter := forbiddenResponseGuardrail()
+			filter.Config["fail_mode"] = "open"
+			h := newFailoverHarness(t, dribble("text/event-stream", safe+c.event+"\n\n"), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+				primary.Failover = models.LLMFailover{}
+				primary.Filters = []*models.Filter{filter}
+			})
+			_, got := h.post("/llm/stream/primary/v1/chat/completions", failoverStreamBody)
+			assert.Equal(t, safe+c.want+"\n\n", string(got))
+		})
+	}
+}
+
 // Some servers write an error member with nothing in it into every event: the
 // event is no failure, and goes out as it came.
 func TestStreamFailure_EmptyErrorIsNone(t *testing.T) {

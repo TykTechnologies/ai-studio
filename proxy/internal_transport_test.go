@@ -6,6 +6,10 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/iotest"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 )
@@ -159,6 +163,26 @@ func TestCloudflareHeadersMiddleware_NoKeepAliveOnHTTP2(t *testing.T) {
 			if rec.Header().Get("X-Accel-Buffering") != "no" {
 				t.Fatal("X-Accel-Buffering must be set regardless of protocol")
 			}
+		})
+	}
+}
+
+// The bridge may stop reading at the error event; that the stream then broke
+// off shows only while Close reads the rest.
+func TestDrainOnClose_ReportsABreakInTheRest(t *testing.T) {
+	for name, c := range map[string]struct {
+		end  error
+		want bool
+	}{"broken": {io.ErrUnexpectedEOF, true}, "whole": {io.EOF, false}} {
+		t.Run(name, func(t *testing.T) {
+			relay := &loopbackRelay{}
+			resp := &http.Response{Body: io.NopCloser(io.MultiReader(strings.NewReader("read, not read"), iotest.ErrReader(c.end)))}
+			relay.watchStream(resp)
+			_, err := io.ReadFull(resp.Body, make([]byte, 4))
+			require.NoError(t, err)
+			assert.False(t, relay.streamBroke())
+			_ = resp.Body.Close()
+			assert.Equal(t, c.want, relay.streamBroke())
 		})
 	}
 }
