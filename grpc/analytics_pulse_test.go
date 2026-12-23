@@ -388,24 +388,21 @@ func TestSendAnalyticsPulse_ComplianceEventsOnly(t *testing.T) {
 		},
 	}
 
-	response, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
+	// A recorder instead of the background writer: it has every record by
+	// the time the pulse is answered.
+	rec := &pulseRecorder{}
+	response, err := server.SendAnalyticsPulse(analytics.WithHandler(requestCtx("test"), rec), pulse)
 	require.NoError(t, err)
 	assert.True(t, response.Success)
 	assert.Equal(t, uint64(1), response.ProcessedRecords)
 
-	waitStored[models.ComplianceEvent](t, db, 1)
-	time.Sleep(200 * time.Millisecond) // a stray record of another kind would land by now
-
-	var count int64
-	db.Model(&models.ComplianceEvent{}).Count(&count)
-	assert.Equal(t, int64(1), count)
-
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	assert.Equal(t, 1, rec.events)
 	// No other records should be created
-	var chatCount, proxyCount int64
-	db.Model(&models.LLMChatRecord{}).Count(&chatCount)
-	db.Model(&models.ProxyLog{}).Count(&proxyCount)
-	assert.Equal(t, int64(0), chatCount)
-	assert.Equal(t, int64(0), proxyCount)
+	assert.Zero(t, rec.records)
+	assert.Zero(t, rec.logs)
+	assert.Zero(t, rec.calls)
 }
 
 func TestSendAnalyticsPulse_ComplianceEventsWithZeroFields(t *testing.T) {
