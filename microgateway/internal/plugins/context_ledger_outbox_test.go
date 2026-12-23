@@ -143,6 +143,28 @@ func TestLedgerOutbox_HubWithoutLedgerTakesUsage(t *testing.T) {
 	}
 }
 
+// After a batch the hub did not take, the timer brings the next attempt, however
+// many calls are added until then. Stopping makes one more.
+func TestLedgerOutbox_FailedBatchWaitsForTheTimer(t *testing.T) {
+	hub := &ledgerlessHub{}
+	p, _ := ledgerPlugin(hub)
+	p.ledger.Store(nil)
+	p.ctx, p.cancel = context.WithCancel(context.Background())
+	p.EnableLedger(func() bool { return true })
+	for i := range 2 * ledgerBatchCalls {
+		require.True(t, p.BufferLedgerEntry(ledgerEntry(fmt.Sprint(i))))
+	}
+	require.Eventually(t, func() bool { return hub.failed.Load() > 0 }, 5*time.Second, time.Millisecond)
+	for range 300 {
+		require.True(t, p.BufferLedgerEntry(ledgerEntry("more")))
+		time.Sleep(time.Millisecond)
+	}
+	attempts := hub.failed.Load()
+	assert.LessOrEqual(t, attempts, int32(2), "a call may ask for a batch just before it is made up")
+	require.NoError(t, p.Stop())
+	assert.Equal(t, attempts+1, hub.failed.Load())
+}
+
 // After an outage the usage that waited goes first.
 func TestLedgerOutbox_UsageFirst(t *testing.T) {
 	for _, backlog := range []int64{0, 1 << 20} { // held batch, or backlog

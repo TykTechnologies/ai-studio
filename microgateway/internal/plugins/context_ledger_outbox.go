@@ -72,7 +72,7 @@ func (p *AnalyticsPulsePlugin) EnableLedger(on func() bool) {
 // it did not take the call.
 func (p *AnalyticsPulsePlugin) BufferLedgerEntry(e *capture.Entry) bool {
 	o := p.ledger.Load()
-	if o == nil || len(e.Blocks) > wire.MaxBlocks {
+	if o == nil {
 		return false
 	}
 	blocks := make([]*models.LedgerBlock, len(e.Blocks))
@@ -96,7 +96,9 @@ func (p *AnalyticsPulsePlugin) BufferLedgerEntry(e *capture.Entry) bool {
 	}
 	o.queue = append(o.queue, ledgerItem{msg, time.Now()})
 	o.bytes += int64(len(msg))
-	if len(o.queue)-o.pending >= ledgerBatchCalls || o.bytes >= ledgerBatchBytes {
+	// While a batch is pending the loop is sending it, and goes on with the rest,
+	// or the hub did not take it: then the timer brings the next attempt.
+	if o.pending == 0 && (len(o.queue) >= ledgerBatchCalls || o.bytes >= ledgerBatchBytes) {
 		select {
 		case o.kick <- struct{}{}:
 		default:

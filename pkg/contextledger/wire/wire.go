@@ -16,10 +16,6 @@ import (
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 )
 
-// MaxBlocks is the most rows the hub takes for one call. A client's request
-// with more is not covered.
-const MaxBlocks = 20000
-
 // Call is a call as the hub stores it, with its blocks.
 type Call = models.LedgerCallRows
 
@@ -71,7 +67,7 @@ func FromProto(p *pb.LedgerCallProto, edgeID string) (*Call, error) {
 	if p == nil || p.CalledAt == nil || p.CalledAt.CheckValid() != nil {
 		return nil, errors.New("no time")
 	}
-	if len(p.Blocks) > MaxBlocks || len(p.CacheMarkers) > contextledger.MaxCacheMarkers {
+	if len(p.Blocks) > contextledger.MaxBlocks || len(p.CacheMarkers) > contextledger.MaxCacheMarkers {
 		return nil, fmt.Errorf("%d blocks, %d cache markers", len(p.Blocks), len(p.CacheMarkers))
 	}
 	r := reader{}

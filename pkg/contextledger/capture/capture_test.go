@@ -7,6 +7,7 @@ import (
 	"hash/maphash"
 	"math/rand/v2"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -314,6 +315,8 @@ func TestRecord_NoRows(t *testing.T) {
 		return c
 	}
 	e.nothing(with(func(c *Call) { c.Row.SessionID = "" }))
+	many := newEdge(t, Options{})
+	many.nothing(with(func(c *Call) { c.Request = body(t, say(nil, slices.Repeat([]string{"q"}, contextledger.MaxBlocks)...)) })) // and the answer
 	e.nothing(with(func(c *Call) { c.Request = []byte(`{"messages":`) }))
 	e.nothing(with(func(c *Call) { c.Received = []byte(`{"messages":`) }))
 	e.nothing(with(func(c *Call) { c.Row.WireFormat = "bedrock" }))

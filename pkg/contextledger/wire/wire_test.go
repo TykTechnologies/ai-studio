@@ -116,7 +116,7 @@ func TestFromProto_Refuses(t *testing.T) {
 		"category":           func(p *pb.LedgerCallProto) { p.Blocks[0].CategoryId = 1 << 20 },
 		"no chain":           func(p *pb.LedgerCallProto) { p.Blocks[0].ChainHash = nil },
 		"block twice":        func(p *pb.LedgerCallProto) { p.Blocks = append(p.Blocks, p.Blocks[0]) },
-		"many blocks":        func(p *pb.LedgerCallProto) { p.Blocks = make([]*pb.LedgerBlockProto, MaxBlocks+1) },
+		"many blocks":        func(p *pb.LedgerCallProto) { p.Blocks = make([]*pb.LedgerBlockProto, contextledger.MaxBlocks+1) },
 	} {
 		p := send(t, fullCall())
 		change(p)
