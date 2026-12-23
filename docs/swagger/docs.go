@@ -867,6 +867,229 @@ const docTemplate = `{
                 }
             }
         },
+        "/agent-types": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The catalog of coding agents: built-in, custom, and discovered in traffic. request_count is approximate; usage reports have the exact numbers. last_seen_version is the version the latest call gave, not the highest one, as the client reports it. meta.discovered_full says that the list of discovered types is at its limit; a new type is only added if an old unused one can make room.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agent-types"
+                ],
+                "summary": "List agent types",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.AgentTypeListResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The id of a discovered type makes that a custom one. detection.user_agent_pattern is the product name at the start of the User-Agent, or its beginning followed by \"*\"; it is used on hub-managed Microgateways only, not by the gateway embedded in AI Studio. Without a pattern, a type is known only from clients that declare it and from verified agents. A client that declares its type with \"-\" or \".\" (X-Tyk-Agent-Type) belongs to the id with \"_\" instead; usage records keep the id as it was sent. min_version and blocked_versions flag requests and block nothing. At most 100 custom types.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agent-types"
+                ],
+                "summary": "Create a custom agent type",
+                "parameters": [
+                    {
+                        "description": "Agent type",
+                        "name": "input",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.AgentTypeCreateInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/models.CatalogAgentType"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/agent-types/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "request_count is approximate. last_seen_version is the version the latest call gave, not the highest one, as the client reports it.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agent-types"
+                ],
+                "summary": "Get an agent type",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Agent type ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/models.CatalogAgentType"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "A field left out keeps its value. A built-in type has only min_version and blocked_versions to change; a discovered type becomes a custom one. detection.user_agent_pattern is used on hub-managed Microgateways only. min_version and blocked_versions flag requests and block nothing.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agent-types"
+                ],
+                "summary": "Update an agent type",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Agent type ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Changes",
+                        "name": "input",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.AgentTypeInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/models.CatalogAgentType"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "A custom or discovered one. If it is still used, it comes back as a discovered type. Refused for a built-in type and while a policy pack is assigned to it. Usage records keep the id.",
+                "tags": [
+                    "agent-types"
+                ],
+                "summary": "Delete an agent type",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Agent type ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/analytics/app-activity": {
             "get": {
                 "security": [
@@ -39838,6 +40061,90 @@ const docTemplate = `{
                 }
             }
         },
+        "api.AgentTypeCreateInput": {
+            "type": "object",
+            "properties": {
+                "blocked_versions": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "detection": {
+                    "description": "Detection holds user_agent_pattern: the product name at the start of\nthe User-Agent, or its beginning followed by \"*\". Only hub-managed\nMicrogateways use it.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.AgentTypeDetection"
+                        }
+                    ]
+                },
+                "id": {
+                    "type": "string"
+                },
+                "min_version": {
+                    "description": "MinVersion and BlockedVersions flag requests of other versions; they\nblock nothing.",
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.AgentTypeInput": {
+            "type": "object",
+            "properties": {
+                "blocked_versions": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "detection": {
+                    "description": "Detection holds user_agent_pattern: the product name at the start of\nthe User-Agent, or its beginning followed by \"*\". Only hub-managed\nMicrogateways use it.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.AgentTypeDetection"
+                        }
+                    ]
+                },
+                "min_version": {
+                    "description": "MinVersion and BlockedVersions flag requests of other versions; they\nblock nothing.",
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.AgentTypeListMeta": {
+            "type": "object",
+            "properties": {
+                "discovered": {
+                    "type": "integer"
+                },
+                "discovered_full": {
+                    "description": "DiscoveredFull is set when the list is at its limit; a new type is only\nadded if an old unused one can make room. Delete discovered types, or\nmake them custom ones, to make room.",
+                    "type": "boolean"
+                },
+                "discovered_limit": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.AgentTypeListResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.CatalogAgentType"
+                    }
+                },
+                "meta": {
+                    "$ref": "#/definitions/api.AgentTypeListMeta"
+                }
+            }
+        },
         "api.AppActivityResponse": {
             "type": "object",
             "properties": {
@@ -50727,6 +51034,40 @@ const docTemplate = `{
                 }
             }
         },
+        "models.AgentTypeDetection": {
+            "type": "object",
+            "properties": {
+                "user_agent_pattern": {
+                    "type": "string"
+                }
+            }
+        },
+        "models.AgentTypeKind": {
+            "type": "string",
+            "enum": [
+                "coding_agent"
+            ],
+            "x-enum-varnames": [
+                "AgentTypeKindCodingAgent"
+            ]
+        },
+        "models.AgentTypeStatus": {
+            "type": "string",
+            "enum": [
+                "builtin",
+                "custom",
+                "discovered"
+            ],
+            "x-enum-comments": {
+                "AgentTypeStatusBuiltin": "seeded by Studio",
+                "AgentTypeStatusCustom": "created by an admin"
+            },
+            "x-enum-varnames": [
+                "AgentTypeStatusBuiltin",
+                "AgentTypeStatusCustom",
+                "AgentTypeStatusDiscovered"
+            ]
+        },
         "models.AppBudgetUsageResponse": {
             "type": "object",
             "properties": {
@@ -50959,6 +51300,57 @@ const docTemplate = `{
                 "user_id": {
                     "description": "ID of the user who owns the app",
                     "type": "integer"
+                }
+            }
+        },
+        "models.CatalogAgentType": {
+            "type": "object",
+            "properties": {
+                "blocked_versions": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "detection": {
+                    "$ref": "#/definitions/models.AgentTypeDetection"
+                },
+                "first_seen_at": {
+                    "description": "FirstSeenAt and LastSeenAt are nil until the type is seen in traffic.",
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "$ref": "#/definitions/models.AgentTypeKind"
+                },
+                "last_seen_at": {
+                    "type": "string"
+                },
+                "last_seen_version": {
+                    "description": "LastSeenVersion is the version the latest call gave, not the highest\none seen; \"\" when no call gave a readable one. Clients report it\nthemselves.",
+                    "type": "string"
+                },
+                "min_version": {
+                    "description": "MinVersion is the lowest version in good standing (\"\" for any), and\nBlockedVersions the exact versions that are not.",
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "request_count": {
+                    "description": "RequestCount is about how many model calls were seen. It is written\nevery few seconds and not at shutdown, so it is approximate; usage\nreports read the chat records.",
+                    "type": "integer"
+                },
+                "status": {
+                    "$ref": "#/definitions/models.AgentTypeStatus"
+                },
+                "updated_at": {
+                    "type": "string"
                 }
             }
         },
