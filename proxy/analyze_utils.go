@@ -75,6 +75,7 @@ func AnalyzeResponse(service services.ServiceInterface, llm *models.LLM, app *mo
 	}
 	record := analyzeExchange(service, llm, app, response, ctx, r, l, time.Now())
 	captureLLM(r, llm, app, statusCode, record, reqBody, body, false)
+	recordLedgerCall(r, llm, record, statusCode, reqBody, body)
 }
 
 func AnalyzeStreamingResponse(service services.ServiceInterface, llm *models.LLM, app *models.App, statusCode int, responses []byte, reqBody []byte, r *http.Request, chunks [][]byte, timestamp time.Time, contentEncoding string) {
@@ -131,6 +132,7 @@ func recordStreamExchange(service services.ServiceInterface, llm *models.LLM, ap
 	}
 	record := analyzeExchange(service, llm, app, response, ctx, r, l, timestamp)
 	captureLLM(r, llm, app, statusCode, record, reqBody, body, true)
+	recordLedgerCall(r, llm, record, statusCode, reqBody, body)
 }
 
 // analyzeExchange records a request's proxy log and chat record in one call
