@@ -62,7 +62,7 @@ type AgentCall struct {
 	AgentTypeMismatch     AgentTypeMismatch `gorm:"size:16"`
 	AgentVersionFlag      AgentVersionFlag  `gorm:"size:16"`
 	// SessionBinding is where the record's session id came from, for its
-	// work unit (RecordSessions). It is not stored on the record.
+	// work unit (SessionBatch). It is not stored on the record.
 	SessionBinding WorkUnitBinding `gorm:"-" json:"-"`
 	// Client is the client that sent the call when no agent type is known
 	// (agentident.Client.String), for the agent type catalog. It is not

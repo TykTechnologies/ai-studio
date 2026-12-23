@@ -50,11 +50,8 @@ func TestNativeAliasPrice_AnthropicBatchCreatedOnAliasIsPricedAndCharged(t *test
 	resp, out = h.do(h.keyA, http.MethodGet, resultsPath(id), "")
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(out))
 
-	var recs []models.LLMChatRecord
-	require.Eventually(t, func() bool {
-		recs = h.chatRecords(h.appA)
-		return len(recs) == 1
-	}, 5*time.Second, 50*time.Millisecond)
+	recs := h.chatRecords(h.appA)
+	require.Len(t, recs, 1)
 	rec := recs[0]
 	assert.Equal(t, datedModel, rec.Name, "name stays the vendor-reported model")
 	assert.Equal(t, aliasModel, rec.RequestedModel, "requested_model is the alias the client sent")
@@ -114,11 +111,8 @@ func TestNativeAliasPrice_Precedence(t *testing.T) {
 			resp, out := h.do(h.keyA, http.MethodGet, resultsPath(h.wrap(h.llm, h.appA, "msgbatch_P1")), "")
 			require.Equal(t, http.StatusOK, resp.StatusCode, string(out))
 
-			var recs []models.LLMChatRecord
-			require.Eventually(t, func() bool {
-				recs = h.chatRecords(h.appA)
-				return len(recs) == 1
-			}, 5*time.Second, 50*time.Millisecond)
+			recs := h.chatRecords(h.appA)
+			require.Len(t, recs, 1)
 			assert.Equal(t, datedModel, recs[0].Name)
 			assert.Equal(t, tc.wantReq, recs[0].RequestedModel)
 			assert.Equal(t, 1000, recs[0].PromptTokens)

@@ -41,6 +41,11 @@ type DatabaseHandler struct {
 	cancel     context.CancelFunc
 	// workerDone is closed when the worker has returned.
 	workerDone chan struct{}
+	// recordsDone is closed when the analytics writer has returned: no more
+	// sessions come from it.
+	recordsDone chan struct{}
+	// sessions is written by a worker of its own (sessions.go).
+	sessions sessionQueue
 	// Agent tracing capture staging (capture.go). The queue and its flusher
 	// start on the first capture event; the batch channel always exists so
 	// the worker can select on it.
@@ -169,26 +174,28 @@ func (h *DatabaseHandler) start() {
 	// worker has stopped for good. MCP call records (ingested from Tyk Pump
 	// in batches of thousands) have a writer of their own, so a burst of
 	// them never delays, or crowds out, the chat records budgets are
-	// computed from.
-	// The agent type catalog has one too: no record waits for that table.
+	// computed from. Agent sessions have one too: they are updated in place,
+	// so their writes wait for other replicas and are tried again. So has the
+	// agent type catalog: no record waits for that table.
 	h.workerDone = make(chan struct{})
-	writerDone := make(chan struct{})
+	h.recordsDone = make(chan struct{})
 	var workers sync.WaitGroup
-	workers.Add(2)
+	workers.Add(3)
 	go func() {
 		defer workers.Done()
-		defer close(writerDone)
+		defer close(h.recordsDone)
 		safe.Loop("analytics writer", h.ctx.Done(), h.startWorker)
 	}()
 	go func() {
 		defer workers.Done()
 		safe.Loop("analytics MCP writer", h.ctx.Done(), h.mcpWorker)
 	}()
+	h.startSessionWriter(workers.Done)
 	if h.agentTypes != nil {
 		workers.Add(1)
 		go func() {
 			defer workers.Done()
-			safe.Loop("agent type catalog", h.ctx.Done(), func() { h.agentTypes.run(h.ctx, writerDone) })
+			safe.Loop("agent type catalog", h.ctx.Done(), func() { h.agentTypes.run(h.ctx, h.recordsDone) })
 		}()
 	}
 	go func() {
@@ -253,7 +260,7 @@ func (h *DatabaseHandler) startWorker() {
 					Time("timestamp", record.TimeStamp).
 					Msg("Error creating chat record")
 			} else {
-				h.recordSessions([]*models.LLMChatRecord{record})
+				h.queueSessions([]*models.LLMChatRecord{record})
 				h.agentTypes.note(record)
 				logger.Log.Debug().
 					Str("model", record.Name).
@@ -302,7 +309,7 @@ func (h *DatabaseHandler) startWorker() {
 					Int64("processing_time_ms", processingTime.Milliseconds()).
 					Msg("Error creating chat record batch")
 			} else {
-				h.recordSessions(records)
+				h.queueSessions(records)
 				h.agentTypes.note(records...)
 				logger.Log.Debug().
 					Int("count", len(records)).
@@ -411,10 +418,7 @@ func (h *DatabaseHandler) createRecordWithRetry(createFn func() error) error {
 		}
 
 		// Check if this is a database lock error
-		if strings.Contains(err.Error(), "database table is locked") ||
-			strings.Contains(err.Error(), "database is locked") ||
-			strings.Contains(err.Error(), "SQLITE_BUSY") {
-
+		if isLockedError(err) {
 			if attempt < maxRetries-1 {
 				// Exponential backoff with jitter
 				delay := baseDelay * time.Duration(1<<attempt)
@@ -439,6 +443,14 @@ func (h *DatabaseHandler) createRecordWithRetry(createFn func() error) error {
 	}
 
 	return nil
+}
+
+// isLockedError reports whether SQLite refused a write because of another one.
+func isLockedError(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "database table is locked") ||
+		strings.Contains(msg, "database is locked") ||
+		strings.Contains(msg, "SQLITE_BUSY")
 }
 
 // Stop gracefully stops the database handler
