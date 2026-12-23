@@ -1,0 +1,208 @@
+package services
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type setupFixture struct {
+	db      *gorm.DB
+	packs   *PolicyPackService
+	project *models.Project
+	in      AgentSetupInput
+}
+
+func newSetupFixture(t *testing.T) *setupFixture {
+	t.Helper()
+	db := setupTestDB(t)
+	packs, project := policyFixture(t, db)
+	require.NoError(t, models.EnsureSignInClients(db))
+	return &setupFixture{db, packs, project, AgentSetupInput{
+		ProjectID: project.ID, ProjectCode: project.BudgetCode,
+		GatewayURL: "https://gw.example.com/", StudioURL: "https://studio.example.com",
+		SignInURL: exampleSignIn,
+	}}
+}
+
+func (f *setupFixture) provider(t *testing.T, name string, vendor models.Vendor) uint {
+	t.Helper()
+	l := &models.LLM{Name: name, Vendor: vendor, Active: true, APIKey: "sk-vendor-secret"}
+	require.NoError(t, f.db.Create(l).Error)
+	f.in.ProviderIDs = append(f.in.ProviderIDs, l.ID)
+	return l.ID
+}
+
+func (f *setupFixture) assign(t *testing.T, policy string) {
+	t.Helper()
+	if _, err := f.packs.Get("p"); err != nil {
+		_, err := f.packs.Create("p", "P", "")
+		require.NoError(t, err)
+	}
+	_, err := f.packs.Publish("p", []byte(policy), 1)
+	require.NoError(t, err)
+	_, err = f.packs.Assign("", &f.project.ID, "p")
+	require.NoError(t, err)
+}
+
+func (f *setupFixture) setups(t *testing.T) (claude, codex AgentSetup) {
+	t.Helper()
+	out, err := AgentSetups(f.db, f.in)
+	require.NoError(t, err)
+	require.Len(t, out, 2)
+	assert.Equal(t, models.AgentTypeClaudeCode, out[0].AgentType)
+	assert.Equal(t, models.AgentTypeCodex, out[1].AgentType)
+	for _, s := range out {
+		assert.Contains(t, s.Notice, "not enforced")
+		assert.Equal(t, s.Unavailable != "", len(s.Files) == 0 && (s.ProviderID != 0 || len(s.Providers) < 2), "%+v", s)
+		for _, file := range s.Files {
+			assert.NotContains(t, file.Content, "sk-vendor-secret")
+		}
+	}
+	assert.Contains(t, out[0].Notice, "claude -p")
+	return out[0], out[1]
+}
+
+func warningText(s AgentSetup) string {
+	var out []string
+	for _, w := range s.Warnings {
+		out = append(out, w.Message)
+	}
+	return strings.Join(out, "\n")
+}
+
+func TestAgentSetupWithoutPolicy(t *testing.T) {
+	f := newSetupFixture(t)
+	claude, codex := f.setups(t)
+	assert.Contains(t, claude.Unavailable, "Anthropic format")
+	assert.Contains(t, codex.Unavailable, "OpenAI format")
+
+	anthropic := f.provider(t, "My Claude", models.ANTHROPIC)
+	f.provider(t, "GPT", models.OPENAI)
+	inactive := f.provider(t, "Off", models.ANTHROPIC)
+	require.NoError(t, f.db.Model(&models.LLM{}).Where("id = ?", inactive).Update("active", false).Error)
+	// One that the project may not use.
+	require.NoError(t, f.db.Create(&models.LLM{Name: "Other", Vendor: models.ANTHROPIC, Active: true}).Error)
+
+	claude, codex = f.setups(t)
+	require.Len(t, claude.Files, 1)
+	assert.Equal(t, "~/.claude/settings.json", claude.Files[0].Path)
+	assert.Nil(t, claude.Policy)
+	assert.Equal(t, anthropic, claude.ProviderID)
+	assert.Equal(t, `tyk-ai login --agent claude-code --studio "https://studio.example.com"`, claude.SignInCommand)
+	assert.JSONEq(t, `{
+		"apiKeyHelper": "tyk-ai token --agent claude-code --studio \"https://studio.example.com\"",
+		"env": {
+			"ANTHROPIC_BASE_URL": "https://gw.example.com/llm/call/my-claude",
+			"ANTHROPIC_CUSTOM_HEADERS": "X-Tyk-Project: ALPHA\nX-Tyk-Agent-Type: claude_code"
+		}
+	}`, claude.Files[0].Content)
+
+	require.Len(t, codex.Files, 1)
+	assert.Equal(t, "~/.codex/config.toml", codex.Files[0].Path)
+	for _, want := range []string{"'https://gw.example.com/llm/call/gpt/v1'", "X-Tyk-Project = 'ALPHA'", "command = 'tyk-ai'", "model_provider = 'tyk'"} {
+		assert.Contains(t, codex.Files[0].Content, want)
+	}
+}
+
+func TestAgentSetupPicksProvider(t *testing.T) {
+	f := newSetupFixture(t)
+	f.provider(t, "A", models.ANTHROPIC)
+	bedrock := f.provider(t, "B", models.BEDROCK)
+	openAI := f.provider(t, "C", models.OPENAI)
+
+	claude, codex := f.setups(t)
+	assert.Len(t, claude.Providers, 2)
+	assert.Zero(t, claude.ProviderID, "the user picks")
+	assert.Empty(t, claude.Files)
+	assert.Equal(t, openAI, codex.ProviderID)
+
+	f.in.ProviderID = openAI
+	claude, _ = f.setups(t)
+	assert.Zero(t, claude.ProviderID, "the wrong format")
+
+	f.in.ProviderID = bedrock
+	claude, codex = f.setups(t)
+	require.Len(t, claude.Files, 1)
+	assert.Contains(t, claude.Files[0].Content, `"https://gw.example.com/anthropic/b"`)
+	assert.Equal(t, openAI, codex.ProviderID)
+
+	f.in.GatewayURL = ""
+	claude, codex = f.setups(t)
+	assert.Contains(t, claude.Unavailable, "PROXY_URL")
+	assert.Contains(t, codex.Unavailable, "PROXY_URL")
+}
+
+// A policy keeps all it says, and only gets what it leaves open.
+func TestAgentSetupWithPolicy(t *testing.T) {
+	f := newSetupFixture(t)
+	f.provider(t, "Claude", models.ANTHROPIC)
+	f.assign(t, `{"schema_version":1,"permissions":{"deny":["shell:curl *"]},"models":{"default":"claude-opus-5-6"}}`)
+	claude, codex := f.setups(t)
+	assert.Equal(t, &SetupPolicy{PackID: "p", PackVersion: "1", Locked: []string{}}, claude.Policy)
+	require.Len(t, claude.Files, 1)
+	for _, want := range []string{"claude-opus-5-6", "Bash(curl *)", "https://gw.example.com/llm/call/claude", "tyk-ai token"} {
+		assert.Contains(t, claude.Files[0].Content, want)
+	}
+	assert.NotContains(t, claude.Files[0].Content, "X-Tyk-Project", "the policy sets no headers")
+	assert.NotEmpty(t, codex.Unavailable)
+
+	// Its own address and credential win.
+	f.assign(t, `{"schema_version":1,"credential":{"mode":"static"},"gateway":{"base_urls":{"anthropic":"https://own.example.com/a"}}}`)
+	claude, _ = f.setups(t)
+	assert.Empty(t, claude.Providers)
+	assert.Empty(t, claude.SignInCommand)
+	require.Len(t, claude.Files, 1)
+	assert.Contains(t, claude.Files[0].Content, "https://own.example.com/a")
+	assert.NotContains(t, claude.Files[0].Content, "apiKeyHelper")
+	assert.Equal(t, "ANTHROPIC_AUTH_TOKEN", claude.KeyEnv)
+	assert.Contains(t, warningText(claude), "asks for a long-lived key, although sign-in is available")
+	assert.NotContains(t, warningText(claude), "environment variable", "KeyEnv says it")
+
+	// After the gateway login the agent needs no address.
+	f.in.ProviderIDs = nil
+	f.assign(t, `{"schema_version":1,"credential":{"mode":"gateway_login"}}`)
+	claude, _ = f.setups(t)
+	require.Len(t, claude.Files, 1)
+	assert.Contains(t, claude.Files[0].Content, "https://studio.example.com/x/claude-code")
+	assert.Empty(t, claude.SignInCommand)
+}
+
+func TestAgentSetupUnavailable(t *testing.T) {
+	f := newSetupFixture(t)
+	f.provider(t, "Claude", models.ANTHROPIC)
+	f.provider(t, "GPT", models.OPENAI)
+
+	f.in.StudioURL = "http://studio.example.com"
+	claude, _ := f.setups(t)
+	assert.Contains(t, claude.Unavailable, "must use https")
+	f.in.StudioURL = "https://studio.example.com"
+
+	// Without sign-in the user brings a key, unless the policy needs sign-in.
+	require.NoError(t, f.db.Where("agent_type = ?", models.AgentTypeCodex).Delete(&models.OAuthClient{}).Error)
+	claude, codex := f.setups(t)
+	assert.Contains(t, warningText(claude), "needs a Microgateway address")
+	assert.NotContains(t, warningText(claude), "in the machine file")
+	assert.Empty(t, claude.KeyEnv)
+	assert.Equal(t, "TYK_API_KEY", codex.KeyEnv)
+	require.Len(t, codex.Files, 1)
+	assert.Contains(t, codex.Files[0].Content, "env_key = 'TYK_API_KEY'")
+	assert.NotContains(t, codex.Files[0].Content, "tyk-ai")
+	assert.Empty(t, codex.SignInCommand)
+	assert.NotContains(t, warningText(codex), "environment variable", "KeyEnv says it")
+	assert.NotContains(t, warningText(codex), "Microgateway")
+	assert.NotContains(t, warningText(codex), "long-lived")
+	f.assign(t, `{"schema_version":1,"credential":{"mode":"helper"}}`)
+	_, codex = f.setups(t)
+	assert.Contains(t, codex.Unavailable, "The policy needs sign-in")
+	require.NoError(t, f.db.Where("1 = 1").Delete(&models.AgentPolicyAssignment{}).Error)
+
+	// A policy that cannot be read is an error, not "no policy".
+	require.NoError(t, f.db.Create(&models.AgentPolicyAssignment{AgentType: models.AgentTypeCodex, PackID: "gone", PackVersion: "1"}).Error)
+	_, err := AgentSetups(f.db, f.in)
+	require.ErrorIs(t, err, models.ErrAgentPolicyNotPublished)
+}
