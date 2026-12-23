@@ -8012,6 +8012,68 @@ const docTemplate = `{
                 }
             }
         },
+        "/chat-history-records/messages/{session_id}": {
+            "get": {
+                "description": "Get paginated messages for a given session ID, ordered from oldest to newest",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "common"
+                ],
+                "summary": "Get messages for a session",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Session ID",
+                        "name": "session_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page number (default 1)",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size (default 10)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.CMessageListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/chat-history-records/{id}": {
             "get": {
                 "description": "Get a chat history record by its ID",
@@ -9892,6 +9954,61 @@ const docTemplate = `{
                 }
             }
         },
+        "/common/history": {
+            "get": {
+                "description": "List the signed-in user's chat history records",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "chat-history"
+                ],
+                "summary": "List my chat history records",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Page number",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size",
+                        "name": "page_size",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Retrieve all records",
+                        "name": "all",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ChatHistoryRecordListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/common/mcp/connections": {
             "get": {
                 "produces": [
@@ -10803,7 +10920,7 @@ const docTemplate = `{
         },
         "/common/sessions/{session_id}/messages": {
             "get": {
-                "description": "Get paginated messages for a given session ID, ordered from oldest to newest",
+                "description": "Get the last X messages for a given session ID, ordered from oldest to newest",
                 "consumes": [
                     "application/json"
                 ],
@@ -10813,7 +10930,7 @@ const docTemplate = `{
                 "tags": [
                     "common"
                 ],
-                "summary": "Get messages for a session",
+                "summary": "Get last messages for a session",
                 "parameters": [
                     {
                         "type": "string",
@@ -10824,14 +10941,8 @@ const docTemplate = `{
                     },
                     {
                         "type": "integer",
-                        "description": "Page number (default 1)",
-                        "name": "page",
-                        "in": "query"
-                    },
-                    {
-                        "type": "integer",
-                        "description": "Page size (default 10)",
-                        "name": "page_size",
+                        "description": "Number of messages to retrieve (default 10)",
+                        "name": "limit",
                         "in": "query"
                     }
                 ],
@@ -10839,7 +10950,10 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/api.CMessageListResponse"
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/api.CMessageResponse"
+                            }
                         }
                     },
                     "400": {
@@ -14654,7 +14768,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Get a list of registered edge instances with optional namespace filtering",
+                "description": "Get a list of registered edge instances with optional namespace filtering. Community Edition ignores namespace: all its edges are in \"default\".",
                 "consumes": [
                     "application/json"
                 ],
@@ -14716,7 +14830,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Push the current configuration to every edge gateway in every namespace, as one operation. The response carries the operation under data.attributes and, for clients written against v2.2, data.message, data.operations (one entry per namespace, all with the same operation_id) and data.operations_count. 409 when there is no edge to push to (up to v2.2: 202 with no operations).",
+                "description": "Push the current configuration to every edge gateway in every namespace, as one operation. In Enterprise the response carries the operation under data.attributes and, for clients written against v2.2, data.message, data.operations (one entry per namespace, all with the same operation_id) and data.operations_count; Community Edition answers with data.attributes only. 409 when there is no edge to push to (up to v2.2: 202 with no operations).",
                 "consumes": [
                     "application/json"
                 ],
@@ -14773,7 +14887,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Get list of active reload operations",
+                "description": "List the last day's reload operations (pushes) with their status and per-edge outcome counts, under data",
                 "consumes": [
                     "application/json"
                 ],
@@ -14788,8 +14902,8 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "array",
-                            "items": {}
+                            "type": "object",
+                            "additionalProperties": true
                         }
                     }
                 }
@@ -14854,7 +14968,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Remove an edge instance registration",
+                "description": "Remove an edge instance registration. Community Edition answers 200 with a status and a message instead of 204.",
                 "consumes": [
                     "application/json"
                 ],
@@ -14875,6 +14989,13 @@ const docTemplate = `{
                     }
                 ],
                 "responses": {
+                    "200": {
+                        "description": "Community Edition",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
                     "204": {
                         "description": "No Content"
                     },
@@ -23196,7 +23317,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "List all namespaces (Enterprise Edition only)",
+                "description": "Get a list of available namespaces with statistics (Enterprise; 402 in Community Edition)",
                 "consumes": [
                     "application/json"
                 ],
@@ -23211,12 +23332,17 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/api.NamespaceListResponse"
                         }
                     },
                     "402": {
-                        "description": "Payment Required",
+                        "description": "Community Edition",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -23231,7 +23357,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Get all edges in a namespace (Enterprise Edition only)",
+                "description": "Get all edge instances in a specific namespace (Enterprise; 402 in Community Edition)",
                 "consumes": [
                     "application/json"
                 ],
@@ -23241,11 +23367,11 @@ const docTemplate = `{
                 "tags": [
                     "namespaces"
                 ],
-                "summary": "Get namespace edges",
+                "summary": "Get edges in namespace",
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Namespace name",
+                        "description": "Namespace name (use 'global' for global namespace)",
                         "name": "namespace",
                         "in": "path",
                         "required": true
@@ -23255,12 +23381,17 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/api.EdgeListResponse"
                         }
                     },
                     "402": {
-                        "description": "Payment Required",
+                        "description": "Community Edition",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -23275,7 +23406,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Trigger reload for all edges in a namespace (Enterprise Edition only)",
+                "description": "Push the current configuration to every edge in a namespace (connected, registered, or offline for less than 5 minutes; offline edges are waited for until the push's deadline). Returns the push operation (ID \"push-...\"); follow it with GET /api/v1/reload-operations/{operation_id}/status. 409 when the namespace has no edge to push to (up to v2.2: 404). Enterprise; 402 in Community Edition.",
                 "consumes": [
                     "application/json"
                 ],
@@ -23285,26 +23416,63 @@ const docTemplate = `{
                 "tags": [
                     "namespaces"
                 ],
-                "summary": "Reload namespace",
+                "summary": "Trigger namespace reload",
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Namespace name",
+                        "description": "Namespace name (use 'global' for global namespace)",
                         "name": "namespace",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "description": "Optional push precondition (Enterprise Workspaces): refuse the push while changes from outside this Workspace are pending",
+                        "name": "body",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/api.PushPreconditionInput"
+                        }
                     }
                 ],
                 "responses": {
-                    "200": {
-                        "description": "OK",
+                    "202": {
+                        "description": "Accepted",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/api.ReloadResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
                         }
                     },
                     "402": {
-                        "description": "Payment Required",
+                        "description": "Community Edition",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "push_stained (only_workspace_id), or no edges to push to",
+                        "schema": {
+                            "$ref": "#/definitions/api.PushStainedBody"
+                        }
+                    },
+                    "422": {
+                        "description": "only_workspace_id names no Workspace",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -28447,7 +28615,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Get status of a specific reload operation",
+                "description": "Get the status of a push (\"reload\") operation, per edge (Enterprise; 402 in Community Edition). status is in_progress until every edge has answered or the deadline passed, then one of succeeded, succeeded_with_warnings, partially_failed, failed or expired (up to v2.2: completed, failed or timed_out).",
                 "consumes": [
                     "application/json"
                 ],
@@ -28471,8 +28639,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/api.ReloadResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Community Edition",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
                         }
                     },
                     "404": {
