@@ -312,6 +312,7 @@ func TestTokenAuth_Unavailable(t *testing.T) {
 func TestTokenAuth_EmbeddedGatewayRefuses(t *testing.T) {
 	t.Parallel()
 	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	h.proxy.credValidator.service = h.service // reads the settings from the database
 	resp, body := h.post("/llm/call/primary/v1/chat/completions", failoverChatBody, "Authorization", "Bearer "+h.apiKey)
 	require.Equal(t, http.StatusOK, resp.StatusCode, "no token auth anywhere; body: %s", body)
 
