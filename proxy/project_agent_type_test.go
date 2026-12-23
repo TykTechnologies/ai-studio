@@ -84,6 +84,7 @@ func TestCheckAgentType_FlagsAndServes(t *testing.T) {
 	}{
 		"detected":           {native, models.ProjectAgentTypeRefuse, "", codex, false, "unexpected", "detected"},
 		"declared":           {native, models.ProjectAgentTypeRefuse, "", []string{authidentity.HeaderAgentType, "codex"}, false, "unexpected", "declared"},
+		"declared, expected": {native, models.ProjectAgentTypeRefuse, "", []string{authidentity.HeaderAgentType, "claude-code"}, false, "", "declared"},
 		"none":               {native, models.ProjectAgentTypeRefuse, "", nil, false, "unknown", ""},
 		"verified, flag":     {native, models.ProjectAgentTypeFlag, "codex", nil, false, "unexpected", "registry"},
 		"verified, expected": {native, models.ProjectAgentTypeRefuse, "claude_code", nil, false, "", "registry"},

@@ -842,8 +842,9 @@ func storePulledApp(db *gorm.DB, pbApp *pb.AppConfig) error {
 
 			"expected_agent_types":       app.ExpectedAgentTypes,
 			"agent_type_mismatch_action": app.AgentTypeMismatchAction,
-			"updated_at":        time.Now(),
-			"deleted_at":        nil,
+
+			"updated_at": time.Now(),
+			"deleted_at": nil,
 		}
 		if app.Agent {
 			// Only ever set here: an older control plane does not say
