@@ -147,6 +147,18 @@ func TestAnalyzeResponse_UnknownEndpoint(t *testing.T) {
 	assert.Nil(t, tokenResp, "no usage reported: logged only")
 }
 
+func TestReportedUsage_CountsInRange(t *testing.T) {
+	for body, want := range map[string][3]int{ // prompt, completion, cached
+		`{"usage":{"prompt_tokens":-5,"completion_tokens":-3,"prompt_tokens_details":{"cached_tokens":-2}}}`: {0, 0, 0},
+		`{"usage":{"input_tokens":-5,"output_tokens":-3,"input_tokens_details":{"cached_tokens":-2}}}`:       {0, 0, 0},
+		`{"usage":{"input_tokens":10,"output_tokens":3,"input_tokens_details":{"cached_tokens":-2}}}`:        {10, 3, 0},
+		`{"usage":{"input_tokens":10,"output_tokens":3,"input_tokens_details":{"cached_tokens":12}}}`:        {10, 3, 10},
+	} {
+		u := reportedUsage([]byte(body))
+		assert.Equal(t, want, [3]int{u.PromptTokens, u.CompletionTokens, u.CacheReadPromptTokens}, body)
+	}
+}
+
 func TestAnalyzeResponse_InvalidJSON(t *testing.T) {
 	v := &OpenAI{}
 

@@ -156,13 +156,16 @@ func reportedUsage(body []byte) *responses.GenericResponse {
 	}
 	_ = json.Unmarshal(body, &answer) // a field of another type leaves the rest
 	u := answer.Usage
-	switch {
-	case u.Prompt != nil:
-		return &responses.GenericResponse{Model: answer.Model, Choices: 1, PromptTokens: *u.Prompt, CompletionTokens: u.Completion, CacheReadPromptTokens: u.PromptDetails.Cached}
-	case u.Input != nil:
-		return &responses.GenericResponse{Model: answer.Model, Choices: 1, PromptTokens: *u.Input, CompletionTokens: u.Output, CacheReadPromptTokens: u.InputTokenDetails.Cached}
+	prompt, completion, cached := u.Prompt, u.Completion, u.PromptDetails.Cached
+	if prompt == nil {
+		prompt, completion, cached = u.Input, u.Output, u.InputTokenDetails.Cached
 	}
-	return nil
+	if prompt == nil {
+		return nil
+	}
+	// Counts are never negative, and cached tokens are part of the prompt's.
+	in := max(*prompt, 0)
+	return &responses.GenericResponse{Model: answer.Model, Choices: 1, PromptTokens: in, CompletionTokens: max(completion, 0), CacheReadPromptTokens: min(max(cached, 0), in)}
 }
 
 func (v *OpenAI) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, statusCode int, resps []byte, r *http.Request, chunks [][]byte) (*models.LLM, *models.App, models.ITokenResponse, error) {

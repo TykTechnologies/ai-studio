@@ -29,11 +29,9 @@ import (
 
 const maxBodySize = 65535 // Maximum size for TEXT column (64KB)
 
+// truncateString cuts between characters: a text column takes no part of one.
 func truncateString(s string, maxSize int) string {
-	if len(s) <= maxSize {
-		return s
-	}
-	return s[:maxSize]
+	return boundStreamText(s, maxSize)
 }
 
 func AnalyzeResponse(service services.ServiceInterface, llm *models.LLM, app *models.App, statusCode int, body []byte, reqBody []byte, r *http.Request) {

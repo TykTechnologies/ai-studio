@@ -35,6 +35,7 @@ func TestAnswer_LoggedAndChargedOnAnyPath(t *testing.T) {
 	}{
 		{"completions", "/v1/completions", "application/json", `{"model":"gpt-4o","choices":[{"text":"hi"}],"usage":{"prompt_tokens":11,"completion_tokens":3}}`, 200, 11, 3, ""},
 		{"completions, cached", "/v1/completions", "application/json", `{"model":"gpt-4o","usage":{"prompt_tokens":11,"completion_tokens":3,"prompt_tokens_details":{"cached_tokens":4}}}`, 200, 7, 3, ""},
+		{"cut between characters", "/v1/new/things", "text/plain", strings.Repeat("é", maxBodySize), 200, none, 0, strings.Repeat("é", maxBodySize/2)},
 		{"image with usage", "/v1/images/generations", "application/json", `{"data":[{"b64_json":"AAAA"}],"usage":{"input_tokens":11,"output_tokens":300,"input_tokens_details":{"text_tokens":11}}}`, 200, 11, 300, ""},
 		{"image without usage", "/v1/images/generations", "application/json", `{"data":[{"url":"https://example.com/a.png"}]}`, 200, none, 0, ""},
 		{"speech", "/v1/audio/speech", "audio/mpeg", audio, 200, none, 0, "not text: audio/mpeg, 13 bytes"},
