@@ -25,7 +25,8 @@ type SPIFFETrustDomainInput struct {
 	// (BundleEndpointURL, CABundle). https_spiffe is not supported yet.
 	BundleSource string `json:"bundle_source" enums:"static,https_web"`
 	// StaticBundle is the SPIFFE bundle (JWKS JSON) with at least one
-	// jwt-svid key.
+	// jwt-svid key. Public keys only: a bundle with a private or symmetric
+	// key is refused, whichever the source.
 	StaticBundle string `json:"static_bundle"`
 	// BundleEndpointURL is the trust domain's https SPIFFE bundle
 	// endpoint, fetched by each edge.

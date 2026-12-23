@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "gateway": {
+    "enforcement": "lock",
+    "base_urls": {
+      "anthropic": "https://studio.corp.internal/x/claude-code"
+    }
+  },
+  "credential": {
+    "enforcement": "lock",
+    "mode": "gateway_login"
+  }
+}

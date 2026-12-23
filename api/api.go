@@ -519,7 +519,7 @@ func (a *API) setupRoutes() error {
 	}
 	// Sign-in clients of coding agents (znqr.32; Enterprise): one path per
 	// agent type, which names the client (Claude Code sends no client_id).
-	signIn := public.Group(signInPrefix+"/:agentType", a.resolveSignInClient())
+	signIn := public.Group(models.SignInPathPrefix+"/:agentType", a.resolveSignInClient())
 	{
 		signIn.GET("/.well-known/oauth-authorization-server", a.handleSignInMetadata)
 		signIn.OPTIONS("/.well-known/oauth-authorization-server", a.handleSignInMetadata)
@@ -563,6 +563,14 @@ func (a *API) setupRoutes() error {
 		// Reject WebSocket/dev-server paths that shouldn't be handled by the SPA
 		if c.Request.URL.Path == "/ws" {
 			c.Status(http.StatusNotFound)
+			return
+		}
+
+		// A sign-in client's path that no route serves is a 404: the coding
+		// agent asks for optional endpoints there (Claude Code's
+		// managed/settings) and refuses to run on a page.
+		if p := c.Request.URL.Path; p == models.SignInPathPrefix || strings.HasPrefix(p, models.SignInPathPrefix+"/") {
+			c.JSON(http.StatusNotFound, OAuthErrorResponse{Error: "not_found"})
 			return
 		}
 

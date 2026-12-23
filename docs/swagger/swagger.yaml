@@ -5389,7 +5389,8 @@ definitions:
       static_bundle:
         description: |-
           StaticBundle is the SPIFFE bundle (JWKS JSON) with at least one
-          jwt-svid key.
+          jwt-svid key. Public keys only: a bundle with a private or symmetric
+          key is refused, whichever the source.
         type: string
       trust_domain:
         description: |-
@@ -5434,7 +5435,8 @@ definitions:
       static_bundle:
         description: |-
           StaticBundle is the SPIFFE bundle (JWKS JSON) with at least one
-          jwt-svid key.
+          jwt-svid key. Public keys only: a bundle with a private or symmetric
+          key is refused, whichever the source.
         type: string
       trust_domain:
         description: |-
@@ -29847,6 +29849,10 @@ paths:
           description: Bad Request
           schema:
             $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
         "409":
           description: Conflict
           schema:
@@ -32763,6 +32769,10 @@ paths:
             type: object
         "400":
           description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "404":
@@ -38825,6 +38835,10 @@ paths:
             $ref: '#/definitions/api.OAuthServerMetadata'
         "402":
           description: Payment Required
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "403":
+          description: Forbidden
           schema:
             $ref: '#/definitions/api.OAuthErrorResponse'
         "404":

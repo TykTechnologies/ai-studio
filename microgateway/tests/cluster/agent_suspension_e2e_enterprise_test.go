@@ -204,7 +204,9 @@ func TestE2E_AgentSuspensionReachesEdgesWithin30s(t *testing.T) {
 		offlineKey := "offline-secret-0123456789abcdef0123456789abcdef"
 		// A project member's App and key.
 		member := hubKey(t, a.db, "member", key(7), true)
-		require.NoError(t, a.db.Model(member).UpdateColumns(map[string]any{"kind": models.AppKindProjectMember, "managed_by_project": true}).Error)
+		owner := &models.User{Email: "member@example.test", Name: "Mia"}
+		require.NoError(t, a.db.Create(owner).Error)
+		require.NoError(t, a.db.Model(member).UpdateColumns(map[string]any{"kind": models.AppKindProjectMember, "managed_by_project": true, "user_id": owner.ID}).Error)
 		// An agent project member's App and key (znqr.68): the membership
 		// sets its status.
 		agentMember := hubKey(t, a.db, "agent-member", key(8), true)

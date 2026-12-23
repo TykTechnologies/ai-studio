@@ -14,7 +14,10 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
+	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -151,4 +154,134 @@ func TestEdge_SignInTokenProjectBinding(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, status, "a token bound to no project on a member App: %s", body)
 	status, body = gatewayPost(t, llm, onAgentApp, chat)
 	assert.Equal(t, http.StatusUnauthorized, status, "a project-bound token on an agent's member App there: %s", body)
+}
+
+// TAS-84 znqr.34: Claude Code signed in at /x/claude-code sends its model
+// calls there; the Microgateway routes them to the App's LLM, by the model.
+func TestEdge_ClaudeCodeSignInPath(t *testing.T) {
+	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/messages" || r.Header.Get("X-Api-Key") != "mock-upstream-key" || r.Header.Get("Authorization") != "" {
+			http.Error(w, "unexpected upstream request "+r.URL.Path, http.StatusTeapot)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"pong"}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":6,"output_tokens":5}}`))
+	}))
+	t.Cleanup(vendor.Close)
+
+	signInToken := fmt.Sprintf("mcpat_%064x", time.Now().UnixNano())
+	var db *gorm.DB
+	var appID uint
+	clientID := models.SignInClientID(models.AgentTypeClaudeCode)
+	baseURL, _ := setupTrafficTestSeeded(t, config.GatewayConfig{}, func(d *gorm.DB, llm *mgwdb.LLM, app *mgwdb.App) {
+		db, appID = d, app.ID
+		require.NoError(t, d.Model(llm).Updates(map[string]any{"vendor": "anthropic", "endpoint": vendor.URL, "default_model": "claude-opus-5-5",
+			"allowed_models": []byte(`["claude-opus-.*"]`)}).Error)
+		require.NoError(t, d.Model(app).Update("user_id", signInUserID).Error)
+		require.NoError(t, d.Create(&mgwdb.OAuthClientEdge{ClientID: clientID, ClientSecret: "x", ClientName: "Claude Code", UserID: signInUserID, Scope: "llm"}).Error)
+		require.NoError(t, d.Create(&mgwdb.AccessTokenEdge{TokenHash: edgeTokenHash(signInToken), TokenEncrypted: "x", ClientID: clientID,
+			UserID: signInUserID, AppID: app.ID, Scope: "llm", ExpiresAt: time.Now().Add(time.Hour),
+			SignIn: mgwdb.SignInBindingEdge{AgentType: models.AgentTypeClaudeCode}}).Error)
+	})
+	const body = `{"model":"claude-opus-5-5","max_tokens":16,"messages":[{"role":"user","content":"ping"}]}`
+	gw := baseURL + "/x/claude-code"
+
+	status, got := gatewayPost(t, gw+"/v1/messages?beta=true", signInToken, body)
+	require.Equal(t, http.StatusOK, status, "%s", got)
+	assert.Contains(t, string(got), "pong")
+	var events []mgwdb.AnalyticsEvent
+	require.Eventually(t, func() bool {
+		events = nil
+		return db.Where("app_id = ?", appID).Find(&events).Error == nil && len(events) > 0
+	}, 10*time.Second, 50*time.Millisecond, "the edge recorded no analytics")
+	require.NotNil(t, events[0].IdentityUserID)
+	assert.EqualValues(t, signInUserID, *events[0].IdentityUserID)
+	assert.Equal(t, models.AgentTypeClaudeCode, events[0].AgentTypeID)
+
+	status, got = gatewayGet(t, gw+"/v1/models?limit=1000", signInToken)
+	require.Equal(t, http.StatusOK, status, "%s", got)
+	assert.Contains(t, string(got), `"id":"claude-opus-5-5"`)
+	assert.NotContains(t, string(got), "gpt-secret")
+
+	status, got = gatewayPost(t, gw+"/v1/messages", signInToken, `{"model":"claude-haiku-4-5","messages":[]}`)
+	assert.Equal(t, http.StatusForbidden, status, "a model no LLM of the App allows: %s", got)
+	status, got = gatewayPost(t, gw+"/v1/messages", trafficTestToken, body)
+	assert.Equal(t, http.StatusUnauthorized, status, "an App key: %s", got)
+	status, got = gatewayPost(t, baseURL+"/x/codex/v1/messages", signInToken, body)
+	assert.Equal(t, http.StatusUnauthorized, status, "another agent type's path: %s", got)
+	status, got = gatewayGet(t, gw+"/managed/settings", signInToken)
+	assert.Equal(t, http.StatusMisdirectedRequest, status, "Studio's path: %s", got)
+}
+
+// Routing at the sign-in path costs no database read: a request there reads
+// what the same request to the LLM's own endpoint reads, the token and the
+// App once each.
+func TestEdge_SignInPathReadsOnce(t *testing.T) {
+	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-5","content":[],"stop_reason":"end_turn","usage":{"input_tokens":6,"output_tokens":5}}`))
+	}))
+	t.Cleanup(vendor.Close)
+	signInToken := fmt.Sprintf("mcpat_%064x", time.Now().UnixNano())
+	var mu sync.Mutex
+	reads := map[string]int{}
+	clientID := models.SignInClientID(models.AgentTypeClaudeCode)
+	baseURL, _ := setupTrafficTestSeeded(t, config.GatewayConfig{}, func(d *gorm.DB, llm *mgwdb.LLM, app *mgwdb.App) {
+		require.NoError(t, d.Model(llm).Updates(map[string]any{"vendor": "anthropic", "endpoint": vendor.URL, "default_model": "claude-opus-5-5"}).Error)
+		require.NoError(t, d.Model(app).Update("user_id", signInUserID).Error)
+		require.NoError(t, d.Create(&mgwdb.OAuthClientEdge{ClientID: clientID, ClientSecret: "x", ClientName: "Claude Code", UserID: signInUserID, Scope: "llm"}).Error)
+		require.NoError(t, d.Create(&mgwdb.AccessTokenEdge{TokenHash: edgeTokenHash(signInToken), TokenEncrypted: "x", ClientID: clientID,
+			UserID: signInUserID, AppID: app.ID, Scope: "llm", ExpiresAt: time.Now().Add(time.Hour),
+			SignIn: mgwdb.SignInBindingEdge{AgentType: models.AgentTypeClaudeCode}}).Error)
+		count := func(tx *gorm.DB) {
+			mu.Lock()
+			defer mu.Unlock()
+			reads[tx.Statement.Table]++
+		}
+		require.NoError(t, d.Callback().Query().After("gorm:query").Register("test:count", count))
+		require.NoError(t, d.Callback().Row().After("gorm:row").Register("test:count", count))
+	})
+	const body = `{"model":"claude-opus-5-5","max_tokens":16,"messages":[{"role":"user","content":"ping"}]}`
+	readsOf := func(do func() (int, []byte)) map[string]int {
+		t.Helper()
+		// The analytics of a request may still be read during the next one,
+		// which only adds reads: the fewest of a few runs are its own.
+		var got map[string]int
+		for i := range 5 {
+			time.Sleep(100 * time.Millisecond)
+			mu.Lock()
+			reads = map[string]int{}
+			mu.Unlock()
+			status, answer := do()
+			require.Equal(t, http.StatusOK, status, "%s", answer)
+			mu.Lock()
+			this := maps.Clone(reads)
+			mu.Unlock()
+			switch {
+			case i == 0: // fills the caches
+			case got == nil:
+				got = this
+			default:
+				maps.DeleteFunc(got, func(table string, _ int) bool { return this[table] == 0 })
+				for table := range got {
+					got[table] = min(got[table], this[table])
+				}
+			}
+		}
+		return got
+	}
+	direct := readsOf(func() (int, []byte) {
+		return gatewayPost(t, baseURL+"/llm/call/mock-openai/v1/messages", signInToken, body)
+	})
+	messages := readsOf(func() (int, []byte) { return gatewayPost(t, baseURL+"/x/claude-code/v1/messages", signInToken, body) })
+	list := readsOf(func() (int, []byte) { return gatewayGet(t, baseURL+"/x/claude-code/v1/models", signInToken) })
+	t.Logf("reads by table: /llm/call/ %v, messages %v, models %v", direct, messages, list)
+	for name, got := range map[string]map[string]int{"/llm/call/": direct, "messages": messages, "models": list} {
+		assert.Equal(t, 1, got["access_tokens"], "%s reads the token once", name)
+		assert.Equal(t, 1, got["apps"], "%s reads the App once", name)
+	}
+	assert.Equal(t, direct, messages)
+	for table, n := range list {
+		assert.LessOrEqual(t, n, direct[table], "models: %s", table)
+	}
 }

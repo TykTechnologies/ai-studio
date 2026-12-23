@@ -67,6 +67,46 @@ func TestSPIFFETrustDomainValidate(t *testing.T) {
 	}
 }
 
+// A pasted bundle with a private key is refused, whichever key holds it and
+// whether or not the bundle is used, and the error does not repeat the value.
+func TestSPIFFETrustDomain_RefusesPrivateKeys(t *testing.T) {
+	const public = `{"kty":"EC","use":"jwt-svid","kid":"k1","crv":"P-256","x":"x","y":"y"}`
+	bundles := map[string]string{
+		"beside a usable key":  `{"keys":[` + public + `,{"kty":"EC","use":"x509-svid","d":"SECRET"}]}`,
+		"a key without a kty":  `{"keys":[{"d":"SECRET"},` + public + `]}`,
+		"not a string":         `{"keys":[` + public + `,{"d":{"v":["SECRET"]}}]}`,
+		"upper case":           `{"keys":[` + public + `,{"kty":"EC","D":"SECRET"}]}`,
+		"an escaped name":      `{"keys":[` + public + `,{"kty":"EC","\u0064":"SECRET"}]}`,
+		"repeated keys member": `{"keys":[{"kty":"EC","d":"SECRET"}],"keys":[` + public + `]}`,
+		"outside keys":         `{"kty":"EC","d":"SECRET","keys":[` + public + `]}`,
+		"after nested values":  `{"keys":[{"x5c":["a",{"b":[]}],"n":1,"kty":"EC","d":"SECRET"},` + public + `]}`,
+		"cut off":              `{"keys":[{"kty":"EC","d":"SECRET"},`,
+	}
+	for _, m := range []string{"d", "p", "q", "dp", "dq", "qi", "oth", "k"} {
+		bundles["member "+m] = `{"keys":[{"kty":"RSA","use":"jwt-svid","kid":"k1","n":"n","e":"AQAB","` + m + `":"SECRET"}]}`
+	}
+	for name, bundle := range bundles {
+		for _, source := range []string{"static", "https_web"} {
+			d := newTrustDomain()
+			d.BundleSource, d.BundleEndpointURL, d.StaticBundle = source, "https://spire.example.org/bundle", bundle
+			d.Normalize()
+			err := d.Validate()
+			if !assert.Error(t, err, "%s, %s", name, source) {
+				continue
+			}
+			assert.Contains(t, err.Error(), "holds a private or symmetric key", "%s, %s", name, source)
+			assert.Contains(t, err.Error(), "treat that key as exposed", "%s, %s", name, source)
+			assert.NotContains(t, err.Error(), "SECRET", "%s, %s", name, source)
+		}
+	}
+
+	// Values that look like the names are not members.
+	d := newTrustDomain()
+	d.StaticBundle = `{"spiffe_sequence":1,"keys":[{"kty":"EC","use":"jwt-svid","kid":"d","alg":"k","key_ops":["d","p"],"x":"q","y":"oth"}]}`
+	d.Normalize()
+	assert.NoError(t, d.Validate())
+}
+
 func TestSPIFFETrustDomainStore(t *testing.T) {
 	db := pgtest.OpenSQLite(t)
 	a, b := newTrustDomain(), newTrustDomain()

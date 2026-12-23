@@ -25724,6 +25724,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
                     },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
                     "409": {
                         "description": "Conflict",
                         "schema": {
@@ -30084,6 +30090,12 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -39259,6 +39271,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/api.OAuthErrorResponse"
                         }
                     },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
                     "404": {
                         "description": "Not Found",
                         "schema": {
@@ -46790,7 +46808,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "static_bundle": {
-                    "description": "StaticBundle is the SPIFFE bundle (JWKS JSON) with at least one\njwt-svid key.",
+                    "description": "StaticBundle is the SPIFFE bundle (JWKS JSON) with at least one\njwt-svid key. Public keys only: a bundle with a private or symmetric\nkey is refused, whichever the source.",
                     "type": "string"
                 },
                 "trust_domain": {
@@ -46838,7 +46856,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "static_bundle": {
-                    "description": "StaticBundle is the SPIFFE bundle (JWKS JSON) with at least one\njwt-svid key.",
+                    "description": "StaticBundle is the SPIFFE bundle (JWKS JSON) with at least one\njwt-svid key. Public keys only: a bundle with a private or symmetric\nkey is refused, whichever the source.",
                     "type": "string"
                 },
                 "trust_domain": {

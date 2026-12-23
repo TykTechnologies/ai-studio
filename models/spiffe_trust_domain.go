@@ -82,11 +82,15 @@ func (d *SPIFFETrustDomain) Validate() error {
 	if len(d.Audiences) == 0 {
 		return errors.New("at least one audience is required")
 	}
-	switch d.BundleSource {
-	case tokenauth.BundleSourceStatic:
+	// A bundle is stored and shown whatever the source, so it is checked
+	// even when the source does not use it.
+	if d.BundleSource == tokenauth.BundleSourceStatic || strings.TrimSpace(d.StaticBundle) != "" {
 		if err := ValidateSPIFFEBundle(d.StaticBundle); err != nil {
 			return fmt.Errorf("static bundle: %w", err)
 		}
+	}
+	switch d.BundleSource {
+	case tokenauth.BundleSourceStatic:
 	case tokenauth.BundleSourceHTTPSWeb:
 		if err := ValidateTokenIssuerURL(d.BundleEndpointURL); err != nil {
 			return fmt.Errorf("bundle endpoint URL %w", err)
@@ -105,8 +109,12 @@ func (d *SPIFFETrustDomain) Validate() error {
 // ValidateSPIFFEBundle checks that bundle is a SPIFFE bundle (a JWKS
 // document) holding at least one JWT-SVID signing key: use jwt-svid, kty
 // RSA or EC, and a kid. The keys themselves are checked by the edge's
-// validator.
+// validator. A bundle with a private or symmetric key anywhere in it is
+// refused (jwkPrivateMember); no error repeats a value of the bundle.
 func ValidateSPIFFEBundle(bundle string) error {
+	if m := jwkPrivateMember(bundle); m != "" {
+		return fmt.Errorf("holds a private or symmetric key (member %q); it was not saved, but treat that key as exposed and replace it: a bundle holds public keys only", m)
+	}
 	var doc struct {
 		Keys []struct {
 			Kty string `json:"kty"`
@@ -123,6 +131,50 @@ func ValidateSPIFFEBundle(bundle string) error {
 		}
 	}
 	return errors.New("holds no JWT-SVID key (use jwt-svid, kty RSA or EC, with a kid)")
+}
+
+// jwkPrivateMembers are the JWK members that hold key material which is not
+// public: those of RSA, EC and OKP private keys (RFC 7518 6.2.2 and 6.3.2,
+// RFC 8037) and k, a symmetric key.
+var jwkPrivateMembers = []string{"d", "p", "q", "dp", "dq", "qi", "oth", "k"}
+
+// jwkPrivateMember returns the first of jwkPrivateMembers in doc, a JWKS
+// document, or "". It looks at every object of the document, in keys nobody
+// uses and in repeated members too, because the text is stored as written;
+// and it ignores case, as Go's JSON decoding does. It stops where doc is no
+// longer JSON.
+func jwkPrivateMember(doc string) string {
+	dec := json.NewDecoder(strings.NewReader(doc))
+	// One entry per open object or array; name: the next string is a
+	// member's name.
+	type level struct{ object, name bool }
+	var open []level
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return ""
+		}
+		if len(open) > 0 && open[len(open)-1].name {
+			if s, ok := tok.(string); ok {
+				if i := slices.IndexFunc(jwkPrivateMembers, func(m string) bool { return strings.EqualFold(m, s) }); i >= 0 {
+					return jwkPrivateMembers[i]
+				}
+				open[len(open)-1].name = false
+				continue
+			}
+		}
+		switch tok {
+		case json.Delim('{'), json.Delim('['):
+			open = append(open, level{object: tok == json.Delim('{'), name: tok == json.Delim('{')})
+			continue
+		case json.Delim('}'), json.Delim(']'):
+			open = open[:len(open)-1]
+		}
+		// A value ended: in an object a name comes next.
+		if n := len(open); n > 0 {
+			open[n-1].name = open[n-1].object
+		}
+	}
 }
 
 // ListSPIFFETrustDomains returns every trust domain, by name.

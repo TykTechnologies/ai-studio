@@ -63,9 +63,9 @@ type Config struct {
 	Minimal   bool
 	Namespace string
 	MinEdges  int
-	// GatewayURL is the edge gateway as the load generator reaches it; used
-	// for a readiness request through every seeded route.
-	GatewayURL  string
+	// GatewayURLs are the edge gateways as the load generator reaches them;
+	// used for a readiness request through every seeded route.
+	GatewayURLs []string
 	SyncTimeout time.Duration
 }
 
@@ -204,17 +204,17 @@ func Run(ctx context.Context, cfg Config, log func(string, ...any)) (*State, err
 	state.Checksum = st.Namespace.ExpectedChecksum
 	log("%d/%d edge(s) in sync at checksum %.12s", st.Namespace.SyncedCount, st.Namespace.TotalEdges, st.Namespace.ExpectedChecksum)
 
-	if cfg.GatewayURL != "" {
-		if err := waitForRoutes(ctx, cfg.GatewayURL, app.Secret, state, 2*time.Minute); err != nil {
+	for _, gateway := range cfg.GatewayURLs {
+		if err := waitForRoutes(ctx, gateway, app.Secret, state, 2*time.Minute); err != nil {
 			return nil, err
 		}
 		if state.MinimalAppSecret != "" {
 			minimal := &State{LLMs: map[string]string{MinimalLLM: "openai"}, Models: map[string]string{"mock": MinimalModel}}
-			if err := waitForRoutes(ctx, cfg.GatewayURL, state.MinimalAppSecret, minimal, 2*time.Minute); err != nil {
+			if err := waitForRoutes(ctx, gateway, state.MinimalAppSecret, minimal, 2*time.Minute); err != nil {
 				return nil, err
 			}
 		}
-		log("every seeded route answers through the gateway")
+		log("every seeded route answers through %s", gateway)
 	}
 	return state, nil
 }
