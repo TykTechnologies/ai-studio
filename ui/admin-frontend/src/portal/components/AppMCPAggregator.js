@@ -8,6 +8,9 @@ export const AGGREGATOR_LIMITATION =
 export const AGGREGATOR_MEMBERS_FIXED =
   "Removals apply immediately: a server this app's key no longer reaches leaves the aggregator. New servers join on the next save.";
 
+export const AGGREGATOR_LIMITS =
+  "Calls through the aggregator count separately from direct calls to a server. All servers in it share one limit, the strictest of theirs.";
+
 /**
  * AppMCPAggregator is the opt-in Tyk MCP aggregator of an App on one
  * connection: one MCP endpoint for the App's servers there. It is shown
@@ -24,8 +27,8 @@ const AppMCPAggregator = ({ conn, busy, onSet }) => {
     setResult(await onSet(id, enabled));
   };
 
-  const leftOut = result?.left_out || [];
-  const warnings = result?.warnings || [];
+  // The last save's answer, else what the App page's summary says.
+  const { left_out: leftOut, warnings } = { left_out: [], warnings: [], ...(result || aggregator) };
   return (
     <Box sx={{ mt: 2, pt: 1, borderTop: 1, borderColor: "divider" }} data-testid={`aggregator-${id}`}>
       <FormControlLabel
@@ -42,6 +45,9 @@ const AppMCPAggregator = ({ conn, busy, onSet }) => {
       <Alert severity="warning" sx={{ my: 1 }} data-testid={`aggregator-limitation-${id}`}>
         {AGGREGATOR_LIMITATION}
       </Alert>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 1 }} data-testid={`aggregator-limits-${id}`}>
+        {AGGREGATOR_LIMITS}
+      </Typography>
       {aggregator && (
         <Box data-testid={`aggregator-details-${id}`}>
           <Typography variant="body2" sx={{ fontFamily: "monospace", wordBreak: "break-all" }}>
@@ -58,12 +64,12 @@ const AppMCPAggregator = ({ conn, busy, onSet }) => {
           </Button>
         </Box>
       )}
-      {leftOut.length > 0 && (
+      {leftOut?.length > 0 && (
         <Alert severity="info" sx={{ mt: 1 }} data-testid={`aggregator-left-out-${id}`}>
           Not in the aggregator: {leftOut.map((s) => `${s.name} (${s.reason})`).join(", ")}
         </Alert>
       )}
-      {warnings.map((w) => (
+      {(warnings || []).map((w) => (
         <Alert key={w} severity="info" sx={{ mt: 1 }}>
           {w}
         </Alert>
