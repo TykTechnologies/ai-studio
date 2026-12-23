@@ -49,6 +49,7 @@ func TestProjectsCommunity_PaymentRequired(t *testing.T) {
 		{"GET", "/api/v1/projects/by-external-id/team-a/p", nil},
 		{"GET", "/api/v1/project-settings", nil},
 		{"PUT", "/api/v1/project-settings", map[string]interface{}{"require_project": true}},
+		{"GET", "/common/projects/1/agent-setup", nil},
 	} {
 		w := apitest.PerformAuthRequest(api.router, r.method, r.path, r.body, admin.APIKey)
 		assert.Equal(t, http.StatusPaymentRequired, w.Code, "%s %s: %s", r.method, r.path, w.Body.String())

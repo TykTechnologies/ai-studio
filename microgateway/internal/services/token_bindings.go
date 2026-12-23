@@ -178,7 +178,8 @@ func (s *TokenBindingStore) Lookup(issuerID uint32, tenantID, clientID string) (
 // result. tokenbinding.ErrNeedFull: the delta is for another table; the
 // caller asks for the full table, and the table held is kept. A table that
 // cannot be stored is used anyway (a revocation must not wait for disk
-// space) and the error returned; the next table stored replaces it whole.
+// space) and tokenbinding.ErrNotStored returned; the next table stored
+// replaces it whole. Any other error means that the message was refused.
 // A delta is stored as its rows only.
 func (s *TokenBindingStore) Apply(msg *pb.TokenBindingTable) error {
 	s.applyMu.Lock()
@@ -246,7 +247,7 @@ func (s *TokenBindingStore) Apply(msg *pb.TokenBindingTable) error {
 	}
 	s.unstored = err != nil
 	if err = database.NoteWrite(database.WriteConfiguration, err); err != nil {
-		return fmt.Errorf("store the token binding table (it is used, but a restart before the next change loads the previous one): %w", err)
+		return fmt.Errorf("%w (a restart before the next change loads the previous one): %w", tokenbinding.ErrNotStored, err)
 	}
 	return nil
 }

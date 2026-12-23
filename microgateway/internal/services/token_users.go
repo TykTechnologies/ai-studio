@@ -368,6 +368,15 @@ func (a *TokenAuthenticator) actorApp(res *tokenauth.Result) (uint32, error) {
 // one through an ordinary App's client with no agent acting, whose person is
 // recorded only.
 func (a *TokenAuthenticator) bound(ctx context.Context, res *tokenauth.Result, appID uint32, user tokenUser, credential string) (*TokenAuthentication, error) {
+	return a.boundWithActor(ctx, res, res, appID, user, credential)
+}
+
+// boundWithActor is bound for a request whose actor another credential proves
+// (AuthenticateCertificateAndToken): res is the token's result with that actor
+// in it, and token the result as validated. The user's groups follow token:
+// its own actor, not the request's, says whether it is a delegated one, which
+// says nothing about them (tokenauth.GroupsOf).
+func (a *TokenAuthenticator) boundWithActor(ctx context.Context, res, token *tokenauth.Result, appID uint32, user tokenUser, credential string) (*TokenAuthentication, error) {
 	auth := &TokenAuthentication{AppID: uint(appID), Result: res}
 	var acting uint32
 	if user.subject != "" || res.Identity != nil && res.Identity.Actor.Verified() && res.Identity.Actor.ID != res.ClientID {
@@ -382,7 +391,7 @@ func (a *TokenAuthenticator) bound(ctx context.Context, res *tokenauth.Result, a
 	if !user.linked {
 		return nil, refusedToken(res, uint(appID), a.notProvisioned(res, user.subject, credential))
 	}
-	link, err := a.followGroups(ctx, res, user.link, credential)
+	link, err := a.followGroups(ctx, token, user.link, credential)
 	if err != nil {
 		return nil, refusedToken(res, uint(appID), err)
 	}

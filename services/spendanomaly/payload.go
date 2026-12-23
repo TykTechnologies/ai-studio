@@ -88,7 +88,7 @@ func (s *Store) payload(a *models.SpendAnomaly, eventID, topic string, change *E
 		Severity:      Severity(a.Severity),
 		Confidence:    Confidence(a.Confidence),
 		Driver:        Driver(a.Driver),
-		Contributors:  []Contributor{},
+		Contributors:  []EventContributor{},
 		RelatedScopes: []RelatedScope{},
 		Change:        change,
 		Edition:       s.edition,
@@ -102,9 +102,10 @@ func (s *Store) payload(a *models.SpendAnomaly, eventID, topic string, change *E
 		ev.Projected = &p
 	}
 	for _, c := range a.Contributors {
-		c.Expected *= scale
-		c.Actual *= scale
-		ev.Contributors = append(ev.Contributors, c)
+		if c.Dimension == DimProject || c.Dimension == DimAgentType {
+			continue
+		}
+		ev.Contributors = append(ev.Contributors, EventContributor{Dimension: c.Dimension, Value: c.Value, Expected: c.Expected * scale, Actual: c.Actual * scale})
 	}
 	ev.RelatedScopes = append(ev.RelatedScopes, a.RelatedScopes...)
 	if a.Budget != nil {

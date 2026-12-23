@@ -34,16 +34,20 @@ func TestTokenAuthenticator_BindingTableTooOld(t *testing.T) {
 				}
 				check := func(served bool, when string) {
 					t.Helper()
-					for _, token := range append(tokens, "certificate") {
+					for _, token := range append(tokens, "certificate", "certificate and token") {
 						var err error
-						if token == "certificate" {
-							jwts := e.a.validator
+						jwts, chain := e.a.validator, certFor(t, switchedOffSPIFFE)
+						switch token {
+						case "certificate":
 							e.a.validator = &certStub{}
-							_, err = e.a.AuthenticateCertificate(context.Background(), certFor(t, switchedOffSPIFFE), EndpointTokenAuthSetting{})
-							e.a.validator = jwts
-						} else {
+							_, err = e.a.AuthenticateCertificate(context.Background(), chain, EndpointTokenAuthSetting{})
+						case "certificate and token":
+							e.a.validator = certUserValidator{}
+							_, err = e.a.AuthenticateCertificateAndToken(context.Background(), chain, "Bearer cc:bot-client", EndpointTokenAuthSetting{})
+						default:
 							_, err = e.auth(token)
 						}
+						e.a.validator = jwts
 						if served {
 							assert.NoError(t, err, "%s: %s", when, token)
 						} else {
@@ -161,6 +165,87 @@ func TestTokenBindingStore_ConfirmationIsOfWhatIsStored(t *testing.T) {
 		require.NoError(t, e.store.ApplyAgentLists(lists))
 		require.Eventually(t, func() bool { e.store.confirmAt(at); return stored().Equal(at) }, 10*time.Second, 10*time.Millisecond, "agent lists: stored again")
 	})
+}
+
+// The clock is set back. A confirmation that is further ahead than clocks may
+// differ says nothing about the table's age, in a running edge and in one
+// that starts. The next confirmation counts, and is stored at once, so that a
+// restart does not find the time from the future.
+func TestTokenBindingStore_ConfirmationInTheFuture(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		e := newSwitchedOffEdge(t, db, true)
+		now := time.Now().UTC().Truncate(time.Second)
+		restart := func() {
+			e.restart(t)
+			e.store.SetMaxAge(24 * time.Hour)
+		}
+		restart()
+		e.store.confirmAt(now)
+		for _, when := range []string{"running", "restarted"} {
+			assert.NoError(t, e.store.tooOld(now.Add(-controlContactSkew)), when)
+			assert.ErrorIs(t, e.store.tooOld(now.Add(-controlContactSkew-time.Second)), coresvc.ErrCredentialCheckUnavailable, when)
+			restart()
+		}
+		e.store.confirmAt(now) // stored; then the clock is set back while the edge runs
+		back := now.Add(-time.Hour)
+		for range 2 { // the second is within a minute of the first
+			e.store.confirmAt(back)
+			assert.NoError(t, e.store.tooOld(back))
+		}
+		restart()
+		assert.NoError(t, e.store.tooOld(back))
+		assert.ErrorIs(t, e.store.tooOld(back.Add(24*time.Hour+time.Second)), coresvc.ErrCredentialCheckUnavailable)
+	})
+}
+
+// A stored time that was changed in the database counts as none, and so does
+// one of another row or of before ENCRYPTION_KEY was changed. The next
+// confirmation replaces it.
+func TestTokenBindingStore_ConfirmationNotAuthentic(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		e := newSwitchedOffEdge(t, db, true)
+		now := time.Now().UTC().Truncate(time.Second)
+		key := e.store.lists.sealer.contactKey
+		for name, tc := range map[string]struct {
+			tag    uint64
+			served bool
+		}{
+			"its own":       {controlContactTag(key, tokenBindingsTopic, now), true},
+			"another time":  {controlContactTag(key, tokenBindingsTopic, now.Add(-time.Hour)), false},
+			"another row's": {controlContactTag(key, controlContactTopic, now), false},
+			"without a tag": {0, false},
+			"another key":   {controlContactTag([]byte("another key"), tokenBindingsTopic, now), false},
+		} {
+			require.NoError(t, db.Where("topic = ?", tokenBindingsTopic).Delete(&database.SyncState{}).Error)
+			require.NoError(t, db.Create(&database.SyncState{Topic: tokenBindingsTopic, LastSyncAt: now, SequenceNumber: tc.tag}).Error)
+			e.restart(t)
+			e.store.SetMaxAge(24 * time.Hour)
+			assert.Equal(t, tc.served, e.store.tooOld(now) == nil, name)
+			e.store.confirmAt(now.Add(time.Second))
+			assert.NoError(t, e.store.tooOld(now), name)
+			e.restart(t)
+			e.store.SetMaxAge(24 * time.Hour)
+			assert.NoError(t, e.store.tooOld(now), "%s: stored again", name)
+		}
+	})
+}
+
+// Without a key nothing is stored, and a confirmation counts until the
+// restart.
+func TestTokenBindingStore_ConfirmationWithoutAKey(t *testing.T) {
+	db := setupEdgeSyncTestDB(t)
+	now := time.Now()
+	// Of a time when there was a key.
+	require.NoError(t, db.Create(&database.SyncState{Topic: tokenBindingsTopic, LastSyncAt: now, SequenceNumber: 1}).Error)
+	for range 2 {
+		s, err := NewTokenBindingStore(db)
+		require.NoError(t, err)
+		require.Nil(t, s.lists)
+		s.SetMaxAge(time.Hour)
+		assert.ErrorIs(t, s.tooOld(now), coresvc.ErrCredentialCheckUnavailable)
+		s.confirmAt(now)
+		assert.NoError(t, s.tooOld(now))
+	}
 }
 
 // The time is stored often enough for the limit to mean something after a

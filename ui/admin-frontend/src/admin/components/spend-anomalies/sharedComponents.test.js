@@ -62,11 +62,17 @@ describe("ContributorsList", () => {
         driver="mix"
         metric="cost"
         currency="EUR"
-        contributors={[{ dimension: "model", value: "gpt-premium", expected: 1, actual: 9.5 }]}
+        contributors={[
+          { dimension: "model", value: "gpt-premium", expected: 1, actual: 9.5 },
+          { dimension: "project", value: "Apollo", id: "8", expected: 1, actual: 8 },
+          { dimension: "agent_type", value: "Codex", id: "codex", expected: 1, actual: 7 },
+        ]}
       />
     );
     expect(screen.getByText("Costlier models")).toBeInTheDocument();
     expect(screen.getByText("Model: gpt-premium")).toBeInTheDocument();
+    expect(screen.getByText("Project: Apollo")).toBeInTheDocument();
+    expect(screen.getByText("Agent type: Codex")).toBeInTheDocument();
     expect(screen.getByText("EUR 9.50 (expected EUR 1.00)")).toBeInTheDocument();
   });
 
