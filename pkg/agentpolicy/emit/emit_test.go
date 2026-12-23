@@ -74,7 +74,8 @@ func newFake() *fake {
 				out.Partial("sandbox.mode", "Commands may still write to the workspace.")
 			}
 		}
-		out.Add(emit.Document{Name: "settings.json", Settings: settings, Schema: vendorschema.ClaudeCode})
+		out.Add(emit.Document{Name: "settings.json", Settings: settings, Schema: vendorschema.ClaudeCode,
+			Lists: map[string]emit.ListMerge{"permissions.deny": emit.Union}})
 		return nil
 	}}
 }

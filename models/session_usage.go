@@ -125,6 +125,7 @@ type SessionCall struct {
 	AgentTypeVersion       string
 	AgentTypeSource        string
 	AgentVersionFlag       AgentVersionFlag
+	AgentTypeMismatch      AgentTypeMismatch
 	RequestID              string
 }
 
@@ -147,6 +148,7 @@ func SessionCalls(db *gorm.DB, workUnitID uint, offset, limit int) (calls []Sess
 			COALESCE(r.turn_id, '') AS turn_id, COALESCE(r.request_class, '') AS request_class,
 			COALESCE(r.agent_type_id, '') AS agent_type_id, COALESCE(r.agent_type_version, '') AS agent_type_version,
 			COALESCE(r.agent_type_source, '') AS agent_type_source, COALESCE(r.agent_version_flag, '') AS agent_version_flag,
+			COALESCE(r.agent_type_mismatch, '') AS agent_type_mismatch,
 			COALESCE(r.request_id, '') AS request_id
 		`+sessionTreeCallsSQL+`
 		ORDER BY r.time_stamp, r.id LIMIT ? OFFSET ?`, ids, GuardrailJudgeInteraction, limit, offset).Scan(&calls).Error

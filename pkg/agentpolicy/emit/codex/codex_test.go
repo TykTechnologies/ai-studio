@@ -444,11 +444,11 @@ func TestSandbox(t *testing.T) {
 	assert.Equal(t, map[string]any{"enabled": true, "domains": map[string]any{"*": "allow"}}, access)
 	got, _, _ = network("workspace_write", `"allow":["a.test"],"deny":["a.test"]`)
 	assert.Equal(t, map[string]any{"a.test": "deny"}, got.(map[string]any)["domains"])
-	for _, mode := range []string{"read_only", "off"} {
+	for mode, code := range map[string]emit.WarningCode{"read_only": emit.WarnNotWritten, "off": emit.WarnNotEnforced} {
 		got, _, r = network(mode, `"allow":["a.test"],"deny":["b.test"]`)
 		assert.Nil(t, got)
-		assert.Equal(t, []emit.WarningCode{emit.WarnNotWritten}, r.warnings["sandbox.network.allow"])
-		assert.Equal(t, []emit.WarningCode{emit.WarnNotWritten}, r.warnings["sandbox.network.deny"])
+		assert.Equal(t, []emit.WarningCode{code}, r.warnings["sandbox.network.allow"])
+		assert.Equal(t, []emit.WarningCode{code}, r.warnings["sandbox.network.deny"])
 	}
 }
 

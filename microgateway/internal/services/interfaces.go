@@ -86,6 +86,8 @@ type ManagementServiceInterface interface {
 	// App Management
 	CreateApp(req *CreateAppRequest) (*database.App, error)
 	GetApp(id uint) (*database.App, error)
+	// GetAppGrants reads only an App's ID, IsActive and PluginResourcesJSON.
+	GetAppGrants(id uint) (*database.App, error)
 	ListApps(page, limit int, isActive bool) ([]database.App, int64, error)
 	UpdateApp(id uint, req *UpdateAppRequest) (*database.App, error)
 	DeleteApp(id uint) error

@@ -1,0 +1,407 @@
+package services
+
+import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"slices"
+	"strconv"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/config"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
+)
+
+// Claude Code has a sandbox and OpenCode has none, so it can still do what
+// this forbids.
+const policySandbox = `{"schema_version":1,"sandbox":{"mode":"workspace_write","enforcement":"lock"}}`
+
+func previewInput(in PolicyPreviewInput) PolicyPreviewInput {
+	in.StudioURL, in.SignInURL = exampleStudio, exampleSignIn
+	return in
+}
+
+func agentTypes(p *PolicyPreview) (out []string) {
+	for _, a := range p.Agents {
+		out = append(out, a.AgentType)
+	}
+	return out
+}
+
+func TestPolicyPreview(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	s, project := policyFixture(t, db)
+	_, err := s.Create("eng", "Engineering", "")
+	require.NoError(t, err)
+	draft := `{"schema_version":1,"permissions":{"deny":["shell:rm *","shell:curl *"]},"headers":{"project":true},"gateway":{"base_urls":{"anthropic":"https://gw.example.com/a","openai_responses":"https://gw.example.com/v1"}}}`
+
+	// A new pack: everything is a change, and nothing is assigned.
+	p, err := s.Preview("eng", previewInput(PolicyPreviewInput{Policy: []byte(draft), ProjectID: &project.ID}))
+	require.NoError(t, err)
+	assert.Equal(t, []string{models.AgentTypeClaudeCode, models.AgentTypeCodex, models.AgentTypeOpenCode}, agentTypes(p))
+	assert.Empty(t, p.CurrentVersion)
+	assert.Empty(t, p.Note)
+	assert.Len(t, p.Checksum, 64)
+	for i, delivery := range []emit.Delivery{emit.Served, emit.Served, emit.Machine} {
+		a := p.Agents[i]
+		assert.Equal(t, delivery, a.Delivery, a.AgentType)
+		assert.NotEmpty(t, a.Files, a.AgentType)
+		assert.NotEmpty(t, a.Changes, a.AgentType)
+		assert.False(t, a.Assigned || a.NeedsConfirmation, a.AgentType)
+		assert.Empty(t, a.Refused, a.AgentType)
+		var content string
+		for _, f := range a.Files {
+			content += f.Content
+		}
+		assert.Contains(t, content, "ALPHA", "%s: the project's code", a.AgentType)
+	}
+
+	// Another order is no change for Claude Code.
+	_, err = s.Publish("eng", []byte(draft), 1)
+	require.NoError(t, err)
+	_, err = s.Assign("", &project.ID, "eng")
+	require.NoError(t, err)
+	p, err = s.Preview("eng", previewInput(PolicyPreviewInput{
+		Policy:     []byte(`{"schema_version":1,"permissions":{"deny":["shell:curl *","shell:rm *","shell:wget *"]},"headers":{"project":true},"gateway":{"base_urls":{"anthropic":"https://gw.example.com/a","openai_responses":"https://gw.example.com/v1"}}}`),
+		AgentTypes: []string{models.AgentTypeClaudeCode, models.AgentTypeOpenCode}, Delivery: emit.User}))
+	require.NoError(t, err)
+	assert.Equal(t, "1", p.CurrentVersion)
+	require.Len(t, p.Agents, 2)
+	assert.True(t, p.Agents[0].Assigned && p.Agents[1].Assigned, "through the project")
+	assert.Equal(t, emit.User, p.Agents[0].Delivery)
+	assert.Equal(t, []emit.Change{
+		{Kind: emit.Added, File: "settings.json", Path: []string{"permissions", "deny"}, List: emit.Union, New: "Bash(wget *)"},
+		{Kind: emit.Added, File: "settings.json", Path: []string{"permissions", "deny"}, List: emit.Union, New: "PowerShell(wget *)"},
+	}, p.Agents[0].Changes)
+
+	// The current version, and one by its number.
+	p, err = s.Preview("eng", previewInput(PolicyPreviewInput{}))
+	require.NoError(t, err)
+	assert.Equal(t, "1", p.Version)
+	for _, a := range p.Agents {
+		assert.Empty(t, a.Changes, a.AgentType)
+	}
+	_, err = s.Publish("eng", []byte(`{"schema_version":1}`), 1)
+	require.NoError(t, err)
+	p, err = s.Preview("eng", previewInput(PolicyPreviewInput{Version: "1"}))
+	require.NoError(t, err)
+	assert.Equal(t, "2", p.CurrentVersion)
+	assert.NotEmpty(t, p.Agents[0].Changes, "what a rollback changes")
+
+	// A type without settings is shown where the pack is assigned to it.
+	_, err = s.Assign(models.AgentTypeGeneric, nil, "eng")
+	require.NoError(t, err)
+	p, err = s.Preview("eng", previewInput(PolicyPreviewInput{}))
+	require.NoError(t, err)
+	require.Len(t, p.Agents, 4)
+	assert.Equal(t, WholeProjectNote, p.Note, "it is assigned to a project too")
+	for _, a := range p.Agents {
+		if a.AgentType == models.AgentTypeGeneric {
+			assert.Equal(t, emit.ErrNoEmitter.Error(), a.Refused)
+			assert.False(t, a.NeedsConfirmation, "nothing is locked")
+		}
+	}
+
+	var versions int64
+	require.NoError(t, db.Model(&models.PolicyPackVersion{}).Count(&versions).Error)
+	assert.EqualValues(t, 2, versions, "a preview stores nothing")
+
+	_, err = s.Create("empty", "Empty", "")
+	require.NoError(t, err)
+	missing := uint(999)
+	var input *PolicyPackInputError
+	for name, c := range map[string]struct {
+		id string
+		in PolicyPreviewInput
+	}{
+		"nothing published":  {"empty", PolicyPreviewInput{}},
+		"both":               {"eng", PolicyPreviewInput{Policy: []byte(draft), Version: "1"}},
+		"no such delivery":   {"eng", PolicyPreviewInput{Delivery: "mail"}},
+		"no such agent type": {"eng", PolicyPreviewInput{AgentTypes: []string{"nope"}}},
+		"no such project":    {"eng", PolicyPreviewInput{ProjectID: &missing}},
+	} {
+		_, err := s.Preview(c.id, previewInput(c.in))
+		assert.ErrorAs(t, err, &input, name)
+	}
+	_, err = s.Preview("nope", previewInput(PolicyPreviewInput{}))
+	assert.ErrorIs(t, err, ErrPolicyPackNotFound)
+	_, err = s.Preview("eng", previewInput(PolicyPreviewInput{Version: "9"}))
+	assert.ErrorIs(t, err, ErrPolicyPackVersionNotFound)
+}
+
+// needed returns the agent types that a *PolicyConfirmationError names.
+func needed(t *testing.T, err error) (out []string) {
+	t.Helper()
+	var confirm *PolicyConfirmationError
+	require.ErrorAs(t, err, &confirm)
+	for _, r := range confirm.Reports {
+		assert.True(t, r.NeedsConfirmation && (len(r.NotEnforced) > 0 || r.Refused != ""), r.AgentType)
+		assert.Contains(t, err.Error(), r.AgentType)
+		out = append(out, r.AgentType)
+	}
+	return out
+}
+
+// Without the edition's check of locks, for both editions.
+func TestPolicyConfirmation(t *testing.T) {
+	id := uint(4)
+	claude, codex, opencode, generic := models.AgentTypeClaudeCode, models.AgentTypeCodex, models.AgentTypeOpenCode, models.AgentTypeGeneric
+	const sandbox, allowed = policySandbox, `{"schema_version":1,"models":{"allow":["claude-opus-5-6"],"enforcement":"lock"}}`
+	for name, c := range map[string]struct {
+		policy      string
+		assignments []models.AgentPolicyAssignment
+		confirmed   []string
+		want        []string
+	}{
+		"not assigned":             {sandbox, nil, nil, nil},
+		"enforced":                 {allowed, []models.AgentPolicyAssignment{{AgentType: claude}}, nil, nil},
+		"not enforced":             {allowed, []models.AgentPolicyAssignment{{AgentType: claude}, {AgentType: opencode}}, nil, []string{opencode}},
+		"the user can loosen it":   {sandbox, []models.AgentPolicyAssignment{{AgentType: claude}}, nil, []string{claude}},
+		"confirmed":                {sandbox, []models.AgentPolicyAssignment{{AgentType: opencode}}, []string{opencode}, nil},
+		"another one is confirmed": {sandbox, []models.AgentPolicyAssignment{{AgentType: opencode}}, []string{claude}, []string{opencode}},
+		"a whole project":          {allowed, []models.AgentPolicyAssignment{{ProjectID: &id}}, nil, []string{codex, opencode}},
+		"no settings at all":       {sandbox, []models.AgentPolicyAssignment{{AgentType: generic}}, nil, []string{generic}},
+		"a default": {`{"schema_version":1,"sandbox":{"mode":"workspace_write"},"mcp":{"allow":[{"name":"a"}]}}`,
+			[]models.AgentPolicyAssignment{{ProjectID: &id}, {AgentType: generic}}, nil, nil},
+		"off forbids nothing": {`{"schema_version":1,"sandbox":{"mode":"off","enforcement":"lock"}}`,
+			[]models.AgentPolicyAssignment{{ProjectID: &id}}, nil, nil},
+		"another section is locked": {`{"schema_version":1,"sandbox":{"mode":"workspace_write"},"permissions":{"deny":["read:.env"],"enforcement":"lock"}}`,
+			[]models.AgentPolicyAssignment{{ProjectID: &id}}, nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := checkConfirmed(&models.PolicyPackVersion{Content: c.policy}, c.assignments, c.confirmed)
+			if c.want == nil {
+				assert.NoError(t, err)
+				return
+			}
+			assert.Equal(t, c.want, needed(t, err))
+		})
+	}
+}
+
+// Every warning about a restriction in a locked section either asks for a
+// confirmation or does not. A new code or a new warning has to be put on one
+// side here.
+func TestPolicyConfirmation_EveryWarning(t *testing.T) {
+	const notEnforced, notLockable, partial, alwaysLocked, requires = emit.WarnNotEnforced, emit.WarnNotLockable, emit.WarnPartial, emit.WarnAlwaysLocked, emit.WarnRequires
+	codes := map[emit.WarningCode]bool{
+		notEnforced: true, notLockable: true,
+		partial: false, alwaysLocked: false, requires: false,
+		emit.WarnUnsupported: false, emit.WarnIgnored: false, emit.WarnUnsupportedVersion: false,
+		emit.WarnNotWritten: false, emit.WarnRecommended: false,
+	}
+	file, err := parser.ParseFile(token.NewFileSet(), "../pkg/agentpolicy/emit/emit.go", nil, 0)
+	require.NoError(t, err)
+	declared := 0
+	ast.Inspect(file, func(n ast.Node) bool {
+		v, ok := n.(*ast.ValueSpec)
+		if !ok || v.Type == nil {
+			return true
+		}
+		if name, ok := v.Type.(*ast.Ident); !ok || name.Name != "WarningCode" {
+			return true
+		}
+		declared++
+		code, err := strconv.Unquote(v.Values[0].(*ast.BasicLit).Value)
+		require.NoError(t, err)
+		want, ok := codes[emit.WarningCode(code)]
+		assert.True(t, ok, "%s: does it ask for a confirmation?", code)
+		assert.Equal(t, want, unenforced(emit.WarningCode(code)), code)
+		return true
+	})
+	assert.Equal(t, len(codes), declared)
+
+	type warnings map[emit.Field][]emit.WarningCode
+	const mode, hosts, noHosts = "sandbox.mode", "sandbox.network.allow", "sandbox.network.deny"
+	const network = `,"network":{"allow":["a.example.com"],"deny":["b.example.com"]}`
+	for sections, want := range map[string]map[string]warnings{
+		`"sandbox":{"enforcement":"lock","mode":"workspace_write"}`: {
+			"claude_code": {mode: {notLockable, requires}},
+			"codex":       {mode: {notLockable, requires, partial}},
+			"opencode":    {mode: {notEnforced}},
+		},
+		`"sandbox":{"enforcement":"lock","mode":"read_only"` + network + `}`: {
+			"claude_code": {mode: {notLockable, requires, notEnforced}},
+			"codex":       {mode: {notLockable, requires}, hosts: {emit.WarnNotWritten}, noHosts: {emit.WarnNotWritten}},
+			"opencode":    {mode: {notEnforced}, hosts: {notEnforced}, noHosts: {notEnforced}},
+		},
+		`"sandbox":{"enforcement":"lock","mode":"off"` + network + `}`: {
+			"claude_code": {hosts: {notEnforced}, noHosts: {notEnforced}},
+			"codex":       {hosts: {notEnforced}, noHosts: {notEnforced}},
+			"opencode":    {hosts: {notEnforced}, noHosts: {notEnforced}},
+		},
+		`"sandbox":{"enforcement":"lock","mode":"workspace_write","network":{"deny":["b.example.com"]}}`: {
+			"claude_code": {mode: {notLockable, requires}, noHosts: {notLockable}},
+			"codex":       {mode: {notLockable, requires}},
+			"opencode":    {mode: {notEnforced}, noHosts: {notEnforced}},
+		},
+		`"mcp":{"enforcement":"lock","allow":[{"name":"a"}]}`: {
+			"claude_code": {"mcp.allow": {notEnforced}},
+			"codex":       {"mcp.allow": {notEnforced}},
+			"opencode":    {"mcp.allow": {notEnforced}},
+		},
+		`"mcp":{"enforcement":"lock","allow":[{"name":"a"},{"url":"https://b.example.com/*"}]}`: {
+			"claude_code": {"mcp.allow": {notEnforced}},
+			"codex":       {"mcp.allow": {notEnforced, partial}},
+			"opencode":    {"mcp.allow": {notEnforced, partial}},
+		},
+		`"mcp":{"enforcement":"lock","allow":[{"name":"a"},{"url":"https://b.example.com/*"},{"command":["c"]}]}`: {
+			"claude_code": {"mcp.allow": {partial}},
+			"codex":       {"mcp.allow": {notEnforced, partial, partial}},
+			"opencode":    {"mcp.allow": {notEnforced, partial, partial}},
+		},
+		`"mcp":{"enforcement":"lock","allow":[{"url":"https://b.example.com/*"}],"deny":[{"url":"https://b.example.com/x"}]}`: {
+			"claude_code": {},
+			"codex":       {"mcp.allow": {partial}, "mcp.deny": {emit.WarnUnsupported}},
+			"opencode":    {"mcp.allow": {partial}, "mcp.deny": {emit.WarnNotWritten}},
+		},
+		// With an allowlist, another name only gets the user what the list allows.
+		`"mcp":{"enforcement":"lock","allow":[{"url":"https://b.example.com/*"}],"deny":[{"name":"a"}]}`: {
+			"claude_code": {},
+			"codex":       {"mcp.allow": {partial}, "mcp.deny": {emit.WarnUnsupported}},
+			"opencode":    {"mcp.allow": {partial}},
+		},
+		`"mcp":{"enforcement":"lock","deny":[{"name":"a"}]}`: {
+			"claude_code": {"mcp.deny": {notEnforced}},
+			"codex":       {"mcp.deny": {notEnforced}},
+			"opencode":    {"mcp.deny": {notEnforced}},
+		},
+		`"mcp":{"enforcement":"lock","deny":[{"url":"https://b.example.com/*"}]}`: {
+			"claude_code": {},
+			"codex":       {"mcp.deny": {notEnforced}},
+			"opencode":    {"mcp.deny": {notEnforced}},
+		},
+		`"models":{"enforcement":"lock","allow":["claude-opus-5-6","best"],"deny":["claude-opus-5"]}`: {
+			"claude_code": {"models.allow": {partial}, "models.deny": {partial}},
+			"codex":       {"models.allow": {notEnforced}, "models.deny": {notEnforced}},
+			"opencode":    {"models.allow": {notEnforced}, "models.deny": {notEnforced}},
+		},
+		`"permissions":{"enforcement":"lock","ask":["shell:git push *"],"deny":["read:.env","mcp:jira/delete_*"]}`: {
+			"claude_code": {},
+			"codex":       {"permissions.deny": {notEnforced, partial}},
+			"opencode":    {"permissions.ask": {requires}, "permissions.deny": {requires, partial, requires}},
+		},
+	} {
+		for agentType, want := range want {
+			policy, err := agentpolicy.Parse([]byte(`{"schema_version":1,` + sections + `}`))
+			require.NoError(t, err)
+			r, _ := reportPolicy(emit.Input{
+				Policy: policy, AgentType: agentType, Delivery: policyDelivery(agentType),
+				AgentSlug: models.AgentTypeSlug(agentType), StudioURL: exampleStudio, SignInURL: exampleSignIn(agentType),
+			})
+			require.Empty(t, r.Refused, "%s: %s", agentType, sections)
+			got, counted := warnings{}, false
+			for _, w := range r.Warnings {
+				if emit.Restricts(w.Field, policy) {
+					got[w.Field] = append(got[w.Field], w.Code)
+					counted = counted || codes[w.Code]
+					assert.Equal(t, codes[w.Code], slices.Contains(r.NotEnforced, w), "%s: %s: %+v", agentType, sections, w)
+				}
+			}
+			assert.Equal(t, want, got, "%s: %s", agentType, sections)
+			assert.Equal(t, counted, r.NeedsConfirmation, "%s: %s", agentType, sections)
+		}
+	}
+}
+
+func TestPolicyConfirmation_Lifecycle(t *testing.T) {
+	if !config.IsEnterprise() {
+		t.Skip("locks need the Enterprise Edition")
+	}
+	db := pgtest.OpenSQLite(t)
+	s, project := policyFixture(t, db)
+	require.NoError(t, models.EnsureSignInClients(db))
+	for _, id := range []string{"eng", "other"} {
+		_, err := s.Create(id, id, "")
+		require.NoError(t, err)
+	}
+	opencode := models.AgentTypeOpenCode
+	state := func() []any {
+		var packs []models.PolicyPack
+		var assignments []models.AgentPolicyAssignment
+		var versions int64
+		require.NoError(t, db.Order("id").Find(&packs).Error)
+		require.NoError(t, db.Order("id").Find(&assignments).Error)
+		require.NoError(t, db.Model(&models.PolicyPackVersion{}).Count(&versions).Error)
+		return []any{packs, assignments, versions}
+	}
+	// step runs one that needs types confirmed: without all, nothing changes.
+	step := func(name string, types []string, run func(confirmed ...string) error) {
+		t.Helper()
+		before := state()
+		assert.Equal(t, types, needed(t, run()), name)
+		assert.Equal(t, types[1:], needed(t, run(types[0])), name)
+		assert.Equal(t, before, state(), name)
+		require.NoError(t, run(types...), name)
+	}
+	all := []string{models.AgentTypeClaudeCode, models.AgentTypeCodex, opencode}
+	_, err := s.Publish("eng", []byte(policySandbox), 1)
+	require.NoError(t, err, "assigned nowhere")
+	step("assign", all, func(c ...string) error { _, err := s.Assign("", &project.ID, "eng", c...); return err })
+	assignClient := func(c ...string) error {
+		_, err := NewSignInClientService(db).AssignPolicy(opencode, nil, "eng", "1", c...)
+		return err
+	}
+	before := state()
+	assert.Equal(t, []string{opencode}, needed(t, assignClient()))
+	assert.Equal(t, before, state())
+	require.NoError(t, assignClient(opencode))
+	step("publish", all, func(c ...string) error { _, err := s.Publish("eng", []byte(policySandbox), 1, c...); return err })
+	step("roll back", all, func(c ...string) error { _, err := s.Rollback("eng", "1", c...); return err })
+
+	p, err := s.Preview("eng", previewInput(PolicyPreviewInput{Policy: []byte(policySandbox)}))
+	require.NoError(t, err)
+	for _, a := range p.Agents {
+		assert.True(t, a.NeedsConfirmation, "%s: the preview says so before", a.AgentType)
+	}
+}
+
+// Assigned to a whole project, the pack is in force for every agent type, and
+// the ones that get no settings are in a note, not in a confirmation.
+func TestPolicyPreview_WholeProject(t *testing.T) {
+	if !config.IsEnterprise() {
+		t.Skip("locks need the Enterprise Edition")
+	}
+	s, project := policyFixture(t, pgtest.OpenSQLite(t))
+	_, err := s.Create("eng", "Engineering", "")
+	require.NoError(t, err)
+	_, err = s.Publish("eng", []byte(`{"schema_version":1,"models":{"default":"m"}}`), 1)
+	require.NoError(t, err)
+	generic := PolicyPreviewInput{Policy: []byte(policySandbox), AgentTypes: []string{models.AgentTypeGeneric}}
+
+	p, err := s.Preview("eng", previewInput(generic))
+	require.NoError(t, err)
+	assert.False(t, p.Agents[0].Assigned)
+	assert.True(t, p.Agents[0].NeedsConfirmation, "to assign it to this type")
+	assert.Empty(t, p.Note)
+
+	_, err = s.Assign("", &project.ID, "eng")
+	require.NoError(t, err)
+	p, err = s.Preview("eng", previewInput(generic))
+	require.NoError(t, err)
+	assert.True(t, p.Agents[0].Assigned)
+	assert.False(t, p.Agents[0].NeedsConfirmation)
+	assert.Equal(t, emit.ErrNoEmitter.Error(), p.Agents[0].Refused)
+	assert.Contains(t, p.Note, "only these get settings from it: claude_code, codex, opencode. ")
+
+	// A refused draft takes away the settings of the current version.
+	p, err = s.Preview("eng", previewInput(PolicyPreviewInput{AgentTypes: []string{models.AgentTypeCodex},
+		Policy: []byte(`{"schema_version":1,"permissions":{"deny":["shell:rm -rf ~"],"enforcement":"lock"}}`)}))
+	require.NoError(t, err)
+	assert.NotEmpty(t, p.Agents[0].Refused)
+	assert.Empty(t, p.Agents[0].Files)
+	var model []any
+	for _, c := range p.Agents[0].Changes {
+		assert.Equal(t, emit.Removed, c.Kind)
+		if slices.Equal(c.Path, []string{"model"}) {
+			model = append(model, c.Old)
+		}
+	}
+	assert.Equal(t, []any{"m"}, model)
+}

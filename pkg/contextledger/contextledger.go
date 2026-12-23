@@ -114,6 +114,10 @@ const (
 	SourceModel Source = 3 // the classifier model
 )
 
+// MaxBlocks is the most rows the hub takes for one call. A client's request
+// with more is not covered.
+const MaxBlocks = 20000
+
 // MaxCacheMarkers bounds the cache markers kept of a call; the rest are left
 // out. The vendors allow four.
 const MaxCacheMarkers = 8

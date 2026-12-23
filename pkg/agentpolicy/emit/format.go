@@ -25,7 +25,8 @@ const (
 	TOML Format = "toml"
 )
 
-func (f Format) encode(settings map[string]any) ([]byte, error) {
+// Encode writes decoded JSON.
+func (f Format) Encode(settings map[string]any) ([]byte, error) {
 	switch f {
 	case JSON:
 		return encodeJSON(settings, "  ")

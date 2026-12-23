@@ -8,6 +8,7 @@ import (
 
 	internalauth "github.com/TykTechnologies/midsommar/microgateway/internal/auth"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/rs/zerolog/log"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -252,6 +253,17 @@ type TokenValidationResult struct {
 	// no App (AppID 0): the user it belongs to. The gateway resolves it to
 	// one of the user's project Apps (EdgeProjects).
 	PersonalUserID uint
+}
+
+// PersonalCredential is the personal project key this result is of, as
+// project resolution takes it (proxy.ResolvePersonalKey), or nil for any
+// other key. It is active: an inactive key does not validate.
+func (r *TokenValidationResult) PersonalCredential() *models.Credential {
+	if r.PersonalUserID == 0 {
+		return nil
+	}
+	user := r.PersonalUserID
+	return &models.Credential{ID: r.TokenID, KeyID: r.TokenName, Active: true, Kind: models.CredentialKindPersonal, UserID: &user}
 }
 
 // GetAppByTokenID returns the app associated with a token ID

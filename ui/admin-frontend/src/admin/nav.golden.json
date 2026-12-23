@@ -112,6 +112,12 @@
           "text": "Coding sessions",
           "path": "/admin/coding-sessions",
           "permission": "analytics:read"
+        },
+        {
+          "id": "agent-types",
+          "text": "Agent types",
+          "path": "/admin/agent-types",
+          "permission": "agent-types:read"
         }
       ]
     },

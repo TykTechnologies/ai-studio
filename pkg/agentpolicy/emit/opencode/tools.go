@@ -60,7 +60,7 @@ func (c *compiler) mcp() {
 				// On the machine, the policy's own definition wins.
 				if c.in.Delivery != emit.Machine || !slices.Contains(names, a.Name) {
 					open = true
-					c.out.Partial(allowField, fmt.Sprintf("The server %s is allowed with any URL or command: OpenCode only checks its name.", a.Name))
+					c.out.Warn(emit.WarnNotEnforced, allowField, fmt.Sprintf("The server %s is allowed with any URL or command: OpenCode only checks its name.", a.Name))
 				}
 			case !slices.ContainsFunc(m.Required, emit.MatchServers([]agentpolicy.MCPMatch{a})):
 				c.out.Partial(allowField, fmt.Sprintf("%s is left out, so OpenCode blocks it: OpenCode allows a server only by its name, and this entry has none.", describe(a)))
@@ -87,7 +87,7 @@ func (c *compiler) mcp() {
 	if byName {
 		c.wrote(denyField, m.Enforcement)
 		if m.Allow == nil {
-			c.out.Partial(denyField, "The user can add a denied server under another name. To prevent that, list the allowed servers.")
+			c.out.Warn(emit.WarnNotEnforced, denyField, "The user can still add a denied server under another name. To prevent that, list the allowed servers.")
 		}
 	}
 }

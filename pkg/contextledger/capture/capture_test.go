@@ -7,6 +7,7 @@ import (
 	"hash/maphash"
 	"math/rand/v2"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -314,6 +315,8 @@ func TestRecord_NoRows(t *testing.T) {
 		return c
 	}
 	e.nothing(with(func(c *Call) { c.Row.SessionID = "" }))
+	many := newEdge(t, Options{})
+	many.nothing(with(func(c *Call) { c.Request = body(t, say(nil, slices.Repeat([]string{"q"}, contextledger.MaxBlocks)...)) })) // and the answer
 	e.nothing(with(func(c *Call) { c.Request = []byte(`{"messages":`) }))
 	e.nothing(with(func(c *Call) { c.Received = []byte(`{"messages":`) }))
 	e.nothing(with(func(c *Call) { c.Row.WireFormat = "bedrock" }))
@@ -497,7 +500,7 @@ func TestState_HoldsABusyEdge(t *testing.T) {
 	r := New(nil, Options{})
 	t.Cleanup(func() { _ = r.Close(context.Background()) })
 	const threads = 6000
-	last := &head{chain: make([]contextledger.Hash, 260), meta: make([]contextledger.Hash, 1)}
+	last := &head{chain: make([]contextledger.Hash, 260), meta: make([]contextledger.Hash, 1), messageTokens: make([]int64, 260)}
 	for range maxHeads {
 		for i := range threads {
 			th := thread{app: 1, user: uint(i), session: fmt.Sprintf("0f9f0dbf-45dc-b558-46ab-%012d", i), id: "0000000000000a11"}
