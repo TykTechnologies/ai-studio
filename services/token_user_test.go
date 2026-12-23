@@ -31,7 +31,12 @@ func (r *tokenUserAudit) Record(_ context.Context, rec *models.AuditRecord) erro
 
 func newTokenUserService(t *testing.T, mod func(*models.TokenIssuer)) (*services.Service, *models.TokenIssuer, *tokenUserAudit) {
 	t.Helper()
-	svc := services.NewService(apitest.SetupTestDB(t))
+	return newTokenUserServiceOn(t, apitest.SetupTestDB(t), mod)
+}
+
+func newTokenUserServiceOn(t *testing.T, db *gorm.DB, mod func(*models.TokenIssuer)) (*services.Service, *models.TokenIssuer, *tokenUserAudit) {
+	t.Helper()
+	svc := services.NewService(db)
 	trail := &tokenUserAudit{}
 	svc.SetAuditService(trail)
 	issuer := &models.TokenIssuer{Name: "Okta", Slug: "okta", IssuerURL: "https://acme.okta.com", Audience: "api://ai", Enabled: true}

@@ -11,8 +11,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -29,7 +31,11 @@ type tokenGroupsFixture struct {
 }
 
 func newTokenGroupsFixture(t *testing.T) *tokenGroupsFixture {
-	svc, issuer, _ := newTokenUserService(t, nil)
+	return newTokenGroupsFixtureOn(t, apitest.SetupTestDB(t))
+}
+
+func newTokenGroupsFixtureOn(t *testing.T, db *gorm.DB) *tokenGroupsFixture {
+	svc, issuer, _ := newTokenUserServiceOn(t, db, nil)
 	f := &tokenGroupsFixture{t: t, svc: svc, issuer: issuer, teams: map[string]uint{}, now: time.Now().Unix()}
 	for _, name := range []string{"eng", "ops"} {
 		g := &models.Group{Name: name}
@@ -180,7 +186,9 @@ func TestTokenUserGroups_ContextEnds(t *testing.T) {
 	type requestKey struct{}
 	for at := 1; ; at++ {
 		require.Less(t, at, 100)
-		f := newTokenGroupsFixture(t)
+		// On a file: a transaction that ends with its context closes its
+		// connection, and a database in memory is gone with that.
+		f := newTokenGroupsFixtureOn(t, pgtest.OpenSQLite(t))
 		f.use(300, nil, "eng")
 		ctx, cancel := context.WithCancel(context.WithValue(context.Background(), requestKey{}, true))
 		defer cancel()
