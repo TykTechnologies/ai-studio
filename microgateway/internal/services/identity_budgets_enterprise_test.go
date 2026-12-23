@@ -200,6 +200,18 @@ func TestIdentityBudgets_FailedLoadIsRetried(t *testing.T) {
 	require.NoError(t, h.identity.Check(5, ""), "the sync's set stays, though the stored one can be read again")
 }
 
+// The figures after a price recalculation stand alone, but those of a period
+// that has ended here leave the new one's spend alone.
+func TestIdentityBudgets_LateRecalculatedFigures(t *testing.T) {
+	x := newIdentityBudgetTest(t)
+	list := x.data(models.IdentityBudgetUser, "5", 1, 0.2, "")
+	x.syncBudgets(list)
+	x.now = x.to.Add(time.Minute)
+	x.svc.identity.Record(5, "", 1)
+	x.sync(BudgetSyncPayload{IdentityBudgets: []budget.IdentityBudgetData{list}, IdentityIncluded: true, SpendRecalculated: true})
+	require.Error(t, x.svc.CheckIdentityBudget(5, ""))
+}
+
 // What Studio and the other edges spent counts here too.
 func TestIdentityBudgets_ControlPlaneSpendCounts(t *testing.T) {
 	x := newIdentityBudgetTest(t)

@@ -154,9 +154,10 @@ func (b *IdentityBudgets) Sync(list []budget.IdentityBudgetData, recalculated bo
 		k := identityBudgetKey{d.Scope, d.Key}
 		e := &identityBudget{limit: d.Limit, period: d.Period, anchor: d.StartDate, start: d.PeriodStart, end: d.PeriodEnd,
 			block: d.Block, spent: d.Usage}
+		ended := now.After(e.end)
 		e.roll(now)
 		old := b.entries[k]
-		if old != nil && old.start.Equal(e.start) && old.end.Equal(e.end) && !recalculated {
+		if old != nil && old.start.Equal(e.start) && old.end.Equal(e.end) && (ended || !recalculated) {
 			e.spent = max(e.spent, old.spent)
 		}
 		changed = changed || old == nil || !old.sameConfig(e)
