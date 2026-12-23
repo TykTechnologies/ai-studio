@@ -43,7 +43,8 @@ func TestAnalyticsSinksReceiveRecords(t *testing.T) {
 	s, err := New(opts)
 	require.NoError(t, err)
 
-	analytics.RecordChatRecord(context.Background(), &models.LLMChatRecord{Name: "gpt-test", AppID: 7})
+	analytics.RecordChatRecord(context.Background(), &models.LLMChatRecord{Name: "gpt-test", AppID: 7,
+		TimeStamp: time.Now(), AgentCall: models.AgentCall{Client: "acme/1.0"}})
 	require.Eventually(t, func() bool { return sink.count() == 1 }, 5*time.Second, 10*time.Millisecond)
 	assert.Equal(t, "gpt-test", sink.chats[0].Name)
 
@@ -53,6 +54,13 @@ func TestAnalyticsSinksReceiveRecords(t *testing.T) {
 		opts.DB.Model(&models.LLMChatRecord{}).Where("name = ?", "gpt-test").Count(&n)
 		return n == 1
 	}, 10*time.Second, 50*time.Millisecond)
+
+	// So does its agent type catalog, every 10 seconds.
+	require.Eventually(t, func() bool {
+		var n int64
+		opts.DB.Model(&models.CatalogAgentType{}).Where("id = ?", "acme").Count(&n)
+		return n == 1
+	}, 30*time.Second, 50*time.Millisecond)
 
 	stopStudio(t, s)
 	_, teed := analytics.GetHandler().(*analytics.Tee)

@@ -52,6 +52,8 @@ var (
 // memory. The handler's catalog goroutine (run) reads and writes the table,
 // with statements that end after agentTypesDBTime and are not held while the
 // database is away.
+//
+// A nil *agentTypes flags and notes nothing.
 type agentTypes struct {
 	db                   *gorm.DB      // not held
 	every, retry, dbTime time.Duration // agentTypesFlush, agentTypesRetry and agentTypesDBTime
@@ -140,6 +142,9 @@ func (a *agentTypes) refresh(ctx context.Context) {
 // flag sets AgentVersionFlag on records, before they are written. A version
 // that cannot be read is not flagged as too old.
 func (a *agentTypes) flag(records ...*models.LLMChatRecord) {
+	if a == nil {
+		return
+	}
 	for _, rec := range records {
 		if rec == nil || judgeCall(rec) || rec.AgentTypeID == "" || rec.AgentTypeVersion == "" {
 			continue
@@ -187,6 +192,9 @@ func (a *agentTypes) catalog() map[string]agentVersionRule {
 
 // note remembers the agent types of stored records until the next write.
 func (a *agentTypes) note(records ...*models.LLMChatRecord) {
+	if a == nil {
+		return
+	}
 	now := time.Now().UTC()
 	for _, rec := range records {
 		if rec == nil || judgeCall(rec) {
@@ -219,6 +227,9 @@ func (a *agentTypes) note(records ...*models.LLMChatRecord) {
 			}
 			s.ID, s.Name, s.Version = models.DiscoveredAgentTypeID(c.Product), c.Product, c.Version
 		default:
+			continue
+		}
+		if s.ID == "" { // a name without a letter or digit
 			continue
 		}
 		// Text from the client, by way of an edge: only a version is kept.

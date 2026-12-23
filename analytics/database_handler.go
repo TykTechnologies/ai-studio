@@ -26,18 +26,19 @@ type DatabaseHandler struct {
 	toolCallChan   chan *models.ToolCallRecord
 	proxyLogChan   chan *models.ProxyLog
 	// Batch processing channels for async non-blocking batch operations
-	chatRecordBatchChan    chan []*models.LLMChatRecord
-	proxyLogBatchChan      chan []*models.ProxyLog
-	complianceEventChan    chan []*models.ComplianceEvent
-	mcpCallChan            chan []models.MCPCallRecord
+	chatRecordBatchChan chan []*models.LLMChatRecord
+	proxyLogBatchChan   chan []*models.ProxyLog
+	complianceEventChan chan []*models.ComplianceEvent
+	mcpCallChan         chan []models.MCPCallRecord
 	recStarted          bool
 	recMutex            sync.RWMutex
 	// teams attributes spend records to their team before they are written.
 	teams *teamStamper
-	// agentTypes keeps the agent type catalog up to date from the records.
+	// agentTypes keeps the agent type catalog up to date from the records,
+	// nil without WithAgentTypeCatalog.
 	agentTypes *agentTypes
-	ctx                 context.Context
-	cancel              context.CancelFunc
+	ctx        context.Context
+	cancel     context.CancelFunc
 	// workerDone is closed when the worker has returned.
 	workerDone chan struct{}
 	// Agent tracing capture staging (capture.go). The queue and its flusher
@@ -88,8 +89,19 @@ func sanitizeError(err error) string {
 	return sanitized
 }
 
-// NewDatabaseHandler creates a new database analytics handler
-func NewDatabaseHandler(ctx context.Context, db *gorm.DB) *DatabaseHandler {
+// Option changes what a database handler does besides storing records.
+type Option func(*DatabaseHandler)
+
+// WithAgentTypeCatalog keeps Studio's agent type catalog up to date from the
+// records, and flags those whose agent version it does not accept. It needs
+// the agent_types table, which Studio's migrations make and Migrate does not.
+func WithAgentTypeCatalog() Option {
+	return func(h *DatabaseHandler) { h.agentTypes = newAgentTypes(h.db) }
+}
+
+// NewDatabaseHandler creates a new database analytics handler. The tables it
+// needs are those Migrate makes.
+func NewDatabaseHandler(ctx context.Context, db *gorm.DB, opts ...Option) *DatabaseHandler {
 	ctx, cancel := context.WithCancel(ctx)
 
 	h := &DatabaseHandler{
@@ -97,11 +109,13 @@ func NewDatabaseHandler(ctx context.Context, db *gorm.DB) *DatabaseHandler {
 		ctx:    ctx,
 		cancel: cancel,
 		teams:  newTeamStamper(db),
-
-		agentTypes: newAgentTypes(db),
 	}
-
-	h.agentTypes.refresh(ctx) // so that the first records can be flagged
+	for _, opt := range opts {
+		opt(h)
+	}
+	if h.agentTypes != nil {
+		h.agentTypes.refresh(ctx) // so that the first records can be flagged
+	}
 
 	// Initialize and start the handler
 	h.start()
@@ -160,7 +174,7 @@ func (h *DatabaseHandler) start() {
 	h.workerDone = make(chan struct{})
 	writerDone := make(chan struct{})
 	var workers sync.WaitGroup
-	workers.Add(3)
+	workers.Add(2)
 	go func() {
 		defer workers.Done()
 		defer close(writerDone)
@@ -170,10 +184,13 @@ func (h *DatabaseHandler) start() {
 		defer workers.Done()
 		safe.Loop("analytics MCP writer", h.ctx.Done(), h.mcpWorker)
 	}()
-	go func() {
-		defer workers.Done()
-		safe.Loop("agent type catalog", h.ctx.Done(), func() { h.agentTypes.run(h.ctx, writerDone) })
-	}()
+	if h.agentTypes != nil {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			safe.Loop("agent type catalog", h.ctx.Done(), func() { h.agentTypes.run(h.ctx, writerDone) })
+		}()
+	}
 	go func() {
 		workers.Wait()
 		close(h.workerDone)

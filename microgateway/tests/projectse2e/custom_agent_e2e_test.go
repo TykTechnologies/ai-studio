@@ -45,7 +45,7 @@ func TestE2E_CustomAgentType(t *testing.T) {
 	// The hub and the edge share this process and its analytics handler: the
 	// edge's is in place for its requests, the hub's for the pulses.
 	edgeHandler := analytics.GetHandler()
-	hub := analytics.NewDatabaseHandler(context.Background(), db)
+	hub := analytics.NewDatabaseHandler(context.Background(), db, analytics.WithAgentTypeCatalog())
 	t.Cleanup(hub.Stop)
 	t.Cleanup(analytics.ResetHandler)
 	release := func() {
@@ -86,7 +86,7 @@ func TestE2E_CustomAgentType(t *testing.T) {
 	require.NoError(t, err)
 	// The hub reads the floor once a minute, and at its start.
 	hub.Stop()
-	hub = analytics.NewDatabaseHandler(context.Background(), db)
+	hub = analytics.NewDatabaseHandler(context.Background(), db, analytics.WithAgentTypeCatalog())
 	t.Cleanup(hub.Stop)
 	require.Eventually(t, func() bool { return s.edgeStatus(t, e.id) == models.EdgeSyncStatusPending }, 10*time.Second, 50*time.Millisecond,
 		"the change marks the edge pending")

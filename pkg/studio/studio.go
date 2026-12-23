@@ -836,7 +836,7 @@ func New(opts Options) (_ *Studio, err error) {
 		s.tracingShutdown = shutdown
 	}
 
-	analytics.StartRecording(backgroundCtx, s.db)
+	analytics.StartRecording(backgroundCtx, s.db, analytics.WithAgentTypeCatalog())
 	if len(opts.AnalyticsSinks) > 0 {
 		s.analyticsPrimary = analytics.GetHandler()
 		s.analyticsTee = analytics.NewTee(s.analyticsPrimary, opts.AnalyticsSinks...)

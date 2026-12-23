@@ -18,6 +18,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	gormlogger "github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/logger"
 )
 
 func agentTypesHandler(t *testing.T) (*DatabaseHandler, *gorm.DB) {
@@ -28,7 +29,7 @@ func agentTypesHandler(t *testing.T) (*DatabaseHandler, *gorm.DB) {
 	db := edgeBatchSQLite(t)
 	require.NoError(t, db.AutoMigrate(&models.CatalogAgentType{}, &models.AgentPolicyAssignment{}, &models.WorkUnit{}))
 	require.NoError(t, models.EnsureAgentTypes(db))
-	return edgeBatchHandler(t, db), db
+	return edgeBatchHandler(t, db, WithAgentTypeCatalog()), db
 }
 
 func agentRecord(id, version string, source authidentity.AgentTypeSource) *models.LLMChatRecord {
@@ -174,7 +175,7 @@ func TestAgentTypes_FlushDoesNotWaitLong_Postgres(t *testing.T) {
 	was := agentTypesFlush
 	agentTypesFlush = time.Hour
 	t.Cleanup(func() { agentTypesFlush = was })
-	h := edgeBatchHandler(t, db)
+	h := edgeBatchHandler(t, db, WithAgentTypeCatalog())
 	for name, tc := range map[string]struct {
 		rec  *models.LLMChatRecord
 		id   string
@@ -258,7 +259,7 @@ func TestAgentTypes_FlushesByItself(t *testing.T) {
 	t.Cleanup(func() { agentTypesFlush = was })
 	db := edgeBatchSQLite(t)
 	require.NoError(t, db.AutoMigrate(&models.CatalogAgentType{}, &models.AgentPolicyAssignment{}, &models.WorkUnit{}))
-	h := edgeBatchHandler(t, db)
+	h := edgeBatchHandler(t, db, WithAgentTypeCatalog())
 	h.RecordChatRecord(context.Background(), clientRecord("acme/1.0"))
 	require.Eventually(t, func() bool {
 		var n int64
@@ -306,13 +307,33 @@ func TestAgentTypes_DeclaredIDMatchesThePromotedType(t *testing.T) {
 	assert.EqualValues(t, 2, n)
 }
 
+// Ids that differ only in what they start or end with are one type.
+func TestAgentTypes_DeclaredIDWithSeparatorsAtTheEnds(t *testing.T) {
+	h, db := agentTypesHandler(t)
+	h.agentTypes.note(agentRecord("_acme-cli.", "", authidentity.AgentTypeDeclared), clientRecord("acme-cli-/1.0"))
+	h.agentTypes.flush(context.Background())
+	require.NoError(t, db.Model(&models.CatalogAgentType{}).Where("id = ?", "acme_cli").
+		Updates(map[string]any{"status": models.AgentTypeStatusCustom, "min_version": "2.0"}).Error)
+	h.agentTypes.refresh(context.Background())
+	rec := agentRecord("_acme-cli.", "1.0", authidentity.AgentTypeDeclared)
+	h.agentTypes.flag(rec)
+	assert.Equal(t, models.AgentVersionBelowMin, rec.AgentVersionFlag)
+	h.agentTypes.note(rec)
+	h.agentTypes.flush(context.Background())
+	var rows []models.CatalogAgentType
+	require.NoError(t, db.Where("request_count > 0").Find(&rows).Error)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "acme_cli", rows[0].ID)
+	assert.EqualValues(t, 3, rows[0].RequestCount)
+}
+
 // A declared type's name is held to the rule of the request header, also when
 // an edge sent it.
 func TestAgentTypes_DeclaredNameIsChecked(t *testing.T) {
 	h, db := agentTypesHandler(t)
 	b := testEdgeBatch("k1")
 	b.ChatRecords = nil
-	for _, id := range []string{"evil\nline", "evil\x1b[31mred", "<b>evil</b>", "Evil", " evil", "evil/1.0", strings.Repeat("e", 65), "good-cli.x"} {
+	for _, id := range []string{"evil\nline", "evil\x1b[31mred", "<b>evil</b>", "Evil", " evil", "evil/1.0", strings.Repeat("e", 65), "--", "_", "good-cli.x"} {
 		b.ChatRecords = append(b.ChatRecords, agentRecord(id, "", authidentity.AgentTypeDeclared))
 	}
 	stored, err := h.RecordEdgeBatch(context.Background(), b)
@@ -417,7 +438,7 @@ func blockAgentTypes(t *testing.T, db *gorm.DB) (release func()) {
 // not, and also while it is being read or written.
 func TestAgentTypes_BlockedTableDelaysNoRecord(t *testing.T) {
 	was := agentTypesDBTime
-	agentTypesDBTime = time.Minute // so that a record that waits is noticed
+	agentTypesDBTime = time.Hour // longer than the test, so a record that waits is not stored
 	t.Cleanup(func() { agentTypesDBTime = was })
 	for _, loaded := range []bool{false, true} {
 		t.Run(fmt.Sprintf("sqlite, rules loaded %t", loaded), func(t *testing.T) {
@@ -428,7 +449,7 @@ func TestAgentTypes_BlockedTableDelaysNoRecord(t *testing.T) {
 			db := postgresSchemaDB(t)
 			require.NoError(t, db.AutoMigrate(&models.CatalogAgentType{}, &models.AgentPolicyAssignment{}, &models.WorkUnit{}))
 			require.NoError(t, models.EnsureAgentTypes(db))
-			recordWhileBlocked(t, edgeBatchHandler(t, db), db, loaded, func() {
+			recordWhileBlocked(t, edgeBatchHandler(t, db, WithAgentTypeCatalog()), db, loaded, func() {
 				other := db.Begin()
 				require.NoError(t, other.Exec("LOCK TABLE agent_types IN ACCESS EXCLUSIVE MODE").Error)
 				t.Cleanup(func() { other.Rollback() })
@@ -464,19 +485,28 @@ func recordWhileBlocked(t *testing.T, h *DatabaseHandler, db *gorm.DB, loaded bo
 		return agentRecord(models.AgentTypeCodex, "0.1.0", authidentity.AgentTypeDetected)
 	}
 	for round := range 5 {
-		start := time.Now()
 		h.RecordChatRecord(context.Background(), old())
 		h.RecordChatRecord(context.Background(), agentRecord("acme-cli", "", authidentity.AgentTypeDeclared)) // note looks this one up
 		b := testEdgeBatch(fmt.Sprintf("k%d", round))
 		b.ChatRecords = []*models.LLMChatRecord{old(), agentRecord("acme-cli", "", authidentity.AgentTypeDeclared)}
-		stored, err := h.RecordEdgeBatch(context.Background(), b)
-		require.NoError(t, err)
-		require.True(t, stored)
+		batch := make(chan error, 1)
+		go func() {
+			_, err := h.RecordEdgeBatch(context.Background(), b)
+			batch <- err
+		}()
+		select {
+		case err := <-batch:
+			require.NoError(t, err)
+		case <-time.After(30 * time.Second):
+			require.Fail(t, "the edge's batch waits for the table")
+		}
 		var n int64
 		require.Eventually(t, func() bool {
 			return db.Model(&models.LLMChatRecord{}).Count(&n).Error == nil && n == int64(4*(round+1))
-		}, 30*time.Second, time.Millisecond)
-		assert.Less(t, time.Since(start), agentTypesDBTime, "not one read was waited for")
+		}, 30*time.Second, time.Millisecond, "stored while the table is still blocked")
+	}
+	if !loaded {
+		assert.Nil(t, a.catalog(), "the table was blocked all the time")
 	}
 	var flagged int64
 	require.NoError(t, db.Model(&models.LLMChatRecord{}).Where("agent_version_flag = ?", models.AgentVersionBelowMin).Count(&flagged).Error)
@@ -485,6 +515,57 @@ func recordWhileBlocked(t *testing.T, h *DatabaseHandler, db *gorm.DB, loaded bo
 	} else {
 		assert.Zero(t, flagged)
 	}
+}
+
+// sqlLog is a gorm logger that keeps the statements that failed and those on
+// agent_types.
+type sqlLog struct {
+	gormlogger.Interface
+	mu   sync.Mutex
+	seen []string
+}
+
+func (l *sqlLog) LogMode(gormlogger.LogLevel) gormlogger.Interface { return l }
+
+func (l *sqlLog) Trace(_ context.Context, _ time.Time, fc func() (string, int64), err error) {
+	if sql, _ := fc(); err != nil || strings.Contains(sql, "agent_types") {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.seen = append(l.seen, fmt.Sprintf("%s: %v", sql, err))
+	}
+}
+
+// A host without the Studio schema, such as one that uses pkg/aigateway, has
+// no agent_types table. Its records are stored, and nothing asks for the table.
+func TestDatabaseHandler_WithoutTheStudioSchema(t *testing.T) {
+	flush, retry := agentTypesFlush, agentTypesRetry
+	agentTypesFlush, agentTypesRetry = time.Millisecond, time.Millisecond
+	t.Cleanup(func() { agentTypesFlush, agentTypesRetry = flush, retry })
+	log := &sqlLog{Interface: gormlogger.Discard}
+	db := edgeBatchSQLite(t).Session(&gorm.Session{Logger: log})
+	require.NoError(t, Migrate(db))
+	require.False(t, db.Migrator().HasTable(&models.CatalogAgentType{}))
+	log.seen = nil
+
+	h := NewDatabaseHandler(context.Background(), db)
+	t.Cleanup(h.Stop)
+	h.RecordChatRecord(context.Background(), agentRecord(models.AgentTypeCodex, "0.1.0", authidentity.AgentTypeDetected))
+	h.RecordChatRecordsBatch(context.Background(), []*models.LLMChatRecord{agentRecord("acme-cli", "1.0", authidentity.AgentTypeDeclared)})
+	b := testEdgeBatch("k")
+	b.ChatRecords = []*models.LLMChatRecord{clientRecord("acme/1.0")}
+	b.ProxyLogs = nil // of an App, whose team and project would be looked up
+	stored, err := h.RecordEdgeBatch(context.Background(), b)
+	require.NoError(t, err)
+	require.True(t, stored)
+	var n int64
+	require.Eventually(t, func() bool {
+		return db.Model(&models.LLMChatRecord{}).Count(&n).Error == nil && n == 3
+	}, 10*time.Second, time.Millisecond)
+	time.Sleep(50 * time.Millisecond) // many flushes and retries, if there were any
+	h.Stop()
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	assert.Empty(t, log.seen)
 }
 
 // A start does not wait long for the table. The rules are read soon after.
@@ -497,7 +578,7 @@ func TestAgentTypes_StartsWithoutRules(t *testing.T) {
 	require.NoError(t, models.EnsureAgentTypes(db))
 	release := blockAgentTypes(t, db)
 	start := time.Now()
-	h := edgeBatchHandler(t, db)
+	h := edgeBatchHandler(t, db, WithAgentTypeCatalog())
 	assert.Less(t, time.Since(start), 5*agentTypesDBTime)
 	assert.Nil(t, h.agentTypes.catalog())
 	release()
@@ -546,7 +627,7 @@ func TestAgentTypes_Stop(t *testing.T) {
 	require.NoError(t, db.Where("id = ?", "acme").Take(&got).Error)
 	assert.EqualValues(t, 20, got.RequestCount)
 
-	h = edgeBatchHandler(t, db)
+	h = edgeBatchHandler(t, db, WithAgentTypeCatalog())
 	blockAgentTypes(t, db)
 	h.agentTypes.note(clientRecord("late/1.0"))
 	h.Stop()
@@ -604,7 +685,7 @@ func TestAgentTypes_StartStopWhileRecording(t *testing.T) {
 	require.NoError(t, db.AutoMigrate(&models.CatalogAgentType{}, &models.AgentPolicyAssignment{}, &models.WorkUnit{}))
 	require.NoError(t, models.EnsureAgentTypes(db))
 	for i := range 5 {
-		h := edgeBatchHandler(t, db)
+		h := edgeBatchHandler(t, db, WithAgentTypeCatalog())
 		var wg sync.WaitGroup
 		for range 4 {
 			wg.Add(1)
