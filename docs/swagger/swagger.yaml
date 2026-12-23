@@ -13692,7 +13692,8 @@ paths:
         user the request''s subject resolved to, or the owner of a personal key or
         OAuth token; not the App owner) or agent_type_id. key is null for records
         without the dimension, including records written before identity fields were
-        stored. Edge traffic is included.'
+        stored. Edge traffic is included. Guardrail judge calls are left out: they
+        are the judge LLM''s spend.'
       parameters:
       - description: Start date (YYYY-MM-DD)
         in: query
