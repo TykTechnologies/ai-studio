@@ -34,6 +34,12 @@ func (forbiddenFlagger) Classify(_ context.Context, in guardrails.Input) (guardr
 
 var registerForbidden sync.Once
 
+// noTimeoutMs is the timeout_ms of the test providers. How long a call takes
+// here depends on the machine too, and a runner may stand still for longer
+// than the default of two seconds: a test about something else then gets the
+// fail mode. A test of the timeout itself sets its own.
+const noTimeoutMs = 3600 * 1000
+
 func forbiddenResponseGuardrail() *models.Filter {
 	registerForbidden.Do(func() {
 		guardrails.RegisterSpec(guardrails.Spec{Name: "test_forbidden", DisplayName: "forbidden", OpenDetectors: true})
@@ -41,7 +47,7 @@ func forbiddenResponseGuardrail() *models.Filter {
 	})
 	return &models.Filter{Name: "forbidden", Kind: models.FilterKindGuardrail, ResponseFilter: true, Config: models.JSONMap{
 		"provider": "test_forbidden", "detectors": []any{map[string]any{"name": "forbidden"}}, "on_detect": "block",
-		"stream": map[string]any{"evaluate_every_chars": 1},
+		"stream": map[string]any{"evaluate_every_chars": 1}, "timeout_ms": noTimeoutMs,
 	}}
 }
 
