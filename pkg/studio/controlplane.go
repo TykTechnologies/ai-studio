@@ -221,7 +221,7 @@ func NewControlPlane(opts ControlPlaneOptions) (_ *ControlPlane, err error) {
 		tracing.Use(opts.TracerProvider, opts.Propagator)
 	}
 
-	analytics.StartRecording(backgroundCtx, c.db)
+	analytics.StartRecording(backgroundCtx, c.db, analytics.WithAgentTypeCatalog())
 	if len(opts.AnalyticsSinks) > 0 {
 		c.analyticsPrimary = analytics.GetHandler()
 		c.analyticsTee = analytics.NewTee(c.analyticsPrimary, opts.AnalyticsSinks...)

@@ -2,10 +2,13 @@ package sched
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sort"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -136,5 +139,68 @@ func TestStepsAndSpikeProfiles(t *testing.T) {
 	}
 	if r, _ := sp(100 * time.Second); r != 10 {
 		t.Fatal(r)
+	}
+}
+
+// An arm with Next sends each request it makes once, and making one slowly
+// must not count as the target's latency.
+func TestRunOpenAsksTheArmForEachRequest(t *testing.T) {
+	var mu sync.Mutex
+	seen := map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		seen[string(b)]++
+		mu.Unlock()
+	}))
+	defer srv.Close()
+	made := 0
+	cell := Cell{Name: "c", Arms: []Arm{{Name: "a", Target: probe.Target{URL: srv.URL}, Client: NewClient(false),
+		Next: func() probe.Request {
+			made++
+			time.Sleep(10 * time.Millisecond)
+			return probe.Request{Body: []byte(strconv.Itoa(made))}
+		}}}}
+	var slow int
+	RunOpen(context.Background(), cell, OpenOptions{Rate: Constant(20, 500*time.Millisecond), Timeout: 5 * time.Second},
+		func(r probe.Result) {
+			mu.Lock()
+			defer mu.Unlock()
+			// The first request is due at once, so it is late.
+			if r.Seq > 1 && r.Lag >= 10 {
+				slow++
+			}
+		})
+	if made < 8 || len(seen) != made {
+		t.Fatalf("made %d requests, the target saw %d different ones", made, len(seen))
+	}
+	if slow > made/2 {
+		t.Fatalf("%d of %d requests were released late", slow, made)
+	}
+}
+
+// At the in-flight limit an arm with Next is not asked for a request, which
+// would be lost.
+func TestRunOpenMakesNoRequestItCannotSend(t *testing.T) {
+	release := make(chan struct{})
+	var got atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		got.Add(1)
+		<-release
+	}))
+	defer srv.Close()
+	made := 0
+	cell := Cell{Name: "c", Arms: []Arm{{Name: "a", Target: probe.Target{URL: srv.URL}, Client: NewClient(false),
+		Next: func() probe.Request { made++; return probe.Request{} }}}}
+	time.AfterFunc(600*time.Millisecond, func() { close(release) })
+	var overflow atomic.Int64
+	RunOpen(context.Background(), cell, OpenOptions{Rate: Constant(50, 400*time.Millisecond), Timeout: 5 * time.Second, MaxInFlight: 2},
+		func(r probe.Result) {
+			if r.Err == Overflow {
+				overflow.Add(1)
+			}
+		})
+	if made != 2 || got.Load() != 2 || overflow.Load() < 10 {
+		t.Fatalf("made %d requests, sent %d, %d overflows", made, got.Load(), overflow.Load())
 	}
 }

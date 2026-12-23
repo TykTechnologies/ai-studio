@@ -587,6 +587,11 @@ type AppTokenBinding struct {
 	// the client metadata URL of a cimd, the SPIFFE ID of a spiffe.
 	ClientID string `json:"client_id" gorm:"size:255;not null;uniqueIndex:idx_app_token_bindings_kind_value,priority:4"`
 
+	// A pending spiffe binding is approved only by
+	// services.ApproveSPIFFEBindings, which needs an administrator: never
+	// set it approved elsewhere. (Apart from the field's comment, which is
+	// API documentation.)
+
 	// ApprovalStatus is approved, pending (an auto-provisioned App
 	// waiting for an approver) or rejected (an auto-provisioned agent
 	// member an approver refused: its App is revoked and the binding kept,
@@ -638,7 +643,8 @@ type EndpointTokenAuth struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 
 	Enabled bool `json:"enabled" gorm:"not null"`
-	// IssuerIDs are the accepted issuers; empty accepts every enabled one.
+	// IssuerIDs are the accepted issuers; empty accepts every enabled one
+	// and every enabled SPIFFE trust domain.
 	IssuerIDs []uint `json:"issuer_ids" gorm:"serializer:json"`
 	// AllowAppKeys also accepts the App key credential; off, as on an
 	// endpoint with auth plugins, app keys are refused.

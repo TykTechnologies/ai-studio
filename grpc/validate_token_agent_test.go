@@ -19,12 +19,14 @@ import (
 func TestControlServer_ValidateToken_SuspendedAgentKey(t *testing.T) {
 	server, db := setupTestServer(t, nil)
 
+	ids := map[string]uint{}
 	agent := func(secret, namespace, status string, keyActive bool) {
 		t.Helper()
 		cred := &models.Credential{KeyID: "kid-" + secret, Secret: secret, Active: true}
 		require.NoError(t, db.Create(cred).Error)
 		app := &models.App{Name: "agent " + secret, IsActive: true, CredentialID: cred.ID, Namespace: namespace, Kind: models.AppKindAgent}
 		require.NoError(t, db.Create(app).Error)
+		ids[secret] = app.ID
 		require.NoError(t, db.Model(app).UpdateColumn("agent_status", status).Error)
 		if !keyActive {
 			require.NoError(t, db.Model(cred).UpdateColumn("active", false).Error)
@@ -44,12 +46,16 @@ func TestControlServer_ValidateToken_SuspendedAgentKey(t *testing.T) {
 		return resp
 	}
 	for _, token := range []string{"suspended-key-off", "suspended-key-on", "revoked-key-off"} {
-		assert.Equal(t, AgentSuspendedMessage, validate(token).ErrorMessage, token)
+		resp := validate(token)
+		assert.Equal(t, AgentSuspendedMessage, resp.ErrorMessage, token)
+		assert.EqualValues(t, ids[token], resp.AppId, "%s: the edge learns whose refusal it is", token)
 	}
 	// Not the agent's own matched key: answered as an unknown key, so the
 	// answer tells nothing about other keys or namespaces.
 	for _, token := range []string{"active-key-off", "other-namespace", "suspended-key-of", "no-such-key"} {
-		assert.Equal(t, "Invalid token", validate(token).ErrorMessage, token)
+		resp := validate(token)
+		assert.Equal(t, "Invalid token", resp.ErrorMessage, token)
+		assert.Zero(t, resp.AppId, token)
 	}
 }
 

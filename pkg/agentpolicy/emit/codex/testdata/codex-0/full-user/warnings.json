@@ -1,0 +1,67 @@
+[
+  {
+    "code": "unsupported",
+    "field": "client_version.min",
+    "message": "The agent has no such setting. Codex has no limit on its version."
+  },
+  {
+    "code": "requires",
+    "field": "credential.mode",
+    "message": "Codex's built-in sign-in needs an operating system keyring. Without one, such as on a server or in CI, use the token helper."
+  },
+  {
+    "code": "unsupported",
+    "field": "gateway.base_urls.anthropic",
+    "message": "The agent has no such setting. Codex only speaks the OpenAI Responses format."
+  },
+  {
+    "code": "unsupported",
+    "field": "headers.hints",
+    "message": "The agent has no such setting. Codex has no such headers."
+  },
+  {
+    "code": "requires",
+    "field": "hooks.commands",
+    "message": "Codex asks the user to trust these hooks before it runs them."
+  },
+  {
+    "code": "not_enforced",
+    "field": "mcp.allow",
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. Codex reads it from requirements.toml only."
+  },
+  {
+    "code": "not_enforced",
+    "field": "mcp.deny",
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. If the policy also lists the allowed servers, a denied name is left out of that list, and so is a server the policy sets up that a denied URL or command matches."
+  },
+  {
+    "code": "not_enforced",
+    "field": "models.allow",
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. The gateway enforces its own model list."
+  },
+  {
+    "code": "unsupported",
+    "field": "permissions.allow",
+    "message": "The agent has no such setting. Codex's own allow rules also take the command out of the sandbox, so none are written."
+  },
+  {
+    "code": "not_enforced",
+    "field": "permissions.ask",
+    "message": "The agent has no such setting, so it can do what the policy lists here without asking. Codex reads it from requirements.toml only."
+  },
+  {
+    "code": "not_enforced",
+    "field": "permissions.deny",
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. Codex reads it from requirements.toml only."
+  },
+  {
+    "code": "not_enforced",
+    "field": "sandbox.network.allow",
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. Codex reads it from requirements.toml only."
+  },
+  {
+    "code": "not_enforced",
+    "field": "sandbox.network.deny",
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. Codex reads it from requirements.toml only."
+  }
+]

@@ -119,7 +119,10 @@ func main() {
 	mux := http.NewServeMux()
 	mux.Handle(basePath+"/", s.HTTPHandler())
 	mux.Handle(basePath, s.HTTPHandler())
+	// OAuth discovery (RFC 8414) is outside the base path: Studio's own, and
+	// below it the coding agents' sign-in clients (.../x/codex).
 	mux.Handle("/.well-known/oauth-authorization-server"+basePath, s.OAuthMetadataHandler())
+	mux.Handle("/.well-known/oauth-authorization-server"+basePath+"/", s.OAuthMetadataHandler())
 	mux.HandleFunc("/login", login)
 	mux.HandleFunc("/logout", func(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, &http.Cookie{Name: hostCookie, Path: "/", MaxAge: -1})

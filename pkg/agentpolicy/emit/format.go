@@ -21,15 +21,20 @@ const (
 	JSONLine Format = "json_line"
 	// Plist is an XML property list, for macOS managed preferences.
 	Plist Format = "plist"
+	// TOML is TOML with sorted keys.
+	TOML Format = "toml"
 )
 
-func (f Format) encode(settings map[string]any) ([]byte, error) {
+// Encode writes decoded JSON.
+func (f Format) Encode(settings map[string]any) ([]byte, error) {
 	switch f {
 	case JSON:
 		return encodeJSON(settings, "  ")
 	case JSONLine:
 		b, err := encodeJSON(settings, "")
 		return bytes.TrimSuffix(b, []byte("\n")), err
+	case TOML:
+		return encodeTOML(settings)
 	case Plist:
 		var b strings.Builder
 		b.WriteString(xml.Header)

@@ -147,3 +147,42 @@ func TestBoundTraceIdentity_DropsNUL(t *testing.T) {
 	assert.Equal(t, BoundTraceIdentity(strings.Repeat("a", 300)), BoundTraceIdentity(long), "an erasure for the same subject still matches")
 	assert.NotContains(t, BoundTraceIdentity(long), "\x00")
 }
+
+// Context gives back a context the same fields are derived from, for each
+// kind of caller.
+func TestAnalyticsIdentity_ContextRoundTrip(t *testing.T) {
+	verified := func(id string) *authidentity.Principal {
+		return &authidentity.Principal{Issuer: "https://idp.example", ID: id, Verification: authidentity.VerificationVerified}
+	}
+	for name, ic := range map[string]*authidentity.IdentityContext{
+		"delegated": {Subject: verified("alice"), Actor: verified("bot"), PriorActors: []authidentity.Principal{{Issuer: "https://idp.example", ID: "a"}, {ID: "b"}},
+			Client: &authidentity.Client{ID: "chat-ui"}, AgentID: "42", UserID: 118, AppID: 9, CredentialType: authidentity.CredentialJWT, SessionID: "s",
+			AgentType:     &authidentity.AgentType{ID: "claude_code", Version: "2.3.1", Source: authidentity.AgentTypeToken},
+			ManagedPolicy: &authidentity.ManagedPolicy{ID: "eng", Version: "7", Verification: authidentity.VerificationVerified}},
+		"client acting": {Subject: verified("alice"), Client: &authidentity.Client{ID: "chat-ui"}, UserID: 118, AppID: 9, CredentialType: authidentity.CredentialJWT},
+		"asserted":      {Subject: &authidentity.Principal{ID: "bob", Verification: authidentity.VerificationAsserted}, AppID: 9, CredentialType: authidentity.CredentialAPIKey},
+		"agent key":     {AgentID: "9", AppID: 9, CredentialType: authidentity.CredentialAPIKey, AgentType: &authidentity.AgentType{ID: "codex", Source: authidentity.AgentTypeRegistry}},
+		"workload":      {Actor: verified("spiffe://td/ns/bot"), AgentID: "9", AppID: 9, CredentialType: authidentity.CredentialSVIDJWT},
+	} {
+		t.Run(name, func(t *testing.T) {
+			id := &authidentity.Identity{IdentityContext: *ic}
+			f := NewAnalyticsIdentity(ic)
+			ctx := f.Context(id.OnBehalfOf(), id.ActingAgent(), ic.AppID)
+			require.NotNil(t, ctx)
+			assert.Equal(t, f, NewAnalyticsIdentity(ctx))
+			back := &authidentity.Identity{IdentityContext: *ctx}
+			assert.Equal(t, id.OnBehalfOf(), back.OnBehalfOf())
+			assert.Equal(t, id.ActingAgent(), back.ActingAgent())
+			assert.Equal(t, uint(9), back.AppID)
+		})
+	}
+
+	// Fields from before prior actors were kept: their number still counts.
+	depth := 3
+	ctx := (&AnalyticsIdentity{IdentityContractVersion: "1", DelegationDepth: &depth}).Context("alice", "bot", 9)
+	require.NotNil(t, ctx)
+	assert.Equal(t, []authidentity.Principal{{ID: "unknown"}, {ID: "unknown"}}, ctx.PriorActors)
+
+	assert.Nil(t, (&AnalyticsIdentity{}).Context("alice", "", 9), "never recorded")
+	assert.Nil(t, (*AnalyticsIdentity)(nil).Context("alice", "", 9))
+}

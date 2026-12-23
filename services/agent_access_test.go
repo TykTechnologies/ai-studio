@@ -1,0 +1,139 @@
+package services
+
+import (
+	"testing"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// Where an agent is suspended: in Studio as soon as a suspension there
+// stops anything the agent holds, and at the identity provider only when
+// that alone governs all of it.
+func TestAgentAccess_SuspendIn(t *testing.T) {
+	jwt := []models.MCPAuthScheme{{Name: "jwt", Type: models.MCPAuthJWT}}
+	key := []models.MCPAuthScheme{{Name: "key", Type: models.MCPAuthToken}}
+	server := func(name string, brokerable bool, schemes ...models.MCPAuthScheme) *models.MCPServer {
+		s := &models.MCPServer{Name: name, Slug: name, DashboardState: models.MCPDashboardActive, Brokerable: brokerable, AuthMode: schemes[0].Type}
+		if len(schemes) > 1 {
+			s.AuthMode = models.MCPAuthMixed
+		}
+		s.SetAuthDetails(models.MCPAuthDetails{Schemes: schemes, TokenValidation: &models.MCPTokenValidation{Issuers: []string{"https://idp.example"}}})
+		return s
+	}
+	idp := func() *models.MCPServer { return server("idp", false, jwt...) }
+	for name, tc := range map[string]struct {
+		hold func(*models.App)
+		want string
+	}{
+		"nothing":                       {func(*models.App) {}, AgentSuspendInStudio},
+		"only the provider's":           {func(a *models.App) { a.MCPServers = []models.MCPServer{*idp()} }, AgentSuspendInIdP},
+		"provider's tokens and our key": {func(a *models.App) { a.MCPServers = []models.MCPServer{*server("both", true, append(jwt, key...)...)} }, AgentSuspendInStudio},
+		"another server is ours":        {func(a *models.App) { a.MCPServers = []models.MCPServer{*idp(), *server("ours", true, key...)} }, AgentSuspendInStudio},
+		"another is governed elsewhere": {func(a *models.App) { a.MCPServers = []models.MCPServer{*idp(), *server("theirs", false, key...)} }, AgentSuspendInStudio},
+		"an LLM": {func(a *models.App) {
+			a.MCPServers, a.LLMs = []models.MCPServer{*idp()}, []models.LLM{{Name: "LLM", Active: true}}
+		}, AgentSuspendInStudio},
+		"an LLM that is off": {func(a *models.App) {
+			a.MCPServers, a.LLMs = []models.MCPServer{*idp()}, []models.LLM{{Name: "LLM"}}
+		}, AgentSuspendInStudio},
+		"a tool": {func(a *models.App) {
+			a.MCPServers, a.Tools = []models.MCPServer{*idp()}, []models.Tool{{Name: "Tool", Active: true}}
+		}, AgentSuspendInStudio},
+		"a datasource": {func(a *models.App) {
+			a.MCPServers, a.Datasources = []models.MCPServer{*idp()}, []models.Datasource{{Name: "Docs", Active: true}}
+		}, AgentSuspendInStudio},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := setupTestDB(t)
+			app := &models.App{Name: "agent", Kind: models.AppKindAgent, AgentStatus: models.AgentStatusActive}
+			tc.hold(app)
+			require.NoError(t, db.Create(app).Error)
+			got, err := AgentAccessOf(db, app.ID)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got.SuspendIn)
+			for _, m := range got.MCPServers {
+				if m.Name == "idp" {
+					assert.Equal(t, models.MCPGovernance{Mode: models.MCPGovernanceIdP, Issuers: []string{"https://idp.example"}}, m.Governance)
+				}
+			}
+		})
+	}
+	t.Run("a plugin resource", func(t *testing.T) {
+		db := setupTestDB(t)
+		app := &models.App{Name: "agent", Kind: models.AppKindAgent, MCPServers: []models.MCPServer{*idp()}}
+		require.NoError(t, db.Create(app).Error)
+		require.NoError(t, db.Create(&models.AppPluginResource{AppID: app.ID, PluginResourceTypeID: 1, InstanceID: "x"}).Error)
+		got, err := AgentAccessOf(db, app.ID)
+		require.NoError(t, err)
+		assert.Equal(t, AgentSuspendInStudio, got.SuspendIn)
+	})
+	t.Run("a tool for chat only is not reached", func(t *testing.T) {
+		db := setupTestDB(t)
+		app := &models.App{Name: "agent", Kind: models.AppKindAgent, Tools: []models.Tool{
+			{Name: "Chat only", Slug: "chat-only", Active: true, RESTAccessDisabled: true, MCPAccessDisabled: true},
+			{Name: "MCP only", Slug: "mcp-only", Active: true, RESTAccessDisabled: true, AvailableOperations: "getThing, listThings,getThing "},
+		}}
+		require.NoError(t, db.Create(app).Error)
+		got, err := AgentAccessOf(db, app.ID)
+		require.NoError(t, err)
+		require.Len(t, got.Tools, 1)
+		assert.Equal(t, "MCP only", got.Tools[0].Name)
+		assert.True(t, got.Tools[0].MCPAccessEnabled)
+		assert.False(t, got.Tools[0].RESTAccessEnabled)
+		assert.Equal(t, []string{"getThing", "listThings"}, got.Tools[0].Operations)
+	})
+	t.Run("a server gone from Tyk is not reached", func(t *testing.T) {
+		db := setupTestDB(t)
+		gone := idp()
+		gone.DashboardState = models.MCPDashboardMissing
+		app := &models.App{Name: "agent", Kind: models.AppKindAgent, MCPServers: []models.MCPServer{*gone}}
+		require.NoError(t, db.Create(app).Error)
+		got, err := AgentAccessOf(db, app.ID)
+		require.NoError(t, err)
+		assert.Empty(t, got.MCPServers)
+		assert.Equal(t, AgentSuspendInStudio, got.SuspendIn, "no provider to name")
+
+		// Next to one it reaches, whose provider the list names; a server
+		// Studio governs counts gone or not.
+		require.NoError(t, db.Model(app).Association("MCPServers").Append(server("here", false, jwt...)))
+		got, err = AgentAccessOf(db, app.ID)
+		require.NoError(t, err)
+		require.Len(t, got.MCPServers, 1)
+		assert.Equal(t, AgentSuspendInIdP, got.SuspendIn)
+		ours := server("ours", true, key...)
+		ours.DashboardState = models.MCPDashboardMissing
+		require.NoError(t, db.Model(app).Association("MCPServers").Append(ours))
+		got, err = AgentAccessOf(db, app.ID)
+		require.NoError(t, err)
+		require.Len(t, got.MCPServers, 1)
+		assert.Equal(t, AgentSuspendInStudio, got.SuspendIn)
+	})
+}
+
+// An LLM's default model is listed when a gateway accepts it: when there is
+// no list of allowed models, or one that matches it.
+func TestAgentAccess_LLMModels(t *testing.T) {
+	for name, tc := range map[string]struct {
+		allowed []string
+		want    []string
+		anyM    bool
+	}{
+		"no list":          {nil, []string{"large-1"}, true},
+		"matches the list": {[]string{"^large-", "small"}, []string{"^large-", "small", "large-1"}, false},
+		"not in the list":  {[]string{"small"}, []string{"small"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := setupTestDB(t)
+			app := &models.App{Name: "agent", Kind: models.AppKindAgent, LLMs: []models.LLM{
+				{Name: "LLM", Active: true, AllowedModels: tc.allowed, DefaultModel: "large-1"}}}
+			require.NoError(t, db.Create(app).Error)
+			got, err := AgentAccessOf(db, app.ID)
+			require.NoError(t, err)
+			require.Len(t, got.Models, 1)
+			assert.Equal(t, tc.want, got.Models[0].Models)
+			assert.Equal(t, tc.anyM, got.Models[0].AnyModel)
+		})
+	}
+}

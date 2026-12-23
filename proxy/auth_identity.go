@@ -15,6 +15,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity/identityspan"
 )
 
 // Authentication methods (AuthIdentity.Method).
@@ -109,9 +110,26 @@ func pluginIdentity(appID uint, result AuthResult, credential bool) *AuthIdentit
 	return id
 }
 
+// AppKeyIdentity, PluginIdentity and TokenIdentity are the identities of the
+// Microgateway's plugin endpoints, which authenticate requests themselves: the
+// same as on the other routes. An auth plugin is always given a credential
+// there.
+func AppKeyIdentity(app *models.App, cred *models.Credential) *AuthIdentity {
+	return appKeyIdentity(app, cred)
+}
+
+func PluginIdentity(result AuthResult) *AuthIdentity {
+	return pluginIdentity(result.AppID, result, true)
+}
+
+func TokenIdentity(res TokenAuthResult) *AuthIdentity {
+	return tokenIdentity(res.AppID, res, TokenAuthClaims(res))
+}
+
 // tokenIdentity is the identity of a request native token auth accepted:
 // the context the issuer's adapter built from the validated token (contract
-// rules R2, R4), as a JWT credential of the App the client is bound to.
+// rules R2, R4), as a JWT credential (or an SVID, R10) of the App the
+// client or SPIFFE ID is bound to.
 //
 // Fallback, until the enterprise pin carries the adapters
 // (midsommar-clean-znqr.83): a validator that builds no context gets
@@ -140,7 +158,10 @@ func tokenIdentity(appID uint, res TokenAuthResult, claims map[string]string) *A
 		}
 	}
 	id.AppID = appID
-	id.CredentialType = authidentity.CredentialJWT
+	// An SVID stays one: its actor is attested (R10).
+	if !id.CredentialType.SVID() {
+		id.CredentialType = authidentity.CredentialJWT
+	}
 	return id
 }
 
@@ -159,14 +180,15 @@ func studioUserSubject(userID uint) *authidentity.Principal {
 // verified value and a declared one is marked on the auth span (only when
 // true); the full tyk.identity.* span set is midsommar-clean-znqr.17.
 //
-// It returns the coding agent it detected.
-func applyIdentitySources(r *http.Request) agentident.Agent {
+// match detects the agents; nil detects only the built-in ones. It returns the
+// coding agent it detected.
+func applyIdentitySources(r *http.Request, match *agentident.Matcher) agentident.Agent {
 	id := AuthIdentityFromContext(r.Context())
 	if id == nil {
 		return agentident.Agent{}
 	}
 	src := authidentity.Sources{Header: r.Header}
-	agent := agentident.Detect(r.Header)
+	agent := match.Detect(r.Header)
 	if agent.Type != "" {
 		src.Detected = &authidentity.AgentType{ID: agent.Type, Version: agent.Version}
 		src.HarnessSessionID = agent.SessionID(r.Header)
@@ -181,17 +203,24 @@ func applyIdentitySources(r *http.Request) agentident.Agent {
 
 // withAgentCall puts where the request belongs in its coding agent's session
 // (agentident.CallFrom) on the context, and counts the agent's malformed
-// headers. agent is the one detected for the request. A call handed off by the
-// loopback wins.
+// headers. agent is the one match detected for the request; when it detected
+// none, the client it does not recognise goes on the context instead
+// (agentident.ClientFrom). What the loopback handed off wins.
 //
 // It runs after authentication, so on every way in, the inner hop included,
 // the pre-auth, auth and post-auth hooks do not see the call.
-func withAgentCall(r *http.Request, agent agentident.Agent) *http.Request {
+func withAgentCall(r *http.Request, agent agentident.Agent, match *agentident.Matcher) *http.Request {
+	if client, ok := r.Context().Value(handedOffClientKey{}).(agentident.Client); ok {
+		return r.WithContext(agentident.WithClient(r.Context(), client))
+	}
 	if call, ok := r.Context().Value(handedOffCallKey{}).(*agentident.Call); ok {
 		return r.WithContext(agentident.WithCall(r.Context(), call))
 	}
 	call := agent.Call(r.Header)
 	if call == nil {
+		if client, ok := match.Sight(r.Header); ok {
+			return r.WithContext(agentident.WithClient(r.Context(), client))
+		}
 		return r
 	}
 	for _, header := range call.Invalid {
@@ -204,10 +233,17 @@ func withAgentCall(r *http.Request, agent agentident.Agent) *http.Request {
 // until withAgentCall makes it the request's.
 type handedOffCallKey struct{}
 
-// withAgentCallHandoff keeps the call the outer hop handed off for
-// withAgentCall. The caller has checked that the hand-off is trusted
-// (parseAuthHandoff).
+// handedOffClientKey is the same for the unrecognised client.
+type handedOffClientKey struct{}
+
+// withAgentCallHandoff keeps the call, or the unrecognised client, the outer
+// hop handed off for withAgentCall, and what it found for checkAgentType. The
+// caller has checked that the hand-off is trusted (parseAuthHandoff).
 func withAgentCallHandoff(r *http.Request) *http.Request {
+	r = r.WithContext(context.WithValue(r.Context(), handedOffMismatchKey{}, r.Header.Get(hdrAuthHandoffMismatch)))
+	if client, ok := agentident.ParseClient(r.Header.Get(hdrAuthHandoffClient)); ok {
+		return r.WithContext(context.WithValue(r.Context(), handedOffClientKey{}, client))
+	}
 	v := r.Header.Get(hdrAuthHandoffAgentCall)
 	if v == "" {
 		return r
@@ -249,26 +285,20 @@ func signInSources(b models.SignInBinding) (*authidentity.AgentType, *authidenti
 }
 
 // markIdentityConflicts marks id's conflicts on the auth span, only when
-// true.
+// true. The request span gets them with the rest of the identity
+// (identityspan.Fields), live or exported by agent tracing.
 func markIdentityConflicts(r *http.Request, id *AuthIdentity) {
 	if !id.AgentTypeConflict && !id.ManagedPolicyConflict {
 		return
 	}
 	span := trace.SpanFromContext(r.Context())
 	if id.AgentTypeConflict {
-		span.SetAttributes(attribute.Bool(spanAttrAgentTypeConflict, true))
+		span.SetAttributes(attribute.Bool(identityspan.AttrAgentTypeConflict, true))
 	}
 	if id.ManagedPolicyConflict {
-		span.SetAttributes(attribute.Bool(spanAttrManagedPolicyConflict, true))
+		span.SetAttributes(attribute.Bool(identityspan.AttrManagedPolicyConflict, true))
 	}
 }
-
-// Span attributes for a conflict between a verified and a declared value
-// (identity contract v9, section 8).
-const (
-	spanAttrAgentTypeConflict     = "tyk.identity.agent_type.conflict"
-	spanAttrManagedPolicyConflict = "tyk.identity.managed_policy.conflict"
-)
 
 // WithAuthIdentity returns ctx carrying id.
 func WithAuthIdentity(ctx context.Context, id *AuthIdentity) context.Context {
@@ -302,6 +332,10 @@ const (
 	// hdrAuthHandoffAgentCall carries the outer request's agentident.Call:
 	// the harness's own headers do not reach the inner hop.
 	hdrAuthHandoffAgentCall = "X-Tyk-Auth-Agent-Call"
+	// hdrAuthHandoffClient carries its agentident.Client.
+	hdrAuthHandoffClient = "X-Tyk-Auth-Agent-Client"
+	// hdrAuthHandoffMismatch carries its agentident.MismatchFrom.
+	hdrAuthHandoffMismatch = "X-Tyk-Auth-Agent-Mismatch"
 )
 
 // authHandoffHeaders adds the hand-off for the identity on ctx to h, and
@@ -331,6 +365,10 @@ func authHandoffHeaders(ctx context.Context, h http.Header) bool {
 			h.Set(hdrAuthHandoffAgentCall, string(b))
 		}
 	}
+	if client, ok := agentident.ClientFrom(ctx); ok {
+		h.Set(hdrAuthHandoffClient, client.String())
+	}
+	setIfNotEmpty(h, hdrAuthHandoffMismatch, agentident.MismatchFrom(ctx))
 	return true
 }
 
@@ -352,9 +390,11 @@ func (p *Proxy) parseAuthHandoff(r *http.Request) (*AuthIdentity, bool) {
 		PluginName: r.Header.Get(hdrAuthHandoffName),
 	}
 	if c := r.Header.Get(hdrAuthHandoffIdentity); c != "" {
-		// A context that does not parse is dropped: the inner hop keeps
-		// the App, with no subject or actor (nothing is widened).
-		_ = json.Unmarshal([]byte(c), &id.IdentityContext)
+		// A context that does not parse is no hand-off: without the agent
+		// it names, the inner hop would not narrow to the agent's grants.
+		if err := json.Unmarshal([]byte(c), &id.IdentityContext); err != nil {
+			return nil, false
+		}
 	}
 	id.AppID = uint(appID)
 	if c := r.Header.Get(hdrAuthHandoffClaims); c != "" {
@@ -378,4 +418,6 @@ func stripAuthHandoffHeaders(h http.Header) {
 	h.Del(hdrAuthHandoffClaims)
 	h.Del(hdrAuthHandoffDelegated)
 	h.Del(hdrAuthHandoffAgentCall)
+	h.Del(hdrAuthHandoffClient)
+	h.Del(hdrAuthHandoffMismatch)
 }

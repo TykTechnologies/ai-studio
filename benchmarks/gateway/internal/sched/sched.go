@@ -33,6 +33,10 @@ type Arm struct {
 	// Request, when set, replaces the cell's request for this arm (e.g. a
 	// different model string on the unified endpoint).
 	Request *probe.Request
+	// Next, when set, makes this arm's next request (coding sessions); open
+	// loop only. It is called by the releasing goroutine alone, before the
+	// request is due, so making it does not count as latency.
+	Next func() probe.Request
 }
 
 // Cell is one measured configuration.
@@ -93,6 +97,9 @@ func Spike(base, peak float64, at, width, total time.Duration) RateFunc {
 	}
 }
 
+// Overflow is the error of a request that was never sent.
+const Overflow = "loadgen_overflow"
+
 // OpenOptions configures an open-loop run.
 type OpenOptions struct {
 	Rate    RateFunc
@@ -101,7 +108,7 @@ type OpenOptions struct {
 	Timeout time.Duration
 	// MaxInFlight bounds outstanding requests so a collapsed target cannot
 	// exhaust the load generator. Slots beyond it are recorded as
-	// "loadgen_overflow" errors rather than silently skipped.
+	// Overflow errors rather than silently skipped.
 	MaxInFlight int
 	// Stop, if set, is polled once a second; returning true ends the run
 	// early (ramp stop conditions).
@@ -135,16 +142,24 @@ func RunOpen(ctx context.Context, cell Cell, o OpenOptions, sink Sink) {
 			}
 		}
 		intended := next
+		arm := picker.pick()
+		// A request that cannot be sent must not be made: its session would
+		// move on. Only this loop adds to inflight, so there is still room
+		// when the request is due.
+		full := arm.Next != nil && inflight.Load() >= int64(o.MaxInFlight)
+		if arm.Next != nil && !full {
+			req := arm.Next()
+			arm.Request = &req
+		}
 		if d := time.Until(intended); d > 0 {
 			sleepCtx(ctx, d)
 		}
 
-		arm := picker.pick()
 		seq++
 		warm := elapsed < o.Warmup
-		if inflight.Load() >= int64(o.MaxInFlight) {
+		if full || inflight.Load() >= int64(o.MaxInFlight) {
 			sink(probe.Result{Cell: cell.Name, Arm: arm.Name, Seq: seq, Warmup: warm,
-				Intended: intended.UnixNano(), Err: "loadgen_overflow"})
+				Intended: intended.UnixNano(), Err: Overflow})
 		} else {
 			inflight.Add(1)
 			wg.Add(1)

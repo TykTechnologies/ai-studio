@@ -221,8 +221,10 @@ func getPolicyPackVersion(db *gorm.DB, id, version string) (*models.PolicyPackVe
 }
 
 // Publish stores doc as the pack's next version ("1", "2", ...) and makes
-// it current, for its assignments too.
-func (s *PolicyPackService) Publish(id string, doc []byte, publishedBy uint) (*models.PolicyPackVersion, error) {
+// it current, for its assignments too. confirmed are the agent types for which
+// the admin accepts that they do not enforce all that the policy locks: without
+// one that is needed, the error is a *PolicyConfirmationError.
+func (s *PolicyPackService) Publish(id string, doc []byte, publishedBy uint, confirmed ...string) (*models.PolicyPackVersion, error) {
 	content, checksum, err := ValidatePolicy(doc)
 	if err != nil {
 		return nil, err
@@ -245,7 +247,7 @@ func (s *PolicyPackService) Publish(id string, doc []byte, publishedBy uint) (*m
 		if err := tx.Create(out).Error; err != nil {
 			return err
 		}
-		return makeCurrent(tx, out)
+		return makeCurrent(tx, out, confirmed)
 	})
 	if err != nil {
 		return nil, err
@@ -254,8 +256,8 @@ func (s *PolicyPackService) Publish(id string, doc []byte, publishedBy uint) (*m
 }
 
 // Rollback makes an earlier version current again, for the pack's
-// assignments too.
-func (s *PolicyPackService) Rollback(id, version string) (*models.PolicyPackVersion, error) {
+// assignments too. confirmed is as for Publish.
+func (s *PolicyPackService) Rollback(id, version string, confirmed ...string) (*models.PolicyPackVersion, error) {
 	var out *models.PolicyPackVersion
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if _, err := lockPolicyPack(tx, id); err != nil {
@@ -270,7 +272,7 @@ func (s *PolicyPackService) Rollback(id, version string) (*models.PolicyPackVers
 			return err
 		}
 		out = v
-		return makeCurrent(tx, v)
+		return makeCurrent(tx, v, confirmed)
 	})
 	if err != nil {
 		return nil, err
@@ -278,7 +280,18 @@ func (s *PolicyPackService) Rollback(id, version string) (*models.PolicyPackVers
 	return out, nil
 }
 
-func makeCurrent(tx *gorm.DB, v *models.PolicyPackVersion) error {
+// makeCurrent puts v in force wherever its pack is assigned.
+func makeCurrent(tx *gorm.DB, v *models.PolicyPackVersion, confirmed []string) error {
+	var assignments []models.AgentPolicyAssignment
+	if err := tx.Where("pack_id = ?", v.PackID).Order("project_id IS NOT NULL, project_id").Find(&assignments).Error; err != nil {
+		return err
+	}
+	if err := checkServable(v, assignments); err != nil {
+		return err
+	}
+	if err := checkConfirmed(v, assignments, confirmed); err != nil {
+		return err
+	}
 	if err := tx.Model(&models.PolicyPack{}).Where("id = ?", v.PackID).Update("current_version", v.Version).Error; err != nil {
 		return err
 	}
@@ -311,9 +324,9 @@ func policyTarget(db *gorm.DB, agentType string, projectID *uint) *gorm.DB {
 
 // Assign makes packID the policy of agentType Studio-wide (projectID nil),
 // of a project (agentType ""), or of agentType in a project, replacing the
-// pack assigned there.
-func (s *PolicyPackService) Assign(agentType string, projectID *uint, packID string) (*models.AgentPolicyAssignment, error) {
-	change, err := s.Replace(agentType, projectID, packID, nil)
+// pack assigned there. confirmed is as for Publish.
+func (s *PolicyPackService) Assign(agentType string, projectID *uint, packID string, confirmed ...string) (*models.AgentPolicyAssignment, error) {
+	change, err := s.Replace(agentType, projectID, packID, nil, confirmed...)
 	return change.New, err
 }
 
@@ -323,7 +336,7 @@ type PolicyAssignmentChange struct{ Old, New *models.AgentPolicyAssignment }
 
 // Replace is Assign, and also returns the assignment it replaced. If version
 // is set, the pack's current version must be that one.
-func (s *PolicyPackService) Replace(agentType string, projectID *uint, packID string, version *string) (PolicyAssignmentChange, error) {
+func (s *PolicyPackService) Replace(agentType string, projectID *uint, packID string, version *string, confirmed ...string) (PolicyAssignmentChange, error) {
 	var none PolicyAssignmentChange
 	if agentType == "" && projectID == nil {
 		return none, policyPackInvalid("%v", models.ErrAgentPolicyAssignmentTarget)
@@ -331,7 +344,13 @@ func (s *PolicyPackService) Replace(agentType string, projectID *uint, packID st
 	var out PolicyAssignmentChange
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if agentType != "" {
-			if err := requireRow(tx, &models.CatalogAgentType{}, agentType, "agent type %q does not exist"); err != nil {
+			// Locked, as the project below: a delete of the type at the same
+			// time waits, and is then refused.
+			db := tx
+			if tx.Dialector.Name() == "postgres" {
+				db = tx.Clauses(clause.Locking{Strength: "KEY SHARE"})
+			}
+			if err := requireRow(db, &models.CatalogAgentType{}, agentType, "agent type %q does not exist"); err != nil {
 				return err
 			}
 		}
@@ -366,6 +385,13 @@ func (s *PolicyPackService) Replace(agentType string, projectID *uint, packID st
 		// Where a version with locks is in force it stays so after a downgrade
 		// to Community, but it cannot be put in force anywhere else.
 		if _, _, err := ValidatePolicy([]byte(v.Content)); err != nil {
+			return err
+		}
+		target := []models.AgentPolicyAssignment{{AgentType: agentType, ProjectID: projectID}}
+		if err := checkServable(v, target); err != nil {
+			return err
+		}
+		if err := checkConfirmed(v, target, confirmed); err != nil {
 			return err
 		}
 		var a models.AgentPolicyAssignment
@@ -404,15 +430,21 @@ func requireRow(tx *gorm.DB, model, id any, missing string) error {
 	return nil
 }
 
-// Unassign removes an assignment. The next one in ResolveAgentPolicy's
-// order, if any, then applies there.
-func (s *PolicyPackService) Unassign(id uint) error {
-	res := s.db.Where("id = ?", id).Delete(&models.AgentPolicyAssignment{})
-	if res.Error != nil {
-		return res.Error
+// Unassign removes an assignment and returns it as it was then. The next one
+// in ResolveAgentPolicy's order, if any, then applies there.
+func (s *PolicyPackService) Unassign(id uint) (*models.AgentPolicyAssignment, error) {
+	var removed []models.AgentPolicyAssignment
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := lockRows(tx).Where("id = ?", id).Limit(1).Find(&removed).Error; err != nil {
+			return err
+		}
+		if len(removed) == 0 {
+			return ErrPolicyAssignmentNotFound
+		}
+		return tx.Delete(&removed[0]).Error
+	})
+	if err != nil {
+		return nil, err
 	}
-	if res.RowsAffected == 0 {
-		return ErrPolicyAssignmentNotFound
-	}
-	return nil
+	return &removed[0], nil
 }

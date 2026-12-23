@@ -200,15 +200,28 @@ message HeartbeatResponse {
   // tokenbinding.AgentsHash). An edge holding another asks for the full
   // table. Empty from an older control plane.
   string agents_hash = 10;
+  // The hash of the namespace's live SPIFFE bindings
+  // (TokenBindingTable.spiffe_bindings, tokenbinding.SPIFFEBindingsHash;
+  // TAS-84 znqr.401). An edge holding others asks for the full table. Empty
+  // when they could not be read.
+  string spiffe_bindings_hash = 12;
 }
 
 // TokenBinding maps an issuer's client to the App it authenticates as
-// (TAS-51). Only live bindings are sent.
+// (TAS-51). Only approved bindings of an enabled issuer are sent.
 message TokenBinding {
   uint32 issuer_id = 1;
   string tenant_id = 2;
   string client_id = 3;
   uint32 app_id = 4;  // 0 in TokenBindingTable.removed
+  // app_off: the App is not served: it, its credential or its owner is
+  // switched off, or it is a suspended or revoked agent. Its client's
+  // tokens are refused; left out, the client would look unbound, and its
+  // tokens be served as the user's or the actor's own (TAS-84 znqr.428).
+  // Every release with a token binding table has this field and
+  // TokenUserLink.disabled (the table is new in 2.4), so no released edge
+  // reads an entry without knowing the mark.
+  bool app_off = 5;
 }
 
 // TokenBindingTable is the token binding table of an edge's namespace, or a
@@ -221,7 +234,8 @@ message TokenBindingTable {
   repeated TokenBinding removed = 3;    // delta only: keys no longer bound
   string base_hash = 4;                 // delta only
   string hash = 5;
-  // The agent Apps of the namespace that are suspended or revoked, the
+  // The agent Apps of the namespace that are suspended or revoked, or
+  // switched off like TokenBinding.app_off, the
   // whole list on every full table and delta (TAS-124): an edge refuses
   // them with agent_suspended within a push, before the next snapshot
   // brings their status. Not part of hash (agent_status_hash on the
@@ -272,6 +286,26 @@ message TokenBindingTable {
   // it read up to 25 s ago. Unset when the clock could not be read, and by
   // older control planes: agents are then used first.
   google.protobuf.Timestamp read_at = 15;
+  // The live SPIFFE bindings of the namespace (TAS-84 znqr.401): which
+  // workload (JWT-SVID) authenticates as which agent App. Whole on every full
+  // table, also when there are none, and on a delta when they changed since
+  // the table this replica last sent the edge; unset on a delta otherwise. An
+  // edge accepts a JWT-SVID only while its SPIFFE ID is listed with the
+  // agent App it is bound to, whatever the snapshot says. Not part of hash
+  // (spiffe_bindings_hash on the heartbeat covers it).
+  SPIFFEBindings spiffe_bindings = 16;
+}
+
+// SPIFFEBindings is a list of SPIFFE bindings, which may be empty.
+message SPIFFEBindings {
+  repeated SPIFFEBinding bindings = 1;
+}
+
+// SPIFFEBinding maps a workload's SPIFFE ID to the agent App it
+// authenticates as. Only live bindings are sent.
+message SPIFFEBinding {
+  string spiffe_id = 1;
+  uint32 app_id = 2;
 }
 
 // TokenUserLink is a verified token subject linked to a Studio user
@@ -294,6 +328,10 @@ message TokenUserLink {
   // narrow what an agent acting for the user, or the user's own token,
   // may reach. Absent: entitled to nothing.
   UserEntitlements entitlements = 7;
+  // disabled: the user is disabled, so a token with this verified subject
+  // is refused, whichever App or agent carries it (TAS-84 znqr.427). Such a
+  // link has no entitlements, default project or member App.
+  bool disabled = 9;
 }
 
 // UserEntitlements is what a user's groups entitle the user to, through
@@ -359,7 +397,7 @@ message TokenValidationRequest {
 
 message TokenValidationResponse {
   bool valid = 1;           // Whether token is valid
-  uint32 app_id = 2;        // App ID if valid (0 if invalid)
+  uint32 app_id = 2;        // App ID if valid; also the App of an agent_suspended refusal (0 otherwise)
   string app_name = 3;      // App name for logging
   repeated string scopes = 4; // Token scopes if valid
   string error_message = 5; // Error message if invalid
@@ -441,6 +479,14 @@ message AnalyticsPulse {
   // edges that predate it, whose pulses are stored as before, and on
   // capture-only pulses, whose events carry their own idempotency keys.
   string boot_id = 17;
+
+  // Context ledger (Enterprise, TAS-103): what the context of each covered
+  // call was made of, without content. Sent by edges with the
+  // context_ledger_v1 capability, once the hub has given them a key
+  // (ContextLedgerConfig), always in a pulse with a boot_id: that is what
+  // keeps a pulse sent again from being stored twice. Hubs that predate the
+  // field skip it as an unknown field.
+  repeated LedgerCallProto ledger_calls = 18;
 }
 
 // AnalyticsPulseResponse acknowledges receipt of analytics pulse
@@ -616,6 +662,90 @@ message AnalyticsEvent {
   // headers) | asserted (X-Tyk-Session-Id). Empty from older edges, which
   // only ever took it from X-Tyk-Session-Id.
   string session_binding = 75;
+  // The client of a call no agent type is known for, as it names itself in
+  // its User-Agent: "product" or "product/version" and never more of the
+  // header. At most 64 lowercase letters, digits, '-', '_' and '.', and a
+  // version. The hub lists it as a discovered agent type; it is not the
+  // record's agent type. Empty otherwise, and from older edges.
+  string agent_client = 76;
+}
+
+// LedgerCallProto is one call in the context ledger, the ledger_calls columns
+// of the same names (models.LedgerCall, which documents them). Hashes are 16
+// bytes; the optional ones are unset where the column is NULL. Numbers in
+// place of names (delta, kind, role, part, source, category) are those of
+// pkg/contextledger; the hub refuses a call with one it does not know.
+message LedgerCallProto {
+  bytes call_id = 1;                            // UUIDv7
+  google.protobuf.Timestamp called_at = 2;
+  string request_id = 3;                        // AnalyticsEvent.gateway_request_id
+  uint32 app_id = 4;
+  uint32 user_id = 5;                           // the resolved user, 0 = none
+  string session_id = 6;
+  string thread_id = 7;
+  string turn_id = 8;
+  uint32 llm_id = 9;
+  string vendor = 10;
+  string model = 11;
+  string wire_format = 12;
+
+  uint32 fp_version = 13;
+  uint32 key_id = 14;
+  uint32 taxonomy_version_id = 15;
+
+  uint32 delta = 16;
+  optional bytes parent_call_id = 17;
+  uint32 kept_blocks = 18;
+  bytes static_call_id = 19;
+  uint32 static_blocks = 20;
+  uint32 message_blocks = 21;
+
+  bytes static_set = 22;
+  bytes static_digest = 23;
+  optional bytes static_digest_received = 24;   // unset: the gateway changed nothing
+  bytes chain_hash = 25;
+  optional bytes chain_hash_received = 26;      // unset: the gateway changed nothing
+  bytes settings_digest = 27;
+  optional bytes settings_digest_received = 28; // unset: the gateway changed nothing
+  optional bytes prompt_cache_key = 29;         // unset: no key in the request sent
+  optional bytes prompt_cache_key_received = 30; // unset: no key in the request received
+  repeated CacheMarkerProto cache_markers = 31;
+
+  uint64 uncached_tokens = 32;
+  uint64 cache_read_tokens = 33;
+  uint64 cache_write_tokens = 34;
+  uint64 cache_write_1h_tokens = 35;
+  uint64 output_tokens = 36;
+  optional uint64 reasoning_tokens = 37;
+
+  repeated LedgerBlockProto blocks = 38;
+}
+
+// CacheMarkerProto is a prompt cache breakpoint (contextledger.CacheMarker).
+message CacheMarkerProto {
+  string part = 1;        // request | static | messages
+  uint32 block = 2;
+  uint32 ttl_seconds = 3; // 0 = none given
+}
+
+// LedgerBlockProto is one block of a call, the ledger_blocks columns of the
+// same names (models.LedgerBlock).
+message LedgerBlockProto {
+  uint32 part = 1;
+  uint32 ordinal = 2;
+  uint32 kind = 3;
+  uint32 role = 4;
+  string name = 5;
+  bytes fingerprint = 6;
+  optional bytes tool_ref = 7;
+  uint32 bytes = 8;
+  uint32 tokens = 9;
+  bool apportioned = 10;
+  uint32 category_id = 11;
+  uint32 source = 12;
+  optional uint32 classifier_llm_id = 13;
+  optional float confidence = 14;
+  optional bytes chain_hash = 15; // of the messages up to this one; input blocks only
 }
 
 // IdentityContextProto is the identity context of an authenticated request

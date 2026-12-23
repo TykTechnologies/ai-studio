@@ -59,6 +59,8 @@ func CreateAuthHooks(serviceContainer *services.ServiceContainer, pluginManager 
 		// A sign-in token on an agent's App (zcgh): the same registry
 		// says which Apps are agents', as the gateway's carry no kind.
 		AgentApp: newAgentAppHook(services.InstalledAgents),
+		// The custom agent types of the hub's catalog (TAS-83).
+		AgentMatcher: services.InstalledAgentMatcher,
 		// Identity refusals go to the control plane's audit trail (TAS-119).
 		IdentityDenied: serviceContainer.IdentityDenied,
 	}
@@ -186,6 +188,7 @@ func createPreAuthHook(serviceContainer *services.ServiceContainer, pluginManage
 				applyPluginHeaders(r.Header, sentHeaders, pluginResp.Headers)
 				// Apply body modifications
 				if len(pluginResp.Body) > 0 {
+					*r = *proxy.KeepReceivedBody(r, bodyBytes, pluginResp.Body)
 					r.Body = io.NopCloser(bytes.NewReader(pluginResp.Body))
 					r.ContentLength = int64(len(pluginResp.Body))
 				}
@@ -542,6 +545,7 @@ func createPostAuthHook(serviceContainer *services.ServiceContainer, pluginManag
 				applyPluginHeaders(r.Header, sentHeaders, pluginResp.Headers)
 				// Apply body modifications
 				if len(pluginResp.Body) > 0 {
+					*r = *proxy.KeepReceivedBody(r, bodyBytes, pluginResp.Body)
 					r.Body = io.NopCloser(bytes.NewReader(pluginResp.Body))
 					r.ContentLength = int64(len(pluginResp.Body))
 				}
@@ -568,6 +572,7 @@ func createPostAuthHook(serviceContainer *services.ServiceContainer, pluginManag
 				applyPluginHeaders(r.Header, sentHeaders, modifiedEnrichedReq.PluginRequest.Headers)
 				// Apply body modifications
 				if len(modifiedEnrichedReq.PluginRequest.Body) > 0 {
+					*r = *proxy.KeepReceivedBody(r, bodyBytes, modifiedEnrichedReq.PluginRequest.Body)
 					r.Body = io.NopCloser(bytes.NewReader(modifiedEnrichedReq.PluginRequest.Body))
 					r.ContentLength = int64(len(modifiedEnrichedReq.PluginRequest.Body))
 

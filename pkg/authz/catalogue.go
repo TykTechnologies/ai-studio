@@ -529,6 +529,8 @@ func init() {
 		Description: "Governed metadata schemas and vocabularies. Publish activates a schema. Metadata on an object is governed by that object's permission."})
 	Register(Resource{Key: "policy-packs", Label: "Policy packs", Group: "Governance", Actions: crudp, Privileged: true, ReadByDefault: true,
 		Description: "Managed policies of coding agents. Publish puts a version in force and rolls back: it changes what agents may do, and the hooks they run, on developers' machines. Only full administrators assign packs to agent types and projects."})
+	Register(Resource{Key: "agent-types", Label: "Agent types", Group: "Governance", Actions: crud,
+		Description: "The catalog of coding agents: custom types, how they are recognised, and which versions are flagged. It also covers the budgets of agent types: Microgateways refuse requests of a type whose budget is spent."})
 	Register(Resource{Key: "exports", Label: "Log exports", Group: "Governance", Sensitive: true,
 		Actions:     []Action{ActionRead, ActionWrite},
 		Description: "Bulk proxy log export jobs."})

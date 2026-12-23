@@ -85,8 +85,9 @@ func stampIdentity(ctx context.Context, log *models.ProxyLog, rec *models.LLMCha
 }
 
 // stampAgentCall records on a proxied call's chat record where the call sits
-// in its coding agent's session (agentident.Call), and the policy checksum
-// the identity carries. A guardrail judge's call has no proxy log and is not
+// in its coding agent's session (agentident.Call), whether its project expects
+// its agent type (agentident.MismatchFrom), and the policy checksum the
+// identity carries. A guardrail judge's call has no proxy log and is not
 // the agent's own, so it is not stamped.
 func stampAgentCall(ctx context.Context, rec *models.LLMChatRecord) {
 	id := authidentity.From(ctx)
@@ -95,6 +96,12 @@ func stampAgentCall(ctx context.Context, rec *models.LLMChatRecord) {
 	}
 	if p := id.ManagedPolicy; p != nil && p.ID != "" {
 		rec.ManagedPolicyChecksum = models.BoundPolicyChecksum(p.Checksum)
+	}
+	if client, ok := agentident.ClientFrom(ctx); ok && (id.AgentType == nil || id.AgentType.ID == "") {
+		rec.Client = client.String()
+	}
+	if flag := models.AgentTypeMismatch(agentident.MismatchFrom(ctx)); flag.Known() {
+		rec.AgentTypeMismatch = flag
 	}
 	call := agentident.CallFrom(ctx)
 	if id.SessionID != "" {
@@ -558,12 +565,12 @@ func RecordProxyLogsBatch(ctx context.Context, logs []*models.ProxyLog) {
 }
 
 // InitDefault initializes the default database analytics handler
-func InitDefault(ctx context.Context, db *gorm.DB) {
+func InitDefault(ctx context.Context, db *gorm.DB, opts ...Option) {
 	handlerMu.Lock()
 	defer handlerMu.Unlock()
 
 	if globalHandler == nil {
-		globalHandler = NewDatabaseHandler(ctx, db)
+		globalHandler = NewDatabaseHandler(ctx, db, opts...)
 	}
 }
 
@@ -573,9 +580,9 @@ func Init(ctx context.Context, db *gorm.DB) {
 }
 
 // StartRecording is deprecated, use InitDefault instead
-func StartRecording(ctx context.Context, db *gorm.DB) {
+func StartRecording(ctx context.Context, db *gorm.DB, opts ...Option) {
 	// Just delegate to the new interface-based system
-	InitDefault(ctx, db)
+	InitDefault(ctx, db, opts...)
 
 	// Set the legacy flag for any code that checks it
 	recMutex.Lock()

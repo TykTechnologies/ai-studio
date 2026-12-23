@@ -128,6 +128,56 @@ func BoundPolicyChecksum(s string) string {
 	return clampString(BoundTraceIdentity(s), policyChecksumSize)
 }
 
+// Context is an identity context with f's fields, for usage recorded without
+// a request in flight (a settled batch) that goes to the hub, which derives
+// the fields again: NewAnalyticsIdentity of it is f. onBehalfOf and actingAgent
+// are the record's columns of those names. Nil when f was never recorded.
+// What f does not hold is absent: an actor's verification. Prior actors that
+// f only counts (over authidentity.MaxPriorActors, or f is from before
+// PriorActors) are "unknown".
+func (f *AnalyticsIdentity) Context(onBehalfOf, actingAgent string, appID uint) *authidentity.IdentityContext {
+	if !f.Recorded() {
+		return nil
+	}
+	ic := &authidentity.IdentityContext{
+		AppID:          appID,
+		CredentialType: authidentity.CredentialType(f.CredentialType),
+		SessionID:      f.SessionID,
+	}
+	if onBehalfOf != "" {
+		ic.Subject = &authidentity.Principal{Issuer: f.OnBehalfOfIssuer, ID: onBehalfOf, Verification: authidentity.Verification(f.SubjectVerification)}
+	}
+	// Without an actor, acting_agent is the client (R4) and the depth is 0.
+	if f.DelegationDepth != nil && *f.DelegationDepth > 0 && actingAgent != "" {
+		ic.Actor = &authidentity.Principal{Issuer: f.ActingAgentIssuer, ID: actingAgent, Verification: authidentity.VerificationNone}
+		prior := f.priorActors()
+		for i := range *f.DelegationDepth - 1 {
+			p := authidentity.Principal{ID: "unknown"}
+			if i < len(prior) {
+				p.Issuer, p.ID = prior[i].Issuer, prior[i].ID
+			}
+			ic.PriorActors = append(ic.PriorActors, p)
+		}
+	}
+	if f.ClientID != "" {
+		ic.Client = &authidentity.Client{ID: f.ClientID}
+	}
+	if f.AgentID != nil {
+		ic.AgentID = strconv.FormatUint(uint64(*f.AgentID), 10)
+	}
+	if f.IdentityUserID != nil {
+		ic.UserID = *f.IdentityUserID
+	}
+	if f.AgentTypeID != "" {
+		ic.AgentType = &authidentity.AgentType{ID: f.AgentTypeID, Version: f.AgentTypeVersion, Source: authidentity.AgentTypeSource(f.AgentTypeSource)}
+	}
+	if f.ManagedPolicyID != "" {
+		ic.ManagedPolicy = &authidentity.ManagedPolicy{ID: f.ManagedPolicyID, Version: f.ManagedPolicyVersion,
+			Verification: authidentity.Verification(f.ManagedPolicyVerification)}
+	}
+	return ic
+}
+
 // Recorded reports whether the fields were written from an identity
 // context (identity_contract_version is set on every such row).
 func (f *AnalyticsIdentity) Recorded() bool {

@@ -39,6 +39,12 @@
           "permission": "groups:read"
         },
         {
+          "id": "identity-budgets",
+          "text": "Identity budgets",
+          "path": "/admin/identity-budgets",
+          "permission": "users:read"
+        },
+        {
           "id": "roles",
           "text": "Roles",
           "path": "/admin/roles",
@@ -95,6 +101,25 @@
       "path": "/admin/agent-sessions",
       "icon": "account-tree",
       "permission": "traces:read"
+    },
+    {
+      "id": "coding-agents",
+      "text": "Coding agents",
+      "icon": "terminal",
+      "items": [
+        {
+          "id": "coding-sessions",
+          "text": "Coding sessions",
+          "path": "/admin/coding-sessions",
+          "permission": "analytics:read"
+        },
+        {
+          "id": "agent-types",
+          "text": "Agent types",
+          "path": "/admin/agent-types",
+          "permission": "agent-types:read"
+        }
+      ]
     },
     {
       "id": "llm-management",

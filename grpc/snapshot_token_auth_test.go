@@ -285,8 +285,9 @@ func testTokenBindingTableOnTheStream(t *testing.T, server *ControlServer, db *g
 	euTable, err := liveTokenBindings(db, "eu")
 	require.NoError(t, err)
 	assert.Equal(t, tokenbinding.Table{
-		{IssuerID: 1, TenantID: "t", ClientID: "global-client"}: uint32(global.ID),
-		{IssuerID: 1, TenantID: "t", ClientID: "eu-client"}:     uint32(eu.ID),
+		{IssuerID: 1, TenantID: "t", ClientID: "global-client"}:   {AppID: uint32(global.ID)},
+		{IssuerID: 1, TenantID: "t", ClientID: "eu-client"}:       {AppID: uint32(eu.ID)},
+		{IssuerID: 1, TenantID: "t", ClientID: "inactive-client"}: {AppID: uint32(inactive.ID), Off: true},
 	}, euTable)
 
 	stream, stop := connect(t, server, "edge-1", "default")
@@ -296,8 +297,9 @@ func testTokenBindingTableOnTheStream(t *testing.T, server *ControlServer, db *g
 	assert.True(t, first.Full)
 	table := tokenbinding.FromProto(first.Bindings)
 	assert.Equal(t, tokenbinding.Table{
-		{IssuerID: 1, TenantID: "t", ClientID: "global-client"}: uint32(global.ID),
-	}, table, "approved bindings of active Apps of the edge's namespace only")
+		{IssuerID: 1, TenantID: "t", ClientID: "global-client"}:   {AppID: uint32(global.ID)},
+		{IssuerID: 1, TenantID: "t", ClientID: "inactive-client"}: {AppID: uint32(inactive.ID), Off: true},
+	}, table, "approved bindings of the edge's namespace only, an inactive App's marked off")
 	assert.Equal(t, table.Hash(), first.Hash)
 
 	// A heartbeat announces the hash.
@@ -479,7 +481,7 @@ func TestTokenBindingHashIsCachedUntilAChange(t *testing.T) {
 	ev, err := eventbridge.NewEvent(topicTokenBindingsChanged, "control", eventbridge.DirLocal, map[string]any{})
 	require.NoError(t, err)
 	server.eventBus.Publish(ev)
-	want := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: uint32(a.ID)}.Hash()
+	want := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: {AppID: uint32(a.ID)}}.Hash()
 	require.Eventually(t, func() bool { return server.tokenBindingHash("default") == want }, 5*time.Second, 10*time.Millisecond)
 
 	// A change while the table is read: what was read is not cached over
@@ -507,7 +509,7 @@ func TestTokenBindingsWithheldFromUnlicensedNamespaces(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, admitted)
 
-	want := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: uint32(a.ID)}
+	want := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: {AppID: uint32(a.ID)}}
 	assert.Equal(t, want.Hash(), server.tokenBindingHash("team-a"))
 	assert.Equal(t, tokenbinding.Table{}.Hash(), server.tokenBindingHash("team-b"), "unlicensed: the empty table's hash")
 
@@ -632,4 +634,48 @@ func TestPushTokenBindingsCatchUpSkipsASupersededStream(t *testing.T) {
 	close(old.release)
 	<-first
 	assert.Len(t, tokenBindingMessages(old.fakeEdgeStream), 1, "no catch-up on the superseded stream")
+}
+
+// TAS-84 znqr.49: enabled SPIFFE trust domains travel to edges and count in
+// the checksum; disabled ones do not.
+func TestSnapshotSPIFFETrustDomains(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+	checksum := func() (*pb.ConfigurationSnapshot, string) {
+		t.Helper()
+		snap, err := server.getConfigurationSnapshot("")
+		require.NoError(t, err)
+		return snap, snap.Checksum
+	}
+	snap, base := checksum()
+	assert.Empty(t, snap.SpiffeTrustDomains)
+
+	bundle := `{"keys":[{"kty":"EC","use":"jwt-svid","kid":"k1"}]}`
+	on := &models.SPIFFETrustDomain{Name: "Prod", TrustDomain: "example.org", Audiences: []string{"gw", "gw2"}, BundleSource: "static", StaticBundle: bundle, Enabled: true}
+	web := &models.SPIFFETrustDomain{Name: "Web", TrustDomain: "web.example", Audiences: []string{"gw"}, BundleSource: "https_web",
+		BundleEndpointURL: "https://spire.web.example/bundle", CABundle: "PEM", Enabled: true}
+	off := &models.SPIFFETrustDomain{Name: "Off", TrustDomain: "off.example", Audiences: []string{"gw"}, StaticBundle: bundle}
+	for _, d := range []*models.SPIFFETrustDomain{on, web, off} {
+		require.NoError(t, db.Create(d).Error)
+	}
+	require.NoError(t, db.Model(off).Update("enabled", false).Error)
+
+	snap, with := checksum()
+	assert.NotEqual(t, base, with, "a trust domain moves the checksum")
+	require.Len(t, snap.SpiffeTrustDomains, 2, "disabled trust domains are not sent")
+	assert.Equal(t, &pb.SPIFFETrustDomainConfig{Id: uint32(on.ID), Name: "Prod", TrustDomain: "example.org", Audiences: []string{"gw", "gw2"},
+		BundleSource: "static", StaticBundle: bundle}, snap.SpiffeTrustDomains[0])
+	w := snap.SpiffeTrustDomains[1]
+	assert.Equal(t, "https_web", w.BundleSource)
+	assert.Equal(t, "https://spire.web.example/bundle", w.BundleEndpointUrl)
+	assert.Equal(t, "PEM", w.CaBundle)
+
+	on.Audiences = []string{"gw"}
+	require.NoError(t, db.Save(on).Error)
+	_, edited := checksum()
+	assert.NotEqual(t, with, edited, "a change moves it")
+
+	require.NoError(t, db.Model(on).Update("enabled", false).Error)
+	require.NoError(t, db.Model(web).Update("enabled", false).Error)
+	_, none := checksum()
+	assert.Equal(t, base, none, "all disabled: as before")
 }

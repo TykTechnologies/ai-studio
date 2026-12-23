@@ -32,11 +32,8 @@ func TestSendAnalyticsPulse_IdentityPersisted(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, resp.Success)
 
-	require.Eventually(t, func() bool {
-		var n int64
-		db.Model(&models.LLMChatRecord{}).Count(&n)
-		return n == 1
-	}, 5*time.Second, 50*time.Millisecond)
+	waitStored[models.ProxyLog](t, db, 1)
+	waitStored[models.LLMChatRecord](t, db, 1)
 
 	var log models.ProxyLog
 	require.NoError(t, db.First(&log).Error)
@@ -130,11 +127,8 @@ func TestSendAnalyticsPulse_IdentityFieldsPersisted(t *testing.T) {
 	resp, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
 	require.NoError(t, err)
 	require.True(t, resp.Success)
-	require.Eventually(t, func() bool {
-		var n int64
-		db.Model(&models.LLMChatRecord{}).Count(&n)
-		return n == 1
-	}, 5*time.Second, 50*time.Millisecond)
+	waitStored[models.ProxyLog](t, db, 1)
+	waitStored[models.LLMChatRecord](t, db, 1)
 
 	var log models.ProxyLog
 	require.NoError(t, db.First(&log).Error)

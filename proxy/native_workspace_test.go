@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -42,7 +41,7 @@ func TestNative_WorkspacePinnedOnEveryUpstreamCall(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 
 	// Let the Messages calls' analytics land before the accounting writes.
-	require.Eventually(t, func() bool { return len(h.chatRecords(h.appA)) == 3 }, 5*time.Second, 20*time.Millisecond)
+	require.Len(t, h.chatRecords(h.appA), 3)
 	_, err := h.proxy.accountNativeRow(context.Background(), row)
 	require.NoError(t, err)
 

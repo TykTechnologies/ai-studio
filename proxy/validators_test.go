@@ -5,6 +5,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/budget"
 )
 
 func TestOpenAIValidator(t *testing.T) {
@@ -204,4 +207,46 @@ func TestHuggingFaceValidator(t *testing.T) {
 		assert.Error(t, err)
 		assert.Empty(t, token)
 	})
+}
+
+// PresentsKey must see a credential wherever a registered validator reads one:
+// beside a client certificate, a key it misses would count for nothing
+// (TAS-84 znqr.65). A validator without a case here fails the test.
+func TestPresentsKey_EveryValidator(t *testing.T) {
+	bearer := map[string]string{"Authorization": "Bearer k"}
+	headers := map[string][]map[string]string{
+		"openai":      {bearer},
+		"anthropic":   {{"x-api-key": "k"}},
+		"google_ai":   {{"x-goog-api-key": "k"}, nil}, // nil: the key query parameter
+		"vertex":      {bearer},
+		"huggingface": {bearer},
+		"ollama":      {bearer},
+		"bedrock":     {{"Authorization": "AWS4-HMAC-SHA256 Credential=k/20260101/us-east-1/bedrock/aws4_request, Signature=s"}},
+		"mock":        {{"Authorization": "k"}},
+		"systemone":   {bearer},
+		"dummy":       {{"Dummy-Authorization": "k"}},
+	}
+	db, cancel := setupTest(t)
+	defer tearDownTest(db, cancel)
+	p := NewProxy(services.NewService(db), &Config{Port: 9999}, budget.NewService(db, services.NewTestNotificationService(db)))
+	for vendor, validator := range p.credValidator.validators {
+		assert.NotEmpty(t, headers[vendor], "%s: add its credential to PresentsKey and to this test", vendor)
+		for _, h := range headers[vendor] {
+			req := httptest.NewRequest("POST", "/", nil)
+			if h == nil {
+				req = httptest.NewRequest("POST", "/?key=k", nil)
+			}
+			for name, value := range h {
+				req.Header.Set(name, value)
+			}
+			key, err := validator(req)
+			assert.NoError(t, err, vendor)
+			assert.Equal(t, "k", key, vendor)
+			assert.True(t, PresentsKey(req), vendor)
+		}
+	}
+	for _, query := range []string{"apiKey=k", "token=k"} { // tool and plugin endpoints
+		assert.True(t, PresentsKey(httptest.NewRequest("POST", "/?"+query, nil)), query)
+	}
+	assert.False(t, PresentsKey(httptest.NewRequest("POST", "/", nil)))
 }

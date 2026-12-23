@@ -22,8 +22,10 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/providers"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/server"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
+	aiconfig "github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
 	"github.com/TykTechnologies/midsommar/v2/logger"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/capture"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/filterscript"
 	"github.com/TykTechnologies/midsommar/v2/pkg/fipsinfo"
@@ -156,10 +158,15 @@ func main() {
 		// The token binding table (TAS-51): loaded from the database, so it
 		// is used before the control plane answers, and set before the
 		// stream opens, so the full table sent on it is applied.
-		tokenBindings, err = services.NewTokenBindingStore(db)
+		// The control plane's lists are stored encrypted, as its snapshot
+		// is. A key they cannot be stored with is left for the service
+		// container to report.
+		_ = services.PersistAppliedSnapshots(db, cfg.Security.EncryptionKey)
+		tokenBindings, err = services.NewNamespaceTokenBindingStore(db, cfg.HubSpoke.EdgeNamespace)
 		if err != nil {
 			log.Fatal().Err(err).Msg("Failed to load the token binding table")
 		}
+		defer tokenBindings.Close()
 		edgeClient.SetTokenBindings(tokenBindings)
 		lastKnownGood = mustStartEdgeClient(edgeClient, db)
 		if lastKnownGood == nil {
@@ -499,6 +506,13 @@ func main() {
 		captureTarget = serviceContainer.PluginManager
 	}
 	startAgentTracing(cfg, captureTarget, licensingService.IsValid)
+
+	// The context ledger (Enterprise) records once the hub has sent its key.
+	if pm := serviceContainer.PluginManager; cfg.IsEdge() && aiconfig.IsEnterprise() && pm != nil && pm.HasAnalyticsPulse() {
+		ledger := capture.New(pm.BufferLedgerEntry, capture.Options{})
+		pm.EnableContextLedger(ledger.On)
+		services.StartContextLedger(ledger)
+	}
 
 	// Now that server is created, set the gateway reloader on edge reload handler
 	// This enables proper LLM cache refresh after configuration sync

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 )
@@ -47,12 +48,9 @@ func TestSnapshot_AgentMemberSuspend(t *testing.T) {
 	bound := func() bool {
 		table, err := liveTokenBindings(db, models.DefaultNamespace)
 		require.NoError(t, err)
-		for k := range table {
-			if k.ClientID == "bot-client" {
-				return true
-			}
-		}
-		return false
+		b, ok := table[tokenbinding.Key{IssuerID: 1, ClientID: "bot-client"}]
+		require.True(t, ok, "the client stays in the table, marked off")
+		return !b.Off
 	}
 	assert.Equal(t, models.AgentStatusActive, status())
 	assert.True(t, bound())

@@ -65,8 +65,9 @@ func TestDatabaseFull_WriterLogsTheConditionOnceNotEachFlush(t *testing.T) {
 	body := strings.Repeat("b", 2000)
 	seq := 0
 	var addedCost float64
-	load := func(d time.Duration) {
-		for deadline := time.Now().Add(d); time.Now().Before(deadline); {
+	// load keeps the writer busy until done.
+	load := func(done func() bool) {
+		for !done() {
 			for i := 0; i < 10; i++ {
 				seq++
 				app := uint(seq%apps + 1)
@@ -80,11 +81,17 @@ func TestDatabaseFull_WriterLogsTheConditionOnceNotEachFlush(t *testing.T) {
 
 	limit(true)
 	before := w.Stats()
-	load(1500 * time.Millisecond)
+	// Wait for the flushes themselves: how many fit in a given time depends
+	// on how busy the machine is. The deadline only ends a wait on a writer
+	// that is stuck.
+	deadline := time.Now().Add(time.Minute)
+	stuck := func() bool { return time.Now().After(deadline) }
+	load(func() bool { return w.Stats().Failed > before.Failed || stuck() })
+	sinceFull := w.Stats()
+	// Every App gets usage meanwhile (seq >= apps): see apps.
+	load(func() bool { return seq >= apps && w.Stats().Batches >= sinceFull.Batches+10 || stuck() })
 	during := w.Stats()
-
-	flushes := during.Batches - before.Batches
-	require.GreaterOrEqual(t, flushes, uint64(10), "the writer flushed many times while the database was full")
+	require.GreaterOrEqual(t, during.Batches, sinceFull.Batches+10, "the writer flushed many times while the database was full")
 	assert.Greater(t, during.Failed, before.Failed, "rows it could not store are counted")
 	full, _, failing := database.StorageStatus()
 	require.True(t, full)
@@ -104,7 +111,8 @@ func TestDatabaseFull_WriterLogsTheConditionOnceNotEachFlush(t *testing.T) {
 	// Room again: the condition clears, once, and the usage kept in the
 	// ledger meanwhile is stored.
 	limit(false)
-	load(200 * time.Millisecond)
+	recovered := time.Now().Add(200 * time.Millisecond)
+	load(func() bool { return time.Now().After(recovered) })
 	stop()
 	assert.Equal(t, 1, logs.count("The gateway's database has room again"), "and once when it ends")
 	_, _, failing = database.StorageStatus()

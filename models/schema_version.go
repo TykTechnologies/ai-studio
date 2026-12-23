@@ -388,14 +388,35 @@ const (
 	//     agent_type_mismatch and agent_version_flag (nullable) and its
 	//     session index; projects expected_agent_types
 	//     (nullable) and agent_type_mismatch_action (defaulted). Additive;
-	//     older code ignores them. 79 is allocated to TAS-84 (znqr.49).
+	//     older code ignores them. 79 was never used.
+	// 82: spiffe_trust_domains (new table): the SPIFFE trust domains whose
+	//     JWT-SVIDs authenticate Agents on Microgateways (contract R10,
+	//     midsommar-clean-znqr.49). Additive; the minimum reader stays 77:
+	//     older code ignores the table and accepts no JWT-SVIDs. 81 was never
+	//     used.
+	// 83: agent type catalog (TAS-83, midsommar-clean-d5wx.17): agent_types
+	//     last_seen_version and request_count (defaulted); an index on
+	//     agent_policy_assignments.pack_id. Additive.
+	// 84: the context ledger (Enterprise, TAS-103 to TAS-106; new tables,
+	//     additive): ledger_calls and ledger_blocks (partitioned by day on
+	//     Postgres), ledger_keys, ledger_fingerprints,
+	//     ledger_fingerprint_categories, ledger_turn_rollups,
+	//     ledger_session_rollups, ledger_daily_rollups, ledger_settings,
+	//     ledger_categories, taxonomies, taxonomy_versions, taxonomy_categories,
+	//     ledger_insights and whatif_results (midsommar-clean-d5wx.35).
+	// 85: identity_budgets (new table): budgets per signed-in user and per
+	//     agent type (midsommar-clean-znqr.28, TAS-121), and
+	//     idx_llm_chat_records_agent_type_time (partial,
+	//     models.ConcurrentIndexes); native_resources.identity (nullable
+	//     text). Additive. Older code ignores them and sends
+	//     edges no identity budgets: edges keep the last ones synced.
 	// 86: audit_records gains actor_type, on_behalf_of and how each was
-	//     established (actor_verification, subject_verification) (nullable,
-	//     additive; TAS-119, midsommar-clean-znqr.18), with
-	//     idx_audit_actor_type_time and
-	//     idx_audit_on_behalf_of_lower_time (models.ConcurrentIndexes), and proxy_logs, llm_chat_records and
-	//     tool_call_records prior_actors (nullable, no default; znqr.310).
-	//     Older code ignores them.
+	//     established (actor_verification, subject_verification) (nullable;
+	//     TAS-119, midsommar-clean-znqr.18), with idx_audit_actor_type_time
+	//     and idx_audit_on_behalf_of_lower_time (models.ConcurrentIndexes);
+	//     proxy_logs, llm_chat_records and tool_call_records gain
+	//     prior_actors (nullable, no default; znqr.310). Additive: older
+	//     code ignores them.
 	SchemaVersion          = 86
 	MinReaderSchemaVersion = 77
 )

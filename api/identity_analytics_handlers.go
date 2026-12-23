@@ -16,16 +16,16 @@ import (
 var agentTypeQueryPattern = regexp.MustCompile(`^[A-Za-z0-9_.:-]{1,255}$`)
 
 // @Summary Get usage by agent, user or agent type
-// @Description Spend and tokens for a period grouped by one identity dimension (identity contract section 9): agent_id (the agent App), user_id (the Studio user the request's subject resolved to, or the owner of a personal key or OAuth token; not the App owner) or agent_type_id. key is null for records without the dimension, including records written before identity fields were stored. Edge traffic is included.
+// @Description Spend and tokens for a period grouped by one identity dimension (identity contract section 9): agent_id (the agent App), user_id (the Studio user the request's subject resolved to, or the owner of a personal key or OAuth token; not the App owner), agent_type_id, or catalog_agent_type (the agent type as the catalog lists it: acme-bot, as a client may declare it, counts as acme_bot). key is null for records without the dimension, including records written before identity fields were stored. Edge traffic is included. Guardrail judge calls are left out: they are the judge LLM's spend.
 // @Tags Analytics
 // @Accept json
 // @Produce json
 // @Param start_date query string true "Start date (YYYY-MM-DD)"
 // @Param end_date query string true "End date (YYYY-MM-DD)"
-// @Param group_by query string true "agent_id, user_id or agent_type_id"
+// @Param group_by query string true "agent_id, user_id, agent_type_id or catalog_agent_type"
 // @Param agent_id query int false "Only this agent App"
 // @Param user_id query int false "Only this resolved user"
-// @Param agent_type_id query string false "Only this agent type"
+// @Param agent_type_id query string false "Only this agent type, with the declared ids the catalog lists as it"
 // @Param agent_type_source query string false "Only agent types from this source: registry, token, declared or detected (registry and token are verified)"
 // @Param app_id query int false "Only this App"
 // @Success 200 {object} analytics.IdentityUsage
@@ -41,7 +41,7 @@ func (a *API) getIdentityUsage(c *gin.Context) {
 	}
 	groupBy := c.Query("group_by")
 	if !analytics.ValidIdentityGroup(groupBy) {
-		analyticsBadRequest(c, "group_by must be agent_id, user_id or agent_type_id")
+		analyticsBadRequest(c, "group_by must be agent_id, user_id, agent_type_id or catalog_agent_type")
 		return
 	}
 	var f analytics.IdentityUsageFilter
@@ -55,21 +55,11 @@ func (a *API) getIdentityUsage(c *gin.Context) {
 	if f.AppID, ok = optionalUintQuery(c, "app_id"); !ok {
 		return
 	}
-	if v, present := c.GetQuery("agent_type_id"); present {
-		if !agentTypeQueryPattern.MatchString(v) {
-			analyticsBadRequest(c, "Invalid agent_type_id")
-			return
-		}
-		f.AgentTypeID = &v
+	if f.AgentTypeID, ok = agentTypeQuery(c); !ok {
+		return
 	}
-	if v, present := c.GetQuery("agent_type_source"); present {
-		switch authidentity.AgentTypeSource(v) {
-		case authidentity.AgentTypeRegistry, authidentity.AgentTypeToken, authidentity.AgentTypeDeclared, authidentity.AgentTypeDetected:
-			f.AgentTypeSource = &v
-		default:
-			analyticsBadRequest(c, "agent_type_source must be registry, token, declared or detected")
-			return
-		}
+	if f.AgentTypeSource, ok = agentTypeSourceQuery(c); !ok {
+		return
 	}
 
 	usage, err := analytics.GetIdentityUsage(a.service.DB, startDate, endDate, groupBy, f)
@@ -83,4 +73,47 @@ func (a *API) getIdentityUsage(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, usage)
+}
+
+// agentTypeQuery reads the agent_type_id parameter, nil when it is not there.
+func agentTypeQuery(c *gin.Context) (id *string, ok bool) {
+	v, present := c.GetQuery("agent_type_id")
+	if !present {
+		return nil, true
+	}
+	if !agentTypeQueryPattern.MatchString(v) {
+		analyticsBadRequest(c, "Invalid agent_type_id")
+		return nil, false
+	}
+	return &v, true
+}
+
+// agentTypeSourceQuery reads the agent_type_source parameter, nil when it is
+// not there.
+func agentTypeSourceQuery(c *gin.Context) (source *string, ok bool) {
+	v, present := c.GetQuery("agent_type_source")
+	if !present {
+		return nil, true
+	}
+	switch authidentity.AgentTypeSource(v) {
+	case authidentity.AgentTypeRegistry, authidentity.AgentTypeToken, authidentity.AgentTypeDeclared, authidentity.AgentTypeDetected:
+		return &v, true
+	}
+	analyticsBadRequest(c, "agent_type_source must be registry, token, declared or detected")
+	return nil, false
+}
+
+// proxyLogFilterQuery reads the agent and session filters of the proxy log
+// lists.
+func proxyLogFilterQuery(c *gin.Context) (f analytics.ProxyLogFilter, ok bool) {
+	if f.AgentType, ok = agentTypeQuery(c); !ok {
+		return f, false
+	}
+	if f.AgentTypeSource, ok = agentTypeSourceQuery(c); !ok {
+		return f, false
+	}
+	if v := c.Query("session_id"); v != "" {
+		f.SessionID = &v
+	}
+	return f, true
 }

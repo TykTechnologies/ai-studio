@@ -384,11 +384,12 @@ func slowResponseGuardrail() *models.Filter {
 	})
 	return &models.Filter{Name: "slow", Kind: models.FilterKindGuardrail, ResponseFilter: true, Config: models.JSONMap{
 		"provider": "test_slow", "detectors": []any{map[string]any{"name": "x"}}, "on_detect": "block",
-		"stream": map[string]any{"evaluate_every_chars": 1},
+		"stream": map[string]any{"evaluate_every_chars": 1}, "timeout_ms": noTimeoutMs,
 	}}
 }
 
-// pacedSSE serves events with a pause before each, flushing each.
+// pacedSSE serves events, flushing each. A duration among them is a pause, a
+// func() is called in its turn (awaitStep).
 func pacedSSE(contentType string, events ...any) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", contentType)
@@ -398,6 +399,8 @@ func pacedSSE(contentType string, events ...any) http.HandlerFunc {
 			switch v := e.(type) {
 			case time.Duration:
 				time.Sleep(v)
+			case func():
+				v()
 			case string:
 				_, _ = w.Write([]byte(v))
 				w.(http.Flusher).Flush()
@@ -426,6 +429,8 @@ func slowAnthropic(delay time.Duration) http.HandlerFunc {
 		"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
 }
 
+// assertNear is for times a test computes itself. One taken from a real call
+// depends on the machine's load: assertBetween.
 func assertNear(t *testing.T, want, got, tolerance time.Duration, what string) {
 	t.Helper()
 	assert.True(t, got >= want-tolerance && got <= want+tolerance, "%s = %v, want %v ± %v", what, got, want, tolerance)
@@ -434,24 +439,38 @@ func assertNear(t *testing.T, want, got, tolerance time.Duration, what string) {
 // A vendor that opens with message_start at once and sends its first text
 // 800 ms later: the first token is the text, not the first read.
 func TestStreamLandmarks_MockVendorFirstTokenNotFirstByte(t *testing.T) {
-	h := newFailoverHarness(t, slowAnthropic(800*time.Millisecond), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+	var h *failoverHarness
+	timing := func() *streamTiming { return h.timingFor("/llm/stream/") }
+	clock := &callClock{}
+	h = newFailoverHarness(t, clock.vendor(pacedSSE("text/event-stream",
+		"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m1\",\"content\":[],\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n\n",
+		func() {
+			awaitStep(t, "the first byte", func() bool { return !timing().landmarks().ProviderFirstByte.IsZero() })
+		},
+		800*time.Millisecond,
+		"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hello\"}}\n\n",
+		// Without filters the caller gets the read as it came, not with a later one.
+		func() {
+			awaitStep(t, "the caller's first token", func() bool { return timing().callerFirstToken.Load() != 0 })
+		},
+		"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")), serveOpenAIText("never"), func(primary, _ *models.LLM) {
 		primary.Vendor = models.ANTHROPIC
 		primary.Failover = models.LLMFailover{}
 	})
-	resp, body := h.post("/llm/stream/primary/v1/messages", anthropicStreamReq)
+	resp, body := clock.call(func() (*http.Response, []byte) {
+		return h.post("/llm/stream/primary/v1/messages", anthropicStreamReq)
+	})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	require.Contains(t, string(body), "Hello")
 
-	got := h.timingFor("/llm/stream/").landmarks()
+	got := timing().landmarks()
 	require.False(t, got.CallerFirstToken.IsZero())
-	assertNear(t, 800*time.Millisecond, got.CallerFirstToken.Sub(got.Start), 50*time.Millisecond, "caller first token")
-	assert.Less(t, got.ProviderFirstByte.Sub(got.Start), 200*time.Millisecond, "the first byte is message_start")
-	assertNear(t, 800*time.Millisecond, got.ProviderFirstToken.Sub(got.UpstreamSentAt), 50*time.Millisecond, "provider first token")
+	assertBetween(t, clock.vendorTook(t, 1), got.CallerFirstToken.Sub(got.Start), clock.whole(), "caller first token")
+	assert.GreaterOrEqual(t, got.ProviderFirstToken.Sub(got.ProviderFirstByte), 800*time.Millisecond, "the first byte is message_start")
+	assertBetween(t, clock.vendorTook(t, 1), got.ProviderFirstToken.Sub(got.UpstreamSentAt), clock.whole(), "provider first token")
 	assert.Equal(t, got.ProviderFirstToken, got.ProviderFirstAnswerToken, "no reasoning")
 	assert.Equal(t, got.CallerFirstToken, got.CallerFirstAnswerToken)
 	assert.Equal(t, got.ProviderFirstToken, got.LastTokenAt, "one text event")
-	// Without filters the caller gets the read as it came.
-	assert.Less(t, got.CallerFirstToken.Sub(got.ProviderFirstToken), 5*time.Millisecond, "caller vs provider without filters")
 	assert.False(t, got.CallerFirstToken.Before(got.ProviderFirstToken))
 }
 
@@ -465,7 +484,10 @@ func TestStreamLandmarks_ResponseFilterHold(t *testing.T) {
 			primary.Failover = models.LLMFailover{}
 			primary.Filters = []*models.Filter{slowResponseGuardrail()}
 		})
-		resp, body := h.post("/llm/stream/primary/v1/messages", anthropicStreamReq)
+		clock := &callClock{}
+		resp, body := clock.call(func() (*http.Response, []byte) {
+			return h.post("/llm/stream/primary/v1/messages", anthropicStreamReq)
+		})
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 		require.Contains(t, string(body), "Hello")
 		got := h.timingFor("/llm/stream/").landmarks()
@@ -473,22 +495,29 @@ func TestStreamLandmarks_ResponseFilterHold(t *testing.T) {
 		require.False(t, got.CallerFirstToken.IsZero())
 		hold := got.CallerFirstToken.Sub(got.ProviderFirstToken)
 		assert.GreaterOrEqual(t, hold, slowFlaggerDelay, "response filter hold")
-		assert.Less(t, hold, 3*slowFlaggerDelay)
+		assert.False(t, got.CallerFirstToken.Add(slowFlaggerDelay).After(clock.done), "the check at the stream's end comes after the first token")
 	})
 	t.Run("tool call hold", func(t *testing.T) {
 		const argsDelay = 300 * time.Millisecond
-		serve := pacedSSE("text/event-stream",
+		var h *failoverHarness
+		clock := &callClock{}
+		serve := clock.vendor(pacedSSE("text/event-stream",
 			"data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"}}]}\n\n",
 			"data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"read\",\"arguments\":\"\"}}]}}]}\n\n",
+			func() {
+				awaitStep(t, "the call's first event", func() bool { return h.timingFor("/llm/stream/").providerFirstToken.Load() != 0 })
+			},
 			argsDelay,
 			"data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"a\\\":1}\"}}]}}]}\n\n",
 			"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
-			"data: [DONE]\n\n")
-		h := newFailoverHarness(t, serve, serveOpenAIText("never"), func(primary, _ *models.LLM) {
+			"data: [DONE]\n\n"))
+		h = newFailoverHarness(t, serve, serveOpenAIText("never"), func(primary, _ *models.LLM) {
 			primary.Failover = models.LLMFailover{}
 			primary.Filters = []*models.Filter{streamCallGuardrail(true)}
 		})
-		resp, body := h.post("/llm/stream/primary/v1/chat/completions", openAIStreamReq)
+		resp, body := clock.call(func() (*http.Response, []byte) {
+			return h.post("/llm/stream/primary/v1/chat/completions", openAIStreamReq)
+		})
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 		require.Contains(t, string(body), `"name":"read"`)
 		got := h.timingFor("/llm/stream/").landmarks()
@@ -496,14 +525,10 @@ func TestStreamLandmarks_ResponseFilterHold(t *testing.T) {
 		require.False(t, got.CallerFirstToken.IsZero())
 		require.False(t, got.LastTokenAt.IsZero())
 		// The hold is counted: the caller gets the call only once the
-		// gateway has read its arguments. The upstream's pause is measured
-		// between its writes; under load the gateway can read the call's
-		// first event late, so the gap it sees between the two reads (and
-		// the hold) may come out a little under argsDelay.
+		// gateway has read its arguments, which the vendor sends argsDelay
+		// after the gateway has read the call's first event.
 		assert.False(t, got.CallerFirstToken.Before(got.LastTokenAt), "the caller's first token waits for the arguments")
-		hold := got.CallerFirstToken.Sub(got.ProviderFirstToken)
-		assert.GreaterOrEqual(t, hold, argsDelay-100*time.Millisecond, "tool call hold")
-		assert.Less(t, hold, 3*argsDelay)
+		assertBetween(t, argsDelay, got.CallerFirstToken.Sub(got.ProviderFirstToken), clock.since(t, 1), "tool call hold")
 	})
 }
 
@@ -512,7 +537,14 @@ func TestStreamLandmarks_ResponseFilterHold(t *testing.T) {
 // the outer hop writes, and the inner hop's landmarks carry both.
 func TestStreamLandmarks_TranslatedPaths(t *testing.T) {
 	const delay = 300 * time.Millisecond
-	check := func(t *testing.T, h *failoverHarness, outerPrefix string) {
+	// The vendor ends its stream only once the caller has the first token, so
+	// the gateway passes it on as it comes.
+	callerHasIt := func(t *testing.T, h **failoverHarness, outerPrefix string) func() {
+		return func() {
+			awaitStep(t, "the caller's first token", func() bool { return (*h).timingFor(outerPrefix).callerFirstToken.Load() != 0 })
+		}
+	}
+	check := func(t *testing.T, h *failoverHarness, clock *callClock, outerPrefix string) {
 		t.Helper()
 		outer, inner := h.timingFor(outerPrefix), h.timingFor("/llm/call/")
 		require.NotNil(t, outer)
@@ -522,56 +554,69 @@ func TestStreamLandmarks_TranslatedPaths(t *testing.T) {
 		require.False(t, got.ProviderFirstToken.IsZero(), "provider first token")
 		require.False(t, got.CallerFirstToken.IsZero(), "caller first token")
 		assert.Equal(t, outer.start, got.Start)
-		assertNear(t, delay, got.ProviderFirstToken.Sub(got.UpstreamSentAt), 100*time.Millisecond, "provider first token")
+		assert.GreaterOrEqual(t, clock.vendorTook(t, 1), delay)
+		assertBetween(t, clock.vendorTook(t, 1), got.ProviderFirstToken.Sub(got.UpstreamSentAt), clock.whole(), "provider first token")
 		assert.False(t, got.CallerFirstToken.Before(got.ProviderFirstToken), "the caller gets it after the provider sent it")
-		assert.Less(t, got.CallerFirstToken.Sub(got.ProviderFirstToken), 100*time.Millisecond)
 		assert.True(t, inner.callerFirstToken.Load() != 0, "the inner hop's own writes to the loopback are marked too")
 	}
 
 	t.Run("/ai/ openai", func(t *testing.T) {
-		serve := pacedSSE("text/event-stream",
+		var h *failoverHarness
+		clock := &callClock{}
+		serve := clock.vendor(pacedSSE("text/event-stream",
 			"data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\n",
 			delay,
 			"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello\"}}]}\n\n",
+			callerHasIt(t, &h, "/ai/"),
 			"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
-			"data: [DONE]\n\n")
-		h := newFailoverHarness(t, serve, serveOpenAIText("never"), func(primary, _ *models.LLM) {
+			"data: [DONE]\n\n"))
+		h = newFailoverHarness(t, serve, serveOpenAIText("never"), func(primary, _ *models.LLM) {
 			primary.Failover = models.LLMFailover{}
 		})
-		resp, body := h.post("/ai/primary/v1/chat/completions", openAIStreamReq)
+		resp, body := clock.call(func() (*http.Response, []byte) {
+			return h.post("/ai/primary/v1/chat/completions", openAIStreamReq)
+		})
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 		require.Contains(t, string(body), "Hello")
-		check(t, h, "/ai/")
+		check(t, h, clock, "/ai/")
 	})
 
-	bedrockReply := func(t *testing.T) http.HandlerFunc {
+	bedrockReply := func(t *testing.T, afterText func()) http.HandlerFunc {
 		return pacedSSE("application/vnd.amazon.eventstream",
 			bedrockFrame(t, "messageStart", map[string]any{"role": "assistant"}),
 			delay,
 			bedrockFrame(t, "contentBlockDelta", map[string]any{"contentBlockIndex": 0, "delta": map[string]any{"text": "Hello"}}),
+			afterText,
 			bedrockFrame(t, "contentBlockStop", map[string]any{"contentBlockIndex": 0}),
 			bedrockFrame(t, "messageStop", map[string]any{"stopReason": "end_turn"}),
 			bedrockFrame(t, "metadata", map[string]any{"usage": map[string]any{"inputTokens": 3, "outputTokens": 1}}))
 	}
-	bedrock := func(t *testing.T) *failoverHarness {
-		return bedrockHarness(t, &bedrockRecorder{handler: bedrockReply(t)})
+	bedrock := func(t *testing.T, outerPrefix string) (*failoverHarness, *callClock) {
+		var h *failoverHarness
+		clock := &callClock{}
+		h = bedrockHarness(t, &bedrockRecorder{handler: clock.vendor(bedrockReply(t, callerHasIt(t, &h, outerPrefix)))})
+		return h, clock
 	}
 
 	t.Run("/ai/ bedrock bridge", func(t *testing.T) {
-		h := bedrock(t)
-		resp, body := h.post("/ai/primary/v1/chat/completions", `{"model":"anthropic.claude-3","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+		h, clock := bedrock(t, "/ai/")
+		resp, body := clock.call(func() (*http.Response, []byte) {
+			return h.post("/ai/primary/v1/chat/completions", `{"model":"anthropic.claude-3","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+		})
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 		require.Contains(t, string(body), "Hello")
-		check(t, h, "/ai/")
+		check(t, h, clock, "/ai/")
 		waitForBedrockAnalytics(t, h)
 	})
 
 	t.Run("/anthropic/ bedrock bridge", func(t *testing.T) {
-		h := bedrock(t)
-		resp, body := h.post("/anthropic/primary/v1/messages", anthropicStreamReq)
+		h, clock := bedrock(t, "/anthropic/")
+		resp, body := clock.call(func() (*http.Response, []byte) {
+			return h.post("/anthropic/primary/v1/messages", anthropicStreamReq)
+		})
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 		require.Contains(t, string(body), "Hello")
-		check(t, h, "/anthropic/")
+		check(t, h, clock, "/anthropic/")
 		waitForBedrockAnalytics(t, h)
 	})
 }
@@ -612,24 +657,27 @@ func BenchmarkStreamLandmarks_OpenAIChat(b *testing.B) {
 // the stream uncompressed.
 func TestStreamLandmarks_CompressingVendor(t *testing.T) {
 	sawGzip := make(chan bool, 1)
+	clock := &callClock{}
 	serve := func(w http.ResponseWriter, r *http.Request) {
 		gz := strings.Contains(r.Header.Get("Accept-Encoding"), "gzip")
 		sawGzip <- gz
 		w.Header().Set("Content-Type", "text/event-stream")
 		if !gz {
-			slowAnthropic(100*time.Millisecond)(w, r)
+			clock.vendor(slowAnthropic(100*time.Millisecond))(w, r)
 			return
 		}
 		w.Header().Set("Content-Encoding", "gzip")
 		zw := gzip.NewWriter(w)
-		slowAnthropic(100*time.Millisecond)(gzipFlushWriter{w, zw}, r)
+		clock.vendor(slowAnthropic(100*time.Millisecond))(gzipFlushWriter{w, zw}, r)
 		_ = zw.Close()
 	}
 	h := newFailoverHarness(t, serve, serveOpenAIText("never"), func(primary, _ *models.LLM) {
 		primary.Vendor = models.ANTHROPIC
 		primary.Failover = models.LLMFailover{}
 	})
-	resp, body := h.post("/llm/stream/primary/v1/messages", anthropicStreamReq, "Accept-Encoding", "gzip, deflate, br")
+	resp, body := clock.call(func() (*http.Response, []byte) {
+		return h.post("/llm/stream/primary/v1/messages", anthropicStreamReq, "Accept-Encoding", "gzip, deflate, br")
+	})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	assert.True(t, <-sawGzip, "the vendor was asked for gzip (by the transport)")
 	assert.Empty(t, resp.Header.Get("Content-Encoding"))
@@ -638,7 +686,7 @@ func TestStreamLandmarks_CompressingVendor(t *testing.T) {
 	got := h.timingFor("/llm/stream/").landmarks()
 	require.False(t, got.ProviderFirstToken.IsZero(), "provider first token measured")
 	require.False(t, got.CallerFirstToken.IsZero(), "caller first token measured")
-	assertNear(t, 100*time.Millisecond, got.ProviderFirstToken.Sub(got.UpstreamSentAt), 50*time.Millisecond, "provider first token")
+	assertBetween(t, clock.vendorTook(t, 2), got.ProviderFirstToken.Sub(got.UpstreamSentAt), clock.whole(), "provider first token")
 }
 
 // gzipFlushWriter compresses a handler's writes and flushes each through.

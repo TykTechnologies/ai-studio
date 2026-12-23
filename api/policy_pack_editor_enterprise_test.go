@@ -49,12 +49,17 @@ func TestPolicyPacks_SystemRolesOnlyRead(t *testing.T) {
 	before := state()
 
 	// Named by a custom role, publish works without full administration.
-	publisherRole := &models.Role{Name: "Publisher", Slug: "publisher", Permissions: []string{string(authz.Publish("policy-packs"))}}
-	require.NoError(t, db.Create(publisherRole).Error)
-	publisher := models.NewUser()
-	publisher.Email, publisher.Name, publisher.Password, publisher.EmailVerified = "publisher@tyk.io", "Publisher", "hash", true
-	require.NoError(t, publisher.Create(db))
-	require.NoError(t, db.Create(&models.RoleBinding{SubjectType: models.RoleBindingSubjectUser, SubjectID: publisher.ID, RoleID: publisherRole.ID, ScopeType: rbac.ScopeTypeGlobal}).Error)
+	custom := func(name string, permissions ...string) *models.User {
+		t.Helper()
+		role := &models.Role{Name: name, Slug: name, Permissions: permissions}
+		require.NoError(t, db.Create(role).Error)
+		u := models.NewUser()
+		u.Email, u.Name, u.Password, u.EmailVerified = name+"@tyk.io", name, "hash", true
+		require.NoError(t, u.Create(db))
+		require.NoError(t, db.Create(&models.RoleBinding{SubjectType: models.RoleBindingSubjectUser, SubjectID: u.ID, RoleID: role.ID, ScopeType: rbac.ScopeTypeGlobal}).Error)
+		return u
+	}
+	publisher := custom("publisher", string(authz.Publish("policy-packs")))
 
 	signIn := "/sign-in-clients/claude-code/policies"
 	for _, r := range []struct {
@@ -84,6 +89,25 @@ func TestPolicyPacks_SystemRolesOnlyRead(t *testing.T) {
 		}
 	}
 	assert.Equal(t, http.StatusOK, f.do("POST", "/api/v1/policy-packs/validate", policy, f.editor).Code, "stores nothing")
+
+	// The settings for a project take read access to that project too.
+	project := &models.Project{Name: "Payments", BudgetCode: "PAY-1"}
+	require.NoError(t, db.Create(project).Error)
+	preview := func(u *models.User, projectID any) (int, string) {
+		w := f.do("POST", "/api/v1/policy-packs/eng/preview", map[string]any{"project_id": projectID}, u)
+		return w.Code, w.Body.String()
+	}
+	reader := custom("reader", string(authz.Read("policy-packs")))
+	code, _ := preview(reader, nil)
+	assert.Equal(t, http.StatusOK, code)
+	code, hidden := preview(reader, project.ID)
+	assert.Equal(t, http.StatusNotFound, code)
+	_, missing := preview(reader, project.ID+100)
+	assert.Equal(t, missing, hidden)
+	for _, u := range []*models.User{f.owner, f.editor, f.viewer, custom("both", string(authz.Read("policy-packs")), string(authz.Read("projects")))} {
+		code, _ := preview(u, project.ID)
+		assert.Equal(t, http.StatusOK, code, u.Name)
+	}
 	assert.Equal(t, http.StatusForbidden, f.do("GET", "/api/v1/sign-in-clients", nil, f.editor).Code)
 
 	assert.Equal(t, http.StatusCreated, f.do("POST", "/api/v1/policy-packs/eng/versions", policy, publisher).Code)

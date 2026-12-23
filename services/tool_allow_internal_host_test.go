@@ -13,17 +13,13 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/netguard/netguardtest"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // w4e (51q): a tool whose API is on an internal address is refused unless
 // an administrator switched "Allow internal host" on for that tool.
 func TestCallToolOperation_InternalHostNeedsTheSwitch(t *testing.T) {
 	netguardtest.BlockInternal(t)
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
-	require.NoError(t, studiodb.Migrate(db))
+	db := studiodb.Open(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"ok":true}`))

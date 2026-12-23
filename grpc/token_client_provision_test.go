@@ -54,6 +54,8 @@ func TestProvisionTokenClient_BoundClients(t *testing.T) {
 	tokenClientApp(t, db, "pending", "", models.TokenBindingPending)
 	tokenClientApp(t, db, "elsewhere", "eu", models.TokenBindingApproved)
 	tokenClientApp(t, db, "rejected", "", models.TokenBindingRejected)
+	off := tokenClientApp(t, db, "switched off", "", models.TokenBindingApproved)
+	require.NoError(t, off.DeactivateCredential(db))
 	ctx := edgeCtx("default")
 
 	resp, err := server.ProvisionTokenClient(ctx, provisionRequest("live"))
@@ -69,7 +71,7 @@ func TestProvisionTokenClient_BoundClients(t *testing.T) {
 	assert.Zero(t, resp.AppId, "the App's ID stays on the hub")
 	assert.Nil(t, resp.App)
 
-	for _, client := range []string{"elsewhere", "rejected", "unbound", ""} {
+	for _, client := range []string{"elsewhere", "rejected", "switched off", "unbound", ""} {
 		resp, err = server.ProvisionTokenClient(ctx, provisionRequest(client, "support"))
 		require.NoError(t, err)
 		assert.Equal(t, pb.ProvisionTokenClientResponse_REFUSED, resp.Status, client)
@@ -77,7 +79,7 @@ func TestProvisionTokenClient_BoundClients(t *testing.T) {
 	}
 	var n int64
 	require.NoError(t, db.Model(&models.App{}).Count(&n).Error)
-	assert.EqualValues(t, 4, n, "nothing is provisioned without a provisioner")
+	assert.EqualValues(t, 5, n, "nothing is provisioned without a provisioner")
 }
 
 // A rejected binding is refused by the binding lookup itself, not taken

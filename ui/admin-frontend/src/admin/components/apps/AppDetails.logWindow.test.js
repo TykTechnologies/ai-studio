@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { ThemeProvider } from "@mui/material/styles";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
@@ -86,5 +86,38 @@ describe("AppDetails: spend anomaly log window", () => {
     await waitFor(() => expect(proxyLogCalls().length).toBeGreaterThan(0));
     expect(proxyLogCalls()[0][1].params.end_date).toBe(new Date().toISOString().split("T")[0]);
     expect(screen.queryByText(/Spend anomaly window/)).not.toBeInTheDocument();
+  });
+
+  it("finds one request in the days of the window, which is no anomaly's", async () => {
+    renderAt("/admin/apps/7?log_search=req-1&logs_from=2026-03-10T13:00:00Z&logs_to=2026-03-10T15:00:00Z");
+    await screen.findByText("Proxy Logs");
+    await waitFor(() => expect(proxyLogCalls().length).toBeGreaterThan(0));
+    expect(proxyLogCalls()[0][1].params).toEqual(
+      expect.objectContaining({ start_date: "2026-03-10", end_date: "2026-03-10", search: "req-1" }),
+    );
+    expect(screen.queryByText(/Spend anomaly window/)).not.toBeInTheDocument();
+  });
+
+  it("sends the agent and session filters with the proxy log request", async () => {
+    renderAt("/admin/apps/7");
+    await screen.findByText("Proxy Logs");
+    fireEvent.change(screen.getByLabelText("Agent type"), { target: { value: "claude_code" } });
+    fireEvent.change(screen.getByLabelText("Session ID"), { target: { value: "s1" } });
+    await waitFor(() =>
+      expect(proxyLogCalls().pop()[1].params).toEqual(
+        expect.objectContaining({ agent_type_id: "claude_code", session_id: "s1", page: 1 }),
+      ),
+    );
+  });
+
+  it("says that the export does not have the agent filters, only when there are any", async () => {
+    const notice = /agent and session filters of the list don't apply/;
+    renderAt("/admin/apps/7");
+    await screen.findByText("Proxy Logs");
+    fireEvent.click(screen.getByRole("button", { name: /Export/ }));
+    expect(await screen.findByText("Export Proxy Logs")).toBeInTheDocument();
+    expect(screen.queryByText(notice)).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Session ID"), { target: { value: "s1" } });
+    expect(await screen.findByText(notice)).toBeInTheDocument();
   });
 });

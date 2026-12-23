@@ -119,6 +119,8 @@ type eventFramer struct {
 	elemStart   int
 	opened      bool
 	anyReleased bool
+	// closed: flush found the array's closing bracket.
+	closed bool
 	// jsonBody: the Content-Type is JSON, so a body whose first byte has
 	// not arrived is a JSON array (Google without alt=sse).
 	jsonBody bool
@@ -319,7 +321,8 @@ func (f *eventFramer) flush() *streamEvent {
 	case wireJSONArray:
 		// Only the array's closing bracket may be left over.
 		rest := bytes.TrimSpace(f.buf)
-		ev.undecoded = len(rest) > 0 && string(rest) != "]"
+		f.closed = string(rest) == "]"
+		ev.undecoded = len(rest) > 0 && !f.closed
 	}
 	f.buf = nil
 	return ev
@@ -736,7 +739,21 @@ type streamText struct {
 	// newline goes before the answer that follows it, and the other way
 	// round (midsommar-clean-tz79).
 	inReasoning bool
+	// passed and sent: how much of the text is in events the filters and the
+	// tool call hold have let go, and how much the client was sent.
+	passed, sent int
 }
+
+// pass notes that the events read so far are let go, but for those hold, if
+// any, holds.
+func (s *streamText) pass(hold *toolCallHold) {
+	if hold == nil || !hold.holding {
+		s.passed = s.Len()
+	}
+}
+
+// sentText is the text the client was sent.
+func (s *streamText) sentText() string { return s.String()[:s.sent] }
 
 // release returns the bytes to send for events the filters have passed:
 // none while the stream has shown no text, tool call or image (they are
@@ -759,6 +776,13 @@ func (s *streamText) takeHeld() []byte {
 	b := s.held
 	s.held = nil
 	return b
+}
+
+// unsentEvents reports, once f is flushed and before hold is taken, that a part
+// of the stream stays with the gateway: held events, or the tail f left. A JSON
+// array's closing bracket has nothing for a filter to read, and can still go.
+func unsentEvents(f *eventFramer, hold *toolCallHold, text *streamText, tail []byte) bool {
+	return hold != nil && hold.holding || len(text.held) > 0 || len(tail) > 0 && !f.closed
 }
 
 func newStreamText(d streamDialect) *streamText { return &streamText{dialect: d} }

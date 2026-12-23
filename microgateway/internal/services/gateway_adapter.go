@@ -286,15 +286,9 @@ func (a *GatewayServiceAdapter) tryRegularTokenValidation(ctx context.Context, s
 		if err == nil && tokenResult.PersonalUserID != 0 {
 			// A personal project key: the gateway resolves it to one of the
 			// user's project Apps (EdgeProjects), never by credential id.
-			uid := tokenResult.PersonalUserID
-			return &models.Credential{
-				ID:     tokenResult.TokenID,
-				KeyID:  tokenResult.TokenName,
-				Secret: secret,
-				Active: true,
-				Kind:   models.CredentialKindPersonal,
-				UserID: &uid,
-			}, nil
+			cred := tokenResult.PersonalCredential()
+			cred.Secret = secret
+			return cred, nil
 		}
 		if err == nil {
 			// On-demand token validation succeeded
@@ -397,12 +391,16 @@ func (a *GatewayServiceAdapter) GetValidAccessTokenByToken(token string) (*model
 	h := sha256.Sum256([]byte(token))
 	tokenHash := fmt.Sprintf("%x", h[:])
 
-	// Direct indexed lookup by hash + expiry check (O(1) instead of scanning all tokens)
+	// Direct indexed lookup by hash (O(1) instead of scanning all tokens)
 	var dbToken database.AccessTokenEdge
 	found := false
 	if err != nil || present {
-		found = a.db.Where("token_hash = ? AND expires_at > ?", tokenHash, time.Now()).
-			First(&dbToken).Error == nil
+		found = a.db.Where("token_hash = ?", tokenHash).First(&dbToken).Error == nil
+	}
+	// An access token's expiry never moves, so the control plane has nothing
+	// to add: with it down, asking would turn this refusal into a 503.
+	if found && !dbToken.ExpiresAt.After(time.Now()) {
+		return nil, errAccessTokenInvalid
 	}
 	// Asked after the row is read, so that a revocation is never missed.
 	if revokedTokens.has(tokenHash) {

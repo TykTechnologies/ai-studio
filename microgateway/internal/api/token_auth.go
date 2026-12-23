@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"net/http"
 	"strings"
@@ -16,6 +17,7 @@ import (
 // (services.TokenAuthenticator).
 type tokenAuthenticator interface {
 	Endpoint(objectType string, id uint) (services.EndpointTokenAuthSetting, bool, error)
+	AuthenticateCertificate(ctx context.Context, chain []*x509.Certificate, setting services.EndpointTokenAuthSetting) (*services.TokenAuthentication, error)
 	AuthenticateRequest(ctx context.Context, credential string, setting services.EndpointTokenAuthSetting, project string) (*services.TokenAuthentication, error)
 }
 
@@ -24,6 +26,18 @@ type tokenAuthenticator interface {
 // validated and its client looked up in the binding table. The body is
 // never read. An endpoint that also accepts app keys lets a credential that
 // is not a JWT through to them; a JWT always goes through token auth.
+//
+// A client certificate that claims a SPIFFE ID (services.ClientCertificate,
+// TAS-84 znqr.65) authenticates a request without a token, by the rules of a
+// JWT-SVID. Beside another credential:
+//   - an app key decides alone where the endpoint accepts app keys;
+//     elsewhere it counts for nothing, as without a certificate (SDKs send
+//     one always);
+//   - a token decides, but only with a certificate that authenticates. A
+//     failing one refuses the request: it may be a suspended agent's, and the
+//     token alone could give more than the agent may use;
+//   - an endpoint that names its issuers accepts no SVID, so there a
+//     certificate beside a token is not looked at.
 func newTokenAuthHook(a tokenAuthenticator) func(*http.Request, proxy.AuthTarget, string) proxy.TokenAuthResult {
 	return func(r *http.Request, target proxy.AuthTarget, authorization string) proxy.TokenAuthResult {
 		setting, on, err := a.Endpoint(target.Kind, target.ID)
@@ -33,10 +47,18 @@ func newTokenAuthHook(a tokenAuthenticator) func(*http.Request, proxy.AuthTarget
 		if !on {
 			return proxy.TokenAuthResult{Outcome: proxy.TokenAuthOff}
 		}
-		if setting.AllowAppKeys && !tokenauth.LooksLikeJWT(authorization) {
+		token := tokenauth.LooksLikeJWT(authorization)
+		chain := services.ClientCertificate(r.Context())
+		if setting.AllowAppKeys && !token && (chain == nil || proxy.PresentsKey(r)) {
 			return proxy.TokenAuthResult{Outcome: proxy.TokenAuthAppKeys}
 		}
-		auth, err := a.AuthenticateRequest(r.Context(), authorization, setting, strings.TrimSpace(r.Header.Get(projects.HeaderProject)))
+		var auth *services.TokenAuthentication
+		if chain != nil && (!token || len(setting.IssuerIDs) == 0) {
+			auth, err = a.AuthenticateCertificate(r.Context(), chain, setting)
+		}
+		if err == nil && (token || chain == nil) {
+			auth, err = a.AuthenticateRequest(r.Context(), authorization, setting, strings.TrimSpace(r.Header.Get(projects.HeaderProject)))
+		}
 		if errors.Is(err, services.ErrTokenAuthUnavailable) {
 			return proxy.TokenAuthResult{Outcome: proxy.TokenAuthUnavailable, Err: err}
 		}
@@ -46,11 +68,12 @@ func newTokenAuthHook(a tokenAuthenticator) func(*http.Request, proxy.AuthTarget
 			if errors.As(err, &refusal) {
 				res.IssuerSlug = refusal.IssuerSlug
 			}
-			// A refusal of a bound client's token names the client and
-			// its App, for the log.
+			// An identity refusal names the token's client, its App and
+			// who it verified as, for the log and the agent trace.
 			var bound *services.BoundRefusal
 			if errors.As(err, &bound) {
 				res.ClientID, res.AppID, res.IssuerSlug = bound.ClientID, bound.AppID, bound.IssuerSlug
+				res.Identity = bound.Identity
 			}
 			return res
 		}

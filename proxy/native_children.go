@@ -58,7 +58,7 @@ func (p *Proxy) recordNativeChildren(ctx context.Context, store services.NativeR
 		parentID := parent.ID
 		row := &models.NativeResource{
 			Vendor: parent.Vendor, LLMID: parent.LLMID, AppID: parent.AppID, UserID: parent.UserID,
-			OnBehalfOf: parent.OnBehalfOf, ActingAgent: parent.ActingAgent,
+			OnBehalfOf: parent.OnBehalfOf, ActingAgent: parent.ActingAgent, Identity: parent.Identity,
 			ResourceType: rt.Name, VendorResourceID: vendorID, ParentID: &parentID,
 			Snapshot:        p.nativeChildSnapshot(ctx, llm, nv, codec, parent.AppID, rt, vendorID),
 			AccountingState: models.NativeAccountingNone,

@@ -75,3 +75,19 @@ func ReasoningTokens(r ITokenResponse) *int {
 	v := min(max(*n, 0), max(r.GetResponseTokens(), 0))
 	return &v
 }
+
+// IPartialUsageResponse is a token response that knows which of its counts
+// the vendor's answer did not hold in a readable form.
+type IPartialUsageResponse interface {
+	ITokenResponse
+	MissingUsage() (prompt, completion bool)
+}
+
+// MissingUsage returns which counts of a response could not be read; none for
+// a response that does not say.
+func MissingUsage(r ITokenResponse) (prompt, completion bool) {
+	if pr, ok := r.(IPartialUsageResponse); ok {
+		return pr.MissingUsage()
+	}
+	return false, false
+}

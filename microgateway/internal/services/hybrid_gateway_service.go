@@ -351,7 +351,7 @@ func (h *HybridGatewayService) validateWithControl(ctx context.Context, token, k
 			// The key of a suspended or revoked agent App (TAS-84 znqr.135):
 			// the hub says so only once the secret matched the key.
 			if resp.ErrorMessage == authidentity.ErrAgentSuspended {
-				return nil, fmt.Errorf("invalid token: %w", agentSuspended(0))
+				return nil, fmt.Errorf("invalid token: %w", agentSuspended(uint(resp.AppId)))
 			}
 			// A personal key: the hub resolves those only through the
 			// credential sync (DESIGN section 9). Refused as such (403
@@ -801,6 +801,9 @@ func storePulledApp(db *gorm.DB, pbApp *pb.AppConfig) error {
 
 			ManagedByProject: pbApp.ManagedByProject,
 
+			ExpectedAgentTypes:      database.JSONList(pbApp.ExpectedAgentTypes),
+			AgentTypeMismatchAction: pbApp.AgentTypeMismatchAction,
+
 			Agent: pbApp.Agent != nil,
 		}
 
@@ -836,8 +839,12 @@ func storePulledApp(db *gorm.DB, pbApp *pb.AppConfig) error {
 			"project_archived":  app.ProjectArchived,
 
 			"managed_by_project": app.ManagedByProject,
-			"updated_at":        time.Now(),
-			"deleted_at":        nil,
+
+			"expected_agent_types":       app.ExpectedAgentTypes,
+			"agent_type_mismatch_action": app.AgentTypeMismatchAction,
+
+			"updated_at": time.Now(),
+			"deleted_at": nil,
 		}
 		if app.Agent {
 			// Only ever set here: an older control plane does not say

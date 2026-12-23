@@ -840,7 +840,7 @@ func New(opts Options) (_ *Studio, err error) {
 		s.tracingShutdown = shutdown
 	}
 
-	analytics.StartRecording(backgroundCtx, s.db)
+	analytics.StartRecording(backgroundCtx, s.db, analytics.WithAgentTypeCatalog())
 	if len(opts.AnalyticsSinks) > 0 {
 		s.analyticsPrimary = analytics.GetHandler()
 		s.analyticsTee = analytics.NewTee(s.analyticsPrimary, opts.AnalyticsSinks...)
@@ -1067,7 +1067,9 @@ func (s *Studio) HTTPHandler() http.Handler {
 // OAuthMetadataHandler serves Studio's OAuth authorization server metadata
 // for MCP clients. With a base path, RFC 8414 discovery happens outside it,
 // at /.well-known/oauth-authorization-server followed by the base path, so
-// the host mounts this handler there.
+// the host mounts this handler there. It also serves the metadata of the
+// coding agents' sign-in clients, below that path (.../x/codex): mount it
+// there too, with a trailing slash.
 func (s *Studio) OAuthMetadataHandler() http.Handler {
 	return s.api.OAuthMetadataHandler()
 }

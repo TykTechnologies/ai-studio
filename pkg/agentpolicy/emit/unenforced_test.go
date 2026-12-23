@@ -1,0 +1,116 @@
+package emit_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/claudecode"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/codex"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/opencode"
+)
+
+// What becomes of a locked entry.
+const (
+	enforced = "enforced"
+	refused  = "refused" // the agent has rules of that kind, and none for this entry
+	warned   = "warned"  // the agent has no rules of that kind, or weaker ones
+)
+
+// Common entries of a policy, locked, in each agent.
+func TestLockedEntries(t *testing.T) {
+	type outcome struct{ claude, codex, openCode string }
+	all := outcome{enforced, enforced, enforced}
+	notCodex := outcome{enforced, warned, enforced}
+	codexRefuses := outcome{enforced, refused, enforced}
+	for _, tc := range []struct {
+		field   emit.Field
+		want    outcome
+		entries []string // each on its own
+	}{
+		{"permissions.deny", all, []string{
+			"shell:rm -rf *", "shell:rm -rf /", "shell:sudo *", "shell:git push --force *", "shell:curl *", "shell:chmod 777 *",
+			"read:**/.env", "read:**/.env.*", "read:.env", "read:**/secrets/**", "read:**/*.pem", "read:~/.ssh/**", "read:~/.aws/**", "read:/etc/shadow",
+		}},
+		{"permissions.ask", all, []string{
+			"shell:git push *", "shell:npm publish *", "shell:docker *", "shell:kubectl delete *", "shell:terraform apply *",
+		}},
+		{"permissions.deny", codexRefuses, []string{"shell:rm -rf ~", "shell:git push * --force*", "shell:*", "read:/**/id_rsa"}},
+		{"permissions.ask", codexRefuses, []string{"shell:*"}},
+		{"permissions.deny", outcome{enforced, refused, refused}, []string{"shell:curl * | sh"}},
+		{"permissions.deny", notCodex, []string{
+			"write:**/.env", "write:/etc/**", "write:.github/workflows/**", "write:~/.ssh/**", "mcp:github/delete_*", "mcp:*/delete_*",
+		}},
+		{"permissions.ask", notCodex, []string{"read:**/.env", "write:**", "write:.github/workflows/**", "write:package.json", "mcp:github/create_*"}},
+		{"permissions.ask", outcome{enforced, warned, refused}, []string{"read:~/**", "mcp:*/*"}},
+		{"mcp.deny", outcome{warned, warned, warned}, []string{`"deny":[{"name":"evil"}]`}},
+		// Every other server is blocked.
+		{"mcp.deny", all, []string{
+			`"allow":[],"deny":[{"url":"https://evil.example.com/*"}]`,
+			`"allow":[{"name":"wiki"}],"deny":[{"name":"evil"}]`,
+		}},
+		{"mcp.deny", outcome{refused, all.codex, all.openCode}, []string{`"allow":[{"url":"https://a.example.com/*"}],"deny":[{"url":"https://evil.example.com/${HOME}"}]`}},
+		{"mcp.deny", outcome{enforced, warned, warned}, []string{
+			`"deny":[{"url":"https://evil.example.com/*"}]`, `"allow":[{"name":"wiki"}],"deny":[{"url":"https://evil.example.com/*"}]`, `"deny":[{"command":["npx","evil"]}]`,
+		}},
+		{"models.allow", outcome{enforced, warned, warned}, []string{`"allow":["claude-opus-5-6"]`}},
+		{"models.deny", outcome{enforced, warned, warned}, []string{`"deny":["claude-opus-5-6"]`}},
+		{"models.allow", outcome{refused, warned, warned}, []string{`"allow":["best"]`}},
+		{"models.deny", outcome{refused, warned, warned}, []string{`"deny":["best"]`}},
+	} {
+		for _, entry := range tc.entries {
+			section, list, _ := strings.Cut(string(tc.field), ".")
+			body := entry
+			if section == "permissions" {
+				rule, err := json.Marshal(entry)
+				require.NoError(t, err)
+				body = fmt.Sprintf(`"%s":[%s]`, list, rule)
+			}
+			policy := func(enforcement string) string {
+				return fmt.Sprintf(`{"schema_version":1,"%s":{"enforcement":"%s",%s}}`, section, enforcement, body)
+			}
+			for e, want := range map[emit.Emitter]string{
+				claudecode.Emitter{}: tc.want.claude, codex.Emitter{}: tc.want.codex, opencode.Emitter{}: tc.want.openCode,
+			} {
+				for _, d := range []emit.Delivery{emit.Machine, emit.Served} {
+					t.Run(fmt.Sprintf("%s/%s/%s/%s", e.Name(), d, tc.field, entry), func(t *testing.T) {
+						slug := models.AgentTypeSlug(e.AgentType())
+						compile := func(enforcement string) (*emit.Result, error) {
+							in := input(t, policy(enforcement), e.Versions())
+							in.AgentType, in.Delivery, in.AgentSlug = e.AgentType(), d, slug
+							in.StudioURL, in.SignInURL = "https://studio.example.com", "https://studio.example.com"+emit.SignInPath+"/"+slug
+							return registry(t, e).Compile(in)
+						}
+						_, err := compile("default")
+						assert.NoError(t, err, "only a locked section is refused")
+						res, err := compile("lock")
+						if want == refused {
+							assert.ErrorContains(t, err, "the policy locks entries that "+e.AgentType()+" cannot enforce. "+string(tc.field)+": ")
+							if section == "permissions" {
+								assert.ErrorContains(t, err, entry)
+							}
+							assert.ErrorContains(t, err, "assign a separate pack to this agent type")
+							return
+						}
+						require.NoError(t, err)
+						open := slices.ContainsFunc(res.Warnings, func(w emit.Warning) bool {
+							if w.Field != tc.field || w.Code != emit.WarnNotEnforced {
+								return false
+							}
+							assert.Regexp(t, "can still (do|add)", w.Message)
+							return true
+						})
+						assert.Equal(t, want == warned, open, "%+v", res.Warnings)
+					})
+				}
+			}
+		}
+	}
+}

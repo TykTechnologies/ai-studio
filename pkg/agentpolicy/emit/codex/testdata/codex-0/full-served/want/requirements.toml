@@ -1,0 +1,29 @@
+allowed_model_providers = ['tyk']
+model_provider = 'tyk'
+
+[config_server]
+base_url = 'https://studio.example.com/x/codex'
+
+[config_server.oauth]
+authorization_url = 'https://studio.example.com/x/codex/oauth/authorize'
+client_id = 'codex'
+device_authorization_url = 'https://studio.example.com/x/codex/oauth/device_authorization'
+scopes = ['llm']
+token_url = 'https://studio.example.com/x/codex/oauth/token'
+
+[model_providers]
+[model_providers.tyk]
+base_url = 'https://gw.example.com/llm/v1'
+name = 'Tyk AI Studio'
+wire_api = 'responses'
+
+[model_providers.tyk.gateway_oauth]
+authorization_url = 'https://studio.example.com/x/codex/oauth/authorize'
+client_id = 'codex'
+device_authorization_url = 'https://studio.example.com/x/codex/oauth/device_authorization'
+scopes = ['llm']
+token_url = 'https://studio.example.com/x/codex/oauth/token'
+
+[model_providers.tyk.http_headers]
+X-Tyk-Agent-Type = 'codex'
+X-Tyk-Project = 'ACME'

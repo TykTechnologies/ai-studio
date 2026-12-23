@@ -91,12 +91,7 @@ func TestNativeResults_AccountedOnceAtBatchPrice(t *testing.T) {
 		assert.Equal(t, strings.Join(lines, "\n")+"\n", string(body), "lines pass through unchanged")
 	}
 
-	var recs []models.LLMChatRecord
-	require.Eventually(t, func() bool {
-		recs = h.chatRecords(h.appA)
-		return len(recs) == 2
-	}, 5*time.Second, 50*time.Millisecond)
-	recs = h.chatRecords(h.appA)
+	recs := h.chatRecords(h.appA)
 	require.Len(t, recs, 2, "exactly one record per model across two downloads")
 
 	byModel := map[string]models.LLMChatRecord{}
@@ -138,11 +133,9 @@ func TestNativeResults_CostIsHalfOfSyncForSameUsage(t *testing.T) {
 	resp, body = h.do(h.keyA, http.MethodGet, resultsPath(h.wrap(h.llm, h.appA, "msgbatch_R2")), "")
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 
-	var syncRecs, batchRecs []models.LLMChatRecord
-	require.Eventually(t, func() bool {
-		syncRecs, batchRecs = h.chatRecords(h.appB), h.chatRecords(h.appA)
-		return len(syncRecs) == 1 && len(batchRecs) == 1
-	}, 5*time.Second, 50*time.Millisecond)
+	syncRecs, batchRecs := h.chatRecords(h.appB), h.chatRecords(h.appA)
+	require.Len(t, syncRecs, 1)
+	require.Len(t, batchRecs, 1)
 	require.Greater(t, syncRecs[0].Cost, 0.0)
 	assert.InDelta(t, syncRecs[0].Cost/2, batchRecs[0].Cost, 1e-9)
 }
@@ -264,10 +257,9 @@ func TestNativeResults_LargeFileMemoryBounded(t *testing.T) {
 	}
 	assert.Equal(t, n, lines)
 
-	require.Eventually(t, func() bool {
-		recs := h.chatRecords(h.appA)
-		return len(recs) == 1 && recs[0].PromptTokens == n
-	}, 5*time.Second, 50*time.Millisecond)
+	recs := h.chatRecords(h.appA)
+	require.Len(t, recs, 1)
+	assert.Equal(t, n, recs[0].PromptTokens)
 }
 
 // A gzip-encoded upstream (the transport asks for it) is decoded and parsed.
@@ -284,10 +276,9 @@ func TestNativeResults_GzipUpstream(t *testing.T) {
 	assert.Contains(t, string(body), `"custom_id":"b"`)
 	calls := h.vendor.recorded()
 	assert.Contains(t, calls[len(calls)-1].Headers.Get("Accept-Encoding"), "gzip", "the vendor was asked for gzip")
-	require.Eventually(t, func() bool {
-		recs := h.chatRecords(h.appA)
-		return len(recs) == 1 && recs[0].PromptTokens == 20
-	}, 5*time.Second, 50*time.Millisecond)
+	recs := h.chatRecords(h.appA)
+	require.Len(t, recs, 1)
+	assert.Equal(t, 20, recs[0].PromptTokens)
 }
 
 // A client that goes away before the end records nothing and leaves the row
@@ -329,7 +320,7 @@ func TestNativeResults_InterruptedDownloadRecordsNothing(t *testing.T) {
 	h.vendor.mu.Unlock()
 	resp2, body := h.do(h.keyA, http.MethodGet, resultsPath(h.wrap(h.llm, h.appA, "msgbatch_INT")), "")
 	require.Equal(t, http.StatusOK, resp2.StatusCode, string(body))
-	require.Eventually(t, func() bool { return len(h.chatRecords(h.appA)) == 1 }, 5*time.Second, 50*time.Millisecond)
+	require.Len(t, h.chatRecords(h.appA), 1)
 }
 
 // A node without the ledger row (another edge, another replica's ledger)

@@ -112,3 +112,11 @@ func countLists(t reflect.Type) (n int) {
 	}
 	return n
 }
+
+// Someone has to decide about every field, and no other name is in the list.
+func TestRestrictions(t *testing.T) {
+	for _, f := range fields {
+		assert.Contains(t, restrictions, f)
+	}
+	assert.Len(t, restrictions, len(fields))
+}

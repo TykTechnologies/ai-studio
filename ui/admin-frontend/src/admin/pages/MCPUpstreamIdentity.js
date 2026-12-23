@@ -50,6 +50,10 @@ const list = (s) =>
 // authentication (the caller's token is the subject token) on a remote proxy.
 export const tokenExchangeOffered = (f) => f.kind === "remote" && f.consumer_auth === "oauth21";
 
+// delegationOffered: an actor token needs Tyk 5.17 and the token exchange
+// grant; Tyk supports none with jwt-bearer.
+const delegationOffered = (u, connection) => u.grant_type !== "jwt-bearer" && tykSupports(connection, "token_exchange_actor");
+
 /**
  * buildUpstreamIdentity returns the register request's upstream_identity and
  * tool_overrides for the wizard state, or {} when neither is set.
@@ -71,7 +75,7 @@ export const buildUpstreamIdentity = (f, connection) => {
     };
     if (u.client_auth_method === "private_key_jwt") te.cert_id = u.cert_id.trim();
     else te.client_secret = u.client_secret;
-    if (u.delegation && tykSupports(connection, "token_exchange_actor")) {
+    if (u.delegation && delegationOffered(u, connection)) {
       const a = { source: u.actor_source, actor_token_type: u.actor_token_type, require_may_act: u.require_may_act };
       if (u.actor_source === "client_credentials") {
         Object.assign(a, { token_endpoint: u.actor_token_endpoint.trim(), client_id: u.actor_client_id.trim(), client_secret: u.actor_client_secret, scopes: list(u.actor_scopes) });
@@ -112,7 +116,7 @@ export const upstreamIdentityProblem = (f, connection) => {
   if (u.client_auth_method === "private_key_jwt") {
     if (!u.cert_id.trim()) return "Enter the id of the certificate in Tyk that signs the client assertion.";
   } else if (!u.client_secret) return "Enter the client secret (or a reference such as vault://path) for the token exchange.";
-  if (u.delegation && tykSupports(connection, "token_exchange_actor")) {
+  if (u.delegation && delegationOffered(u, connection)) {
     if (u.actor_source === "client_credentials" && (!u.actor_token_endpoint.trim() || !u.actor_client_id.trim() || !u.actor_client_secret)) return "Enter the actor token endpoint, client id and client secret.";
     if (u.actor_source === "header" && !u.actor_header_name.trim()) return "Enter the header the caller sends the actor token in.";
     if (u.actor_source === "static" && !u.actor_static_token) return "Enter the static actor token.";
@@ -130,7 +134,7 @@ export const UpstreamIdentityFields = ({ form, setForm, connection }) => {
     const v = e?.target?.type === "checkbox" ? e.target.checked : e.target.value;
     setForm((f) => ({ ...f, upstream: { ...(f.upstream || initialUpstream), [k]: v } }));
   };
-  const actorSupported = tykSupports(connection, "token_exchange_actor");
+  const actorOffered = delegationOffered(u, connection);
   return (
     <Section
       title="Upstream identity: token exchange"
@@ -192,18 +196,19 @@ export const UpstreamIdentityFields = ({ form, setForm, connection }) => {
             <TextField fullWidth label="Timeout (optional)" value={u.timeout} onChange={setU("timeout")} placeholder="15s" />
           </Grid>
           <Grid item xs={12}>
-            {actorSupported ? (
+            {actorOffered ? (
               <FormControlLabel
                 control={<Switch checked={u.delegation} onChange={setU("delegation")} inputProps={{ "data-testid": "delegation" }} />}
                 label="Delegation: also send an actor token, so the upstream sees the user and the agent"
               />
             ) : (
               <Typography variant="body2" color="text.secondary" data-testid="impersonation-only">
-                The upstream receives a token for the user (impersonation). Delegation with an actor token needs Tyk 5.17.
+                The upstream receives a token for the user (impersonation).{" "}
+                {u.grant_type === "jwt-bearer" ? "An actor token for the agent needs the token exchange grant (RFC 8693)." : "Delegation with an actor token needs Tyk 5.17."}
               </Typography>
             )}
           </Grid>
-          {actorSupported && u.delegation && (
+          {actorOffered && u.delegation && (
             <>
               <Grid item xs={12} md={4}>
                 <TextField select fullWidth label="Actor token source" value={u.actor_source} onChange={setU("actor_source")} inputProps={{ "data-testid": "actor-source" }}>

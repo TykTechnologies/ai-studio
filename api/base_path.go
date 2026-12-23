@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/gin-gonic/gin"
 )
 
@@ -127,15 +128,26 @@ func (a *API) cookiePath() string {
 	return a.basePath
 }
 
+// oauthMetadataPath is where RFC 8414 clients look up an authorization
+// server's metadata; the path of the issuer, if it has one, follows it.
+const oauthMetadataPath = "/.well-known/oauth-authorization-server"
+
 // OAuthMetadataHandler serves the OAuth authorization server metadata. With
 // a base path the issuer carries a path, and RFC 8414 clients look the
 // metadata up at the host root with the path appended
 // (/.well-known/oauth-authorization-server/ai-studio); a host mounts this
-// handler there, since that URL lies outside Studio's base path.
+// handler there, and at the paths below it, since that URL lies outside
+// Studio's base path. Below it are the coding agents' sign-in clients, each
+// an issuer of its own (/.well-known/oauth-authorization-server/ai-studio/x/codex).
+// Any other path gives Studio's own metadata.
 func (a *API) OAuthMetadataHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r2 := r.Clone(r.Context())
-		r2.URL.Path = "/.well-known/oauth-authorization-server"
+		r2.URL.Path = oauthMetadataPath
+		issuer := strings.TrimPrefix(r.URL.Path, oauthMetadataPath)
+		if rest := strings.TrimPrefix(issuer, a.basePath); strings.HasPrefix(rest, models.SignInPathPrefix+"/") {
+			r2.URL.Path += rest
+		}
 		r2.URL.RawPath = ""
 		a.router.ServeHTTP(w, r2)
 	})

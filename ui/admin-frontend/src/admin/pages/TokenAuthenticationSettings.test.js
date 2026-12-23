@@ -39,6 +39,18 @@ const defaultSettings = {
   system_user_id: null,
   provision_timeout_seconds: 10,
 };
+const staticDomain = {
+  id: 11,
+  name: "Prod mesh",
+  trust_domain: "prod.example.org",
+  audiences: ["ai-studio"],
+  bundle_source: "static",
+  static_bundle: '{"keys":[]}',
+  bundle_endpoint_url: "",
+  ca_bundle: "",
+  enabled: true,
+};
+const webDomain = { ...staticDomain, id: 12, name: "Partner", trust_domain: "partner.example.com", bundle_source: "https_web", static_bundle: "", bundle_endpoint_url: "https://spire.partner.example.com/bundle", enabled: false };
 const mapping = { id: 9, permission_tag: "billing.read", template_app_id: 2, description: "Billing", require_approval: null };
 
 let state;
@@ -47,11 +59,12 @@ const fail = (status, detail) => Promise.reject({ response: { status, data: { er
 
 beforeEach(() => {
   jest.clearAllMocks();
-  state = { issuers: [storedIssuer, brokenIssuer], settings: { ...defaultSettings }, mappings: [mapping] };
+  state = { issuers: [storedIssuer, brokenIssuer], settings: { ...defaultSettings }, mappings: [mapping], trustDomains: [staticDomain, webDomain] };
   apiClient.get.mockImplementation((url) => {
     if (url === "/token-auth/issuers") return ok(state.issuers);
     if (url === "/token-auth/settings") return ok(state.settings);
     if (url === "/token-auth/template-mappings") return ok(state.mappings);
+    if (url === "/token-auth/trust-domains") return ok(state.trustDomains);
     if (url === "/users") return ok([{ id: "3", attributes: { name: "Provisioner", email: "probe-sys@tyk.io" } }]);
     if (url === "/apps") return ok([{ id: "2", attributes: { name: "Billing template" } }, { id: "6", attributes: { name: "Reports template" } }]);
     if (url === "/secrets") return ok([{ id: 1, attributes: { var_name: "IDP_KEY" } }]);
@@ -544,5 +557,125 @@ describe("Template mappings", () => {
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled();
     expect(within(dialog).getByLabelText("Permission")).toHaveValue("billing.read");
+  });
+});
+
+describe("SPIFFE trust domains", () => {
+  const trustDomainsSection = () => screen.findByTestId("token-auth-trust-domains");
+
+  it("says trust domains are not in this build, and keeps the rest of the page", async () => {
+    const get = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((url, ...rest) =>
+      url === "/token-auth/trust-domains"
+        ? Promise.reject({
+            response: { status: 503, data: { errors: [{ title: "Service Unavailable", detail: "SPIFFE trust domains are not available in this build" }] } },
+          })
+        : get(url, ...rest),
+    );
+    renderPage();
+    const section = await trustDomainsSection();
+    expect(within(section).getByText("SPIFFE trust domains are not available in this build")).toBeInTheDocument();
+    expect(within(section).queryByText(/SPIFFE SVID/)).not.toBeInTheDocument();
+    expect(within(section).queryByRole("button", { name: "Add trust domain" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("token-auth-validation")).toBeInTheDocument();
+  });
+
+  it("lists trust domains with their bundle source and state", async () => {
+    renderPage();
+    const section = await trustDomainsSection();
+    expect(within(section).getByText(/Workloads present a SPIFFE SVID from one of these trust domains/)).toBeInTheDocument();
+    const prod = within(section).getByRole("row", { name: /Prod mesh/ });
+    expect(within(prod).getByText("prod.example.org")).toBeInTheDocument();
+    expect(within(prod).getByText("Static bundle")).toBeInTheDocument();
+    expect(within(prod).getByText("Enabled")).toBeInTheDocument();
+    const partner = within(section).getByRole("row", { name: /Partner/ });
+    expect(within(partner).getByText("Bundle endpoint (https_web)")).toBeInTheDocument();
+    expect(within(partner).getByText("Disabled")).toBeInTheDocument();
+  });
+
+  it("shows the empty state", async () => {
+    state.trustDomains = [];
+    renderPage();
+    const section = await trustDomainsSection();
+    expect(within(section).getByText("No trust domains yet.")).toBeInTheDocument();
+    expect(within(section).queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  it("adds a trust domain and reloads the list", async () => {
+    renderPage();
+    const section = await trustDomainsSection();
+    fireEvent.click(within(section).getByRole("button", { name: "Add trust domain" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Dev mesh" } });
+    fireEvent.change(within(dialog).getByLabelText("Trust domain"), { target: { value: "dev.example.org" } });
+    const audiences = within(dialog).getByRole("combobox", { name: "Audiences" });
+    fireEvent.change(audiences, { target: { value: "ai-studio" } });
+    fireEvent.keyDown(audiences, { key: "Enter" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Static bundle" }), { target: { value: '{"keys":[]}' } });
+    state.trustDomains = [...state.trustDomains, { ...staticDomain, id: 13, name: "Dev mesh", trust_domain: "dev.example.org" }];
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(apiClient.post).toHaveBeenCalledWith("/token-auth/trust-domains", {
+        name: "Dev mesh",
+        trust_domain: "dev.example.org",
+        audiences: ["ai-studio"],
+        bundle_source: "static",
+        static_bundle: '{"keys":[]}',
+        bundle_endpoint_url: "",
+        ca_bundle: "",
+        enabled: true,
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(await within(section).findByRole("row", { name: /Dev mesh/ })).toBeInTheDocument();
+  });
+
+  it("edits a trust domain with PUT to its id", async () => {
+    renderPage();
+    const section = await trustDomainsSection();
+    fireEvent.click(within(within(section).getByRole("row", { name: /Partner/ })).getByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByLabelText("Bundle endpoint URL")).toHaveValue("https://spire.partner.example.com/bundle");
+    fireEvent.click(within(dialog).getByLabelText("Enabled"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(apiClient.put).toHaveBeenCalledWith(
+        "/token-auth/trust-domains/12",
+        expect.objectContaining({ name: "Partner", bundle_source: "https_web", bundle_endpoint_url: "https://spire.partner.example.com/bundle", enabled: true }),
+      ),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("deletes a trust domain after confirmation and reloads the list", async () => {
+    renderPage();
+    const section = await trustDomainsSection();
+    fireEvent.click(within(within(section).getByRole("row", { name: /Prod mesh/ })).getByRole("button", { name: "Delete" }));
+    expect(await screen.findByText(/Delete the trust domain "Prod mesh"\?/)).toBeInTheDocument();
+    expect(apiClient.delete).not.toHaveBeenCalled();
+    state.trustDomains = [webDomain];
+    fireEvent.click(await screen.findByRole("button", { name: "Delete", hidden: false }));
+    await waitFor(() => expect(apiClient.delete).toHaveBeenCalledWith("/token-auth/trust-domains/11"));
+    await waitFor(() => expect(within(section).queryByText("Prod mesh")).not.toBeInTheDocument());
+  });
+
+  it("keeps a trust domain when the delete is cancelled", async () => {
+    renderPage();
+    const section = await trustDomainsSection();
+    fireEvent.click(within(within(section).getByRole("row", { name: /Prod mesh/ })).getByRole("button", { name: "Delete" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByText(/Delete the trust domain/)).not.toBeInTheDocument());
+    expect(apiClient.delete).not.toHaveBeenCalled();
+  });
+
+  it("shows a refused delete in the section", async () => {
+    apiClient.delete.mockImplementationOnce(() => fail(400, "invalid: the trust domain cannot be deleted"));
+    renderPage();
+    const section = await trustDomainsSection();
+    fireEvent.click(within(within(section).getByRole("row", { name: /Prod mesh/ })).getByRole("button", { name: "Delete" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete", hidden: false }));
+    expect(await within(section).findByText(/the trust domain cannot be deleted/)).toBeInTheDocument();
   });
 });

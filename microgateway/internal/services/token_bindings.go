@@ -3,7 +3,6 @@ package services
 import (
 	"fmt"
 	"sync"
-	"time"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
@@ -42,10 +41,20 @@ type TokenBindingStore struct {
 	// binding arrives. Both under mu.
 	agentApps      map[uint32]bool
 	resolvedAgents map[uint32]bool
+	// spiffe is the live SPIFFE bindings (spiffe_bindings.go), under mu.
+	spiffe spiffeBindings
+	// lists stores the agent lists (agentState) and the SPIFFE bindings.
+	lists *hubLists
 }
 
 // NewTokenBindingStore loads the stored table.
 func NewTokenBindingStore(db *gorm.DB) (*TokenBindingStore, error) {
+	return NewNamespaceTokenBindingStore(db, "")
+}
+
+// NewNamespaceTokenBindingStore is NewTokenBindingStore for an edge of a
+// namespace: the control plane's lists stored for another one are not used.
+func NewNamespaceTokenBindingStore(db *gorm.DB, namespace string) (*TokenBindingStore, error) {
 	var rows []database.TokenBinding
 	if err := db.Find(&rows).Error; err != nil {
 		return nil, fmt.Errorf("load the token binding table: %w", err)
@@ -53,7 +62,7 @@ func NewTokenBindingStore(db *gorm.DB) (*TokenBindingStore, error) {
 	t := make(tokenbinding.Table, len(rows))
 	agents := map[uint32]bool{}
 	for _, r := range rows {
-		t[tokenbinding.Key{IssuerID: r.IssuerID, TenantID: r.TenantID, ClientID: r.ClientID}] = r.AppID
+		t[tokenbinding.Key{IssuerID: r.IssuerID, TenantID: r.TenantID, ClientID: r.ClientID}] = tokenbinding.Binding{AppID: r.AppID, Off: r.AppOff}
 		if r.Agent {
 			agents[r.AppID] = true
 		}
@@ -70,8 +79,14 @@ func NewTokenBindingStore(db *gorm.DB) (*TokenBindingStore, error) {
 		known = append(known, id)
 	}
 	noteKnownAgents(true, known...)
-	return &TokenBindingStore{db: db, table: t, hash: t.Hash(), users: users, agentApps: agents}, nil
+	lists := newHubLists(db, namespace)
+	restoreAgents(lists)
+	return &TokenBindingStore{db: db, table: t, hash: t.Hash(), users: users, agentApps: agents, spiffe: loadSPIFFEBindings(lists), lists: lists}, nil
 }
+
+// Close stops the store's background writes, after a last one of what is
+// not stored yet.
+func (s *TokenBindingStore) Close() { s.lists.close() }
 
 // AgentApp reports whether the App is known to be an agent from the
 // binding table or a resolved client.
@@ -107,19 +122,14 @@ func (s *TokenBindingStore) Version() uint64 {
 	return s.version
 }
 
-// ApplyAgentStatus holds the suspended agent Apps sent with a table
-// (grpc.AgentStatusSink, TAS-124): the edge's agent registry, which is
-// process-wide (InstallAgentStatus).
-func (s *TokenBindingStore) ApplyAgentStatus(set bool, suspended []uint32, readAt time.Time) {
-	InstallAgentStatus(set, suspended, readAt)
-}
-
-// ApplyAgents holds the agent Apps sent with a table (grpc.AgentsSink), and
-// stores which Apps are agents (not the entries, agentState). They are used
-// even when that cannot be stored, and the error returned.
-func (s *TokenBindingStore) ApplyAgents(set bool, agents []*pb.AgentAppConfig, readAt time.Time) error {
-	installPushedAgents(set, agents, readAt)
-	if !set {
+// ApplyAgentLists holds and stores the agent lists sent with a table
+// (grpc.AgentListsSink): the edge's agent registry, which is process-wide
+// (installAgentLists), and which stored Apps are agents. They are used
+// before they are stored, and also when they cannot be. The error is that of
+// the stored Apps' flags; the lists are stored in the background.
+func (s *TokenBindingStore) ApplyAgentLists(msg *pb.TokenBindingTable) error {
+	installAgentLists(msg)
+	if !msg.AgentsSet {
 		return nil
 	}
 	s.applyMu.Lock()
@@ -136,12 +146,12 @@ func (s *TokenBindingStore) AgentsHash() string { return AgentsHash() }
 // AgentStatusHash is the hash of the suspended agent Apps held.
 func (s *TokenBindingStore) AgentStatusHash() string { return AgentStatusHash() }
 
-// Lookup returns the App a client is bound to.
-func (s *TokenBindingStore) Lookup(issuerID uint32, tenantID, clientID string) (appID uint32, ok bool) {
+// Lookup returns the App a client is bound to, which may be switched off.
+func (s *TokenBindingStore) Lookup(issuerID uint32, tenantID, clientID string) (b tokenbinding.Binding, ok bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	appID, ok = s.table[tokenbinding.Key{IssuerID: issuerID, TenantID: tenantID, ClientID: clientID}]
-	return appID, ok
+	b, ok = s.table[tokenbinding.Key{IssuerID: issuerID, TenantID: tenantID, ClientID: clientID}]
+	return b, ok
 }
 
 // Apply applies a table or delta from the control plane and stores the
@@ -190,8 +200,8 @@ func (s *TokenBindingStore) Apply(msg *pb.TokenBindingTable) error {
 		// it is in the table: the list decides from then on, so a demoted
 		// App stops being an agent.
 		if len(s.resolvedAgents) > 0 {
-			for _, app := range next {
-				delete(s.resolvedAgents, app)
+			for _, b := range next {
+				delete(s.resolvedAgents, b.AppID)
 			}
 		}
 	}
@@ -200,6 +210,8 @@ func (s *TokenBindingStore) Apply(msg *pb.TokenBindingTable) error {
 		agents[id] = true
 	}
 	s.mu.Unlock()
+	// Of this message only now that it is accepted, and in use at once too.
+	s.ApplySPIFFEBindings(msg)
 
 	// A full table replaces the stored one; a delta writes only its rows.
 	if msg.Full || s.unstored {
@@ -228,8 +240,8 @@ func replaceTokenBindings(tx *gorm.DB, t tokenbinding.Table, agents map[uint32]b
 		return nil
 	}
 	rows := make([]database.TokenBinding, 0, len(t))
-	for k, app := range t {
-		rows = append(rows, database.TokenBinding{IssuerID: k.IssuerID, TenantID: k.TenantID, ClientID: k.ClientID, AppID: app, Agent: agents[app]})
+	for k, b := range t {
+		rows = append(rows, database.TokenBinding{IssuerID: k.IssuerID, TenantID: k.TenantID, ClientID: k.ClientID, AppID: b.AppID, Agent: agents[b.AppID], AppOff: b.Off})
 	}
 	return tx.CreateInBatches(rows, 100).Error
 }
@@ -271,7 +283,7 @@ func writeTokenBindingDelta(tx *gorm.DB, msg *pb.TokenBindingTable, agents map[u
 	rows := make([]database.TokenBinding, 0, len(msg.Bindings))
 	for _, b := range msg.Bindings {
 		if b != nil {
-			rows = append(rows, database.TokenBinding{IssuerID: b.IssuerId, TenantID: b.TenantId, ClientID: b.ClientId, AppID: b.AppId, Agent: agents[b.AppId]})
+			rows = append(rows, database.TokenBinding{IssuerID: b.IssuerId, TenantID: b.TenantId, ClientID: b.ClientId, AppID: b.AppId, Agent: agents[b.AppId], AppOff: b.AppOff})
 		}
 	}
 	if len(rows) == 0 {
@@ -279,6 +291,6 @@ func writeTokenBindingDelta(tx *gorm.DB, msg *pb.TokenBindingTable, agents map[u
 	}
 	return tx.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "issuer_id"}, {Name: "tenant_id"}, {Name: "client_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"app_id", "agent"}),
+		DoUpdates: clause.AssignmentColumns([]string{"app_id", "agent", "app_off"}),
 	}).CreateInBatches(rows, 100).Error
 }

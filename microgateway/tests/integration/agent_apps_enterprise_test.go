@@ -11,6 +11,7 @@ package integration
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -137,6 +138,61 @@ func TestAgentApps_EndToEnd(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, status)
 	assert.Contains(t, body, "invalid_token")
 	assert.NotContains(t, body, "subject_is_agent", "the reason stays in the log")
+	assert.Zero(t, upstream)
+}
+
+// A token issued to one agent's client, with another agent as its actor
+// (TAS-84 znqr.307): it runs as the client's App 7 and reaches only what
+// App 7, the acting agent 9 and the user may all use.
+func TestAgentApps_ActorWithAnotherAppsClient(t *testing.T) {
+	idp := newTestIDP(t)
+	created := timestamppb.New(time.Now().Add(-time.Hour))
+	edge := setupTokenAuthEdge(t, idp, func(s *pb.ConfigurationSnapshot) {
+		s.Apps = append(s.Apps, &pb.AppConfig{Id: 9, Name: "acting-agent", IsActive: true, LlmIds: []uint32{2}, CreatedAt: created, UpdatedAt: created})
+		s.AgentApps = []*pb.AgentAppConfig{
+			{AppId: 7, Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingTokenClient, IssuerId: 4, TenantId: "tenant-1", Value: "client-a"}}},
+			{AppId: 9, Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingTokenSubject, IssuerId: 4, TenantId: "tenant-1", Value: "agent-x"}}},
+		}
+	})
+	entitle := func(llms ...uint32) {
+		t.Helper()
+		require.NoError(t, edge.store.ApplyUserLinks(true, []*pb.TokenUserLink{{IssuerId: 4, IssuerKey: models.TokenIssuerLinkKey(tokenAuthIssuerURL, "", ""),
+			Subject: "alice@example.test", UserId: 42, Entitlements: &pb.UserEntitlements{LlmIds: llms}}}))
+	}
+	entitle(1, 2)
+	byActor := idp.token(t, map[string]any{"act": map[string]any{"sub": "agent-x"}})
+	byClient := idp.token(t, nil)
+	send := func(token, path, model string) (int, string, int64) {
+		t.Helper()
+		before := edge.backend.GetRequestCount()
+		status, body := gatewayPost(t, edge.baseURL+path, token, `{"model":"`+model+`","messages":[{"role":"user","content":"hello"}]}`)
+		return status, string(body), edge.backend.GetRequestCount() - before
+	}
+	for _, tc := range []struct{ path, model string }{
+		{"/llm/rest/%s/v1/chat/completions", "gpt-4"},
+		{"/ai/%s/v1/chat/completions", "gpt-4"},
+		{"/v1/chat/completions", "%s/gpt-4"},
+	} {
+		at := func(token, slug string) (int, string, int64) {
+			return send(token, strings.ReplaceAll(tc.path, "%s", slug), strings.ReplaceAll(tc.model, "%s", slug))
+		}
+		status, body, upstream := at(byActor, "tok-only")
+		assert.Equal(t, http.StatusForbidden, status, "%s: App 7 and alice may use tok-only, agent 9 may not: %s", tc.path, body)
+		assert.Zero(t, upstream, tc.path)
+		status, body, _ = at(byActor, "tok-keys")
+		assert.Equal(t, http.StatusOK, status, "%s: all three may use tok-keys: %s", tc.path, body)
+		status, body, _ = at(byClient, "tok-only")
+		assert.Equal(t, http.StatusOK, status, "%s: App 7 acting for itself: %s", tc.path, body)
+	}
+
+	var ev mgwdb.AnalyticsEvent
+	require.Eventually(t, func() bool { return edge.db.Where("agent_id = ?", 9).First(&ev).Error == nil }, 15*time.Second, 100*time.Millisecond)
+	assert.EqualValues(t, 7, ev.AppID, "it is App 7's request, with App 7's budget")
+
+	entitle(1)
+	status, body, upstream := send(byActor, "/llm/rest/tok-keys/v1/chat/completions", "gpt-4")
+	assert.Equal(t, http.StatusForbidden, status)
+	assert.Contains(t, body, "subject_not_entitled")
 	assert.Zero(t, upstream)
 }
 

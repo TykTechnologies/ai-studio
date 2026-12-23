@@ -184,10 +184,12 @@ func TestPolicyPackAPI_Permissions(t *testing.T) {
 		{"GET", "/policy-packs/x", "read"},
 		{"PUT", "/policy-packs/x", "write"},
 		{"DELETE", "/policy-packs/x", "delete"},
+		{"POST", "/policy-packs/x/preview", "read"},
 		{"GET", "/policy-packs/x/versions", "read"},
 		{"GET", "/policy-packs/x/versions/1", "read"},
 		{"POST", "/policy-packs/x/versions", "publish"},
 		{"POST", "/policy-packs/x/rollback", "publish"},
+		{"POST", "/policy-packs/x/versions/1/mdm-pack", "publish"},
 		{"GET", "/policy-assignments", "read"},
 		{"PUT", "/policy-assignments", "assign"},
 		{"DELETE", "/policy-assignments/1", "assign"},
@@ -232,6 +234,7 @@ func TestPolicyAssignment_ReportsTheChange(t *testing.T) {
 	r.PUT("/policy-assignments", f.api.assignPolicyPack)
 	r.PUT("/sign-in-clients/:agentType/policies", f.api.assignSignInPolicy)
 	r.DELETE("/sign-in-clients/:agentType/policies", f.api.removeSignInPolicy)
+	r.DELETE("/policy-assignments/:id", f.api.removePolicyAssignment)
 
 	const signIn = "/sign-in-clients/claude-code/policies"
 	pack := func(row any) string {
@@ -254,7 +257,13 @@ func TestPolicyAssignment_ReportsTheChange(t *testing.T) {
 		{"PUT", "/policy-assignments", `{"agent_type":"claude_code","pack_id":"nope"}`, http.StatusBadRequest, "", ""},
 		{"DELETE", signIn, "", http.StatusNoContent, "a", ""},
 		{"DELETE", signIn, "", http.StatusNotFound, "", ""},
+		{"DELETE", "/policy-assignments/", "", http.StatusNotFound, "", ""},
+		{"PUT", "/policy-assignments", `{"agent_type":"claude_code","pack_id":"b"}`, http.StatusOK, "", "b"},
+		{"DELETE", "/policy-assignments/", "", http.StatusNoContent, "b", ""},
 	} {
+		if tc.path == "/policy-assignments/" {
+			tc.path += id
+		}
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body)))
 		name := tc.method + " " + tc.path + " " + tc.body
@@ -265,10 +274,103 @@ func TestPolicyAssignment_ReportsTheChange(t *testing.T) {
 		}
 		assert.Equal(t, tc.from, pack(change.Old), name)
 		assert.Equal(t, tc.to, pack(change.New), name)
-		if id == "" {
+		if tc.from == "" {
 			id = change.ID
 			require.NotEmpty(t, id)
 		}
 		assert.Equal(t, id, change.ID, name)
 	}
+}
+
+// The audit trail gets the agent types that a request confirmed, if the
+// request succeeds.
+func TestPolicyPackAPI_ReportsTheConfirmation(t *testing.T) {
+	f := setupLifecycleAPI(t)
+	db := f.api.service.DB
+	require.NoError(t, models.EnsureAgentTypes(db))
+	require.NoError(t, models.EnsureSignInClients(db))
+	_, err := services.NewPolicyPackService(db).Create("eng", "Engineering", "")
+	require.NoError(t, err)
+	var change audit.Change
+	var reported bool
+	r := gin.New()
+	r.Use(func(c *gin.Context) {
+		c.Next()
+		change, reported = audit.ReportedChange(c)
+	})
+	r.POST("/policy-packs/:id/versions", f.api.publishPolicyPackVersion)
+	r.POST("/policy-packs/:id/rollback", f.api.rollbackPolicyPack)
+	r.PUT("/policy-assignments", f.api.assignPolicyPack)
+	r.PUT("/sign-in-clients/:agentType/policies", f.api.assignSignInPolicy)
+	const confirmed = `"confirmed_agent_types":["codex","opencode"]`
+	for _, tc := range []struct {
+		method, path, body string
+		status             int
+	}{
+		{"POST", "/policy-packs/eng/versions", `"policy":{"schema_version":1}`, http.StatusCreated},
+		{"POST", "/policy-packs/eng/versions", `"policy":{"schema_version":2}`, http.StatusBadRequest},
+		{"POST", "/policy-packs/eng/rollback", `"version":"1"`, http.StatusOK},
+		{"POST", "/policy-packs/eng/rollback", `"version":"9"`, http.StatusNotFound},
+		{"PUT", "/policy-assignments", `"agent_type":"codex","pack_id":"eng"`, http.StatusOK},
+		{"PUT", "/sign-in-clients/codex/policies", `"pack_id":"eng","pack_version":"1"`, http.StatusOK},
+	} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(tc.method, tc.path, strings.NewReader("{"+tc.body+","+confirmed+"}")))
+		require.Equal(t, tc.status, w.Code, "%s %s: %s", tc.path, tc.body, w.Body.String())
+		require.Equal(t, tc.status < 400, reported, "%s %s", tc.path, tc.body)
+		if reported {
+			assert.Equal(t, []string{"codex", "opencode"}, change.Confirmed, tc.path)
+		}
+	}
+}
+
+func TestPolicyPackAPI_Preview(t *testing.T) {
+	f := setupLifecycleAPI(t)
+	require.NoError(t, models.EnsureAgentTypes(f.api.service.DB))
+	call := func(method, path string, body any, want int, out any) string {
+		t.Helper()
+		w := apitest.PerformAuthRequest(f.router, method, "/api/v1"+path, body, f.admin.APIKey)
+		require.Equal(t, want, w.Code, "%s %s: %s", method, path, w.Body.String())
+		if out != nil {
+			require.NoError(t, json.Unmarshal(w.Body.Bytes(), &struct{ Data any }{out}))
+		}
+		return w.Body.String()
+	}
+	call("POST", "/policy-packs", map[string]any{"id": "eng", "name": "Engineering"}, http.StatusCreated, nil)
+	draft := json.RawMessage(`{"schema_version":1,"permissions":{"deny":["shell:rm *"]}}`)
+
+	var p services.PolicyPreview
+	call("POST", "/policy-packs/eng/preview", map[string]any{"policy": draft}, http.StatusOK, &p)
+	require.Len(t, p.Agents, 3)
+	assert.Equal(t, models.AgentTypeClaudeCode, p.Agents[0].AgentType)
+	assert.NotEmpty(t, p.Agents[0].Files)
+	assert.NotEmpty(t, p.Agents[0].Changes)
+	body := call("POST", "/policy-packs/eng/preview", map[string]any{"policy": draft, "agent_types": []string{"codex"}, "delivery": "user"}, http.StatusOK, &p)
+	assert.Contains(t, body, `"needs_confirmation":false`)
+	assert.Contains(t, body, `"not_enforced":[]`, "never null")
+	call("POST", "/policy-packs/eng/preview", map[string]any{}, http.StatusBadRequest, nil)
+	call("POST", "/policy-packs/eng/preview", policyDoc(`{"schema_version":1,"permissions":{"deny":["nope"]}}`), http.StatusBadRequest, nil)
+	call("POST", "/policy-packs/nope/preview", map[string]any{"policy": draft}, http.StatusNotFound, nil)
+
+	// Publishing answers with what becomes of it where the pack is assigned.
+	var v PolicyPackVersionResponse
+	call("POST", "/policy-packs/eng/versions", map[string]any{"policy": draft}, http.StatusCreated, &v)
+	assert.Empty(t, v.Agents)
+	call("PUT", "/policy-assignments", map[string]any{"agent_type": "opencode", "pack_id": "eng"}, http.StatusOK, nil)
+	call("POST", "/policy-packs/eng/versions", policyDoc(`{"schema_version":1,"sandbox":{"mode":"workspace_write"}}`), http.StatusCreated, &v)
+	require.Len(t, v.Agents, 1)
+	assert.Equal(t, "opencode", v.Agents[0].AgentType)
+	assert.NotEmpty(t, v.Agents[0].Warnings)
+	assert.False(t, v.Agents[0].NeedsConfirmation, "a default")
+	assert.Empty(t, v.Note)
+
+	// To a whole project, the answers say which types get no settings.
+	project := &models.Project{Name: "Payments", BudgetCode: "PAY-1"}
+	require.NoError(t, f.api.service.DB.Create(project).Error)
+	body = call("PUT", "/policy-assignments", map[string]any{"project_id": project.ID, "pack_id": "eng"}, http.StatusOK, nil)
+	assert.Contains(t, body, `"note":"The pack is assigned to all agent types of a project`)
+	assert.Contains(t, body, `"pack_id":"eng"`)
+	call("POST", "/policy-packs/eng/versions", map[string]any{"policy": draft}, http.StatusCreated, &v)
+	assert.Len(t, v.Agents, 3)
+	assert.Equal(t, services.WholeProjectNote, v.Note)
 }

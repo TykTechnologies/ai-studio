@@ -10,6 +10,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services/rbac"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,9 +20,16 @@ import (
 // chain runs. They pass in both editions: with the community stub an admin
 // resolves to the wildcard and a non-admin to nothing, which must reproduce
 // the historical admin-or-not behaviour byte for byte (bar the error code).
-func setupAuthzAPI(t *testing.T) (*API, *models.User, *models.User) {
+//
+// prepare runs on the database before the API uses it. A test's gorm
+// callbacks belong there: registering one later races with the ENT audit
+// writer, which NewAPI starts.
+func setupAuthzAPI(t *testing.T, prepare ...func(*gorm.DB)) (*API, *models.User, *models.User) {
 	t.Helper()
 	db := apitest.SetupTestDB(t)
+	for _, fn := range prepare {
+		fn(db)
+	}
 	service := apitest.SetupTestService(db)
 	cfg := apitest.SetupTestAuthConfig(db, service)
 	cfg.TestMode = false

@@ -155,6 +155,9 @@ type AgentCall struct {
 	Autonomy          string `json:"autonomy,omitempty"`
 	AgentTypeMismatch string `json:"agent_type_mismatch,omitempty"`
 	SessionBinding    string `json:"session_binding,omitempty"`
+	// Client is the client that sent the call when no agent type is known:
+	// the product name in its User-Agent, with its version ("product/1.2.3").
+	Client string `json:"client,omitempty"`
 }
 
 // RequestPerformance is what a gateway recorded about a request for

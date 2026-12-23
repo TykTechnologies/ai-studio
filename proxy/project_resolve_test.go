@@ -10,7 +10,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -175,9 +174,8 @@ func TestPersonalKey_ResolvesToTheMemberApp(t *testing.T) {
 		calls := h.primaryVendor.calls()
 		require.Len(t, calls, i+1)
 		assert.Empty(t, calls[i].Headers.Values(projects.HeaderProject), "the vendor never sees X-Tyk-Project")
-		require.Eventually(t, func() bool {
-			return len(appLogs(t, h.db, appA.ID))+len(appLogs(t, h.db, h.app.ID)) == i+1
-		}, 5*time.Second, 20*time.Millisecond)
+		waitForProxyLogs(t, h.proxy, h.db, h.recorder)
+		require.Equal(t, i+1, len(appLogs(t, h.db, appA.ID))+len(appLogs(t, h.db, h.app.ID)))
 		logs := appLogs(t, h.db, tc.app)
 		require.NotEmpty(t, logs, "recorded against the member App")
 		assert.Equal(t, h.primary.ID, logs[len(logs)-1].LLMID)
@@ -263,7 +261,8 @@ func TestProjectHeader_EveryRoute(t *testing.T) {
 			} else {
 				assert.Len(t, seen, 1)
 			}
-			require.Eventually(t, func() bool { return len(appLogs(t, h.db, h.app.ID)) >= 1 }, 5*time.Second, 20*time.Millisecond)
+			waitForProxyLogs(t, h.proxy, h.db, h.recorder)
+			assert.NotEmpty(t, appLogs(t, h.db, h.app.ID))
 			assert.Empty(t, appLogs(t, h.db, other.ID))
 		})
 	}
@@ -600,7 +599,8 @@ func TestProjectHeader_PluginCannotMoveAUsersRequest(t *testing.T) {
 				calls := h.primaryVendor.calls()
 				require.Len(t, calls, i+1, code)
 				assert.Empty(t, calls[i].Headers.Values(projects.HeaderProject), "the vendor never sees X-Tyk-Project")
-				require.Eventually(t, func() bool { return len(appLogs(t, h.db, appA.ID)) >= i+1 }, 5*time.Second, 20*time.Millisecond)
+				waitForProxyLogs(t, h.proxy, h.db, h.recorder)
+				require.GreaterOrEqual(t, len(appLogs(t, h.db, appA.ID)), i+1)
 
 				resp, out = post(set, "/ai/primary/v1/chat/completions", "APL-A")
 				require.Equal(t, http.StatusForbidden, resp.StatusCode, "%s: %s", code, out)

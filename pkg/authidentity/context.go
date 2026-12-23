@@ -47,6 +47,12 @@ const (
 	CredentialMTLS        CredentialType = "mtls"         // a client certificate bound to a registered identity
 )
 
+// SVID reports whether t is a SPIFFE identity document (R10), whose SPIFFE ID
+// is the actor.
+func (t CredentialType) SVID() bool {
+	return t == CredentialSVIDJWT || t == CredentialSVIDX509
+}
+
 // Assurance is how strongly a request's identity is established (contract
 // section 6). It is derived from the context, never read from a claim.
 type Assurance string
@@ -119,6 +125,10 @@ type Client struct {
 }
 
 // AgentType is the software class of the caller, such as claude_code.
+//
+// Source speaks for the ID only. Version is always self-reported, whatever
+// the source: it must never be used to allow, refuse, limit or budget
+// anything.
 type AgentType struct {
 	ID      string          `json:"id"`
 	Version string          `json:"version,omitempty"`
@@ -129,6 +139,22 @@ type AgentType struct {
 // token).
 func (t *AgentType) Verified() bool {
 	return t != nil && t.ID != "" && (t.Source == AgentTypeRegistry || t.Source == AgentTypeToken)
+}
+
+// BudgetIdentity is who a request counts towards in budgets by identity: the
+// verified Studio user (0: none) and the verified agent type ("": none). An
+// asserted (R9) or declared value never counts.
+func (c *IdentityContext) BudgetIdentity() (userID uint, agentType string) {
+	if c == nil {
+		return 0, ""
+	}
+	if c.Subject.Verified() {
+		userID = c.UserID
+	}
+	if c.AgentType.Verified() {
+		agentType = c.AgentType.ID
+	}
+	return userID, agentType
 }
 
 // ManagedPolicy is the policy pack the client was set up with. It is
@@ -181,6 +207,11 @@ type IdentityContext struct {
 	// only, never policy inputs.
 	AgentTypeConflict     bool
 	ManagedPolicyConflict bool
+
+	// detected is the agent type harness detection found, for the version of
+	// a type a later ApplySources verifies. Not part of the contract, and not
+	// serialized.
+	detected *AgentType
 }
 
 // DelegationDepth is 0 with no actor, 1 with an actor, plus one for each

@@ -241,6 +241,10 @@ func TestAgentTracingDetailRoutes(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	assert.Len(t, svc.id, 8)
 	assert.Equal(t, uint(9), svc.appID)
+	// A call refused before it had an App is App 0, asked for explicitly.
+	w = performRequest(api.router, "GET", "/api/v1/agent-tracing/spans/"+strings.Repeat("cd", 8)+"?app_id=0", nil)
+	require.Equal(t, http.StatusOK, w.Code)
+	assert.Zero(t, svc.appID)
 
 	calls := svc.calls
 	for _, bad := range []string{
@@ -249,7 +253,7 @@ func TestAgentTracingDetailRoutes(t *testing.T) {
 		"/api/v1/agent-tracing/sessions/" + testSessionID + "/spans?limit=1001",
 		"/api/v1/agent-tracing/sessions/" + testSessionID + "/spans?include=content",
 		"/api/v1/agent-tracing/traces/" + strings.Repeat("ab", 16), // no app_id
-		"/api/v1/agent-tracing/spans/" + strings.Repeat("cd", 8) + "?app_id=0",
+		"/api/v1/agent-tracing/spans/" + strings.Repeat("cd", 8) + "?app_id=x",
 		"/api/v1/agent-tracing/traces/" + strings.Repeat("ab", 8),
 		"/api/v1/agent-tracing/traces/" + strings.Repeat("AB", 16),
 		"/api/v1/agent-tracing/spans/zz" + strings.Repeat("cd", 7),

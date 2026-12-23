@@ -94,9 +94,9 @@ type Relay struct {
 	stopOnce sync.Once
 
 	// publishing is held while an event from the log is published on the
-	// bus, and by Stop before it unsubscribes from the bus: the bus
-	// library's Unsubscribe is not synchronised with a Publish in flight on
-	// another goroutine. closed (under it) turns later events away.
+	// bus, and by Stop before it unsubscribes from the bus, so that no event
+	// already on its way reaches the bus's subscribers once Stop has returned.
+	// closed (under it) turns later events away.
 	publishing sync.Mutex
 	closed     bool
 

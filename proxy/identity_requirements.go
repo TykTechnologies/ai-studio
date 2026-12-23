@@ -24,29 +24,39 @@ import (
 // enforcer, a resource that has any is refused.
 func (cv *CredentialValidator) enforceIdentityRequirements(w http.ResponseWriter, r *http.Request) bool {
 	id := AuthIdentityFromContext(r.Context())
+	var target []authidentity.Requirements
+	if res, ok := cv.targetRequirements(targetFromPath(r.URL.Path)); ok {
+		target = append(target, res)
+	}
+	ie := checkRequirements(id, target...)
+	if ie == nil {
+		return false
+	}
+	ev := log.Warn().Ctx(r.Context()).Str("code", ie.Code).Str("reason", ie.Detail)
+	if id != nil {
+		ev = ev.Uint("app_id", id.AppID)
+	}
+	ev.Msg("identity requirements refused the request")
+	cv.reportIdentityDenial(r, id, ie)
+	cv.refuseIdentity(w, r, ie, nil)
+	return true
+}
+
+// checkRequirements holds id to its Agent's own min_assurance, then to the
+// target's requirements, and returns the first refusal.
+func checkRequirements(id *AuthIdentity, target ...authidentity.Requirements) *authidentity.Error {
 	var c *authidentity.IdentityContext
 	var agentMin authidentity.Assurance
 	if id != nil {
 		c = &id.IdentityContext
 		agentMin = id.AgentMinAssurance
 	}
-	reqs := []authidentity.Requirements{{MinAssurance: agentMin}}
-	if res, ok := cv.targetRequirements(targetFromPath(r.URL.Path)); ok {
-		reqs = append(reqs, res)
-	}
-	for _, req := range reqs {
+	for _, req := range append([]authidentity.Requirements{{MinAssurance: agentMin}}, target...) {
 		if ie := authidentity.Enforce(req, c); ie != nil {
-			ev := log.Warn().Ctx(r.Context()).Str("code", ie.Code).Str("reason", ie.Detail)
-			if id != nil {
-				ev = ev.Uint("app_id", id.AppID)
-			}
-			ev.Msg("identity requirements refused the request")
-			cv.reportIdentityDenial(r, id, ie)
-			respondIdentityError(w, r, ie)
-			return true
+			return ie
 		}
 	}
-	return false
+	return nil
 }
 
 // reportIdentityDenial tells AuthHooks.IdentityDenied of a refusal the audit

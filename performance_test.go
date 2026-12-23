@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -73,6 +74,19 @@ func (l *QueryCountLogger) Trace(ctx context.Context, begin time.Time, fc func()
 	l.QueryCount++
 	l.Queries = append(l.Queries, sql)
 	l.mu.Unlock()
+}
+
+// Matching returns how many of the queries start with prefix.
+func (l *QueryCountLogger) Matching(prefix string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	n := 0
+	for _, q := range l.Queries {
+		if strings.HasPrefix(q, prefix) {
+			n++
+		}
+	}
+	return n
 }
 
 func createPerformanceTestData(t *testing.T, db *gorm.DB) {
@@ -164,7 +178,7 @@ func TestAnalyticsPulseBatchProcessing_Performance(t *testing.T) {
 		os.Unsetenv("MICROGATEWAY_ENCRYPTION_KEY")
 	})
 
-	db, _ := setupPerformanceTestDB(t)
+	db, queryLogger := setupPerformanceTestDB(t)
 
 	ctx := context.Background()
 	// The analytics recorder is process-wide: without a reset it keeps
@@ -242,38 +256,22 @@ func TestAnalyticsPulseBatchProcessing_Performance(t *testing.T) {
 	t.Logf("Batch processed %d events in %v", eventCount, batchProcessingTime)
 	t.Logf("Processing rate: %.2f events/second", float64(eventCount)/batchProcessingTime.Seconds())
 
-	// Wait for async analytics processing - longer if race detector is slowing things down
-	waitTime := 500 * time.Millisecond
-	if batchProcessingTime > 5*time.Second {
-		// Likely running with race detector - give async processing more time
-		waitTime = 3 * time.Second
-		t.Logf("Detected slow processing (likely race detector), extending wait time to %v", waitTime)
-	}
-	time.Sleep(waitTime)
-
-	// Verify all records were created (functional test - always runs)
+	// The handler writes in the background, each kind of record on its own.
 	var chatRecordCount, proxyLogCount int64
-	err = db.Model(&models.LLMChatRecord{}).Count(&chatRecordCount).Error
-	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		return db.Model(&models.LLMChatRecord{}).Count(&chatRecordCount).Error == nil &&
+			db.Model(&models.ProxyLog{}).Count(&proxyLogCount).Error == nil &&
+			chatRecordCount >= int64(eventCount) && proxyLogCount >= int64(eventCount)
+	}, 30*time.Second, 20*time.Millisecond, "the pulse's records were not written")
 	assert.Equal(t, int64(eventCount), chatRecordCount)
-
-	err = db.Model(&models.ProxyLog{}).Count(&proxyLogCount).Error
-	require.NoError(t, err)
 	assert.Equal(t, int64(eventCount), proxyLogCount)
 
-	// Performance expectations - only assert if running without significant overhead
-	// (race detector adds 5-10x slowdown, making timing assertions meaningless)
-	if batchProcessingTime < 5*time.Second {
-		// Normal mode: strict performance requirements
-		assert.Less(t, batchProcessingTime.Seconds(), 2.0,
-			"Large batch should process within 2 seconds (got %v)", batchProcessingTime)
-
-		eventsPerSecond := float64(eventCount) / batchProcessingTime.Seconds()
-		assert.Greater(t, eventsPerSecond, 100.0,
-			"Should achieve at least 100 events/second (got %.2f)", eventsPerSecond)
-	} else {
-		// Slow mode (likely race detector): just verify it completes
-		t.Logf("Skipping strict performance assertions (processing took %v, likely running with race detector)", batchProcessingTime)
+	// Written in batches, not one statement per record. The number of
+	// statements says so on any machine; the time taken does not.
+	for _, table := range []string{"llm_chat_records", "proxy_logs"} {
+		inserts := queryLogger.Matching("INSERT INTO `" + table + "`")
+		assert.NotZero(t, inserts, table)
+		assert.LessOrEqual(t, inserts, eventCount/50, "%s: statements for %d records", table, eventCount)
 	}
 }
 

@@ -207,3 +207,25 @@ func TestRecordDeny_NotRecording(t *testing.T) {
 	RecordDeny(nil, nil, nil)
 	span.End()
 }
+
+// A declared value that differed from the verified one is flagged, as a
+// bool, and only then (TAS-84 znqr.320).
+func TestAttributes_Conflicts(t *testing.T) {
+	id := delegated()
+	got := attrMap(Attributes(id, ""))
+	assert.NotContains(t, got, AttrAgentTypeConflict)
+	assert.NotContains(t, got, AttrManagedPolicyConflict)
+
+	id.AgentTypeConflict = true
+	got = attrMap(Attributes(id, ""))
+	require.Contains(t, got, AttrAgentTypeConflict)
+	assert.Equal(t, attribute.BOOL, got[AttrAgentTypeConflict].Type())
+	assert.True(t, got[AttrAgentTypeConflict].AsBool())
+	assert.NotContains(t, got, AttrManagedPolicyConflict)
+
+	id.AgentTypeConflict, id.ManagedPolicyConflict = false, true
+	got = attrMap(Attributes(id, ""))
+	assert.NotContains(t, got, AttrAgentTypeConflict)
+	require.Contains(t, got, AttrManagedPolicyConflict)
+	assert.True(t, got[AttrManagedPolicyConflict].AsBool())
+}
