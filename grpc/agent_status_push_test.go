@@ -216,6 +216,7 @@ func TestTokenUserLinksSizeWithDisabledUsers(t *testing.T) {
 	}
 	none, third, all := size(0), size(users/3), size(users)
 	t.Logf("%d users: %d bytes with none disabled, %d with a third, %d with all", users, none, third, all)
-	assert.LessOrEqual(t, all, none, "a disabled user's link is no larger than an enabled one's")
-	assert.Less(t, none, defaultMaxMessageSize/4)
+	assert.LessOrEqual(t, third, none, "a disabled user's link is no larger than an enabled one's")
+	assert.LessOrEqual(t, all, third)
+	assert.Less(t, none, defaultMaxMessageSize/4, "with room for the table and the agents")
 }

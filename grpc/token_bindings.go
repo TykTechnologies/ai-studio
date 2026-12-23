@@ -426,7 +426,8 @@ func appServed(db *gorm.DB, apps []appState) (func(appState) bool, error) {
 		}
 	}
 	return func(a appState) bool {
-		return a.IsActive && (a.Kind != models.AppKindAgent || a.AgentStatus == models.AgentStatusActive) &&
+		app := models.App{Kind: a.Kind, AgentStatus: a.AgentStatus}
+		return a.IsActive && app.AgentUsable() &&
 			(a.CredentialID == 0 || active[a.CredentialID]) && (a.OwnerDisabled == nil || !*a.OwnerDisabled)
 	}, nil
 }

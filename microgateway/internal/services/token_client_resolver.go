@@ -276,7 +276,7 @@ func (a *TokenAuthenticator) resolveClientOnce(ctx context.Context, res *tokenau
 	b, bound := a.bindings.Lookup(key.IssuerID, key.TenantID, key.ClientID)
 	if bound {
 		if b.Off {
-			return 0, a.clientAppOff(res, b.AppID)
+			return 0, &clientOffError{b.AppID}
 		}
 		if held, err := a.hasApp(b.AppID); err != nil {
 			return 0, err

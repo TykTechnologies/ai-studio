@@ -2,7 +2,10 @@ package services
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -257,7 +260,9 @@ func TestTokenAuthenticator_ActingAgentNotListedYet(t *testing.T) {
 			_, err := e.auth(token)
 			assert.ErrorIs(t, err, coresvc.ErrCredentialCheckUnavailable, token)
 		}
-		for token, app := range map[string]uint32{"cc:bound-cli": 5, "act:alice:bot-client:bot-client": e.bot, "act:alice:bound-cli:bot-client": 5} {
+		// The last one is its own client's agent: its App's access is all there is.
+		for token, app := range map[string]uint32{"cc:bound-cli": 5, "act:alice:bot-client:bot-client": e.bot, "act:alice:bound-cli:bot-client": 5,
+			"act:alice:late-client:late-client": late} {
 			got, err := e.auth(token)
 			require.NoError(t, err, "%s: not affected", token)
 			assert.EqualValues(t, app, got.AppID, token)
@@ -271,17 +276,83 @@ func TestTokenAuthenticator_ActingAgentNotListedYet(t *testing.T) {
 			require.NoError(t, err, "listed: %s", token)
 			assert.EqualValues(t, app, got.AppID, token)
 		}
+
+		// The table has another agent for the client than the list: the proxy
+		// would limit the request to the wrong agent's grants.
+		msg.Bindings[slices.IndexFunc(msg.Bindings, func(b *pb.TokenBinding) bool { return b.ClientId == "bot-client" })].AppId = late
+		msg.Hash = ""
+		require.NoError(t, e.store.Apply(msg))
+		_, err := e.auth("act:alice:bound-cli:bot-client")
+		assert.ErrorIs(t, err, coresvc.ErrCredentialCheckUnavailable)
 	})
 }
 
-// A client whose App is switched off while a request resolves it.
-func TestResolveClient_SwitchedOffMeanwhile(t *testing.T) {
+// permittedValidator is userValidator with permissions, which
+// auto-provisioning needs; it notes each token it validated.
+type permittedValidator struct {
+	userValidator
+	validated chan string
+}
+
+func (v permittedValidator) Validate(ctx context.Context, credential string, issuers []uint) (*tokenauth.Result, error) {
+	res, err := v.userValidator.Validate(ctx, credential, issuers)
+	if err == nil {
+		res.Permissions = []string{"chat"}
+	}
+	v.validated <- credential
+	return res, err
+}
+
+// A client whose App is switched off while requests resolve it: each request
+// that waits for the one answer is refused as itself, with its own subject,
+// and the hub is not asked to provision a user.
+func TestTokenAuthenticator_SwitchedOffWhileResolving(t *testing.T) {
 	e := newSwitchedOffEdge(t, setupEdgeSyncTestDB(t), true)
-	e.push(t, true, false, false)
+	validator := permittedValidator{validated: make(chan string, 2)}
+	tokenauth.Register(func() tokenauth.Validator { return validator })
+	installTokenAuth([]*pb.TokenIssuerConfig{{Id: 7, Slug: "idp", IssuerUrl: tokenUserIssuerURL, SubjectClaim: "sub", Adapter: "generic", Enabled: true, JitProvisioning: true}},
+		&pb.TokenAuthSettingsConfig{AutoProvisionEnabled: true, ProvisionTimeoutSeconds: 3})
 	a := NewTokenAuthenticator(e.db, tokenFakeDecrypt, e.store)
-	_, err := a.resolveClientOnce(context.Background(), &tokenauth.Result{IssuerID: 7, IssuerSlug: "idp", TenantID: "t", ClientID: "bound-cli"},
-		tokenbinding.Key{IssuerID: 7, TenantID: "t", ClientID: "bound-cli"}, false, time.Second)
-	assert.Equal(t, tokenauth.ReasonUnknownClient, tokenauth.ReasonOf(err))
+	a.SetUserProvisionRequester(e.asks.publish)
+	a.SetTokenClientResolver(&fakeTokenClients{answer: func(*pb.ProvisionTokenClientRequest) (*pb.ProvisionTokenClientResponse, error) {
+		t.Error("the hub is asked about a client the table names")
+		return nil, errors.New("not expected")
+	}})
+
+	// The resolution both requests wait for, held until the App is off.
+	key := tokenbinding.Key{IssuerID: 7, TenantID: "t", ClientID: "new-cli"}
+	release := make(chan struct{})
+	a.clients.flights.DoChan(fmt.Sprintf("%d\x00%s\x00%s", key.IssuerID, key.TenantID, key.ClientID), func() (any, error) {
+		<-release
+		return a.resolveClientOnce(context.Background(), &tokenauth.Result{IssuerID: 7, IssuerSlug: "idp", TenantID: "t", ClientID: key.ClientID}, key, false, time.Second)
+	})
+	type answer struct {
+		subject string
+		err     error
+	}
+	answers := make(chan answer, 2)
+	for _, subject := range []string{"carol", "dave"} {
+		go func() {
+			_, err := a.AuthenticateRequest(context.Background(), "Bearer user:"+subject+":new-cli", EndpointTokenAuthSetting{}, "")
+			answers <- answer{subject, err}
+		}()
+	}
+	<-validator.validated
+	<-validator.validated
+	// Both are about to wait. One that is late finds the binding itself, and
+	// is refused the same way.
+	time.Sleep(50 * time.Millisecond)
+	require.NoError(t, e.store.Apply(tokenbinding.Full(tokenbinding.Table{key: {AppID: 5, Off: true}})))
+	close(release)
+	for range 2 {
+		got := <-answers
+		assert.Equal(t, tokenauth.ReasonUnknownClient, tokenauth.ReasonOf(got.err), got.subject)
+		var refused *BoundRefusal
+		require.ErrorAs(t, got.err, &refused, got.subject)
+		assert.EqualValues(t, 5, refused.AppID)
+		assert.Equal(t, got.subject, refused.Identity.Subject.ID, "its own identity")
+	}
+	assert.Empty(t, e.asks.all(), "no user is provisioned")
 }
 
 // An edge restarted without its hub goes on refusing what was switched off,
@@ -332,11 +403,13 @@ func TestTokenAuthenticator_SwitchedOffAfterARestart(t *testing.T) {
 			_, err := e.auth(token)
 			assert.ErrorIs(t, err, coresvc.ErrCredentialCheckUnavailable, "%s: the lists cannot be read", token)
 		}
-		got, err := e.auth("user:alice:bound-cli")
-		require.NoError(t, err, "no actor: not affected")
-		assert.EqualValues(t, 5, got.AppID)
+		for _, token := range []string{"user:alice:bound-cli", "cc:bound-cli"} {
+			got, err := e.auth(token)
+			require.NoError(t, err, "%s: no actor but the client itself: not affected", token)
+			assert.EqualValues(t, 5, got.AppID, token)
+		}
 		e.push(t, false, false, false)
-		got, err = e.auth("act:alice:bound-cli:support-bot")
+		got, err := e.auth("act:alice:bound-cli:support-bot")
 		require.NoError(t, err, "the control plane is back")
 		assert.EqualValues(t, 5, got.AppID)
 		assert.EqualValues(t, edgeUser, got.ForUserID)

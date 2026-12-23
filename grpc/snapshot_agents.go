@@ -94,9 +94,11 @@ func namespaceAgentApps(db *gorm.DB, namespace string) ([]*pb.AgentAppConfig, er
 		return nil, err
 	}
 	apps, states := make([]models.App, len(rows)), make([]appState, len(rows))
+	byID := make(map[uint32]appState, len(rows))
 	for i, r := range rows {
 		apps[i] = r.App
 		states[i] = appState{AppID: r.ID, Kind: r.Kind, AgentStatus: r.AgentStatus, IsActive: r.IsActive, CredentialID: r.CredentialID, OwnerDisabled: r.OwnerDisabled}
+		byID[uint32(r.ID)] = states[i]
 	}
 	out, err := snapshotAgentApps(db, apps)
 	if err != nil || len(out) == 0 {
@@ -106,8 +108,8 @@ func namespaceAgentApps(db *gorm.DB, namespace string) ([]*pb.AgentAppConfig, er
 	if err != nil {
 		return nil, err
 	}
-	for i, a := range out { // one for each of apps, which are all agents
-		if a.Status == models.AgentStatusActive && !served(states[i]) {
+	for _, a := range out {
+		if a.Status == models.AgentStatusActive && !served(byID[a.AppId]) {
 			a.Status = models.AgentStatusSuspended
 		}
 	}

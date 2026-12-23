@@ -240,6 +240,9 @@ func (a *TokenAuthenticator) AuthenticateRequest(ctx context.Context, credential
 	// Not bound here (auto-provisioning), or bound to an App this edge
 	// does not hold yet: the control plane resolves it.
 	appID, err = a.resolveClient(ctx, res, key, ok, appID)
+	if off := (*clientOffError)(nil); errors.As(err, &off) {
+		return nil, a.clientAppOff(res, off.appID)
+	}
 	if err != nil {
 		// An unbound client the hub does not provision either: a verified
 		// subject is a user this edge has none for.
@@ -258,8 +261,17 @@ func (a *TokenAuthenticator) clientAppOff(res *tokenauth.Result, appID uint32) e
 	if a.agentApp(appID) {
 		return refusedToken(res, uint(appID), agentSuspended(uint(appID)))
 	}
-	return &tokenauth.RefusalError{Reason: tokenauth.ReasonUnknownClient, IssuerSlug: res.IssuerSlug,
-		Err: fmt.Errorf("the client's App %d, its credential or its owner is switched off", appID)}
+	return refusedToken(res, uint(appID), &tokenauth.RefusalError{Reason: tokenauth.ReasonUnknownClient, IssuerSlug: res.IssuerSlug,
+		Err: fmt.Errorf("the client's App %d, its credential or its owner is switched off", appID)})
+}
+
+// clientOffError is resolveClient's answer for a client whose App was
+// switched off meanwhile. Requests share the answer, and each refuses its own
+// token with clientAppOff.
+type clientOffError struct{ appID uint32 }
+
+func (e *clientOffError) Error() string {
+	return fmt.Sprintf("the client's App %d is switched off", e.appID)
 }
 
 // feed gives the validator the installed issuers and settings when they
