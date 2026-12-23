@@ -15,6 +15,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
+	"github.com/TykTechnologies/midsommar/v2/pkg/dbhold"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -225,6 +226,26 @@ func TestBeforeDay_Postgres(t *testing.T) {
 	for _, table := range rawTables {
 		assert.NotContains(t, partitions(t, db, table), names(table, -10, -10)[0])
 	}
+}
+
+// Like every background loop, the retention does not wait out an outage.
+func TestRetentionIsNotHeld_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 4)
+	oldPartitions(t, db, -10, -10)
+	pool, err := db.DB()
+	require.NoError(t, err)
+	held := db.Session(&gorm.Session{Context: t.Context()})
+	held.Config.ConnPool = dbhold.New(pool, time.Second, nil, 1)
+	held.Statement.ConnPool = held.Config.ConnPool
+	ran := 0
+	m, err := newMaintainer(held, leading(), func(_ context.Context, db *gorm.DB, _ time.Time) error {
+		ran++
+		assert.NotSame(t, held.Config.ConnPool, db.Statement.ConnPool)
+		return nil
+	})
+	require.NoError(t, err)
+	require.NoError(t, m.Pass(t.Context()))
+	assert.Equal(t, 2, ran)
 }
 
 func daysBefore(now time.Time, from, to int) []string {

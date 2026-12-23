@@ -7,6 +7,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/logger"
+	"github.com/TykTechnologies/midsommar/v2/pkg/dbhold"
 	"github.com/TykTechnologies/midsommar/v2/pkg/partition"
 	"github.com/TykTechnologies/midsommar/v2/pkg/safe"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -31,11 +32,11 @@ var rawTables = []string{"ledger_blocks", "ledger_calls"}
 
 // beforeDayGoes runs before the raw rows of a UTC day are removed, on Postgres
 // and on SQLite; an error keeps them, and it is tried again. It runs once for
-// each raw table, and again when a removal failed or another replica took
-// over, so running it twice must do no harm. When it runs again, some of the
-// day's rows can already be gone: those of the other table or, on SQLite, a
-// part of them (models/ledger.go, "When rollups become final"). It must return
-// when ctx is done.
+// each raw table on Postgres and once for both on SQLite, and again when a
+// removal failed or another replica took over, so running it twice must do no
+// harm. When it runs again, some of the day's rows can already be gone: those
+// of the other table or, on SQLite, a part of them (models/ledger.go, "When
+// rollups become final"). It must return when ctx is done.
 //
 // Nothing needs the rows yet.
 func beforeDayGoes(ctx context.Context, _ *gorm.DB, _ time.Time) error { return ctx.Err() }
@@ -70,6 +71,8 @@ func newMaintainer(db *gorm.DB, leader partition.Leader, beforeDay beforeDayFunc
 	if err != nil {
 		return nil, err
 	}
+	// As partition.New does: during an outage a pass fails and is tried again.
+	db = dbhold.Unheld(db)
 	for _, table := range rawTables {
 		if err := m.Register(partition.Table{
 			Name: table, Granularity: partition.Day,

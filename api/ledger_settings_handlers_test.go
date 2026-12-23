@@ -11,6 +11,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services/audit"
 )
 
@@ -44,6 +45,7 @@ func TestLedgerSettings(t *testing.T) {
 		for method, body := range map[string]any{http.MethodGet: nil, http.MethodPut: gin.H{"enabled": true, "retention_days": 2}} {
 			code, answer, _ := call(method, body)
 			assert.Equal(t, http.StatusPaymentRequired, code, "%s: %s", method, answer)
+			assert.Contains(t, answer, authz.CodeEnterpriseRequired)
 		}
 		assert.Empty(t, trail.changes)
 		return

@@ -8,6 +8,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services/audit"
 	"github.com/TykTechnologies/midsommar/v2/services/ledger"
 	"github.com/gin-gonic/gin"
@@ -51,7 +52,7 @@ func (a *API) writeLedgerSettings(c *gin.Context, s models.LedgerSettings) {
 // ledgerSettingsEnterprise answers 402 and false in Community Edition.
 func ledgerSettingsEnterprise(c *gin.Context) bool {
 	if !config.IsEnterprise() {
-		jsonError(c, http.StatusPaymentRequired, "Payment Required", "the context ledger is an Enterprise feature")
+		c.JSON(http.StatusPaymentRequired, authz.EnterpriseRequired("The context ledger needs the Enterprise Edition"))
 		return false
 	}
 	return true
