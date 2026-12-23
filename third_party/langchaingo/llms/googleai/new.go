@@ -65,7 +65,7 @@ func New(ctx context.Context, opts ...Option) (*GoogleAI, error) {
 		gi.opts = clientOptions
 	}
 
-	client, err := genai.NewClient(ctx, clientOptions.ClientOptions...)
+	client, err := genai.NewClient(ctx, withoutCacheConn(clientOptions.ClientOptions)...) // Tyk: see withoutCacheConn.
 	if err != nil {
 		return gi, err
 	}

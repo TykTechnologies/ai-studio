@@ -104,6 +104,7 @@ func TestTokenAnalytics_MalformedJSON_NoRecord(t *testing.T) {
 	mockUpstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		jsonResponse := []byte(`{"id": "chatcmpl-bad", "usage": invalid}`)
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Encoding", "gzip")
 		w.WriteHeader(http.StatusOK)
 
 		gzipCompressedBody := compressWithGzip(t, jsonResponse)
@@ -129,11 +130,11 @@ func TestTokenAnalytics_MalformedJSON_NoRecord(t *testing.T) {
 	require.NoError(t, db.Model(&models.LLMChatRecord{}).Count(&chatCount).Error)
 	assert.Equal(t, int64(0), chatCount, "no LLMChatRecord should exist for malformed JSON response")
 
-	// No ProxyLog either — AnalyzeResponse returns early on unmarshal error,
-	// before the ProxyLog is recorded. This is the current system behavior.
-	var logCount int64
-	require.NoError(t, db.Model(&models.ProxyLog{}).Count(&logCount).Error)
-	assert.Equal(t, int64(0), logCount, "no ProxyLog should exist when response analysis fails")
+	// The answer is logged as it came.
+	var logs []models.ProxyLog
+	awaitStep(t, "storing the proxy log", func() bool { return db.Find(&logs).Error == nil && len(logs) > 0 })
+	require.Len(t, logs, 1)
+	assert.Equal(t, `{"id": "chatcmpl-bad", "usage": invalid}`, logs[0].ResponseBody)
 }
 
 func TestTokenAnalytics_Upstream500(t *testing.T) {

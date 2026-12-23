@@ -179,6 +179,7 @@ func startHubEdge(t *testing.T, id, controlAddr string) *hubEdge {
 		Security:      config.SecurityConfig{EncryptionKey: encryptionKey, JWTSecret: "projects-e2e-secret"},
 		Analytics:     config.AnalyticsConfig{Enabled: true, BufferSize: 1, FlushInterval: 100 * time.Millisecond},
 		Observability: config.ObservabilityConfig{LogLevel: "error", LogFormat: "json"},
+		Gateway:       config.GatewayConfig{NativeReconcileInterval: 200 * time.Millisecond, NativePollInterval: 200 * time.Millisecond},
 		HubSpoke: config.HubSpokeConfig{
 			Mode: "edge", EdgeID: id, ControlEndpoint: controlAddr, ClientToken: hubAuthToken, AllowInsecure: true,
 			ReconnectInterval: 100 * time.Millisecond, HeartbeatInterval: 300 * time.Millisecond, SyncTimeout: 5 * time.Second,

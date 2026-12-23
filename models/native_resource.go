@@ -58,6 +58,11 @@ type NativeResource struct {
 	// request, so usage accounted later without a request carries them.
 	OnBehalfOf  string `gorm:"size:255"`
 	ActingAgent string `gorm:"size:255"`
+	// Identity is the rest of the creating request's identity, for the
+	// analytics records and the user and agent type budgets of that usage.
+	// NULL on rows written before the column existed, whose usage counts
+	// towards no such budget. Never returned to clients.
+	Identity *AnalyticsIdentity `gorm:"serializer:json;type:text"`
 	// ProjectID is the creating request's project, so usage accounted later
 	// (an async batch) is charged to it.
 	ProjectID *uint

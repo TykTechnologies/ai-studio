@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -218,11 +219,31 @@ type failoverHarness struct {
 	recorder          analytics.AnalyticsHandler
 	// breaksOff: the vendor breaks off its streams, and so does the gateway.
 	breaksOff bool
+	// received is what post has read of its answers so far.
+	received received
 
 	// timings: each request's stream timing (stream_landmarks.go), by the
 	// path it arrived on.
 	timingsMu sync.Mutex
 	timings   []pathTiming
+	inFlight  atomic.Int64 // requests whose handler has not returned
+}
+
+type received struct {
+	sync.Mutex
+	bytes.Buffer
+}
+
+func (r *received) Write(b []byte) (int, error) {
+	r.Lock()
+	defer r.Unlock()
+	return r.Buffer.Write(b)
+}
+
+func (r *received) has(text string) bool {
+	r.Lock()
+	defer r.Unlock()
+	return bytes.Contains(r.Bytes(), []byte(text))
 }
 
 type pathTiming struct {
@@ -234,6 +255,8 @@ type pathTiming struct {
 // streaming handlers record on (streamTimingOn), and keeps it for the test.
 func (h *failoverHarness) withTimings(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.inFlight.Add(1)
+		defer h.inFlight.Add(-1)
 		t := newStreamTiming(time.Now())
 		h.timingsMu.Lock()
 		h.timings = append(h.timings, pathTiming{r.URL.Path, t})
@@ -343,7 +366,7 @@ func (h *failoverHarness) post(path, body string, headers ...string) (*http.Resp
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(h.t, err)
 	defer resp.Body.Close()
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.TeeReader(resp.Body, &h.received))
 	if h.breaksOff {
 		require.ErrorIs(h.t, err, io.ErrUnexpectedEOF)
 	} else {

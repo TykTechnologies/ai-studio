@@ -26,11 +26,6 @@ func setupPromptTemplateService(t *testing.T) (*Service, uint) {
 	t.Helper()
 	db := setupTestDB(t)
 	require.NoError(t, db.AutoMigrate(&models.App{}, &models.Credential{}, &models.AppPromptTemplate{}))
-	// One connection: a second would open a new, empty in-memory database
-	// (Matched writes from a goroutine of its own).
-	sqlDB, err := db.DB()
-	require.NoError(t, err)
-	sqlDB.SetMaxOpenConns(1)
 	svc := NewService(db)
 	app := &models.App{Name: "pr-review bot", UserID: 1}
 	require.NoError(t, app.Create(db))

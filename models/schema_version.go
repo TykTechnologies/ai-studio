@@ -397,7 +397,20 @@ const (
 	// 83: agent type catalog (TAS-83, midsommar-clean-d5wx.17): agent_types
 	//     last_seen_version and request_count (defaulted); an index on
 	//     agent_policy_assignments.pack_id. Additive.
-	SchemaVersion          = 83
+	// 84: the context ledger (Enterprise, TAS-103 to TAS-106; new tables,
+	//     additive): ledger_calls and ledger_blocks (partitioned by day on
+	//     Postgres), ledger_keys, ledger_fingerprints,
+	//     ledger_fingerprint_categories, ledger_turn_rollups,
+	//     ledger_session_rollups, ledger_daily_rollups, ledger_settings,
+	//     ledger_categories, taxonomies, taxonomy_versions, taxonomy_categories,
+	//     ledger_insights and whatif_results (midsommar-clean-d5wx.35).
+	// 85: identity_budgets (new table): budgets per signed-in user and per
+	//     agent type (midsommar-clean-znqr.28, TAS-121), and
+	//     idx_llm_chat_records_agent_type_time (partial,
+	//     models.ConcurrentIndexes); native_resources.identity (nullable
+	//     text). Additive. Older code ignores them and sends
+	//     edges no identity budgets: edges keep the last ones synced.
+	SchemaVersion          = 85
 	MinReaderSchemaVersion = 77
 )
 

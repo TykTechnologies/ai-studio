@@ -242,8 +242,9 @@ func LoadLastKnownGood(db *gorm.DB, encryptionKey, namespace string, maxAge time
 
 // restoringSnapshots holds, per database, the fingerprint of the stored
 // snapshot the edge is starting from. Applying that snapshot again puts the
-// tables and the in-memory configuration back; the stored row already holds
-// it and is left as it is, with the time it was first applied.
+// tables and the in-memory configuration back, but for what also changes
+// between snapshots (EdgeSyncService.apply); the stored row already holds it
+// and is left as it is, with the time it was first applied.
 var restoringSnapshots sync.Map // dbKey -> [sha256.Size]byte
 
 // KeepStoredSnapshot tells the sync services on db that lkg is about to be
@@ -253,4 +254,11 @@ func KeepStoredSnapshot(db *gorm.DB, lkg *LastKnownGood) {
 	if fp, ok := snapshotFingerprint(lkg.Snapshot); ok {
 		restoringSnapshots.Store(dbKey(db), fp)
 	}
+}
+
+// restoresStored reports whether the snapshot with fingerprint is the stored
+// one the edge is starting from. Only the first snapshot applied can be.
+func (s *EdgeSyncService) restoresStored(fingerprint [sha256.Size]byte) bool {
+	fp, ok := restoringSnapshots.LoadAndDelete(dbKey(s.db))
+	return ok && fp.([sha256.Size]byte) == fingerprint
 }

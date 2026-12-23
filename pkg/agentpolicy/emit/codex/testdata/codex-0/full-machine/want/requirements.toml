@@ -18,6 +18,7 @@ managed_allowed_domains_only = true
 
 [features]
 hooks = true
+plugins = false
 
 [hooks]
 [[hooks.PreToolUse]]

@@ -2352,6 +2352,8 @@ definitions:
             type: string
           last_sync_ack:
             type: string
+          license_state:
+            type: string
           loaded_checksum:
             type: string
           loaded_version:
@@ -2360,7 +2362,6 @@ definitions:
             additionalProperties: true
             type: object
           namespace:
-            description: Always "default" in CE
             type: string
           owner_label:
             description: |-
@@ -3103,6 +3104,42 @@ definitions:
       updated_at:
         type: string
     type: object
+  api.IdentityBudgetBody:
+    properties:
+      amount:
+        description: Amount is the budget per period, 0 or more; 0 allows nothing.
+        type: number
+      budget_period:
+        description: BudgetPeriod is monthly (the default), weekly or daily.
+        type: string
+      budget_start_date:
+        description: BudgetStartDate anchors the period; null is the calendar one.
+        type: string
+        x-nullable: true
+    required:
+    - amount
+    type: object
+  api.IdentityBudgetsResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/services.IdentityBudgetView'
+        type: array
+      edges_without_identity_budgets:
+        description: |-
+          EdgesWithoutIdentityBudgets lists those Microgateways, only for
+          callers who may list Microgateways (edges:read, as GET /edges).
+        items:
+          $ref: '#/definitions/services.OlderProjectEdge'
+        type: array
+      some_edges_without_identity_budgets:
+        description: |-
+          SomeEdgesWithoutIdentityBudgets says that a connected Microgateway
+          does not enforce these budgets, because it predates them or is a
+          Community Edition build; null when it could not be checked.
+        type: boolean
+        x-nullable: true
+    type: object
   api.IdentityRequirementsEdgesError:
     properties:
       edges:
@@ -3517,6 +3554,15 @@ definitions:
         type: array
       meta:
         $ref: '#/definitions/api.MCPPageMeta'
+    type: object
+  api.ManagedSettingsResponse:
+    properties:
+      checksum:
+        type: string
+      settings:
+        type: object
+      uuid:
+        type: string
     type: object
   api.MemberUsageBody:
     properties:
@@ -8639,8 +8685,8 @@ definitions:
       request_count:
         description: |-
           RequestCount is about how many model calls were seen. It is written
-          every few seconds and not at shutdown, so it is approximate; usage
-          reports read the chat records.
+          every few seconds, and what a Studio saw last can be lost when it ends,
+          so it is approximate; usage reports read the chat records.
         type: integer
       status:
         $ref: '#/definitions/models.AgentTypeStatus'
@@ -11361,6 +11407,53 @@ definitions:
         type: boolean
       user_id:
         type: integer
+    type: object
+  services.IdentityBudgetView:
+    properties:
+      amount:
+        description: Amount is the budget per period; 0 allows nothing.
+        type: number
+      blocked:
+        description: |-
+          Blocked says that Microgateways refuse its requests: the budget is 0,
+          spent, or its spend mixes currencies.
+        type: boolean
+      budget_period:
+        description: BudgetPeriod is monthly, weekly or daily.
+        type: string
+      budget_start_date:
+        type: string
+        x-nullable: true
+      currency:
+        type: string
+      current_usage:
+        description: |-
+          CurrentUsage is the spend this period, in Currency. It is 0 when the
+          period mixes currencies: MixedCurrencySpend then has the spend of each.
+        type: number
+      key:
+        description: Key is the user id or the agent type id.
+        type: string
+      mixed_currency_spend:
+        additionalProperties:
+          type: number
+        type: object
+      name:
+        description: |-
+          Name is the user's name (or email) or the agent type's name; empty
+          when Studio has none for the key.
+        type: string
+      percentage:
+        type: number
+        x-nullable: true
+      period_end:
+        description: PeriodEnd is the start of the next period.
+        type: string
+      period_start:
+        type: string
+      scope:
+        description: Scope is user or agent_type.
+        type: string
     type: object
   services.OlderProjectEdge:
     properties:
@@ -25248,6 +25341,128 @@ paths:
       summary: Create or update a group (team) by external_id
       tags:
       - groups
+  /identity-budgets:
+    get:
+      description: 'Every budget of a signed-in user (across all Apps and projects)
+        or an agent type, with its spend this period (Enterprise). Microgateways enforce
+        them; Studio''s embedded gateway does not, but its spend counts. Studio chat
+        is neither counted nor refused. They count requests with a verified user or
+        agent type: a personal key counts for its owner, an App key names no user.
+        An agent''s own budget is its App''s. User budgets need users:read, agent
+        type budgets agent-types:read; a caller with one of them gets those budgets
+        only.'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.IdentityBudgetsResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List budgets per user and per agent type
+      tags:
+      - identity-budgets
+  /identity-budgets/{scope}/{key}:
+    delete:
+      description: Microgateways stop applying it, and lift its block, with the next
+        budget sync (Enterprise). A user's budget needs users:write, and a full administrator
+        when the user is one; an agent type's needs agent-types:write.
+      parameters:
+      - description: user or agent_type
+        in: path
+        name: scope
+        required: true
+        type: string
+      - description: User id or agent type id
+        in: path
+        name: key
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Remove the budget of a user or agent type
+      tags:
+      - identity-budgets
+    put:
+      consumes:
+      - application/json
+      description: Creates or replaces the budget (Enterprise). Microgateways apply
+        it, and lift a block it no longer justifies, with the next budget sync. A
+        user's budget needs users:write, and a full administrator when the user is
+        one; an agent type's needs agent-types:write.
+      parameters:
+      - description: user or agent_type
+        in: path
+        name: scope
+        required: true
+        type: string
+      - description: User id or agent type id
+        in: path
+        name: key
+        required: true
+        type: string
+      - description: Budget
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/api.IdentityBudgetBody'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/services.IdentityBudgetView'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Set the budget of a user or agent type
+      tags:
+      - identity-budgets
   /ingest/tyk-analytics:
     post:
       consumes:
@@ -30373,7 +30588,8 @@ paths:
       description: 'To an agent type Studio-wide, to a project, or to an agent type
         in a project, replacing the pack assigned there. The most specific assignment
         applies: agent type in the project, then the project, then the agent type
-        Studio-wide. It follows the pack''s current version.'
+        Studio-wide. It follows the pack''s current version. A policy that the agent
+        type cannot use is refused (400).'
       parameters:
       - description: Assignment
         in: body
@@ -30578,6 +30794,7 @@ paths:
       consumes:
       - application/json
       description: Makes an existing version current again, wherever the pack is assigned.
+        A policy that an agent type there cannot use is refused (400).
       parameters:
       - description: Pack ID
         in: path
@@ -30599,6 +30816,10 @@ paths:
             additionalProperties:
               $ref: '#/definitions/api.PolicyPackVersionResponse'
             type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
         "402":
           description: Payment Required
           schema:
@@ -30645,8 +30866,9 @@ paths:
       consumes:
       - application/json
       description: Stores the policy as the next version and makes it current, which
-        also applies it wherever the pack is assigned. A version never changes. Policies
-        that lock settings need the Enterprise Edition (402).
+        also applies it wherever the pack is assigned. A policy that an agent type
+        there cannot use is refused (400). A version never changes. Policies that
+        lock settings need the Enterprise Edition (402).
       parameters:
       - description: Pack ID
         in: path
@@ -30720,8 +30942,9 @@ paths:
     post:
       consumes:
       - application/json
-      description: Checks a policy document as publishing it would, and returns its
-        canonical form and checksum. Nothing is stored.
+      description: Checks the policy document alone, and returns its canonical form
+        and checksum. Whether the agent types that a pack is assigned to can use it
+        is checked when it is published or assigned. Nothing is stored.
       parameters:
       - description: Policy document
         in: body
@@ -39397,6 +39620,54 @@ paths:
           schema:
             $ref: '#/definitions/api.OAuthErrorResponse'
       summary: Sign-in client authorization server metadata
+      tags:
+      - oauth
+  /x/{agentType}/managed/settings:
+    get:
+      description: The settings of the policy pack in force for the project and agent
+        type of the sign-in token (Enterprise). 204 when none is assigned.
+      parameters:
+      - description: claude-code
+        in: path
+        name: agentType
+        required: true
+        type: string
+      - description: ETag of the settings the client has
+        in: header
+        name: If-None-Match
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.ManagedSettingsResponse'
+        "204":
+          description: No policy is assigned
+        "304":
+          description: The client has the current settings
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "429":
+          description: Too Many Requests
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+      summary: Managed settings for Claude Code
       tags:
       - oauth
 securityDefinitions:

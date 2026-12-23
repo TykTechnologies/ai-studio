@@ -132,6 +132,20 @@ func unreadableResponse(llm *models.LLM, r *http.Request, statusCode int, extrac
 	return false, ""
 }
 
+// releaseBeforeBlock returns the bytes to send of a read in which a tool call
+// is blocked: the events before the call. When one of them could not be read,
+// the guardrails apply their fail mode, as to a read without a blocked call,
+// and nothing is sent when one fails closed.
+func releaseBeforeBlock(llm *models.LLM, text *streamText, release []byte, statusCode int, r *http.Request) []byte {
+	if err := text.unreadableNow(); err != nil {
+		if blocked, _ := unreadableResponse(llm, r, statusCode, err); blocked {
+			return nil
+		}
+	}
+	text.sent = text.passed
+	return text.release(release)
+}
+
 // isUnreadable reports whether extractErr leaves an answer the response
 // guardrails had to read unread. A body that parsed but has no text (tool
 // calls only) is not unreadable, and an upstream error answer is not screened

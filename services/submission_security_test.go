@@ -8,15 +8,11 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 func setupSecurityTestDB(t *testing.T) *gorm.DB {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
-	err = studiodb.Migrate(db)
-	require.NoError(t, err)
+	db := studiodb.Open(t)
 	return db
 }
 
@@ -408,7 +404,10 @@ func TestSecurity_UserDeletion_UGCCleanupIsTransactional(t *testing.T) {
 	assert.True(t, ds.Active)
 	assert.True(t, ds.CommunitySubmitted)
 
-	// Delete the user
+	// Delete the user. Without the notification to the administrators: it is
+	// sent on a connection of its own while the deletion's transaction is open,
+	// and this database has only one.
+	svc.NotificationService = nil
 	err := svc.DeleteUser(user)
 	require.NoError(t, err)
 

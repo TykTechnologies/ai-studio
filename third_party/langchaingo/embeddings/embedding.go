@@ -3,6 +3,7 @@ package embeddings
 import (
 	"context"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/internal/sliceutil"
@@ -50,6 +51,16 @@ type EmbedderImpl struct {
 
 	StripNewLines bool
 	BatchSize     int
+}
+
+// Close closes the client the embedder was made with, if it has a Close.
+//
+// Tyk: added, as the Google clients keep connections open until closed.
+func (ei *EmbedderImpl) Close() error {
+	if c, ok := ei.client.(io.Closer); ok {
+		return c.Close()
+	}
+	return nil
 }
 
 // EmbedQuery embeds a single text.

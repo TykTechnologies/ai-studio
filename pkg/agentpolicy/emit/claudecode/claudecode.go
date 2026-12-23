@@ -132,6 +132,7 @@ func (e Emitter) Emit(in emit.Input, out *emit.Output) error {
 	c.clientVersion()
 	c.telemetry()
 	c.sandbox()
+	c.mods()
 	if err := c.headers(); err != nil {
 		return err
 	}
@@ -204,6 +205,10 @@ type compiler struct {
 	// main takes what any source may carry; machine what must be on the
 	// machine. They are the same object unless the delivery is Served.
 	main, machine settings
+	// guarded: MCP servers, permissions or the sandbox are locked, which blocks
+	// the user's mods. listed: without a lock, the policy sets something there
+	// that the user cannot lift.
+	guarded, listed bool
 	// toGateway: the settings send the model requests to the gateway.
 	toGateway     bool
 	customHeaders []string
@@ -495,6 +500,22 @@ func (c *compiler) hooks() {
 	}
 }
 
+// mods keeps out the mods that the user installs, where MCP servers,
+// permissions or the sandbox are locked. A mod is a plugin that runs code in
+// Claude Code, outside its sandbox.
+//
+// https://code.claude.com/docs/en/plugins/mods/admin.md
+func (c *compiler) mods() {
+	h := c.policy.Hooks
+	switch {
+	case c.guarded:
+		c.main["pluginConfigs"] = settings{"cc-plugin-sec-default@builtin": settings{"options": settings{"allowManagedModsOnly": true}}}
+		c.out.Warn(emit.WarnRequires, "", "Locked MCP servers, permissions or a locked sandbox block every Claude Code mod that does not come from managed settings, also one that your organization turned on at claude.ai. Other plugins still work.")
+	case c.listed && (h == nil || !c.Locks(h.Section)): // locked hooks block them too
+		c.out.Warn(emit.WarnRequires, "", "The user cannot lift the denied MCP servers, the deny and ask rules, or the sandbox, but can still install Claude Code mods. A mod can add tools, is not sandboxed, and what it does itself can skip these rules. To block such mods, lock the MCP, permissions or sandbox section.")
+	}
+}
+
 // telemetry writes to the machine: the client asks the user to approve an
 // endpoint in served settings, and takes the telemetry variables from one
 // source only.
@@ -550,6 +571,8 @@ func (c *compiler) sandbox() {
 		c.out.Partial(mode, "There is nothing to write: off is Claude Code's default.")
 	}
 	if on {
+		c.guarded = c.guarded || c.Locks(s.Section)
+		c.listed = c.listed || c.Managed() && !c.Locks(s.Section)
 		box := c.main.object("sandbox")
 		box["enabled"] = true
 		if c.Locks(s.Section) {
