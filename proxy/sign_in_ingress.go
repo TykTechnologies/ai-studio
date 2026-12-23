@@ -405,7 +405,8 @@ func messagesModels(conf *models.LLM) []string {
 // handleSignInModels serves GET /x/{agent-type}/v1/models, behind the
 // credential middleware: the models of the App's LLMs, each under the name
 // that POST /x/{agent-type}/v1/messages routes to it: "slug/model" when the
-// bare name is ambiguous or goes to another LLM.
+// bare name is ambiguous or goes to another LLM. LLMs the acting agent or the
+// user it acts for does not hold (extraHolders) are left out.
 func (p *Proxy) handleSignInModels(w http.ResponseWriter, r *http.Request) {
 	app, _ := r.Context().Value("app").(*models.App)
 	if app == nil {
@@ -419,7 +420,11 @@ func (p *Proxy) handleSignInModels(w http.ResponseWriter, r *http.Request) {
 	}
 	var entries []AnthropicModelListEntry
 	seen := map[string]bool{}
+	others := extraHolders(r.Context())
 	for _, rt := range routes {
+		if slices.ContainsFunc(others, func(h grantHolder) bool { return !h.holdsLLM(rt.conf.ID) }) {
+			continue
+		}
 		for _, m := range messagesModels(rt.conf) {
 			if !plainModelName.MatchString(m) || !servesMessagesModel(rt.conf, m) {
 				continue
