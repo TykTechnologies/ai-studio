@@ -45,7 +45,7 @@ The Microgateway checks the certificate on every request, not once per connectio
 | A user's token | Both: the Agent acts for the user. See below. |
 | A token without a user, such as one from the client credentials grant | Both must name the same Agent: the token's client must be bound to the Agent of the certificate. The request then runs as that Agent, at assurance `attested`. Otherwise it is refused. |
 
-**With a user's token**, the Agent of the certificate acts for that user, at assurance `attested`. The request may use only what [both the user and the Agent may use](./agent-identity.md#what-an-agent-may-reach-for-a-user). It is refused when the token belongs to another Agent, or names an actor that is not this Agent.
+**With a user's token**, the Agent of the certificate acts for that user, at assurance `attested`. The request may use only what [both the user and the Agent may use](./agent-identity.md#what-an-agent-may-reach-for-a-user). It is refused when the token belongs to another Agent, or names an actor that is not this Agent. When the token's client is bound to an ordinary App, the request runs as that App and is limited to it as well.
 
 **With any token**, a certificate that has a SPIFFE ID and fails its check refuses the request. The token alone is not enough then.
 
@@ -195,7 +195,7 @@ The `https_spiffe` profile is not supported. Use one of the two sources above.
 
 ## Refusals
 
-A certificate or JWT-SVID that fails its check is answered with 401 `invalid_token`. The reason is in the Microgateway's log and on the request's span, not in the answer. A suspended Agent gets 403 `agent_suspended`.
+A certificate or JWT-SVID that fails its check is answered with 401 `invalid_token`. The reason is in the Microgateway's log and on the request's span, not in the answer. A suspended Agent gets 403 `agent_suspended`. A token that does not go with the certificate is logged with the reason `agent_mismatch`.
 
 Behind nginx, an expired or not yet valid certificate is refused by nginx itself, with 400 `The SSL certificate error`, also with `ssl_verify_client optional_no_ca`. Such a request never reaches the Microgateway, so its log has no entry for it.
 
