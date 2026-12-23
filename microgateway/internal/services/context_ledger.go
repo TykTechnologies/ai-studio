@@ -3,7 +3,6 @@ package services
 import (
 	"encoding/base64"
 	"sync"
-	"sync/atomic"
 
 	"github.com/rs/zerolog/log"
 
@@ -13,18 +12,19 @@ import (
 )
 
 var (
+	contextLedgerMu sync.Mutex
 	// appliedContextLedger is the ledger settings of the latest applied
 	// snapshot, which can arrive before the decryption key or the recorder is
-	// there.
-	appliedContextLedger atomic.Pointer[pb.ContextLedgerConfig]
-	contextLedgerMu      sync.Mutex
+	// there. It is used only under contextLedgerMu, so that nothing older
+	// replaces it.
+	appliedContextLedger *pb.ContextLedgerConfig
 )
 
 // StartContextLedger makes r this edge's ledger recorder and gives it the key
 // the hub has sent, now or later.
 func StartContextLedger(r *capture.Recorder) {
 	capture.Install(r)
-	installContextLedger(appliedContextLedger.Load())
+	refreshContextLedger()
 }
 
 // installContextLedger applies the context ledger settings of an applied
@@ -34,12 +34,22 @@ func StartContextLedger(r *capture.Recorder) {
 func installContextLedger(c *pb.ContextLedgerConfig) {
 	contextLedgerMu.Lock()
 	defer contextLedgerMu.Unlock()
-	appliedContextLedger.Store(c)
-	r := capture.Installed()
-	if r == nil {
-		return
+	appliedContextLedger = c
+	applyContextLedger()
+}
+
+// refreshContextLedger applies the latest settings again, once the recorder or
+// the decryption key is there.
+func refreshContextLedger() {
+	contextLedgerMu.Lock()
+	defer contextLedgerMu.Unlock()
+	applyContextLedger()
+}
+
+func applyContextLedger() {
+	if r := capture.Installed(); r != nil {
+		r.SetKey(contextLedgerKey(appliedContextLedger), uint(appliedContextLedger.GetTaxonomyVersionId()))
 	}
-	r.SetKey(contextLedgerKey(c), uint(c.GetTaxonomyVersionId()))
 }
 
 func contextLedgerKey(c *pb.ContextLedgerConfig) *contextledger.Key {

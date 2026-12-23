@@ -65,9 +65,10 @@ type streamPart struct {
 	index  int
 	o      *object
 	text   map[string]*strings.Builder
-	input  strings.Builder // an Anthropic tool's input, as JSON text
-	calls  []*streamPart   // of a chat message
-	pieces []any           // of a Google candidate
+	input  strings.Builder     // an Anthropic tool's input, as JSON text
+	calls  []*streamPart       // of a chat message
+	byCall map[int]*streamPart // calls by their index
+	pieces []any               // of a Google candidate
 }
 
 func newPart(index int) *streamPart {
@@ -190,12 +191,15 @@ func (p *streamPart) call(c *object) {
 	} else if id == "" && index > 0 {
 		index = p.calls[index-1].index
 	}
-	i := slices.IndexFunc(p.calls, func(q *streamPart) bool { return q.index == index })
-	if i < 0 {
-		i = len(p.calls)
-		p.calls = append(p.calls, newPart(index))
+	call := p.byCall[index]
+	if call == nil {
+		call = newPart(index)
+		p.calls = append(p.calls, call)
+		if p.byCall == nil {
+			p.byCall = map[int]*streamPart{}
+		}
+		p.byCall[index] = call
 	}
-	call := p.calls[i]
 	if id != "" {
 		call.o.set("id", id)
 	}

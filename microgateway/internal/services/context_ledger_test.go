@@ -24,7 +24,7 @@ func ledgerRecorder(t *testing.T) (*capture.Recorder, <-chan *capture.Entry) {
 	r := capture.New(func(e *capture.Entry) bool { entries <- e; return true }, capture.Options{})
 	reset := func() {
 		capture.Install(nil)
-		appliedContextLedger.Store(nil)
+		installContextLedger(nil)
 	}
 	reset()
 	setAgentTracingKeyCrypto(NewCryptoService(agentTracingTestEncKey))

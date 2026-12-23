@@ -28,9 +28,7 @@ func setAgentTracingKeyCrypto(c CryptoServiceInterface) {
 	if k := pendingAgentTracingKey.Load(); k != nil {
 		installAgentTracingKey(k)
 	}
-	if l := appliedContextLedger.Load(); l != nil {
-		installContextLedger(l)
-	}
+	refreshContextLedger()
 	if p := pendingSpanUserID.Load(); p != nil {
 		installSpanUserID(p)
 	}
