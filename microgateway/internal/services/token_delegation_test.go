@@ -122,7 +122,7 @@ func TestTokenAuthenticator_AgentsActForUsers(t *testing.T) {
 
 	// Suspended: the refusal names the agent App and who was verified.
 	installAgentApps([]*pb.AgentAppConfig{{AppId: 20, Status: models.AgentStatusSuspended,
-		Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingTokenClient, IssuerId: 7, TenantId: "t", Value: "agent-cli"}}}})
+		Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingTokenClient, IssuerId: 7, TenantId: "t", Value: "agent-cli"}}}}, time.Time{})
 	_, err = auth("user:alice:agent-cli")
 	assert.Equal(t, authidentity.ErrAgentSuspended, identityCode(t, err))
 	bound = nil
