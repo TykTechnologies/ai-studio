@@ -30,7 +30,7 @@ func TestAuthenticateWorkload_NeedsALiveBinding(t *testing.T) {
 	t.Cleanup(ForgetAgents)
 	db := setupEdgeSyncTestDB(t)
 	require.NoError(t, database.Migrate(db))
-	require.NoError(t, PersistAppliedSnapshots(db, snapshotTestKey))
+	keepLists(t, db)
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
 	t.Cleanup(func() { store.Close() })
