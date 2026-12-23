@@ -187,9 +187,15 @@ func TestHandleRegisterOAuthClient_AuthMethodAndGrantTypes(t *testing.T) {
 	assert.Equal(t, "client_secret_basic", c.TokenEndpointAuthMethod)
 	assert.Equal(t, "authorization_code", c.GrantTypes)
 
+	// Grant types that are not offered are left out, and the answer says so.
+	code, out = register(gin.H{"grant_types": []string{"authorization_code", "refresh_token", "client_credentials", "refresh_token"}})
+	require.Equal(t, http.StatusCreated, code, out)
+	assert.Equal(t, []interface{}{"authorization_code", "refresh_token"}, out["grant_types"])
+	assert.Equal(t, "authorization_code refresh_token", stored(t, out["client_id"].(string)).GrantTypes)
+
 	for name, body := range map[string]gin.H{
 		"unknown auth method":      {"token_endpoint_auth_method": "private_key_jwt"},
-		"unknown grant type":       {"grant_types": []string{"authorization_code", "client_credentials"}},
+		"only unknown grant types": {"grant_types": []string{"client_credentials"}},
 		"refresh without the code": {"grant_types": []string{"refresh_token"}},
 		"implicit is not offered":  {"grant_types": []string{"implicit"}},
 	} {
