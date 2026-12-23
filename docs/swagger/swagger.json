@@ -8331,7 +8331,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "An agent the caller can see (as GET /common/agent-identities lists them) with its identity bindings: identifiers only, never a secret. Any other App answers 404.",
+                "description": "An agent the caller can see (as GET /common/agent-identities lists them) with its identity bindings (identifiers only, never a secret) and what it can reach: the models, tools, datasources and MCP servers the gateways serve to its App, each MCP server with who governs access to it. suspend_in is idp when an identity provider alone governs everything it reaches, so suspending it in AI Studio would stop nothing. Any other App answers 404.",
                 "produces": [
                     "application/json"
                 ],
@@ -45259,6 +45259,14 @@
         "api.PortalAgent": {
             "type": "object",
             "properties": {
+                "access": {
+                    "description": "Access is what the agent can reach through the gateways (detail\nonly; nil when it could not be read).",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/services.AgentAccess"
+                        }
+                    ]
+                },
                 "agent_status": {
                     "type": "string"
                 },
@@ -45311,6 +45319,10 @@
                     "type": "integer"
                 },
                 "project_name": {
+                    "type": "string"
+                },
+                "suspend_in": {
+                    "description": "SuspendIn says where the agent is suspended (detail only): studio, or\nidp when all it reaches is MCP servers whose access an identity\nprovider alone governs, so that suspending it in AI Studio would stop\nnothing. It is studio when that cannot be told.",
                     "type": "string"
                 },
                 "usage": {
@@ -54531,6 +54543,118 @@
                 "TargetLLM",
                 "TargetModelRouter"
             ]
+        },
+        "services.AgentAccess": {
+            "type": "object",
+            "properties": {
+                "datasources": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.AgentDatasource"
+                    }
+                },
+                "mcp_servers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.AgentMCPServer"
+                    }
+                },
+                "models": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.AgentModelRoute"
+                    }
+                },
+                "tools": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.AgentTool"
+                    }
+                }
+            }
+        },
+        "services.AgentDatasource": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "services.AgentMCPServer": {
+            "type": "object",
+            "properties": {
+                "governance": {
+                    "$ref": "#/definitions/models.MCPGovernance"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "slug": {
+                    "type": "string"
+                }
+            }
+        },
+        "services.AgentModelRoute": {
+            "type": "object",
+            "properties": {
+                "any_model": {
+                    "description": "AnyModel is true for an LLM without a list of allowed models.",
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "kind": {
+                    "description": "llm, model_router or semantic_router",
+                    "type": "string"
+                },
+                "models": {
+                    "description": "Models are the model names the route lists: an LLM's allowed models\n(patterns included) and its default if they allow it, or what a router\nadvertises.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "slug": {
+                    "type": "string"
+                }
+            }
+        },
+        "services.AgentTool": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "mcp_access_enabled": {
+                    "type": "boolean"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "operations": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "rest_access_enabled": {
+                    "type": "boolean"
+                },
+                "slug": {
+                    "type": "string"
+                }
+            }
         },
         "services.CatalogueGroup": {
             "type": "object",
