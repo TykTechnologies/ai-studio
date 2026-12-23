@@ -146,71 +146,48 @@ func (s *SignInClientService) requireProject(id uint) error {
 	return nil
 }
 
-// Policies lists the policy pack assignments of agentType (every agent
-// type when empty): the Studio-wide one first, then per project.
+// Policies lists the policy pack assignments that concern agentType (every
+// agent type when empty): its own, and those of a project for every agent
+// type (AgentType "").
 func (s *SignInClientService) Policies(agentType string) ([]models.AgentPolicyAssignment, error) {
 	q := s.db.Order("agent_type, project_id IS NOT NULL, project_id")
 	if agentType != "" {
-		q = q.Where("agent_type = ?", agentType)
+		q = q.Where("agent_type IN (?, '')", agentType)
 	}
 	var out []models.AgentPolicyAssignment
-	return out, q.Find(&out).Error
-}
-
-// AssignPolicy sets the policy pack of agentType, Studio-wide (projectID
-// nil) or for one project. The reference is opaque until the pack catalog
-// validates it (midsommar-clean-z1yp); the checksum stays empty.
-func (s *SignInClientService) AssignPolicy(agentType string, projectID *uint, packID, packVersion string) (*models.AgentPolicyAssignment, error) {
-	if _, err := s.Get(agentType); err != nil {
+	if err := q.Find(&out).Error; err != nil {
 		return nil, err
 	}
-	packID, packVersion = strings.TrimSpace(packID), strings.TrimSpace(packVersion)
-	if packID == "" || len(packID) > 255 {
-		return nil, signInInvalid("pack_id must be 1 to 255 characters")
+	return out, models.SetCurrentPolicyVersions(s.db, out)
+}
+
+// AssignPolicy assigns a policy pack to agentType, Studio-wide (projectID
+// nil) or in one project. packVersion must be the pack's current version,
+// which is what an assignment follows (PolicyPackService).
+func (s *SignInClientService) AssignPolicy(agentType string, projectID *uint, packID, packVersion string) (PolicyAssignmentChange, error) {
+	if _, err := s.Get(agentType); err != nil {
+		return PolicyAssignmentChange{}, err
 	}
-	if packVersion == "" || len(packVersion) > 64 {
-		return nil, signInInvalid("pack_version must be 1 to 64 characters")
+	change, err := NewPolicyPackService(s.db).Replace(agentType, projectID, packID, &packVersion)
+	var invalid *PolicyPackInputError
+	if errors.As(err, &invalid) {
+		err = signInInvalid("%s", invalid.Msg)
 	}
-	if projectID != nil {
-		if err := s.requireProject(*projectID); err != nil {
-			return nil, err
-		}
-	}
-	var out *models.AgentPolicyAssignment
-	err := s.db.Transaction(func(tx *gorm.DB) error {
-		var a models.AgentPolicyAssignment
-		q := tx.Where("agent_type = ?", agentType)
-		if projectID == nil {
-			q = q.Where("project_id IS NULL")
-		} else {
-			q = q.Where("project_id = ?", *projectID)
-		}
-		err := q.First(&a).Error
-		switch {
-		case errors.Is(err, gorm.ErrRecordNotFound):
-			a = models.AgentPolicyAssignment{AgentType: agentType, ProjectID: projectID}
-		case err != nil:
-			return err
-		}
-		a.PackID, a.PackVersion, a.Checksum = packID, packVersion, ""
-		if err := tx.Save(&a).Error; err != nil {
-			return err
-		}
-		out = &a
-		return nil
-	})
-	return out, err
+	return change, err
 }
 
 // RemovePolicy removes the assignment of agentType for projectID (nil: the
-// Studio-wide one). It reports whether there was one.
-func (s *SignInClientService) RemovePolicy(agentType string, projectID *uint) (bool, error) {
-	q := s.db.Where("agent_type = ?", agentType)
-	if projectID == nil {
-		q = q.Where("project_id IS NULL")
-	} else {
-		q = q.Where("project_id = ?", *projectID)
+// Studio-wide one) and returns it, or nil if there was none.
+func (s *SignInClientService) RemovePolicy(agentType string, projectID *uint) (*models.AgentPolicyAssignment, error) {
+	var removed []models.AgentPolicyAssignment
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := policyTarget(lockRows(tx), agentType, projectID).Limit(1).Find(&removed).Error; err != nil || len(removed) == 0 {
+			return err
+		}
+		return tx.Delete(&removed[0]).Error
+	})
+	if err != nil || len(removed) == 0 {
+		return nil, err
 	}
-	res := q.Delete(&models.AgentPolicyAssignment{})
-	return res.RowsAffected > 0, res.Error
+	return &removed[0], nil
 }

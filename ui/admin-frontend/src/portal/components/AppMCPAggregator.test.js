@@ -2,7 +2,7 @@ import React from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import AppMCPAccess from "./AppMCPAccess";
-import AppMCPAggregator, { AGGREGATOR_LIMITATION, AGGREGATOR_MEMBERS_FIXED } from "./AppMCPAggregator";
+import AppMCPAggregator, { AGGREGATOR_LIMITATION, AGGREGATOR_LIMITS, AGGREGATOR_MEMBERS_FIXED } from "./AppMCPAggregator";
 
 jest.mock("../../admin/utils/pubClient", () => ({
   __esModule: true,
@@ -47,6 +47,20 @@ describe("AppMCPAggregator", () => {
     expect(screen.getByTestId("aggregator-limitation-1")).toHaveTextContent("TT-20027");
     expect(screen.getByTestId("aggregator-limitation-1")).toHaveTextContent(AGGREGATOR_LIMITATION);
     expect(screen.queryByTestId("aggregator-details-1")).not.toBeInTheDocument();
+  });
+
+  it("says before it is turned on that the servers share one limit", () => {
+    render(<AppMCPAggregator conn={conn517} busy={false} onSet={jest.fn()} />);
+    expect(screen.getByTestId("aggregator-limits-1")).toHaveTextContent(AGGREGATOR_LIMITS);
+    expect(AGGREGATOR_LIMITS).toMatch(/count separately from direct calls/);
+    expect(AGGREGATOR_LIMITS).toMatch(/strictest/);
+  });
+
+  it("shows from the summary which servers were left out and the shared limit", () => {
+    const saved = { ...aggregator, left_out: [{ id: 9, name: "Tickets", reason: "its limit cannot be ranked" }], warnings: ["The servers in the aggregator share one limit: 100 requests per 60 seconds."] };
+    render(<AppMCPAggregator conn={{ ...conn517, aggregator: saved }} busy={false} onSet={jest.fn()} />);
+    expect(screen.getByTestId("aggregator-left-out-1")).toHaveTextContent("Tickets (its limit cannot be ranked)");
+    expect(screen.getByText(/share one limit: 100 requests/)).toBeInTheDocument();
   });
 
   it("still lets an existing aggregator be turned off when the probe no longer finds the capability", () => {

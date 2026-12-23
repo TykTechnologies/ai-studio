@@ -60,6 +60,14 @@ type PortalAgent struct {
 	Usage *AppUsageSummary `json:"usage"`
 	// Bindings are the identities that resolve to the agent (detail only).
 	Bindings []AppBindingOutput `json:"bindings,omitempty"`
+	// Access is what the agent can reach through the gateways (detail
+	// only; nil when it could not be read).
+	Access *services.AgentAccess `json:"access,omitempty"`
+	// SuspendIn says where the agent is suspended (detail only): studio, or
+	// idp when all it reaches is MCP servers whose access an identity
+	// provider alone governs, so that suspending it in AI Studio would stop
+	// nothing. It is studio when that cannot be told.
+	SuspendIn string `json:"suspend_in,omitempty"`
 }
 
 // PortalAgentsMeta pages GET /common/agent-identities.
@@ -320,7 +328,7 @@ func (a *API) listMyAgents(c *gin.Context) {
 }
 
 // @Summary One of my agents
-// @Description An agent the caller can see (as GET /common/agent-identities lists them) with its identity bindings: identifiers only, never a secret. Any other App answers 404.
+// @Description An agent the caller can see (as GET /common/agent-identities lists them) with its identity bindings (identifiers only, never a secret) and what it can reach: the models, tools, datasources and MCP servers the gateways serve to its App, each MCP server with who governs access to it. suspend_in is idp when an identity provider alone governs everything it reaches, so suspending it in AI Studio would stop nothing. Any other App answers 404.
 // @Tags portal
 // @Produce json
 // @Param id path int true "Agent App ID"

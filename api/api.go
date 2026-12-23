@@ -91,6 +91,9 @@ type API struct {
 	perfReader     *performance.Reader
 	// dbReadyGrace is DATABASE_READY_GRACE (see SetDatabaseReadyGrace).
 	dbReadyGrace time.Duration
+	// managedSettings serves policies to Claude Code (managedSettingsService).
+	managedSettingsOnce sync.Once
+	managedSettings     *services.ManagedSettingsService
 	// frontend holds the built admin UI, rooted at its build directory.
 	frontend fs.FS
 	// basePath is the path prefix the API and UI are served under ("" for
@@ -123,6 +126,9 @@ type API struct {
 	// tokenAuth is the token authentication service (Enterprise); nil in
 	// the Community Edition, where its routes answer 402.
 	tokenAuth tokenauth.Service
+	// trustDomains manages the SPIFFE trust domains (Enterprise); nil in
+	// the Community Edition and in an Enterprise build without it.
+	trustDomains tokenauth.TrustDomains
 	// tykMCPFallback answers Tyk MCP routes when the service has no
 	// implementation attached (community stub semantics).
 	tykMCPFallback tykmcp.Service
@@ -241,6 +247,7 @@ func New(service *services.Service, disableCORS bool, authService *auth.AuthServ
 	}
 	if service != nil {
 		api.tokenAuth = tokenauth.NewService(tokenauth.DepsFor(service))
+		api.trustDomains = tokenauth.NewTrustDomains(tokenauth.DepsFor(service))
 	}
 
 	// Add telemetry middleware (ENT: tracks API actions, CE: no-op)
@@ -515,10 +522,12 @@ func (a *API) setupRoutes() error {
 	}
 	// Sign-in clients of coding agents (znqr.32; Enterprise): one path per
 	// agent type, which names the client (Claude Code sends no client_id).
-	signIn := public.Group(signInPrefix+"/:agentType", a.resolveSignInClient())
+	signIn := public.Group(models.SignInPathPrefix+"/:agentType", a.resolveSignInClient())
 	{
 		signIn.GET("/.well-known/oauth-authorization-server", a.handleSignInMetadata)
 		signIn.OPTIONS("/.well-known/oauth-authorization-server", a.handleSignInMetadata)
+		signIn.GET("/managed/settings", a.authThrottle.perIP(limitSettingsPerIP), a.handleManagedSettings)
+		signIn.GET("/codex/config/bundle", a.authThrottle.perIP(limitSettingsPerIP), a.handleCodexConfigBundle)
 		signIn.GET("/oauth/authorize", a.auth.AuthMiddleware(), refuseServiceAccount(), a.handleOAuthAuthorize)
 		signIn.OPTIONS("/oauth/authorize", a.handleOAuthAuthorize)
 		signIn.POST("/oauth/device_authorization", a.authThrottle.perIP(limitOAuthPerIP), a.handleDeviceAuthorization)
@@ -538,6 +547,17 @@ func (a *API) setupRoutes() error {
 		// (withBasePath), so serve it here too instead of the SPA fallback.
 		public.GET("/.well-known/oauth-authorization-server"+a.basePath, a.handleOAuthMetadata)
 		public.OPTIONS("/.well-known/oauth-authorization-server"+a.basePath, a.handleOAuthMetadata)
+	}
+	// A sign-in client's issuer has a path (/x/{agent-type}), so RFC 8414
+	// clients such as OpenCode ask for its metadata here, not under /x/.
+	issuerPaths := []string{""}
+	if a.basePath != "" {
+		issuerPaths = append(issuerPaths, a.basePath)
+	}
+	for _, base := range issuerPaths {
+		path := oauthMetadataPath + base + models.SignInPathPrefix + "/:agentType"
+		public.GET(path, a.resolveSignInClient(), a.handleSignInMetadata)
+		public.OPTIONS(path, a.resolveSignInClient(), a.handleSignInMetadata)
 	}
 
 	// Serve index.html for all other routes, including /reset-password
@@ -559,6 +579,13 @@ func (a *API) setupRoutes() error {
 		// Reject WebSocket/dev-server paths that shouldn't be handled by the SPA
 		if c.Request.URL.Path == "/ws" {
 			c.Status(http.StatusNotFound)
+			return
+		}
+
+		// A sign-in client's path that no route serves is a 404: the coding
+		// agent that asks for it cannot read a page.
+		if p := c.Request.URL.Path; p == models.SignInPathPrefix || strings.HasPrefix(p, models.SignInPathPrefix+"/") {
+			c.JSON(http.StatusNotFound, OAuthErrorResponse{Error: "not_found"})
 			return
 		}
 
@@ -800,6 +827,7 @@ func (a *API) setupRoutes() error {
 	v1.GET("/team-budgets/settings", authz.Read("groups"), a.getTeamBudgetSettings)
 	v1.PUT("/team-budgets/settings", authz.Write("groups"), a.setTeamBudgetSettings)
 	v1.PUT("/users/:id/budget-team", authz.Write("users"), a.setUserBudgetTeam)
+	a.registerIdentityBudgetRoutes(v1)
 	// Projects (Enterprise; CE answers 402)
 	a.registerProjectRoutes(v1)
 	// Licence (Owner only; the handlers check; CE answers 402)
@@ -1219,8 +1247,29 @@ func (a *API) setupRoutes() error {
 	v1.GET("/sign-in-clients", authz.FullAdmin, sic, a.listSignInClients)
 	v1.GET("/sign-in-clients/:agentType", authz.FullAdmin, sic, a.getSignInClient)
 	v1.PUT("/sign-in-clients/:agentType", authz.FullAdmin, sic, a.updateSignInClient)
-	v1.PUT("/sign-in-clients/:agentType/policies", authz.FullAdmin, sic, a.assignSignInPolicy)
-	v1.DELETE("/sign-in-clients/:agentType/policies", authz.FullAdmin, sic, a.removeSignInPolicy)
+	v1.PUT("/sign-in-clients/:agentType/policies", policyAssignPermission, sic, a.assignSignInPolicy)
+	v1.DELETE("/sign-in-clients/:agentType/policies", policyAssignPermission, sic, a.removeSignInPolicy)
+
+	// Policy packs of coding agents (TAS-100). Publishing and rolling back
+	// change what runs on developers' machines, so they need publish.
+	v1.GET("/policy-packs", authz.Read("policy-packs"), a.listPolicyPacks)
+	v1.POST("/policy-packs", authz.Write("policy-packs"), a.createPolicyPack)
+	v1.POST("/policy-packs/validate", authz.Read("policy-packs"), a.validatePolicy)
+	v1.GET("/policy-packs/:id", authz.Read("policy-packs"), a.getPolicyPack)
+	v1.PUT("/policy-packs/:id", authz.Write("policy-packs"), a.updatePolicyPack)
+	v1.DELETE("/policy-packs/:id", authz.Delete("policy-packs"), a.deletePolicyPack)
+	v1.GET("/policy-packs/:id/versions", authz.Read("policy-packs"), a.listPolicyPackVersions)
+	v1.GET("/policy-packs/:id/versions/:version", authz.Read("policy-packs"), a.getPolicyPackVersion)
+	v1.POST("/policy-packs/:id/versions", authz.Publish("policy-packs"), a.publishPolicyPackVersion)
+	v1.POST("/policy-packs/:id/rollback", authz.Publish("policy-packs"), a.rollbackPolicyPack)
+	v1.GET("/policy-assignments", authz.Read("policy-packs"), a.listPolicyAssignments)
+	v1.GET("/agent-types", authz.Read("agent-types"), a.listAgentTypes)
+	v1.POST("/agent-types", authz.Write("agent-types"), a.createAgentType)
+	v1.GET("/agent-types/:id", authz.Read("agent-types"), a.getAgentType)
+	v1.PUT("/agent-types/:id", authz.Write("agent-types"), a.updateAgentType)
+	v1.DELETE("/agent-types/:id", authz.Delete("agent-types"), a.deleteAgentType)
+	v1.PUT("/policy-assignments", policyAssignPermission, a.assignPolicyPack)
+	v1.DELETE("/policy-assignments/:id", policyAssignPermission, a.removePolicyAssignment)
 
 	ta := a.requireTokenAuth
 	v1.GET("/token-auth/issuer-options", authz.AnyAdmin, ta, a.listTokenIssuerOptions)
@@ -1230,6 +1279,11 @@ func (a *API) setupRoutes() error {
 	v1.PUT("/token-auth/issuers/:id", authz.FullAdmin, ta, a.updateTokenIssuer)
 	v1.DELETE("/token-auth/issuers/:id", authz.FullAdmin, ta, a.deleteTokenIssuer)
 	v1.POST("/token-auth/issuers/:id/test", authz.FullAdmin, ta, a.testTokenIssuer)
+	v1.GET("/token-auth/trust-domains", authz.FullAdmin, ta, a.requireTrustDomains, a.listSPIFFETrustDomains)
+	v1.POST("/token-auth/trust-domains", authz.FullAdmin, ta, a.requireTrustDomains, a.createSPIFFETrustDomain)
+	v1.GET("/token-auth/trust-domains/:id", authz.FullAdmin, ta, a.requireTrustDomains, a.getSPIFFETrustDomain)
+	v1.PUT("/token-auth/trust-domains/:id", authz.FullAdmin, ta, a.requireTrustDomains, a.updateSPIFFETrustDomain)
+	v1.DELETE("/token-auth/trust-domains/:id", authz.FullAdmin, ta, a.requireTrustDomains, a.deleteSPIFFETrustDomain)
 	v1.GET("/token-auth/settings", authz.FullAdmin, ta, a.getTokenAuthSettings)
 	v1.PUT("/token-auth/settings", authz.FullAdmin, ta, a.saveTokenAuthSettings)
 	v1.GET("/token-auth/template-mappings", authz.FullAdmin, ta, a.listTokenAuthMappings)

@@ -160,6 +160,12 @@ type App struct {
 	// is archived (project_archived); other pinned Apps are not.
 	ManagedByProject bool `gorm:"not null;default:false" json:"managed_by_project"`
 
+	// Agent: the App is an agent (an App of kind agent on the control
+	// plane). Only the fact is stored, so that an edge restarted without its
+	// control plane refuses an agent whose registry entry it does not have,
+	// rather than serve it as an ordinary App (services.agentState).
+	Agent bool `gorm:"not null;default:false" json:"-"`
+
 	// Relationships
 	Credentials []Credential     `gorm:"foreignKey:AppID"`
 	Tokens      []APIToken       `gorm:"foreignKey:AppID"`
@@ -584,6 +590,22 @@ type AppliedSnapshot struct {
 	Snapshot []byte
 }
 
+// HubList is the last list of one kind the control plane sent outside the
+// configuration snapshot (agent Apps with their status, suspended agents),
+// stored whole so that an edge restarted without its control plane still
+// goes by it, over the older snapshot it has (services.hubLists).
+type HubList struct {
+	Kind string `gorm:"primaryKey;size:64"`
+	// Hash is the SHA-256 of the list, in hex.
+	Hash string `gorm:"size:64"`
+	// Namespace is the edge's. A list of another namespace is not used.
+	Namespace string `gorm:"size:255"`
+	StoredAt  time.Time
+	// Data is the list's protobuf message, encrypted as
+	// AppliedSnapshot.Snapshot is.
+	Data []byte
+}
+
 // SyncedCredential is one App key as an edge with full credential sync
 // (EDGE_CREDENTIAL_SYNC=full) knows it: the key's credential hash
 // (pkg/credhash), never the key, and whether it may be used. The control
@@ -642,6 +664,23 @@ type LLMBudgetBlock struct {
 	LLMID     uint   `gorm:"primaryKey;autoIncrement:false"`
 	Reason    string `gorm:"size:255"`
 	UpdatedAt time.Time
+}
+
+// IdentityBudget is the budget of a signed-in user or an agent type as the
+// last budget sync gave it (Enterprise): its limit, its period, and why it
+// must be refused until PeriodEnd, if it must. Written only when one of these
+// changes, never for spend alone, so a restarted edge keeps enforcing until
+// the next sync.
+type IdentityBudget struct {
+	Scope       string  `gorm:"primaryKey;size:16"`
+	IdentityKey string  `gorm:"primaryKey;size:255"`
+	LimitAmount float64 `gorm:"not null"`
+	Period      string  `gorm:"size:16"`
+	StartDate   *time.Time
+	PeriodStart time.Time
+	PeriodEnd   time.Time
+	Block       string `gorm:"size:255"`
+	UpdatedAt   time.Time
 }
 
 // ModelRouter represents a model router configuration (Enterprise)

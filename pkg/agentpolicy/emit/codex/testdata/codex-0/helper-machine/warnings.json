@@ -1,0 +1,7 @@
+[
+  {
+    "code": "unsupported",
+    "field": "gateway.base_urls.anthropic",
+    "message": "The agent has no such setting. Codex only speaks the OpenAI Responses format."
+  }
+]

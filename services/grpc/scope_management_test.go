@@ -7,8 +7,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
 )
 
 func TestManifestScopeExtraction(t *testing.T) {
@@ -187,10 +186,9 @@ func TestServiceScopeConstants(t *testing.T) {
 
 func TestPluginServiceAccessLifecycle(t *testing.T) {
 	// Setup test database
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
+	db := studiodb.OpenEmpty(t)
 
-	err = db.AutoMigrate(&models.Plugin{})
+	err := db.AutoMigrate(&models.Plugin{})
 	require.NoError(t, err)
 
 	t.Run("complete plugin service access lifecycle", func(t *testing.T) {

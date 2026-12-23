@@ -118,7 +118,7 @@ func (f *fakeBatchAPI) serveResults(w http.ResponseWriter, r *http.Request, id s
 func newFakeBatchAPI(t *testing.T) *fakeBatchAPI {
 	f := &fakeBatchAPI{batches: map[string]map[string]any{}, results: map[string][]string{}}
 	f.server = httptest.NewServer(http.HandlerFunc(f.serve))
-	t.Cleanup(f.server.Close)
+	cleanupOnce(t, f.server.Close)
 	return f
 }
 
@@ -360,7 +360,7 @@ func newNativeHarness(t *testing.T, opts nativeHarnessOpts) *nativeHarness {
 		handler.ServeHTTP(w, r)
 	})}
 	go func() { _ = srv.Serve(ln) }()
-	t.Cleanup(func() {
+	cleanupOnce(t, func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(ctx)
@@ -488,27 +488,21 @@ func (h *nativeHarness) settle() {
 // (analytics.DatabaseHandler startWorker), so once a marker chat record and a
 // marker proxy log queued now are in the database, every record and log
 // queued before them has been written (or dropped by the writer). The markers
-// go to the handler directly, skipping metrics, and are deleted afterwards. A
-// marker the writer drops (shared-cache SQLite "table is locked") is
-// replaced by a new one.
+// go to the handler directly, skipping metrics, and are deleted afterwards.
 func (h *nativeHarness) flushAnalytics() {
 	h.t.Helper()
-	handler := h.recorder
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		marker := fmt.Sprintf("__native_harness_flush_%d", time.Now().UnixNano())
-		handler.RecordChatRecord(context.Background(), &models.LLMChatRecord{Name: marker, TimeStamp: time.Now()})
-		handler.RecordProxyLog(context.Background(), &models.ProxyLog{ModelName: marker, TimeStamp: time.Now()})
-		for retry := time.Now().Add(time.Second); time.Now().Before(retry); time.Sleep(5 * time.Millisecond) {
-			var recs, logs int64
-			if h.db.Model(&models.LLMChatRecord{}).Where("name = ?", marker).Count(&recs).Error != nil ||
-				h.db.Model(&models.ProxyLog{}).Where("model_name = ?", marker).Count(&logs).Error != nil {
-				continue
-			}
-			if recs == 1 && logs == 1 {
-				h.deleteFlushMarkers()
-				return
-			}
+	marker := fmt.Sprintf("__native_harness_flush_%d", time.Now().UnixNano())
+	h.recorder.RecordChatRecord(context.Background(), &models.LLMChatRecord{Name: marker, TimeStamp: time.Now()})
+	h.recorder.RecordProxyLog(context.Background(), &models.ProxyLog{ModelName: marker, TimeStamp: time.Now()})
+	// The deadline only ends a wait on a stuck writer; a busy machine can
+	// take seconds.
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		var recs, logs int64
+		if h.db.Model(&models.LLMChatRecord{}).Where("name = ?", marker).Count(&recs).Error == nil &&
+			h.db.Model(&models.ProxyLog{}).Where("model_name = ?", marker).Count(&logs).Error == nil &&
+			recs == 1 && logs == 1 {
+			h.deleteFlushMarkers()
+			return
 		}
 		require.True(h.t, time.Now().Before(deadline), "the analytics writer did not reach the flush marker")
 	}
@@ -523,7 +517,9 @@ func (h *nativeHarness) deleteFlushMarkers() {
 }
 
 // chatRecords returns app's chat records once everything recorded so far is
-// written (settle), so an empty result means none was recorded.
+// written (settle), so an empty result means none was recorded. Don't poll it
+// with require.Eventually: that runs it on another goroutine, which outlives a
+// timeout and panics the package when it touches the finished test.
 func (h *nativeHarness) chatRecords(app *models.App) []models.LLMChatRecord {
 	h.t.Helper()
 	h.settle()

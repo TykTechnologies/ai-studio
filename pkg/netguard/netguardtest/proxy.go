@@ -1,6 +1,7 @@
 package netguardtest
 
 import (
+	"bytes"
 	"io"
 	"net"
 	"net/http"
@@ -86,6 +87,14 @@ func (p *ForwardProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.tunnel(w, backend)
 		return
 	}
+	// The body is read first: the server closes it once the answer begins, and
+	// a transport still reading it then drops the backend's connection.
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	r.Body, r.ContentLength, r.TransferEncoding = io.NopCloser(bytes.NewReader(body)), int64(len(body)), nil
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme = "http"

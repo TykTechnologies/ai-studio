@@ -78,8 +78,8 @@ queue-config-startup|.||||./chat_session/ ./config/ ./startup/
 # The cluster code runs on every Postgres deployment: the event log and
 # node registry, the shared LISTEN connection, durable pushes and the
 # leader lease. The push and lease tests run their SQLite and Postgres
-# cases side by side.
-cluster|.||||./pkg/cluster/ ./pkg/pglisten/ ./services/pushes/ ./services/scheduler/
+# cases side by side. The partition maintainer runs under that lease.
+cluster|.||||./pkg/cluster/ ./pkg/pglisten/ ./pkg/partition/ ./services/pushes/ ./services/scheduler/
 # Pushes and the event-bus relay across several control-server replicas on
 # one database, the budget usage tracker's queries and the pricing
 # regression suite's hub budget periods.
@@ -143,6 +143,8 @@ ent-webhooks|enterprise|enterprise|_Postgres||./features/webhooks/
 spend-anomalies|.||_Postgres||./services/spendanomaly/...
 # LLM performance analytics (TAS-135): the hourly performance rollups.
 performance|.||_Postgres||./services/performance/
+# The gateway benchmark's sampler of Studio's database.
+benchmark-hubdb|.||_Postgres||./benchmarks/gateway/internal/hubdb/
 # The pricing regression suite's budget side (spend read through the budget
 # service after price and period edge cases).
 ent-budget|enterprise|enterprise|TestPricingRegression||./features/budget/

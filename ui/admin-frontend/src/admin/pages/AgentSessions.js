@@ -37,6 +37,7 @@ import {
   formatDuration,
   formatTokens,
   isSessionUUID,
+  sessionAppLabel,
   shortId,
   sortConfigOf,
   sortParamOf,
@@ -225,7 +226,7 @@ const AgentSessions = () => {
           </Stack>
         ),
       },
-      { field: "app", headerName: "App", renderCell: (s) => s.app_name || `App ${s.app_id}` },
+      { field: "app", headerName: "App", renderCell: (s) => sessionAppLabel(s) },
       {
         field: "user",
         headerName: "User",

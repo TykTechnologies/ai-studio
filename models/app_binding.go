@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -103,9 +104,8 @@ func NormalizeAppBinding(b *AppTokenBinding) error {
 		}
 		return issuer(false)
 	case AppBindingSPIFFE:
-		u, err := url.Parse(b.ClientID)
-		if err != nil || u.Scheme != "spiffe" || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
-			return fmt.Errorf("%w: a SPIFFE binding is a spiffe://trust-domain/path ID", ErrInvalidBinding)
+		if _, ok := tokenauth.ParseSPIFFEID(b.ClientID); !ok {
+			return fmt.Errorf("%w: a SPIFFE binding is a workload SPIFFE ID, spiffe://trust-domain/path: a lower-case trust domain, then path segments of letters, digits, '.', '-' and '_' (no empty, '.' or '..' segment, percent-encoding, query or fragment)", ErrInvalidBinding)
 		}
 		return issuer(false)
 	}

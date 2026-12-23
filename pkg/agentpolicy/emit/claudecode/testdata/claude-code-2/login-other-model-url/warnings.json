@@ -1,0 +1,15 @@
+[
+  {
+    "code": "recommended",
+    "message": "Set your company's proxy and certificate settings, such as HTTPS_PROXY and NODE_EXTRA_CA_CERTS, in the env block of the managed settings on the machine."
+  },
+  {
+    "code": "recommended",
+    "message": "Lock the hooks section too."
+  },
+  {
+    "code": "not_written",
+    "field": "gateway.base_urls.anthropic",
+    "message": "After the gateway login, Claude Code sends model requests to the sign-in URL https://studio.corp.internal/x/claude-code, not to this one."
+  }
+]

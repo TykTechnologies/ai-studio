@@ -3,14 +3,18 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
+	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services"
 )
@@ -75,6 +79,50 @@ func TestSignInClients_Metadata(t *testing.T) {
 	withDeviceGrant(t, false)
 	w = performOAuthRequest(f.router, "GET", "/x/claude-code/.well-known/oauth-authorization-server", nil, nil)
 	assert.Equal(t, http.StatusPaymentRequired, w.Code, "Community Edition")
+}
+
+// A path under /x/ that nothing serves is a JSON 404, never the SPA: a coding
+// agent that asks for one cannot read a page.
+func TestSignInClients_UnknownPathIsNotTheSPA(t *testing.T) {
+	withDeviceGrant(t, true)
+	db := apitest.SetupTestDB(t)
+	require.NoError(t, models.EnsureSignInClients(db))
+	service := apitest.SetupTestService(db)
+	authConfig := apitest.SetupTestAuthConfig(db, service)
+	authService := apitest.SetupTestAuthService(db, service)
+	frontend := fstest.MapFS{
+		"index.html":     {Data: []byte("<html><head></head><body>SPA</body></html>")},
+		"static/x.js":    {Data: []byte("")},
+		"logos/logo.png": {Data: []byte("")},
+	}
+	r := NewAPI(service, true, authService, authConfig, nil, frontend, nil).router
+
+	for _, path := range []string{"/x/claude-code/managed", "/x/claude-code/v1/models", "/x/claude-code", "/x/nope/anything", "/x"} {
+		w := apitest.PerformRequest(r, "GET", path, nil)
+		assert.Equal(t, http.StatusNotFound, w.Code, path)
+		assert.JSONEq(t, `{"error":"not_found"}`, w.Body.String(), path)
+	}
+	// The routes that exist are served, and other pages stay the SPA's.
+	w := apitest.PerformRequest(r, "GET", "/x/claude-code/.well-known/oauth-authorization-server", nil)
+	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	w = apitest.PerformRequest(r, "GET", "/xyz", nil)
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), "SPA")
+}
+
+// A failure is never a 404 under /x/: Claude Code would drop the policy it
+// has and run without one.
+func TestSignInClients_FailureIsNotNotFound(t *testing.T) {
+	withDeviceGrant(t, true)
+	f := newDeviceFixture(t)
+	const path = "/x/claude-code/.well-known/oauth-authorization-server"
+	require.NoError(t, f.db.Where("agent_type = ?", models.AgentTypeClaudeCode).Delete(&models.OAuthClient{}).Error)
+	w := performOAuthRequest(f.router, "GET", path, nil, nil)
+	assert.Equal(t, http.StatusForbidden, w.Code, "a removed client: %s", w.Body.String())
+
+	require.NoError(t, f.db.Migrator().DropTable(&models.OAuthClient{}))
+	w = performOAuthRequest(f.router, "GET", path, nil, nil)
+	assert.Equal(t, http.StatusInternalServerError, w.Code, "the client cannot be read: %s", w.Body.String())
 }
 
 // Claude Code sends no client_id and no scope: the path names the client,
@@ -341,6 +389,42 @@ func (f *deviceFixture) accessRow(t *testing.T, value string) models.AccessToken
 	return at
 }
 
+// An assignment that names no published pack does not stop sign-in: tokens
+// are issued and refreshed without a policy. Any other failure to read the
+// policy fails the request.
+func TestSignInClients_UnpublishedPolicy(t *testing.T) {
+	withDeviceGrant(t, true)
+	f := newDeviceFixture(t)
+	f.joinProject(t, "alpha")
+	require.NoError(t, f.db.Create(&models.AgentPolicyAssignment{AgentType: models.AgentTypeClaudeCode, PackID: "nowhere", PackVersion: "7"}).Error)
+
+	code, start, oe := f.startAt(t, "/x/claude-code/oauth/device_authorization", url.Values{"surface": {"claude_code"}})
+	require.Equal(t, http.StatusOK, code, oe.ErrorDescription)
+	w := performOAuthRequest(f.router, "POST", "/auth/device_decision", map[string]any{"user_code": start.UserCode, "decision": "approve"}, nil)
+	require.Equal(t, http.StatusNoContent, w.Code, w.Body.String())
+
+	grant := url.Values{"grant_type": {services.DeviceCodeGrantType}, "device_code": {start.DeviceCode}}
+	for _, step := range []string{"issue", "refresh"} {
+		status, body := f.postForm("/x/claude-code/oauth/token", grant)
+		require.Equal(t, http.StatusOK, status, "%s: %s", step, body)
+		var tok AccessTokenResponse
+		require.NoError(t, json.Unmarshal([]byte(body), &tok))
+		at := f.accessRow(t, tok.AccessToken)
+		assert.Equal(t, models.AgentTypeClaudeCode, at.AgentType, step)
+		assert.Empty(t, at.PolicyID, step)
+		assert.Empty(t, at.PolicyVersion, step)
+		var rt models.RefreshToken
+		require.NoError(t, f.db.Where("token_hash = ?", models.HashOAuthSecret(tok.RefreshToken)).First(&rt).Error)
+		assert.Empty(t, rt.PolicyID, step)
+		assert.Empty(t, rt.PolicyVersion, step)
+		grant = url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tok.RefreshToken}}
+	}
+
+	require.NoError(t, f.db.Migrator().DropTable(&models.PolicyPackVersion{}))
+	status, body := f.postForm("/x/claude-code/oauth/token", grant)
+	assert.Equal(t, http.StatusInternalServerError, status, body)
+}
+
 // Claude Code's gateway login, as the spike captured it: every request under
 // /x/claude-code, none naming the client.
 func TestSignInClients_ClaudeCodeFlow(t *testing.T) {
@@ -350,9 +434,21 @@ func TestSignInClients_ClaudeCodeFlow(t *testing.T) {
 	var p models.Project
 	require.NoError(t, f.db.First(&p, pID).Error)
 	svc := services.NewSignInClientService(f.db)
+	packs := services.NewPolicyPackService(f.db)
+	publish := func(id string) {
+		t.Helper()
+		_, err := packs.Publish(id, []byte(`{"schema_version":1}`), 1)
+		require.NoError(t, err)
+	}
+	for _, id := range []string{"acme-default", "acme-alpha"} {
+		_, err := packs.Create(id, id, "")
+		require.NoError(t, err)
+		publish(id)
+	}
+	publish("acme-alpha")
 	_, err := svc.AssignPolicy(models.AgentTypeClaudeCode, nil, "acme-default", "1")
 	require.NoError(t, err)
-	_, err = svc.AssignPolicy(models.AgentTypeClaudeCode, &p.ID, "acme-alpha", "3")
+	_, err = svc.AssignPolicy(models.AgentTypeClaudeCode, &p.ID, "acme-alpha", "2")
 	require.NoError(t, err)
 	ttl := 1800
 	_, err = svc.Update(models.AgentTypeClaudeCode, services.SignInClientUpdate{TokenTTLSeconds: &ttl})
@@ -377,23 +473,23 @@ func TestSignInClients_ClaudeCodeFlow(t *testing.T) {
 	require.NotNil(t, at.AppID)
 	assert.Equal(t, memberApp, *at.AppID, "the user's App in the project (znqr.171)")
 	assert.Equal(t, "acme-alpha", at.PolicyID, "the project's assignment overrides the Studio-wide one")
-	assert.Equal(t, "3", at.PolicyVersion)
+	assert.Equal(t, "2", at.PolicyVersion)
 	assert.WithinDuration(t, time.Now().Add(30*time.Minute), at.ExpiresAt, time.Minute)
 
-	// A refresh re-reads the assignment and keeps the project.
-	_, err = svc.AssignPolicy(models.AgentTypeClaudeCode, &p.ID, "acme-alpha", "4")
-	require.NoError(t, err)
+	// A refresh re-reads the assignment, which a publish moved along, and
+	// keeps the project.
+	publish("acme-alpha")
 	status, body = f.postForm("/x/claude-code/oauth/token", url.Values{"grant_type": {"refresh_token"}, "refresh_token": {tok.RefreshToken}})
 	require.Equal(t, http.StatusOK, status, body)
 	var refreshed AccessTokenResponse
 	require.NoError(t, json.Unmarshal([]byte(body), &refreshed))
 	at = f.accessRow(t, refreshed.AccessToken)
-	assert.Equal(t, "4", at.PolicyVersion)
+	assert.Equal(t, "3", at.PolicyVersion)
 	assert.Equal(t, p.ID, *at.ProjectID)
 	assert.Equal(t, models.AgentTypeClaudeCode, at.AgentType)
 	var rt models.RefreshToken
 	require.NoError(t, f.db.Where("token_hash = ?", models.HashOAuthSecret(refreshed.RefreshToken)).First(&rt).Error)
-	assert.Equal(t, "4", rt.PolicyVersion)
+	assert.Equal(t, "3", rt.PolicyVersion)
 
 	// Removing the assignments leaves the next token without a policy.
 	_, err = svc.RemovePolicy(models.AgentTypeClaudeCode, &p.ID)
@@ -434,7 +530,7 @@ func TestSignInClients_CodexAuthorizationCode(t *testing.T) {
 		ids = append(ids, id)
 		memberApps = append(memberApps, app)
 	}
-	redirect := "http://127.0.0.1:43127/auth/callback"
+	redirect := "http://127.0.0.1:43127/callback"
 	q := url.Values{"response_type": {"code"}, "redirect_uri": {redirect}, "code_challenge": {testPKCEChallenge},
 		"code_challenge_method": {"S256"}, "state": {"s"}}
 	authorize := func() string {
@@ -723,7 +819,7 @@ func TestSignInClients_ApprovalUsesTheProjectsApp(t *testing.T) {
 	})
 
 	t.Run("consent: the project's App, and a different one refused", func(t *testing.T) {
-		redirect := "http://127.0.0.1:43127/auth/callback"
+		redirect := "http://127.0.0.1:43127/callback"
 		q := url.Values{"response_type": {"code"}, "redirect_uri": {redirect}, "code_challenge": {testPKCEChallenge},
 			"code_challenge_method": {"S256"}, "state": {"s"}}
 		submit := func(appID uint) *url.URL {
@@ -779,4 +875,59 @@ func TestSignInClients_ApprovalUsesTheProjectsApp(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, code)
 		assert.Contains(t, body, models.ErrSignInAgentApp.Error())
 	})
+}
+
+// OpenCode asks for the metadata only where RFC 8414 puts it: after the
+// well-known path, followed by the issuer's path. Studio answers there with
+// and without its base path, and through the handler a host mounts.
+func TestSignInClients_MetadataAtTheRFC8414Path(t *testing.T) {
+	withDeviceGrant(t, true)
+	const wellKnown = "/.well-known/oauth-authorization-server"
+	frontend := fstest.MapFS{"index.html": {Data: []byte("<html><head></head><body>SPA</body></html>")}}
+	for _, base := range []string{"", "/ai-studio"} {
+		t.Run("base path "+base, func(t *testing.T) {
+			conf := config.Get("")
+			prev := conf.BasePath
+			conf.BasePath = base
+			t.Cleanup(func() { conf.BasePath = prev })
+			db := apitest.SetupTestDB(t)
+			require.NoError(t, models.EnsureSignInClients(db))
+			service := apitest.SetupTestService(db)
+			authConfig := apitest.SetupTestAuthConfig(db, service)
+			a := NewAPI(service, true, apitest.SetupTestAuthService(db, service), authConfig, nil, frontend, nil)
+			get := func(h http.Handler, path string) (int, OAuthServerMetadata, string) {
+				w := httptest.NewRecorder()
+				h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+				var md OAuthServerMetadata
+				_ = json.Unmarshal(w.Body.Bytes(), &md)
+				return w.Code, md, w.Body.String()
+			}
+			status, want, body := get(a.Handler(), base+"/x/opencode"+wellKnown)
+			require.Equal(t, http.StatusOK, status, body)
+			require.True(t, strings.HasSuffix(want.Issuer, base+"/x/opencode"), want.Issuer)
+
+			for name, h := range map[string]http.Handler{"Studio": a.Handler(), "mounted by a host": a.OAuthMetadataHandler()} {
+				for _, path := range []string{wellKnown + base + "/x/", wellKnown + "/x/"} {
+					status, md, body := get(h, path+"opencode")
+					assert.Equal(t, http.StatusOK, status, "%s: %s: %s", name, path, body)
+					assert.Equal(t, want, md, "%s: %s", name, path)
+					status, _, body = get(h, path+"nope")
+					assert.Equal(t, http.StatusNotFound, status, "%s: %s", name, path)
+					assert.Contains(t, body, "Unknown agent type", "%s: %s", name, path)
+				}
+				status, md, body := get(h, wellKnown+base)
+				assert.Equal(t, http.StatusOK, status, "%s: %s", name, body)
+				assert.True(t, strings.HasSuffix(md.TokenEndpoint, base+"/oauth/token"), "Studio's own: %s", md.TokenEndpoint)
+			}
+
+			// As under /x/: a removed client is a 403, the Community Edition a 402.
+			require.NoError(t, db.Where("agent_type = ?", models.AgentTypeOpenCode).Delete(&models.OAuthClient{}).Error)
+			status, _, body = get(a.Handler(), wellKnown+base+"/x/opencode")
+			assert.Equal(t, http.StatusForbidden, status, body)
+			withDeviceGrant(t, false)
+			status, _, body = get(a.Handler(), wellKnown+base+"/x/codex")
+			assert.Equal(t, http.StatusPaymentRequired, status, body)
+			withDeviceGrant(t, true)
+		})
+	}
 }

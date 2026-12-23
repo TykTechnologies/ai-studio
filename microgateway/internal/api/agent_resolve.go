@@ -37,7 +37,7 @@ func newResolveAgentHook(registry func() *agentregistry.Registry, issuerID func(
 // build no identity context), or nil.
 func agentAppRefusal(registry *agentregistry.Registry, appID uint) *authidentity.Error {
 	if a := registry.Agent(appID); a != nil && !a.Usable() {
-		return authidentity.NewError(authidentity.ErrAgentSuspended, agentregistry.ReasonAgentSuspended)
+		return authidentity.NewError(authidentity.ErrAgentSuspended, agentregistry.ReasonAgentSuspended).ForApp(appID)
 	}
 	return nil
 }
@@ -46,7 +46,7 @@ func agentAppRefusal(registry *agentregistry.Registry, appID uint) *authidentity
 // agent registry of the snapshot last applied holds the App, as the
 // gateway's Apps carry no kind. A sign-in token is refused on it.
 func newAgentAppHook(registry func() *agentregistry.Registry) func(appID uint) bool {
-	return func(appID uint) bool { return registry().Agent(appID) != nil }
+	return func(appID uint) bool { return registry().IsAgent(appID) }
 }
 
 // newOAuthClientAgentHook is the gateway's AuthHooks.OAuthClientAgent

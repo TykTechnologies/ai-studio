@@ -58,6 +58,7 @@ func validAnswer(hash string, appID uint32) *pb.AccessTokenValidationResponse {
 
 func newLookupAdapter(t *testing.T, hub *fakeTokenHub) *GatewayServiceAdapter {
 	t.Helper()
+	revokedTokens = newRevokedAccessTokens() // the tests reuse tokens
 	db, _ := openCountingDB(t)
 	a := newCachingAdapter(db)
 	a.SetAccessTokenResolver(hub)
@@ -97,6 +98,28 @@ func TestAccessTokenLookup_FreshTokenIsPulledAndStored(t *testing.T) {
 	_, err = a.GetValidAccessTokenByToken(token)
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, hub.calls.Load(), "a stored token is found locally")
+}
+
+// A token this edge holds that has expired is refused without asking: a
+// control plane that is down must not turn that into "could not check".
+func TestAccessTokenLookup_HeldExpiredTokenIsNotAskedAbout(t *testing.T) {
+	token := mintedToken(4)
+	hub := &fakeTokenHub{answer: func(hash string) (*pb.AccessTokenValidationResponse, error) {
+		return validAnswer(hash, 51), nil
+	}}
+	a := newLookupAdapter(t, hub)
+	_, err := a.GetValidAccessTokenByToken(token)
+	require.NoError(t, err)
+	require.NoError(t, a.db.Model(&database.AccessTokenEdge{}).Where("token_hash = ?", tokenHashOf(token)).
+		Update("expires_at", time.Now().Add(-time.Second)).Error)
+
+	hub.answer = func(string) (*pb.AccessTokenValidationResponse, error) {
+		return nil, status.Error(codes.Unavailable, "hub down")
+	}
+	_, err = a.GetValidAccessTokenByToken(token)
+	require.ErrorIs(t, err, errAccessTokenInvalid)
+	assert.NotErrorIs(t, err, coresvc.ErrCredentialCheckUnavailable)
+	assert.EqualValues(t, 1, hub.calls.Load(), "only the first, valid lookup")
 }
 
 // Only minted tokens are asked about: app keys and other bearer values
@@ -159,6 +182,8 @@ func TestAccessTokenLookup_OnlyNotFoundIsCached(t *testing.T) {
 			for i := 0; i < 3; i++ {
 				_, err := a.GetValidAccessTokenByToken(token)
 				require.Error(t, err)
+				// Only a hub that could not be asked is worth a retry.
+				assert.Equal(t, name == "error", errors.Is(err, coresvc.ErrCredentialCheckUnavailable), "%v", err)
 			}
 			var count int64
 			require.NoError(t, a.db.Model(&database.AccessTokenEdge{}).Count(&count).Error)
@@ -241,9 +266,7 @@ func TestAccessTokenLookup_ConcurrentLookupsShareOneCall(t *testing.T) {
 // oauth.tokens.revoked deletes the named tokens and nothing else; a token
 // deleted so is refused (the control plane no longer knows it).
 func TestOAuthTokensRevokedHandler(t *testing.T) {
-	hub := &fakeTokenHub{answer: func(string) (*pb.AccessTokenValidationResponse, error) {
-		return &pb.AccessTokenValidationResponse{NotFound: true}, nil
-	}}
+	hub := &fakeTokenHub{answer: accepted}
 	a := newLookupAdapter(t, hub)
 	revokedToken, keptToken := mintedToken(10), mintedToken(11)
 	for i, tok := range []string{revokedToken, keptToken} {
@@ -263,6 +286,12 @@ func TestOAuthTokensRevokedHandler(t *testing.T) {
 
 	payload, err := json.Marshal(eventbridge.OAuthTokensRevoked{Hashes: []string{tokenHashOf(revokedToken)}})
 	require.NoError(t, err)
+	hub.answer = func(hash string) (*pb.AccessTokenValidationResponse, error) {
+		if hash == tokenHashOf(revokedToken) {
+			return &pb.AccessTokenValidationResponse{NotFound: true}, nil
+		}
+		return accepted(hash)
+	}
 	handle(eventbridge.Event{ID: "ok", Payload: payload})
 
 	_, err = a.GetValidAccessTokenByToken(revokedToken)

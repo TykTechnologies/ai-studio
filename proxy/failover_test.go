@@ -14,10 +14,12 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services"
@@ -189,7 +191,7 @@ func newFakeVendor(t *testing.T, serve http.HandlerFunc) *fakeVendor {
 		v.mu.Unlock()
 		serve(w, r)
 	}))
-	t.Cleanup(v.server.Close)
+	cleanupOnce(t, v.server.Close)
 	return v
 }
 
@@ -213,11 +215,35 @@ type failoverHarness struct {
 	primaryVendor     *fakeVendor
 	fallbackVendor    *fakeVendor
 	proxy             *Proxy
+	service           *services.Service
+	recorder          analytics.AnalyticsHandler
+	// breaksOff: the vendor breaks off its streams, and so does the gateway.
+	breaksOff bool
+	// received is what post has read of its answers so far.
+	received received
 
 	// timings: each request's stream timing (stream_landmarks.go), by the
 	// path it arrived on.
 	timingsMu sync.Mutex
 	timings   []pathTiming
+	inFlight  atomic.Int64 // requests whose handler has not returned
+}
+
+type received struct {
+	sync.Mutex
+	bytes.Buffer
+}
+
+func (r *received) Write(b []byte) (int, error) {
+	r.Lock()
+	defer r.Unlock()
+	return r.Buffer.Write(b)
+}
+
+func (r *received) has(text string) bool {
+	r.Lock()
+	defer r.Unlock()
+	return bytes.Contains(r.Bytes(), []byte(text))
 }
 
 type pathTiming struct {
@@ -229,6 +255,8 @@ type pathTiming struct {
 // streaming handlers record on (streamTimingOn), and keeps it for the test.
 func (h *failoverHarness) withTimings(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.inFlight.Add(1)
+		defer h.inFlight.Add(-1)
 		t := newStreamTiming(time.Now())
 		h.timingsMu.Lock()
 		h.timings = append(h.timings, pathTiming{r.URL.Path, t})
@@ -250,11 +278,21 @@ func (h *failoverHarness) timingFor(prefix string) *streamTiming {
 	return nil
 }
 
+// noTokenAuthEndpoints is the harness's service: no endpoint has token auth
+// on. The real one reads that from the database within five seconds and
+// refuses the request otherwise, so on a runner that stood still for longer
+// a test about something else got a 503.
+type noTokenAuthEndpoints struct{ *services.Service }
+
+func (noTokenAuthEndpoints) EndpointsWithTokenAuth(context.Context) (map[string]bool, error) {
+	return nil, nil
+}
+
 func newFailoverHarness(t *testing.T, servePrimary, serveFallback http.HandlerFunc, mutate func(primary, fallback *models.LLM)) *failoverHarness {
 	t.Helper()
 	db, recorder := setupParallelTest(t)
 
-	h := &failoverHarness{t: t, db: db}
+	h := &failoverHarness{t: t, db: db, recorder: recorder}
 	h.primaryVendor = newFakeVendor(t, servePrimary)
 	h.fallbackVendor = newFakeVendor(t, serveFallback)
 
@@ -298,11 +336,13 @@ func newFailoverHarness(t *testing.T, servePrimary, serveFallback http.HandlerFu
 
 	p := NewProxy(service, &Config{Port: h.port}, budgetSvc)
 	require.NoError(t, p.loadResources())
+	h.service = service
+	p.credValidator.service = noTokenAuthEndpoints{service}
 	h.proxy = p
 	// Handler, as Start, Studio embedders and the Microgateway serve it (request ids included).
 	srv := &http.Server{Handler: h.withTimings(serveWithRecorder(p.Handler(), recorder))}
 	go func() { _ = srv.Serve(ln) }()
-	t.Cleanup(func() {
+	cleanupOnce(t, func() {
 		// Shutdown (not Close) waits for in-flight handlers. A streaming inner
 		// hop abandoned by a timed-out or aborted attempt is still unwinding
 		// when the test ends, and its goAnalyze must not race waitForAnalyzers.
@@ -326,9 +366,30 @@ func (h *failoverHarness) post(path, body string, headers ...string) (*http.Resp
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(h.t, err)
 	defer resp.Body.Close()
-	respBody, err := io.ReadAll(resp.Body)
-	require.NoError(h.t, err)
+	respBody, err := io.ReadAll(io.TeeReader(resp.Body, &h.received))
+	if h.breaksOff {
+		require.ErrorIs(h.t, err, io.ErrUnexpectedEOF)
+	} else {
+		require.NoError(h.t, err)
+	}
 	return resp, respBody
+}
+
+// complianceEvents counts the events recorded for the requests answered so
+// far. The recorder writes in the background, in order, so once a marker of
+// our own is stored, everything recorded before it is too.
+func (h *failoverHarness) complianceEvents() int64 {
+	h.t.Helper()
+	h.proxy.waitForAnalyzers()
+	const marker = "test.marker"
+	var before, markers, events int64
+	require.NoError(h.t, h.db.Model(&models.ComplianceEvent{}).Where("event_type = ?", marker).Count(&before).Error)
+	h.recorder.RecordComplianceEvents(context.Background(), []*models.ComplianceEvent{{EventType: marker, TimeStamp: time.Now()}})
+	require.Eventually(h.t, func() bool {
+		return h.db.Model(&models.ComplianceEvent{}).Where("event_type = ?", marker).Count(&markers).Error == nil && markers > before
+	}, 10*time.Second, 5*time.Millisecond)
+	require.NoError(h.t, h.db.Model(&models.ComplianceEvent{}).Where("event_type <> ?", marker).Count(&events).Error)
+	return events
 }
 
 func (h *failoverHarness) proxyLogs() []models.ProxyLog {

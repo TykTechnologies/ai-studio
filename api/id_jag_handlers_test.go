@@ -245,7 +245,10 @@ func TestIDJAGGrantNeedsTheValidator(t *testing.T) {
 		"token_endpoint_auth_method": "client_secret_basic",
 		"grant_types":                []string{"authorization_code", ta.JWTBearerGrantType},
 	}, nil)
-	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	var registered RegisterOAuthClientOutput
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &registered))
+	assert.Equal(t, []string{"authorization_code"}, registered.GrantTypes)
 
 	f.api.tokenAuth = f.validator
 	w = performOAuthRequest(f.router, "GET", "/.well-known/oauth-authorization-server", nil, nil)
@@ -274,7 +277,10 @@ func TestRegisterOAuthClient_IDJAGGrant(t *testing.T) {
 	status, _, body = register("client_secret_post", ta.JWTBearerGrantType)
 	require.Equal(t, http.StatusCreated, status, body, "the jwt-bearer grant alone is enough")
 
-	status, oe, body := register("none", "authorization_code", ta.JWTBearerGrantType)
+	status, _, body = register("none", "authorization_code", ta.JWTBearerGrantType)
+	require.Equal(t, http.StatusCreated, status, body)
+	assert.NotContains(t, body, ta.JWTBearerGrantType, "a public client is registered without the grant")
+	status, oe, body := register("none", ta.JWTBearerGrantType)
 	require.Equal(t, http.StatusBadRequest, status, body)
 	assert.Equal(t, "invalid_client_metadata", oe.Error)
 	status, oe, body = register("client_secret_basic", "refresh_token")

@@ -1,0 +1,9 @@
+{
+  "allowManagedPermissionRulesOnly": true,
+  "model": "opus",
+  "permissions": {
+    "deny": [
+      "Read(**/.env)"
+    ]
+  }
+}

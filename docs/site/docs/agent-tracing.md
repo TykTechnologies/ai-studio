@@ -690,6 +690,7 @@ From the Tyk Weaver registry the exporter is checked against:
 | `tyk.identity.actor.issuer` | string | Issuer of the actor. |
 | `tyk.identity.agent.id` | string | Resolved Agent: the id of the App of kind agent, set only when resolved from a verified credential. |
 | `tyk.identity.agent.name` | string | Name of the resolved Agent (the App of kind agent), set with tyk.identity.agent.id. |
+| `tyk.identity.agent_type.conflict` | boolean | The client declared another agent type than the verified one, which was used; set only when true. |
 | `tyk.identity.agent_type.id` | string | Software class of the caller, such as claude_code. |
 | `tyk.identity.agent_type.source` | string | Where the agent type came from: registry, token, declared or detected; only registry and token are verified. |
 | `tyk.identity.agent_type.version` | string | Version of that agent type. |
@@ -697,8 +698,11 @@ From the Tyk Weaver registry the exporter is checked against:
 | `tyk.identity.client.id` | string | OAuth client the token was issued to, recorded apart from the actor. |
 | `tyk.identity.contract_version` | string | Identity contract version the identity attributes follow. |
 | `tyk.identity.credential_type` | string | Credential the call authenticated with: api_key, app_secret, jwt, oauth_opaque, session, svid_jwt, svid_x509 or mtls. |
+| `tyk.identity.decision` | string | The gateway's decision on the caller's identity: allow, or deny for a refused call (tyk.identity.deny_reason). A budget, rate limit or filter that stops an allowed call has its own event. |
 | `tyk.identity.delegation.depth` | int | 0 with no actor, 1 with an actor, plus one for each prior actor. |
 | `tyk.identity.delegation_mode` | string | on_behalf_of when the call was made for a subject, else as_self. |
+| `tyk.identity.deny_reason` | string | The error code the call was refused with, on a denied call only. |
+| `tyk.identity.managed_policy.conflict` | boolean | The client declared another policy pack than the verified one, which was used; set only when true. |
 | `tyk.identity.managed_policy.id` | string | Policy pack the client was set up with. |
 | `tyk.identity.managed_policy.verification` | string | verified when a gateway-issued token carries the binding, else declared. |
 | `tyk.identity.managed_policy.version` | string | Version of that policy pack. |

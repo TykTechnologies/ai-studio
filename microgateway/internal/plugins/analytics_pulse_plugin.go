@@ -100,8 +100,11 @@ type AnalyticsPulsePlugin struct {
 	// flush and Stop all replace or stop it.
 	timerMu         sync.Mutex
 	pulseTimer      *time.Timer
-	// flushQueued is set while a buffer-full flush is waiting to run, so a
-	// full buffer starts one flush rather than one per record added.
+	// flushQueued is set while a buffer-full flush waits or runs, so a full
+	// buffer starts one flush rather than one per record added. The flush
+	// clears it under bufferMutex, once it has seen that no full buffer is
+	// left: a record that finds it set is either seen there or starts a flush
+	// of its own.
 	flushQueued atomic.Bool
 	sequenceNumber  uint64
 	lastPulseTime   time.Time
@@ -174,6 +177,26 @@ type AnalyticsMetadata struct {
 	// Performance is the request's performance analytics record (nil:
 	// none recorded).
 	Performance *interfaces.RequestPerformance
+	// AgentCall and ReasoningTokens: nil when unknown.
+	AgentCall       *interfaces.AgentCall
+	ReasoningTokens *int
+}
+
+// setAgentCall puts the coding-agent part of a call on its pulse event.
+func setAgentCall(e *pb.AnalyticsEvent, m AnalyticsMetadata) {
+	if n := m.ReasoningTokens; n != nil {
+		v := uint32(max(*n, 0))
+		e.ReasoningTokens = &v
+	}
+	if c := m.AgentCall; c != nil {
+		e.TurnId = c.TurnID
+		e.ParentSessionId = c.ParentSessionID
+		e.RequestClass = c.RequestClass
+		e.Autonomy = c.Autonomy
+		e.AgentTypeMismatch = c.AgentTypeMismatch
+		e.SessionBinding = c.SessionBinding
+		e.AgentClient = c.Client
+	}
 }
 
 // Buffer structures for batching data
@@ -491,6 +514,8 @@ func (p *AnalyticsPulsePlugin) HandleAnalytics(ctx context.Context, req *interfa
 		PriceMultiplier: req.PriceMultiplier,
 		Identity:        req.Identity,
 		Performance:     req.Performance,
+		AgentCall:       req.AgentCall,
+		ReasoningTokens: req.ReasoningTokens,
 	}
 
 	p.analyticsBuffer = append(p.analyticsBuffer, event)
@@ -638,13 +663,24 @@ func (p *AnalyticsPulsePlugin) stopTimer() {
 
 // flushFullBuffer sends a pulse for a full buffer. A pulse already in flight
 // is waited for, not skipped: the records that filled the buffer arrived after
-// it took its snapshot.
+// it took its snapshot. Records that fill the buffer again as the pulse ends
+// find flushQueued set, so they are sent here too. After a failed pulse they
+// wait for the timer or the next record, as the backoff wants it.
 func (p *AnalyticsPulsePlugin) flushFullBuffer() {
-	defer p.flushQueued.Store(false)
-	for p.sending.Load() && !p.stopping() {
-		time.Sleep(10 * time.Millisecond)
+	for again := true; again; {
+		for p.sending.Load() && !p.stopping() {
+			time.Sleep(10 * time.Millisecond)
+		}
+		p.sendPulseNow()
+
+		p.bufferMutex.Lock()
+		n := p.totalBufferedLocked()
+		again = n > 0 && n >= p.config.MaxBufferSize && p.lastError == nil && !p.spillModeLocked() && !p.stopping()
+		if !again {
+			p.flushQueued.Store(false)
+		}
+		p.bufferMutex.Unlock()
 	}
-	p.sendPulseNow()
 }
 
 // pulseSnapshot is one pulse's worth of buffered data, taken out of the
@@ -1425,6 +1461,7 @@ func (p *AnalyticsPulsePlugin) buildPulseMessage(
 			ResponseBody:            responseBody,
 		})
 		setPerformance(analyticsEvents[len(analyticsEvents)-1], eventMetadata.Performance)
+		setAgentCall(analyticsEvents[len(analyticsEvents)-1], eventMetadata)
 	}
 
 	// Convert budget events

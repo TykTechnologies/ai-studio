@@ -71,6 +71,10 @@ type SimpleEdgeClient struct {
 	lastContact   atomic.Int64
 	onContact     hookList[func(time.Time)]
 	onRegistered  hookList[func()]
+	// onStreamReady is AddStreamReadyHook's; streamOpened is set until the
+	// stream's first heartbeat is acknowledged.
+	onStreamReady hookList[func()]
+	streamOpened  atomic.Bool
 	// startupDeadline and startupMinAttempt are set while StartWithin runs
 	// (main goroutine only): a registration then has until the deadline,
 	// and at least startupMinAttempt, to be answered.
@@ -121,7 +125,6 @@ type SimpleEdgeClient struct {
 	// ended and cleaned up after itself (guarded by streamMu). A failback
 	// waits for it before it opens the stream on the first endpoint.
 	streamDone   chan struct{}
-	streamCtx    context.Context
 	streamCancel context.CancelFunc
 
 	// Callback for configuration updates
@@ -170,7 +173,36 @@ type SimpleEdgeClient struct {
 
 	// Shutdown channel - closed when Close() is called to stop reconnection
 	stopCh chan struct{}
+
+	// work counts the goroutines started with goWork: every goroutine of the
+	// client, whichever stream or connection it belongs to. Stop waits for
+	// them. workMu makes closing stopCh and the last Add one after the other.
+	// runCtx ends when Stop is called; the client's calls to the control
+	// plane use it, so none of them holds Stop up.
+	workMu    sync.Mutex
+	work      sync.WaitGroup
+	runCtx    context.Context
+	runCancel context.CancelFunc
 }
+
+// goWork runs fn on a goroutine that Stop waits for. It reports false, and
+// does not run fn, once Stop has been called.
+func (c *SimpleEdgeClient) goWork(fn func()) bool {
+	c.workMu.Lock()
+	defer c.workMu.Unlock()
+	if c.stopping() {
+		return false
+	}
+	c.work.Add(1)
+	go func() {
+		defer c.work.Done()
+		fn()
+	}()
+	return true
+}
+
+// errClientStopped ends what was under way when Stop was called.
+var errClientStopped = errors.New("the edge client is stopping")
 
 // NewSimpleEdgeClient creates a basic edge client
 func NewSimpleEdgeClient(cfg *config.Config, version, buildHash, buildTime string) *SimpleEdgeClient {
@@ -187,6 +219,8 @@ func NewSimpleEdgeClient(cfg *config.Config, version, buildHash, buildTime strin
 		tokenBindingsReady: make(chan struct{}),
 		userProvisionSends: make(chan struct{}, userProvisionSendsMax),
 	}
+
+	client.runCtx, client.runCancel = context.WithCancel(context.Background())
 
 	// EDGE_RECONNECT_INTERVAL is the base of the reconnect backoff, which
 	// doubles per attempt up to maxReconnectBackoff.
@@ -324,7 +358,7 @@ func (c *SimpleEdgeClient) registerWithControl() error {
 	if client == nil {
 		return fmt.Errorf("not connected to control server")
 	}
-	ctx := context.Background()
+	ctx := c.runCtx
 	if !c.startupDeadline.IsZero() {
 		// StartWithin: a control plane that accepts the connection and then
 		// does not answer must not hold the start-up past its limit.
@@ -340,6 +374,9 @@ func (c *SimpleEdgeClient) registerWithControl() error {
 	if err != nil {
 		return err
 	}
+	if c.stopping() {
+		return errClientStopped
+	}
 	c.applyRegistration(resp)
 	return nil
 }
@@ -354,9 +391,15 @@ func (c *SimpleEdgeClient) registerWithControl() error {
 // resource's identity requirements, or, without the Enterprise enforcement,
 // every request to a resource that has any. Every edge also reports
 // identity_rate_limits_v1: it counts rate limits by signed-in user and by
-// agent type.
+// agent type, and agent_identity_v1: it recognises coding agents and reports
+// their sessions. An Enterprise build also reports identity_budgets_v1: it
+// enforces budgets per signed-in user and per agent type.
 func edgeCapabilities(cfg *config.Config) string {
-	caps := []string{models.EdgeCapabilityProjects, models.EdgeCapabilityIdentityRequirements, models.EdgeCapabilityIdentityRateLimits}
+	caps := []string{models.EdgeCapabilityProjects, models.EdgeCapabilityIdentityRequirements, models.EdgeCapabilityIdentityRateLimits,
+		models.EdgeCapabilityAgentIdentity}
+	if services.IdentityBudgetsEnforced {
+		caps = append(caps, models.EdgeCapabilityIdentityBudgets)
+	}
 	if cfg != nil && services.FullCredentialSyncConfigured(cfg.HubSpoke) {
 		caps = append(caps, models.EdgeCapabilityPersonalKeys)
 	}
@@ -519,15 +562,30 @@ type TokenBindingSink interface {
 	Apply(*pb.TokenBindingTable) error
 }
 
-// AgentStatusSink is a TokenBindingSink that also holds the suspended agent
-// Apps the control plane sends with the table (TAS-124,
+// AgentListsSink is a TokenBindingSink that also holds the agent Apps the
+// control plane sends with the table (TokenBindingTable.agents) and those of
+// them that are suspended (suspended_agent_apps, TAS-124;
 // services.TokenBindingStore).
-type AgentStatusSink interface {
-	// ApplyAgentStatus holds the list of a table message (set false: the
-	// message carried none).
-	ApplyAgentStatus(set bool, suspended []uint32)
-	// AgentStatusHash is the hash of the list held, "" when none is.
+type AgentListsSink interface {
+	// ApplyAgentLists holds the lists of a table message. A full table
+	// without one is from a control plane that does not send it.
+	ApplyAgentLists(*pb.TokenBindingTable) error
+	// AgentStatusHash is the hash of the suspended list held, "" when none
+	// was sent.
 	AgentStatusHash() string
+	// AgentsHash is the hash of the agent Apps held, "" when none were sent.
+	AgentsHash() string
+}
+
+// SPIFFEBindingsSink is a TokenBindingSink that also holds the live SPIFFE
+// bindings the control plane sends with the table
+// (TokenBindingTable.spiffe_bindings, TAS-84 znqr.401;
+// services.TokenBindingStore). Its Apply holds those of a message it
+// accepts, after the agents (ApplyAgentLists): a workload is never let in
+// before its agent's entry is there.
+type SPIFFEBindingsSink interface {
+	// SPIFFEBindingsHash is the hash of the bindings held.
+	SPIFFEBindingsHash() string
 }
 
 // UserLinksSink is a TokenBindingSink that also holds the token user links
@@ -565,11 +623,14 @@ func (c *SimpleEdgeClient) handleTokenBindings(msg *pb.TokenBindingTable) error 
 	if sink == nil || msg == nil {
 		return nil
 	}
-	// The suspended agent list is whole in every message, so it holds
-	// whether or not the table applies. A full table without one comes
-	// from an older control plane: the snapshot's statuses hold again.
-	if as, ok := sink.(AgentStatusSink); ok && (msg.AgentStatusSet || msg.Full) {
-		as.ApplyAgentStatus(msg.AgentStatusSet, msg.SuspendedAgentApps)
+	// The agent lists hold whether or not the table applies: the suspended
+	// one is whole in every message, the agents in one that has them. And
+	// before the table: a client it binds to a new agent is never served
+	// without the agent's entry.
+	if as, ok := sink.(AgentListsSink); ok {
+		if err := as.ApplyAgentLists(msg); err != nil {
+			log.Error().Err(err).Msg("Agent Apps from the control plane")
+		}
 	}
 	// The token user links come whole when they changed, and in every full
 	// table; a delta without them leaves those held.
@@ -594,14 +655,14 @@ func (c *SimpleEdgeClient) handleTokenBindings(msg *pb.TokenBindingTable) error 
 
 // awaitTokenBindings holds the first start-up until the control plane's
 // token binding table has been applied, when token auth is in use (the
-// configuration has token issuers): the table stored on this edge may be
-// older than a revocation made while it was down, and must not serve the
-// first requests. The wait is bounded by EDGE_SYNC_TIMEOUT; a control plane
-// that sends no table (an older one) has no token issuers either. Stop
+// configuration has token issuers or SPIFFE trust domains): the table
+// stored on this edge may be older than a revocation made while it was down,
+// and must not serve the first requests. The wait is bounded by EDGE_SYNC_TIMEOUT; a control plane
+// that sends no table (an older one) has neither. Stop
 // ends the wait at once.
 func (c *SimpleEdgeClient) awaitTokenBindings() {
 	cfg := c.GetCurrentConfiguration()
-	if c.tokenBindingSink() == nil || cfg == nil || len(cfg.TokenIssuers) == 0 {
+	if c.tokenBindingSink() == nil || cfg == nil || len(cfg.TokenIssuers) == 0 && len(cfg.SpiffeTrustDomains) == 0 {
 		return
 	}
 	timeout := 10 * time.Second
@@ -698,14 +759,18 @@ func (c *SimpleEdgeClient) ValidateTokenOnDemandContext(ctx context.Context, tok
 }
 
 // ValidateAccessToken asks the control plane about an MCP OAuth access
-// token this edge does not hold, by its SHA-256 (C-H1). ctx's values are
-// carried, not its cancellation; the call has the token validation timeout.
+// token, by its SHA-256 (C-H1). ctx's values and deadline are carried, not its
+// cancellation; the call has the token validation timeout at most.
 func (c *SimpleEdgeClient) ValidateAccessToken(ctx context.Context, req *pb.AccessTokenValidationRequest) (*pb.AccessTokenValidationResponse, error) {
 	_, client := c.connection()
 	if client == nil {
 		return nil, fmt.Errorf("not connected to control instance")
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tokenValidationTimeout)
+	timeout := tokenValidationTimeout
+	if deadline, ok := ctx.Deadline(); ok {
+		timeout = min(timeout, time.Until(deadline))
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	req.EdgeId = c.config.HubSpoke.EdgeID
 	req.EdgeNamespace = c.config.HubSpoke.EdgeNamespace
@@ -746,11 +811,11 @@ func (c *SimpleEdgeClient) SetReloadHandler(handler interface{}) {
 
 	if len(held) > 0 {
 		log.Info().Int("count", len(held)).Msg("Handing pushes received during start-up to the reload handler")
-		go func() {
+		c.goWork(func() {
 			for _, req := range held {
 				dispatchReload(handler, req)
 			}
-		}()
+		})
 	}
 }
 
@@ -825,7 +890,7 @@ func (c *SimpleEdgeClient) RequestFullSync() error {
 		return fmt.Errorf("not connected to control server")
 	}
 
-	ctx := context.Background()
+	ctx := c.runCtx
 	// EdgeId lets control resolve the namespace this edge registered under
 	// and mark it in sync once the snapshot is handed over, instead of
 	// waiting for the next heartbeat.
@@ -861,8 +926,7 @@ func (c *SimpleEdgeClient) RequestFullSync() error {
 func (c *SimpleEdgeClient) establishStream() error {
 	log.Debug().Str("edge_id", c.config.HubSpoke.EdgeID).Msg("Establishing bidirectional stream with control")
 
-	ctx, cancel := context.WithCancel(context.Background())
-	c.streamCtx = ctx
+	ctx, cancel := context.WithCancel(c.runCtx)
 	c.streamCancel = cancel
 
 	// Start streaming (with authentication)
@@ -879,6 +943,7 @@ func (c *SimpleEdgeClient) establishStream() error {
 	}
 
 	c.setStream(stream)
+	c.streamOpened.Store(true)
 	// A new stream may be to another control plane: let the budget sync
 	// handler report a sequence that went backwards once more.
 	if h, ok := c.budgetSyncHandler.(interface{ StreamStarted() }); ok {
@@ -891,6 +956,14 @@ func (c *SimpleEdgeClient) establishStream() error {
 
 	// Setup event bridge for this connection
 	c.setupEventBridge()
+
+	// abandon cleans up when no receive loop will run for this stream.
+	abandon := func() {
+		cancel()
+		c.stopEventBridge()
+		c.eventBridge.Wait(stopWaitTimeout)
+		close(done)
+	}
 
 	// Send initial registration via stream to establish connection
 	regMsg := &pb.EdgeMessage{
@@ -911,8 +984,7 @@ func (c *SimpleEdgeClient) establishStream() error {
 	}
 
 	if err := c.send(regMsg); err != nil {
-		cancel()
-		close(done) // no receive loop will run for this stream
+		abandon()
 		return fmt.Errorf("failed to send stream registration: %w", err)
 	}
 
@@ -929,15 +1001,18 @@ func (c *SimpleEdgeClient) establishStream() error {
 	c.connected.Store(true)
 
 	// Start message handling goroutines
-	go func() {
+	if !c.goWork(func() {
 		defer close(done)
 		c.handleIncomingMessages()
-	}()
+	}) {
+		c.connected.Store(false)
+		abandon()
+		return errClientStopped
+	}
 
-	// Start heartbeat worker for this stream. It gets the stream's context
-	// rather than reading c.streamCtx, which the next reconnect replaces:
-	// the old worker would then wait on the new stream and never stop.
-	go c.heartbeatWorker(ctx)
+	// Start heartbeat worker for this stream. It gets this stream's context:
+	// a worker that followed the client's current stream would never stop.
+	c.goWork(func() { c.heartbeatWorker(ctx) })
 
 	log.Debug().Msg("Bidirectional stream established successfully")
 	return nil
@@ -969,6 +1044,8 @@ func (c *SimpleEdgeClient) setupEventBridge() {
 		IsControl: false,
 	}, c.eventBus, c.streamAdapter)
 	c.eventBridge.Start(c.bridgeCtx)
+	bridge := c.eventBridge
+	c.goWork(func() { bridge.Wait(math.MaxInt64) }) // the bridge starts its own goroutines
 
 	log.Debug().Str("edge_id", c.config.HubSpoke.EdgeID).Msg("Event bridge started for edge client")
 }
@@ -1007,7 +1084,7 @@ func (c *SimpleEdgeClient) handleIncomingMessages() {
 
 		// Start reconnection process if not already stopping
 		if !c.stopping() {
-			go c.attemptReconnection()
+			c.goWork(c.attemptReconnection)
 		}
 	}()
 
@@ -1204,6 +1281,9 @@ func (c *SimpleEdgeClient) handleHeartbeatResponse(resp *pb.HeartbeatResponse) e
 
 	if resp.Acknowledged {
 		c.controlContact()
+		if c.streamOpened.Swap(false) {
+			c.onStreamReady.each(func(fn func()) { fn() })
+		}
 	}
 
 	// Log sync status warning if out of sync
@@ -1223,18 +1303,24 @@ func (c *SimpleEdgeClient) handleHeartbeatResponse(resp *pb.HeartbeatResponse) e
 	if sink := c.tokenBindingSink(); sink != nil {
 		tableDiffers := resp.TokenBindingHash != "" && resp.TokenBindingHash != sink.Hash()
 		agentsDiffer := false
-		if as, ok := sink.(AgentStatusSink); ok && resp.AgentStatusHash != "" && resp.AgentStatusHash != as.AgentStatusHash() {
-			agentsDiffer = true
+		if as, ok := sink.(AgentListsSink); ok {
+			agentsDiffer = resp.AgentStatusHash != "" && resp.AgentStatusHash != as.AgentStatusHash() ||
+				resp.AgentsHash != "" && resp.AgentsHash != as.AgentsHash()
 		}
 		// And the token user links (TAS-84 znqr.27).
 		linksDiffer := false
 		if us, ok := sink.(UserLinksSink); ok && resp.UserLinksHash != "" && resp.UserLinksHash != us.UserLinksHash() {
 			linksDiffer = true
 		}
-		if tableDiffers || agentsDiffer || linksDiffer {
-			log.Info().Str("expected", resp.TokenBindingHash).Str("held", sink.Hash()).Bool("agent_status_differs", agentsDiffer).
-				Bool("user_links_differ", linksDiffer).
-				Msg("Token binding table, suspended agents or token user links differ from the control plane's; asking for the full table")
+		// And the SPIFFE bindings (TAS-84 znqr.401).
+		spiffeDiffers := false
+		if ss, ok := sink.(SPIFFEBindingsSink); ok && resp.SpiffeBindingsHash != "" && resp.SpiffeBindingsHash != ss.SPIFFEBindingsHash() {
+			spiffeDiffers = true
+		}
+		if tableDiffers || agentsDiffer || linksDiffer || spiffeDiffers {
+			log.Info().Str("expected", resp.TokenBindingHash).Str("held", sink.Hash()).Bool("agents_differ", agentsDiffer).
+				Bool("user_links_differ", linksDiffer).Bool("spiffe_bindings_differ", spiffeDiffers).
+				Msg("Token binding table, agents, SPIFFE bindings or token user links differ from the control plane's; asking for the full table")
 			if err := c.requestTokenBindings(sink.Hash()); err != nil {
 				log.Warn().Err(err).Msg("Failed to ask for the token binding table; asking again at the next heartbeat")
 			}
@@ -1350,56 +1436,48 @@ func dispatchReload(handler interface{}, req *pb.ConfigurationReloadRequest) {
 }
 
 // Stop closes the connection to control server
+//
+// It waits until every goroutine of the client has ended (goWork), so that
+// nothing of it runs, logs or writes to the edge's database once Stop returns:
+// the receive loop, heartbeat worker and event bridge of the current stream
+// and of any it replaced, and a reconnect or failback under way. It waits
+// stopWaitTimeout at most.
 func (c *SimpleEdgeClient) Stop() error {
 	log.Debug().Msg("Stopping SimpleEdgeClient")
 
-	// Signal shutdown to stop reconnection attempts
-	select {
-	case <-c.stopCh:
-		// Already closed
-	default:
+	// Signal shutdown: no goroutine and no reconnect starts after this, and
+	// every stream and call to control ends.
+	c.workMu.Lock()
+	if !c.stopping() {
 		close(c.stopCh)
 	}
+	c.workMu.Unlock()
+	c.runCancel()
 
-	// Cancel stream context
-	if c.streamCancel != nil {
-		c.streamCancel()
-	}
-
-	// Close connection
+	// Close connection. A reconnect that sets a new one after this closes it
+	// itself.
 	var err error
 	if conn, _ := c.connection(); conn != nil {
 		log.Debug().Msg("Closing connection to control server")
 		err = conn.Close()
 	}
 
-	// Let the receive loop of the stream end and clean up (it stops the
-	// event bridge and closes its stream adapter), then let the bridge's
-	// loops end, so nothing of this client runs once Stop returns. Only
-	// Stop waits (process shutdown, or the control plane asking the edge
-	// to stop): a reconnect or a move to another control endpoint does not,
-	// and at most stopWaitTimeout in all.
-	deadline := time.Now().Add(stopWaitTimeout)
-	c.streamMu.RLock()
-	done := c.streamDone
-	c.streamMu.RUnlock()
-	if done != nil {
-		timer := time.NewTimer(stopWaitTimeout)
-		defer timer.Stop()
-		select {
-		case <-done:
-		case <-timer.C:
-			log.Warn().Msg("Stopping the edge client: the stream's receive loop did not end in time")
-			return err
-		}
-		if b := c.eventBridge; b != nil && !b.Wait(time.Until(deadline)) {
-			log.Warn().Msg("Stopping the edge client: the event bridge did not stop in time")
-		}
+	ended := make(chan struct{})
+	go func() {
+		c.work.Wait()
+		close(ended)
+	}()
+	timer := time.NewTimer(stopWaitTimeout)
+	defer timer.Stop()
+	select {
+	case <-ended:
+	case <-timer.C:
+		log.Warn().Dur("waited", stopWaitTimeout).Msg("Stopping the edge client: not all of its work ended in time")
 	}
 	return err
 }
 
-// stopWaitTimeout bounds how long Stop waits for the stream's goroutines.
+// stopWaitTimeout bounds how long Stop waits for the client's goroutines.
 const stopWaitTimeout = 5 * time.Second
 
 // heartbeatWorker sends periodic heartbeats to the control instance until
@@ -1515,7 +1593,7 @@ func (c *SimpleEdgeClient) sendPendingControlPayloads() {
 		Msg("Sending pending control payloads to control server")
 
 	// Create context with timeout
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(c.runCtx, 30*time.Second)
 	defer cancel()
 
 	// Send the batch
@@ -1753,6 +1831,12 @@ func (c *SimpleEdgeClient) reconnectWithRetry() error {
 	// Everything that talks to control (token validation, the analytics
 	// pulse, the payload queue) picks the new client up from here.
 	c.setConnection(conn, endpoint)
+	if c.stopping() {
+		// Stop may have looked for a connection to close before this one.
+		c.setConnection(nil, "")
+		conn.Close()
+		return errClientStopped
+	}
 
 	// Re-wire the control payload queue's gRPC client if set
 	if c.controlPayloadQueue != nil {
@@ -1792,7 +1876,7 @@ func (c *SimpleEdgeClient) awaitReady(conn *grpc.ClientConn) error {
 	if len(c.endpoints) < 2 {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), controlConnectTimeout)
+	ctx, cancel := context.WithTimeout(c.runCtx, controlConnectTimeout)
 	defer cancel()
 	conn.Connect()
 	for {
@@ -1825,7 +1909,9 @@ func (c *SimpleEdgeClient) startFailback() {
 	if c.config == nil || c.config.HubSpoke.ControlFailbackInterval <= 0 || len(c.endpoints) < 2 {
 		return
 	}
-	c.failbackOnce.Do(func() { go c.failbackWorker(c.config.HubSpoke.ControlFailbackInterval) })
+	c.failbackOnce.Do(func() {
+		c.goWork(func() { c.failbackWorker(c.config.HubSpoke.ControlFailbackInterval) })
+	})
 }
 
 // failbackWorker tries, every interval, to return an edge that is not on
@@ -1861,7 +1947,7 @@ func (c *SimpleEdgeClient) tryFailback() {
 		// A stream that ended while the failback held the guard found it
 		// taken and did not start a reconnection: start it now.
 		if !c.connected.Load() && !c.stopping() {
-			go c.attemptReconnection()
+			c.goWork(c.attemptReconnection)
 		}
 	}()
 	if c.endpointIdx.Load() == 0 || !c.connected.Load() {
@@ -1880,7 +1966,7 @@ func (c *SimpleEdgeClient) tryFailback() {
 		log.Debug().Err(err).Str("control_endpoint", first).Msg("Failback: the first control endpoint is not reachable yet")
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), failbackProbeTimeout)
+	ctx, cancel := context.WithTimeout(c.runCtx, failbackProbeTimeout)
 	resp, err := c.registerOn(ctx, pb.NewConfigurationSyncServiceClient(conn))
 	cancel()
 	if err != nil {
@@ -1912,6 +1998,15 @@ func (c *SimpleEdgeClient) tryFailback() {
 
 	c.endpointIdx.Store(0)
 	c.setConnection(conn, first)
+	if c.stopping() {
+		// As in reconnectWithRetry.
+		c.setConnection(nil, "")
+		conn.Close()
+		if old != nil {
+			old.Close()
+		}
+		return
+	}
 	if c.controlPayloadQueue != nil {
 		c.controlPayloadQueue.SetGRPCClient(c.GetGRPCClient(), c.createAuthContext)
 	}
@@ -1931,13 +2026,15 @@ func (c *SimpleEdgeClient) tryFailback() {
 	c.logConnected(first)
 
 	if old != nil {
-		go func() {
+		if !c.goWork(func() {
 			select {
 			case <-time.After(failbackDrain):
 			case <-c.stopCh:
 			}
 			old.Close()
-		}()
+		}) {
+			old.Close()
+		}
 	}
 }
 

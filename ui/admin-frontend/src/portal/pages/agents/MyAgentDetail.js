@@ -15,6 +15,7 @@ import {
   TableRow,
   Typography,
 } from "@mui/material";
+import MyAgentAccess, { NotStopped, SuspendAtProviderNotice } from "./MyAgentAccess";
 import { AdminSuspendedChip, AwaitingApprovalChip, MyAgentStatusChip } from "./MyAgents";
 import {
   BINDING_KIND_LABELS,
@@ -95,11 +96,10 @@ const MyAgentDetail = () => {
   }
   const agent = body.data;
   const bindings = agent.bindings || [];
-  // An approved identity other than the key serves whatever the key's state.
-  const hasOtherIdentity = bindings.some((b) => b.kind !== "key" && b.approval_status === "approved");
 
   // Suspend or resume (znqr.70): the owner, or the project's Lead; not
-  // before an administrator has approved the agent.
+  // before an administrator has approved the agent. One that AI Studio cannot
+  // stop is suspended at its identity provider (SuspendAtProviderNotice).
   const changeStatus = async (suspend) => {
     setChanging(true);
     setActionError(null);
@@ -121,7 +121,7 @@ const MyAgentDetail = () => {
         <AwaitingApprovalChip agent={agent} />
         <AdminSuspendedChip agent={agent} />
         {!agent.can_manage && <Chip size="small" label="Read-only" />}
-        {agent.can_manage && !agent.awaiting_approval && agent.agent_status === "active" && (
+        {agent.can_manage && !agent.awaiting_approval && agent.agent_status === "active" && agent.suspend_in !== "idp" && (
           <Button
             size="small"
             variant="outlined"
@@ -162,18 +162,18 @@ const MyAgentDetail = () => {
       )}
       {agent.awaiting_approval ? (
         <Alert severity="info" sx={{ mb: 2 }} data-testid="my-agent-awaiting">
-          This agent awaits an administrator's approval, so its calls are refused until it is approved.
+          This agent awaits an administrator's approval, so AI Studio's gateways refuse its calls until it is approved.
         </Alert>
       ) : (
         !agent.key_active &&
         agent.agent_status === "active" && (
           <Alert severity="info" sx={{ mb: 2 }}>
-            {hasOtherIdentity
-              ? "This agent's key is switched off, so calls with the key are refused. Its other identities still work."
-              : "This agent's key is switched off, so its calls are refused."}
+            This agent's key is switched off, so AI Studio's gateways refuse its calls.
           </Alert>
         )
       )}
+      {!agent.key_active && agent.agent_status === "active" && <NotStopped agent={agent} action="key_off" />}
+      <SuspendAtProviderNotice agent={agent} />
       <Grid container spacing={2} sx={{ mb: 3 }}>
         <Field label="Owner" testId="my-agent-owner">
           {ownerText(agent)}
@@ -194,6 +194,8 @@ const MyAgentDetail = () => {
           {lastSeenText(agent)}
         </Field>
       </Grid>
+
+      <MyAgentAccess agent={agent} />
 
       <Typography variant="h6" gutterBottom>
         Identities

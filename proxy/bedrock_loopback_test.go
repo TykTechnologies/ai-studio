@@ -27,7 +27,8 @@ import (
 type converseVendor struct {
 	t      *testing.T
 	stream []byte
-	answer string // the Converse answer, converseAnswer when empty
+	answer string           // the Converse answer, converseAnswer when empty
+	broken http.HandlerFunc // answers ConverseStream, when set
 
 	mu      sync.Mutex
 	status  int    // answer every request with this status and body, when set
@@ -53,6 +54,10 @@ func (v *converseVendor) serve(w http.ResponseWriter, r *http.Request) {
 	r.Body = io.NopCloser(strings.NewReader(string(body)))
 	var signed http.Header
 	check := sigV4VerifyHandler("AKIDTEST", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "us-east-1", &signed)
+	if v.broken != nil && strings.HasSuffix(r.URL.Path, "/converse-stream") {
+		v.broken(w, r)
+		return
+	}
 	if strings.HasSuffix(r.URL.Path, "/converse-stream") {
 		sigV4StreamHandlerWith(v.stream, check)(w, r)
 		return

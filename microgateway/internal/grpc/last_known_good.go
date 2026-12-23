@@ -137,7 +137,7 @@ func (c *SimpleEdgeClient) UseLastKnownGood(lkg *services.LastKnownGood) {
 // without a control plane. It returns at once; the loop runs until a control
 // plane accepts the edge or the client stops.
 func (c *SimpleEdgeClient) StartReconnecting() {
-	go c.attemptReconnection()
+	c.goWork(c.attemptReconnection)
 }
 
 // hookList holds the functions several parts of the edge ask to have called
@@ -190,6 +190,17 @@ func (c *SimpleEdgeClient) AddControlContactHook(fn func(time.Time)) {
 func (c *SimpleEdgeClient) AddRegisteredHook(fn func()) {
 	if fn != nil {
 		c.onRegistered.add(fn)
+	}
+}
+
+// AddStreamReadyHook has fn called once for each stream opened to a control
+// plane, when it acknowledges the first heartbeat on it. The control plane
+// set the stream up for events before it read that heartbeat, so an event
+// raised from then on arrives; one raised earlier may have been missed, also
+// when it is later than the registration's snapshot.
+func (c *SimpleEdgeClient) AddStreamReadyHook(fn func()) {
+	if fn != nil {
+		c.onStreamReady.add(fn)
 	}
 }
 

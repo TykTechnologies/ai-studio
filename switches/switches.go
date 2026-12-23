@@ -322,7 +322,8 @@ func SupportsEmbeddings(vendor models.Vendor) bool {
 	return ok && v().ProvidesEmbedder()
 }
 
-// GetEmbedder builds an embedding client for a resolved embedder.
+// GetEmbedder builds an embedding client for a resolved embedder. The caller
+// closes it with CloseClient when it is done.
 func GetEmbedder(spec *models.EmbedderSpec) (*embeddings.EmbedderImpl, error) {
 	if spec == nil {
 		return nil, fmt.Errorf("no embedder configured")

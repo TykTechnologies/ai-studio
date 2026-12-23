@@ -19,9 +19,10 @@ const AppGovernanceFlagsKey = "governance_flags"
 var ErrReservedAppMetadataKey = errors.New("metadata key " + AppGovernanceFlagsKey + " is reserved for governance plugins (SetAppGovernanceState)")
 
 // ErrReservedGovernanceFlag is returned when a caller of
-// SetAppGovernanceState names the flag that holds an administrator's
-// suspension: suspending or reactivating the agent writes it.
-var ErrReservedGovernanceFlag = errors.New("flag " + AgentAdminHoldFlag + " is set only by suspending or reactivating the agent")
+// SetAppGovernanceState names a flag that only Studio writes: the one that
+// holds an administrator's suspension (suspending or reactivating the agent
+// writes it), or the one of a complete portal registration.
+var ErrReservedGovernanceFlag = errors.New("flags " + AgentAdminHoldFlag + " (set by suspending or reactivating the agent) and " + PortalAgentRegisteredFlag + " (set when an agent's registration is complete) are written only by Studio")
 
 // keepGovernanceFlags returns incoming metadata carrying the App's existing
 // governance flags, whatever the caller sent: only writeGovernanceFlag
@@ -128,13 +129,21 @@ func (s *Service) updateAppKeepingFlags(app *models.App) error {
 // SetAppGovernanceState changes an App's active state and governance flags
 // for a governance plugin. active nil leaves the state alone; a flag with an
 // empty value is cleared. It returns the App and what changed (for the audit
-// trail): {"is_active": {old, new}, "flag:<name>": {old, new}}. The
-// administrator's hold on an agent is refused (ErrReservedGovernanceFlag),
-// and nothing is written.
+// trail): {"is_active": {old, new}, "flag:<name>": {old, new}}. A flag
+// only Studio writes (AgentAdminHoldFlag, PortalAgentRegisteredFlag) is
+// refused (ErrReservedGovernanceFlag), and nothing is written.
 func (s *Service) SetAppGovernanceState(appID uint, active *bool, flags map[string]string, reason, setBy string) (*models.App, map[string]interface{}, error) {
-	if _, ok := flags[AgentAdminHoldFlag]; ok {
-		return nil, nil, ErrReservedGovernanceFlag
+	for _, reserved := range []string{AgentAdminHoldFlag, PortalAgentRegisteredFlag} {
+		if _, ok := flags[reserved]; ok {
+			return nil, nil, ErrReservedGovernanceFlag
+		}
 	}
+	return s.setAppGovernanceState(appID, active, flags, reason, setBy)
+}
+
+// setAppGovernanceState is SetAppGovernanceState for Studio's own flags too.
+func (s *Service) setAppGovernanceState(appID uint, active *bool, flags map[string]string, reason, setBy string) (*models.App, map[string]interface{}, error) {
+	flags = clearPortalAgentRegistered(flags)
 	diff := map[string]interface{}{}
 	if len(flags) > 0 {
 		err := s.DB.Transaction(func(tx *gorm.DB) error {

@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
+	"github.com/TykTechnologies/midsommar/v2/pkg/warnlimit"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/rs/zerolog/log"
@@ -61,6 +63,13 @@ type TokenAuthenticator struct {
 	// it is not asked. userAsks rate-limits it per subject.
 	requestUser func(tokenauth.UserProvisionRequest)
 	userAsks    userProvisionAsks
+
+	// credentials is the edge's synced credential list, which says whether
+	// a user's membership is active (token_users.go); nil on an edge
+	// without full credential sync. warnings limits its log lines.
+	credentials *CredentialSync
+	warnings    warnlimit.Limiter
+	now         func() time.Time // time.Now, but in tests
 }
 
 // fedTokenAuth names the installed snapshot the validator was fed (from
@@ -80,7 +89,7 @@ func NewTokenAuthenticator(db *gorm.DB, decrypt func(string) (string, error), bi
 	if db != nil {
 		_ = database.EnsureConfigGenerationCallbacks(db)
 	}
-	return &TokenAuthenticator{db: db, decrypt: decrypt, bindings: bindings, validator: tokenauth.New()}
+	return &TokenAuthenticator{db: db, decrypt: decrypt, bindings: bindings, validator: tokenauth.New(), now: time.Now}
 }
 
 // endpointKey names an endpoint in endpointTokenAuths: a lookup builds no
@@ -138,14 +147,16 @@ type TokenAuthentication struct {
 	*tokenauth.Result
 	UserID  uint
 	Project *projects.Resolution
-	// ForUserID: the client is bound to an agent App and the token's
-	// verified subject is linked to this user, for whom the agent acts
-	// (TAS-84 znqr.25); AppID is the agent App.
+	// ForUserID: the client or the verified actor is bound to an agent App
+	// and the token's verified subject is linked to this user, for whom the
+	// agent acts (TAS-84 znqr.25). AppID is the App the client is bound to,
+	// or the agent App when the client is unbound.
 	ForUserID uint
 }
 
 // Authenticate validates credential (an Authorization value) against the
-// issuers the endpoint accepts and looks its client up in the binding
+// issuers the endpoint accepts (and, when it names none, the SPIFFE trust
+// domains) and looks its client up in the binding
 // table. A refusal is a *tokenauth.RefusalError; ErrTokenAuthUnavailable
 // when this edge has no validator.
 func (a *TokenAuthenticator) Authenticate(ctx context.Context, credential string, setting EndpointTokenAuthSetting) (*TokenAuthentication, error) {
@@ -163,50 +174,104 @@ func (a *TokenAuthenticator) AuthenticateRequest(ctx context.Context, credential
 	a.feed()
 	res, err := a.validator.Validate(ctx, credential, setting.IssuerIDs)
 	if err != nil {
-		return nil, err
+		return nil, workloadRefusal(err)
+	}
+	if res.SPIFFEID != "" {
+		// An endpoint that names its issuers accepts tokens of those only.
+		// Refused before the Agent is looked up, so the answer does not
+		// tell whether the SPIFFE ID is bound.
+		if len(setting.IssuerIDs) > 0 {
+			return nil, refuseWorkload(tokenauth.ReasonUnknownIssuer, "the endpoint accepts only the issuers it names, so no JWT-SVID")
+		}
+		return a.authenticateWorkload(res)
 	}
 	// A client bound to a suspended or revoked agent App is refused as the
-	// agent (TAS-84 znqr.135): the hub takes it off the binding table, so
-	// without this it would look like an unknown client.
+	// agent (TAS-84 znqr.135), also when the registry has it before the
+	// binding table marks the client's App off.
 	if agent := InstalledAgents().Bound(agentregistry.Key{Kind: models.AppBindingTokenClient, IssuerID: res.IssuerID, TenantID: res.TenantID, Value: res.ClientID}); agent != nil && !agent.Usable() {
-		return nil, agentSuspended(agent.AppID)
+		return nil, refusedToken(res, agent.AppID, agentSuspended(agent.AppID))
 	}
 	store := a.bindings
 	if store == nil {
 		return nil, &tokenauth.RefusalError{Reason: tokenauth.ReasonUnknownClient, IssuerSlug: res.IssuerSlug, Err: errors.New("no binding table")}
 	}
 	key := tokenbinding.Key{IssuerID: uint32(res.IssuerID), TenantID: res.TenantID, ClientID: res.ClientID}
-	appID, ok := store.Lookup(key.IssuerID, key.TenantID, key.ClientID)
+	binding, ok := store.Lookup(key.IssuerID, key.TenantID, key.ClientID)
+	if binding.Off {
+		// Refused, not looked at as an unbound client: its token is not the
+		// user's own access, nor the actor's.
+		return nil, a.clientAppOff(res, binding.AppID)
+	}
+	appID := binding.AppID
+	// The token's verified user. A disabled one is refused, whichever App or
+	// agent carries the token.
+	user := a.tokenUser(res)
+	if user.link.Disabled {
+		return nil, userDisabled(res, appID)
+	}
 	if ok {
 		held, err := a.hasApp(appID)
 		if err != nil {
 			return nil, err
 		}
 		if held {
-			return a.bound(res, appID, credential)
+			return a.bound(res, appID, user, credential)
 		}
 	}
-	// Not bound: a token whose verified subject is linked to a user with a
+	// Not bound: the token's verified actor may be an agent of its own, which
+	// the request then runs as.
+	if !ok {
+		agentID, err := a.actorApp(res)
+		if err != nil {
+			return nil, err
+		}
+		if agentID != 0 {
+			return a.bound(res, agentID, user, credential)
+		}
+	}
+	// Else a token whose verified subject is linked to a user with a
 	// project member App acts as that user (TAS-84 znqr.27). A linked user
 	// with none is not one this edge can serve as its own access: the
 	// client may still be auto-provisioned an App, else the subject is not
 	// provisioned here.
-	subject, link, isUser := a.tokenUser(res)
-	if !ok && isUser && link.HasMemberApp {
-		return a.authenticateUser(ctx, res, link, project)
+	if !ok && user.linked && user.link.HasMemberApp {
+		return a.authenticateUser(ctx, res, user.link, project)
 	}
 	// Not bound here (auto-provisioning), or bound to an App this edge
 	// does not hold yet: the control plane resolves it.
 	appID, err = a.resolveClient(ctx, res, key, ok, appID)
+	if off := (*clientOffError)(nil); errors.As(err, &off) {
+		return nil, a.clientAppOff(res, off.appID)
+	}
 	if err != nil {
 		// An unbound client the hub does not provision either: a verified
 		// subject is a user this edge has none for.
-		if !ok && subject != "" && isUnknownClient(err) {
-			return nil, a.notProvisioned(res, subject, credential)
+		if !ok && user.subject != "" && isUnknownClient(err) {
+			return nil, refusedToken(res, 0, a.notProvisioned(res, user.subject, credential))
 		}
 		return nil, err
 	}
-	return a.bound(res, appID, credential)
+	return a.bound(res, appID, user, credential)
+}
+
+// clientAppOff refuses a client bound to an App that is not served now: an
+// agent as every other credential of it is, any other App's as an unknown
+// client; only the log says why.
+func (a *TokenAuthenticator) clientAppOff(res *tokenauth.Result, appID uint32) error {
+	if a.agentApp(appID) {
+		return refusedToken(res, uint(appID), agentSuspended(uint(appID)))
+	}
+	return refusedToken(res, uint(appID), &tokenauth.RefusalError{Reason: tokenauth.ReasonUnknownClient, IssuerSlug: res.IssuerSlug,
+		Err: fmt.Errorf("the client's App %d, its credential or its owner is switched off", appID)})
+}
+
+// clientOffError is resolveClient's answer for a client whose App was
+// switched off meanwhile. Requests share the answer, and each refuses its own
+// token with clientAppOff.
+type clientOffError struct{ appID uint32 }
+
+func (e *clientOffError) Error() string {
+	return fmt.Sprintf("the client's App %d is switched off", e.appID)
 }
 
 // feed gives the validator the installed issuers and settings when they

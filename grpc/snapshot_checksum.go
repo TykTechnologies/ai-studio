@@ -32,6 +32,7 @@ func computeSnapshotChecksum(snapshot *pb.ConfigurationSnapshot, normalize func(
 	checksumSnapshot := proto.Clone(snapshot).(*pb.ConfigurationSnapshot)
 	checksumSnapshot.Version = ""       // Exclude version (timestamp)
 	checksumSnapshot.SnapshotTime = nil // Exclude timestamp
+	checksumSnapshot.ReadAt = nil       // Exclude timestamp
 	checksumSnapshot.Checksum = ""      // Exclude checksum itself
 
 	// Clear volatile fields from nested LLMConfig messages

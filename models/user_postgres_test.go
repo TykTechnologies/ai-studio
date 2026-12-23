@@ -9,6 +9,17 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
+// closeAtEnd is pgtest.CloseAtEnd for this package's own tests, which cannot
+// import pgtest (it imports models).
+func closeAtEnd(t testing.TB, db *gorm.DB) {
+	t.Helper()
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("Failed to get SQL database: %v", err)
+	}
+	t.Cleanup(func() { sqlDB.Close() })
+}
+
 // setupPostgreSQLTestDB sets up a PostgreSQL test database
 // This test will be skipped if DATABASE_URL is not set
 func setupPostgreSQLTestDB(t *testing.T) *gorm.DB {
@@ -21,6 +32,7 @@ func setupPostgreSQLTestDB(t *testing.T) *gorm.DB {
 	if err != nil {
 		t.Skipf("Failed to connect to PostgreSQL: %v", err)
 	}
+	closeAtEnd(t, db)
 
 	// Test database connection
 	sqlDB, err := db.DB()

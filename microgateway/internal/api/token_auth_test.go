@@ -101,12 +101,15 @@ func TestTokenAuthHook(t *testing.T) {
 	t.Run("a bound client's refusal names the client and its App", func(t *testing.T) {
 		refusal := authidentity.NewError(authidentity.ErrSubjectNotProvisioned, "no user is linked to the subject on this gateway")
 		f := &fakeAuthenticator{endpoints: map[string]services.EndpointTokenAuthSetting{"llm": {}},
-			err: &services.BoundRefusal{ClientID: "agent-cli", AppID: 20, IssuerSlug: "idp", Err: refusal}}
+			err: &services.BoundRefusal{ClientID: "agent-cli", AppID: 20, IssuerSlug: "idp", Err: refusal,
+				Identity: &authidentity.IdentityContext{Subject: &authidentity.Principal{ID: "carol"}}}}
 		res := newTokenAuthHook(f)(req, llm, testJWT)
 		assert.Equal(t, proxy.TokenAuthRefused, res.Outcome)
 		assert.Equal(t, "agent-cli", res.ClientID)
 		assert.EqualValues(t, 20, res.AppID)
 		assert.Equal(t, "idp", res.IssuerSlug)
+		require.NotNil(t, res.Identity)
+		assert.Equal(t, "carol", res.Identity.Subject.ID)
 		var ie *authidentity.Error
 		require.ErrorAs(t, res.Err, &ie, "still answered with its code")
 		assert.Same(t, refusal, ie)

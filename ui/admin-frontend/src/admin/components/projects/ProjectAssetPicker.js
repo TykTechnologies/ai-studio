@@ -17,6 +17,17 @@ export const ASSET_SECTIONS = [
 
 export const assetTypeLabel = (type) => ASSET_SECTIONS.find((s) => s.type === type)?.item || type;
 
+/** The left_out reasons of an asset member Apps do not get, in words. */
+const LEFT_OUT_REASONS = { chat_only: 'chat only: REST and MCP access are off' };
+
+/** One line naming the assets member Apps do not get, or '' when none. */
+export const leftOutSummary = (assets) => {
+  const list = (assets || []).filter((a) => a.left_out);
+  if (list.length === 0) return '';
+  const names = list.map((a) => `${a.name || a.id} (${LEFT_OUT_REASONS[a.left_out] || a.left_out})`);
+  return `Member Apps do not get ${names.join(', ')}.`;
+};
+
 const privacyCaption = (item) =>
   item?.privacy_score !== null && item?.privacy_score !== undefined && item.privacy_score > 0
     ? `Privacy: ${formatPrivacyLevel(item.privacy_score)}`

@@ -11,8 +11,10 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/oauthscope"
+	"github.com/TykTechnologies/midsommar/v2/pkg/warnlimit"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/rs/zerolog/log"
@@ -187,11 +189,16 @@ func isLLMRoute(t gatewayTarget) bool {
 	return t.kind == targetLLM || t.kind == targetRoute
 }
 
-// isLLMRequest reports whether r is for an LLM route (isLLMRoute) or the
+// isLLMRequest reports whether r is for an LLM route (isLLMRoute), the
 // unified ingress's model list (GET {base}/models), which lists the
-// authenticated App's LLMs: what a sign-in token is served on.
+// authenticated App's LLMs, or a sign-in client's own path (signInIngress,
+// which answers there only with the App's models or a routing refusal):
+// what a sign-in token is served on.
 func (cv *CredentialValidator) isLLMRequest(r *http.Request) bool {
 	if isLLMRoute(targetFromPath(r.URL.Path)) {
+		return true
+	}
+	if isSignInIngressPath(r.URL.Path) {
 		return true
 	}
 	if r.Method != http.MethodGet || cv.p == nil {
@@ -214,11 +221,7 @@ func (cv *CredentialValidator) refuseOnAuthPluginEndpoint(w http.ResponseWriter,
 	if !ok {
 		return false // nothing to attach plugins to (the unified model list)
 	}
-	if cv.authHooks.AuthPluginsAttached == nil {
-		respondWithError(w, http.StatusUnauthorized, "invalid credential", nil, true)
-		return true
-	}
-	attached, err := cv.authHooks.AuthPluginsAttached(target)
+	attached, err := cv.pluginsAuthenticate(target)
 	if err != nil {
 		log.Warn().Ctx(r.Context()).Err(err).Str("target_kind", target.Kind).Str("target_slug", target.Slug).
 			Msg("Auth plugins of the endpoint could not be read; refusing the sign-in token")
@@ -232,6 +235,38 @@ func (cv *CredentialValidator) refuseOnAuthPluginEndpoint(w http.ResponseWriter,
 		return true
 	}
 	return false
+}
+
+// pluginsAuthenticate reports whether auth plugins alone authenticate target.
+// Fail closed: with CustomAuth but no way to ask, they do on every endpoint.
+func (cv *CredentialValidator) pluginsAuthenticate(target AuthTarget) (bool, error) {
+	if cv.authHooks == nil || cv.authHooks.CustomAuth == nil {
+		return false, nil
+	}
+	if cv.authHooks.AuthPluginsAttached == nil {
+		return true, nil
+	}
+	return cv.authHooks.AuthPluginsAttached(target)
+}
+
+// refusesSignInTokens reports whether target's endpoint refuses every sign-in
+// token, whoever's it is: auth plugins authenticate it, or token auth does and
+// it takes no App keys. r carries a sign-in token. An error means it could not
+// be read; such an endpoint answers 503.
+func (cv *CredentialValidator) refusesSignInTokens(r *http.Request, target AuthTarget) (bool, error) {
+	if refused, err := cv.pluginsAuthenticate(target); refused || err != nil {
+		return refused, err
+	}
+	if cv.authHooks == nil || cv.authHooks.TokenAuth == nil {
+		return false, nil
+	}
+	switch res := cv.authHooks.TokenAuth(r, target, r.Header.Get("Authorization")); res.Outcome {
+	case TokenAuthOff, TokenAuthAppKeys:
+		return false, nil
+	case TokenAuthUnavailable:
+		return false, fmt.Errorf("token auth unavailable: %w", res.Err)
+	}
+	return true, nil
 }
 
 // appHoldsLLM reports whether the app was granted the LLM directly.
@@ -348,12 +383,24 @@ func targetDeniedMessage(t gatewayTarget) string {
 // credential that could not be checked.
 const credentialCheckRetryAfter = "5"
 
+// credentialCheckWarnings limits the warning of that 503: while the check
+// cannot run, every request and retry would log one.
+var credentialCheckWarnings = &warnlimit.Limiter{}
+
 // respondCredentialCheckUnavailable answers a request whose credential could
 // not be checked (services.ErrCredentialCheckUnavailable) with a retryable 503
 // in the OpenAI error shape, like the gateway's overload refusal. A 401 here
 // would tell the client its key is wrong; SDKs do not retry those.
 func respondCredentialCheckUnavailable(w http.ResponseWriter, err error) {
-	log.Warn().Err(err).Msg("Credential could not be checked; answering 503")
+	if credentialCheckWarnings.Allow("unavailable") {
+		log.Warn().Err(err).Msg("Credential could not be checked; answering 503")
+	}
+	WriteCredentialCheckUnavailable(w)
+}
+
+// WriteCredentialCheckUnavailable writes that 503 without logging it, for the
+// Microgateway's plugin endpoints, which answer the same.
+func WriteCredentialCheckUnavailable(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Retry-After", credentialCheckRetryAfter)
 	w.WriteHeader(http.StatusServiceUnavailable)
@@ -367,25 +414,37 @@ func respondCredentialCheckUnavailable(w http.ResponseWriter, err error) {
 }
 
 // respondCredentialLookupError answers a GetCredentialBySecret error that is
-// not a plain rejection: a check that could not run (503), an inactive App
-// (403) or an identity refusal (*authidentity.Error: the key of a suspended
-// or revoked agent App, TAS-84 znqr.135). It reports false, having written
-// nothing, for a plain rejection, which each branch answers in its own words.
-func respondCredentialLookupError(w http.ResponseWriter, r *http.Request, err error) bool {
-	var ie *authidentity.Error
-	switch {
-	case errors.As(err, &ie):
-		log.Warn().Ctx(r.Context()).Str("code", ie.Code).Str("reason", ie.Detail).Msg("identity refusal")
-		respondIdentityError(w, r, ie)
-		return true
-	case errors.Is(err, services.ErrCredentialCheckUnavailable):
+// not a plain rejection: a project refusal (a personal key this gateway
+// cannot resolve: a Microgateway without full credential sync), a check that
+// could not run (503), an inactive App (403) or an identity refusal (the key
+// of a suspended or revoked agent App, TAS-84 znqr.135). It reports false,
+// having written nothing, for a plain rejection, which each branch answers in
+// its own words.
+func (cv *CredentialValidator) respondCredentialLookupError(w http.ResponseWriter, r *http.Request, err error) bool {
+	switch refusal := ClassifyRefusal(err); refusal.Kind {
+	case RefusalProject:
+		cv.refuseProject(w, r, refusal.Project)
+	case RefusalCheckUnavailable:
 		respondCredentialCheckUnavailable(w, err)
-		return true
-	case errors.Is(err, services.ErrAppInactive):
+	case RefusalAppInactive:
 		respondWithError(w, http.StatusForbidden, services.AppInactiveMessage, nil, true)
-		return true
+	case RefusalIdentity:
+		ie := refusal.Identity
+		log.Warn().Ctx(r.Context()).Str("code", ie.Code).Str("reason", ie.Detail).Msg("identity refusal")
+		cv.refuseIdentity(w, r, ie, nil)
+	default:
+		return false
 	}
-	return false
+	return true
+}
+
+// agentMatcher detects the coding agents, the custom ones included where the
+// gateway knows them.
+func (cv *CredentialValidator) agentMatcher() *agentident.Matcher {
+	if cv.authHooks == nil || cv.authHooks.AgentMatcher == nil {
+		return nil
+	}
+	return cv.authHooks.AgentMatcher()
 }
 
 // Middleware authenticates a request and hands it to next. With the hop span
@@ -395,7 +454,8 @@ func (cv *CredentialValidator) Middleware(next http.Handler) http.Handler {
 	authenticate := cv.authenticate(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Every way in (App key, personal key, token client, auth plugin,
 		// the loopback hand-off) has put the App in the context by now.
-		applyIdentitySources(r)
+		match := cv.agentMatcher()
+		r = withAgentCall(r, applyIdentitySources(r, match), match)
 		r, refused := cv.resolveProject(w, r)
 		if refused {
 			return
@@ -407,6 +467,9 @@ func (cv *CredentialValidator) Middleware(next http.Handler) http.Handler {
 			return
 		}
 		if cv.enforceIdentityRequirements(w, r) {
+			return
+		}
+		if r, refused = cv.enforceAgentGrants(w, r); refused {
 			return
 		}
 		if r, refused = cv.enforceDelegation(w, r); refused {
@@ -468,7 +531,7 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 			tokenString := strings.TrimPrefix(authHeader, "Bearer ")
 
 			// First try OAuth access token lookup using interface method
-			accessToken, err := cv.service.GetValidAccessTokenByToken(tokenString)
+			accessToken, err := cv.accessToken(r, tokenString)
 			if err == nil {
 				// A valid OAuth access token authenticates a user - it does not, on its
 				// own, authorise anything. Authorisation comes from the app the user
@@ -551,7 +614,7 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 					return
 				}
 
-				app, err := cv.service.GetAppByID(*accessToken.AppID)
+				app, err := cv.tokenApp(r, accessToken)
 				if err != nil {
 					log.Debug().Ctx(r.Context()).Err(err).Uint("app_id", *accessToken.AppID).
 						Msg("OAuth token references an app that could not be loaded")
@@ -563,7 +626,10 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 					return
 				}
 				if ie := agentAppRefusal(app); ie != nil {
-					respondIdentityError(w, r, ie)
+					if id, err := oauthIdentity(app, user.ID, oauthClient.ClientID, accessToken); err == nil {
+						r = r.WithContext(WithAuthIdentity(r.Context(), id))
+					}
+					cv.refuseIdentity(w, r, ie, app)
 					return
 				}
 
@@ -626,19 +692,13 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 				ctx = WithAuthIdentity(ctx, oauthID)
 				ctx = withSignInBinding(ctx, accessToken.SignInBinding)
 				r = r.WithContext(ctx)
-				if llmRoute {
-					// The binding's agent type and policy pack go into the
-					// identity before the policy point (PostAuth) runs;
-					// Middleware applies the same sources again, to the
-					// same result.
-					applyIdentitySources(r)
-				}
 
 				// Tool requests do not fire the post-auth hook, matching the app-secret
 				// branch below, which returns before reaching it. LLM requests do,
 				// as on that branch.
-				if llmRoute && cv.authHooks != nil && cv.authHooks.PostAuth != nil {
-					if blocked := runAuthHook(r, spanPostAuth, "post_auth", func() bool { return cv.authHooks.PostAuth(w, r, app.ID) }); blocked {
+				if llmRoute {
+					var blocked bool
+					if r, blocked = cv.postAuth(w, r, app.ID); blocked {
 						return
 					}
 				}
@@ -679,7 +739,8 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 				}
 				if err == nil {
 					if ie := agentAppRefusal(app); ie != nil {
-						respondIdentityError(w, r, ie)
+						r = r.WithContext(WithAuthIdentity(r.Context(), appKeyIdentity(app, cred)))
+						cv.refuseIdentity(w, r, ie, app)
 						return
 					}
 				}
@@ -718,7 +779,8 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 					if cv.authHooks != nil && cv.authHooks.PostAuth != nil {
 						log.Debug().Ctx(r.Context()).Uint("app_id", app.ID).
 							Msg("Bearer token auth: Calling post-auth hook")
-						if blocked := runAuthHook(r, spanPostAuth, "post_auth", func() bool { return cv.authHooks.PostAuth(w, r, app.ID) }); blocked {
+						var blocked bool
+						if r, blocked = cv.postAuth(w, r, app.ID); blocked {
 							log.Debug().Ctx(r.Context()).
 								Msg("Bearer token auth: Post-auth hook blocked the request")
 							return // Post-auth hook blocked the request
@@ -732,14 +794,9 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 			}
 
 			// The app secret could not be checked, or belongs to an inactive
-			// App: neither is "invalid token".
-			if err != nil && respondCredentialLookupError(w, r, err) {
-				return
-			}
-			// A personal key this gateway cannot resolve (a Microgateway
-			// without full credential sync): refused as such.
-			if pe, ok := projects.AsError(err); ok {
-				cv.refuseProject(w, r, pe)
+			// App, or is a personal key refused as such: none is "invalid
+			// token".
+			if err != nil && cv.respondCredentialLookupError(w, r, err) {
 				return
 			}
 
@@ -870,11 +927,11 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 				cv.respondPersonalKeyError(w, reqWithCtx, denial.project)
 				return
 			}
-			if denial.err != nil && respondCredentialLookupError(w, reqWithCtx, denial.err) {
+			if denial.err != nil && cv.respondCredentialLookupError(w, reqWithCtx, denial.err) {
 				return
 			}
 			if denial.identity != nil {
-				respondIdentityError(w, reqWithCtx, denial.identity)
+				cv.refuseIdentity(w, reqWithCtx, denial.identity, denial.app)
 				return
 			}
 			respondWithError(w, denial.status, denial.message, nil, denial.status == http.StatusUnauthorized) // wwwAuth on 401 only
@@ -890,7 +947,8 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 					appID := appWithID.GetID()
 					log.Debug().Ctx(r.Context()).Uint("app_id", appID).
 						Msg("Calling post-auth hook with authenticated app_id")
-					if blocked := runAuthHook(r, spanPostAuth, "post_auth", func() bool { return cv.authHooks.PostAuth(w, r, appID) }); blocked {
+					var blocked bool
+					if r, blocked = cv.postAuth(w, r, appID); blocked {
 						log.Debug().Ctx(r.Context()).Msg("Post-auth hook blocked the request")
 						return // Post-auth hook blocked the request
 					}
@@ -926,8 +984,10 @@ type apiKeyDenial struct {
 	// project, when set, is why a personal key could not be resolved: a
 	// project refusal, or a lookup that failed (respondPersonalKeyError).
 	project error
-	// identity, when set, is an identity refusal (respondIdentityError).
+	// identity, when set, is an identity refusal (refuseIdentity).
 	identity *authidentity.Error
+	// app is the App identity was refused for.
+	app *models.App
 }
 
 // agentAppRefusal refuses a request authenticated as an agent App that is
@@ -943,7 +1003,7 @@ func agentAppRefusal(app *models.App) *authidentity.Error {
 	if app.AgentUsable() {
 		return nil
 	}
-	return authidentity.NewError(authidentity.ErrAgentSuspended, fmt.Sprintf("agent_suspended: app %d", app.ID))
+	return authidentity.NewError(authidentity.ErrAgentSuspended, fmt.Sprintf("agent_suspended: app %d", app.ID)).ForApp(app.ID)
 }
 
 // invalidBearerMessage is the answer for a bearer token this gateway does
@@ -961,9 +1021,19 @@ func apiKeyTargetDenied(t gatewayTarget) *apiKeyDenial {
 	return &apiKeyDenial{status: http.StatusForbidden, message: targetDeniedMessage(t)}
 }
 
+// errEmptyCredential is the answer for a request that presents no secret.
+var errEmptyCredential = errors.New("empty credential")
+
 // credentialBySecret looks up the credential for secret, passing ctx (the
 // request's) when the service takes it (services.CredentialBySecretContext).
+// A bearer header with no token names no credential, so it is refused without
+// a lookup, which on a Microgateway asks the control plane. It arrives as ""
+// or, with the header's trailing space trimmed, as the word Bearer itself.
+// Claude Code sends several when its key helper fails.
 func (cv *CredentialValidator) credentialBySecret(ctx context.Context, secret string) (*models.Credential, error) {
+	if s := strings.TrimSpace(secret); s == "" || strings.EqualFold(s, "Bearer") {
+		return nil, errEmptyCredential
+	}
 	if s, ok := cv.service.(services.CredentialBySecretContext); ok {
 		return s.GetCredentialBySecretContext(ctx, secret)
 	}
@@ -1044,7 +1114,8 @@ func (cv *CredentialValidator) checkAPICredential(apiKey, dsSlug, llmSlug, route
 	if ie := agentAppRefusal(app); ie != nil {
 		log.Debug().Ctx(reqLogCtx(r)).Uint("app_id", app.ID).Str("agent_status", app.AgentStatus).
 			Msg("CheckAPICredential: agent is not active")
-		return &apiKeyDenial{status: ie.Status(), message: ie.Code, identity: ie}, r
+		return &apiKeyDenial{status: ie.Status(), message: ie.Code, identity: ie, app: app},
+			r.WithContext(WithAuthIdentity(r.Context(), appKeyIdentity(app, cred)))
 	}
 
 	log.Debug().Ctx(reqLogCtx(r)).

@@ -380,7 +380,37 @@ const (
 	//     true: that App awaits approval too. The window left is an admin
 	//     editing the mapping in an older UI during a rollback, who can set
 	//     it false; that takes an admin's action, so it is accepted.
-	SchemaVersion          = 78
+	// 80: coding-agent governance contract (TAS-99, midsommar-clean-d5wx.11):
+	//     agent_types (seeded with the built-in types), work_units,
+	//     dimensions, policy_packs and policy_pack_versions (new tables);
+	//     llm_chat_records turn_id, parent_session_id, request_class,
+	//     autonomy, reasoning_tokens, managed_policy_checksum,
+	//     agent_type_mismatch and agent_version_flag (nullable) and its
+	//     session index; projects expected_agent_types
+	//     (nullable) and agent_type_mismatch_action (defaulted). Additive;
+	//     older code ignores them. 79 was never used.
+	// 82: spiffe_trust_domains (new table): the SPIFFE trust domains whose
+	//     JWT-SVIDs authenticate Agents on Microgateways (contract R10,
+	//     midsommar-clean-znqr.49). Additive; the minimum reader stays 77:
+	//     older code ignores the table and accepts no JWT-SVIDs. 81 was never
+	//     used.
+	// 83: agent type catalog (TAS-83, midsommar-clean-d5wx.17): agent_types
+	//     last_seen_version and request_count (defaulted); an index on
+	//     agent_policy_assignments.pack_id. Additive.
+	// 84: the context ledger (Enterprise, TAS-103 to TAS-106; new tables,
+	//     additive): ledger_calls and ledger_blocks (partitioned by day on
+	//     Postgres), ledger_keys, ledger_fingerprints,
+	//     ledger_fingerprint_categories, ledger_turn_rollups,
+	//     ledger_session_rollups, ledger_daily_rollups, ledger_settings,
+	//     ledger_categories, taxonomies, taxonomy_versions, taxonomy_categories,
+	//     ledger_insights and whatif_results (midsommar-clean-d5wx.35).
+	// 85: identity_budgets (new table): budgets per signed-in user and per
+	//     agent type (midsommar-clean-znqr.28, TAS-121), and
+	//     idx_llm_chat_records_agent_type_time (partial,
+	//     models.ConcurrentIndexes); native_resources.identity (nullable
+	//     text). Additive. Older code ignores them and sends
+	//     edges no identity budgets: edges keep the last ones synced.
+	SchemaVersion          = 85
 	MinReaderSchemaVersion = 77
 )
 

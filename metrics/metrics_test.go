@@ -42,6 +42,9 @@ func TestNoOpBeforeInit(t *testing.T) {
 	ObserveToolDuration(ctx, "search", 0.3)
 	IncrementInflight(ctx, "openai")
 	DecrementInflight(ctx, "openai")
+	RecordPartitionCreated(ctx, "ledger")
+	RecordPartitionDropped(ctx, "ledger")
+	RecordPartitionFailure(ctx, "ledger", "drop")
 }
 
 func TestInitReturnsHandler(t *testing.T) {

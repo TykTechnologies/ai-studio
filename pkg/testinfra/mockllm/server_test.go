@@ -3,6 +3,7 @@ package mockllm
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -117,6 +118,33 @@ func TestServerAnthropicStreamEvents(t *testing.T) {
 	}
 	if !strings.Contains(body, `"output_tokens":3`) {
 		t.Fatalf("message_delta usage missing:\n%s", body)
+	}
+}
+
+func TestServerAnthropicToolCalls(t *testing.T) {
+	srv := httptest.NewServer(NewServer(Profile{OutputTokens: 2}))
+	defer srv.Close()
+	for spec, want := range map[string]struct {
+		texts, calls int
+		stop         string
+	}{
+		"tool_calls=2":              {1, 2, "tool_use"},
+		"tool_calls=3,no_text=true": {0, 3, "tool_use"},
+		"no_text=true":              {1, 0, "end_turn"}, // never an empty answer
+	} {
+		resp := post(t, srv.URL+"/v1/messages", `{"stream":true}`, map[string]string{ProfileHeader: spec})
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		body := string(b)
+		if strings.Count(body, `"type":"text"`) != want.texts || strings.Count(body, `"type":"tool_use"`) != want.calls ||
+			strings.Count(body, "event: content_block_stop\n") != want.texts+want.calls || !strings.Contains(body, `"stop_reason":"`+want.stop+`"`) {
+			t.Errorf("%s:\n%s", spec, body)
+		}
+		for i := range want.texts + want.calls {
+			if !strings.Contains(body, fmt.Sprintf(`"index":%d,`, i)) {
+				t.Errorf("%s: no block %d:\n%s", spec, i, body)
+			}
+		}
 	}
 }
 

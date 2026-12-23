@@ -45,13 +45,24 @@ var ConcurrentIndexes = []ConcurrentIndex{
 	// contract section 9); only rows that have one.
 	{Name: ChatRecordAgentIndex, On: "ON llm_chat_records (agent_id, time_stamp) WHERE agent_id IS NOT NULL"},
 	{Name: ChatRecordIdentityUserIndex, On: "ON llm_chat_records (identity_user_id, time_stamp) WHERE identity_user_id IS NOT NULL"},
+	// The calls of a session, in order; only rows that have one. A query
+	// must repeat the condition (session_id = ? AND session_id <> ''): with
+	// the parameter alone, SQLite and a generic Postgres plan cannot use it.
+	// It must also filter by App and user (app_id, identity_user_id): a
+	// session id is the client's own and can repeat between callers, so
+	// alone it can return another caller's calls.
+	{Name: ChatRecordSessionIndex, On: "ON llm_chat_records (session_id, time_stamp) WHERE session_id <> ''"},
+	// Spend by agent type (IdentityBudget).
+	{Name: ChatRecordAgentTypeIndex, On: "ON llm_chat_records (agent_type_id, time_stamp) WHERE agent_type_id <> ''"},
 }
 
-// ChatRecordAgentIndex and ChatRecordIdentityUserIndex index the agent_id
-// and identity_user_id columns of llm_chat_records (AnalyticsIdentity).
+// The ChatRecord indexes are on the identity columns of llm_chat_records
+// (AnalyticsIdentity).
 const (
 	ChatRecordAgentIndex        = "idx_llm_chat_records_agent_time"
 	ChatRecordIdentityUserIndex = "idx_llm_chat_records_identity_user_time"
+	ChatRecordSessionIndex      = "idx_llm_chat_records_session_time"
+	ChatRecordAgentTypeIndex    = "idx_llm_chat_records_agent_type_time"
 )
 
 // ComplianceEventActionIndex and ComplianceEventRequestIDIndex index the

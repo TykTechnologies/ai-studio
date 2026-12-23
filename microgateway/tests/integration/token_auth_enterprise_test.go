@@ -269,7 +269,11 @@ func TestTokenAuth_EndToEnd(t *testing.T) {
 			before := edge.backend.GetRequestCount()
 			status, body := gatewayPost(t, edge.baseURL+"/llm/rest/tok-only/v1/chat/completions", credential, chat)
 			assert.Equal(t, http.StatusUnauthorized, status, "%s", body)
-			assert.Contains(t, string(body), "invalid credential", "no detail beyond this")
+			want := `{"status":401,"message":"invalid_token","error":"invalid_token"}`
+			if credential == "" || credential == tokenAuthAppKey {
+				want = `{"status":401,"message":"invalid credential"}`
+			}
+			assert.JSONEq(t, want, string(body), "no detail beyond this")
 			assert.Equal(t, before, edge.backend.GetRequestCount(), "nothing went upstream")
 		})
 	}

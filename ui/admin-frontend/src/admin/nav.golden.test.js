@@ -8,8 +8,8 @@ import golden from './nav.golden.json';
 // admin page must also need the permission its menu entry shows.
 const read = (file) => fs.readFileSync(path.join(__dirname, file), 'utf8');
 
-const adminRoutes = [...read('routes.js').matchAll(/\{\s*path:\s*"([^"]+)"[^}]*?(?:permission:\s*P\.(\w+))?\s*\}/g)].map(
-  ([, p, perm]) => ({ path: `/admin/${p}`, permission: perm ? P[perm] : undefined })
+const adminRoutes = [...read('routes.js').matchAll(/\{\s*path:\s*"([^"]+)"[^}]*?(?:permission:\s*(P\.\w+|\[[^\]]*\]),?)?\s*\}/g)].map(
+  ([, p, perm]) => ({ path: `/admin/${p}`, permissions: [...(perm || '').matchAll(/P\.(\w+)/g)].map(([, name]) => P[name]) })
 );
 const jsxRoutes = (file, prefix) =>
   [...read(file).matchAll(/<Route\s+path="([^"]+)"/g)].map(([, p]) => ({ path: `${prefix}${p === '/' ? '' : p}` }));
@@ -40,8 +40,8 @@ describe('navigation manifest', () => {
     (p, page) => {
       const route = adminRoutes.find((r) => matches(r, p));
       expect(route).toBeDefined();
-      if (route.permission) {
-        expect(page.permission).toBe(route.permission);
+      if (route.permissions.length) {
+        expect(route.permissions).toContain(page.permission);
       }
     }
   );

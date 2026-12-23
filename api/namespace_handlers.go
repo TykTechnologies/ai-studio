@@ -46,12 +46,13 @@ type ReloadResponse struct {
 }
 
 // @Summary List namespaces
-// @Description Get a list of available namespaces with statistics
+// @Description Get a list of available namespaces with statistics (Enterprise; 402 in Community Edition)
 // @Tags namespaces
 // @Accept json
 // @Produce json
 // @Success 200 {object} NamespaceListResponse
 // @Failure 500 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse "Community Edition"
 // @Router /namespaces [get]
 // @Security BearerAuth
 func (a *API) listNamespaces(c *gin.Context) {
@@ -110,7 +111,7 @@ func (a *API) listNamespaces(c *gin.Context) {
 }
 
 // @Summary Trigger namespace reload
-// @Description Push the current configuration to every edge in a namespace (connected, registered, or offline for less than 5 minutes; offline edges are waited for until the push's deadline). Returns the push operation (ID "push-..."); follow it with GET /api/v1/reload-operations/{operation_id}/status. 409 when the namespace has no edge to push to (up to v2.2: 404).
+// @Description Push the current configuration to every edge in a namespace (connected, registered, or offline for less than 5 minutes; offline edges are waited for until the push's deadline). Returns the push operation (ID "push-..."); follow it with GET /api/v1/reload-operations/{operation_id}/status. 409 when the namespace has no edge to push to (up to v2.2: 404). Enterprise; 402 in Community Edition.
 // @Tags namespaces
 // @Accept json
 // @Produce json
@@ -122,6 +123,7 @@ func (a *API) listNamespaces(c *gin.Context) {
 // @Param body body PushPreconditionInput false "Optional push precondition (Enterprise Workspaces): refuse the push while changes from outside this Workspace are pending"
 // @Failure 409 {object} PushStainedBody "push_stained (only_workspace_id), or no edges to push to"
 // @Failure 422 {object} ErrorResponse "only_workspace_id names no Workspace"
+// @Failure 402 {object} ErrorResponse "Community Edition"
 // @Router /namespaces/{namespace}/reload [post]
 // @Security BearerAuth
 func (a *API) triggerNamespaceReload(c *gin.Context) {
@@ -143,13 +145,14 @@ func (a *API) triggerNamespaceReload(c *gin.Context) {
 }
 
 // @Summary Get edges in namespace
-// @Description Get all edge instances in a specific namespace
+// @Description Get all edge instances in a specific namespace (Enterprise; 402 in Community Edition)
 // @Tags namespaces
 // @Accept json
 // @Produce json
 // @Param namespace path string true "Namespace name (use 'global' for global namespace)"
 // @Success 200 {object} EdgeListResponse
 // @Failure 500 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse "Community Edition"
 // @Router /namespaces/{namespace}/edges [get]
 // @Security BearerAuth
 func (a *API) getNamespaceEdges(c *gin.Context) {
@@ -210,6 +213,7 @@ func (a *API) getNamespaceEdges(c *gin.Context) {
 // @Success 200 {object} ReloadResponse
 // @Failure 404 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse "Community Edition"
 // @Router /reload-operations/{operation_id}/status [get]
 // @Security BearerAuth
 func (a *API) getReloadOperationStatus(c *gin.Context) {

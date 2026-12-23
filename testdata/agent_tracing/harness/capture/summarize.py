@@ -6,7 +6,7 @@ prefix = sys.argv[1] if len(sys.argv) > 1 else ''
 skip = {'content-length', 'accept-encoding', 'connection', 'accept', 'content-type', 'user-agent', 'x-api-key', 'authorization'}
 for l in open(S):
     r = json.loads(l)
-    if not r['label'].startswith(prefix):
+    if r['method'] != 'POST' or not r['label'].startswith(prefix):
         continue
     b = r.get('body') or {}
     h = {k: v for k, v in r['headers'].items() if k.lower() not in skip}

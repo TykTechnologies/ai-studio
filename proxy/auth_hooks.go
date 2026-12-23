@@ -3,6 +3,7 @@ package proxy
 import (
 	"net/http"
 
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 )
 
@@ -46,6 +47,12 @@ type AuthHooks struct {
 	// context also carries "user", "oauthClient" and "scope", and its
 	// AuthIdentity is authidentity.MethodOAuth with the token's agent type and
 	// policy. Not called for tool (MCP) requests.
+	// The AuthIdentity has the request's Agent and agent type
+	// (ResolveAgent). The project of an App key, the assurance an Agent
+	// needs, its own grants and the user's entitlements are checked after it.
+	// Like PreAuth, it runs before the request's place in a coding agent's
+	// session (agentident.CallFrom) is on the context, on the inner hop of
+	// the /ai/ loopback too.
 	// Receives the authenticated app ID.
 	// Return true to block the request.
 	PostAuth func(w http.ResponseWriter, r *http.Request, appID uint) bool
@@ -60,9 +67,10 @@ type AuthHooks struct {
 	// ResolveAgent resolves the Agent of an authenticated request (TAS-84
 	// znqr.12): it records agent_id and agent_type on id, or returns the
 	// refusal to answer with (an *authidentity.Error; any other error is a
-	// 503). It runs on every way in, once the App, the identity and the
-	// project are on the request. Only the Microgateway sets it: its agent
-	// registry comes with the snapshot.
+	// 503). It runs on every way in, once the App and the identity are on the
+	// request. Where PostAuth runs, it runs twice: before it, on a copy of the
+	// identity, and once the project is on the request. Only the Microgateway
+	// sets it: its agent registry comes with the snapshot.
 	ResolveAgent func(r *http.Request, id *AuthIdentity) error
 
 	// OAuthClientAgent returns the Agent App a client of Studio's OAuth
@@ -77,6 +85,12 @@ type AuthHooks struct {
 	// (models.SignInAppRefusal; zcgh). Only the Microgateway sets it, from
 	// its agent registry; where it is nil, the App's own kind answers.
 	AgentApp func(appID uint) bool
+
+	// AgentMatcher returns the current matcher of coding agents, with the
+	// custom agent types of the catalog. It runs on every request. Only the
+	// Microgateway sets it: its custom types come with the snapshot. Where
+	// it is nil, the built-in agents are detected.
+	AgentMatcher func() *agentident.Matcher
 }
 
 // Kinds of endpoint an auth plugin can be attached to (AuthTarget.Kind).

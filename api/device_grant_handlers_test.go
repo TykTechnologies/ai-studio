@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -259,16 +260,24 @@ func TestDeviceGrant_UserCodeEntryIsRateLimited(t *testing.T) {
 func TestDeviceGrant_SelfRegisteredClientsRefused(t *testing.T) {
 	withDeviceGrant(t, true)
 	f := newDeviceFixture(t)
-	for _, grants := range [][]string{
-		{services.DeviceCodeGrantType, "refresh_token"},
-		{"authorization_code", services.DeviceCodeGrantType},
-	} {
-		w := performOAuthRequest(f.router, "POST", "/oauth/register_client", map[string]any{
+	register := func(grants ...string) *httptest.ResponseRecorder {
+		return performOAuthRequest(f.router, "POST", "/oauth/register_client", map[string]any{
 			"client_name": "Claude Code", "redirect_uris": []string{fixtureRedirect},
 			"token_endpoint_auth_method": "none", "grant_types": grants,
 		}, nil)
-		assert.Equal(t, http.StatusBadRequest, w.Code, "%v: %s", grants, w.Body.String())
 	}
+	w := register(services.DeviceCodeGrantType, "refresh_token")
+	assert.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+
+	// VS Code asks for every grant type the metadata advertises (znqr.439).
+	w = register("authorization_code", "refresh_token", services.DeviceCodeGrantType)
+	require.Equal(t, http.StatusCreated, w.Code, w.Body.String())
+	var registered RegisterOAuthClientOutput
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &registered))
+	assert.Equal(t, []string{"authorization_code", "refresh_token"}, registered.GrantTypes)
+	status, _, refused := f.start(t, url.Values{"client_id": {registered.ClientID}})
+	assert.Equal(t, http.StatusBadRequest, status)
+	assert.Equal(t, "unauthorized_client", refused.Error)
 
 	selfRegistered, _, err := services.NewOAuthClientService(f.db).CreateClientWithAuthMethod("Claude Code", []string{fixtureRedirect}, nil, "mcp",
 		"none", []string{services.DeviceCodeGrantType})

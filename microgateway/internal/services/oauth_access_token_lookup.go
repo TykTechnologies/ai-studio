@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog/log"
@@ -15,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
@@ -57,17 +60,33 @@ type accessTokenLookup struct {
 	flight   singleflight.Group
 	mu       sync.Mutex
 	notFound map[string]time.Time // token hash -> kept until
+
+	// The check of held tokens (confirm).
+	checked      atomic.Pointer[checkedAccessTokens]
+	checkFlight  singleflight.Group
+	checks       chan struct{}
+	checkAfter   atomic.Int64 // unix nanoseconds; no check before
+	checkTimeout time.Duration
+	undeleted    sync.Map // hashes of refused tokens whose rows could not be deleted
 }
 
 func newAccessTokenLookup(resolver AccessTokenResolver, db *gorm.DB) *accessTokenLookup {
-	return &accessTokenLookup{
+	l := &accessTokenLookup{
 		resolver: resolver,
 		db:       db,
 		now:      time.Now,
 		ttl:      accessTokenNotFoundTTL,
 		max:      accessTokenNotFoundMax,
 		notFound: map[string]time.Time{},
+
+		checks:       make(chan struct{}, accessTokenChecksMax),
+		checkTimeout: accessTokenCheckTimeout,
 	}
+	l.streamReady()
+	if s, ok := resolver.(AccessTokenStream); ok {
+		s.AddStreamReadyHook(l.streamReady)
+	}
+	return l
 }
 
 // lookup asks the control plane about the token with hash tokenHash (hex
@@ -78,14 +97,15 @@ func (l *accessTokenLookup) lookup(tokenHash string) (*database.AccessTokenEdge,
 		return nil, errAccessTokenInvalid
 	}
 	v, err, _ := l.flight.Do(tokenHash, func() (interface{}, error) {
+		checked := l.checked.Load()
 		resp, err := l.resolver.ValidateAccessToken(context.Background(), &pb.AccessTokenValidationRequest{TokenHash: tokenHash})
 		if err != nil {
 			if status.Code(err) == codes.Unimplemented {
 				log.Debug().Msg("OAuth access token lookup: the control plane does not offer it")
-			} else {
-				log.Warn().Err(err).Msg("OAuth access token lookup on the control plane failed")
+				return nil, fmt.Errorf("%w: the control plane does not look tokens up", errAccessTokenInvalid)
 			}
-			return nil, fmt.Errorf("%w: the control plane could not be asked", errAccessTokenInvalid)
+			log.Warn().Err(err).Msg("OAuth access token lookup on the control plane failed")
+			return nil, fmt.Errorf("%w: the control plane could not be asked about an access token", coresvc.ErrCredentialCheckUnavailable)
 		}
 		if !resp.Valid {
 			if resp.NotFound {
@@ -107,8 +127,15 @@ func (l *accessTokenLookup) lookup(tokenHash string) (*database.AccessTokenEdge,
 		row, err := l.store(resp)
 		if err != nil {
 			log.Error().Err(err).Msg("OAuth access token lookup: storing the token failed")
-			return nil, fmt.Errorf("%w: it could not be stored", errAccessTokenInvalid)
+			return nil, fmt.Errorf("%w: an access token could not be stored", coresvc.ErrCredentialCheckUnavailable)
 		}
+		// Revoked while the control plane answered: its answer is older.
+		if revokedTokens.has(tokenHash) {
+			revokedTokens.remove(l.db, []string{tokenHash})
+			return nil, errAccessTokenInvalid
+		}
+		l.undeleted.Delete(tokenHash)
+		checked.add(tokenHash, row.ExpiresAt, l.now())
 		return row, nil
 	})
 	if err != nil {
@@ -195,9 +222,9 @@ func (l *accessTokenLookup) rememberMissing(tokenHash string) {
 }
 
 // OAuthTokensRevokedHandler acts on an oauth.tokens.revoked event from the
-// control plane (eventbridge.OAuthTokensRevokedTopic): the edge deletes the
-// access tokens it holds with those hashes, so a revoked token family
-// stops working here at once. It only ever deletes. A payload that cannot
+// control plane (eventbridge.OAuthTokensRevokedTopic): the edge refuses the
+// access tokens with those hashes at once and deletes the rows it holds
+// (revokedTokens). It only ever takes tokens away. A payload that cannot
 // be read is logged and ignored: the next snapshot, which no longer
 // carries the tokens, removes them, and they expire meanwhile.
 func OAuthTokensRevokedHandler(db *gorm.DB) func(eventbridge.Event) {
@@ -207,12 +234,10 @@ func OAuthTokensRevokedHandler(db *gorm.DB) func(eventbridge.Event) {
 			log.Warn().Err(err).Str("event_id", event.ID).Msg("Ignoring an oauth.tokens.revoked event that cannot be read")
 			return
 		}
-		res := db.Unscoped().Where("token_hash IN ?", revoked.Hashes).Delete(&database.AccessTokenEdge{})
-		if res.Error != nil {
-			log.Error().Err(res.Error).Msg("oauth.tokens.revoked: deleting the revoked access tokens failed; they stay until the next snapshot or their expiry")
-			return
+		for i, h := range revoked.Hashes {
+			revoked.Hashes[i] = strings.ToLower(h) // as edges store and look them up
 		}
-		log.Debug().Int64("deleted", res.RowsAffected).Msg("oauth.tokens.revoked: deleted revoked access tokens")
+		revokedTokens.revoke(db, revoked.Hashes)
 	}
 }
 

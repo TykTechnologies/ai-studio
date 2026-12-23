@@ -142,7 +142,8 @@ func (cv *CredentialValidator) pluginAuth(w http.ResponseWriter, r *http.Request
 	// Microgateway's ResolveAgent: the agent's status is checked here too
 	// (a no-op on a Microgateway, whose Apps carry no agent fields).
 	if ie := agentAppRefusal(app); ie != nil {
-		respondIdentityError(w, r, ie)
+		r = r.WithContext(WithAuthIdentity(r.Context(), pluginIdentity(app.ID, result, credential != "")))
+		cv.refuseIdentity(w, r, ie, app)
 		return true
 	}
 
@@ -171,7 +172,7 @@ func (cv *CredentialValidator) handoffAuth(w http.ResponseWriter, r *http.Reques
 		respondWithError(w, http.StatusForbidden, "app is inactive", nil, true)
 		return true
 	}
-	cv.completeAuth(w, r, next, app, id)
+	cv.completeAuth(w, withAgentCallHandoff(r), next, app, id)
 	return true
 }
 
@@ -200,10 +201,9 @@ func (cv *CredentialValidator) completeAuth(w http.ResponseWriter, r *http.Reque
 	captureApp(ctx, app)
 	r = r.WithContext(ctx)
 
-	if cv.authHooks != nil && cv.authHooks.PostAuth != nil {
-		if blocked := runAuthHook(r, spanPostAuth, "post_auth", func() bool { return cv.authHooks.PostAuth(w, r, app.ID) }); blocked {
-			return
-		}
+	r, blocked := cv.postAuth(w, r, app.ID)
+	if blocked {
+		return
 	}
 	next.ServeHTTP(w, r)
 }

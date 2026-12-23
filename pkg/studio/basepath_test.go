@@ -32,6 +32,7 @@ func TestStudioEmbeddedUnderABasePath(t *testing.T) {
 	host.Handle("/ai-studio/", s.HTTPHandler())
 	host.Handle("/ai-studio", s.HTTPHandler())
 	host.Handle("/.well-known/oauth-authorization-server/ai-studio", s.OAuthMetadataHandler())
+	host.Handle("/.well-known/oauth-authorization-server/ai-studio/", s.OAuthMetadataHandler())
 	host.HandleFunc("/host", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("host")) })
 	srv := httptest.NewTLSServer(host)
 	defer srv.Close()
@@ -88,6 +89,13 @@ func TestStudioEmbeddedUnderABasePath(t *testing.T) {
 	assert.Equal(t, srv.URL+"/ai-studio", metadata.Issuer)
 	assert.Equal(t, srv.URL+"/ai-studio/oauth/authorize", metadata.AuthorizationEndpoint)
 
+	// The coding agents' sign-in clients are below it: Enterprise only, never
+	// Studio's own metadata.
+	agent := do("GET", "/.well-known/oauth-authorization-server/ai-studio/x/opencode", nil, nil)
+	assert.Equal(t, http.StatusPaymentRequired, agent.StatusCode, read(agent))
+	agent = do("GET", "/.well-known/oauth-authorization-server/ai-studio/x/nope", nil, nil)
+	assert.Equal(t, http.StatusNotFound, agent.StatusCode, read(agent))
+
 	// Standalone (no host mux), Studio serves the RFC 8414 path itself when a
 	// proxy forwards it without the prefix, rather than the SPA fallback.
 	rr := httptest.NewRecorder()
@@ -132,4 +140,40 @@ func cookieNamed(cookies []*http.Cookie, name string) *http.Cookie {
 		}
 	}
 	return nil
+}
+
+// A host that mounts only Studio's own discovery path, without the paths
+// below it, keeps everything it has. Only the RFC 8414 paths of the coding
+// agents' sign-in clients are missing: the host answers those itself.
+func TestStudioBasePath_HostWithoutTheAgentsMetadataMount(t *testing.T) {
+	opts := newTestOptions(t)
+	opts.Config.BasePath = "/ai-studio"
+	s, err := New(opts)
+	require.NoError(t, err)
+	defer stopStudio(t, s)
+	opts.Config.AuthServerURL = "https://host.example.test/ai-studio"
+
+	const wellKnown = "/.well-known/oauth-authorization-server"
+	host := http.NewServeMux()
+	host.Handle("/ai-studio/", s.HTTPHandler())
+	host.Handle(wellKnown+"/ai-studio", s.OAuthMetadataHandler())
+	host.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "the host's own 404", http.StatusNotFound) })
+	get := func(path string) (int, string) {
+		rr := httptest.NewRecorder()
+		host.ServeHTTP(rr, httptest.NewRequest("GET", path, nil))
+		return rr.Code, rr.Body.String()
+	}
+
+	code, body := get(wellKnown + "/ai-studio")
+	assert.Equal(t, http.StatusOK, code)
+	assert.Contains(t, body, `"issuer":"https://host.example.test/ai-studio"`)
+	code, body = get("/ai-studio" + wellKnown)
+	assert.Equal(t, http.StatusOK, code)
+	assert.Contains(t, body, `"issuer":"https://host.example.test/ai-studio"`)
+	code, body = get("/ai-studio/x/opencode" + wellKnown)
+	assert.Equal(t, http.StatusPaymentRequired, code, "Studio answers under /x/ (Community Edition): %s", body)
+
+	code, body = get(wellKnown + "/ai-studio/x/opencode")
+	assert.Equal(t, http.StatusNotFound, code)
+	assert.Contains(t, body, "the host's own 404")
 }

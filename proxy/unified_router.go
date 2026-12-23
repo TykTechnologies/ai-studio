@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -210,7 +211,8 @@ type unifiedModelList struct {
 // handleUnifiedListModels serves GET {unified router base path}/models. It is registered BEHIND the
 // credential middleware and lists only the routes the authenticated app is
 // associated with, as "{routeSlug}/{model}" ids ready to send back to the
-// unified router. Model names come from each route's AllowedModels plus its
+// unified router, less those the acting agent or the user it acts for does
+// not hold (extraHolders). Model names come from each route's AllowedModels plus its
 // DefaultModel; a route with neither is omitted (its model names are unknown).
 func (p *Proxy) handleUnifiedListModels(w http.ResponseWriter, r *http.Request) {
 	app, ok := r.Context().Value("app").(*models.App)
@@ -219,9 +221,10 @@ func (p *Proxy) handleUnifiedListModels(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
+	others := extraHolders(r.Context())
 	accessible := make(map[uint]bool, len(app.LLMs))
 	for _, l := range app.LLMs {
-		accessible[l.ID] = true
+		accessible[l.ID] = !slices.ContainsFunc(others, func(h grantHolder) bool { return !h.holdsLLM(l.ID) })
 	}
 
 	entries := make([]unifiedModelInfo, 0)
@@ -259,6 +262,9 @@ func (p *Proxy) handleUnifiedListModels(w http.ResponseWriter, r *http.Request) 
 	for _, g := range granted {
 		ref, ok := p.lookupRouter(g.Slug)
 		if !ok || ref.Kind != g.Kind || ref.ID != g.ID {
+			continue
+		}
+		if slices.ContainsFunc(others, func(h grantHolder) bool { return !h.holdsRouter(ref) }) {
 			continue
 		}
 		for _, m := range p.resolver().Models(ref) {

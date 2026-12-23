@@ -122,6 +122,8 @@ func (p *Proxy) runDriverAttempt(ctx context.Context, r *http.Request, a llmAtte
 	if err != nil {
 		return nil, fmt.Errorf("%w: failed to create LLM client: %w", errDriverSetup, err)
 	}
+	// The attempt's own client: a stream has ended when GenerateContent returns.
+	defer switches.CloseClient(llm)
 
 	attemptReq := *req // shallow copy: only Model differs per rung
 	attemptReq.Model = a.model
@@ -815,7 +817,8 @@ func (p *Proxy) failStreamBlocked(w http.ResponseWriter, flusher http.Flusher, f
 		respondStreamBlocked(w, msg)
 		return
 	}
-	p.sendStreamError(w, flusher, msg, "policy_violation")
+	// The type is one that clients do not try again.
+	sendStreamErrorDetail(w, flusher, ChatCompletionErrorDetail{Message: msg, Type: "invalid_request_error", Code: "policy_violation"})
 	fmt.Fprintf(w, "data: [DONE]\n\n")
 	flusher.Flush()
 }
@@ -847,13 +850,11 @@ func (p *Proxy) failStreamAttempt(w http.ResponseWriter, flusher http.Flusher, f
 
 // sendStreamError sends an error in SSE format
 func (p *Proxy) sendStreamError(w http.ResponseWriter, flusher http.Flusher, message, errorType string) {
-	errResp := ChatCompletionStreamError{
-		Error: ChatCompletionErrorDetail{
-			Message: message,
-			Type:    errorType,
-		},
-	}
-	jsonBytes, _ := json.Marshal(errResp)
+	sendStreamErrorDetail(w, flusher, ChatCompletionErrorDetail{Message: message, Type: errorType})
+}
+
+func sendStreamErrorDetail(w http.ResponseWriter, flusher http.Flusher, detail ChatCompletionErrorDetail) {
+	jsonBytes, _ := json.Marshal(ChatCompletionStreamError{Error: detail})
 	fmt.Fprintf(w, "data: %s\n\n", jsonBytes)
 	flusher.Flush()
 }

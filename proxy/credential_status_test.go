@@ -11,10 +11,13 @@ import (
 	"testing"
 
 	"github.com/gosimple/slug"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/warnlimit"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
@@ -181,6 +184,14 @@ func TestCredentialCheckUnavailableIsRetryable503(t *testing.T) {
 		{"llm rest anthropic, x-api-key", "/llm/rest/" + f.anthSlug + "/v1/messages", xAPIKey("status-secret")},
 		{"anthropic bridge, x-api-key", "/anthropic/" + f.bedrockSlug + "/v1/messages", xAPIKey("status-secret")},
 	}
+	credentialCheckWarnings = &warnlimit.Limiter{}
+	var logs lockedBuffer
+	prev := log.Logger
+	log.Logger = zerolog.New(&logs)
+	t.Cleanup(func() { log.Logger = prev })
+	defer func() {
+		assert.Equal(t, 1, strings.Count(logs.String(), "answering 503"), "every request is answered, one is logged")
+	}()
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			code, hdr, body := f.do(t, tc.path, tc.auth)
@@ -252,4 +263,29 @@ func TestRejectedCredentialStays401(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, code, "body: %s", body)
 	code, _, body = f.do(t, "/ai/"+f.grantedSlug+"/v1/chat/completions", rawAuthorization("status-secret"))
 	assert.Equal(t, http.StatusUnauthorized, code, "body: %s", body)
+}
+
+// A bearer header with no token is a 401 without a credential lookup: on a
+// Microgateway each lookup is a call to the control plane, and with that
+// unreachable the answer would be a 503, which clients retry. Claude Code
+// sends such requests when its key helper fails.
+func TestEmptyBearerIsRefusedWithoutALookup(t *testing.T) {
+	f := newStatusFixture(t)
+	f.svc.credErr = services.ErrCredentialCheckUnavailable // a lookup answers 503
+
+	for _, path := range []string{
+		"/llm/rest/" + f.grantedSlug + "/v1/chat/completions",
+		"/llm/call/" + f.anthSlug + "/v1/messages",
+		"/llm/stream/" + f.grantedSlug + "/v1/chat/completions",
+		"/ai/" + f.grantedSlug + "/v1/chat/completions",
+		"/anthropic/" + f.bedrockSlug + "/v1/messages",
+		"/v1/chat/completions",
+	} {
+		for _, header := range []string{"Bearer ", "Bearer", "bearer"} {
+			code, _, body := f.do(t, path, rawAuthorization(header))
+			assert.Equal(t, http.StatusUnauthorized, code, "%s %q: %s", path, header, body)
+		}
+	}
+	_, err := (&CredentialValidator{service: f.svc}).credentialBySecret(t.Context(), "") // as HTTP/2 delivers "Bearer "
+	assert.ErrorIs(t, err, errEmptyCredential)
 }

@@ -72,6 +72,10 @@ type Resource struct {
 	// Privileged marks resources whose write/delete can escalate access
 	// (users, groups, roles, identity providers, plugins). The UI warns.
 	Privileged bool `json:"privileged"`
+	// ReadByDefault keeps every action but read out of Filter, which the
+	// Editor and other system roles are derived from: only a full
+	// administrator, or a role that names the permission, holds them.
+	ReadByDefault bool `json:"-"`
 	// Actions lists the actions this resource offers, in display order.
 	Actions []Action `json:"actions"`
 	// Description is optional help text for the role editor.
@@ -411,12 +415,13 @@ func AllWithAction(a Action) []Permission {
 	return out
 }
 
-// Filter returns the permissions from All() the predicate keeps.
+// Filter returns the permissions from All() the predicate keeps, without
+// those of a ReadByDefault resource that are not read.
 func Filter(keep func(Resource, Action) bool) []Permission {
 	var out []Permission
 	for _, r := range Catalogue() {
 		for _, a := range r.Actions {
-			if keep(r, a) {
+			if (a == ActionRead || !r.ReadByDefault) && keep(r, a) {
 				out = append(out, P(r.Key, a))
 			}
 		}
@@ -522,6 +527,10 @@ func init() {
 	Register(Resource{Key: "compliance", Label: "Compliance", Group: "Governance", Actions: readOnly})
 	Register(Resource{Key: "metadata", Label: "Metadata schemas", Group: "Governance", Actions: crudp,
 		Description: "Governed metadata schemas and vocabularies. Publish activates a schema. Metadata on an object is governed by that object's permission."})
+	Register(Resource{Key: "policy-packs", Label: "Policy packs", Group: "Governance", Actions: crudp, Privileged: true, ReadByDefault: true,
+		Description: "Managed policies of coding agents. Publish puts a version in force and rolls back: it changes what agents may do, and the hooks they run, on developers' machines. Only full administrators assign packs to agent types and projects."})
+	Register(Resource{Key: "agent-types", Label: "Agent types", Group: "Governance", Actions: crud,
+		Description: "The catalog of coding agents: custom types, how they are recognised, and which versions are flagged. It also covers the budgets of agent types: Microgateways refuse requests of a type whose budget is spent."})
 	Register(Resource{Key: "exports", Label: "Log exports", Group: "Governance", Sensitive: true,
 		Actions:     []Action{ActionRead, ActionWrite},
 		Description: "Bulk proxy log export jobs."})

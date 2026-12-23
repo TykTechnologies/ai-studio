@@ -9,7 +9,9 @@ import (
 )
 
 // DefaultBatchSize is the rows per insert (and events per edge pulse).
-const DefaultBatchSize = 500
+// SQLite takes at most 32766 bound variables a statement, so 200 rows leaves
+// a chat record room for 163 columns.
+const DefaultBatchSize = 200
 
 // IDs are the database IDs of a Dataset's fixtures.
 type IDs struct {

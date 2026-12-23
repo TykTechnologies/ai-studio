@@ -31,7 +31,7 @@ func TestSendAnalyticsPulse_CurrencyPersisted(t *testing.T) {
 	resp, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
 	require.NoError(t, err)
 	require.True(t, resp.Success)
-	time.Sleep(200 * time.Millisecond) // async analytics
+	waitStored[models.LLMChatRecord](t, db, 3)
 
 	var recs []models.LLMChatRecord
 	require.NoError(t, db.Order("time_stamp asc").Find(&recs).Error)

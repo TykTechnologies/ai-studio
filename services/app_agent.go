@@ -92,8 +92,8 @@ var errAgentMemberStatus = projects.ErrManagedByProject.WithMessage(
 // through the App's key: suspend and revoke switch an active key off
 // (suspended_reason agent_suspended), and reactivate switches it back on
 // only when that is why it is off, so a key an admin switched off stays
-// off. The token client leaves the edges' binding table with the status
-// (liveTokenBindings). An agent member's App is refused
+// off. The token client is marked off in the edges' binding table with the
+// status (liveTokenBindings). An agent member's App is refused
 // (errAgentMemberStatus): the membership sets its status.
 //
 // This is the administrators' route: a suspension here holds the agent

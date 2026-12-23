@@ -138,7 +138,8 @@ func writePortalAgentError(c *gin.Context, err error) {
 }
 
 // portalAgentDetail is an agent as GET /common/agent-identities/{id}
-// shows it, with its bindings, and whether spend is tracked.
+// shows it, with its bindings and what it can reach, and whether spend is
+// tracked.
 func (a *API) portalAgentDetail(c *gin.Context, user *models.User, app models.App, vis projects.AgentProjects) (PortalAgent, bool, error) {
 	views, spendTracked, err := a.portalAgentViews(c, user, []models.App{app}, vis)
 	if err != nil {
@@ -152,6 +153,12 @@ func (a *API) portalAgentDetail(c *gin.Context, user *models.User, app models.Ap
 	v.Bindings = make([]AppBindingOutput, 0, len(bs))
 	for _, b := range bs {
 		v.Bindings = append(v.Bindings, bindingOutput(b))
+	}
+	v.SuspendIn = services.AgentSuspendInStudio
+	if access, err := services.AgentAccessOf(a.service.DB.WithContext(c.Request.Context()), app.ID); err != nil {
+		logger.Errorf("portal: reading what agent App %d can reach: %v", app.ID, err)
+	} else {
+		v.Access, v.SuspendIn = access, access.SuspendIn
 	}
 	return v, spendTracked, nil
 }

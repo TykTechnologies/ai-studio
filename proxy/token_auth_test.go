@@ -2,9 +2,12 @@ package proxy
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,10 +19,16 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity/identityspan"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -112,6 +121,44 @@ func TestTokenAuth_RefusalMetric(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, resp.StatusCode, "body: %s", body)
 	assert.NotContains(t, string(body), "expired")
 	assert.Equal(t, 1.0, scrapeMetric(t, "aistudio_token_auth_refusals_total", "reason", "expired", "issuer", "metric-idp")-before)
+
+	// So is a refused JWT-SVID, which has an identity error code to answer.
+	tokens.results["Bearer svid"] = TokenAuthResult{Outcome: TokenAuthRefused, Reason: tokenauth.ReasonUntrustedDomain,
+		Err: authidentity.NewError(authidentity.ErrInvalidToken, "untrusted")}
+	reason := string(tokenauth.ReasonUntrustedDomain)
+	before = scrapeMetric(t, "aistudio_token_auth_refusals_total", "reason", reason)
+	resp, body = h.post("/llm/call/primary/v1/chat/completions", failoverChatBody, "Authorization", "Bearer svid")
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode, "body: %s", body)
+	assert.Contains(t, string(body), authidentity.ErrInvalidToken)
+	assert.NotContains(t, string(body), "untrusted")
+	assert.Equal(t, 1.0, scrapeMetric(t, "aistudio_token_auth_refusals_total", "reason", reason)-before)
+	assert.Empty(t, h.primaryVendor.calls())
+}
+
+// A token acting as its user that the gateway cannot check right now is a
+// retryable 503, not a 401; one it cannot serve at all is its 403 code
+// (TAS-84 znqr.313). Neither reaches the vendor or counts as a refused token.
+func TestTokenAuth_UserTokensUnavailable(t *testing.T) {
+	t.Parallel()
+	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	tokens := newFakeTokenAuth().enable(AuthTargetLLM, "primary")
+	tokens.results["Bearer stale"] = TokenAuthResult{Outcome: TokenAuthRefused, Err: fmt.Errorf("user token: %w: stale list", services.ErrCredentialCheckUnavailable)}
+	tokens.results["Bearer on-demand"] = TokenAuthResult{Outcome: TokenAuthRefused, Err: projects.ErrUserTokensUnavailable}
+	h.proxy.credValidator.SetAuthHooks(&AuthHooks{TokenAuth: tokens.hook})
+
+	for _, path := range []string{"/llm/call/primary/v1/chat/completions", "/ai/primary/v1/chat/completions"} {
+		resp, body := h.post(path, failoverChatBody, "Authorization", "Bearer stale")
+		assert.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, "%s body: %s", path, body)
+		assert.NotEmpty(t, resp.Header.Get("Retry-After"), path)
+		assert.Contains(t, string(body), "credential_check_unavailable", path)
+		assert.NotContains(t, string(body), "stale list", "the detail is for the log")
+
+		resp, body = h.post(path, failoverChatBody, "Authorization", "Bearer on-demand")
+		assert.Equal(t, http.StatusForbidden, resp.StatusCode, "%s body: %s", path, body)
+		assert.Empty(t, resp.Header.Get("Retry-After"), path)
+		assert.Contains(t, string(body), `"code":"user_tokens_unavailable"`, path)
+		assert.Contains(t, string(body), "EDGE_CREDENTIAL_SYNC=full", path)
+	}
 	assert.Empty(t, h.primaryVendor.calls())
 }
 
@@ -268,6 +315,7 @@ func TestTokenAuth_Unavailable(t *testing.T) {
 func TestTokenAuth_EmbeddedGatewayRefuses(t *testing.T) {
 	t.Parallel()
 	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	h.proxy.credValidator.service = h.service // reads the settings from the database
 	resp, body := h.post("/llm/call/primary/v1/chat/completions", failoverChatBody, "Authorization", "Bearer "+h.apiKey)
 	require.Equal(t, http.StatusOK, resp.StatusCode, "no token auth anywhere; body: %s", body)
 
@@ -279,6 +327,33 @@ func TestTokenAuth_EmbeddedGatewayRefuses(t *testing.T) {
 	resp, body = h.post("/ai/primary/v1/chat/completions", failoverChatBody, "Authorization", "Bearer "+h.apiKey)
 	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, "body: %s", body)
 	assert.Contains(t, string(body), "unavailable")
+}
+
+// unreadableTokenAuth is a service that cannot read the token auth settings.
+type unreadableTokenAuth struct{ *services.Service }
+
+func (unreadableTokenAuth) EndpointsWithTokenAuth(context.Context) (map[string]bool, error) {
+	return nil, errors.New("the database does not answer")
+}
+
+// When the settings cannot be read, the embedded gateway refuses the request:
+// the endpoint may have token auth on. The log says that they could not be
+// read, not that token auth is on.
+func TestTokenAuth_EmbeddedGatewayUnreadableSettings(t *testing.T) {
+	requireSerial(t) // replaces the global logger
+	h := newFailoverHarness(t, serveOpenAIText("never"), serveOpenAIText("never"), nil)
+	h.proxy.credValidator.service = unreadableTokenAuth{h.service}
+	logged := &lockedBuffer{}
+	prev := log.Logger
+	log.Logger = zerolog.New(logged)
+	t.Cleanup(func() { log.Logger = prev })
+
+	resp, body := h.post("/llm/call/primary/v1/chat/completions", failoverChatBody, "Authorization", "Bearer "+h.apiKey)
+	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, "body: %s", body)
+	assert.Empty(t, h.primaryVendor.calls())
+	assert.Contains(t, logged.String(), "token auth settings could not be read")
+	assert.Contains(t, logged.String(), "the database does not answer")
+	assert.NotContains(t, logged.String(), "Token auth is on for this endpoint")
 }
 
 // The body is never read for token auth, so a body over the 4 MiB plugin
@@ -429,4 +504,122 @@ func TestTokenAuth_SpanAndRefusalLog(t *testing.T) {
 	assert.Contains(t, out, `"reason":"expired"`)
 	assert.Contains(t, out, `"issuer":"span-idp"`)
 	assert.NotContains(t, out, "expired-token-value", "the token is never logged")
+}
+
+// A JWT-SVID (R10) is attested all the way: the validator's credential type
+// reaches the endpoint's minimum assurance, the Agent's SPIFFE binding, the
+// /ai/ loopback's inner hop and the usage record. A token of an issuer does
+// not meet that minimum, nor does a result that names no type.
+func TestTokenAuth_JWTSVIDIsAttestedEndToEnd(t *testing.T) {
+	checkEnforcer(t)
+	const spiffeID = "spiffe://example.org/bot"
+	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	llm, ok := h.proxy.GetLLM("primary")
+	require.True(t, ok)
+	llm.MinAssurance = string(authidentity.AssuranceAttested)
+
+	actor := &authidentity.Principal{Issuer: "spiffe://example.org", ID: spiffeID, Verification: authidentity.VerificationVerified}
+	tokens := newFakeTokenAuth().enable(AuthTargetLLM, "primary")
+	tokens.accept("idp-token", h.app.ID)
+	tokens.results["Bearer svid"] = TokenAuthResult{Outcome: TokenAuthAccepted, AppID: h.app.ID, Actor: spiffeID,
+		Identity: &authidentity.IdentityContext{CredentialType: authidentity.CredentialSVIDJWT, Actor: actor}}
+	tokens.results["Bearer untyped"] = TokenAuthResult{Outcome: TokenAuthAccepted, AppID: h.app.ID,
+		Identity: &authidentity.IdentityContext{Actor: actor}}
+
+	reg := agentregistry.New([]*pb.AgentAppConfig{{AppId: uint32(h.app.ID), Name: "bot", Status: models.AgentStatusActive,
+		Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingSPIFFE, Value: spiffeID}}}})
+	var mu sync.Mutex
+	var seen []AuthIdentity
+	h.proxy.credValidator.SetAuthHooks(&AuthHooks{TokenAuth: tokens.hook, ResolveAgent: func(r *http.Request, id *AuthIdentity) error {
+		agent, err := reg.Resolve(agentregistry.Request{Identity: &id.IdentityContext})
+		if err != nil {
+			return err
+		}
+		agentregistry.Apply(id, agent, r.Header)
+		mu.Lock()
+		defer mu.Unlock()
+		seen = append(seen, *id)
+		return nil
+	}})
+
+	for _, path := range []string{"/llm/call/primary/v1/chat/completions", "/ai/primary/v1/chat/completions"} {
+		for _, token := range []string{"idp-token", "untyped"} {
+			resp, body := h.post(path, failoverChatBody, "Authorization", "Bearer "+token)
+			require.Equal(t, http.StatusForbidden, resp.StatusCode, "%s with %s: %s", path, token, body)
+		}
+	}
+	require.Empty(t, h.primaryVendor.calls())
+
+	for _, path := range []string{"/llm/call/primary/v1/chat/completions", "/ai/primary/v1/chat/completions"} {
+		mu.Lock()
+		seen = nil
+		mu.Unlock()
+		require.NoError(t, h.db.Where("1 = 1").Delete(&models.LLMChatRecord{}).Error)
+		resp, body := h.post(path, failoverChatBody, "Authorization", "Bearer svid")
+		require.Equal(t, http.StatusOK, resp.StatusCode, "%s: %s", path, body)
+
+		mu.Lock()
+		require.NotEmpty(t, seen, path)
+		for _, id := range seen {
+			assert.Equal(t, authidentity.CredentialSVIDJWT, id.CredentialType, path)
+			assert.Equal(t, authidentity.AssuranceAttested, id.Assurance(), path)
+			assert.Equal(t, strconv.FormatUint(uint64(h.app.ID), 10), id.AgentID, path)
+			assert.Nil(t, id.Subject, path)
+		}
+		mu.Unlock()
+
+		rec, _ := h.recordedExchange()
+		assert.Equal(t, string(authidentity.CredentialSVIDJWT), rec.CredentialType, path)
+		assert.Equal(t, string(authidentity.AssuranceAttested), rec.Assurance, path)
+		assert.Equal(t, spiffeID, rec.ActingAgent, path)
+	}
+}
+
+// TAS-84 znqr.309: a refused JWT answers invalid_token, the same for every
+// reason, with the resource metadata an MCP client looks for, and its span
+// says why it was denied. A credential that is no JWT keeps its answer.
+func TestTokenAuth_InvalidTokenAnswer(t *testing.T) {
+	const sent = "Bearer eyJhbGciOiJSUzI1NiJ9.e30.c2ln" // a JWT
+	h := newFailoverHarness(t, serveOpenAIText("never"), serveOpenAIText("never"), nil)
+	tokens := newFakeTokenAuth().enable(AuthTargetLLM, "primary")
+	h.proxy.credValidator.SetAuthHooks(&AuthHooks{TokenAuth: tokens.hook})
+	refusal := func(reason tokenauth.Reason) TokenAuthResult {
+		return TokenAuthResult{Outcome: TokenAuthRefused, Reason: reason, Err: errors.New("secret detail")}
+	}
+	const (
+		path      = "/llm/rest/primary/v1/chat/completions"
+		metadata  = "https://edge.example/.well-known/oauth-protected-resource"
+		challenge = `Bearer realm="MCPResources", resource_metadata="` + metadata + `"`
+	)
+	prev := config.Get("").ProxyOAuthMetadataURL
+	config.Get("").ProxyOAuthMetadataURL = metadata
+	defer func() { config.Get("").ProxyOAuthMetadataURL = prev }()
+
+	for name, res := range map[string]TokenAuthResult{
+		"expired":       refusal(tokenauth.ReasonExpired),
+		"bad signature": refusal(tokenauth.ReasonBadSignature),
+		"no reason":     {Outcome: TokenAuthRefused},
+		"JWT-SVID": {Outcome: TokenAuthRefused, Reason: tokenauth.ReasonUntrustedDomain,
+			Err: authidentity.NewError(authidentity.ErrInvalidToken, "secret detail")},
+		"App gone": {Outcome: TokenAuthAccepted, AppID: 987654},
+	} {
+		t.Run(name, func(t *testing.T) {
+			recorder := withSpanRecorder(t)
+			tokens.results[sent] = res
+			resp, body := h.post(path, failoverChatBody, "Authorization", sent)
+			assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+			assert.JSONEq(t, `{"status":401,"message":"invalid_token","error":"invalid_token"}`, string(body))
+			assert.Equal(t, challenge+`, error="invalid_token"`, resp.Header.Get("WWW-Authenticate"))
+			denied := false
+			for _, s := range recorder.Ended() {
+				got := identityAttrs(s.Attributes())
+				denied = denied || got[identityspan.AttrDecision].AsString() == "deny" && got[identityspan.AttrDenyReason].AsString() == authidentity.ErrInvalidToken
+			}
+			assert.True(t, denied, "a span records the refusal")
+		})
+	}
+
+	resp, body := h.post(path, failoverChatBody, "Authorization", "Bearer "+h.apiKey)
+	assert.JSONEq(t, `{"status":401,"message":"invalid credential"}`, string(body))
+	assert.Equal(t, challenge, resp.Header.Get("WWW-Authenticate"))
 }

@@ -259,6 +259,9 @@ func (g *guardrailRunner) RunScript(input *ScriptInput, svc services.ServiceInte
 			out, err = g.panicked(input, r), nil
 		}
 		g.stampFilterID(out)
+		if err != nil || checkFailed(out) {
+			g.noteFailed(input, out)
+		}
 		markOwnerVisible(g.filter.Config, out)
 	}()
 	return g.run(input, svc)
@@ -281,6 +284,40 @@ func (g *guardrailRunner) stampFilterID(out *ScriptOutput) {
 			out.ComplianceEvents[i].Metadata = map[string]interface{}{}
 		}
 		out.ComplianceEvents[i].Metadata[FilterIDKey] = g.filter.ID
+	}
+}
+
+// checkFailed reports whether out says that a check could not be done.
+func checkFailed(out *ScriptOutput) bool {
+	return out != nil && slices.ContainsFunc(out.ComplianceEvents, func(ev ComplianceEventOutput) bool { return isFailureEvent(ev.EventType) })
+}
+
+func isFailureEvent(eventType string) bool {
+	return eventType == "guardrail.error" || eventType == "guardrail."+unscannedDetector
+}
+
+// noteFailed notes that a check of a stream could not be done, in out too when
+// it leaves text unchecked.
+func (g *guardrailRunner) noteFailed(input *ScriptInput, out *ScriptOutput) {
+	if input.IsChunk && input.Checked.Failed(g.filter.ID, input.CurrentBuffer, input.IsFinal) && out != nil {
+		noteRestUnchecked(out)
+	}
+}
+
+// noteRestUnchecked says, in the events of a stream's last check that could
+// not be done, that the rest of the answer, which the client has, was not
+// checked.
+func noteRestUnchecked(out *ScriptOutput) {
+	for i := range out.ComplianceEvents {
+		ev := &out.ComplianceEvents[i]
+		if !isFailureEvent(ev.EventType) {
+			continue
+		}
+		ev.Description += "; the rest of the answer was not checked"
+		if ev.Metadata == nil {
+			ev.Metadata = map[string]interface{}{}
+		}
+		ev.Metadata["rest_not_checked"] = true
 	}
 }
 
@@ -352,6 +389,9 @@ func (g *guardrailRunner) panicked(input *ScriptInput, r any) *ScriptOutput {
 }
 
 func (g *guardrailRunner) run(input *ScriptInput, svc services.ServiceInterface) (*ScriptOutput, error) {
+	if input.RestOnly && !input.Checked.Rest(g.filter.ID, input.CurrentBuffer) {
+		return passThrough(input), nil // nothing new
+	}
 	p, err := g.prepare()
 	if errors.Is(err, guardrails.ErrNoProviders) {
 		warnNoProvidersOnce.Do(func() {
@@ -373,19 +413,27 @@ func (g *guardrailRunner) run(input *ScriptInput, svc services.ServiceInterface)
 		if p.cfg.Shadow && input.RecordEvents != nil {
 			// A shadow filter never changes traffic, even when it cannot
 			// run: the failure is recorded and the traffic goes on.
+			g.noteFailed(input, failed)
 			g.recordEvents(input.RecordEvents, input.Ctx, &ScriptOutput{ComplianceEvents: failed.ComplianceEvents})
 			return passThrough(input), nil
 		}
 		return failed, nil
 	}
 
-	if input.IsChunk && !shouldEvaluateChunk(input, p.cfg.EvaluateEvery(p.caps)) {
-		return passThrough(input), nil
+	if input.IsChunk {
+		if !shouldEvaluateChunk(input, p.cfg.EvaluateEvery(p.caps)) {
+			return passThrough(input), nil
+		}
+		input.Checked.Begin(g.filter.ID, input.CurrentBuffer)
 	}
 	if p.cfg.Shadow && input.RecordEvents != nil {
 		return g.shadow(input, p, svc), nil
 	}
-	return g.evaluate(input, p, svc)
+	out, err := g.evaluate(input, p, svc)
+	if input.IsChunk && err == nil && !checkFailed(out) {
+		input.Checked.Done(g.filter.ID, input.CurrentBuffer)
+	}
+	return out, err
 }
 
 // evaluate classifies input with the prepared guardrail and maps the verdict
@@ -759,10 +807,26 @@ func (o *outcome) apply(out *ScriptOutput, input *ScriptInput, sel selection, cf
 		}
 		edits = append(edits, unitEdits...)
 	}
-	edits = append(edits, removalEdits...)
-	body, err := segments.Apply([]byte(input.RawInput), edits)
-	if err != nil {
-		return err
+	body := []byte(input.RawInput)
+	if len(edits) > 0 {
+		var err error
+		if body, err = segments.Apply(body, edits); err != nil {
+			return err
+		}
+		if len(removals) > 0 {
+			// A text may be in an array a removal writes again (a tool that
+			// is not scanned as a definition), so the removals are worked
+			// out on the rewritten body, where every path still holds.
+			if removalEdits, err = segments.RemovalEdits(input.Format, body, removals); err != nil {
+				return err
+			}
+		}
+	}
+	if len(removalEdits) > 0 {
+		var err error
+		if body, err = segments.Apply(body, removalEdits); err != nil {
+			return err
+		}
 	}
 	out.Payload = string(body)
 	return nil
@@ -1064,11 +1128,21 @@ func buildSegments(input *ScriptInput, cfg guardrails.Config) selection {
 	// has a segmenter too (for body rewriters), but its guardrails keep
 	// the extractor, which refuses item types it does not know.
 	if input.Format != "" && (segmentedForGuardrails(input.Format) || !anyMessageText(input.Messages)) {
-		format := input.Format
-		if !segmentedForGuardrails(format) {
-			format = "" // no text found by the extractor: read every string, as Generic
+		var units []segments.Unit
+		var err error
+		switch {
+		case segmentedForGuardrails(input.Format):
+			units, err = segments.ReadWith(input.Format, []byte(input.RawInput), segments.Options{ToolCalls: cfg.ScansToolCalls(), ToolDefinitions: cfg.ScansToolDefinitions()})
+		case cfg.ScansToolDefinitions() && strings.EqualFold(input.Format, segments.FormatOpenAIResponses):
+			// No text found by the extractor, but there may be tools (with
+			// previous_response_id, or an input of additional_tools only):
+			// they are screened as definitions, every other string as
+			// Generic.
+			units, err = segments.GenericResponses([]byte(input.RawInput))
+		default:
+			// No text found by the extractor: read every string.
+			units, err = segments.Generic([]byte(input.RawInput))
 		}
-		units, err := segments.ReadWith(format, []byte(input.RawInput), segments.Options{ToolCalls: cfg.ScansToolCalls(), ToolDefinitions: cfg.ScansToolDefinitions()})
 		switch {
 		case errors.Is(err, segments.ErrDuplicateKey):
 			return selection{refuse: err}
@@ -1144,21 +1218,24 @@ func buildSegments(input *ScriptInput, cfg guardrails.Config) selection {
 			sel.addViewAt(pos, seg, segments.Unit{Segment: seg}, decodedJSON(text))
 		}
 	}
-	if cfg.ScansToolDefinitions() && input.Format == segments.FormatOpenAIResponses {
+	if cfg.ScansToolDefinitions() && strings.EqualFold(input.Format, segments.FormatOpenAIResponses) {
 		// The Responses extractor lists no tools; they are read from the
-		// body, and a removal is written into it.
-		if units, err := segments.ResponsesToolDefinitions([]byte(input.RawInput)); err == nil {
-			for _, u := range units {
-				pos := len(sel.segments)
-				seg := u.Segment
-				seg.Index = pos
-				sel.segments = append(sel.segments, seg)
-				if sel.definitions == nil {
-					sel.definitions = map[int]segments.Unit{}
-				}
-				sel.definitions[pos] = u
-				sel.addViewAt(pos, seg, u, decodedJSON(seg.Text))
+		// body, and a removal is written into it. A body they cannot be
+		// read from is refused, as they would go unscanned.
+		units, err := segments.ResponsesToolDefinitions([]byte(input.RawInput))
+		if err != nil {
+			return selection{refuse: err}
+		}
+		for _, u := range units {
+			pos := len(sel.segments)
+			seg := u.Segment
+			seg.Index = pos
+			sel.segments = append(sel.segments, seg)
+			if sel.definitions == nil {
+				sel.definitions = map[int]segments.Unit{}
 			}
+			sel.definitions[pos] = u
+			sel.addViewAt(pos, seg, u, decodedJSON(seg.Text))
 		}
 	}
 	return sel
@@ -1183,8 +1260,9 @@ func decodedJSON(text string) string {
 // addResponseToolCalls adds the tool calls of a buffered response
 // (input.ResponseBody, in input.ResponseFormat) as tool call segments, each
 // with the goal of the request that produced it (input.RequestBody), and
-// the decoded view of its arguments. A body that cannot be read adds none:
-// its text is screened as before.
+// the decoded view of its arguments. The only error is a body that is not a
+// JSON object. It adds none: its text could not be read either, and the
+// proxy has applied the fail mode to that before the filters run.
 func (sel *selection) addResponseToolCalls(input *ScriptInput, cfg guardrails.Config) {
 	units, err := segments.ResponseToolCalls(input.ResponseFormat, []byte(input.ResponseBody))
 	if err != nil || len(units) == 0 {

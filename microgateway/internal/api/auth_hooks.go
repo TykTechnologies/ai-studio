@@ -38,6 +38,10 @@ func CreateAuthHooks(serviceContainer *services.ServiceContainer, pluginManager 
 	if serviceContainer.UserProvision != nil {
 		tokens.SetUserProvisionRequester(serviceContainer.UserProvision)
 	}
+	// Full credential sync: tokens that act as their user need the list.
+	if hybrid, ok := serviceContainer.GatewayService.(*services.HybridGatewayService); ok && hybrid != nil {
+		tokens.SetCredentialSync(hybrid.CredentialSync())
+	}
 	pluginAuth := newPluginAuthenticator(serviceContainer, pluginManager, llms)
 	return &proxy.AuthHooks{
 		PreAuth:    createPreAuthHook(serviceContainer, pluginManager, llms),
@@ -55,6 +59,8 @@ func CreateAuthHooks(serviceContainer *services.ServiceContainer, pluginManager 
 		// A sign-in token on an agent's App (zcgh): the same registry
 		// says which Apps are agents', as the gateway's carry no kind.
 		AgentApp: newAgentAppHook(services.InstalledAgents),
+		// The custom agent types of the hub's catalog (TAS-83).
+		AgentMatcher: services.InstalledAgentMatcher,
 	}
 }
 
@@ -180,6 +186,7 @@ func createPreAuthHook(serviceContainer *services.ServiceContainer, pluginManage
 				applyPluginHeaders(r.Header, sentHeaders, pluginResp.Headers)
 				// Apply body modifications
 				if len(pluginResp.Body) > 0 {
+					*r = *proxy.KeepReceivedBody(r, bodyBytes, pluginResp.Body)
 					r.Body = io.NopCloser(bytes.NewReader(pluginResp.Body))
 					r.ContentLength = int64(len(pluginResp.Body))
 				}
@@ -536,6 +543,7 @@ func createPostAuthHook(serviceContainer *services.ServiceContainer, pluginManag
 				applyPluginHeaders(r.Header, sentHeaders, pluginResp.Headers)
 				// Apply body modifications
 				if len(pluginResp.Body) > 0 {
+					*r = *proxy.KeepReceivedBody(r, bodyBytes, pluginResp.Body)
 					r.Body = io.NopCloser(bytes.NewReader(pluginResp.Body))
 					r.ContentLength = int64(len(pluginResp.Body))
 				}
@@ -562,6 +570,7 @@ func createPostAuthHook(serviceContainer *services.ServiceContainer, pluginManag
 				applyPluginHeaders(r.Header, sentHeaders, modifiedEnrichedReq.PluginRequest.Headers)
 				// Apply body modifications
 				if len(modifiedEnrichedReq.PluginRequest.Body) > 0 {
+					*r = *proxy.KeepReceivedBody(r, bodyBytes, modifiedEnrichedReq.PluginRequest.Body)
 					r.Body = io.NopCloser(bytes.NewReader(modifiedEnrichedReq.PluginRequest.Body))
 					r.ContentLength = int64(len(modifiedEnrichedReq.PluginRequest.Body))
 

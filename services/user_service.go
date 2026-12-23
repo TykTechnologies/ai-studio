@@ -15,6 +15,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/pwhash"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
 type UserDTO struct {
@@ -557,6 +558,15 @@ func (s *Service) DeleteUser(user *models.User) error {
 	if tx.Error != nil {
 		return tx.Error
 	}
+	// The account's row first, so that a member key switched on meanwhile
+	// waits for the outcome (refuseMemberKeyWithoutAccount).
+	if tx.Dialector.Name() == "postgres" {
+		var locked []models.User
+		if err := tx.Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).Select("id").Where("id = ?", user.ID).Find(&locked).Error; err != nil {
+			tx.Rollback()
+			return fmt.Errorf("failed to lock the user: %w", err)
+		}
+	}
 
 	// Get all apps owned by this user and deactivate their credentials. An
 	// App its project owns is not orphaned by its creator's deletion.
@@ -613,6 +623,12 @@ func (s *Service) DeleteUser(user *models.User) error {
 	// So do the token subjects linked to the user (contract R12): a
 	// subject never resolves to a deleted user.
 	if err := models.DeleteUserExternalIdentities(tx, user.ID); err != nil {
+		tx.Rollback()
+		return err
+	}
+
+	// And the user's own budget (TAS-121).
+	if err := models.DeleteUserIdentityBudget(tx, user.ID); err != nil {
 		tx.Rollback()
 		return err
 	}

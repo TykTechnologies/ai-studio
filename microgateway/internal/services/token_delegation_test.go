@@ -45,8 +45,8 @@ func TestTokenAuthenticator_AgentsActForUsers(t *testing.T) {
 	installUserIssuer(t, true)
 	tokenauth.Register(func() tokenauth.Validator { return userValidator{} })
 	t.Cleanup(func() { tokenauth.Register(nil) })
-	t.Cleanup(func() { installAgentApps(nil) })
-	installAgentApps([]*pb.AgentAppConfig{{AppId: 20, Status: models.AgentStatusActive}})
+	t.Cleanup(func() { installAgentApps(nil, time.Time{}, time.Time{}) })
+	holdSnapshotAgents([]*pb.AgentAppConfig{{AppId: 20, Status: models.AgentStatusActive}})
 	for _, id := range []uint{20, 21} {
 		a := &database.App{Name: "app", IsActive: true}
 		a.ID = id
@@ -56,8 +56,8 @@ func TestTokenAuthenticator_AgentsActForUsers(t *testing.T) {
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
 	require.NoError(t, store.Apply(tokenbinding.Full(tokenbinding.Table{
-		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}: 20,
-		{IssuerID: 7, TenantID: "t", ClientID: "app-cli"}:   21,
+		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}: {AppID: 20},
+		{IssuerID: 7, TenantID: "t", ClientID: "app-cli"}:   {AppID: 21},
 	})))
 	require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{
 		agentUserLink("alice", 42, &pb.UserEntitlements{LlmIds: []uint32{1}}),
@@ -95,6 +95,8 @@ func TestTokenAuthenticator_AgentsActForUsers(t *testing.T) {
 	require.ErrorAs(t, err, &bound, "the refusal names the client and its App, for the log")
 	assert.Equal(t, "agent-cli", bound.ClientID)
 	assert.EqualValues(t, 20, bound.AppID)
+	require.NotNil(t, bound.Identity, "and who it verified as, for the agent trace")
+	assert.Equal(t, "carol", bound.Identity.Subject.ID)
 	require.Len(t, asks.all(), 1, "and the hub asked to provision the user")
 	assert.Equal(t, tokenauth.UserProvisionRequest{IssuerID: 7, Token: "user:carol:agent-cli"}, asks.all()[0])
 	_, err = auth("user:stale:agent-cli")
@@ -105,6 +107,11 @@ func TestTokenAuthenticator_AgentsActForUsers(t *testing.T) {
 	// unbound client's token is not served as alice.
 	_, err = auth("user:alice:cli-x")
 	assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, err))
+	bound = nil
+	require.ErrorAs(t, err, &bound)
+	assert.Equal(t, "cli-x", bound.ClientID)
+	assert.Zero(t, bound.AppID, "a client bound to no App names none")
+	assert.Equal(t, "alice", bound.Identity.Subject.ID)
 
 	ents, ok := store.EntitlementsOf(42)
 	require.True(t, ok)
@@ -112,6 +119,20 @@ func TestTokenAuthenticator_AgentsActForUsers(t *testing.T) {
 	assert.False(t, ents.HasLLM(2))
 	_, ok = store.EntitlementsOf(99)
 	assert.False(t, ok, "a user with no link: no entitlements")
+
+	// Suspended: the refusal names the agent App and who was verified.
+	installAgentApps([]*pb.AgentAppConfig{{AppId: 20, Status: models.AgentStatusSuspended,
+		Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingTokenClient, IssuerId: 7, TenantId: "t", Value: "agent-cli"}}}}, time.Time{}, time.Time{})
+	_, err = auth("user:alice:agent-cli")
+	assert.Equal(t, authidentity.ErrAgentSuspended, identityCode(t, err))
+	bound = nil
+	require.ErrorAs(t, err, &bound)
+	assert.EqualValues(t, 20, bound.AppID)
+	require.NotNil(t, bound.Identity)
+	assert.Equal(t, "alice", bound.Identity.Subject.ID)
+	var ie *authidentity.Error
+	require.ErrorAs(t, err, &ie)
+	assert.EqualValues(t, 20, ie.AppID)
 }
 
 // The binding says its App is an agent (TokenBindingTable.agent_apps), so
@@ -126,8 +147,8 @@ func TestAgentBindingBeforeSnapshot(t *testing.T) {
 	installUserIssuer(t, true)
 	tokenauth.Register(func() tokenauth.Validator { return userValidator{} })
 	t.Cleanup(func() { tokenauth.Register(nil) })
-	t.Cleanup(func() { installAgentApps(nil) })
-	installAgentApps(nil) // no snapshot has listed the agent
+	t.Cleanup(func() { installAgentApps(nil, time.Time{}, time.Time{}) })
+	installAgentApps(nil, time.Time{}, time.Time{}) // no snapshot has listed the agent
 	for _, id := range []uint{20, 21} {
 		a := &database.App{Name: "app", IsActive: true}
 		a.ID = id
@@ -136,8 +157,8 @@ func TestAgentBindingBeforeSnapshot(t *testing.T) {
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
 	msg := tokenbinding.Full(tokenbinding.Table{
-		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}: 20,
-		{IssuerID: 7, TenantID: "t", ClientID: "app-cli"}:   21,
+		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}: {AppID: 20},
+		{IssuerID: 7, TenantID: "t", ClientID: "app-cli"}:   {AppID: 21},
 	})
 	msg.AgentApps, msg.AgentAppsSet = []uint32{20}, true
 	require.NoError(t, store.Apply(msg))
@@ -165,9 +186,9 @@ func TestAgentBindingBeforeSnapshot(t *testing.T) {
 
 	// A delta keeps the flag on the rows it writes.
 	delta := tokenbinding.Delta(tokenbinding.FromProto(msg.Bindings), msg.Hash, tokenbinding.Table{
-		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}:   20,
-		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli-2"}: 20,
-		{IssuerID: 7, TenantID: "t", ClientID: "app-cli"}:     21,
+		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}:   {AppID: 20},
+		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli-2"}: {AppID: 20},
+		{IssuerID: 7, TenantID: "t", ClientID: "app-cli"}:     {AppID: 21},
 	})
 	delta.AgentApps, delta.AgentAppsSet = []uint32{20}, true
 	require.NoError(t, reloaded.Apply(delta))
@@ -179,9 +200,9 @@ func TestAgentBindingBeforeSnapshot(t *testing.T) {
 	// stores the row as the agent's: a restart before any hub answer
 	// narrows it.
 	rebind := tokenbinding.Delta(reloaded.table, reloaded.Hash(), tokenbinding.Table{
-		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}:   20,
-		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli-2"}: 20,
-		{IssuerID: 7, TenantID: "t", ClientID: "app-cli"}:     20,
+		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}:   {AppID: 20},
+		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli-2"}: {AppID: 20},
+		{IssuerID: 7, TenantID: "t", ClientID: "app-cli"}:     {AppID: 20},
 	})
 	rebind.AgentApps, rebind.AgentAppsSet = []uint32{20}, true
 	require.NoError(t, reloaded.Apply(rebind))
@@ -213,9 +234,9 @@ func TestAgentBindingBeforeSnapshot(t *testing.T) {
 	assert.True(t, mustReload(t, db).AgentApp(20), "after a restart: an agent again")
 	// app-cli back to App 21 first, so both Apps have rows.
 	back := tokenbinding.Delta(restarted.table, restarted.Hash(), tokenbinding.Table{
-		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}:   20,
-		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli-2"}: 20,
-		{IssuerID: 7, TenantID: "t", ClientID: "app-cli"}:     21,
+		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}:   {AppID: 20},
+		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli-2"}: {AppID: 20},
+		{IssuerID: 7, TenantID: "t", ClientID: "app-cli"}:     {AppID: 21},
 	})
 	back.AgentApps, back.AgentAppsSet = []uint32{20}, true
 	require.NoError(t, restarted.Apply(back))
@@ -306,8 +327,8 @@ func TestEdgeGateway_DelegationPolicy(t *testing.T) {
 	installUserIssuer(t, false)
 	tokenauth.Register(func() tokenauth.Validator { return userValidator{} })
 	t.Cleanup(func() { tokenauth.Register(nil) })
-	t.Cleanup(func() { installAgentApps(nil) })
-	installAgentApps([]*pb.AgentAppConfig{{AppId: 20, Status: models.AgentStatusActive}})
+	t.Cleanup(func() { installAgentApps(nil, time.Time{}, time.Time{}) })
+	holdSnapshotAgents([]*pb.AgentAppConfig{{AppId: 20, Status: models.AgentStatusActive}})
 
 	agent := &database.App{Name: "Agent", IsActive: true}
 	agent.ID = 20
@@ -322,7 +343,7 @@ func TestEdgeGateway_DelegationPolicy(t *testing.T) {
 	}
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
-	require.NoError(t, store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}: 20})))
+	require.NoError(t, store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}: {AppID: 20}})))
 	entitle := func(slugs ...string) {
 		var ids []uint32
 		for _, s := range slugs {
@@ -421,7 +442,7 @@ func TestAgentFlagsStoredOnChangeOnly(t *testing.T) {
 	table := tokenbinding.Table{}
 	list := make([]uint32, 0, apps)
 	for id := uint32(1); id <= apps; id++ {
-		table[tokenbinding.Key{IssuerID: 7, TenantID: "t", ClientID: "cli-" + strconv.Itoa(int(id))}] = id
+		table[tokenbinding.Key{IssuerID: 7, TenantID: "t", ClientID: "cli-" + strconv.Itoa(int(id))}] = tokenbinding.Binding{AppID: id}
 		list = append(list, id)
 	}
 	store, err := NewTokenBindingStore(db)

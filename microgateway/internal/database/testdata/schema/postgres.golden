@@ -196,6 +196,7 @@ TABLE apps
   column project_code character varying(varchar) nullable=NO len=64 default=''::character varying
   column project_archived boolean(bool) nullable=NO default=false
   column managed_by_project boolean(bool) nullable=NO default=false
+  column agent boolean(bool) nullable=NO default=false
 TABLE budget_blocks
   constraint budget_blocks_pkey PRIMARY KEY (app_id)
   index CREATE UNIQUE INDEX budget_blocks_pkey ON budget_blocks USING btree (app_id)
@@ -338,6 +339,26 @@ TABLE filters
   column kind text(text) nullable=YES default='script'::text
   column config text(text) nullable=YES
   column namespace text(text) nullable=YES default=''::text
+TABLE hub_lists
+  constraint hub_lists_pkey PRIMARY KEY (kind)
+  index CREATE UNIQUE INDEX hub_lists_pkey ON hub_lists USING btree (kind)
+  column kind character varying(varchar) nullable=NO len=64
+  column hash character varying(varchar) nullable=YES len=64
+  column namespace character varying(varchar) nullable=YES len=255
+  column stored_at timestamp with time zone(timestamptz) nullable=YES
+  column data bytea(bytea) nullable=YES
+TABLE identity_budgets
+  constraint identity_budgets_pkey PRIMARY KEY (scope, identity_key)
+  index CREATE UNIQUE INDEX identity_budgets_pkey ON identity_budgets USING btree (scope, identity_key)
+  column scope character varying(varchar) nullable=NO len=16
+  column identity_key character varying(varchar) nullable=NO len=255
+  column limit_amount numeric(numeric) nullable=NO
+  column period character varying(varchar) nullable=YES len=16
+  column start_date timestamp with time zone(timestamptz) nullable=YES
+  column period_start timestamp with time zone(timestamptz) nullable=YES
+  column period_end timestamp with time zone(timestamptz) nullable=YES
+  column block character varying(varchar) nullable=YES len=255
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE llm_budget_blocks
   constraint llm_budget_blocks_pkey PRIMARY KEY (llm_id)
   index CREATE UNIQUE INDEX llm_budget_blocks_pkey ON llm_budget_blocks USING btree (llm_id)
@@ -491,6 +512,7 @@ TABLE native_resources
   column user_id bigint(int8) nullable=YES precision=64 scale=0
   column on_behalf_of character varying(varchar) nullable=YES len=255
   column acting_agent character varying(varchar) nullable=YES len=255
+  column identity text(text) nullable=YES
   column project_id bigint(int8) nullable=YES precision=64 scale=0
   column resource_type character varying(varchar) nullable=NO len=128
   column vendor_resource_id character varying(varchar) nullable=NO len=255
@@ -633,6 +655,7 @@ TABLE token_bindings
   column client_id character varying(varchar) nullable=NO len=255
   column app_id bigint(int8) nullable=NO precision=64 scale=0
   column agent boolean(bool) nullable=NO default=false
+  column app_off boolean(bool) nullable=NO default=false
 TABLE token_user_links
   constraint token_user_links_pkey PRIMARY KEY (issuer_id, subject)
   index CREATE UNIQUE INDEX token_user_links_pkey ON token_user_links USING btree (issuer_id, subject)
@@ -644,6 +667,7 @@ TABLE token_user_links
   column has_member_app boolean(bool) nullable=NO default=false
   column entitlements text(text) nullable=NO default=''::text
   column entitlements_set boolean(bool) nullable=NO default=false
+  column disabled boolean(bool) nullable=NO default=false
 TABLE tool_filters
   constraint tool_filters_pkey PRIMARY KEY (tool_id, filter_id)
   index CREATE UNIQUE INDEX tool_filters_pkey ON tool_filters USING btree (tool_id, filter_id)

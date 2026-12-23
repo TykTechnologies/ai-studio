@@ -9,7 +9,6 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
 
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 )
@@ -18,14 +17,10 @@ func setupTestDB(t *testing.T) *gorm.DB {
 	// Clear signup domain filter for tests (allows any email domain)
 	config.Get("").FilterSignupDomains = nil
 
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	assert.NoError(t, err)
-
-	err = studiodb.Migrate(db)
-	assert.NoError(t, err)
+	db := studiodb.Open(t)
 
 	// Auto-migrate schema
-	err = db.AutoMigrate(
+	err := db.AutoMigrate(
 		&models.User{}, &models.Group{}, &models.Catalogue{}, &models.LLM{},
 		&models.DataCatalogue{}, &models.ToolCatalogue{}, &models.Datasource{},
 		&models.Tool{}, &models.Tag{}, &models.Chat{}, // Removed ChatMessage and ChatInteraction

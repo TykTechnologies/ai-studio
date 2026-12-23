@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -42,9 +43,15 @@ func (h *nativeHarness) ledgerRow(id uint) *models.NativeResource {
 	return &row
 }
 
+// withThinking adds a thinking token count to a succeededLine's usage.
+func withThinking(line string, n int) string {
+	return strings.Replace(line, `"service_tier"`, `"output_tokens_details":{"thinking_tokens":`+strconv.Itoa(n)+`},"service_tier"`, 1)
+}
+
+// batchLines has one result that reports thinking tokens (a).
 func batchLines() []string {
 	return []string{
-		succeededLine("a", "claude-luna", 1000, 200),
+		withThinking(succeededLine("a", "claude-luna", 1000, 200), 150),
 		erroredLine,
 		succeededLine("b", "claude-luna", 500, 100),
 		canceledLine,
@@ -72,8 +79,8 @@ func TestNativeReconciler_AccountsUndownloadedBatchOnce(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, nativeAccountAccounted, out)
 
-	var recs []models.LLMChatRecord
-	require.Eventually(t, func() bool { recs = h.chatRecords(h.appA); return len(recs) == 2 }, 5*time.Second, 20*time.Millisecond)
+	recs := h.chatRecords(h.appA)
+	require.Len(t, recs, 2)
 	byModel := map[string]models.LLMChatRecord{}
 	for _, r := range recs {
 		byModel[r.Name] = r
@@ -83,6 +90,10 @@ func TestNativeReconciler_AccountsUndownloadedBatchOnce(t *testing.T) {
 	assert.Equal(t, 300, luna.ResponseTokens)
 	assert.InDelta(t, (300*0.00001+1500*0.000002)*0.5*10000, luna.Cost, 1e-9)
 	assert.InDelta(t, (10*0.00002+100*0.000004)*0.5*10000, sol.Cost, 1e-9)
+	require.NotNil(t, luna.ReasoningTokens, "one of its two results reports them")
+	assert.Equal(t, 150, *luna.ReasoningTokens)
+	assert.Equal(t, 1800, luna.TotalTokens, "reasoning is part of the response tokens")
+	assert.Nil(t, sol.ReasoningTokens, "no result reports them")
 	assert.Equal(t, "user:alice", luna.OnBehalfOf)
 	assert.Equal(t, "agent:bot", luna.ActingAgent)
 	total, calls := spend.totals()
@@ -523,11 +534,7 @@ func TestNativeReconciler_SettleStoreErrors(t *testing.T) {
 			assert.Equal(t, tc.want, out)
 			assert.Equal(t, tc.wantErr, err != nil, "err = %v", err)
 			assert.Equal(t, tc.state, h.ledgerRow(row.ID).AccountingState)
-			if tc.records > 0 {
-				require.Eventually(t, func() bool { return len(h.chatRecords(h.appA)) == tc.records }, 5*time.Second, 20*time.Millisecond)
-			} else {
-				assert.Empty(t, h.chatRecords(h.appA))
-			}
+			assert.Len(t, h.chatRecords(h.appA), tc.records)
 		})
 	}
 	assert.Equal(t, "failed", nativeAccountFailed.String())
@@ -553,8 +560,8 @@ func TestNativeReconciler_OversizedLineSkipped(t *testing.T) {
 	assert.Equal(t, nativeAccountAccounted, out, "settled on the first pass")
 	assert.Equal(t, models.NativeAccountingAccounted, h.ledgerRow(row.ID).AccountingState)
 
-	var recs []models.LLMChatRecord
-	require.Eventually(t, func() bool { recs = h.chatRecords(h.appA); return len(recs) == 1 }, 5*time.Second, 20*time.Millisecond)
+	recs := h.chatRecords(h.appA)
+	require.Len(t, recs, 1)
 	assert.Equal(t, 1500, recs[0].PromptTokens, "the lines around the oversized one are accounted")
 	assert.Equal(t, 300, recs[0].ResponseTokens)
 }

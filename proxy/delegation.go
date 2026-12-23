@@ -98,8 +98,8 @@ func (cv *CredentialValidator) enforceDelegation(w http.ResponseWriter, r *http.
 		log.Warn().Ctx(r.Context()).Str("code", authidentity.ErrSubjectNotEntitled).
 			Uint("app_id", id.AppID).Uint("user_id", id.UserID).Str("target_kind", kind).Str("target", what).
 			Msg("Delegation: the user the agent acts for is not entitled to the target")
-		respondIdentityError(w, r, authidentity.NewError(authidentity.ErrSubjectNotEntitled,
-			"the user is not entitled to "+kind+" '"+what+"'"))
+		cv.refuseIdentity(w, r, authidentity.NewError(authidentity.ErrSubjectNotEntitled,
+			"the user is not entitled to "+kind+" '"+what+"'"), nil)
 		return r, true
 	}
 	return r.WithContext(context.WithValue(r.Context(), delegatedEntitlementsKey{}, e)), false

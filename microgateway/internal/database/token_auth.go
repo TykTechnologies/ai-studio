@@ -14,7 +14,8 @@ const EndpointTypeLLM = "llm"
 type EndpointTokenAuth struct {
 	ObjectType string `gorm:"primaryKey;size:32" json:"object_type"`
 	ObjectID   uint   `gorm:"primaryKey;autoIncrement:false" json:"object_id"`
-	// IssuerIDs are the accepted issuers; empty accepts every one.
+	// IssuerIDs are the accepted issuers; empty accepts every one,
+	// and every SPIFFE trust domain.
 	IssuerIDs []uint `gorm:"serializer:json" json:"issuer_ids"`
 	// AllowAppKeys also accepts App keys (credentials that are not JWTs).
 	AllowAppKeys bool `gorm:"not null" json:"allow_app_keys"`
@@ -37,6 +38,9 @@ type TokenBinding struct {
 	// znqr.25), so a restarted edge narrows its tokens acting for a user
 	// before any snapshot arrives.
 	Agent bool `gorm:"not null;default:false" json:"agent"`
+	// AppOff: the App is not served, so the client is refused
+	// (TokenBinding.app_off, znqr.428).
+	AppOff bool `gorm:"not null;default:false" json:"app_off"`
 }
 
 func (TokenBinding) TableName() string { return "token_bindings" }
@@ -66,6 +70,8 @@ type TokenUserLink struct {
 	// entitlements (TokenBindingTable.entitlements_set). False: one that
 	// predates them, whose links are the users with a member App.
 	EntitlementsSet bool `gorm:"not null;default:false" json:"entitlements_set"`
+	// Disabled: the user is disabled (TokenUserLink.disabled, znqr.427).
+	Disabled bool `gorm:"not null;default:false" json:"disabled"`
 }
 
 func (TokenUserLink) TableName() string { return "token_user_links" }

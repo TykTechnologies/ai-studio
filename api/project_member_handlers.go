@@ -323,7 +323,7 @@ func (a *API) listProjectAgentMembers(c *gin.Context) {
 // @Failure 400 {object} ErrorResponse
 // @Failure 402 {object} ErrorResponse
 // @Failure 404 {object} ErrorResponse
-// @Failure 409 {object} ErrorResponse
+// @Failure 409 {object} IdentityRequirementsEdgesError "A conflict; for min_assurance, edges lists the Microgateways that would receive the App and cannot enforce it"
 // @Router /projects/{id}/members/agents [post]
 // @Security BearerAuth
 func (a *API) addProjectAgentMember(c *gin.Context) {

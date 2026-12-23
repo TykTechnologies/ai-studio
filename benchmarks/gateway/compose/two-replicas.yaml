@@ -1,0 +1,25 @@
+# Optional second Studio replica and second edge for the coding-session
+# scenarios (S9, S9b): both replicas share the database, and each edge connects
+# to its own. Used by the bench-coding targets; without it the stack and every
+# other scenario are unchanged.
+services:
+  studio-2:
+    extends: {file: docker-compose.yml, service: studio}
+    ports: !reset []
+    depends_on:
+      # The first replica creates the schema.
+      studio: {condition: service_healthy}
+
+  gateway-2:
+    extends: {file: docker-compose.yml, service: gateway}
+    environment:
+      CONTROL_ENDPOINT: studio-2:50051
+      EDGE_ID: bench-edge-2
+    ports: !reset []
+    depends_on:
+      studio-2: {condition: service_healthy}
+
+  gwbench:
+    environment:
+      GWBENCH_GATEWAY2_URL: http://gateway-2:8080
+      GWBENCH_DATABASE_URL: postgres://postgres:postgres@postgres:5432/midsommar?sslmode=disable

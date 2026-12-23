@@ -205,3 +205,113 @@ func TestApply(t *testing.T) {
 	Apply(id, nil, nil)
 	assert.Equal(t, "15", id.AgentID)
 }
+
+// .299: an App known to be an agent whose entry is missing is neither
+// resolved nor passed as an ordinary App; a refusal of the request's actor
+// comes first, and an App nobody calls an agent is served as before.
+func TestNewKnowing_Unresolved(t *testing.T) {
+	r := NewKnowing([]*pb.AgentAppConfig{
+		{AppId: 10, Status: models.AgentStatusActive},
+		{AppId: 13, Status: models.AgentStatusSuspended, Bindings: []*pb.AgentBindingConfig{binding(models.AppBindingSPIFFE, 0, "", "spiffe://x/off")}},
+		{AppId: 14, Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{binding(models.AppBindingSPIFFE, 0, "", "spiffe://x/on")}},
+	}, map[uint32]bool{10: true, 20: true})
+
+	assert.True(t, r.IsAgent(10))
+	assert.False(t, r.Unresolved(10), "it has an entry")
+	assert.True(t, r.IsAgent(20))
+	assert.True(t, r.Unresolved(20))
+	assert.False(t, r.IsAgent(99))
+
+	resolve := func(app uint, actor string) (*Agent, error) {
+		id := &authidentity.IdentityContext{AppID: app, CredentialType: authidentity.CredentialSVIDJWT}
+		if actor != "" {
+			id.Actor = verified(actor)
+		}
+		return r.Resolve(Request{Identity: id})
+	}
+	agent, err := resolve(20, "")
+	assert.Nil(t, agent)
+	assert.ErrorIs(t, err, ErrUnresolved)
+	_, err = resolve(20, "spiffe://x/on")
+	assert.ErrorIs(t, err, ErrUnresolved, "a resolved actor does not stand in for the App's own entry")
+	_, err = resolve(20, "spiffe://x/off")
+	assert.Equal(t, authidentity.ErrAgentSuspended, code(err), "a suspended actor is refused as such")
+	agent, err = resolve(10, "")
+	require.NoError(t, err)
+	assert.EqualValues(t, 10, agent.AppID)
+	agent, err = resolve(99, "")
+	assert.NoError(t, err)
+	assert.Nil(t, agent)
+
+	var none *Registry
+	assert.False(t, none.IsAgent(20))
+	assert.False(t, none.Unresolved(20))
+}
+
+// v8zi: a gateway that could not read the agents it last held vouches for
+// no agent and for no actor; a suspension it does know is refused as such.
+func TestNewUnchecked(t *testing.T) {
+	r := NewUnchecked([]*pb.AgentAppConfig{
+		{AppId: 10, Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{binding(models.AppBindingTokenClient, 1, "t1", "client-10")}},
+		{AppId: 13, Status: models.AgentStatusSuspended},
+	}, map[uint32]bool{20: true})
+	assert.True(t, r.Unresolved(10))
+	assert.True(t, r.Unresolved(20))
+	assert.False(t, r.Unresolved(99))
+	assert.True(t, r.Unchecked())
+	assert.False(t, New(nil).Unchecked())
+	assert.False(t, (*Registry)(nil).Unchecked())
+	for name, tc := range map[string]struct {
+		id   authidentity.IdentityContext
+		want error
+		code string
+	}{
+		"an agent App's own":       {id: authidentity.IdentityContext{AppID: 10}, want: ErrUnresolved},
+		"an agent's client":        {id: authidentity.IdentityContext{AppID: 99, Client: &authidentity.Client{ID: "client-10"}}, want: ErrUnresolved},
+		"an unknown actor":         {id: authidentity.IdentityContext{AppID: 99, Actor: verified("someone")}, want: ErrUnresolved},
+		"a declared actor":         {id: authidentity.IdentityContext{AppID: 99, Actor: &authidentity.Principal{ID: "x", Verification: authidentity.VerificationDeclared}}},
+		"an ordinary App":          {id: authidentity.IdentityContext{AppID: 99}},
+		"an agent known suspended": {id: authidentity.IdentityContext{AppID: 13}, code: authidentity.ErrAgentSuspended},
+	} {
+		_, err := r.Resolve(Request{IssuerID: 1, TenantID: "t1", Identity: &tc.id})
+		switch {
+		case tc.want != nil:
+			assert.ErrorIs(t, err, tc.want, name)
+		case tc.code != "":
+			assert.Equal(t, tc.code, code(err), name)
+		default:
+			assert.NoError(t, err, name)
+		}
+	}
+}
+
+func TestActorAgent(t *testing.T) {
+	r := testRegistry()
+	for _, tc := range []struct {
+		name  string
+		actor *authidentity.Principal
+		app   uint
+		kind  string
+	}{
+		{"token subject", verified("sub-10"), 10, models.AppBindingTokenSubject},
+		{"entra agent", verified("agent-oid-11"), 11, models.AppBindingEntraAgent},
+		{"client", verified("client-10"), 10, models.AppBindingTokenClient},
+		{"suspended agent is returned", verified("client-13"), 13, models.AppBindingTokenClient},
+		{"no agent", verified("stranger"), 0, ""},
+		{"asserted actor", &authidentity.Principal{ID: "sub-10", Verification: authidentity.VerificationAsserted}, 0, ""},
+		{"no actor", nil, 0, ""},
+	} {
+		agent, kind := r.ActorAgent(Request{IssuerID: 1, TenantID: "t1", Identity: &authidentity.IdentityContext{
+			Actor: tc.actor, Client: &authidentity.Client{ID: "client-10"}}})
+		assert.Equal(t, tc.kind, kind, tc.name)
+		if tc.app == 0 {
+			assert.Nil(t, agent, tc.name)
+		} else if assert.NotNil(t, agent, tc.name) {
+			assert.Equal(t, tc.app, agent.AppID, tc.name)
+		}
+	}
+	agent, _ := r.ActorAgent(Request{IssuerID: 1, TenantID: "t1"})
+	assert.Nil(t, agent, "no identity")
+	agent, _ = (*Registry)(nil).ActorAgent(Request{})
+	assert.Nil(t, agent, "no registry")
+}

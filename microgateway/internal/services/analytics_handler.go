@@ -310,6 +310,8 @@ func (h *MicrogatewaAnalyticsHandler) RecordExchange(ctx context.Context, proxyL
 				RequestedModel:      record.RequestedModel,
 				PriceMultiplier:     record.PriceMultiplier,
 				Performance:         performanceOf(proxyLog, record),
+				AgentCall:           agentCallOf(record),
+				ReasoningTokens:     record.ReasoningTokens,
 			}
 			if err := h.pluginManager.ExecuteDataCollectionPlugins("analytics", analyticsData); err != nil {
 				log.Error().Err(err).Msg("Failed to execute analytics plugins for exchange")
@@ -528,12 +530,30 @@ func standaloneAnalyticsData(record *models.LLMChatRecord, requestID string) *in
 		PriceMultiplier:        record.PriceMultiplier,
 		InteractionType:        string(record.InteractionType),
 		Performance:            performanceOf(nil, record),
+		ReasoningTokens:        record.ReasoningTokens,
 		// The request's identity (a guardrail judge's call carries the
 		// judged request's), as RecordExchange forwards it.
 		OnBehalfOf:  record.OnBehalfOf,
 		ActingAgent: record.ActingAgent,
 		Identity:    record.Identity,
 	}
+}
+
+// agentCallOf is the coding-agent part of a chat record; nil when it has none.
+func agentCallOf(record *models.LLMChatRecord) *interfaces.AgentCall {
+	c := interfaces.AgentCall{
+		TurnID:            record.TurnID,
+		ParentSessionID:   record.ParentSessionID,
+		RequestClass:      string(record.RequestClass),
+		Autonomy:          string(record.Autonomy),
+		AgentTypeMismatch: string(record.AgentTypeMismatch),
+		SessionBinding:    string(record.SessionBinding),
+		Client:            record.Client,
+	}
+	if c == (interfaces.AgentCall{}) {
+		return nil
+	}
+	return &c
 }
 
 // applyChatRecord fills the row's parsed usage from the chat record. The chat
@@ -585,10 +605,15 @@ func applyRecordIdentity(event *database.AnalyticsEvent, record *models.LLMChatR
 	}
 }
 
-// recordBudgetUsage records a priced request against its App's budget.
+// recordBudgetUsage records a priced request against its App's budget, and
+// those of its verified user and agent type.
 func (h *MicrogatewaAnalyticsHandler) recordBudgetUsage(record *models.LLMChatRecord) {
 	if h.budgetService == nil || record.Cost <= 0 {
 		return
+	}
+	if s, ok := h.budgetService.(identityBudgetService); ok {
+		userID, agentType := record.BudgetIdentity()
+		s.RecordIdentityUsage(userID, agentType, record.Cost/10000.0)
 	}
 	if err := h.budgetService.RecordUsage(
 		record.AppID,

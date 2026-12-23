@@ -2,8 +2,13 @@ import React, { useCallback, useEffect, useState } from "react";
 import { Link as RouterLink, useParams, useNavigate } from "react-router-dom";
 import { Alert, Box, CircularProgress, Divider, Grid, Link, Typography } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
+import EditIcon from "@mui/icons-material/Edit";
 import apiClient from "../utils/apiClient";
 import ConfirmationDialog from "../components/common/ConfirmationDialog";
+import { ManagedBadge, ManagedLock, useManagedDetail } from "../components/common/ExternallyManaged";
+import FeedbackSnackbar, { useFeedbackSnackbar } from "../components/common/FeedbackSnackbar";
+import EditAgentDialog from "../components/agent-identities/EditAgentDialog";
+import { ManagedByProjectBanner, isMemberApp } from "../components/apps/AppProject";
 import AgentBindings from "../components/agent-identities/AgentBindings";
 import AgentEffectivePermissions from "../components/agent-identities/AgentEffectivePermissions";
 import AgentMCPGovernanceNotice from "../components/agent-identities/AgentMCPGovernanceNotice";
@@ -13,7 +18,7 @@ import { useIsEnterprise } from "../context/EditionContext";
 import { usePermissions } from "../context/PermissionsContext";
 import { P } from "../rbac/permissions";
 import { useWorkspaceAccess } from "../components/workspaces/workspaceFields";
-import { TitleBox, ContentBox, PrimaryButton, SecondaryLinkButton, DangerButton } from "../styles/sharedStyles";
+import { TitleBox, ContentBox, PrimaryButton, SecondaryLinkButton, SecondaryOutlineButton, DangerButton } from "../styles/sharedStyles";
 import {
   LAST_SEEN_DAYS,
   errorDetail,
@@ -88,6 +93,9 @@ const AgentIdentityDetail = () => {
   const [lastSeen, setLastSeen] = useState(undefined);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(null);
+  const [editing, setEditing] = useState(false);
+  const { notify, snackbarProps } = useFeedbackSnackbar();
+  const { managedBy, locked: managedLocked } = useManagedDetail(app);
 
   const canAnalytics = can(P.ANALYTICS_READ);
   const canLogs = can(P.PROXY_LOGS_READ);
@@ -162,8 +170,17 @@ const AgentIdentityDetail = () => {
         <Box sx={{ display: "flex", alignItems: "center", gap: 2 }}>
           <Typography variant="headingXLarge">{at.name}</Typography>
           <AgentStatusChip status={at.agent_status} />
+          <ManagedBadge managedBy={managedBy} />
         </Box>
         <Box sx={{ display: "flex", gap: 1 }}>
+          {/* A project's member agent changes only through its project. */}
+          {canWrite && at.agent_status !== "revoked" && !isMemberApp(at) && (
+            <ManagedLock locked={managedLocked} managedBy={managedBy}>
+              <SecondaryOutlineButton startIcon={<EditIcon />} onClick={() => setEditing(true)}>
+                Edit agent
+              </SecondaryOutlineButton>
+            </ManagedLock>
+          )}
           {canPublish &&
             [...(canHold(at) ? ["hold"] : []), ...actionsFor(at.agent_status)].map((action) => {
               const Button = action === "reactivate" ? PrimaryButton : DangerButton;
@@ -184,6 +201,7 @@ const AgentIdentityDetail = () => {
             {error}
           </Alert>
         )}
+        <ManagedByProjectBanner attributes={at} />
         <Grid container spacing={2} sx={{ mb: 3 }}>
           <Field label="Owner">{owner || `User ${at.user_id}`}</Field>
           {isEnterprise && (
@@ -229,6 +247,19 @@ const AgentIdentityDetail = () => {
           </>
         )}
       </ContentBox>
+      {editing && (
+        <EditAgentDialog
+          app={app}
+          isEnterprise={isEnterprise}
+          onClose={() => setEditing(false)}
+          onSaved={(saved) => {
+            setApp(saved);
+            setEditing(false);
+            notify("Agent updated");
+          }}
+        />
+      )}
+      <FeedbackSnackbar {...snackbarProps} />
       <ConfirmationDialog
         open={Boolean(pending)}
         title={pending ? ACTION_TEXT[pending].title : ""}

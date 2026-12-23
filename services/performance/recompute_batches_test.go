@@ -21,7 +21,7 @@ func seedChatRecords(t *testing.T, db *gorm.DB, llmID uint, at time.Time, n int)
 	for i := 0; i < n; i++ {
 		recs = append(recs, models.LLMChatRecord{Name: "m", LLMID: llmID, TotalTimeMS: 100, TimeStamp: at.Add(time.Duration(i%3600) * time.Second)})
 	}
-	require.NoError(t, db.CreateInBatches(recs, 500).Error)
+	require.NoError(t, db.CreateInBatches(recs, 200).Error)
 }
 
 // requestsByLLM sums the rollups' requests per LLM.

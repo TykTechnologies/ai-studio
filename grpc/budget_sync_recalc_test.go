@@ -59,7 +59,13 @@ func TestBudgetSyncService_RecalculationResumsAndLetsEdgesLower(t *testing.T) {
 	assert.InDelta(t, 20, p.AppBudgets[uint32(overpriced.ID)].Usage, 1e-9, "without the signal the settled figure stands")
 	assert.False(t, p.SpendRecalculated)
 
+	// A cycle that cannot read the spend publishes nothing, and leaves the
+	// signal to the next one.
 	s.recalculated.Store(true)
+	require.NoError(t, db.Migrator().RenameTable(&models.LLMChatRecord{}, "away"))
+	s.aggregateAndPublish()
+	require.NoError(t, db.Migrator().RenameTable("away", &models.LLMChatRecord{}))
+
 	s.aggregateAndPublish()
 	p = next()
 	assert.True(t, p.SpendRecalculated)

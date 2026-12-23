@@ -11,6 +11,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
@@ -77,7 +78,41 @@ func stampIdentity(ctx context.Context, log *models.ProxyLog, rec *models.LLMCha
 		}
 		rec.OnBehalfOf = models.BoundTraceIdentity(rec.OnBehalfOf)
 		rec.ActingAgent = models.BoundTraceIdentity(rec.ActingAgent)
+		if log != nil {
+			stampAgentCall(ctx, rec)
+		}
 	}
+}
+
+// stampAgentCall records on a proxied call's chat record where the call sits
+// in its coding agent's session (agentident.Call), and the policy checksum
+// the identity carries. A guardrail judge's call has no proxy log and is not
+// the agent's own, so it is not stamped.
+func stampAgentCall(ctx context.Context, rec *models.LLMChatRecord) {
+	id := authidentity.From(ctx)
+	if id == nil {
+		return
+	}
+	if p := id.ManagedPolicy; p != nil && p.ID != "" {
+		rec.ManagedPolicyChecksum = models.BoundPolicyChecksum(p.Checksum)
+	}
+	if client, ok := agentident.ClientFrom(ctx); ok && (id.AgentType == nil || id.AgentType.ID == "") {
+		rec.Client = client.String()
+	}
+	call := agentident.CallFrom(ctx)
+	if id.SessionID != "" {
+		rec.SessionBinding = models.WorkUnitAsserted // X-Tyk-Session-Id
+		if call != nil && call.SessionID == id.SessionID {
+			rec.SessionBinding = models.WorkUnitInferred
+		}
+	}
+	if call == nil {
+		return
+	}
+	rec.TurnID = models.BoundTraceIdentity(call.TurnID)
+	rec.ParentSessionID = models.BoundTraceIdentity(call.ParentSessionID)
+	rec.RequestClass = models.RequestClass(call.RequestClass)
+	rec.Autonomy = models.Autonomy(call.Autonomy)
 }
 
 // stampToolCallIdentity records on a tool call record the calling request's
@@ -439,11 +474,32 @@ func recordChatRecordMetrics(ctx context.Context, record *models.LLMChatRecord) 
 	metrics.RecordTokens(ctx, record.Vendor, record.Name, "cache_read", record.CacheReadPromptTokens)
 	metrics.RecordTokens(ctx, record.Vendor, record.Name, "cache_write", record.CacheWritePromptTokens)
 	metrics.RecordCost(ctx, record.Vendor, record.Name, appID, record.Cost)
+	recordAgentTokenMetrics(ctx, record)
 	// Only a call the model answered or refused adds series: a failed call
 	// (possibly naming a model the caller invented) counts nothing, so the
 	// model label comes from the vendor's own response.
 	if record.RequestKind == models.DecisionRequest && record.Choices+record.DecisionRefusals > 0 {
 		metrics.RecordDecisionQuestions(ctx, record.Vendor, record.Name, record.Choices, record.DecisionRefusals)
+	}
+}
+
+// recordAgentTokenMetrics counts the tokens of a call with an agent type. The
+// label is not verified: a client that declares a built-in type is counted
+// under it. The analytics records keep every type's own id and source. A
+// guardrail judge's call has the agent type of the request it judged, but is
+// not the agent's own.
+func recordAgentTokenMetrics(ctx context.Context, record *models.LLMChatRecord) {
+	if record.InteractionType == models.GuardrailJudgeInteraction {
+		return
+	}
+	for _, n := range [...]struct {
+		tokenType string
+		count     int
+	}{
+		{"prompt", record.PromptTokens}, {"completion", record.ResponseTokens},
+		{"cache_read", record.CacheReadPromptTokens}, {"cache_write", record.CacheWritePromptTokens},
+	} {
+		metrics.RecordAgentTokens(ctx, record.AgentTypeID, string(record.RequestClass), record.Vendor, n.tokenType, n.count)
 	}
 }
 
@@ -505,12 +561,12 @@ func RecordProxyLogsBatch(ctx context.Context, logs []*models.ProxyLog) {
 }
 
 // InitDefault initializes the default database analytics handler
-func InitDefault(ctx context.Context, db *gorm.DB) {
+func InitDefault(ctx context.Context, db *gorm.DB, opts ...Option) {
 	handlerMu.Lock()
 	defer handlerMu.Unlock()
 
 	if globalHandler == nil {
-		globalHandler = NewDatabaseHandler(ctx, db)
+		globalHandler = NewDatabaseHandler(ctx, db, opts...)
 	}
 }
 
@@ -520,9 +576,9 @@ func Init(ctx context.Context, db *gorm.DB) {
 }
 
 // StartRecording is deprecated, use InitDefault instead
-func StartRecording(ctx context.Context, db *gorm.DB) {
+func StartRecording(ctx context.Context, db *gorm.DB, opts ...Option) {
 	// Just delegate to the new interface-based system
-	InitDefault(ctx, db)
+	InitDefault(ctx, db, opts...)
 
 	// Set the legacy flag for any code that checks it
 	recMutex.Lock()
