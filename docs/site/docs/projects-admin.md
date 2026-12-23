@@ -88,7 +88,7 @@ The **Members** tab lists each member's status, allocation, spend this period, w
 
 ![The Members tab of a project](./img/projects/members.png)
 
-- **Suspend** switches the member's key off for this project; **Reactivate** switches it back on.
+- **Suspend** switches the member's key off for this project; **Reactivate** switches it back on. A suspended or removed member who is a Project Lead or Coordinator also loses that role's access to the project. Reinstating the membership brings it back.
 - **Remove** ends the membership. The member App is deactivated and kept, with its history, for reports. Members can also leave themselves from the portal.
 - **Allocation** (administrators and Leads) sets the member's own allocation, or puts them back on the project default.
 

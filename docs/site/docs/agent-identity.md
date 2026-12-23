@@ -79,6 +79,8 @@ You cannot edit a revoked agent on its page.
 
 A project's member agent keeps the agent type and minimum assurance it was added with. To change them, remove the agent from the project and add a new one. Removing it revokes it for good. Its allocation and status are changed in the project.
 
+An agent's name, type and minimum assurance reach connected Microgateways as soon as they change, without a configuration push. A Microgateway that knows an App is an agent but doesn't have its details yet answers 503 `credential_check_unavailable` with `Retry-After`.
+
 ### Before you set an agent's minimum assurance
 
 The rules are those of [identity requirements](#identity-requirements-enterprise):
