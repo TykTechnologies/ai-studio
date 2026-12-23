@@ -1,6 +1,7 @@
 package grpc
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -79,6 +80,9 @@ func TestSPIFFEBindingsOnTheTokenBindingStream(t *testing.T) {
 	col := func(model any, column string, value any) func() {
 		return func() { require.NoError(t, db.Model(model).UpdateColumn(column, value).Error) }
 	}
+	// An agent that is there and not served is on the suspended list as well,
+	// so its SPIFFE ID is refused as agent_suspended, like its token client.
+	suspended := []string{"the App switched off", "suspended", "revoked", "the credential switched off", "the owner disabled"}
 	for name, change := range map[string][2]func(){
 		"the App switched off": {col(app, "is_active", false), col(app, "is_active", true)},
 		"suspended":            {col(app, "agent_status", models.AgentStatusSuspended), col(app, "agent_status", models.AgentStatusActive)},
@@ -97,6 +101,12 @@ func TestSPIFFEBindingsOnTheTokenBindingStream(t *testing.T) {
 		assert.False(t, off.Full, name)
 		require.NotNil(t, off.SpiffeBindings, "%s: sent, and empty", name)
 		assert.Empty(t, list(off), name)
+		require.True(t, off.AgentStatusSet, name)
+		if slices.Contains(suspended, name) {
+			assert.Equal(t, []uint32{uint32(app.ID)}, off.SuspendedAgentApps, name)
+		} else {
+			assert.Empty(t, off.SuspendedAgentApps, name)
+		}
 		change[1]()
 		server.tokenBindingsChanged()
 		assert.Equal(t, live, list(next()), "%s, undone", name)

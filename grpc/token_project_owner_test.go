@@ -33,7 +33,10 @@ func TestLiveTokenBindings_ProjectOwnedAgentIgnoresItsCreator(t *testing.T) {
 	live := func() bool {
 		table, err := liveTokenBindings(db, models.DefaultNamespace)
 		require.NoError(t, err)
-		return len(table) == 1
+		for _, b := range table {
+			return !b.Off
+		}
+		return false
 	}
 
 	require.True(t, live())
