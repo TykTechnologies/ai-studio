@@ -87,19 +87,44 @@ func streamCases() []streamCase {
 	}
 }
 
+// cleanFirst sends a stream's clean event, and the rest only once the gateway
+// has sent that on: a guardrail holds back all that one read brings together.
+// h and route are those of the request being served.
+func cleanFirst(t *testing.T, h **failoverHarness, route *string, contentType, clean, rest string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		dribble(contentType, clean)(w, r)
+		awaitStep(t, "sending the clean event", func() bool { return (*h).timingFor(*route).callerFirstToken.Load() != 0 })
+		dribble(contentType, rest)(w, r)
+	}
+}
+
+// cleanEvent is the length of tc's first event, the clean one.
+func (tc streamCase) cleanEvent() int {
+	at := strings.Index(tc.body, "safe ")
+	at += strings.IndexByte(tc.body[at:], '\n') + 1
+	if tc.contentType == "text/event-stream" {
+		at++ // the blank line
+	}
+	return at
+}
+
 // A response guardrail sees the text of every streamed format, however the
 // events are cut, and a block ends the stream with the vendor's error
-// event; the event that tripped it never reaches the client.
+// event; the event that tripped it never reaches the client. The clean one
+// before it does: the vendor goes on only once the gateway has sent it.
 func TestStreamingGuardrail_BlocksEveryFormat(t *testing.T) {
 	t.Parallel()
 	for _, tc := range streamCases() {
 		t.Run(tc.name, func(t *testing.T) {
-			h := newFailoverHarness(t, dribble(tc.contentType, tc.body), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+			var h *failoverHarness
+			var route string
+			clean := tc.cleanEvent()
+			h = newFailoverHarness(t, cleanFirst(t, &h, &route, tc.contentType, tc.body[:clean], tc.body[clean:]), serveOpenAIText("never"), func(primary, _ *models.LLM) {
 				primary.Vendor = tc.vendor
 				primary.Failover = models.LLMFailover{}
 				primary.Filters = []*models.Filter{forbiddenResponseGuardrail()}
 			})
-			for _, route := range []string{"/llm/stream/primary", "/llm/call/primary", "/llm/rest/primary"} {
+			for _, route = range []string{"/llm/stream/primary", "/llm/call/primary", "/llm/rest/primary"} {
 				resp, body := h.post(route+tc.path, tc.reqBody)
 				require.Equal(t, http.StatusOK, resp.StatusCode, "%s: %s", route, body)
 				got := string(body)
@@ -107,6 +132,32 @@ func TestStreamingGuardrail_BlocksEveryFormat(t *testing.T) {
 				assert.Contains(t, got, "safe ", route)
 				assert.Contains(t, got, tc.errMarker, "%s: %s", route, got)
 			}
+		})
+	}
+}
+
+// The guardrail checks what one read brings together, so when the clean event
+// arrives with the flagged one, the client gets the block's ending alone. A
+// Responses API stream is read event by event (newSSEEventRewriter), however
+// it arrives, so its clean event has always gone out.
+func TestStreamingGuardrail_OneReadIsHeldBackWhole(t *testing.T) {
+	t.Parallel()
+	for _, tc := range streamCases() {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newFailoverHarness(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", tc.contentType)
+				_, _ = w.Write([]byte(tc.body))
+			}, serveOpenAIText("never"), func(primary, _ *models.LLM) {
+				primary.Vendor = tc.vendor
+				primary.Failover = models.LLMFailover{}
+				primary.Filters = []*models.Filter{forbiddenResponseGuardrail()}
+			})
+			resp, body := h.post("/llm/stream/primary"+tc.path, tc.reqBody)
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+			assert.Equal(t, tc.name == "responses", strings.Contains(string(body), "safe "), string(body))
+			assert.NotContains(t, string(body), "FORB")
+			assert.Contains(t, string(body), tc.errMarker)
 		})
 	}
 }

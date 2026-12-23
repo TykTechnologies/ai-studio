@@ -200,19 +200,21 @@ func (p *Proxy) resolveRoute(r *http.Request, ref RouterRef, model string, body 
 		return nil, http.StatusUnauthorized, err
 	}
 	req := RouteRequest{Router: ref, App: app, Model: model, Body: body, Header: r.Header}
-	// An agent acting for a user (the delegation policy, TAS-84 znqr.25)
-	// is held to the same rule as the App, with the user's entitlements:
-	// the user must hold the router too, or, for a Model Router, the
-	// router may pick only from the LLMs the user holds directly (the
-	// inner hop checks the pick again).
-	if e, ok := delegatedEntitlementsFrom(r.Context()); ok {
-		user := entitledHolder{e}
-		if !user.holdsRouter(ref) {
-			if ref.Kind != RouterKindModel {
-				return nil, http.StatusForbidden, ErrRouteNoCandidates
-			}
-			req.Allow = func(llmID uint) bool { return user.holdsLLM(llmID) }
+	// Whoever else the request is held to follows the same rule as the App:
+	// the acting agent, when it is another App (TAS-84 znqr.307), and the
+	// user it is made for (the delegation policy, znqr.25). Each must hold
+	// the router too, or, for a Model Router, the router may pick only from
+	// the LLMs that holder holds directly (the inner hop checks the pick
+	// again).
+	for _, h := range extraHolders(r.Context()) {
+		if h.holdsRouter(ref) {
+			continue
 		}
+		if ref.Kind != RouterKindModel {
+			return nil, http.StatusForbidden, ErrRouteNoCandidates
+		}
+		allow := req.Allow
+		req.Allow = func(llmID uint) bool { return h.holdsLLM(llmID) && (allow == nil || allow(llmID)) }
 	}
 	if !appHoldsRouter(app, ref) {
 		if ref.Kind != RouterKindModel {
@@ -226,9 +228,9 @@ func (p *Proxy) resolveRoute(r *http.Request, ref RouterRef, model string, body 
 			log.Warn().Ctx(r.Context()).Uint("app_id", app.ID).Str("router", ref.Slug).
 				Msg("App called a Model Router it has not been granted; routing to its own LLMs only (deprecated; grant the router to the app)")
 		}
-		userAllow := req.Allow
+		othersAllow := req.Allow
 		req.Allow = func(llmID uint) bool {
-			return appHoldsLLM(app, llmID) && (userAllow == nil || userAllow(llmID))
+			return appHoldsLLM(app, llmID) && (othersAllow == nil || othersAllow(llmID))
 		}
 	}
 	d, err := res.Resolve(r.Context(), req)

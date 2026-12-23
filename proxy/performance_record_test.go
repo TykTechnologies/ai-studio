@@ -51,23 +51,28 @@ func phaseSum(t *testing.T, rec models.LLMChatRecord) time.Duration {
 	return sum
 }
 
-// phasesSlack is the gateway work outside the timed phases (routing,
-// relaying, the loopback hop) a test tolerates: a fixed amount, which that
-// work can reach on a loaded machine (-race, parallel packages). Every test
-// that checks the phases holds a phase (the provider, a filter) of at least
-// 100 ms, so a record that leaves one out still fails.
-const phasesSlack = 50 * time.Millisecond
-
-// assertPhasesAddUp: the phases sum to the end-to-end latency, never more,
-// and at most phasesSlack less. The total must be well above the slack, or
-// the check would prove nothing.
-func assertPhasesAddUp(t *testing.T, rec models.LLMChatRecord) {
+// assertPhasesAddUp: the phases sum to the end-to-end latency, never more, so
+// none is counted twice, and to at least known: what the test made them take
+// (the vendor's time, slow filters). The rest of the latency is the gateway
+// work outside the timed phases (routing, relaying, the loopback hop), as long
+// as the machine's load makes it.
+func assertPhasesAddUp(t *testing.T, rec models.LLMChatRecord, known time.Duration) {
 	t.Helper()
 	total := time.Duration(rec.TotalTimeMS) * time.Millisecond
-	require.Greater(t, total, 2*phasesSlack, "too short a request to check its phases against")
+	require.GreaterOrEqual(t, known, 100*time.Millisecond, "too short a request to check its phases")
 	sum := phaseSum(t, rec)
 	assert.LessOrEqual(t, sum, total+2*time.Millisecond, "phases %v exceed the total %v", sum, total)
-	assert.GreaterOrEqual(t, sum, total-phasesSlack, "phases %v, total %v", sum, total)
+	assert.GreaterOrEqual(t, sum, known-4*time.Millisecond, "phases %v, each cut to whole ms; total %v", sum, total)
+}
+
+// heldWithin checks a response filter time the record took off a provider time
+// (one of the landmarks' Held times): it has no part of the evaluations that
+// came later. Without a slow evaluation it is short, but as long as the load
+// makes it, and the vendor's own time may lie in it.
+func (h *failoverHarness) heldWithin(rec models.LLMChatRecord, held, later time.Duration) time.Duration {
+	h.t.Helper()
+	assert.LessOrEqual(h.t, held.Truncate(time.Millisecond)+later, msOf(h.t, rec.OverheadResponseMS, "response filters"), "evaluations taken off a provider time")
+	return held
 }
 
 // slowGuardrail is a guardrail that holds each evaluation for delay and
@@ -100,26 +105,29 @@ var (
 // A stream through a mock vendor (message_start at once, text at 800 ms)
 // records every streaming column, and its phases add up.
 func TestPerformanceRecord_Stream(t *testing.T) {
-	h := newFailoverHarness(t, slowAnthropic(800*time.Millisecond), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+	clock := &callClock{}
+	h := newFailoverHarness(t, clock.vendor(slowAnthropic(800*time.Millisecond)), serveOpenAIText("never"), func(primary, _ *models.LLM) {
 		primary.Vendor = models.ANTHROPIC
 		primary.Failover = models.LLMFailover{}
 	})
-	resp, body := h.post("/llm/stream/primary/v1/messages", anthropicStreamReq)
+	resp, body := clock.call(func() (*http.Response, []byte) {
+		return h.post("/llm/stream/primary/v1/messages", anthropicStreamReq)
+	})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	rec, logs := h.recordedExchange()
 
 	require.NotNil(t, rec.Streaming)
 	assert.True(t, *rec.Streaming)
-	assertNear(t, 800*time.Millisecond, msOf(t, rec.TTFTMS, "ttft"), 60*time.Millisecond, "ttft")
-	assertNear(t, 800*time.Millisecond, msOf(t, rec.FirstAnswerMS, "first answer"), 60*time.Millisecond, "first answer")
-	assertNear(t, 800*time.Millisecond, msOf(t, rec.ProviderTTFTMS, "provider ttft"), 60*time.Millisecond, "provider ttft")
-	assert.GreaterOrEqual(t, msOf(t, rec.ProviderMS, "provider"), 800*time.Millisecond)
-	assert.Less(t, msOf(t, rec.GenerationMS, "generation"), 50*time.Millisecond, "one text event")
-	assert.Less(t, msOf(t, rec.OverheadResponseMS, "response hold"), 5*time.Millisecond, "no response filters")
+	assertBetween(t, clock.vendorTook(t, 2), msOf(t, rec.TTFTMS, "ttft"), clock.whole(), "ttft")
+	assertBetween(t, clock.vendorTook(t, 2), msOf(t, rec.FirstAnswerMS, "first answer"), clock.whole(), "first answer")
+	assertBetween(t, clock.vendorTook(t, 2), msOf(t, rec.ProviderTTFTMS, "provider ttft"), clock.whole(), "provider ttft")
+	assertBetween(t, clock.vendorTook(t, -1), msOf(t, rec.ProviderMS, "provider"), clock.whole(), "provider")
+	assert.Zero(t, msOf(t, rec.GenerationMS, "generation"), "one text event")
+	assert.Zero(t, msOf(t, rec.OverheadResponseMS, "response hold"), "no response filters")
 	assert.Equal(t, int64(0), *rec.OverheadFiltersMS, "no request filters")
 	assert.Nil(t, rec.OverheadTranslateMS, "nothing translated")
 	msOf(t, rec.OverheadAuthMS, "auth")
-	assertPhasesAddUp(t, rec)
+	assertPhasesAddUp(t, rec, clock.vendorTook(t, -1))
 
 	require.Len(t, logs, 1)
 	require.NotNil(t, logs[0].RequestedModel)
@@ -133,27 +141,31 @@ func TestPerformanceRecord_Stream(t *testing.T) {
 // guardrail that holds each evaluation 500 ms counts in the response hold,
 // which is how much later the caller got the first token.
 func TestPerformanceRecord_FilterPhases(t *testing.T) {
-	h := newFailoverHarness(t, slowAnthropic(100*time.Millisecond), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+	clock := &callClock{}
+	h := newFailoverHarness(t, clock.vendor(slowAnthropic(100*time.Millisecond)), serveOpenAIText("never"), func(primary, _ *models.LLM) {
 		primary.Vendor = models.ANTHROPIC
 		primary.Failover = models.LLMFailover{}
 		primary.Filters = []*models.Filter{slowGuardrail(300*time.Millisecond, false), slowGuardrail(500*time.Millisecond, true)}
 	})
-	resp, body := h.post("/llm/stream/primary/v1/messages", anthropicStreamReq)
+	resp, body := clock.call(func() (*http.Response, []byte) {
+		return h.post("/llm/stream/primary/v1/messages", anthropicStreamReq)
+	})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	rec, _ := h.recordedExchange()
 
-	assertNear(t, 300*time.Millisecond, msOf(t, rec.OverheadFiltersMS, "filters"), 60*time.Millisecond, "request filters")
+	const requestFilter, evaluation = 300 * time.Millisecond, 500 * time.Millisecond
+	assertBetween(t, requestFilter, msOf(t, rec.OverheadFiltersMS, "filters"), clock.beforeVendor(), "request filters")
 	ttft, provider := msOf(t, rec.TTFTMS, "ttft"), msOf(t, rec.ProviderTTFTMS, "provider ttft")
 	// The caller's TTFT holds the request filters and the first-token hold
 	// (at least one 500 ms evaluation); the provider's neither.
-	hold := ttft - provider - 300*time.Millisecond
-	assert.GreaterOrEqual(t, hold, 450*time.Millisecond, "first-token hold")
-	assert.Less(t, hold, 1200*time.Millisecond, "first-token hold")
-	assert.GreaterOrEqual(t, msOf(t, rec.OverheadResponseMS, "response filters"), hold, "the hold and the end-of-stream pass")
-	assertNear(t, 100*time.Millisecond, provider, 60*time.Millisecond, "provider ttft")
+	total := time.Duration(rec.TotalTimeMS) * time.Millisecond
+	assert.GreaterOrEqual(t, ttft, requestFilter+provider+evaluation, "first-token hold")
+	assert.LessOrEqual(t, ttft+evaluation, total, "the end-of-stream pass comes after the first token")
+	assert.GreaterOrEqual(t, msOf(t, rec.OverheadResponseMS, "response filters"), 2*evaluation, "the hold and the end-of-stream pass")
+	assertBetween(t, clock.vendorTook(t, 2)-h.heldWithin(rec, h.timingFor("/llm/stream/").landmarks().HeldBeforeFirstToken, 2*evaluation), provider, total-requestFilter-2*evaluation, "provider ttft")
 	// The response guardrail's end-of-stream evaluation counts in the
 	// response filter time too, so the phases still add up.
-	assertPhasesAddUp(t, rec)
+	assertPhasesAddUp(t, rec, clock.vendorTook(t, 2)+requestFilter+2*evaluation)
 }
 
 // A response guardrail that only evaluates the whole stream at its end
@@ -163,28 +175,35 @@ func TestPerformanceRecord_FilterPhases(t *testing.T) {
 func TestPerformanceRecord_FinalResponseCheck(t *testing.T) {
 	final := slowGuardrail(500*time.Millisecond, true)
 	final.Config["stream"] = map[string]any{"evaluate_every_chars": 1 << 20}
-	h := newFailoverHarness(t, slowAnthropic(100*time.Millisecond), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+	clock := &callClock{}
+	h := newFailoverHarness(t, clock.vendor(slowAnthropic(100*time.Millisecond)), serveOpenAIText("never"), func(primary, _ *models.LLM) {
 		primary.Vendor = models.ANTHROPIC
 		primary.Failover = models.LLMFailover{}
 		primary.Filters = []*models.Filter{final}
 	})
-	resp, body := h.post("/llm/stream/primary/v1/messages", anthropicStreamReq)
+	resp, body := clock.call(func() (*http.Response, []byte) {
+		return h.post("/llm/stream/primary/v1/messages", anthropicStreamReq)
+	})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	rec, _ := h.recordedExchange()
 
-	assert.Less(t, msOf(t, rec.TTFTMS, "ttft")-msOf(t, rec.ProviderTTFTMS, "provider ttft"), 50*time.Millisecond, "no hold at the first token")
-	assertNear(t, 500*time.Millisecond, msOf(t, rec.OverheadResponseMS, "response filters"), 80*time.Millisecond, "the final check")
-	assert.Less(t, msOf(t, rec.ProviderMS, "provider"), 300*time.Millisecond, "the check is not the provider's")
-	assertPhasesAddUp(t, rec)
+	const check = 500 * time.Millisecond
+	total := time.Duration(rec.TotalTimeMS) * time.Millisecond
+	assert.LessOrEqual(t, msOf(t, rec.TTFTMS, "ttft")+check, total, "no hold at the first token")
+	assertBetween(t, check, msOf(t, rec.OverheadResponseMS, "response filters"), clock.since(t, 0), "the final check")
+	held := h.heldWithin(rec, h.timingFor("/llm/stream/").landmarks().HeldInProvider, check)
+	assertBetween(t, clock.vendorTook(t, -1)-held, msOf(t, rec.ProviderMS, "provider"), total-check, "the check is not the provider's")
+	assertPhasesAddUp(t, rec, clock.vendorTook(t, -1)+check)
 }
 
 // assertProviderSplit: the provider time is its TTFT plus its generation
-// time, plus the few events after the last token (within tail).
-func assertProviderSplit(t *testing.T, rec models.LLMChatRecord, tail time.Duration) {
+// time, plus the few events after the last token (within tail). late is how
+// long after the upstream's end the last token's read was noted, if at all.
+func assertProviderSplit(t *testing.T, rec models.LLMChatRecord, tail, late time.Duration) {
 	t.Helper()
 	provider := msOf(t, rec.ProviderMS, "provider")
 	split := msOf(t, rec.ProviderTTFTMS, "provider ttft") + msOf(t, rec.GenerationMS, "generation")
-	assert.LessOrEqual(t, split, provider+2*time.Millisecond, "provider ttft + generation %v exceed the provider time %v", split, provider)
+	assert.LessOrEqual(t, split, provider+late+2*time.Millisecond, "provider ttft + generation %v exceed the provider time %v", split, provider)
 	assert.GreaterOrEqual(t, split, provider-tail-2*time.Millisecond, "provider ttft + generation %v, provider %v", split, provider)
 }
 
@@ -237,7 +256,7 @@ func TestPerformanceRecord_HoldsNotProviderLandmarks(t *testing.T) {
 		assertNear(t, 200*time.Millisecond, msOf(t, rec.ProviderTTFTMS, "provider ttft"), 2*time.Millisecond, "provider ttft")
 		assert.LessOrEqual(t, msOf(t, rec.GenerationMS, "generation"), 2*time.Millisecond, "the rest came at once; was 501 ms")
 		assertNear(t, 202*time.Millisecond, msOf(t, rec.ProviderMS, "provider"), 2*time.Millisecond, "provider")
-		assertProviderSplit(t, rec, time.Millisecond)
+		assertProviderSplit(t, rec, time.Millisecond, 0)
 	})
 	t.Run("holds on chunk 0, the role chunk and the first text", func(t *testing.T) {
 		// chunk_index stays 0 until bytes are released, so the filter
@@ -256,7 +275,7 @@ func TestPerformanceRecord_HoldsNotProviderLandmarks(t *testing.T) {
 		assert.LessOrEqual(t, providerTTFT, 2*time.Millisecond, "the hold before the text's read is left out")
 		assert.LessOrEqual(t, msOf(t, rec.GenerationMS, "generation"), 2*time.Millisecond, "was 501 ms")
 		assert.LessOrEqual(t, msOf(t, rec.ProviderMS, "provider"), 4*time.Millisecond, "provider")
-		assertProviderSplit(t, rec, time.Millisecond)
+		assertProviderSplit(t, rec, time.Millisecond, 0)
 	})
 }
 
@@ -304,7 +323,8 @@ func TestPerformanceRecord_HoldNotGeneration(t *testing.T) {
 		"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
 		"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":20}}\n\n",
 		"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
-	h := newFailoverHarness(t, pacedSSE("text/event-stream", events...), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+	clock := &callClock{}
+	h := newFailoverHarness(t, clock.vendor(pacedSSE("text/event-stream", events...)), serveOpenAIText("never"), func(primary, _ *models.LLM) {
 		primary.Vendor = models.ANTHROPIC
 		primary.Failover = models.LLMFailover{}
 		primary.Filters = []*models.Filter{{Name: "hold-once", Kind: models.FilterKindGuardrail, ResponseFilter: true, Config: models.JSONMap{
@@ -313,26 +333,34 @@ func TestPerformanceRecord_HoldNotGeneration(t *testing.T) {
 		}}}
 	})
 	holdOnceArmed.Store(true)
-	resp, body := h.post("/llm/stream/primary/v1/messages", anthropicStreamReq)
+	resp, body := clock.call(func() (*http.Response, []byte) {
+		return h.post("/llm/stream/primary/v1/messages", anthropicStreamReq)
+	})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	rec, _ := h.recordedExchange()
 
-	assertNear(t, 200*time.Millisecond, msOf(t, rec.ProviderTTFTMS, "provider ttft"), 60*time.Millisecond, "provider ttft")
-	assert.Less(t, msOf(t, rec.GenerationMS, "generation"), 100*time.Millisecond, "the hold is not generation time")
-	assert.GreaterOrEqual(t, msOf(t, rec.OverheadResponseMS, "response filters"), holdOnceDelay-50*time.Millisecond, "the hold")
-	assert.GreaterOrEqual(t, msOf(t, rec.TTFTMS, "ttft")-msOf(t, rec.ProviderTTFTMS, "provider ttft"), holdOnceDelay-50*time.Millisecond, "the caller waited for the hold")
-	assertProviderSplit(t, rec, 50*time.Millisecond)
-	assertPhasesAddUp(t, rec)
+	total := time.Duration(rec.TotalTimeMS) * time.Millisecond
+	lm := h.timingFor("/llm/stream/").landmarks()
+	assertBetween(t, clock.vendorTook(t, 2)-h.heldWithin(rec, lm.HeldBeforeFirstToken, holdOnceDelay), msOf(t, rec.ProviderTTFTMS, "provider ttft"), total-holdOnceDelay, "provider ttft")
+	assert.GreaterOrEqual(t, msOf(t, rec.OverheadResponseMS, "response filters"), holdOnceDelay, "the hold")
+	assert.GreaterOrEqual(t, msOf(t, rec.TTFTMS, "ttft")-msOf(t, rec.ProviderTTFTMS, "provider ttft"), holdOnceDelay, "the caller waited for the hold")
+	// The hold is not generation time: with it in, the split exceeds the
+	// provider's time, or that and the hold the total.
+	assertProviderSplit(t, rec, clock.since(t, 21), max(0, lm.LastTokenAt.Sub(lm.UpstreamDoneAt))) // 21: the last text
+	assertPhasesAddUp(t, rec, clock.vendorTook(t, 2)+holdOnceDelay)
 }
 
 // A non-streaming request: streaming false, no streaming-only values, the
 // end-to-end latency, the provider time and the overheads set.
 func TestPerformanceRecord_NonStreaming(t *testing.T) {
-	h := newFailoverHarness(t, serveOpenAIText("hello"), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+	clock := &callClock{}
+	h := newFailoverHarness(t, clock.vendor(serveOpenAIText("hello")), serveOpenAIText("never"), func(primary, _ *models.LLM) {
 		primary.Failover = models.LLMFailover{}
 		primary.Filters = []*models.Filter{slowGuardrail(300*time.Millisecond, false)}
 	})
-	resp, body := h.post("/llm/rest/primary/v1/chat/completions", `{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`)
+	resp, body := clock.call(func() (*http.Response, []byte) {
+		return h.post("/llm/rest/primary/v1/chat/completions", `{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`)
+	})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	rec, logs := h.recordedExchange()
 
@@ -344,41 +372,49 @@ func TestPerformanceRecord_NonStreaming(t *testing.T) {
 	assert.Nil(t, rec.GenerationMS)
 	assert.Positive(t, rec.TotalTimeMS)
 	msOf(t, rec.ProviderMS, "provider")
-	assertNear(t, 300*time.Millisecond, msOf(t, rec.OverheadFiltersMS, "filters"), 60*time.Millisecond, "request filters")
+	assertBetween(t, 300*time.Millisecond, msOf(t, rec.OverheadFiltersMS, "filters"), clock.beforeVendor(), "request filters")
 	assert.Equal(t, int64(0), *rec.OverheadResponseMS, "no response filters")
-	assertPhasesAddUp(t, rec)
+	assertPhasesAddUp(t, rec, 300*time.Millisecond)
 
 	require.Len(t, logs, 1)
 	assert.Equal(t, "gpt-4o", *logs[0].RequestedModel)
 	assert.False(t, *logs[0].GatewayRefused)
 }
 
-// Thinking at 300 ms and the answer at 2 s: the first token is the thinking,
-// the first answer token the text.
+// Thinking after 300 ms and the answer 1.7 s after the caller has it: the first
+// token is the thinking, the first answer token the text.
 func TestPerformanceRecord_Reasoning(t *testing.T) {
-	serve := pacedSSE("text/event-stream",
+	const thinking = 1700 * time.Millisecond
+	var h *failoverHarness
+	clock := &callClock{}
+	serve := clock.vendor(pacedSSE("text/event-stream",
 		"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m1\",\"content\":[],\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n\n",
 		"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n",
 		300*time.Millisecond,
 		"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Hmm\"}}\n\n",
 		"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
 		"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
-		1700*time.Millisecond,
+		func() {
+			awaitStep(t, "the caller's first token", func() bool { return h.timingFor("/llm/stream/").callerFirstToken.Load() != 0 })
+		},
+		thinking,
 		"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hello\"}}\n\n",
 		"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
 		"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":5}}\n\n",
-		"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
-	h := newFailoverHarness(t, serve, serveOpenAIText("never"), func(primary, _ *models.LLM) {
+		"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"))
+	h = newFailoverHarness(t, serve, serveOpenAIText("never"), func(primary, _ *models.LLM) {
 		primary.Vendor = models.ANTHROPIC
 		primary.Failover = models.LLMFailover{}
 	})
-	resp, body := h.post("/llm/stream/primary/v1/messages", anthropicStreamReq)
+	resp, body := clock.call(func() (*http.Response, []byte) {
+		return h.post("/llm/stream/primary/v1/messages", anthropicStreamReq)
+	})
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 	rec, _ := h.recordedExchange()
 
-	assertNear(t, 300*time.Millisecond, msOf(t, rec.TTFTMS, "ttft"), 60*time.Millisecond, "ttft")
-	assertNear(t, 2000*time.Millisecond, msOf(t, rec.FirstAnswerMS, "first answer"), 80*time.Millisecond, "first answer")
-	assertNear(t, 1700*time.Millisecond, msOf(t, rec.GenerationMS, "generation"), 80*time.Millisecond, "generation: first token to last")
+	assertBetween(t, clock.vendorTook(t, 2), msOf(t, rec.TTFTMS, "ttft"), clock.whole()-thinking, "ttft")
+	assertBetween(t, msOf(t, rec.TTFTMS, "ttft")+thinking, msOf(t, rec.FirstAnswerMS, "first answer"), clock.whole(), "first answer")
+	assertBetween(t, thinking, msOf(t, rec.GenerationMS, "generation"), clock.since(t, 2), "generation: first token to last")
 }
 
 // On the translating bridges the chat record is the inner hop's, but its
@@ -386,31 +422,34 @@ func TestPerformanceRecord_Reasoning(t *testing.T) {
 // the outer hop's.
 func TestPerformanceRecord_TranslatedPaths(t *testing.T) {
 	const delay = 300 * time.Millisecond
-	check := func(t *testing.T, rec models.LLMChatRecord) {
+	check := func(t *testing.T, rec models.LLMChatRecord, clock *callClock) {
 		t.Helper()
 		require.NotNil(t, rec.Streaming)
 		assert.True(t, *rec.Streaming)
-		assertNear(t, delay, msOf(t, rec.TTFTMS, "ttft"), 100*time.Millisecond, "ttft")
-		assertNear(t, delay, msOf(t, rec.ProviderTTFTMS, "provider ttft"), 100*time.Millisecond, "provider ttft")
+		assertBetween(t, clock.vendorTook(t, 1), msOf(t, rec.TTFTMS, "ttft"), clock.whole(), "ttft")
+		assertBetween(t, clock.vendorTook(t, 1), msOf(t, rec.ProviderTTFTMS, "provider ttft"), clock.whole(), "provider ttft")
 		msOf(t, rec.OverheadTranslateMS, "translate")
 		assert.GreaterOrEqual(t, time.Duration(rec.TotalTimeMS)*time.Millisecond, msOf(t, rec.TTFTMS, "ttft"), "the caller's end-to-end")
-		assertPhasesAddUp(t, rec)
+		assertPhasesAddUp(t, rec, clock.vendorTook(t, -1))
 	}
 
 	t.Run("/ai/ openai", func(t *testing.T) {
-		serve := pacedSSE("text/event-stream",
+		clock := &callClock{}
+		serve := clock.vendor(pacedSSE("text/event-stream",
 			"data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"\"}}]}\n\n",
 			delay,
 			"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hello\"}}]}\n\n",
 			"data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1,\"total_tokens\":4}}\n\n",
-			"data: [DONE]\n\n")
+			"data: [DONE]\n\n"))
 		h := newFailoverHarness(t, serve, serveOpenAIText("never"), func(primary, _ *models.LLM) {
 			primary.Failover = models.LLMFailover{}
 		})
-		resp, body := h.post("/ai/primary/v1/chat/completions", openAIStreamReq)
+		resp, body := clock.call(func() (*http.Response, []byte) {
+			return h.post("/ai/primary/v1/chat/completions", openAIStreamReq)
+		})
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 		rec, _ := h.recordedExchange()
-		check(t, rec)
+		check(t, rec, clock)
 	})
 
 	bedrockReply := func(t *testing.T) http.HandlerFunc {
@@ -423,30 +462,39 @@ func TestPerformanceRecord_TranslatedPaths(t *testing.T) {
 			bedrockFrame(t, "metadata", map[string]any{"usage": map[string]any{"inputTokens": 3, "outputTokens": 1}}))
 	}
 	t.Run("/ai/ bedrock bridge", func(t *testing.T) {
-		h := bedrockHarness(t, &bedrockRecorder{handler: bedrockReply(t)})
-		resp, body := h.post("/ai/primary/v1/chat/completions", `{"model":"anthropic.claude-3","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+		clock := &callClock{}
+		h := bedrockHarness(t, &bedrockRecorder{handler: clock.vendor(bedrockReply(t))})
+		resp, body := clock.call(func() (*http.Response, []byte) {
+			return h.post("/ai/primary/v1/chat/completions", `{"model":"anthropic.claude-3","stream":true,"messages":[{"role":"user","content":"hi"}]}`)
+		})
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 		rec, _ := h.recordedExchange()
-		check(t, rec)
+		check(t, rec, clock)
 	})
 	t.Run("/anthropic/ bedrock bridge", func(t *testing.T) {
-		h := bedrockHarness(t, &bedrockRecorder{handler: bedrockReply(t)})
-		resp, body := h.post("/anthropic/primary/v1/messages", anthropicStreamReq)
+		clock := &callClock{}
+		h := bedrockHarness(t, &bedrockRecorder{handler: clock.vendor(bedrockReply(t))})
+		resp, body := clock.call(func() (*http.Response, []byte) {
+			return h.post("/anthropic/primary/v1/messages", anthropicStreamReq)
+		})
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 		rec, _ := h.recordedExchange()
-		check(t, rec)
+		check(t, rec, clock)
 	})
 	t.Run("native bedrock stream", func(t *testing.T) {
-		h := bedrockHarness(t, &bedrockRecorder{handler: bedrockReply(t)})
-		resp, body := h.postBedrock("/llm/stream/primary/model/anthropic.claude-3/converse-stream", `{"messages":[{"role":"user","content":[{"text":"hi"}]}]}`)
+		clock := &callClock{}
+		h := bedrockHarness(t, &bedrockRecorder{handler: clock.vendor(bedrockReply(t))})
+		resp, body := clock.call(func() (*http.Response, []byte) {
+			return h.postBedrock("/llm/stream/primary/model/anthropic.claude-3/converse-stream", `{"messages":[{"role":"user","content":[{"text":"hi"}]}]}`)
+		})
 		require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 		rec, logs := h.recordedExchange()
 		require.NotNil(t, rec.Streaming)
 		assert.True(t, *rec.Streaming)
-		assertNear(t, delay, msOf(t, rec.TTFTMS, "ttft"), 100*time.Millisecond, "ttft")
-		assertNear(t, delay, msOf(t, rec.ProviderTTFTMS, "provider ttft"), 100*time.Millisecond, "provider ttft")
+		assertBetween(t, clock.vendorTook(t, 1), msOf(t, rec.TTFTMS, "ttft"), clock.whole(), "ttft")
+		assertBetween(t, clock.vendorTook(t, 1), msOf(t, rec.ProviderTTFTMS, "provider ttft"), clock.whole(), "provider ttft")
 		assert.Nil(t, rec.OverheadTranslateMS)
-		assertPhasesAddUp(t, rec)
+		assertPhasesAddUp(t, rec, clock.vendorTook(t, -1))
 		require.Len(t, logs, 1)
 		require.NotNil(t, logs[0].RequestedModel)
 		assert.Equal(t, "anthropic.claude-3", *logs[0].RequestedModel)
