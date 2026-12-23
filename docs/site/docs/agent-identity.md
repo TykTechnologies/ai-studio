@@ -223,6 +223,8 @@ These describe the client. They are always `declared`, never decide access, and 
 
 When a declared agent type differs from the agent's own, the agent's own is kept and the trace is marked `tyk.identity.agent_type.conflict`.
 
+Coding agents such as Claude Code and Codex are recognised without these headers. Their own session ID is used instead of `X-Tyk-Session-Id`. See [Coding Agents](./coding-agents.md).
+
 ## Identity in analytics
 
 Proxy logs, chat records and tool call records store the identity of each request. In the API, each proxy log has an `identity` object:
@@ -241,7 +243,8 @@ Proxy logs, chat records and tool call records store the identity of each reques
 - `user_id` in this object is the AI Studio user the request was for. The log's own `user_id` is still the App's owner. The two differ when an agent acts for someone else.
 - `acting_agent` is the actor or, when there is none, the OAuth client.
 - `agent_id` is recorded by Microgateways. AI Studio's embedded gateway leaves it empty.
-- `agent_type_source` is `registry`, `token`, `declared` or `detected`. Only `registry` and `token` are verified.
+- `agent_type_source` is `registry`, `token`, `declared` or `detected`. Only `registry` and `token` are verified. See [Which agent type wins](./coding-agents.md#which-agent-type-wins).
+- `agent_type_version` is the version the client reports, when it reports one.
 - Records from before the upgrade have no `identity` object.
 
 **Usage per agent, user or agent type:**
@@ -266,6 +269,7 @@ The gateway then sets `safety_identifier` (OpenAI chat completions and responses
 
 ## See also
 
+- [Coding Agents](./coding-agents.md): recognised agents, coding sessions and agent types
 - [Token Authentication](./token-authentication.md)
 - [Agent Call Tracing](./agent-tracing.md)
 - [Projects for Administrators](./projects-admin.md)
