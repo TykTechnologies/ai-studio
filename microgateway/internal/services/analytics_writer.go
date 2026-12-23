@@ -179,6 +179,7 @@ func (w *AnalyticsWriter) run() {
 					drained = true
 				}
 			}
+			clear(w.spendFailing) // the last flush holds nothing back
 			w.flush(batch)
 			return
 		}
@@ -198,8 +199,9 @@ func (w *AnalyticsWriter) flush(events []*database.AnalyticsEvent) {
 	if w.ledger != nil {
 		usage = w.ledger.take()
 	}
-	spend := takeBudgetSpend(w.spend)
+	spend := takeBudgetSpend(w.spend, w.spendFailing)
 	if len(events) == 0 && usage.empty() && spend.empty() {
+		spend.finish() // rows held back
 		return
 	}
 
@@ -263,8 +265,7 @@ func (w *AnalyticsWriter) flush(events []*database.AnalyticsEvent) {
 	} else if err != nil {
 		written, failed = 0, len(events)
 	} else {
-		spend.written()
-		clear(w.spendFailing)
+		spend.written(w.spendFailing)
 	}
 	w.commitNanos.Add(uint64(time.Since(start)))
 	w.batches.Add(1)

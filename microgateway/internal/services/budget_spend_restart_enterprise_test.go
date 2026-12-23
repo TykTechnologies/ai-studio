@@ -687,14 +687,16 @@ func TestBudgetRestore_Stop(t *testing.T) {
 }
 
 // A spend the database refuses costs only itself: the others are stored, it is
-// tried again, and given up after a while until it changes.
+// tried again, after a while only now and then, and stored once it can be, also
+// when the spend does not change any more.
 func TestBudgetSpend_RefusedRowCostsOnlyItself(t *testing.T) {
 	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
-		refuse := true
+		refuse, tries := true, 0
 		require.NoError(t, db.Callback().Create().Before("gorm:create").Register("test:refuse", func(tx *gorm.DB) {
 			if rows, ok := tx.Statement.Dest.(*[]database.BudgetSpend); ok && refuse {
 				for _, r := range *rows {
 					if r.SpendKey == "2" {
+						tries++
 						_ = tx.AddError(errors.New("value too long"))
 					}
 				}
@@ -716,21 +718,48 @@ func TestBudgetSpend_RefusedRowCostsOnlyItself(t *testing.T) {
 		assert.Equal(t, spendMarks[uint]{2: false}, s.unsaved, "tried again")
 
 		k := [2]string{budgetSpendLLM, "2"}
-		w.spendFailing[k] = time.Now().Add(-ledgerGiveUpAfter)
+		w.spendFailing[k] = spendFailure{since: time.Now().Add(-ledgerGiveUpAfter)}
 		w.flush(nil)
-		assert.Empty(t, s.unsaved, "given up")
-		assert.Empty(t, w.spendFailing)
+		held := w.spendFailing[k].retryAt
+		assert.WithinDuration(t, time.Now().Add(spendRetryEvery), held, 10*time.Second)
 		assert.Equal(t, 1.0, s.Spent(2, budgetPeriodConfig{}), "it still counts")
 
-		s.Record(2, budgetPeriodConfig{}, 1)
+		// Held back: the other rows are written in one batch again.
+		tried := tries
+		s.Record(1, budgetPeriodConfig{}, 1)
 		w.flush(nil)
-		assert.Contains(t, w.spendFailing, k)
+		w.flush(nil)
+		assert.Equal(t, tried, tries)
+		assert.Equal(t, held, w.spendFailing[k].retryAt)
+		assert.Equal(t, spendMarks[uint]{2: false}, s.unsaved, "not dropped")
+
+		// Its time has come: refused again, then stored, without more spend.
+		due := func() { w.spendFailing[k] = spendFailure{since: w.spendFailing[k].since, retryAt: time.Now()} }
+		due()
+		w.flush(nil)
+		assert.True(t, w.spendFailing[k].retryAt.After(time.Now()), "held back again at once")
 		refuse = false
+		due()
 		w.flush(nil)
 		assert.Equal(t, []string{"1", "2", "3"}, stored())
 		assert.Empty(t, w.spendFailing)
 		assert.Empty(t, s.unsaved)
 	})
+}
+
+// A row that is held back is tried in the writer's last flush.
+func TestBudgetSpend_HeldRowIsWrittenAtShutdown(t *testing.T) {
+	db := setupEdgeSyncTestDB(t)
+	s := NewLLMBudgetSpend()
+	w := NewAnalyticsWriter(db, 0, 0, time.Hour)
+	w.SetBudgetSpend(s)
+	s.Record(2, budgetPeriodConfig{}, 1)
+	w.spendFailing[[2]string{budgetSpendLLM, "2"}] = spendFailure{since: time.Now(), retryAt: time.Now().Add(time.Hour)}
+	w.Start()
+	w.Stop()
+	var n int64
+	require.NoError(t, db.Model(&database.BudgetSpend{}).Count(&n).Error)
+	assert.EqualValues(t, 1, n)
 }
 
 // When the database takes no row at all, a flush stops after a few tries and
@@ -742,7 +771,7 @@ func TestBudgetSpend_NothingCanBeWritten(t *testing.T) {
 	for id := uint(1); id <= 50; id++ {
 		s.Record(id, budgetPeriodConfig{}, 1)
 	}
-	f := takeBudgetSpend([]spendSource{s})
+	f := takeBudgetSpend([]spendSource{s}, nil)
 	require.Empty(t, s.unsaved)
 	tries := 0
 	err := f.writeEach(func(fn func(*gorm.DB) error) error { tries++; return db.Transaction(fn) }, spendFailures{})

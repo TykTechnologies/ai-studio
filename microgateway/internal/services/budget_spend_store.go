@@ -40,6 +40,9 @@ type spendRow struct {
 	replace bool
 }
 
+// id is the row's key in the table.
+func (r spendRow) id() [2]string { return [2]string{r.Scope, r.SpendKey} }
+
 func newSpendRow(scope, key string, start, end time.Time, spent float64, replace bool) spendRow {
 	return spendRow{BudgetSpend: database.BudgetSpend{Scope: scope, SpendKey: key,
 		PeriodStart: start.Unix(), PeriodEnd: end.Unix(), Spent: spent}, replace: replace}
@@ -62,12 +65,23 @@ type spendSource interface {
 type budgetSpendFlush struct {
 	sources []spendSource
 	rows    [][]spendRow
+	// held are rows the database keeps refusing, not part of this flush.
+	held [][]spendRow
 }
 
-func takeBudgetSpend(sources []spendSource) *budgetSpendFlush {
-	f := &budgetSpendFlush{sources: sources, rows: make([][]spendRow, len(sources))}
+// takeBudgetSpend takes the spend to store now: all that is unsaved, but for
+// the rows failing holds back.
+func takeBudgetSpend(sources []spendSource, failing spendFailures) *budgetSpendFlush {
+	f := &budgetSpendFlush{sources: sources, rows: make([][]spendRow, len(sources)), held: make([][]spendRow, len(sources))}
+	now := time.Now()
 	for i, s := range sources {
-		f.rows[i] = s.takeUnsaved()
+		for _, r := range s.takeUnsaved() {
+			if now.Before(failing[r.id()].retryAt) {
+				f.held[i] = append(f.held[i], r)
+			} else {
+				f.rows[i] = append(f.rows[i], r)
+			}
+		}
 	}
 	return f
 }
@@ -82,27 +96,46 @@ func (f *budgetSpendFlush) empty() bool {
 }
 
 // written notes that every row was written.
-func (f *budgetSpendFlush) written() { clear(f.rows) }
+func (f *budgetSpendFlush) written(failing spendFailures) {
+	if len(failing) > 0 {
+		for _, rows := range f.rows {
+			for _, r := range rows {
+				delete(failing, r.id())
+			}
+		}
+	}
+	clear(f.rows)
+}
 
 // finish puts back the rows that were not written.
 func (f *budgetSpendFlush) finish() {
 	for i, s := range f.sources {
-		if len(f.rows[i]) > 0 {
-			s.putBack(f.rows[i])
+		if rows := append(f.rows[i], f.held[i]...); len(rows) > 0 {
+			s.putBack(rows)
 		}
 	}
 }
 
-// spendFailures is since when the database has refused a row, by its scope and
-// key.
-type spendFailures map[[2]string]time.Time
+// spendRetryEvery is how often a row that the database has refused for
+// ledgerGiveUpAfter is still tried. It is never dropped: the spend of a budget
+// that is used up does not change again, so after an outage nothing else would
+// store it.
+const spendRetryEvery = time.Minute
+
+// spendFailure is since when the database has refused a row, and until when it
+// is left out of the flushes.
+type spendFailure struct{ since, retryAt time.Time }
+
+// spendFailures are the rows the database refuses, by spendRow.id.
+type spendFailures map[[2]string]spendFailure
 
 // writeEach writes every row in a transaction of its own, run by run, so one
 // the database refuses costs only itself, as BudgetLedger's writeEach. It
 // keeps the rows that were not written, for finish, and returns the last
-// error. A row refused for ledgerGiveUpAfter is no longer tried until its
-// spend changes again; it still counts here. When no row can be written, the
-// database is the problem: it stops after writerMaxRowFailures.
+// error. A row refused for ledgerGiveUpAfter is then tried only every
+// spendRetryEvery, as each try makes a flush write its rows one by one; it
+// still counts here. When no row can be written, the database is the problem:
+// it stops after writerMaxRowFailures.
 func (f *budgetSpendFlush) writeEach(run func(func(tx *gorm.DB) error) error, failing spendFailures) error {
 	var last error
 	written, failed := 0, 0
@@ -113,25 +146,26 @@ func (f *budgetSpendFlush) writeEach(run func(func(tx *gorm.DB) error) error, fa
 				left = append(left, rows[j:]...)
 				break
 			}
-			k := [2]string{r.Scope, r.SpendKey}
 			err := run(func(tx *gorm.DB) error { return writeSpend(tx, []spendRow{r}) })
 			if err == nil {
 				written++
-				delete(failing, k)
+				delete(failing, r.id())
 				continue
 			}
 			failed++
 			last = err
-			now := time.Now()
-			if failing[k].IsZero() {
-				failing[k] = now
+			now, was := time.Now(), failing[r.id()]
+			if was.since.IsZero() {
+				was.since = now
 			}
-			if now.Sub(failing[k]) >= ledgerGiveUpAfter {
-				delete(failing, k)
-				log.Error().Err(err).Str("scope", r.Scope).Str("key", r.SpendKey).
-					Msg("Budget spend: giving up storing it until it changes; it still counts towards the budget")
-				continue
+			if now.Sub(was.since) >= ledgerGiveUpAfter {
+				if was.retryAt.IsZero() {
+					log.Error().Err(err).Str("scope", r.Scope).Str("key", r.SpendKey).
+						Msg("Budget spend: the database keeps refusing it; now trying once a minute. It still counts towards the budget")
+				}
+				was.retryAt = now.Add(spendRetryEvery)
 			}
+			failing[r.id()] = was
 			left = append(left, r)
 		}
 		f.rows[i] = left
