@@ -17,8 +17,9 @@ type LedgerCallRows struct {
 
 // StoreLedgerCalls inserts calls with their blocks inside tx, each call as a
 // whole or not at all, and returns how many it left out: those of a day without
-// a partition, and any other the database refuses. It fails tx only when the
-// connection does.
+// a partition, and any other it could not insert, for whatever reason. It never
+// fails tx itself: the ledger must not hold up the records stored with it. last
+// is the reason for the refused calls and means nothing when there are none.
 func StoreLedgerCalls(tx *gorm.DB, calls []*LedgerCallRows) (refused int, last error) {
 	days := map[time.Time][]*LedgerCallRows{}
 	for _, c := range calls {

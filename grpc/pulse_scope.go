@@ -23,7 +23,8 @@ import (
 // The router of an attempt (its id, TAS-135 LP4, and its slug) only
 // attributes the record to a router's performance, so a router outside the
 // namespace, or one of an unknown kind, clears the router id and slug instead
-// of dropping the record.
+// of dropping the record. So does the decision model of a context ledger block:
+// it only says who classified the block.
 func (s *ControlServer) scopePulseRecords(ctx context.Context, namespace string, req *pb.AnalyticsPulse) error {
 	apps, llms, tools := idSet{}, idSet{}, idSet{}
 	model, semantic := newRouterSets(), newRouterSets()
@@ -46,6 +47,9 @@ func (s *ControlServer) scopePulseRecords(ctx context.Context, namespace string,
 	for _, c := range req.LedgerCalls {
 		apps.add(c.AppId)
 		llms.add(c.LlmId)
+		for _, b := range c.Blocks {
+			llms.add(b.GetClassifierLlmId())
+		}
 	}
 	for _, c := range []struct {
 		ids   idSet
@@ -90,6 +94,13 @@ func (s *ControlServer) scopePulseRecords(ctx context.Context, namespace string,
 	})
 	req.ToolCalls = keep(req.ToolCalls, func(tc *pb.ToolCallProto) bool { return tools.ok(tc.ToolId) })
 	req.LedgerCalls = keep(req.LedgerCalls, func(c *pb.LedgerCallProto) bool { return apps.ok(c.AppId) && llms.ok(c.LlmId) })
+	for _, c := range req.LedgerCalls {
+		for _, b := range c.Blocks {
+			if b != nil && !llms.ok(b.GetClassifierLlmId()) {
+				b.ClassifierLlmId = nil
+			}
+		}
+	}
 	if dropped := total - len(req.AnalyticsEvents) - len(req.ComplianceEvents) - len(req.ToolCalls) - len(req.LedgerCalls); dropped > 0 {
 		logger.Log.Warn().Str("edge_id", req.EdgeId).Str("namespace", namespace).Int("dropped", dropped).
 			Msg("Analytics pulse records for Apps, LLMs or tools outside the edge's namespace; discarded")

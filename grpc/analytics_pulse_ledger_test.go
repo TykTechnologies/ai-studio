@@ -140,6 +140,38 @@ func TestSendAnalyticsPulse_ContextLedger_Postgres(t *testing.T) {
 	})
 }
 
+// A block keeps its decision model when that is global or in the edge's
+// namespace. Otherwise the model is cleared, and the call is stored.
+func TestSendAnalyticsPulse_ContextLedgerDecisionModel_Postgres(t *testing.T) {
+	if !config.IsEnterprise() {
+		t.Skip("the context ledger is an Enterprise feature")
+	}
+	pgtest.ForEachEngine(t, func(t *testing.T, e pgtest.Engine, db *gorm.DB) {
+		a, _ := ledgerReplicas(t, e, db)
+		require.NoError(t, db.Exec("INSERT INTO llms (id, name, namespace) VALUES (2000, 'other', 'other'), (2001, 'own', 'test')").Error)
+		c := wireCall("gw", time.Now(), 5)
+		for i, id := range []uint32{1, 2001, 2000, 9999} { // global, own, another namespace's, none; the fifth names no model
+			c.Blocks[i].ClassifierLlmId = &id
+		}
+		_, err := a.SendAnalyticsPulse(requestCtx("test"), &pb.AnalyticsPulse{EdgeId: "edge-1", EdgeNamespace: "test", BootId: "boot-1",
+			SequenceNumber: 1, LedgerCalls: []*pb.LedgerCallProto{c}})
+		require.NoError(t, err)
+		calls, _ := countLedger(t, db)
+		require.EqualValues(t, 1, calls)
+		var blocks []models.LedgerBlock
+		require.NoError(t, db.Order("ordinal").Find(&blocks).Error)
+		var got []uint
+		for _, b := range blocks {
+			if b.ClassifierLLMID == nil {
+				got = append(got, 0)
+				continue
+			}
+			got = append(got, *b.ClassifierLLMID)
+		}
+		assert.Equal(t, []uint{1, 2001, 0, 0, 0}, got)
+	})
+}
+
 // An edge sends each batch to both replicas at once; each is stored once.
 func TestSendAnalyticsPulse_ContextLedgerTwoReplicas_Postgres(t *testing.T) {
 	if !config.IsEnterprise() {
