@@ -51,6 +51,10 @@ Builds from `main` do not have this fix yet; it comes with 2.4.
 | `enable_update_key_by_hash: true` | **Required** | AI Studio cannot pause, resume or narrow a key, and a connection with active keys cannot be disabled. If deleting is not allowed either, a key cannot be stopped at all: AI Studio shows an error, and the key keeps working. |
 | `enable_delete_key_by_hash: true` | Recommended | A revoked key stays at Tyk, switched off. |
 
+Both settings apply to the whole Dashboard, not only to AI Studio's keys: they
+allow keys to be changed or deleted by their hash. Check who has permission to
+manage keys there.
+
 Direct Tyk Gateway connections need neither. See [Dashboard settings for keys](docs/site/docs/tyk-mcp-integration.md#dashboard-settings-for-keys).
 
 ## After you upgrade
