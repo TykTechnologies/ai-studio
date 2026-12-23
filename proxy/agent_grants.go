@@ -28,9 +28,9 @@ func agentGrantsFrom(ctx context.Context) (*models.App, bool) {
 	return app, ok
 }
 
-// otherAgentID is the App id of the request's agent when it is not the App
+// OtherAgentID is the App id of the request's agent when it is not the App
 // the request authenticated as; "" otherwise.
-func otherAgentID(id *AuthIdentity) string {
+func OtherAgentID(id *AuthIdentity) string {
 	if id == nil || id.AgentID == "" || id.AgentID == strconv.FormatUint(uint64(id.AppID), 10) {
 		return ""
 	}
@@ -43,7 +43,7 @@ func otherAgentID(id *AuthIdentity) string {
 // carrying the agent's App for the router and the model lists.
 func (cv *CredentialValidator) enforceAgentGrants(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
 	id := AuthIdentityFromContext(r.Context())
-	other := otherAgentID(id)
+	other := OtherAgentID(id)
 	if other == "" {
 		return r, false
 	}
@@ -65,7 +65,7 @@ func (cv *CredentialValidator) enforceAgentGrants(w http.ResponseWriter, r *http
 		return r, true
 	}
 	if ie := agentAppRefusal(agent); ie != nil {
-		respondIdentityError(w, r, ie)
+		cv.refuseIdentity(w, r, ie, nil)
 		return r, true
 	}
 	if toolSlug := toolSlugFromPath(r.URL.Path); toolSlug != "" {

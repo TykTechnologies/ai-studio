@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/config"
@@ -221,6 +224,84 @@ func TestPluginEndpoint_AgentFromActorOrClient(t *testing.T) {
 			assert.EqualValues(t, 7603, sink.events[0].Identity.AppID, "the App the request authenticated as")
 			require.NotNil(t, sink.events[0].Identity.Context)
 			assert.Equal(t, "alice", sink.events[0].Identity.Context.Subject.ID)
+		})
+	}
+}
+
+// agentGrantsManagement answers GetApp with one acting agent's App.
+type agentGrantsManagement struct {
+	services.ManagementServiceInterface
+	app *database.App
+	err error
+}
+
+func (m *agentGrantsManagement) GetApp(uint) (*database.App, error) { return m.app, m.err }
+
+// TestPluginEndpoint_ActingAgentGrants: a token whose client is App A's and
+// whose actor is agent B gives the plugin App A with only the plugin
+// resources B holds too (TAS-84 znqr.307).
+func TestPluginEndpoint_ActingAgentGrants(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	assoc := func(plugin uint32, kind string, ids ...string) *pb.AppPluginResourceAssociation {
+		a := &pb.AppPluginResourceAssociation{PluginId: plugin, ResourceTypeSlug: kind, InstanceIds: ids}
+		for _, id := range ids {
+			a.Instances = append(a.Instances, &pb.AppPluginResourceInstance{Id: id, Name: "name-" + id})
+		}
+		return a
+	}
+	// The JSON the gateway's sync stores for the agent's App.
+	held, err := json.Marshal([]*pb.AppPluginResourceAssociation{assoc(41, "servers", "shared", "agent-only"), assoc(42, "servers", "app-only")})
+	require.NoError(t, err)
+	own := []*pb.AppPluginResourceAssociation{assoc(41, "servers", "shared", "app-only"), assoc(41, "prompts", "shared")}
+	appA := &pb.App{Id: 7611, Name: "A", IsActive: true, MonthlyBudget: 5, Metadata: map[string]string{"k": "v"}, PluginResources: own}
+	endpointAppCache.set(7611, appA, false)
+
+	for _, tc := range []struct {
+		name, agentID string
+		mgmt          agentGrantsManagement
+		status        int
+		body          string
+		want          []*pb.AppPluginResourceAssociation
+	}{
+		{name: "both hold one instance", agentID: "7612", mgmt: agentGrantsManagement{app: &database.App{IsActive: true, PluginResourcesJSON: held}},
+			status: http.StatusOK, want: []*pb.AppPluginResourceAssociation{assoc(41, "servers", "shared")}},
+		{name: "the agent holds none", agentID: "7612", mgmt: agentGrantsManagement{app: &database.App{IsActive: true}}, status: http.StatusOK},
+		{name: "the App is the agent", agentID: "7611", mgmt: agentGrantsManagement{err: errors.New("not read")}, status: http.StatusOK, want: own},
+		{name: "no agent", mgmt: agentGrantsManagement{err: errors.New("not read")}, status: http.StatusOK, want: own},
+		{name: "inactive agent App", agentID: "7612", mgmt: agentGrantsManagement{app: &database.App{PluginResourcesJSON: held}},
+			status: http.StatusForbidden, body: "app is inactive"},
+		{name: "agent App not readable", agentID: "7612", mgmt: agentGrantsManagement{err: errors.New("db down")},
+			status: http.StatusServiceUnavailable, body: "credential_check_unavailable"},
+		{name: "agent grants not readable", agentID: "7612", mgmt: agentGrantsManagement{app: &database.App{IsActive: true, PluginResourcesJSON: []byte("{")}},
+			status: http.StatusServiceUnavailable, body: "credential_check_unavailable"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pm := &endpointPluginManager{route: &EndpointRouteInfo{PluginID: 41, PluginName: "grants-ep", RequireAuth: true}}
+			router := gin.New()
+			router.Any("/plugins/*path", handlePluginEndpoint(&RouterConfig{
+				PluginManager: pm,
+				Services:      &services.ServiceContainer{Management: &tc.mgmt},
+				TokenAuth: func(*http.Request, proxy.AuthTarget, string) proxy.TokenAuthResult {
+					return proxy.TokenAuthResult{Outcome: proxy.TokenAuthAccepted, AppID: 7611, IssuerSlug: "idp", ClientID: "client",
+						Identity: &authidentity.IdentityContext{AgentID: tc.agentID, Client: &authidentity.Client{ID: "client"}}}
+				},
+			}))
+			req := httptest.NewRequest(http.MethodGet, "/plugins/grants-ep/things", nil)
+			req.Header.Set("Authorization", "Bearer "+testJWT)
+			rr := httptest.NewRecorder()
+			router.ServeHTTP(rr, req)
+			require.Equal(t, tc.status, rr.Code, rr.Body.String())
+			if tc.status != http.StatusOK {
+				assert.Contains(t, rr.Body.String(), tc.body)
+				assert.Nil(t, pm.got)
+				return
+			}
+			require.NotNil(t, pm.got)
+			want, _ := proto.Clone(appA).(*pb.App)
+			want.PluginResources = tc.want
+			assert.True(t, proto.Equal(want, pm.got.App), "got %v", pm.got.App)
+			assert.Len(t, appA.PluginResources, 2, "the cached App is not changed")
+			assert.Len(t, appA.PluginResources[0].InstanceIds, 2)
 		})
 	}
 }

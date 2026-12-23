@@ -8,12 +8,15 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/api/handlers"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/auth"
+	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/overload"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/microgateway/plugins"
@@ -33,6 +36,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
 	"github.com/rs/zerolog/log"
+	"google.golang.org/protobuf/proto"
 )
 
 // --- App cache for custom plugin endpoints ---
@@ -841,7 +845,8 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 					err = fmt.Errorf("%w: %w", coresvc.ErrCredentialCheckUnavailable, err)
 				}
 				refuseEndpointCredential(c, config, refusalWarnings, capture, route.PluginID,
-					proxy.TokenAuthResult{Err: err, Identity: &identity.IdentityContext, IssuerSlug: tokenIssuer})
+					proxy.TokenAuthResult{Err: err, Identity: &identity.IdentityContext, IssuerSlug: tokenIssuer,
+						ClientID: identity.Claims[proxy.ClaimTokenClientID]})
 				return
 			}
 			// The project rules of the other routes: a member App of an
@@ -991,6 +996,28 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 					return
 				}
 			}
+
+			// The plugin gets only the plugin resources the acting agent
+			// holds too, when that is another App (TAS-84 znqr.307).
+			if other := proxy.OtherAgentID(identity); other != "" && endpointReq.App != nil {
+				agentID, err := strconv.ParseUint(other, 10, 32)
+				var agent *database.App
+				if err == nil {
+					agent, err = config.Services.Management.GetApp(uint(agentID))
+				}
+				if err == nil && !agent.IsActive {
+					c.JSON(http.StatusForbidden, gin.H{"error": "app is inactive"})
+					return
+				}
+				if err == nil {
+					endpointReq.App, err = sharedPluginResources(endpointReq.App, agent)
+				}
+				if err != nil {
+					log.Error().Err(err).Uint("app_id", appID).Str("agent_id", other).Msg("Custom endpoint: the acting agent's grants could not be read; answering 503")
+					proxy.WriteCredentialCheckUnavailable(c.Writer)
+					return
+				}
+			}
 		}
 
 		log.Debug().
@@ -1010,6 +1037,29 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 			handlePluginEndpointUnary(c, config, route.PluginID, endpointReq)
 		}
 	}
+}
+
+// sharedPluginResources returns app with only the plugin resource instances
+// that agent holds too. app itself is cached, so it is copied.
+func sharedPluginResources(app *pb.App, agent *database.App) (*pb.App, error) {
+	var held []*pb.AppPluginResourceAssociation
+	if len(agent.PluginResourcesJSON) > 0 {
+		if err := json.Unmarshal(agent.PluginResourcesJSON, &held); err != nil {
+			return nil, err
+		}
+	}
+	out, _ := proto.Clone(app).(*pb.App)
+	out.PluginResources = slices.DeleteFunc(out.PluginResources, func(a *pb.AppPluginResourceAssociation) bool {
+		notHeld := func(id string) bool {
+			return !slices.ContainsFunc(held, func(h *pb.AppPluginResourceAssociation) bool {
+				return h.PluginId == a.PluginId && h.ResourceTypeSlug == a.ResourceTypeSlug && slices.Contains(h.InstanceIds, id)
+			})
+		}
+		a.InstanceIds = slices.DeleteFunc(a.InstanceIds, notHeld)
+		a.Instances = slices.DeleteFunc(a.Instances, func(i *pb.AppPluginResourceInstance) bool { return notHeld(i.Id) })
+		return len(a.InstanceIds) == 0
+	})
+	return out, nil
 }
 
 // handlePluginEndpointUnary handles a non-streaming plugin endpoint request
