@@ -12649,6 +12649,40 @@ paths:
       summary: OAuth Authorization Server Metadata
       tags:
       - oauth
+  /.well-known/oauth-authorization-server/x/{agentType}:
+    get:
+      description: RFC 8414 metadata of a coding agent's sign-in client, served at
+        {gateway URL}/.well-known/oauth-authorization-server where the gateway URL
+        is /x/{agent-type}, and at the RFC 8414 path /.well-known/oauth-authorization-server/x/{agent-type}
+        (Enterprise). The endpoints are under the same path and need no client_id.
+      parameters:
+      - description: 'Agent type: claude-code, codex, opencode or generic'
+        in: path
+        name: agentType
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.OAuthServerMetadata'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+      summary: Sign-in client authorization server metadata
+      tags:
+      - oauth
   /agent-tracing/config:
     get:
       description: The effective content and retention settings (from AGENT_TRACING_*
@@ -38560,8 +38594,8 @@ paths:
     get:
       description: RFC 8414 metadata of a coding agent's sign-in client, served at
         {gateway URL}/.well-known/oauth-authorization-server where the gateway URL
-        is /x/{agent-type} (Enterprise). The endpoints are under the same path and
-        need no client_id.
+        is /x/{agent-type}, and at the RFC 8414 path /.well-known/oauth-authorization-server/x/{agent-type}
+        (Enterprise). The endpoints are under the same path and need no client_id.
       parameters:
       - description: 'Agent type: claude-code, codex, opencode or generic'
         in: path
