@@ -24,8 +24,8 @@ const (
 	// and an optional CA bundle). Refreshed like an issuer's JWKS.
 	BundleSourceHTTPSWeb = "https_web"
 	// BundleSourceHTTPSSPIFFE is the bundle endpoint profile authenticated
-	// by the endpoint's own X.509-SVID. Not supported yet: it comes with
-	// X.509-SVID support (midsommar-clean-znqr.65).
+	// by the endpoint's own X.509-SVID. Not supported: an edge could check
+	// that only with a current bundle, which nobody keeps for it.
 	BundleSourceHTTPSSPIFFE = "https_spiffe"
 )
 

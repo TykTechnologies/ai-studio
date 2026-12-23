@@ -51,9 +51,9 @@ func TestSPIFFETrustDomainValidate(t *testing.T) {
 		"https_web bad ca": {func(d *models.SPIFFETrustDomain) {
 			d.BundleSource, d.BundleEndpointURL, d.CABundle = "https_web", "https://spire.example.org/bundle", "not a pem"
 		}, "PEM"},
-		"https_spiffe comes later": {func(d *models.SPIFFETrustDomain) {
+		"https_spiffe": {func(d *models.SPIFFETrustDomain) {
 			d.BundleSource, d.BundleEndpointURL = "https_spiffe", "https://spire.example.org/bundle"
-		}, "not supported yet: it comes with X.509-SVID support"},
+		}, "not supported: use https_web, with the CA"},
 		"unknown source": {func(d *models.SPIFFETrustDomain) { d.BundleSource = "file" }, "static, https_web"},
 		"https_web ok": {func(d *models.SPIFFETrustDomain) {
 			d.BundleSource, d.BundleEndpointURL, d.StaticBundle = "https_web", "https://spire.example.org/bundle", ""

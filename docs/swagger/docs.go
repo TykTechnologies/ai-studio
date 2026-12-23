@@ -33009,7 +33009,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "The bundle is static (a SPIFFE bundle with at least one jwt-svid key) or fetched by each edge from an https bundle endpoint (https_web), refreshed and kept when unreachable as issuers' JWKS are (the JWKS cache TTL and max staleness settings). https_spiffe is refused (400): it comes with X.509-SVID support. Full administrators.",
+                "description": "The bundle is static (a SPIFFE bundle with at least one jwt-svid key or x509-svid CA) or fetched by each edge from an https bundle endpoint (https_web), refreshed and kept when unreachable as issuers' JWKS are (the JWKS cache TTL and max staleness settings). https_spiffe is refused (400): use https_web, with the CA of the endpoint's own certificate in ca_bundle if it is a private one, or a static bundle. Full administrators.",
                 "consumes": [
                     "application/json"
                 ],
@@ -47420,7 +47420,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "bundle_source": {
-                    "description": "BundleSource is static (StaticBundle) or https_web\n(BundleEndpointURL, CABundle). https_spiffe is not supported yet.",
+                    "description": "BundleSource is static (StaticBundle) or https_web\n(BundleEndpointURL, CABundle). https_spiffe is not\nsupported: use https_web with the CA of the endpoint's own\ncertificate, or a static bundle.",
                     "type": "string",
                     "enum": [
                         "static",
@@ -47438,7 +47438,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "static_bundle": {
-                    "description": "StaticBundle is the SPIFFE bundle (JWKS JSON) with at least one\njwt-svid key. Public keys only: a bundle with a private or symmetric\nkey is refused, whichever the source.",
+                    "description": "StaticBundle is the SPIFFE bundle (JWKS JSON) with at least one\njwt-svid key or x509-svid CA. Public keys only: a bundle with a private or symmetric\nkey is refused, whichever the source.",
                     "type": "string"
                 },
                 "trust_domain": {
@@ -47462,7 +47462,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "bundle_source": {
-                    "description": "BundleSource is static (StaticBundle) or https_web\n(BundleEndpointURL, CABundle). https_spiffe is not supported yet.",
+                    "description": "BundleSource is static (StaticBundle) or https_web\n(BundleEndpointURL, CABundle). https_spiffe is not\nsupported: use https_web with the CA of the endpoint's own\ncertificate, or a static bundle.",
                     "type": "string",
                     "enum": [
                         "static",
@@ -47486,7 +47486,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "static_bundle": {
-                    "description": "StaticBundle is the SPIFFE bundle (JWKS JSON) with at least one\njwt-svid key. Public keys only: a bundle with a private or symmetric\nkey is refused, whichever the source.",
+                    "description": "StaticBundle is the SPIFFE bundle (JWKS JSON) with at least one\njwt-svid key or x509-svid CA. Public keys only: a bundle with a private or symmetric\nkey is refused, whichever the source.",
                     "type": "string"
                 },
                 "trust_domain": {
