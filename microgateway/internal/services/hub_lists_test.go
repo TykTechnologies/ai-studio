@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -292,6 +293,38 @@ func TestStoppedEdgeStoresTheLatestLists(t *testing.T) {
 	require.Eventually(t, func() bool { return writes() == 1 }, 5*time.Second, time.Millisecond)
 	recover()
 	store.Close()
+	read := newHubLists(db, "")
+	t.Cleanup(read.close)
+	assert.Equal(t, []uint32{7}, storedSuspended(t, read))
+}
+
+// Also when the row still has the latest list while another one is being
+// written over it.
+func TestStoppedEdgeWaitsForAWriteInProgress(t *testing.T) {
+	db := setupEdgeSyncTestDB(t)
+	l := keepLists(t, db)
+	latest := suspendedList(7)
+	put := func(list *pb.TokenBindingTable) { l.put(map[string]proto.Message{hubListSuspendedAgents: list}) }
+	put(latest)
+	waitStored(t, l)
+	started, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	require.NoError(t, db.Callback().Create().Before("gorm:create").Register("test:hold", func(tx *gorm.DB) {
+		once.Do(func() { close(started); <-release })
+	}))
+	t.Cleanup(func() { _ = db.Callback().Create().Remove("test:hold") })
+	put(suspendedList())
+	<-started
+	put(latest)
+	closed := make(chan struct{})
+	go func() { l.close(); close(closed) }()
+	select {
+	case <-closed:
+		t.Error("closed while a list was being written")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	<-closed
 	read := newHubLists(db, "")
 	t.Cleanup(read.close)
 	assert.Equal(t, []uint32{7}, storedSuspended(t, read))
