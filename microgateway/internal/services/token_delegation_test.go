@@ -45,8 +45,8 @@ func TestTokenAuthenticator_AgentsActForUsers(t *testing.T) {
 	installUserIssuer(t, true)
 	tokenauth.Register(func() tokenauth.Validator { return userValidator{} })
 	t.Cleanup(func() { tokenauth.Register(nil) })
-	t.Cleanup(func() { installAgentApps(nil, time.Time{}) })
-	installAgentApps([]*pb.AgentAppConfig{{AppId: 20, Status: models.AgentStatusActive}}, time.Time{})
+	t.Cleanup(func() { installAgentApps(nil, time.Time{}, time.Time{}) })
+	holdSnapshotAgents([]*pb.AgentAppConfig{{AppId: 20, Status: models.AgentStatusActive}})
 	for _, id := range []uint{20, 21} {
 		a := &database.App{Name: "app", IsActive: true}
 		a.ID = id
@@ -126,8 +126,8 @@ func TestAgentBindingBeforeSnapshot(t *testing.T) {
 	installUserIssuer(t, true)
 	tokenauth.Register(func() tokenauth.Validator { return userValidator{} })
 	t.Cleanup(func() { tokenauth.Register(nil) })
-	t.Cleanup(func() { installAgentApps(nil, time.Time{}) })
-	installAgentApps(nil, time.Time{}) // no snapshot has listed the agent
+	t.Cleanup(func() { installAgentApps(nil, time.Time{}, time.Time{}) })
+	installAgentApps(nil, time.Time{}, time.Time{}) // no snapshot has listed the agent
 	for _, id := range []uint{20, 21} {
 		a := &database.App{Name: "app", IsActive: true}
 		a.ID = id
@@ -306,8 +306,8 @@ func TestEdgeGateway_DelegationPolicy(t *testing.T) {
 	installUserIssuer(t, false)
 	tokenauth.Register(func() tokenauth.Validator { return userValidator{} })
 	t.Cleanup(func() { tokenauth.Register(nil) })
-	t.Cleanup(func() { installAgentApps(nil, time.Time{}) })
-	installAgentApps([]*pb.AgentAppConfig{{AppId: 20, Status: models.AgentStatusActive}}, time.Time{})
+	t.Cleanup(func() { installAgentApps(nil, time.Time{}, time.Time{}) })
+	holdSnapshotAgents([]*pb.AgentAppConfig{{AppId: 20, Status: models.AgentStatusActive}})
 
 	agent := &database.App{Name: "Agent", IsActive: true}
 	agent.ID = 20

@@ -278,11 +278,16 @@ func (a *TokenAuthenticator) agentApp(appID uint32) bool {
 // actorApp is the agent App that the verified actor of an unbound client's
 // token is bound to (contract section 2, TAS-84 znqr.308), 0 when there is
 // none. A suspended or revoked agent is refused; one whose App this edge
-// does not hold is a retryable 503, never the user's own access.
+// does not hold is a retryable 503, never the user's own access, and so is
+// any verified actor while the edge cannot read the agents it last held.
 func (a *TokenAuthenticator) actorApp(res *tokenauth.Result) (uint32, error) {
-	agent, kind := InstalledAgents().ActorAgent(agentregistry.Request{Identity: res.Identity, IssuerID: res.IssuerID, TenantID: res.TenantID})
+	registry := InstalledAgents()
+	agent, kind := registry.ActorAgent(agentregistry.Request{Identity: res.Identity, IssuerID: res.IssuerID, TenantID: res.TenantID})
 	if agent != nil && !agent.Usable() {
 		return 0, agentSuspended(agent.AppID)
+	}
+	if registry.Unchecked() && res.Identity != nil && res.Identity.Actor.Verified() {
+		return 0, fmt.Errorf("the token's actor may be an agent, and the agents this gateway last held cannot be read: %w", coresvc.ErrCredentialCheckUnavailable)
 	}
 	var appID uint32
 	if agent != nil && kind != models.AppBindingTokenClient {

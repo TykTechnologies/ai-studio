@@ -218,7 +218,7 @@ func (s *EdgeSyncService) SyncConfigurationReport(raw *pb.ConfigurationSnapshot)
 	installRateLimitSettings(config.RateLimitSettings)
 	installTokenAuth(config.TokenIssuers, config.TokenAuthSettings, config.SpiffeTrustDomains...)
 	installProjectSettings(config.ProjectSettings)
-	installAgentApps(config.AgentApps, readTime(config.ReadAt))
+	installAgentApps(config.AgentApps, readTime(config.ReadAt), readTime(config.SnapshotTime))
 	installCustomAgentTypes(config.CustomAgentTypes)
 	for _, line := range skipped {
 		log.Error().Str("version", config.Version).Str("namespace", s.namespace).
