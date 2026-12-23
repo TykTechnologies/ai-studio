@@ -56,7 +56,7 @@ func newTimingHarness(t *testing.T, serve http.HandlerFunc, serverTiming bool) *
 	require.NoError(t, p.loadResources())
 	srv := &http.Server{Handler: serveWithRecorder(p.createHandler(), recorder)}
 	go func() { _ = srv.Serve(ln) }()
-	t.Cleanup(func() {
+	cleanupOnce(t, func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(ctx)
