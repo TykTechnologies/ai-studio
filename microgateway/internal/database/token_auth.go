@@ -53,7 +53,7 @@ type TokenUserLink struct {
 	// (models.TokenIssuer.LinkKey); the link resolves only while the
 	// installed issuer has the same key.
 	IssuerKey        string `gorm:"size:64;not null;default:''" json:"issuer_key"`
-	UserID           uint32 `gorm:"not null" json:"user_id"`
+	UserID           uint32 `gorm:"not null;index" json:"user_id"`
 	DefaultProjectID uint32 `gorm:"not null;default:0" json:"default_project_id"`
 	// HasMemberApp: the user has a project member App this edge may serve
 	// (TokenUserLink.has_member_app, TAS-84 znqr.25).

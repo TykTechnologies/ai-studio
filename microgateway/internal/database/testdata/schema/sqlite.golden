@@ -598,6 +598,7 @@ TABLE token_user_links
   column `groups` text NOT NULL DEFAULT ""
   constraint PRIMARY KEY (`issuer_id`,`subject`)
   autoindex origin=pk unique=1 (issuer_id, subject)
+  index CREATE INDEX `idx_token_user_links_user_id` ON `token_user_links`(`user_id`)
 TABLE tool_filters
   column `tool_id` integer
   column `filter_id` integer

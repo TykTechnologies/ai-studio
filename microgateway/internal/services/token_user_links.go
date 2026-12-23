@@ -12,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
 // Token user links on the edge (TAS-84 znqr.27, identity contract R12):
@@ -70,6 +71,9 @@ func userGroups(g *pb.TokenUserGroups) *UserGroups {
 // sent: an edge that has not heard from a control plane that sends them).
 type userLinks struct {
 	links map[userLinkKey]UserLink
+	// byUser is the keys in links of each user, so that a change of one user
+	// does not read the others' links.
+	byUser map[uint][]userLinkKey
 	// entitlements is each linked user's entitlements.
 	entitlements map[uint]*delegation.Entitlements
 	hash         string
@@ -79,6 +83,11 @@ type userLinks struct {
 	// (TokenBindingTable.entitlements_set false). Its links are the users
 	// with a member App, and no user's entitlements are known.
 	legacy bool
+}
+
+// withoutKey is keys without k.
+func withoutKey(keys []userLinkKey, k userLinkKey) []userLinkKey {
+	return slices.DeleteFunc(keys, func(o userLinkKey) bool { return o == k })
 }
 
 // loadUserLinks reads the stored links.
@@ -152,18 +161,21 @@ func encodeUserGroups(g *UserGroups) string {
 func newUserLinks(links []*pb.TokenUserLink, legacy bool) userLinks {
 	links = tokenbinding.UserLinks(links)
 	m := make(map[userLinkKey]UserLink, len(links))
+	byUser := make(map[uint][]userLinkKey, len(links))
 	ents := make(map[uint]*delegation.Entitlements, len(links))
 	for _, l := range links {
-		m[userLinkKey{l.IssuerId, l.Subject}] = UserLink{IssuerKey: l.IssuerKey, UserID: uint(l.UserId), DefaultProjectID: uint(l.DefaultProjectId),
+		k := userLinkKey{l.IssuerId, l.Subject}
+		byUser[uint(l.UserId)] = append(byUser[uint(l.UserId)], k)
+		m[k] = UserLink{IssuerKey: l.IssuerKey, UserID: uint(l.UserId), DefaultProjectID: uint(l.DefaultProjectId),
 			HasMemberApp: l.HasMemberApp || legacy, Groups: userGroups(l.Groups)}
 		if _, ok := ents[uint(l.UserId)]; !ok && !legacy {
 			ents[uint(l.UserId)] = tokenbinding.Entitlements(l.Entitlements)
 		}
 	}
 	if legacy {
-		return userLinks{links: m, entitlements: ents, hash: tokenbinding.LegacyUserLinksHash(links), groupsHash: tokenbinding.UserGroupsHash(links), legacy: true}
+		return userLinks{links: m, byUser: byUser, entitlements: ents, hash: tokenbinding.LegacyUserLinksHash(links), groupsHash: tokenbinding.UserGroupsHash(links), legacy: true}
 	}
-	return userLinks{links: m, entitlements: ents, hash: tokenbinding.UserLinksHash(links), groupsHash: tokenbinding.UserGroupsHash(links)}
+	return userLinks{links: m, byUser: byUser, entitlements: ents, hash: tokenbinding.UserLinksHash(links), groupsHash: tokenbinding.UserGroupsHash(links)}
 }
 
 // ApplyUserLinks holds the token user links sent with a table
@@ -266,32 +278,32 @@ func (s *TokenBindingStore) ReplaceUser(asked uint64, links []*pb.TokenUserLink)
 	}
 	s.users.hash, s.users.groupsHash = replacedLinksHash, replacedLinksHash
 	next.legacy = s.users.legacy
-	for k, l := range s.users.links {
-		if _, ok := next.entitlements[l.UserID]; ok {
+	if s.users.links == nil {
+		s.users.links, s.users.byUser, s.users.entitlements = map[userLinkKey]UserLink{}, map[uint][]userLinkKey{}, map[uint]*delegation.Entitlements{}
+	}
+	for id := range next.byUser {
+		for _, k := range s.users.byUser[id] {
 			delete(s.users.links, k)
 		}
 	}
-	if s.users.links == nil {
-		s.users.links, s.users.entitlements = map[userLinkKey]UserLink{}, map[uint]*delegation.Entitlements{}
+	for k := range next.links {
+		if old, ok := s.users.links[k]; ok { // another user's until now
+			s.users.byUser[old.UserID] = withoutKey(s.users.byUser[old.UserID], k)
+		}
 	}
 	maps.Copy(s.users.links, next.links)
+	maps.Copy(s.users.byUser, next.byUser)
 	maps.Copy(s.users.entitlements, next.entitlements)
 	s.mu.Unlock()
 	err := s.db.Transaction(func(tx *gorm.DB) error {
-		for id := range next.entitlements {
-			if err := tx.Where("user_id = ?", id).Delete(&database.TokenUserLink{}).Error; err != nil {
-				return err
-			}
-		}
-		for k := range next.links {
-			if err := tx.Where("issuer_id = ? AND subject = ?", k.issuerID, k.subject).Delete(&database.TokenUserLink{}).Error; err != nil {
-				return err
-			}
-		}
 		if len(next.links) == 0 {
 			return nil
 		}
-		return tx.CreateInBatches(next.rows(), 100).Error
+		if err := tx.Where("user_id IN ?", slices.Collect(maps.Keys(next.byUser))).Delete(&database.TokenUserLink{}).Error; err != nil {
+			return err
+		}
+		// A subject that was another user's keeps its row.
+		return tx.Clauses(clause.OnConflict{UpdateAll: true}).CreateInBatches(next.rows(), 100).Error
 	})
 	if err = database.NoteWrite(database.WriteConfiguration, err); err != nil {
 		return fmt.Errorf("store a token user's links: %w", err)

@@ -18,6 +18,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
@@ -523,4 +524,46 @@ func TestTokenBindingStore_ReplaceUser(t *testing.T) {
 	require.NoError(t, err)
 	check(restarted)
 	assert.Equal(t, tokenbinding.UserGroupsHash([]*pb.TokenUserLink{next, bob}), restarted.UserGroupsHash())
+}
+
+// checkUserLinkIndex checks that byUser names exactly the links held.
+func checkUserLinkIndex(t *testing.T, s *TokenBindingStore) {
+	t.Helper()
+	n := 0
+	for id, keys := range s.users.byUser {
+		for _, k := range keys {
+			n++
+			assert.Equal(t, id, s.users.links[k].UserID, "%v", k)
+		}
+	}
+	assert.Len(t, s.users.links, n)
+}
+
+// A subject that moves to another user leaves the first one, who keeps the
+// rest; a later answer about the first does not take it back.
+func TestTokenBindingStore_ReplaceUserMovesASubject(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		store, err := NewTokenBindingStore(db)
+		require.NoError(t, err)
+		link := tokenUserLink
+		require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{link("a1", 42, 0), link("a2", 42, 0), link("b1", 43, 0)}))
+		checkUserLinkIndex(t, store)
+		replace := func(links ...*pb.TokenUserLink) {
+			t.Helper()
+			require.NoError(t, store.ReplaceUser(store.UserLinksSeq(), links))
+			checkUserLinkIndex(t, store)
+		}
+		replace(link("b1", 43, 0), link("a2", 43, 0))
+		replace(link("a1", 42, 0), link("a3", 42, 0))
+
+		restarted, err := NewTokenBindingStore(db)
+		require.NoError(t, err)
+		for _, s := range []*TokenBindingStore{store, restarted} {
+			got := map[string]uint{}
+			for k, l := range s.users.links {
+				got[k.subject] = l.UserID
+			}
+			assert.Equal(t, map[string]uint{"a1": 42, "a3": 42, "a2": 43, "b1": 43}, got)
+		}
+	})
 }

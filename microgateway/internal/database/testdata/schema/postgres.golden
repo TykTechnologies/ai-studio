@@ -636,6 +636,7 @@ TABLE token_bindings
   column agent boolean(bool) nullable=NO default=false
 TABLE token_user_links
   constraint token_user_links_pkey PRIMARY KEY (issuer_id, subject)
+  index CREATE INDEX idx_token_user_links_user_id ON token_user_links USING btree (user_id)
   index CREATE UNIQUE INDEX token_user_links_pkey ON token_user_links USING btree (issuer_id, subject)
   column issuer_id bigint(int8) nullable=NO precision=64 scale=0
   column subject character varying(varchar) nullable=NO len=255
