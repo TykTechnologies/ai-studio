@@ -585,6 +585,7 @@ User documentation: `docs/site/docs/tyk-mcp-integration.md`. Per-agent Tyk keys 
 **Aggregators** (schema 74, `mcp_aggregators`: one per App and connection). The proxy has the upstream `tyk://mcp-aggregator` and the listen path `/app-<id>-mcp/`, and is not catalogued by sync.
 - Members are the App's keyable servers on the connection (more than 50 is refused), with the key's tool allow-lists. An unreadable policy is an error, never "every tool".
 - The key gets it through a Studio-managed ACL policy (Dashboard) or inline rights (Gateway).
+- Tyk calls a member at its bare listen path. Studio strips `/mcp` from a remote server's upstream (`upstreamBase`), so a member that answers only at `/mcp` has no tools through the aggregator (midsommar-clean-znqr.444).
 - Additions wait for the next save. Removals are pushed before the key is granted the aggregator; if that fails, the key does not get it.
 - What a sync corrects, because it evaluates every live key: members and tools the key no longer reaches, and the aggregator's limits and tool rules (its policy on a Dashboard, the key's entry on a Gateway), also when they were changed on the Tyk side or saved by an earlier build.
 - What a sync does not correct: the aggregator proxy itself. A proxy edited or deleted on the Tyk side stays that way until the next save, and new servers join only then.

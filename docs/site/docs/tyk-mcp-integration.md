@@ -354,6 +354,10 @@ the App's own key for the connection, at `/app-<app id>-mcp/` on the gateway.
 - **MCP version:** Tyk's aggregators speak MCP 2026-07-28 only, and offer tools
   only. The tools of a remote server that does not support that version are
   missing.
+- **Servers behind `/mcp`:** an aggregator calls a server at its upstream URL
+  without a path of its own. AI Studio removes a trailing `/mcp` from a remote
+  server's upstream URL when you register it, so the tools of such a server
+  are missing unless it also answers without `/mcp`. Call it directly.
 - **Limits:** all servers in the aggregator share one rate limit and one
   quota, the strictest of theirs. A server without a limit shares them too.
   Calls through the aggregator count separately from direct calls, so an App
