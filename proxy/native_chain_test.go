@@ -126,7 +126,7 @@ func newFakeResponsesAPI(t *testing.T) *fakeResponsesAPI {
 	f := &fakeResponsesAPI{responses: map[string]map[string]any{}, files: map[string]*fakeOpenAIFile{}, batches: map[string]map[string]any{},
 		conversations: map[string]map[string]any{}}
 	f.server = httptest.NewServer(http.HandlerFunc(f.serve))
-	t.Cleanup(f.server.Close)
+	cleanupOnce(t, f.server.Close)
 	return f
 }
 

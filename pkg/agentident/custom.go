@@ -196,7 +196,8 @@ func product(h http.Header) (name, version string) {
 }
 
 // ValidVersion reports whether v is a version OlderVersion can compare:
-// major.minor or major.minor.patch, with an optional suffix.
+// major.minor or major.minor.patch, with an optional suffix, and at most 64
+// bytes.
 func ValidVersion(v string) bool {
 	_, ok := parseVersion(v)
 	return ok

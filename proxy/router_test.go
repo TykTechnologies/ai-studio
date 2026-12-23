@@ -199,7 +199,7 @@ func newRouterHarness(t *testing.T, o routerHarnessOpts) *routerHarness {
 	require.NoError(t, h.proxy.loadResources())
 	srv := &http.Server{Handler: serveWithRecorder(h.proxy.createHandler(), recorder)}
 	go func() { _ = srv.Serve(ln) }()
-	t.Cleanup(func() {
+	cleanupOnce(t, func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(ctx)
