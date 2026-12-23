@@ -19,6 +19,10 @@ const (
 	// MaxAssertionLifetime caps how far ahead of now an assertion's exp may
 	// be: its jti is held until then.
 	MaxAssertionLifetime = 10 * time.Minute
+	// MaxAssertionLength caps an assertion, which is read before the client
+	// is authenticated. A JWT with a few claims and an RSA 4096 signature
+	// takes about 1.5 KiB.
+	MaxAssertionLength = 16 << 10
 	// maxJWKSURILength is the oauth_clients.jwks_uri column.
 	maxJWKSURILength = 2048
 )
@@ -93,6 +97,9 @@ func ClientAssertionVerifierOf() ClientAssertionVerifier {
 // is then verified against its own keys, so a forged sub only picks whose
 // keys the signature is checked with.
 func UnverifiedSubject(assertion string) (string, bool) {
+	if len(assertion) > MaxAssertionLength {
+		return "", false
+	}
 	parts := strings.Split(assertion, ".")
 	if len(parts) != 3 {
 		return "", false

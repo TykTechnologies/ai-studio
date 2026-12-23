@@ -241,15 +241,14 @@ func NewFetcherWithOptions(o FetcherOptions) *Fetcher {
 	return &Fetcher{policy: policy, client: client}
 }
 
-// Fetch gets the document at clientID and returns its body. clientID must
-// have passed ValidateClientID. Every error wraps ErrFetch.
+// Fetch gets the document at clientID, which must be a valid client_id URL
+// (ValidateClientID), and returns its body. Every error wraps ErrFetch.
 func (f *Fetcher) Fetch(ctx context.Context, clientID string) ([]byte, error) {
-	u, err := f.policy.Validate(clientID)
-	if err != nil {
+	if _, err := ValidateClientID(clientID); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrFetch, err)
 	}
-	if u.Scheme != "https" {
-		return nil, fmt.Errorf("%w: not https", ErrFetch)
+	if _, err := f.policy.Validate(clientID); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrFetch, err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, FetchTimeout)
 	defer cancel()

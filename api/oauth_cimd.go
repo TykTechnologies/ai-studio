@@ -86,7 +86,7 @@ func cimdClientHost(clientID string) string {
 // verifyClientAssertion authenticates a private_key_jwt document client
 // (where names the endpoint in the log): the Enterprise verifier checks
 // the assertion against the keys the client's document published, with
-// the token endpoint as audience, and its jti is then used once across
+// the token endpoint as audience at every endpoint (RFC 7523 section 3), and its jti is then used once across
 // every replica (models.ConsumeClientAssertionJTI). It answers the request
 // and reports false on a refusal.
 func (a *API) verifyClientAssertion(c *gin.Context, where string, client *models.OAuthClient, assertion string) bool {
@@ -117,6 +117,9 @@ func (a *API) verifyClientAssertion(c *gin.Context, where string, client *models
 		invalidClient(c, "Client authentication failed (invalid client assertion).")
 		return false
 	}
+	// The verifier checks these too, with the leeway for clock skew that the
+	// extra minute allows for; a jti is held until exp, so its bound is
+	// checked here whatever the verifier does.
 	now := time.Now()
 	if verified.JTI == "" || len(verified.JTI) > models.MaxAssertionJTILength ||
 		!verified.ExpiresAt.After(now) || verified.ExpiresAt.After(now.Add(oauthcimd.MaxAssertionLifetime+time.Minute)) {

@@ -95,7 +95,7 @@ func TestParse(t *testing.T) {
 		"client_secret":         func(d map[string]any) { d["client_secret"] = "s3cret" },
 		"client_secret_expires": func(d map[string]any) { d["client_secret_expires_at"] = 0 },
 		"no name":               func(d map[string]any) { d["client_name"] = "  " },
-		"long name":             func(d map[string]any) { d["client_name"] = strings.Repeat("n", 256) },
+		"long name":             func(d map[string]any) { d["client_name"] = strings.Repeat("n", maxClientNameLength+1) },
 		"control in name":       func(d map[string]any) { d["client_name"] = "Agent‮evil" },
 		"no redirects":          func(d map[string]any) { d["redirect_uris"] = []string{} },
 		"comma in redirect": func(d map[string]any) {
@@ -152,7 +152,7 @@ func TestFetch(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, body, string(got))
 
-	for _, path := range []string{"/redirect", "/html", "/big", "/missing"} {
+	for _, path := range []string{"", "/", "/a/../client.json", "/client.json#x", "/redirect", "/html", "/big", "/missing"} {
 		_, err := f.Fetch(ctx, srv.URL+path)
 		assert.ErrorIs(t, err, ErrFetch, path)
 	}
@@ -183,8 +183,14 @@ func (stubVerifier) Verify(context.Context, ClientAssertion) (*VerifiedAssertion
 }
 
 func withVerifier(t *testing.T) {
+	useVerifier(t, stubVerifier{})
+}
+
+// useVerifier registers v (nil: none, as in the Community Edition) for the
+// test and puts back what was registered.
+func useVerifier(t *testing.T, v ClientAssertionVerifier) {
 	prev := ClientAssertionVerifierOf()
-	RegisterClientAssertionVerifier(stubVerifier{})
+	RegisterClientAssertionVerifier(v)
 	t.Cleanup(func() { RegisterClientAssertionVerifier(prev) })
 }
 
@@ -202,6 +208,7 @@ func TestParse_PrivateKeyJWT(t *testing.T) {
 	withJWKS := func(d map[string]any) { d["jwks"] = json.RawMessage(testJWKS) }
 
 	t.Run("community edition refuses it", func(t *testing.T) {
+		useVerifier(t, nil)
 		_, err := Parse(testID, pk(withJWKS), openRedirects(t))
 		require.ErrorIs(t, err, ErrInvalidDocument)
 		assert.Contains(t, err.Error(), "Enterprise Edition")
@@ -244,7 +251,8 @@ func TestUnverifiedSubject(t *testing.T) {
 	sub, ok := UnverifiedSubject(enc(`{"alg":"ES256"}`) + "." + enc(`{"sub":"`+testID+`"}`) + ".sig")
 	require.True(t, ok)
 	assert.Equal(t, testID, sub)
-	for _, bad := range []string{"", "a.b", enc(`{}`) + "." + enc(`{}`) + ".s", "a.!!.c"} {
+	for _, bad := range []string{"", "a.b", enc(`{}`) + "." + enc(`{}`) + ".s", "a.!!.c",
+		"a." + enc(`{"sub":"`+testID+`","pad":"`+strings.Repeat("x", MaxAssertionLength)+`"}`) + ".s"} {
 		_, ok := UnverifiedSubject(bad)
 		assert.False(t, ok, bad)
 	}

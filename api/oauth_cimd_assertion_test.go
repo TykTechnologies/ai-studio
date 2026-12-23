@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,8 +22,10 @@ const pkClientID = "https://agent.example.com/client.json"
 // fakeVerifier stands in for the Enterprise verifier: it accepts the
 // assertion "good-<jti>" and records what it was asked.
 type fakeVerifier struct {
-	got oauthcimd.ClientAssertion
-	exp time.Duration
+	got   oauthcimd.ClientAssertion
+	exp   time.Duration
+	jti   string // replaces the assertion's when noJTI or jti is set
+	noJTI bool
 }
 
 func (v *fakeVerifier) SigningAlgorithms() []string { return []string{"ES256", "RS256"} }
@@ -32,7 +35,11 @@ func (v *fakeVerifier) Verify(_ context.Context, a oauthcimd.ClientAssertion) (*
 	if len(a.Assertion) < 5 || a.Assertion[:5] != "good-" {
 		return nil, oauthcimd.ErrAssertion
 	}
-	return &oauthcimd.VerifiedAssertion{JTI: a.Assertion[5:], ExpiresAt: time.Now().Add(v.exp)}, nil
+	jti := a.Assertion[5:]
+	if v.jti != "" || v.noJTI {
+		jti = v.jti
+	}
+	return &oauthcimd.VerifiedAssertion{JTI: jti, ExpiresAt: time.Now().Add(v.exp)}, nil
 }
 
 // useAssertionVerifier installs v (nil: none, as in the Community
@@ -75,9 +82,9 @@ func assertionForm(clientID, assertion string) url.Values {
 }
 
 // A private_key_jwt client has no secret, but never takes the public
-// client path: no credentials, empty Basic credentials (what schema < 89
-// code let through, hence MinReader 89) or a secret are all refused before
-// the grant is looked at.
+// client path: no credentials, empty Basic credentials (what code older
+// than this check let through) or a secret are all refused before the grant
+// is looked at.
 func TestOAuthToken_PrivateKeyJWTClientNeedsAnAssertion(t *testing.T) {
 	f := newTokenFixture(t)
 	pkJWTClient(t, f)
@@ -145,6 +152,27 @@ func TestOAuthToken_PrivateKeyJWTAssertion(t *testing.T) {
 		status, _, body := f.token(refreshForm(assertionForm(pkClientID, "good-jti-long")), nil)
 		require.Equal(t, http.StatusUnauthorized, status, body)
 	})
+	t.Run("expired", func(t *testing.T) {
+		v.exp = -time.Second
+		t.Cleanup(func() { v.exp = 5 * time.Minute })
+		status, _, body := f.token(refreshForm(assertionForm(pkClientID, "good-jti-expired")), nil)
+		require.Equal(t, http.StatusUnauthorized, status, body)
+	})
+	t.Run("jti missing or too long", func(t *testing.T) {
+		t.Cleanup(func() { v.jti, v.noJTI = "", false })
+		v.noJTI = true
+		status, _, body := f.token(refreshForm(assertionForm(pkClientID, "good-jti-none")), nil)
+		require.Equal(t, http.StatusUnauthorized, status, body)
+		v.jti = strings.Repeat("j", models.MaxAssertionJTILength+1)
+		status, _, body = f.token(refreshForm(assertionForm(pkClientID, "good-jti-long-id")), nil)
+		require.Equal(t, http.StatusUnauthorized, status, body)
+	})
+	t.Run("assertion too long", func(t *testing.T) {
+		v.got = oauthcimd.ClientAssertion{}
+		status, _, body := f.token(refreshForm(assertionForm(pkClientID, "good-"+strings.Repeat("x", oauthcimd.MaxAssertionLength))), nil)
+		require.Equal(t, http.StatusUnauthorized, status, body)
+		require.Empty(t, v.got.Assertion, "it does not reach the verifier")
+	})
 	t.Run("assertion and secret together", func(t *testing.T) {
 		form := refreshForm(assertionForm(pkClientID, "good-jti-2"))
 		form.Set("client_secret", "x")
@@ -162,6 +190,34 @@ func TestOAuthToken_PrivateKeyJWTAssertion(t *testing.T) {
 		require.Equal(t, http.StatusUnauthorized, status, body)
 		require.Contains(t, oe.ErrorDescription, "registered token_endpoint_auth_method")
 	})
+}
+
+// The revocation endpoint authenticates the client the same way: the token
+// endpoint is the audience there too, and a jti used at one endpoint is used
+// at the other.
+func TestOAuthRevoke_PrivateKeyJWTAssertion(t *testing.T) {
+	f := newTokenFixture(t)
+	pkJWTClient(t, f)
+	v := &fakeVerifier{exp: 5 * time.Minute}
+	useAssertionVerifier(t, v)
+	form := func(assertion string) url.Values {
+		vals := assertionForm(pkClientID, assertion)
+		vals.Set("token", "no-such-token")
+		return vals
+	}
+
+	status, _ := f.revoke(form("good-revoke-1"), nil)
+	require.Equal(t, http.StatusOK, status)
+	require.Contains(t, v.got.Audience, "/oauth/token")
+
+	for name, assertion := range map[string]string{"replayed": "good-revoke-1", "forged": "forged"} {
+		status, oe := f.revoke(form(assertion), nil)
+		require.Equal(t, http.StatusUnauthorized, status, name)
+		require.Equal(t, "invalid_client", oe.Error, name)
+	}
+	status, oe, _ := f.token(refreshForm(assertionForm(pkClientID, "good-revoke-1")), nil)
+	require.Equal(t, http.StatusUnauthorized, status)
+	require.Contains(t, oe.ErrorDescription, "already used")
 }
 
 // The metadata offers private_key_jwt, with the verifier's algorithms, only

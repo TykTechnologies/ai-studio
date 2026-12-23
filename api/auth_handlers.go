@@ -1739,6 +1739,10 @@ func oauthClientCredentials(c *gin.Context, clientID, clientSecret string) (stri
 			invalidClient(c, "client_assertion_type must be "+oauthcimd.ClientAssertionType+", with a client_assertion.")
 			return "", "", "", false
 		}
+		if len(assertion) > oauthcimd.MaxAssertionLength {
+			invalidClient(c, "Client authentication failed (the client assertion is too long).")
+			return "", "", "", false
+		}
 		if clientSecret != "" || strings.HasPrefix(strings.ToLower(c.GetHeader("Authorization")), "basic ") {
 			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Use one client authentication method: a client assertion or a client secret, not both."})
 			return "", "", "", false
@@ -1787,8 +1791,9 @@ func (a *API) authenticateOAuthClient(c *gin.Context, where, clientID, clientSec
 
 	// A private_key_jwt client authenticates with an assertion and nothing
 	// else, and only it may send one. It has no secret, so the public
-	// client path below must never see it: older code (schema < 82) does
-	// let one through with empty Basic credentials, hence MinReader 82.
+	// client path below must never see it. Code older than this check
+	// lets one through with empty Basic credentials, which is why its
+	// schema change raises the minimum reader (models/schema_version.go).
 	pkJWT := authMethod == oauthcimd.AuthMethodPrivateKeyJWT
 	if pkJWT != (client.TokenEndpointAuthMethod == oauthcimd.AuthMethodPrivateKeyJWT) {
 		log.Printf(where+": client %s authenticated with %s, registered %s", clientID, authMethod, client.TokenEndpointAuthMethod)

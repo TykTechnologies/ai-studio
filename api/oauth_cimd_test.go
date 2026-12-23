@@ -133,7 +133,7 @@ func TestOAuthAuthorize_CIMDClient(t *testing.T) {
 		require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
 		resp := oauthErr(t, w.Body.Bytes())
 		require.Equal(t, "invalid_client", resp["error"])
-		require.NotContains(t, resp["error_description"], "500", "the fetch detail is logged, not returned")
+		require.Equal(t, oauthcimd.ErrFetch.Error()+" at the client_id URL.", resp["error_description"], "the fetch detail is logged, not returned")
 	})
 
 	t.Run("consent shows the document host", func(t *testing.T) {
