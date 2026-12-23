@@ -33,7 +33,15 @@ func apiTokenSQLite(t *testing.T) *gorm.DB {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "gateway.db")+"?_busy_timeout=5000"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
 	require.NoError(t, database.Migrate(db))
-	t.Cleanup(func() { database.Close(db) })
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		require.NoError(t, sqlDB.Close())
+		// Close does not wait for a query in progress, such as that update.
+		// It could still write to the folder while the folder is removed.
+		require.Eventually(t, func() bool { return sqlDB.Stats().OpenConnections == 0 }, 30*time.Second, time.Millisecond,
+			"a query still runs on the closed database")
+	})
 	return db
 }
 
