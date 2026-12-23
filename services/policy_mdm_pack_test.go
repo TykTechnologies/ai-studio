@@ -89,7 +89,7 @@ func TestPolicyMDMPack_Confirmation(t *testing.T) {
 	if !config.IsEnterprise() {
 		t.Skip("only the Enterprise Edition publishes locked policies")
 	}
-	s, _ := policyFixture(t, pgtest.OpenSQLite(t))
+	s, project := policyFixture(t, pgtest.OpenSQLite(t))
 	_, err := s.Create("eng", "Engineering", "")
 	require.NoError(t, err)
 	_, err = s.Publish("eng", []byte(policySandbox), 1)
@@ -107,4 +107,17 @@ func TestPolicyMDMPack_Confirmation(t *testing.T) {
 	assert.Empty(t, b.got)
 	require.NoError(t, build(models.AgentTypeOpenCode))
 	assert.Len(t, b.got, 1)
+
+	// An assignment to all agent types of a project changes nothing here.
+	_, err = s.Assign("", &project.ID, "eng", policyAgentTypes...)
+	require.NoError(t, err)
+	assert.Equal(t, []string{models.AgentTypeOpenCode}, needed(t, build()))
+	assert.Len(t, b.got, 1)
+	require.NoError(t, build(models.AgentTypeOpenCode))
+	assert.Len(t, b.got, 2)
+	generic := PolicyMDMPackInput{Version: "1", AgentType: models.AgentTypeGeneric, Platform: mdmpack.Linux, StudioURL: exampleStudio, SignInURL: exampleSignIn}
+	var input *PolicyPackInputError
+	_, err = s.MDMPack(b, "eng", generic)
+	require.ErrorAs(t, err, &input, "a type without settings gets no pack")
+	assert.Len(t, b.got, 2)
 }
