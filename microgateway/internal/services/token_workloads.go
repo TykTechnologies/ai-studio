@@ -41,6 +41,9 @@ func (a *TokenAuthenticator) authenticateWorkload(res *tokenauth.Result) (*Token
 		id.Actor == nil || id.Actor.ID != res.SPIFFEID || id.Actor.Verification != authidentity.VerificationVerified {
 		return nil, refuseWorkload(tokenauth.ReasonMalformedToken, "the validator returned no attested identity for the SPIFFE ID")
 	}
+	if err := a.bindingsReady(); err != nil {
+		return nil, err
+	}
 	registry := InstalledAgents()
 	agent := registry.Bound(agentregistry.Key{Kind: models.AppBindingSPIFFE, Value: res.SPIFFEID})
 	if (agent == nil || agent.Usable()) && registry.Unchecked() {

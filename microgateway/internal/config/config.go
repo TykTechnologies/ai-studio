@@ -261,7 +261,9 @@ type HubSpokeConfig struct {
 	CredentialSync string `env:"EDGE_CREDENTIAL_SYNC" envDefault:"on_demand"`
 	// CredentialSyncMaxAge is how long the synced list is trusted after
 	// the last successful sync; past it the edge behaves as on_demand
-	// until a sync succeeds. 0 means no limit.
+	// until a sync succeeds. It is also how long the token binding table is
+	// used after the control plane last confirmed it, on every edge; past it
+	// identity provider tokens get a retryable 503. 0 means no limit.
 	CredentialSyncMaxAge time.Duration `env:"EDGE_CREDENTIAL_SYNC_MAX_AGE" envDefault:"24h"`
 	EdgeID            string        `env:"EDGE_ID" envDefault:""`
 	EdgeNamespace     string        `env:"EDGE_NAMESPACE" envDefault:""`

@@ -185,6 +185,9 @@ func (a *TokenAuthenticator) AuthenticateRequest(ctx context.Context, credential
 		}
 		return a.authenticateWorkload(res)
 	}
+	if err := a.bindingsReady(); err != nil {
+		return nil, err
+	}
 	// A client bound to a suspended or revoked agent App is refused as the
 	// agent (TAS-84 znqr.135), also when the registry has it before the
 	// binding table marks the client's App off.

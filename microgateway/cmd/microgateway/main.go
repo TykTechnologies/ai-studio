@@ -163,6 +163,7 @@ func main() {
 		if err != nil {
 			log.Fatal().Err(err).Msg("Failed to load the token binding table")
 		}
+		tokenBindings.SetMaxAge(cfg.HubSpoke.CredentialSyncMaxAge)
 		defer tokenBindings.Close()
 		edgeClient.SetTokenBindings(tokenBindings)
 		lastKnownGood = mustStartEdgeClient(edgeClient, db)
