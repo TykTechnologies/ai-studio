@@ -102,6 +102,25 @@ describe("MCPCredentials", () => {
     await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith("/mcp-credentials/cred-1/revoke", { reason: "offboarding" }));
   });
 
+  it("says when a revoked key may still be on at Tyk", async () => {
+    mockGets();
+    apiClient.post.mockResolvedValue({ data: { ...credential, status: "revoked", tyk_confirmed: false, last_error: "no answer from Tyk" } });
+    renderPage();
+    await openRowMenu("credential-cred-1");
+    fireEvent.click(await screen.findByTestId("revoke-cred-1"));
+    fireEvent.click(await screen.findByTestId("confirm-action"));
+    expect(await screen.findByText(/revoked in AI Studio, but is not yet switched off at Tyk\. .*: no answer from Tyk/)).toBeInTheDocument();
+  });
+
+  it.each([
+    [false, "Revoked, not yet switched off at Tyk"],
+    [true, "Revoked"],
+  ])("shows a revoked key with tyk_confirmed %s as such", async (tyk_confirmed, label) => {
+    mockGets([{ ...credential, status: "revoked", tyk_confirmed }]);
+    renderPage();
+    expect(await screen.findByTestId("status-revoked")).toHaveTextContent(new RegExp(`^${label}$`));
+  });
+
   it("filters the ledger by status", async () => {
     mockGets();
     renderPage();

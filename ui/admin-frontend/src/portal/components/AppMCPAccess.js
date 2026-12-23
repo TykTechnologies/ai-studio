@@ -227,6 +227,9 @@ const AppMCPAccess = ({ appId, credentialActive, onSummary }) => {
   // Keys replaced by a rotation that Tyk has not let go of yet.
   const replacedFor = (connectionId) =>
     credentials.filter((c) => c.connection_id === connectionId && c.status === "rotating_out" && c.last_error);
+  // Tyk has not confirmed that these are off. A live key with an error shows
+  // that instead.
+  const unconfirmed = credentials.filter((c) => c.tyk_confirmed === false && !(c.status === "suspended" && c.last_error));
   const groups = connections.length
     ? connections.map((conn) => ({ conn, servers: servers.filter((s) => s.connection_id === conn.connection_id) }))
     : [{ conn: null, servers }];
@@ -238,6 +241,11 @@ const AppMCPAccess = ({ appId, credentialActive, onSummary }) => {
           {error}
         </Alert>
       )}
+      {unconfirmed.map((c) => (
+        <Alert key={c.id} severity="warning" sx={{ mb: 2 }} data-testid={`key-may-be-on-${c.id}`}>
+          Your {c.status} key {c.key_hint ? `…${c.key_hint}` : c.tyk_key_hash?.slice(0, 8)} is not yet switched off at Tyk, so it may still work. AI Studio tries again with every sync.
+        </Alert>
+      ))}
       {groups.map(({ conn, servers: group }) => {
         const live = conn ? liveFor(conn.connection_id) : null;
         return (

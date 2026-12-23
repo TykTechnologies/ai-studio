@@ -196,6 +196,7 @@ func (a *API) rotateMCPCredential(c *gin.Context) {
 
 // suspendMCPCredential godoc
 // @Summary Switch a minted key off on the Dashboard
+// @Description tyk_confirmed says whether Tyk has confirmed that the key is off. False means that it may still work: last_error says why, and AI Studio tries again with every sync.
 // @Tags TykMCP
 // @Param id path string true "Credential ID"
 // @Success 200 {object} models.MCPCredentialResponse
@@ -220,6 +221,7 @@ func (a *API) resumeMCPCredential(c *gin.Context) {
 
 // revokeMCPCredential godoc
 // @Summary Revoke a minted key
+// @Description tyk_confirmed says whether Tyk has confirmed that the key is off. False means that it may still work: last_error says why, and AI Studio tries again with every sync. If Tyk refuses, the answer is an error and the credential stays live, with revoke_mode requested, until a sync succeeds.
 // @Tags TykMCP
 // @Param id path string true "Credential ID"
 // @Success 200 {object} models.MCPCredentialResponse

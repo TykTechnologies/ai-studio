@@ -7,6 +7,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services/tykmcp"
 )
 
 // ErrMCPServerNotVisible is returned when an App would be bound to an MCP
@@ -172,6 +173,49 @@ func (s *Service) syncMCPGrantsOfCredential(credentialID uint) {
 	for _, id := range appIDs {
 		s.syncAppMCPGrants(id)
 	}
+}
+
+// MCPKeyWarnings says which Tyk keys of an App that was just suspended or
+// revoked Tyk has not confirmed to be off, for the person who did it. With
+// cause, each says why (administrators). A key list that cannot be read is
+// a warning too.
+func (s *Service) MCPKeyWarnings(ctx context.Context, appID uint, cause bool) []string {
+	if s.TykMCP == nil {
+		return nil
+	}
+	list, err := s.TykMCP.ListCredentials(ctx, tykmcp.CredentialFilter{AppID: appID, PageSize: 100})
+	if errors.Is(err, tykmcp.ErrEnterpriseFeature) {
+		return nil
+	}
+	if err != nil {
+		logger.Warnf("mcp keys of app %d not checked after it was switched off: %v", appID, err)
+		return []string{"AI Studio could not check whether the App's Tyk keys are switched off. Look at them under MCP credentials."}
+	}
+	var out []string
+	for _, c := range list.Credentials {
+		switch c.Status {
+		case models.MCPCredentialSuspended, models.MCPCredentialRevoked:
+			if c.TykConfirmed == nil || *c.TykConfirmed {
+				continue
+			}
+		case models.MCPCredentialMinting, models.MCPCredentialFailed:
+			continue // no key yet: the mint withdraws it once it sees the App
+		}
+		key := "key"
+		if c.KeyHint != "" {
+			key = "key …" + c.KeyHint
+		} else if len(c.TykKeyHash) >= 8 {
+			key = "key " + c.TykKeyHash[:8]
+		}
+		msg := fmt.Sprintf("The App's Tyk %s on %s may still be on. AI Studio tries again with every sync", key, c.ConnectionName)
+		if cause && c.LastError != "" {
+			msg += ": " + c.LastError
+		} else {
+			msg += "."
+		}
+		out = append(out, msg)
+	}
+	return out
 }
 
 func logAppMCPGrantSyncFailure(appID uint, err error) {

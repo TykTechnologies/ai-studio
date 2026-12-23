@@ -43,6 +43,7 @@ import {
   connectionToForm,
   DataPlanes,
   ProbePanel,
+  KeySettingsAlert,
 } from "./tykShared";
 import TykGatewayNodes from "./TykGatewayNodes";
 import TykIngestAnalytics from "./TykIngestAnalytics";
@@ -226,6 +227,8 @@ const TykConnectionForm = () => {
             {connection.degraded_reason}
           </Alert>
         )}
+
+        <KeySettingsAlert capabilities={connection?.capabilities} sx={{ mb: 2 }} />
 
         {editing && connection && (
           <Section

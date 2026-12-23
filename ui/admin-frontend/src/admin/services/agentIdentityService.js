@@ -46,10 +46,14 @@ export const getAgentApp = async (id) => (await apiClient.get(`/apps/${id}`)).da
 export const updateAgent = async (id, attributes) =>
   (await apiClient.patch(`/apps/${id}`, { data: { type: "apps", attributes } })).data.data;
 
-/** Suspend, reactivate or revoke an agent App; returns the updated App. */
+/**
+ * Suspend, reactivate or revoke an agent App; returns the updated App and
+ * the warnings (its Tyk keys that Tyk has not confirmed to be off).
+ */
 export const setAgentStatus = async (id, action) => {
   if (!STATUS_ACTIONS[action]) throw new Error(`unknown agent action ${action}`);
-  return (await apiClient.post(`/apps/${id}/${action}`)).data.data;
+  const { data, warnings = [] } = (await apiClient.post(`/apps/${id}/${action}`)).data;
+  return { app: data, warnings };
 };
 
 export const listBindings = async (id) => (await apiClient.get(`/apps/${id}/bindings`)).data?.data || [];

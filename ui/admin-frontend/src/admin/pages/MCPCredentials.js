@@ -57,8 +57,14 @@ const DRIFT_LABELS = {
 const statusColor = (s) => ({ active: "success", suspended: "warning", rotating_out: "warning", revoked: "default", failed: "error" }[s] || "default");
 const driftColor = (d) => ({ none: "default", pending_widen: "info", applying: "warning", error: "error" }[d] || "default");
 
-export const CredentialStatusChip = ({ status }) => (
-  <Chip size="small" label={STATUS_LABELS[status] || status} color={statusColor(status)} data-testid={`status-${status}`} />
+// tykConfirmed false: Tyk has not confirmed that the key is off.
+export const CredentialStatusChip = ({ status, tykConfirmed }) => (
+  <Chip
+    size="small"
+    label={`${STATUS_LABELS[status] || status}${tykConfirmed === false ? ", not yet switched off at Tyk" : ""}`}
+    color={tykConfirmed === false ? "error" : statusColor(status)}
+    data-testid={`status-${status}`}
+  />
 );
 export const DriftChip = ({ drift, detail }) => (
   <Tooltip title={detail || ""}>
@@ -142,12 +148,15 @@ const CredentialsTab = ({ connections, initial, notify, canExecute, onEmptyMint 
       if (action === "rotate") {
         setMinted(res.data);
         notify(`Rotated the key for ${row.app_name || `app ${row.app_id}`}.`);
+      } else if (["suspend", "revoke"].includes(action) && res.data?.tyk_confirmed === false) {
+        notify(`The key was ${action === "revoke" ? "revoked" : "suspended"} in AI Studio, but is not yet switched off at Tyk. AI Studio tries again with every sync${res.data.last_error ? `: ${res.data.last_error}` : "."}`, "warning");
       } else {
         notify(`Credential ${row.id.slice(0, 8)}… ${action === "apply-drift" ? "updated" : action + "d"}.`);
       }
       await load();
     } catch (err) {
       notify(apiErrorDetail(err, `Failed to ${action} credential`), "error");
+      await load(); // the row says why
     }
   };
 
@@ -184,7 +193,7 @@ const CredentialsTab = ({ connections, initial, notify, canExecute, onEmptyMint 
         headerName: "Status",
         renderCell: (row) => (
           <Box>
-            <CredentialStatusChip status={row.status} />
+            <CredentialStatusChip status={row.status} tykConfirmed={row.tyk_confirmed} />
             {row.revoke_reason && (
               <Typography variant="caption" display="block" color="text.secondary">
                 {row.revoke_reason}

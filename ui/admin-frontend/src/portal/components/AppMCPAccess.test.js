@@ -182,4 +182,19 @@ describe("AppMCPAccess", () => {
     await waitFor(() => expect(screen.getByTestId("mint-1")).toBeEnabled());
     expect(screen.getByTestId("mcp-access-error")).toHaveTextContent("the connection is not active");
   });
+
+  it("says as long as a revoked key may still be on at Tyk", async () => {
+    pubClient.get.mockResolvedValue(
+      summary({
+        credentials: [
+          { id: "cred-1", status: "revoked", connection_id: 1, key_hint: "key1", tyk_confirmed: false, last_error: "403" },
+          { id: "cred-2", status: "revoked", connection_id: 1, key_hint: "key2", tyk_confirmed: true },
+        ],
+        connections: [{ connection_id: 1, connection_name: "Prod", can_mint: true }],
+      })
+    );
+    render(<AppMCPAccess appId="1" credentialActive />);
+    expect(await screen.findByTestId("key-may-be-on-cred-1")).toHaveTextContent("Your revoked key …key1 is not yet switched off at Tyk");
+    expect(screen.queryByTestId("key-may-be-on-cred-2")).not.toBeInTheDocument();
+  });
 });

@@ -81,6 +81,7 @@ const AgentIdentityDetail = () => {
   const [usage, setUsage] = useState(null);
   const [lastSeen, setLastSeen] = useState(undefined);
   const [error, setError] = useState("");
+  const [warnings, setWarnings] = useState([]);
   const [pending, setPending] = useState(null);
   const [editing, setEditing] = useState(false);
   const { notify, snackbarProps } = useFeedbackSnackbar();
@@ -133,8 +134,11 @@ const AgentIdentityDetail = () => {
     const action = pending;
     setPending(null);
     setError("");
+    setWarnings([]);
     try {
-      setApp(await setAgentStatus(id, action));
+      const res = await setAgentStatus(id, action);
+      setApp(res.app);
+      setWarnings(res.warnings);
     } catch (e) {
       setError(errorDetail(e, `Failed to ${action} the agent`));
     }
@@ -191,6 +195,11 @@ const AgentIdentityDetail = () => {
           </Alert>
         )}
         <ManagedByProjectBanner attributes={at} />
+        {warnings.map((w) => (
+          <Alert key={w} severity="warning" sx={{ mb: 2 }} data-testid="agent-key-warning">
+            {w}
+          </Alert>
+        ))}
         <Grid container spacing={2} sx={{ mb: 3 }}>
           <Field label="Owner">{owner || `User ${at.user_id}`}</Field>
           {isEnterprise && (

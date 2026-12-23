@@ -159,7 +159,7 @@ describe("AgentIdentityDetail", () => {
   });
 
   it("suspends after confirmation and shows the new status", async () => {
-    svc.setAgentStatus.mockResolvedValue(agent({ agent_status: "suspended" }));
+    svc.setAgentStatus.mockResolvedValue({ app: agent({ agent_status: "suspended" }), warnings: [] });
     renderDetail();
     fireEvent.click(await screen.findByRole("button", { name: "Suspend" }));
     expect(svc.setAgentStatus).not.toHaveBeenCalled();
@@ -170,6 +170,15 @@ describe("AgentIdentityDetail", () => {
     expect(await screen.findByText("suspended")).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Reactivate" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Suspend" })).not.toBeInTheDocument();
+  });
+
+  it("says when a Tyk key of the agent may still be on", async () => {
+    const warning = "The App's Tyk key on Prod may still be on. AI Studio tries again with every sync: 403";
+    svc.setAgentStatus.mockResolvedValue({ app: agent({ agent_status: "suspended" }), warnings: [warning] });
+    renderDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "Suspend" }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Suspend" }));
+    expect(await screen.findByTestId("agent-key-warning")).toHaveTextContent(warning);
   });
 
   // znqr.46: suspending or revoking in Studio does not reach MCP servers an
