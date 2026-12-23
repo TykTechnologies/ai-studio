@@ -31,7 +31,7 @@ func TestBedrockBridgeStreams_Guardrails(t *testing.T) {
 		name, path, body, auth, errMarker string
 	}
 	bridges := []bridge{
-		{"ai", "/ai/primary/v1/chat/completions", `{"model":"anthropic.claude-3","stream":true,"messages":[{"role":"user","content":"tidy my inbox"}]}`, "Authorization", `"type":"policy_violation"`},
+		{"ai", "/ai/primary/v1/chat/completions", `{"model":"anthropic.claude-3","stream":true,"messages":[{"role":"user","content":"tidy my inbox"}]}`, "Authorization", `"code":"policy_violation"`},
 		{"anthropic", "/anthropic/primary/v1/messages", `{"model":"anthropic.claude-3","stream":true,"max_tokens":64,"messages":[{"role":"user","content":"tidy my inbox"}]}`, "x-api-key", "event: error"},
 	}
 	postStatus := func(h *failoverHarness, b bridge) (int, string) {

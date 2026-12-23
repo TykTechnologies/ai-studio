@@ -123,6 +123,9 @@ type API struct {
 	// tokenAuth is the token authentication service (Enterprise); nil in
 	// the Community Edition, where its routes answer 402.
 	tokenAuth tokenauth.Service
+	// trustDomains manages the SPIFFE trust domains (Enterprise); nil in
+	// the Community Edition and in an Enterprise build without it.
+	trustDomains tokenauth.TrustDomains
 	// tykMCPFallback answers Tyk MCP routes when the service has no
 	// implementation attached (community stub semantics).
 	tykMCPFallback tykmcp.Service
@@ -241,6 +244,7 @@ func New(service *services.Service, disableCORS bool, authService *auth.AuthServ
 	}
 	if service != nil {
 		api.tokenAuth = tokenauth.NewService(tokenauth.DepsFor(service))
+		api.trustDomains = tokenauth.NewTrustDomains(tokenauth.DepsFor(service))
 	}
 
 	// Add telemetry middleware (ENT: tracks API actions, CE: no-op)
@@ -515,7 +519,7 @@ func (a *API) setupRoutes() error {
 	}
 	// Sign-in clients of coding agents (znqr.32; Enterprise): one path per
 	// agent type, which names the client (Claude Code sends no client_id).
-	signIn := public.Group(signInPrefix+"/:agentType", a.resolveSignInClient())
+	signIn := public.Group(models.SignInPathPrefix+"/:agentType", a.resolveSignInClient())
 	{
 		signIn.GET("/.well-known/oauth-authorization-server", a.handleSignInMetadata)
 		signIn.OPTIONS("/.well-known/oauth-authorization-server", a.handleSignInMetadata)
@@ -559,6 +563,14 @@ func (a *API) setupRoutes() error {
 		// Reject WebSocket/dev-server paths that shouldn't be handled by the SPA
 		if c.Request.URL.Path == "/ws" {
 			c.Status(http.StatusNotFound)
+			return
+		}
+
+		// A sign-in client's path that no route serves is a 404: the coding
+		// agent asks for optional endpoints there (Claude Code's
+		// managed/settings) and refuses to run on a page.
+		if p := c.Request.URL.Path; p == models.SignInPathPrefix || strings.HasPrefix(p, models.SignInPathPrefix+"/") {
+			c.JSON(http.StatusNotFound, OAuthErrorResponse{Error: "not_found"})
 			return
 		}
 
@@ -1244,6 +1256,11 @@ func (a *API) setupRoutes() error {
 	v1.PUT("/token-auth/issuers/:id", authz.FullAdmin, ta, a.updateTokenIssuer)
 	v1.DELETE("/token-auth/issuers/:id", authz.FullAdmin, ta, a.deleteTokenIssuer)
 	v1.POST("/token-auth/issuers/:id/test", authz.FullAdmin, ta, a.testTokenIssuer)
+	v1.GET("/token-auth/trust-domains", authz.FullAdmin, ta, a.requireTrustDomains, a.listSPIFFETrustDomains)
+	v1.POST("/token-auth/trust-domains", authz.FullAdmin, ta, a.requireTrustDomains, a.createSPIFFETrustDomain)
+	v1.GET("/token-auth/trust-domains/:id", authz.FullAdmin, ta, a.requireTrustDomains, a.getSPIFFETrustDomain)
+	v1.PUT("/token-auth/trust-domains/:id", authz.FullAdmin, ta, a.requireTrustDomains, a.updateSPIFFETrustDomain)
+	v1.DELETE("/token-auth/trust-domains/:id", authz.FullAdmin, ta, a.requireTrustDomains, a.deleteSPIFFETrustDomain)
 	v1.GET("/token-auth/settings", authz.FullAdmin, ta, a.getTokenAuthSettings)
 	v1.PUT("/token-auth/settings", authz.FullAdmin, ta, a.saveTokenAuthSettings)
 	v1.GET("/token-auth/template-mappings", authz.FullAdmin, ta, a.listTokenAuthMappings)

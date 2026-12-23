@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,8 +20,10 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -115,6 +118,17 @@ func TestTokenAuth_RefusalMetric(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, resp.StatusCode, "body: %s", body)
 	assert.NotContains(t, string(body), "expired")
 	assert.Equal(t, 1.0, scrapeMetric(t, "aistudio_token_auth_refusals_total", "reason", "expired", "issuer", "metric-idp")-before)
+
+	// So is a refused JWT-SVID, which has an identity error code to answer.
+	tokens.results["Bearer svid"] = TokenAuthResult{Outcome: TokenAuthRefused, Reason: tokenauth.ReasonUntrustedDomain,
+		Err: authidentity.NewError(authidentity.ErrInvalidToken, "untrusted")}
+	reason := string(tokenauth.ReasonUntrustedDomain)
+	before = scrapeMetric(t, "aistudio_token_auth_refusals_total", "reason", reason)
+	resp, body = h.post("/llm/call/primary/v1/chat/completions", failoverChatBody, "Authorization", "Bearer svid")
+	require.Equal(t, http.StatusUnauthorized, resp.StatusCode, "body: %s", body)
+	assert.Contains(t, string(body), authidentity.ErrInvalidToken)
+	assert.NotContains(t, string(body), "untrusted")
+	assert.Equal(t, 1.0, scrapeMetric(t, "aistudio_token_auth_refusals_total", "reason", reason)-before)
 	assert.Empty(t, h.primaryVendor.calls())
 }
 
@@ -459,4 +473,73 @@ func TestTokenAuth_SpanAndRefusalLog(t *testing.T) {
 	assert.Contains(t, out, `"reason":"expired"`)
 	assert.Contains(t, out, `"issuer":"span-idp"`)
 	assert.NotContains(t, out, "expired-token-value", "the token is never logged")
+}
+
+// A JWT-SVID (R10) is attested all the way: the validator's credential type
+// reaches the endpoint's minimum assurance, the Agent's SPIFFE binding, the
+// /ai/ loopback's inner hop and the usage record. A token of an issuer does
+// not meet that minimum, nor does a result that names no type.
+func TestTokenAuth_JWTSVIDIsAttestedEndToEnd(t *testing.T) {
+	checkEnforcer(t)
+	const spiffeID = "spiffe://example.org/bot"
+	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	llm, ok := h.proxy.GetLLM("primary")
+	require.True(t, ok)
+	llm.MinAssurance = string(authidentity.AssuranceAttested)
+
+	actor := &authidentity.Principal{Issuer: "spiffe://example.org", ID: spiffeID, Verification: authidentity.VerificationVerified}
+	tokens := newFakeTokenAuth().enable(AuthTargetLLM, "primary")
+	tokens.accept("idp-token", h.app.ID)
+	tokens.results["Bearer svid"] = TokenAuthResult{Outcome: TokenAuthAccepted, AppID: h.app.ID, Actor: spiffeID,
+		Identity: &authidentity.IdentityContext{CredentialType: authidentity.CredentialSVIDJWT, Actor: actor}}
+	tokens.results["Bearer untyped"] = TokenAuthResult{Outcome: TokenAuthAccepted, AppID: h.app.ID,
+		Identity: &authidentity.IdentityContext{Actor: actor}}
+
+	reg := agentregistry.New([]*pb.AgentAppConfig{{AppId: uint32(h.app.ID), Name: "bot", Status: models.AgentStatusActive,
+		Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingSPIFFE, Value: spiffeID}}}})
+	var mu sync.Mutex
+	var seen []AuthIdentity
+	h.proxy.credValidator.SetAuthHooks(&AuthHooks{TokenAuth: tokens.hook, ResolveAgent: func(r *http.Request, id *AuthIdentity) error {
+		agent, err := reg.Resolve(agentregistry.Request{Identity: &id.IdentityContext})
+		if err != nil {
+			return err
+		}
+		agentregistry.Apply(id, agent, r.Header)
+		mu.Lock()
+		defer mu.Unlock()
+		seen = append(seen, *id)
+		return nil
+	}})
+
+	for _, path := range []string{"/llm/call/primary/v1/chat/completions", "/ai/primary/v1/chat/completions"} {
+		for _, token := range []string{"idp-token", "untyped"} {
+			resp, body := h.post(path, failoverChatBody, "Authorization", "Bearer "+token)
+			require.Equal(t, http.StatusForbidden, resp.StatusCode, "%s with %s: %s", path, token, body)
+		}
+	}
+	require.Empty(t, h.primaryVendor.calls())
+
+	for _, path := range []string{"/llm/call/primary/v1/chat/completions", "/ai/primary/v1/chat/completions"} {
+		mu.Lock()
+		seen = nil
+		mu.Unlock()
+		require.NoError(t, h.db.Where("1 = 1").Delete(&models.LLMChatRecord{}).Error)
+		resp, body := h.post(path, failoverChatBody, "Authorization", "Bearer svid")
+		require.Equal(t, http.StatusOK, resp.StatusCode, "%s: %s", path, body)
+
+		mu.Lock()
+		require.NotEmpty(t, seen, path)
+		for _, id := range seen {
+			assert.Equal(t, authidentity.CredentialSVIDJWT, id.CredentialType, path)
+			assert.Equal(t, authidentity.AssuranceAttested, id.Assurance(), path)
+			assert.Equal(t, strconv.FormatUint(uint64(h.app.ID), 10), id.AgentID, path)
+			assert.Nil(t, id.Subject, path)
+		}
+		mu.Unlock()
+
+		rec, _ := h.recordedExchange()
+		assert.Equal(t, string(authidentity.CredentialSVIDJWT), rec.CredentialType, path)
+		assert.Equal(t, string(authidentity.AssuranceAttested), rec.Assurance, path)
+		assert.Equal(t, spiffeID, rec.ActingAgent, path)
+	}
 }

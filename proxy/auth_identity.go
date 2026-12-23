@@ -111,7 +111,8 @@ func pluginIdentity(appID uint, result AuthResult, credential bool) *AuthIdentit
 
 // tokenIdentity is the identity of a request native token auth accepted:
 // the context the issuer's adapter built from the validated token (contract
-// rules R2, R4), as a JWT credential of the App the client is bound to.
+// rules R2, R4), as a JWT credential (or a JWT-SVID, R10) of the App the
+// client or SPIFFE ID is bound to.
 //
 // Fallback, until the enterprise pin carries the adapters
 // (midsommar-clean-znqr.83): a validator that builds no context gets
@@ -140,7 +141,10 @@ func tokenIdentity(appID uint, res TokenAuthResult, claims map[string]string) *A
 		}
 	}
 	id.AppID = appID
-	id.CredentialType = authidentity.CredentialJWT
+	// A JWT-SVID stays one: its actor is attested (R10).
+	if id.CredentialType != authidentity.CredentialSVIDJWT {
+		id.CredentialType = authidentity.CredentialJWT
+	}
 	return id
 }
 

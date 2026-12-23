@@ -218,7 +218,7 @@ export const EndpointTokenAuthSection = ({ value, onChange, readOnly = false, er
                 <TextField
                   {...params}
                   label="Accepted issuers"
-                  helperText="Leave empty to accept every enabled issuer."
+                  helperText="Leave empty to accept every enabled issuer and SPIFFE trust domain. With issuers chosen, only their tokens are accepted, and JWT-SVIDs are refused."
                 />
               )}
               sx={{ maxWidth: 560 }}

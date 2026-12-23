@@ -100,8 +100,11 @@ type AnalyticsPulsePlugin struct {
 	// flush and Stop all replace or stop it.
 	timerMu         sync.Mutex
 	pulseTimer      *time.Timer
-	// flushQueued is set while a buffer-full flush is waiting to run, so a
-	// full buffer starts one flush rather than one per record added.
+	// flushQueued is set while a buffer-full flush waits or runs, so a full
+	// buffer starts one flush rather than one per record added. The flush
+	// clears it under bufferMutex, once it has seen that no full buffer is
+	// left: a record that finds it set is either seen there or starts a flush
+	// of its own.
 	flushQueued atomic.Bool
 	sequenceNumber  uint64
 	lastPulseTime   time.Time
@@ -660,13 +663,24 @@ func (p *AnalyticsPulsePlugin) stopTimer() {
 
 // flushFullBuffer sends a pulse for a full buffer. A pulse already in flight
 // is waited for, not skipped: the records that filled the buffer arrived after
-// it took its snapshot.
+// it took its snapshot. Records that fill the buffer again as the pulse ends
+// find flushQueued set, so they are sent here too. After a failed pulse they
+// wait for the timer or the next record, as the backoff wants it.
 func (p *AnalyticsPulsePlugin) flushFullBuffer() {
-	defer p.flushQueued.Store(false)
-	for p.sending.Load() && !p.stopping() {
-		time.Sleep(10 * time.Millisecond)
+	for again := true; again; {
+		for p.sending.Load() && !p.stopping() {
+			time.Sleep(10 * time.Millisecond)
+		}
+		p.sendPulseNow()
+
+		p.bufferMutex.Lock()
+		n := p.totalBufferedLocked()
+		again = n > 0 && n >= p.config.MaxBufferSize && p.lastError == nil && !p.spillModeLocked() && !p.stopping()
+		if !again {
+			p.flushQueued.Store(false)
+		}
+		p.bufferMutex.Unlock()
 	}
-	p.sendPulseNow()
 }
 
 // pulseSnapshot is one pulse's worth of buffered data, taken out of the

@@ -14,6 +14,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/coding"
 	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/probe"
 	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/sched"
 	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/seed"
@@ -42,6 +43,11 @@ type Scenario struct {
 	Closed Closed `yaml:"closed"`
 	Open   Open   `yaml:"open"`
 	Paired Paired `yaml:"paired"`
+
+	// HubGauges are queries for one number each, by name, that the hub
+	// sampler runs against Studio's database along with the table counts,
+	// e.g. how far a rollup is behind. They need -database-url.
+	HubGauges map[string]string `yaml:"hub_gauges" json:",omitempty"`
 
 	// Quick scales request counts and durations for smoke runs.
 	QuickScale float64 `yaml:"quick_scale"`
@@ -111,7 +117,11 @@ type Paired struct {
 type Cell struct {
 	Name string         `yaml:"name"`
 	Body probe.BodySpec `yaml:"body"`
-	Arms []Arm          `yaml:"arms"`
+	// Coding, when set, replays coding-agent sessions instead of sending
+	// Body: every request differs, and each arm has sessions of its own.
+	// Only Model is read from Body, and the mode must be open.
+	Coding *coding.Spec `yaml:"coding" json:",omitempty"`
+	Arms   []Arm        `yaml:"arms"`
 	// Requires lists target names that must be configured; a cell whose
 	// targets are missing (e.g. no Anthropic key) is skipped, and the skip is
 	// reported.
@@ -152,6 +162,14 @@ func Load(path string) (*Scenario, error) {
 	for _, c := range s.Cells {
 		if s.Mode == "paired" && len(c.Arms) != 2 {
 			return nil, fmt.Errorf("%s: cell %s: paired mode needs exactly two arms", path, c.Name)
+		}
+		if c.Coding != nil {
+			if s.Mode != "open" {
+				return nil, fmt.Errorf("%s: cell %s: coding sessions need open mode", path, c.Name)
+			}
+			if err := c.Coding.Validate(); err != nil {
+				return nil, fmt.Errorf("%s: cell %s: %w", path, c.Name, err)
+			}
 		}
 	}
 	return &s, nil
@@ -293,6 +311,10 @@ func (s *Scenario) Resolve(env Env) (cells []sched.Cell, skipped map[string]stri
 			return nil, nil, fmt.Errorf("cell %s: %w", c.Name, err)
 		}
 		sc := sched.Cell{Name: c.Name, Request: body.Build()}
+		if c.Coding != nil && c.Coding.Seed == 0 {
+			// Kept in the scenario, which the manifest records.
+			c.Coding.Seed = uint64(time.Now().UnixNano())
+		}
 		for _, a := range c.Arms {
 			t := env.Targets[a.Target]
 			path, err := env.expand(a.Path)
@@ -317,13 +339,24 @@ func (s *Scenario) Resolve(env Env) (cells []sched.Cell, skipped map[string]stri
 				Weight: a.Weight,
 				Client: client,
 			}
+			ab := body
 			if a.Model != "" {
-				ab := c.Body
 				if ab.Model, err = env.expand(a.Model); err != nil {
 					return nil, nil, fmt.Errorf("cell %s arm %s: %w", c.Name, a.Name, err)
 				}
 				req := ab.Build()
 				arm.Request = &req
+			}
+			if c.Coding != nil {
+				gen, err := coding.New(*c.Coding, ab.Model, a.Name)
+				if err != nil {
+					return nil, nil, fmt.Errorf("cell %s arm %s: %w", c.Name, a.Name, err)
+				}
+				arm.Next = func() probe.Request {
+					call := gen.Next()
+					return probe.Request{Format: probe.FormatAnthropic, Stream: true, Body: call.Body,
+						Headers: call.Header, Blocks: call.Blocks, NewBlocks: call.NewBlocks}
+				}
 			}
 			sc.Arms = append(sc.Arms, arm)
 		}

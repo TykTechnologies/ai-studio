@@ -1,0 +1,14 @@
+{
+  "agent_type": "claude_code",
+  "versions": {
+    "min": "2.1.295",
+    "max": "3.0.0"
+  },
+  "delivery": "machine",
+  "project": "ACME",
+  "sign_in_url": "https://studio.corp.internal/x/claude-code",
+  "sign_in_addrs": [
+    "10.20.0.5"
+  ],
+  "agent_slug": "claude-code"
+}

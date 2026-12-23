@@ -2483,6 +2483,19 @@ TABLE spend_rollup_hours
   constraint PRIMARY KEY (`scope_type`,`scope_id`,`hour`,`currency`)
   autoindex origin=pk unique=1 (scope_type, scope_id, hour, currency)
   index CREATE INDEX `idx_spend_rollup_hours_hour` ON `spend_rollup_hours`(`hour`)
+TABLE spiffe_trust_domains
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `created_at` datetime
+  column `updated_at` datetime
+  column `name` text NOT NULL
+  column `trust_domain` text NOT NULL
+  column `audiences` text
+  column `bundle_source` text NOT NULL DEFAULT "static"
+  column `static_bundle` text
+  column `bundle_endpoint_url` text
+  column `ca_bundle` text
+  column `enabled` numeric NOT NULL DEFAULT false
+  index CREATE UNIQUE INDEX `idx_spiffe_trust_domains_trust_domain` ON `spiffe_trust_domains`(`trust_domain`)
 TABLE studio_schema
   column `id` integer
   column `version` integer NOT NULL
