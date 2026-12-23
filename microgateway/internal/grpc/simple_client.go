@@ -564,7 +564,8 @@ type TokenBindingSink interface {
 	// Hash is the hash of the table held.
 	Hash() string
 	// Apply applies a full table or a delta; tokenbinding.ErrNeedFull asks
-	// for the full table.
+	// for the full table, and tokenbinding.ErrNotStored says that it is in
+	// use but not stored.
 	Apply(*pb.TokenBindingTable) error
 }
 
@@ -607,6 +608,10 @@ type UserLinksSink interface {
 	UserLinksHash() string
 }
 
+// ConfirmSink is a TokenBindingSink that keeps when the control plane last
+// said that what it holds is current (services.TokenBindingStore).
+type ConfirmSink interface{ Confirm() }
+
 // SetTokenBindings makes the edge keep sink's token binding table current:
 // it applies the tables and deltas the control plane sends, and asks for
 // the full table when a delta does not apply or a heartbeat announces
@@ -648,6 +653,11 @@ func (c *SimpleEdgeClient) handleTokenBindings(msg *pb.TokenBindingTable) error 
 	err := sink.Apply(msg)
 	if err == nil && msg.Full {
 		c.tokenBindingsReadyOnce.Do(func() { close(c.tokenBindingsReady) })
+	}
+	// A table that could not be stored is in use all the same; one that was
+	// refused is not.
+	if cs, ok := sink.(ConfirmSink); ok && msg.Full && (err == nil || errors.Is(err, tokenbinding.ErrNotStored)) {
+		cs.Confirm()
 	}
 	switch {
 	case errors.Is(err, tokenbinding.ErrNeedFull):
@@ -1330,6 +1340,8 @@ func (c *SimpleEdgeClient) handleHeartbeatResponse(resp *pb.HeartbeatResponse) e
 			if err := c.requestTokenBindings(sink.Hash()); err != nil {
 				log.Warn().Err(err).Msg("Failed to ask for the token binding table; asking again at the next heartbeat")
 			}
+		} else if cs, ok := sink.(ConfirmSink); ok && resp.TokenBindingHash != "" {
+			cs.Confirm()
 		}
 	}
 
