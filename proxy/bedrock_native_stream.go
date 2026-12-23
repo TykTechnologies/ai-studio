@@ -309,8 +309,9 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 					log.Error().Ctx(r.Context()).Err(ferr).Msg("Tool call filter error on a Bedrock stream")
 				}
 				if blocked {
-					textBuffer.sent = textBuffer.passed
-					_, _ = w.Write(textBuffer.release(release))
+					if release = releaseBeforeBlock(llm, textBuffer, release, http.StatusOK, r); len(release) > 0 {
+						_, _ = w.Write(release)
+					}
 					block(msg)
 					return
 				}
