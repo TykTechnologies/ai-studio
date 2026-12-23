@@ -210,6 +210,9 @@ const AppMCPAccess = ({ appId, credentialActive, onSummary }) => {
   const connections = summary?.connections || [];
   const liveFor = (connectionId) =>
     credentials.find((c) => c.connection_id === connectionId && ["active", "suspended", "minting"].includes(c.status));
+  // Keys replaced by a rotation that Tyk has not let go of yet.
+  const replacedFor = (connectionId) =>
+    credentials.filter((c) => c.connection_id === connectionId && c.status === "rotating_out" && c.last_error);
   const groups = connections.length
     ? connections.map((conn) => ({ conn, servers: servers.filter((s) => s.connection_id === conn.connection_id) }))
     : [{ conn: null, servers }];
@@ -240,6 +243,12 @@ const AppMCPAccess = ({ appId, credentialActive, onSummary }) => {
                   {live.last_error}
                 </Alert>
               )}
+              {conn &&
+                replacedFor(conn.connection_id).map((old) => (
+                  <Alert key={old.id} severity="warning" sx={{ mb: 1 }} data-testid={`replaced-key-error-${old.id}`}>
+                    Previous key{old.key_hint ? ` …${old.key_hint}` : ""}: {old.last_error}
+                  </Alert>
+                ))}
               {group.map((server) => (
                 <ServerInstructions key={server.id} server={server} />
               ))}
@@ -282,7 +291,7 @@ const AppMCPAccess = ({ appId, credentialActive, onSummary }) => {
         <DialogContent>
           <Typography variant="body2">
             {confirm?.kind === "rotate"
-              ? "A new key is issued and the current one stops working immediately. Update every client that uses it."
+              ? "A new key is issued and the current one is revoked. If Tyk refuses that, this page shows it. Update every client that uses it."
               : "The key stops working immediately. You can request a new one afterwards."}
           </Typography>
         </DialogContent>

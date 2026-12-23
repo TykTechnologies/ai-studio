@@ -139,6 +139,26 @@ describe("AppMCPAccess", () => {
     expect(await screen.findByTestId("key-error-1")).toHaveTextContent(refused);
   });
 
+  it("shows the error of the previous key next to the new one", async () => {
+    pubClient.get.mockResolvedValue(
+      summary({
+        credentials: [
+          { id: "cred-1", status: "rotating_out", connection_id: 1, key_hint: "old1", last_error: "The key may still work. Tyk refused the request." },
+          { id: "cred-0", status: "rotating_out", connection_id: 1, key_hint: "old0" },
+          { id: "cred-9", status: "rotating_out", connection_id: 2, key_hint: "old9", last_error: "another connection" },
+          { id: "cred-2", status: "active", connection_id: 1, key_hint: "key2" },
+        ],
+      })
+    );
+    render(<AppMCPAccess appId="7" credentialActive />);
+    expect(await screen.findByTestId("replaced-key-error-cred-1")).toHaveTextContent("Previous key …old1: The key may still work. Tyk refused the request.");
+    expect(screen.queryByTestId("replaced-key-error-cred-0")).toBeNull();
+    expect(screen.queryByTestId("replaced-key-error-cred-9")).toBeNull();
+    expect(screen.getByTestId("credential-status-active")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("rotate-1"));
+    expect(await screen.findByText(/the current one is revoked\. If Tyk refuses that, this page shows it/)).toBeInTheDocument();
+  });
+
   it("keeps the refusal on the page when the reload fails too", async () => {
     pubClient.get.mockResolvedValueOnce(summary()).mockRejectedValue({ message: "Network Error" });
     pubClient.post.mockRejectedValue({ response: { status: 409, data: { errors: [{ detail: "the connection is not active" }] } } });
