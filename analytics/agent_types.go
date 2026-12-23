@@ -19,9 +19,6 @@ import (
 const (
 	// agentTypesRefresh is how often the catalog's version rules are read.
 	agentTypesRefresh = time.Minute
-	// agentTypesDBTime is how long one read or write of the catalog may take,
-	// waiting for locks included.
-	agentTypesDBTime = time.Second
 	// maxPendingAgentTypes bounds the sightings held between two writes.
 	// Names come from request headers.
 	maxPendingAgentTypes = 1000
@@ -40,6 +37,9 @@ var (
 	agentTypesFlush = 10 * time.Second
 	// agentTypesRetry is when the version rules are read again after a failure.
 	agentTypesRetry = 5 * time.Second
+	// agentTypesDBTime is how long one read or write of the catalog may take,
+	// waiting for locks included.
+	agentTypesDBTime = time.Second
 )
 
 // agentTypes keeps the agent type catalog up to date from the chat records:
@@ -53,8 +53,8 @@ var (
 // with statements that end after agentTypesDBTime and are not held while the
 // database is away.
 type agentTypes struct {
-	db           *gorm.DB      // not held
-	every, retry time.Duration // agentTypesFlush and agentTypesRetry
+	db                   *gorm.DB      // not held
+	every, retry, dbTime time.Duration // agentTypesFlush, agentTypesRetry and agentTypesDBTime
 
 	// rules are the version rules last read, nil before the first time. They
 	// stay in use when a later read fails. Until there are any, a record gets
@@ -83,7 +83,8 @@ type agentTypeKey struct {
 }
 
 func newAgentTypes(db *gorm.DB) *agentTypes {
-	return &agentTypes{db: dbhold.Unheld(db), every: agentTypesFlush, retry: agentTypesRetry, pending: map[agentTypeKey]*models.AgentTypeSighting{}}
+	return &agentTypes{db: dbhold.Unheld(db), every: agentTypesFlush, retry: agentTypesRetry, dbTime: agentTypesDBTime,
+		pending: map[agentTypeKey]*models.AgentTypeSighting{}}
 }
 
 // run reads the rules and writes what was seen until ctx is done. Then it
@@ -112,14 +113,14 @@ func (a *agentTypes) run(ctx context.Context, writerDone <-chan struct{}) {
 	}
 	select {
 	case <-writerDone:
-	case <-time.After(agentTypesDBTime):
+	case <-time.After(a.dbTime):
 	}
 	a.flush(context.WithoutCancel(ctx))
 }
 
 // refresh reads the version rules. If that fails, the last ones stay.
 func (a *agentTypes) refresh(ctx context.Context) {
-	dbCtx, cancel := context.WithTimeout(ctx, agentTypesDBTime)
+	dbCtx, cancel := context.WithTimeout(ctx, a.dbTime)
 	defer cancel()
 	var rows []models.CatalogAgentType
 	if err := a.db.WithContext(dbCtx).Select("id", "min_version", "blocked_versions").Find(&rows).Error; err != nil {
@@ -258,7 +259,7 @@ func (a *agentTypes) flush(ctx context.Context) {
 	for _, s := range pending {
 		sightings = append(sightings, *s)
 	}
-	dbCtx, cancel := context.WithTimeout(ctx, agentTypesDBTime)
+	dbCtx, cancel := context.WithTimeout(ctx, a.dbTime)
 	defer cancel()
 	notListed, unrecorded, err := models.RecordAgentTypeSightings(a.db.WithContext(dbCtx), sightings, time.Now().UTC())
 	if err != nil {

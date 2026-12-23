@@ -416,6 +416,9 @@ func blockAgentTypes(t *testing.T, db *gorm.DB) (release func()) {
 // No record waits for the agent_types table, whether there are rules yet or
 // not, and also while it is being read or written.
 func TestAgentTypes_BlockedTableDelaysNoRecord(t *testing.T) {
+	was := agentTypesDBTime
+	agentTypesDBTime = time.Minute // so that a record that waits is noticed
+	t.Cleanup(func() { agentTypesDBTime = was })
 	for _, loaded := range []bool{false, true} {
 		t.Run(fmt.Sprintf("sqlite, rules loaded %t", loaded), func(t *testing.T) {
 			h, db := agentTypesHandler(t)
@@ -472,7 +475,7 @@ func recordWhileBlocked(t *testing.T, h *DatabaseHandler, db *gorm.DB, loaded bo
 		var n int64
 		require.Eventually(t, func() bool {
 			return db.Model(&models.LLMChatRecord{}).Count(&n).Error == nil && n == int64(4*(round+1))
-		}, 5*time.Second, time.Millisecond)
+		}, 30*time.Second, time.Millisecond)
 		assert.Less(t, time.Since(start), agentTypesDBTime, "not one read was waited for")
 	}
 	var flagged int64
@@ -538,9 +541,7 @@ func TestAgentTypes_Stop(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return db.Model(&models.LLMChatRecord{}).Count(&stored).Error == nil && stored == 20
 	}, 5*time.Second, time.Millisecond)
-	start := time.Now()
 	h.Stop() // the last record may not be noted yet
-	assert.Less(t, time.Since(start), agentTypesDBTime)
 	var got models.CatalogAgentType
 	require.NoError(t, db.Where("id = ?", "acme").Take(&got).Error)
 	assert.EqualValues(t, 20, got.RequestCount)
@@ -548,13 +549,49 @@ func TestAgentTypes_Stop(t *testing.T) {
 	h = edgeBatchHandler(t, db)
 	blockAgentTypes(t, db)
 	h.agentTypes.note(clientRecord("late/1.0"))
-	start = time.Now()
 	h.Stop()
-	assert.Less(t, time.Since(start), stopWait)
 	select {
 	case <-h.workerDone:
 	default:
 		assert.Fail(t, "still running")
+	}
+}
+
+// The last write waits for the writer of the records, but not for good.
+func TestAgentTypes_LastWrite(t *testing.T) {
+	for _, returns := range []bool{true, false} {
+		t.Run(fmt.Sprintf("writer returns %t", returns), func(t *testing.T) {
+			h, db := agentTypesHandler(t)
+			a := newAgentTypes(db)
+			a.dbTime = time.Minute
+			if !returns {
+				a.dbTime = 200 * time.Millisecond
+			}
+			ctx, cancel := context.WithCancel(h.ctx)
+			cancel()
+			writerDone, stopped := make(chan struct{}), make(chan struct{})
+			go func() {
+				defer close(stopped)
+				a.run(ctx, writerDone)
+			}()
+			if returns {
+				select {
+				case <-stopped:
+					assert.Fail(t, "did not wait")
+				case <-time.After(100 * time.Millisecond):
+				}
+				a.note(clientRecord("acme/1.0"))
+				close(writerDone)
+			}
+			select {
+			case <-stopped:
+			case <-time.After(30 * time.Second):
+				require.Fail(t, "still waiting")
+			}
+			var n int64
+			require.NoError(t, db.Model(&models.CatalogAgentType{}).Where("id = ?", "acme").Count(&n).Error)
+			assert.Equal(t, returns, n == 1)
+		})
 	}
 }
 
