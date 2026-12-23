@@ -1,0 +1,74 @@
+# tyk-ai (cmd/tyk-ai) - GoReleaser Configuration
+# This file is NOT managed by gromit policy.
+#
+# The command people run next to their coding agent, so it is built for their
+# machines: Linux, macOS and Windows, amd64 and arm64. Pure Go, one edition,
+# no s390x and no FIPS build. `make package-tyk-ai` builds it locally.
+#
+# The file names carry no version, so that a page can link
+# .../releases/latest/download/<name> for every release: don't change them.
+version: 2
+project_name: tyk-ai
+# Its own directory: --clean must not remove the other components' packages.
+dist: dist/tyk-ai
+builds:
+  - id: tyk-ai
+    main: ./cmd/tyk-ai
+    binary: tyk-ai
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.Version={{ .Version }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    hooks:
+      post:
+        # Signs the Windows binary, and says for macOS and Windows when there
+        # is no certificate.
+        - cmd: ci/bin/sign-tyk-ai.sh {{ .Os }} "{{ .Path }}"
+          output: true
+# Signs and notarizes the macOS binaries. sign-tyk-ai.sh has checked that all
+# five variables are set, or none.
+notarize:
+  macos:
+    - enabled: '{{ isEnvSet "MACOS_SIGN_P12" }}'
+      ids:
+        - tyk-ai
+      sign:
+        certificate: '{{ envOrDefault "MACOS_SIGN_P12" "" }}'
+        password: '{{ envOrDefault "MACOS_SIGN_PASSWORD" "" }}'
+      notarize:
+        issuer_id: '{{ envOrDefault "MACOS_NOTARY_ISSUER_ID" "" }}'
+        key_id: '{{ envOrDefault "MACOS_NOTARY_KEY_ID" "" }}'
+        key: '{{ envOrDefault "MACOS_NOTARY_KEY" "" }}'
+        wait: true
+        timeout: 20m
+archives:
+  - id: tyk-ai
+    ids:
+      - tyk-ai
+    name_template: "tyk-ai_{{ .Os }}_{{ .Arch }}"
+    formats:
+      - tar.gz
+    format_overrides:
+      - goos: windows
+        formats:
+          - zip
+    files:
+      - LICENSE.md
+checksum:
+  name_template: tyk-ai_checksums.txt
+  algorithm: sha256
+changelog:
+  disable: true
+# The release workflow attaches the files to the tag's GitHub release.
+release:
+  disable: true
