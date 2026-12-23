@@ -311,10 +311,10 @@ func refuseEndpointCredential(c *gin.Context, config *RouterConfig, warnings *wa
 		c.Header("WWW-Authenticate", ch)
 	}
 	capture.RefuseIdentity(ie, res.Identity, config.tracingOff)
-	if report := config.Services.IdentityDenied; report != nil && identityaudit.Audited(ie.Code) {
+	if config.Services != nil && config.Services.IdentityDenied != nil && identityaudit.Audited(ie.Code) {
 		d := identityaudit.New(c.Request.Context(), ie, res.Identity)
 		d.ResourceType, d.ResourceID = proxy.AuthTargetPlugin, pluginID
-		report(d)
+		config.Services.IdentityDenied(d)
 	}
 	// A refused JWT-SVID has a token refusal's reason too, and counts as one.
 	if res.Reason != "" {
