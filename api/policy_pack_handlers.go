@@ -526,6 +526,7 @@ func (a *API) publishPolicyPackVersion(c *gin.Context) {
 		respondPolicyPackError(c, err)
 		return
 	}
+	audit.ReportChange(c, audit.Change{Confirmed: in.Confirmed})
 	c.JSON(http.StatusCreated, gin.H{"data": a.policyInForceResponse(*v)})
 }
 
@@ -553,6 +554,7 @@ func (a *API) rollbackPolicyPack(c *gin.Context) {
 		respondPolicyPackError(c, err)
 		return
 	}
+	audit.ReportChange(c, audit.Change{Confirmed: in.Confirmed})
 	c.JSON(http.StatusOK, gin.H{"data": a.policyInForceResponse(*v)})
 }
 
@@ -594,7 +596,7 @@ func (a *API) assignPolicyPack(c *gin.Context) {
 		respondPolicyPackError(c, err)
 		return
 	}
-	reportPolicyChange(c, change)
+	reportPolicyChange(c, change, in.Confirmed)
 	out := PolicyAssignmentResponse{AgentPolicyAssignment: *change.New}
 	if in.AgentType == "" {
 		out.Note = services.WholeProjectNote
@@ -604,8 +606,8 @@ func (a *API) assignPolicyPack(c *gin.Context) {
 
 // reportPolicyChange puts a changed assignment on the audit record. Only the
 // transaction that changed it knows which pack was in force before.
-func reportPolicyChange(c *gin.Context, change services.PolicyAssignmentChange) {
-	var out audit.Change
+func reportPolicyChange(c *gin.Context, change services.PolicyAssignmentChange, confirmed []string) {
+	out := audit.Change{Confirmed: confirmed}
 	if change.Old != nil {
 		out.ID, out.Old = strconv.FormatUint(uint64(change.Old.ID), 10), change.Old
 	}
@@ -634,6 +636,6 @@ func (a *API) removePolicyAssignment(c *gin.Context) {
 		respondPolicyPackError(c, err)
 		return
 	}
-	reportPolicyChange(c, services.PolicyAssignmentChange{Old: removed})
+	reportPolicyChange(c, services.PolicyAssignmentChange{Old: removed}, nil)
 	c.Status(http.StatusNoContent)
 }
