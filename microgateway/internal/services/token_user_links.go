@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 
@@ -15,8 +16,8 @@ import (
 // which Studio user each verified token subject is, for the users this
 // edge can serve. The control plane sends them with the token binding
 // table (TokenBindingTable.user_links): whole in a full table, and in a
-// delta when they changed. They are held with the table, stored before
-// use and loaded at start. Each carries the user's entitlements (TAS-84
+// delta when they changed. They are held with the table, stored in the
+// background and loaded at start. Each carries the user's entitlements (TAS-84
 // znqr.25), which narrow what an agent acting for the user, or the user's
 // own token, may reach (EntitlementsOf).
 
@@ -115,8 +116,8 @@ func newUserLinks(links []*pb.TokenUserLink, legacy bool) userLinks {
 // ApplyUserLinks holds the token user links sent with a table
 // (grpc.UserLinksSink): set false (a full table from a control plane that
 // sends none) drops them, so no token acts as a user. Like the table, they
-// are in use at once and then stored; a failed store is returned, and the
-// links held are used anyway.
+// are in use when it returns and stored in the background; the error is
+// always nil.
 func (s *TokenBindingStore) ApplyUserLinks(set bool, links []*pb.TokenUserLink) error {
 	return s.ApplyUserLinksFrom(set, true, links)
 }
@@ -131,9 +132,22 @@ func (s *TokenBindingStore) ApplyUserLinksFrom(set, withEntitlements bool, links
 		next = newUserLinks(links, !withEntitlements)
 	}
 	s.mu.Lock()
+	// The hash covers what is stored; no links are stored as no rows.
+	changed := next.hash != s.users.hash && len(next.links)+len(s.users.links) > 0
 	s.users = next
 	s.mu.Unlock()
-	err := s.db.Transaction(func(tx *gorm.DB) error {
+	if changed {
+		s.lists.store("the token user links", s.storeUserLinks)
+	}
+	return nil
+}
+
+// storeUserLinks stores the links held in place of the stored ones.
+func (s *TokenBindingStore) storeUserLinks(ctx context.Context) error {
+	s.mu.RLock()
+	next := s.users // replaced whole, never changed
+	s.mu.RUnlock()
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("1 = 1").Delete(&database.TokenUserLink{}).Error; err != nil {
 			return err
 		}
@@ -153,10 +167,6 @@ func (s *TokenBindingStore) ApplyUserLinksFrom(set, withEntitlements bool, links
 		}
 		return tx.CreateInBatches(rows, 100).Error
 	})
-	if err = database.NoteWrite(database.WriteConfiguration, err); err != nil {
-		return fmt.Errorf("store the token user links (they are used, but a restart before the next change loads the previous ones): %w", err)
-	}
-	return nil
 }
 
 // UserLinksHash is the hash of the token user links held ("" when none

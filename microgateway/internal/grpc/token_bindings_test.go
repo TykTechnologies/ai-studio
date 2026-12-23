@@ -51,6 +51,9 @@ func edgeWithTokenBindings(t *testing.T) (*SimpleEdgeClient, *services.TokenBind
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1) // a :memory: database is one connection's, and writes run in the background
 	require.NoError(t, database.Migrate(db))
 	store, err := services.NewTokenBindingStore(db)
 	require.NoError(t, err)

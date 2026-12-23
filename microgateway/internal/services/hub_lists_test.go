@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -73,6 +74,13 @@ func waitStored(t *testing.T, l *hubLists) {
 		defer l.mu.Unlock()
 		return !l.retrying && l.settledLocked()
 	}, 10*time.Second, time.Millisecond)
+}
+
+// settledNow reports whether everything put or stored so far is written.
+func settledNow(l *hubLists) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.settledLocked()
 }
 
 func TestHubLists_StoredAndLoaded(t *testing.T) {
@@ -266,6 +274,17 @@ func TestSuspensionDoesNotWaitForTheDatabase(t *testing.T) {
 	}
 	assert.Nil(t, suspendedAgentApp(7), "the second list has it no longer")
 	require.Empty(t, storedSuspended(t, store.lists), "not stored yet")
+	// Nor does the message's table, or its user links.
+	start := time.Now()
+	table := tokenbinding.Table{{IssuerID: 1, ClientID: "c1"}: 10}
+	require.NoError(t, store.Apply(tokenbinding.Full(table)))
+	require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{tokenUserLink("alice", 42, 1)}))
+	require.NoError(t, store.Apply(tokenbinding.Delta(table, table.Hash(), tokenbinding.Table{})))
+	assert.Less(t, time.Since(start), time.Second)
+	_, bound := store.Lookup(1, "", "c1")
+	assert.False(t, bound, "revoked at once")
+	_, linked := store.LookupUser(7, "alice")
+	assert.True(t, linked)
 
 	// Both lists of a message at once, before the Apps' flags are stored.
 	msg := suspendedList(7)
@@ -277,6 +296,47 @@ func TestSuspensionDoesNotWaitForTheDatabase(t *testing.T) {
 	require.NoError(t, locker.Rollback().Error)
 	<-done
 	require.Eventually(t, func() bool { return slices.Equal(storedSuspended(t, store.lists), []uint32{7}) }, 20*time.Second, 20*time.Millisecond)
+}
+
+// An edge stopped while its tables wait to be stored stores them first: a
+// client revoked last stays revoked after the next start.
+func TestStoppedEdgeStoresTheLatestTables(t *testing.T) {
+	resetAgents(t)
+	defer func(d time.Duration) { hubListRetryMin = d }(hubListRetryMin)
+	hubListRetryMin = time.Hour  // only the stop writes again
+	db := setupEdgeSyncTestDB(t) // without a snapshot store: the tables are stored all the same
+	app := &database.App{Name: "Agent", IsActive: true}
+	app.ID = 10
+	require.NoError(t, db.Create(app).Error)
+	store := restartEdge(t, db)
+	table := tokenbinding.Table{{IssuerID: 1, ClientID: "c1"}: 10, {IssuerID: 1, ClientID: "c2"}: 11}
+	require.NoError(t, store.Apply(tokenbinding.Full(table)))
+	waitStored(t, store.lists)
+
+	var full atomic.Bool
+	refused := make(chan struct{}, 100)
+	full.Store(true)
+	refuse := func(tx *gorm.DB) {
+		if full.Load() {
+			refused <- struct{}{}
+			_ = tx.AddError(errors.New("no room"))
+		}
+	}
+	require.NoError(t, db.Callback().Delete().Before("gorm:delete").Register("test:refuse", refuse))
+	require.NoError(t, db.Callback().Update().Before("gorm:update").Register("test:refuse", refuse))
+	next := tokenbinding.Table{{IssuerID: 1, ClientID: "c2"}: 11}
+	require.NoError(t, store.Apply(tokenbinding.Delta(table, table.Hash(), next)))
+	<-refused
+	require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{tokenUserLink("alice", 42, 1)}))
+	require.NoError(t, store.ApplyAgentLists(agentsList(agentCfg(10, models.AgentStatusActive, ""))))
+	full.Store(false)
+	store.Close()
+
+	again := restartEdge(t, db)
+	assert.Equal(t, next.Hash(), again.Hash())
+	_, ok := again.LookupUser(7, "alice")
+	assert.True(t, ok)
+	assert.True(t, agentFlag(t, db, 10))
 }
 
 // An edge that is stopped while a list waits to be stored stores it first:

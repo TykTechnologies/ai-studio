@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -32,6 +33,10 @@ import (
 // receive, and the last writer wins. They receive the same lists, so the
 // row ends up the same; one that is behind replaces a newer list only until
 // it receives that list itself.
+//
+// What the same messages say that has tables of its own (the token binding
+// table, the token user links, which Apps are agents) is stored the same
+// way, by functions that write what is current when they run (write).
 
 // The kinds of list.
 const (
@@ -52,6 +57,10 @@ const (
 	// only after its busy timeout (pkg/sqlitedsn), if that is longer.
 	hubListWriteTimeout = 2 * time.Second
 	hubListRetryMax     = 30 * time.Second
+	// hubTableWriteTimeout ends a write of a table, which can be large;
+	// hubTableStopTimeout one at the stop of the edge.
+	hubTableWriteTimeout = 30 * time.Second
+	hubTableStopTimeout  = 5 * time.Second
 )
 
 // hubListRetryMin is a variable for tests.
@@ -59,7 +68,9 @@ var hubListRetryMin = time.Second
 
 // hubLists stores the lists of one database.
 type hubLists struct {
-	db     *gorm.DB
+	db *gorm.DB
+	// sealer is nil on a database without a snapshot store, whose lists are
+	// neither stored nor loaded; its tables are.
 	sealer *snapshotSealer
 	// namespace is the edge's: a row of another one counts as none.
 	namespace string
@@ -72,8 +83,17 @@ type hubLists struct {
 	// want is the latest list of each kind, stored the hash of the row.
 	want     map[string]wantedList
 	stored   map[string]string
+	tables   []*hubTable // in the order of their first store
 	retrying bool
 	wake     chan struct{} // ends the wait between background writes
+}
+
+// hubTable is what a table is stored with.
+type hubTable struct {
+	name  string
+	write func(context.Context) error
+	// asked counts the calls of store, done is asked as of the last write.
+	asked, done uint64
 }
 
 type wantedList struct {
@@ -81,13 +101,8 @@ type wantedList struct {
 	hash string
 }
 
-// newHubLists is nil, which stores and loads nothing, on a database without
-// a snapshot store (a gateway that is no edge).
 func newHubLists(db *gorm.DB, namespace string) *hubLists {
-	sealer, ok := sealerOf(db, "the lists of the control plane (suspended agents)")
-	if !ok {
-		return nil
-	}
+	sealer, _ := sealerOf(db, "the lists of the control plane (suspended agents)")
 	l := &hubLists{db: db, sealer: sealer, namespace: namespace, want: map[string]wantedList{}, stored: map[string]string{}, wake: make(chan struct{}, 1)}
 	l.stop, l.cancel = context.WithCancel(context.Background())
 	return l
@@ -99,9 +114,9 @@ func (l *hubLists) close() {
 	if l == nil {
 		return
 	}
-	l.cancel()
+	l.cancel() // also a table's write in progress
 	// Waits for a write in progress, which may be of an older list.
-	if err := l.flush(); err != nil {
+	if err := l.flush(context.Background(), hubTableStopTimeout); err != nil {
 		log.Error().Err(err).Msg("The control plane's latest lists are not stored: a start without the control plane goes by older ones")
 	}
 }
@@ -111,7 +126,7 @@ func (l *hubLists) close() {
 // up neither a request nor the control plane's next message. A list that
 // cannot be stored is written again until it is.
 func (l *hubLists) put(lists map[string]proto.Message) {
-	if l == nil {
+	if l == nil || l.sealer == nil {
 		return
 	}
 	changed := false
@@ -124,6 +139,31 @@ func (l *hubLists) put(lists map[string]proto.Message) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.startLocked(changed)
+}
+
+// store has a table written by write, which stores what is current when it
+// runs, in the background and again until it succeeds. Like put, it never
+// waits for the database.
+func (l *hubLists) store(name string, write func(context.Context) error) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	i := slices.IndexFunc(l.tables, func(t *hubTable) bool { return t.name == name })
+	if i < 0 {
+		i = len(l.tables)
+		l.tables = append(l.tables, &hubTable{name: name})
+	}
+	l.tables[i].write = write
+	l.tables[i].asked++
+	l.startLocked(true)
+}
+
+// startLocked has what is not stored written; changed: there is something
+// newer than what a write that failed was about, so it is tried at once.
+func (l *hubLists) startLocked(changed bool) {
 	switch {
 	case l.settledLocked():
 	case !l.retrying:
@@ -153,9 +193,10 @@ func (l *hubLists) note(kind string, msg proto.Message) (bool, error) {
 	return changed, nil
 }
 
-// flush writes the lists whose row is not the latest. Writes are one at a
-// time and each takes the latest list, so an older one never replaces it.
-func (l *hubLists) flush() error {
+// flush writes the lists whose row is not the latest, then the tables. Writes
+// are one at a time and each takes the latest list, so an older one never
+// replaces it. A table's write ends with tables or after tableTimeout.
+func (l *hubLists) flush(tables context.Context, tableTimeout time.Duration) error {
 	l.writeMu.Lock()
 	defer l.writeMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), hubListWriteTimeout)
@@ -182,6 +223,33 @@ func (l *hubLists) flush() error {
 		l.stored[row.Kind] = row.Hash
 		l.mu.Unlock()
 	}
+	return errors.Join(failed, l.flushTables(tables, tableTimeout))
+}
+
+// flushTables writes the tables with something new. Under writeMu.
+func (l *hubLists) flushTables(ctx context.Context, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	l.mu.Lock()
+	tables := slices.Clone(l.tables)
+	l.mu.Unlock()
+	var failed error
+	for _, t := range tables {
+		l.mu.Lock()
+		asked, write := t.asked, t.write
+		done := t.done == asked
+		l.mu.Unlock()
+		if done {
+			continue
+		}
+		if err := database.NoteWrite(database.WriteConfiguration, write(ctx)); err != nil {
+			failed = errors.Join(failed, fmt.Errorf("store %s: %w", t.name, err))
+			continue
+		}
+		l.mu.Lock()
+		t.done = asked
+		l.mu.Unlock()
+	}
 	return failed
 }
 
@@ -189,7 +257,7 @@ func (l *hubLists) flush() error {
 func (l *hubLists) write() {
 	wait := hubListRetryMin
 	for {
-		err := l.flush()
+		err := l.flush(l.stop, hubTableWriteTimeout)
 		if l.settled(err) {
 			return
 		}
@@ -229,6 +297,11 @@ func (l *hubLists) settledLocked() bool {
 			return false
 		}
 	}
+	for _, t := range l.tables {
+		if t.done != t.asked {
+			return false
+		}
+	}
 	return true
 }
 
@@ -241,7 +314,7 @@ func (l *hubLists) load(kind string, msg proto.Message) (bool, error) {
 
 // loadStored is load, with when the list was stored: zero when none is.
 func (l *hubLists) loadStored(kind string, msg proto.Message) (time.Time, error) {
-	if l == nil {
+	if l == nil || l.sealer == nil {
 		return time.Time{}, nil
 	}
 	var row database.HubList

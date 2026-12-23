@@ -17,6 +17,9 @@ import (
 func setupEdgeSyncTestDB(t *testing.T) *gorm.DB {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1) // a :memory: database is one connection's, and writes run in the background
 
 	// Run migrations
 	err = database.Migrate(db)

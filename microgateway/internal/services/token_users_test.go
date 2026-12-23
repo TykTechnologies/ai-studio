@@ -117,6 +117,7 @@ func TestTokenBindingStore_UserLinks(t *testing.T) {
 	_, ok = store.LookupUser(8, "alice")
 	assert.False(t, ok, "another issuer's subject")
 
+	waitStored(t, store.lists)
 	restarted, err := NewTokenBindingStore(openFileDB(t, path))
 	require.NoError(t, err)
 	assert.Equal(t, store.UserLinksHash(), restarted.UserLinksHash(), "stored and loaded")
@@ -126,6 +127,7 @@ func TestTokenBindingStore_UserLinks(t *testing.T) {
 	require.NoError(t, restarted.ApplyUserLinks(false, nil))
 	_, ok = restarted.LookupUser(7, "alice")
 	assert.False(t, ok)
+	waitStored(t, restarted.lists)
 	again, err := NewTokenBindingStore(openFileDB(t, path))
 	require.NoError(t, err)
 	_, ok = again.LookupUser(7, "alice")
@@ -541,6 +543,7 @@ func TestTokenAuthenticator_TokenUsersDuringAnOutage(t *testing.T) {
 
 	lastSync := time.Now().UTC().Truncate(time.Second)
 	require.NoError(t, db.Create(&database.SyncState{Topic: credentialSyncTopic, SequenceNumber: 1, LastSyncAt: lastSync}).Error)
+	waitStored(t, store.lists)
 	// start is an edge process started on db: everything it knows is there.
 	start := func() *TokenAuthenticator {
 		list, err := NewCredentialSync(db, hs.CredentialSyncMaxAge)
@@ -620,6 +623,7 @@ func TestUserLinksFromAHubBeforeDelegation(t *testing.T) {
 		require.ErrorIs(t, err, errEntitlementsNotSent, "%s: no entitlements to check: 503, fail closed", what)
 	}
 	check(store, "applied")
+	waitStored(t, store.lists)
 	reloaded, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
 	check(reloaded, "after a restart")

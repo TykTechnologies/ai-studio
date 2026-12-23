@@ -479,37 +479,52 @@ func loadAgentFlags(db *gorm.DB) ([]uint32, error) {
 
 // storeAgentAppFlags makes the stored Apps' agent flags those of known, the
 // agents a pushed list left (installAgentLists). Apps stored later bring
-// their own.
+// their own. With nothing to change it writes nothing.
 func storeAgentAppFlags(db *gorm.DB) error {
+	promoted, demoted, err := agentAppFlagChanges(db)
+	if err != nil || len(promoted)+len(demoted) == 0 {
+		return err
+	}
 	return db.Transaction(func(tx *gorm.DB) error {
-		stored, err := loadAgentFlags(tx)
+		promoted, demoted, err := agentAppFlagChanges(tx)
 		if err != nil {
 			return err
-		}
-		// Read after the flags: an App is noted before it is stored, so one
-		// stored meanwhile is not taken for one the list dropped.
-		agentState.mu.Lock()
-		known := maps.Clone(agentState.known)
-		agentState.mu.Unlock()
-		held := make(map[uint32]bool, len(stored))
-		var demoted []uint32
-		for _, id := range stored {
-			held[id] = true
-			if !known[id] {
-				demoted = append(demoted, id)
-			}
-		}
-		var promoted []uint32
-		for id := range known {
-			if !held[id] {
-				promoted = append(promoted, id)
-			}
 		}
 		if err := setAgentAppFlags(tx, promoted, true); err != nil {
 			return err
 		}
 		return setAgentAppFlags(tx, demoted, false)
 	})
+}
+
+// agentAppFlagChanges lists the Apps known to be agents but not stored as
+// one, and those stored as one but not known. An agent known whose App is not
+// stored (one of no use to this edge, or not synced yet) is not listed.
+func agentAppFlagChanges(db *gorm.DB) (promoted, demoted []uint32, err error) {
+	stored, err := loadAgentFlags(db)
+	if err != nil {
+		return nil, nil, err
+	}
+	var others []uint32
+	if err := db.Unscoped().Model(&database.App{}).Where("agent <> ?", true).Pluck("id", &others).Error; err != nil {
+		return nil, nil, err
+	}
+	// Read after the flags: an App is noted before it is stored, so one
+	// stored meanwhile is not taken for one the list dropped.
+	agentState.mu.Lock()
+	known := maps.Clone(agentState.known)
+	agentState.mu.Unlock()
+	for _, id := range stored {
+		if !known[id] {
+			demoted = append(demoted, id)
+		}
+	}
+	for _, id := range others {
+		if known[id] {
+			promoted = append(promoted, id)
+		}
+	}
+	return promoted, demoted, nil
 }
 
 // setAgentAppFlags sets the agent flag of the stored Apps of ids.
@@ -533,8 +548,11 @@ func ForgetAgents() {
 	st.applyMu.Lock()
 	defer st.applyMu.Unlock()
 	st.mu.Lock()
+	lists := st.lists
+	st.mu.Unlock()
+	lists.close() // reads st.known
+	st.mu.Lock()
 	defer st.mu.Unlock()
-	st.lists.close()
 	st.pushed, st.pushedHash, st.pushedHeld, st.pushedAt = nil, "", false, time.Time{}
 	st.sent, st.sentOver, st.snapshot, st.snapshotAt, st.snapshotTaken = nil, time.Time{}, nil, time.Time{}, time.Time{}
 	st.statusSet, st.suspended, st.statusAt, st.statusHash = false, nil, time.Time{}, ""

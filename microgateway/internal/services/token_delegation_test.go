@@ -180,6 +180,7 @@ func TestAgentBindingBeforeSnapshot(t *testing.T) {
 		assert.Zero(t, got.ForUserID, "%s: an ordinary App keeps its access", what)
 	}
 	check(store, "applied")
+	waitStored(t, store.lists)
 	reloaded, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
 	check(reloaded, "after a restart")
@@ -192,6 +193,7 @@ func TestAgentBindingBeforeSnapshot(t *testing.T) {
 	})
 	delta.AgentApps, delta.AgentAppsSet = []uint32{20}, true
 	require.NoError(t, reloaded.Apply(delta))
+	waitStored(t, reloaded.lists)
 	var flagged int64
 	require.NoError(t, db.Model(&database.TokenBinding{}).Where("agent = ?", true).Count(&flagged).Error)
 	assert.EqualValues(t, 2, flagged, "both agent bindings stored as the agent's")
@@ -206,6 +208,7 @@ func TestAgentBindingBeforeSnapshot(t *testing.T) {
 	})
 	rebind.AgentApps, rebind.AgentAppsSet = []uint32{20}, true
 	require.NoError(t, reloaded.Apply(rebind))
+	waitStored(t, reloaded.lists)
 	var row database.TokenBinding
 	require.NoError(t, db.Where("client_id = ?", "app-cli").First(&row).Error)
 	assert.True(t, row.Agent, "the rebound row is stored as the agent's")
@@ -301,6 +304,7 @@ func TestEdgeUserEntitlementsFailClosed(t *testing.T) {
 
 	// Read back from the database: the unrestricted user stays so, and
 	// alice's corrupt entitlements entitle her to nothing.
+	waitStored(t, store.lists)
 	require.NoError(t, db.Model(&database.TokenUserLink{}).Where("user_id = ?", 42).Update("entitlements", "{not json").Error)
 	reloaded, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
