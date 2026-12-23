@@ -726,6 +726,9 @@ func (s *EdgeSyncService) syncApps(tx *gorm.DB, apps []*pb.AppConfig, kept []uin
 
 			ManagedByProject: pbApp.ManagedByProject,
 
+			ExpectedAgentTypes:      database.JSONList(pbApp.ExpectedAgentTypes),
+			AgentTypeMismatchAction: pbApp.AgentTypeMismatchAction,
+
 			Agent: wasAgent[pbApp.Id],
 		}
 

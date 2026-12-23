@@ -538,7 +538,8 @@ func TestSessionCalls_Postgres(t *testing.T) {
 			turn(sessionCall(1, 2, "child", "root", 5), "c1"), judge,
 			sessionCall(1, 3, "root", "", 3), sessionCall(1, 0, "root", "", 4), sessionCall(8, 2, "root", "", 6))
 		// An older row has NULL where later columns are.
-		require.NoError(t, db.Exec("UPDATE llm_chat_records SET request_class = NULL, agent_version_flag = NULL, request_id = NULL").Error)
+		require.NoError(t, db.Exec("UPDATE llm_chat_records SET request_class = NULL, agent_version_flag = NULL, agent_type_mismatch = NULL, request_id = NULL").Error)
+		require.NoError(t, db.Exec("UPDATE llm_chat_records SET agent_type_mismatch = 'unknown' WHERE turn_id = 't2'").Error)
 
 		root, child, nobody := sessionUnit(t, db, 1, 2, "root"), sessionUnit(t, db, 1, 2, "child"), sessionUnit(t, db, 1, 0, "root")
 		calls, total, err := models.SessionCalls(db, root.ID, 0, 10)
@@ -546,9 +547,9 @@ func TestSessionCalls_Postgres(t *testing.T) {
 		assert.EqualValues(t, 4, total)
 		var got []string
 		for _, c := range calls {
-			got = append(got, fmt.Sprint(c.TurnID, " ", c.WorkUnitID == child.ID, " ", c.TimeStamp.Sub(sessionT0).Seconds(), " ", c.Currency))
+			got = append(got, fmt.Sprint(c.TurnID, " ", c.WorkUnitID == child.ID, " ", c.TimeStamp.Sub(sessionT0).Seconds(), " ", c.Currency, " ", c.AgentTypeMismatch))
 		}
-		assert.Equal(t, []string{"t1 false 0 USD", "t1 false 1 USD", "c1 true 5 USD", "t2 false 9 USD"}, got)
+		assert.Equal(t, []string{"t1 false 0 USD ", "t1 false 1 USD ", "c1 true 5 USD ", "t2 false 9 USD unknown"}, got)
 
 		calls, total, err = models.SessionCalls(db, root.ID, 3, 2)
 		require.NoError(t, err)
