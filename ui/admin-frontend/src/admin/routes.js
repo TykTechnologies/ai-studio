@@ -107,6 +107,7 @@ import AuditTrail from "./pages/AuditTrail";
 import AgentSessions from "./pages/AgentSessions";
 import CodingSessions from "./pages/CodingSessions";
 import CodingSessionDetail from "./pages/CodingSessionDetail";
+import AgentTypes from "./pages/AgentTypes";
 import AgentSessionDetail from "./pages/AgentSessionDetail";
 import Webhooks from "./pages/Webhooks";
 import WebhookDeliveries from "./pages/WebhookDeliveries";
@@ -256,6 +257,7 @@ const mainAdminRoutes = [
   // Sessions of coding agents (TAS-83), in both editions.
   { path: "coding-sessions", element: <CodingSessions />, permission: P.ANALYTICS_READ },
   { path: "coding-sessions/:id", element: <CodingSessionDetail />, permission: P.ANALYTICS_READ },
+  { path: "agent-types", element: <AgentTypes />, permission: P.AGENT_TYPES_READ },
   // Agent Call Tracing (Enterprise). Always registered: a CE deep link shows the badge.
   { path: "agent-sessions", element: <AgentSessions />, permission: P.TRACES_READ },
   { path: "agent-sessions/:sessionId", element: <AgentSessionDetail />, permission: P.TRACES_READ },
