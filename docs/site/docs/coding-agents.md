@@ -31,6 +31,8 @@ An older version is still recognised, but AI Studio doesn't read its session hea
 | Kind of call | Sub-agent; the others with hint headers | Main, sub-agent, compaction | Sub-agent only | No |
 | Interactive or unattended | Yes | Unattended only (`codex exec`) | No | No |
 
+- **OpenCode:** we checked the link between a sub-agent and the session that started it with 1.19.6 and 2.6.6.
+- **Claude Code:** compaction and side requests have no turn, even with hint headers.
 - **Goose:** the cost of a sub-agent is not included in the session that started it. Goose numbers its sessions per installation and day, so one user with two installations and one App can have two sessions shown as one.
 - **Codex:** a sub-agent's calls carry the turn of the user's prompt that led to them.
 
@@ -47,7 +49,9 @@ If a client lets you add request headers, you can name the agent and the session
 
 You can also [add an agent type](#agent-types) that recognises the client by its `User-Agent`.
 
-Don't send `X-Tyk-Agent-Type` from an agent that AI Studio recognises anyway. The header replaces the detected type, and the version is lost.
+Don't send `X-Tyk-Agent-Type` from an agent that AI Studio recognises anyway. With an App key, the header replaces the detected type and the version is lost, so [version rules](#version-rules) never flag the call. Calls with a sign-in token keep their version.
+
+A [policy pack](./coding-agent-policies.md) makes the agent send this header if `headers.agent_type` is `true`. Leave that setting off for agents that use an App key.
 
 ## Which agent type wins
 
@@ -132,7 +136,7 @@ The proxy logs on an App's or a model provider's page show the agent type, its v
 
 ## Agent types
 
-**Coding agents → Agent types** is the catalog of agent types. The `agent-types` permission has read, write and delete.
+**Coding agents → Agent types** is the catalog of agent types. The `agent-types` permission has read, write and delete. It also covers the budgets of agent types.
 
 | Status | Meaning | You can change | You can delete |
 |---|---|---|---|

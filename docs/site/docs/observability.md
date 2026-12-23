@@ -181,7 +181,7 @@ conventions, and keep their own names:
 - `request_class` is `main`, `subagent`, `compaction`, `auxiliary` or `unknown`.
 - `type` is `prompt`, `completion`, `cache_read` or `cache_write`.
 
-It has no App or model label. For tokens per model, use `gen_ai_client_token_usage`; for cost per agent type, use [analytics](./analytics.md). Calls made by a guardrail judge are not counted. No other metric has agent labels.
+It has no App or model label. For tokens per model, use `gen_ai_client_token_usage`; for cost per agent type, use [analytics](./analytics.md). Calls made by a guardrail judge are not counted. Apart from `aistudio_agent_headers_invalid_total`, no other metric has agent labels.
 
 The OpenTelemetry SDK keeps 2,000 series per metric and puts the rest in one overflow series. This metric has at most 120 series per vendor, so 16 vendors always fit.
 

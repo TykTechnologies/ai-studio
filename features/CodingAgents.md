@@ -53,11 +53,12 @@ The recordings are in `testdata/agent_tracing/harness`. An older version is reco
 | | Claude Code | Codex | OpenCode | Goose |
 |---|---|---|---|---|
 | `session_id` | yes | yes | yes | yes, a counter per installation and day |
-| `turn_id` | hint headers | yes; a sub-agent has the root turn | no | no |
+| `turn_id` | hint headers; not on compaction and auxiliary calls | yes; a sub-agent has the root turn | no | no |
 | `request_class` | `subagent`; all four with hint headers | `main`, `subagent`, `compaction` | `subagent` | no |
 | Sub-agents | same session, `subagent_id` | same session, `subagent_id` | own session with `parent_session_id` | own session, no parent |
 | `autonomy` | `interactive`, `autonomous` | `autonomous` (`codex exec`) | unknown | unknown |
 
+- **OpenCode sub-agents:** `parent_session_id` was recorded with 1.19.6 and 2.6.6. The 1.18.23 recordings have no sub-agent run.
 - **Goose sub-agents:** their spend is not in the session that started them.
 - **Claude Code's hint headers** (`CLAUDE_CODE_GATEWAY_HINT_HEADERS=1`) are off by default for a custom base URL. A class we don't define, such as `workflow`, is left empty.
 - **`supervised`** is defined, but no harness reports it.
