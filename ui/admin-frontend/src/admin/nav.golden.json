@@ -325,6 +325,12 @@
           "permission": "*"
         },
         {
+          "id": "context-ledger",
+          "text": "Context ledger",
+          "path": "/admin/context-ledger",
+          "permission": "*"
+        },
+        {
           "id": "project-settings",
           "text": "Projects",
           "path": "/admin/project-settings"
