@@ -685,6 +685,7 @@ func (a *API) setupRoutes() error {
 	authed.GET("/projects/:id/key", a.getMyProjectKey)
 	authed.POST("/projects/:id/key/rotate", a.rotateMyProjectKey)
 	authed.GET("/projects/:id/usage", a.getMyProjectUsage)
+	authed.GET("/projects/:id/agent-setup", a.getMyProjectAgentSetup)
 	// ... and their personal key (never the management API key).
 	authed.GET("/personal-key", a.getMyPersonalKey)
 	authed.POST("/personal-key", a.createMyPersonalKey)
@@ -1216,6 +1217,10 @@ func (a *API) setupRoutes() error {
 	v1.GET("/rate-limit-settings", authz.FullAdmin, a.listRateLimitSettings)
 	v1.PUT("/rate-limit-settings/:namespace", authz.FullAdmin, a.upsertRateLimitSettings)
 	v1.DELETE("/rate-limit-settings/:namespace", authz.FullAdmin, a.deleteRateLimitSettings)
+
+	// Context ledger (Enterprise; CE answers 402).
+	v1.GET("/ledger-settings", authz.FullAdmin, a.getLedgerSettings)
+	v1.PUT("/ledger-settings", authz.FullAdmin, a.updateLedgerSettings)
 
 	// Spend anomaly detection settings and mutes (TAS-64): 404 while
 	// SPEND_ANOMALIES_ENABLED is off.

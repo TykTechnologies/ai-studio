@@ -129,12 +129,13 @@ type Window struct {
 	End         time.Time
 }
 
-// Contributor, RelatedScope and Budget are stored on the anomaly row as they
-// are carried in the event.
+// RelatedScope and Budget are stored on the anomaly row as they are carried
+// in the event. Contributor is the stored one, EventContributor the event's.
 type (
-	Contributor  = models.SpendAnomalyContributor
-	RelatedScope = models.SpendAnomalyRelatedScope
-	Budget       = models.SpendAnomalyBudget
+	Contributor      = models.SpendAnomalyStoredContributor
+	EventContributor = models.SpendAnomalyContributor
+	RelatedScope     = models.SpendAnomalyRelatedScope
+	Budget           = models.SpendAnomalyBudget
 )
 
 // Candidate is one breach found by a run, after grouping: a parent whose
@@ -157,9 +158,10 @@ type Candidate struct {
 	// Unpriced: a token or request candidate of a scope with no cost.
 	Unpriced bool
 	Verdict  Verdict
-	// Contributors are the top 3 by excess. A window's App candidates past
-	// the contributor cap (a mass event) carry an empty, non-nil list: not
-	// computed. They are not filled later.
+	// Contributors are the top 3 by excess, then the largest project and
+	// agent type. A window's App candidates past the contributor cap (a mass
+	// event) carry an empty, non-nil list: not computed. They are not filled
+	// later.
 	Contributors  []Contributor
 	RelatedScopes []RelatedScope
 	Budget        *Budget
