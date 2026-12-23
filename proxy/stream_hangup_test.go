@@ -437,7 +437,11 @@ func TestStreamCutShort_VendorBreaksClientDoesNotWait(t *testing.T) {
 	_, got, err := h.postCut(&http.Client{Timeout: 10 * time.Second}, "", c.path, c.body)
 	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
 	assert.Contains(t, got, "FORBIDDEN")
-	awaitStep(t, "starting the check", func() bool { return len(started) > 0 })
+	select {
+	case <-started: // received, so that the wait below comes after the check's start
+	case <-time.After(time.Minute):
+		t.Fatal("the check did not start")
+	}
 	soon, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	assert.Error(t, h.proxy.WaitForAnalytics(soon), "the check is still running")
@@ -695,7 +699,12 @@ func TestStreamCheck_EndsWithTheAttemptOnLoopback(t *testing.T) {
 	awaitStep(t, "starting the check", func() bool { return len(f.started) > 0 })
 	ended := time.Now()
 	end()
-	assert.Less(t, (<-f.ended).Sub(ended), responseCheckGrace, "the check goes on after the attempt")
+	select {
+	case at := <-f.ended:
+		assert.Less(t, at.Sub(ended), responseCheckGrace, "the check goes on after the attempt")
+	case <-time.After(responseCheckGrace + 10*time.Second):
+		t.Fatal("the check never ends")
+	}
 }
 
 // An event no filter can read is dealt with as it arrives, so a client that
