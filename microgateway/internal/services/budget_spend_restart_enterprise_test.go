@@ -355,6 +355,53 @@ func TestBudgetSpend_StoredAgainAfterASync(t *testing.T) {
 	x.requireSpent(0.6, "the sync's 0.2 and 0.4 after it")
 }
 
+// What a sync changed is stored without a further call: a higher figure in the
+// same period, and the 0 of an LLM that a recalculation leaves out.
+func TestBudgetSpend_SyncedFiguresAreStored(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		x := newSpendRestartTest(t, db)
+		x.figures(0.2, false)
+		x.w.flush(nil)
+		x.figures(0.7, false)
+		x.w.flush(nil)
+		x.restart()
+		x.requireSpent(0.7, "the higher figure")
+
+		x.seq = 100
+		x.sync(BudgetSyncPayload{SpendRecalculated: true})
+		x.w.flush(nil)
+		x.restart()
+		require.Zero(t, x.spent()[0], "the LLM the recalculation left out")
+	})
+}
+
+// A sync came before the stored spend could be read: the control plane's
+// figures stand, whatever a later try or a read under way brings.
+func TestBudgetSpend_RetryKeepsSyncedFigures(t *testing.T) {
+	x := newSpendRestartTest(t, setupEdgeSyncTestDB(t))
+	pool, err := x.svc.db.DB()
+	require.NoError(t, err)
+	pool.SetMaxOpenConns(1)
+	x.figures(0.6, false)
+	x.w.flush(nil)
+	old, err := readBudgetSpend(x.svc.db, x.now, budgetSpendLLM)
+	require.NoError(t, err)
+	require.Len(t, old, 1)
+	table := &database.BudgetSpend{}
+	require.NoError(t, x.svc.db.Migrator().RenameTable(table, "away"))
+	x.restart()
+	x.figures(0.2, false)
+	require.NoError(t, x.svc.db.Migrator().RenameTable("away", table))
+
+	x.h.mu.Lock()
+	err = x.h.loadLLMSpend(x.svc.db)
+	x.h.mu.Unlock()
+	require.NoError(t, err)
+	require.InDelta(t, 0.2, x.spent()[0], 1e-9, "a later try")
+	x.svc.llmSpend.restore(old)
+	require.InDelta(t, 0.2, x.spent()[0], 1e-9, "a read under way")
+}
+
 // The stored App blocks could not be read, and those a sync brought could not
 // be stored: a later try does not bring the old ones back.
 func TestBudgetRestore_RetryKeepsSyncedBlocks(t *testing.T) {
