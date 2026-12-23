@@ -3,7 +3,6 @@ package proxy
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -42,8 +41,8 @@ func TestNative_PriceMultiplierOverride(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, nativeAccountAccounted, out)
 
-			var recs []models.LLMChatRecord
-			require.Eventually(t, func() bool { recs = h.chatRecords(h.appA); return len(recs) == 1 }, 5*time.Second, 20*time.Millisecond)
+			recs := h.chatRecords(h.appA)
+			require.Len(t, recs, 1)
 			list := 200*0.00001 + 1000*0.000002
 			assert.InDelta(t, list*tc.want*10000, recs[0].Cost, 1e-9)
 			total, _ := spend.totals()
