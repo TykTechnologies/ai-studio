@@ -92,6 +92,9 @@ type EdgeInstanceConnection struct {
 	bridgeCtx     context.Context
 	bridgeCancel  context.CancelFunc
 
+	// reportClosed: the push coordinator hears once that the stream ended.
+	reportClosed sync.Once
+
 	// Mutex to protect concurrent access to EdgeInstanceConnection fields
 	mu sync.RWMutex
 
@@ -169,6 +172,9 @@ type ControlServer struct {
 	// the edges reconnect (to another replica) and pushes in flight on
 	// them are requeued at once.
 	stopping     chan struct{}
+	// receivers counts the receive loops of the edge streams, which can
+	// outlive their handlers. Stop waits for them.
+	receivers sync.WaitGroup
 	stoppingOnce sync.Once
 
 	// pushes delivers configuration pushes to the edges whose streams this
@@ -544,22 +550,35 @@ func (s *ControlServer) Stop() {
 	server := s.grpcServer
 	s.serverMu.Unlock()
 	if server != nil {
+		limit := time.After(stopGracePeriod)
 		done := make(chan struct{})
 		go func() {
+			defer close(done)
 			server.GracefulStop()
-			close(done)
+			// The handlers have returned, which ends their streams, but a
+			// receive loop may still be handling a message and have to clean
+			// up after it.
+			s.receivers.Wait()
 		}()
 		select {
 		case <-done:
-		case <-time.After(stopGracePeriod):
-			logger.Log.Warn().Dur("grace", stopGracePeriod).Msg("gRPC control server did not stop gracefully in time; closing remaining connections")
+			return
+		case <-time.After(stopGracePeriod * 9 / 10):
+			logger.Log.Warn().Msg("gRPC control server did not stop gracefully in time; closing remaining connections")
 			server.Stop()
-			<-done
+		}
+		select {
+		case <-done:
+		case <-limit:
+			logger.Log.Warn().Dur("grace", stopGracePeriod).Msg("gRPC calls or edge streams are still being handled after the stop; an edge may show as connected until it reconnects")
 		}
 	}
 }
 
-// stopGracePeriod bounds how long Stop waits for in-flight unary calls.
+// stopGracePeriod bounds how long Stop waits, for in-flight unary calls and
+// the receive loops of the edge streams together: Studio's whole shutdown has
+// 30 seconds. After nine tenths of it the remaining connections are closed,
+// and what is left is for the cleanup after that.
 var stopGracePeriod = 10 * time.Second
 
 // RegisterEdge handles edge instance registration
@@ -782,6 +801,12 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 		return ""
 	}
 
+	// ended is set when this handler is about to clean up. The receive
+	// goroutine can still be handling a message then: when it ends after
+	// that, it cleans up (again) itself, so that nothing it did late, such as
+	// claiming the stream, stays.
+	var ended atomic.Bool
+
 	// Handle incoming messages from edge. A panic handling one ends this
 	// edge's stream (the edge reconnects and its pushes are retried), not
 	// the process.
@@ -790,8 +815,16 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 	// endStream ends the stream with an error the edge sees: a refused
 	// registration or a token revoked since the stream opened.
 	endStream := make(chan error, 1)
+	s.receivers.Add(1)
 	go func() {
+		defer s.receivers.Done()
 		defer close(recvDone)
+		defer func() {
+			defer safe.Recover("edge stream end")
+			if c := registered.Load(); c != nil && ended.Load() {
+				s.endEdgeStream(c)
+			}
+		}()
 		defer safe.RecoverWith("edge stream receive", func() { close(recvPanicked) })
 		var edgeID string
 		var edgeConnection *EdgeInstanceConnection
@@ -814,6 +847,9 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 					if err != nil {
 						logger.Log.Warn().Err(err).Str("edge_id", m.Registration.EdgeId).Msg("Edge stream registration refused")
 						endStream <- err
+						return
+					}
+					if ended.Load() {
 						return
 					}
 					edgeID = m.Registration.EdgeId
@@ -893,6 +929,9 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 						logger.Log.Error().Err(err).Str("edge_id", edgeID).Msg("Failed to record this replica as the edge's stream owner; pushes to it may not be routed here until its next heartbeat")
 					} else if !found {
 						logger.Log.Warn().Str("edge_id", edgeID).Msg("Edge opened a stream without being registered; it cannot receive pushes until it registers")
+					}
+					if ended.Load() {
+						return // the claim is released above
 					}
 
 					logger.Log.Debug().Str("edge_id", edgeID).Str("stream_session", streamSession).Msg("Event bridge started for edge connection")
@@ -1132,47 +1171,54 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 	}
 
 	// Cleanup when stream closes
-	edgeConnection := registered.Load() // once: it can still be set on shutdown
-	edgeID := ""
-	if edgeConnection != nil {
-		edgeID = edgeConnection.EdgeID
-		// Stop event bridge for this connection
-		if edgeConnection.bridgeCancel != nil {
-			edgeConnection.bridgeCancel()
-		}
-		if edgeConnection.eventBridge != nil {
-			edgeConnection.eventBridge.Stop()
-		}
-		if edgeConnection.streamAdapter != nil {
-			edgeConnection.streamAdapter.Close()
-		}
-
-		s.edgeMutex.Lock()
-		if existingEdge, exists := s.edgeConnections[edgeID]; exists && existingEdge == edgeConnection {
-			existingEdge.Status = "disconnected"
-			existingEdge.Stream = nil
-		}
-		s.edgeMutex.Unlock()
-
-		// Mark the edge disconnected only if this is still its current
-		// stream: it may already have reconnected, here or to another replica.
-		if changed, err := models.ReleaseEdgeStream(s.db, edgeID, edgeConnection.SessionID); err != nil {
-			logger.Log.Warn().Err(err).Str("edge_id", edgeID).Msg("Failed to record the end of the edge's stream")
-		} else if !changed {
-			logger.Log.Debug().Str("edge_id", edgeID).Msg("Edge already on a newer stream; its state is left as is")
-		}
-
-		// Pushes sent on this stream and not yet answered are retried on
-		// the edge's next stream, on whichever replica it reaches.
-		if p := s.pushDelivery(); p != nil {
-			p.StreamClosed(edgeID, edgeConnection.SessionID)
-		}
-
-		logger.Log.Debug().Str("edge_id", edgeID).Msg("Event bridge stopped for edge connection")
+	ended.Store(true)
+	if c := registered.Load(); c != nil {
+		s.endEdgeStream(c)
 	}
 
-	logger.Log.Debug().Str("edge_id", edgeID).Msg("Edge stream closed")
+	logger.Log.Debug().Str("edge_id", registeredID()).Msg("Edge stream closed")
 	return streamErr
+}
+
+// endEdgeStream releases everything a registered stream holds. It can run
+// twice for one connection, also at the same time.
+func (s *ControlServer) endEdgeStream(conn *EdgeInstanceConnection) {
+	edgeID := conn.EdgeID
+	// Stop event bridge for this connection
+	if conn.bridgeCancel != nil {
+		conn.bridgeCancel()
+	}
+	if conn.eventBridge != nil {
+		conn.eventBridge.Stop()
+	}
+	if conn.streamAdapter != nil {
+		conn.streamAdapter.Close()
+	}
+
+	s.edgeMutex.Lock()
+	if existingEdge, exists := s.edgeConnections[edgeID]; exists && existingEdge == conn {
+		existingEdge.Status = "disconnected"
+		existingEdge.Stream = nil
+	}
+	s.edgeMutex.Unlock()
+
+	// Mark the edge disconnected only if this is still its current
+	// stream: it may already have reconnected, here or to another replica.
+	if changed, err := models.ReleaseEdgeStream(s.db, edgeID, conn.SessionID); err != nil {
+		logger.Log.Warn().Err(err).Str("edge_id", edgeID).Msg("Failed to record the end of the edge's stream")
+	} else if !changed {
+		logger.Log.Debug().Str("edge_id", edgeID).Msg("Edge already on a newer stream; its state is left as is")
+	}
+
+	// Pushes sent on this stream and not yet answered are retried on
+	// the edge's next stream, on whichever replica it reaches.
+	conn.reportClosed.Do(func() {
+		if p := s.pushDelivery(); p != nil {
+			p.StreamClosed(edgeID, conn.SessionID)
+		}
+	})
+
+	logger.Log.Debug().Str("edge_id", edgeID).Msg("Event bridge stopped for edge connection")
 }
 
 // SendHeartbeat handles unary heartbeat requests, a deprecated RPC: edges

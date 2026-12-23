@@ -21,7 +21,7 @@ import (
 // is invalid_token, a suspended agent agent_suspended.
 func TestTokenAuthenticator_Workloads(t *testing.T) {
 	resetInstalledTokenAuth(t)
-	t.Cleanup(func() { installAgentApps(nil, time.Time{}) })
+	t.Cleanup(func() { installAgentApps(nil, time.Time{}, time.Time{}) })
 	db := setupEdgeSyncTestDB(t)
 	require.NoError(t, database.EnsureConfigGenerationCallbacks(db))
 	tokenauth.Register(func() tokenauth.Validator { return &stubValidator{} })
@@ -38,7 +38,7 @@ func TestTokenAuthenticator_Workloads(t *testing.T) {
 		{AppId: botApp, Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingSPIFFE, Value: bot}}},
 		{AppId: botApp + 1, Status: models.AgentStatusSuspended, Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingSPIFFE, Value: idle}}},
 		{AppId: botApp + 2, Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingSPIFFE, Value: absent}}},
-	}, time.Time{})
+	}, time.Time{}, time.Time{})
 	auth := func(credential string) (*TokenAuthentication, error) {
 		return a.Authenticate(context.Background(), "Bearer "+credential, EndpointTokenAuthSetting{})
 	}
@@ -95,13 +95,13 @@ func attestedWorkload(spiffeID string) *authidentity.IdentityContext {
 // must not run as the agent at a lower assurance.
 func TestAuthenticateWorkload_NeedsTheAttestedIdentity(t *testing.T) {
 	db := setupEdgeSyncTestDB(t)
-	t.Cleanup(func() { installAgentApps(nil, time.Time{}) })
+	t.Cleanup(func() { installAgentApps(nil, time.Time{}, time.Time{}) })
 	a := NewTokenAuthenticator(db, tokenFakeDecrypt, nil)
 	held := &database.App{Name: "bot", IsActive: true}
 	require.NoError(t, db.Create(held).Error)
 	const bot = "spiffe://example.org/bot"
 	installAgentApps([]*pb.AgentAppConfig{{AppId: uint32(held.ID), Status: models.AgentStatusActive,
-		Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingSPIFFE, Value: bot}}}}, time.Time{})
+		Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingSPIFFE, Value: bot}}}}, time.Time{}, time.Time{})
 
 	got, err := a.authenticateWorkload(&tokenauth.Result{SPIFFEID: bot, Identity: attestedWorkload(bot)})
 	require.NoError(t, err)

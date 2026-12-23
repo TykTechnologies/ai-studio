@@ -45,8 +45,8 @@ func TestTokenAuthenticator_AgentsActForUsers(t *testing.T) {
 	installUserIssuer(t, true)
 	tokenauth.Register(func() tokenauth.Validator { return userValidator{} })
 	t.Cleanup(func() { tokenauth.Register(nil) })
-	t.Cleanup(func() { installAgentApps(nil, time.Time{}) })
-	installAgentApps([]*pb.AgentAppConfig{{AppId: 20, Status: models.AgentStatusActive}}, time.Time{})
+	t.Cleanup(func() { installAgentApps(nil, time.Time{}, time.Time{}) })
+	holdSnapshotAgents([]*pb.AgentAppConfig{{AppId: 20, Status: models.AgentStatusActive}})
 	for _, id := range []uint{20, 21} {
 		a := &database.App{Name: "app", IsActive: true}
 		a.ID = id
@@ -122,7 +122,7 @@ func TestTokenAuthenticator_AgentsActForUsers(t *testing.T) {
 
 	// Suspended: the refusal names the agent App and who was verified.
 	installAgentApps([]*pb.AgentAppConfig{{AppId: 20, Status: models.AgentStatusSuspended,
-		Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingTokenClient, IssuerId: 7, TenantId: "t", Value: "agent-cli"}}}}, time.Time{})
+		Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingTokenClient, IssuerId: 7, TenantId: "t", Value: "agent-cli"}}}}, time.Time{}, time.Time{})
 	_, err = auth("user:alice:agent-cli")
 	assert.Equal(t, authidentity.ErrAgentSuspended, identityCode(t, err))
 	bound = nil
@@ -147,8 +147,8 @@ func TestAgentBindingBeforeSnapshot(t *testing.T) {
 	installUserIssuer(t, true)
 	tokenauth.Register(func() tokenauth.Validator { return userValidator{} })
 	t.Cleanup(func() { tokenauth.Register(nil) })
-	t.Cleanup(func() { installAgentApps(nil, time.Time{}) })
-	installAgentApps(nil, time.Time{}) // no snapshot has listed the agent
+	t.Cleanup(func() { installAgentApps(nil, time.Time{}, time.Time{}) })
+	installAgentApps(nil, time.Time{}, time.Time{}) // no snapshot has listed the agent
 	for _, id := range []uint{20, 21} {
 		a := &database.App{Name: "app", IsActive: true}
 		a.ID = id
@@ -327,8 +327,8 @@ func TestEdgeGateway_DelegationPolicy(t *testing.T) {
 	installUserIssuer(t, false)
 	tokenauth.Register(func() tokenauth.Validator { return userValidator{} })
 	t.Cleanup(func() { tokenauth.Register(nil) })
-	t.Cleanup(func() { installAgentApps(nil, time.Time{}) })
-	installAgentApps([]*pb.AgentAppConfig{{AppId: 20, Status: models.AgentStatusActive}}, time.Time{})
+	t.Cleanup(func() { installAgentApps(nil, time.Time{}, time.Time{}) })
+	holdSnapshotAgents([]*pb.AgentAppConfig{{AppId: 20, Status: models.AgentStatusActive}})
 
 	agent := &database.App{Name: "Agent", IsActive: true}
 	agent.ID = 20
