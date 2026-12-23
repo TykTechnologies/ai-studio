@@ -55,8 +55,8 @@ func TestSuspendedAgentsAfterARestartWithoutTheHub(t *testing.T) {
 		bound(12, models.AppBindingEntraAgent, "entra-agent"),
 		bound(13, models.AppBindingOAuthClient, "mcp-client"),
 	}
-	// Created after the last push of the configuration: only the list the
-	// hub sends with the token bindings has its binding.
+	// Bound after the last push of the configuration: only the list the hub
+	// sends with the token bindings has it as an agent.
 	agents := append(inSnapshot[:len(inSnapshot):len(inSnapshot)], bound(14, models.AppBindingTokenSubject, "late-agent"))
 
 	const consented, idJAG = "tyk_at_consented", "tyk_at_id_jag"
@@ -67,7 +67,7 @@ func TestSuspendedAgentsAfterARestartWithoutTheHub(t *testing.T) {
 	}
 
 	edge := setupTokenAuthEdge(t, idp, func(s *pb.ConfigurationSnapshot) {
-		for id, llms := range map[uint32][]uint32{9: {2}, 10: {2}, 11: nil, 12: nil, 13: nil} {
+		for id, llms := range map[uint32][]uint32{9: {2}, 10: {2}, 11: {2}, 12: {2}, 13: nil, 14: {2}} {
 			s.Apps = append(s.Apps, &pb.AppConfig{Id: id, Name: "agent", UserId: 5, IsActive: true, LlmIds: llms, CreatedAt: created, UpdatedAt: created})
 		}
 		for _, a := range s.Apps {
@@ -108,6 +108,10 @@ func TestSuspendedAgentsAfterARestartWithoutTheHub(t *testing.T) {
 		Subject: "alice@example.test", UserId: 5, Entitlements: &pb.UserEntitlements{LlmIds: []uint32{1, 2}, ToolIds: []uint32{62}}}}))
 
 	act := func(id string) string { return idp.token(t, map[string]any{"act": map[string]any{"sub": id}}) }
+	// The client is bound to no App: the actor's agent serves the request.
+	unbound := func(id string) string {
+		return idp.token(t, map[string]any{"azp": "client-unbound", "act": map[string]any{"sub": id}})
+	}
 	const llm, tool = "/llm/rest/tok-keys/v1/chat/completions", "/tools/weather/mcp"
 	ways := map[string]struct{ credential, path string }{
 		"own key":                          {agentAppKey, llm},
@@ -115,6 +119,9 @@ func TestSuspendedAgentsAfterARestartWithoutTheHub(t *testing.T) {
 		"token_subject actor":              {act("subject-agent"), llm},
 		"entra_agent actor":                {act("entra-agent"), llm},
 		"actor bound after the last push":  {act("late-agent"), llm},
+		"the same, unbound client":         {unbound("late-agent"), llm},
+		"token_subject, unbound client":    {unbound("subject-agent"), llm},
+		"entra_agent, unbound client":      {unbound("entra-agent"), llm},
 		"stored OAuth token (consented)":   {consented, tool},
 		"stored OAuth token (from ID-JAG)": {idJAG, tool},
 	}

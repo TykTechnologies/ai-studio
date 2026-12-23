@@ -1,6 +1,7 @@
 package authidentity
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -210,4 +211,69 @@ func TestStripDeclaredHeaders(t *testing.T) {
 	StripDeclaredHeaders(h)
 	assert.Equal(t, http.Header{"X-Tyk-Session-Id": {"s-1"}, "Content-Type": {"application/json"}}, h,
 		"X-Tyk-Session-Id is agent tracing's to strip")
+}
+
+// A verified agent type without a version takes the version detected for
+// exactly the same id, and nothing else from the detected type.
+func TestApplySources_VerifiedTypeKeepsDetectedVersion(t *testing.T) {
+	detected := func(id, version string) *AgentType { return &AgentType{ID: id, Version: version} }
+	codex := &AgentType{ID: "codex"}
+	for name, tc := range map[string]struct {
+		calls    []Sources // in the order the request path makes them
+		want     AgentType
+		conflict bool
+	}{
+		"token": {[]Sources{{Token: codex, Detected: detected("codex", "0.179.0")}},
+			AgentType{ID: "codex", Version: "0.179.0", Source: AgentTypeToken}, false},
+		"registry": {[]Sources{{Registry: codex, Detected: detected("codex", "0.179.0")}},
+			AgentType{ID: "codex", Version: "0.179.0", Source: AgentTypeRegistry}, false},
+		"registry, applied after detection": {[]Sources{{Detected: detected("codex", "0.179.0")}, {Registry: codex}},
+			AgentType{ID: "codex", Version: "0.179.0", Source: AgentTypeRegistry}, false},
+		"registry, after the client declared the same id": {
+			[]Sources{{Detected: detected("codex", "0.179.0"), Header: hdr(HeaderAgentType, "codex")}, {Registry: codex, Header: hdr(HeaderAgentType, "codex")}},
+			AgentType{ID: "codex", Version: "0.179.0", Source: AgentTypeRegistry}, false},
+		"registry, after the client declared another id": {
+			[]Sources{{Detected: detected("codex", "0.179.0"), Header: hdr(HeaderAgentType, "goose")}, {Registry: codex, Header: hdr(HeaderAgentType, "goose")}},
+			AgentType{ID: "codex", Version: "0.179.0", Source: AgentTypeRegistry}, true},
+		"registry over the token": {[]Sources{{Token: codex, Detected: detected("codex", "0.179.0")}, {Registry: codex}},
+			AgentType{ID: "codex", Version: "0.179.0", Source: AgentTypeRegistry}, false},
+		"token, another id": {[]Sources{{Token: codex, Detected: detected("opencode", "1.19.6")}},
+			AgentType{ID: "codex", Source: AgentTypeToken}, false},
+		"registry, another id": {[]Sources{{Detected: detected("opencode", "1.19.6")}, {Registry: codex}},
+			AgentType{ID: "codex", Source: AgentTypeRegistry}, false},
+		"ids are compared exactly": {[]Sources{{Token: codex, Detected: detected("Codex", "0.179.0")}},
+			AgentType{ID: "codex", Source: AgentTypeToken}, false},
+		"its own version stays": {[]Sources{{Token: &AgentType{ID: "codex", Version: "0.180.0"}, Detected: detected("codex", "0.179.0")}},
+			AgentType{ID: "codex", Version: "0.180.0", Source: AgentTypeToken}, false},
+		"no version detected": {[]Sources{{Token: codex, Detected: detected("codex", "")}},
+			AgentType{ID: "codex", Source: AgentTypeToken}, false},
+		"a declared type gets none": {[]Sources{{Detected: detected("codex", "0.179.0"), Header: hdr(HeaderAgentType, "codex")}},
+			AgentType{ID: "codex", Source: AgentTypeDeclared}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var c IdentityContext
+			for _, s := range tc.calls {
+				c.ApplySources(s)
+			}
+			require.NotNil(t, c.AgentType)
+			assert.Equal(t, tc.want, *c.AgentType)
+			assert.Equal(t, tc.want.Source == AgentTypeRegistry || tc.want.Source == AgentTypeToken, c.AgentType.Verified())
+			assert.Equal(t, tc.conflict, c.AgentTypeConflict)
+
+			// The loopback hands the context off as JSON; its inner hop has no
+			// harness headers and asks the registry again.
+			b, err := json.Marshal(c)
+			require.NoError(t, err)
+			var inner IdentityContext
+			require.NoError(t, json.Unmarshal(b, &inner))
+			inner.ApplySources(Sources{})
+			assert.Equal(t, tc.want, *inner.AgentType)
+			if tc.want.Source == AgentTypeRegistry {
+				inner.ApplySources(Sources{Registry: codex})
+				assert.Equal(t, tc.want, *inner.AgentType)
+			}
+			assert.Equal(t, tc.conflict, inner.AgentTypeConflict)
+		})
+	}
+	assert.Equal(t, AgentType{ID: "codex"}, *codex, "the inputs are not changed")
 }

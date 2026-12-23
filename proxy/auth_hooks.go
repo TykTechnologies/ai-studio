@@ -3,6 +3,7 @@ package proxy
 import (
 	"net/http"
 
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 )
 
@@ -80,6 +81,12 @@ type AuthHooks struct {
 	// (models.SignInAppRefusal; zcgh). Only the Microgateway sets it, from
 	// its agent registry; where it is nil, the App's own kind answers.
 	AgentApp func(appID uint) bool
+
+	// AgentMatcher returns the current matcher of coding agents, with the
+	// custom agent types of the catalog. It runs on every request. Only the
+	// Microgateway sets it: its custom types come with the snapshot. Where
+	// it is nil, the built-in agents are detected.
+	AgentMatcher func() *agentident.Matcher
 }
 
 // Kinds of endpoint an auth plugin can be attached to (AuthTarget.Kind).

@@ -59,6 +59,7 @@ TABLE agent_policy_assignments
   index CREATE UNIQUE INDEX agent_policy_assignments_pkey ON agent_policy_assignments USING btree (id)
   index CREATE INDEX idx_agent_policy_assignments_agent_type ON agent_policy_assignments USING btree (agent_type)
   index CREATE UNIQUE INDEX idx_agent_policy_assignments_default ON agent_policy_assignments USING btree (agent_type) WHERE (project_id IS NULL)
+  index CREATE INDEX idx_agent_policy_assignments_pack_id ON agent_policy_assignments USING btree (pack_id)
   index CREATE UNIQUE INDEX idx_agent_policy_assignments_project ON agent_policy_assignments USING btree (agent_type, project_id) WHERE (project_id IS NOT NULL)
   index CREATE INDEX idx_agent_policy_assignments_project_id ON agent_policy_assignments USING btree (project_id)
   column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('agent_policy_assignments_id_seq'::regclass)
@@ -308,6 +309,8 @@ TABLE agent_types
   column detection text(text) nullable=YES
   column first_seen_at timestamp with time zone(timestamptz) nullable=YES
   column last_seen_at timestamp with time zone(timestamptz) nullable=YES
+  column last_seen_version character varying(varchar) nullable=NO len=64 default=''::character varying
+  column request_count bigint(int8) nullable=NO precision=64 scale=0 default=0
   column created_at timestamp with time zone(timestamptz) nullable=YES
   column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE app_datasources

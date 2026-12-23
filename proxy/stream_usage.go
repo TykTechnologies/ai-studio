@@ -158,6 +158,19 @@ func streamEnded(raw []byte, cut cutStream) bool {
 	return false
 }
 
+// arrayClosed reports that a stream framed as a JSON array came with its
+// closing bracket, which streamEnded does not look for; true for other wires.
+func arrayClosed(raw []byte, cut cutStream) bool {
+	stream, err := decompressResponseBody(raw, cut.contentEncoding)
+	if err != nil {
+		return false
+	}
+	f := newEventFramer(cut.contentType)
+	f.feed(stream)
+	f.flush()
+	return f.wire != wireJSONArray || f.closed
+}
+
 // wholeEvents returns the whole events of a stream, as the vendor's parser
 // reads a complete stream, and the text they carry. A last event cut off
 // mid-way is left out: vendors' parsers reject it, and with it everything

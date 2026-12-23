@@ -654,3 +654,40 @@ func TestAgentListsOfAnotherNamespace(t *testing.T) {
 		assert.False(t, agentState.unchecked, "nothing is unreadable")
 	}
 }
+
+// An entry sent with an App keeps its age over a restart: the first list
+// without it is taken for one from before the App was an agent only while
+// the entry is new.
+func TestSentAgentKeepsItsAgeOverARestart(t *testing.T) {
+	for age, held := range map[time.Duration]bool{0: true, 2 * sentAgentMinAge: false, -time.Hour: true} {
+		resetAgents(t)
+		db := setupEdgeSyncTestDB(t)
+		l := keepLists(t, db)
+		data, err := proto.Marshal(&pb.TokenBindingTable{Agents: []*pb.AgentAppConfig{agentCfg(12, models.AgentStatusActive, "")}, AgentsSet: true})
+		require.NoError(t, err)
+		row := &database.HubList{Kind: hubListSentAgents, Hash: "x", StoredAt: time.Now().Add(-age).UTC().Truncate(time.Second)}
+		row.Data = l.sealer.aead.Seal(nil, nil, data, hubListAAD(row))
+		require.NoError(t, db.Create(row).Error)
+		store := restartEdge(t, db)
+		require.NotNil(t, InstalledAgents().Agent(12))
+		require.NoError(t, store.ApplyAgentLists(agentsList()))
+		assert.Equal(t, held, InstalledAgents().Agent(12) != nil, "stored %s ago", age)
+	}
+}
+
+// A revoked agent whose App is then deleted leaves the suspended list. The
+// agents list held from before does not bring it back.
+func TestHeldRevokedAgentStaysRevoked(t *testing.T) {
+	resetAgents(t)
+	db := setupEdgeSyncTestDB(t)
+	keepLists(t, db)
+	store := restartEdge(t, db)
+	require.NoError(t, store.ApplyAgentLists(agentsList(agentCfg(10, models.AgentStatusRevoked, ""), agentCfg(11, models.AgentStatusSuspended, ""))))
+	require.NoError(t, store.ApplyAgentLists(noLists()))
+	require.NoError(t, store.ApplyAgentLists(suspendedList()))
+	for _, when := range []string{"held", "restarted"} {
+		assert.False(t, InstalledAgents().Agent(10).Usable(), when)
+		assert.True(t, InstalledAgents().Agent(11).Usable(), "%s: a suspended one is resumed", when)
+		restartEdge(t, db)
+	}
+}

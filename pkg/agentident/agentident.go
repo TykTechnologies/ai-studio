@@ -60,11 +60,11 @@ func Detect(h http.Header) Agent {
 	switch {
 	case strings.HasPrefix(ua, "claude-cli/"):
 		return agent(ClaudeCode, uaVersion(ua), minClaudeCode)
-	case strings.HasPrefix(ua, "codex"): // codex_exec, codex_cli_rs, ...
+	case isCodex(ua):
 		return agent(Codex, uaVersion(ua), minCodex)
 	case strings.HasPrefix(ua, "opencode/"):
 		return agent(OpenCode, uaVersion(ua), minOpenCode)
-	case strings.HasPrefix(h.Get("Originator"), "codex"):
+	case isCodex(h.Get("Originator")):
 		// The User-Agent is another product's (node/22.0.0), and so is its
 		// version: Codex's is unknown.
 		return Agent{Type: Codex}
@@ -73,6 +73,25 @@ func Detect(h http.Header) Agent {
 		return Agent{Type: Goose, SignalsVerified: true}
 	}
 	return Agent{}
+}
+
+// codexProducts are the names Codex's own clients give themselves, in the
+// User-Agent's product and in Originator (openai/codex: login's default
+// client, otel's metric tags, the TypeScript SDK). The desktop app's start
+// with "Codex ". Another client that only starts with "codex" is not Codex.
+var codexProducts = map[string]bool{
+	"codex": true, "codex_cli_rs": true, "codex_exec": true, "codex-tui": true,
+	"codex_vscode": true, "codex_sdk_ts": true, "codex_mcp_server": true,
+	"codex_cli": true, "codex-cli": true, "codex-app-server": true, "codex-app-server-sdk": true,
+	"codex_desktop": true, "codex_atlas": true, "codex_chatgpt_desktop": true,
+}
+
+func isCodex(v string) bool {
+	if strings.HasPrefix(v, "Codex ") {
+		return true
+	}
+	name, _, _ := strings.Cut(v, "/")
+	return codexProducts[name]
 }
 
 func agent(typ, version string, min [3]int) Agent {
@@ -150,34 +169,8 @@ func firstOf(a, b string) string {
 	return b
 }
 
-// Sighting is a client that names itself in its User-Agent and is neither a
-// recognised agent nor a common HTTP client, SDK or browser: possibly an
-// agent the catalog does not know.
-type Sighting struct {
-	Product string // lower case
-	Version string // empty when it is not a version
-}
-
-// Sight returns the sighting in h, if any. It is only a hint for the catalog
-// of discovered types; like detection it never grants anything.
-func Sight(h http.Header) (Sighting, bool) {
-	ua := h.Get("User-Agent")
-	name, _, ok := strings.Cut(ua, "/")
-	if !ok || !isProduct(name) || Detect(h).Type != "" {
-		return Sighting{}, false
-	}
-	name = strings.ToLower(name)
-	if commonClients[name] {
-		return Sighting{}, false
-	}
-	v := uaVersion(ua)
-	if _, ok := parseVersion(v); !ok {
-		v = ""
-	}
-	return Sighting{Product: name, Version: v}, true
-}
-
-// commonClients are User-Agent products that say nothing about the agent.
+// commonClients are User-Agent products that say nothing about the agent:
+// they are never sighted, and no custom type can claim them.
 var commonClients = map[string]bool{
 	// Browsers and API tools.
 	"mozilla": true, "opera": true, "curl": true, "wget": true, "httpie": true,

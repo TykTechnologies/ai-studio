@@ -53,7 +53,7 @@ func TestEdge_WorkloadIdentityOnLLMRoutes(t *testing.T) {
 		snap.Version, snap.SnapshotTime = fmt.Sprint(time.Now().UnixNano()), timestamppb.Now()
 		require.NoError(t, services.NewEdgeSyncService(db, "").SyncConfiguration(snap))
 	}
-	baseURL, backend := setupTrafficTestContainer(t, config.GatewayConfig{}, func(c *services.ServiceContainer, d *gorm.DB, llm *mgwdb.LLM, _ *mgwdb.App) {
+	baseURL, backend := setupTrafficTestContainer(t, func(*config.Config) {}, func(c *services.ServiceContainer, d *gorm.DB, llm *mgwdb.LLM, _ *mgwdb.App) {
 		db = d
 		store, err := services.NewTokenBindingStore(d)
 		require.NoError(t, err)

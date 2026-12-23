@@ -205,6 +205,7 @@ func installAgentLists(msg *pb.TokenBindingTable) {
 			// All this control plane sends. An agents list that cannot be
 			// read is replaced by none.
 			st.unchecked = false
+			log.Warn().Msg("The control plane sends no agents list, and the stored one cannot be read: agent Apps go by the stored configuration snapshot and the suspended list")
 			if st.pushed == nil {
 				st.pushed = map[uint32]*pb.AgentAppConfig{}
 			}
@@ -216,7 +217,7 @@ func installAgentLists(msg *pb.TokenBindingTable) {
 		st.pushed = withStatuses(st.pushed, st.suspended)
 	}
 	rebuildAgentsLocked()
-	lists, rows := st.lists, map[string]proto.Message{}
+	rows := map[string]proto.Message{}
 	if st.suspended != nil && (msg.AgentStatusSet || msg.Full) {
 		rows[hubListSuspendedAgents] = &pb.TokenBindingTable{SuspendedAgentApps: slices.Sorted(maps.Keys(st.suspended)), AgentStatusSet: st.statusSet, ReadAt: readAtProto(st.statusAt)}
 	}
@@ -227,8 +228,10 @@ func installAgentLists(msg *pb.TokenBindingTable) {
 		// The row may be the one that could not be read.
 		rows[hubListSentAgents] = sentListLocked()
 	}
+	// Under mu, so that an entry sent meanwhile (noteSentAgents) is not
+	// replaced by the list from before it. put does not wait for the disk.
+	st.lists.put(rows)
 	st.mu.Unlock()
-	lists.put(rows)
 }
 
 func idSet(ids []uint32) map[uint32]bool {
@@ -299,12 +302,13 @@ func withStatuses(agents map[uint32]*pb.AgentAppConfig, suspended map[uint32]boo
 }
 
 // statusFrom is an entry's status when the suspended list has its App
-// (suspended; a revoked agent stays revoked) or, mayReactivate, does not.
+// (suspended) or, mayReactivate, does not. A revoked agent stays revoked, also
+// when its App has left the list because it was deleted.
 func statusFrom(status string, suspended, mayReactivate bool) string {
 	switch {
 	case suspended && status == models.AgentStatusActive:
 		return models.AgentStatusSuspended
-	case !suspended && mayReactivate:
+	case !suspended && mayReactivate && status != models.AgentStatusRevoked:
 		return models.AgentStatusActive
 	}
 	return status
@@ -343,9 +347,9 @@ func restoreAgents(lists *hubLists) {
 	defer agentState.mu.Unlock()
 	st := &agentState
 	st.lists, st.unchecked = lists, false
-	read := func(kind string) *pb.TokenBindingTable {
+	read := func(kind string) (*pb.TokenBindingTable, time.Time) {
 		msg := &pb.TokenBindingTable{}
-		found, err := lists.load(kind, msg)
+		storedAt, err := lists.loadStored(kind, msg)
 		switch {
 		case err != nil:
 			// Also the entries sent with an App: its own key is refused
@@ -353,28 +357,34 @@ func restoreAgents(lists *hubLists) {
 			// as its actor is not.
 			st.unchecked = true
 			log.Error().Err(err).Msg("Agent Apps, and tokens with an actor, are refused with 503 until the control plane sends its agents")
-		case found:
-			return msg
+		case !storedAt.IsZero():
+			return msg, storedAt
 		}
-		return nil
+		return nil, time.Time{}
 	}
 	known := st.known
-	if msg := read(hubListAgents); msg != nil {
+	if msg, _ := read(hubListAgents); msg != nil {
 		holdPushedLocked(msg.Agents, readTime(msg.ReadAt))
 		if !msg.AgentsSet {
 			st.pushedHeld, st.pushedHash = true, ""
 		}
 	}
-	if msg := read(hubListSentAgents); msg != nil {
+	if msg, storedAt := read(hubListSentAgents); msg != nil {
+		// None is younger than the row: a list without one that is old by
+		// now drops it, as it would have without the restart.
+		at := time.Now()
+		if storedAt.Before(at) {
+			at = storedAt
+		}
 		st.sent, st.sentOver = make(map[uint32]sentAgent, len(msg.Agents)), readTime(msg.ReadAt)
 		for _, c := range msg.Agents {
 			// The list has it, unless it is held: sent since then.
 			if st.pushed[c.AppId] == nil || st.pushedHeld {
-				st.sent[c.AppId] = sentAgent{cfg: c, at: time.Now()}
+				st.sent[c.AppId] = sentAgent{cfg: c, at: at}
 			}
 		}
 	}
-	if msg := read(hubListSuspendedAgents); msg != nil {
+	if msg, _ := read(hubListSuspendedAgents); msg != nil {
 		st.statusSet, st.statusAt, st.suspended = msg.AgentStatusSet, readTime(msg.ReadAt), idSet(msg.SuspendedAgentApps)
 	}
 	if st.known == nil {

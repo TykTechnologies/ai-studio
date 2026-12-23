@@ -1,0 +1,94 @@
+default_permissions = 'tyk'
+
+[allowed_permission_profiles]
+tyk = true
+tyk-read-only = true
+
+[experimental_network]
+enabled = true
+
+[experimental_network.domains]
+'*.example.com' = 'allow'
+'evil.example.com' = 'deny'
+'github.com' = 'allow'
+
+[features]
+hooks = true
+
+[hooks]
+[[hooks.PreToolUse]]
+[[hooks.PreToolUse.hooks]]
+command = 'tyk-ai hook'
+timeout = 10
+type = 'command'
+
+[[hooks.SessionStart]]
+[[hooks.SessionStart.hooks]]
+command = 'tyk-ai hook'
+type = 'command'
+
+[mcp_servers]
+[mcp_servers.files]
+[mcp_servers.files.identity]
+[mcp_servers.files.identity.command]
+executable = '/usr/local/bin/files-mcp'
+
+[[mcp_servers.files.identity.command.args]]
+match = 'exact'
+value = '--root'
+
+[[mcp_servers.files.identity.command.args]]
+match = 'exact'
+value = '/srv'
+
+[mcp_servers.jira]
+[mcp_servers.jira.identity]
+url = 'https://jira.example.com/mcp'
+
+[mcp_servers.wiki]
+[mcp_servers.wiki.identity]
+[mcp_servers.wiki.identity.url]
+expression = '.*'
+match = 'regex'
+
+[permissions]
+[permissions.filesystem]
+deny_read = ['~/.ssh']
+
+[permissions.tyk]
+extends = ':workspace'
+
+[permissions.tyk.filesystem]
+[permissions.tyk.filesystem.':workspace_roots']
+'**/.env' = 'deny'
+
+[permissions.tyk.network]
+enabled = true
+
+[permissions.tyk-read-only]
+extends = ':read-only'
+
+[permissions.tyk-read-only.filesystem]
+[permissions.tyk-read-only.filesystem.':workspace_roots']
+'**/.env' = 'deny'
+
+[rules]
+[[rules.prefix_rules]]
+decision = 'forbidden'
+justification = "Set by your organization's policy."
+
+[[rules.prefix_rules.pattern]]
+token = 'rm'
+
+[[rules.prefix_rules.pattern]]
+token = '-rf'
+
+[[rules.prefix_rules]]
+decision = 'prompt'
+justification = "Set by your organization's policy."
+
+[[rules.prefix_rules.pattern]]
+token = 'git'
+
+[[rules.prefix_rules.pattern]]
+token = 'push'

@@ -352,48 +352,21 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 
 	var edgeID string
 	var edge *EdgeInstance
-	var streamCtx = stream.Context()
 
-	// Create channels for coordinated shutdown
-	done := make(chan struct{})
-	recvErr := make(chan error, 1)
-
-	// Handle incoming messages from edge with proper error handling
-	go func() {
-		defer close(done)
-
-		for {
-			// Check if context is cancelled
-			select {
-			case <-streamCtx.Done():
-				log.Debug().Str("edge_id", edgeID).Msg("Stream context cancelled, stopping message handler")
-				return
-			default:
-			}
-
-			msg, err := stream.Recv()
-			if err != nil {
-				log.Debug().Err(err).Str("edge_id", edgeID).Msg("Edge stream receive error")
-				recvErr <- err
-				return
-			}
-
-			// Process message with error handling
-			if err := s.handleEdgeMessage(msg, stream, &edgeID, &edge); err != nil {
-				log.Error().Err(err).Str("edge_id", edgeID).Msg("Failed to handle edge message")
-				// Continue processing other messages rather than failing the entire stream
-			}
+	// Handle the edge's messages until the stream ends. Recv and Send return
+	// when its context ends. The clean-up below reads edgeID and edge, so it
+	// must not start while a message is still being handled.
+	for {
+		msg, err := stream.Recv()
+		if err != nil {
+			log.Debug().Err(err).Str("edge_id", edgeID).Msg("Edge stream receive error")
+			break
 		}
-	}()
 
-	// Wait for stream to close or error
-	select {
-	case <-done:
-		log.Debug().Str("edge_id", edgeID).Msg("Message handler completed")
-	case err := <-recvErr:
-		log.Debug().Err(err).Str("edge_id", edgeID).Msg("Stream receive error")
-	case <-streamCtx.Done():
-		log.Debug().Str("edge_id", edgeID).Msg("Stream context cancelled")
+		if err := s.handleEdgeMessage(msg, stream, &edgeID, &edge); err != nil {
+			log.Error().Err(err).Str("edge_id", edgeID).Msg("Failed to handle edge message")
+			// Continue processing other messages rather than failing the entire stream
+		}
 	}
 
 	// Cleanup when stream closes

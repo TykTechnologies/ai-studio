@@ -2506,6 +2506,9 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	// connection as soon as it has the finish event, so the last write here
 	// routinely fails after a complete response.
 	clientGone := false
+	// upstreamBroke is set when the upstream's connection failed in the middle
+	// of the stream. The client's then ends the same way (abortStream).
+	upstreamBroke := false
 	chunkIndex := 0
 	framer := newEventFramer(resp.Header.Get("Content-Type"))
 	// sent: how much of fullResponse the client has. blockEnding ends the
@@ -2625,8 +2628,9 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 					// Fail open on error - continue streaming
 				} else if blocked {
 					recordPolicyBlock(r.Context(), "response_filter", "filter")
-					// Blocked mid-stream: the event that tripped it is never
-					// sent; the stream ends with the vendor's error event.
+					// Blocked mid-stream: nothing of this read is sent, neither
+					// the event that tripped it nor a clean one before it; the
+					// stream ends with the vendor's error event.
 					logger.Log.Warn().Ctx(r.Context()).
 						Msgf("Streaming response blocked by filter at chunk %d: %s", chunkIndex, blockMsg)
 					markStreamBlocked(w, r, blockMsg)
@@ -2673,7 +2677,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 				// write to it has a chance to fail.
 				clientGone = true
 			} else {
-				isErr = true
+				isErr, upstreamBroke = true, true
 			}
 			break
 		}
@@ -2705,6 +2709,7 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 			}
 		}
 	}
+	unsent := upstreamBroke && unsentEvents(framer, hold, textBuffer, tail)
 	// Calls still held when the stream ends are classified now; after an
 	// upstream failure they are not released at all.
 	if hold != nil && hold.holding {
@@ -2777,6 +2782,10 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		// final pass has passed them.
 		tail = append(textBuffer.takeHeld(), tail...)
 	}
+	if unsent {
+		// The filters have not read what is left.
+		tail = nil
+	}
 	if len(tail) > 0 && !clientGone {
 		w.Write(tail)
 		if f, ok := w.(http.Flusher); ok {
@@ -2811,6 +2820,14 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 			p.analyzeCutStream(llm, app, withUpstreamContentType(upstreamReq, resp), cut.because(cutUpstreamError), http.StatusBadGateway, nil, fullResponse.Bytes(), reqBody, responses)
 		})
 		sc.complete(http.StatusBadGateway, resp.Header, fullResponse.Bytes(), chunkIndex)
+	}
+	if upstreamBroke {
+		// A client that has the whole answer, its end included, has lost
+		// nothing.
+		body := fullResponse.Bytes()
+		if unsent || !dialect.marksItsEnd() || !streamEnded(body, cut) || !arrayClosed(body, cut) {
+			abortStream(w, r)
+		}
 	}
 }
 

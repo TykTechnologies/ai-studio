@@ -236,8 +236,9 @@ func pairResults(format string, body []byte, turn int, results []ToolResult, fp 
 // body. Keys are compared as written, so a key spelled with escapes is not
 // found.
 func rawAt(body []byte, ptr string) ([]byte, bool) {
-	i := skipSpace(body, 0)
-	end := skipValue(body, i)
+	var s scanner
+	i := s.skipSpace(body, 0)
+	end := s.skipValue(body, i)
 	if end < 0 {
 		return nil, false
 	}
@@ -249,7 +250,7 @@ func rawAt(body []byte, ptr string) ([]byte, bool) {
 		found := false
 		switch {
 		case i < len(body) && body[i] == '{':
-			members(body, i, func(k []byte, v, e int) bool {
+			s.members(body, i, func(k []byte, v, e int) bool {
 				if string(k) == tok {
 					i, end, found = v, e, true
 					return false
@@ -261,9 +262,9 @@ func rawAt(body []byte, ptr string) ([]byte, bool) {
 			if err != nil || n < 0 {
 				return nil, false
 			}
-			j := skipSpace(body, i+1)
+			j := s.skipSpace(body, i+1)
 			for idx := 0; j < len(body) && body[j] != ']'; idx++ {
-				e := skipValue(body, j)
+				e := s.skipValue(body, j)
 				if e < 0 {
 					return nil, false
 				}
@@ -271,8 +272,8 @@ func rawAt(body []byte, ptr string) ([]byte, bool) {
 					i, end, found = j, e, true
 					break
 				}
-				if j = skipSpace(body, e); j < len(body) && body[j] == ',' {
-					j = skipSpace(body, j+1)
+				if j = s.skipSpace(body, e); j < len(body) && body[j] == ',' {
+					j = s.skipSpace(body, j+1)
 				}
 			}
 		}
