@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc"
@@ -399,4 +401,42 @@ func TestLedgerOutbox_LoopAndStop(t *testing.T) {
 	ids := ledgerIDs(hub.pulses())
 	assert.Len(t, ids, ledgerBatchCalls+1)
 	assert.Equal(t, "last", ids[len(ids)-1])
+}
+
+// steadyHub takes every pulse, each after a while.
+type steadyHub struct {
+	limitedHub
+	takes time.Duration
+}
+
+func (h *steadyHub) SendAnalyticsPulse(ctx context.Context, pulse *pb.AnalyticsPulse, opts ...grpc.CallOption) (*pb.AnalyticsPulseResponse, error) {
+	select {
+	case <-time.After(h.takes):
+		return h.limitedHub.SendAnalyticsPulse(ctx, pulse, opts...)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// All batches of the last flush share the timeout of one pulse; what a slow hub
+// has not taken by then is logged as lost.
+func TestLedgerOutbox_StopWithSlowHub(t *testing.T) {
+	var logged bytes.Buffer
+	before := log.Logger
+	log.Logger = zerolog.New(&logged)
+	defer func() { log.Logger = before }()
+	hub := &steadyHub{takes: 400 * time.Millisecond}
+	p, _ := ledgerPlugin(hub)
+	p.ctx, p.cancel = context.WithCancel(context.Background())
+	p.config.TimeoutSeconds = 1
+	const batches = 8
+	for i := range batches * ledgerBatchCalls {
+		require.True(t, p.BufferLedgerEntry(ledgerEntry(fmt.Sprint(i))))
+	}
+	start := time.Now()
+	require.NoError(t, p.Stop())
+	assert.Less(t, time.Since(start), 2*time.Second, "all batches would take 3.2 s")
+	sent := len(ledgerIDs(hub.pulses()))
+	assert.Positive(t, sent)
+	assert.Contains(t, logged.String(), fmt.Sprintf(`"ledger_calls":%d,"message":"Analytics pulse stopping`, batches*ledgerBatchCalls-sent))
 }

@@ -268,14 +268,17 @@ func (o *ledgerOutbox) expire(cutoff time.Time) {
 	}
 }
 
-// stopLedger makes one last attempt to send what is queued. What is left after
-// it is lost with the process.
+// stopLedger makes one last attempt to send what is queued, all of it within the
+// timeout of one pulse: a slow control plane does not hold up the shutdown. What
+// is left after it is lost with the process.
 func (p *AnalyticsPulsePlugin) stopLedger() {
 	o := p.ledger.Load()
 	if o == nil {
 		return
 	}
-	p.flushLedger(context.Background(), o)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(p.config.TimeoutSeconds)*time.Second)
+	defer cancel()
+	p.flushLedger(ctx, o)
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if len(o.queue) > 0 {
