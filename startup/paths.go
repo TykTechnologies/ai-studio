@@ -64,6 +64,14 @@ func Paths(cfg *config.AppConf, envFile string) []pathcheck.Entry {
 		)
 	}
 
+	// Signing is on when one is set; one without the other is a mistake.
+	if cfg.MDMSigningCertPath != "" || cfg.MDMSigningKeyPath != "" {
+		entries = append(entries,
+			pathcheck.Entry{Name: "MDM_SIGNING_CERT_PATH", Value: cfg.MDMSigningCertPath, Kind: pathcheck.File, Required: true, Use: "certificate that signs configuration profiles"},
+			pathcheck.Entry{Name: "MDM_SIGNING_KEY_PATH", Value: cfg.MDMSigningKeyPath, Kind: pathcheck.File, Required: true, Use: "private key that signs configuration profiles"},
+		)
+	}
+
 	// The control server runs only in control mode; its TLS is on unless
 	// GRPC_TLS_INSECURE is set.
 	if cfg.GatewayMode == "control" && cfg.GRPCTLSEnabled {

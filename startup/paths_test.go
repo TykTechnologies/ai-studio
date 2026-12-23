@@ -40,7 +40,7 @@ func TestPaths(t *testing.T) {
 		if oci, ok := got["AI_STUDIO_OCI_CACHE_DIR"]; !ok || oci.Required {
 			t.Errorf("AI_STUDIO_OCI_CACHE_DIR = %+v, ok=%v; want an optional entry", oci, ok)
 		}
-		for _, name := range []string{"CERT_FILE", "GRPC_TLS_CERT_PATH", "MARKETPLACE_CACHE_DIR", "AUDIT_FILE_PATH"} {
+		for _, name := range []string{"CERT_FILE", "MDM_SIGNING_KEY_PATH", "GRPC_TLS_CERT_PATH", "MARKETPLACE_CACHE_DIR", "AUDIT_FILE_PATH"} {
 			if _, ok := got[name]; ok {
 				t.Errorf("%s listed with its feature off", name)
 			}
@@ -58,6 +58,7 @@ func TestPaths(t *testing.T) {
 		cfg := &config.AppConf{
 			DatabaseType:        "sqlite",
 			CertFile:            "/certs/fullchain.pem",
+			MDMSigningKeyPath:   "/certs/profiles.key",
 			GatewayMode:         "control",
 			GRPCTLSEnabled:      true,
 			MarketplaceEnabled:  true,
@@ -72,7 +73,7 @@ func TestPaths(t *testing.T) {
 
 		got := pathsByName(Paths(cfg, "/etc/studio.env"))
 		// A certificate without a key is a mistake, so both are listed.
-		for _, name := range []string{"CERT_FILE", "KEY_FILE", "GRPC_TLS_CERT_PATH", "GRPC_TLS_KEY_PATH", "AUDIT_FILE_PATH", "NATS_CREDENTIALS_FILE"} {
+		for _, name := range []string{"CERT_FILE", "KEY_FILE", "MDM_SIGNING_CERT_PATH", "MDM_SIGNING_KEY_PATH", "GRPC_TLS_CERT_PATH", "GRPC_TLS_KEY_PATH", "AUDIT_FILE_PATH", "NATS_CREDENTIALS_FILE"} {
 			if e, ok := got[name]; !ok || !e.Required {
 				t.Errorf("%s = %+v, ok=%v; want required", name, e, ok)
 			}

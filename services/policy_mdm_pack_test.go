@@ -1,0 +1,110 @@
+package services
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/v2/config"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
+	"github.com/TykTechnologies/midsommar/v2/services/mdmpack"
+)
+
+// packBuilder records what it is asked to build.
+type packBuilder struct {
+	got []mdmpack.Input
+	err error
+}
+
+func (b *packBuilder) Build(in mdmpack.Input) (*mdmpack.Pack, error) {
+	b.got = append(b.got, in)
+	return &mdmpack.Pack{Name: "pack.zip"}, b.err
+}
+
+func TestPolicyMDMPack(t *testing.T) {
+	db := pgtest.OpenSQLite(t)
+	s, project := policyFixture(t, db)
+	_, err := s.Create("eng", "Engineering", "")
+	require.NoError(t, err)
+	_, err = s.Publish("eng", []byte(`{"schema_version":1,"permissions":{"deny":["shell:rm *"]},"headers":{"project":true},"gateway":{"base_urls":{"anthropic":"https://gw.example.com/a"}}}`), 1)
+	require.NoError(t, err)
+	newest, err := s.Publish("eng", []byte(`{"schema_version":1,"permissions":{"deny":["shell:curl *"]}}`), 1)
+	require.NoError(t, err)
+
+	b := &packBuilder{}
+	build := func(in PolicyMDMPackInput) (*mdmpack.Pack, error) {
+		in.StudioURL, in.SignInURL = exampleStudio, exampleSignIn
+		return s.MDMPack(b, "eng", in)
+	}
+	// An older version is built as it was published.
+	p, err := build(PolicyMDMPackInput{Version: "1", AgentType: models.AgentTypeClaudeCode, Platform: mdmpack.Linux, Delivery: emit.Machine, ProjectID: &project.ID})
+	require.NoError(t, err)
+	assert.Equal(t, "pack.zip", p.Name)
+	require.Len(t, b.got, 1)
+	in := b.got[0]
+	assert.Equal(t, []string{"eng", "1", models.AgentTypeClaudeCode}, []string{in.PackID, in.Version, in.AgentType})
+	assert.Equal(t, emit.Machine, in.Delivery)
+	assert.NotEqual(t, newest.Checksum, in.Checksum)
+	first, err := s.Version("eng", "1")
+	require.NoError(t, err)
+	assert.Equal(t, first.Checksum, in.Checksum)
+	var content string
+	for _, f := range in.Files {
+		content += f.Content
+	}
+	assert.Contains(t, content, "ALPHA", "the project's code")
+	assert.Contains(t, content, "rm *")
+	assert.NotContains(t, content, "curl")
+
+	// By default, what the machine needs next to the served settings.
+	_, err = build(PolicyMDMPackInput{Version: "2", AgentType: models.AgentTypeClaudeCode, Platform: mdmpack.MacOS})
+	require.NoError(t, err)
+	assert.Equal(t, emit.Served, b.got[1].Delivery)
+
+	var input *PolicyPackInputError
+	b.err = mdmpack.ErrNothing
+	_, err = build(PolicyMDMPackInput{Version: "2", AgentType: models.AgentTypeClaudeCode, Platform: mdmpack.MacOS})
+	require.ErrorAs(t, err, &input)
+	b.err = mdmpack.ErrSigning
+	_, err = build(PolicyMDMPackInput{Version: "2", AgentType: models.AgentTypeClaudeCode, Platform: mdmpack.MacOS})
+	require.ErrorIs(t, err, mdmpack.ErrSigning)
+	assert.Len(t, b.got, 4)
+	for _, bad := range []PolicyMDMPackInput{
+		{Version: "1", Platform: mdmpack.Linux},
+		{Version: "1", AgentType: models.AgentTypeCodex, Platform: "beos"},
+		{AgentType: models.AgentTypeCodex, Platform: mdmpack.Linux},
+		{Version: "1", AgentType: models.AgentTypeCodex, Platform: mdmpack.Linux, Delivery: emit.User},
+	} {
+		_, err = build(bad)
+		require.ErrorAs(t, err, &input, "%+v", bad)
+	}
+	assert.Len(t, b.got, 4, "nothing was built")
+}
+
+// A pack puts the policy in force, so it needs the same confirmation.
+func TestPolicyMDMPack_Confirmation(t *testing.T) {
+	if !config.IsEnterprise() {
+		t.Skip("only the Enterprise Edition publishes locked policies")
+	}
+	s, _ := policyFixture(t, pgtest.OpenSQLite(t))
+	_, err := s.Create("eng", "Engineering", "")
+	require.NoError(t, err)
+	_, err = s.Publish("eng", []byte(policySandbox), 1)
+	require.NoError(t, err)
+	b := &packBuilder{}
+	build := func(confirmed ...string) error {
+		_, err := s.MDMPack(b, "eng", PolicyMDMPackInput{
+			Version: "1", AgentType: models.AgentTypeOpenCode, Platform: mdmpack.Linux,
+			StudioURL: exampleStudio, SignInURL: exampleSignIn, Confirmed: confirmed,
+		})
+		return err
+	}
+	assert.Equal(t, []string{models.AgentTypeOpenCode}, needed(t, build()))
+	assert.Equal(t, []string{models.AgentTypeOpenCode}, needed(t, build(models.AgentTypeCodex)))
+	assert.Empty(t, b.got)
+	require.NoError(t, build(models.AgentTypeOpenCode))
+	assert.Len(t, b.got, 1)
+}
