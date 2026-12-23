@@ -221,7 +221,7 @@ func (LedgerBlock) TableName() string { return "ledger_blocks" }
 // message block and thread, and one per static block, of covered calls.
 func SessionLedgerBlocks(db *gorm.DB, appID, userID uint, sessionID string) ([]LedgerBlock, error) {
 	var calls []LedgerCall
-	err := db.Select("call_id", "thread_id", "fp_version", "key_id", "parent_call_id", "static_call_id").
+	err := db.Select("call_id", "called_at", "thread_id", "fp_version", "key_id", "parent_call_id", "static_call_id").
 		Where("app_id = ? AND user_id = ? AND session_id = ?", appID, userID, sessionID).Find(&calls).Error
 	if err != nil {
 		return nil, err
@@ -257,7 +257,7 @@ func CountedLedgerBlocks(covered map[string]*LedgerCall, rows []LedgerBlock) (ou
 	for i := range rows {
 		row := &rows[i]
 		call := covered[string(row.CallID)]
-		if call == nil || row.Part == contextledger.PartOutput {
+		if call == nil || row.Part == contextledger.PartOutput || !row.CalledAt.Equal(call.CalledAt) {
 			continue
 		}
 		c := content{call.FPVersion, call.KeyID, row.Part, "", string(row.Fingerprint)}
@@ -273,12 +273,20 @@ func CountedLedgerBlocks(covered map[string]*LedgerCall, rows []LedgerBlock) (ou
 }
 
 // CoveredLedgerCalls returns, by CallID, the calls of a session that build
-// only on calls that are covered too.
+// only on calls that are covered too. Of several rows with one CallID the first
+// is the call. As a call is covered after the ones it needs, going from parent
+// to parent always ends.
 func CoveredLedgerCalls(calls []LedgerCall) map[string]*LedgerCall {
-	needs, dependents := make(map[*LedgerCall]int, len(calls)), map[string][]*LedgerCall{}
-	var next []*LedgerCall
+	byID := make(map[string]*LedgerCall, len(calls))
 	for i := range calls {
 		c := &calls[i]
+		if have := byID[string(c.CallID)]; have == nil || c.CalledAt.Before(have.CalledAt) {
+			byID[string(c.CallID)] = c
+		}
+	}
+	needs, dependents := make(map[*LedgerCall]int, len(byID)), map[string][]*LedgerCall{}
+	var next []*LedgerCall
+	for _, c := range byID {
 		need := func(id []byte) {
 			needs[c]++
 			dependents[string(id)] = append(dependents[string(id)], c)
@@ -401,8 +409,9 @@ type LedgerTotals struct {
 
 // LedgerTurnRollup is one turn of a session. TurnID is the harness's id of
 // the user prompt, or one the roller makes when it names none. A call that
-// names no turn belongs to the one before it. The rollup is final
-// when its session is (LedgerSessionRollup.RawExpiredOn).
+// names no turn belongs to the one before it, and those before the first turn
+// belong to that one. The rollup is final when its session is
+// (LedgerSessionRollup.RawExpiredOn).
 type LedgerTurnRollup struct {
 	ID        uint      `gorm:"primaryKey"`
 	AppID     uint      `gorm:"not null;uniqueIndex:idx_ledger_turn_rollups_turn,priority:1"`

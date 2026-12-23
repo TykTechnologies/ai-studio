@@ -197,7 +197,7 @@ func newLedger(rows sessionRows, records []*models.LLMChatRecord) *ledger {
 			tools[ref] = row.Name
 		}
 		c := l.covered[string(row.CallID)]
-		if c == nil {
+		if c == nil || !row.CalledAt.Equal(c.CalledAt) {
 			continue
 		}
 		k := kind{row.CategoryID, toolOf(row, tools[ref])}
@@ -232,8 +232,9 @@ func newLedger(rows sessionRows, records []*models.LLMChatRecord) *ledger {
 	return l
 }
 
-// match pairs the records with their covered calls. Two calls of one request to
-// the same LLM are paired in the order they were made.
+// match pairs the records with their covered calls. Of several calls of one
+// request to the same LLM, some may have no row: a record goes with a call that
+// has its tokens, and what is left is paired in the order it was made.
 func (l *ledger) match(rows []models.LedgerCall, records []*models.LLMChatRecord) {
 	type key struct {
 		request string
@@ -249,15 +250,29 @@ func (l *ledger) match(rows []models.LedgerCall, records []*models.LLMChatRecord
 			return cmp.Or(a.CalledAt.Compare(b.CalledAt), slices.Compare(a.CallID, b.CallID))
 		})
 	}
-	for _, r := range records {
-		k := key{r.RequestID, r.LLMID}
-		if same := calls[k]; k.request != "" && len(same) > 0 {
-			if c := l.covered[string(same[0].CallID)]; c != nil {
+	paired := map[*models.LLMChatRecord]bool{}
+	pair := func(fits func(*models.LLMChatRecord, *models.LedgerCall) bool) {
+		for _, r := range records {
+			k := key{r.RequestID, r.LLMID}
+			if k.request == "" || paired[r] {
+				continue
+			}
+			i := slices.IndexFunc(calls[k], func(c *models.LedgerCall) bool { return fits(r, c) })
+			if i < 0 {
+				continue
+			}
+			paired[r] = true
+			if c := l.covered[string(calls[k][i].CallID)]; c != nil && c.LedgerCall == calls[k][i] {
 				l.of[r] = c
 			}
-			calls[k] = same[1:]
+			calls[k] = slices.Delete(calls[k], i, i+1)
 		}
 	}
+	pair(func(r *models.LLMChatRecord, c *models.LedgerCall) bool {
+		return int64(r.PromptTokens) == c.UncachedTokens && int64(r.ResponseTokens) == c.OutputTokens &&
+			int64(r.CacheReadPromptTokens) == c.CacheReadTokens && int64(r.CacheWritePromptTokens) == c.CacheWriteTokens
+	})
+	pair(func(*models.LLMChatRecord, *models.LedgerCall) bool { return true })
 }
 
 // toolOf is the tool a block belongs to, or its MCP server, "" for none. called
@@ -275,21 +290,24 @@ func toolOf(b *models.LedgerBlock, called string) string {
 
 // turns are the turns the records belong to, which are in order of time. When
 // the harness names none, one starts with each call of the main thread that
-// brings a new prompt.
+// brings a new prompt. The calls before the first turn belong to it.
 func (l *ledger) turns(records []*models.LLMChatRecord) []string {
 	out := make([]string, len(records))
 	i := slices.IndexFunc(records, func(r *models.LLMChatRecord) bool { return r.TurnID != "" })
 	named := i >= 0
+	studio := func(r *models.LLMChatRecord) string { return "studio-" + strconv.FormatUint(uint64(r.ID), 10) }
 	var turn string
 	if named {
 		turn = records[i].TurnID
+	} else if len(records) > 0 {
+		turn = studio(records[max(slices.IndexFunc(records, l.startsTurn), 0)])
 	}
 	for i, r := range records {
 		switch {
 		case named:
 			turn = cmp.Or(r.TurnID, turn)
-		case turn == "" || l.startsTurn(r):
-			turn = "studio-" + strconv.FormatUint(uint64(r.ID), 10)
+		case l.startsTurn(r):
+			turn = studio(r)
 		}
 		out[i] = turn
 	}
@@ -444,7 +462,7 @@ func ratesOf(vendor string, p models.ModelPrice, c *models.LedgerCall) rates {
 	write, read := models.CachePricesFor(vendor, p.CPIT, p.CacheWritePT, p.CacheReadPT)
 	if c.CacheWriteTokens > 0 {
 		// Which blocks were written for an hour is not known.
-		hour := float64(c.CacheWrite1hTokens) / float64(c.CacheWriteTokens)
+		hour := min(float64(c.CacheWrite1hTokens)/float64(c.CacheWriteTokens), 1)
 		write += hour * (models.CacheWrite1hPriceFor(write, p.CacheWrite1hPT) - write)
 	}
 	return rates{input: p.CPIT, read: read, write: write, output: p.CPT}

@@ -375,6 +375,20 @@ func TestRoll_Turns(t *testing.T) {
 		g.call(user("a"), use, result, assistant("1"), user("b"), assistant("2"), assistant("3"), user("b"), assistant("4"))
 		assert.Equal(t, []turn{{"studio-1", 4}, {"studio-5", 2}, {"studio-7", 1}}, turns(g.roll()))
 	})
+	t.Run("before the first prompt", func(t *testing.T) {
+		g := newGateway(t)
+		g.class = models.RequestClassAuxiliary
+		g.call(user("make a title"), assistant("title"))
+		assert.Equal(t, []turn{{"studio-1", 1}}, turns(g.roll()), "no prompt yet")
+		g.class, g.thread = "", "agent-1"
+		g.call(user("task"), assistant("report"))
+		g.thread = ""
+		g.call(user("a"), assistant("1"))
+		g.call(user("a"), assistant("1"), user("b"), assistant("2"))
+		got := g.roll()
+		assert.Equal(t, []turn{{"studio-3", 3}, {"studio-4", 1}}, turns(got))
+		assert.Equal(t, g.rows.records[0].TimeStamp, got.turns[0].StartedAt)
+	})
 }
 
 // A call whose parent or static call is missing counts in Calls only, and is
@@ -499,6 +513,10 @@ func TestRoll_Cost(t *testing.T) {
 
 	record.Cost = -1
 	assert.Zero(t, cost(testPrice).CostNanos)
+
+	// More tokens written for an hour than written count as all.
+	cheap := models.ModelPrice{CPIT: 1, CacheWritePT: 2, CacheWrite1hPT: 1}
+	assert.Equal(t, 1.0, ratesOf("anthropic", cheap, &models.LedgerCall{CacheWriteTokens: 10, CacheWrite1hTokens: 100}).write)
 }
 
 func TestRoll_Currencies(t *testing.T) {
@@ -655,6 +673,68 @@ func TestRoll_SameRequest(t *testing.T) {
 	assert.Equal(t, want, g.roll().session.LedgerTotals)
 	g.lost[2] = true
 	assert.Equal(t, int64(1), g.roll().session.CoveredCalls)
+
+	// Without the first call's row, the row is still the second record's.
+	g = newGateway(t)
+	g.cost = 1
+	g.call(user("a"), assistant("b"))
+	g.cost = 2
+	g.call(user("another"), assistant("a longer answer"))
+	g.rows.records[1].RequestID, g.rows.calls[1].RequestID = "req-1", "req-1"
+	g.lost[1] = true
+	got := g.roll().session
+	assert.Equal(t, int64(1), got.CoveredCalls)
+	assert.Equal(t, int64(200_000), got.CostNanos)
+	g.rows.calls[1].OutputTokens++ // no record has its tokens
+	assert.Equal(t, int64(100_000), g.roll().session.CostNanos)
+}
+
+// Rows with the CallID of another call are not that call's.
+func TestRoll_SameCallID(t *testing.T) {
+	g := newGateway(t)
+	g.call(user("a"), assistant("b"))
+	g.call(user("a"), assistant("b"), user("c"), assistant("d"))
+	want := g.roll().session
+	for i, parent := range [][]byte{g.rows.calls[0].CallID, g.rows.calls[1].CallID} { // itself, its own child
+		again := g.rows.calls[0]
+		again.CalledAt, again.RequestID = g.at.Add(time.Duration(i+1)*time.Minute), "again"
+		again.ParentCallID, again.KeptBlocks = parent, 1
+		g.rows.calls = append(g.rows.calls, again)
+		for _, b := range g.rows.blocks {
+			if b.CalledAt.Equal(g.rows.calls[0].CalledAt) {
+				b.CalledAt, b.Bytes = again.CalledAt, 1<<20
+				b.Ordinal += 10
+				b.ChainHash = []byte(fmt.Sprint(i, b.Ordinal))
+				g.rows.blocks = append(g.rows.blocks, b)
+			}
+		}
+	}
+	done := make(chan models.LedgerSessionRollup, 2)
+	go func() {
+		rows := g.arrived()
+		done <- *roll(rows, priced).session
+		slices.Reverse(rows.calls)
+		done <- *roll(rows, priced).session
+	}()
+	for range 2 {
+		select {
+		case got := <-done:
+			assert.Equal(t, *want, got)
+		case <-time.After(10 * time.Second):
+			t.Fatal("the rollup does not end")
+		}
+	}
+	assert.Len(t, models.CountedLedgerBlocks(models.CoveredLedgerCalls(g.rows.calls), g.rows.blocks), int(want.Blocks))
+	other := g.rows.records[0]
+	other.ID, other.RequestID, other.TimeStamp = 3, "again", g.at.Add(time.Minute)
+	g.rows.records = append(g.rows.records, other)
+	got := g.roll().session
+	assert.Equal(t, []int64{3, 2}, []int64{got.Calls, got.CoveredCalls})
+
+	g = newGateway(t)
+	g.call(user("a"), assistant("b"))
+	g.rows.calls[0].ParentCallID = g.rows.calls[0].CallID
+	assert.Zero(t, g.roll().session.CoveredCalls, "a call cannot build on itself")
 }
 
 // Whatever a session does, the breakdown adds up to what the vendor counted and
