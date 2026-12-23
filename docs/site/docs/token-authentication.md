@@ -155,7 +155,7 @@ A token through an unbound client works like the user's [personal key](./project
 
 - **Personal keys** switched on in the project settings.
 - **An active membership** in the project.
-- **Full credential sync** on the Microgateway: `EDGE_CREDENTIAL_SYNC=full` (Enterprise).
+- **Full credential sync** on the Microgateway: `EDGE_CREDENTIAL_SYNC=full` (Enterprise). A Microgateway that loses contact with AI Studio serves these tokens until its credential list is older than `EDGE_CREDENTIAL_SYNC_MAX_AGE` (24 hours by default). Then it answers 503 with `Retry-After` until a sync succeeds.
 
 A linked user without any project is refused with `subject_not_provisioned`, unless [auto-provisioning](#auto-provisioning-and-approval) gives the client an App.
 
@@ -263,7 +263,7 @@ A token that is not valid gets a plain 401, with no detail for the caller. The M
 
 ### Identity and project refusals
 
-A valid token that names a person, or an agent, can be refused with a code the caller sees:
+A valid token that names a person, or an agent, can be refused with a code the caller sees. The codes are the same on every kind of endpoint, plugin endpoints included:
 
 | HTTP | Code | What to do |
 |---|---|---|
