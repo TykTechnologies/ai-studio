@@ -632,7 +632,7 @@ func (p *Proxy) Reload() error {
 // Handler returns the HTTP handler for the proxy, allowing it to be used
 // with existing HTTP servers instead of starting its own server
 func (p *Proxy) Handler() http.Handler {
-	return withRequestID(fixDoubleSlash(p.limitRequestBody(p.createHandler())))
+	return withRequestID(fixDoubleSlash(p.limitRequestBody(p.signInIngress(p.createHandler()))))
 }
 
 func (p *Proxy) loadResources() error {
@@ -2512,9 +2512,24 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	// stream it was written to; cause is why the filters could not read the
 	// answer, or nil (blockIsFinal).
 	sent := 0
+	// An error answer goes out as it came: it is no reply for the filters.
+	screened := hasResponseFilters && screenedStatus(resp.StatusCode)
+	soFar := sync.OnceValue(func() *streamSoFar {
+		return dialect.readSoFar(resp.Header.Get("Content-Type"), fullResponse.Bytes(), sent, screened)
+	})
 	blockEnding := func(msg string, cause error) []byte {
-		so := dialect.readSoFar(resp.Header.Get("Content-Type"), fullResponse.Bytes(), sent)
-		return dialect.blockEvent(framer, msg, so, blockIsFinal(so, cause))
+		var so *streamSoFar
+		if cause != nil || framer.wire == wireSSE && !IsInternalHop(r) {
+			so = soFar()
+		}
+		final := blockIsFinal(so, cause)
+		if IsInternalHop(r) {
+			so = nil // the outer hop ends the client's stream
+		}
+		if sent == 0 {
+			framer.opened = false // the client has no part of a JSON array
+		}
+		return dialect.blockEvent(framer, msg, so, final)
 	}
 	// The text the response filters read, and what they could not.
 	textBuffer := newStreamText(dialect)
@@ -2557,6 +2572,9 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 				var release []byte
 				for _, ev := range events {
 					delta.WriteString(textBuffer.observe(ev))
+					if screened {
+						ev, _ = screenFailure(framer.wire, ev)
+					}
 					if hold == nil {
 						release = append(release, ev.raw...)
 						continue
@@ -2677,9 +2695,13 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 		if ev := framer.flush(); ev != nil {
 			landmarks.observeEvents([]streamEvent{*ev}, time.Now())
 			textBuffer.observe(*ev)
-			tail = ev.raw
+			last := *ev
+			if screened {
+				last, _ = screenFailure(framer.wire, last)
+			}
+			tail = last.raw
 			if hold != nil {
-				tail, _ = hold.observe(*ev)
+				tail, _ = hold.observe(last)
 			}
 		}
 	}
@@ -2713,14 +2735,14 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 	}
 	if !isErr && hasResponseFilters {
 		unread := textBuffer.unreadableAtEnd()
-		if unread != nil {
-			so := dialect.readSoFar(resp.Header.Get("Content-Type"), fullResponse.Bytes(), sent)
-			if failure := dialect.vendorFailure(so, unread); failure != nil {
+		if unread != nil && screened {
+			if failure := soFar().vendorFailure(unread); failure != nil {
 				// The upstream failed before it showed anything: its own
 				// error ends the stream, and nothing is blocked. What was
 				// held and not read stays back when a guardrail fails closed.
+				failsClosed := responseGuardrailFailsClosed(llm, resp.StatusCode, unread)
 				unread = nil
-				if responseGuardrailFailsClosed(llm) {
+				if failsClosed {
 					textBuffer.takeHeld()
 					tail = failure
 				}

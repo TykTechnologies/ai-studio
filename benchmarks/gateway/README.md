@@ -147,6 +147,7 @@ publishable numbers.
 | S6 | base → 3× for 30s → base | mock, realistic | `/llm/call` streaming | burst absorption and recovery |
 | S7 | 1h constant at ~70% of S4 | mock, realistic | `/llm/call` streaming | latency drift, memory and goroutine growth, analytics loss |
 | S8, S8b | 1 request at a time | mock, instant | `/llm/rest`, `/llm/stream` with the Prompt Compressor attached | plugin cost per level and body size (see below) |
+| S9, S9b | Poisson, 64/s and 420/s | mock, instant | `/llm/call` Anthropic streaming, two edges | coding-agent sessions: edge CPU per call, hub rows per second (see below) |
 
 Scenario files live in `scenarios/`. They are plain YAML; `{mock:<profile>}`
 expands to the mock upstream's profile path and `{model:<vendor>}` to the seeded
@@ -186,6 +187,40 @@ make bench-compressor          # seed -compressor, then S8 + S8b
 
 `PC_PLUGIN_DIR` must stay set for every target on that stack, because the
 overlay (`compose/prompt-compressor.yaml`) is only added when it is.
+
+### Coding-agent sessions (S9, S9b)
+
+These replay synthetic coding sessions: every request resends its session's
+history and adds a few blocks, with parallel tool calls, sub-agents, user turns
+and compactions, under Claude Code's and OpenCode's headers. Each arm has
+sessions of its own, so an edge always sees whole sessions. They run on a
+larger stack, two Studio replicas on one database with an edge each:
+
+```bash
+export BENCH_REPLICAS=2        # for every target on this stack
+make bench-up && make bench-seed
+make bench-coding              # S9: full-size requests at the average rate
+make bench-coding-ingest       # S9b: small blocks at the peak rate
+make bench-coding-ingest BENCH_RATE_SCALE=2
+```
+
+- **S9 is for the edges**: latency against the direct arm, and CPU per call.
+  To price one feature, run it on two edge builds (`make bench-swap`).
+- **S9b is for the hub**: the report's **Hub database** section has the rows
+  per second, growth and bytes per row of every table (each partition is a
+  table), and how long the last rows took to arrive. A scenario can add
+  `hub_gauges`, queries for one number such as how far a rollup is behind.
+  Give the edges room for the rate (`GATEWAY_CPUS`, default 2 each) and check
+  **CPU cores** in the report: a full edge caps what reaches the hub.
+
+The session sizes are design assumptions, listed in the scenario files, not
+measured traffic. The mock answers with the tool calls and texts the session's
+next request resends. The **Coding sessions offered** table shows what a run
+really sent, with the calls per second and the ledger rows per call and per
+second. A session's calls come `sessions` divided by the arm's rate apart;
+keep the warmup longer than that, because an edge sees each session's whole
+history as new the first time. The seed changes with every run and is in the
+manifest; set `seed` in the scenario to repeat the sessions on a fresh stack.
 
 ## Reading a report
 
@@ -266,6 +301,8 @@ show them, which is worth knowing when comparing old builds:
 | `cmd/mockllm` | mock upstream (`pkg/testinfra/mockllm.Server`) |
 | `internal/sched` | open-loop, closed-loop and paired schedulers |
 | `internal/probe` | one timed request: TTFB, TTFT, total, Server-Timing |
+| `internal/coding` | synthetic coding-agent sessions |
+| `internal/hubdb` | samples table growth in Studio's Postgres |
 | `internal/stats` | percentiles, bootstrap confidence intervals |
 | `internal/report` | analysis, validity checks, Markdown/HTML output |
 | `internal/seed` | headless Studio setup over the admin API |

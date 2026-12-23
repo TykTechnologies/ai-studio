@@ -231,13 +231,15 @@ func (p *AnalyticsPulsePlugin) encodeSnapshot(snap pulseSnapshot, seq uint64) []
 // when a buffer fills (one at a time, spillQueued); the records are taken
 // under the lock and serialized outside it.
 func (p *AnalyticsPulsePlugin) spillFullBatches() {
-	defer p.spillQueued.Store(false)
 	p.spillMu.Lock()
 	defer p.spillMu.Unlock()
-	for !p.stopping() {
+	for {
 		p.bufferMutex.Lock()
 		full := p.batchRecords()
-		if full <= 0 || !p.spillModeLocked() || p.totalBufferedLocked()-p.heldSizeLocked() < full {
+		if p.stopping() || full <= 0 || !p.spillModeLocked() || p.totalBufferedLocked()-p.heldSizeLocked() < full {
+			// Under the lock, so that a record that fills the buffer next
+			// starts another spill.
+			p.spillQueued.Store(false)
 			p.bufferMutex.Unlock()
 			return
 		}

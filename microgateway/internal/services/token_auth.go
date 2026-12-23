@@ -28,14 +28,22 @@ var installedTokenAuth atomic.Pointer[tokenAuthSnapshot]
 type tokenAuthSnapshot struct {
 	issuers  []*pb.TokenIssuerConfig
 	settings *pb.TokenAuthSettingsConfig
+	// domains are the SPIFFE trust domains (contract R10, TAS-84 znqr.49).
+	domains []*pb.SPIFFETrustDomainConfig
 }
 
-// installTokenAuth holds a snapshot's issuers and settings (copies).
-func installTokenAuth(issuers []*pb.TokenIssuerConfig, settings *pb.TokenAuthSettingsConfig) {
+// installTokenAuth holds a snapshot's issuers, settings and SPIFFE trust
+// domains (copies).
+func installTokenAuth(issuers []*pb.TokenIssuerConfig, settings *pb.TokenAuthSettingsConfig, domains ...*pb.SPIFFETrustDomainConfig) {
 	snap := &tokenAuthSnapshot{issuers: make([]*pb.TokenIssuerConfig, 0, len(issuers))}
 	for _, is := range issuers {
 		if is != nil {
 			snap.issuers = append(snap.issuers, proto.Clone(is).(*pb.TokenIssuerConfig))
+		}
+	}
+	for _, d := range domains {
+		if d != nil {
+			snap.domains = append(snap.domains, proto.Clone(d).(*pb.SPIFFETrustDomainConfig))
 		}
 	}
 	if settings != nil {
@@ -58,6 +66,13 @@ func InstalledTokenAuth(decrypt func(string) (string, error)) tokenauth.Config {
 	cfg := tokenauth.Config{Issuers: make([]tokenauth.Issuer, 0, len(snap.issuers))}
 	for _, is := range snap.issuers {
 		cfg.Issuers = append(cfg.Issuers, tokenIssuerFromSnapshot(is, decrypt))
+	}
+	for _, d := range snap.domains {
+		cfg.TrustDomains = append(cfg.TrustDomains, tokenauth.TrustDomain{
+			ID: uint(d.Id), Name: d.Name, TrustDomain: d.TrustDomain, Audiences: d.Audiences,
+			BundleSource: d.BundleSource, StaticBundle: d.StaticBundle,
+			BundleEndpointURL: d.BundleEndpointUrl, CABundle: d.CaBundle, Enabled: true,
+		})
 	}
 	if s := snap.settings; s != nil {
 		leeway := time.Duration(s.TokenLeewaySeconds) * time.Second

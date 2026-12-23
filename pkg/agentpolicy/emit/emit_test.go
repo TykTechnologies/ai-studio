@@ -24,11 +24,16 @@ type fake struct {
 	emit      func(emit.Input, *emit.Output) error
 }
 
-func (f *fake) Name() string                                 { return f.name }
-func (f *fake) AgentType() string                            { return f.agentType }
-func (f *fake) Versions() emit.Range                         { return f.versions }
-func (f *fake) Capabilities() map[emit.Field]emit.Capability { return f.caps }
-func (f *fake) Emit(in emit.Input, out *emit.Output) error   { return f.emit(in, out) }
+func (f *fake) Name() string         { return f.name }
+func (f *fake) AgentType() string    { return f.agentType }
+func (f *fake) Versions() emit.Range { return f.versions }
+func (f *fake) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
+	if d == emit.Machine {
+		return f.caps
+	}
+	return nil
+}
+func (f *fake) Emit(in emit.Input, out *emit.Output) error { return f.emit(in, out) }
 
 func newFake() *fake {
 	caps := map[emit.Field]emit.Capability{}
@@ -85,7 +90,7 @@ func input(t *testing.T, policy string, versions emit.Range) emit.Input {
 	t.Helper()
 	p, err := agentpolicy.Parse([]byte(policy))
 	require.NoError(t, err)
-	return emit.Input{Policy: p, AgentType: "fake", Versions: versions}
+	return emit.Input{Policy: p, AgentType: "fake", Versions: versions, Delivery: emit.Machine}
 }
 
 type warning struct {
@@ -333,16 +338,76 @@ func TestCompile_ChecksThePolicy(t *testing.T) {
 		"an empty list in a list": {agentpolicy.Policy{SchemaVersion: 1, MCP: &agentpolicy.MCP{Section: section, Deny: []agentpolicy.MCPMatch{{Name: "x", Command: []string{}}}}}, "command"},
 		"a bad rule":              {agentpolicy.Policy{SchemaVersion: 1, Permissions: &agentpolicy.Permissions{Section: section, Deny: []string{"nope"}}}, "permissions.deny"},
 	} {
-		res, err := registry(t, newFake()).Compile(emit.Input{Policy: &tc.policy, AgentType: "fake"})
+		res, err := registry(t, newFake()).Compile(emit.Input{Policy: &tc.policy, AgentType: "fake", Delivery: emit.Machine})
 		var invalid *agentpolicy.ValidationError
 		require.ErrorAs(t, err, &invalid, name)
 		assert.ErrorContains(t, err, tc.want, name)
 		assert.Nil(t, res, name)
 	}
 	valid := agentpolicy.Policy{SchemaVersion: 1, Permissions: &agentpolicy.Permissions{Section: section, Deny: []string{"read:x"}}}
-	res, err := registry(t, newFake()).Compile(emit.Input{Policy: &valid, AgentType: "fake", Versions: emit.Range{Min: "2.5.0"}})
+	res, err := registry(t, newFake()).Compile(emit.Input{Policy: &valid, AgentType: "fake", Delivery: emit.Machine, Versions: emit.Range{Min: "2.5.0"}})
 	require.NoError(t, err)
 	assert.Empty(t, res.Warnings)
+}
+
+// A setting the schema lacks needs our own check, and the file says so.
+func TestCompile_Uncovered(t *testing.T) {
+	f := newFake()
+	doc := emit.Document{Name: "s.json", Settings: map[string]any{"newSetting": "x"}, Schema: vendorschema.ClaudeCode}
+	f.emit = func(_ emit.Input, o *emit.Output) error { o.Add(doc); return nil }
+	in := input(t, `{"schema_version":1}`, emit.Range{Min: "2.0.0"})
+	_, err := registry(t, f).Compile(in)
+	require.ErrorContains(t, err, "newSetting: not a setting")
+
+	var refuse error
+	doc.Uncovered = []emit.Uncovered{{Setting: "newSetting", Check: func(v any) error { assert.Equal(t, "x", v); return refuse }}}
+	res, err := registry(t, f).Compile(in)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"newSetting"}, res.Files[0].Uncovered)
+	refuse = errors.New("bad value")
+	_, err = registry(t, f).Compile(in)
+	assert.ErrorIs(t, err, refuse)
+}
+
+func TestFormats(t *testing.T) {
+	f := newFake()
+	settings := map[string]any{"b": []any{"<&", 1, 1.5}, "a": map[string]any{"x": true}}
+	doc := emit.Document{Name: "s", Settings: settings, NoSchema: "test"}
+	f.emit = func(_ emit.Input, o *emit.Output) error { o.Add(doc); return nil }
+	compile := func(format emit.Format) (string, error) {
+		doc.Format = format
+		res, err := registry(t, f).Compile(input(t, `{"schema_version":1}`, emit.Range{Min: "2.0.0"}))
+		if err != nil {
+			return "", err
+		}
+		return string(res.Files[0].Content), nil
+	}
+	got, err := compile(emit.JSONLine)
+	require.NoError(t, err)
+	assert.Equal(t, `{"a":{"x":true},"b":["<&",1,1.5]}`, got)
+	got, err = compile(emit.Plist)
+	require.NoError(t, err)
+	assert.Contains(t, got, `<plist version="1.0">
+<dict>
+  <key>a</key>
+  <dict>
+    <key>x</key>
+    <true/>
+  </dict>
+  <key>b</key>
+  <array>
+    <string>&lt;&amp;</string>
+    <integer>1</integer>
+    <real>1.5</real>
+  </array>
+</dict>
+</plist>
+`)
+	settings["c"] = nil
+	_, err = compile(emit.Plist)
+	assert.ErrorContains(t, err, "cannot hold")
+	_, err = compile("yaml")
+	assert.ErrorContains(t, err, "unknown format")
 }
 
 func TestVersions(t *testing.T) {
@@ -357,7 +422,7 @@ func TestVersions(t *testing.T) {
 		"1.19.6": emit.UnsupportedVersion, "2.0.0": emit.Ignored, "2.4.9": emit.Ignored,
 		"2.5.0": emit.Lockable, "3.1.0": emit.Lockable, "4.0.0": emit.UnsupportedVersion,
 	} {
-		got, err := r.Support("fake", version, "permissions.deny")
+		got, err := r.Support("fake", version, emit.Machine, "permissions.deny")
 		require.NoError(t, err)
 		assert.Equal(t, want, got, version)
 	}
@@ -367,18 +432,18 @@ func TestVersions(t *testing.T) {
 		"2.5.0": {"permissions": emit.Lockable, "sandbox": emit.LockOnly, "mcp": emit.Unsupported},
 	} {
 		for section, support := range want {
-			got, err := r.Support("fake", version, section)
+			got, err := r.Support("fake", version, emit.Machine, section)
 			require.NoError(t, err)
-			assert.Equal(t, support, got, "%s %s", version, section)
+			assert.Equal(t, support, got, "%s %s", version, emit.Machine, section)
 		}
 	}
-	_, err := r.Support("fake", "2.0", "permissions.deny")
+	_, err := r.Support("fake", "2.0", emit.Machine, "permissions.deny")
 	assert.Error(t, err)
 	for _, version := range []string{"2.0.0", "1.0.0"} {
-		_, err = r.Support("fake", version, "nope")
+		_, err = r.Support("fake", version, emit.Machine, "nope")
 		assert.ErrorContains(t, err, `no field "nope"`, "also for a version without an emitter")
 	}
-	_, err = r.Support("goose", "2.0.0", "models.allow")
+	_, err = r.Support("goose", "2.0.0", emit.Machine, "models.allow")
 	assert.ErrorIs(t, err, emit.ErrNoEmitter)
 
 	ms := r.Matrices("fake")
@@ -420,13 +485,13 @@ func TestVersions(t *testing.T) {
 	for version, want := range map[string]emit.Support{
 		"2.4.9": emit.Ignored, "2.5.0-alpha": emit.Ignored, "2.5.0-beta": emit.Ignored, "2.5.0-beta.1": emit.Lockable, "2.5.0": emit.Lockable,
 	} {
-		got, err := r.Support("fake", version, "permissions.deny")
+		got, err := r.Support("fake", version, emit.Machine, "permissions.deny")
 		require.NoError(t, err)
 		assert.Equal(t, want, got, version)
 	}
 
 	v2.caps["permissions.deny"] = emit.Capability{Support: emit.Lockable, Since: "2.4.10-beta", Before: emit.Ignored}
-	got, err := r.Support("fake", "2.4.9", "permissions.deny")
+	got, err := r.Support("fake", "2.4.9", emit.Machine, "permissions.deny")
 	require.NoError(t, err)
 	assert.Equal(t, emit.Ignored, got, "2.4.9 does not include a prerelease of 2.4.10")
 
@@ -443,8 +508,11 @@ func TestVersions(t *testing.T) {
 	in := input(t, policy, emit.Range{Min: "3.0.0", Max: "2.0.0"})
 	_, err = r.Compile(in)
 	assert.ErrorContains(t, err, "empty")
-	in.AgentType = "goose"
 	in.Versions = emit.Range{}
+	in.Delivery = emit.User
+	_, err = r.Compile(in)
+	assert.ErrorContains(t, err, "no delivery")
+	in.AgentType = "goose"
 	_, err = r.Compile(in)
 	assert.ErrorIs(t, err, emit.ErrNoEmitter)
 	_, err = r.Compile(emit.Input{AgentType: "fake"})
@@ -528,4 +596,45 @@ func TestOutput_ZeroValue(t *testing.T) {
 	out.Lock("permissions.deny")
 	out.Partial("permissions.deny", "x")
 	out.Add(emit.Document{})
+}
+
+// An http address gets a warning where the agent uses it, unless it is on
+// the machine itself.
+func TestCompile_Cleartext(t *testing.T) {
+	f := newFake()
+	for _, field := range []emit.Field{"gateway.base_urls.anthropic", "mcp.required", "telemetry.endpoint"} {
+		f.caps[field] = emit.Capability{Support: emit.DefaultOnly}
+	}
+	f.emit = func(_ emit.Input, out *emit.Output) error {
+		out.Set("gateway.base_urls.anthropic")
+		out.Set("mcp.required")
+		out.Set("telemetry.endpoint")
+		out.Add(emit.Document{Name: "settings.json", Settings: map[string]any{}, Schema: vendorschema.ClaudeCode})
+		return nil
+	}
+	for host, warns := range map[string]bool{
+		"http://gw.example.com": true, "http://10.0.0.1:8080": true, "https://gw.example.com": false,
+		"http://localhost:8080": false, "http://127.0.0.2": false, "http://[::1]:80": false,
+	} {
+		res, err := registry(t, f).Compile(input(t, `{"schema_version":1,
+			"gateway":{"base_urls":{"anthropic":"`+host+`","openai":"http://unused"}},
+			"mcp":{"required":[{"name":"a","url":"`+host+`"}]},
+			"telemetry":{"enabled":true,"endpoint":"`+host+`"}}`, emit.Range{}))
+		require.NoError(t, err)
+		var fields []emit.Field
+		for _, w := range res.Warnings {
+			if w.Code == emit.WarnRequires {
+				assert.Contains(t, w.Message, host+" sends")
+				if w.Field == "gateway.base_urls.anthropic" {
+					assert.Contains(t, w.Message, "sends the gateway token and the prompts without encryption")
+				}
+				fields = append(fields, w.Field)
+			}
+		}
+		if warns {
+			assert.Equal(t, []emit.Field{"gateway.base_urls.anthropic", "mcp.required", "telemetry.endpoint"}, fields, host)
+		} else {
+			assert.Empty(t, fields, host)
+		}
+	}
 }

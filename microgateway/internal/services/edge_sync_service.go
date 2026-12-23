@@ -216,7 +216,7 @@ func (s *EdgeSyncService) SyncConfigurationReport(raw *pb.ConfigurationSnapshot)
 	installGuardrailExceptions(config.GuardrailExceptions)
 	installGuardrailCapabilities(config.GuardrailCapabilities)
 	installRateLimitSettings(config.RateLimitSettings)
-	installTokenAuth(config.TokenIssuers, config.TokenAuthSettings)
+	installTokenAuth(config.TokenIssuers, config.TokenAuthSettings, config.SpiffeTrustDomains...)
 	installProjectSettings(config.ProjectSettings)
 	installAgentApps(config.AgentApps, readTime(config.ReadAt), readTime(config.SnapshotTime))
 	for _, line := range skipped {

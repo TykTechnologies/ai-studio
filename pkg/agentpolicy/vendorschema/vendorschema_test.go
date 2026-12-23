@@ -51,15 +51,22 @@ func TestSources(t *testing.T) {
 func TestValidate(t *testing.T) {
 	for _, tc := range []struct {
 		name, schema, doc string
-		unpublished       []string
+		uncovered         []string
 		problem           string // "" is valid
 	}{
 		{"claude", ClaudeCode, `{"model":"opus","permissions":{"deny":["Bash(curl *)"]}}`, nil, ""},
 		{"claude wrong type", ClaudeCode, `{"model":3}`, nil, "model: Invalid type"},
 		{"claude nested", ClaudeCode, `{"permissions":{"denny":[]}}`, nil, "denny"},
 		{"claude misspelled, open schema", ClaudeCode, `{"modell":"opus"}`, nil, "modell: not a setting"},
-		{"claude unpublished", ClaudeCode, `{"managedSourcesBehavior":"merge"}`, []string{"managedSourcesBehavior"}, ""},
-		{"claude published since", ClaudeCode, `{}`, []string{"model"}, "model: listed as unpublished"},
+		{"claude uncovered", ClaudeCode, `{"managedSourcesBehavior":"merge"}`, []string{"managedSourcesBehavior"}, ""},
+		{"claude covered since", ClaudeCode, `{"model":"opus"}`, []string{"model"}, "the schema accepts it"},
+		{"claude old form in the schema", ClaudeCode, `{"managedMcpServers":{"a":{}}}`, []string{"managedMcpServers"}, ""},
+		{"claude uncovered inside another", ClaudeCode, `{"sandbox":{"enabled":true,"allowNewRepositories":false}}`, []string{"sandbox.allowNewRepositories"}, ""},
+		{"claude uncovered inside another, rest wrong", ClaudeCode, `{"sandbox":{"enabled":3,"allowNewRepositories":false}}`, []string{"sandbox.allowNewRepositories"}, "sandbox.enabled"},
+		{"claude inside another, not listed", ClaudeCode, `{"sandbox":{"allowNewRepositories":false}}`, nil, "allowNewRepositories"},
+		{"claude covered inside another", ClaudeCode, `{"sandbox":{"enabled":true}}`, []string{"sandbox.enabled"}, "the schema accepts it"},
+		{"claude inside another, not set", ClaudeCode, `{"model":"opus"}`, []string{"sandbox.enabled"}, "but not set"},
+		{"claude uncovered, not set", ClaudeCode, `{}`, []string{"model"}, "but not set"},
 		{"codex", Codex, `{"model":"gpt-5","sandbox_mode":"read-only"}`, nil, ""},
 		{"codex unpublished, closed schema", Codex, `{"model":"gpt-5","new_setting":1}`, []string{"new_setting"}, ""},
 		{"codex wrong value", Codex, `{"sandbox_mode":"none"}`, nil, "sandbox_mode"},
@@ -76,7 +83,7 @@ func TestValidate(t *testing.T) {
 		{"opencode model of another schema, wrong type", OpenCode, `{"small_model":3}`, nil, "small_model: Invalid type"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := Validate(tc.schema, []byte(tc.doc), tc.unpublished)
+			err := Validate(tc.schema, []byte(tc.doc), tc.uncovered)
 			if tc.problem == "" {
 				assert.NoError(t, err)
 				return

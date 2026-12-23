@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>allowedProviders</key>
+  <array>
+    <string>customEndpoint</string>
+  </array>
+  <key>apiKeyHelper</key>
+  <string>tyk-ai token --agent claude-code --studio &#34;https://studio.example.com&#34;</string>
+  <key>env</key>
+  <dict>
+    <key>ANTHROPIC_BASE_URL</key>
+    <string>https://ai.example.com/x/claude-code</string>
+    <key>NODE_TLS_REJECT_UNAUTHORIZED</key>
+    <string>1</string>
+  </dict>
+</dict>
+</plist>
