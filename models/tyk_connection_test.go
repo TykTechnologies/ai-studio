@@ -90,3 +90,30 @@ func TestTykConnection_ModeRank(t *testing.T) {
 	assert.Less(t, TykModeRank(TykConnectionModeBroker), TykModeRank(TykConnectionModeFull))
 	assert.Equal(t, -1, TykModeRank("bogus"))
 }
+
+// A stored value that no longer decrypts has no hint, not one made of the
+// text that stands in for it.
+func TestHints_UnreadableValue(t *testing.T) {
+	t.Setenv("TYK_AI_SECRET_KEY", "first-key")
+	db := tykTestDB(t)
+	require.NoError(t, db.AutoMigrate(&MCPCredential{}))
+	conn := &TykConnection{Name: "dash", DashboardURL: "https://dash.example.com", DashboardAccessToken: "dashboard-token-1234"}
+	require.NoError(t, db.Create(conn).Error)
+	cred := &MCPCredential{ID: "c", AppID: 1, ConnectionID: conn.ID, TykKeyPlainToken: "org1key-abcd"}
+	require.NoError(t, db.Create(cred).Error)
+	hints := func() (string, string) {
+		var c TykConnection
+		require.NoError(t, db.First(&c, conn.ID).Error)
+		var k MCPCredential
+		require.NoError(t, db.First(&k, "id = ?", cred.ID).Error)
+		return c.ToResponse().TokenHint, k.ToResponse().KeyHint
+	}
+	token, key := hints()
+	assert.Equal(t, "1234", token)
+	assert.Equal(t, "abcd", key)
+
+	t.Setenv("TYK_AI_SECRET_KEY", "another-key")
+	token, key = hints()
+	assert.Empty(t, token)
+	assert.Empty(t, key)
+}
