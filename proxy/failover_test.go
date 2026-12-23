@@ -218,11 +218,30 @@ type failoverHarness struct {
 	recorder          analytics.AnalyticsHandler
 	// breaksOff: the vendor breaks off its streams, and so does the gateway.
 	breaksOff bool
+	// received is what post has read of its answers so far.
+	received received
 
 	// timings: each request's stream timing (stream_landmarks.go), by the
 	// path it arrived on.
 	timingsMu sync.Mutex
 	timings   []pathTiming
+}
+
+type received struct {
+	sync.Mutex
+	bytes.Buffer
+}
+
+func (r *received) Write(b []byte) (int, error) {
+	r.Lock()
+	defer r.Unlock()
+	return r.Buffer.Write(b)
+}
+
+func (r *received) has(text string) bool {
+	r.Lock()
+	defer r.Unlock()
+	return bytes.Contains(r.Bytes(), []byte(text))
 }
 
 type pathTiming struct {
@@ -343,7 +362,7 @@ func (h *failoverHarness) post(path, body string, headers ...string) (*http.Resp
 	resp, err := http.DefaultClient.Do(req)
 	require.NoError(h.t, err)
 	defer resp.Body.Close()
-	respBody, err := io.ReadAll(resp.Body)
+	respBody, err := io.ReadAll(io.TeeReader(resp.Body, &h.received))
 	if h.breaksOff {
 		require.ErrorIs(h.t, err, io.ErrUnexpectedEOF)
 	} else {
