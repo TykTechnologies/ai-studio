@@ -54,6 +54,60 @@ var fields = func() []Field {
 // Fields lists every field of the canonical policy.
 func Fields() []Field { return slices.Clone(fields) }
 
+// restriction is what it means for a policy if an agent does not enforce a
+// field.
+type restriction int
+
+const (
+	// unrestricted: the field keeps the agent from nothing.
+	unrestricted restriction = iota
+	// forbids: it keeps the agent from something, which a warning has to say
+	// where the agent does not enforce it.
+	forbids
+	// mustEnforce: also, a locked policy may not lose an entry of it, or
+	// something it forbids gets through (refused).
+	mustEnforce
+)
+
+// restrictions has every field: TestRestrictions fails until someone decides
+// about a new one.
+var restrictions = map[Field]restriction{
+	"client_version.max":                 unrestricted,
+	"client_version.min":                 unrestricted,
+	"credential.mode":                    unrestricted,
+	"gateway.base_urls.anthropic":        unrestricted,
+	"gateway.base_urls.openai":           unrestricted,
+	"gateway.base_urls.openai_responses": unrestricted,
+	"gateway.internal_networks":          unrestricted,
+	"headers.agent_type":                 unrestricted,
+	"headers.hints":                      unrestricted,
+	"headers.project":                    unrestricted,
+	// Commands that the agent has to run. They keep it from nothing that the
+	// policy names, whatever they do themselves.
+	"hooks.commands": unrestricted,
+	// Without an entry of it, the agent blocks more.
+	"mcp.allow":    forbids,
+	"mcp.deny":     mustEnforce,
+	"mcp.required": unrestricted,
+	// Without its entries, any model may be allowed.
+	"models.allow":      mustEnforce,
+	"models.default":    unrestricted,
+	"models.deny":       mustEnforce,
+	"permissions.allow": unrestricted,
+	"permissions.ask":   mustEnforce,
+	"permissions.deny":  mustEnforce,
+	// Unless it is off.
+	"sandbox.mode": forbids,
+	// Hosts. An agent with network rules takes every host, so no entry can be
+	// lost. Where the rules do not apply, that is for the whole list, and a
+	// warning.
+	"sandbox.network.allow": forbids,
+	"sandbox.network.deny":  forbids,
+	"telemetry.enabled":     unrestricted,
+	"telemetry.endpoint":    unrestricted,
+	"telemetry.log_prompts": unrestricted,
+}
+
 // normalize checks p, which a caller may have built by hand, and returns it
 // without what sets nothing: the lists that mean the same empty and missing,
 // and a network section without rules. Emitters can then test for nil. An

@@ -597,6 +597,14 @@ func TestTranslate(t *testing.T) {
 	}
 }
 
+// OpenCode has no sandbox. That only matters if the policy wants one.
+func TestNoSandbox(t *testing.T) {
+	for mode, code := range map[string]emit.WarningCode{"workspace_write": emit.WarnNotEnforced, "off": emit.WarnUnsupported} {
+		r := mustCompile(t, emit.Machine, `"sandbox":{"mode":"`+mode+`"}`)
+		assert.Equal(t, []emit.WarningCode{code}, r.warnings["sandbox.mode"], mode)
+	}
+}
+
 func TestEmptyLists(t *testing.T) {
 	emittest.EmptyLists(t, registry(t), input(emit.Machine), input(emit.Served), input(emit.User))
 }
