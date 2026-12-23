@@ -116,6 +116,8 @@ When a token names both an actor and a client, and they are bound to different a
 | **Reactivate** | Calls are accepted again. A key that someone had switched off by hand stays off. |
 | **Revoke** | As suspend, for good. Create a new agent to replace it. |
 
+Deactivating an agent's App or its key, or disabling the person who owns the App, stops the agent's tokens in the same way, including those it presents with a SPIFFE ID.
+
 Connected Microgateways get a change of status within a second or two, without a configuration push. These actions need `apps` publish. For an agent in a project, suspend or remove the member instead.
 
 The confirmation lists the MCP servers the agent can reach that AI Studio [does not govern](./tyk-mcp-integration.md#who-governs-access). Revoke the agent's access to those where it is managed.
@@ -205,9 +207,9 @@ The client gets the code only. The gateway log has the reason, on a warning with
 | 403 | `insufficient_identity_assurance` | The assurance level is below the minimum. |
 | 403 | `subject_required` | The resource needs a request that names a person. |
 | 403 | `delegation_depth_exceeded` | Too many agents in the chain. |
-| 403 | `agent_suspended` | The agent is suspended or revoked. AI Studio's embedded gateway usually answers 401 instead, because the agent's key is switched off. |
+| 403 | `agent_suspended` | The agent is suspended or revoked, or its App, key or owner is switched off. AI Studio's embedded gateway usually answers 401 instead, because the agent's key is switched off. |
 | 403 | `subject_not_entitled` | The user may not reach this resource. |
-| 403 | `subject_not_provisioned` | No AI Studio user is linked to the token's subject. |
+| 403 | `subject_not_provisioned` | No AI Studio user is linked to the token's subject, or the user is disabled. |
 
 ## Headers a client can send
 
