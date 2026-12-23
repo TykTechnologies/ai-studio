@@ -416,15 +416,16 @@ func TestStreamBlock_EndingFitsWhatTheClientHas(t *testing.T) {
 			assert.Contains(t, got, tc.want)
 		})
 	}
-	// Many open calls do not make reading them slow.
+	// Many open calls do not make reading them slow: for each part, only the
+	// last 101 are searched for the call it belongs to.
 	var many strings.Builder
-	for i := range 20000 {
+	for i := range 200 {
 		many.WriteString(gem(fmt.Sprintf(`{"functionCall":{"name":"run%d","willContinue":true}}`, i)))
 	}
-	began := time.Now()
-	assert.Len(t, streamDialect("google_ai").readSoFar("text/event-stream", []byte(many.String()), many.Len(), true).partial, 20000)
-	t.Log(time.Since(began))
-	assert.Less(t, time.Since(began), 20*time.Second)
+	for last, open := range map[int]int{199: 199, 99: 199, 98: 200} {
+		has := many.String() + gem(fmt.Sprintf(`{"functionCall":{"name":"run%d"}}`, last))
+		assert.Len(t, streamDialect("google_ai").readSoFar("text/event-stream", []byte(has), len(has), true).partial, open, "run%d ends", last)
+	}
 
 	// Thinking without its signature stays open, and the message is finished.
 	has := start + block("0", "thinking") + ant("content_block_delta", `,"index":0,"delta":{"type":"thinking_delta","thinking":"hm"}`)
