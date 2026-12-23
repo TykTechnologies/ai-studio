@@ -225,15 +225,15 @@ func TestClients_Generate(t *testing.T) {
 	assert.EqualValues(t, judgeMaxTokens, maxTokensOf(stub.requests[len(stub.requests)-1]))
 
 	// One driver for the unchanged LLM; an edit gets a new one.
-	c.mu.Lock()
-	assert.Len(t, c.drivers, 1)
-	c.mu.Unlock()
+	c.drivers.mu.Lock()
+	assert.Len(t, c.drivers.entries, 1)
+	c.drivers.mu.Unlock()
 	judge.UpdatedAt = now.Add(time.Second)
 	_, err = c.Generate(context.Background(), sr.ModelRef{LLMID: 1}, "sys", "user", 10)
 	require.NoError(t, err)
-	c.mu.Lock()
-	assert.Len(t, c.drivers, 2)
-	c.mu.Unlock()
+	c.drivers.mu.Lock()
+	assert.Len(t, c.drivers.entries, 1, "the edited LLM's client replaces the old one")
+	c.drivers.mu.Unlock()
 
 	// A decision-only vendor cannot judge.
 	_, err = c.Generate(context.Background(), sr.ModelRef{LLMID: 2}, "sys", "user", 10)
@@ -265,9 +265,9 @@ func TestClients_GenerateFor(t *testing.T) {
 	assert.Equal(t, "Bearer sk-for", stub.auth[len(stub.auth)-1])
 	_, err = c.GenerateFor(context.Background(), llm, "m2", "sys", "user", 32)
 	require.NoError(t, err)
-	c.mu.Lock()
-	assert.Len(t, c.drivers, 1)
-	c.mu.Unlock()
+	c.drivers.mu.Lock()
+	assert.Len(t, c.drivers.entries, 1)
+	c.drivers.mu.Unlock()
 
 	_, err = c.GenerateFor(context.Background(), nil, "", "s", "u", 1)
 	assert.Error(t, err)

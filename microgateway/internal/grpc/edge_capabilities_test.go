@@ -21,8 +21,13 @@ func TestEdgeCapabilities_PersonalKeysNeedFullCredentialSync(t *testing.T) {
 		return strings.Split(c.registrationMetadata()[models.EdgeMetadataCapabilities], ",")
 	}
 
+	want := []string{models.EdgeCapabilityProjects, models.EdgeCapabilityIdentityRequirements, models.EdgeCapabilityIdentityRateLimits, models.EdgeCapabilityAgentIdentity}
+	// Only an Enterprise build enforces user and agent type budgets.
+	if services.IdentityBudgetsEnforced {
+		want = append(want, models.EdgeCapabilityIdentityBudgets)
+	}
 	for _, mode := range []string{config.CredentialSyncOnDemand, ""} {
-		assert.Equal(t, []string{models.EdgeCapabilityProjects, models.EdgeCapabilityIdentityRequirements, models.EdgeCapabilityIdentityRateLimits, models.EdgeCapabilityAgentIdentity}, caps(mode), "mode %q", mode)
+		assert.Equal(t, want, caps(mode), "mode %q", mode)
 	}
 
 	full := caps(config.CredentialSyncFull)

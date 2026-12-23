@@ -61,6 +61,9 @@ type navInputs struct {
 	// globally, as its API needs (a Workspace grant or a project role does
 	// not open it).
 	projectSettings bool
+	// agentTypeBudgetsOnly: the user may read the budgets of agent types but
+	// not those of users; the page needs one of the two.
+	agentTypeBudgetsOnly bool
 }
 
 func when(cond bool, items ...NavItem) []NavItem {
@@ -90,6 +93,10 @@ func page(id, text, path string, perm authz.Permission) NavItem {
 func adminNav(in navInputs) []NavItem {
 	f := in.features
 	r := authz.Read
+	identityBudgets := r("users")
+	if in.agentTypeBudgetsOnly {
+		identityBudgets = r("agent-types")
+	}
 	out := []NavItem{
 		{ID: "overview", Text: "Overview", Icon: "house", Path: "/admin", Exact: true},
 		{ID: "dashboard", Text: "Analytics", Icon: "monitor-waveform", Path: "/admin/dash", Permission: string(r("analytics"))},
@@ -102,6 +109,8 @@ func adminNav(in navInputs) []NavItem {
 			[]NavItem{page("users", "Users", "/admin/users", r("users"))},
 			when(f("feature_groups") && (!f("feature_gateway") || f("feature_portal") || f("feature_chat")),
 				page("groups", "Teams", "/admin/groups", r("groups"))),
+			// Budgets per signed-in user and per agent type (TAS-121).
+			when(in.enterprise, page("identity-budgets", "Identity budgets", "/admin/identity-budgets", identityBudgets)),
 			when(f("feature_rbac"), page("roles", "Roles", "/admin/roles", r("roles"))),
 			when(f("feature_rbac"), page("workspaces", "Workspaces", "/admin/workspaces", r("workspaces"))),
 			// Projects (Enterprise): shown in every edition, so the
@@ -526,6 +535,8 @@ func (a *API) getNavManifest(c *gin.Context) {
 			identityProviders: a.showSSOConfig(u, perms), // off when the host signs users in
 			plugins:           plugins,
 			projectSettings:   authz.Can(c, authz.Read("projects")),
+
+			agentTypeBudgetsOnly: !authz.Can(c, authz.Read("users")) && authz.Can(c, authz.Read("agent-types")),
 		}
 		in.isOwner, err = a.service.Authz().IsOwner(c.Request.Context(), u.ID)
 		logNavError("owner check", err)

@@ -27,8 +27,16 @@ type Key struct {
 	ClientID string
 }
 
-// Table maps clients to App ids.
-type Table map[Key]uint32
+// Binding is the App a client is bound to.
+type Binding struct {
+	AppID uint32
+	// Off: the App is not served now (pb.TokenBinding.app_off): the client
+	// is refused, not unknown.
+	Off bool
+}
+
+// Table maps clients to their Apps.
+type Table map[Key]Binding
 
 // FromProto builds a table from bindings.
 func FromProto(bindings []*pb.TokenBinding) Table {
@@ -37,7 +45,7 @@ func FromProto(bindings []*pb.TokenBinding) Table {
 		if b == nil {
 			continue
 		}
-		t[Key{b.IssuerId, b.TenantId, b.ClientId}] = b.AppId
+		t[Key{b.IssuerId, b.TenantId, b.ClientId}] = Binding{AppID: b.AppId, Off: b.AppOff}
 	}
 	return t
 }
@@ -46,7 +54,7 @@ func FromProto(bindings []*pb.TokenBinding) Table {
 func (t Table) Sorted() []*pb.TokenBinding {
 	out := make([]*pb.TokenBinding, 0, len(t))
 	for k, app := range t {
-		out = append(out, &pb.TokenBinding{IssuerId: k.IssuerID, TenantId: k.TenantID, ClientId: k.ClientID, AppId: app})
+		out = append(out, &pb.TokenBinding{IssuerId: k.IssuerID, TenantId: k.TenantID, ClientId: k.ClientID, AppId: app.AppID, AppOff: app.Off})
 	}
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]
@@ -71,7 +79,7 @@ func hashSorted(sorted []*pb.TokenBinding) string {
 	h := sha256.New()
 	for _, b := range sorted {
 		// Lengths first: tenant and client ids are free text.
-		fmt.Fprintf(h, "%d:%d:%s%d:%s%d\n", b.IssuerId, len(b.TenantId), b.TenantId, len(b.ClientId), b.ClientId, b.AppId)
+		fmt.Fprintf(h, "%d:%d:%s%d:%s%d %t\n", b.IssuerId, len(b.TenantId), b.TenantId, len(b.ClientId), b.ClientId, b.AppId, b.AppOff)
 	}
 	return hex.EncodeToString(h.Sum(nil))
 }
@@ -94,7 +102,7 @@ func Delta(old Table, oldHash string, updated Table) *pb.TokenBindingTable {
 	removed := Table{}
 	for k := range old {
 		if _, ok := updated[k]; !ok {
-			removed[k] = 0
+			removed[k] = Binding{}
 		}
 	}
 	return &pb.TokenBindingTable{
@@ -140,7 +148,7 @@ func Apply(current Table, currentHash string, msg *pb.TokenBindingTable) (Table,
 	}
 	for _, b := range msg.Bindings {
 		if b != nil {
-			next[Key{b.IssuerId, b.TenantId, b.ClientId}] = b.AppId
+			next[Key{b.IssuerId, b.TenantId, b.ClientId}] = Binding{AppID: b.AppId, Off: b.AppOff}
 		}
 	}
 	if next.Hash() != msg.Hash {
@@ -261,7 +269,7 @@ func UserLinksHash(links []*pb.TokenUserLink) string {
 	h := sha256.New()
 	h.Write([]byte("user-links\n"))
 	for _, l := range UserLinks(links) {
-		fmt.Fprintf(h, "%d %q %q %d %d %t", l.IssuerId, l.IssuerKey, l.Subject, l.UserId, l.DefaultProjectId, l.HasMemberApp)
+		fmt.Fprintf(h, "%d %q %q %d %d %t %t", l.IssuerId, l.IssuerKey, l.Subject, l.UserId, l.DefaultProjectId, l.HasMemberApp, l.Disabled)
 		e := Entitlements(l.Entitlements)
 		fmt.Fprintf(h, " %t %v %v %v %v %v\n", e.Unrestricted, e.LLMs, e.Datasources, e.Tools, e.ModelRouters, e.SemanticRouters)
 	}

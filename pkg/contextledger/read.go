@@ -56,13 +56,16 @@ func ReadRequest(format string, body []byte) (req *Request, err error) {
 }
 
 // ReadResponse reads the blocks of a response body: those its message has
-// when it is sent back in a later request. A streamed response is assembled
-// into the body of one that is not streamed first.
+// when it is sent back in a later request. ReadStream reads a streamed one.
 func ReadResponse(format string, body []byte) (blocks []Block, err error) {
 	defer recoverRefusal(&err)
 	r, q := newReader(format, body)
+	return r.answer(q), nil
+}
+
+func (r *reader) answer(q *object) []Block {
 	r.leading, r.response = false, true
-	switch format {
+	switch r.format {
 	case FormatAnthropic:
 		r.content(RoleAssistant, q.get("content"))
 	case FormatOpenAI:
@@ -80,7 +83,7 @@ func ReadResponse(format string, body []byte) (blocks []Block, err error) {
 			}
 		}
 	}
-	return r.req.Messages, nil
+	return r.req.Messages
 }
 
 // refusal is the panic a reader stops with. Every malformed member ends the

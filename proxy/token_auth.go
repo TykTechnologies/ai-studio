@@ -61,8 +61,8 @@ type TokenAuthResult struct {
 	Project *projects.Resolution
 	// ForUserID is set for a token whose client or actor is bound to an agent App
 	// and whose verified subject resolved to a user (TAS-84 znqr.25): the
-	// agent acts for that user. AppID stays the agent App, which is
-	// charged; access is narrowed to the user's entitlements.
+	// agent acts for that user. AppID stays the App the token resolved to
+	// (the agent's, or its client's), which is charged; access is narrowed to the user's entitlements.
 	ForUserID uint
 
 	// Reason is a tokenauth.Reason* for a refusal, for the log, the auth

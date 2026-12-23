@@ -605,10 +605,15 @@ func applyRecordIdentity(event *database.AnalyticsEvent, record *models.LLMChatR
 	}
 }
 
-// recordBudgetUsage records a priced request against its App's budget.
+// recordBudgetUsage records a priced request against its App's budget, and
+// those of its verified user and agent type.
 func (h *MicrogatewaAnalyticsHandler) recordBudgetUsage(record *models.LLMChatRecord) {
 	if h.budgetService == nil || record.Cost <= 0 {
 		return
+	}
+	if s, ok := h.budgetService.(identityBudgetService); ok {
+		userID, agentType := record.BudgetIdentity()
+		s.RecordIdentityUsage(userID, agentType, record.Cost/10000.0)
 	}
 	if err := h.budgetService.RecordUsage(
 		record.AppID,

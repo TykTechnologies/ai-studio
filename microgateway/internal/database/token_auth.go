@@ -38,6 +38,9 @@ type TokenBinding struct {
 	// znqr.25), so a restarted edge narrows its tokens acting for a user
 	// before any snapshot arrives.
 	Agent bool `gorm:"not null;default:false" json:"agent"`
+	// AppOff: the App is not served, so the client is refused
+	// (TokenBinding.app_off, znqr.428).
+	AppOff bool `gorm:"not null;default:false" json:"app_off"`
 }
 
 func (TokenBinding) TableName() string { return "token_bindings" }
@@ -67,6 +70,8 @@ type TokenUserLink struct {
 	// entitlements (TokenBindingTable.entitlements_set). False: one that
 	// predates them, whose links are the users with a member App.
 	EntitlementsSet bool `gorm:"not null;default:false" json:"entitlements_set"`
+	// Disabled: the user is disabled (TokenUserLink.disabled, znqr.427).
+	Disabled bool `gorm:"not null;default:false" json:"disabled"`
 }
 
 func (TokenUserLink) TableName() string { return "token_user_links" }

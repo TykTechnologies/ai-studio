@@ -42,7 +42,7 @@ func memberApp(t *testing.T, db *gorm.DB, u *models.User, namespace string) *mod
 }
 
 // TAS-84 znqr.27: the links a namespace's edges get are those of the users
-// who may use Studio, under an enabled issuer's current key, each saying
+// who are not service accounts, a disabled one's marked (znqr.427), under an enabled issuer's current key, each saying
 // whether the user has a project member App the namespace may serve (the
 // user's own access by token needs one; an agent acting for the user does
 // not, znqr.25) and carrying the user's entitlements.
@@ -83,12 +83,14 @@ func TestTokenUserLinksOfANamespace(t *testing.T) {
 		subjects = append(subjects, l.Subject)
 		member[l.Subject] = l.HasMemberApp
 	}
-	assert.Equal(t, []string{"00u-alice", "00u-bob", "00u-carol", "00u-gone"}, subjects,
-		"not the disabled user, the service account, a link under another key, or one of a disabled issuer")
-	assert.Equal(t, map[string]bool{"00u-alice": true, "00u-bob": false, "00u-carol": false, "00u-gone": false}, member,
+	assert.Equal(t, []string{"00u-alice", "00u-bob", "00u-carol", "00u-dave", "00u-gone"}, subjects,
+		"not the service account, a link under another key, or one of a disabled issuer")
+	assert.Equal(t, map[string]bool{"00u-alice": true, "00u-bob": false, "00u-carol": false, "00u-dave": false, "00u-gone": false}, member,
 		"carol's member App is another namespace's; gone's is deleted")
 	assert.Equal(t, &pb.TokenUserLink{IssuerId: 1, IssuerKey: issuer.LinkKey(), Subject: "00u-alice", UserId: uint32(alice.ID),
 		DefaultProjectId: 7, HasMemberApp: true, Entitlements: tokenbinding.EntitlementsPB(aliceEnts)}, links[0])
+	assert.Equal(t, &pb.TokenUserLink{IssuerId: 1, IssuerKey: issuer.LinkKey(), Subject: "00u-dave", UserId: uint32(dave.ID), Disabled: true}, links[3],
+		"the disabled user's link says so and nothing else")
 
 	links, err = tokenUserLinks(db, "eu")
 	require.NoError(t, err)
@@ -358,7 +360,7 @@ func TestPreviewLinkedMatchesEdgeLinks(t *testing.T) {
 			require.NoError(t, err)
 			sent := false
 			for _, r := range src.rows {
-				sent = sent || r.UserID == u.ID
+				sent = sent || (r.UserID == u.ID && !r.Disabled) // a disabled user's is sent as refused
 			}
 			assert.Equal(t, c.eligible, sent, "sent to edges")
 			p, err := services.NewService(db).AppEffectivePermissions(agent, u.ID)

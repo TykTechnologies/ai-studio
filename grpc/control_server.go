@@ -2409,6 +2409,9 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 	if snapshot.CustomAgentTypes, err = snapshotCustomAgentTypes(s.db); err != nil {
 		return nil, fmt.Errorf("failed to read custom agent types: %w", err)
 	}
+	if snapshot.ContextLedger, err = s.snapshotContextLedger(); err != nil {
+		return nil, fmt.Errorf("failed to read the context ledger's settings: %w", err)
+	}
 
 	// Get Filters for namespace
 	var filters []models.Filter
