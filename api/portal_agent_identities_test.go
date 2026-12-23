@@ -214,6 +214,54 @@ func TestRegisterMyAgent_SPIFFE(t *testing.T) {
 	live(third)
 }
 
+// Somebody who is no administrator may finish an approval an administrator
+// began, but not approve another SPIFFE ID added since.
+func TestApproveAgent_SecondSPIFFENeedsAnAdministrator(t *testing.T) {
+	enterpriseBindings(t)
+	const first, second = "spiffe://example.org/first", "spiffe://example.org/second"
+	setup := func(t *testing.T, member bool) (*myAgentsFixture, uint) {
+		f := newMyAgentsFixture(t)
+		body := spiffeAgent("Agent", first, nil)
+		if member {
+			f.withPendingAgents()
+			f.setRoles(t, f.alice, map[uint]string{f.apollo.ID: authz.ProjectLead})
+			body = spiffeAgent("Agent", first, &f.apollo.ID)
+		}
+		code, reg, raw := f.register(t, f.alice, body)
+		require.Equal(t, http.StatusCreated, code, raw)
+		// The administrator's approval stopped after it approved the first.
+		db, id := f.a.service.DB, reg.Data.ID
+		require.NoError(t, db.Model(&models.AppTokenBinding{}).Where("app_id = ?", id).Update("approval_status", models.TokenBindingApproved).Error)
+		if member {
+			app, err := f.a.service.GetAppByID(id)
+			require.NoError(t, err)
+			require.NoError(t, db.Model(&models.ProjectMember{}).Where("app_id = ?", id).Update("status", models.ProjectMemberActive).Error)
+			require.NoError(t, db.Model(&models.App{}).Where("id = ?", id).UpdateColumn("agent_status", models.AgentStatusActive).Error)
+			require.NoError(t, db.Model(&models.Credential{}).Where("id = ?", app.CredentialID).
+				Updates(map[string]interface{}{"active": true, "suspended_reason": ""}).Error)
+		}
+		require.NoError(t, models.CreateAppBinding(db, &models.AppTokenBinding{AppID: id, Kind: models.AppBindingSPIFFE,
+			ClientID: second, ApprovalStatus: models.TokenBindingPending}))
+		return f, id
+	}
+	t.Run("standalone", func(t *testing.T) {
+		f, id := setup(t, false)
+		_, err := f.a.service.ApproveTokenBinding(id, f.alice.ID)
+		assert.ErrorIs(t, err, services.ErrSPIFFEApprovalNeedsAdmin)
+		_, err = f.a.service.SetAppActive(id, true, f.alice.ID)
+		assert.ErrorIs(t, err, services.ErrSPIFFEApprovalNeedsAdmin)
+		assert.Equal(t, models.TokenBindingPending, f.bindingStatus(t, second))
+		f.assertFlagged(t, true, id)
+	})
+	t.Run("member", func(t *testing.T) {
+		f, id := setup(t, true)
+		_, err := f.a.service.ApproveTokenBinding(id, f.alice.ID)
+		assert.Error(t, err)
+		assert.Equal(t, models.TokenBindingPending, f.bindingStatus(t, second))
+		f.assertFlagged(t, true, id)
+	})
+}
+
 // A project's agent with a generated key or a SPIFFE ID: a pending agent
 // member, marked complete when everything else is stored, and approved or
 // rejected through the project. The key is returned once.
