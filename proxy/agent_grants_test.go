@@ -23,7 +23,7 @@ func agentGrantsFixture(t *testing.T) (*delegationFixture, *appService) {
 	f := newDelegationFixture(t)
 	all := []models.LLM{*f.p.llms["fast"], *f.p.llms["big"], *f.p.llms["other"]}
 	svc := &appService{entitlementsService: f.svc, apps: map[uint]*models.App{
-		9:  {ID: 9, IsActive: true, LLMs: all, ModelRouters: []models.ModelRouter{{ID: 7}}, Datasources: []models.Datasource{{ID: 5}}},
+		9:  {ID: 9, IsActive: true, LLMs: all, ModelRouters: []models.ModelRouter{{ID: 7, Slug: "smart"}}, Datasources: []models.Datasource{{ID: 5}}},
 		20: {ID: 20, IsActive: true, LLMs: []models.LLM{*f.p.llms["fast"]}},
 	}}
 	f.cv.service = svc
@@ -145,7 +145,9 @@ func TestAgentGrants_RouterAndModelList(t *testing.T) {
 		require.Equal(t, http.StatusOK, w.Code)
 		return modelIDs(t, w.Body.Bytes())
 	}
-	assert.Equal(t, []string{"fast/f"}, list(nil))
+	assert.Equal(t, []string{"fast/f"}, list(nil), "neither the other LLMs nor the router, which App 9 holds alone")
+	svc.apps[20].ModelRouters = svc.apps[9].ModelRouters
+	assert.Equal(t, []string{"fast/f", "smart/big", "smart/fast"}, list(nil), "the agent holds the router as well")
 	svc.apps[20].LLMs = append(svc.apps[20].LLMs, *f.p.llms["other"])
 	assert.Equal(t, []string{"other/o"}, list(&delegation.Entitlements{LLMs: []uint{2, 4}}), "what the App, the agent and the user all hold")
 }
@@ -164,15 +166,19 @@ func TestAgentGrants_StudioOAuthClient(t *testing.T) {
 		id.AgentID = strconv.FormatUint(uint64(agentID), 10)
 		return nil
 	}})
-	serve := func() int {
+	serve := func() (code int, served bool) {
 		rr := httptest.NewRecorder()
-		f.proxy.credValidator.Middleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).
+		f.proxy.credValidator.Middleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { served = true })).
 			ServeHTTP(rr, mcpListRequest(t, f.toolB.Slug, token))
-		return rr.Code
+		return rr.Code, served
 	}
-	assert.Equal(t, http.StatusOK, serve())
+	code, served := serve()
+	assert.Equal(t, http.StatusOK, code)
+	assert.True(t, served)
 	agentID = f.appA.ID
-	assert.Equal(t, http.StatusUnauthorized, serve(), "App B holds the tool, the client's agent does not: as for an App without it")
+	code, served = serve()
+	assert.Equal(t, http.StatusUnauthorized, code, "App B holds the tool, the client's agent does not: as for an App without it")
+	assert.False(t, served, "a refused request goes no further")
 }
 
 // A hand-off whose identity does not parse is none: the agent it named
