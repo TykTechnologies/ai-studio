@@ -26,6 +26,7 @@ import useSystemFeatures from "../hooks/useSystemFeatures";
 import { useIsEnterprise } from "../context/EditionContext";
 import { ContentBox, StyledPaper, TitleBox } from "../styles/sharedStyles";
 import AnomalyDrawer, { formatWindow } from "../components/spend-anomalies/AnomalyDrawer";
+import ContributorFilters from "../components/spend-anomalies/ContributorFilters";
 import MutesTab from "../components/spend-anomalies/MutesTab";
 import SettingsTab from "../components/spend-anomalies/SettingsTab";
 import { SeverityChip, StatusChip } from "../components/spend-anomalies/SpendAnomalyChips";
@@ -35,6 +36,7 @@ import {
   STATUSES,
   TABS,
   TYPES,
+  emptyFilters,
   filtersFromSearchParams,
   filtersToSearchParams,
   hasListFilters,
@@ -244,6 +246,7 @@ const SpendAnomalies = () => {
                     options={scopeTypesFor(teamScope)}
                     labels={SCOPE_LABELS}
                   />
+                  <ContributorFilters filters={filters} onChange={filter} />
                   <TextField
                     size="small"
                     type="date"
@@ -275,7 +278,7 @@ const SpendAnomalies = () => {
                   )}
                   {hasListFilters(filters) && (
                     <Button
-                      onClick={() => filter({ status: "", severity: "", type: "", scopeType: "", scopeId: "", from: "", to: "" })}
+                      onClick={() => filter({ ...emptyFilters(), sort: filters.sort })}
                     >
                       Clear filters
                     </Button>

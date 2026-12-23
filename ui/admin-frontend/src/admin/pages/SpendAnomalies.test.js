@@ -222,6 +222,42 @@ describe("list and URL filters", () => {
     await waitFor(() => expect(search().get("status")).toBeNull());
   });
 
+  it("filters by project and agent type, by name", async () => {
+    apiClient.get.mockImplementation(async (path) => ({
+      data: { data: path === "/projects" ? [{ id: "8", attributes: { name: "Apollo" } }] : [{ id: "codex", name: "Codex" }] },
+    }));
+    renderPage();
+    await userEvent.click(await screen.findByLabelText("Project"));
+    await userEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: "Apollo" }));
+    await waitFor(() => expect(search().get("project_id")).toBe("8"));
+    await userEvent.click(screen.getByLabelText("Agent type"));
+    await userEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: "Codex" }));
+    await waitFor(() =>
+      expect(spendAnomalyService.list).toHaveBeenLastCalledWith(expect.objectContaining({ project_id: 8, agent_type_id: "codex" })),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(search().toString()).toBe(""));
+  });
+
+  it("asks for no names it may not read, and shows the ids of a link", async () => {
+    mockGranted = (p) => !/^(projects|agent-types):/.test(p);
+    renderPage("/admin/spend-anomalies?project_id=8&agent_type_id=codex");
+    expect(await screen.findByText("Project 8")).toBeInTheDocument();
+    expect(screen.getByText("Agent type codex")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Project")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Agent type")).not.toBeInTheDocument();
+    expect(apiClient.get).not.toHaveBeenCalled();
+    expect(spendAnomalyService.list).toHaveBeenLastCalledWith(expect.objectContaining({ project_id: 8, agent_type_id: "codex" }));
+  });
+
+  it("Community Edition: does not list projects", async () => {
+    mockEnterprise = false;
+    renderPage();
+    expect(await screen.findByLabelText("Agent type")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Project")).not.toBeInTheDocument();
+    expect(apiClient.get).not.toHaveBeenCalledWith("/projects", expect.anything());
+  });
+
   it("drops a slower response for earlier filters (.122)", async () => {
     let finishFirst;
     spendAnomalyService.list.mockImplementationOnce(
