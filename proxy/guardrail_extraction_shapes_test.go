@@ -118,14 +118,16 @@ func TestResponseGuardrail_EveryWholeShape(t *testing.T) {
 // TAS-94 D1 on a stream: a text completions stream carries choices[].text,
 // which is screened like a chat delta on every route.
 func TestStreamingGuardrail_TextCompletionsStream(t *testing.T) {
-	body := "data: {\"object\":\"text_completion\",\"choices\":[{\"index\":0,\"text\":\"safe \"}]}\n\n" +
-		"data: {\"object\":\"text_completion\",\"choices\":[{\"index\":0,\"text\":\"FORBIDDEN\"}]}\n\n" +
+	clean := "data: {\"object\":\"text_completion\",\"choices\":[{\"index\":0,\"text\":\"safe \"}]}\n\n"
+	rest := "data: {\"object\":\"text_completion\",\"choices\":[{\"index\":0,\"text\":\"FORBIDDEN\"}]}\n\n" +
 		"data: {\"object\":\"text_completion\",\"choices\":[{\"index\":0,\"text\":\"\",\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
-	h := newFailoverHarness(t, dribble("text/event-stream", body), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+	var h *failoverHarness
+	var route string
+	h = newFailoverHarness(t, cleanFirst(t, &h, &route, "text/event-stream", clean, rest), serveOpenAIText("never"), func(primary, _ *models.LLM) {
 		primary.Failover = models.LLMFailover{}
 		primary.Filters = []*models.Filter{guardrailWithFailMode("")}
 	})
-	for _, route := range []string{"/llm/stream/primary", "/llm/call/primary", "/llm/rest/primary"} {
+	for _, route = range []string{"/llm/stream/primary", "/llm/call/primary", "/llm/rest/primary"} {
 		resp, got := h.post(route+"/v1/completions", `{"model":"gpt-4o","stream":true,"prompt":"hi"}`)
 		require.Equal(t, http.StatusOK, resp.StatusCode, "%s: %s", route, got)
 		assert.NotContains(t, string(got), "FORBIDDEN", route)
@@ -396,13 +398,16 @@ func TestStreamingGuardrail_PlainJSONAnswer(t *testing.T) {
 	}
 
 	// A JSON array is Gemini's stream, not a whole answer.
-	arr := "[{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"safe \"}]}}]}\n,{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"FORBIDDEN\"}]}}]}\n]"
-	h := newFailoverHarness(t, dribble("application/json", arr), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+	clean := "[{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"safe \"}]}}]}\n"
+	rest := ",{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"FORBIDDEN\"}]}}]}\n]"
+	var h *failoverHarness
+	route := "/llm/stream/primary"
+	h = newFailoverHarness(t, cleanFirst(t, &h, &route, "application/json", clean, rest), serveOpenAIText("never"), func(primary, _ *models.LLM) {
 		primary.Vendor = models.GOOGLEAI
 		primary.Failover = models.LLMFailover{}
 		primary.Filters = []*models.Filter{guardrailWithFailMode("")}
 	})
-	resp, got := h.post("/llm/stream/primary/v1beta/models/gemini:streamGenerateContent", `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`)
+	resp, got := h.post(route+"/v1beta/models/gemini:streamGenerateContent", `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`)
 	assert.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Contains(t, string(got), "safe ")
 	assert.NotContains(t, string(got), "FORBIDDEN")

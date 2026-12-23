@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -188,6 +189,38 @@ func TestSignInIngress_Models(t *testing.T) {
 		resp, body := h.post(claudeMessages, claudeBody(id), signInBearer(token)...)
 		assert.Equal(t, http.StatusOK, resp.StatusCode, "listed %s: %s", id, body)
 	}
+}
+
+// The list leaves out what the acting agent does not hold (znqr.307): a call
+// to it would be refused.
+func TestSignInIngress_ModelsOfTheActingAgent(t *testing.T) {
+	t.Parallel()
+	h := ingressHarness(t, func(primary, fallback *models.LLM) {
+		primary.AllowedModels = []string{"claude-opus-5-5"}
+		fallback.AllowedModels = []string{"claude-haiku-4-5"}
+	})
+	h.grantFallback()
+	token, _ := h.issueSignInToken()
+	agent := &models.App{Name: "acting agent", UserID: h.app.UserID, IsActive: true, LLMs: []models.LLM{*h.fallback}}
+	require.NoError(t, h.db.Create(agent).Error)
+	hooks := AuthHooks{}
+	if h.proxy.credValidator.authHooks != nil {
+		hooks = *h.proxy.credValidator.authHooks
+	}
+	hooks.ResolveAgent = func(_ *http.Request, id *AuthIdentity) error {
+		id.AgentID = strconv.FormatUint(uint64(agent.ID), 10)
+		return nil
+	}
+	h.proxy.credValidator.SetAuthHooks(&hooks)
+
+	resp, body := h.getWith(claudeModels, signInBearer(token)...)
+	require.Equal(t, http.StatusOK, resp.StatusCode, "%s", body)
+	assert.Contains(t, string(body), "claude-haiku-4-5")
+	assert.NotContains(t, string(body), "claude-opus-5-5")
+	resp, body = h.post(claudeMessages, claudeBody("claude-haiku-4-5"), signInBearer(token)...)
+	assert.Equal(t, http.StatusOK, resp.StatusCode, "%s", body)
+	resp, body = h.post(claudeMessages, claudeBody("claude-opus-5-5"), signInBearer(token)...)
+	assert.Equal(t, http.StatusForbidden, resp.StatusCode, "%s", body)
 }
 
 // A Bedrock LLM is served through the Anthropic bridge.
