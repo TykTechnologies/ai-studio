@@ -49,6 +49,12 @@ func (s *recordingStream) tableRequests() []string {
 
 func edgeWithTokenBindings(t *testing.T) (*SimpleEdgeClient, *services.TokenBindingStore, *recordingStream) {
 	t.Helper()
+	c, store, stream, _ := edgeWithTokenBindingsDB(t)
+	return c, store, stream
+}
+
+func edgeWithTokenBindingsDB(t *testing.T) (*SimpleEdgeClient, *services.TokenBindingStore, *recordingStream, *gorm.DB) {
+	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, database.Migrate(db))
@@ -58,7 +64,7 @@ func edgeWithTokenBindings(t *testing.T) (*SimpleEdgeClient, *services.TokenBind
 	c.SetTokenBindings(store)
 	stream := &recordingStream{}
 	c.setStream(stream)
-	return c, store, stream
+	return c, store, stream, db
 }
 
 func bindingsMessage(msg *pb.TokenBindingTable) *pb.ControlMessage {
@@ -396,7 +402,7 @@ func (s *confirmingSink) Confirm() { s.confirmed++ }
 // what the edge holds. A delta, a refused table and a heartbeat that differs
 // in any hash, or has none, do not.
 func TestEdgeClient_ConfirmsTokenBindings(t *testing.T) {
-	c, store, _ := edgeWithTokenBindings(t)
+	c, store, _, db := edgeWithTokenBindingsDB(t)
 	sink := &confirmingSink{TokenBindingStore: store}
 	c.SetTokenBindings(sink)
 	first := tokenbinding.Table{{IssuerID: 1, ClientID: "a"}: {AppID: 1}}
@@ -434,4 +440,13 @@ func TestEdgeClient_ConfirmsTokenBindings(t *testing.T) {
 		require.NoError(t, tc.do(), tc.name)
 		assert.Equal(t, tc.want, sink.confirmed, tc.name)
 	}
+
+	// One that is in use but could not be stored confirms too.
+	sink.confirmed = 0
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	require.NoError(t, sqlDB.Close())
+	require.NoError(t, table(tokenbinding.Full(first))())
+	assert.Equal(t, first.Hash(), store.Hash())
+	assert.Equal(t, 1, sink.confirmed, "full table that could not be stored")
 }

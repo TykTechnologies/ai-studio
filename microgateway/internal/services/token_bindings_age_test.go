@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/models"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -100,21 +102,61 @@ func TestTokenBindingStore_ConfirmationIsOfWhatIsStored(t *testing.T) {
 			assert.Equal(t, at, stored(), "%s: stored again", part)
 		}
 
-		// The flags follow the writes.
-		breakWrites := func(table string) (restore func()) {
-			fail := func(tx *gorm.DB) {
-				if tx.Statement.Table == table {
-					_ = tx.AddError(context.DeadlineExceeded)
-				}
+		// The marks follow the writes: a write that fails sets its own.
+		var failing atomic.Value // the table whose writes fail
+		failing.Store("")
+		fail := func(tx *gorm.DB) {
+			if tx.Statement.Table == failing.Load() {
+				_ = tx.AddError(context.DeadlineExceeded)
 			}
-			require.NoError(t, db.Callback().Create().Before("gorm:create").Register("test:age", fail))
-			return func() { require.NoError(t, db.Callback().Create().Remove("test:age")) }
 		}
-		restore := breakWrites("token_user_links")
-		require.Error(t, e.store.ApplyUserLinks(true, []*pb.TokenUserLink{tokenUserLink("alice", edgeUser, 1)}))
-		restore()
-		assert.True(t, e.store.linksUnstored)
-		require.NoError(t, e.store.ApplyUserLinks(true, []*pb.TokenUserLink{tokenUserLink("alice", edgeUser, 1)}))
-		assert.False(t, e.store.linksUnstored)
+		require.NoError(t, db.Callback().Create().Before("gorm:create").Register("test:age", fail))
+		require.NoError(t, db.Callback().Update().Before("gorm:update").Register("test:age", fail))
+		lists := agentsList(switchedOffBot(e.bot, models.AgentStatusSuspended))
+		lists.AgentStatusSet, lists.SuspendedAgentApps = true, []uint32{e.bot}
+		// So that there is a flag to write.
+		require.NoError(t, db.Model(&database.App{}).Where("id = ?", e.bot).UpdateColumn("agent", false).Error)
+		for _, w := range []struct {
+			table string
+			apply func() error
+		}{
+			{"token_user_links", func() error {
+				return e.store.ApplyUserLinks(true, []*pb.TokenUserLink{tokenUserLink("alice", edgeUser, 1)})
+			}},
+			{"apps", func() error { return e.store.ApplyAgentLists(lists) }},
+		} {
+			failing.Store(w.table)
+			require.Error(t, w.apply(), w.table)
+			before := stored()
+			at = at.Add(2 * time.Minute)
+			e.store.confirmAt(at)
+			assert.Equal(t, before, stored(), w.table)
+			failing.Store("")
+			require.NoError(t, w.apply(), w.table)
+			require.Eventually(t, func() bool { e.store.confirmAt(at); return stored().Equal(at) }, 10*time.Second, 10*time.Millisecond, "%s: stored again", w.table)
+		}
+
+		// The agent lists are stored in the background. While that fails, an
+		// agent is suspended here and not yet in the rows.
+		require.NoError(t, e.store.ApplyAgentLists(agentsList(switchedOffBot(e.bot, models.AgentStatusActive))))
+		require.Eventually(t, func() bool { return e.store.lists.allStored() }, 10*time.Second, 10*time.Millisecond)
+		failing.Store("hub_lists")
+		require.NoError(t, e.store.ApplyAgentLists(lists))
+		before := stored()
+		at = at.Add(2 * time.Minute)
+		e.store.confirmAt(at)
+		assert.Equal(t, before, stored(), "agent lists")
+		failing.Store("")
+		require.NoError(t, e.store.ApplyAgentLists(lists))
+		require.Eventually(t, func() bool { e.store.confirmAt(at); return stored().Equal(at) }, 10*time.Second, 10*time.Millisecond, "agent lists: stored again")
 	})
+}
+
+// The time is stored often enough for the limit to mean something after a
+// restart.
+func TestTokenBindingStore_ConfirmationSaveInterval(t *testing.T) {
+	for limit, want := range map[time.Duration]time.Duration{0: time.Minute, 24 * time.Hour: time.Minute, 5 * time.Minute: 30 * time.Second, 3 * time.Second: 300 * time.Millisecond} {
+		s := &TokenBindingStore{maxAge: limit}
+		assert.Equal(t, want, s.saveInterval(), "%s", limit)
+	}
 }
