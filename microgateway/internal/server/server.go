@@ -12,6 +12,7 @@ import (
 	aiconfig "github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/pkg/aigateway"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/capture"
 	"github.com/TykTechnologies/midsommar/v2/pkg/otelsetup"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tracing"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
@@ -451,6 +452,14 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	if w, ok := s.gateway.(interface{ WaitForAnalytics(context.Context) error }); ok {
 		if err := w.WaitForAnalytics(ctx); err != nil {
 			log.Warn().Err(err).Msg("Stopped waiting for response analysis to finish")
+		}
+	}
+
+	// The context ledger reads the calls just analysed; its rows go out with
+	// the last analytics pulse.
+	if ledger := capture.Installed(); ledger != nil {
+		if err := ledger.Close(ctx); err != nil {
+			log.Warn().Err(err).Msg("Context ledger: stopped waiting for the last calls")
 		}
 	}
 

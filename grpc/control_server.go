@@ -1731,6 +1731,11 @@ func (s *ControlServer) SendAnalyticsPulse(ctx context.Context, req *pb.Analytic
 		processedRecords++
 	}
 
+	if records.ledgerCalls, err = s.ledgerCallsOf(ctx, req); err != nil {
+		return nil, err
+	}
+	processedRecords += uint64(len(records.ledgerCalls))
+
 	// Store what was built above. A batch this hub (any replica) has stored
 	// before is acknowledged without being stored again: the edge sent it
 	// again because it never got the first acknowledgement.

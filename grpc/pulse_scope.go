@@ -43,6 +43,10 @@ func (s *ControlServer) scopePulseRecords(ctx context.Context, namespace string,
 	for _, tc := range req.ToolCalls {
 		tools.add(tc.ToolId)
 	}
+	for _, c := range req.LedgerCalls {
+		apps.add(c.AppId)
+		llms.add(c.LlmId)
+	}
 	for _, c := range []struct {
 		ids   idSet
 		model any
@@ -77,7 +81,7 @@ func (s *ControlServer) scopePulseRecords(ctx context.Context, namespace string,
 			Msg("Analytics pulse routers outside the edge's namespace or of an unknown kind; router id and slug discarded")
 	}
 
-	total := len(req.AnalyticsEvents) + len(req.ComplianceEvents) + len(req.ToolCalls)
+	total := len(req.AnalyticsEvents) + len(req.ComplianceEvents) + len(req.ToolCalls) + len(req.LedgerCalls)
 	req.AnalyticsEvents = keep(req.AnalyticsEvents, func(e *pb.AnalyticsEvent) bool {
 		return apps.ok(e.AppId) && llms.ok(e.LlmId) && llms.ok(e.FailoverFromLlmId)
 	})
@@ -85,7 +89,8 @@ func (s *ControlServer) scopePulseRecords(ctx context.Context, namespace string,
 		return apps.ok(e.AppId) && llms.ok(e.LlmId)
 	})
 	req.ToolCalls = keep(req.ToolCalls, func(tc *pb.ToolCallProto) bool { return tools.ok(tc.ToolId) })
-	if dropped := total - len(req.AnalyticsEvents) - len(req.ComplianceEvents) - len(req.ToolCalls); dropped > 0 {
+	req.LedgerCalls = keep(req.LedgerCalls, func(c *pb.LedgerCallProto) bool { return apps.ok(c.AppId) && llms.ok(c.LlmId) })
+	if dropped := total - len(req.AnalyticsEvents) - len(req.ComplianceEvents) - len(req.ToolCalls) - len(req.LedgerCalls); dropped > 0 {
 		logger.Log.Warn().Str("edge_id", req.EdgeId).Str("namespace", namespace).Int("dropped", dropped).
 			Msg("Analytics pulse records for Apps, LLMs or tools outside the edge's namespace; discarded")
 	}
