@@ -27404,7 +27404,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Edges (other than disconnected ones) in a namespace that serves an App charged to any project, which did not report the projects_v1 capability. They refuse personal project keys and X-Tyk-Project resolution until upgraded. without_personal_keys lists the edges that did report projects_v1 but not personal_keys_v1: they run without full credential sync (EDGE_CREDENTIAL_SYNC=full) and refuse personal keys with 403 personal_keys_unavailable. Both are empty when no App is charged to a project.",
+                "description": "Edges (other than disconnected ones) in a namespace that serves an App charged to any project, which did not report the projects_v1 capability. They refuse personal project keys and X-Tyk-Project resolution until upgraded. without_personal_keys lists the edges that did report projects_v1 but not personal_keys_v1: they run without full credential sync (EDGE_CREDENTIAL_SYNC=full) and refuse personal keys with 403 personal_keys_unavailable. without_agent_types lists the edges without expected_agent_types_v1: they neither flag nor refuse a request for its agent type. All are empty when no App is charged to a project.",
                 "produces": [
                     "application/json"
                 ],
@@ -42943,6 +42943,10 @@ const docTemplate = `{
                     "description": "as the call gave it",
                     "type": "string"
                 },
+                "agent_type_mismatch": {
+                    "description": "AgentTypeMismatch is \"unexpected\" or \"unknown\" for a call whose project\nexpects other agent types, else \"\". AgentTypeSource says how sure the\nagent type is.",
+                    "type": "string"
+                },
                 "agent_type_source": {
                     "type": "string"
                 },
@@ -46287,6 +46291,12 @@ const docTemplate = `{
                         "$ref": "#/definitions/services.OlderProjectEdge"
                     }
                 },
+                "without_agent_types": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.OlderProjectEdge"
+                    }
+                },
                 "without_personal_keys": {
                     "type": "array",
                     "items": {
@@ -47309,6 +47319,10 @@ const docTemplate = `{
         "api.ProjectAttributes": {
             "type": "object",
             "properties": {
+                "agent_type_mismatch_action": {
+                    "description": "models.ProjectAgentTypeFlag or ProjectAgentTypeRefuse",
+                    "type": "string"
+                },
                 "budget_code": {
                     "type": "string"
                 },
@@ -47333,6 +47347,13 @@ const docTemplate = `{
                 },
                 "enforcement": {
                     "type": "string"
+                },
+                "expected_agent_types": {
+                    "description": "ExpectedAgentTypes replaces the list; an empty one expects nothing.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "external_id": {
                     "description": "Caller-defined stable identifier: lowercase letters, digits, '.', '_', '/' and '-', 1-253 characters. Fixed once set.",

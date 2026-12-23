@@ -46,5 +46,9 @@ func (s *ControlServer) setAppProject(pbApp *pb.AppConfig, app *models.App) {
 		pbApp.ProjectCode = p.BudgetCode
 		pbApp.ProjectArchived = p.Archived
 		pbApp.ManagedByProject = app.ManagedByProject
+		if len(p.AgentTypes.Expected) > 0 {
+			pbApp.ExpectedAgentTypes = p.AgentTypes.Expected
+			pbApp.AgentTypeMismatchAction = p.AgentTypes.Action
+		}
 	}
 }

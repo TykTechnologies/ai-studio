@@ -1858,6 +1858,12 @@ definitions:
       agent_type:
         description: as the call gave it
         type: string
+      agent_type_mismatch:
+        description: |-
+          AgentTypeMismatch is "unexpected" or "unknown" for a call whose project
+          expects other agent types, else "". AgentTypeSource says how sure the
+          agent type is.
+        type: string
       agent_type_source:
         type: string
       agent_type_version:
@@ -4253,6 +4259,10 @@ definitions:
         items:
           $ref: '#/definitions/services.OlderProjectEdge'
         type: array
+      without_agent_types:
+        items:
+          $ref: '#/definitions/services.OlderProjectEdge'
+        type: array
       without_personal_keys:
         items:
           $ref: '#/definitions/services.OlderProjectEdge'
@@ -4978,6 +4988,9 @@ definitions:
     type: object
   api.ProjectAttributes:
     properties:
+      agent_type_mismatch_action:
+        description: models.ProjectAgentTypeFlag or ProjectAgentTypeRefuse
+        type: string
       budget_code:
         type: string
       budget_period:
@@ -4995,6 +5008,11 @@ definitions:
         type: string
       enforcement:
         type: string
+      expected_agent_types:
+        description: ExpectedAgentTypes replaces the list; an empty one expects nothing.
+        items:
+          type: string
+        type: array
       external_id:
         description: 'Caller-defined stable identifier: lowercase letters, digits,
           ''.'', ''_'', ''/'' and ''-'', 1-253 characters. Fixed once set.'
@@ -31844,8 +31862,9 @@ paths:
         They refuse personal project keys and X-Tyk-Project resolution until upgraded.
         without_personal_keys lists the edges that did report projects_v1 but not
         personal_keys_v1: they run without full credential sync (EDGE_CREDENTIAL_SYNC=full)
-        and refuse personal keys with 403 personal_keys_unavailable. Both are empty
-        when no App is charged to a project.'
+        and refuse personal keys with 403 personal_keys_unavailable. without_agent_types
+        lists the edges without expected_agent_types_v1: they neither flag nor refuse
+        a request for its agent type. All are empty when no App is charged to a project.'
       produces:
       - application/json
       responses:
