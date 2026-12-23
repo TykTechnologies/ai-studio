@@ -54,12 +54,11 @@ func loadSPIFFEBindings(lists *hubLists) spiffeBindings {
 }
 
 // ApplySPIFFEBindings holds the SPIFFE bindings of a token binding message,
-// then stores them. A full table without them has none, also from a control
-// plane too old to send them, which knows no SPIFFE. The error is that of the
-// write, which is repeated in the background.
-func (s *TokenBindingStore) ApplySPIFFEBindings(msg *pb.TokenBindingTable) error {
+// and has them stored in the background. A full table without them has none,
+// also from a control plane too old to send them, which knows no SPIFFE.
+func (s *TokenBindingStore) ApplySPIFFEBindings(msg *pb.TokenBindingTable) {
 	if msg.SpiffeBindings == nil && !msg.Full {
-		return nil
+		return
 	}
 	list := tokenbinding.SPIFFEBindings(msg.SpiffeBindings.GetBindings())
 	next := newSPIFFEBindings(list)
@@ -68,9 +67,9 @@ func (s *TokenBindingStore) ApplySPIFFEBindings(msg *pb.TokenBindingTable) error
 	s.spiffe = next
 	s.mu.Unlock()
 	if !next.stored {
-		return nil
+		return
 	}
-	return s.lists.put(map[string]proto.Message{hubListSPIFFEBindings: &pb.SPIFFEBindings{Bindings: list}})
+	s.lists.put(map[string]proto.Message{hubListSPIFFEBindings: &pb.SPIFFEBindings{Bindings: list}})
 }
 
 // SPIFFEBindingsHash is the hash of the SPIFFE bindings held, compared with

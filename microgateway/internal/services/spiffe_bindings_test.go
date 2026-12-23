@@ -19,7 +19,7 @@ import (
 // holdSPIFFE has store hold bindings as the control plane's live ones.
 func holdSPIFFE(t *testing.T, store *TokenBindingStore, bindings ...*pb.SPIFFEBinding) {
 	t.Helper()
-	require.NoError(t, store.ApplySPIFFEBindings(&pb.TokenBindingTable{SpiffeBindings: &pb.SPIFFEBindings{Bindings: bindings}}))
+	store.ApplySPIFFEBindings(&pb.TokenBindingTable{SpiffeBindings: &pb.SPIFFEBindings{Bindings: bindings}})
 }
 
 // TAS-84 znqr.401: a JWT-SVID is accepted only while the control plane lists
@@ -58,19 +58,19 @@ func TestAuthenticateWorkload_NeedsALiveBinding(t *testing.T) {
 	refused(auth(store), authidentity.ErrInvalidToken, "never sent any")
 	assert.Equal(t, tokenauth.ReasonUnboundSPIFFEID, tokenauth.ReasonOf(auth(store)))
 	assert.Equal(t, tokenbinding.SPIFFEBindingsHash(nil), store.SPIFFEBindingsHash(), "so the edge does not ask")
-	require.NoError(t, store.ApplySPIFFEBindings(&pb.TokenBindingTable{Full: true}))
+	store.ApplySPIFFEBindings(&pb.TokenBindingTable{Full: true})
 	var rows int64
 	require.NoError(t, db.Model(&database.HubList{}).Where("kind = ?", hubListSPIFFEBindings).Count(&rows).Error)
 	assert.Zero(t, rows, "an edge without SPIFFE bindings stores nothing")
 
 	holdSPIFFE(t, store, live)
 	require.NoError(t, auth(store))
-	require.NoError(t, store.ApplySPIFFEBindings(&pb.TokenBindingTable{}))
+	store.ApplySPIFFEBindings(&pb.TokenBindingTable{})
 	require.NoError(t, auth(store), "a delta without them changes nothing")
 	holdSPIFFE(t, store, &pb.SPIFFEBinding{SpiffeId: bot, AppId: id + 1})
 	refused(auth(store), authidentity.ErrInvalidToken, "moved to another agent")
 	holdSPIFFE(t, store, live)
-	require.NoError(t, store.ApplySPIFFEBindings(&pb.TokenBindingTable{Full: true}))
+	store.ApplySPIFFEBindings(&pb.TokenBindingTable{Full: true})
 	refused(auth(store), authidentity.ErrInvalidToken, "a full table without them")
 
 	// A suspended or revoked agent that is then deleted: it leaves the
@@ -79,9 +79,9 @@ func TestAuthenticateWorkload_NeedsALiveBinding(t *testing.T) {
 		ForgetAgents()
 		snapshot(status)
 		holdSPIFFE(t, store)
-		require.NoError(t, installAgentLists(&pb.TokenBindingTable{SuspendedAgentApps: []uint32{id}, AgentStatusSet: true}))
+		installAgentLists(&pb.TokenBindingTable{SuspendedAgentApps: []uint32{id}, AgentStatusSet: true})
 		refused(auth(store), authidentity.ErrAgentSuspended, status)
-		require.NoError(t, installAgentLists(&pb.TokenBindingTable{AgentStatusSet: true}))
+		installAgentLists(&pb.TokenBindingTable{AgentStatusSet: true})
 		refused(auth(store), authidentity.ErrInvalidToken, status+", then deleted")
 	}
 
@@ -95,8 +95,10 @@ func TestAuthenticateWorkload_NeedsALiveBinding(t *testing.T) {
 		t.Cleanup(func() { s.Close() })
 		return s
 	}
+	waitStored(t, store.lists)
 	refused(auth(restart()), authidentity.ErrInvalidToken, "the empty list is stored too")
 	holdSPIFFE(t, store, live)
+	waitStored(t, store.lists)
 	again := restart()
 	require.NoError(t, auth(again))
 	assert.Equal(t, store.SPIFFEBindingsHash(), again.SPIFFEBindingsHash())
@@ -108,5 +110,6 @@ func TestAuthenticateWorkload_NeedsALiveBinding(t *testing.T) {
 	assert.Empty(t, unread.SPIFFEBindingsHash(), "the edge asks at the next heartbeat")
 	holdSPIFFE(t, unread, live)
 	require.NoError(t, auth(unread))
+	waitStored(t, unread.lists)
 	require.NoError(t, auth(restart()), "stored again")
 }

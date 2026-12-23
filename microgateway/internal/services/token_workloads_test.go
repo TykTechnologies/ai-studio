@@ -21,11 +21,7 @@ import (
 // is invalid_token, a suspended agent agent_suspended.
 func TestTokenAuthenticator_Workloads(t *testing.T) {
 	resetInstalledTokenAuth(t)
-<<<<<<< /tmp/tmp.jicFgm3eoN/o
 	t.Cleanup(func() { installAgentApps(nil, time.Time{}, time.Time{}) })
-=======
-	t.Cleanup(func() { installAgentApps(nil, time.Time{}) })
->>>>>>> /tmp/tmp.jicFgm3eoN/m
 	db := setupEdgeSyncTestDB(t)
 	require.NoError(t, database.EnsureConfigGenerationCallbacks(db))
 	tokenauth.Register(func() tokenauth.Validator { return &stubValidator{} })
@@ -42,12 +38,8 @@ func TestTokenAuthenticator_Workloads(t *testing.T) {
 		{AppId: botApp, Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingSPIFFE, Value: bot}}},
 		{AppId: botApp + 1, Status: models.AgentStatusSuspended, Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingSPIFFE, Value: idle}}},
 		{AppId: botApp + 2, Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingSPIFFE, Value: absent}}},
-<<<<<<< /tmp/tmp.jicFgm3eoN/o
 	}, time.Time{}, time.Time{})
 	holdSPIFFE(t, store, &pb.SPIFFEBinding{SpiffeId: bot, AppId: botApp}, &pb.SPIFFEBinding{SpiffeId: absent, AppId: botApp + 2})
-=======
-	}, time.Time{})
->>>>>>> /tmp/tmp.jicFgm3eoN/m
 	auth := func(credential string) (*TokenAuthentication, error) {
 		return a.Authenticate(context.Background(), "Bearer "+credential, EndpointTokenAuthSetting{})
 	}
@@ -104,25 +96,16 @@ func attestedWorkload(spiffeID string) *authidentity.IdentityContext {
 // must not run as the agent at a lower assurance.
 func TestAuthenticateWorkload_NeedsTheAttestedIdentity(t *testing.T) {
 	db := setupEdgeSyncTestDB(t)
-<<<<<<< /tmp/tmp.jicFgm3eoN/o
 	t.Cleanup(func() { installAgentApps(nil, time.Time{}, time.Time{}) })
-=======
-	t.Cleanup(func() { installAgentApps(nil, time.Time{}) })
-	a := NewTokenAuthenticator(db, tokenFakeDecrypt, nil)
->>>>>>> /tmp/tmp.jicFgm3eoN/m
 	held := &database.App{Name: "bot", IsActive: true}
 	require.NoError(t, db.Create(held).Error)
 	const bot = "spiffe://example.org/bot"
 	installAgentApps([]*pb.AgentAppConfig{{AppId: uint32(held.ID), Status: models.AgentStatusActive,
-<<<<<<< /tmp/tmp.jicFgm3eoN/o
 		Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingSPIFFE, Value: bot}}}}, time.Time{}, time.Time{})
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
 	holdSPIFFE(t, store, &pb.SPIFFEBinding{SpiffeId: bot, AppId: uint32(held.ID)})
 	a := NewTokenAuthenticator(db, tokenFakeDecrypt, store)
-=======
-		Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingSPIFFE, Value: bot}}}}, time.Time{})
->>>>>>> /tmp/tmp.jicFgm3eoN/m
 
 	got, err := a.authenticateWorkload(&tokenauth.Result{SPIFFEID: bot, Identity: attestedWorkload(bot)})
 	require.NoError(t, err)

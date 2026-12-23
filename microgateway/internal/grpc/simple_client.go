@@ -547,7 +547,7 @@ type AgentListsSink interface {
 type SPIFFEBindingsSink interface {
 	// ApplySPIFFEBindings holds the bindings of a table message: those it
 	// has, or none for a full table without them.
-	ApplySPIFFEBindings(*pb.TokenBindingTable) error
+	ApplySPIFFEBindings(*pb.TokenBindingTable)
 	// SPIFFEBindingsHash is the hash of the bindings held.
 	SPIFFEBindingsHash() string
 }
@@ -599,9 +599,7 @@ func (c *SimpleEdgeClient) handleTokenBindings(msg *pb.TokenBindingTable) error 
 	// So do the SPIFFE bindings, after the agents: a workload is never let in
 	// before its agent's entry is there.
 	if ss, ok := sink.(SPIFFEBindingsSink); ok {
-		if err := ss.ApplySPIFFEBindings(msg); err != nil {
-			log.Error().Err(err).Msg("SPIFFE bindings from the control plane")
-		}
+		ss.ApplySPIFFEBindings(msg)
 	}
 	// The token user links come whole when they changed, and in every full
 	// table; a delta without them leaves those held.
