@@ -136,15 +136,39 @@ func waitReceivers(t *testing.T, server *ControlServer) {
 	within(t, done, "the receive loops and event bridges")
 }
 
-// holdEdgeRow makes the first statement of kind op ("query" or "update") on
-// edge_instances for which match holds wait until the channel is closed.
-// Reaching it closes held.
-func holdEdgeRow(t *testing.T, db *gorm.DB, op string, match func(*gorm.DB) bool, until <-chan struct{}) (held chan struct{}) {
+// edgeRowHold can hold up a statement on edge_instances.
+type edgeRowHold struct {
+	callback atomic.Pointer[func(*gorm.DB)]
+}
+
+// newEdgeRowHold is for statements of kind op ("query" or "update"). It must
+// come before the server: gorm's callbacks cannot be changed while the
+// server's goroutines use the database.
+func newEdgeRowHold(t *testing.T, db *gorm.DB, op string) *edgeRowHold {
 	t.Helper()
+	h := &edgeRowHold{}
+	callback := func(tx *gorm.DB) {
+		if f := h.callback.Load(); f != nil && tx.Statement.Table == "edge_instances" {
+			(*f)(tx)
+		}
+	}
+	var err error
+	if op == "query" {
+		err = db.Callback().Query().Before("*").Register("test:hold", callback)
+	} else {
+		err = db.Callback().Update().Before("*").Register("test:hold", callback)
+	}
+	require.NoError(t, err)
+	return h
+}
+
+// start makes the first statement from now on for which match holds wait until
+// the channel is closed. Reaching it closes held.
+func (h *edgeRowHold) start(match func(*gorm.DB) bool, until <-chan struct{}) (held chan struct{}) {
 	held = make(chan struct{})
 	var once sync.Once
-	hold := func(tx *gorm.DB) {
-		if tx.Statement.Table != "edge_instances" || !match(tx) {
+	callback := func(tx *gorm.DB) {
+		if !match(tx) {
 			return
 		}
 		once.Do(func() {
@@ -152,13 +176,7 @@ func holdEdgeRow(t *testing.T, db *gorm.DB, op string, match func(*gorm.DB) bool
 			<-until
 		})
 	}
-	var err error
-	if op == "query" {
-		err = db.Callback().Query().Before("*").Register("test:hold", hold)
-	} else {
-		err = db.Callback().Update().Before("*").Register("test:hold", hold)
-	}
-	require.NoError(t, err)
+	h.callback.Store(&callback)
 	return held
 }
 
@@ -183,10 +201,11 @@ func TestStopDuringARegistrationLeavesNothingBehind(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := setupTestDB(t)
+			hold := newEdgeRowHold(t, db, tc.op)
 			server := replicaServer(t, db, "node-a")
 			registerEdge(t, server, edgeID, "default")
 			release := make(chan struct{})
-			held := holdEdgeRow(t, db, tc.op, tc.match, release)
+			held := hold.start(tc.match, release)
 
 			stream := newFakeEdgeStream()
 			t.Cleanup(stream.cancel)
@@ -240,13 +259,14 @@ func TestStopDuringARegistrationLeavesNothingBehind(t *testing.T) {
 // claim that came late.
 func TestStopWaitsForALateClaim(t *testing.T) {
 	db := setupTestDB(t)
+	hold := newEdgeRowHold(t, db, "update")
 	server := replicaServer(t, db, "node-a")
 	rec := &recordingPushes{}
 	server.SetPushDelivery(rec)
 	const edgeID = "edge-stop-grpc"
 	registerEdge(t, server, edgeID, "default")
 	release := make(chan struct{})
-	held := holdEdgeRow(t, db, "update", func(tx *gorm.DB) bool {
+	held := hold.start(func(tx *gorm.DB) bool {
 		values, ok := tx.Statement.Dest.(map[string]interface{})
 		return ok && values["owner_node_id"] == "node-a"
 	}, release)
@@ -287,6 +307,11 @@ func TestStopIsBounded(t *testing.T) {
 	for _, stuck := range []string{"receive loop", "unary call"} {
 		t.Run(stuck, func(t *testing.T) {
 			db := setupTestDB(t)
+			op := "query"
+			if stuck == "receive loop" {
+				op = "update"
+			}
+			hold := newEdgeRowHold(t, db, op)
 			server := replicaServer(t, db, "node-a")
 			const edgeID = "edge-stop-stuck"
 			registerEdge(t, server, edgeID, "default")
@@ -295,7 +320,7 @@ func TestStopIsBounded(t *testing.T) {
 			called := make(chan struct{})
 			var held chan struct{}
 			if stuck == "receive loop" {
-				held = holdEdgeRow(t, db, "update", func(tx *gorm.DB) bool {
+				held = hold.start(func(tx *gorm.DB) bool {
 					values, ok := tx.Statement.Dest.(map[string]interface{})
 					return ok && values["owner_node_id"] == "node-a"
 				}, release)
@@ -309,7 +334,7 @@ func TestStopIsBounded(t *testing.T) {
 					}
 				}()
 			} else {
-				held = holdEdgeRow(t, db, "query", func(*gorm.DB) bool { return true }, release)
+				held = hold.start(func(*gorm.DB) bool { return true }, release)
 				go func() {
 					defer close(called)
 					_, _ = client.RegisterEdge(as(testAuthToken), &pb.EdgeRegistrationRequest{EdgeId: edgeID, EdgeNamespace: "default"})
@@ -348,10 +373,11 @@ func TestStopIsBounded(t *testing.T) {
 // the test says so.
 func TestStopWithAnOpenStreamDoesNotRaceWithItsRegistration(t *testing.T) {
 	db := setupTestDB(t)
+	hold := newEdgeRowHold(t, db, "query")
 	server := replicaServer(t, db, "node-a")
 	const edgeID = "edge-stop-race"
 	registerEdge(t, server, edgeID, "default")
-	held := holdEdgeRow(t, db, "query", func(*gorm.DB) bool { return true }, server.stopping)
+	held := hold.start(func(*gorm.DB) bool { return true }, server.stopping)
 	stream := newFakeEdgeStream()
 	t.Cleanup(stream.cancel)
 	done := make(chan struct{})
@@ -419,15 +445,15 @@ func (s recvSignal) Recv() (*pb.EdgeMessage, error) {
 // An edge stream that is idle when it ends is released once.
 func TestStopReleasesAnIdleStreamOnce(t *testing.T) {
 	db := setupTestDB(t)
-	server := replicaServer(t, db, "node-a")
-	const edgeID = "edge-idle"
-	registerEdge(t, server, edgeID, "default")
 	var releases atomic.Int32
 	require.NoError(t, db.Callback().Update().Before("*").Register("test:count", func(tx *gorm.DB) {
 		if values, ok := tx.Statement.Dest.(map[string]interface{}); ok && tx.Statement.Table == "edge_instances" && values["status"] == models.EdgeStatusDisconnected {
 			releases.Add(1)
 		}
 	}))
+	server := replicaServer(t, db, "node-a")
+	const edgeID = "edge-idle"
+	registerEdge(t, server, edgeID, "default")
 	stream := recvSignal{newFakeEdgeStream(), make(chan struct{}, 10)}
 	t.Cleanup(stream.cancel)
 	done := make(chan struct{})
