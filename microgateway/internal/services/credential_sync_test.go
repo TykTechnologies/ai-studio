@@ -1011,6 +1011,7 @@ func TestCredentialSync_SuspendedAgentKeyRefusedAsTheAgent(t *testing.T) {
 			var ie *authidentity.Error
 			require.ErrorAs(t, err, &ie)
 			assert.Equal(t, authidentity.ErrAgentSuspended, ie.Code)
+			assert.EqualValues(t, 1, ie.AppID, "named for the agent trace")
 		}
 		res, err := e.h.ValidateAPIToken(keyC)
 		require.NoError(t, err)

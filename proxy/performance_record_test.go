@@ -89,7 +89,7 @@ func slowGuardrail(delay time.Duration, response bool) *models.Filter {
 	}
 	slowGuardrailsMu.Unlock()
 	f := &models.Filter{Name: name, Kind: models.FilterKindGuardrail, ResponseFilter: response, Config: models.JSONMap{
-		"provider": name, "detectors": []any{map[string]any{"name": "x"}}, "on_detect": "block",
+		"provider": name, "detectors": []any{map[string]any{"name": "x"}}, "on_detect": "block", "timeout_ms": noTimeoutMs,
 	}}
 	if response {
 		f.Config["stream"] = map[string]any{"evaluate_every_chars": 1}
@@ -328,7 +328,7 @@ func TestPerformanceRecord_HoldNotGeneration(t *testing.T) {
 		primary.Vendor = models.ANTHROPIC
 		primary.Failover = models.LLMFailover{}
 		primary.Filters = []*models.Filter{{Name: "hold-once", Kind: models.FilterKindGuardrail, ResponseFilter: true, Config: models.JSONMap{
-			"provider": "test_hold_once", "detectors": []any{map[string]any{"name": "x"}}, "on_detect": "block",
+			"provider": "test_hold_once", "detectors": []any{map[string]any{"name": "x"}}, "on_detect": "block", "timeout_ms": noTimeoutMs,
 			"stream": map[string]any{"evaluate_every_chars": 1},
 		}}}
 	})

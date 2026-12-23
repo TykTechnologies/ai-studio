@@ -9,19 +9,20 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
 const (
 	// MaxCustomAgentTypes bounds the custom agent types.
-	MaxCustomAgentTypes = 100
+	MaxCustomAgentTypes = agentident.MaxCustomAgents
 	// MaxDiscoveredAgentTypes bounds the discovered agent types: their names
 	// come from request headers, so anyone with a key can make them up.
 	// Built-in and custom types do not count and never make room.
 	MaxDiscoveredAgentTypes = 200
 	// DiscoveredAgentTypeRetention is how long a discovered agent type that
-	// is not seen keeps its place when a new one needs it.
+	// is not seen stays listed.
 	DiscoveredAgentTypeRetention = 30 * 24 * time.Hour
 )
 
@@ -130,20 +131,16 @@ func countAgentTypes(tx *gorm.DB, sightings []AgentTypeSighting) (missing []Agen
 			discovered++
 		}
 	}
-	seen := map[string]AgentTypeSighting{}
+	// A name in a header is no proof of a built-in or custom type.
+	counts := func(s AgentTypeSighting, st AgentTypeStatus) bool { return s.Known || st == AgentTypeStatusDiscovered }
+	seen := map[string][]AgentTypeSighting{} // known, and by its name
 	for _, s := range sightings {
-		switch st, listed := status[s.ID]; {
-		case !listed && !s.Known:
-			missing = append(missing, s)
-		case !listed, !s.Known && st != AgentTypeStatusDiscovered:
-			// Gone; or a name in a header, which is no proof of a built-in or
-			// custom type.
-		default:
-			if have, ok := seen[s.ID]; ok { // known, and by its name
-				have.Add(s)
-				s = have
+		if st, listed := status[s.ID]; !listed {
+			if !s.Known { // else it is gone
+				missing = append(missing, s)
 			}
-			seen[s.ID] = s
+		} else if counts(s, st) {
+			seen[s.ID] = append(seen[s.ID], s)
 		}
 	}
 	if len(seen) == 0 {
@@ -158,13 +155,32 @@ func countAgentTypes(tx *gorm.DB, sightings []AgentTypeSighting) (missing []Agen
 		lock = tx.Clauses(clause.Locking{Strength: "NO KEY UPDATE"})
 	}
 	var rows []CatalogAgentType
-	if err := lock.Select("id", "kind", "name", "status").Where("id IN ?", ids).Order("id").Find(&rows).Error; err != nil || len(rows) == 0 {
+	if err := lock.Select("id", "kind", "name", "status").Where("id IN ?", ids).Order("id").Find(&rows).Error; err != nil {
 		return missing, discovered, err
 	}
-	for i := range rows {
-		rows[i].setSighting(seen[rows[i].ID])
+	// The status as it is now: an admin may just have made a type custom.
+	write := rows[:0]
+	for _, t := range rows {
+		var sum *AgentTypeSighting
+		for _, s := range seen[t.ID] {
+			if !counts(s, t.Status) {
+				continue
+			}
+			if sum == nil {
+				sum = &s
+			} else {
+				sum.Add(s)
+			}
+		}
+		if sum != nil {
+			t.setSighting(*sum)
+			write = append(write, t)
+		}
 	}
-	return missing, discovered, tx.Clauses(addSighting).Create(&rows).Error
+	if len(write) == 0 {
+		return missing, discovered, nil
+	}
+	return missing, discovered, tx.Clauses(addSighting).Create(&write).Error
 }
 
 func (t *CatalogAgentType) setSighting(s AgentTypeSighting) {
@@ -212,8 +228,19 @@ func discoverAgentTypes(tx *gorm.DB, missing []AgentTypeSighting, now time.Time)
 	return notListed, tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&rows).Error
 }
 
-// dropStaleAgentTypes deletes up to n discovered types last seen before
-// cutoff, the longest unseen first. One a policy pack is assigned to stays.
+// PurgeDiscoveredAgentTypes deletes the discovered types that were not seen for
+// DiscoveredAgentTypeRetention, and returns how many. One a policy pack is
+// assigned to stays.
+func PurgeDiscoveredAgentTypes(db *gorm.DB, now time.Time) (n int, err error) {
+	err = db.Transaction(func(tx *gorm.DB) (err error) {
+		n, err = dropStaleAgentTypes(tx, -1, now.Add(-DiscoveredAgentTypeRetention))
+		return err
+	})
+	return n, err
+}
+
+// dropStaleAgentTypes deletes up to n discovered types (-1: all) last seen
+// before cutoff, the longest unseen first. One a policy pack is assigned to stays.
 func dropStaleAgentTypes(tx *gorm.DB, n int, cutoff time.Time) (int, error) {
 	stale := func() *gorm.DB {
 		return tx.Where("status = ? AND last_seen_at < ?", AgentTypeStatusDiscovered, cutoff).

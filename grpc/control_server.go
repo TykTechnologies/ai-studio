@@ -172,9 +172,9 @@ type ControlServer struct {
 	// the edges reconnect (to another replica) and pushes in flight on
 	// them are requeued at once.
 	stopping     chan struct{}
-	// receivers counts the receive loops of the edge streams, which can
-	// outlive their handlers. Stop waits for them.
-	receivers sync.WaitGroup
+	// receivers counts the receive loops and event bridges of the edge
+	// streams, which can outlive their handlers. Stop waits for them.
+	receivers    sync.WaitGroup
 	stoppingOnce sync.Once
 
 	// pushes delivers configuration pushes to the edges whose streams this
@@ -557,7 +557,7 @@ func (s *ControlServer) Stop() {
 			server.GracefulStop()
 			// The handlers have returned, which ends their streams, but a
 			// receive loop may still be handling a message and have to clean
-			// up after it.
+			// up after it, and a bridge may still be publishing an event.
 			s.receivers.Wait()
 		}()
 		select {
@@ -801,10 +801,12 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 		return ""
 	}
 
-	// ended is set when this handler is about to clean up. The receive
-	// goroutine can still be handling a message then: when it ends after
-	// that, it cleans up (again) itself, so that nothing it did late, such as
-	// claiming the stream, stays.
+	// Who cleans up: this handler sets ended, then reads registered and
+	// releases that connection. The receive goroutine sets registered, and
+	// reads ended after every message. A message it was still handling when
+	// ended was set may have registered the edge, or claimed the stream, too
+	// late for the handler: then the goroutine releases it (again) itself.
+	// Whichever of the two writes last sees what the other wrote.
 	var ended atomic.Bool
 
 	// Handle incoming messages from edge. A panic handling one ends this
@@ -819,9 +821,10 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 	go func() {
 		defer s.receivers.Done()
 		defer close(recvDone)
+		handling := false // a message, possibly since before ended was set
 		defer func() {
 			defer safe.Recover("edge stream end")
-			if c := registered.Load(); c != nil && ended.Load() {
+			if c := registered.Load(); c != nil && handling && ended.Load() {
 				s.endEdgeStream(c)
 			}
 		}()
@@ -829,11 +832,16 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 		var edgeID string
 		var edgeConnection *EdgeInstanceConnection
 		for {
+			if handling && ended.Load() {
+				return
+			}
+			handling = false
 			msg, err := stream.Recv()
 			if err != nil {
 				logger.Log.Debug().Err(err).Str("edge_id", edgeID).Msg("Edge stream receive error")
 				break
 			}
+			handling = true
 
 			switch m := msg.Message.(type) {
 			case *pb.EdgeMessage_Registration:
@@ -901,6 +909,12 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 						IsControl: true,
 					}, s.eventBus, streamAdapter)
 					bridge.Start(bridgeCtx)
+					s.receivers.Add(1)
+					go func() {
+						defer s.receivers.Done()
+						<-bridgeCtx.Done() // endEdgeStream
+						bridge.Wait(stopGracePeriod)
+					}()
 
 					// Every stream gets a session of its own: writes that end
 					// it are conditional on it (see models.ReleaseEdgeStream).
@@ -931,7 +945,7 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 						logger.Log.Warn().Str("edge_id", edgeID).Msg("Edge opened a stream without being registered; it cannot receive pushes until it registers")
 					}
 					if ended.Load() {
-						return // the claim is released above
+						return // the deferred endEdgeStream releases the claim
 					}
 
 					logger.Log.Debug().Str("edge_id", edgeID).Str("stream_session", streamSession).Msg("Event bridge started for edge connection")
@@ -1180,8 +1194,9 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 	return streamErr
 }
 
-// endEdgeStream releases everything a registered stream holds. It can run
-// twice for one connection, also at the same time.
+// endEdgeStream releases everything a registered stream holds. It runs twice
+// for one connection, possibly at the same time, when the stream was ended while
+// the receive loop handled a message (see ended in SubscribeToChanges).
 func (s *ControlServer) endEdgeStream(conn *EdgeInstanceConnection) {
 	edgeID := conn.EdgeID
 	// Stop event bridge for this connection
@@ -1207,7 +1222,7 @@ func (s *ControlServer) endEdgeStream(conn *EdgeInstanceConnection) {
 	if changed, err := models.ReleaseEdgeStream(s.db, edgeID, conn.SessionID); err != nil {
 		logger.Log.Warn().Err(err).Str("edge_id", edgeID).Msg("Failed to record the end of the edge's stream")
 	} else if !changed {
-		logger.Log.Debug().Str("edge_id", edgeID).Msg("Edge already on a newer stream; its state is left as is")
+		logger.Log.Debug().Str("edge_id", edgeID).Msg("Edge already on a newer stream, or released before; its state is left as is")
 	}
 
 	// Pushes sent on this stream and not yet answered are retried on
@@ -1325,9 +1340,11 @@ func (s *ControlServer) ValidateToken(ctx context.Context, req *pb.TokenValidati
 				logger.Log.Error().Err(aerr).Str("token_prefix", tokenPrefix).Msg("AI Studio control server: agent key lookup database error during token validation")
 				return nil, status.Error(codes.Internal, "token validation failed")
 			}
-			if suspended {
+			if suspended != 0 {
 				logger.Log.Debug().Str("token_prefix", tokenPrefix).Msg("AI Studio control server: key of a suspended or revoked agent App")
-				return &pb.TokenValidationResponse{Valid: false, ErrorMessage: AgentSuspendedMessage}, nil
+				// The App only tells the edge whose refusal it is (its log
+				// and agent trace): Valid is false.
+				return &pb.TokenValidationResponse{Valid: false, ErrorMessage: AgentSuspendedMessage, AppId: uint32(suspended)}, nil
 			}
 			logger.Log.Info().
 				Str("token_prefix", tokenPrefix).
@@ -1385,7 +1402,7 @@ func (s *ControlServer) ValidateToken(ctx context.Context, req *pb.TokenValidati
 		// A suspended or revoked agent App whose key is still on (switched
 		// on by hand): refused as the agent, before "app is inactive".
 		logger.Log.Debug().Str("token_prefix", tokenPrefix).Uint("app_id", app.ID).Msg("AI Studio control server: key of a suspended or revoked agent App")
-		return &pb.TokenValidationResponse{Valid: false, ErrorMessage: AgentSuspendedMessage}, nil
+		return &pb.TokenValidationResponse{Valid: false, ErrorMessage: AgentSuspendedMessage, AppId: uint32(app.ID)}, nil
 	}
 	if !app.IsActive {
 		// Said in so many words: the edge answers 403 "app is inactive" for

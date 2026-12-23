@@ -88,6 +88,15 @@ func TestTokenAuthenticator_ActorOfAnUnboundClient(t *testing.T) {
 	for _, actor := range []string{"idle-bot", "idle-client"} {
 		_, err = auth("act:alice:chat-ui:" + actor)
 		assert.Equal(t, authidentity.ErrAgentSuspended, identityCode(t, err), actor)
+		// The log and the agent trace say whose request, through which client,
+		// was refused as which App (znqr.320).
+		var refused *BoundRefusal
+		require.ErrorAs(t, err, &refused, actor)
+		assert.Equal(t, "chat-ui", refused.ClientID, actor)
+		assert.EqualValues(t, suspended, refused.AppID, actor)
+		require.NotNil(t, refused.Identity, actor)
+		assert.Equal(t, "alice", refused.Identity.Subject.ID, actor)
+		assert.Equal(t, actor, refused.Identity.Actor.ID)
 	}
 	_, err = auth("act:alice:chat-ui:new-bot")
 	assert.ErrorIs(t, err, coresvc.ErrCredentialCheckUnavailable, "the agent's App has not arrived: retry, never alice's own access")

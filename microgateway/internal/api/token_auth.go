@@ -46,11 +46,12 @@ func newTokenAuthHook(a tokenAuthenticator) func(*http.Request, proxy.AuthTarget
 			if errors.As(err, &refusal) {
 				res.IssuerSlug = refusal.IssuerSlug
 			}
-			// A refusal of a bound client's token names the client and
-			// its App, for the log.
+			// An identity refusal names the token's client, its App and
+			// who it verified as, for the log and the agent trace.
 			var bound *services.BoundRefusal
 			if errors.As(err, &bound) {
 				res.ClientID, res.AppID, res.IssuerSlug = bound.ClientID, bound.AppID, bound.IssuerSlug
+				res.Identity = bound.Identity
 			}
 			return res
 		}

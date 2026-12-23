@@ -2,12 +2,14 @@ package grpc
 
 import (
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -113,15 +115,60 @@ func TestStreamEndDuringRegistrationLeavesTheEdgeDisconnected(t *testing.T) {
 	}
 }
 
-// holdEdgeRow makes the first statement of kind op ("query" or "update") on
-// edge_instances for which match holds wait until the channel is closed.
-// Reaching it closes held.
-func holdEdgeRow(t *testing.T, db *gorm.DB, op string, match func(*gorm.DB) bool, until <-chan struct{}) (held chan struct{}) {
+// within fails the test when done is not closed in time.
+func within(t *testing.T, done <-chan struct{}, what string) {
 	t.Helper()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		require.FailNow(t, "timeout waiting for "+what)
+	}
+}
+
+// waitReceivers waits until nothing of the edge streams runs any more.
+func waitReceivers(t *testing.T, server *ControlServer) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		server.receivers.Wait()
+	}()
+	within(t, done, "the receive loops and event bridges")
+}
+
+// edgeRowHold can hold up a statement on edge_instances.
+type edgeRowHold struct {
+	callback atomic.Pointer[func(*gorm.DB)]
+}
+
+// newEdgeRowHold is for statements of kind op ("query" or "update"). It must
+// come before the server: gorm's callbacks cannot be changed while the
+// server's goroutines use the database.
+func newEdgeRowHold(t *testing.T, db *gorm.DB, op string) *edgeRowHold {
+	t.Helper()
+	h := &edgeRowHold{}
+	callback := func(tx *gorm.DB) {
+		if f := h.callback.Load(); f != nil && tx.Statement.Table == "edge_instances" {
+			(*f)(tx)
+		}
+	}
+	var err error
+	if op == "query" {
+		err = db.Callback().Query().Before("*").Register("test:hold", callback)
+	} else {
+		err = db.Callback().Update().Before("*").Register("test:hold", callback)
+	}
+	require.NoError(t, err)
+	return h
+}
+
+// start makes the first statement from now on for which match holds wait until
+// the channel is closed. Reaching it closes held.
+func (h *edgeRowHold) start(match func(*gorm.DB) bool, until <-chan struct{}) (held chan struct{}) {
 	held = make(chan struct{})
 	var once sync.Once
-	hold := func(tx *gorm.DB) {
-		if tx.Statement.Table != "edge_instances" || !match(tx) {
+	callback := func(tx *gorm.DB) {
+		if !match(tx) {
 			return
 		}
 		once.Do(func() {
@@ -129,13 +176,7 @@ func holdEdgeRow(t *testing.T, db *gorm.DB, op string, match func(*gorm.DB) bool
 			<-until
 		})
 	}
-	var err error
-	if op == "query" {
-		err = db.Callback().Query().Before("*").Register("test:hold", hold)
-	} else {
-		err = db.Callback().Update().Before("*").Register("test:hold", hold)
-	}
-	require.NoError(t, err)
+	h.callback.Store(&callback)
 	return held
 }
 
@@ -160,10 +201,11 @@ func TestStopDuringARegistrationLeavesNothingBehind(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db := setupTestDB(t)
+			hold := newEdgeRowHold(t, db, tc.op)
 			server := replicaServer(t, db, "node-a")
 			registerEdge(t, server, edgeID, "default")
 			release := make(chan struct{})
-			held := holdEdgeRow(t, db, tc.op, tc.match, release)
+			held := hold.start(tc.match, release)
 
 			stream := newFakeEdgeStream()
 			t.Cleanup(stream.cancel)
@@ -173,9 +215,9 @@ func TestStopDuringARegistrationLeavesNothingBehind(t *testing.T) {
 				_ = server.SubscribeToChanges(stream)
 			}()
 			stream.in <- registration(edgeID)
-			<-held
+			within(t, held, "the held statement")
 			server.Stop()
-			<-done // the handler has cleaned up
+			within(t, done, "the handler's cleanup")
 			if tc.elsewhere {
 				_, err := models.ClaimEdgeStream(db, edgeID, "node-b", "newer")
 				require.NoError(t, err)
@@ -217,20 +259,21 @@ func TestStopDuringARegistrationLeavesNothingBehind(t *testing.T) {
 // claim that came late.
 func TestStopWaitsForALateClaim(t *testing.T) {
 	db := setupTestDB(t)
+	hold := newEdgeRowHold(t, db, "update")
 	server := replicaServer(t, db, "node-a")
 	rec := &recordingPushes{}
 	server.SetPushDelivery(rec)
 	const edgeID = "edge-stop-grpc"
 	registerEdge(t, server, edgeID, "default")
 	release := make(chan struct{})
-	held := holdEdgeRow(t, db, "update", func(tx *gorm.DB) bool {
+	held := hold.start(func(tx *gorm.DB) bool {
 		values, ok := tx.Statement.Dest.(map[string]interface{})
 		return ok && values["owner_node_id"] == "node-a"
 	}, release)
 	stream, err := isolationHub(t, server).SubscribeToChanges(as(testAuthToken))
 	require.NoError(t, err)
 	require.NoError(t, stream.Send(registration(edgeID)))
-	<-held
+	within(t, held, "the held statement")
 
 	stopped := make(chan struct{})
 	go func() {
@@ -264,6 +307,11 @@ func TestStopIsBounded(t *testing.T) {
 	for _, stuck := range []string{"receive loop", "unary call"} {
 		t.Run(stuck, func(t *testing.T) {
 			db := setupTestDB(t)
+			op := "query"
+			if stuck == "receive loop" {
+				op = "update"
+			}
+			hold := newEdgeRowHold(t, db, op)
 			server := replicaServer(t, db, "node-a")
 			const edgeID = "edge-stop-stuck"
 			registerEdge(t, server, edgeID, "default")
@@ -272,22 +320,27 @@ func TestStopIsBounded(t *testing.T) {
 			called := make(chan struct{})
 			var held chan struct{}
 			if stuck == "receive loop" {
-				held = holdEdgeRow(t, db, "update", func(tx *gorm.DB) bool {
+				held = hold.start(func(tx *gorm.DB) bool {
 					values, ok := tx.Statement.Dest.(map[string]interface{})
 					return ok && values["owner_node_id"] == "node-a"
 				}, release)
 				stream, err := client.SubscribeToChanges(as(testAuthToken))
 				require.NoError(t, err)
 				require.NoError(t, stream.Send(registration(edgeID)))
-				close(called)
+				go func() {
+					defer close(called)
+					for err == nil {
+						_, err = stream.Recv()
+					}
+				}()
 			} else {
-				held = holdEdgeRow(t, db, "query", func(*gorm.DB) bool { return true }, release)
+				held = hold.start(func(*gorm.DB) bool { return true }, release)
 				go func() {
 					defer close(called)
 					_, _ = client.RegisterEdge(as(testAuthToken), &pb.EdgeRegistrationRequest{EdgeId: edgeID, EdgeNamespace: "default"})
 				}()
 			}
-			<-held
+			within(t, held, "the held statement")
 
 			stopped := make(chan struct{})
 			go func() {
@@ -299,7 +352,8 @@ func TestStopIsBounded(t *testing.T) {
 			case <-time.After(30 * time.Second):
 				t.Error("Stop did not return")
 			}
-			// Stop closed the connection, so the client is not left waiting.
+			// Stop ended the stream, or closed the connection: the client is not left
+			// waiting.
 			select {
 			case <-called:
 			case <-time.After(30 * time.Second):
@@ -307,9 +361,8 @@ func TestStopIsBounded(t *testing.T) {
 			}
 			// What was held ends before the database goes.
 			close(release)
-			<-called
-			server.grpcServer.GracefulStop()
-			server.receivers.Wait()
+			within(t, called, "the client's call")
+			waitReceivers(t, server)
 		})
 	}
 }
@@ -320,22 +373,24 @@ func TestStopIsBounded(t *testing.T) {
 // the test says so.
 func TestStopWithAnOpenStreamDoesNotRaceWithItsRegistration(t *testing.T) {
 	db := setupTestDB(t)
+	hold := newEdgeRowHold(t, db, "query")
 	server := replicaServer(t, db, "node-a")
 	const edgeID = "edge-stop-race"
 	registerEdge(t, server, edgeID, "default")
-	held := holdEdgeRow(t, db, "query", func(*gorm.DB) bool { return true }, server.stopping)
+	held := hold.start(func(*gorm.DB) bool { return true }, server.stopping)
 	stream := newFakeEdgeStream()
+	t.Cleanup(stream.cancel)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		_ = server.SubscribeToChanges(stream)
 	}()
 	stream.in <- registration(edgeID)
-	<-held
+	within(t, held, "the held statement")
 	server.Stop()
-	<-done
+	within(t, done, "the handler")
 	stream.cancel()
-	server.receivers.Wait()
+	waitReceivers(t, server)
 	require.NotEqual(t, models.EdgeStatusConnected, streamEdgeRow(t, db, edgeID).Status)
 }
 
@@ -373,4 +428,84 @@ func TestStopReleasesTheEdgeOfAnOpenStream(t *testing.T) {
 	require.Empty(t, row.StreamSessionID)
 	_, local := server.LocalStreams()[edgeID]
 	require.False(t, local)
+}
+
+// recvSignal tells when the server asks for the next message, and so is done
+// with the one before.
+type recvSignal struct {
+	*fakeEdgeStream
+	next chan struct{}
+}
+
+func (s recvSignal) Recv() (*pb.EdgeMessage, error) {
+	s.next <- struct{}{}
+	return s.fakeEdgeStream.Recv()
+}
+
+// An edge stream that is idle when it ends is released once.
+func TestStopReleasesAnIdleStreamOnce(t *testing.T) {
+	db := setupTestDB(t)
+	var releases atomic.Int32
+	require.NoError(t, db.Callback().Update().Before("*").Register("test:count", func(tx *gorm.DB) {
+		if values, ok := tx.Statement.Dest.(map[string]interface{}); ok && tx.Statement.Table == "edge_instances" && values["status"] == models.EdgeStatusDisconnected {
+			releases.Add(1)
+		}
+	}))
+	server := replicaServer(t, db, "node-a")
+	const edgeID = "edge-idle"
+	registerEdge(t, server, edgeID, "default")
+	stream := recvSignal{newFakeEdgeStream(), make(chan struct{}, 10)}
+	t.Cleanup(stream.cancel)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = server.SubscribeToChanges(stream)
+	}()
+	stream.in <- registration(edgeID)
+	for range 2 {
+		select {
+		case <-stream.next:
+		case <-time.After(30 * time.Second):
+			require.FailNow(t, "the registration was not handled")
+		}
+	}
+	server.Stop()
+	within(t, done, "the handler")
+	stream.cancel()
+	waitReceivers(t, server)
+	require.EqualValues(t, 1, releases.Load())
+	require.Equal(t, models.EdgeStatusDisconnected, streamEdgeRow(t, db, edgeID).Status)
+}
+
+// Stop returns only once no event bridge publishes any more.
+func TestStopWaitsForTheEventBridges(t *testing.T) {
+	db := setupTestDB(t)
+	server := replicaServer(t, db, "node-a")
+	const edgeID = "edge-bridge"
+	registerEdge(t, server, edgeID, "default")
+	publishing, release := make(chan struct{}), make(chan struct{})
+	server.eventBus.Subscribe("slow", func(eventbridge.Event) {
+		close(publishing)
+		<-release
+	})
+	stream, err := isolationHub(t, server).SubscribeToChanges(as(testAuthToken))
+	require.NoError(t, err)
+	require.NoError(t, stream.Send(registration(edgeID)))
+	require.NoError(t, stream.Send(&pb.EdgeMessage{Message: &pb.EdgeMessage_Event{Event: &pb.EventFrame{
+		Id: "1", Topic: "slow", Origin: edgeID, Dir: int32(eventbridge.DirUp), Payload: []byte("{}")}}}))
+	within(t, publishing, "the event")
+
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		server.Stop()
+	}()
+	select {
+	case <-stopped:
+		close(release)
+		require.Fail(t, "Stop did not wait for the event")
+	case <-time.After(300 * time.Millisecond):
+		close(release)
+	}
+	within(t, stopped, "Stop")
 }

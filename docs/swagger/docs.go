@@ -686,7 +686,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "integer",
-                        "description": "App the span belongs to (ids are unique per App)",
+                        "description": "App the span belongs to (ids are unique per App); 0 for a call refused before it had one",
                         "name": "app_id",
                         "in": "query",
                         "required": true
@@ -808,7 +808,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "integer",
-                        "description": "App the trace belongs to (ids are unique per App)",
+                        "description": "App the trace belongs to (ids are unique per App); 0 for a call refused before it had one",
                         "name": "app_id",
                         "in": "query",
                         "required": true
@@ -51790,7 +51790,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "request_count": {
-                    "description": "RequestCount is about how many model calls were seen. It is written\nevery few seconds and not at shutdown, so it is approximate; usage\nreports read the chat records.",
+                    "description": "RequestCount is about how many model calls were seen. It is written\nevery few seconds, and what a Studio saw last can be lost when it ends,\nso it is approximate; usage reports read the chat records.",
                     "type": "integer"
                 },
                 "status": {

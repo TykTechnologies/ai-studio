@@ -98,6 +98,11 @@ const EdgeCapabilityIdentityRateLimits = "identity_rate_limits_v1"
 // hub never requires it: records of other edges carry none.
 const EdgeCapabilityAgentIdentity = "agent_identity_v1"
 
+// EdgeCapabilityContextLedger: the edge writes the context ledger and sends
+// it in its analytics pulse (TAS-103). The hub never requires it: calls
+// through other edges are not covered.
+const EdgeCapabilityContextLedger = "context_ledger_v1"
+
 // EdgeCapabilityIdentityBudgets: the edge enforces budgets per signed-in
 // user and per agent type (IdentityBudget). An edge without it, an older one
 // or a Community Edition build, serves requests past such a budget, so the
