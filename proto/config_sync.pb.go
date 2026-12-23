@@ -1215,6 +1215,9 @@ type TokenBinding struct {
 	// switched off, or it is a suspended or revoked agent. Its client's
 	// tokens are refused; left out, the client would look unbound, and its
 	// tokens be served as the user's or the actor's own (TAS-84 znqr.428).
+	// Every release with a token binding table has this field and
+	// TokenUserLink.disabled (the table is new in 2.4), so no released edge
+	// reads an entry without knowing the mark.
 	AppOff        bool `protobuf:"varint,5,opt,name=app_off,json=appOff,proto3" json:"app_off,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
