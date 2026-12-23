@@ -248,6 +248,11 @@ func TestControlServer_StopEndsEdgeStreams(t *testing.T) {
 			t.Fatal("Stop waited for the edge to disconnect")
 		}
 	}
+	// The registration may still be handled: LocalStreams lists a stream
+	// before it is claimed. Over gRPC the handler's return ends the stream,
+	// and Stop waits for that.
+	stream.cancel()
+	server.receivers.Wait()
 	_, closed, _ := rec.snapshot()
 	assert.Equal(t, [][2]string{{"edge-1", session}}, closed)
 	assert.Equal(t, models.EdgeStatusDisconnected, streamEdgeRow(t, db, "edge-1").Status)
