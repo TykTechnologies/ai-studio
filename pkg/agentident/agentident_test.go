@@ -72,15 +72,15 @@ func TestDetect_RecordedTraffic(t *testing.T) {
 			assert.Equal(t, w.version, a.Version, "%s:%d", file, i+1)
 			if w.typ == "" {
 				assert.Empty(t, a.SessionID(h))
-				s, ok := Sight(h)
+				s, ok := (*Matcher)(nil).Sight(h)
 				assert.True(t, ok)
-				assert.Equal(t, Sighting{Product: "copilot-agent-runtime", Version: "1.0.129"}, s)
+				assert.Equal(t, Client{Product: "copilot-agent-runtime", Version: "1.0.129"}, s)
 				continue
 			}
 			assert.True(t, a.SignalsVerified)
 			assert.NotEmpty(t, h.Get(w.session), "%s:%d", file, i+1)
 			assert.Equal(t, h.Get(w.session), a.SessionID(h), "%s:%d", file, i+1)
-			_, sighted := Sight(h)
+			_, sighted := (*Matcher)(nil).Sight(h)
 			assert.False(t, sighted, "a recognised agent is not a sighting")
 		}
 	}
@@ -200,7 +200,7 @@ func TestDetect_LengthCaps(t *testing.T) {
 }
 
 func TestSight(t *testing.T) {
-	for ua, want := range map[string]Sighting{
+	for ua, want := range map[string]Client{
 		"Cursor-Agent/3.2.1 (linux)":     {Product: "cursor-agent", Version: "3.2.1"},
 		"myagent/dev":                    {Product: "myagent"},
 		"OpenAI/Python 2.1.0":            {},
@@ -213,7 +213,7 @@ func TestSight(t *testing.T) {
 		"evil\"><script>/1.0":            {},
 		"":                               {},
 	} {
-		got, ok := Sight(hdr("User-Agent", ua))
+		got, ok := (*Matcher)(nil).Sight(hdr("User-Agent", ua))
 		assert.Equal(t, want, got, ua)
 		assert.Equal(t, want.Product != "", ok, ua)
 	}

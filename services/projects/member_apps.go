@@ -43,7 +43,8 @@ type MemberAgent struct {
 type MemberApps interface {
 	// CreateMemberApp creates the member App of spec, approved and with an
 	// active credential. License limits apply: a refusal is the
-	// entitlements service's error and nothing is created.
+	// entitlements service's error and nothing is created. A member whose
+	// account is disabled or deleted is refused too (ErrConflict).
 	CreateMemberApp(ctx context.Context, spec MemberAppSpec) (*models.App, error)
 	// SyncMemberApp brings an existing member App in line with spec: name,
 	// owner, assets, budget, period and start date.
@@ -54,7 +55,9 @@ type MemberApps interface {
 	// SetMemberAppActive turns the member App's credential on, or off with
 	// reason (models.CredentialSuspended*) recorded on the credential. An
 	// agent member's App also moves to agent_status active or suspended
-	// (a revoked one stays revoked and is not switched on).
+	// (a revoked one stays revoked and is not switched on). A member's key is
+	// not switched on while their account is disabled or deleted
+	// (ErrConflict).
 	SetMemberAppActive(ctx context.Context, appID uint, active bool, reason string) error
 	// RevokeMemberAgent ends an agent member's App: its credential off
 	// (membership_removed) and agent_status revoked, which is final.

@@ -62,6 +62,8 @@ func CreateAuthHooks(serviceContainer *services.ServiceContainer, pluginManager 
 		// A sign-in token on an agent's App (zcgh): the same registry
 		// says which Apps are agents', as the gateway's carry no kind.
 		AgentApp: newAgentAppHook(services.InstalledAgents),
+		// The custom agent types of the hub's catalog (TAS-83).
+		AgentMatcher: services.InstalledAgentMatcher,
 	}
 }
 

@@ -64,10 +64,17 @@ type Sources struct {
 // them; a declared agent type or policy header also replaces a handed-off
 // declared value, never a verified one. Unreadable header values are
 // ignored.
+//
+// A verified agent type without a version takes the one detected for the
+// same id, whichever call brought it; nothing else detected carries over.
 func (c *IdentityContext) ApplySources(s Sources) {
 	if c == nil {
 		return
 	}
+	if s.Detected != nil {
+		c.detected = withSource(s.Detected, AgentTypeDetected)
+	}
+	before := c.AgentType
 	declaredType, _ := ParseAgentType(singleHeader(s.Header, HeaderAgentType))
 	declaredPolicy, _ := ParsePolicy(singleHeader(s.Header, HeaderPolicy))
 
@@ -87,6 +94,7 @@ func (c *IdentityContext) ApplySources(s Sources) {
 	case c.AgentType == nil && s.Detected != nil && s.Detected.ID != "":
 		c.AgentType = withSource(s.Detected, AgentTypeDetected)
 	}
+	c.keepDetectedVersion(before)
 
 	if s.TokenPolicy != nil && s.TokenPolicy.ID != "" {
 		p := *s.TokenPolicy
@@ -107,6 +115,24 @@ func (c *IdentityContext) ApplySources(s Sources) {
 			c.SessionID = id
 		} else if id, ok := sessionID(singleHeader(s.Header, HeaderSessionID)); ok {
 			c.SessionID = id
+		}
+	}
+}
+
+// keepDetectedVersion gives a verified agent type without a version the one
+// the client reported for the same id: detected on this request, or on the
+// value the type replaced (before), which is all the inner hop of the
+// loopback has.
+func (c *IdentityContext) keepDetectedVersion(before *AgentType) {
+	if !c.AgentType.Verified() || c.AgentType.Version != "" {
+		return
+	}
+	for _, t := range [...]*AgentType{c.detected, before} {
+		if t != nil && t.ID == c.AgentType.ID && t.Version != "" {
+			out := *c.AgentType
+			out.Version = t.Version
+			c.AgentType = &out
+			return
 		}
 	}
 }

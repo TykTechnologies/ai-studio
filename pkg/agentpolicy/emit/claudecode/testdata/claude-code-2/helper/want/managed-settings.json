@@ -1,0 +1,10 @@
+{
+  "allowedProviders": [
+    "customEndpoint"
+  ],
+  "apiKeyHelper": "tyk-ai token --agent claude-code --studio \"https://studio.example.com\"",
+  "env": {
+    "ANTHROPIC_BASE_URL": "https://ai.example.com/x/claude-code",
+    "NODE_TLS_REJECT_UNAUTHORIZED": "1"
+  }
+}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/postgres"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
@@ -28,6 +29,7 @@ func setupIsolatedPostgresService(t *testing.T) *Service {
 	if err != nil {
 		t.Skipf("Failed to connect to PostgreSQL: %v", err)
 	}
+	pgtest.CloseAtEnd(t, admin)
 	schema := fmt.Sprintf("svc_emb_%d", time.Now().UnixNano())
 	require.NoError(t, admin.Exec("CREATE SCHEMA "+schema).Error)
 	t.Cleanup(func() { admin.Exec("DROP SCHEMA " + schema + " CASCADE") })
@@ -37,9 +39,10 @@ func setupIsolatedPostgresService(t *testing.T) *Service {
 	}
 	db, err := gorm.Open(postgres.Open(url+sep+"search_path="+schema), &gorm.Config{})
 	require.NoError(t, err)
+	pgtest.CloseAtEnd(t, db)
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
-	sqlDB.SetMaxOpenConns(40)
+	sqlDB.SetMaxOpenConns(pgtest.MaxConns)
 	require.NoError(t, models.InitModels(db))
 	return NewService(db)
 }

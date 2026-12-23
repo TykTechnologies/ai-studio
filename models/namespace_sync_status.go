@@ -38,6 +38,24 @@ func NamespaceAliases(ns string) []string {
 	return []string{canonical}
 }
 
+// ServedInNamespace reports whether the edges of edgeNamespace (canonical)
+// are sent an object filed under namespace: the global ones and their own.
+// It is the rule of the configuration snapshot's queries.
+func ServedInNamespace(namespace, edgeNamespace string) bool {
+	return namespace == "" || namespace == edgeNamespace
+}
+
+// ServedTogether reports whether the edges of some namespace are sent both an
+// object filed under a and one filed under b.
+func ServedTogether(a, b string) bool {
+	edge := a
+	if edge == "" {
+		edge = b
+	}
+	edge = CanonicalNamespace(edge)
+	return ServedInNamespace(a, edge) && ServedInNamespace(b, edge)
+}
+
 // NamespaceSyncStatus tracks the expected configuration checksum for each namespace
 type NamespaceSyncStatus struct {
 	gorm.Model

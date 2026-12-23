@@ -548,6 +548,7 @@ type ChatCompletionStreamError struct {
 type ChatCompletionErrorDetail struct {
 	Message string `json:"message"`
 	Type    string `json:"type"`
+	Code    string `json:"code,omitempty"`
 }
 
 func (r *ChatCompletionRequest) GetMessages() []llms.MessageContent {

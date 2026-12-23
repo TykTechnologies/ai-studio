@@ -180,16 +180,21 @@ func TestUpstreamTimeout_OnTheLoopbackIsRecordedAs504(t *testing.T) {
 	hang := func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
-		case <-time.After(5 * time.Second):
+		case <-time.After(30 * time.Second):
 		}
 	}
 	for name, body := range map[string]string{"buffered": failoverChatBody, "streaming": failoverStreamBody} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			h := newFailoverHarness(t, hang, serveOpenAIText("never"), asVendor(models.OPENAI))
-			h.proxy.config.LLMTimeout = 300 * time.Millisecond
+			// The deadline starts at the outer hop. If it passes before the
+			// inner hop calls the vendor, there is no vendor call and no row,
+			// so leave a busy machine time to get there.
+			h.proxy.config.LLMTimeout = 3 * time.Second
 
 			resp, got := h.post("/ai/primary/v1/chat/completions", body)
 			require.Equal(t, http.StatusGatewayTimeout, resp.StatusCode, "body: %s", got)
+			require.Len(t, h.primaryVendor.calls(), 1, "the deadline passed while the vendor held the request")
 			assert.Equal(t, 1, proxyLogCount(t, h, http.StatusGatewayTimeout))
 			assert.Zero(t, proxyLogCount502(t, h), "the inner hop's row must not say 502")
 		})

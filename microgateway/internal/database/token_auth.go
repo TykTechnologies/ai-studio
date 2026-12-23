@@ -14,7 +14,8 @@ const EndpointTypeLLM = "llm"
 type EndpointTokenAuth struct {
 	ObjectType string `gorm:"primaryKey;size:32" json:"object_type"`
 	ObjectID   uint   `gorm:"primaryKey;autoIncrement:false" json:"object_id"`
-	// IssuerIDs are the accepted issuers; empty accepts every one.
+	// IssuerIDs are the accepted issuers; empty accepts every one,
+	// and every SPIFFE trust domain.
 	IssuerIDs []uint `gorm:"serializer:json" json:"issuer_ids"`
 	// AllowAppKeys also accepts App keys (credentials that are not JWTs).
 	AllowAppKeys bool `gorm:"not null" json:"allow_app_keys"`

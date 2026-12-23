@@ -51,16 +51,20 @@ func (e *ValidationError) Error() string {
 //
 // A top-level setting the schema does not have is refused even if the schema
 // is open, because there it would hide a misspelled one. Vendors publish
-// schemas late, so unpublished lists the settings that are known to work
-// anyway; one the schema has by now is refused too, so that the list does not
-// outlive its reason.
-func Validate(id string, doc []byte, unpublished []string) error {
+// schemas late, so uncovered lists the settings of doc ("a", or "a.b" for one
+// inside another) that are known to work
+// although the schema lacks them or has an old form of them; they are left
+// out, and the caller has to check them. One the schema accepts is refused,
+// so that the list does not outlive its reason.
+func Validate(id string, doc []byte, uncovered []string) error {
 	s, err := load(id)
 	if err != nil {
 		return err
 	}
-	var settings map[string]json.RawMessage
-	if err := json.Unmarshal(doc, &settings); err != nil {
+	var settings map[string]any
+	dec := json.NewDecoder(bytes.NewReader(doc))
+	dec.UseNumber()
+	if err := dec.Decode(&settings); err != nil {
 		return fmt.Errorf("a settings document must be a JSON object: %w", err)
 	}
 	if settings == nil {
@@ -71,36 +75,78 @@ func Validate(id string, doc []byte, unpublished []string) error {
 		return fmt.Errorf("the key %q is set twice in one object", key)
 	}
 	e := &ValidationError{Schema: id}
-	for _, k := range unpublished {
-		if s.settings[k] {
-			e.Problems = append(e.Problems, fmt.Sprintf("%s: listed as unpublished, but the schema has it", k))
-		}
-	}
-	for k := range settings {
-		if s.settings[k] {
+	for _, k := range uncovered {
+		value, ok := Lookup(settings, k)
+		if !ok {
+			e.Problems = append(e.Problems, fmt.Sprintf("%s: listed as not covered by the schema, but not set", k))
 			continue
 		}
-		if !slices.Contains(unpublished, k) {
-			e.Problems = append(e.Problems, fmt.Sprintf("%s: not a setting in the schema", k))
+		path := strings.Split(k, ".")
+		if s.settings[path[0]] {
+			alone := value
+			for _, key := range slices.Backward(path) {
+				alone = map[string]any{key: alone}
+			}
+			problems, err := s.check(id, alone)
+			if err != nil {
+				return err
+			}
+			if len(problems) == 0 {
+				e.Problems = append(e.Problems, fmt.Sprintf("%s: listed as not covered by the schema, but the schema accepts it", k))
+			}
 		}
-		delete(settings, k)
+		parent, _ := Lookup(settings, strings.Join(path[:len(path)-1], "."))
+		delete(parent.(map[string]any), path[len(path)-1])
 	}
-	known, err := json.Marshal(settings)
+	for k := range settings {
+		if !s.settings[k] {
+			e.Problems = append(e.Problems, fmt.Sprintf("%s: not a setting in the schema", k))
+			delete(settings, k)
+		}
+	}
+	problems, err := s.check(id, settings)
 	if err != nil {
 		return err
 	}
-	res, err := s.schema.Validate(gojsonschema.NewBytesLoader(known))
-	if err != nil {
-		return fmt.Errorf("validating against the %s schema: %w", id, err)
-	}
-	for _, r := range res.Errors() {
-		e.Problems = append(e.Problems, r.String())
-	}
+	e.Problems = append(e.Problems, problems...)
 	if len(e.Problems) > 0 {
 		slices.Sort(e.Problems)
 		return e
 	}
 	return nil
+}
+
+// Lookup returns the setting at path, such as "sandbox.enabled", in a decoded
+// document, and the whole document for "".
+func Lookup(settings map[string]any, path string) (any, bool) {
+	var v any = settings
+	if path == "" {
+		return v, true
+	}
+	for _, key := range strings.Split(path, ".") {
+		m, _ := v.(map[string]any)
+		var ok bool
+		if v, ok = m[key]; !ok {
+			return nil, false
+		}
+	}
+	return v, true
+}
+
+func (c *compiled) check(id string, settings any) ([]string, error) {
+	doc, err := json.Marshal(settings)
+	if err != nil {
+		return nil, err
+	}
+	res, err := c.schema.Validate(gojsonschema.NewBytesLoader(doc))
+	if err != nil {
+		return nil, fmt.Errorf("validating against the %s schema: %w", id, err)
+	}
+	var out []string
+	for _, r := range res.Errors() {
+		out = append(out, r.String())
+	}
+	return out, nil
 }
 
 type compiled struct {

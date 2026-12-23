@@ -123,6 +123,9 @@ type API struct {
 	// tokenAuth is the token authentication service (Enterprise); nil in
 	// the Community Edition, where its routes answer 402.
 	tokenAuth tokenauth.Service
+	// trustDomains manages the SPIFFE trust domains (Enterprise); nil in
+	// the Community Edition and in an Enterprise build without it.
+	trustDomains tokenauth.TrustDomains
 	// tykMCPFallback answers Tyk MCP routes when the service has no
 	// implementation attached (community stub semantics).
 	tykMCPFallback tykmcp.Service
@@ -241,6 +244,7 @@ func New(service *services.Service, disableCORS bool, authService *auth.AuthServ
 	}
 	if service != nil {
 		api.tokenAuth = tokenauth.NewService(tokenauth.DepsFor(service))
+		api.trustDomains = tokenauth.NewTrustDomains(tokenauth.DepsFor(service))
 	}
 
 	// Add telemetry middleware (ENT: tracks API actions, CE: no-op)
@@ -515,7 +519,7 @@ func (a *API) setupRoutes() error {
 	}
 	// Sign-in clients of coding agents (znqr.32; Enterprise): one path per
 	// agent type, which names the client (Claude Code sends no client_id).
-	signIn := public.Group(signInPrefix+"/:agentType", a.resolveSignInClient())
+	signIn := public.Group(models.SignInPathPrefix+"/:agentType", a.resolveSignInClient())
 	{
 		signIn.GET("/.well-known/oauth-authorization-server", a.handleSignInMetadata)
 		signIn.OPTIONS("/.well-known/oauth-authorization-server", a.handleSignInMetadata)
@@ -539,6 +543,17 @@ func (a *API) setupRoutes() error {
 		public.GET("/.well-known/oauth-authorization-server"+a.basePath, a.handleOAuthMetadata)
 		public.OPTIONS("/.well-known/oauth-authorization-server"+a.basePath, a.handleOAuthMetadata)
 	}
+	// A sign-in client's issuer has a path (/x/{agent-type}), so RFC 8414
+	// clients such as OpenCode ask for its metadata here, not under /x/.
+	issuerPaths := []string{""}
+	if a.basePath != "" {
+		issuerPaths = append(issuerPaths, a.basePath)
+	}
+	for _, base := range issuerPaths {
+		path := oauthMetadataPath + base + models.SignInPathPrefix + "/:agentType"
+		public.GET(path, a.resolveSignInClient(), a.handleSignInMetadata)
+		public.OPTIONS(path, a.resolveSignInClient(), a.handleSignInMetadata)
+	}
 
 	// Serve index.html for all other routes, including /reset-password
 	a.router.NoRoute(func(c *gin.Context) {
@@ -559,6 +574,14 @@ func (a *API) setupRoutes() error {
 		// Reject WebSocket/dev-server paths that shouldn't be handled by the SPA
 		if c.Request.URL.Path == "/ws" {
 			c.Status(http.StatusNotFound)
+			return
+		}
+
+		// A sign-in client's path that no route serves is a 404: the coding
+		// agent asks for optional endpoints there (Claude Code's
+		// managed/settings) and refuses to run on a page.
+		if p := c.Request.URL.Path; p == models.SignInPathPrefix || strings.HasPrefix(p, models.SignInPathPrefix+"/") {
+			c.JSON(http.StatusNotFound, OAuthErrorResponse{Error: "not_found"})
 			return
 		}
 
@@ -1228,6 +1251,11 @@ func (a *API) setupRoutes() error {
 	v1.POST("/policy-packs/:id/versions", authz.Publish("policy-packs"), a.publishPolicyPackVersion)
 	v1.POST("/policy-packs/:id/rollback", authz.Publish("policy-packs"), a.rollbackPolicyPack)
 	v1.GET("/policy-assignments", authz.Read("policy-packs"), a.listPolicyAssignments)
+	v1.GET("/agent-types", authz.Read("agent-types"), a.listAgentTypes)
+	v1.POST("/agent-types", authz.Write("agent-types"), a.createAgentType)
+	v1.GET("/agent-types/:id", authz.Read("agent-types"), a.getAgentType)
+	v1.PUT("/agent-types/:id", authz.Write("agent-types"), a.updateAgentType)
+	v1.DELETE("/agent-types/:id", authz.Delete("agent-types"), a.deleteAgentType)
 	v1.PUT("/policy-assignments", policyAssignPermission, a.assignPolicyPack)
 	v1.DELETE("/policy-assignments/:id", policyAssignPermission, a.removePolicyAssignment)
 
@@ -1239,6 +1267,11 @@ func (a *API) setupRoutes() error {
 	v1.PUT("/token-auth/issuers/:id", authz.FullAdmin, ta, a.updateTokenIssuer)
 	v1.DELETE("/token-auth/issuers/:id", authz.FullAdmin, ta, a.deleteTokenIssuer)
 	v1.POST("/token-auth/issuers/:id/test", authz.FullAdmin, ta, a.testTokenIssuer)
+	v1.GET("/token-auth/trust-domains", authz.FullAdmin, ta, a.requireTrustDomains, a.listSPIFFETrustDomains)
+	v1.POST("/token-auth/trust-domains", authz.FullAdmin, ta, a.requireTrustDomains, a.createSPIFFETrustDomain)
+	v1.GET("/token-auth/trust-domains/:id", authz.FullAdmin, ta, a.requireTrustDomains, a.getSPIFFETrustDomain)
+	v1.PUT("/token-auth/trust-domains/:id", authz.FullAdmin, ta, a.requireTrustDomains, a.updateSPIFFETrustDomain)
+	v1.DELETE("/token-auth/trust-domains/:id", authz.FullAdmin, ta, a.requireTrustDomains, a.deleteSPIFFETrustDomain)
 	v1.GET("/token-auth/settings", authz.FullAdmin, ta, a.getTokenAuthSettings)
 	v1.PUT("/token-auth/settings", authz.FullAdmin, ta, a.saveTokenAuthSettings)
 	v1.GET("/token-auth/template-mappings", authz.FullAdmin, ta, a.listTokenAuthMappings)

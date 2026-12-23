@@ -633,7 +633,8 @@ type EndpointTokenAuth struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 
 	Enabled bool `json:"enabled" gorm:"not null"`
-	// IssuerIDs are the accepted issuers; empty accepts every enabled one.
+	// IssuerIDs are the accepted issuers; empty accepts every enabled one
+	// and every enabled SPIFFE trust domain.
 	IssuerIDs []uint `json:"issuer_ids" gorm:"serializer:json"`
 	// AllowAppKeys also accepts the App key credential; off, as on an
 	// endpoint with auth plugins, app keys are refused.

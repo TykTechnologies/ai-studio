@@ -119,6 +119,8 @@ type eventFramer struct {
 	elemStart   int
 	opened      bool
 	anyReleased bool
+	// closed: flush found the array's closing bracket.
+	closed bool
 	// jsonBody: the Content-Type is JSON, so a body whose first byte has
 	// not arrived is a JSON array (Google without alt=sse).
 	jsonBody bool
@@ -319,7 +321,8 @@ func (f *eventFramer) flush() *streamEvent {
 	case wireJSONArray:
 		// Only the array's closing bracket may be left over.
 		rest := bytes.TrimSpace(f.buf)
-		ev.undecoded = len(rest) > 0 && string(rest) != "]"
+		f.closed = string(rest) == "]"
+		ev.undecoded = len(rest) > 0 && !f.closed
 	}
 	f.buf = nil
 	return ev
@@ -620,7 +623,7 @@ func (d streamDialect) ends(ev streamEvent) bool {
 		"transcript.text.done", "image_generation.completed", "image_edit.completed":
 		return true
 	}
-	if e.Done || (len(e.Error) > 0 && string(e.Error) != "null") {
+	if e.Done || saysSomething(e.Error) {
 		return true
 	}
 	for _, c := range e.Choices {
@@ -680,16 +683,16 @@ func (d streamDialect) errorEvent(f *eventFramer, msg string, final bool) []byte
 		}
 		return append(obj, ']')
 	}
+	typ := "policy_violation"
+	if final {
+		typ = "invalid_request_error"
+	}
 	switch d {
 	case "anthropic":
 		return []byte("event: error\ndata: " + string(enc(map[string]any{
 			"type": "error", "error": map[string]string{"type": "invalid_request_error", "message": text},
 		})) + "\n\n")
 	case "openai_responses":
-		typ := "policy_violation"
-		if final {
-			typ = "invalid_request_error"
-		}
 		return []byte("event: error\ndata: " + string(enc(map[string]any{
 			"type": "error", "code": "policy_violation", "message": text, "param": nil,
 			"error": map[string]string{"type": typ, "code": "policy_violation", "message": text},
@@ -700,7 +703,7 @@ func (d streamDialect) errorEvent(f *eventFramer, msg string, final bool) []byte
 		})) + "\n\n")
 	}
 	return []byte("data: " + string(enc(map[string]any{
-		"error": map[string]string{"message": text, "type": "policy_violation", "code": "policy_violation"},
+		"error": map[string]string{"message": text, "type": typ, "code": "policy_violation"},
 	})) + "\n\ndata: [DONE]\n\n")
 }
 
@@ -759,6 +762,13 @@ func (s *streamText) takeHeld() []byte {
 	b := s.held
 	s.held = nil
 	return b
+}
+
+// unsentEvents reports, once f is flushed and before hold is taken, that a part
+// of the stream stays with the gateway: held events, or the tail f left. A JSON
+// array's closing bracket has nothing for a filter to read, and can still go.
+func unsentEvents(f *eventFramer, hold *toolCallHold, text *streamText, tail []byte) bool {
+	return hold != nil && hold.holding || len(text.held) > 0 || len(tail) > 0 && !f.closed
 }
 
 func newStreamText(d streamDialect) *streamText { return &streamText{dialect: d} }

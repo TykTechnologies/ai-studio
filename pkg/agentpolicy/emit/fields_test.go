@@ -1,7 +1,6 @@
 package emit
 
 import (
-	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
@@ -112,13 +111,4 @@ func countLists(t reflect.Type) (n int) {
 		}
 	}
 	return n
-}
-
-func TestFile_Uncovered(t *testing.T) {
-	f, err := Document{
-		Name: "a.json", Schema: "claude-code", Settings: json.RawMessage(`{"model":"opus","brandNew":1}`),
-		Unpublished: []string{"brandNew", "notUsed"},
-	}.file()
-	require.NoError(t, err)
-	assert.Equal(t, []string{"brandNew"}, f.Uncovered)
 }

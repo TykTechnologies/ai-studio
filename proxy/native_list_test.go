@@ -319,11 +319,8 @@ func TestNativeDelete_AccountsUnsettledEndedBatchOnceThenDeletes(t *testing.T) {
 	require.Contains(t, order, "DELETE /v1/messages/batches/msgbatch_D5")
 	assert.Equal(t, "DELETE /v1/messages/batches/msgbatch_D5", order[len(order)-1], "the delete comes last: %v", order)
 
-	var recs []models.LLMChatRecord
-	require.Eventually(t, func() bool {
-		recs = h.chatRecords(h.appA)
-		return len(recs) == 1
-	}, 5*time.Second, 50*time.Millisecond)
+	recs := h.chatRecords(h.appA)
+	require.Len(t, recs, 1)
 	assert.Equal(t, 1500, recs[0].PromptTokens)
 	assert.Equal(t, 300, recs[0].ResponseTokens)
 	assert.InDelta(t, (300*0.00001+1500*0.000002)*0.5*10000, recs[0].Cost, 1e-9)

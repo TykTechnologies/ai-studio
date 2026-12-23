@@ -284,3 +284,28 @@ func TestCredentialCheckWarning_NotUsedUpByTokenUsers(t *testing.T) {
 	answer(fmt.Errorf("the list is stale: %w", services.ErrCredentialCheckUnavailable))
 	assert.Equal(t, 1, strings.Count(logs.String(), "the list is stale"), logs.String())
 }
+
+// A bearer header with no token is a 401 without a credential lookup: on a
+// Microgateway each lookup is a call to the control plane, and with that
+// unreachable the answer would be a 503, which clients retry. Claude Code
+// sends such requests when its key helper fails.
+func TestEmptyBearerIsRefusedWithoutALookup(t *testing.T) {
+	f := newStatusFixture(t)
+	f.svc.credErr = services.ErrCredentialCheckUnavailable // a lookup answers 503
+
+	for _, path := range []string{
+		"/llm/rest/" + f.grantedSlug + "/v1/chat/completions",
+		"/llm/call/" + f.anthSlug + "/v1/messages",
+		"/llm/stream/" + f.grantedSlug + "/v1/chat/completions",
+		"/ai/" + f.grantedSlug + "/v1/chat/completions",
+		"/anthropic/" + f.bedrockSlug + "/v1/messages",
+		"/v1/chat/completions",
+	} {
+		for _, header := range []string{"Bearer ", "Bearer", "bearer"} {
+			code, _, body := f.do(t, path, rawAuthorization(header))
+			assert.Equal(t, http.StatusUnauthorized, code, "%s %q: %s", path, header, body)
+		}
+	}
+	_, err := (&CredentialValidator{service: f.svc}).credentialBySecret(t.Context(), "") // as HTTP/2 delivers "Bearer "
+	assert.ErrorIs(t, err, errEmptyCredential)
+}

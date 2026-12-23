@@ -446,6 +446,9 @@ func registerGatewayRoutes(router *gin.Engine, config *RouterConfig) {
 		// all live inside the gateway handler (proxy.createHandler); the data plane just
 		// needs to forward this path prefix, same as /ai/.
 		gateway.Any("/anthropic/*path", gin.WrapH(config.Gateway.Handler()))
+		// Coding agents signed in at {studio}/x/{agent-type} send their model
+		// calls there: the ingress in front routes /x/*/v1/* here (znqr.34).
+		gateway.Any("/x/*path", gin.WrapH(config.Gateway.Handler()))
 		// Unified router: OpenAI-compatible ingress ({base}/chat/completions,
 		// {base}/completions) taking "vendor/model" model strings and dispatching to the
 		// matching /ai/{slug}/ shim inside the gateway handler. Distinct from the

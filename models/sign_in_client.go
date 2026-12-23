@@ -20,6 +20,11 @@ import (
 // that agent type. They are provisioned, not self-registered, so the device
 // grant serves them.
 
+// SignInPathPrefix is the path prefix of the sign-in clients. Studio serves
+// {prefix}/{slug}/oauth/* and the metadata, a Microgateway
+// {prefix}/{slug}/v1/*.
+const SignInPathPrefix = "/x"
+
 // The agent types that have a sign-in client. The id is the contract id
 // (Sources.AgentType, policy packs); the slug is its path segment under /x/.
 const (
@@ -132,7 +137,7 @@ type AgentPolicyAssignment struct {
 	AgentType string `json:"agent_type" gorm:"type:varchar(64);not null;index"`
 	// ProjectID nil is the Studio-wide assignment for the agent type.
 	ProjectID   *uint     `json:"project_id,omitempty" gorm:"column:project_id;index"`
-	PackID      string    `json:"pack_id" gorm:"type:varchar(255);not null"`
+	PackID      string    `json:"pack_id" gorm:"type:varchar(255);not null;index"`
 	PackVersion string    `json:"pack_version" gorm:"type:varchar(64);not null"`
 	Checksum    string    `json:"checksum" gorm:"type:varchar(128);not null;default:''"`
 	CreatedAt   time.Time `json:"created_at"`

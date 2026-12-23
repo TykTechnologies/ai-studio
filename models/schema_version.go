@@ -388,14 +388,21 @@ const (
 	//     agent_type_mismatch and agent_version_flag (nullable) and its
 	//     session index; projects expected_agent_types
 	//     (nullable) and agent_type_mismatch_action (defaulted). Additive;
-	//     older code ignores them. 79 is allocated to TAS-84 (znqr.49).
+	//     older code ignores them. 79 was never used.
+	// 82: spiffe_trust_domains (new table): the SPIFFE trust domains whose
+	//     JWT-SVIDs authenticate Agents on Microgateways (contract R10,
+	//     midsommar-clean-znqr.49). Additive; the minimum reader stays 77:
+	//     older code ignores the table and accepts no JWT-SVIDs. 81 was never
+	//     used.
+	// 83: agent type catalog (TAS-83, midsommar-clean-d5wx.17): agent_types
+	//     last_seen_version and request_count (defaulted); an index on
+	//     agent_policy_assignments.pack_id. Additive.
 	// 85: user_token_groups (new table): the groups a user's last token
 	//     mapped to, its issuer and issue time, so an older token never
 	//     undoes a newer one's groups (midsommar-clean-znqr.312). Additive:
 	//     older code ignores it and records nothing, so groups follow
 	//     whichever token was used last while it runs; after the upgrade
-	//     back, tokens newer than the record count again. 81 to 84 are
-	//     allocated to other changes.
+	//     back, tokens newer than the record count again.
 	SchemaVersion          = 85
 	MinReaderSchemaVersion = 77
 )

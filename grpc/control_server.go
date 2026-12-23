@@ -775,8 +775,16 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 	// this stream from different goroutines; gRPC allows one Send at a time.
 	stream = &serialSendStream{ConfigurationSyncService_SubscribeToChangesServer: stream}
 
-	var edgeID string
-	var edgeConnection *EdgeInstanceConnection
+	// registered is this stream's connection once the edge has registered.
+	// The receive goroutine sets it; everything outside that goroutine reads
+	// it from here, as the goroutine may still run when the stream is ended.
+	var registered atomic.Pointer[EdgeInstanceConnection]
+	registeredID := func() string {
+		if c := registered.Load(); c != nil {
+			return c.EdgeID
+		}
+		return ""
+	}
 
 	// Handle incoming messages from edge. A panic handling one ends this
 	// edge's stream (the edge reconnects and its pushes are retried), not
@@ -789,6 +797,8 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 	go func() {
 		defer close(recvDone)
 		defer safe.RecoverWith("edge stream receive", func() { close(recvPanicked) })
+		var edgeID string
+		var edgeConnection *EdgeInstanceConnection
 		for {
 			msg, err := stream.Recv()
 			if err != nil {
@@ -880,6 +890,7 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 						bridgeCancel:  bridgeCancel,
 					}
 					s.edgeConnections[edgeID] = edgeConnection
+					registered.Store(edgeConnection)
 					s.edgeMutex.Unlock()
 
 					if found, err := models.ClaimEdgeStream(s.db, edgeID, s.nodeID, streamSession); err != nil {
@@ -1104,9 +1115,9 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 	select {
 	case <-stream.Context().Done():
 	case <-s.stopping:
-		logger.Log.Debug().Str("edge_id", edgeID).Msg("Control server stopping; ending edge stream")
+		logger.Log.Debug().Str("edge_id", registeredID()).Msg("Control server stopping; ending edge stream")
 	case <-recvPanicked:
-		logger.Log.Error().Str("edge_id", edgeID).Msg("Ending the edge's stream after a panic handling its messages; the edge reconnects")
+		logger.Log.Error().Str("edge_id", registeredID()).Msg("Ending the edge's stream after a panic handling its messages; the edge reconnects")
 		streamErr = errRecovered
 	case streamErr = <-endStream:
 	}
@@ -1121,12 +1132,15 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 		select {
 		case <-recvDone:
 		case <-time.After(5 * time.Second):
-			logger.Log.Warn().Str("edge_id", edgeID).Msg("Edge stream's receive loop did not finish; recording the stream's end anyway")
+			logger.Log.Warn().Str("edge_id", registeredID()).Msg("Edge stream's receive loop did not finish; recording the stream's end anyway")
 		}
 	}
 
 	// Cleanup when stream closes
+	edgeConnection := registered.Load() // once: it can still be set on shutdown
+	edgeID := ""
 	if edgeConnection != nil {
+		edgeID = edgeConnection.EdgeID
 		// Stop event bridge for this connection
 		if edgeConnection.bridgeCancel != nil {
 			edgeConnection.bridgeCancel()
@@ -2329,7 +2343,13 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 	if snapshot.TokenAuthSettings, err = snapshotTokenAuthSettings(s.db); err != nil {
 		return nil, fmt.Errorf("failed to read token auth settings: %w", err)
 	}
+	if snapshot.SpiffeTrustDomains, err = snapshotSPIFFETrustDomains(s.db); err != nil {
+		return nil, fmt.Errorf("failed to read SPIFFE trust domains: %w", err)
+	}
 	snapshot.ProjectSettings = s.snapshotProjectSettings()
+	if snapshot.CustomAgentTypes, err = snapshotCustomAgentTypes(s.db); err != nil {
+		return nil, fmt.Errorf("failed to read custom agent types: %w", err)
+	}
 
 	// Get Filters for namespace
 	var filters []models.Filter
@@ -3568,6 +3588,10 @@ const (
 	// the snapshot while one is on (snapshot_projects.go).
 	topicProjectSettingsChanged = "system.project_settings.changed"
 
+	// Agent types: how the custom ones are recognised is in the snapshot
+	// (snapshot_agent_types.go).
+	topicAgentTypesChanged = services.TopicAgentTypesChanged
+
 	// Token authentication: issuers, settings and endpoint token auth are
 	// in the snapshot.
 	topicTokenAuthChanged = "system.token_auth.changed"
@@ -3656,6 +3680,7 @@ func (s *ControlServer) subscribeToConfigChanges() {
 		topicRateLimitSettingsChanged,
 		topicTokenAuthChanged,
 		topicProjectSettingsChanged,
+		topicAgentTypesChanged,
 	}
 
 	for _, topic := range configTopics {
@@ -3752,12 +3777,7 @@ func (s *ControlServer) namespacesToRecompute() []string {
 // - App has global namespace (empty string) - syncs to all edges
 // - App's namespace matches the requesting edge's namespace
 func (s *ControlServer) shouldIncludeAppInResponse(appNamespace, edgeNamespace string) bool {
-	// Global apps (empty namespace) sync to all edges
-	if appNamespace == "" {
-		return true
-	}
-	// Namespaced apps sync only to matching edges
-	return appNamespace == edgeNamespace
+	return models.ServedInNamespace(appNamespace, edgeNamespace)
 }
 
 // appModelRouterIDs lists the Model Routers an App was granted.

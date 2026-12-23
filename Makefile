@@ -902,6 +902,36 @@ test-vendors-preflight: ## Verify vendor credentials and model IDs without spend
 		go test -tags vendorlive -v -count=1 \
 		-timeout 5m -run 'TestPreflight' ./tests/vendorconformance/...
 
+# Release-gate check of coding-agent sign-in (tests/signinconformance/doc.go):
+# a real Claude Code against an Enterprise Studio and Microgateway built from
+# this checkout. Needs tmux, claude, and TYK_AI_LICENSE in the environment or
+# dev/.env.secrets. SIGNIN_VENDOR=anthropic also reads test-secrets/vendors.env
+# and spends money. Takes about 20 minutes, mostly waiting for tokens to expire.
+
+# The license and vendor key come from the environment or the gitignored files.
+define SIGNIN_ENV
+set -a; \
+if [ -z "$$TYK_AI_LICENSE" ] && [ -f dev/.env.secrets ]; then . ./dev/.env.secrets; fi; \
+if [ "$$SIGNIN_VENDOR" = anthropic ] && [ -f test-secrets/vendors.env ]; then . ./test-secrets/vendors.env; fi; \
+set +a;
+endef
+
+.PHONY: test-signin-conformance
+test-signin-conformance: ## Sign a real Claude Code in to a local Studio and Microgateway (Enterprise; needs tmux and claude)
+	@$(SIGNIN_ENV) missing=; \
+	for tool in tmux "$${CLAUDE_BIN:-claude}"; do command -v "$$tool" >/dev/null || missing="$$missing\n  $$tool: not found on the PATH"; done; \
+	[ -n "$$TYK_AI_LICENSE" ] || missing="$$missing\n  TYK_AI_LICENSE: not set (environment or dev/.env.secrets)"; \
+	[ -f enterprise/go.mod ] || missing="$$missing\n  enterprise submodule: run make init-enterprise"; \
+	if [ "$$SIGNIN_VENDOR" = anthropic ]; then \
+		for v in "VT_ANTHROPIC_API_KEY:$$VT_ANTHROPIC_API_KEY" "VT_ANTHROPIC_MODEL_LATEST:$$VT_ANTHROPIC_MODEL_LATEST"; do \
+			[ -n "$${v#*:}" ] || missing="$$missing\n  $${v%%:*}: not set (environment or test-secrets/vendors.env)"; done; fi; \
+	if [ -n "$$missing" ]; then printf "test-signin-conformance did not run; missing:$$missing\n" >&2; exit 1; fi
+	@mkdir -p bin docs/site/dist && { [ -e docs/site/dist/index.html ] || touch docs/site/dist/index.html; }
+	GOWORK=$(CURDIR)/enterprise.work CGO_ENABLED=1 go build -tags "enterprise studio_noui" -o bin/signin-studio .
+	cd microgateway && CGO_ENABLED=1 go build -tags enterprise -o ../bin/signin-gateway ./cmd/microgateway
+	@$(SIGNIN_ENV) export SIGNIN_STUDIO_BIN=$(CURDIR)/bin/signin-studio SIGNIN_GATEWAY_BIN=$(CURDIR)/bin/signin-gateway; \
+	go test -tags signinlive -v -count=1 -timeout 45m ./tests/signinconformance
+
 .PHONY: test-vendors-update-golden
 test-vendors-update-golden: ## Refresh golden envelope snapshots
 	cd microgateway && VENDOR_TESTS_UPDATE_GOLDEN=true \
@@ -1241,13 +1271,17 @@ BENCH_ENV_FILE     ?= dev/.env.secrets
 BENCH_VENDORS_DIR  ?= $(CURDIR)/test-secrets
 # PC_PLUGIN_DIR (a directory holding a Linux prompt-compressor binary, see
 # bench-plugin-compressor) mounts the plugin for the S8 compressor scenarios.
+# BENCH_REPLICAS=2 adds a second Studio replica and a second edge, which the
+# coding-session scenarios need; set it for every target on that stack.
 BENCH_COMPOSE       = GWBENCH_GIT_SHA=$$(git rev-parse HEAD) \
 	GWBENCH_GIT_DIRTY=$$(test -n "$$(git status --porcelain --untracked-files=no)" && echo true || echo false) \
 	VENDORS_ENV_DIR=$(BENCH_VENDORS_DIR) \
 	$(if $(PC_PLUGIN_DIR),PC_PLUGIN_DIR=$(abspath $(PC_PLUGIN_DIR))) \
 	docker compose --env-file $(BENCH_ENV_FILE) -f $(BENCH_DIR)/compose/docker-compose.yml \
-	$(if $(PC_PLUGIN_DIR),-f $(BENCH_DIR)/compose/prompt-compressor.yaml)
+	$(if $(PC_PLUGIN_DIR),-f $(BENCH_DIR)/compose/prompt-compressor.yaml) \
+	$(if $(filter 2,$(BENCH_REPLICAS)),-f $(BENCH_DIR)/compose/two-replicas.yaml)
 BENCH_RUN           = $(BENCH_COMPOSE) run --rm gwbench
+BENCH_SEED          = $(BENCH_RUN) seed$(if $(filter 2,$(BENCH_REPLICAS)), -min-edges 2)
 BENCH_SCENARIOS     = /bench/$(BENCH_DIR)/scenarios
 
 bench-up: ## Build and start the benchmark stack (Studio + edge + mock)
@@ -1260,10 +1294,10 @@ bench-down: ## Stop the benchmark stack and delete its data
 	$(BENCH_COMPOSE) --profile tools down -v
 
 bench-seed: ## Configure Studio + edge for benchmarking (mock LLMs only)
-	$(BENCH_RUN) seed
+	$(BENCH_SEED)
 
 bench-seed-vendors: ## Configure Studio + edge including real OpenAI/Anthropic LLMs
-	$(BENCH_RUN) seed -vendors
+	$(BENCH_SEED) -vendors
 
 bench-smoke: ## Quick end-to-end run of S0, S1 and S4 (not publishable)
 	$(BENCH_RUN) run -quick $(BENCH_SCENARIOS)/s0-aa-calibration.yaml $(BENCH_SCENARIOS)/s1-overhead-floor.yaml $(BENCH_SCENARIOS)/s4-capacity-ramp.yaml
@@ -1283,13 +1317,21 @@ bench-spike: ## S6 burst (size with BENCH_RATE_SCALE=<S4 sustained rps / 200>)
 bench-soak: ## S7 one-hour soak (size with BENCH_RATE_SCALE=<S4 sustained rps / 200>)
 	$(BENCH_RUN) run -rate-scale $(or $(BENCH_RATE_SCALE),1) $(BENCH_SCENARIOS)/s7-soak.yaml
 
+bench-coding: ## S9 full-size coding sessions, for the edges (BENCH_REPLICAS=2)
+	@test "$(BENCH_REPLICAS)" = 2 || { echo "set BENCH_REPLICAS=2 for bench-up, bench-seed and $@"; exit 1; }
+	$(BENCH_RUN) run -rate-scale $(or $(BENCH_RATE_SCALE),1) $(BENCH_SCENARIOS)/s9-coding-sessions.yaml
+
+bench-coding-ingest: ## S9b coding sessions at peak rate, for the hub (BENCH_REPLICAS=2; BENCH_RATE_SCALE=2 for headroom)
+	@test "$(BENCH_REPLICAS)" = 2 || { echo "set BENCH_REPLICAS=2 for bench-up, bench-seed and $@"; exit 1; }
+	$(BENCH_RUN) run -rate-scale $(or $(BENCH_RATE_SCALE),1) $(BENCH_SCENARIOS)/s9b-coding-ingest.yaml
+
 bench-plugin-compressor: ## Build the Prompt Compressor for the bench stack into PC_PLUGIN_DIR (default .state/plugins)
 	cd community/plugins/prompt-compressor && GOOS=linux GOARCH=$$(go env GOARCH) CGO_ENABLED=0 GOWORK=off \
 		go build -o $(abspath $(or $(PC_PLUGIN_DIR),$(BENCH_DIR)/.state/plugins))/prompt-compressor .
 
 bench-compressor: ## S8 + S8b Prompt Compressor overhead (run bench-up and this with PC_PLUGIN_DIR set)
 	@test -n "$(PC_PLUGIN_DIR)" || { echo "set PC_PLUGIN_DIR (see make bench-plugin-compressor) for bench-up and bench-compressor"; exit 1; }
-	$(BENCH_RUN) seed -compressor file:///opt/microgateway/plugins/prompt-compressor
+	$(BENCH_SEED) -compressor file:///opt/microgateway/plugins/prompt-compressor
 	$(BENCH_RUN) run $(BENCH_SCENARIOS)/s8-prompt-compressor.yaml $(BENCH_SCENARIOS)/s8b-prompt-compressor-large.yaml
 
 bench-build-gateway: ## Build an edge image from another checkout: make bench-build-gateway SRC=<path> TAG=<tag>
@@ -1298,15 +1340,15 @@ bench-build-gateway: ## Build an edge image from another checkout: make bench-bu
 
 bench-swap: ## Run the edge from another image and re-seed: make bench-swap TAG=<tag>
 	@test -n "$(TAG)" || { echo "usage: make bench-swap TAG=<tag> (an image gwbench-microgateway:<tag>)"; exit 1; }
-	GATEWAY_IMAGE=gwbench-microgateway:$(TAG) $(BENCH_COMPOSE) up -d --no-build --force-recreate --wait gateway
-	$(BENCH_RUN) seed
+	GATEWAY_IMAGE=gwbench-microgateway:$(TAG) $(BENCH_COMPOSE) up -d --no-build --force-recreate --wait gateway $(if $(filter 2,$(BENCH_REPLICAS)),gateway-2)
+	$(BENCH_SEED)
 
 bench-report: ## Regenerate reports: make bench-report RUN=<results dir name>
 	$(BENCH_RUN) report /bench/$(BENCH_DIR)/results/$(RUN)
 
 .PHONY: bench-up bench-down bench-seed bench-seed-vendors bench-smoke bench-overhead bench-real \
 	bench-stress bench-spike bench-soak bench-report bench-unit bench-build-gateway bench-swap \
-	bench-plugin-compressor bench-compressor
+	bench-plugin-compressor bench-compressor bench-coding bench-coding-ingest
 
 bench-unit: ## Unit tests for the benchmark tooling and Server-Timing
 	go test ./benchmarks/... ./pkg/testinfra/mockllm/ ./metrics/
