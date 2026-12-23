@@ -133,6 +133,19 @@ type SpendAnomalyContributor struct {
 	Actual    float64 `json:"actual"`
 }
 
+// SpendAnomalyStoredContributor is a contributor as the anomaly row and the
+// API have it, where the dimension can also be project or agent_type. The
+// cost.anomaly event has neither: its contract is SpendAnomalyContributor.
+type SpendAnomalyStoredContributor struct {
+	Dimension string `json:"dimension"`
+	Value     string `json:"value"`
+	// ID is the project's or the agent type's id; the other dimensions have
+	// none.
+	ID       string  `json:"id,omitempty"`
+	Expected float64 `json:"expected"`
+	Actual   float64 `json:"actual"`
+}
+
 // SpendAnomalyRelatedScope is a parent scope whose own candidate this
 // anomaly explains (it was suppressed in its favour).
 type SpendAnomalyRelatedScope struct {
@@ -189,10 +202,10 @@ type SpendAnomaly struct {
 	LastAlertedExcess float64  `json:"last_alerted_excess" gorm:"not null;default:0"`
 
 	// Driver is volume, size, mix or empty (detect.Driver).
-	Driver        string                     `json:"driver" gorm:"size:16;not null;default:''"`
-	Contributors  []SpendAnomalyContributor  `json:"contributors" gorm:"serializer:json"`
-	RelatedScopes []SpendAnomalyRelatedScope `json:"related_scopes" gorm:"serializer:json"`
-	Budget        *SpendAnomalyBudget        `json:"budget" gorm:"serializer:json"`
+	Driver        string                          `json:"driver" gorm:"size:16;not null;default:''"`
+	Contributors  []SpendAnomalyStoredContributor `json:"contributors" gorm:"serializer:json"`
+	RelatedScopes []SpendAnomalyRelatedScope      `json:"related_scopes" gorm:"serializer:json"`
+	Budget        *SpendAnomalyBudget             `json:"budget" gorm:"serializer:json"`
 	// Unpriced marks a token or request anomaly on a scope with no cost.
 	Unpriced    bool `json:"unpriced" gorm:"not null;default:false"`
 	InBandCount int  `json:"in_band_count" gorm:"not null;default:0"`

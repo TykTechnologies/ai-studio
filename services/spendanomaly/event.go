@@ -54,8 +54,9 @@ type EventV1 struct {
 	Confidence Confidence `json:"confidence"`
 	Driver     Driver     `json:"driver"`
 
-	// Contributors are the top 3 by excess (empty until computed).
-	Contributors []Contributor `json:"contributors"`
+	// Contributors are the top 3 by excess (empty until computed), without
+	// the largest project and agent type: schema version 1 allows 3.
+	Contributors []EventContributor `json:"contributors"`
 	// RelatedScopes are parent scopes this anomaly explains.
 	RelatedScopes []RelatedScope `json:"related_scopes"`
 	Budget        Budget         `json:"budget"`

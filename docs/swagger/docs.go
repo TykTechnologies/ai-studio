@@ -11575,7 +11575,7 @@ const docTemplate = `{
         },
         "/common/spend-anomalies": {
             "get": {
-                "description": "Anomalies of the Apps the caller owns or that belong to a Team they own, and of the Teams they own (Enterprise with a valid license), newest opened first. Same filters as the admin list. 404 while SPEND_ANOMALIES_ENABLED is off.",
+                "description": "Anomalies of the Apps the caller owns or that belong to a Team they own, and of the Teams they own (Enterprise with a valid license), newest opened first. Takes the filters of the admin list except project_id and agent_type_id. 404 while SPEND_ANOMALIES_ENABLED is off.",
                 "produces": [
                     "application/json"
                 ],
@@ -31360,7 +31360,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Anomalies the caller may see, newest opened first: App anomalies in the Workspaces where the caller reads Apps, LLM anomalies with LLM read, and Team and org anomalies with a global read of Apps. Without a global read of Apps, an LLM anomaly's contributors leave out dimensions app, user, on_behalf_of and acting_agent (other Workspaces' traffic) and contributors_redacted is true when any were left out. Team anomalies (and scope_type=team) only in Enterprise with a valid license. from and to select anomalies whose window overlaps [from, to). Amounts are in currency units for cost. 404 while SPEND_ANOMALIES_ENABLED is off.",
+                "description": "Anomalies the caller may see, newest opened first: App anomalies in the Workspaces where the caller reads Apps, LLM anomalies with LLM read, and Team and org anomalies with a global read of Apps. Without a global read of Apps, an LLM anomaly's contributors leave out dimensions app, user, on_behalf_of, acting_agent and project (other Workspaces' traffic) and contributors_redacted is true when any were left out. Team anomalies (and scope_type=team) only in Enterprise with a valid license. from and to select anomalies whose window overlaps [from, to). project_id and agent_type_id select anomalies with that project or agent type among their contributors, which anomalies from before those dimensions do not have; project_id also selects the anomalies of Apps that are in the project now, so older ones match too and a moved App counts under its new project. Amounts are in currency units for cost. 404 while SPEND_ANOMALIES_ENABLED is off.",
                 "produces": [
                     "application/json"
                 ],
@@ -31379,6 +31379,18 @@ const docTemplate = `{
                         "type": "integer",
                         "description": "Scope id",
                         "name": "scope_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Only anomalies this project contributed to, and those of its Apps",
+                        "name": "project_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only anomalies this agent type of the catalog contributed to",
+                        "name": "agent_type_id",
                         "in": "query"
                     },
                     {
@@ -49305,10 +49317,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "contributors": {
-                    "description": "Contributors are the top 3 by excess. For a caller without a global\nread of Apps, an LLM, Team or org anomaly (traffic from several\nWorkspaces) leaves out the identifying ones (dimensions app, user,\non_behalf_of and acting_agent); contributors_redacted is then true if\nany were left out.",
+                    "description": "Contributors are the top 3 by excess, then the largest project and the\nlargest agent type (with their id). For a caller without a global\nread of Apps, an LLM, Team or org anomaly (traffic from several\nWorkspaces) leaves out the identifying ones (dimensions app, user,\non_behalf_of, acting_agent and project); contributors_redacted is then\ntrue if any were left out.",
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/models.SpendAnomalyContributor"
+                        "$ref": "#/definitions/models.SpendAnomalyStoredContributor"
                     }
                 },
                 "contributors_redacted": {
@@ -54425,23 +54437,6 @@ const docTemplate = `{
                 }
             }
         },
-        "models.SpendAnomalyContributor": {
-            "type": "object",
-            "properties": {
-                "actual": {
-                    "type": "number"
-                },
-                "dimension": {
-                    "type": "string"
-                },
-                "expected": {
-                    "type": "number"
-                },
-                "value": {
-                    "type": "string"
-                }
-            }
-        },
         "models.SpendAnomalyFloorOverride": {
             "type": "object",
             "properties": {
@@ -54463,6 +54458,27 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "models.SpendAnomalyStoredContributor": {
+            "type": "object",
+            "properties": {
+                "actual": {
+                    "type": "number"
+                },
+                "dimension": {
+                    "type": "string"
+                },
+                "expected": {
+                    "type": "number"
+                },
+                "id": {
+                    "description": "ID is the project's or the agent type's id; the other dimensions have\nnone.",
+                    "type": "string"
+                },
+                "value": {
                     "type": "string"
                 }
             }
