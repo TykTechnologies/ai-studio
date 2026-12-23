@@ -36,7 +36,6 @@ import {
   STATUSES,
   TABS,
   TYPES,
-  emptyFilters,
   filtersFromSearchParams,
   filtersToSearchParams,
   hasListFilters,
@@ -278,7 +277,9 @@ const SpendAnomalies = () => {
                   )}
                   {hasListFilters(filters) && (
                     <Button
-                      onClick={() => filter({ ...emptyFilters(), sort: filters.sort })}
+                      onClick={() =>
+                        filter({ status: "", severity: "", type: "", scopeType: "", scopeId: "", projectId: "", agentTypeId: "", from: "", to: "" })
+                      }
                     >
                       Clear filters
                     </Button>

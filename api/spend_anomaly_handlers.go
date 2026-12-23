@@ -632,7 +632,7 @@ func (a *API) spendAnomalyOwnedBy(c *gin.Context, user *models.User, an *models.
 
 // listMySpendAnomalies godoc
 // @Summary List the anomalies of the scopes the caller owns
-// @Description Anomalies of the Apps the caller owns or that belong to a Team they own, and of the Teams they own (Enterprise with a valid license), newest opened first. Same filters as the admin list. 404 while SPEND_ANOMALIES_ENABLED is off.
+// @Description Anomalies of the Apps the caller owns or that belong to a Team they own, and of the Teams they own (Enterprise with a valid license), newest opened first. Takes the filters of the admin list except project_id and agent_type_id. 404 while SPEND_ANOMALIES_ENABLED is off.
 // @Tags common
 // @Produce json
 // @Param scope_type query string false "app or team"
