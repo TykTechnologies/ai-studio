@@ -25,8 +25,9 @@ type cimdServer struct {
 	srv      *httptest.Server
 	fetches  atomic.Int32
 	mu       sync.Mutex
-	redirect string // the redirect URI documents list
-	fail     bool   // answer 500
+	redirect string   // the redirect URI documents list
+	grants   []string // grant_types of the documents; none: left out
+	fail     bool     // answer 500
 }
 
 func newCIMDServer(t *testing.T, a *API) *cimdServer {
@@ -40,11 +41,15 @@ func newCIMDServer(t *testing.T, a *API) *cimdServer {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		doc := map[string]any{
 			"client_id":     s.srv.URL + r.URL.Path,
 			"client_name":   "Doc Agent",
 			"redirect_uris": []string{s.redirect},
-		})
+		}
+		if s.grants != nil {
+			doc["grant_types"] = s.grants
+		}
+		_ = json.NewEncoder(w).Encode(doc)
 	}))
 	t.Cleanup(s.srv.Close)
 	pool := x509.NewCertPool()
@@ -149,6 +154,28 @@ func TestOAuthAuthorize_CIMDClient(t *testing.T) {
 		require.Equal(t, strings.TrimPrefix(docs.srv.URL, "https://"), resp.ClientHost)
 		require.Equal(t, "Doc Agent", resp.ClientName)
 	})
+}
+
+// A document that also names the device grant, as VS Code's does, is
+// accepted without it: the client cannot start a device sign-in (znqr.100).
+func TestOAuthAuthorize_CIMDClientNamingTheDeviceGrant(t *testing.T) {
+	withDeviceGrant(t, true)
+	apiInstance, router, _, _, _, _, mockAuthSvc := setupTestAPIWithMocks(t)
+	mockAuthSvc.SimulateAuthenticatedUser = ensureUserInDB(t, apiInstance.config.DB, testUserGlobal)
+	docs := newCIMDServer(t, apiInstance)
+	docs.grants = []string{"authorization_code", "refresh_token", services.DeviceCodeGrantType}
+	clientID := docs.srv.URL + "/client.json"
+
+	w := performOAuthRequest(router, "GET", cimdAuthorizeURL(clientID, "https://agent.example.com/cb"), nil, nil)
+	require.Equal(t, http.StatusFound, w.Code, w.Body.String())
+	client, err := services.NewOAuthClientService(apiInstance.config.DB).GetClient(clientID)
+	require.NoError(t, err)
+	require.Equal(t, "authorization_code refresh_token", client.GrantTypes)
+
+	w = performOAuthRequest(router, "POST", "/oauth/device_authorization", url.Values{"client_id": {clientID}}.Encode(),
+		map[string]string{"Content-Type": "application/x-www-form-urlencoded"})
+	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	require.Equal(t, "unauthorized_client", oauthErr(t, w.Body.Bytes())["error"])
 }
 
 // Refusals before any fetch: a client_id URL the draft does not allow.

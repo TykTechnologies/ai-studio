@@ -121,7 +121,7 @@ type Document struct {
 	JWKSURI string          `json:"jwks_uri"`
 }
 
-// supportedGrantTypes are the grants a document client may name.
+// supportedGrantTypes are the grants a document client may use.
 var supportedGrantTypes = []string{"authorization_code", "refresh_token"}
 
 // forbiddenFields are refused outright: a document is public, so a shared
@@ -130,7 +130,8 @@ var forbiddenFields = []string{"client_secret", "client_secret_expires_at"}
 
 // Parse decodes and validates a document served at clientID. checkRedirects
 // is the redirect URI policy (config OAuthRegistration.Check). The returned
-// document has its auth method and grant types filled in.
+// document has its auth method and grant types filled in, and names only the
+// grants the client may use.
 func Parse(clientID string, body []byte, checkRedirects func([]string) error) (*Document, error) {
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(body, &raw); err != nil {
@@ -189,11 +190,10 @@ func Parse(clientID string, body []byte, checkRedirects func([]string) error) (*
 	if len(doc.GrantTypes) == 0 {
 		doc.GrantTypes = slices.Clone(supportedGrantTypes)
 	}
-	for _, g := range doc.GrantTypes {
-		if !slices.Contains(supportedGrantTypes, g) {
-			return nil, fmt.Errorf("%w: grant type %q is not supported", ErrInvalidDocument, g)
-		}
-	}
+	// One document serves every authorization server, so it may name grants
+	// Studio does not offer such a client (VS Code's names the device grant):
+	// they are left out, and the client never gets them.
+	doc.GrantTypes = slices.DeleteFunc(doc.GrantTypes, func(g string) bool { return !slices.Contains(supportedGrantTypes, g) })
 	if !slices.Contains(doc.GrantTypes, "authorization_code") {
 		return nil, fmt.Errorf("%w: grant_types must include authorization_code", ErrInvalidDocument)
 	}

@@ -89,6 +89,14 @@ func TestParse(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"authorization_code"}, doc.GrantTypes)
 
+	// Grants a document client cannot use are left out (VS Code's document
+	// names the device grant).
+	doc, err = Parse(testID, docJSON(t, func(d map[string]any) {
+		d["grant_types"] = []string{"authorization_code", "refresh_token", "urn:ietf:params:oauth:grant-type:device_code"}
+	}), openRedirects(t))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"authorization_code", "refresh_token"}, doc.GrantTypes)
+
 	refused := map[string]func(map[string]any){
 		"client_id mismatch":    func(d map[string]any) { d["client_id"] = "https://evil.example.com/client.json" },
 		"client_id missing":     func(d map[string]any) { delete(d, "client_id") },
@@ -104,7 +112,7 @@ func TestParse(t *testing.T) {
 		"policy refuses":     func(d map[string]any) { d["redirect_uris"] = []string{"javascript:alert(1)"} },
 		"secret auth method": func(d map[string]any) { d["token_endpoint_auth_method"] = "client_secret_basic" },
 		"private_key_jwt":    func(d map[string]any) { d["token_endpoint_auth_method"] = "private_key_jwt" },
-		"unknown grant":      func(d map[string]any) { d["grant_types"] = []string{"authorization_code", "password"} },
+		"only other grants":  func(d map[string]any) { d["grant_types"] = []string{"password"} },
 		"no code grant":      func(d map[string]any) { d["grant_types"] = []string{"refresh_token"} },
 		"no code response":   func(d map[string]any) { d["response_types"] = []string{"token"} },
 		"wrong type":         func(d map[string]any) { d["redirect_uris"] = "https://app.example.com/cb" },
