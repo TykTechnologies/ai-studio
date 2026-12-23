@@ -116,11 +116,7 @@ func StartRoller(db *gorm.DB, leader partition.Leader) (stop func()) {
 			done.Wait()
 			close(stopped)
 		}()
-		select {
-		case <-stopped:
-		case <-time.After(10 * time.Second):
-			logger.Warn("Context ledger: stopping the rollups timed out")
-		}
+		waitFor(stopped, "the rollups")
 	}
 }
 
@@ -248,6 +244,8 @@ type rolled struct {
 	request *models.LedgerRollRequest
 	rollups
 	from time.Time // days before it were not computed
+	// expiredOn is the stored RawExpiredOn it was computed for.
+	expiredOn *time.Time
 }
 
 // roll computes and writes a group. The rows are read and computed outside of a
@@ -306,7 +304,9 @@ func (r *roller) later(ctx context.Context, req *models.LedgerRollRequest, err e
 	now := r.now().UTC()
 	pause := min(max(now.Sub(req.QueuedAt), rollRetry), rollRetryMax)
 	logger.Errorf("Context ledger: rollups of a session of App %d not updated, next attempt in %s: %v", req.AppID, pause.Round(time.Second), err)
-	if err := ofSession(r.db.WithContext(ctx).Model(&models.LedgerRollRequest{}), req).Update("due_at", now.Add(pause)).Error; err != nil {
+	// Not a newer request, after another replica finished this one.
+	err = ofSession(r.db.WithContext(ctx).Model(&models.LedgerRollRequest{}), req).Where("queued_at = ?", req.QueuedAt).Update("due_at", now.Add(pause)).Error
+	if err != nil {
 		logger.Errorf("Context ledger: %v", err)
 	}
 }
@@ -325,25 +325,41 @@ func (r *roller) compute(ctx context.Context, req *models.LedgerRollRequest) (ro
 		d.days, err = daysWithoutSession(db, req, d.from)
 		return d, err
 	}
-	rows, over, err := loadSession(db, req, r.limit)
+	stored, err := storedSession(db, req)
 	if err != nil {
 		return d, err
+	}
+	if stored != nil && stored.RawExpiredOn != nil {
+		d.expiredOn = stored.RawExpiredOn
+		d.rollups, err = recount(db, req, stored, r.limit)
+		return d, err
+	}
+	d.rollups, err = r.rollSession(ctx, req, allTime)
+	return d, err
+}
+
+// rollSession computes a session from the raw rows of a period.
+func (r *roller) rollSession(ctx context.Context, req *models.LedgerRollRequest, raw period) (got rollups, err error) {
+	db := r.db.WithContext(ctx)
+	rows, over, err := loadSession(db, req, raw, r.limit)
+	if err != nil {
+		return rollups{}, err
 	}
 	prices := r.prices.Load()
 	if prices == nil {
 		p, err := loadPrices(ctx, db)
 		if err != nil {
-			return d, err
+			return rollups{}, err
 		}
 		prices = &p
 		r.prices.Store(prices)
 	}
-	d.rollups = roll(rows, *prices)
-	if over && d.session != nil {
+	got = roll(rows, *prices)
+	if over && got.session != nil {
 		r.isOver(req)
-		err = addLater(db, req, rows.records, &d.rollups)
+		err = addLater(db, req, rows.records, &got)
 	}
-	return d, err
+	return got, err
 }
 
 // isOver reports a session above the size limit, once.
@@ -384,6 +400,16 @@ func (r *roller) write(ctx context.Context, sessions []rolled) error {
 		}
 		changed := map[time.Time]bool{}
 		for _, d := range sessions {
+			var stored *models.LedgerSessionRollup
+			if d.request.SessionID != "" {
+				var err error
+				if stored, err = storedSession(tx, d.request); err != nil {
+					return err
+				}
+				if stored != nil && !sameDay(stored.RawExpiredOn, d.expiredOn) {
+					continue // it became final meanwhile; the request stays due
+				}
+			}
 			if ok, err := finish(tx, d.request, now); err != nil || !ok {
 				if err != nil {
 					return err
@@ -394,12 +420,7 @@ func (r *roller) write(ctx context.Context, sessions []rolled) error {
 				if d.session == nil { // its ledger rows came first
 					continue
 				}
-				if final, err := isFinal(tx, d.request); err != nil {
-					return err
-				} else if final {
-					continue
-				}
-				if err := writeSession(tx, d.request, d.rollups, now); err != nil {
+				if err := writeSession(tx, d.request, stored, d.rollups, now); err != nil {
 					return err
 				}
 			}
@@ -414,6 +435,10 @@ func (r *roller) write(ctx context.Context, sessions []rolled) error {
 		}
 		return nil
 	})
+}
+
+func sameDay(a, b *time.Time) bool {
+	return a == nil && b == nil || a != nil && b != nil && a.Equal(*b)
 }
 
 // finish deletes a request that nothing was added to since it was read. Else the
