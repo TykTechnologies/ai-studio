@@ -995,7 +995,7 @@ func TestCredentialSync_KeyDeactivatedBySyncIsRefusedOnTheNextRequest(t *testing
 // registry has its status; an active agent's key is served.
 func TestCredentialSync_SuspendedAgentKeyRefusedAsTheAgent(t *testing.T) {
 	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
-		t.Cleanup(func() { installAgentApps(nil, time.Time{}) })
+		t.Cleanup(func() { installAgentApps(nil, time.Time{}, time.Time{}) })
 		e := newSyncedEdge(t, db, 24*time.Hour)
 		e.hub.apps[1] = pbApp(1, "suspended-agent", false) // the hub sends it inactive
 		e.hub.apps[2] = pbApp(2, "active-agent", true)
@@ -1004,7 +1004,7 @@ func TestCredentialSync_SuspendedAgentKeyRefusedAsTheAgent(t *testing.T) {
 		e.hub.set(SyncedCredentialUpdate{CredentialID: 12, SecretHash: e.hash(keyB), AppID: 1, Active: false, UpdatedAt: now})
 		e.hub.set(SyncedCredentialUpdate{CredentialID: 13, SecretHash: e.hash(keyC), AppID: 2, Active: true, UpdatedAt: now})
 		require.NoError(t, e.list.Sync(context.Background(), e.hub))
-		installAgentApps([]*pb.AgentAppConfig{{AppId: 1, Status: models.AgentStatusSuspended}, {AppId: 2, Status: models.AgentStatusActive}}, time.Time{})
+		holdSnapshotAgents([]*pb.AgentAppConfig{{AppId: 1, Status: models.AgentStatusSuspended}, {AppId: 2, Status: models.AgentStatusActive}})
 
 		for _, key := range []string{keyA, keyB} {
 			_, err := e.h.ValidateAPIToken(key)

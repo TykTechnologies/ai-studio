@@ -267,8 +267,9 @@ describe("AgentSessionDetail", () => {
     fireEvent.change(input, { target: { value: "web" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(agentTracingService.search).toHaveBeenCalledWith(SESSION_ID, "web"));
-    expect(await screen.findByTestId("find-count")).toHaveTextContent("1 of 1");
-    expect(row(ids.tool1)).toHaveAttribute("aria-pressed", "true");
+    // The count is on the page, empty, before the answer arrives.
+    await waitFor(() => expect(screen.getByTestId("find-count")).toHaveTextContent("1 of 1"));
+    await waitFor(() => expect(row(ids.tool1)).toHaveAttribute("aria-pressed", "true"));
   });
 
   it("opens a large session on a window of whole turns and steps it by turns", async () => {

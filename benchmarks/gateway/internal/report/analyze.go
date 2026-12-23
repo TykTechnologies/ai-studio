@@ -18,6 +18,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/probe"
 	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/run"
 	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/sampler"
+	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/sched"
 	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/stats"
 )
 
@@ -672,6 +673,17 @@ func resources(samples []sampler.Sample, from, to time.Time) *Resources {
 func checks(mode string, calibration bool, baseline string, maxLag float64, cells []CellSummary) []Check {
 	var out []Check
 	for _, c := range cells {
+		if c.Sessions != nil {
+			// The section says what was offered. With calls dropped that is
+			// not the scenario's load, and nothing else shows it.
+			dropped := 0
+			for _, a := range c.Arms {
+				dropped += a.ErrorKinds[sched.Overflow]
+			}
+			out = append(out, Check{Cell: c.Name, Name: "load generator sent every call", Severity: "fail",
+				Passed: dropped == 0,
+				Detail: fmt.Sprintf("%d calls were not sent because it was at its in-flight limit (max_in_flight)", dropped)})
+		}
 		for _, a := range c.Arms {
 			if mode == "open" {
 				lag := a.Lag.P99

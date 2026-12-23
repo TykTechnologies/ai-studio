@@ -370,16 +370,7 @@ func (c *compiler) hooks() {
 		return
 	}
 	target := c.main.at(c.Managed())
-	events := settings{}
-	for _, cmd := range h.Commands {
-		hook := settings{"type": "command", "command": cmd.Command}
-		if cmd.TimeoutSeconds > 0 {
-			hook["timeout"] = cmd.TimeoutSeconds
-		}
-		name := hookEvents[cmd.Event]
-		groups, _ := events[name].([]settings)
-		events[name] = append(groups, settings{"hooks": []settings{hook}})
-	}
+	events := emit.Hooks(c.out, h, hookEvents)
 	if len(events) > 0 {
 		target["hooks"] = events
 	}
@@ -397,7 +388,7 @@ func (c *compiler) hooks() {
 	if len(events) > 0 || c.Locks(h.Section) {
 		c.Wrote("hooks.commands", h.Enforcement)
 	} else {
-		c.out.Partial("hooks.commands", "The list is empty, so there is nothing to write.")
+		c.out.Partial("hooks.commands", "There is no command to write.")
 	}
 }
 

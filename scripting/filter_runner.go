@@ -259,6 +259,9 @@ func (g *guardrailRunner) RunScript(input *ScriptInput, svc services.ServiceInte
 			out, err = g.panicked(input, r), nil
 		}
 		g.stampFilterID(out)
+		if err != nil || checkFailed(out) {
+			g.noteFailed(input, out)
+		}
 		markOwnerVisible(g.filter.Config, out)
 	}()
 	return g.run(input, svc)
@@ -281,6 +284,40 @@ func (g *guardrailRunner) stampFilterID(out *ScriptOutput) {
 			out.ComplianceEvents[i].Metadata = map[string]interface{}{}
 		}
 		out.ComplianceEvents[i].Metadata[FilterIDKey] = g.filter.ID
+	}
+}
+
+// checkFailed reports whether out says that a check could not be done.
+func checkFailed(out *ScriptOutput) bool {
+	return out != nil && slices.ContainsFunc(out.ComplianceEvents, func(ev ComplianceEventOutput) bool { return isFailureEvent(ev.EventType) })
+}
+
+func isFailureEvent(eventType string) bool {
+	return eventType == "guardrail.error" || eventType == "guardrail."+unscannedDetector
+}
+
+// noteFailed notes that a check of a stream could not be done, in out too when
+// it leaves text unchecked.
+func (g *guardrailRunner) noteFailed(input *ScriptInput, out *ScriptOutput) {
+	if input.IsChunk && input.Checked.Failed(g.filter.ID, input.CurrentBuffer, input.IsFinal) && out != nil {
+		noteRestUnchecked(out)
+	}
+}
+
+// noteRestUnchecked says, in the events of a stream's last check that could
+// not be done, that the rest of the answer, which the client has, was not
+// checked.
+func noteRestUnchecked(out *ScriptOutput) {
+	for i := range out.ComplianceEvents {
+		ev := &out.ComplianceEvents[i]
+		if !isFailureEvent(ev.EventType) {
+			continue
+		}
+		ev.Description += "; the rest of the answer was not checked"
+		if ev.Metadata == nil {
+			ev.Metadata = map[string]interface{}{}
+		}
+		ev.Metadata["rest_not_checked"] = true
 	}
 }
 
@@ -352,6 +389,9 @@ func (g *guardrailRunner) panicked(input *ScriptInput, r any) *ScriptOutput {
 }
 
 func (g *guardrailRunner) run(input *ScriptInput, svc services.ServiceInterface) (*ScriptOutput, error) {
+	if input.RestOnly && !input.Checked.Rest(g.filter.ID, input.CurrentBuffer) {
+		return passThrough(input), nil // nothing new
+	}
 	p, err := g.prepare()
 	if errors.Is(err, guardrails.ErrNoProviders) {
 		warnNoProvidersOnce.Do(func() {
@@ -373,19 +413,27 @@ func (g *guardrailRunner) run(input *ScriptInput, svc services.ServiceInterface)
 		if p.cfg.Shadow && input.RecordEvents != nil {
 			// A shadow filter never changes traffic, even when it cannot
 			// run: the failure is recorded and the traffic goes on.
+			g.noteFailed(input, failed)
 			g.recordEvents(input.RecordEvents, input.Ctx, &ScriptOutput{ComplianceEvents: failed.ComplianceEvents})
 			return passThrough(input), nil
 		}
 		return failed, nil
 	}
 
-	if input.IsChunk && !shouldEvaluateChunk(input, p.cfg.EvaluateEvery(p.caps)) {
-		return passThrough(input), nil
+	if input.IsChunk {
+		if !shouldEvaluateChunk(input, p.cfg.EvaluateEvery(p.caps)) {
+			return passThrough(input), nil
+		}
+		input.Checked.Begin(g.filter.ID, input.CurrentBuffer)
 	}
 	if p.cfg.Shadow && input.RecordEvents != nil {
 		return g.shadow(input, p, svc), nil
 	}
-	return g.evaluate(input, p, svc)
+	out, err := g.evaluate(input, p, svc)
+	if input.IsChunk && err == nil && !checkFailed(out) {
+		input.Checked.Done(g.filter.ID, input.CurrentBuffer)
+	}
+	return out, err
 }
 
 // evaluate classifies input with the prepared guardrail and maps the verdict

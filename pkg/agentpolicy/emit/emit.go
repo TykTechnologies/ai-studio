@@ -7,6 +7,10 @@
 // honor becomes a Warning, a field the emitter should have written and did
 // not is an error, and so is output the vendor's schema refuses. Nothing in
 // a policy is dropped without a trace.
+//
+// Some policies have no settings at all. Compile refuses a locked policy that
+// loses an entry of a restriction, such as a deny rule (refused), and an
+// emitter refuses one whose lock would hold nothing.
 package emit
 
 import (
@@ -134,6 +138,9 @@ const (
 	// WarnNotWritten: the agent has the setting, but nothing of the field's
 	// value has an equivalent.
 	WarnNotWritten WarningCode = "not_written"
+	// WarnNotEnforced: the agent can still do what the policy forbids, because
+	// it has no such setting, or no rules of the kind that an entry needs.
+	WarnNotEnforced WarningCode = "not_enforced"
 	// WarnRequires: it only works under a condition that the compiler cannot
 	// check, which the message names.
 	WarnRequires WarningCode = "requires"
@@ -199,6 +206,18 @@ type Output struct {
 	docs     []Document
 	marks    map[Field]agentpolicy.Enforcement
 	warnings []Warning
+	// unenforced are those of warnings that came from Unenforced.
+	unenforced []Warning
+	blocked    map[Field]bool
+}
+
+// Blocked says that nothing f forbids gets through, although the agent has
+// no such setting: another one blocks it.
+func (o *Output) Blocked(f Field) {
+	if o.blocked == nil {
+		o.blocked = map[Field]bool{}
+	}
+	o.blocked[f] = true
 }
 
 // Add adds a settings file.
@@ -223,6 +242,16 @@ func (o *Output) mark(e agentpolicy.Enforcement, fields []Field) {
 // equivalent in the agent. If nothing of it has, f is not marked either, and
 // the warning becomes WarnNotWritten.
 func (o *Output) Partial(f Field, message string) { o.Warn(WarnPartial, f, message) }
+
+// Unenforced is Partial for an entry that the agent has no way to express,
+// although it has rules of that kind, so that something the policy forbids
+// gets through. An entry that is written but matches more, or that is lost
+// where nothing gets through, is only Partial. Where the agent has no rules
+// of that kind, the warning is WarnNotEnforced.
+func (o *Output) Unenforced(f Field, message string) {
+	o.Partial(f, message)
+	o.unenforced = append(o.unenforced, Warning{Field: f, Message: message})
+}
 
 // Warn adds a warning that depends on more than the capability matrix.
 func (o *Output) Warn(code WarningCode, f Field, message string) {
@@ -487,11 +516,16 @@ func compile(e Emitter, in Input) (*Result, error) {
 	if err := e.Emit(in, out); err != nil {
 		return nil, err
 	}
+	if err := refused(e.AgentType(), out.unenforced, in.Delivery, enforcement, func(f Field) bool {
+		return written(effective(caps[f], versions))
+	}); err != nil {
+		return nil, err
+	}
 	partial := map[Field]bool{}
 	warned := map[Field]bool{}
 	for _, w := range out.warnings {
 		warned[w.Field] = true
-		partial[w.Field] = partial[w.Field] || w.Code == WarnPartial
+		partial[w.Field] = partial[w.Field] || w.Code == WarnPartial || w.Code == WarnNotEnforced
 	}
 
 	warnings := append(outside, out.warnings...)
@@ -501,7 +535,7 @@ func compile(e Emitter, in Input) (*Result, error) {
 			c = sectionCapability(caps, f)
 		}
 		support := effective(c, versions)
-		warnings = append(warnings, fieldWarnings(f, c, support, enforcement[f], versions)...)
+		warnings = append(warnings, fieldWarnings(f, c, support, enforcement[f], versions, forbids(f, policy) && !out.blocked[f])...)
 
 		mark, marked := out.marks[f]
 		switch {
@@ -559,6 +593,27 @@ func compile(e Emitter, in Input) (*Result, error) {
 	return res, nil
 }
 
+// mustEnforce are the restrictions that a locked policy may not lose an entry
+// of. For the others it is a warning.
+var mustEnforce = []Field{"models.allow", "models.deny", "mcp.deny", "permissions.ask", "permissions.deny"}
+
+// refused is the one place that decides whether an entry the agent does not
+// enforce makes the policy unusable for it: if it is of one of mustEnforce,
+// and locked. Where the agent has no such setting at all, or no rules of that
+// kind, the policy can be used, and a warning says what is not enforced.
+func refused(agentType string, unenforced []Warning, d Delivery, enforcement map[Field]agentpolicy.Enforcement, has func(Field) bool) error {
+	var entries []string
+	for _, w := range unenforced {
+		if d != User && enforcement[w.Field] == agentpolicy.Lock && slices.Contains(mustEnforce, w.Field) && has(w.Field) {
+			entries = append(entries, fmt.Sprintf("%s: %s", w.Field, strings.TrimSuffix(w.Message, ".")))
+		}
+	}
+	if len(entries) == 0 {
+		return nil
+	}
+	return fmt.Errorf("the policy locks entries that %s cannot enforce. %s. Rewrite these entries, do not lock their section, or assign a separate pack to this agent type", agentType, strings.Join(entries, ". "))
+}
+
 // expected is how a field must be written: as the policy says, unless the
 // agent only knows one way.
 func expected(s Support, want agentpolicy.Enforcement) agentpolicy.Enforcement {
@@ -606,7 +661,16 @@ func versionWarnings(covered, asked Range) []Warning {
 	return out
 }
 
-func fieldWarnings(f Field, c Capability, support Support, want agentpolicy.Enforcement, versions Range) []Warning {
+// forbids reports whether f keeps the agent from something in p.
+func forbids(f Field, p *agentpolicy.Policy) bool {
+	switch f {
+	case "models.allow", "models.deny", "mcp.allow", "mcp.deny", "permissions.ask", "permissions.deny", "sandbox.network.allow", "sandbox.network.deny":
+		return true
+	}
+	return f == "sandbox.mode" && p.Sandbox.Mode != agentpolicy.SandboxOff
+}
+
+func fieldWarnings(f Field, c Capability, support Support, want agentpolicy.Enforcement, versions Range, forbids bool) []Warning {
 	var out []Warning
 	warn := func(code WarningCode, r Range, msg string) {
 		if c.Note != "" {
@@ -615,11 +679,14 @@ func fieldWarnings(f Field, c Capability, support Support, want agentpolicy.Enfo
 		out = append(out, Warning{Code: code, Field: f, Versions: r, Message: msg})
 	}
 	absent := func(s Support, r Range) {
+		code, msg := WarnUnsupported, "The agent has no such setting"
 		if s == Ignored {
-			warn(WarnIgnored, r, "The client ignores this setting silently: the user is not governed by it.")
-		} else {
-			warn(WarnUnsupported, r, "The agent has no such setting.")
+			code, msg = WarnIgnored, "The client ignores this setting silently"
 		}
+		if forbids {
+			code, msg = WarnNotEnforced, msg+", so it can still do what the policy forbids here"
+		}
+		warn(code, r, msg+".")
 	}
 	if !written(support) {
 		absent(support, Range{})

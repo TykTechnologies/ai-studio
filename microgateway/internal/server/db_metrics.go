@@ -101,7 +101,7 @@ func registerStorageFullMetrics() {
 	}
 	if err := metrics.RegisterLabelledCounterFunc(
 		"microgateway_database_full_writes_total",
-		"Writes the gateway's database refused for lack of room, by kind (configuration, control_contact, budget_blocks, budget_sync_position, analytics)",
+		"Writes the gateway's database refused for lack of room, by kind (configuration, hub_lists, control_contact, budget_blocks, budget_sync_position, analytics)",
 		"write",
 		func() map[string]float64 { return storageFullValues(database.StorageFullFailures()) },
 	); err != nil {
@@ -113,7 +113,7 @@ func registerStorageFullMetrics() {
 // refused, so that an alert on the counter has something to watch.
 func storageFullValues(counts map[string]uint64) map[string]float64 {
 	values := map[string]float64{
-		database.WriteConfiguration: 0, database.WriteControlContact: 0, database.WriteBudgetBlocks: 0,
+		database.WriteConfiguration: 0, database.WriteHubLists: 0, database.WriteControlContact: 0, database.WriteBudgetBlocks: 0,
 		database.WriteBudgetSyncPosition: 0, database.WriteAnalytics: 0,
 	}
 	for kind, n := range counts {

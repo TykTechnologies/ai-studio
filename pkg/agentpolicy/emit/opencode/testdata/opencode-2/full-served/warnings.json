@@ -1,0 +1,160 @@
+[
+  {
+    "code": "requires",
+    "message": "OpenCode applies served settings once the user has run opencode auth login with Studio's address, and until they sign out there. It only gets changes while the token of that sign-in is valid."
+  },
+  {
+    "code": "requires",
+    "message": "These settings do not block OpenCode plugins, and a plugin can add tools that the policy does not list. To block plugins, deliver the locked MCP servers or permissions to the machine."
+  },
+  {
+    "code": "unsupported",
+    "field": "client_version.min",
+    "message": "The agent has no such setting. OpenCode has no limit on its version."
+  },
+  {
+    "code": "not_lockable",
+    "field": "credential.mode",
+    "message": "The policy locks this, but the user can change it."
+  },
+  {
+    "code": "not_lockable",
+    "field": "gateway.base_urls.anthropic",
+    "message": "The policy locks this, but the user can change it. If the policy locks the gateway, other providers are blocked. OpenCode's gateway setting can be overridden by user and project config, so limit the hosts that developer machines can reach."
+  },
+  {
+    "code": "not_lockable",
+    "field": "gateway.base_urls.openai_responses",
+    "message": "The policy locks this, but the user can change it. If the policy locks the gateway, other providers are blocked. OpenCode's gateway setting can be overridden by user and project config, so limit the hosts that developer machines can reach."
+  },
+  {
+    "code": "not_lockable",
+    "field": "headers.agent_type",
+    "message": "The policy locks this, but the user can change it."
+  },
+  {
+    "code": "unsupported",
+    "field": "headers.hints",
+    "message": "The agent has no such setting. OpenCode always sends its session headers, and has no others."
+  },
+  {
+    "code": "not_lockable",
+    "field": "headers.project",
+    "message": "The policy locks this, but the user can change it."
+  },
+  {
+    "code": "unsupported",
+    "field": "hooks.commands",
+    "message": "The agent has no such setting. OpenCode has no hooks that run commands."
+  },
+  {
+    "code": "partial",
+    "field": "mcp.allow",
+    "message": "The server wiki is allowed with any URL or command: OpenCode only checks its name."
+  },
+  {
+    "code": "not_lockable",
+    "field": "mcp.allow",
+    "message": "The policy locks this, but the user can change it. Served settings only apply while the user is signed in to them. To lock this, deliver the settings to the machine."
+  },
+  {
+    "code": "not_lockable",
+    "field": "mcp.deny",
+    "message": "The policy locks this, but the user can change it. Served settings only apply while the user is signed in to them. To lock this, deliver the settings to the machine."
+  },
+  {
+    "code": "not_lockable",
+    "field": "mcp.required",
+    "message": "The policy locks this, but the user can change it."
+  },
+  {
+    "code": "partial",
+    "field": "models.allow",
+    "message": "The policy does not say which wire format a model needs, so this is a guess by its name: names that start with claude use the Anthropic format, all others the OpenAI Responses format."
+  },
+  {
+    "code": "not_enforced",
+    "field": "models.allow",
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. OpenCode offers these models, but the user can add others. The gateway enforces its own model list."
+  },
+  {
+    "code": "not_lockable",
+    "field": "models.default",
+    "message": "The policy locks this, but the user can change it."
+  },
+  {
+    "code": "not_lockable",
+    "field": "permissions.allow",
+    "message": "The policy locks this, but the user can change it."
+  },
+  {
+    "code": "requires",
+    "field": "permissions.ask",
+    "message": "OpenCode compares the text of a command. It does not see the commands that a script or another shell runs."
+  },
+  {
+    "code": "not_lockable",
+    "field": "permissions.ask",
+    "message": "The policy locks this, but the user can change it. Served settings only apply while the user is signed in to them. To lock this, deliver the settings to the machine."
+  },
+  {
+    "code": "partial",
+    "field": "permissions.deny",
+    "message": "read:~/.ssh/** applies to more than it says. Here OpenCode does not know the user's home directory, so the rule holds in every folder."
+  },
+  {
+    "code": "requires",
+    "field": "permissions.deny",
+    "message": "OpenCode compares the text of a command. It does not see the commands that a script or another shell runs."
+  },
+  {
+    "code": "requires",
+    "field": "permissions.deny",
+    "message": "OpenCode applies file rules to its file tools only. Searches and shell commands can still reach the files."
+  },
+  {
+    "code": "partial",
+    "field": "permissions.deny",
+    "message": "OpenCode joins the names of an MCP server and its tool with a _. A rule for the server jira also matches a server whose name starts with jira_, if the rest fits."
+  },
+  {
+    "code": "requires",
+    "field": "permissions.deny",
+    "message": "OpenCode compares a file in the folder it was started in by its path from there. A rule for another folder does not match if the user starts OpenCode below or inside that folder."
+  },
+  {
+    "code": "not_lockable",
+    "field": "permissions.deny",
+    "message": "The policy locks this, but the user can change it. Served settings only apply while the user is signed in to them. To lock this, deliver the settings to the machine."
+  },
+  {
+    "code": "not_enforced",
+    "field": "sandbox.mode",
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. OpenCode has no sandbox."
+  },
+  {
+    "code": "not_enforced",
+    "field": "sandbox.network.allow",
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. OpenCode has no sandbox."
+  },
+  {
+    "code": "not_enforced",
+    "field": "sandbox.network.deny",
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. OpenCode has no sandbox."
+  },
+  {
+    "code": "unsupported",
+    "field": "telemetry.enabled",
+    "message": "The agent has no such setting. OpenCode has no telemetry settings."
+  },
+  {
+    "code": "unsupported",
+    "field": "telemetry.endpoint",
+    "message": "The agent has no such setting. OpenCode has no telemetry settings."
+  },
+  {
+    "code": "unsupported",
+    "field": "telemetry.log_prompts",
+    "message": "The agent has no such setting. OpenCode has no telemetry settings."
+  }
+]

@@ -176,8 +176,13 @@ func analyzeHub(path string, cells []run.CellRecord) (*Hub, error) {
 	}
 	first, last := all[0], all[len(all)-1]
 	during := all[:1] // the samples of the load
-	for end := cells[len(cells)-1].Finished.UnixNano(); len(during) < len(all) && all[len(during)].T <= end; {
-		during = all[:len(during)+1]
+	lastCell := cells[len(cells)-1]
+	for i, s := range all[1:] {
+		// The one taken when the load ended belongs to it; runs before there
+		// was one end at the last sample before that.
+		if s.T <= lastCell.Finished.UnixNano() || s.LoadEnd == lastCell.Name {
+			during = all[:i+2]
+		}
 	}
 	loadEnd := during[len(during)-1]
 	load := float64(loadEnd.T-first.T) / 1e9

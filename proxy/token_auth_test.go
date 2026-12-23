@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -18,10 +19,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity/identityspan"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/services"
@@ -312,6 +315,7 @@ func TestTokenAuth_Unavailable(t *testing.T) {
 func TestTokenAuth_EmbeddedGatewayRefuses(t *testing.T) {
 	t.Parallel()
 	h := newFailoverHarness(t, serveOpenAIText("primary"), serveOpenAIText("never"), nil)
+	h.proxy.credValidator.service = h.service // reads the settings from the database
 	resp, body := h.post("/llm/call/primary/v1/chat/completions", failoverChatBody, "Authorization", "Bearer "+h.apiKey)
 	require.Equal(t, http.StatusOK, resp.StatusCode, "no token auth anywhere; body: %s", body)
 
@@ -323,6 +327,33 @@ func TestTokenAuth_EmbeddedGatewayRefuses(t *testing.T) {
 	resp, body = h.post("/ai/primary/v1/chat/completions", failoverChatBody, "Authorization", "Bearer "+h.apiKey)
 	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, "body: %s", body)
 	assert.Contains(t, string(body), "unavailable")
+}
+
+// unreadableTokenAuth is a service that cannot read the token auth settings.
+type unreadableTokenAuth struct{ *services.Service }
+
+func (unreadableTokenAuth) EndpointsWithTokenAuth(context.Context) (map[string]bool, error) {
+	return nil, errors.New("the database does not answer")
+}
+
+// When the settings cannot be read, the embedded gateway refuses the request:
+// the endpoint may have token auth on. The log says that they could not be
+// read, not that token auth is on.
+func TestTokenAuth_EmbeddedGatewayUnreadableSettings(t *testing.T) {
+	requireSerial(t) // replaces the global logger
+	h := newFailoverHarness(t, serveOpenAIText("never"), serveOpenAIText("never"), nil)
+	h.proxy.credValidator.service = unreadableTokenAuth{h.service}
+	logged := &lockedBuffer{}
+	prev := log.Logger
+	log.Logger = zerolog.New(logged)
+	t.Cleanup(func() { log.Logger = prev })
+
+	resp, body := h.post("/llm/call/primary/v1/chat/completions", failoverChatBody, "Authorization", "Bearer "+h.apiKey)
+	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, "body: %s", body)
+	assert.Empty(t, h.primaryVendor.calls())
+	assert.Contains(t, logged.String(), "token auth settings could not be read")
+	assert.Contains(t, logged.String(), "the database does not answer")
+	assert.NotContains(t, logged.String(), "Token auth is on for this endpoint")
 }
 
 // The body is never read for token auth, so a body over the 4 MiB plugin
@@ -542,4 +573,53 @@ func TestTokenAuth_JWTSVIDIsAttestedEndToEnd(t *testing.T) {
 		assert.Equal(t, string(authidentity.AssuranceAttested), rec.Assurance, path)
 		assert.Equal(t, spiffeID, rec.ActingAgent, path)
 	}
+}
+
+// TAS-84 znqr.309: a refused JWT answers invalid_token, the same for every
+// reason, with the resource metadata an MCP client looks for, and its span
+// says why it was denied. A credential that is no JWT keeps its answer.
+func TestTokenAuth_InvalidTokenAnswer(t *testing.T) {
+	const sent = "Bearer eyJhbGciOiJSUzI1NiJ9.e30.c2ln" // a JWT
+	h := newFailoverHarness(t, serveOpenAIText("never"), serveOpenAIText("never"), nil)
+	tokens := newFakeTokenAuth().enable(AuthTargetLLM, "primary")
+	h.proxy.credValidator.SetAuthHooks(&AuthHooks{TokenAuth: tokens.hook})
+	refusal := func(reason tokenauth.Reason) TokenAuthResult {
+		return TokenAuthResult{Outcome: TokenAuthRefused, Reason: reason, Err: errors.New("secret detail")}
+	}
+	const (
+		path      = "/llm/rest/primary/v1/chat/completions"
+		metadata  = "https://edge.example/.well-known/oauth-protected-resource"
+		challenge = `Bearer realm="MCPResources", resource_metadata="` + metadata + `"`
+	)
+	prev := config.Get("").ProxyOAuthMetadataURL
+	config.Get("").ProxyOAuthMetadataURL = metadata
+	defer func() { config.Get("").ProxyOAuthMetadataURL = prev }()
+
+	for name, res := range map[string]TokenAuthResult{
+		"expired":       refusal(tokenauth.ReasonExpired),
+		"bad signature": refusal(tokenauth.ReasonBadSignature),
+		"no reason":     {Outcome: TokenAuthRefused},
+		"JWT-SVID": {Outcome: TokenAuthRefused, Reason: tokenauth.ReasonUntrustedDomain,
+			Err: authidentity.NewError(authidentity.ErrInvalidToken, "secret detail")},
+		"App gone": {Outcome: TokenAuthAccepted, AppID: 987654},
+	} {
+		t.Run(name, func(t *testing.T) {
+			recorder := withSpanRecorder(t)
+			tokens.results[sent] = res
+			resp, body := h.post(path, failoverChatBody, "Authorization", sent)
+			assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+			assert.JSONEq(t, `{"status":401,"message":"invalid_token","error":"invalid_token"}`, string(body))
+			assert.Equal(t, challenge+`, error="invalid_token"`, resp.Header.Get("WWW-Authenticate"))
+			denied := false
+			for _, s := range recorder.Ended() {
+				got := identityAttrs(s.Attributes())
+				denied = denied || got[identityspan.AttrDecision].AsString() == "deny" && got[identityspan.AttrDenyReason].AsString() == authidentity.ErrInvalidToken
+			}
+			assert.True(t, denied, "a span records the refusal")
+		})
+	}
+
+	resp, body := h.post(path, failoverChatBody, "Authorization", "Bearer "+h.apiKey)
+	assert.JSONEq(t, `{"status":401,"message":"invalid credential"}`, string(body))
+	assert.Equal(t, challenge, resp.Header.Get("WWW-Authenticate"))
 }

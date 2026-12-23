@@ -69,7 +69,7 @@ func TestResolveAgentHook(t *testing.T) {
 		}, request())
 		require.True(t, refused)
 		assert.Equal(t, http.StatusUnauthorized, w.Code)
-		assert.Equal(t, `Bearer error="invalid_token"`, w.Header().Get("WWW-Authenticate"))
+		assert.Equal(t, bearerChallenge()+`, error="invalid_token"`, w.Header().Get("WWW-Authenticate"))
 		assert.NotContains(t, w.Body.String(), "subject_is_agent")
 	})
 	t.Run("not a refusal: 503", func(t *testing.T) {
