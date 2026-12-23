@@ -335,7 +335,8 @@ func (l *ledger) blocksOf(c *call) []*block {
 		l.static = slices.Insert(l.static, i, m.meta...)
 	}
 	// From the last message back to the first: of each earlier call, the rows
-	// that were kept.
+	// that were kept. It ends, as a call is covered only after its parent
+	// (models.CoveredLedgerCalls).
 	l.context = l.context[:0]
 	for from, n := c, math.MaxInt; from != nil && n > 0; from, n = from.parent, min(n, from.KeptBlocks) {
 		for _, b := range slices.Backward(from.input) {
