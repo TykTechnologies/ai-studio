@@ -3,6 +3,7 @@ package eventbridge
 import (
 	"encoding/json"
 	"runtime/debug"
+	"slices"
 	"sync"
 
 	"github.com/google/uuid"
@@ -28,32 +29,44 @@ type Bus interface {
 	Publish(event Event)
 }
 
-// PubSubBus wraps simonfxr/pubsub as a Bus implementation.
-// It is safe for concurrent use.
+// PubSubBus is the Bus of this process. It is safe for concurrent use, also
+// from its subscribers.
+//
+// It keeps its own subscribers. simonfxr/pubsub makes the handles and never
+// gets an event: its Publish reads a subscription's state without
+// synchronization while its Unsubscribe writes it.
 type PubSubBus struct {
-	ps              *pubsub.Bus
-	wildcardTopic   string
-	mu              sync.RWMutex
-	wildcardSubs    []*wildcardSubscription
+	handles       *pubsub.Bus
+	wildcardTopic string
+
+	mu sync.RWMutex
+	// subs is by topic, the newest first. A slice is replaced, never changed:
+	// Publish goes through it without the lock.
+	subs map[string][]subscriber
 }
 
-type wildcardSubscription struct {
-	sub *pubsub.Subscription
-	fn  func(Event)
+type subscriber struct {
+	handle *pubsub.Subscription
+	fn     func(Event)
 }
 
 // NewBus creates a new PubSubBus instance.
 func NewBus() *PubSubBus {
 	return &PubSubBus{
-		ps:            pubsub.NewBus(),
+		handles:       pubsub.NewBus(),
 		wildcardTopic: "__eventbridge_wildcard__",
-		wildcardSubs:  make([]*wildcardSubscription, 0),
+		subs:          map[string][]subscriber{},
 	}
 }
 
 // Subscribe registers a callback for events on a specific topic.
 func (b *PubSubBus) Subscribe(topic string, fn func(Event)) *pubsub.Subscription {
-	return b.ps.Subscribe(topic, guarded(fn))
+	fn = guarded(fn)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	sub := subscriber{b.handles.Subscribe(topic, fn), fn}
+	b.subs[topic] = append([]subscriber{sub}, b.subs[topic]...)
+	return sub.handle
 }
 
 // guarded recovers a panic in a subscriber. Subscribers run on the
@@ -81,42 +94,47 @@ func guarded(fn func(Event)) func(Event) {
 // This is implemented by subscribing to a special wildcard topic that
 // receives all published events.
 func (b *PubSubBus) SubscribeAll(fn func(Event)) *pubsub.Subscription {
-	fn = guarded(fn)
-	sub := b.ps.Subscribe(b.wildcardTopic, fn)
-
-	b.mu.Lock()
-	b.wildcardSubs = append(b.wildcardSubs, &wildcardSubscription{
-		sub: sub,
-		fn:  fn,
-	})
-	b.mu.Unlock()
-
-	return sub
+	return b.Subscribe(b.wildcardTopic, fn)
 }
 
-// Unsubscribe removes a subscription.
+// Unsubscribe removes a subscription. An event that is being published can
+// still reach it if its turn had come.
 func (b *PubSubBus) Unsubscribe(sub *pubsub.Subscription) {
-	b.ps.Unsubscribe(sub)
-
-	// Remove from wildcard subs if present
 	b.mu.Lock()
-	for i, ws := range b.wildcardSubs {
-		if ws.sub == sub {
-			b.wildcardSubs = append(b.wildcardSubs[:i], b.wildcardSubs[i+1:]...)
-			break
-		}
+	defer b.mu.Unlock()
+	if !b.handles.Unsubscribe(sub) {
+		return
 	}
-	b.mu.Unlock()
+	for topic, subs := range b.subs {
+		i := slices.IndexFunc(subs, func(s subscriber) bool { return s.handle == sub })
+		if i < 0 {
+			continue
+		}
+		if len(subs) == 1 {
+			delete(b.subs, topic)
+		} else {
+			b.subs[topic] = slices.Concat(subs[:i], subs[i+1:])
+		}
+		return
+	}
 }
 
 // Publish sends an event to all subscribers of the event's topic
-// and to all wildcard subscribers.
+// and to all wildcard subscribers, on the caller's goroutine.
 func (b *PubSubBus) Publish(event Event) {
-	// Publish to specific topic subscribers
-	b.ps.Publish(event.Topic, event)
+	b.publish(event.Topic, event)
+	b.publish(b.wildcardTopic, event)
+}
 
-	// Also publish to wildcard subscribers
-	b.ps.Publish(b.wildcardTopic, event)
+func (b *PubSubBus) publish(topic string, event Event) {
+	b.mu.RLock()
+	subs := b.subs[topic]
+	b.mu.RUnlock()
+	for _, s := range subs {
+		if s.handle.Subscribed() {
+			s.fn(event)
+		}
+	}
 }
 
 // PublishLocal is a helper to publish local-only events that won't be forwarded.

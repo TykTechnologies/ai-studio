@@ -4,12 +4,9 @@ import (
 	"context"
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/TykTechnologies/midsommar/v2/models"
 )
 
 // Batch usage is recorded with its service tier on the chat record and the
@@ -30,11 +27,9 @@ func TestNative_ServiceTierRecorded(t *testing.T) {
 		`{"model":"claude-luna","max_tokens":10,"messages":[{"role":"user","content":"hi"}]}`)
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 
-	var batchRecs, syncRecs []models.LLMChatRecord
-	require.Eventually(t, func() bool {
-		batchRecs, syncRecs = h.chatRecords(h.appA), h.chatRecords(h.appB)
-		return len(batchRecs) == 1 && len(syncRecs) == 1
-	}, 5*time.Second, 20*time.Millisecond)
+	batchRecs, syncRecs := h.chatRecords(h.appA), h.chatRecords(h.appB)
+	require.Len(t, batchRecs, 1)
+	require.Len(t, syncRecs, 1)
 	assert.Equal(t, "batch", batchRecs[0].ServiceTier)
 	assert.Equal(t, "", syncRecs[0].ServiceTier)
 

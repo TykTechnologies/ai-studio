@@ -4264,6 +4264,12 @@ definitions:
     type: object
   api.PortalAgent:
     properties:
+      access:
+        allOf:
+        - $ref: '#/definitions/services.AgentAccess'
+        description: |-
+          Access is what the agent can reach through the gateways (detail
+          only; nil when it could not be read).
       agent_status:
         type: string
       agent_type:
@@ -4314,6 +4320,13 @@ definitions:
           user's agent, only when it is one of the caller's projects.
         type: integer
       project_name:
+        type: string
+      suspend_in:
+        description: |-
+          SuspendIn says where the agent is suspended (detail only): studio, or
+          idp when all it reaches is MCP servers whose access an identity
+          provider alone governs, so that suspending it in AI Studio would stop
+          nothing. It is studio when that cannot be told.
         type: string
       usage:
         allOf:
@@ -11016,6 +11029,83 @@ definitions:
     x-enum-varnames:
     - TargetLLM
     - TargetModelRouter
+  services.AgentAccess:
+    properties:
+      datasources:
+        items:
+          $ref: '#/definitions/services.AgentDatasource'
+        type: array
+      mcp_servers:
+        items:
+          $ref: '#/definitions/services.AgentMCPServer'
+        type: array
+      models:
+        items:
+          $ref: '#/definitions/services.AgentModelRoute'
+        type: array
+      tools:
+        items:
+          $ref: '#/definitions/services.AgentTool'
+        type: array
+    type: object
+  services.AgentDatasource:
+    properties:
+      id:
+        type: integer
+      name:
+        type: string
+    type: object
+  services.AgentMCPServer:
+    properties:
+      governance:
+        $ref: '#/definitions/models.MCPGovernance'
+      id:
+        type: integer
+      name:
+        type: string
+      slug:
+        type: string
+    type: object
+  services.AgentModelRoute:
+    properties:
+      any_model:
+        description: AnyModel is true for an LLM without a list of allowed models.
+        type: boolean
+      id:
+        type: integer
+      kind:
+        description: llm, model_router or semantic_router
+        type: string
+      models:
+        description: |-
+          Models are the model names the route lists: an LLM's allowed models
+          (patterns included) and its default if they allow it, or what a router
+          advertises.
+        items:
+          type: string
+        type: array
+      name:
+        type: string
+      slug:
+        type: string
+    type: object
+  services.AgentTool:
+    properties:
+      id:
+        type: integer
+      mcp_access_enabled:
+        type: boolean
+      name:
+        type: string
+      operations:
+        items:
+          type: string
+        type: array
+      rest_access_enabled:
+        type: boolean
+      slug:
+        type: string
+    type: object
   services.CatalogueGroup:
     properties:
       id:
@@ -13694,7 +13784,8 @@ paths:
         user the request''s subject resolved to, or the owner of a personal key or
         OAuth token; not the App owner) or agent_type_id. key is null for records
         without the dimension, including records written before identity fields were
-        stored. Edge traffic is included.'
+        stored. Edge traffic is included. Guardrail judge calls are left out: they
+        are the judge LLM''s spend.'
       parameters:
       - description: Start date (YYYY-MM-DD)
         in: query
@@ -18346,8 +18437,11 @@ paths:
   /common/agent-identities/{id}:
     get:
       description: 'An agent the caller can see (as GET /common/agent-identities lists
-        them) with its identity bindings: identifiers only, never a secret. Any other
-        App answers 404.'
+        them) with its identity bindings (identifiers only, never a secret) and what
+        it can reach: the models, tools, datasources and MCP servers the gateways
+        serve to its App, each MCP server with who governs access to it. suspend_in
+        is idp when an identity provider alone governs everything it reaches, so suspending
+        it in AI Studio would stop nothing. Any other App answers 404.'
       parameters:
       - description: Agent App ID
         in: path
