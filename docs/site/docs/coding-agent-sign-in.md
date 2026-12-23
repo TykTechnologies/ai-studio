@@ -249,6 +249,7 @@ Microgateways keep serving the tokens they know, but tools cannot renew them. Ru
 
 ## See also
 
+- [Coding Agents](./coding-agents.md): the cost of agents and sessions, and Claude Code's hint headers
 - [Coding Agent Policies](./coding-agent-policies.md): the settings files for managed machines
 - [Agent Identity](./agent-identity.md#sign-in-tokens-from-coding-tools-enterprise): how these requests appear in analytics, and where the tokens work
 - [MCP OAuth](./mcp-oauth.md): how tokens are renewed and revoked, and how MCP clients sign in

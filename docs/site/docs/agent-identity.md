@@ -116,6 +116,8 @@ When a token names both an actor and a client, and they are bound to different a
 | **Reactivate** | Calls are accepted again. A key that someone had switched off by hand stays off. |
 | **Revoke** | As suspend, for good. Create a new agent to replace it. |
 
+Deactivating an agent's App or its key, or disabling the person who owns the App, stops the agent's tokens in the same way, including those it presents with a SPIFFE ID.
+
 Connected Microgateways get a change of status within a second or two, without a configuration push. These actions need `apps` publish. For an agent in a project, suspend or remove the member instead.
 
 The confirmation lists the MCP servers the agent can reach that AI Studio [does not govern](./tyk-mcp-integration.md#who-governs-access). Revoke the agent's access to those where it is managed.
@@ -205,9 +207,9 @@ The client gets the code only. The gateway log has the reason, on a warning with
 | 403 | `insufficient_identity_assurance` | The assurance level is below the minimum. |
 | 403 | `subject_required` | The resource needs a request that names a person. |
 | 403 | `delegation_depth_exceeded` | Too many agents in the chain. |
-| 403 | `agent_suspended` | The agent is suspended or revoked. AI Studio's embedded gateway usually answers 401 instead, because the agent's key is switched off. |
+| 403 | `agent_suspended` | The agent is suspended or revoked, or its App, key or owner is switched off. AI Studio's embedded gateway usually answers 401 instead, because the agent's key is switched off. |
 | 403 | `subject_not_entitled` | The user may not reach this resource. |
-| 403 | `subject_not_provisioned` | No AI Studio user is linked to the token's subject. |
+| 403 | `subject_not_provisioned` | No AI Studio user is linked to the token's subject, or the user is disabled. |
 
 ## Headers a client can send
 
@@ -220,6 +222,8 @@ These describe the client. They are always `declared`, never decide access, and 
 | `X-Tyk-Session-Id` | The client's session, also used by [Agent Call Tracing](./agent-tracing.md#recommended-headers). |
 
 When a declared agent type differs from the agent's own, the agent's own is kept and the trace is marked `tyk.identity.agent_type.conflict`.
+
+Coding agents such as Claude Code and Codex are recognised without these headers. Their own session ID is used instead of `X-Tyk-Session-Id`. See [Coding Agents](./coding-agents.md).
 
 ## Identity in analytics
 
@@ -239,7 +243,8 @@ Proxy logs, chat records and tool call records store the identity of each reques
 - `user_id` in this object is the AI Studio user the request was for. The log's own `user_id` is still the App's owner. The two differ when an agent acts for someone else.
 - `acting_agent` is the actor or, when there is none, the OAuth client.
 - `agent_id` is recorded by Microgateways. AI Studio's embedded gateway leaves it empty.
-- `agent_type_source` is `registry`, `token`, `declared` or `detected`. Only `registry` and `token` are verified.
+- `agent_type_source` is `registry`, `token`, `declared` or `detected`. Only `registry` and `token` are verified. See [Which agent type wins](./coding-agents.md#which-agent-type-wins).
+- `agent_type_version` is the version the client reports, when it reports one.
 - Records from before the upgrade have no `identity` object.
 
 **Usage per agent, user or agent type:**
@@ -264,6 +269,7 @@ The gateway then sets `safety_identifier` (OpenAI chat completions and responses
 
 ## See also
 
+- [Coding Agents](./coding-agents.md): recognised agents, coding sessions and agent types
 - [Token Authentication](./token-authentication.md)
 - [Workload Identity with SPIFFE](./workload-identity.md)
 - [Agent Call Tracing](./agent-tracing.md)

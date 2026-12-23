@@ -34,7 +34,7 @@ One identity context per authenticated gateway request: the subject it is for, t
 
 The contract's `session`, `svid_jwt`, `svid_x509` and `mtls` types are defined, but nothing sets them yet, so no request reaches `attested`. Likewise nothing produces an `asserted` subject.
 
-**Agent type, managed policy, session** (`sources.go`, `ApplySources`). Agent type precedence is registry, sign-in token, declared header, detected. A declared value that disagrees with a verified one sets `AgentTypeConflict` or `ManagedPolicyConflict`: information only. `X-Tyk-Agent-Type` and `X-Tyk-Policy` are stripped before the request goes upstream. Headers that are malformed or sent twice are ignored.
+**Agent type, managed policy, session** (`sources.go`, `ApplySources`). Agent type precedence is registry, sign-in token, declared header, detected. A declared value that disagrees with a verified one sets `AgentTypeConflict` or `ManagedPolicyConflict`: information only. `X-Tyk-Agent-Type` and `X-Tyk-Policy` are stripped before the request goes upstream. Headers that are malformed or sent twice are ignored. Detection and sessions: [CodingAgents.md](CodingAgents.md).
 
 **Loopback.** The `/ai/` hop hands the identity to the inner hop in `X-Tyk-Auth-*` headers, trusted only with the process's own token and stripped from everything else.
 
