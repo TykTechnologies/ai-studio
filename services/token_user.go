@@ -225,6 +225,15 @@ func (s *Service) provisionTokenUser(ctx context.Context, issuer *models.TokenIs
 		return nil, "", err
 	}
 	if !unique {
+		// Another replica may have provisioned the subject since the caller
+		// looked for its link: its user.
+		existing, stale, err := s.linkedTokenUser(issuer, req.Subject)
+		if err != nil {
+			return nil, "", err
+		}
+		if existing != nil && !stale {
+			return existing, "", nil
+		}
 		return nil, "a user with the token's email exists; an administrator links the subject to that user", nil
 	}
 	name := strings.TrimSpace(req.Name)

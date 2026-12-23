@@ -321,6 +321,28 @@ func TestResolveTokenUserJITLostRace_Postgres(t *testing.T) {
 	}
 }
 
+// The other replica finishes a moment earlier: after this one found no link
+// and before it checks the email.
+func TestResolveTokenUserJITLostRaceBeforeEmailCheck(t *testing.T) {
+	svc, issuer, _ := newTokenUserService(t, func(i *models.TokenIssuer) { i.JITProvisioning = true })
+	first := &models.User{Email: "jo@example.com", Name: "Jo", AuthSource: models.AuthSourceToken}
+	raced := false
+	require.NoError(t, svc.DB.Callback().Query().After("gorm:query").Register("test:other_replica", func(tx *gorm.DB) {
+		if raced || tx.Statement.Table != "user_external_identities" {
+			return
+		}
+		raced = true
+		db := svc.DB.Session(&gorm.Session{NewDB: true})
+		assert.NoError(t, db.Create(first).Error)
+		assert.NoError(t, db.Create(&models.UserExternalIdentity{UserID: first.ID, IssuerID: issuer.ID, Subject: "00u-jo",
+			Source: models.ExternalIdentityLinkedByJIT, IssuerKey: issuer.LinkKey()}).Error)
+	}))
+	res := resolve(t, svc, services.TokenUserRequest{IssuerID: issuer.ID, Subject: "00u-jo", Email: first.Email})
+	require.True(t, raced)
+	require.Equal(t, services.TokenUserResolved, res.Status, res.Reason)
+	assert.Equal(t, first.ID, res.User.ID)
+}
+
 func TestLinkUserExternalIdentity(t *testing.T) {
 	svc, issuer, _ := newTokenUserService(t, nil)
 	hal := newTokenUser(t, svc, "hal@example.com")
