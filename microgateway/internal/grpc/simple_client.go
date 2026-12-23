@@ -558,26 +558,17 @@ type TokenBindingSink interface {
 	Apply(*pb.TokenBindingTable) error
 }
 
-// AgentStatusSink is a TokenBindingSink that also holds the suspended agent
-// Apps the control plane sends with the table (TAS-124,
+// AgentListsSink is a TokenBindingSink that also holds the agent Apps the
+// control plane sends with the table (TokenBindingTable.agents) and those of
+// them that are suspended (suspended_agent_apps, TAS-124;
 // services.TokenBindingStore).
-type AgentStatusSink interface {
-	// ApplyAgentStatus holds the list of a table message (set false: the
-	// message carried none).
-	// readAt is when the control plane read it, zero when it does not say.
-	ApplyAgentStatus(set bool, suspended []uint32, readAt time.Time)
-	// AgentStatusHash is the hash of the list held, "" when none is.
+type AgentListsSink interface {
+	// ApplyAgentLists holds the lists of a table message. A full table
+	// without one is from a control plane that does not send it.
+	ApplyAgentLists(*pb.TokenBindingTable) error
+	// AgentStatusHash is the hash of the suspended list held, "" when none
+	// was sent.
 	AgentStatusHash() string
-}
-
-// AgentsSink is a TokenBindingSink that also holds the agent Apps the
-// control plane sends with the table (TokenBindingTable.agents,
-// services.TokenBindingStore).
-type AgentsSink interface {
-	// ApplyAgents holds the agent Apps of a table message (set false: a
-	// full table from a control plane that sends none).
-	// readAt is as in ApplyAgentStatus.
-	ApplyAgents(set bool, agents []*pb.AgentAppConfig, readAt time.Time) error
 	// AgentsHash is the hash of the agent Apps held, "" when none were sent.
 	AgentsHash() string
 }
@@ -617,20 +608,12 @@ func (c *SimpleEdgeClient) handleTokenBindings(msg *pb.TokenBindingTable) error 
 	if sink == nil || msg == nil {
 		return nil
 	}
-	var readAt time.Time
-	if msg.ReadAt != nil {
-		readAt = msg.ReadAt.AsTime()
-	}
-	// The suspended agent list is whole in every message, so it holds
-	// whether or not the table applies. A full table without one comes
-	// from an older control plane: the snapshot's statuses hold again.
-	if as, ok := sink.(AgentStatusSink); ok && (msg.AgentStatusSet || msg.Full) {
-		as.ApplyAgentStatus(msg.AgentStatusSet, msg.SuspendedAgentApps, readAt)
-	}
-	// The agent Apps, before the table: a client it binds to a new agent is
-	// never served without the agent's entry.
-	if as, ok := sink.(AgentsSink); ok && (msg.AgentsSet || msg.Full) {
-		if err := as.ApplyAgents(msg.AgentsSet, msg.Agents, readAt); err != nil {
+	// The agent lists hold whether or not the table applies: the suspended
+	// one is whole in every message, the agents in one that has them. And
+	// before the table: a client it binds to a new agent is never served
+	// without the agent's entry.
+	if as, ok := sink.(AgentListsSink); ok {
+		if err := as.ApplyAgentLists(msg); err != nil {
 			log.Error().Err(err).Msg("Agent Apps from the control plane")
 		}
 	}
@@ -1305,11 +1288,9 @@ func (c *SimpleEdgeClient) handleHeartbeatResponse(resp *pb.HeartbeatResponse) e
 	if sink := c.tokenBindingSink(); sink != nil {
 		tableDiffers := resp.TokenBindingHash != "" && resp.TokenBindingHash != sink.Hash()
 		agentsDiffer := false
-		if as, ok := sink.(AgentStatusSink); ok && resp.AgentStatusHash != "" && resp.AgentStatusHash != as.AgentStatusHash() {
-			agentsDiffer = true
-		}
-		if as, ok := sink.(AgentsSink); ok && resp.AgentsHash != "" && resp.AgentsHash != as.AgentsHash() {
-			agentsDiffer = true
+		if as, ok := sink.(AgentListsSink); ok {
+			agentsDiffer = resp.AgentStatusHash != "" && resp.AgentStatusHash != as.AgentStatusHash() ||
+				resp.AgentsHash != "" && resp.AgentsHash != as.AgentsHash()
 		}
 		// And the token user links (TAS-84 znqr.27).
 		linksDiffer := false

@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,12 +15,15 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	coresvc "github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // switchedOffEdge is an edge with user alice (member App 1 in her default
 // project), ordinary App 5 bound to client bound-cli, and agent App bot
 // bound to client bot-client, subject support-bot and a SPIFFE ID.
 type switchedOffEdge struct {
+	db    *gorm.DB
 	store *TokenBindingStore
 	auth  func(token string) (*TokenAuthentication, error)
 	asks  *provisionRequests
@@ -33,25 +35,37 @@ type switchedOffEdge struct {
 const switchedOffSPIFFE = "spiffe://example.org/bot"
 
 // newSwitchedOffEdge builds one; synced: with full credential sync.
-func newSwitchedOffEdge(t *testing.T, synced bool) *switchedOffEdge {
+func newSwitchedOffEdge(t *testing.T, db *gorm.DB, synced bool) *switchedOffEdge {
 	t.Helper()
 	resetInstalledTokenAuth(t)
 	resetAgents(t)
-	db := setupEdgeSyncTestDB(t)
 	require.NoError(t, database.EnsureConfigGenerationCallbacks(db))
 	newEdgeProjectsFixture(t, db, 1)
 	installUserIssuer(t, true)
 	tokenauth.Register(func() tokenauth.Validator { return userValidator{} })
 	t.Cleanup(func() { tokenauth.Register(nil) })
 	bot := &database.App{Name: "support-bot", IsActive: true}
+	bot.ID = 500 // past the fixture's own
 	require.NoError(t, db.Create(bot).Error)
-	store, err := NewTokenBindingStore(db)
-	require.NoError(t, err)
-	a := NewTokenAuthenticator(db, tokenFakeDecrypt, store)
-	if synced {
-		a.SetCredentialSync(currentCredentialList(t, db))
+	keepLists(t, db)
+	e := &switchedOffEdge{db: db, asks: &provisionRequests{}, bot: uint32(bot.ID), synced: synced}
+	e.restart(t)
+	e.push(t, false, false, false)
+	return e
+}
+
+// restart stops the edge, which stores its latest lists, and starts it again
+// without its hub.
+func (e *switchedOffEdge) restart(t *testing.T) {
+	t.Helper()
+	if e.store != nil {
+		e.store.Close()
 	}
-	e := &switchedOffEdge{store: store, asks: &provisionRequests{}, bot: uint32(bot.ID), synced: synced}
+	e.store = restartEdge(t, e.db)
+	a := NewTokenAuthenticator(e.db, tokenFakeDecrypt, e.store)
+	if e.synced {
+		a.SetCredentialSync(currentCredentialList(t, e.db))
+	}
 	a.SetUserProvisionRequester(e.asks.publish)
 	e.auth = func(token string) (*TokenAuthentication, error) {
 		if token == "svid" {
@@ -59,8 +73,14 @@ func newSwitchedOffEdge(t *testing.T, synced bool) *switchedOffEdge {
 		}
 		return a.AuthenticateRequest(context.Background(), "Bearer "+token, EndpointTokenAuthSetting{}, "")
 	}
-	e.push(t, false, false, false)
-	return e
+}
+
+func switchedOffBot(app uint32, status string) *pb.AgentAppConfig {
+	return &pb.AgentAppConfig{AppId: app, Status: status, Bindings: []*pb.AgentBindingConfig{
+		{Kind: models.AppBindingTokenClient, IssuerId: 7, TenantId: "t", Value: "bot-client"},
+		{Kind: models.AppBindingTokenSubject, IssuerId: 7, TenantId: "t", Value: "support-bot"},
+		{Kind: models.AppBindingSPIFFE, Value: switchedOffSPIFFE},
+	}}
 }
 
 // push applies what the hub sends with App 5, the agent or alice off.
@@ -69,16 +89,13 @@ func (e *switchedOffEdge) push(t *testing.T, appOff, botOff, aliceOff bool) {
 	key := func(id string) tokenbinding.Key { return tokenbinding.Key{IssuerID: 7, TenantID: "t", ClientID: id} }
 	require.NoError(t, e.store.Apply(tokenbinding.Full(tokenbinding.Table{
 		key("bound-cli"): {AppID: 5, Off: appOff}, key("bot-client"): {AppID: e.bot, Off: botOff}})))
-	status, suspended := models.AgentStatusActive, []uint32(nil)
+	lists := agentsList(switchedOffBot(e.bot, models.AgentStatusActive))
+	lists.AgentStatusSet = true
 	if botOff {
-		status, suspended = models.AgentStatusSuspended, []uint32{e.bot}
+		lists.Agents[0].Status = models.AgentStatusSuspended
+		lists.SuspendedAgentApps = []uint32{e.bot}
 	}
-	require.NoError(t, e.store.ApplyAgents(true, []*pb.AgentAppConfig{{AppId: e.bot, Status: status, Bindings: []*pb.AgentBindingConfig{
-		{Kind: models.AppBindingTokenClient, IssuerId: 7, TenantId: "t", Value: "bot-client"},
-		{Kind: models.AppBindingTokenSubject, IssuerId: 7, TenantId: "t", Value: "support-bot"},
-		{Kind: models.AppBindingSPIFFE, Value: switchedOffSPIFFE},
-	}}}, time.Time{}))
-	e.store.ApplyAgentStatus(true, suspended, time.Time{})
+	require.NoError(t, e.store.ApplyAgentLists(lists))
 	alice := tokenUserLink("alice", edgeUser, 1)
 	if aliceOff { // as the hub sends it
 		alice = &pb.TokenUserLink{IssuerId: 7, IssuerKey: alice.IssuerKey, Subject: "alice", UserId: edgeUser, Disabled: true}
@@ -89,7 +106,7 @@ func (e *switchedOffEdge) push(t *testing.T, appOff, botOff, aliceOff bool) {
 func eachCredentialSync(t *testing.T, f func(t *testing.T, e *switchedOffEdge)) {
 	t.Helper()
 	for name, synced := range map[string]bool{"with full credential sync": true, "without": false} {
-		t.Run(name, func(t *testing.T) { f(t, newSwitchedOffEdge(t, synced)) })
+		t.Run(name, func(t *testing.T) { f(t, newSwitchedOffEdge(t, setupEdgeSyncTestDB(t), synced)) })
 	}
 }
 
@@ -219,6 +236,65 @@ func TestTokenAuthenticator_SwitchedOffAgent(t *testing.T) {
 			_, err := e.auth(token)
 			assert.Equal(t, authidentity.ErrAgentSuspended, identityCode(t, err), token)
 		}
+	})
+}
+
+// An edge restarted without its hub goes on refusing what was switched off,
+// also when a newer snapshot, which does not say that an agent's key or owner
+// is off, has the agent active. When it cannot read its agent lists, a token
+// with a verified actor is a retryable 503, through an ordinary App's client
+// too, never that App's own access.
+func TestTokenAuthenticator_SwitchedOffAfterARestart(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		e := newSwitchedOffEdge(t, db, true)
+		stays := func(check func(when string)) {
+			t.Helper()
+			check("pushed")
+			e.restart(t)
+			check("restarted")
+			holdSnapshotAgents([]*pb.AgentAppConfig{switchedOffBot(e.bot, models.AgentStatusActive)})
+			check("newer snapshot")
+		}
+
+		agentTokens := []string{"cc:bot-client", "act:alice:chat-ui:support-bot", "act:alice:bound-cli:support-bot", "svid"}
+		e.push(t, false, true, false)
+		stays(func(when string) {
+			for _, token := range agentTokens {
+				_, err := e.auth(token)
+				assert.Equal(t, authidentity.ErrAgentSuspended, identityCode(t, err), "%s: %s", when, token)
+			}
+		})
+		e.push(t, true, false, false)
+		stays(func(when string) {
+			for _, token := range []string{"cc:bound-cli", "user:alice:bound-cli", "act:alice:bound-cli:support-bot", "act:alice:chat-ui:bound-cli"} {
+				_, err := e.auth(token)
+				assert.Equal(t, tokenauth.ReasonUnknownClient, tokenauth.ReasonOf(err), "%s: %s", when, token)
+			}
+		})
+		e.push(t, false, false, true)
+		stays(func(when string) {
+			for _, token := range []string{"user:alice:chat-ui", "user:alice:bound-cli", "user:alice:bot-client", "act:alice:bound-cli:support-bot"} {
+				_, err := e.auth(token)
+				assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, err), "%s: %s", when, token)
+			}
+		})
+
+		e.push(t, false, false, false)
+		e.store.Close() // the lists are stored
+		require.NoError(t, db.Model(&database.HubList{}).Where("1 = 1").Update("data", []byte("damaged")).Error)
+		e.restart(t)
+		for _, token := range []string{"act:alice:chat-ui:support-bot", "act:alice:bound-cli:support-bot", "act:alice:bound-cli:stranger"} {
+			_, err := e.auth(token)
+			assert.ErrorIs(t, err, coresvc.ErrCredentialCheckUnavailable, "%s: the lists cannot be read", token)
+		}
+		got, err := e.auth("user:alice:bound-cli")
+		require.NoError(t, err, "no actor: not affected")
+		assert.EqualValues(t, 5, got.AppID)
+		e.push(t, false, false, false)
+		got, err = e.auth("act:alice:bound-cli:support-bot")
+		require.NoError(t, err, "the control plane is back")
+		assert.EqualValues(t, 5, got.AppID)
+		assert.EqualValues(t, edgeUser, got.ForUserID)
 	})
 }
 

@@ -15,6 +15,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // TAS-84 znqr.308, znqr.307 case B: a token whose client is bound to no App
@@ -22,7 +23,7 @@ import (
 // as the user's own project App. A bound client keeps its App.
 func TestTokenAuthenticator_ActorOfAnUnboundClient(t *testing.T) {
 	resetInstalledTokenAuth(t)
-	t.Cleanup(func() { installAgentApps(nil, time.Time{}) })
+	t.Cleanup(func() { installAgentApps(nil, time.Time{}, time.Time{}) })
 	db := setupEdgeSyncTestDB(t)
 	require.NoError(t, database.EnsureConfigGenerationCallbacks(db))
 	newEdgeProjectsFixture(t, db, 1) // user 42: member App 1 in the default project
@@ -43,7 +44,7 @@ func TestTokenAuthenticator_ActorOfAnUnboundClient(t *testing.T) {
 		{AppId: suspended, Status: models.AgentStatusSuspended, Bindings: append(binding(models.AppBindingTokenSubject, "idle-bot"),
 			binding(models.AppBindingTokenClient, "idle-client")...)},
 		{AppId: absent, Status: models.AgentStatusActive, Bindings: binding(models.AppBindingTokenSubject, "new-bot")},
-	}, time.Time{})
+	}, time.Time{}, time.Time{})
 
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
@@ -116,4 +117,82 @@ func TestTokenAuthenticator_ActorOfAnUnboundClient(t *testing.T) {
 	assert.EqualValues(t, 1, got.AppID, "no longer the agent's")
 	_, err = auth("cc:bot-client")
 	assert.Equal(t, tokenauth.ReasonUnknownClient, tokenauth.ReasonOf(err))
+}
+
+// v8zi: the same way in on an edge restarted without its control plane. The
+// agents it last held decide, over an older snapshot; when they cannot be
+// read, a token with an actor is retried, never its user's own access.
+func TestTokenAuthenticator_ActorOfAnUnboundClientAfterARestart(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		resetInstalledTokenAuth(t)
+		resetAgents(t)
+		newEdgeProjectsFixture(t, db, 1) // user 42: member App 1 in the default project
+		installUserIssuer(t, true)
+		tokenauth.Register(func() tokenauth.Validator { return userValidator{} })
+		t.Cleanup(func() { tokenauth.Register(nil) })
+		bot := &database.App{Name: "support-bot", IsActive: true}
+		bot.ID = 500 // past the fixture's own
+		require.NoError(t, db.Create(bot).Error)
+		botCfg := func(status string) *pb.AgentAppConfig {
+			return &pb.AgentAppConfig{AppId: uint32(bot.ID), Status: status, Bindings: []*pb.AgentBindingConfig{
+				{Kind: models.AppBindingTokenSubject, IssuerId: 7, TenantId: "t", Value: "support-bot"},
+				{Kind: models.AppBindingEntraAgent, IssuerId: 7, TenantId: "t", Value: "entra-bot"},
+			}}
+		}
+		keepLists(t, db)
+
+		var a *TokenAuthenticator
+		var store *TokenBindingStore
+		asks := &provisionRequests{}
+		restart := func() {
+			t.Helper()
+			store = restartEdge(t, db)
+			require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{tokenUserLink("alice", edgeUser, 1)}))
+			a = NewTokenAuthenticator(db, tokenFakeDecrypt, store)
+			a.SetCredentialSync(currentCredentialList(t, db))
+			a.SetUserProvisionRequester(asks.publish)
+		}
+		auth := func(token string) (*TokenAuthentication, error) {
+			return a.AuthenticateRequest(context.Background(), "Bearer "+token, EndpointTokenAuthSetting{}, "")
+		}
+		agentTokens := []string{"act:alice:chat-ui:support-bot", "act:alice:chat-ui:entra-bot"}
+
+		restart()
+		require.NoError(t, store.ApplyAgentLists(agentsList(botCfg(models.AgentStatusActive))))
+		restart()
+		for _, token := range agentTokens {
+			got, err := auth(token)
+			require.NoError(t, err, token)
+			assert.EqualValues(t, bot.ID, got.AppID, "%s: an agent only the stored list has", token)
+			assert.EqualValues(t, edgeUser, got.ForUserID, token)
+		}
+
+		snapshotRead := nextHubTime()
+		require.NoError(t, store.ApplyAgentLists(agentsList(botCfg(models.AgentStatusSuspended))))
+		restart()
+		installAgentApps([]*pb.AgentAppConfig{botCfg(models.AgentStatusActive)}, snapshotRead, time.Time{})
+		for _, token := range agentTokens {
+			_, err := auth(token)
+			assert.Equal(t, authidentity.ErrAgentSuspended, identityCode(t, err), "%s: over the older snapshot", token)
+		}
+
+		require.NoError(t, db.Model(&database.HubList{}).Where("1 = 1").Update("data", []byte("damaged")).Error)
+		restart()
+		for _, token := range append(agentTokens, "act:alice:chat-ui:stranger", "act:carol:chat-ui:support-bot") {
+			_, err := auth(token)
+			assert.ErrorIs(t, err, coresvc.ErrCredentialCheckUnavailable, "%s: the lists cannot be read", token)
+		}
+		assert.Empty(t, asks.all(), "nor is the control plane asked for a user")
+		holdSnapshotAgents([]*pb.AgentAppConfig{botCfg(models.AgentStatusSuspended)})
+		_, err := auth(agentTokens[0])
+		assert.Equal(t, authidentity.ErrAgentSuspended, identityCode(t, err), "one the snapshot has suspended is refused as such")
+
+		require.NoError(t, store.ApplyAgentLists(agentsList(botCfg(models.AgentStatusActive))))
+		got, err := auth(agentTokens[0])
+		require.NoError(t, err, "the control plane is back")
+		assert.EqualValues(t, bot.ID, got.AppID)
+		got, err = auth("act:alice:chat-ui:stranger")
+		require.NoError(t, err)
+		assert.EqualValues(t, edgeUser, got.UserID, "an actor that is no agent: alice's own access")
+	})
 }

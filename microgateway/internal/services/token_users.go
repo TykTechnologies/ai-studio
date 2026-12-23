@@ -296,11 +296,16 @@ func (a *TokenAuthenticator) agentApp(appID uint32) bool {
 
 // actingAgent is the agent App that the token's verified actor is bound to,
 // 0 when there is none. A suspended or revoked agent is refused, and so is an
-// actor that is a client whose App is switched off.
+// actor that is a client whose App is switched off. While the edge cannot
+// read the agents it last held, any verified actor is a retryable 503.
 func (a *TokenAuthenticator) actingAgent(res *tokenauth.Result) (uint32, error) {
-	agent, kind := InstalledAgents().ActorAgent(agentregistry.Request{Identity: res.Identity, IssuerID: res.IssuerID, TenantID: res.TenantID})
+	registry := InstalledAgents()
+	agent, kind := registry.ActorAgent(agentregistry.Request{Identity: res.Identity, IssuerID: res.IssuerID, TenantID: res.TenantID})
 	if agent != nil && !agent.Usable() {
 		return 0, agentSuspended(agent.AppID)
+	}
+	if registry.Unchecked() && res.Identity != nil && res.Identity.Actor.Verified() {
+		return 0, fmt.Errorf("the token's actor may be an agent, and the agents this gateway last held cannot be read: %w", coresvc.ErrCredentialCheckUnavailable)
 	}
 	if agent != nil && kind != models.AppBindingTokenClient {
 		return uint32(agent.AppID), nil

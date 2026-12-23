@@ -40,6 +40,9 @@ const (
 	// WriteConfiguration: a configuration snapshot applied by an edge, with
 	// the encrypted copy it starts from when no control plane answers.
 	WriteConfiguration = "configuration"
+	// WriteHubLists: the control plane's lists that must outlive a restart
+	// without it (HubList).
+	WriteHubLists = "hub_lists"
 	// WriteControlContact: the time of the edge's last contact with a
 	// control plane, which bounds a start without one.
 	WriteControlContact = "control_contact"

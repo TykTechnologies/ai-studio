@@ -339,6 +339,14 @@ TABLE filters
   column kind text(text) nullable=YES default='script'::text
   column config text(text) nullable=YES
   column namespace text(text) nullable=YES default=''::text
+TABLE hub_lists
+  constraint hub_lists_pkey PRIMARY KEY (kind)
+  index CREATE UNIQUE INDEX hub_lists_pkey ON hub_lists USING btree (kind)
+  column kind character varying(varchar) nullable=NO len=64
+  column hash character varying(varchar) nullable=YES len=64
+  column namespace character varying(varchar) nullable=YES len=255
+  column stored_at timestamp with time zone(timestamptz) nullable=YES
+  column data bytea(bytea) nullable=YES
 TABLE llm_budget_blocks
   constraint llm_budget_blocks_pkey PRIMARY KEY (llm_id)
   index CREATE UNIQUE INDEX llm_budget_blocks_pkey ON llm_budget_blocks USING btree (llm_id)

@@ -1,7 +1,9 @@
 package proxy
 
 import (
+	"context"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -260,7 +262,7 @@ func TestBrokenStream_NormalEnds(t *testing.T) {
 				_, got, err := h.postCut(http.DefaultClient, "", c.path, c.body)
 				require.NoError(t, err)
 				// The gateway may write an event's members in another order.
-				assert.Len(t, got, len(c.whole))
+				assert.Equal(t, framedEvents(c.contentType, c.whole), framedEvents(c.contentType, got))
 
 				h = newFailoverHarness(t, dribble(c.contentType, c.whole[:c.first]), serveOpenAIText("never"), func(primary, _ *models.LLM) {
 					primary.Vendor = c.vendor
@@ -319,6 +321,24 @@ func TestBrokenStream_BedrockNative(t *testing.T) {
 	}
 }
 
+// framedEvents is each event of a stream: its name and its decoded data.
+func framedEvents(contentType, stream string) [][2]any {
+	f := newEventFramer(contentType)
+	events := f.feed([]byte(stream))
+	if ev := f.flush(); ev != nil {
+		events = append(events, *ev)
+	}
+	var out [][2]any
+	for _, ev := range events {
+		var data any
+		if json.Unmarshal(ev.data, &data) != nil {
+			data = string(ev.data)
+		}
+		out = append(out, [2]any{ev.name, data})
+	}
+	return out
+}
+
 // frameEnds is where each event of a Bedrock stream ends.
 func frameEnds(t *testing.T, stream string) []int {
 	t.Helper()
@@ -350,16 +370,19 @@ func TestBrokenStream_Servers(t *testing.T) {
 	c := brokenCallNamed(t, "openai parallel")
 	c.path = "/llm/call/primary/v1/chat/completions"
 	start := c.whole[:c.first]
-	serve := func(t *testing.T, wrap func(http.Handler) http.Handler, h2 bool) (string, error) {
+	const plain, overTLS, http2 = "http", "https", "http2"
+	serve := func(t *testing.T, wrap func(http.Handler) http.Handler, wire string) (string, error) {
 		h := brokenHarness(t, c, start)
 		srv := httptest.NewUnstartedServer(wrap(serveWithRecorder(h.proxy.Handler(), h.recorder)))
-		srv.EnableHTTP2 = h2
-		srv.StartTLS()
+		if wire == plain {
+			srv.Start()
+		} else {
+			srv.EnableHTTP2 = wire == http2
+			srv.StartTLS()
+		}
 		t.Cleanup(srv.Close)
 		resp, got, err := h.postCut(srv.Client(), srv.URL, c.path, c.body)
-		if h2 {
-			assert.Equal(t, 2, resp.ProtoMajor)
-		}
+		assert.Equal(t, wire == http2, resp.ProtoMajor == 2)
 		h.recordedOnce()
 		return got, err
 	}
@@ -371,10 +394,19 @@ func TestBrokenStream_Servers(t *testing.T) {
 		router.Any("/llm/*path", gin.WrapH(next))
 		return router
 	}
-	for _, h2 := range []bool{false, true} {
-		t.Run("gin/http2="+strconv.FormatBool(h2), func(t *testing.T) {
-			got, err := serve(t, viaGin, h2)
-			assert.Error(t, err)
+	for _, wire := range []string{plain, overTLS, http2} {
+		t.Run("gin/"+wire, func(t *testing.T) {
+			got, err := serve(t, viaGin, wire)
+			switch wire {
+			case plain:
+				assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
+			case http2:
+				assert.ErrorContains(t, err, "stream error")
+			default:
+				// The record with the body's end fails on the deadline, so the
+				// client may see a TLS error first.
+				assert.Error(t, err)
+			}
 			assert.Equal(t, start, got)
 			select {
 			case <-finished:
@@ -426,7 +458,7 @@ func TestBrokenStream_Servers(t *testing.T) {
 			router.Use(middleware.Recovery())
 			router.Any("/llm/*path", gin.WrapH(hidden))
 			return router
-		}, false)
+		}, overTLS)
 		assert.ErrorIs(t, err, io.ErrUnexpectedEOF)
 		assert.Equal(t, start, got)
 	})
@@ -497,6 +529,7 @@ func TestBrokenStream_BedrockBridges(t *testing.T) {
 					assert.Equal(t, c.end > 0, strings.Contains(got, "Sure."), got)
 					if !c.broken {
 						assert.NotContains(t, got, "error")
+						assert.True(t, strings.Contains(got, "message_stop") || strings.Contains(got, `"finish_reason":"`), got)
 						return
 					}
 					assert.Contains(t, got, "the Bedrock stream failed before it completed")
@@ -549,6 +582,16 @@ func TestAbortStream_ThroughEveryWriter(t *testing.T) {
 			assert.True(t, <-returned, "the handler panicked")
 		})
 	}
+}
+
+// Where the write deadline cannot be set, the handler panics only under a
+// net/http server, which recovers it; another caller may not.
+func TestAbortStream_WithoutADeadline(t *testing.T) {
+	t.Parallel()
+	r := httptest.NewRequest(http.MethodPost, "/", nil)
+	assert.NotPanics(t, func() { abortStream(httptest.NewRecorder(), r) })
+	r = r.WithContext(context.WithValue(r.Context(), http.ServerContextKey, &http.Server{}))
+	assert.PanicsWithValue(t, http.ErrAbortHandler, func() { abortStream(httptest.NewRecorder(), r) })
 }
 
 // Studio's own gateway server with all of its writers in the chain, on the

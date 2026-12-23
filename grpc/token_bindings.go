@@ -697,7 +697,10 @@ func (s *ControlServer) sendTokenBindings(edge *EdgeInstanceConnection, stream p
 	}
 	table, hash := state.table, state.hash
 	key := tokenBindingMsgKey{namespace: models.CanonicalNamespace(edge.Namespace), from: tb.hash, to: hash, agents: state.agentHash, agentApps: state.agentAppsHash}
-	if full || tb.sent == nil {
+	if full || tb.sent == nil || tb.agentCfgsHash != "" && state.agentCfgsHash == "" {
+		// The last: the namespace is no longer sent its agent Apps (it lost
+		// its license). A delta without them means unchanged; only a full
+		// table without them says so.
 		key.from = "" // the full table
 	} else if tb.hash == hash && tb.agentHash == state.agentHash && tb.agentAppsHash == state.agentAppsHash && tb.linkHash == state.linkHash &&
 		tb.agentCfgsHash == state.agentCfgsHash {
