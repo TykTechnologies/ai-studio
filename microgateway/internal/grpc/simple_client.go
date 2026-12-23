@@ -393,12 +393,13 @@ func (c *SimpleEdgeClient) registerWithControl() error {
 // every request to a resource that has any. Every edge also reports
 // identity_rate_limits_v1: it counts rate limits by signed-in user and by
 // agent type, and agent_identity_v1: it recognises coding agents and reports
-// their sessions. An Enterprise build also reports identity_budgets_v1: it
+// their sessions, and expected_agent_types_v1: it applies the agent types a
+// project expects. An Enterprise build also reports identity_budgets_v1: it
 // enforces budgets per signed-in user and per agent type, and
 // context_ledger_v1: it sends the context ledger.
 func edgeCapabilities(cfg *config.Config) string {
 	caps := []string{models.EdgeCapabilityProjects, models.EdgeCapabilityIdentityRequirements, models.EdgeCapabilityIdentityRateLimits,
-		models.EdgeCapabilityAgentIdentity}
+		models.EdgeCapabilityAgentIdentity, models.EdgeCapabilityExpectedAgentTypes}
 	if services.IdentityBudgetsEnforced {
 		caps = append(caps, models.EdgeCapabilityIdentityBudgets)
 	}
@@ -612,6 +613,10 @@ type UserLinksSink interface {
 	UserGroupsHash() string
 }
 
+// ConfirmSink is a TokenBindingSink that keeps when the control plane last
+// said that what it holds is current (services.TokenBindingStore).
+type ConfirmSink interface{ Confirm() }
+
 // SetTokenBindings makes the edge keep sink's token binding table current:
 // it applies the tables and deltas the control plane sends, and asks for
 // the full table when a delta does not apply or a heartbeat announces
@@ -653,6 +658,11 @@ func (c *SimpleEdgeClient) handleTokenBindings(msg *pb.TokenBindingTable) error 
 	err := sink.Apply(msg)
 	if err == nil && msg.Full {
 		c.tokenBindingsReadyOnce.Do(func() { close(c.tokenBindingsReady) })
+	}
+	// A table that could not be stored is in use all the same; one that was
+	// refused is not.
+	if cs, ok := sink.(ConfirmSink); ok && msg.Full && (err == nil || msg.Hash != "" && sink.Hash() == msg.Hash) {
+		cs.Confirm()
 	}
 	switch {
 	case errors.Is(err, tokenbinding.ErrNeedFull):
@@ -1364,6 +1374,8 @@ func (c *SimpleEdgeClient) handleHeartbeatResponse(resp *pb.HeartbeatResponse, s
 			if err := c.requestTokenBindings(sink.Hash()); err != nil {
 				log.Warn().Err(err).Msg("Failed to ask for the token binding table; asking again at the next heartbeat")
 			}
+		} else if cs, ok := sink.(ConfirmSink); ok && resp.TokenBindingHash != "" {
+			cs.Confirm()
 		}
 	}
 

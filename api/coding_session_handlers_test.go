@@ -36,7 +36,7 @@ func codingSessionCalls(t *testing.T, f *workspaceFixture, at time.Time) (app *m
 		rec := &models.LLMChatRecord{AppID: app.ID, UserID: 99, Name: "m", Vendor: "anthropic", Cost: 5000, Currency: "USD", TotalTokens: 7, TotalTimeMS: i * 100,
 			TimeStamp: at.Add(time.Duration(i) * time.Minute), ProjectID: &project.ID, RequestID: fmt.Sprint("req-", i),
 			AnalyticsIdentity: models.AnalyticsIdentity{SessionID: c.session, AgentTypeID: "acme-bot", AgentTypeSource: string(authidentity.AgentTypeDeclared)},
-			AgentCall:         models.AgentCall{ParentSessionID: c.parent, TurnID: "t1"}}
+			AgentCall:         models.AgentCall{ParentSessionID: c.parent, TurnID: "t1", AgentTypeMismatch: models.AgentTypeMismatchUnexpected}}
 		if c.user != 0 {
 			rec.IdentityUserID = &c.user
 		}
@@ -134,6 +134,8 @@ func TestCodingSessions(t *testing.T) {
 	for _, c := range calls.Data {
 		assert.Empty(t, c.RequestID)
 		assert.InDelta(t, 0.5, c.Cost, 1e-9)
+		assert.Equal(t, models.AgentTypeMismatchUnexpected, c.AgentTypeMismatch)
+		assert.Equal(t, "declared", c.AgentTypeSource, "how sure the type is")
 	}
 }
 

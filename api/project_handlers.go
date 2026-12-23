@@ -53,6 +53,8 @@ type ProjectResponseAttributes struct {
 	BudgetStartDate         *time.Time `json:"budget_start_date"`
 	Enforcement             string     `json:"enforcement"`
 	DefaultMemberAllocation *float64   `json:"default_member_allocation"`
+	ExpectedAgentTypes      []string   `json:"expected_agent_types"`
+	AgentTypeMismatchAction string     `json:"agent_type_mismatch_action"` // flag or refuse
 	CreatedAt               time.Time  `json:"created_at"`
 	UpdatedAt               time.Time  `json:"updated_at"`
 	ExternalRefAttributes
@@ -66,6 +68,10 @@ type ProjectResponse struct {
 }
 
 func serializeProject(p *models.Project) ProjectResponse {
+	expected := p.ExpectedAgentTypes
+	if expected == nil {
+		expected = []string{}
+	}
 	return ProjectResponse{
 		Type: "projects",
 		ID:   strconv.FormatUint(uint64(p.ID), 10),
@@ -73,7 +79,9 @@ func serializeProject(p *models.Project) ProjectResponse {
 			WorkspaceID: p.WorkspaceID, Name: p.Name, BudgetCode: p.BudgetCode, Description: p.Description,
 			Status: p.Status, MonthlyBudget: p.MonthlyBudget, BudgetPeriod: p.BudgetPeriod,
 			BudgetStartDate: p.BudgetStartDate, Enforcement: p.Enforcement,
-			DefaultMemberAllocation: p.DefaultMemberAllocation, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
+			DefaultMemberAllocation: p.DefaultMemberAllocation,
+			ExpectedAgentTypes:      expected, AgentTypeMismatchAction: p.AgentTypeMismatchAction,
+			CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
 			ExternalRefAttributes: externalRefAttributes(p.ExternalRef, p.UpdatedAt),
 		},
 	}

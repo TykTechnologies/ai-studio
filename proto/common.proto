@@ -203,6 +203,12 @@ message AppConfig {
   // from the first request. Unset in the snapshot, whose agent_apps lists
   // them. An older control plane never sets it.
   AgentAppConfig agent = 32;
+
+  // The agent types (CatalogAgentType.ID) the App's project expects its LLM
+  // requests to come from, and what happens to a request of another type
+  // ("flag" or "refuse"). Both empty when the project expects none.
+  repeated string expected_agent_types = 34;
+  string agent_type_mismatch_action = 35;
 }
 
 // TokenConfig represents an API token configuration

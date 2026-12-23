@@ -22,7 +22,7 @@ func TestEdgeCapabilities_PersonalKeysNeedFullCredentialSync(t *testing.T) {
 		return strings.Split(c.registrationMetadata()[models.EdgeMetadataCapabilities], ",")
 	}
 
-	want := []string{models.EdgeCapabilityProjects, models.EdgeCapabilityIdentityRequirements, models.EdgeCapabilityIdentityRateLimits, models.EdgeCapabilityAgentIdentity}
+	want := []string{models.EdgeCapabilityProjects, models.EdgeCapabilityIdentityRequirements, models.EdgeCapabilityIdentityRateLimits, models.EdgeCapabilityAgentIdentity, models.EdgeCapabilityExpectedAgentTypes}
 	// Only an Enterprise build enforces user and agent type budgets.
 	if services.IdentityBudgetsEnforced {
 		want = append(want, models.EdgeCapabilityIdentityBudgets)

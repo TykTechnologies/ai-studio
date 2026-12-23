@@ -182,6 +182,8 @@ TABLE apps
   column `project_code` text NOT NULL DEFAULT ""
   column `project_archived` numeric NOT NULL DEFAULT false
   column `managed_by_project` numeric NOT NULL DEFAULT false
+  column `expected_agent_types` JSON
+  column `agent_type_mismatch_action` text NOT NULL DEFAULT ""
   column `agent` numeric NOT NULL DEFAULT false
   index CREATE INDEX `idx_app_namespace` ON `apps`(`namespace`)
   index CREATE INDEX `idx_apps_deleted_at` ON `apps`(`deleted_at`)

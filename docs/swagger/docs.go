@@ -27226,6 +27226,89 @@ const docTemplate = `{
                 }
             }
         },
+        "/policy-packs/{id}/versions/{version}/mdm-pack": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "A zip archive with what puts the version in force on the machines of one platform: a configuration profile for macOS, registry and Group Policy files for Windows, or root-owned files with an install script for Linux. Every file carries the pack's id, version and checksum, or has them next to it. If the agent type does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type. project_id needs read access to that project. Enterprise Edition (402).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/zip"
+                ],
+                "tags": [
+                    "policy-packs"
+                ],
+                "summary": "Download a version of a policy pack for managed machines",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Pack ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Version",
+                        "name": "version",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Agent type, platform and project",
+                        "name": "input",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.PolicyMDMPackInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "file"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.PolicyConfirmationResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/project-invites/{id}": {
             "delete": {
                 "security": [
@@ -27404,7 +27487,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Edges (other than disconnected ones) in a namespace that serves an App charged to any project, which did not report the projects_v1 capability. They refuse personal project keys and X-Tyk-Project resolution until upgraded. without_personal_keys lists the edges that did report projects_v1 but not personal_keys_v1: they run without full credential sync (EDGE_CREDENTIAL_SYNC=full) and refuse personal keys with 403 personal_keys_unavailable. Both are empty when no App is charged to a project.",
+                "description": "Edges (other than disconnected ones) in a namespace that serves an App charged to any project, which did not report the projects_v1 capability. They refuse personal project keys and X-Tyk-Project resolution until upgraded. without_personal_keys lists the edges that did report projects_v1 but not personal_keys_v1: they run without full credential sync (EDGE_CREDENTIAL_SYNC=full) and refuse personal keys with 403 personal_keys_unavailable. without_agent_types lists the edges without expected_agent_types_v1: they neither flag nor refuse a request for its agent type. All are empty when no App is charged to a project.",
                 "produces": [
                     "application/json"
                 ],
@@ -42943,6 +43026,10 @@ const docTemplate = `{
                     "description": "as the call gave it",
                     "type": "string"
                 },
+                "agent_type_mismatch": {
+                    "description": "AgentTypeMismatch is \"unexpected\" or \"unknown\" for a call whose project\nexpects other agent types, else \"\". AgentTypeSource says how sure the\nagent type is.",
+                    "type": "string"
+                },
                 "agent_type_source": {
                     "type": "string"
                 },
@@ -46287,6 +46374,12 @@ const docTemplate = `{
                         "$ref": "#/definitions/services.OlderProjectEdge"
                     }
                 },
+                "without_agent_types": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.OlderProjectEdge"
+                    }
+                },
                 "without_personal_keys": {
                     "type": "array",
                     "items": {
@@ -46703,6 +46796,41 @@ const docTemplate = `{
             "properties": {
                 "policy": {
                     "type": "object"
+                }
+            }
+        },
+        "api.PolicyMDMPackInput": {
+            "type": "object",
+            "properties": {
+                "agent_type": {
+                    "description": "AgentType is an id in the agent type catalog, such as \"claude_code\".",
+                    "type": "string"
+                },
+                "confirmed_agent_types": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "delivery": {
+                    "description": "Delivery is \"machine\" for settings that are complete on the machine, or\n\"served\" for what the machine needs where Studio serves the rest. By\ndefault it is how the agent type gets an assigned policy.",
+                    "type": "string",
+                    "enum": [
+                        "machine",
+                        "served"
+                    ]
+                },
+                "platform": {
+                    "type": "string",
+                    "enum": [
+                        "macos",
+                        "windows",
+                        "linux"
+                    ]
+                },
+                "project_id": {
+                    "description": "ProjectID is the project that the settings are for.",
+                    "type": "integer"
                 }
             }
         },
@@ -47309,6 +47437,10 @@ const docTemplate = `{
         "api.ProjectAttributes": {
             "type": "object",
             "properties": {
+                "agent_type_mismatch_action": {
+                    "description": "models.ProjectAgentTypeFlag or ProjectAgentTypeRefuse",
+                    "type": "string"
+                },
                 "budget_code": {
                     "type": "string"
                 },
@@ -47333,6 +47465,13 @@ const docTemplate = `{
                 },
                 "enforcement": {
                     "type": "string"
+                },
+                "expected_agent_types": {
+                    "description": "ExpectedAgentTypes replaces the list; an empty one expects nothing.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "external_id": {
                     "description": "Caller-defined stable identifier: lowercase letters, digits, '.', '_', '/' and '-', 1-253 characters. Fixed once set.",

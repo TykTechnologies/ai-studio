@@ -3,6 +3,8 @@ package services
 import (
 	"fmt"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
@@ -53,6 +55,13 @@ type TokenBindingStore struct {
 	spiffe spiffeBindings
 	// lists stores the agent lists (agentState) and the SPIFFE bindings.
 	lists *hubLists
+
+	// maxAge, confirmed and the rest: token_bindings_age.go.
+	maxAge         time.Duration
+	confirmed      atomic.Int64
+	confirmedSaved time.Time
+	linksUnstored  bool
+	flagsUnstored  bool
 }
 
 // NewTokenBindingStore loads the stored table.
@@ -89,7 +98,11 @@ func NewNamespaceTokenBindingStore(db *gorm.DB, namespace string) (*TokenBinding
 	noteKnownAgents(true, known...)
 	lists := newHubLists(db, namespace)
 	restoreAgents(lists)
-	return &TokenBindingStore{db: db, table: t, hash: t.Hash(), users: users, agentApps: agents, spiffe: loadSPIFFEBindings(lists), lists: lists}, nil
+	s := &TokenBindingStore{db: db, table: t, hash: t.Hash(), users: users, agentApps: agents, spiffe: loadSPIFFEBindings(lists), lists: lists}
+	if err := s.loadConfirmed(); err != nil {
+		return nil, err
+	}
+	return s, nil
 }
 
 // Close stops the store's background writes, after a last one of what is
@@ -142,7 +155,9 @@ func (s *TokenBindingStore) ApplyAgentLists(msg *pb.TokenBindingTable) error {
 	}
 	s.applyMu.Lock()
 	defer s.applyMu.Unlock()
-	if err := database.NoteWrite(database.WriteConfiguration, storeAgentAppFlags(s.db)); err != nil {
+	err := database.NoteWrite(database.WriteConfiguration, storeAgentAppFlags(s.db))
+	s.flagsUnstored = err != nil
+	if err != nil {
 		return fmt.Errorf("store which Apps are agents: %w", err)
 	}
 	return nil

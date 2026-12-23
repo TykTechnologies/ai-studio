@@ -29,6 +29,7 @@ import (
 type switchedOffEdge struct {
 	db    *gorm.DB
 	store *TokenBindingStore
+	a     *TokenAuthenticator
 	auth  func(token string) (*TokenAuthentication, error)
 	asks  *provisionRequests
 	bot   uint32
@@ -71,6 +72,7 @@ func (e *switchedOffEdge) restart(t *testing.T) {
 		a.SetCredentialSync(currentCredentialList(t, e.db))
 	}
 	a.SetUserProvisionRequester(e.asks.publish)
+	e.a = a
 	e.auth = func(token string) (*TokenAuthentication, error) {
 		if token == "svid" {
 			return a.authenticateWorkload(&tokenauth.Result{SPIFFEID: switchedOffSPIFFE, Identity: attestedWorkload(switchedOffSPIFFE)})

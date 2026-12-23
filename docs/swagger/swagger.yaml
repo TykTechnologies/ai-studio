@@ -1858,6 +1858,12 @@ definitions:
       agent_type:
         description: as the call gave it
         type: string
+      agent_type_mismatch:
+        description: |-
+          AgentTypeMismatch is "unexpected" or "unknown" for a call whose project
+          expects other agent types, else "". AgentTypeSource says how sure the
+          agent type is.
+        type: string
       agent_type_source:
         type: string
       agent_type_version:
@@ -4253,6 +4259,10 @@ definitions:
         items:
           $ref: '#/definitions/services.OlderProjectEdge'
         type: array
+      without_agent_types:
+        items:
+          $ref: '#/definitions/services.OlderProjectEdge'
+        type: array
       without_personal_keys:
         items:
           $ref: '#/definitions/services.OlderProjectEdge'
@@ -4539,6 +4549,34 @@ definitions:
     properties:
       policy:
         type: object
+    type: object
+  api.PolicyMDMPackInput:
+    properties:
+      agent_type:
+        description: AgentType is an id in the agent type catalog, such as "claude_code".
+        type: string
+      confirmed_agent_types:
+        items:
+          type: string
+        type: array
+      delivery:
+        description: |-
+          Delivery is "machine" for settings that are complete on the machine, or
+          "served" for what the machine needs where Studio serves the rest. By
+          default it is how the agent type gets an assigned policy.
+        enum:
+        - machine
+        - served
+        type: string
+      platform:
+        enum:
+        - macos
+        - windows
+        - linux
+        type: string
+      project_id:
+        description: ProjectID is the project that the settings are for.
+        type: integer
     type: object
   api.PolicyPackCreateInput:
     properties:
@@ -4978,6 +5016,9 @@ definitions:
     type: object
   api.ProjectAttributes:
     properties:
+      agent_type_mismatch_action:
+        description: models.ProjectAgentTypeFlag or ProjectAgentTypeRefuse
+        type: string
       budget_code:
         type: string
       budget_period:
@@ -4995,6 +5036,11 @@ definitions:
         type: string
       enforcement:
         type: string
+      expected_agent_types:
+        description: ExpectedAgentTypes replaces the list; an empty one expects nothing.
+        items:
+          type: string
+        type: array
       external_id:
         description: 'Caller-defined stable identifier: lowercase letters, digits,
           ''.'', ''_'', ''/'' and ''-'', 1-253 characters. Fixed once set.'
@@ -31693,6 +31739,66 @@ paths:
       summary: Get a version of a policy pack
       tags:
       - policy-packs
+  /policy-packs/{id}/versions/{version}/mdm-pack:
+    post:
+      consumes:
+      - application/json
+      description: 'A zip archive with what puts the version in force on the machines
+        of one platform: a configuration profile for macOS, registry and Group Policy
+        files for Windows, or root-owned files with an install script for Linux. Every
+        file carries the pack''s id, version and checksum, or has them next to it.
+        If the agent type does not enforce all that the policy locks, the answer is
+        a 409 that says what, until confirmed_agent_types names the agent type. project_id
+        needs read access to that project. Enterprise Edition (402).'
+      parameters:
+      - description: Pack ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Version
+        in: path
+        name: version
+        required: true
+        type: string
+      - description: Agent type, platform and project
+        in: body
+        name: input
+        required: true
+        schema:
+          $ref: '#/definitions/api.PolicyMDMPackInput'
+      produces:
+      - application/zip
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: file
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.PolicyConfirmationResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Download a version of a policy pack for managed machines
+      tags:
+      - policy-packs
   /policy-packs/validate:
     post:
       consumes:
@@ -31845,8 +31951,9 @@ paths:
         They refuse personal project keys and X-Tyk-Project resolution until upgraded.
         without_personal_keys lists the edges that did report projects_v1 but not
         personal_keys_v1: they run without full credential sync (EDGE_CREDENTIAL_SYNC=full)
-        and refuse personal keys with 403 personal_keys_unavailable. Both are empty
-        when no App is charged to a project.'
+        and refuse personal keys with 403 personal_keys_unavailable. without_agent_types
+        lists the edges without expected_agent_types_v1: they neither flag nor refuse
+        a request for its agent type. All are empty when no App is charged to a project.'
       produces:
       - application/json
       responses:

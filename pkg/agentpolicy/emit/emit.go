@@ -792,7 +792,7 @@ func (d Document) file() (File, error) {
 			out.Unchecked = "The vendor's schema was applied without: " + strings.Join(skipped, "; ")
 		}
 	}
-	content, err := d.Format.encode(settings)
+	content, err := d.Format.Encode(settings)
 	if err != nil {
 		return File{}, err
 	}

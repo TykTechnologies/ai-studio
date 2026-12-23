@@ -70,6 +70,9 @@ func startAgentEdge(t *testing.T, id string, fwd *forwarder, full bool, maxAge, 
 	require.NoError(t, database.Migrate(db))
 	store, err := services.NewTokenBindingStore(db)
 	require.NoError(t, err)
+	if heartbeat < maxAge { // else the table is too old between two heartbeats
+		store.SetMaxAge(maxAge)
+	}
 	hs := config.HubSpokeConfig{
 		Mode: "edge", EdgeID: id, ControlEndpoints: []string{fwd.addr()},
 		ReconnectInterval: 100 * time.Millisecond, HeartbeatInterval: heartbeat,

@@ -475,6 +475,9 @@ func (cv *CredentialValidator) Middleware(next http.Handler) http.Handler {
 		if r, refused = cv.enforceDelegation(w, r); refused {
 			return
 		}
+		if r, refused = cv.checkAgentType(w, r); refused {
+			return
+		}
 		next.ServeHTTP(leaveAuthPhase(w, r))
 	}))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

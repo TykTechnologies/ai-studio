@@ -801,6 +801,9 @@ func storePulledApp(db *gorm.DB, pbApp *pb.AppConfig) error {
 
 			ManagedByProject: pbApp.ManagedByProject,
 
+			ExpectedAgentTypes:      database.JSONList(pbApp.ExpectedAgentTypes),
+			AgentTypeMismatchAction: pbApp.AgentTypeMismatchAction,
+
 			Agent: pbApp.Agent != nil,
 		}
 
@@ -836,8 +839,12 @@ func storePulledApp(db *gorm.DB, pbApp *pb.AppConfig) error {
 			"project_archived":  app.ProjectArchived,
 
 			"managed_by_project": app.ManagedByProject,
-			"updated_at":        time.Now(),
-			"deleted_at":        nil,
+
+			"expected_agent_types":       app.ExpectedAgentTypes,
+			"agent_type_mismatch_action": app.AgentTypeMismatchAction,
+
+			"updated_at": time.Now(),
+			"deleted_at": nil,
 		}
 		if app.Agent {
 			// Only ever set here: an older control plane does not say
