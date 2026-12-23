@@ -3,6 +3,7 @@ package services
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -170,6 +171,39 @@ func TestAgentSetupWithPolicy(t *testing.T) {
 	require.Len(t, claude.Files, 1)
 	assert.Contains(t, claude.Files[0].Content, "https://studio.example.com/x/claude-code")
 	assert.Empty(t, claude.SignInCommand)
+}
+
+// Where the policy has nothing for an agent that the user could fill in, that
+// agent has no setup. The other one has.
+func TestAgentSetupPolicyWithoutAgent(t *testing.T) {
+	f := newSetupFixture(t)
+	f.provider(t, "Claude", models.ANTHROPIC)
+	f.provider(t, "GPT", models.OPENAI)
+	f.assign(t, `{"schema_version":1,"credential":{"mode":"oauth"}}`)
+	claude, codex := f.setups(t)
+	assert.Contains(t, claude.Unavailable, "sign-in that Claude Code does not have")
+	assert.Empty(t, claude.Files)
+	assert.Len(t, codex.Files, 1, codex.Unavailable)
+
+	// Written directly, because the Community Edition publishes no locks.
+	lock := func(version, credential string) {
+		require.NoError(t, f.db.Create(&models.PolicyPackVersion{PackID: "p", Version: version, Checksum: "sha256:" + version, PublishedBy: 1, PublishedAt: time.Now(),
+			Content: `{"schema_version":1,"credential":{"mode":"` + credential + `"},"gateway":{"enforcement":"lock","base_urls":{"openai_responses":"https://own.example.com/v1"}}}`}).Error)
+		require.NoError(t, f.db.Model(&models.PolicyPack{}).Where("id = ?", "p").Update("current_version", version).Error)
+	}
+	lock("8", "helper")
+	claude, codex = f.setups(t)
+	assert.Equal(t, []string{"gateway"}, claude.Policy.Locked)
+	assert.Contains(t, claude.Unavailable, "has no address for Claude Code")
+	assert.Empty(t, claude.Providers, "the user does not choose what the policy locks")
+	require.Len(t, codex.Files, 1, codex.Unavailable)
+	assert.Contains(t, codex.Files[0].Content, "https://own.example.com/v1")
+
+	// The gateway login needs no address.
+	lock("9", "gateway_login")
+	claude, _ = f.setups(t)
+	require.Len(t, claude.Files, 1, claude.Unavailable)
+	assert.Contains(t, claude.Files[0].Content, `"forceLoginGatewayUrl": "https://studio.example.com/x/claude-code"`)
 }
 
 func TestAgentSetupUnavailable(t *testing.T) {

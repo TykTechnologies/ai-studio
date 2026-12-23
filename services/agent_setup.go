@@ -29,7 +29,10 @@ type setupAgent struct {
 	dir map[string]string
 	// keyEnv is the environment variable for a key that the user sets.
 	keyEnv string
-	notice string
+	// noOAuth says that the agent has no sign-in of the kind that
+	// agentpolicy.CredentialOAuth asks for.
+	noOAuth bool
+	notice  string
 }
 
 const setupNotice = "This setup is not enforced: you can change these settings, and settings from elsewhere can override them. " +
@@ -43,7 +46,7 @@ var setupAgents = []setupAgent{
 			string(models.BEDROCK):   {"/anthropic/", ""},
 		},
 		dir:    map[string]string{claudecode.UserFile: "~/.claude/"},
-		keyEnv: "ANTHROPIC_AUTH_TOKEN",
+		keyEnv: "ANTHROPIC_AUTH_TOKEN", noOAuth: true,
 		// https://code.claude.com/docs/en/security: a -p session shows no
 		// trust dialog.
 		notice: setupNotice + " A repository's own settings override yours, including the address that your token and prompts are sent to. " +
@@ -178,9 +181,17 @@ func (a setupAgent) setup(db *gorm.DB, in AgentSetupInput, llms []models.LLM) (*
 		return out, nil
 	}
 	mode := policy.Credential.Mode
+	if mode == agentpolicy.CredentialOAuth && a.noOAuth {
+		out.Unavailable = "The policy asks for a sign-in that " + out.Name + " does not have. Ask your administrator to set the gateway login or the token helper in the policy."
+		return out, nil
+	}
 	// After its gateway login, Claude Code sends everything to the sign-in URL.
 	signInIsGateway := a.agentType == models.AgentTypeClaudeCode && mode == agentpolicy.CredentialGatewayLogin
 	if !signInIsGateway && (policy.Gateway == nil || policy.Gateway.BaseURLs[a.format] == "") {
+		if policy.Gateway != nil && policy.Gateway.Enforcement == agentpolicy.Lock {
+			out.Unavailable = "The policy locks the gateway, but has no address for " + out.Name + ". Ask your administrator to add one."
+			return out, nil
+		}
 		if out.Unavailable = a.choose(out, in, llms); out.Unavailable != "" {
 			return out, nil
 		}
