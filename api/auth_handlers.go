@@ -1587,10 +1587,12 @@ func (a *API) refreshOAuthToken(c *gin.Context, tokens *services.OAuthTokenServi
 	}
 	switch {
 	case errors.Is(err, services.ErrRefreshTokenReused):
-		// Once: a token of a family that was revoked before, by the first
-		// reuse or a sign-out, adds nothing.
+		// Audited once: a token of a family that was revoked before, by the
+		// first reuse or a sign-out, is only logged.
 		if !errors.Is(err, services.ErrRefreshTokenRevoked) {
 			a.reportTokenReuse(c, services.ReusedRefreshToken, clientID, rt)
+		} else {
+			log.Printf("Token endpoint: refresh token of token family %s, revoked before, presented by client %s", rt.FamilyID, clientID)
 		}
 		c.JSON(http.StatusBadRequest, invalid)
 		return
