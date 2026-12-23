@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,17 +22,20 @@ import (
 const (
 	managedSettingsPath = "/x/claude-code/managed/settings"
 	codexBundlePath     = "/x/codex/codex/config/bundle"
+	policyHelperPath    = "/x/claude-code/policy"
 	emptyCodexBundle    = `{"config_toml":{"enterprise_managed":[]},"requirements_toml":{"enterprise_managed":[]}}`
 )
 
-// settingsEndpoints are the two endpoints, with what a signed-in agent gets
-// when no policy is assigned.
+// settingsEndpoints are the endpoints, with what a signed-in agent gets when
+// no policy is assigned, when it cannot be loaded and when it cannot be put in
+// the agent's settings.
 var settingsEndpoints = []struct {
-	agentType, path string
-	noPolicy        int
+	agentType, path                    string
+	noPolicy, unavailable, notServable int
 }{
-	{models.AgentTypeClaudeCode, managedSettingsPath, http.StatusNoContent},
-	{models.AgentTypeCodex, codexBundlePath, http.StatusOK},
+	{models.AgentTypeClaudeCode, managedSettingsPath, http.StatusNoContent, http.StatusInternalServerError, http.StatusInternalServerError},
+	{models.AgentTypeCodex, codexBundlePath, http.StatusOK, http.StatusInternalServerError, http.StatusInternalServerError},
+	{models.AgentTypeClaudeCode, policyHelperPath, http.StatusNoContent, http.StatusServiceUnavailable, http.StatusUnprocessableEntity},
 }
 
 type settingsFixture struct {
@@ -187,7 +191,7 @@ func TestManagedSettings_TwoProjects(t *testing.T) {
 
 func TestManagedSettings_Token(t *testing.T) {
 	for _, e := range settingsEndpoints {
-		t.Run(e.agentType, func(t *testing.T) { testManagedSettingsToken(t, e.agentType, e.path, e.noPolicy) })
+		t.Run(e.path, func(t *testing.T) { testManagedSettingsToken(t, e.agentType, e.path, e.noPolicy) })
 	}
 }
 
@@ -253,7 +257,7 @@ func TestManagedSettings_FailsClosed(t *testing.T) {
 		"no version lookup":    dropTable("policy_pack_versions"),
 	} {
 		for _, e := range settingsEndpoints {
-			t.Run(name+"/"+e.agentType, func(t *testing.T) {
+			t.Run(name+e.path, func(t *testing.T) {
 				f := newSettingsFixture(t)
 				project, _ := f.joinProject(t, "alpha")
 				token := f.signIn(t, e.agentType, &project, time.Hour)
@@ -265,8 +269,12 @@ func TestManagedSettings_FailsClosed(t *testing.T) {
 				}
 				breakIt(t, f)
 				w := f.get(e.path, token, "")
-				assert.Equal(t, http.StatusInternalServerError, w.Code, w.Body.String())
-				assert.Contains(t, w.Body.String(), "server_error")
+				want := e.unavailable
+				if name == "the version is not a policy" {
+					want = e.notServable
+				}
+				assert.Equal(t, want, w.Code, w.Body.String())
+				assert.Contains(t, w.Body.String(), `"error":`)
 			})
 		}
 	}
@@ -413,5 +421,63 @@ func TestManagedSettings_LimitPerIP(t *testing.T) {
 	assert.Equal(t, http.StatusTooManyRequests, authRequest(a.router, "GET", managedSettingsPath, "10.9.0.1", nil).Code)
 	assert.Equal(t, http.StatusUnauthorized, authRequest(a.router, "GET", managedSettingsPath, "10.9.0.2", nil).Code, "another IP")
 	assert.Equal(t, http.StatusTooManyRequests, authRequest(a.router, "GET", codexBundlePath, "10.9.0.1", nil).Code, "Codex counts too")
+	assert.Equal(t, http.StatusTooManyRequests, authRequest(a.router, "GET", policyHelperPath, "10.9.0.1", nil).Code, "and tyk-ai policy")
 	assert.NotEqual(t, http.StatusTooManyRequests, authRequest(a.router, "POST", "/x/claude-code/oauth/token", "10.9.0.1", nil).Code, "signing in")
+}
+
+// The policy helper gets the machine's own settings: with the token helper and
+// the project, which served settings do not have.
+func TestPolicyHelperEndpoint(t *testing.T) {
+	f := newSettingsFixture(t)
+	project, _ := f.joinProject(t, "alpha")
+	require.NoError(t, f.db.Model(&models.Project{}).Where("id = ?", project).Update("budget_code", "ALPHA-1").Error)
+	_, err := f.packs.Create("p", "P", "")
+	require.NoError(t, err)
+	_, err = f.packs.Publish("p", []byte(`{"schema_version":1,"gateway":{"base_urls":{"anthropic":"https://gw.example.com/llm/a"}},"credential":{"mode":"helper"},
+		"permissions":{"deny":["shell:word:x","shell:rm *"]},"headers":{"project":true}}`), f.user.ID)
+	require.NoError(t, err)
+	f.assign(t, nil, "p")
+
+	get := func(token string) (out struct {
+		PackID      string `json:"pack_id"`
+		PackVersion string `json:"pack_version"`
+		Settings    struct {
+			APIKeyHelper     string            `json:"apiKeyHelper"`
+			ForceLoginMethod string            `json:"forceLoginMethod"`
+			Env              map[string]string `json:"env"`
+			Permissions      struct{ Deny []string }
+		}
+		Warnings []struct{ Field, Message string }
+	}, etag string) {
+		t.Helper()
+		w := f.get(policyHelperPath, token, "")
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out), w.Body.String())
+		return out, w.Header().Get("ETag")
+	}
+	outside, inside := f.signIn(t, models.AgentTypeClaudeCode, nil, time.Hour), f.signIn(t, models.AgentTypeClaudeCode, &project, time.Hour)
+	got, etag := get(inside)
+	assert.Equal(t, "p", got.PackID)
+	assert.Equal(t, "1", got.PackVersion)
+	assert.Contains(t, got.Settings.APIKeyHelper, "tyk-ai token --agent claude-code --studio \"https://studio.example.com\"")
+	assert.Empty(t, got.Settings.ForceLoginMethod)
+	assert.Equal(t, "https://gw.example.com/llm/a", got.Settings.Env["ANTHROPIC_BASE_URL"])
+	assert.Contains(t, got.Settings.Env["ANTHROPIC_CUSTOM_HEADERS"], "ALPHA-1")
+	assert.Contains(t, got.Settings.Permissions.Deny, "Bash(rm *)")
+	assert.True(t, slices.ContainsFunc(got.Warnings, func(w struct{ Field, Message string }) bool {
+		return w.Field == "permissions.deny" && strings.Contains(w.Message, "word:x")
+	}), "%v", got.Warnings)
+
+	other, otherTag := get(outside)
+	assert.NotContains(t, other.Settings.Env["ANTHROPIC_CUSTOM_HEADERS"], "ALPHA-1", "another project's")
+	assert.NotEqual(t, etag, otherTag)
+
+	w := f.get(policyHelperPath, inside, etag)
+	assert.Equal(t, http.StatusNotModified, w.Code)
+	assert.Empty(t, w.Body.String())
+	f.publish(t, "p", "new *")
+	assert.Equal(t, http.StatusOK, f.get(policyHelperPath, inside, etag).Code)
+
+	// The other channel is as it was.
+	assert.Equal(t, "Bash(new *)", denied(t, f.get(managedSettingsPath, inside, "")))
 }

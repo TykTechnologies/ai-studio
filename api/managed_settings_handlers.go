@@ -1,6 +1,8 @@
 package api
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -8,6 +10,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentpolicy/emit/codex"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -54,7 +57,7 @@ func (a *API) managedSettingsService() *services.ManagedSettingsService {
 // @Router /x/{agentType}/managed/settings [get]
 func (a *API) handleManagedSettings(c *gin.Context) {
 	c.Header("Cache-Control", "private, no-cache")
-	r, ok := a.managedSettingsRequest(c, models.AgentTypeClaudeCode, "Managed settings are for Claude Code.")
+	r, ok := a.managedSettingsRequest(c, models.AgentTypeClaudeCode, "Managed settings are for Claude Code.", managedSettingsFailed)
 	if !ok {
 		return
 	}
@@ -99,7 +102,7 @@ func (a *API) handleManagedSettings(c *gin.Context) {
 // @Router /x/{agentType}/codex/config/bundle [get]
 func (a *API) handleCodexConfigBundle(c *gin.Context) {
 	c.Header("Cache-Control", "private, no-store")
-	r, ok := a.managedSettingsRequest(c, models.AgentTypeCodex, "The configuration bundle is for Codex.")
+	r, ok := a.managedSettingsRequest(c, models.AgentTypeCodex, "The configuration bundle is for Codex.", managedSettingsFailed)
 	if !ok {
 		return
 	}
@@ -121,6 +124,77 @@ func (a *API) handleCodexConfigBundle(c *gin.Context) {
 	c.Data(http.StatusOK, gin.MIMEJSON, settings.Settings)
 }
 
+// PolicyHelperResponse is a policy as the settings of the machine's own file.
+type PolicyHelperResponse struct {
+	PackID      string          `json:"pack_id"`
+	PackVersion string          `json:"pack_version"`
+	Settings    json.RawMessage `json:"settings" swaggertype:"object"`
+	Warnings    []emit.Warning  `json:"warnings,omitempty"`
+}
+
+// handlePolicyHelper serves the policy in force to tyk-ai policy, which runs
+// as Claude Code's policy helper.
+//
+// The command uses its copy of the policy on a 5xx or 429, and on nothing
+// else. So a policy that cannot be put in the settings is a 422: the copy is
+// of another one.
+//
+// @Summary Policy for Claude Code's policy helper
+// @Description The settings of the policy pack in force for the project of the sign-in token, as the machine's own settings (Enterprise). For tyk-ai policy. 204 when none is assigned.
+// @Tags oauth
+// @Produce json
+// @Param agentType path string true "claude-code"
+// @Param If-None-Match header string false "ETag of the copy the caller has"
+// @Success 200 {object} PolicyHelperResponse
+// @Success 204 "No policy is assigned"
+// @Success 304 "The caller has the current policy"
+// @Failure 401 {object} OAuthErrorResponse
+// @Failure 402 {object} OAuthErrorResponse
+// @Failure 403 {object} OAuthErrorResponse
+// @Failure 422 {object} OAuthErrorResponse
+// @Failure 429 {object} ErrorResponse
+// @Failure 503 {object} OAuthErrorResponse
+// @Router /x/{agentType}/policy [get]
+func (a *API) handlePolicyHelper(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-cache")
+	r, ok := a.managedSettingsRequest(c, models.AgentTypeClaudeCode, "This policy is for Claude Code.", policyUnavailable)
+	if !ok {
+		return
+	}
+	settings, err := a.managedSettingsService().ForClaudeCodeHelper(r.token.ProjectID, r.studioURL, r.signInURL)
+	switch {
+	case errors.Is(err, models.ErrAgentPolicyAssignmentNotFound):
+		c.Status(http.StatusNoContent)
+		return
+	case errors.Is(err, services.ErrPolicyNotServable): // logged already
+		c.JSON(http.StatusUnprocessableEntity, OAuthErrorResponse{Error: "policy_not_servable", ErrorDescription: "Your organization's policy cannot be used on this machine. Ask your administrator."})
+		return
+	case err != nil:
+		policyUnavailable(c, models.AgentTypeClaudeCode, err)
+		return
+	}
+	body, err := json.Marshal(PolicyHelperResponse{PackID: settings.PackID, PackVersion: settings.PackVersion, Settings: settings.Settings, Warnings: settings.Warnings})
+	if err != nil {
+		policyUnavailable(c, models.AgentTypeClaudeCode, err)
+		return
+	}
+	r.logServed(settings)
+	sum := sha256.Sum256(body)
+	etag := `"` + hex.EncodeToString(sum[:]) + `"`
+	c.Header("ETag", etag)
+	if etagMatches(c.GetHeader("If-None-Match"), etag) {
+		c.Status(http.StatusNotModified)
+		return
+	}
+	c.Data(http.StatusOK, gin.MIMEJSON, body)
+}
+
+// policyUnavailable is managedSettingsFailed for a caller that tries again.
+func policyUnavailable(c *gin.Context, agentType string, err error) {
+	slog.Error("managed settings: the policy could not be loaded", "agent_type", agentType, "error", err)
+	c.JSON(http.StatusServiceUnavailable, OAuthErrorResponse{Error: "temporarily_unavailable", ErrorDescription: "The policy could not be loaded. Try again."})
+}
+
 // managedSettingsRequest is a signed-in agent's request for its settings.
 type managedSettingsRequest struct {
 	token                *models.AccessToken
@@ -128,8 +202,9 @@ type managedSettingsRequest struct {
 }
 
 // managedSettingsRequest checks a request of an agent of agentType for its
-// settings. If it is not ok, it has answered.
-func (a *API) managedSettingsRequest(c *gin.Context, agentType, purpose string) (*managedSettingsRequest, bool) {
+// settings. If it is not ok, it has answered, with failed if the check itself
+// was not possible.
+func (a *API) managedSettingsRequest(c *gin.Context, agentType, purpose string, failed func(c *gin.Context, agentType string, err error)) (*managedSettingsRequest, bool) {
 	client := c.MustGet(ctxSignInClient).(*models.OAuthClient)
 	if client.AgentType != agentType {
 		// Only that agent asks for this, so one that does so here has the
@@ -144,18 +219,18 @@ func (a *API) managedSettingsRequest(c *gin.Context, agentType, purpose string) 
 		return nil, false
 	}
 	if err != nil {
-		managedSettingsFailed(c, agentType, err)
+		failed(c, agentType, err)
 		return nil, false
 	}
 	appConf := config.Get("")
 	studio, err := a.publicURL(appConf.AuthServerURL, "")
 	if err != nil {
-		managedSettingsFailed(c, agentType, err)
+		failed(c, agentType, err)
 		return nil, false
 	}
 	signIn, err := a.publicURL(appConf.AuthServerURL, signInPath(agentType, ""))
 	if err != nil {
-		managedSettingsFailed(c, agentType, err)
+		failed(c, agentType, err)
 		return nil, false
 	}
 	return &managedSettingsRequest{token, studio.String(), signIn.String()}, true
