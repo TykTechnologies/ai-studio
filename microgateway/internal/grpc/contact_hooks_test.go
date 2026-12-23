@@ -220,7 +220,8 @@ func TestEdgeClientHooks_AddWhileCalling(t *testing.T) {
 	assert.EqualValues(t, 400, calls.Load(), "every hook added is called")
 }
 
-// Stop waits for the client's goroutines, but one that never ends holds it up for stopWaitTimeout at most, not the whole shutdown.
+// Stop waits for the client's goroutines, but one that never ends holds it up
+// for stopWaitTimeout at most, not the whole shutdown.
 func TestEdgeClientStop_HungWorkIsBounded(t *testing.T) {
 	if testing.Short() {
 		t.Skip("waits for the stop timeout")
@@ -246,20 +247,18 @@ func TestEdgeClientStop_WaitsForTheHeartbeatWorker(t *testing.T) {
 	client := lkgClient(t, lkgEdgeDB(t, filepath.Join(t.TempDir(), "edge.db")), nil, addr)
 	require.NoError(t, client.Start())
 
-	inHeartbeat := make(chan struct{})
-	var once sync.Once
-	var finished atomic.Bool
-	client.SetAppliedConfigSource(func() (string, string, bool) {
-		once.Do(func() {
-			close(inHeartbeat)
-			time.Sleep(300 * time.Millisecond)
-			finished.Store(true)
-		})
-		return "", "", false
-	})
-	<-inHeartbeat
-	require.NoError(t, client.Stop())
-	assert.True(t, finished.Load(), "Stop returned while the heartbeat worker was still running")
+	busy, release := holdOneHeartbeat(client)
+	receiveWithin(t, busy, "no heartbeat")
+
+	stopped := stopEdge(client)
+	receiveWithin(t, client.stopCh, "Stop did not start")
+	select {
+	case <-stopped:
+		t.Error("Stop returned while the heartbeat worker was still running")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	receiveWithin(t, stopped, "Stop did not return")
 }
 
 // gatedControl is an ackingControl whose registrations can be refused or left
@@ -302,6 +301,21 @@ func receiveWithin(t *testing.T, ch <-chan struct{}, what string) {
 	case <-time.After(30 * time.Second):
 		t.Fatal(what)
 	}
+}
+
+// holdOneHeartbeat makes the client's next heartbeat wait until release is
+// closed; busy receives when it has started.
+func holdOneHeartbeat(client *SimpleEdgeClient) (busy, release chan struct{}) {
+	busy, release = make(chan struct{}, 1), make(chan struct{})
+	var taken atomic.Bool
+	client.SetAppliedConfigSource(func() (string, string, bool) {
+		if taken.CompareAndSwap(false, true) {
+			busy <- struct{}{}
+			<-release
+		}
+		return "", "", false
+	})
+	return busy, release
 }
 
 // stopEdge calls Stop on another goroutine; the channel closes when it has
@@ -361,7 +375,7 @@ func TestEdgeClientStop_EndsARegistrationUnderWay(t *testing.T) {
 
 	start := time.Now()
 	receiveWithin(t, stopEdge(client), "Stop did not return")
-	assert.Less(t, time.Since(start), stopWaitTimeout, "Stop did not wait for the answer")
+	assert.Less(t, time.Since(start), stopWaitTimeout, "Stop waited for the answer")
 	assert.False(t, client.reconnecting.Load())
 }
 
@@ -386,7 +400,7 @@ func TestEdgeClientStop_EndsAFailbackUnderWay(t *testing.T) {
 
 	start := time.Now()
 	receiveWithin(t, stopEdge(client), "Stop did not return")
-	assert.Less(t, time.Since(start), stopWaitTimeout, "Stop did not wait for the answer")
+	assert.Less(t, time.Since(start), stopWaitTimeout, "Stop waited for the answer")
 	assert.False(t, client.reconnecting.Load(), "the failback has ended")
 	receiveWithin(t, ended, "the failback is still running")
 	assert.False(t, client.connected.Load())
@@ -404,15 +418,7 @@ func TestEdgeClientStop_WaitsForTheWorkerOfAReplacedStream(t *testing.T) {
 
 	// The first heartbeat from here on, one of the second endpoint's worker,
 	// does not finish until the test lets it.
-	var taken atomic.Bool
-	busy, release := make(chan struct{}, 1), make(chan struct{})
-	client.SetAppliedConfigSource(func() (string, string, bool) {
-		if taken.CompareAndSwap(false, true) {
-			busy <- struct{}{}
-			<-release
-		}
-		return "", "", false
-	})
+	busy, release := holdOneHeartbeat(client)
 	receiveWithin(t, busy, "no heartbeat")
 
 	first.refuse.Store(false)
