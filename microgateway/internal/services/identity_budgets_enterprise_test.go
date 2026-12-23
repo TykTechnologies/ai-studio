@@ -225,6 +225,16 @@ func TestIdentityBudgets_SpendAfterASyncIsAddedToTheFigure(t *testing.T) {
 	require.Error(t, x.svc.CheckIdentityBudget(5, ""), "others 5, this edge 5")
 }
 
+// A higher figure in the same period, with what Studio and the other edges
+// spent since the last sync, raises the count.
+func TestIdentityBudgets_HigherFigureRaisesTheCount(t *testing.T) {
+	x := newIdentityBudgetTest(t)
+	x.syncBudgets(x.data(models.IdentityBudgetUser, "5", 10, 5, ""))
+	require.NoError(t, x.svc.CheckIdentityBudget(5, ""))
+	x.syncBudgets(x.data(models.IdentityBudgetUser, "5", 10, 10, ""))
+	require.Error(t, x.svc.CheckIdentityBudget(5, ""))
+}
+
 // A figure from before the control plane received this edge's last spend does
 // not lower the count.
 func TestIdentityBudgets_OlderFigureDoesNotLowerTheCount(t *testing.T) {
