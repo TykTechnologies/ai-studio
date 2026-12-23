@@ -2,6 +2,7 @@ package models
 
 import (
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,11 +14,13 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
-// SPIFFETrustDomain is a SPIFFE trust domain whose JWT-SVIDs Microgateways
+// SPIFFETrustDomain is a SPIFFE trust domain whose SVIDs Microgateways
 // accept (identity contract R10, TAS-84 znqr.49; Enterprise). A JWT-SVID
 // whose SPIFFE ID is in the trust domain, signed with a key of its bundle
 // and carrying one of its audiences, authenticates the Agent the SPIFFE ID
-// is bound to (AppBindingSPIFFE) at the attested assurance level. An endpoint
+// is bound to (AppBindingSPIFFE) at the attested assurance level; so does an
+// X.509-SVID issued by a CA of its bundle, on a Microgateway that asks for
+// client certificates (TAS-84 znqr.65; audiences do not apply). An endpoint
 // with token authentication on accepts every enabled trust domain when it
 // names no issuers, and none when it does. A bundle endpoint is fetched by each edge, refreshed and kept when
 // unreachable as issuers' JWKS are (TokenAuthSettings JWKS cache TTL and
@@ -70,7 +73,7 @@ func (d *SPIFFETrustDomain) Normalize() {
 // Validate checks the trust domain as written (after Normalize): a name; a
 // trust domain name (lower case, no scheme or path); at least one
 // audience; a known bundle source with its fields: a static bundle with at
-// least one JWT-SVID key, or an https bundle endpoint and a CA bundle of
+// least one JWT-SVID key or X.509-SVID CA, or an https bundle endpoint and a CA bundle of
 // PEM certificates, if any.
 func (d *SPIFFETrustDomain) Validate() error {
 	if d.Name == "" {
@@ -99,7 +102,7 @@ func (d *SPIFFETrustDomain) Validate() error {
 			return errors.New("CA bundle holds no PEM certificate")
 		}
 	case tokenauth.BundleSourceHTTPSSPIFFE:
-		return errors.New("bundle source https_spiffe (a bundle endpoint authenticated by its own SPIFFE ID) is not supported yet: it comes with X.509-SVID support; use https_web or a static bundle")
+		return errors.New("bundle source https_spiffe (a bundle endpoint authenticated by its own X.509-SVID) is not supported: use https_web, with the CA of the endpoint's own certificate in ca_bundle if it is a private one, or a static bundle")
 	default:
 		return fmt.Errorf("bundle source must be one of %s", strings.Join(tokenauth.BundleSources, ", "))
 	}
@@ -107,8 +110,9 @@ func (d *SPIFFETrustDomain) Validate() error {
 }
 
 // ValidateSPIFFEBundle checks that bundle is a SPIFFE bundle (a JWKS
-// document) holding at least one JWT-SVID signing key: use jwt-svid, kty
-// RSA or EC, and a kid. The keys themselves are checked by the edge's
+// document) holding at least one JWT-SVID signing key (use jwt-svid, kty RSA
+// or EC, and a kid) or X.509-SVID CA (use x509-svid, and one CA certificate in
+// x5c). The keys themselves are checked by the edge's
 // validator. A bundle with a private or symmetric key anywhere in it is
 // refused (jwkPrivateMember); no error repeats a value of the bundle.
 func ValidateSPIFFEBundle(bundle string) error {
@@ -117,9 +121,10 @@ func ValidateSPIFFEBundle(bundle string) error {
 	}
 	var doc struct {
 		Keys []struct {
-			Kty string `json:"kty"`
-			Use string `json:"use"`
-			Kid string `json:"kid"`
+			Kty string   `json:"kty"`
+			Use string   `json:"use"`
+			Kid string   `json:"kid"`
+			X5C []string `json:"x5c"`
 		} `json:"keys"`
 	}
 	if err := json.Unmarshal([]byte(bundle), &doc); err != nil {
@@ -129,8 +134,21 @@ func ValidateSPIFFEBundle(bundle string) error {
 		if k.Use == "jwt-svid" && (k.Kty == "RSA" || k.Kty == "EC") && k.Kid != "" {
 			return nil
 		}
+		if k.Use == "x509-svid" && len(k.X5C) == 1 && isCACertificate(k.X5C[0]) {
+			return nil
+		}
 	}
-	return errors.New("holds no JWT-SVID key (use jwt-svid, kty RSA or EC, with a kid)")
+	return errors.New("holds no JWT-SVID key (use jwt-svid, kty RSA or EC, with a kid) and no X.509-SVID CA (use x509-svid, with one CA certificate in x5c)")
+}
+
+// isCACertificate reports whether s is a CA certificate, base64 DER.
+func isCACertificate(s string) bool {
+	der, err := base64.StdEncoding.DecodeString(s)
+	if err != nil {
+		return false
+	}
+	cert, err := x509.ParseCertificate(der)
+	return err == nil && cert.BasicConstraintsValid && cert.IsCA
 }
 
 // jwkPrivateMembers are the JWK members that hold key material which is not

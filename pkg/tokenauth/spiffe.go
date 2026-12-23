@@ -1,6 +1,8 @@
 package tokenauth
 
 import (
+	"context"
+	"crypto/x509"
 	"strings"
 )
 
@@ -8,7 +10,9 @@ import (
 // JWT-SVID presented as a bearer token authenticates the workload its
 // SPIFFE ID names, when a configured trust domain vouches for it. The
 // SPIFFE ID becomes the verified actor, at the attested assurance level,
-// and resolves to the Agent it is bound to (models.AppBindingSPIFFE).
+// and resolves to the Agent it is bound to (models.AppBindingSPIFFE). An
+// X.509-SVID, a client certificate, proves the same SPIFFE ID (TAS-84
+// znqr.65).
 
 // Bundle sources of a trust domain (TrustDomain.BundleSource).
 const (
@@ -20,8 +24,8 @@ const (
 	// and an optional CA bundle). Refreshed like an issuer's JWKS.
 	BundleSourceHTTPSWeb = "https_web"
 	// BundleSourceHTTPSSPIFFE is the bundle endpoint profile authenticated
-	// by the endpoint's own X.509-SVID. Not supported yet: it comes with
-	// X.509-SVID support (midsommar-clean-znqr.65).
+	// by the endpoint's own X.509-SVID. Not supported: an edge could check
+	// that only with a current bundle, which nobody keeps for it.
 	BundleSourceHTTPSSPIFFE = "https_spiffe"
 )
 
@@ -47,6 +51,28 @@ type TrustDomain struct {
 	BundleEndpointURL string
 	CABundle          string
 	Enabled           bool
+}
+
+// CertificateValidator is a Validator that also authenticates X.509-SVIDs
+// (contract R10, TAS-84 znqr.65).
+type CertificateValidator interface {
+	// ValidateCertificate authenticates a client certificate, leaf first,
+	// then any intermediates, against the bundle of the enabled trust domain
+	// its SPIFFE ID names. The caller has established that the client holds
+	// the leaf's private key. A refusal is a *RefusalError marked SPIFFE.
+	ValidateCertificate(ctx context.Context, chain []*x509.Certificate) (*Result, error)
+}
+
+// ClaimsSPIFFEID reports whether cert presents itself as an X.509-SVID: one
+// of its URI SANs is a spiffe:// one. Any other client certificate says
+// nothing about a workload here.
+func ClaimsSPIFFEID(cert *x509.Certificate) bool {
+	for _, u := range cert.URIs {
+		if strings.EqualFold(u.Scheme, "spiffe") {
+			return true
+		}
+	}
+	return false
 }
 
 // spiffeIDMaxLen is the longest SPIFFE ID accepted (the SPIFFE ID

@@ -561,6 +561,9 @@ func (p *GRPCProvider) convertPBAppToDatabase(pbApp *pb.AppConfig) *database.App
 		ProjectArchived: pbApp.ProjectArchived,
 
 		ManagedByProject: pbApp.ManagedByProject,
+
+		ExpectedAgentTypes:      database.JSONList(pbApp.ExpectedAgentTypes),
+		AgentTypeMismatchAction: pbApp.AgentTypeMismatchAction,
 	}
 }
 

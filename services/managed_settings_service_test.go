@@ -147,19 +147,19 @@ func TestUnservablePolicyIsNotPutInForce(t *testing.T) {
 	}
 
 	// Without the edition's check of locks, for both editions.
-	require.NoError(t, makeCurrent(db, bad), "assigned nowhere")
+	require.NoError(t, makeCurrent(db, bad, nil), "assigned nowhere")
 	for name, a := range map[string]*models.AgentPolicyAssignment{
 		"Studio-wide": {AgentType: models.AgentTypeClaudeCode}, "in a project": {AgentType: models.AgentTypeClaudeCode, ProjectID: &project.ID},
 		"a project, for every agent type": {ProjectID: &project.ID},
 	} {
 		a.PackID, a.PackVersion = "eng", "1"
 		require.NoError(t, db.Create(a).Error)
-		refused(makeCurrent(db, bad), name)
+		refused(makeCurrent(db, bad, nil), name)
 		require.NoError(t, db.Delete(a).Error)
 	}
 	other := &models.AgentPolicyAssignment{AgentType: models.AgentTypeOpenCode, PackID: "eng", PackVersion: "1"}
 	require.NoError(t, db.Create(other).Error)
-	require.NoError(t, makeCurrent(db, bad), "another agent type")
+	require.NoError(t, makeCurrent(db, bad, []string{models.AgentTypeOpenCode}), "another agent type")
 	require.NoError(t, db.Delete(other).Error)
 
 	// The error says which assignments are in the way.

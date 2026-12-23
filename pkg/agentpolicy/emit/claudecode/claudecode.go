@@ -154,8 +154,26 @@ func (e Emitter) Emit(in emit.Input, out *emit.Output) error {
 	return nil
 }
 
+// lists: Claude Code joins the lists of all its settings files, and any entry
+// that matches counts.
+var lists = map[string]emit.ListMerge{
+	"allowedMcpServers":              emit.Union,
+	"allowedProviders":               emit.Union,
+	"availableModels":                emit.Union,
+	"deniedMcpServers":               emit.Union,
+	"deniedModels":                   emit.Union,
+	"gatewayInternalNetworks":        emit.Union,
+	"hooks.*":                        emit.Union,
+	"permissions.allow":              emit.Union,
+	"permissions.ask":                emit.Union,
+	"permissions.deny":               emit.Union,
+	"sandbox.network.allowedDomains": emit.Union,
+	"sandbox.network.deniedDomains":  emit.Union,
+	"managedMcpServers.*.args":       emit.Ordered,
+}
+
 func add(out *emit.Output, name string, format emit.Format, s settings) {
-	d := emit.Document{Name: name, Format: format, Settings: s, Schema: vendorschema.ClaudeCode}
+	d := emit.Document{Name: name, Format: format, Settings: s, Schema: vendorschema.ClaudeCode, Lists: lists}
 	for _, u := range uncovered {
 		if s.has(u.Setting) {
 			d.Uncovered = append(d.Uncovered, u)
@@ -593,7 +611,7 @@ func (c *compiler) sandbox() {
 			c.out.Warn(emit.WarnAlwaysLocked, mode, "The policy lets the user change this, but the user cannot turn off a sandbox that managed settings turn on.")
 		}
 		if s.Mode == agentpolicy.SandboxReadOnly {
-			c.out.Partial(mode, "Claude Code has no read-only sandbox: commands may still write to the workspace.")
+			c.out.Warn(emit.WarnNotEnforced, mode, "Claude Code has no read-only sandbox: commands may still write to the workspace.")
 		}
 	}
 
@@ -610,7 +628,7 @@ func (c *compiler) sandbox() {
 			continue
 		}
 		if !on {
-			c.out.Partial(l.field, "Network rules only concern sandboxed commands, and the sandbox is off.")
+			c.out.Warn(emit.WarnNotEnforced, l.field, "Network rules only concern sandboxed commands, and the sandbox is off.")
 			continue
 		}
 		network := c.main.object("sandbox").object("network")

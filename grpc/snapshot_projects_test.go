@@ -126,3 +126,32 @@ func TestProjectSettingsChangeMarksEdgesPending(t *testing.T) {
 	require.NoError(t, status.GetByNamespace(db, models.DefaultNamespace))
 	assert.NotEqual(t, before, status.ExpectedChecksum)
 }
+
+// An App carries the agent types its project expects, in the snapshot and
+// wherever one App is sent. Without the setting its encoding is as before.
+func TestSetAppProject_AgentTypes(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+	pid := uint(7)
+	app := &models.App{Name: "pinned", IsActive: true, ProjectID: &pid}
+	require.NoError(t, db.Create(app).Error)
+	p := projects.AppProject{ProjectID: pid, BudgetCode: "ENG-1"}
+	src := &fakeProjects{apps: map[uint]projects.AppProject{app.ID: p}}
+	server.SetProjects(src)
+	encoded := func() []byte {
+		b, err := proto.MarshalOptions{Deterministic: true}.Marshal(server.convertAppToProto(app))
+		require.NoError(t, err)
+		return b
+	}
+	before := encoded()
+	p.AgentTypes.Action = models.ProjectAgentTypeFlag // every project has an action
+	src.apps[app.ID] = p
+	assert.Equal(t, before, encoded(), "no list: nothing is sent")
+
+	p.AgentTypes = projects.AgentTypeRule{Expected: []string{"claude_code", "codex"}, Action: models.ProjectAgentTypeRefuse}
+	src.apps[app.ID] = p
+	snap, err := server.getConfigurationSnapshot("")
+	require.NoError(t, err)
+	require.Len(t, snap.Apps, 1)
+	assert.Equal(t, []string{"claude_code", "codex"}, snap.Apps[0].ExpectedAgentTypes)
+	assert.Equal(t, "refuse", snap.Apps[0].AgentTypeMismatchAction)
+}

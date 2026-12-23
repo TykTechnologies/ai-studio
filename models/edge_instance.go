@@ -109,6 +109,12 @@ const EdgeCapabilityContextLedger = "context_ledger_v1"
 // hub warns about it.
 const EdgeCapabilityIdentityBudgets = "identity_budgets_v1"
 
+// EdgeCapabilityExpectedAgentTypes: the edge applies a project's expected
+// agent types (Project.ExpectedAgentTypes): it flags and refuses requests as
+// the project says. An edge without it does neither, so the hub names it in the
+// project's settings.
+const EdgeCapabilityExpectedAgentTypes = "expected_agent_types_v1"
+
 // HasCapability reports whether the edge listed capability in its last
 // registration's metadata. Registration replaces the metadata, so an edge
 // downgraded to a release without it no longer reports it.

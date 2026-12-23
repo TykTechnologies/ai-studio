@@ -1251,6 +1251,7 @@ func (a *API) setupRoutes() error {
 	v1.GET("/policy-packs/:id", authz.Read("policy-packs"), a.getPolicyPack)
 	v1.PUT("/policy-packs/:id", authz.Write("policy-packs"), a.updatePolicyPack)
 	v1.DELETE("/policy-packs/:id", authz.Delete("policy-packs"), a.deletePolicyPack)
+	v1.POST("/policy-packs/:id/preview", authz.Read("policy-packs"), a.previewPolicyPack)
 	v1.GET("/policy-packs/:id/versions", authz.Read("policy-packs"), a.listPolicyPackVersions)
 	v1.GET("/policy-packs/:id/versions/:version", authz.Read("policy-packs"), a.getPolicyPackVersion)
 	v1.POST("/policy-packs/:id/versions", authz.Publish("policy-packs"), a.publishPolicyPackVersion)
@@ -1437,6 +1438,9 @@ func (a *API) setupRoutes() error {
 	v1.GET("/analytics/decisions", authz.Read("analytics"), a.getDecisionUsage)
 	v1.GET("/analytics/service-tier-usage", authz.Read("analytics"), a.getServiceTierUsage)
 	v1.GET("/analytics/identity-usage", authz.Read("analytics"), a.getIdentityUsage)
+	v1.GET("/analytics/coding-sessions", authz.Read("analytics"), a.listCodingSessions)
+	v1.GET("/analytics/coding-sessions/:id", authz.Read("analytics"), a.getCodingSession)
+	v1.GET("/analytics/coding-sessions/:id/calls", authz.Read("analytics"), a.listCodingSessionCalls)
 	// MCP traffic proxied by Tyk Gateways (ingested from Tyk Pump).
 	v1.GET("/analytics/mcp/overview", authz.Read("analytics"), a.getMCPAnalyticsOverview)
 	v1.GET("/analytics/mcp/servers/:id/summary", authz.Read("analytics"), a.getMCPServerSummary)

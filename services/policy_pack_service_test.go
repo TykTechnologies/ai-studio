@@ -265,7 +265,7 @@ func TestPolicyLocksAfterDowngrade(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, v.Checksum, got.Checksum, "still in force")
 
-	_, err = s.Assign(models.AgentTypeCodex, nil, "eng")
+	_, err = s.Assign(models.AgentTypeCodex, nil, "eng", models.AgentTypeCodex)
 	if config.IsEnterprise() {
 		require.NoError(t, err)
 		require.NoError(t, db.Where("agent_type = ?", models.AgentTypeCodex).Delete(&models.AgentPolicyAssignment{}).Error)
@@ -295,7 +295,7 @@ func TestPolicyPackConcurrentWrites_Postgres(t *testing.T) {
 	require.NoError(t, err)
 
 	var deleted atomic.Bool
-	for _, err := range pgtest.Concurrently(24, func(i int) error {
+	for _, err := range runConcurrently(t, 24, func(i int) error {
 		var err error
 		switch i % 4 {
 		case 0, 1:
@@ -348,7 +348,7 @@ func TestSignInAssignPolicyVersion_Postgres(t *testing.T) {
 	tried := make(chan struct{}) // nothing is published before the first assignment
 	var once sync.Once
 	var assigned atomic.Int32
-	for _, err := range pgtest.Concurrently(pgtest.MaxConns, func(i int) error {
+	for _, err := range runConcurrently(t, pgtest.MaxConns, func(i int) error {
 		if i%2 == 0 {
 			<-tried
 			_, err := s.Publish("eng", []byte(policyOpus), 1)
@@ -393,7 +393,7 @@ func TestPolicyAssignmentChanges_Postgres(t *testing.T) {
 
 		pgtest.WarmPool(t, db, n)
 		replaced := make([]string, n)
-		for _, err := range pgtest.Concurrently(n, func(i int) error {
+		for _, err := range runConcurrently(t, n, func(i int) error {
 			change, err := s.Replace(claude, nil, fmt.Sprintf("p%d", i+1), nil)
 			if err == nil {
 				replaced[i] = change.Old.PackID

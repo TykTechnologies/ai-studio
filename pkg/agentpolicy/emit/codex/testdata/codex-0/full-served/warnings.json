@@ -23,7 +23,7 @@
     "message": "The agent has no such setting. Codex has no such headers."
   },
   {
-    "code": "partial",
+    "code": "not_enforced",
     "field": "mcp.allow",
     "message": "The server wiki is allowed at any URL, but not as a local command: Codex allows a command only if the policy names it."
   },

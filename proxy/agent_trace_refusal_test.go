@@ -44,6 +44,7 @@ type refusalCase struct {
 	token   *TokenAuthResult // what native token auth says; nil: the App's key
 	agent   *authidentity.Error
 	suspend bool // the App is a suspended agent
+	acting  bool // the acting agent is another App, suspended in its row only
 	plugin  bool // an auth plugin names the App
 	llm     func(llm *models.LLM)
 	bearer  string // "": the App's key
@@ -103,6 +104,14 @@ func runRefusalCase(t *testing.T, tc refusalCase, tracingOff bool) (*failoverHar
 	if tc.agent != nil {
 		hooks.ResolveAgent = func(*http.Request, *AuthIdentity) error { return tc.agent }
 	}
+	if tc.acting {
+		other := &models.App{Name: "acting", IsActive: true, Kind: models.AppKindAgent, AgentStatus: models.AgentStatusSuspended}
+		require.NoError(t, h.db.Create(other).Error)
+		hooks.ResolveAgent = func(_ *http.Request, id *AuthIdentity) error {
+			id.AgentID = uintString(other.ID)
+			return nil
+		}
+	}
 	h.proxy.credValidator.SetAuthHooks(hooks)
 
 	var headers []string
@@ -139,6 +148,8 @@ func TestIdentityRefusal_Recorded(t *testing.T) {
 		{name: "agent suspended, named by an auth plugin", suspend: true, plugin: true,
 			status: 403, code: authidentity.ErrAgentSuspended, appID: true},
 		{name: "agent suspended, resolved agent", agent: authidentity.NewError(authidentity.ErrAgentSuspended, "the detail"),
+			status: 403, code: authidentity.ErrAgentSuspended, appID: true},
+		{name: "agent suspended, acting agent's App", acting: true,
 			status: 403, code: authidentity.ErrAgentSuspended, appID: true},
 		{name: "assurance too low", llm: func(l *models.LLM) { l.IdentityRequirements.MinAssurance = "delegated" },
 			status: 403, code: authidentity.ErrInsufficientIdentityAssurance, appID: true},

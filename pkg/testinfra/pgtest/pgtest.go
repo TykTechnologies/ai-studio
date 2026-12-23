@@ -63,9 +63,10 @@ func skipOrFail(t testing.TB, format string, args ...any) {
 }
 
 // MaxConns is the largest pool OpenPostgres gives a test. CI runs four
-// packages at a time on one server with Postgres's default of 100
-// connections (scripts/ci-postgres-tests.sh), and four pools of this size fit
-// with room to spare. A race of more calls than this queues for a connection.
+// packages at a time (PG_TEST_JOBS=4, scripts/ci-postgres-tests.sh) on one
+// server with Postgres's default max_connections=100, and four pools of this
+// size fit with room to spare. Lower it if either number changes for the
+// worse. A race of more calls than this queues for a connection.
 const MaxConns = 20
 
 // CloseAtEnd closes db's connections when the test ends. Every pool a test
@@ -152,22 +153,34 @@ func ForEachEngine(t *testing.T, body func(t *testing.T, e Engine, db *gorm.DB))
 // idle, so the calls of a following Concurrently do not wait on connection
 // setup. On a cold Postgres pool the first call can commit before the others
 // have connected, and the race a concurrency test is for never happens.
-// n must not exceed the pool's MaxOpenConns.
+// n must not exceed the pool's MaxOpenConns, and the test must not hold
+// connections that n needs: it fails after a minute without one.
 func WarmPool(t testing.TB, db *gorm.DB, n int) {
 	t.Helper()
 	sqlDB, err := db.DB()
 	require.NoError(t, err)
-	ctx := context.Background()
-	conns := make([]*sql.Conn, 0, n)
-	for i := 0; i < n; i++ {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	require.NoError(t, warmPool(ctx, sqlDB, n))
+}
+
+func warmPool(ctx context.Context, sqlDB *sql.DB, n int) error {
+	limit := sqlDB.Stats().MaxOpenConnections // 0: no limit
+	if limit > 0 && n > limit {
+		return fmt.Errorf("cannot warm %d connections: the pool's limit is %d", n, limit)
+	}
+	for i := range n {
 		c, err := sqlDB.Conn(ctx)
-		require.NoError(t, err)
-		require.NoError(t, c.PingContext(ctx))
-		conns = append(conns, c)
+		if err == nil {
+			defer c.Close() // all at the end, so that each is a new one
+			err = c.PingContext(ctx)
+		}
+		if err != nil {
+			return fmt.Errorf("warming connection %d of %d (the pool's limit is %d, %d in use): %w",
+				i+1, n, limit, sqlDB.Stats().InUse, err)
+		}
 	}
-	for _, c := range conns {
-		c.Close()
-	}
+	return nil
 }
 
 // FreshConnections closes db's idle connections, so the next statements run
@@ -207,7 +220,8 @@ func Concurrently(n int, f func(i int) error) []error {
 }
 
 // Within runs fn and fails the test if it has not returned within d: a lock
-// regression hangs rather than erroring.
+// regression hangs rather than erroring, and so do calls that hold every
+// connection of the pool while each waits for one more.
 func Within(t testing.TB, d time.Duration, what string, fn func() error) error {
 	t.Helper()
 	done := make(chan error, 1)
@@ -216,9 +230,40 @@ func Within(t testing.TB, d time.Duration, what string, fn func() error) error {
 	case err := <-done:
 		return err
 	case <-time.After(d):
-		t.Fatalf("%s did not return within %s (deadlock or lock wait)", what, d)
+		t.Fatalf("%s did not return within %s (deadlock, lock wait, or no free connection in the pool)", what, d)
 		return nil
 	}
+}
+
+// HoldIndexBuild opens a transaction that has written to proxy_logs, on a
+// connection of its own: a concurrent index build there then waits for it (in
+// its "waiting for writers" phase) until release commits it. It keeps the
+// build in progress for as long as a test needs, whatever the machine's
+// speed. Postgres only.
+func HoldIndexBuild(t testing.TB, db *gorm.DB) (release func()) {
+	t.Helper()
+	tx := db.Begin()
+	require.NoError(t, tx.Error)
+	require.NoError(t, tx.Exec(`INSERT INTO proxy_logs (created_at, updated_at, time_stamp, response_code)
+		VALUES (now(), now(), now(), 200)`).Error)
+	var once sync.Once
+	release = func() { once.Do(func() { require.NoError(t, tx.Commit().Error) }) }
+	t.Cleanup(release)
+	return release
+}
+
+// WaitIndexBuildHeld waits until a CREATE INDEX on proxy_logs waits for the
+// writer that HoldIndexBuild keeps open. The INVALID index is in the catalog
+// by then. Postgres lists the build from before that, so its being listed is
+// not enough.
+func WaitIndexBuildHeld(t testing.TB, db *gorm.DB) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		var n int
+		err := db.Raw(`SELECT COUNT(*) FROM pg_stat_progress_create_index
+			WHERE relid = to_regclass('proxy_logs') AND phase = 'waiting for writers before build'`).Scan(&n).Error
+		return err == nil && n > 0
+	}, 30*time.Second, 10*time.Millisecond, "the build waits for the open writer")
 }
 
 // LiveRows counts rows of table with the given external_id that are not

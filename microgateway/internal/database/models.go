@@ -160,6 +160,12 @@ type App struct {
 	// is archived (project_archived); other pinned Apps are not.
 	ManagedByProject bool `gorm:"not null;default:false" json:"managed_by_project"`
 
+	// ExpectedAgentTypes (a JSON list of ids; NULL: none) and
+	// AgentTypeMismatchAction are the project's rule for the agent types of
+	// its requests (projects.AgentTypeRule).
+	ExpectedAgentTypes      JSON   `gorm:"type:json" json:"expected_agent_types"`
+	AgentTypeMismatchAction string `gorm:"size:16;not null;default:''" json:"agent_type_mismatch_action"`
+
 	// Agent: the App is an agent (an App of kind agent on the control
 	// plane). Only the fact is stored, so that an edge restarted without its
 	// control plane refuses an agent whose registry entry it does not have,

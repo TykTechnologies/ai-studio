@@ -44,6 +44,9 @@ func (c *compiler) mcp() {
 		if len(denied) > 0 || len(m.Deny) == 0 {
 			c.Wrote("mcp.deny", m.Enforcement)
 		}
+		if m.Allow == nil && slices.ContainsFunc(m.Deny, func(d agentpolicy.MCPMatch) bool { return d.Name != "" }) {
+			c.out.Warn(emit.WarnNotEnforced, "mcp.deny", "The user can still add a server that is denied by its name under another name. To prevent that, deny its URL or command, or list the allowed servers.")
+		}
 	}
 	if m.Required != nil && c.Managed() {
 		servers := settings{}
@@ -115,16 +118,16 @@ func (c *compiler) warnNames(allow []agentpolicy.MCPMatch) {
 	if !name {
 		return
 	}
-	msg := "The user can give any server an allowed name. Allow servers by URL or command instead."
+	code, msg := emit.WarnNotEnforced, "The user can give any server an allowed name. Allow servers by URL or command instead."
 	switch {
 	case url && command:
-		msg = "Claude Code ignores the names, because the list also has URLs and commands."
+		code, msg = emit.WarnPartial, "Claude Code ignores the names, because the list also has URLs and commands."
 	case url:
 		msg = "Claude Code ignores the names for remote servers, because the list also has URLs, and the user can give any local server an allowed name."
 	case command:
 		msg = "Claude Code ignores the names for local servers, because the list also has commands, and the user can give any remote server an allowed name."
 	}
-	c.out.Partial("mcp.allow", msg)
+	c.out.Warn(code, "mcp.allow", msg)
 }
 
 func (c *compiler) permissions() {

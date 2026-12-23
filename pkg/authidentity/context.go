@@ -47,6 +47,12 @@ const (
 	CredentialMTLS        CredentialType = "mtls"         // a client certificate bound to a registered identity
 )
 
+// SVID reports whether t is a SPIFFE identity document (R10), whose SPIFFE ID
+// is the actor.
+func (t CredentialType) SVID() bool {
+	return t == CredentialSVIDJWT || t == CredentialSVIDX509
+}
+
 // Assurance is how strongly a request's identity is established (contract
 // section 6). It is derived from the context, never read from a claim.
 type Assurance string
