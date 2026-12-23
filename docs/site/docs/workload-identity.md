@@ -189,6 +189,8 @@ federation {
 }
 ```
 
+> A Microgateway keeps a fetched bundle in memory only. If it restarts while the bundle endpoint is unreachable, it refuses that trust domain's SVIDs until it can fetch the bundle, up to 5 minutes after the endpoint is back. A static bundle is not affected.
+
 The `https_spiffe` profile is not supported. Use one of the two sources above.
 
 > With an `UpstreamAuthority`, see also [Certificates with intermediates](#certificates-with-intermediates).
