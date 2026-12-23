@@ -194,6 +194,20 @@ describe("CodingSessionDetail", () => {
     expect(within(table).getByRole("link", { name: "Own session" })).toHaveAttribute("href", "/admin/coding-sessions/6");
   });
 
+  it("says when the project did not expect a call's agent type, and where the type came from", async () => {
+    calls = [
+      call({ agent_type_mismatch: "" }),
+      call({ id: 2, agent_type: "codex", agent_type_source: "declared", agent_type_mismatch: "unexpected" }),
+      call({ id: 3, agent_type: "", agent_type_version: "", agent_type_source: "", agent_type_mismatch: "unknown" }),
+    ];
+    renderAt("/admin/coding-sessions/5");
+    const table = await screen.findByRole("table", { name: "Calls" });
+    expect(await within(table).findByText("Detected from the request")).toBeInTheDocument();
+    expect(within(table).getByText("Declared by the client · Not expected by the project")).toBeInTheDocument();
+    expect(within(table).getByText("Unknown")).toBeInTheDocument();
+    expect(within(table).getByText("Not expected by the project")).toBeInTheDocument();
+  });
+
   it("has no log links and no client session id with only analytics", async () => {
     mockGranted = (p) => p === "analytics:read";
     const answer = apiClient.get.getMockImplementation();

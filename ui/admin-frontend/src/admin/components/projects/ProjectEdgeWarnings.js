@@ -4,9 +4,9 @@ import { Alert, AlertTitle, Box, Typography } from '@mui/material';
 /** The namespace as the admin UI names it: '' is the global one. */
 const namespaceLabel = (ns) => (ns === '' ? 'global' : ns);
 
-const count = (n) => (n === 1 ? '1 edge gateway' : `${n} edge gateways`);
+export const count = (n) => (n === 1 ? '1 edge gateway' : `${n} edge gateways`);
 
-const EdgeList = ({ edges, testId }) => (
+export const EdgeList = ({ edges, testId }) => (
   <Box component="ul" sx={{ m: 0, pl: 3 }}>
     {edges.map((e) => (
       <li key={e.edge_id} data-testid={testId}>
