@@ -45,6 +45,11 @@ func SetupTestDB(t *testing.T) *gorm.DB {
 	err = studiodb.Migrate(db)
 	assert.NoError(t, err, "Failed to init models")
 
+	// Before NewAPI starts goroutines on db (the ENT audit writer), as
+	// studio.New does: a test that sets an event bus later would register
+	// these callbacks while they run statements.
+	assert.NoError(t, services.WatchEntitlementChanges(db), "Failed to watch the entitlement tables")
+
 	return db
 }
 
