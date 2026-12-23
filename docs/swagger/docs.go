@@ -54186,6 +54186,10 @@ const docTemplate = `{
                 "name": {
                     "type": "string"
                 },
+                "notice": {
+                    "description": "Notice is set on the answer to an edit whose effects on the Apps' keys\nare still being worked out.",
+                    "type": "string"
+                },
                 "partitions": {
                     "$ref": "#/definitions/models.TykPolicyPartitions"
                 },
