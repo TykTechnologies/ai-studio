@@ -116,6 +116,17 @@ func TestSnapshot_ContextLedger(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, on.Checksum, again.Checksum, "building it again keeps edges in sync")
 
+	// Without a published starter taxonomy, and without the taxonomy at all.
+	for _, change := range []func() error{
+		func() error { return db.Model(&starter).Update("current_version_id", nil).Error },
+		func() error { return db.Delete(&starter).Error },
+	} {
+		require.NoError(t, change())
+		without, err := server.getConfigurationSnapshot("default")
+		require.NoError(t, err, "the rest of the configuration still goes out")
+		assert.Nil(t, without.ContextLedger)
+	}
+
 	require.NoError(t, db.Model(&settings).Update("taxonomy_version_id", 99).Error)
 	other, err := server.getConfigurationSnapshot("default")
 	require.NoError(t, err)
