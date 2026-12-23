@@ -225,6 +225,8 @@ func (r *Recorder) handle(s *shard, c *Call) {
 		metrics.RecordLedgerCall("not_covered")
 	case err != nil:
 		metrics.RecordLedgerCall("error")
+	case len(entry.Blocks) > contextledger.MaxBlocks:
+		metrics.RecordLedgerCall("too_large")
 	case !r.sink(entry):
 		metrics.RecordLedgerCall("sink_full")
 	default:

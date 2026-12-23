@@ -1,0 +1,143 @@
+//go:build enterprise
+// +build enterprise
+
+package projectse2e
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
+	"github.com/TykTechnologies/midsommar/microgateway/plugins"
+	"github.com/TykTechnologies/midsommar/v2/analytics"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/capture"
+)
+
+// A coding agent's calls through a Microgateway are in the hub's context
+// ledger, next to their chat records and with the tokens of those: the edge
+// gets the ledger's key in its configuration, records, and sends the rows with
+// its last pulse when it stops. With the ledger off none are.
+func TestE2E_ContextLedgerReachesTheHub(t *testing.T) {
+	t.Setenv("TYK_AI_SECRET_KEY", "ledger-e2e-key")
+	s := startStudio(t, studioDB(t))
+	require.NoError(t, models.EnsureStarterTaxonomy(s.db))
+	settings := &models.LedgerSettings{ID: 1, RetentionDays: 7}
+	require.NoError(t, s.db.Create(settings).Error)
+
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		usage := `{"input_tokens":20,"output_tokens":5}`
+		if strings.Contains(string(body), "and now?") {
+			usage = `{"input_tokens":12,"cache_read_input_tokens":20,"output_tokens":7}`
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"msg_1","type":"message","role":"assistant","model":"`+model+`",`+
+			`"content":[{"type":"text","text":"hello"}],"stop_reason":"end_turn","usage":`+usage+`}`)
+	}))
+	t.Cleanup(up.Close)
+	llm := &models.LLM{Name: "Ledger", Vendor: models.ANTHROPIC, Active: true, APIEndpoint: up.URL, APIKey: "upstream-key", DefaultModel: model, AllowInternalHost: true}
+	require.NoError(t, s.db.Create(llm).Error)
+	const key = "ledger-e2e-app-key"
+	cred := &models.Credential{KeyID: "ledger-key-id", Secret: key, Active: true}
+	require.NoError(t, s.db.Create(cred).Error)
+	app := &models.App{Name: "ledger", IsActive: true, CredentialID: cred.ID, LLMs: []models.LLM{*llm}}
+	require.NoError(t, s.db.Create(app).Error)
+
+	e := startHubEdge(t, "edge-ledger", s.addr)
+	pulses := &heldPulses{edge: e.client}
+	pm := e.sc.PluginManager
+	pm.SetEdgeClient(pulses)
+	require.NoError(t, pm.LoadDeferredBuiltinPlugins([]plugins.DataCollectionPluginConfig{{
+		Name: "analytics_pulse", Enabled: true, HookTypes: []string{"analytics"},
+		Config: map[string]interface{}{"interval_seconds": 3600, "max_buffer_size": 1, "timeout_seconds": 5},
+	}}))
+	// As cmd/microgateway does it.
+	var recorded atomic.Int32
+	ledger := capture.New(func(en *capture.Entry) bool { defer recorded.Add(1); return pm.BufferLedgerEntry(en) }, capture.Options{})
+	require.True(t, pm.EnableContextLedger(ledger.On))
+	services.StartContextLedger(ledger)
+	t.Cleanup(func() { capture.Install(nil) })
+
+	const (
+		off   = `{"role":"user","content":"before it is on"}`
+		first = `{"role":"user","content":"hi"}`
+		then  = first + `,{"role":"assistant","content":"hello"},{"role":"user","content":"and now?"}`
+	)
+	post := func(messages string) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodPost, e.baseURL+"/llm/rest/"+models.LLMRouteSlug(llm.Name)+"/v1/messages",
+			strings.NewReader(`{"model":"`+model+`","max_tokens":100,"system":"You are an agent.","messages":[`+messages+`]}`))
+		require.NoError(t, err)
+		for k, v := range map[string]string{"Content-Type": "application/json", "Authorization": "Bearer " + key,
+			"User-Agent": "claude-cli/2.1.355 (external, cli)", "X-Claude-Code-Session-Id": "c8f8137c-8377-4e3d-81ad-c20c1b346bb2"} {
+			req.Header.Set(k, v)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(b))
+	}
+	s.push(t, e.id)
+	require.False(t, ledger.On())
+	post(off)
+	require.Eventually(t, func() bool { return pulses.count() == 1 }, 10*time.Second, 20*time.Millisecond)
+	require.NoError(t, s.db.Model(settings).Update("enabled", true).Error)
+	s.push(t, e.id)
+	require.True(t, ledger.On())
+	post(first)
+	require.Eventually(t, func() bool { return recorded.Load() == 1 }, 10*time.Second, 20*time.Millisecond)
+	post(then)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	require.NoError(t, e.srv.Shutdown(ctx))
+
+	require.NoError(t, analytics.Migrate(s.db))
+	analytics.ResetHandler()
+	analytics.InitDefault(t.Context(), s.db)
+	t.Cleanup(analytics.ResetHandler)
+	pulses.release(t)
+	pulses.release(t) // sent again: nothing is stored twice
+
+	hubRecords(t, s, app.ID, 3)
+	var calls []models.LedgerCall
+	require.NoError(t, s.db.Order("called_at").Find(&calls).Error)
+	require.Len(t, calls, 2)
+	assert.Equal(t, contextledger.DeltaFirst, calls[0].Delta)
+	assert.Equal(t, contextledger.DeltaAppend, calls[1].Delta)
+	assert.Equal(t, calls[0].CallID, calls[1].ParentCallID)
+	for _, c := range calls {
+		var rec models.LLMChatRecord
+		require.NoError(t, s.db.First(&rec, "request_id = ? AND llm_id = ?", c.RequestID, c.LLMID).Error)
+		assert.Equal(t, rec.SessionID, c.SessionID)
+		assert.Equal(t, app.ID, c.AppID)
+		assert.Equal(t, e.id, c.EdgeID)
+		assert.EqualValues(t, rec.PromptTokens, c.UncachedTokens)
+		assert.EqualValues(t, rec.CacheReadPromptTokens, c.CacheReadTokens)
+		assert.EqualValues(t, rec.ResponseTokens, c.OutputTokens)
+	}
+	var blocks []models.LedgerBlock
+	require.NoError(t, s.db.Order("called_at, part, ordinal").Find(&blocks).Error)
+	var input, output int
+	for _, b := range blocks {
+		if b.Part == contextledger.PartOutput {
+			output += b.Tokens
+		} else {
+			input += b.Tokens
+		}
+	}
+	assert.Equal(t, 32, input, "the last call's input: its new blocks and those it kept")
+	assert.Equal(t, 12, output)
+	assert.Len(t, blocks, 6, "system, hi, hello; hello, and now?, hello")
+}
