@@ -334,7 +334,7 @@ func TestUserDelivery(t *testing.T) {
 	}, r.files[UserFile])
 	assert.Equal(t, []emit.WarningCode{emit.WarnIgnored}, r.warnings["headers.hints"])
 	assert.Contains(t, r.warnings["credential.mode"], emit.WarnRequires)
-	assert.Equal(t, []emit.WarningCode{emit.WarnUnsupported}, r.warnings["models.deny"])
+	assert.Equal(t, []emit.WarningCode{emit.WarnNotEnforced}, r.warnings["models.deny"])
 	for _, f := range []emit.Field{"gateway.base_urls.anthropic", "credential.mode", "models.allow", "mcp.allow", "hooks.commands", "sandbox.mode"} {
 		assert.Contains(t, r.warnings[f], emit.WarnNotLockable, f)
 	}
@@ -424,7 +424,7 @@ func TestPartialValues(t *testing.T) {
 		{"names next to URLs", `"mcp":{"enforcement":"lock","allow":[{"name":"a"},{"url":"https://a"}]}`, "ignores the names", "mcp.allow", false},
 		{"names alone", `"mcp":{"enforcement":"lock","allow":[{"name":"a"}]}`, "any server", "mcp.allow", false},
 		{"dotted name", `"mcp":{"enforcement":"lock","allow":[{"name":"a.b"},{"url":"https://a"},{"command":["x"]}]}`, "no dot", "mcp.allow", false},
-		{"variable in a URL", `"mcp":{"enforcement":"lock","deny":[{"url":"https://a/${HOME}"}]}`, "expand", "mcp.deny", true},
+		{"variable in a URL", `"mcp":{"enforcement":"lock","allow":[],"deny":[{"url":"https://a/${HOME}"}]}`, "expand", "mcp.deny", true},
 		{"required command", `"mcp":{"required":[{"name":"a","command":["x"]}]}`, "https URL", "mcp.required", true},
 		{"required http", `"mcp":{"required":[{"name":"a","url":"http://localhost"}]}`, "https URL", "mcp.required", true},
 		{"no key to write", `"credential":{"enforcement":"lock","mode":"static"}`, "the user sets the key", "credential.mode", true},
@@ -447,7 +447,7 @@ func TestPartialValues(t *testing.T) {
 	for f, section := range map[emit.Field]string{
 		"mcp.deny":         `"mcp":{"deny":[{"url":"https://a/${HOME}"},{"name":"a"}]}`,
 		"mcp.required":     `"mcp":{"required":[{"name":"a","command":["x"]},{"name":"b","url":"https://b"}]}`,
-		"permissions.deny": `"permissions":{"enforcement":"lock","deny":["shell:command:rm *","shell:rm *"]}`,
+		"permissions.deny": `"permissions":{"deny":["shell:command:rm *","shell:rm *"]}`,
 	} {
 		assert.Contains(t, mustCompile(t, emit.Machine, section).warnings[f], emit.WarnPartial, f)
 	}
@@ -469,8 +469,16 @@ func TestRefusesWhatWouldNotLock(t *testing.T) {
 		served            bool                              // refused as served settings too
 		warnings          map[emit.Field][]emit.WarningCode // of that field, when nothing is locked
 	}{
-		{`"models":{"enforcement":"%s","allow":["best","opusplan","default"]}`, "models.allow", true,
+		{`"models":{"enforcement":"%s","allow":["best","opusplan"]}`, "models.allow: Claude Code ignores every name in it (best, opusplan)", true,
 			map[emit.Field][]emit.WarningCode{"models.allow": {emit.WarnNotWritten, emit.WarnNotWritten, emit.WarnNotWritten, emit.WarnAlwaysLocked}}},
+		{`"models":{"enforcement":"%s","deny":["best","m"]}`, `models.deny: Claude Code ignores the entry "best"`, true,
+			map[emit.Field][]emit.WarningCode{"models.deny": {emit.WarnPartial, emit.WarnAlwaysLocked}}},
+		{`"mcp":{"enforcement":"%s","deny":[{"url":"https://a/${HOME}"},{"name":"a"}]}`, "mcp.deny: https://a/${HOME} is left out", true,
+			map[emit.Field][]emit.WarningCode{"mcp.deny": {emit.WarnPartial, emit.WarnAlwaysLocked}}},
+		{`"permissions":{"enforcement":"%s","deny":["shell:rm *","shell:a:b"]}`, "permissions.deny: shell:a:b: left out", true,
+			map[emit.Field][]emit.WarningCode{"permissions.deny": {emit.WarnPartial, emit.WarnAlwaysLocked}}},
+		{`"permissions":{"enforcement":"%s","ask":["shell:)"]}`, "permissions.ask: shell:): left out", true,
+			map[emit.Field][]emit.WarningCode{"permissions.ask": {emit.WarnNotWritten}}},
 		// Served settings always use the gateway login.
 		{openAI, "no Anthropic base URL", false, unsupported},
 		{openAI + `,"credential":{"mode":"static"}`, "no Anthropic base URL", false, unsupported},
@@ -493,6 +501,13 @@ func TestRefusesWhatWouldNotLock(t *testing.T) {
 	// With the gateway login, the sign-in URL is the gateway's.
 	r := mustCompile(t, emit.Machine, `"gateway":{"enforcement":"lock","base_urls":{"openai":"https://gw/o"}},"credential":{"mode":"gateway_login"}`)
 	assert.Equal(t, []any{"gateway"}, r.files[ManagedFile]["allowedProviders"])
+	// What an allowlist blocks anyway need not be denied.
+	for f, sections := range map[emit.Field]string{
+		"models.deny": `"models":{"enforcement":"lock","allow":["m"],"deny":["best"]}`,
+		"mcp.deny":    `"mcp":{"enforcement":"lock","allow":[],"deny":[{"url":"https://a/${HOME}"}]}`,
+	} {
+		assert.Equal(t, []emit.WarningCode{emit.WarnNotWritten}, mustCompile(t, emit.Machine, sections).warnings[f], f)
+	}
 }
 
 // The headers only go to a gateway.
@@ -680,7 +695,7 @@ func TestEmptyLists(t *testing.T) { emittest.EmptyLists(t, registry(t), inputs()
 // Every field is in the settings or in a warning, and so is a lock.
 func TestWritten(t *testing.T) {
 	emittest.Written(t, registry(t), emittest.Exceptions{
-		Refusals: []string{"no Anthropic base URL", "ignores every name in models.allow"},
+		Refusals: []string{"no Anthropic base URL", emittest.Unenforced},
 		// Served settings always need the gateway login.
 		Always: map[emit.Delivery][]emit.Field{emit.Served: {"credential.mode"}},
 	}, inputs()...)

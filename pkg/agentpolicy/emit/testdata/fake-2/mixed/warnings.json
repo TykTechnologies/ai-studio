@@ -7,9 +7,9 @@
     "message": "These settings are for versions 2.0.0 and later. They do not govern clients of versions before 2.0.0."
   },
   {
-    "code": "unsupported",
+    "code": "not_enforced",
     "field": "models.allow",
-    "message": "The agent has no such setting. The gateway enforces it."
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. The gateway enforces it."
   },
   {
     "code": "not_lockable",
@@ -17,12 +17,12 @@
     "message": "The policy locks this, but the user can change it."
   },
   {
-    "code": "ignored",
+    "code": "not_enforced",
     "field": "permissions.deny",
     "versions": {
       "min": "2.0.0",
       "max": "2.5.0"
     },
-    "message": "The client ignores this setting silently: the user is not governed by it."
+    "message": "The client ignores this setting silently, so it can still do what the policy forbids here."
   }
 ]

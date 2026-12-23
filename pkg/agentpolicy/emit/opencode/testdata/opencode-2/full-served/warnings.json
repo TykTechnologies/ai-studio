@@ -73,9 +73,9 @@
     "message": "The policy does not say which wire format a model needs, so this is a guess by its name: names that start with claude use the Anthropic format, all others the OpenAI Responses format."
   },
   {
-    "code": "unsupported",
+    "code": "not_enforced",
     "field": "models.allow",
-    "message": "The agent has no such setting. OpenCode offers these models, but the user can add others. The gateway enforces its own model list."
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. OpenCode offers these models, but the user can add others. The gateway enforces its own model list."
   },
   {
     "code": "not_lockable",
@@ -128,19 +128,19 @@
     "message": "The policy locks this, but the user can change it. Served settings only apply while the user is signed in to them. To lock this, deliver the settings to the machine."
   },
   {
-    "code": "unsupported",
+    "code": "not_enforced",
     "field": "sandbox.mode",
-    "message": "The agent has no such setting. OpenCode has no sandbox."
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. OpenCode has no sandbox."
   },
   {
-    "code": "unsupported",
+    "code": "not_enforced",
     "field": "sandbox.network.allow",
-    "message": "The agent has no such setting. OpenCode has no sandbox."
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. OpenCode has no sandbox."
   },
   {
-    "code": "unsupported",
+    "code": "not_enforced",
     "field": "sandbox.network.deny",
-    "message": "The agent has no such setting. OpenCode has no sandbox."
+    "message": "The agent has no such setting, so it can still do what the policy forbids here. OpenCode has no sandbox."
   },
   {
     "code": "unsupported",

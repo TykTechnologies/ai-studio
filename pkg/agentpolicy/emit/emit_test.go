@@ -137,6 +137,9 @@ func TestCompile_WarnsForEveryUnsupportedField(t *testing.T) {
 	delete(want, "permissions.deny")
 	want["sandbox.mode"] = emit.WarnAlwaysLocked
 	want["headers.hints"] = emit.WarnIgnored
+	for _, f := range []emit.Field{"models.allow", "models.deny", "mcp.allow", "mcp.deny", "permissions.ask", "sandbox.network.allow", "sandbox.network.deny"} {
+		want[f] = emit.WarnNotEnforced
+	}
 	assert.Equal(t, want, got)
 	require.Len(t, res.Files, 1)
 	assert.JSONEq(t, `{"model":"opus","permissions":{"deny":["Read(**/.env)"]},"sandbox":{"enabled":true}}`, string(res.Files[0].Content))
@@ -193,11 +196,11 @@ func TestCompile_Warnings(t *testing.T) {
 		{"partial value", `{"schema_version":1,"sandbox":{"enforcement":"lock","mode":"read_only"}}`, since,
 			[]warning{{emit.WarnPartial, "sandbox.mode", emit.Range{}}}},
 		{"some clients ignore it", `{"schema_version":1,"permissions":{"deny":["read:x"]}}`, emit.Range{Min: "2.1.0"},
-			[]warning{{emit.WarnIgnored, "permissions.deny", emit.Range{Min: "2.1.0", Max: "2.5.0"}}}},
+			[]warning{{emit.WarnNotEnforced, "permissions.deny", emit.Range{Min: "2.1.0", Max: "2.5.0"}}}},
 		{"this client ignores it", `{"schema_version":1,"permissions":{"deny":["read:x"]}}`, old,
-			[]warning{{emit.WarnIgnored, "permissions.deny", emit.Range{}}}},
+			[]warning{{emit.WarnNotEnforced, "permissions.deny", emit.Range{}}}},
 		{"unknown versions", `{"schema_version":1,"permissions":{"deny":["read:x"]}}`, emit.Range{},
-			[]warning{{emit.WarnUnsupportedVersion, "", emit.Range{Max: "2.0.0"}}, {emit.WarnIgnored, "permissions.deny", emit.Range{Min: "2.0.0", Max: "2.5.0"}}}},
+			[]warning{{emit.WarnUnsupportedVersion, "", emit.Range{Max: "2.0.0"}}, {emit.WarnNotEnforced, "permissions.deny", emit.Range{Min: "2.0.0", Max: "2.5.0"}}}},
 		{"some clients ignore the lock of a section that sets nothing", `{"schema_version":1,"permissions":{"enforcement":"lock"}}`, emit.Range{Min: "2.1.0"},
 			[]warning{{emit.WarnIgnored, "permissions", emit.Range{Min: "2.1.0", Max: "2.5.0"}}}},
 		{"this client ignores that lock", `{"schema_version":1,"permissions":{"enforcement":"lock"}}`, old,
@@ -296,6 +299,53 @@ func TestCompile_RefusesAnEmitterThatDropsOrInvents(t *testing.T) {
 	f.emit = func(emit.Input, *emit.Output) error { return failed }
 	_, err := registry(t, f).Compile(input(t, `{"schema_version":1}`, emit.Range{}))
 	assert.ErrorIs(t, err, failed)
+}
+
+// A locked restriction that loses an entry is refused, with every such entry
+// and what to do about it. Nothing else that an emitter warns about is.
+func TestCompile_RefusesAnUnenforcedLock(t *testing.T) {
+	const locked = `{"schema_version":1,"permissions":{"enforcement":"lock","ask":["shell:a"],"deny":["read:x"]},"models":{"enforcement":"lock","allow":["m"]},"mcp":{"deny":[{"name":"s"}]}}`
+	compile := func(policy string, versions emit.Range, warn func(*emit.Output)) (*emit.Result, error) {
+		f := newFake()
+		for _, field := range []emit.Field{"permissions.ask", "mcp.deny"} {
+			f.caps[field] = emit.Capability{Support: emit.Lockable}
+		}
+		write := f.emit
+		f.emit = func(in emit.Input, out *emit.Output) error {
+			out.Partial("permissions.ask", "Partly.")
+			out.Partial("mcp.deny", "Partly.")
+			warn(out)
+			return write(in, out)
+		}
+		return registry(t, f).Compile(input(t, policy, versions))
+	}
+	entries := func(out *emit.Output) {
+		out.Unenforced("permissions.deny", "read:x is lost.")
+		out.Unenforced("permissions.ask", "shell:a is lost.")
+		out.Unenforced("mcp.deny", "s is lost.")
+		out.Unenforced("models.allow", "m is lost.")
+	}
+	_, err := compile(locked, emit.Range{Min: "2.5.0"}, entries)
+	assert.EqualError(t, err, "emitter fake-2: the policy locks entries that fake cannot enforce. "+
+		"permissions.deny: read:x is lost. permissions.ask: shell:a is lost. "+
+		"Rewrite these entries, do not lock their section, or assign a separate pack to this agent type",
+		"not the unlocked mcp.deny, nor models.allow, which the agent does not have")
+
+	codes := func(res *emit.Result, f emit.Field) (out []emit.WarningCode) {
+		for _, w := range res.Warnings {
+			if w.Field == f {
+				out = append(out, w.Code)
+			}
+		}
+		return out
+	}
+	res, err := compile(strings.ReplaceAll(locked, `"enforcement":"lock",`, ""), emit.Range{Min: "2.5.0"}, entries)
+	require.NoError(t, err, "not locked")
+	assert.Equal(t, []emit.WarningCode{emit.WarnPartial}, codes(res, "permissions.deny"))
+	_, err = compile(locked, emit.Range{Min: "2.5.0"}, func(out *emit.Output) { out.Partial("permissions.deny", "read:x matches more.") })
+	assert.NoError(t, err, "written, but wider")
+	_, err = compile(locked, emit.Range{Min: "2.0.0", Max: "2.5.0"}, func(out *emit.Output) { out.Unenforced("permissions.deny", "read:x is lost.") })
+	assert.NoError(t, err, "these versions have no such setting")
 }
 
 // Output the vendor's schema refuses is an error and gives no result.

@@ -79,6 +79,10 @@ var gateways = map[string]string{
 	"with an openai_responses gateway": `"gateway":{"base_urls":{"openai_responses":"https://gw.example.com/v1"}}`,
 }
 
+// Unenforced is in the error for a locked entry that the agent does not
+// enforce.
+const Unenforced = "the policy locks entries that"
+
 // Exceptions are what Written accepts of an emitter.
 type Exceptions struct {
 	// Refusals are parts of the errors with which it refuses a policy.
@@ -121,7 +125,7 @@ func Written(t *testing.T, r *emit.Registry, but Exceptions, inputs ...emit.Inpu
 	// of it.
 	left := func(res *emit.Result, f emit.Field) bool {
 		return slices.ContainsFunc(res.Warnings, func(w emit.Warning) bool {
-			return w.Field == f && slices.Contains([]emit.WarningCode{emit.WarnUnsupported, emit.WarnIgnored, emit.WarnPartial, emit.WarnNotWritten}, w.Code)
+			return w.Field == f && slices.Contains([]emit.WarningCode{emit.WarnUnsupported, emit.WarnIgnored, emit.WarnPartial, emit.WarnNotWritten, emit.WarnNotEnforced}, w.Code)
 		})
 	}
 	for _, in := range inputs {
