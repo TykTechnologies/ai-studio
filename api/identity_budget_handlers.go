@@ -13,6 +13,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
 )
 
@@ -59,14 +60,22 @@ func identityBudgetsLicensed(c *gin.Context) bool {
 // mayBudgetIdentity refuses a caller who is not a full administrator when the
 // budget is an administrator's: a budget can refuse all of that user's
 // requests on the Microgateways (E-H1). Writes the 403 and returns false when
-// refused; an unknown user is left to the service.
+// refused, and a 500 when the user cannot be read. An unknown user is left to
+// the service: a deleted user's budget can still be removed.
 func (a *API) mayBudgetIdentity(c *gin.Context) bool {
 	id, err := strconv.ParseUint(strings.TrimPrefix(c.Param("key"), "/"), 10, 32)
 	if c.Param("scope") != models.IdentityBudgetUser || err != nil {
 		return true
 	}
 	user, err := a.service.GetUserByID(uint(id))
-	return err != nil || !user.IsAdmin || requireFullAdmin(c)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return true
+	}
+	if err != nil {
+		identityBudgetError(c, err)
+		return false
+	}
+	return !user.IsAdmin || requireFullAdmin(c)
 }
 
 func identityBudgetError(c *gin.Context, err error) {

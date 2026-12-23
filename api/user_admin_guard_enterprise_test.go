@@ -5,16 +5,19 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // adminGuardFixture adds to the RBAC fixture a user manager (a custom role
@@ -224,4 +227,24 @@ func TestUserAdminGuard_IdentityBudgets(t *testing.T) {
 	}
 	assert.Equal(t, http.StatusOK, f.do("PUT", path(f.member), zero, f.manager).Code)
 	assert.Equal(t, http.StatusNoContent, f.do("DELETE", path(f.member), nil, f.manager).Code)
+
+	// A user that cannot be read may be an administrator: not let through.
+	// Called directly, as the sign-in reads the users table too (.417).
+	guard := func(id uint) (bool, int) {
+		rr := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rr)
+		c.Request = httptest.NewRequest(http.MethodDelete, "/", nil)
+		c.Params = gin.Params{{Key: "scope", Value: models.IdentityBudgetUser}, {Key: "key", Value: fmt.Sprintf("/%d", id)}}
+		return f.api.mayBudgetIdentity(c), rr.Code
+	}
+	ok, _ := guard(999999)
+	assert.True(t, ok, "an unknown user's budget can be removed")
+	require.NoError(t, f.api.service.DB.Callback().Query().Before("gorm:query").Register("test:users_unreadable", func(tx *gorm.DB) {
+		if tx.Statement.Table == "users" {
+			_ = tx.AddError(errors.New("connection reset"))
+		}
+	}))
+	ok, code := guard(f.admin.ID)
+	assert.False(t, ok)
+	assert.Equal(t, http.StatusInternalServerError, code)
 }
