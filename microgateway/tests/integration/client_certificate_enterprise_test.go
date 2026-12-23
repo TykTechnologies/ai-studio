@@ -225,7 +225,8 @@ func openTestDBFile(t *testing.T, file string) *gorm.DB {
 
 // A trust domain whose bundle comes from an endpoint. A gateway that has the
 // bundle goes on without the endpoint; one that restarts has none, and answers
-// the workload a retryable 503 until it can fetch it. The control plane is not needed for it.
+// the workload a retryable 503 until it can fetch it. So does a token beside the
+// certificate while the keys of its issuer were never fetched. The control plane is not needed for it.
 func TestEdge_X509SVIDs_RestartWithoutTheBundleEndpoint(t *testing.T) {
 	t.Setenv(netguard.EnvAllowInternal, "true") // the bundle endpoint is on 127.0.0.1
 	const bot = "spiffe://example.org/bot"
@@ -234,13 +235,17 @@ func TestEdge_X509SVIDs_RestartWithoutTheBundleEndpoint(t *testing.T) {
 	t.Cleanup(services.ForgetAgents)
 	var down atomic.Bool
 	var fetches atomic.Int32
-	endpoint := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	endpoint := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/jwks" { // the token issuer's is never up
+			panic(http.ErrAbortHandler)
+		}
 		if fetches.Add(1); down.Load() {
 			panic(http.ErrAbortHandler) // the connection fails
 		}
 		fmt.Fprintf(w, `{"keys":[{"kty":"EC","use":"x509-svid","x5c":["%s"]}]}`, base64.StdEncoding.EncodeToString(ca.cert.Raw))
 	}))
 	t.Cleanup(endpoint.Close)
+	endpointCA := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: endpoint.Certificate().Raw}))
 	var db *gorm.DB
 	var gateway *config.Config
 	var held *services.TokenBindingStore
@@ -268,7 +273,8 @@ func TestEdge_X509SVIDs_RestartWithoutTheBundleEndpoint(t *testing.T) {
 			AgentApps: []*pb.AgentAppConfig{{AppId: 21, Status: models.AgentStatusActive,
 				Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingSPIFFE, Value: bot}}}},
 			SpiffeTrustDomains: []*pb.SPIFFETrustDomainConfig{{Id: 3, Name: "prod", TrustDomain: "example.org", Audiences: []string{"gw"}, BundleSource: "https_web",
-				BundleEndpointUrl: endpoint.URL, CaBundle: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: endpoint.Certificate().Raw}))}},
+				BundleEndpointUrl: endpoint.URL, CaBundle: endpointCA}},
+			TokenIssuers: []*pb.TokenIssuerConfig{{Id: 7, Slug: "idp", IssuerUrl: "https://idp.example.org", JwksUri: endpoint.URL + "/jwks", CaBundle: endpointCA, Enabled: true}},
 		})
 	})
 	t.Cleanup(func() { apply(&pb.ConfigurationSnapshot{}) })
@@ -280,16 +286,26 @@ func TestEdge_X509SVIDs_RestartWithoutTheBundleEndpoint(t *testing.T) {
 	}
 	served(baseURL, "the bundle fetched")
 
+	part := func(claims string) string { return base64.RawURLEncoding.EncodeToString([]byte(claims)) }
+	token := part(`{"alg":"ES256","kid":"k1"}`) + "." + part(fmt.Sprintf(`{"iss":"https://idp.example.org","sub":"alice","azp":"web","exp":%d}`, time.Now().Add(time.Hour).Unix())) + "." + part("signature")
+	notChecked := func(url, credential, when string) {
+		t.Helper()
+		before := backend.GetRequestCount()
+		status, body := client.post(t, url+"/llm/call/open/v1/chat/completions", credential)
+		assert.Equal(t, http.StatusServiceUnavailable, status, "%s: %s", when, body)
+		assert.Contains(t, body, "credential_check_unavailable", when)
+		assert.Equal(t, "5", client.retry, when)
+		assert.Equal(t, before, backend.GetRequestCount(), "%s: not sent to the vendor", when)
+	}
+	notChecked(baseURL, token, "a good certificate, the keys of the token's issuer never fetched")
+
 	down.Store(true)
 	served(baseURL, "the endpoint down, the bundle held")
 	restarted, store := restartedEdge(t, db, gateway, held)
-	before, asked := backend.GetRequestCount(), fetches.Load()
-	for range 3 {
-		status, body := client.post(t, restarted+"/llm/call/open/v1/chat/completions", "")
-		assert.Equal(t, http.StatusServiceUnavailable, status, "restarted, the endpoint down: %s", body)
-		assert.Contains(t, body, "credential_check_unavailable")
+	asked := fetches.Load()
+	for _, credential := range []string{"", token, ""} {
+		notChecked(restarted, credential, "restarted, the endpoint down")
 	}
-	assert.Equal(t, before, backend.GetRequestCount(), "not sent to the vendor")
 	assert.Equal(t, asked+1, fetches.Load(), "asked once, not by every request")
 
 	down.Store(false)
