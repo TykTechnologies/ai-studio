@@ -295,6 +295,8 @@ func TestPluginEndpoint_ActingAgentGrants(t *testing.T) {
 			status: http.StatusServiceUnavailable, body: "credential_check_unavailable"},
 		{name: "agent grants not readable", agentID: "7612", mgmt: agentGrantsManagement{app: &database.App{IsActive: true, PluginResourcesJSON: []byte("{")}},
 			status: http.StatusServiceUnavailable, body: "credential_check_unavailable"},
+		{name: "agent has a null grant", agentID: "7612", mgmt: agentGrantsManagement{app: &database.App{IsActive: true, PluginResourcesJSON: []byte("[null]")}},
+			status: http.StatusServiceUnavailable, body: "credential_check_unavailable"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pm := &endpointPluginManager{route: &EndpointRouteInfo{PluginID: 41, PluginName: "grants-ep", RequireAuth: true}}

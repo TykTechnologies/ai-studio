@@ -16,6 +16,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
@@ -89,7 +90,7 @@ func TestPluginEndpoint_NeedsItsApp(t *testing.T) {
 	require.NoError(t, database.Migrate(db))
 	app := func(active bool) *database.App { return &database.App{Model: gorm.Model{ID: id}, IsActive: active} }
 
-	for name, cfg := range map[string]*RouterConfig{
+	credentials := map[string]*RouterConfig{
 		"App key": {Services: &services.ServiceContainer{GatewayService: &endpointKeyGateway{appID: id}}},
 		"personal key": {Services: &services.ServiceContainer{GatewayService: personalKeyGateway{}},
 			AppProjects: &edgeAppProjects{db: db, ps: memberAppProjects{app: id}}},
@@ -99,7 +100,8 @@ func TestPluginEndpoint_NeedsItsApp(t *testing.T) {
 		"auth plugin": {Services: &services.ServiceContainer{}, PluginAuth: func(*http.Request, proxy.AuthTarget, string, string) (proxy.AuthResult, error) {
 			return proxy.AuthResult{Outcome: proxy.AuthAccepted, AppID: id}, nil
 		}},
-	} {
+	}
+	for name, cfg := range credentials {
 		inactive := http.StatusForbidden
 		if name == "token" {
 			inactive = http.StatusUnauthorized
@@ -113,6 +115,8 @@ func TestPluginEndpoint_NeedsItsApp(t *testing.T) {
 			{"not readable", &failingAppManagement{err: errors.New("database is locked")}, http.StatusServiceUnavailable},
 			{"no App store", nil, http.StatusServiceUnavailable},
 			{"plugin resources not readable", &endpointAppManagement{app: &database.App{Model: gorm.Model{ID: id}, IsActive: true, PluginResourcesJSON: []byte("{")}}, http.StatusServiceUnavailable},
+			{"null plugin resource", &endpointAppManagement{app: &database.App{Model: gorm.Model{ID: id}, IsActive: true, PluginResourcesJSON: []byte("[null]")}}, http.StatusServiceUnavailable},
+			{"null instance", &endpointAppManagement{app: &database.App{Model: gorm.Model{ID: id}, IsActive: true, PluginResourcesJSON: []byte(`[{"plugin_id":1,"instances":[null]}]`)}}, http.StatusServiceUnavailable},
 			{"not there", services.NewManagementService(db, database.NewRepository(db), nil), http.StatusUnauthorized},
 			{"inactive", &endpointAppManagement{app: app(false)}, inactive},
 		} {
@@ -136,6 +140,29 @@ func TestPluginEndpoint_NeedsItsApp(t *testing.T) {
 				}
 			})
 		}
+	}
+
+	// The App can't be read and its agent is suspended: as on the LLM routes,
+	// a token and an auth plugin's credential get the App's 503, an App key the
+	// agent's refusal.
+	reg := agentregistry.NewKnowing([]*pb.AgentAppConfig{{AppId: id, Status: models.AgentStatusSuspended}}, nil)
+	for name, want := range map[string]int{"App key": http.StatusForbidden, "token": http.StatusServiceUnavailable, "auth plugin": http.StatusServiceUnavailable} {
+		t.Run(name+"/not readable, agent suspended", func(t *testing.T) {
+			dropCachedApps(t, id)
+			pm := &endpointPluginManager{route: &EndpointRouteInfo{PluginID: 44, PluginName: "app-ep", RequireAuth: true}}
+			cfg := *credentials[name]
+			cfg.PluginManager = pm
+			cfg.Agents = func() *agentregistry.Registry { return reg }
+			cfg.Services = &services.ServiceContainer{GatewayService: cfg.Services.GatewayService, Management: &failingAppManagement{err: errors.New("database is locked")}}
+			router := gin.New()
+			router.Any("/plugins/*path", handlePluginEndpoint(&cfg))
+			req := httptest.NewRequest(http.MethodGet, "/plugins/app-ep/things", nil)
+			req.Header.Set("Authorization", "Bearer credential")
+			rr := httptest.NewRecorder()
+			router.ServeHTTP(rr, req)
+			assert.Equal(t, want, rr.Code, rr.Body.String())
+			assert.Nil(t, pm.got)
+		})
 	}
 
 	// The App is still in the endpoint cache, but its row is gone: its project
@@ -174,4 +201,11 @@ func TestManagementService_GetAppGrants(t *testing.T) {
 	assert.Empty(t, app.Name, "not read")
 	_, err = m.GetAppGrants(6)
 	assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
+}
+
+// The configuration provider's App has no plugin resources: a management
+// service on it says so, and does not answer that the App holds none.
+func TestProviderAwareManagementService_GetAppGrants(t *testing.T) {
+	_, err := services.NewProviderAwareManagementService(nil, nil).GetAppGrants(5)
+	assert.Error(t, err)
 }

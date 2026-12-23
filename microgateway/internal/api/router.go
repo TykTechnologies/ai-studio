@@ -944,6 +944,19 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 				}
 			}
 
+			// The App could not be read: not a refusal, a 503, for every
+			// credential. As on the LLM routes, a token's or an auth
+			// plugin's App comes before its Agent.
+			appUnreadable := func() bool {
+				if appLoadErr != nil {
+					refuse(fmt.Errorf("the App %d: %w", appID, appLoadErr))
+				}
+				return appLoadErr != nil
+			}
+			if (tokenAuthenticated || pluginAuthenticated) && appUnreadable() {
+				return
+			}
+
 			// A suspended or revoked Agent, from the actor, the client or
 			// the App, is refused; an App key's whether or not its App
 			// could be read.
@@ -952,10 +965,7 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 				return
 			}
 
-			// The App could not be read: not a refusal, a 503, for every
-			// credential.
-			if appLoadErr != nil {
-				refuse(fmt.Errorf("the App %d: %w", appID, appLoadErr))
+			if appUnreadable() {
 				return
 			}
 
@@ -1023,7 +1033,8 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 	}
 }
 
-// appPluginResources are the plugin resources synced with an App.
+// appPluginResources are the plugin resources synced with an App. A list with
+// a null entry is an error, so that no caller meets a nil one.
 func appPluginResources(app *database.App) ([]*pb.AppPluginResourceAssociation, error) {
 	if len(app.PluginResourcesJSON) == 0 {
 		return nil, nil
@@ -1031,6 +1042,11 @@ func appPluginResources(app *database.App) ([]*pb.AppPluginResourceAssociation, 
 	var out []*pb.AppPluginResourceAssociation
 	if err := json.Unmarshal(app.PluginResourcesJSON, &out); err != nil {
 		return nil, err
+	}
+	for _, a := range out {
+		if a == nil || slices.Contains(a.Instances, nil) {
+			return nil, errors.New("a null entry")
+		}
 	}
 	return out, nil
 }
