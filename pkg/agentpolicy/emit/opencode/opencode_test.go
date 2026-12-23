@@ -455,6 +455,8 @@ func TestPermissions(t *testing.T) {
 		{`"mcp":{"required":[` + pair + `]},"permissions":{"allow":["mcp:jira/admin_x"]}`, none, "would allow more. " + both},
 		{`"mcp":{"required":[` + pair + `]},"permissions":{"allow":["mcp:jira_admin/x"]}`, none, "the server jira."},
 		{`"permissions":{"allow":["mcp:jira_admin/*","shell:ls"],"deny":["mcp:jira/*"]}`, []string{"allow shell ls", "deny jira_* *"}, "mcp:jira/* applies to more than it says. " + both},
+		// a__ is how the names of a_'s tools start, and no whole one.
+		{`"mcp":{"required":[{"name":"a","url":"https://a"},{"name":"a_","url":"https://b"}]},"permissions":{"allow":["mcp:a/_"]}`, []string{"allow a__ *"}, ""},
 		{`"permissions":{"allow":["mcp:*/foo"]}`, none, "also matches x_foo."},
 		{`"permissions":{"ask":["mcp:*/foo"]}`, []string{"ask *_foo *"}, "also matches x_foo."},
 	} {
@@ -466,6 +468,19 @@ func TestPermissions(t *testing.T) {
 			assert.NotContains(t, r.messages, "It also matches", c.sections)
 		}
 	}
+}
+
+// A policy can have thousands of rules, and each is compared with every
+// server that the policy names. Comparing them one by one takes minutes.
+func TestManyMCPRules(t *testing.T) {
+	const n = 4500
+	var allow, deny []string
+	for i := range n {
+		allow = append(allow, fmt.Sprintf(`"mcp:s%d/*"`, i))
+		deny = append(deny, fmt.Sprintf(`"mcp:s%d/drop"`, i))
+	}
+	r := mustCompile(t, emit.Machine, `"permissions":{"allow":[`+strings.Join(allow, ",")+`],"deny":[`+strings.Join(deny, ",")+`]}`)
+	assert.Len(t, r.rules(SettingsFile, "permissions"), 2*n)
 }
 
 // Compile refuses these before they get here. A mistake there must not turn

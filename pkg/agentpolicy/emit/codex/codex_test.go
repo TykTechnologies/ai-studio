@@ -266,6 +266,9 @@ func TestMCP(t *testing.T) {
 	assert.Equal(t, []emit.WarningCode{emit.WarnNotEnforced, emit.WarnNotEnforced}, r.warnings["mcp.deny"])
 	assert.Contains(t, r.messages, "The user can still add the URL https://evil*, which this entry forbids, under a name the policy allows: wiki.", "a is set up with a URL")
 
+	r2 := mustCompile(t, emit.Machine, `"mcp":{"allow":[{"name":"g"},{"name":"f"},{"name":"e"},{"name":"d"},{"name":"c"},{"name":"b"},{"name":"a"},{"name":"a"}],"deny":[{"url":"https://evil"}]}`)
+	assert.Contains(t, r2.messages, "a name the policy allows: a, b, c, d, e and 2 more.")
+
 	// A required server that is also denied is not set up.
 	assert.Equal(t, []emit.WarningCode{emit.WarnPartial, emit.WarnNotLockable}, r.warnings["mcp.required"])
 	assert.Contains(t, r.messages, "The server e is left out")

@@ -1,6 +1,7 @@
 package opencode
 
 import (
+	"cmp"
 	"fmt"
 	"path"
 	"regexp"
@@ -113,36 +114,34 @@ func (c *compiler) permissions() error {
 		c.NothingSet("permissions")
 		return nil
 	}
-	named, open, err := c.servers()
+	parsed, err := parse(p.Allow, p.Ask, p.Deny)
 	if err != nil {
 		return err
 	}
+	servers, partly := c.servers(parsed)
 	var rules []settings
 	// In OpenCode the last rule that matches wins.
 	for _, l := range []struct {
 		field  emit.Field
 		effect string
 		policy string // the action that is denied to lock the rule
-		rules  []string
+		rules  []permission.Rule
 	}{
-		{"permissions.allow", "allow", "", p.Allow},
-		{"permissions.ask", "ask", "experimental.tool.auto", p.Ask},
-		{denyField, "deny", "tool.use", p.Deny},
+		{"permissions.allow", "allow", "", parsed[0]},
+		{"permissions.ask", "ask", "experimental.tool.auto", parsed[1]},
+		{denyField, "deny", "tool.use", parsed[2]},
 	} {
 		asPolicy := locked && l.policy != ""
 		written, commands, files, anchored, tools := false, false, false, false, false
-		for _, raw := range l.rules {
-			r, err := permission.Parse(raw)
-			if err != nil {
-				return err
-			}
+		for _, r := range l.rules {
+			raw := r.String()
 			t, problem := translate(r, asPolicy)
 			if r.Kind == permission.MCP && r.Server != "*" {
-				others := named
+				others := servers
 				if l.effect == "allow" {
-					others = slices.DeleteFunc(slices.Clone(named), func(n string) bool { return slices.Contains(open, n) })
+					others = partly
 				}
-				if other := collision(t.action, r.Server, others); other != "" {
+				if other := others.collision(t.action, r.Server); other != "" {
 					t.wider = strings.TrimSpace(t.wider + " It also matches tools of the server " + other + ".")
 				}
 			}
@@ -199,43 +198,89 @@ func (c *compiler) permissions() error {
 	return nil
 }
 
-// servers are the names of the MCP servers in the policy, but for denied
-// ones. open are those with every tool allowed: an allow rule that matches
-// too much grants nothing more there.
-func (c *compiler) servers() (names, open []string, err error) {
-	if m := c.policy.MCP; m != nil {
-		for _, a := range m.Allow {
-			names = append(names, a.Name)
-		}
-		for _, s := range m.Required {
-			names = append(names, s.Name)
-		}
-	}
-	p := c.policy.Permissions
-	for _, raw := range slices.Concat(p.Allow, p.Ask, p.Deny) {
-		r, err := permission.Parse(raw)
-		if err != nil {
-			return nil, nil, err
-		}
-		names = append(names, r.Server)
-		if r.Tool == "*" && slices.Contains(p.Allow, raw) {
-			open = append(open, r.Server)
+func parse(lists ...[]string) ([][]permission.Rule, error) {
+	out := make([][]permission.Rule, len(lists))
+	for i, list := range lists {
+		for _, raw := range list {
+			r, err := permission.Parse(raw)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = append(out[i], r)
 		}
 	}
-	return slices.DeleteFunc(names, func(n string) bool { return n == "" || n == "*" }), open, nil
+	return out, nil
 }
 
-// collision returns one of the named servers, other than server, with a tool
-// that action could match, or "". OpenCode only sees the joined name.
-func collision(action, server string, named []string) string {
+// servers are the MCP servers in the policy, but for denied ones. partly are
+// those without the ones that have every tool allowed: an allow rule that
+// matches too much grants nothing more there.
+func (c *compiler) servers(rules [][]permission.Rule) (all, partly servers) {
+	names, whole := map[string]bool{}, map[string]bool{}
+	if m := c.policy.MCP; m != nil {
+		for _, a := range m.Allow {
+			names[a.Name] = true
+		}
+		for _, s := range m.Required {
+			names[s.Name] = true
+		}
+	}
+	for i, list := range rules {
+		for _, r := range list {
+			names[r.Server] = true
+			if i == 0 && r.Tool == "*" {
+				whole[r.Server] = true
+			}
+		}
+	}
+	delete(names, "")
+	delete(names, "*")
+	for name := range names {
+		all = append(all, server{mcpSeparator.ReplaceAllString(name, "_") + "_", name})
+	}
+	slices.SortFunc(all, func(a, b server) int {
+		return cmp.Or(strings.Compare(a.start, b.start), strings.Compare(a.name, b.name))
+	})
+	for _, s := range all {
+		if !whole[s.name] {
+			partly = append(partly, s)
+		}
+	}
+	return all, partly
+}
+
+// server is an MCP server, and how the joined names of its tools start.
+type server struct{ start, name string }
+
+// servers are sorted by start: a policy can have thousands.
+type servers []server
+
+// collision returns a server other than name with a tool that action could
+// match, or "". OpenCode only sees the joined name.
+func (s servers) collision(action, name string) string {
 	head, _, open := strings.Cut(action, "*")
-	for _, n := range named {
-		start := mcpSeparator.ReplaceAllString(n+"_", "_")
-		if n != server && (strings.HasPrefix(head, start) && (open || len(head) > len(start)) || open && strings.HasPrefix(start, head)) {
+	other := func(from string, match func(start string) bool) string {
+		i, _ := slices.BinarySearchFunc(s, from, func(e server, from string) int { return strings.Compare(e.start, from) })
+		for ; i < len(s) && match(s[i].start); i++ {
+			if s[i].name != name {
+				return s[i].name
+			}
+		}
+		return ""
+	}
+	for i := range head {
+		start := head[:i+1]
+		if head[i] != '_' || !open && start == head {
+			continue
+		}
+		if n := other(start, func(s string) bool { return s == start }); n != "" {
 			return n
 		}
 	}
-	return ""
+	if !open {
+		return ""
+	}
+	return other(head, func(s string) bool { return strings.HasPrefix(s, head) })
 }
 
 // translation is a rule in OpenCode's terms: an action, and patterns for

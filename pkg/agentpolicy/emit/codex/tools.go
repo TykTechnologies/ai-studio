@@ -81,7 +81,11 @@ func (c *compiler) mcp() {
 	}
 	open := false
 	slices.Sort(byName)
-	names := strings.Join(slices.Compact(byName), ", ")
+	byName = slices.Compact(byName)
+	names := strings.Join(byName, ", ")
+	if len(byName) > 5 { // the names are in one warning per entry
+		names = fmt.Sprintf("%s and %d more", strings.Join(byName[:5], ", "), len(byName)-5)
+	}
 	for _, d := range m.Deny {
 		if d.URL != "" && len(byName) > 0 {
 			open = true
