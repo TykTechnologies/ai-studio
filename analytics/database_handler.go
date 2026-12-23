@@ -26,16 +26,19 @@ type DatabaseHandler struct {
 	toolCallChan   chan *models.ToolCallRecord
 	proxyLogChan   chan *models.ProxyLog
 	// Batch processing channels for async non-blocking batch operations
-	chatRecordBatchChan    chan []*models.LLMChatRecord
-	proxyLogBatchChan      chan []*models.ProxyLog
-	complianceEventChan    chan []*models.ComplianceEvent
-	mcpCallChan            chan []models.MCPCallRecord
+	chatRecordBatchChan chan []*models.LLMChatRecord
+	proxyLogBatchChan   chan []*models.ProxyLog
+	complianceEventChan chan []*models.ComplianceEvent
+	mcpCallChan         chan []models.MCPCallRecord
 	recStarted          bool
 	recMutex            sync.RWMutex
 	// teams attributes spend records to their team before they are written.
 	teams *teamStamper
-	ctx                 context.Context
-	cancel              context.CancelFunc
+	// agentTypes keeps the agent type catalog up to date from the records,
+	// nil without WithAgentTypeCatalog.
+	agentTypes *agentTypes
+	ctx        context.Context
+	cancel     context.CancelFunc
 	// workerDone is closed when the worker has returned.
 	workerDone chan struct{}
 	// recordsDone is closed when the analytics writer has returned: no more
@@ -91,8 +94,19 @@ func sanitizeError(err error) string {
 	return sanitized
 }
 
-// NewDatabaseHandler creates a new database analytics handler
-func NewDatabaseHandler(ctx context.Context, db *gorm.DB) *DatabaseHandler {
+// Option changes what a database handler does besides storing records.
+type Option func(*DatabaseHandler)
+
+// WithAgentTypeCatalog keeps Studio's agent type catalog up to date from the
+// records, and flags those whose agent version it does not accept. It needs
+// the agent_types table, which Studio's migrations make and Migrate does not.
+func WithAgentTypeCatalog() Option {
+	return func(h *DatabaseHandler) { h.agentTypes = newAgentTypes(h.db) }
+}
+
+// NewDatabaseHandler creates a new database analytics handler. The tables it
+// needs are those Migrate makes.
+func NewDatabaseHandler(ctx context.Context, db *gorm.DB, opts ...Option) *DatabaseHandler {
 	ctx, cancel := context.WithCancel(ctx)
 
 	h := &DatabaseHandler{
@@ -100,6 +114,12 @@ func NewDatabaseHandler(ctx context.Context, db *gorm.DB) *DatabaseHandler {
 		ctx:    ctx,
 		cancel: cancel,
 		teams:  newTeamStamper(db),
+	}
+	for _, opt := range opts {
+		opt(h)
+	}
+	if h.agentTypes != nil {
+		h.agentTypes.refresh(ctx) // so that the first records can be flagged
 	}
 
 	// Initialize and start the handler
@@ -155,7 +175,8 @@ func (h *DatabaseHandler) start() {
 	// in batches of thousands) have a writer of their own, so a burst of
 	// them never delays, or crowds out, the chat records budgets are
 	// computed from. Agent sessions have one too: they are updated in place,
-	// so their writes wait for other replicas and are tried again.
+	// so their writes wait for other replicas and are tried again. So has the
+	// agent type catalog: no record waits for that table.
 	h.workerDone = make(chan struct{})
 	h.recordsDone = make(chan struct{})
 	var workers sync.WaitGroup
@@ -170,6 +191,13 @@ func (h *DatabaseHandler) start() {
 		safe.Loop("analytics MCP writer", h.ctx.Done(), h.mcpWorker)
 	}()
 	h.startSessionWriter(workers.Done)
+	if h.agentTypes != nil {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			safe.Loop("agent type catalog", h.ctx.Done(), func() { h.agentTypes.run(h.ctx, h.recordsDone) })
+		}()
+	}
 	go func() {
 		workers.Wait()
 		close(h.workerDone)
@@ -221,6 +249,7 @@ func (h *DatabaseHandler) startWorker() {
 		select {
 		case record := <-h.chatRecordChan:
 			h.teams.stamp(record)
+			h.agentTypes.flag(record)
 			err := h.createRecordWithRetry(func() error {
 				return h.db.Create(record).Error
 			})
@@ -232,6 +261,7 @@ func (h *DatabaseHandler) startWorker() {
 					Msg("Error creating chat record")
 			} else {
 				h.queueSessions([]*models.LLMChatRecord{record})
+				h.agentTypes.note(record)
 				logger.Log.Debug().
 					Str("model", record.Name).
 					Uint("app_id", record.AppID).
@@ -265,6 +295,7 @@ func (h *DatabaseHandler) startWorker() {
 			}
 		case records := <-h.chatRecordBatchChan:
 			h.teams.stampBatch(records)
+			h.agentTypes.flag(records...)
 			startTime := time.Now()
 			err := h.createRecordWithRetry(func() error {
 				return h.db.CreateInBatches(records, 100).Error
@@ -279,6 +310,7 @@ func (h *DatabaseHandler) startWorker() {
 					Msg("Error creating chat record batch")
 			} else {
 				h.queueSessions(records)
+				h.agentTypes.note(records...)
 				logger.Log.Debug().
 					Int("count", len(records)).
 					Int64("processing_time_ms", processingTime.Milliseconds()).

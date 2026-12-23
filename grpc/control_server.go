@@ -2342,6 +2342,9 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 		return nil, fmt.Errorf("failed to read SPIFFE trust domains: %w", err)
 	}
 	snapshot.ProjectSettings = s.snapshotProjectSettings()
+	if snapshot.CustomAgentTypes, err = snapshotCustomAgentTypes(s.db); err != nil {
+		return nil, fmt.Errorf("failed to read custom agent types: %w", err)
+	}
 
 	// Get Filters for namespace
 	var filters []models.Filter
@@ -3580,6 +3583,10 @@ const (
 	// the snapshot while one is on (snapshot_projects.go).
 	topicProjectSettingsChanged = "system.project_settings.changed"
 
+	// Agent types: how the custom ones are recognised is in the snapshot
+	// (snapshot_agent_types.go).
+	topicAgentTypesChanged = services.TopicAgentTypesChanged
+
 	// Token authentication: issuers, settings and endpoint token auth are
 	// in the snapshot.
 	topicTokenAuthChanged = "system.token_auth.changed"
@@ -3668,6 +3675,7 @@ func (s *ControlServer) subscribeToConfigChanges() {
 		topicRateLimitSettingsChanged,
 		topicTokenAuthChanged,
 		topicProjectSettingsChanged,
+		topicAgentTypesChanged,
 	}
 
 	for _, topic := range configTopics {

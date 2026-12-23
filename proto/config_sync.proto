@@ -616,6 +616,12 @@ message AnalyticsEvent {
   // headers) | asserted (X-Tyk-Session-Id). Empty from older edges, which
   // only ever took it from X-Tyk-Session-Id.
   string session_binding = 75;
+  // The client of a call no agent type is known for, as it names itself in
+  // its User-Agent: "product" or "product/version" and never more of the
+  // header. At most 64 lowercase letters, digits, '-', '_' and '.', and a
+  // version. The hub lists it as a discovered agent type; it is not the
+  // record's agent type. Empty otherwise, and from older edges.
+  string agent_client = 76;
 }
 
 // IdentityContextProto is the identity context of an authenticated request

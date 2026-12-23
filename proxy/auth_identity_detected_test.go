@@ -73,8 +73,8 @@ func TestIdentitySources_DetectedPrecedence(t *testing.T) {
 			if tc.declared != "" {
 				r.Header.Set(authidentity.HeaderAgentType, tc.declared)
 			}
-			applyIdentitySources(r)
-			applyIdentitySources(r) // the sign-in branch applies them twice
+			applyIdentitySources(r, nil)
+			applyIdentitySources(r, nil) // the sign-in branch applies them twice
 			assert.Equal(t, tc.want, id.AgentType)
 			assert.Equal(t, tc.conflict, id.AgentTypeConflict)
 		})
@@ -92,7 +92,7 @@ func TestIdentitySources_RegistryBeatsDetected(t *testing.T) {
 		if declared != "" {
 			r.Header.Set(authidentity.HeaderAgentType, declared)
 		}
-		applyIdentitySources(r)
+		applyIdentitySources(r, nil)
 		// As agentregistry applies it.
 		id.ApplySources(authidentity.Sources{Registry: &authidentity.AgentType{ID: "opencode"}, Header: r.Header})
 		assert.Equal(t, &authidentity.AgentType{ID: "opencode", Source: authidentity.AgentTypeRegistry}, id.AgentType)
@@ -115,7 +115,7 @@ func BenchmarkApplyIdentitySources(b *testing.B) {
 			b.ReportAllocs()
 			for i := 0; i < b.N; i++ {
 				*id = AuthIdentity{}
-				applyIdentitySources(r)
+				applyIdentitySources(r, nil)
 			}
 		})
 	}

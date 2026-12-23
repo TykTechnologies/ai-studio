@@ -67,7 +67,7 @@ func TestIdentitySources_SignInBinding(t *testing.T) {
 		for i := 0; i+1 < len(headers); i += 2 {
 			r.Header.Set(headers[i], headers[i+1])
 		}
-		applyIdentitySources(r)
+		applyIdentitySources(r, nil)
 		return id
 	}
 

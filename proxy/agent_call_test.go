@@ -77,7 +77,7 @@ func TestAgentCall_CrossesTheLoopback(t *testing.T) {
 
 	handed := withAgentCallHandoff(r)
 	assert.Nil(t, agentident.CallFrom(handed.Context()), "not before authentication is over")
-	inner := withAgentCall(handed, agentident.Agent{})
+	inner := withAgentCall(handed, agentident.Agent{}, nil)
 	assert.Equal(t, want, agentident.CallFrom(inner.Context()))
 
 	stripAuthHandoffHeaders(r.Header)

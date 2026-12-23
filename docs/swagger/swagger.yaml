@@ -363,6 +363,72 @@ definitions:
       data:
         $ref: '#/definitions/api.AppResponse'
     type: object
+  api.AgentTypeCreateInput:
+    properties:
+      blocked_versions:
+        items:
+          type: string
+        type: array
+      detection:
+        allOf:
+        - $ref: '#/definitions/models.AgentTypeDetection'
+        description: |-
+          Detection holds user_agent_pattern: the product name at the start of
+          the User-Agent, or its beginning followed by "*". Only hub-managed
+          Microgateways use it.
+      id:
+        type: string
+      min_version:
+        description: |-
+          MinVersion and BlockedVersions flag requests of other versions; they
+          block nothing.
+        type: string
+      name:
+        type: string
+    type: object
+  api.AgentTypeInput:
+    properties:
+      blocked_versions:
+        items:
+          type: string
+        type: array
+      detection:
+        allOf:
+        - $ref: '#/definitions/models.AgentTypeDetection'
+        description: |-
+          Detection holds user_agent_pattern: the product name at the start of
+          the User-Agent, or its beginning followed by "*". Only hub-managed
+          Microgateways use it.
+      min_version:
+        description: |-
+          MinVersion and BlockedVersions flag requests of other versions; they
+          block nothing.
+        type: string
+      name:
+        type: string
+    type: object
+  api.AgentTypeListMeta:
+    properties:
+      discovered:
+        type: integer
+      discovered_full:
+        description: |-
+          DiscoveredFull is set when the list is at its limit; a new type is only
+          added if an old unused one can make room. Delete discovered types, or
+          make them custom ones, to make room.
+        type: boolean
+      discovered_limit:
+        type: integer
+    type: object
+  api.AgentTypeListResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/models.CatalogAgentType'
+        type: array
+      meta:
+        $ref: '#/definitions/api.AgentTypeListMeta'
+    type: object
   api.AppActivityResponse:
     properties:
       data:
@@ -2286,8 +2352,6 @@ definitions:
             type: string
           last_sync_ack:
             type: string
-          license_state:
-            type: string
           loaded_checksum:
             type: string
           loaded_version:
@@ -2296,6 +2360,7 @@ definitions:
             additionalProperties: true
             type: object
           namespace:
+            description: Always "default" in CE
             type: string
           owner_label:
             description: |-
@@ -8318,6 +8383,30 @@ definitions:
       updated_at:
         type: string
     type: object
+  models.AgentTypeDetection:
+    properties:
+      user_agent_pattern:
+        type: string
+    type: object
+  models.AgentTypeKind:
+    enum:
+    - coding_agent
+    type: string
+    x-enum-varnames:
+    - AgentTypeKindCodingAgent
+  models.AgentTypeStatus:
+    enum:
+    - builtin
+    - custom
+    - discovered
+    type: string
+    x-enum-comments:
+      AgentTypeStatusBuiltin: seeded by Studio
+      AgentTypeStatusCustom: created by an admin
+    x-enum-varnames:
+    - AgentTypeStatusBuiltin
+    - AgentTypeStatusCustom
+    - AgentTypeStatusDiscovered
   models.AppBudgetUsageResponse:
     properties:
       current_usage:
@@ -8513,6 +8602,50 @@ definitions:
       user_id:
         description: ID of the user who owns the app
         type: integer
+    type: object
+  models.CatalogAgentType:
+    properties:
+      blocked_versions:
+        items:
+          type: string
+        type: array
+      created_at:
+        type: string
+      detection:
+        $ref: '#/definitions/models.AgentTypeDetection'
+      first_seen_at:
+        description: FirstSeenAt and LastSeenAt are nil until the type is seen in
+          traffic.
+        type: string
+      id:
+        type: string
+      kind:
+        $ref: '#/definitions/models.AgentTypeKind'
+      last_seen_at:
+        type: string
+      last_seen_version:
+        description: |-
+          LastSeenVersion is the version the latest call gave, not the highest
+          one seen; "" when no call gave a readable one. Clients report it
+          themselves.
+        type: string
+      min_version:
+        description: |-
+          MinVersion is the lowest version in good standing ("" for any), and
+          BlockedVersions the exact versions that are not.
+        type: string
+      name:
+        type: string
+      request_count:
+        description: |-
+          RequestCount is about how many model calls were seen. It is written
+          every few seconds and not at shutdown, so it is approximate; usage
+          reports read the chat records.
+        type: integer
+      status:
+        $ref: '#/definitions/models.AgentTypeStatus'
+      updated_at:
+        type: string
     type: object
   models.Dataset:
     properties:
@@ -13432,6 +13565,165 @@ paths:
       summary: Export an agent trace (turn)
       tags:
       - agent-tracing
+  /agent-types:
+    get:
+      description: 'The catalog of coding agents: built-in, custom, and discovered
+        in traffic. request_count is approximate; usage reports have the exact numbers.
+        last_seen_version is the version the latest call gave, not the highest one,
+        as the client reports it. meta.discovered_full says that the list of discovered
+        types is at its limit; a new type is only added if an old unused one can make
+        room.'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.AgentTypeListResponse'
+      security:
+      - BearerAuth: []
+      summary: List agent types
+      tags:
+      - agent-types
+    post:
+      consumes:
+      - application/json
+      description: The id of a discovered type makes that a custom one. detection.user_agent_pattern
+        is the product name at the start of the User-Agent, or its beginning followed
+        by "*"; it is used on hub-managed Microgateways only, not by the gateway embedded
+        in AI Studio. Without a pattern, a type is known only from clients that declare
+        it and from verified agents. A client that declares its type with "-" or "."
+        (X-Tyk-Agent-Type) belongs to the id with "_" instead; usage records keep
+        the id as it was sent. min_version and blocked_versions flag requests and
+        block nothing. At most 100 custom types.
+      parameters:
+      - description: Agent type
+        in: body
+        name: input
+        required: true
+        schema:
+          $ref: '#/definitions/api.AgentTypeCreateInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/models.CatalogAgentType'
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Create a custom agent type
+      tags:
+      - agent-types
+  /agent-types/{id}:
+    delete:
+      description: A custom or discovered one. If it is still used, it comes back
+        as a discovered type. Refused for a built-in type and while a policy pack
+        is assigned to it. Usage records keep the id.
+      parameters:
+      - description: Agent type ID
+        in: path
+        name: id
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Delete an agent type
+      tags:
+      - agent-types
+    get:
+      description: request_count is approximate. last_seen_version is the version
+        the latest call gave, not the highest one, as the client reports it.
+      parameters:
+      - description: Agent type ID
+        in: path
+        name: id
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/models.CatalogAgentType'
+            type: object
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get an agent type
+      tags:
+      - agent-types
+    put:
+      consumes:
+      - application/json
+      description: A field left out keeps its value. A built-in type has only min_version
+        and blocked_versions to change; a discovered type becomes a custom one. detection.user_agent_pattern
+        is used on hub-managed Microgateways only. min_version and blocked_versions
+        flag requests and block nothing.
+      parameters:
+      - description: Agent type ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Changes
+        in: body
+        name: input
+        required: true
+        schema:
+          $ref: '#/definitions/api.AgentTypeInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/models.CatalogAgentType'
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Update an agent type
+      tags:
+      - agent-types
   /analytics/app-activity:
     get:
       description: 'The Agents list''s per-row figures (TAS-118) in one call: each
