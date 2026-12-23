@@ -903,34 +903,42 @@ test-vendors-preflight: ## Verify vendor credentials and model IDs without spend
 		-timeout 5m -run 'TestPreflight' ./tests/vendorconformance/...
 
 # Release-gate check of coding-agent sign-in (tests/signinconformance/doc.go):
-# a real Claude Code against an Enterprise Studio and Microgateway built from
-# this checkout. Needs tmux, claude, and TYK_AI_LICENSE in the environment or
-# dev/.env.secrets. SIGNIN_VENDOR=anthropic also reads test-secrets/vendors.env
-# and spends money. Takes about 20 minutes, mostly waiting for tokens to expire.
+# a real Claude Code and Codex against an Enterprise Studio and Microgateway
+# built from this checkout. Needs tmux, claude, docker (Codex runs in containers)
+# and TYK_AI_LICENSE in the environment or dev/.env.secrets.
+# SIGNIN_VENDOR=anthropic or openai also reads test-secrets/vendors.env and
+# spends money. SIGNIN_RUN selects tests, such as SIGNIN_RUN=TestCodex. Takes
+# about 30 minutes, mostly waiting for tokens to expire.
 
 # The license and vendor key come from the environment or the gitignored files.
 define SIGNIN_ENV
 set -a; \
 if [ -z "$$TYK_AI_LICENSE" ] && [ -f dev/.env.secrets ]; then . ./dev/.env.secrets; fi; \
-if [ "$$SIGNIN_VENDOR" = anthropic ] && [ -f test-secrets/vendors.env ]; then . ./test-secrets/vendors.env; fi; \
+if [ -n "$$SIGNIN_VENDOR" ] && [ -f test-secrets/vendors.env ]; then . ./test-secrets/vendors.env; fi; \
 set +a;
 endef
 
 .PHONY: test-signin-conformance
-test-signin-conformance: ## Sign a real Claude Code in to a local Studio and Microgateway (Enterprise; needs tmux and claude)
+test-signin-conformance: ## Sign a real Claude Code and Codex in to a local Studio and Microgateway (Enterprise; needs tmux, claude and docker)
 	@$(SIGNIN_ENV) missing=; \
-	for tool in tmux "$${CLAUDE_BIN:-claude}"; do command -v "$$tool" >/dev/null || missing="$$missing\n  $$tool: not found on the PATH"; done; \
+	for tool in tmux docker "$${CLAUDE_BIN:-claude}"; do command -v "$$tool" >/dev/null || missing="$$missing\n  $$tool: not found on the PATH"; done; \
 	[ -n "$$TYK_AI_LICENSE" ] || missing="$$missing\n  TYK_AI_LICENSE: not set (environment or dev/.env.secrets)"; \
 	[ -f enterprise/go.mod ] || missing="$$missing\n  enterprise submodule: run make init-enterprise"; \
-	if [ "$$SIGNIN_VENDOR" = anthropic ]; then \
-		for v in "VT_ANTHROPIC_API_KEY:$$VT_ANTHROPIC_API_KEY" "VT_ANTHROPIC_MODEL_LATEST:$$VT_ANTHROPIC_MODEL_LATEST"; do \
-			[ -n "$${v#*:}" ] || missing="$$missing\n  $${v%%:*}: not set (environment or test-secrets/vendors.env)"; done; fi; \
+	case "$$SIGNIN_VENDOR" in \
+	"") set --;; \
+	anthropic) set -- "VT_ANTHROPIC_API_KEY:$$VT_ANTHROPIC_API_KEY" "VT_ANTHROPIC_MODEL_LATEST:$$VT_ANTHROPIC_MODEL_LATEST";; \
+	openai) set -- "VT_OPENAI_API_KEY:$$VT_OPENAI_API_KEY" "VT_OPENAI_MODEL_LATEST:$$VT_OPENAI_MODEL_LATEST";; \
+	*) set --; missing="$$missing\n  SIGNIN_VENDOR: anthropic or openai, not $$SIGNIN_VENDOR";; \
+	esac; \
+	for v in "$$@"; do \
+			[ -n "$${v#*:}" ] || missing="$$missing\n  $${v%%:*}: not set (environment or test-secrets/vendors.env)"; done; \
 	if [ -n "$$missing" ]; then printf "test-signin-conformance did not run; missing:$$missing\n" >&2; exit 1; fi
 	@mkdir -p bin docs/site/dist && { [ -e docs/site/dist/index.html ] || touch docs/site/dist/index.html; }
 	GOWORK=$(CURDIR)/enterprise.work CGO_ENABLED=1 go build -tags "enterprise studio_noui" -o bin/signin-studio .
 	cd microgateway && CGO_ENABLED=1 go build -tags enterprise -o ../bin/signin-gateway ./cmd/microgateway
-	@$(SIGNIN_ENV) export SIGNIN_STUDIO_BIN=$(CURDIR)/bin/signin-studio SIGNIN_GATEWAY_BIN=$(CURDIR)/bin/signin-gateway; \
-	go test -tags signinlive -v -count=1 -timeout 45m ./tests/signinconformance
+	CGO_ENABLED=0 go build -o bin/tyk-ai ./cmd/tyk-ai
+	@$(SIGNIN_ENV) export SIGNIN_STUDIO_BIN=$(CURDIR)/bin/signin-studio SIGNIN_GATEWAY_BIN=$(CURDIR)/bin/signin-gateway SIGNIN_TYK_AI_BIN=$(CURDIR)/bin/tyk-ai; \
+	go test -tags signinlive -v -count=1 -timeout 60m -run "$${SIGNIN_RUN:-.}" ./tests/signinconformance
 
 .PHONY: test-vendors-update-golden
 test-vendors-update-golden: ## Refresh golden envelope snapshots
