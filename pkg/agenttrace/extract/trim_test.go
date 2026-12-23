@@ -2,9 +2,7 @@ package extract
 
 import (
 	"fmt"
-	"math"
 	"math/rand"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -270,11 +268,10 @@ func TestTrimHistory_Truncated(t *testing.T) {
 // Hostile shapes stay linear: deep nesting, long backslash runs, a sea of
 // quotes and many tiny messages, up to 1 MiB each.
 //
-// Linearity is checked by growth, not by a wall-clock budget: each shape is
-// timed at a quarter of its size and at full size, and the time may grow
-// about fourfold, never the sixteenfold a quadratic scan would take. A fixed
-// budget failed under the release gate's -race -covermode=atomic, which
-// slows the scan several times over without changing its shape.
+// The check counts the bytes the scan looks at (scanner.read), not the time
+// it takes: a time ratio failed whenever another process took the CPU during
+// one of the two measurements. The scan may look at a byte a few times, and
+// as often in a large body as in a small one.
 func TestTrimHistory_Linear(t *testing.T) {
 	const mib = 1 << 20
 	tail := `,{"role":"assistant","content":"a"},{"role":"user","content":"u"}]}`
@@ -293,27 +290,20 @@ func TestTrimHistory_Linear(t *testing.T) {
 		},
 		"unclosed": func(n int) string { return `{"messages":[{"role":"user","content":"` + strings.Repeat(`\"`, n/2) },
 	} {
-		small, large := trimTimes([]byte(body(mib/4)), []byte(body(mib)))
-		// A hang guard; the growth check below is what catches a slow scan.
-		assert.Less(t, large, 10*time.Second, name)
-		assert.Less(t, float64(large), 8*float64(small), "%s: %v at 1/4 MiB, %v at 1 MiB", name, small, large)
-	}
-}
-
-// trimTimes returns the fastest of four trims of each body. The two are
-// trimmed in turn, so load from other packages' tests slows both alike, and
-// taking the fastest keeps a scheduler or GC pause out of the measurement.
-func trimTimes(small, large []byte) (time.Duration, time.Duration) {
-	best := [2]time.Duration{math.MaxInt64, math.MaxInt64}
-	for i := 0; i < 4; i++ {
-		for j, body := range [2][]byte{small, large} {
-			runtime.GC()
+		read := func(size int) (perByte float64) {
+			b := []byte(body(size))
+			var s scanner
 			start := time.Now()
-			_, _ = trimHistory(FormatAnthropic, body)
-			best[j] = min(best[j], time.Since(start))
+			_, _ = s.trimHistory(FormatAnthropic, b)
+			// A hang guard, for a loop that does not count what it reads.
+			assert.Less(t, time.Since(start), 10*time.Second, name)
+			return float64(s.read) / float64(len(b))
 		}
+		small, large := read(mib/4), read(mib)
+		assert.GreaterOrEqual(t, small, 0.9, "%s: the scan counts what it reads", name)
+		assert.LessOrEqual(t, large, 4.0, "%s: reads per byte", name)
+		assert.InDelta(t, small, large, 0.1, "%s: reads per byte at 1/4 MiB and at 1 MiB", name)
 	}
-	return best[0], best[1]
 }
 
 // A history the segmenter would refuse is not read: an old message with a

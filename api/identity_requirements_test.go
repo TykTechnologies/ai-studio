@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -137,10 +138,10 @@ func registerEdge(t *testing.T, api *API, id, namespace, status string, capable 
 
 // edgeGuardAPI is an API with Enterprise token authentication, and a
 // request helper acting as a full administrator (assigning a namespace
-// needs one).
-func edgeGuardAPI(t *testing.T) (*API, func(method, path string, body any) *httptest.ResponseRecorder) {
+// needs one). prepare is setupAuthzAPI's.
+func edgeGuardAPI(t *testing.T, prepare ...func(*gorm.DB)) (*API, func(method, path string, body any) *httptest.ResponseRecorder) {
 	t.Helper()
-	api, admin, _ := setupAuthzAPI(t)
+	api, admin, _ := setupAuthzAPI(t, prepare...)
 	api.tokenAuth = statusesService{}
 	return api, func(method, path string, body any) *httptest.ResponseRecorder {
 		return apitest.PerformAuthRequest(api.router, method, path, body, admin.APIKey)
@@ -338,22 +339,25 @@ func TestIdentityRequirementsPUTByExternalIDKeepsAbsent(t *testing.T) {
 // namespace, an explicit "" moves it to global.
 func TestIdentityRequirementsDatasourceWrites(t *testing.T) {
 	reqs := map[string]any{"min_assurance": "jwt"}
-	// Only the row's save fails: a separate write of some columns (Updates
-	// with a map) goes through, so a test sees it if one comes back.
+	// While failing is set, the row's save fails, and only that: a separate
+	// write of some columns (Updates with a map) goes through, so a test sees
+	// it if one comes back.
+	var failing atomic.Bool
 	boom := func(tx *gorm.DB) {
+		if !failing.Load() {
+			return
+		}
 		if _, row := tx.Statement.Dest.(*models.Datasource); row && tx.Statement.Table == "datasources" {
 			_ = tx.AddError(errors.New("injected write failure"))
 		}
 	}
-	failWrites := func(t *testing.T, api *API) {
-		t.Helper()
-		require.NoError(t, api.service.DB.Callback().Create().Before("gorm:create").Register("test:fail_ds_create", boom))
-		require.NoError(t, api.service.DB.Callback().Update().Before("gorm:update").Register("test:fail_ds_update", boom))
+	canFailWrites := func(db *gorm.DB) {
+		require.NoError(t, db.Callback().Create().Before("gorm:create").Register("test:fail_ds_create", boom))
+		require.NoError(t, db.Callback().Update().Before("gorm:update").Register("test:fail_ds_update", boom))
 	}
 	// failEveryUpdate fails any update of a datasource, whole row or not.
-	failEveryUpdate := func(t *testing.T, api *API) {
-		t.Helper()
-		require.NoError(t, api.service.DB.Callback().Update().Before("gorm:update").Register("test:fail_ds_any_update",
+	failEveryUpdate := func(db *gorm.DB) {
+		require.NoError(t, db.Callback().Update().Before("gorm:update").Register("test:fail_ds_any_update",
 			func(tx *gorm.DB) {
 				if tx.Statement.Table == "datasources" {
 					_ = tx.AddError(errors.New("injected update failure"))
@@ -382,9 +386,10 @@ func TestIdentityRequirementsDatasourceWrites(t *testing.T) {
 	}
 
 	t.Run("a failed update leaves the requirements", func(t *testing.T) {
-		api, do := edgeGuardAPI(t)
+		failing.Store(false)
+		api, do := edgeGuardAPI(t, canFailWrites)
 		id := create(t, do, "Plain DS", "us", nil)
-		failWrites(t, api)
+		failing.Store(true)
 		w := do(http.MethodPatch, "/api/v1/datasources/"+id, map[string]any{"data": map[string]any{"attributes": map[string]any{
 			"name": "Plain DS", "privacy_score": 5, "db_source_type": "pgvector", "namespace": "eu", "identity_requirements": reqs}}})
 		require.GreaterOrEqual(t, w.Code, 400, w.Body.String())
@@ -394,8 +399,8 @@ func TestIdentityRequirementsDatasourceWrites(t *testing.T) {
 	})
 
 	t.Run("a failed create leaves no datasource", func(t *testing.T) {
-		api, do := edgeGuardAPI(t)
-		failWrites(t, api)
+		failing.Store(true)
+		api, do := edgeGuardAPI(t, canFailWrites)
 		w := do(http.MethodPost, "/api/v1/datasources", map[string]any{"data": map[string]any{"attributes": map[string]any{
 			"name": "Req DS", "privacy_score": 5, "db_source_type": "pgvector", "namespace": "us", "identity_requirements": reqs}}})
 		require.GreaterOrEqual(t, w.Code, 400, w.Body.String())
@@ -405,8 +410,7 @@ func TestIdentityRequirementsDatasourceWrites(t *testing.T) {
 	})
 
 	t.Run("a create writes them with the row, not after it", func(t *testing.T) {
-		api, do := edgeGuardAPI(t)
-		failEveryUpdate(t, api) // a second write of the new row would fail
+		api, do := edgeGuardAPI(t, failEveryUpdate) // a second write of the new row would fail
 		id := create(t, do, "Req DS", "us", map[string]any{"identity_requirements": reqs})
 		assert.Equal(t, "jwt", stored(t, api, id).IdentityRequirements.MinAssurance)
 	})
