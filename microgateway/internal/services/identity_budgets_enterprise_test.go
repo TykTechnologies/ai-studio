@@ -179,6 +179,9 @@ func TestIdentityBudgets_FailedLoadIsRetried(t *testing.T) {
 	x := newIdentityBudgetTest(t)
 	x.syncBudgets(x.data(models.IdentityBudgetUser, "5", 0, 0, ""))
 	table := &database.IdentityBudget{}
+	pool, err := x.svc.db.DB()
+	require.NoError(t, err)
+	pool.SetMaxOpenConns(1)
 	restart := func() *BudgetSyncHandler {
 		require.NoError(t, x.svc.db.Migrator().RenameTable(table, "away"))
 		h := &BudgetSyncHandler{db: x.svc.db, identity: NewIdentityBudgets()}
