@@ -1,7 +1,14 @@
 package models_test
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/base64"
+	"math/big"
 	"testing"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
@@ -64,6 +71,32 @@ func TestSPIFFETrustDomainValidate(t *testing.T) {
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.err)
 		})
+	}
+}
+
+// A bundle may hold only X.509-SVID CAs (TAS-84 znqr.65).
+func TestValidateSPIFFEBundle_X509(t *testing.T) {
+	cert := func(ca bool) string {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		require.NoError(t, err)
+		tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), NotAfter: time.Now().Add(time.Hour), IsCA: ca, BasicConstraintsValid: true}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
+		require.NoError(t, err)
+		return base64.StdEncoding.EncodeToString(der)
+	}
+	ca := cert(true)
+	entry := func(use, x5c string) string {
+		return `{"keys":[{"kty":"EC","use":"` + use + `","x5c":[` + x5c + `]}]}`
+	}
+	assert.NoError(t, models.ValidateSPIFFEBundle(entry("x509-svid", `"`+ca+`"`)))
+	for name, bundle := range map[string]string{
+		"no certificate":   entry("x509-svid", ""),
+		"two certificates": entry("x509-svid", `"`+ca+`","`+ca+`"`),
+		"not a CA":         entry("x509-svid", `"`+cert(false)+`"`),
+		"not base64":       entry("x509-svid", `"%%"`),
+		"another use":      entry("sig", `"`+ca+`"`),
+	} {
+		assert.ErrorContains(t, models.ValidateSPIFFEBundle(bundle), "no X.509-SVID CA", name)
 	}
 }
 

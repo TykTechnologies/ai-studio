@@ -1,0 +1,184 @@
+//go:build !enterprise
+
+// tests/integration/client_certificate_test.go
+//
+// TAS-84 znqr.65 (R10): a workload's X.509-SVID on the assembled Microgateway,
+// over mTLS on its own listener, with a stand-in for the Enterprise validator.
+package integration
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"fmt"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/TykTechnologies/midsommar/microgateway/internal/config"
+	mgwdb "github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+)
+
+// certificateValidator accepts any certificate of ca as the X.509-SVID of its
+// URI SAN, and any token as workloadValidator does.
+type certificateValidator struct {
+	workloadValidator
+	ca *x509.CertPool
+}
+
+func (v certificateValidator) ValidateCertificate(_ context.Context, chain []*x509.Certificate) (*tokenauth.Result, error) {
+	if _, err := chain[0].Verify(x509.VerifyOptions{Roots: v.ca, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}}); err != nil {
+		return nil, &tokenauth.RefusalError{Reason: tokenauth.ReasonExpired, SPIFFE: true, Err: err}
+	}
+	id := chain[0].URIs[0].String()
+	return &tokenauth.Result{TrustDomainID: 3, SPIFFEID: id, Actor: id, Identity: &authidentity.IdentityContext{
+		CredentialType: authidentity.CredentialSVIDX509,
+		Actor:          &authidentity.Principal{Issuer: "spiffe://example.org", ID: id, Verification: authidentity.VerificationVerified},
+	}}, nil
+}
+
+func TestEdge_ClientCertificates(t *testing.T) {
+	ca, stranger := newTestAuthority(t), newTestAuthority(t)
+	tokenauth.Register(func() tokenauth.Validator { return certificateValidator{ca: ca.pool} })
+	t.Cleanup(func() { tokenauth.Register(nil) })
+	authidentity.RegisterRequirementsEnforcer(func(r authidentity.Requirements, c *authidentity.IdentityContext) *authidentity.Error {
+		return r.Check(c)
+	})
+	t.Cleanup(func() { authidentity.RegisterRequirementsEnforcer(nil) })
+	certFile, keyFile := ca.serverPair(t)
+	var db *gorm.DB
+	var store *services.TokenBindingStore
+	sync := func(snap *pb.ConfigurationSnapshot) {
+		snap.Version, snap.SnapshotTime = fmt.Sprint(time.Now().UnixNano()), timestamppb.Now()
+		require.NoError(t, services.NewEdgeSyncService(db, "").SyncConfiguration(snap))
+	}
+	bind := func(ids ...string) {
+		list := &pb.SPIFFEBindings{}
+		for _, id := range ids {
+			list.Bindings = append(list.Bindings, &pb.SPIFFEBinding{SpiffeId: id, AppId: 21})
+		}
+		store.ApplySPIFFEBindings(&pb.TokenBindingTable{SpiffeBindings: list})
+	}
+	baseURL, backend := setupTrafficTestContainer(t, func(cfg *config.Config) {
+		cfg.Server.TLSEnabled, cfg.Server.TLSCertPath, cfg.Server.TLSKeyPath = true, certFile, keyFile
+		cfg.Server.SPIFFEX509Enabled = true
+	}, func(c *services.ServiceContainer, d *gorm.DB, llm *mgwdb.LLM, app *mgwdb.App) {
+		db = d
+		var err error
+		store, err = services.NewTokenBindingStore(d)
+		require.NoError(t, err)
+		c.TokenBindings = store
+		bind(workloadID)
+		created := timestamppb.New(time.Now().Add(-time.Hour))
+		endpoint := func(id uint32, slug string, auth *pb.EndpointTokenAuthConfig, reqs *pb.IdentityRequirements) *pb.LLMConfig {
+			return &pb.LLMConfig{Id: id, Name: slug, Slug: slug, Vendor: "openai", Endpoint: llm.Endpoint, DefaultModel: "gpt-4",
+				IsActive: true, CreatedAt: created, UpdatedAt: created, TokenAuth: auth, IdentityRequirements: reqs}
+		}
+		attested := &pb.IdentityRequirements{MinAssurance: "attested"}
+		keys := &pb.EndpointTokenAuthConfig{Enabled: true, AllowAppKeys: true}
+		sync(&pb.ConfigurationSnapshot{
+			Llms: []*pb.LLMConfig{
+				endpoint(11, "open", &pb.EndpointTokenAuthConfig{Enabled: true}, nil),
+				endpoint(12, "restricted", &pb.EndpointTokenAuthConfig{Enabled: true, IssuerIds: []uint32{7}}, nil),
+				endpoint(13, "keys", keys, nil),
+				endpoint(14, "attested", keys, attested),
+				endpoint(15, "off", nil, nil),
+			},
+			Apps: []*pb.AppConfig{{Id: 21, Name: "bot", IsActive: true, LlmIds: []uint32{11, 12, 13, 14, 15}, CreatedAt: created, UpdatedAt: created},
+				// The App of the harness's key, which the sync would remove.
+				{Id: uint32(app.ID), Name: app.Name, IsActive: true, LlmIds: []uint32{13, 14, 15}, CreatedAt: created, UpdatedAt: created}},
+			AgentApps: []*pb.AgentAppConfig{{AppId: 21, Status: models.AgentStatusActive,
+				Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingSPIFFE, Value: workloadID}}}},
+		})
+	})
+	t.Cleanup(func() { sync(&pb.ConfigurationSnapshot{}) })
+
+	url := func(route, slug string) string { return baseURL + fmt.Sprintf(route, slug) }
+	const call, ai = "/llm/call/%s/v1/chat/completions", "/ai/%s/v1/chat/completions"
+	refused := func(t *testing.T, c *mtlsClient, url, credential, code string, status int) {
+		t.Helper()
+		before := backend.GetRequestCount()
+		got, body := c.post(t, url, credential)
+		assert.Equal(t, status, got, body)
+		assert.Contains(t, body, code)
+		assert.Equal(t, before, backend.GetRequestCount(), "not sent to the vendor")
+	}
+	bot := newMTLSClient(t, ca.svid(t, workloadID, time.Hour), false)
+
+	for _, route := range []string{call, "/llm/rest/%s/v1/chat/completions", ai} {
+		for _, slug := range []string{"open", "attested"} {
+			status, body := bot.post(t, url(route, slug), "")
+			assert.Equal(t, http.StatusOK, status, "%s %s: %s", route, slug, body)
+		}
+		refused(t, bot, url(route, "restricted"), "", authidentity.ErrInvalidToken, http.StatusUnauthorized)
+	}
+	var ev mgwdb.AnalyticsEvent
+	require.Eventually(t, func() bool { return db.Where("app_id = ?", 21).First(&ev).Error == nil }, 10*time.Second, 50*time.Millisecond)
+	assert.Equal(t, workloadID, ev.ActingAgent)
+	assert.EqualValues(t, authidentity.CredentialSVIDX509, ev.CredentialType)
+	assert.EqualValues(t, authidentity.AssuranceAttested, ev.Assurance)
+	require.NotNil(t, ev.AgentID)
+	assert.EqualValues(t, 21, *ev.AgentID)
+
+	t.Run("an app key decides where app keys are accepted", func(t *testing.T) {
+		status, body := bot.post(t, url(call, "keys"), trafficTestToken)
+		assert.Equal(t, http.StatusOK, status, body)
+		refused(t, bot, url(call, "attested"), trafficTestToken, authidentity.ErrInsufficientIdentityAssurance, http.StatusForbidden)
+	})
+	t.Run("token auth off: the certificate counts for nothing", func(t *testing.T) {
+		status, _ := bot.post(t, url(call, "off"), "")
+		assert.Equal(t, http.StatusUnauthorized, status)
+		status, body := bot.post(t, url(call, "off"), trafficTestToken)
+		assert.Equal(t, http.StatusOK, status, body)
+	})
+	t.Run("without a certificate", func(t *testing.T) {
+		plain := newMTLSClient(t, nil, false)
+		status, body := plain.post(t, url(call, "keys"), trafficTestToken)
+		assert.Equal(t, http.StatusOK, status, body)
+		status, body = plain.post(t, url(call, "open"), "svid")
+		assert.Equal(t, http.StatusOK, status, "a JWT-SVID: %s", body)
+		refused(t, plain, url(call, "attested"), trafficTestToken, authidentity.ErrInsufficientIdentityAssurance, http.StatusForbidden)
+	})
+	t.Run("refused certificates", func(t *testing.T) {
+		for name, cert := range map[string]*tls.Certificate{
+			"unbound":    ca.svid(t, "spiffe://example.org/other", time.Hour),
+			"stranger's": stranger.svid(t, workloadID, time.Hour),
+		} {
+			t.Log(name)
+			c := newMTLSClient(t, cert, false)
+			refused(t, c, url(call, "open"), "", authidentity.ErrInvalidToken, http.StatusUnauthorized)
+			refused(t, c, url(ai, "open"), "eyJhbGciOiJFUzI1NiJ9.e30.sig", authidentity.ErrInvalidToken, http.StatusUnauthorized)
+			status, body := c.post(t, url(call, "keys"), trafficTestToken)
+			assert.Equal(t, http.StatusOK, status, body)
+		}
+	})
+	// The certificate is checked at each request: access ends on the
+	// connection that is open, over HTTP/1.1 and HTTP/2.
+	for _, http2 := range []bool{false, true} {
+		t.Run(fmt.Sprintf("open connection, HTTP/2 %v", http2), func(t *testing.T) {
+			c := newMTLSClient(t, ca.svid(t, workloadID, 3*time.Second), http2)
+			expires := time.Now().Add(3 * time.Second)
+			status, body := c.post(t, url(call, "open"), "")
+			require.Equal(t, http.StatusOK, status, body)
+			bind()
+			refused(t, c, url(call, "open"), "", authidentity.ErrInvalidToken, http.StatusUnauthorized)
+			bind(workloadID)
+			status, body = c.post(t, url(call, "open"), "")
+			require.Equal(t, http.StatusOK, status, body)
+			time.Sleep(time.Until(expires.Add(1100 * time.Millisecond)))
+			refused(t, c, url(call, "open"), "", authidentity.ErrInvalidToken, http.StatusUnauthorized)
+			assert.Len(t, c.conns, 1, "one connection")
+			assert.Equal(t, map[bool]string{false: "HTTP/1.1", true: "HTTP/2.0"}[http2], c.proto)
+		})
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/api"
+	"github.com/TykTechnologies/midsommar/microgateway/internal/config"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
@@ -50,6 +51,7 @@ func (activeApps) GetApp(id uint) (*database.App, error) {
 func TestSetReloadCoordinatorKeepsTokenAuth(t *testing.T) {
 	plugins := &endpointPlugins{}
 	s := &Server{
+		config: &config.Config{},
 		server: &http.Server{},
 		routerConfig: &api.RouterConfig{
 			Services:             &services.ServiceContainer{Management: activeApps{}},

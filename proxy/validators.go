@@ -9,6 +9,19 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
+// PresentsKey reports whether r carries a credential anywhere a gateway
+// endpoint reads one from: the headers and query parameters of the validators
+// below, and those of tool and plugin endpoints.
+func PresentsKey(r *http.Request) bool {
+	for _, h := range []string{"Authorization", "X-Api-Key", "X-Goog-Api-Key"} {
+		if r.Header.Get(h) != "" {
+			return true
+		}
+	}
+	q := r.URL.Query()
+	return q.Get("key") != "" || q.Get("apiKey") != "" || q.Get("token") != ""
+}
+
 func OpenAIValidator(r *http.Request) (string, error) {
 	h := r.Header.Get("Authorization")
 	if h == "" {

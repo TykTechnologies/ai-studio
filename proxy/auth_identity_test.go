@@ -215,9 +215,9 @@ func TestIdentityBuilders(t *testing.T) {
 	})
 }
 
-// A JWT-SVID keeps its credential type, so its actor stays attested (R10);
+// An SVID keeps its credential type, so its actor stays attested (R10);
 // any other context a validator builds is a JWT credential.
-func TestTokenIdentity_JWTSVIDIsAttested(t *testing.T) {
+func TestTokenIdentity_SVIDIsAttested(t *testing.T) {
 	const spiffeID = "spiffe://example.org/bot"
 	svid := &authidentity.IdentityContext{
 		CredentialType: authidentity.CredentialSVIDJWT,
@@ -230,9 +230,14 @@ func TestTokenIdentity_JWTSVIDIsAttested(t *testing.T) {
 	assert.Equal(t, spiffeID, id.Actor.ID)
 	assert.Nil(t, id.Subject)
 
+	cert := &authidentity.IdentityContext{CredentialType: authidentity.CredentialSVIDX509, Actor: svid.Actor}
+	id = tokenIdentity(9, TokenAuthResult{Actor: spiffeID, Identity: cert}, nil)
+	assert.Equal(t, authidentity.CredentialSVIDX509, id.CredentialType)
+	assert.Equal(t, authidentity.AssuranceAttested, id.Assurance())
+
 	mtls := &authidentity.IdentityContext{CredentialType: authidentity.CredentialMTLS, Actor: svid.Actor}
 	id = tokenIdentity(9, TokenAuthResult{Identity: mtls}, nil)
-	assert.Equal(t, authidentity.CredentialJWT, id.CredentialType, "only a JWT-SVID raises a token above jwt")
+	assert.Equal(t, authidentity.CredentialJWT, id.CredentialType, "only an SVID raises a token above jwt")
 }
 
 // The /ai/ loopback hands the whole identity context to the inner hop; the
