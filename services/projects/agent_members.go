@@ -84,7 +84,8 @@ type PendingAgentMembers interface {
 	// member.
 	PendingAgentApp(ctx context.Context, appID uint) (bool, error)
 	// ApprovePendingAgentMember makes a pending agent member active and
-	// switches its App's key on. ErrConflict when it is not pending.
+	// switches its App's key on. ErrConflict when it is not pending. ctx
+	// names who approves it (WithApprover).
 	ApprovePendingAgentMember(ctx context.Context, appID uint) error
 	// RejectPendingAgentMember removes a pending agent member and revokes
 	// its App (final). ErrConflict when it is not pending.
