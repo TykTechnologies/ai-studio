@@ -30,6 +30,8 @@ func TestIdentityDeniedHook(t *testing.T) {
 	key := authidentity.IdentityContext{CredentialType: authidentity.CredentialAPIKey, AgentID: "7"}
 	nested := authidentity.IdentityContext{CredentialType: authidentity.CredentialJWT, AgentID: "7", UserID: 12, Subject: person, Actor: bot,
 		PriorActors: []authidentity.Principal{{ID: "orchestrator"}}, TokenJTIHash: "jti-hash", SessionID: "session-1"}
+	certified := nested
+	certified.CredentialType, certified.Actor = authidentity.CredentialSVIDX509, &authidentity.Principal{Issuer: "spiffe://example.org", ID: "spiffe://example.org/bot", Verification: authidentity.VerificationVerified}
 
 	for name, tc := range map[string]struct {
 		path     string
@@ -45,6 +47,9 @@ func TestIdentityDeniedHook(t *testing.T) {
 			Code: authidentity.ErrInsufficientIdentityAssurance, AppID: 7, AgentID: 7, ResourceType: "datasource", ResourceID: 5}},
 		"depth, with the subject and actor": {"/llm/call/shallow", nested, "", &identityaudit.Denial{
 			Code: authidentity.ErrDelegationDepthExceeded, AppID: 7, AgentID: 7, UserID: 12, ActorID: "bot-client", SubjectID: "00u-alice",
+			ActorVerification: "verified", SubjectVerification: "verified", SubjectIssuer: "https://idp.example", ResourceType: "llm", ResourceID: 4}},
+		"a certificate's workload for a token's user": {"/llm/call/shallow", certified, "", &identityaudit.Denial{
+			Code: authidentity.ErrDelegationDepthExceeded, AppID: 7, AgentID: 7, UserID: 12, ActorID: "spiffe://example.org/bot", SubjectID: "00u-alice",
 			ActorVerification: "verified", SubjectVerification: "verified", SubjectIssuer: "https://idp.example", ResourceType: "llm", ResourceID: 4}},
 		"identities the caller stated": {"/llm/call/delegated", declared, "", &identityaudit.Denial{
 			Code: authidentity.ErrInsufficientIdentityAssurance, AppID: 7, AgentID: 7, ActorID: "says-bot", ActorVerification: "declared",

@@ -12,6 +12,7 @@ import (
 	"crypto/x509"
 	"fmt"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,8 +25,10 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/proxy"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -48,10 +51,53 @@ func (v certificateValidator) ValidateCertificate(_ context.Context, chain []*x5
 		return nil, &tokenauth.RefusalError{Reason: tokenauth.ReasonExpired, SPIFFE: true, Err: err}
 	}
 	id := chain[0].URIs[0].String()
-	return &tokenauth.Result{TrustDomainID: 3, SPIFFEID: id, Actor: id, Identity: &authidentity.IdentityContext{
+	res := &tokenauth.Result{TrustDomainID: 3, SPIFFEID: id, Actor: id, Identity: &authidentity.IdentityContext{
 		CredentialType: authidentity.CredentialSVIDX509,
 		Actor:          &authidentity.Principal{Issuer: "spiffe://example.org", ID: id, Verification: authidentity.VerificationVerified},
-	}}, nil
+	}}
+	if id == nestedWorkloadID {
+		res.Identity.PriorActors = []authidentity.Principal{{ID: "orchestrator"}}
+	}
+	return res, nil
+}
+
+// nestedWorkloadID is a workload certificateValidator puts another actor
+// before: an SVID alone meets every minimum assurance, so its depth is what a
+// requirement can refuse.
+const nestedWorkloadID = "spiffe://example.org/nested"
+
+// denials collects what a gateway reports for the audit trail
+// (ServiceContainer.IdentityDenied).
+type denials struct {
+	mu  sync.Mutex
+	got []identityaudit.Denial
+}
+
+func (d *denials) add(one identityaudit.Denial) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.got = append(d.got, one)
+}
+
+func (d *denials) take() []identityaudit.Denial {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	got := d.got
+	d.got = nil
+	return got
+}
+
+// nestedWorkloadRefusal is what is reported for nestedWorkloadID, agent App
+// 21, on LLM llm that takes one delegation at most.
+func (d *denials) nestedWorkloadRefusal(t *testing.T, llm uint) {
+	t.Helper()
+	got := d.take()
+	require.Len(t, got, 1)
+	assert.NotEmpty(t, got[0].RequestID)
+	got[0].RequestID, got[0].Detail = "", ""
+	assert.Equal(t, identityaudit.Denial{Code: authidentity.ErrDelegationDepthExceeded, AppID: 21, AgentID: 21,
+		ActorID: nestedWorkloadID, ActorVerification: authidentity.VerificationVerified,
+		ResourceType: proxy.AuthTargetLLM, ResourceID: llm}, got[0])
 }
 
 func TestEdge_ClientCertificates(t *testing.T) {
@@ -65,7 +111,8 @@ func TestEdge_ClientCertificates(t *testing.T) {
 	certFile, keyFile := ca.serverPair(t)
 	var db *gorm.DB
 	var store *services.TokenBindingStore
-	sync := func(snap *pb.ConfigurationSnapshot) {
+	var denied denials
+	apply := func(snap *pb.ConfigurationSnapshot) {
 		snap.Version, snap.SnapshotTime = fmt.Sprint(time.Now().UnixNano()), timestamppb.Now()
 		require.NoError(t, services.NewEdgeSyncService(db, "").SyncConfiguration(snap))
 	}
@@ -85,7 +132,8 @@ func TestEdge_ClientCertificates(t *testing.T) {
 		store, err = services.NewTokenBindingStore(d)
 		require.NoError(t, err)
 		c.TokenBindings = store
-		bind(workloadID)
+		c.IdentityDenied = denied.add
+		bind(workloadID, nestedWorkloadID)
 		created := timestamppb.New(time.Now().Add(-time.Hour))
 		endpoint := func(id uint32, slug string, auth *pb.EndpointTokenAuthConfig, reqs *pb.IdentityRequirements) *pb.LLMConfig {
 			return &pb.LLMConfig{Id: id, Name: slug, Slug: slug, Vendor: "openai", Endpoint: llm.Endpoint, DefaultModel: "gpt-4",
@@ -93,22 +141,23 @@ func TestEdge_ClientCertificates(t *testing.T) {
 		}
 		attested := &pb.IdentityRequirements{MinAssurance: "attested"}
 		keys := &pb.EndpointTokenAuthConfig{Enabled: true, AllowAppKeys: true}
-		sync(&pb.ConfigurationSnapshot{
+		apply(&pb.ConfigurationSnapshot{
 			Llms: []*pb.LLMConfig{
 				endpoint(11, "open", &pb.EndpointTokenAuthConfig{Enabled: true}, nil),
 				endpoint(12, "restricted", &pb.EndpointTokenAuthConfig{Enabled: true, IssuerIds: []uint32{7}}, nil),
 				endpoint(13, "keys", keys, nil),
 				endpoint(14, "attested", keys, attested),
 				endpoint(15, "off", nil, nil),
+				endpoint(16, "shallow", &pb.EndpointTokenAuthConfig{Enabled: true}, &pb.IdentityRequirements{MaxDelegationDepth: 1}),
 			},
-			Apps: []*pb.AppConfig{{Id: 21, Name: "bot", IsActive: true, LlmIds: []uint32{11, 12, 13, 14, 15}, CreatedAt: created, UpdatedAt: created},
+			Apps: []*pb.AppConfig{{Id: 21, Name: "bot", IsActive: true, LlmIds: []uint32{11, 12, 13, 14, 15, 16}, CreatedAt: created, UpdatedAt: created},
 				// The App of the harness's key, which the sync would remove.
 				{Id: uint32(app.ID), Name: app.Name, IsActive: true, LlmIds: []uint32{13, 14, 15}, CreatedAt: created, UpdatedAt: created}},
 			AgentApps: []*pb.AgentAppConfig{{AppId: 21, Status: models.AgentStatusActive,
-				Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingSPIFFE, Value: workloadID}}}},
+				Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingSPIFFE, Value: workloadID}, {Kind: models.AppBindingSPIFFE, Value: nestedWorkloadID}}}},
 		})
 	})
-	t.Cleanup(func() { sync(&pb.ConfigurationSnapshot{}) })
+	t.Cleanup(func() { apply(&pb.ConfigurationSnapshot{}) })
 
 	url := func(route, slug string) string { return baseURL + fmt.Sprintf(route, slug) }
 	const call, ai = "/llm/call/%s/v1/chat/completions", "/ai/%s/v1/chat/completions"
@@ -137,10 +186,21 @@ func TestEdge_ClientCertificates(t *testing.T) {
 	require.NotNil(t, ev.AgentID)
 	assert.EqualValues(t, 21, *ev.AgentID)
 
+	t.Run("a refused workload is reported for the audit trail", func(t *testing.T) {
+		assert.Empty(t, denied.take(), "nothing refused by a requirement yet")
+		nested := newMTLSClient(t, ca.svid(t, nestedWorkloadID, time.Hour), false)
+		for _, route := range []string{call, ai} {
+			refused(t, nested, url(route, "shallow"), "", authidentity.ErrDelegationDepthExceeded, http.StatusForbidden)
+			denied.nestedWorkloadRefusal(t, 16)
+		}
+	})
 	t.Run("an app key decides where app keys are accepted", func(t *testing.T) {
 		status, body := bot.post(t, url(call, "keys"), trafficTestToken)
 		assert.Equal(t, http.StatusOK, status, body)
 		refused(t, bot, url(call, "attested"), trafficTestToken, authidentity.ErrInsufficientIdentityAssurance, http.StatusForbidden)
+		got := denied.take()
+		require.Len(t, got, 1)
+		assert.Equal(t, []any{uint(0), "", uint(14)}, []any{got[0].AgentID, got[0].ActorID, got[0].ResourceID}, "the key's App, not the certificate's agent")
 	})
 	t.Run("token auth off: the certificate counts for nothing", func(t *testing.T) {
 		status, _ := bot.post(t, url(call, "off"), "")
