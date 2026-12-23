@@ -549,6 +549,8 @@ func TestTranslate(t *testing.T) {
 		{"mcp:*/foo", false, []string{"*"}, true},
 		{"mcp:*/*foo", false, []string{"*"}, false},
 		{"mcp:*/*a_b", false, []string{"*"}, true},
+		{"mcp:*/*foo*", false, []string{"*"}, true},
+		{"mcp:*/*a*b", false, []string{"*"}, true},
 		{"mcp:jira_eu/get", true, []string{"*"}, false},
 		{"mcp:jira.eu/get", true, []string{"*"}, true},
 		{"mcp:jira/get.x", false, []string{"*"}, true},

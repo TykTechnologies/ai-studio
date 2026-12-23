@@ -273,7 +273,8 @@ func translate(r permission.Rule, asPolicy bool) (translation, string) {
 		if strings.Contains(r.Server+r.Tool, ".") {
 			t.wider = "OpenCode reads the dot as _, so the names with a _ there match too."
 		}
-		if r.Server == "*" && (!strings.HasPrefix(r.Tool, "*") || strings.Contains(action[2:], "_")) {
+		// Only a * followed by plain text matches the same in a joined name.
+		if end, ok := strings.CutPrefix(action, "*_*"); r.Server == "*" && (!ok || strings.ContainsAny(end, "_*")) {
 			t.wider = strings.TrimSpace(t.wider + " OpenCode joins the names of a server and its tool with a _, so a rule for the tool foo also matches x_foo.")
 		}
 		if own != nil {
