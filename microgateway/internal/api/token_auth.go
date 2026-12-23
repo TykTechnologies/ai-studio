@@ -18,6 +18,7 @@ import (
 type tokenAuthenticator interface {
 	Endpoint(objectType string, id uint) (services.EndpointTokenAuthSetting, bool, error)
 	AuthenticateCertificate(ctx context.Context, chain []*x509.Certificate, setting services.EndpointTokenAuthSetting) (*services.TokenAuthentication, error)
+	AuthenticateCertificateAndToken(ctx context.Context, chain []*x509.Certificate, credential string, setting services.EndpointTokenAuthSetting) (*services.TokenAuthentication, error)
 	AuthenticateRequest(ctx context.Context, credential string, setting services.EndpointTokenAuthSetting, project string) (*services.TokenAuthentication, error)
 }
 
@@ -33,8 +34,9 @@ type tokenAuthenticator interface {
 //   - an app key decides alone where the endpoint accepts app keys;
 //     elsewhere it counts for nothing, as without a certificate (SDKs send
 //     one always);
-//   - a token decides, but only with a certificate that authenticates. A
-//     failing one refuses the request: it may be a suspended agent's, and the
+//   - with a token, the certificate's agent acts for the token's user, or the
+//     token is that agent's own (AuthenticateCertificateAndToken). A failing
+//     certificate refuses the request: it may be a suspended agent's, and the
 //     token alone could give more than the agent may use;
 //   - an endpoint that names its issuers accepts no SVID, so there a
 //     certificate beside a token is not looked at.
@@ -55,12 +57,15 @@ func newTokenAuthHook(a tokenAuthenticator) func(*http.Request, proxy.AuthTarget
 			return proxy.TokenAuthResult{Outcome: proxy.TokenAuthAppKeys}
 		}
 		var auth *services.TokenAuthentication
-		if !none && (!token || len(setting.IssuerIDs) == 0) {
-			if err = unreadable; err == nil {
-				auth, err = a.AuthenticateCertificate(r.Context(), chain, setting)
-			}
-		}
-		if err == nil && (token || none) {
+		certificate := !none && (!token || len(setting.IssuerIDs) == 0)
+		switch {
+		case certificate && unreadable != nil:
+			err = unreadable
+		case certificate && token:
+			auth, err = a.AuthenticateCertificateAndToken(r.Context(), chain, authorization, setting)
+		case certificate:
+			auth, err = a.AuthenticateCertificate(r.Context(), chain, setting)
+		default:
 			auth, err = a.AuthenticateRequest(r.Context(), authorization, setting, strings.TrimSpace(r.Header.Get(projects.HeaderProject)))
 		}
 		if errors.Is(err, services.ErrTokenAuthUnavailable) {
