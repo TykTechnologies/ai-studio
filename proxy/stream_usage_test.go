@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
@@ -12,9 +13,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/responses"
+	"github.com/TykTechnologies/midsommar/v2/services"
 )
 
 // The whole events of a cut stream are read as a complete stream; the
@@ -39,13 +42,13 @@ func TestWithEstimatedUsage(t *testing.T) {
 	req := []byte(`{"model":"gpt-4o","messages":[{"role":"user","content":"Tell me a story about a dragon"}]}`)
 
 	// No usage at all: both estimated.
-	got, est := withEstimatedUsage(nil, req, "Once upon a time")
+	got, est := withEstimatedUsage(nil, req, "Once upon a time", true, true)
 	require.True(t, est)
 	assert.Positive(t, got.GetPromptTokens())
 	assert.Positive(t, got.GetResponseTokens())
 
 	// The vendor's prompt count (Anthropic's message_start) is kept.
-	got, est = withEstimatedUsage(&responses.GenericResponse{Model: "m", PromptTokens: 42, Choices: 1}, req, "Once")
+	got, est = withEstimatedUsage(&responses.GenericResponse{Model: "m", PromptTokens: 42, Choices: 1}, req, "Once", true, true)
 	require.True(t, est)
 	assert.Equal(t, 42, got.GetPromptTokens())
 	assert.Positive(t, got.GetResponseTokens())
@@ -54,20 +57,20 @@ func TestWithEstimatedUsage(t *testing.T) {
 	// Reasoning tokens the vendor reported are kept with its completion
 	// count, and dropped with an estimated one.
 	seven := 7
-	got, est = withEstimatedUsage(&responses.GenericResponse{CompletionTokens: 9, ReasoningTokens: &seven}, req, "")
+	got, est = withEstimatedUsage(&responses.GenericResponse{CompletionTokens: 9, ReasoningTokens: &seven}, req, "", true, true)
 	require.True(t, est)
 	assert.Equal(t, &seven, models.ReasoningTokens(got))
-	got, _ = withEstimatedUsage(&responses.GenericResponse{ReasoningTokens: &seven}, req, "Once")
+	got, _ = withEstimatedUsage(&responses.GenericResponse{ReasoningTokens: &seven}, req, "Once", true, true)
 	assert.Nil(t, models.ReasoningTokens(got))
 
 	// Full usage: unchanged.
 	full := &responses.GenericResponse{PromptTokens: 5, CompletionTokens: 7}
-	got, est = withEstimatedUsage(full, req, "text")
+	got, est = withEstimatedUsage(full, req, "text", true, true)
 	assert.False(t, est)
 	assert.Same(t, full, got)
 
 	// Nothing generated yet: only the prompt.
-	got, est = withEstimatedUsage(nil, req, "")
+	got, est = withEstimatedUsage(nil, req, "", true, true)
 	require.True(t, est)
 	assert.Zero(t, got.GetResponseTokens())
 }
@@ -620,7 +623,112 @@ func TestEndedStream_BrokenUsageEventIsEstimated(t *testing.T) {
 	assert.Positive(t, recs[0].Cost)
 }
 
-// An error answer to a streamed call is recorded at zero, whatever its format.
+// A count that could not be read is estimated on its own, next to the one the
+// vendor reported; a zero the vendor reported stays.
+func TestEndedStream_EachCountIsEstimatedOnItsOwn(t *testing.T) {
+	const (
+		chatPath = "/v1/chat/completions"
+		msgPath  = "/v1/messages"
+		text     = "Once upon a time there was a dragon"
+		chatText = "data: {\"model\":\"gpt-4o\",\"service_tier\":\"default\",\"choices\":[{\"delta\":{\"content\":\"" + text + "\"}}]}\n\n"
+		msgStart = "data: {\"type\":\"message_start\",\"message\":{\"model\":\"gpt-4o\",\"usage\":{\"input_tokens\":11,\"output_tokens\":1}}}\n\n"
+		msgText  = "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"" + text + "\"}}\n\n"
+		msgDelta = "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":3}}\n\n"
+		msgStop  = "data: {\"type\":\"message_stop\"}\n\n"
+		estimate = -1
+	)
+	chatUsage := func(prompt, completion string) string {
+		return chatText + "data: {\"model\":\"gpt-4o\",\"choices\":[],\"usage\":{\"prompt_tokens\":" + prompt + ",\"completion_tokens\":" + completion + "}}\n\ndata: [DONE]\n\n"
+	}
+	wantPrompt := estimateTokens(requestText([]byte(`{"model":"gpt-4o","stream":true,"max_tokens":500,"messages":[{"role":"user","content":"Tell me a story"}]}`)))
+	wantText := estimateTokens(text)
+	require.NotEqual(t, 11, wantPrompt)
+	require.NotEqual(t, 3, wantText)
+	for _, tc := range []struct {
+		name               string
+		vendor             models.Vendor
+		path, body         string
+		prompt, completion int
+	}{
+		{"anthropic broken message_start", models.ANTHROPIC, msgPath, "data: {\"type\":\"message_start\",oops\n\n" + msgText + msgDelta + msgStop, estimate, 3},
+		{"anthropic broken message_delta", models.ANTHROPIC, msgPath, msgStart + msgText + "data: {\"type\":\"message_delta\",oops\n\n" + msgStop, 11, estimate},
+		{"anthropic mistyped output_tokens", models.ANTHROPIC, msgPath, msgStart + msgText + strings.Replace(msgDelta, ":3}", `:"3"}`, 1) + msgStop, 11, estimate},
+		{"anthropic zero input_tokens", models.ANTHROPIC, msgPath, strings.Replace(msgStart, ":11", ":0", 1) + msgText + msgDelta + msgStop, 0, 3},
+		{"anthropic zero output_tokens", models.ANTHROPIC, msgPath, msgStart + msgText + strings.Replace(msgDelta, ":3}", ":0}", 1) + msgStop, 11, 0},
+		{"google broken last chunk", models.GOOGLEAI, "/v1beta/models/gpt-4o:streamGenerateContent?alt=sse", "data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"" + text + "\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":11}}\n\ndata: {\"usageMetadata\":oops\n\n", 11, estimate},
+		{"openai mistyped prompt_tokens", models.OPENAI, chatPath, chatUsage(`"11"`, "3"), estimate, 3},
+		{"openai null completion_tokens", models.OPENAI, chatPath, chatUsage("11", "null"), 11, estimate},
+		{"openai zero prompt_tokens", models.OPENAI, chatPath, chatUsage("0", "3"), 0, 3},
+		{"openai zero completion_tokens", models.OPENAI, chatPath, chatUsage("11", "0"), 11, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newFailoverHarness(t, answerWith(http.StatusOK, "text/event-stream", tc.body), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+				primary.Vendor = tc.vendor
+				primary.Failover = models.LLMFailover{}
+			})
+			resp, body := h.post("/llm/stream/primary"+tc.path, `{"model":"gpt-4o","stream":true,"max_tokens":500,"messages":[{"role":"user","content":"Tell me a story"}]}`)
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+			waitForAnalytics(t, h.db, 1)
+			h.proxy.waitForAnalyzers()
+			recs := h.chatRecords()
+			require.Len(t, recs, 1)
+			if tc.prompt == estimate {
+				tc.prompt = wantPrompt
+			}
+			if tc.completion == estimate {
+				tc.completion = wantText
+			}
+			assert.Equal(t, tc.prompt, recs[0].PromptTokens, "prompt")
+			assert.Equal(t, tc.completion, recs[0].ResponseTokens, "completion")
+		})
+	}
+}
+
+// A stream that can't be decompressed is logged as it arrived. An answer is
+// charged from an estimate, an error is not charged.
+func TestEndedStream_NotDecompressed(t *testing.T) {
+	const sent = "\x28\xb5\x2f\xfd\x00 not text"
+	for _, tc := range []struct {
+		name     string
+		vendor   models.Vendor
+		path     string
+		status   int
+		logged   int // a compressed stream that can't be read has no visible end
+		dontLog  bool
+		wantBody string
+	}{
+		{"answer", models.GOOGLEAI, "/v1beta/models/gpt-4o:streamGenerateContent", http.StatusOK, http.StatusBadGateway, false, "not decompressed, base64: KLUv/QAgbm90IHRleHQ="},
+		{"error answer", models.OPENAI, "/v1/chat/completions", http.StatusTooManyRequests, http.StatusTooManyRequests, false, "not decompressed, base64: KLUv/QAgbm90IHRleHQ="},
+		{"bodies not logged", models.OPENAI, "/v1/chat/completions", http.StatusTooManyRequests, http.StatusTooManyRequests, true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newFailoverHarness(t, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Encoding", "zstd")
+				answerWith(tc.status, "application/json", sent)(w, r)
+			}, serveOpenAIText("never"), func(primary, _ *models.LLM) {
+				primary.Vendor = tc.vendor
+				primary.Failover = models.LLMFailover{}
+				primary.DontLogBodies = tc.dontLog
+			})
+			resp, _ := h.post("/llm/stream/primary"+tc.path, `{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"Tell me a story"}],"contents":[{"role":"user","parts":[{"text":"Tell me a story"}]}]}`)
+			require.Equal(t, tc.status, resp.StatusCode)
+			l := waitForLogs(t, h, 1)[0]
+			h.proxy.waitForAnalyzers()
+			assert.Equal(t, tc.logged, l.ResponseCode)
+			assert.Equal(t, tc.wantBody, l.ResponseBody)
+			charged := 0
+			for _, rec := range h.chatRecords() {
+				charged += rec.TotalTokens
+			}
+			assert.Equal(t, tc.status == http.StatusOK, charged > 0)
+		})
+	}
+}
+
+// An error answer to a streamed call is logged whatever its format, and never
+// charged.
 func TestEndedStream_ErrorAnswerIsLogged(t *testing.T) {
 	const html, indented = "<html>\nbad gateway</html>", "{\n  \"error\": {\n    \"message\": \"slow down\"\n  }\n}\n"
 	for _, tc := range []struct {
@@ -632,6 +740,7 @@ func TestEndedStream_ErrorAnswerIsLogged(t *testing.T) {
 		{"openai html", models.OPENAI, "/v1/chat/completions", "text/html", html, http.StatusBadGateway},
 		{"openai indented", models.OPENAI, "/v1/chat/completions", "application/json", indented, http.StatusTooManyRequests},
 		{"anthropic html", models.ANTHROPIC, "/v1/messages", "text/html", html, http.StatusBadGateway},
+		{"responses html", models.OPENAI, "/v1/responses", "text/html", html, http.StatusBadGateway},
 		{"google html", models.GOOGLEAI, "/v1beta/models/gpt-4o:streamGenerateContent", "text/html", html, http.StatusBadGateway},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -644,13 +753,14 @@ func TestEndedStream_ErrorAnswerIsLogged(t *testing.T) {
 
 			resp, _ := h.post("/llm/stream/primary"+tc.path, `{"model":"gpt-4o","stream":true,"max_tokens":5,"messages":[{"role":"user","content":"Hi"}],"contents":[{"role":"user","parts":[{"text":"Hi"}]}]}`)
 			require.Equal(t, tc.status, resp.StatusCode)
-			waitForAnalytics(t, h.db, 1)
+			l := waitForLogs(t, h, 1)[0]
 			h.proxy.waitForAnalyzers()
-			recs := h.chatRecords()
-			require.Len(t, recs, 1)
-			assert.Zero(t, recs[0].TotalTokens)
-			assert.Zero(t, recs[0].Cost)
-			assert.Equal(t, tc.status, waitForLogs(t, h, 1)[0].ResponseCode)
+			assert.Equal(t, tc.status, l.ResponseCode)
+			assert.Equal(t, tc.body, l.ResponseBody)
+			for _, rec := range h.chatRecords() {
+				assert.Zero(t, rec.TotalTokens)
+				assert.Zero(t, rec.Cost)
+			}
 		})
 	}
 }
@@ -675,4 +785,18 @@ func answerWith(status int, contentType, body string) http.HandlerFunc {
 		w.WriteHeader(status)
 		_, _ = w.Write([]byte(body))
 	}
+}
+
+// AnalyzeStreamingResponse estimates as the streaming handler does.
+func TestAnalyzeStreamingResponse_NotDecompressedIsEstimated(t *testing.T) {
+	t.Parallel()
+	db, recorder := setupParallelTest(t)
+	r := httptest.NewRequest(http.MethodPost, "/llm/stream/primary/v1/chat/completions", nil)
+	r = r.WithContext(analytics.WithHandler(r.Context(), recorder))
+	AnalyzeStreamingResponse(services.NewService(db), &models.LLM{ID: 7, Name: "x", Vendor: models.OPENAI}, &models.App{ID: 3}, http.StatusOK, []byte("\x28\xb5\x2f\xfd\x00"),
+		[]byte(`{"model":"gpt-4o","messages":[{"role":"user","content":"Tell me a story"}]}`), r, nil, time.Now(), "zstd")
+	waitForAnalytics(t, db, 1)
+	var rec models.LLMChatRecord
+	require.NoError(t, db.First(&rec).Error)
+	assert.Positive(t, rec.PromptTokens)
 }

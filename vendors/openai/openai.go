@@ -1,6 +1,7 @@
 package openaiVendor
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -136,34 +137,38 @@ func (v *OpenAI) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, stat
 	}
 	aggregate := &responses.GenericResponse{}
 	serviceTier := ""
-	strBody := string(resps)
-	parts := strings.Split(strBody, "\n")
-
-	for _, p := range parts {
-		pBody := strings.TrimPrefix(p, "data:")
-		if pBody != "" && strings.Trim(pBody, " ") != "[DONE]" {
+	for _, line := range bytes.Split(resps, []byte("\n")) {
+		data := bytes.TrimPrefix(line, []byte("data:"))
+		if len(data) > 0 && string(bytes.Trim(data, " ")) != "[DONE]" {
 			// A line that is not JSON (an SSE comment or event name, a broken
 			// event) carries no usage; the other events still do. One with a
 			// field of another type is read as far as it goes.
-			if !json.Valid([]byte(pBody)) {
-				continue
+			// Unmarshal sets nothing for the former, so its error needs no look.
+			var tempResp struct {
+				responses.OpenAIStreamingResponse
+				serviceTierProbe
 			}
-			tempResp := &responses.OpenAIStreamingResponse{}
-			_ = json.Unmarshal([]byte(pBody), tempResp)
+			_ = json.Unmarshal(data, &tempResp)
 
-			if strings.Contains(pBody, `"service_tier"`) {
-				var tier serviceTierProbe
-				if json.Unmarshal([]byte(pBody), &tier) == nil && tier.ServiceTier != "" {
-					serviceTier = tier.ServiceTier
-				}
+			if tempResp.ServiceTier != "" {
+				serviceTier = tempResp.ServiceTier
 			}
 
 			aggregate.Choices += tempResp.GetChoiceCount()
 			aggregate.ToolCalls += tempResp.GetToolCount()
 
 			if tempResp.Usage != nil {
+				var read struct {
+					Usage struct {
+						Prompt     responses.ReadableCount `json:"prompt_tokens"`
+						Completion responses.ReadableCount `json:"completion_tokens"`
+					} `json:"usage"`
+				}
+				_ = json.Unmarshal(data, &read)
 				aggregate.PromptTokens = tempResp.Usage.PromptTokens
+				aggregate.PromptMissing = !bool(read.Usage.Prompt)
 				aggregate.CompletionTokens = tempResp.Usage.CompletionTokens
+				aggregate.CompletionMissing = !bool(read.Usage.Completion)
 				aggregate.ReasoningTokens = tempResp.Usage.CompletionTokensDetails.ReasoningTokens
 				// Carry the prompt-cache breakdown too: prompt_tokens already
 				// includes these, and dropping them here would leave the streamed

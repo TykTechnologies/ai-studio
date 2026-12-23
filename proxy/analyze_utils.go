@@ -78,21 +78,18 @@ func AnalyzeResponse(service services.ServiceInterface, llm *models.LLM, app *mo
 }
 
 func AnalyzeStreamingResponse(service services.ServiceInterface, llm *models.LLM, app *models.App, statusCode int, responses []byte, reqBody []byte, r *http.Request, chunks [][]byte, timestamp time.Time, contentEncoding string) {
-	decompressedResponses, err := decompressResponseBody(responses, contentEncoding)
-	if err != nil {
-		logger.Log.Error().Ctx(reqLogCtx(r)).Msgf("Failed to decompress streaming response: %v", err)
-	}
-
-	response, err := readStreamUsage(llm, app, statusCode, decompressedResponses, r, chunks)
-	if err != nil {
-		logger.Log.Error().Ctx(reqLogCtx(r)).Msgf("Failed to analyze streaming response, it is recorded without the vendor's usage: %v", err)
-	}
-	recordStreamExchange(service, llm, app, response, statusCode, decompressedResponses, reqBody, r, timestamp)
+	contentType, _ := r.Context().Value(upstreamContentTypeKey{}).(string)
+	analyzeEndedStream(service, llm, app, cutStream{
+		upstreamStatus:  statusCode,
+		contentType:     contentType,
+		contentEncoding: contentEncoding,
+		dialect:         streamDialect(requestFilterFormatFor(r, llm)),
+	}, responses, reqBody, r, chunks, timestamp)
 }
 
 // recordStreamExchange records a streamed exchange: its proxy log, with
 // statusCode and body, and its chat record and budget usage from response
-// (nil: the proxy log only).
+// (nil: the proxy log only, as for an error answer no parser can read).
 func recordStreamExchange(service services.ServiceInterface, llm *models.LLM, app *models.App, response models.ITokenResponse, statusCode int, body, reqBody []byte, r *http.Request, timestamp time.Time) {
 	applyDecisionRequest(response, reqBody, r)
 

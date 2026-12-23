@@ -3,12 +3,14 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
@@ -71,21 +73,21 @@ func analyzeCutStream(service services.ServiceInterface, llm *models.LLM, app *m
 		// charged from the estimate alone.
 		logger.Log.Debug().Ctx(reqLogCtx(r)).Msgf("cut stream not decompressed: %v", err)
 		stream = nil
+		if logBody == nil {
+			logBody = undecoded(raw)
+		}
 	}
 	whole, text := wholeEvents(stream, cut.contentType, cut.dialect)
 
-	var response models.ITokenResponse
-	parsedLLM, parsedApp, parsed, perr := switches.AnalyzeStreamingResponse(llm, app, cut.upstreamStatus, whole, r, chunks)
-	if perr == nil {
-		llm, app, response = parsedLLM, parsedApp, parsed
-	} else {
+	llm, app, response, perr := parseStream(llm, app, cut.upstreamStatus, whole, r, chunks)
+	if perr != nil {
 		logger.Log.Debug().Ctx(reqLogCtx(r)).Msgf("cut stream not parsed, its usage is estimated: %v", perr)
 	}
 	// A background Responses call is accounted by the native reconciler
 	// whatever its stream showed; estimating it here would charge it twice.
 	if !backgroundResponses(cut.dialect, reqBody) {
 		var estimated bool
-		response, estimated = withEstimatedUsage(response, reqBody, text)
+		response, estimated = withEstimatedUsage(response, reqBody, text, true, true)
 		if estimated {
 			metrics.RecordEstimatedUsage(context.WithoutCancel(r.Context()), string(llm.Vendor), string(cut.reason))
 		}
@@ -97,43 +99,56 @@ func analyzeCutStream(service services.ServiceInterface, llm *models.LLM, app *m
 }
 
 // analyzeEndedStream records a stream the upstream closed cleanly, which
-// streamEnded found whole. When its vendor reported no usage, the tokens are
-// estimated as for a stream cut short (reason no_usage).
+// streamEnded found whole. When its vendor reported no usage, or a count that
+// can't be read, the missing tokens are estimated as for a stream cut short
+// (reason no_usage).
 func analyzeEndedStream(service services.ServiceInterface, llm *models.LLM, app *models.App, cut cutStream, raw, reqBody []byte, r *http.Request, chunks [][]byte, timestamp time.Time) {
 	stream, err := decompressResponseBody(raw, cut.contentEncoding)
+	logBody := stream
 	if err != nil {
-		logger.Log.Error().Ctx(reqLogCtx(r)).Msgf("streaming response not decompressed, its usage is estimated: %v", err)
-		stream = nil
+		logger.Log.Error().Ctx(reqLogCtx(r)).Msgf("streaming response not decompressed: %v", err)
+		stream, logBody = nil, undecoded(raw)
 	}
-	response, err := readStreamUsage(llm, app, cut.upstreamStatus, stream, r, chunks)
+	framed := sync.OnceValues(func() ([]byte, string) {
+		return wholeEvents(stream, cut.contentType, cut.dialect)
+	})
+	llm, app, response, err := parseStream(llm, app, cut.upstreamStatus, stream, r, chunks)
+	// The counts to estimate where the response has none: both when the vendor
+	// reported no usage, else those that could not be read. A zero the vendor
+	// did report next to another count stays.
+	missPrompt, missCompletion := models.MissingUsage(response)
 	if err != nil {
 		// What can be read of it is still charged.
-		whole, _ := wholeEvents(stream, cut.contentType, cut.dialect)
-		response, err = readStreamUsage(llm, app, cut.upstreamStatus, whole, r, chunks)
+		if whole, _ := framed(); !bytes.Equal(whole, stream) {
+			missPrompt, missCompletion = true, true // what was left out may have held them
+			llm, app, response, err = parseStream(llm, app, cut.upstreamStatus, whole, r, chunks)
+		}
 	}
 	if err != nil {
-		logger.Log.Error().Ctx(reqLogCtx(r)).Msgf("Failed to analyze streaming response, it is recorded without the vendor's usage: %v", err)
+		logger.Log.Error().Ctx(reqLogCtx(r)).Msgf("Failed to analyze streaming response, it is logged without the vendor's usage: %v", err)
 	}
-	if cut.upstreamStatus >= 200 && cut.upstreamStatus < 300 && !reportsUsage(response) && !backgroundResponses(cut.dialect, reqBody) {
-		_, text := wholeEvents(stream, cut.contentType, cut.dialect)
+	if !reportsUsage(response) {
+		missPrompt, missCompletion = true, true
+	}
+	if cut.upstreamStatus >= 200 && cut.upstreamStatus < 300 && (missPrompt || missCompletion) && !backgroundResponses(cut.dialect, reqBody) {
+		_, text := framed()
 		var estimated bool
-		response, estimated = withEstimatedUsage(response, reqBody, text)
+		response, estimated = withEstimatedUsage(response, reqBody, text, missPrompt, missCompletion)
 		if estimated {
 			metrics.RecordEstimatedUsage(context.WithoutCancel(r.Context()), string(llm.Vendor), string(noUsage))
 		}
 	}
-	recordStreamExchange(service, llm, app, response, cut.upstreamStatus, stream, reqBody, r, timestamp)
+	recordStreamExchange(service, llm, app, response, cut.upstreamStatus, logBody, reqBody, r, timestamp)
 }
 
-// readStreamUsage is the usage the vendor's parser reads from a stream. The
-// exchange is recorded whatever the stream held, so a stream the parser
-// refuses yields an empty response with the error.
-func readStreamUsage(llm *models.LLM, app *models.App, statusCode int, stream []byte, r *http.Request, chunks [][]byte) (models.ITokenResponse, error) {
-	_, _, response, err := switches.AnalyzeStreamingResponse(llm, app, statusCode, stream, r, chunks)
+// parseStream reads a stream with the vendor's parser. One the parser refuses
+// has no response, and keeps the llm and app it came with.
+func parseStream(llm *models.LLM, app *models.App, statusCode int, stream []byte, r *http.Request, chunks [][]byte) (*models.LLM, *models.App, models.ITokenResponse, error) {
+	parsedLLM, parsedApp, response, err := switches.AnalyzeStreamingResponse(llm, app, statusCode, stream, r, chunks)
 	if err != nil {
-		return &responses.GenericResponse{Choices: 1}, err
+		return llm, app, nil, err
 	}
-	return response, nil
+	return parsedLLM, parsedApp, response, nil
 }
 
 // reportsUsage reports a response that carries any token count.
@@ -226,12 +241,23 @@ func wholeEvents(stream []byte, contentType string, dialect streamDialect) ([]by
 	return whole.Bytes(), text.String()
 }
 
+// undecoded is what the proxy log shows of a body that did not decompress: the
+// body itself when it is text after all, else its start in base64, because a
+// text column takes no other bytes.
+func undecoded(raw []byte) []byte {
+	if utf8.Valid(raw) && bytes.IndexByte(raw, 0) < 0 {
+		return raw
+	}
+	raw = raw[:min(len(raw), maxBodySize/4*3-64)]
+	return append([]byte("not decompressed, base64: "), base64.StdEncoding.EncodeToString(raw)...)
+}
+
 // withEstimatedUsage fills in the tokens response lacks: the prompt's from
 // the request when it reports none, the completion's from text when it
-// reports none and text is not empty. It reports whether it estimated any.
-// An estimated response is charged at list price (any service tier the
-// vendor reported is dropped).
-func withEstimatedUsage(response models.ITokenResponse, reqBody []byte, text string) (models.ITokenResponse, bool) {
+// reports none and text is not empty, each only when asked for. It reports
+// whether it estimated any. An estimated response is charged at list price
+// (any service tier the vendor reported is dropped).
+func withEstimatedUsage(response models.ITokenResponse, reqBody []byte, text string, prompt, completion bool) (models.ITokenResponse, bool) {
 	g := &responses.GenericResponse{Choices: 1}
 	if response != nil {
 		g.Model = response.GetModel()
@@ -245,12 +271,12 @@ func withEstimatedUsage(response models.ITokenResponse, reqBody []byte, text str
 		g.ReasoningTokens = models.ReasoningTokens(response)
 	}
 	estimated := false
-	if g.PromptTokens == 0 && g.CacheWritePromptTokens == 0 && g.CacheReadPromptTokens == 0 {
+	if prompt && g.PromptTokens == 0 && g.CacheWritePromptTokens == 0 && g.CacheReadPromptTokens == 0 {
 		if n := estimateTokens(requestText(reqBody)); n > 0 {
 			g.PromptTokens, estimated = n, true
 		}
 	}
-	if g.CompletionTokens == 0 && text != "" {
+	if completion && g.CompletionTokens == 0 && text != "" {
 		if n := estimateTokens(text); n > 0 {
 			// The estimate counts the text only, so it says nothing of reasoning.
 			g.CompletionTokens, g.ReasoningTokens, estimated = n, nil, true

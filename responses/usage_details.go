@@ -26,3 +26,13 @@ func lenient[T any](b []byte) T {
 	}
 	return v
 }
+
+// ReadableCount is true when the JSON value it was read from is a token
+// count: neither absent, null nor of another type.
+type ReadableCount bool
+
+func (c *ReadableCount) UnmarshalJSON(b []byte) error {
+	var n *int
+	*c = json.Unmarshal(b, &n) == nil && n != nil
+	return nil
+}
