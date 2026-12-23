@@ -47,7 +47,8 @@ type spiffeEdge struct {
 	client *edgegrpc.SimpleEdgeClient
 	auth   *services.TokenAuthenticator
 	store  *services.TokenBindingStore
-	last   *pb.ConfigurationSnapshot
+	// last is the last snapshot sent, written on the client's goroutines.
+	last atomic.Pointer[pb.ConfigurationSnapshot]
 }
 
 func startSPIFFEEdge(t *testing.T, addr string) *spiffeEdge {
@@ -71,7 +72,7 @@ func startSPIFFEEdge(t *testing.T, addr string) *spiffeEdge {
 		if stopped.Load() {
 			return
 		}
-		e.last = snap
+		e.last.Store(snap)
 		if err := syncService.SyncConfiguration(snap); err != nil && !stopped.Load() {
 			t.Errorf("sync: %v", err)
 		}
@@ -103,6 +104,10 @@ func TestE2E_SPIFFEAccessEndsWithoutAPush(t *testing.T) {
 	t.Cleanup(func() { tokenauth.Register(nil) })
 	forEachStudioDB(t, func(t *testing.T, sdb studioDB) {
 		t.Cleanup(services.ForgetAgents)
+		// As pkg/studio does at start: without it a switched-off credential
+		// raises no event.
+		coresvc.SetEdgeCredentialHasher(encryptionKey)
+		t.Cleanup(func() { coresvc.SetEdgeCredentialHasher("") })
 		a := startReplica(t, sdb, "node-a")
 		bus := a.server.GetEventBus()
 		events := coresvc.NewSystemEventEmitter(bus, "control")
@@ -182,7 +187,7 @@ func TestE2E_SPIFFEAccessEndsWithoutAPush(t *testing.T) {
 		for name, ag := range agents {
 			require.True(t, assertEventually401(func() bool { return edge.served(ag.binding.ClientID) }), "%s: before", name)
 		}
-		pushed := edge.last.Version
+		pushed := edge.last.Load().Version
 
 		start := time.Now()
 		for name, change := range cases {
@@ -202,7 +207,7 @@ func TestE2E_SPIFFEAccessEndsWithoutAPush(t *testing.T) {
 		}
 		check("changed")
 		t.Logf("%s: refused %s after the changes", sdb.name, time.Since(start).Round(time.Millisecond))
-		assert.Equal(t, pushed, edge.last.Version, "the configuration was not pushed")
+		assert.Equal(t, pushed, edge.last.Load().Version, "the configuration was not pushed")
 
 		// Restarted without the control plane: the stored snapshot, from
 		// before the changes, has every agent and binding.
@@ -213,7 +218,7 @@ func TestE2E_SPIFFEAccessEndsWithoutAPush(t *testing.T) {
 		edge.store, err = services.NewTokenBindingStore(edge.db)
 		require.NoError(t, err)
 		edge.auth = services.NewTokenAuthenticator(edge.db, services.NewCryptoService(encryptionKey).Decrypt, edge.store)
-		require.NoError(t, services.NewEdgeSyncService(edge.db, "").SyncConfiguration(edge.last))
+		require.NoError(t, services.NewEdgeSyncService(edge.db, "").SyncConfiguration(edge.last.Load()))
 		check("restarted")
 	})
 }

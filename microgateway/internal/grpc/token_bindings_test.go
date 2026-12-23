@@ -303,20 +303,38 @@ func TestEdgeClient_SPIFFEBindings(t *testing.T) {
 	require.NoError(t, c.processControlMessage(bindingsMessage(tokenbinding.Delta(table, table.Hash(), table))))
 	assert.Equal(t, hash(2), store.SPIFFEBindingsHash())
 
+	// A message whose table is rejected changes no binding either: a delta
+	// for another table, for which the edge asks for the full one, and a full
+	// table that does not match its hash, with a list or without.
+	other := tokenbinding.Table{{IssuerID: 2, ClientID: "x"}: 5}
+	rejected := tokenbinding.Delta(other, other.Hash(), table)
+	rejected.SpiffeBindings = bindings(1, 2, 3)
+	require.NoError(t, c.processControlMessage(bindingsMessage(rejected)))
+	assert.Equal(t, hash(2), store.SPIFFEBindingsHash(), "a rejected delta")
+	assert.Equal(t, []string{table.Hash()}, stream.tableRequests())
+	for _, list := range []*pb.SPIFFEBindings{bindings(1, 2, 3), bindings(), nil} {
+		rejected = tokenbinding.Full(other)
+		rejected.Hash, rejected.SpiffeBindings = table.Hash(), list
+		require.NoError(t, c.processControlMessage(bindingsMessage(rejected)))
+		assert.Equal(t, hash(2), store.SPIFFEBindingsHash(), "a rejected full table")
+	}
+	assert.Equal(t, table.Hash(), store.Hash())
+	asked := len(stream.tableRequests())
+
 	beat := func(hash string) {
 		t.Helper()
 		require.NoError(t, c.handleHeartbeatResponse(&pb.HeartbeatResponse{Acknowledged: true, TokenBindingHash: store.Hash(), SpiffeBindingsHash: hash}))
 	}
 	beat(hash(2))
-	assert.Empty(t, stream.tableRequests(), "the same bindings: no request")
+	assert.Len(t, stream.tableRequests(), asked, "the same bindings: no request")
 	beat(hash())
-	assert.Len(t, stream.tableRequests(), 1, "none are live any more: the full table is asked for")
+	assert.Len(t, stream.tableRequests(), asked+1, "none are live any more: the full table is asked for")
 	require.NoError(t, c.processControlMessage(bindingsMessage(tokenbinding.Full(table))))
 	assert.Equal(t, hash(), store.SPIFFEBindingsHash(), "a full table without them: none")
 	beat(hash())
-	assert.Len(t, stream.tableRequests(), 1, "recovered")
+	assert.Len(t, stream.tableRequests(), asked+1, "recovered")
 	beat("")
-	assert.Len(t, stream.tableRequests(), 1, "no hash: nothing asked")
+	assert.Len(t, stream.tableRequests(), asked+1, "no hash: nothing asked")
 }
 
 // The token user links sent with the table (TAS-84 znqr.27): whole in a

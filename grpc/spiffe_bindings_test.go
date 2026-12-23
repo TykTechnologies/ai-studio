@@ -43,6 +43,8 @@ func TestSPIFFEBindingsOnTheTokenBindingStream(t *testing.T) {
 	require.NoError(t, db.Model(app).UpdateColumns(map[string]any{"user_id": owner.ID, "credential_id": cred.ID}).Error)
 	other, _ := spiffeAgent(t, db, "other", "", "spiffe://elsewhere.example/bot")
 	spiffeAgent(t, db, "eu", "eu", "spiffe://example.org/eu")
+	plain, _ := spiffeAgent(t, db, "not an agent", "", "spiffe://example.org/plain")
+	require.NoError(t, db.Model(plain).UpdateColumn("kind", models.AppKindApp).Error)
 
 	stream, stop := connect(t, server, "edge-1", "default")
 	defer stop()
@@ -63,7 +65,7 @@ func TestSPIFFEBindingsOnTheTokenBindingStream(t *testing.T) {
 	live := map[string]uint32{id: uint32(app.ID)}
 	first := next()
 	require.True(t, first.Full)
-	assert.Equal(t, live, list(first), "of an enabled trust domain, in this namespace")
+	assert.Equal(t, live, list(first), "of an agent, an enabled trust domain, in this namespace")
 	heartbeat(stream, "edge-1")
 	require.Eventually(t, func() bool {
 		for _, m := range stream.sent() {
@@ -112,14 +114,15 @@ func TestSPIFFEBindingsOnTheTokenBindingStream(t *testing.T) {
 	assert.True(t, renamed.AgentsSet)
 	assert.Nil(t, renamed.SpiffeBindings)
 
-	// None: a full table has no list, and an edge is not made to ask.
+	// None: a full table has an empty list, and an edge is not made to ask.
 	require.NoError(t, db.Delete(domain).Error)
 	server.tokenBindingsChanged()
 	assert.Empty(t, list(next()))
 	stream.in <- &pb.EdgeMessage{Message: &pb.EdgeMessage_TokenBindingRequest{TokenBindingRequest: &pb.TokenBindingTableRequest{}}}
 	full := next()
 	assert.True(t, full.Full)
-	assert.Nil(t, full.SpiffeBindings)
+	assert.NotNil(t, full.SpiffeBindings, "sent, and empty")
+	assert.Empty(t, list(full))
 	assert.Equal(t, tokenbinding.SPIFFEBindingsHash(nil), server.spiffeBindingsHash("default"))
 }
 

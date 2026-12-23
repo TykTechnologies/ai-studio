@@ -71,7 +71,7 @@ func TestAuthenticateWorkload_NeedsALiveBinding(t *testing.T) {
 	refused(auth(store), authidentity.ErrInvalidToken, "moved to another agent")
 	holdSPIFFE(t, store, live)
 	store.ApplySPIFFEBindings(&pb.TokenBindingTable{Full: true})
-	refused(auth(store), authidentity.ErrInvalidToken, "a full table without them")
+	refused(auth(store), authidentity.ErrInvalidToken, "a full table without them, as an older control plane sends it")
 
 	// A suspended or revoked agent that is then deleted: it leaves the
 	// suspended list, and the snapshot is older than either. A revoked one
@@ -126,4 +126,19 @@ func TestAuthenticateWorkload_NeedsALiveBinding(t *testing.T) {
 	}
 	snapshot(models.AgentStatusSuspended)
 	refused(auth(unread), authidentity.ErrAgentSuspended, "known to be suspended")
+}
+
+// A table that is accepted but cannot be stored is in use, and so are the
+// bindings sent with it: a revocation does not wait for the disk.
+func TestTokenBindingStore_SPIFFEBindingsOfATableNotStored(t *testing.T) {
+	db := setupEdgeSyncTestDB(t)
+	require.NoError(t, database.Migrate(db))
+	store, err := NewTokenBindingStore(db)
+	require.NoError(t, err)
+	t.Cleanup(func() { store.Close() })
+	live := []*pb.SPIFFEBinding{{SpiffeId: "spiffe://example.org/bot", AppId: 1}}
+	holdSPIFFE(t, store, live...)
+	require.NoError(t, db.Migrator().DropTable(&database.TokenBinding{}))
+	require.Error(t, store.Apply(&pb.TokenBindingTable{Full: true, SpiffeBindings: &pb.SPIFFEBindings{}}))
+	assert.Equal(t, tokenbinding.SPIFFEBindingsHash(nil), store.SPIFFEBindingsHash())
 }

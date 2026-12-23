@@ -1337,8 +1337,8 @@ type TokenBindingTable struct {
 	ReadAt *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=read_at,json=readAt,proto3" json:"read_at,omitempty"`
 	// The live SPIFFE bindings of the namespace (TAS-84 znqr.401): which
 	// workload (JWT-SVID) authenticates as which agent App. Whole on every full
-	// table, where unset means none, and on a delta when they changed since the
-	// table this replica last sent the edge; unset on a delta otherwise. An
+	// table, also when there are none, and on a delta when they changed since
+	// the table this replica last sent the edge; unset on a delta otherwise. An
 	// edge accepts a JWT-SVID only while its SPIFFE ID is listed with the
 	// agent App it is bound to, whatever the snapshot says. Not part of hash
 	// (spiffe_bindings_hash on the heartbeat covers it).

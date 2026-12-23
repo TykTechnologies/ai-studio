@@ -89,6 +89,26 @@ func TestAgentStatusHash(t *testing.T) {
 	assert.NotEqual(t, AgentStatusHash(nil), AgentStatusHash([]uint32{0}))
 }
 
+// Both sides hash the SPIFFE bindings the same in any order, nil entries do
+// not count and both fields do (TAS-84 znqr.401).
+func TestSPIFFEBindingsHash(t *testing.T) {
+	a, b := &pb.SPIFFEBinding{SpiffeId: "spiffe://example.org/a", AppId: 2}, &pb.SPIFFEBinding{SpiffeId: "spiffe://example.org/b", AppId: 1}
+	h := SPIFFEBindingsHash([]*pb.SPIFFEBinding{a, b})
+	assert.Equal(t, h, SPIFFEBindingsHash([]*pb.SPIFFEBinding{b, nil, a}))
+	assert.Equal(t, []*pb.SPIFFEBinding{a, b}, SPIFFEBindings([]*pb.SPIFFEBinding{b, nil, a}))
+	for name, other := range map[string][]*pb.SPIFFEBinding{
+		"one less":     {a},
+		"ID":           {a, {SpiffeId: "spiffe://example.org/c", AppId: 1}},
+		"App":          {a, {SpiffeId: b.SpiffeId, AppId: 3}},
+		"none":         nil,
+		"Apps swapped": {{SpiffeId: a.SpiffeId, AppId: 1}, {SpiffeId: b.SpiffeId, AppId: 2}},
+	} {
+		assert.NotEqual(t, h, SPIFFEBindingsHash(other), name)
+	}
+	assert.Equal(t, "none", SPIFFEBindingsHash(nil))
+	assert.Equal(t, "none", SPIFFEBindingsHash([]*pb.SPIFFEBinding{nil}))
+}
+
 // Both sides hash the user links the same in any order; nil entries and a
 // repeated subject do not count, and every field does.
 func TestUserLinksHash(t *testing.T) {

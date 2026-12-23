@@ -618,7 +618,7 @@ func liveTokenBindings(db *gorm.DB, namespace string, only ...tokenbinding.Key) 
 }
 
 // liveSPIFFEBindings reads the live SPIFFE bindings (liveBindings) of a
-// canonical namespace whose trust domain is enabled, sorted
+// canonical namespace's agent Apps whose trust domain is enabled, sorted
 // (TokenBindingTable.spiffe_bindings, TAS-84 znqr.401). agents is the
 // namespace's agent Apps with their bindings: without a SPIFFE binding among
 // them nothing is read.
@@ -635,7 +635,10 @@ func liveSPIFFEBindings(db *gorm.DB, namespace string, agents []*pb.AgentAppConf
 	if len(names) == 0 {
 		return nil, nil
 	}
-	rows, err := liveBindings(db, namespace, models.AppBindingSPIFFE, nil)
+	// A workload authenticates only as an agent App.
+	rows, err := liveBindings(db, namespace, models.AppBindingSPIFFE, func(q *gorm.DB) *gorm.DB {
+		return q.Where("apps.kind = ?", models.AppKindAgent)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -750,8 +753,8 @@ func (s *ControlServer) sendTokenBindings(edge *EdgeInstanceConnection, stream p
 	if key.from == "" || tb.agentCfgsHash != state.agentCfgsHash {
 		key.agentCfgs = state.agentCfgsHash
 	}
-	// And the SPIFFE bindings; a full table without them says there are none.
-	if key.from == "" && len(state.spiffe) > 0 || key.from != "" && tb.spiffeHash != state.spiffeHash {
+	// And the SPIFFE bindings, also when there are none.
+	if key.from == "" || tb.spiffeHash != state.spiffeHash {
 		key.spiffe = state.spiffeHash
 	}
 	msg := msgs.get(key, func() *pb.TokenBindingTable {

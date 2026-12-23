@@ -210,6 +210,8 @@ func (s *TokenBindingStore) Apply(msg *pb.TokenBindingTable) error {
 		agents[id] = true
 	}
 	s.mu.Unlock()
+	// Of this message only now that it is accepted, and in use at once too.
+	s.ApplySPIFFEBindings(msg)
 
 	// A full table replaces the stored one; a delta writes only its rows.
 	if msg.Full || s.unstored {

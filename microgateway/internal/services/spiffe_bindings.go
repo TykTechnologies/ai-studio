@@ -54,8 +54,12 @@ func loadSPIFFEBindings(lists *hubLists) spiffeBindings {
 }
 
 // ApplySPIFFEBindings holds the SPIFFE bindings of a token binding message,
-// and has them stored in the background. A full table without them has none,
-// also from a control plane too old to send them, which knows no SPIFFE.
+// and has them stored in the background. Apply calls it once it has accepted
+// the message: a rejected one changes nothing here either. A control plane
+// that serves SPIFFE bindings sends them with every full table, also when
+// there are none. A full table without them comes from one that serves none
+// (no 2.3 release does), so no workload is bound and every JWT-SVID is
+// refused.
 func (s *TokenBindingStore) ApplySPIFFEBindings(msg *pb.TokenBindingTable) {
 	if msg.SpiffeBindings == nil && !msg.Full {
 		return
