@@ -1422,6 +1422,7 @@ func (p *Proxy) handleLLMRequest(w http.ResponseWriter, r *http.Request) {
 			// read the answer.
 			req.Header.Del("Accept-Encoding")
 		}
+		acceptReadable(req.Header) // so the usage can be read
 		if authAtRoundTrip(llm) {
 			return // set at RoundTrip (sigV4Transport), where a failure answers 502 instead of going out unauthenticated
 		}

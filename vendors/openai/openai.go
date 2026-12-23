@@ -127,7 +127,42 @@ func (v *OpenAI) AnalyzeResponse(llm *models.LLM, app *models.App, statusCode in
 		return llm, app, withServiceTier(response, tier.ServiceTier), nil
 	}
 
-	return nil, nil, nil, fmt.Errorf("[analyse response] unknown completions endpoint: %s", llm.Vendor)
+	// Any other endpoint is charged for the usage it reports, and only logged
+	// when it reports none.
+	if statusCode >= 200 && statusCode < 300 {
+		if u := reportedUsage(body); u != nil {
+			return llm, app, u, nil
+		}
+	}
+	return llm, app, nil, nil
+}
+
+// reportedUsage is the token usage in an answer of any endpoint, under either
+// pair of names OpenAI uses; nil when it has none, as for audio.
+func reportedUsage(body []byte) *responses.GenericResponse {
+	type details struct {
+		Cached int `json:"cached_tokens"`
+	}
+	var answer struct {
+		Model string `json:"model"`
+		Usage struct {
+			Prompt            *int    `json:"prompt_tokens"`
+			Input             *int    `json:"input_tokens"`
+			Completion        int     `json:"completion_tokens"`
+			Output            int     `json:"output_tokens"`
+			PromptDetails     details `json:"prompt_tokens_details"`
+			InputTokenDetails details `json:"input_tokens_details"`
+		} `json:"usage"`
+	}
+	_ = json.Unmarshal(body, &answer) // a field of another type leaves the rest
+	u := answer.Usage
+	switch {
+	case u.Prompt != nil:
+		return &responses.GenericResponse{Model: answer.Model, Choices: 1, PromptTokens: *u.Prompt, CompletionTokens: u.Completion, CacheReadPromptTokens: u.PromptDetails.Cached}
+	case u.Input != nil:
+		return &responses.GenericResponse{Model: answer.Model, Choices: 1, PromptTokens: *u.Input, CompletionTokens: u.Output, CacheReadPromptTokens: u.InputTokenDetails.Cached}
+	}
+	return nil
 }
 
 func (v *OpenAI) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, statusCode int, resps []byte, r *http.Request, chunks [][]byte) (*models.LLM, *models.App, models.ITokenResponse, error) {

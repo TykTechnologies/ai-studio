@@ -141,10 +141,10 @@ func TestAnalyzeResponse_UnknownEndpoint(t *testing.T) {
 	// Test the response analysis
 	llm := &models.LLM{Vendor: "openai"}
 	app := &models.App{}
-	_, _, _, err := v.AnalyzeResponse(llm, app, 200, []byte(restResponse), req)
+	_, _, tokenResp, err := v.AnalyzeResponse(llm, app, 200, []byte(restResponse), req)
 
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "unknown completions endpoint")
+	assert.NoError(t, err)
+	assert.Nil(t, tokenResp, "no usage reported: logged only")
 }
 
 func TestAnalyzeResponse_InvalidJSON(t *testing.T) {
