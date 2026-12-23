@@ -683,7 +683,8 @@ func migrateLedger(db *gorm.DB) error {
 // EnsureStarterTaxonomy seeds the starter coding taxonomy, published, and the
 // ids of its categories. It runs on every start under the migration lock. Ids
 // that are missing are added, but a version is never changed once it exists: a
-// later set of starter categories needs a version of its own.
+// later set of starter categories needs a version of its own, and its keys can
+// be taken: by a category an administrator added, which keeps key and id.
 func EnsureStarterTaxonomy(db *gorm.DB) error {
 	now := time.Now().UTC()
 	err := db.Transaction(func(tx *gorm.DB) error {

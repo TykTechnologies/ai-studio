@@ -1214,6 +1214,13 @@ func (a *API) setupRoutes() error {
 	// Context ledger (Enterprise; CE answers 402).
 	v1.GET("/ledger-settings", authz.FullAdmin, a.getLedgerSettings)
 	v1.PUT("/ledger-settings", authz.FullAdmin, a.updateLedgerSettings)
+	v1.GET("/taxonomies", authz.FullAdmin, a.listTaxonomies)
+	v1.POST("/taxonomies", authz.FullAdmin, a.forkTaxonomy)
+	v1.GET("/taxonomies/:id/versions/:version", authz.FullAdmin, a.getTaxonomyVersion)
+	v1.POST("/taxonomies/:id/draft", authz.FullAdmin, a.startTaxonomyDraft)
+	v1.PUT("/taxonomies/:id/draft", authz.FullAdmin, a.saveTaxonomyDraft)
+	v1.DELETE("/taxonomies/:id/draft", authz.FullAdmin, a.discardTaxonomyDraft)
+	v1.POST("/taxonomies/:id/publish", authz.FullAdmin, a.publishTaxonomyDraft)
 
 	// Spend anomaly detection settings and mutes (TAS-64): 404 while
 	// SPEND_ANOMALIES_ENABLED is off.
