@@ -245,36 +245,34 @@ func appProjectRefusal(ctx context.Context, src AppProjectSource, appID uint, co
 
 // refuseEndpointCredential answers a custom endpoint's refused token, App key
 // or personal key that is more than an invalid credential, classified as on
-// the other routes (proxy/token_auth.go, respondCredentialLookupError): a
-// project refusal, a check that could not run, an inactive App, an identity
-// refusal. The client gets the code; the detail is for the log. It reports
+// the other routes (proxy.ClassifyRefusal). The client gets the code; the detail is for the log. It reports
 // false, having written nothing, for an invalid credential. warnings limits
 // the log lines of a refusal every request repeats.
 func refuseEndpointCredential(c *gin.Context, config *RouterConfig, warnings *warnlimit.Limiter, capture proxy.PluginEndpointCapture, pluginID uint, res proxy.TokenAuthResult) bool {
-	if pe, ok := projects.AsError(res.Err); ok {
+	refusal := proxy.ClassifyRefusal(res.Err)
+	switch refusal.Kind {
+	case proxy.RefusalInvalid:
+		return false
+	case proxy.RefusalProject:
+		pe := refusal.Project
 		if warnings.Allow(fmt.Sprintf("%s/%d", pe.Code, pluginID)) {
 			log.Warn().Str("code", string(pe.Code)).Uint("plugin_id", pluginID).Msg("project refusal")
 		}
 		c.JSON(pe.Status, gin.H{"error": string(pe.Code)})
 		return true
-	}
-	if errors.Is(res.Err, coresvc.ErrCredentialCheckUnavailable) {
+	case proxy.RefusalCheckUnavailable:
 		if warnings.Allow(fmt.Sprintf("credential-check/%d", pluginID)) {
 			log.Warn().Err(res.Err).Uint("plugin_id", pluginID).Msg("Credential could not be checked; answering 503 on the plugin endpoint")
 		}
 		proxy.WriteCredentialCheckUnavailable(c.Writer)
 		return true
-	}
-	if errors.Is(res.Err, coresvc.ErrAppInactive) {
+	case proxy.RefusalAppInactive:
 		c.JSON(http.StatusForbidden, gin.H{"error": coresvc.AppInactiveMessage})
 		return true
 	}
-	var ie *authidentity.Error
-	if !errors.As(res.Err, &ie) {
-		return false
-	}
 	// The refusing check names the App when it knows it (a suspended agent's
 	// JWT-SVID has it only there).
+	ie := refusal.Identity
 	if ie.AppID == 0 {
 		ie = ie.ForApp(res.AppID)
 	}

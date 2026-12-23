@@ -414,25 +414,28 @@ func WriteCredentialCheckUnavailable(w http.ResponseWriter) {
 }
 
 // respondCredentialLookupError answers a GetCredentialBySecret error that is
-// not a plain rejection: a check that could not run (503), an inactive App
-// (403) or an identity refusal (*authidentity.Error: the key of a suspended
-// or revoked agent App, TAS-84 znqr.135). It reports false, having written
-// nothing, for a plain rejection, which each branch answers in its own words.
+// not a plain rejection: a project refusal (a personal key this gateway
+// cannot resolve: a Microgateway without full credential sync), a check that
+// could not run (503), an inactive App (403) or an identity refusal (the key
+// of a suspended or revoked agent App, TAS-84 znqr.135). It reports false,
+// having written nothing, for a plain rejection, which each branch answers in
+// its own words.
 func (cv *CredentialValidator) respondCredentialLookupError(w http.ResponseWriter, r *http.Request, err error) bool {
-	var ie *authidentity.Error
-	switch {
-	case errors.As(err, &ie):
+	switch refusal := ClassifyRefusal(err); refusal.Kind {
+	case RefusalProject:
+		cv.refuseProject(w, r, refusal.Project)
+	case RefusalCheckUnavailable:
+		respondCredentialCheckUnavailable(w, err)
+	case RefusalAppInactive:
+		respondWithError(w, http.StatusForbidden, services.AppInactiveMessage, nil, true)
+	case RefusalIdentity:
+		ie := refusal.Identity
 		log.Warn().Ctx(r.Context()).Str("code", ie.Code).Str("reason", ie.Detail).Msg("identity refusal")
 		cv.refuseIdentity(w, r, ie, nil)
-		return true
-	case errors.Is(err, services.ErrCredentialCheckUnavailable):
-		respondCredentialCheckUnavailable(w, err)
-		return true
-	case errors.Is(err, services.ErrAppInactive):
-		respondWithError(w, http.StatusForbidden, services.AppInactiveMessage, nil, true)
-		return true
+	default:
+		return false
 	}
-	return false
+	return true
 }
 
 // agentMatcher detects the coding agents, the custom ones included where the
@@ -796,14 +799,9 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 			}
 
 			// The app secret could not be checked, or belongs to an inactive
-			// App: neither is "invalid token".
+			// App, or is a personal key refused as such: none is "invalid
+			// token".
 			if err != nil && cv.respondCredentialLookupError(w, r, err) {
-				return
-			}
-			// A personal key this gateway cannot resolve (a Microgateway
-			// without full credential sync): refused as such.
-			if pe, ok := projects.AsError(err); ok {
-				cv.refuseProject(w, r, pe)
 				return
 			}
 

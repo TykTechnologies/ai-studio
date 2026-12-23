@@ -134,27 +134,30 @@ func (cv *CredentialValidator) tokenAuth(w http.ResponseWriter, r *http.Request,
 		return true
 	case TokenAuthAccepted:
 	default:
-		// A project refusal of a token acting as its user (X-Tyk-Project
-		// names a project the user is not an active member of, no default
-		// project, personal access off).
-		if pe, ok := projects.AsError(res.Err); ok {
+		switch refusal := ClassifyRefusal(res.Err); refusal.Kind {
+		case RefusalProject:
+			// Of a token acting as its user (X-Tyk-Project names a project
+			// the user is not an active member of, no default project,
+			// personal access off).
 			tokenAuthSpan(r, res.IssuerSlug, "")
-			cv.refuseProject(w, r, pe)
+			cv.refuseProject(w, r, refusal.Project)
 			return true
-		}
-		// The gateway cannot tell right now whether the user's membership
-		// is active (its credential list is not current): retryable, not a
-		// refusal.
-		if errors.Is(res.Err, services.ErrCredentialCheckUnavailable) {
+		case RefusalCheckUnavailable:
+			// The gateway cannot tell right now whether the user's
+			// membership is active (its credential list is not current):
+			// retryable, not a refusal.
 			tokenAuthSpan(r, res.IssuerSlug, "")
 			respondCredentialCheckUnavailable(w, res.Err)
 			return true
-		}
-		// An identity refusal (a client bound to a suspended or revoked
-		// agent App, TAS-84 znqr.135; a subject with no user,
-		// subject_not_provisioned) is answered with its code.
-		var ie *authidentity.Error
-		if errors.As(res.Err, &ie) {
+		case RefusalAppInactive:
+			tokenAuthSpan(r, res.IssuerSlug, "")
+			respondWithError(w, http.StatusForbidden, services.AppInactiveMessage, nil, true)
+			return true
+		case RefusalIdentity:
+			// A client bound to a suspended or revoked agent App (TAS-84
+			// znqr.135), a subject with no user (subject_not_provisioned):
+			// answered with its code.
+			ie := refusal.Identity
 			tokenAuthSpan(r, res.IssuerSlug, res.Reason)
 			// A refused JWT-SVID has a token refusal's reason too.
 			if res.Reason != "" {
