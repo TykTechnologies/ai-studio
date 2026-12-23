@@ -751,7 +751,7 @@ func agentSuspended(appID uint) *authidentity.Error {
 // installed registry holds appID as a suspended or revoked agent App, or
 // nil. A registry that has not caught up yet leaves the credential to the
 // other checks, which refuse it too (the hub sends such an App inactive and
-// its token client off the binding table).
+// marks its token client off in the binding table).
 func suspendedAgentApp(appID uint) *authidentity.Error {
 	if a := InstalledAgents().Agent(appID); a != nil && !a.Usable() {
 		return agentSuspended(appID)

@@ -57,10 +57,12 @@ const (
 	// only after its busy timeout (pkg/sqlitedsn), if that is longer.
 	hubListWriteTimeout = 2 * time.Second
 	hubListRetryMax     = 30 * time.Second
-	// hubTableWriteTimeout ends a write of a table, which can be large;
-	// hubTableStopTimeout one at the stop of the edge.
-	hubTableWriteTimeout = 30 * time.Second
-	hubTableStopTimeout  = 5 * time.Second
+	// hubTableWriteTimeout ends a write of a table, which can be large. At
+	// the stop of the edge, one in progress has hubTableFinishTimeout left,
+	// and the last ones of what is not stored yet hubTableStopTimeout.
+	hubTableWriteTimeout  = 30 * time.Second
+	hubTableFinishTimeout = 10 * time.Second
+	hubTableStopTimeout   = 5 * time.Second
 )
 
 // hubListRetryMin is a variable for tests.
@@ -74,8 +76,10 @@ type hubLists struct {
 	sealer *snapshotSealer
 	// namespace is the edge's: a row of another one counts as none.
 	namespace string
-	stop      context.Context
-	cancel    context.CancelFunc
+	// stop ends the background writes after the one in progress, which
+	// writes ends.
+	stop, writes             context.Context
+	cancelStop, cancelWrites context.CancelFunc
 
 	// writeMu is held over a write, mu over the maps only.
 	writeMu sync.Mutex
@@ -104,7 +108,8 @@ type wantedList struct {
 func newHubLists(db *gorm.DB, namespace string) *hubLists {
 	sealer, _ := sealerOf(db, "the lists of the control plane (suspended agents)")
 	l := &hubLists{db: db, sealer: sealer, namespace: namespace, want: map[string]wantedList{}, stored: map[string]string{}, wake: make(chan struct{}, 1)}
-	l.stop, l.cancel = context.WithCancel(context.Background())
+	l.stop, l.cancelStop = context.WithCancel(context.Background())
+	l.writes, l.cancelWrites = context.WithCancel(context.Background())
 	return l
 }
 
@@ -114,8 +119,11 @@ func (l *hubLists) close() {
 	if l == nil {
 		return
 	}
-	l.cancel() // also a table's write in progress
-	// Waits for a write in progress, which may be of an older list.
+	l.cancelStop()
+	// Waits for a write in progress, which may be of an older list. It is not
+	// cancelled at once: what it writes would then have to be written again.
+	finish := time.AfterFunc(hubTableFinishTimeout, l.cancelWrites)
+	defer finish.Stop()
 	if err := l.flush(context.Background(), hubTableStopTimeout); err != nil {
 		log.Error().Err(err).Msg("The control plane's latest lists are not stored: a start without the control plane goes by older ones")
 	}
@@ -256,8 +264,8 @@ func (l *hubLists) flushTables(ctx context.Context, timeout time.Duration) error
 // write writes until every row is the latest, or l is closed.
 func (l *hubLists) write() {
 	wait := hubListRetryMin
-	for {
-		err := l.flush(l.stop, hubTableWriteTimeout)
+	for l.stop.Err() == nil { // close writes what is left
+		err := l.flush(l.writes, hubTableWriteTimeout)
 		if l.settled(err) {
 			return
 		}
@@ -269,7 +277,7 @@ func (l *hubLists) write() {
 		}
 		select {
 		case <-l.stop.Done():
-			return // close writes what is left
+			return
 		case <-time.After(wait):
 		case <-l.wake:
 			continue // a newer list: at once

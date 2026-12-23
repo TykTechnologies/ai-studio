@@ -185,14 +185,14 @@ func TestTokenBindingStore_SurvivesRestart(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, tokenbinding.Table{}.Hash(), store.Hash(), "an empty table to start")
 
-	table := tokenbinding.Table{{IssuerID: 1, TenantID: "t", ClientID: "c1"}: 10, {IssuerID: 2, ClientID: "c2"}: 20}
+	table := tokenbinding.Table{{IssuerID: 1, TenantID: "t", ClientID: "c1"}: {AppID: 10}, {IssuerID: 2, ClientID: "c2"}: {AppID: 20}}
 	require.NoError(t, store.Apply(tokenbinding.Full(table)))
 	app, ok := store.Lookup(1, "t", "c1")
 	assert.True(t, ok)
-	assert.EqualValues(t, 10, app)
+	assert.Equal(t, tokenbinding.Binding{AppID: 10}, app)
 
 	// A delta revokes c1.
-	revoked := tokenbinding.Table{{IssuerID: 2, ClientID: "c2"}: 20}
+	revoked := tokenbinding.Table{{IssuerID: 2, ClientID: "c2"}: {AppID: 20}}
 	require.NoError(t, store.Apply(tokenbinding.Delta(table, table.Hash(), revoked)))
 	_, ok = store.Lookup(1, "t", "c1")
 	assert.False(t, ok)
@@ -205,7 +205,7 @@ func TestTokenBindingStore_SurvivesRestart(t *testing.T) {
 	assert.False(t, ok, "the revocation survives the restart")
 	app, ok = restarted.Lookup(2, "", "c2")
 	assert.True(t, ok)
-	assert.EqualValues(t, 20, app)
+	assert.Equal(t, tokenbinding.Binding{AppID: 20}, app)
 }
 
 // A delta for another table is not applied: the table held is kept, and
@@ -213,10 +213,10 @@ func TestTokenBindingStore_SurvivesRestart(t *testing.T) {
 func TestTokenBindingStore_DeltaForAnotherTable(t *testing.T) {
 	store, err := NewTokenBindingStore(setupEdgeSyncTestDB(t))
 	require.NoError(t, err)
-	held := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: 1}
+	held := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: {AppID: 1}}
 	require.NoError(t, store.Apply(tokenbinding.Full(held)))
 
-	other := tokenbinding.Table{{IssuerID: 9, ClientID: "x"}: 9}
+	other := tokenbinding.Table{{IssuerID: 9, ClientID: "x"}: {AppID: 9}}
 	err = store.Apply(tokenbinding.Delta(other, other.Hash(), tokenbinding.Table{}))
 	assert.ErrorIs(t, err, tokenbinding.ErrNeedFull)
 	assert.Equal(t, held.Hash(), store.Hash())
@@ -236,11 +236,11 @@ func TestTokenBindingStore_DeltaWritesItsRowsOnly(t *testing.T) {
 		require.NoError(t, db.Find(&rows).Error)
 		out := tokenbinding.Table{}
 		for _, r := range rows {
-			out[tokenbinding.Key{IssuerID: r.IssuerID, TenantID: r.TenantID, ClientID: r.ClientID}] = r.AppID
+			out[tokenbinding.Key{IssuerID: r.IssuerID, TenantID: r.TenantID, ClientID: r.ClientID}] = tokenbinding.Binding{AppID: r.AppID, Off: r.AppOff}
 		}
 		return out
 	}
-	t1 := tokenbinding.Table{{IssuerID: 1, ClientID: "keep"}: 1, {IssuerID: 1, ClientID: "move"}: 2, {IssuerID: 1, ClientID: "drop"}: 3}
+	t1 := tokenbinding.Table{{IssuerID: 1, ClientID: "keep"}: {AppID: 1}, {IssuerID: 1, ClientID: "move"}: {AppID: 2}, {IssuerID: 1, ClientID: "drop"}: {AppID: 3}}
 	require.NoError(t, store.Apply(tokenbinding.Full(t1)))
 	waitStored(t, store.lists)
 
@@ -255,7 +255,7 @@ func TestTokenBindingStore_DeltaWritesItsRowsOnly(t *testing.T) {
 			deletes++
 		}
 	}))
-	t2 := tokenbinding.Table{{IssuerID: 1, ClientID: "keep"}: 1, {IssuerID: 1, ClientID: "move"}: 9, {IssuerID: 1, ClientID: "new"}: 4}
+	t2 := tokenbinding.Table{{IssuerID: 1, ClientID: "keep"}: {AppID: 1}, {IssuerID: 1, ClientID: "move"}: {AppID: 9}, {IssuerID: 1, ClientID: "new"}: {AppID: 4}}
 	require.NoError(t, store.Apply(tokenbinding.Delta(t1, t1.Hash(), t2)))
 	waitStored(t, store.lists)
 	assert.Equal(t, t2, stored())
@@ -282,12 +282,12 @@ func TestTokenBindingStore_DeltaWritesItsRowsOnly(t *testing.T) {
 			_ = tx.AddError(errors.New("disk full"))
 		}
 	}))
-	t3 := tokenbinding.Table{{IssuerID: 1, ClientID: "keep"}: 1, {IssuerID: 1, ClientID: "late"}: 5}
+	t3 := tokenbinding.Table{{IssuerID: 1, ClientID: "keep"}: {AppID: 1}, {IssuerID: 1, ClientID: "late"}: {AppID: 5}}
 	require.NoError(t, store.Apply(tokenbinding.Delta(t2, t2.Hash(), t3)))
 	_, ok := store.Lookup(1, "", "late")
 	assert.True(t, ok, "used though not stored")
 	require.Eventually(t, func() bool { return refused.Load() > 1 }, 5*time.Second, time.Millisecond)
-	t4 := tokenbinding.Table{{IssuerID: 1, ClientID: "keep"}: 1, {IssuerID: 1, ClientID: "late"}: 5, {IssuerID: 1, ClientID: "last"}: 6}
+	t4 := tokenbinding.Table{{IssuerID: 1, ClientID: "keep"}: {AppID: 1}, {IssuerID: 1, ClientID: "late"}: {AppID: 5}, {IssuerID: 1, ClientID: "last"}: {AppID: 6}}
 	require.NoError(t, store.Apply(tokenbinding.Delta(t3, t3.Hash(), t4)))
 	full.Store(false)
 	waitStored(t, store.lists)
@@ -393,7 +393,7 @@ func TestTokenAuthenticator(t *testing.T) {
 		assert.False(t, on, "another kind with the same id")
 	})
 
-	require.NoError(t, store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "bound"}: 42})))
+	require.NoError(t, store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "bound"}: {AppID: 42}})))
 
 	t.Run("bound, unknown and refused", func(t *testing.T) {
 		auth, err := a.Authenticate(context.Background(), "Bearer good:bound", EndpointTokenAuthSetting{})
@@ -476,13 +476,13 @@ func TestTokenAuthenticator_FailedReloadShared(t *testing.T) {
 func TestTokenBindingStore_HashOfAFullTableWithoutOne(t *testing.T) {
 	store, err := NewTokenBindingStore(setupEdgeSyncTestDB(t))
 	require.NoError(t, err)
-	table := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: 1}
+	table := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: {AppID: 1}}
 	full := tokenbinding.Full(table)
 	full.Hash = ""
 	require.NoError(t, store.Apply(full))
 	assert.Equal(t, table.Hash(), store.Hash())
 
-	next := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: 1, {IssuerID: 1, ClientID: "d"}: 2}
+	next := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: {AppID: 1}, {IssuerID: 1, ClientID: "d"}: {AppID: 2}}
 	require.NoError(t, store.Apply(tokenbinding.Delta(table, table.Hash(), next)))
 	assert.Equal(t, next.Hash(), store.Hash())
 }

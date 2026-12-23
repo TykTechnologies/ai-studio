@@ -100,7 +100,7 @@ func TestClientTools_ParkAndResume(t *testing.T) {
 	t.Cleanup(cs.Stop)
 
 	model := &scriptedModel{}
-	cs.caller = model
+	cs.setCaller(model)
 	tool := models.Tool{
 		ID: 7, Name: "Ask approval", Slug: "ask-approval", ToolType: models.ToolTypeClient,
 		Description: "Ask the user to approve an action",
@@ -193,7 +193,7 @@ func TestClientTools_AbandonedOnNextMessage(t *testing.T) {
 	cs.SetOutputMode(OutputModeEvents)
 	require.NoError(t, cs.Start())
 	t.Cleanup(cs.Stop)
-	cs.caller = &scriptedModel{}
+	cs.setCaller(&scriptedModel{})
 	cs.stateMu.Lock()
 	cs.tools["ask-approval"] = models.Tool{ID: 7, Name: "Ask approval", Slug: "ask-approval", ToolType: models.ToolTypeClient}
 	cs.stateMu.Unlock()
@@ -334,7 +334,7 @@ func TestDefaultToolWithUndecodableSpecIsLeftOut(t *testing.T) {
 // Turning an LLM's "Allow internal host" off reaches a session that is already
 // open: the next turn is refused, with no restart. An unchanged LLM keeps the
 // session's client, and a deactivated one fails the turn.
-func TestCurrentCaller_InternalHostRevokedInOpenSession(t *testing.T) {
+func TestUseCaller_InternalHostRevokedInOpenSession(t *testing.T) {
 	netguardtest.BlockInternal(t)
 	var hits atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -354,15 +354,15 @@ func TestCurrentCaller_InternalHostRevokedInOpenSession(t *testing.T) {
 	require.NoError(t, chat.Create(db))
 	require.NotZero(t, chat.LLM.ID)
 	cs := &ChatSession{db: db, chatRef: chat}
-	var err error
-	cs.caller, err = cs.fetchDriver(nil)
+	original, err := cs.fetchDriver(nil)
 	require.NoError(t, err)
-	original := cs.caller
+	cs.setCaller(original)
 	turn := func() (llms.Model, error) {
-		caller, err := cs.currentCaller()
+		caller, release, err := cs.useCaller()
 		if err != nil {
 			return nil, err
 		}
+		defer release()
 		_, err = caller.GenerateContent(context.Background(), []llms.MessageContent{llms.TextParts(llms.ChatMessageTypeHuman, "hello")})
 		return caller, err
 	}
@@ -380,7 +380,7 @@ func TestCurrentCaller_InternalHostRevokedInOpenSession(t *testing.T) {
 
 	time.Sleep(5 * time.Millisecond)
 	require.NoError(t, db.Model(&models.LLM{}).Where("id = ?", chat.LLM.ID).Update("active", false).Error)
-	_, err = cs.currentCaller()
+	_, _, err = cs.useCaller()
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no longer available")
 }

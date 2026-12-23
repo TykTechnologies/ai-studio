@@ -8,8 +8,10 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/logger"
@@ -27,18 +29,22 @@ import (
 
 const maxBodySize = 65535 // Maximum size for TEXT column (64KB)
 
+// truncateString cuts between characters: a text column takes no part of one.
 func truncateString(s string, maxSize int) string {
-	if len(s) <= maxSize {
-		return s
-	}
-	return s[:maxSize]
+	return boundStreamText(s, maxSize)
 }
 
 func AnalyzeResponse(service services.ServiceInterface, llm *models.LLM, app *models.App, statusCode int, body []byte, reqBody []byte, r *http.Request) {
-	llm, app, response, err := switches.AnalyzeResponse(llm, app, statusCode, body, r)
+	// An answer the vendor's parser can't read is logged without usage.
+	parsedLLM, parsedApp, response, err := switches.AnalyzeResponse(llm, app, statusCode, body, r)
 	if err != nil {
 		zlog.Log().Ctx(reqLogCtx(r)).Msgf("failed to analyze response: %v", err)
-		return
+		response = nil
+	} else {
+		llm, app = parsedLLM, parsedApp
+	}
+	if response == nil && statusCode >= 200 && statusCode < 300 && billedWithoutTokens(r.URL.Path) {
+		metrics.RecordUnpricedUsage(context.WithoutCancel(r.Context()), string(llm.Vendor), llm.Name)
 	}
 	applyDecisionRequest(response, reqBody, r)
 
@@ -50,7 +56,7 @@ func AnalyzeResponse(service services.ServiceInterface, llm *models.LLM, app *mo
 		Vendor:       string(llm.Vendor),
 		ModelName:    llm.Name,
 		RequestBody:  truncateString(string(reqBody), maxBodySize),
-		ResponseBody: truncateString(string(body), maxBodySize),
+		ResponseBody: truncateString(loggedText(body), maxBodySize),
 		ResponseCode: statusCode,
 		RequestKind:  requestKindOf(response),
 		ServiceTier:  serviceTierOf(response),
@@ -67,14 +73,31 @@ func AnalyzeResponse(service services.ServiceInterface, llm *models.LLM, app *mo
 	// since this function is called from goroutines after the HTTP response is sent.
 	ctx := context.WithoutCancel(r.Context())
 	if response == nil {
-		// The vendor recognised a call that carries no usage (Anthropic
-		// count_tokens): log it, without a chat record or budget usage.
+		// A call without usage to read (Anthropic count_tokens, an audio
+		// answer): log it, without a chat record or budget usage.
 		analytics.RecordExchange(ctx, l, nil)
 		captureLLM(r, llm, app, statusCode, nil, reqBody, body, false)
 		return
 	}
-	record := analyzeExchange(service, llm, app, response, ctx, r, l, time.Now())
+	record := analyzeExchange(service, llm, app, response, ctx, r, l, time.Now(), reqBody, body)
 	captureLLM(r, llm, app, statusCode, record, reqBody, body, false)
+}
+
+// billedWithoutTokens reports a path whose answer may have no token usage
+// though the vendor charges for it: per image, or per second or character of
+// audio.
+func billedWithoutTokens(path string) bool {
+	path = strings.ToLower(path)
+	return strings.Contains(path, "/images/") || strings.Contains(path, "/audio/")
+}
+
+// loggedText is an answer as the proxy log shows it: one that is not text, such
+// as audio, by its type and size only. A text column takes no other bytes.
+func loggedText(body []byte) string {
+	if utf8.Valid(body) && bytes.IndexByte(body, 0) < 0 {
+		return string(body)
+	}
+	return fmt.Sprintf("not text: %s, %d bytes", http.DetectContentType(body), len(body))
 }
 
 func AnalyzeStreamingResponse(service services.ServiceInterface, llm *models.LLM, app *models.App, statusCode int, responses []byte, reqBody []byte, r *http.Request, chunks [][]byte, timestamp time.Time, contentEncoding string) {
@@ -124,16 +147,18 @@ func recordStreamExchange(service services.ServiceInterface, llm *models.LLM, ap
 		captureLLM(r, llm, app, statusCode, nil, reqBody, body, true)
 		return
 	}
-	record := analyzeExchange(service, llm, app, response, ctx, r, l, timestamp)
+	record := analyzeExchange(service, llm, app, response, ctx, r, l, timestamp, reqBody, body)
 	captureLLM(r, llm, app, statusCode, record, reqBody, body, true)
 }
 
 // analyzeExchange records a request's proxy log and chat record in one call
-// (analytics.RecordExchange), then runs the steps that follow a chat record.
-func analyzeExchange(service services.ServiceInterface, llm *models.LLM, app *models.App, response models.ITokenResponse, ctx context.Context, r *http.Request, l *models.ProxyLog, timestamp time.Time) *models.LLMChatRecord {
+// (analytics.RecordExchange), then runs the steps that follow a chat record. The
+// context ledger gets the call with its whole bodies.
+func analyzeExchange(service services.ServiceInterface, llm *models.LLM, app *models.App, response models.ITokenResponse, ctx context.Context, r *http.Request, l *models.ProxyLog, timestamp time.Time, reqBody, body []byte) *models.LLMChatRecord {
 	rec := buildChatRecord(service, llm, app, response, r, timestamp)
 	stampChatTimings(rec, r)
 	noteAnalyzeUsage(r.Context(), response.GetModel(), rec)
+	recordLedgerCall(r, llm, rec, l.ResponseCode, reqBody, body) // before the handler has rec
 	analytics.RecordExchange(ctx, l, rec)
 	afterChatRecord(service, llm, app, rec, ctx, r, timestamp)
 	return rec
@@ -405,39 +430,70 @@ func analyzeBudget(ctx context.Context, bs services.BudgetServiceInterface, llm 
 	bs.AnalyzeBudgetUsage(app, llm)
 }
 
+// bodyDecoders are the content encodings the gateway can read.
+var bodyDecoders = map[string]func([]byte) ([]byte, error){
+	"identity": func(data []byte) ([]byte, error) { return data, nil },
+	"gzip":     gunzipBody,
+	"br":       unbrotliBody,
+	"brotli":   unbrotliBody,
+}
+
 func decompressResponseBody(data []byte, contentEncoding string) ([]byte, error) {
 	if len(data) == 0 || contentEncoding == "" {
 		return data, nil
 	}
-
-	switch strings.ToLower(contentEncoding) {
-	case "gzip":
-		reader, err := gzip.NewReader(bytes.NewReader(data))
-		if err != nil {
-			return nil, fmt.Errorf("failed to create gzip reader: %v", err)
-		}
-		defer func() {
-			if err := reader.Close(); err != nil {
-				logger.Errorf("failed to close gzip reader: %v", err)
-			}
-		}()
-
-		decompressed, err := io.ReadAll(reader)
-		if err != nil {
-			return nil, fmt.Errorf("failed to decompress gzip data: %v", err)
-		}
-
-		return decompressed, nil
-
-	case "br", "brotli":
-		decompressed, err := io.ReadAll(brotli.NewReader(bytes.NewReader(data)))
-		if err != nil {
-			return nil, fmt.Errorf("failed to decompress brotli data: %v", err)
-		}
-
-		return decompressed, nil
-
-	default:
+	decode := bodyDecoders[strings.ToLower(contentEncoding)]
+	if decode == nil {
 		return nil, fmt.Errorf("decompression is not supported for %s", contentEncoding)
+	}
+	return decode(data)
+}
+
+func gunzipBody(data []byte) ([]byte, error) {
+	reader, err := gzip.NewReader(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("failed to create gzip reader: %v", err)
+	}
+	defer func() {
+		if err := reader.Close(); err != nil {
+			logger.Errorf("failed to close gzip reader: %v", err)
+		}
+	}()
+
+	decompressed, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decompress gzip data: %v", err)
+	}
+	return decompressed, nil
+}
+
+func unbrotliBody(data []byte) ([]byte, error) {
+	decompressed, err := io.ReadAll(brotli.NewReader(bytes.NewReader(data)))
+	if err != nil {
+		return nil, fmt.Errorf("failed to decompress brotli data: %v", err)
+	}
+	return decompressed, nil
+}
+
+// acceptReadable leaves an Accept-Encoding that names only encodings the
+// gateway can read as it is. Any other becomes gzip when the caller accepts
+// that, else it is dropped: the transport then asks for gzip and decodes it.
+func acceptReadable(h http.Header) {
+	readable, accepts := true, map[string]bool{}
+	for _, part := range strings.Split(strings.Join(h.Values("Accept-Encoding"), ","), ",") {
+		name, weight, _ := strings.Cut(strings.ToLower(part), ";")
+		if name = strings.TrimSpace(name); name == "" {
+			continue
+		}
+		q, err := strconv.ParseFloat(strings.TrimPrefix(strings.ReplaceAll(weight, " ", ""), "q="), 64)
+		accepts[name] = err != nil || q > 0
+		readable = readable && bodyDecoders[name] != nil
+	}
+	if readable {
+		return
+	}
+	h.Del("Accept-Encoding")
+	if gz, named := accepts["gzip"]; gz || !named && accepts["*"] {
+		h.Set("Accept-Encoding", "gzip")
 	}
 }

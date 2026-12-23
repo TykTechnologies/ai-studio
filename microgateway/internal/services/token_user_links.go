@@ -35,13 +35,16 @@ type UserLink struct {
 	// HasMemberApp: the user has a project member App this edge may
 	// serve, so a token can act as the user (R12).
 	HasMemberApp bool
+	// Disabled: the user is disabled, so the subject's tokens are refused.
+	Disabled bool
 }
 
 // userLinks is the links held, and their hash ("" when none were ever
 // sent: an edge that has not heard from a control plane that sends them).
 type userLinks struct {
 	links map[userLinkKey]UserLink
-	// entitlements is each linked user's entitlements.
+	// entitlements is each linked user's entitlements, none for a disabled
+	// user.
 	entitlements map[uint]*delegation.Entitlements
 	hash         string
 	// legacy: the control plane sent no entitlements
@@ -63,7 +66,7 @@ func loadUserLinks(db *gorm.DB) (userLinks, error) {
 	legacy := false
 	for _, r := range rows {
 		pbs = append(pbs, &pb.TokenUserLink{IssuerId: r.IssuerID, IssuerKey: r.IssuerKey, Subject: r.Subject, UserId: r.UserID, DefaultProjectId: r.DefaultProjectID,
-			HasMemberApp: r.HasMemberApp, Entitlements: decodeEntitlements(r.Entitlements)})
+			HasMemberApp: r.HasMemberApp, Disabled: r.Disabled, Entitlements: decodeEntitlements(r.Entitlements)})
 		if !r.EntitlementsSet {
 			legacy = true
 		}
@@ -102,7 +105,10 @@ func newUserLinks(links []*pb.TokenUserLink, legacy bool) userLinks {
 	ents := make(map[uint]*delegation.Entitlements, len(links))
 	for _, l := range links {
 		m[userLinkKey{l.IssuerId, l.Subject}] = UserLink{IssuerKey: l.IssuerKey, UserID: uint(l.UserId), DefaultProjectID: uint(l.DefaultProjectId),
-			HasMemberApp: l.HasMemberApp || legacy}
+			HasMemberApp: l.HasMemberApp || legacy, Disabled: l.Disabled}
+		if l.Disabled {
+			continue
+		}
 		if _, ok := ents[uint(l.UserId)]; !ok && !legacy {
 			ents[uint(l.UserId)] = tokenbinding.Entitlements(l.Entitlements)
 		}
@@ -142,31 +148,46 @@ func (s *TokenBindingStore) ApplyUserLinksFrom(set, withEntitlements bool, links
 	return nil
 }
 
-// storeUserLinks stores the links held in place of the stored ones.
+// storeUserLinks stores the links held, as storeTable does the table.
 func (s *TokenBindingStore) storeUserLinks(ctx context.Context) error {
+	db := s.db.WithContext(ctx)
+	if s.storedUsers == nil {
+		stored, err := loadUserLinks(db)
+		if err != nil {
+			return err
+		}
+		s.storedUsers = &stored
+	}
 	s.mu.RLock()
 	next := s.users // replaced whole, never changed
 	s.mu.RUnlock()
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("1 = 1").Delete(&database.TokenUserLink{}).Error; err != nil {
-			return err
-		}
-		if len(next.links) == 0 {
-			return nil
-		}
-		rows := make([]database.TokenUserLink, 0, len(next.links))
-		encoded := make(map[uint]string, len(next.entitlements)) // once per user, not per link
-		for k, l := range next.links {
-			e, ok := encoded[l.UserID]
-			if !ok {
-				e = encodeEntitlements(next.entitlements[l.UserID])
-				encoded[l.UserID] = e
-			}
-			rows = append(rows, database.TokenUserLink{IssuerID: k.issuerID, Subject: k.subject, IssuerKey: l.IssuerKey, UserID: uint32(l.UserID), DefaultProjectID: uint32(l.DefaultProjectID),
-				HasMemberApp: l.HasMemberApp, Entitlements: e, EntitlementsSet: !next.legacy})
-		}
-		return tx.CreateInBatches(rows, 100).Error
+	change := changeOf(s.storedUsers.links, next.links, s.storedUsers.rows(), next.rows())
+	unknown, err := inTransaction(db, func(tx *gorm.DB) error {
+		return change.write(tx, []string{"issuer_id", "subject"}, func(k userLinkKey) []interface{} {
+			return []interface{}{k.issuerID, k.subject}
+		}, []string{"issuer_key", "user_id", "default_project_id", "has_member_app", "entitlements", "entitlements_set", "disabled"})
 	})
+	switch {
+	case err == nil:
+		s.storedUsers = &next
+	case unknown:
+		s.storedUsers = nil
+	}
+	return err
+}
+
+// rows returns the row of each link.
+func (u *userLinks) rows() func(userLinkKey, UserLink) database.TokenUserLink {
+	encoded := make(map[uint]string, len(u.entitlements)) // once per user, not per link
+	return func(k userLinkKey, l UserLink) database.TokenUserLink {
+		e, ok := encoded[l.UserID]
+		if !ok {
+			e = encodeEntitlements(u.entitlements[l.UserID])
+			encoded[l.UserID] = e
+		}
+		return database.TokenUserLink{IssuerID: k.issuerID, Subject: k.subject, IssuerKey: l.IssuerKey, UserID: uint32(l.UserID), DefaultProjectID: uint32(l.DefaultProjectID),
+			HasMemberApp: l.HasMemberApp, Disabled: l.Disabled, Entitlements: e, EntitlementsSet: !u.legacy}
+	}
 }
 
 // UserLinksHash is the hash of the token user links held ("" when none

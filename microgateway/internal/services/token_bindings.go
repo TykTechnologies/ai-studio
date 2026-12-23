@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
@@ -47,11 +49,13 @@ type TokenBindingStore struct {
 	// lists stores the agent lists (agentState), the SPIFFE bindings and the
 	// tables.
 	lists *hubLists
-	// stored is the table as the database has it, nil when a failed write
-	// left that open, and storedAgents the Apps flagged in it. Used only by
-	// storeTable, whose calls lists makes one at a time.
+	// stored is the table as the database has it, nil when that is not
+	// known (read again then), and storedAgents the Apps flagged in it;
+	// storedUsers is the same of users. Used only by storeTable and
+	// storeUserLinks, whose calls lists makes one at a time.
 	stored       tokenbinding.Table
 	storedAgents map[uint32]bool
+	storedUsers  *userLinks
 }
 
 // NewTokenBindingStore loads the stored table.
@@ -62,17 +66,9 @@ func NewTokenBindingStore(db *gorm.DB) (*TokenBindingStore, error) {
 // NewNamespaceTokenBindingStore is NewTokenBindingStore for an edge of a
 // namespace: the control plane's lists stored for another one are not used.
 func NewNamespaceTokenBindingStore(db *gorm.DB, namespace string) (*TokenBindingStore, error) {
-	var rows []database.TokenBinding
-	if err := db.Find(&rows).Error; err != nil {
-		return nil, fmt.Errorf("load the token binding table: %w", err)
-	}
-	t := make(tokenbinding.Table, len(rows))
-	agents := map[uint32]bool{}
-	for _, r := range rows {
-		t[tokenbinding.Key{IssuerID: r.IssuerID, TenantID: r.TenantID, ClientID: r.ClientID}] = r.AppID
-		if r.Agent {
-			agents[r.AppID] = true
-		}
+	t, agents, err := loadBindingRows(db)
+	if err != nil {
+		return nil, err
 	}
 	users, err := loadUserLinks(db)
 	if err != nil {
@@ -88,7 +84,7 @@ func NewNamespaceTokenBindingStore(db *gorm.DB, namespace string) (*TokenBinding
 	noteKnownAgents(true, known...)
 	lists := newHubLists(db, namespace)
 	restoreAgents(lists)
-	return &TokenBindingStore{db: db, table: t, hash: t.Hash(), users: users, agentApps: agents, spiffe: loadSPIFFEBindings(lists), lists: lists, stored: t, storedAgents: agents}, nil
+	return &TokenBindingStore{db: db, table: t, hash: t.Hash(), users: users, agentApps: agents, spiffe: loadSPIFFEBindings(lists), lists: lists, stored: t, storedAgents: agents, storedUsers: &users}, nil
 }
 
 // Close stops the store's background writes, after a last one of what is
@@ -147,12 +143,12 @@ func (s *TokenBindingStore) AgentsHash() string { return AgentsHash() }
 // AgentStatusHash is the hash of the suspended agent Apps held.
 func (s *TokenBindingStore) AgentStatusHash() string { return AgentStatusHash() }
 
-// Lookup returns the App a client is bound to.
-func (s *TokenBindingStore) Lookup(issuerID uint32, tenantID, clientID string) (appID uint32, ok bool) {
+// Lookup returns the App a client is bound to, which may be switched off.
+func (s *TokenBindingStore) Lookup(issuerID uint32, tenantID, clientID string) (b tokenbinding.Binding, ok bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	appID, ok = s.table[tokenbinding.Key{IssuerID: issuerID, TenantID: tenantID, ClientID: clientID}]
-	return appID, ok
+	b, ok = s.table[tokenbinding.Key{IssuerID: issuerID, TenantID: tenantID, ClientID: clientID}]
+	return b, ok
 }
 
 // Apply applies a table or delta from the control plane and has the result
@@ -193,8 +189,8 @@ func (s *TokenBindingStore) Apply(msg *pb.TokenBindingTable) error {
 		// it is in the table: the list decides from then on, so a demoted
 		// App stops being an agent.
 		if len(s.resolvedAgents) > 0 {
-			for _, app := range next {
-				delete(s.resolvedAgents, app)
+			for _, b := range next {
+				delete(s.resolvedAgents, b.AppID)
 			}
 		}
 	}
@@ -208,69 +204,136 @@ func (s *TokenBindingStore) Apply(msg *pb.TokenBindingTable) error {
 	return nil
 }
 
-// storeTable stores the table held: the rows that differ from those stored,
-// or, when a failed write left open what is stored, the whole table.
+// storeTable stores the table held: the rows that differ from those stored.
+// Also after a write that failed or was cancelled, so that the last write of
+// an edge that is stopped is as small as what is not stored.
 func (s *TokenBindingStore) storeTable(ctx context.Context) error {
+	db := s.db.WithContext(ctx)
+	if s.stored == nil {
+		var err error
+		if s.stored, s.storedAgents, err = loadBindingRows(db); err != nil {
+			return err
+		}
+	}
 	s.mu.RLock()
 	// Apply replaces both and changes neither.
 	table, agents := s.table, s.agentApps
 	s.mu.RUnlock()
-	stored, storedAgents := s.stored, s.storedAgents
-	s.stored = nil
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if stored == nil {
-			return replaceTokenBindings(tx, table, agents)
-		}
-		return writeTokenBindingChanges(tx, stored, table, storedAgents, agents)
+	change := changeOf(s.stored, table,
+		func(k tokenbinding.Key, b tokenbinding.Binding) database.TokenBinding {
+			return bindingRow(k, b, s.storedAgents)
+		},
+		func(k tokenbinding.Key, b tokenbinding.Binding) database.TokenBinding {
+			return bindingRow(k, b, agents)
+		})
+	unknown, err := inTransaction(db, func(tx *gorm.DB) error {
+		return change.write(tx, []string{"issuer_id", "tenant_id", "client_id"}, func(k tokenbinding.Key) []interface{} {
+			return []interface{}{k.IssuerID, k.TenantID, k.ClientID}
+		}, []string{"app_id", "agent", "app_off"})
 	})
-	if err != nil {
-		return err
+	switch {
+	case err == nil:
+		s.stored, s.storedAgents = table, agents
+	case unknown:
+		s.stored = nil
 	}
-	s.stored, s.storedAgents = table, agents
-	return nil
+	return err
 }
 
-// replaceTokenBindings stores t in place of the stored table.
-func replaceTokenBindings(tx *gorm.DB, t tokenbinding.Table, agents map[uint32]bool) error {
-	if err := tx.Where("1 = 1").Delete(&database.TokenBinding{}).Error; err != nil {
-		return err
+// bindingRow is the row of a binding, with its App's agent flag of agents.
+func bindingRow(k tokenbinding.Key, b tokenbinding.Binding, agents map[uint32]bool) database.TokenBinding {
+	return database.TokenBinding{IssuerID: k.IssuerID, TenantID: k.TenantID, ClientID: k.ClientID, AppID: b.AppID, Agent: agents[b.AppID], AppOff: b.Off}
+}
+
+// loadBindingRows reads the stored table, and the Apps flagged as agents in it.
+func loadBindingRows(db *gorm.DB) (tokenbinding.Table, map[uint32]bool, error) {
+	var rows []database.TokenBinding
+	if err := db.Find(&rows).Error; err != nil {
+		return nil, nil, fmt.Errorf("load the token binding table: %w", err)
 	}
-	if len(t) == 0 {
-		return nil
+	t := make(tokenbinding.Table, len(rows))
+	agents := map[uint32]bool{}
+	for _, r := range rows {
+		t[tokenbinding.Key{IssuerID: r.IssuerID, TenantID: r.TenantID, ClientID: r.ClientID}] = tokenbinding.Binding{AppID: r.AppID, Off: r.AppOff}
+		if r.Agent {
+			agents[r.AppID] = true
+		}
 	}
-	rows := make([]database.TokenBinding, 0, len(t))
-	for k, app := range t {
-		rows = append(rows, database.TokenBinding{IssuerID: k.IssuerID, TenantID: k.TenantID, ClientID: k.ClientID, AppID: app, Agent: agents[app]})
-	}
-	return tx.CreateInBatches(rows, 100).Error
+	return t, agents, nil
 }
 
 // agentFlagBatch is how many App IDs one agent flag update names.
 const agentFlagBatch = 500
 
-// writeTokenBindingChanges deletes the rows of stored that next does not
-// have, and writes those that are new or have another App or agent flag.
-func writeTokenBindingChanges(tx *gorm.DB, stored, next tokenbinding.Table, storedAgents, agents map[uint32]bool) error {
+// tableChange is what makes a stored table (rows R by key K) the one held.
+type tableChange[K comparable, R comparable] struct {
+	removed []K
+	rows    []R // new or different
+	kept    int // rows that stay as they are
+}
+
+// changeOf compares the rows a stored table and the one held have.
+func changeOf[K comparable, V any, R comparable](stored, next map[K]V, was, is func(K, V) R) tableChange[K, R] {
+	var c tableChange[K, R]
 	for k := range stored {
-		if _, ok := next[k]; ok {
+		if _, ok := next[k]; !ok {
+			c.removed = append(c.removed, k)
+		}
+	}
+	for k, v := range next {
+		row := is(k, v)
+		if w, ok := stored[k]; ok && was(k, w) == row {
+			c.kept++
 			continue
 		}
-		if err := tx.Where("issuer_id = ? AND tenant_id = ? AND client_id = ?", k.IssuerID, k.TenantID, k.ClientID).
-			Delete(&database.TokenBinding{}).Error; err != nil {
+		c.rows = append(c.rows, row)
+	}
+	return c
+}
+
+// write writes the change. keys are the key columns, whose values valuesOf
+// gives, and columns the others.
+func (c tableChange[K, R]) write(tx *gorm.DB, keys []string, valuesOf func(K) []interface{}, columns []string) error {
+	const batch = 100
+	var row R
+	if c.kept == 0 && len(c.removed) > 0 {
+		if err := tx.Where("1 = 1").Delete(&row).Error; err != nil {
+			return err
+		}
+		c.removed = nil
+	}
+	one := "(" + strings.Join(keys, " = ? AND ") + " = ?)"
+	for some := range slices.Chunk(c.removed, batch) {
+		var values []interface{}
+		for _, k := range some {
+			values = append(values, valuesOf(k)...)
+		}
+		where := strings.Repeat(one+" OR ", len(some)-1) + one
+		if err := tx.Where(where, values...).Delete(&row).Error; err != nil {
 			return err
 		}
 	}
-	var rows []database.TokenBinding
-	for k, app := range next {
-		if was, ok := stored[k]; !ok || was != app || storedAgents[app] != agents[app] {
-			rows = append(rows, database.TokenBinding{IssuerID: k.IssuerID, TenantID: k.TenantID, ClientID: k.ClientID, AppID: app, Agent: agents[app]})
-		}
-	}
-	if len(rows) == 0 {
+	if len(c.rows) == 0 {
 		return nil
 	}
-	return tx.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "issuer_id"}, {Name: "tenant_id"}, {Name: "client_id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"app_id", "agent"}),
-	}).CreateInBatches(rows, 100).Error
+	conflict := clause.OnConflict{DoUpdates: clause.AssignmentColumns(columns)}
+	for _, k := range keys {
+		conflict.Columns = append(conflict.Columns, clause.Column{Name: k})
+	}
+	return tx.Clauses(conflict).CreateInBatches(c.rows, batch).Error
+}
+
+// inTransaction runs write in a transaction. unknown: whether it was
+// committed is not known, so neither is what is stored; after any other
+// error everything is as before.
+func inTransaction(db *gorm.DB, write func(*gorm.DB) error) (unknown bool, err error) {
+	committing := false
+	err = db.Transaction(func(tx *gorm.DB) error {
+		if err := write(tx); err != nil {
+			return err
+		}
+		committing = true
+		return nil
+	})
+	return err != nil && committing, err
 }
