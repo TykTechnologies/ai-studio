@@ -732,3 +732,41 @@ func TestBudgetSpend_RefusedRowCostsOnlyItself(t *testing.T) {
 		assert.Empty(t, s.unsaved)
 	})
 }
+
+// When the database takes no row at all, a flush stops after a few tries and
+// keeps everything for the next one.
+func TestBudgetSpend_NothingCanBeWritten(t *testing.T) {
+	db := setupEdgeSyncTestDB(t)
+	require.NoError(t, db.Migrator().DropTable(&database.BudgetSpend{}))
+	s := NewLLMBudgetSpend()
+	for id := uint(1); id <= 50; id++ {
+		s.Record(id, budgetPeriodConfig{}, 1)
+	}
+	f := takeBudgetSpend([]spendSource{s})
+	require.Empty(t, s.unsaved)
+	tries := 0
+	err := f.writeEach(func(fn func(*gorm.DB) error) error { tries++; return db.Transaction(fn) }, spendFailures{})
+	require.Error(t, err)
+	assert.Equal(t, writerMaxRowFailures, tries)
+	f.finish()
+	assert.Len(t, s.unsaved, 50)
+}
+
+// The stored spend was read, but not the LLMs' periods it is compared with:
+// that is a failed read, tried again, and nothing is stored meanwhile.
+func TestBudgetSpend_PeriodsNotReadable(t *testing.T) {
+	x := newSpendRestartTest(t, setupEdgeSyncTestDB(t))
+	pool, err := x.svc.db.DB()
+	require.NoError(t, err)
+	pool.SetMaxOpenConns(1)
+	x.figures(0.6, false)
+	x.w.flush(nil)
+	table := &database.LLM{}
+	require.NoError(t, x.svc.db.Migrator().RenameTable(table, "away"))
+	x.restart()
+	x.svc.llmSpend.Record(x.llm.ID, budgetPeriodConfig{}, 0.2)
+	assert.Empty(t, x.svc.llmSpend.takeUnsaved())
+	require.NoError(t, x.svc.db.Migrator().RenameTable("away", table))
+	<-x.h.restoreDone
+	require.InDelta(t, 0.8, x.svc.llmSpend.Spent(x.llm.ID, budgetPeriodConfig{}), 1e-9)
+}
