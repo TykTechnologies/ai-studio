@@ -27,6 +27,9 @@ const (
 	// models.DiscoveredAgentTypeRetention, so that a type is not dropped for
 	// an edge's wrong clock as soon as it is listed.
 	maxSightingAge = 7 * 24 * time.Hour
+	// agentTypesPurge is how often discovered types that are no longer seen are
+	// removed.
+	agentTypesPurge = time.Hour
 	// fullLogInterval is how often a full list is logged, and how often
 	// sightings there was no room for.
 	fullLogInterval = time.Hour
@@ -70,7 +73,11 @@ type agentTypes struct {
 
 	refreshFailed atomic.Bool // whether the last read of the rules failed
 
-	// The last warnings about a full list and about dropped calls; flush only.
+	// flush and purge only: whether the last write failed, when old discovered
+	// types were last removed, and the last warnings about a full list and
+	// about dropped calls.
+	writeFailed               bool
+	purged                    time.Time
 	fullLogged, droppedLogged time.Time
 }
 
@@ -110,6 +117,7 @@ func (a *agentTypes) run(ctx context.Context, recordsDone <-chan struct{}) {
 			refresh.Reset(next())
 		case <-flush.C:
 			a.flush(ctx)
+			a.purge(ctx)
 		case <-ctx.Done():
 		}
 	}
@@ -169,12 +177,20 @@ func judgeCall(rec *models.LLMChatRecord) bool {
 
 // lookup finds the record's agent type in the catalog. A client may declare
 // an id with '-' or '.', which catalog ids do not have: it belongs to the type
-// it would be discovered as. The record keeps the id as it was sent.
+// it would be discovered as. The record keeps the id as it was sent. The id is
+// "" for a declared one that a request's header could not have given: an
+// edge's record was not checked as a header is.
 func (a *agentTypes) lookup(rec *models.LLMChatRecord) (id string, rule agentVersionRule, listed bool) {
 	id = rec.AgentTypeID
+	declared := rec.AgentTypeSource == string(authidentity.AgentTypeDeclared)
+	if declared {
+		if t, ok := authidentity.ParseAgentType(id); !ok || t.ID != id {
+			return "", agentVersionRule{}, false
+		}
+	}
 	catalog := a.catalog()
 	rule, listed = catalog[id]
-	if !listed && rec.AgentTypeSource == string(authidentity.AgentTypeDeclared) {
+	if !listed && declared {
 		id = models.DiscoveredAgentTypeID(id)
 		rule, listed = catalog[id]
 	}
@@ -212,11 +228,6 @@ func (a *agentTypes) note(records ...*models.LLMChatRecord) {
 			// Only a declared id can be one nobody set up. A registry or
 			// token id is the administrator's.
 			if rec.AgentTypeSource == string(authidentity.AgentTypeDeclared) {
-				// It becomes a name in the catalog. An edge's record was not
-				// checked as a request's header is.
-				if t, ok := authidentity.ParseAgentType(rec.AgentTypeID); !ok || t.ID != rec.AgentTypeID {
-					continue
-				}
 				s.ID, _, s.Known = a.lookup(rec)
 				s.Name = rec.AgentTypeID
 			}
@@ -229,11 +240,11 @@ func (a *agentTypes) note(records ...*models.LLMChatRecord) {
 		default:
 			continue
 		}
-		if s.ID == "" { // a name without a letter or digit
+		if s.ID == "" { // not a type's name, or one without a letter or digit
 			continue
 		}
 		// Text from the client, by way of an edge: only a version is kept.
-		if len(s.Version) > 64 || !agentident.ValidVersion(s.Version) {
+		if !agentident.ValidVersion(s.Version) {
 			s.Version = ""
 		}
 		a.add(s)
@@ -274,13 +285,14 @@ func (a *agentTypes) flush(ctx context.Context) {
 	defer cancel()
 	notListed, unrecorded, err := models.RecordAgentTypeSightings(a.db.WithContext(dbCtx), sightings, time.Now().UTC())
 	if err != nil {
-		if ctx.Err() == nil {
-			logger.Warnf("Seen agent types not written: %s", sanitizeError(err))
+		if !a.writeFailed && ctx.Err() == nil { // once, not every agentTypesFlush
+			logger.Warnf("Seen agent types not written; they are kept in memory and tried again: %s", sanitizeError(err))
 		}
 		for _, s := range unrecorded {
 			a.add(s)
 		}
 	}
+	a.writeFailed = err != nil
 	// Both can go on until someone acts; the metrics have every one.
 	if n := len(notListed); n > 0 {
 		metrics.RecordAgentTypesNotListed(ctx, n)
@@ -297,5 +309,25 @@ func (a *agentTypes) flush(ctx context.Context) {
 			logger.Log.Warn().Int64("calls", dropped).Int("limit", maxPendingAgentTypes).
 				Msg("Calls left out of the agent type catalog: too many different agent types since the last write")
 		}
+	}
+}
+
+// purge removes discovered types that were not seen for
+// models.DiscoveredAgentTypeRetention, at most every agentTypesPurge. It goes
+// after a flush that worked, so that a type just seen again stays.
+func (a *agentTypes) purge(ctx context.Context) {
+	if a.writeFailed || time.Since(a.purged) < agentTypesPurge {
+		return
+	}
+	a.purged = time.Now()
+	dbCtx, cancel := context.WithTimeout(ctx, a.dbTime)
+	defer cancel()
+	n, err := models.PurgeDiscoveredAgentTypes(a.db.WithContext(dbCtx), time.Now().UTC())
+	if err != nil {
+		if ctx.Err() == nil {
+			logger.Warnf("Old discovered agent types not removed: %s", sanitizeError(err))
+		}
+	} else if n > 0 {
+		logger.Infof("Removed %d discovered agent types that were no longer seen", n)
 	}
 }
