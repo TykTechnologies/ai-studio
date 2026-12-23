@@ -886,12 +886,13 @@ func (cs *ChatSession) handleDefaults() error {
 }
 
 // useCaller returns the vendor client for the next model call, and the function
-// to call when that call has ended. The session builds the client once, so before each call it checks whether the chat's LLM row
-// has changed (an administrator revoking its "Allow internal host" switch,
-// a rotated key or endpoint) and, if so, rebuilds it from the stored LLM. An
-// LLM that was deleted or deactivated fails the turn. A session without a
-// database or a stored LLM keeps the client it has. A replaced client is closed
-// when the last call using it has ended.
+// to call when that call has ended. The session builds the client once, so
+// before each call it checks whether the chat's LLM row has changed (an
+// administrator revoking its "Allow internal host" switch, a rotated key or
+// endpoint) and, if so, rebuilds it from the stored LLM. An LLM that was
+// deleted or deactivated fails the turn. A session without a database or a
+// stored LLM keeps the client it has. A replaced client is closed when the last
+// call using it has ended.
 func (cs *ChatSession) useCaller() (llms.Model, func(), error) {
 	cs.callerMu.Lock()
 	defer cs.callerMu.Unlock()

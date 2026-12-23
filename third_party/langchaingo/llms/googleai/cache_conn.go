@@ -11,9 +11,10 @@ import (
 )
 
 // Tyk: genai.NewClient always opens a gRPC connection for the cached content
-// API, which this package does not use, and genai.Client.Close does not close
-// it (generative-ai-go v0.20.1, the last release). Every client left that
-// connection and its goroutines behind for the life of the process.
+// API, and genai.Client.Close does not close it (generative-ai-go v0.20.1, the
+// last release). Every client left that connection and its goroutines behind
+// for the life of the process. Only CachingHelper uses that API, and nothing
+// here uses CachingHelper: its calls now fail with errNoCacheConn.
 // withoutCacheConn gives genai a connection that never dials instead; its
 // other clients use REST and ignore it.
 //
