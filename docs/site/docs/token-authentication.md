@@ -250,7 +250,7 @@ Tokens signed with RS256, RS384, RS512, PS256, PS384, PS512, ES256, ES384 or ES5
 
 ## Troubleshooting
 
-A token that is not valid gets a plain 401, with no detail for the caller. The Microgateway logs the reason in the `reason` field, never the token itself:
+A token that is not valid gets a plain 401, with no detail for the caller. A token that cannot be checked, because the Microgateway has no usable signing keys for its issuer, gets a 503 (`jwks_unavailable` below). The Microgateway logs the reason in the `reason` field, never the token itself:
 
 | Reason | Meaning |
 |---|---|
@@ -262,7 +262,7 @@ A token that is not valid gets a plain 401, with no detail for the caller. The M
 | `wrong_audience` | The token's `aud` does not contain the issuer's audience. |
 | `expired`, `not_yet_valid` | `exp` or `nbf`, after the clock leeway. |
 | `claim_mismatch` | An additional claim does not match, or the tenant or client ID claim is missing. |
-| `jwks_unavailable` | The keys could not be fetched and the cached ones are past their maximum stale time. |
+| `jwks_unavailable` | The keys were never fetched, or could not be fetched again and are past their maximum stale time. The answer is 503 `credential_check_unavailable` with `Retry-After`, not 401. The reason is on the span and in the metric; the log has a warning, not repeated for every request. |
 | `issuer_unusable` | The issuer's configuration could not be used on this Microgateway, for example a secret reference that does not resolve. |
 | `unknown_client` | The client is not bound to an App, and was not provisioned one. Or its App, the App's key or the App's owner is switched off; the log line says which App. |
 | `pending_approval` | The client's App is waiting for approval. |
@@ -281,13 +281,13 @@ A valid token that names a person, or an agent, can be refused with a code the c
 | 400 | `project_required` | Send `X-Tyk-Project`, or have the user choose a default project. |
 | 403 | `membership_suspended` | The user's membership in the project is suspended. |
 | 403 | `user_tokens_unavailable` | Set `EDGE_CREDENTIAL_SYNC=full` on the Microgateway. If it is set, the control plane does not offer credential sync. |
-| 503 | `credential_check_unavailable` | Retry after the time in `Retry-After`. The Microgateway's credential list has not synced yet, or is older than `EDGE_CREDENTIAL_SYNC_MAX_AGE`. |
+| 503 | `credential_check_unavailable` | Retry after the time in `Retry-After`. The Microgateway's credential list has not synced yet, or is older than `EDGE_CREDENTIAL_SYNC_MAX_AGE`. Or it has no usable signing keys for the token's issuer; check that it can reach the issuer. |
 
 [Agent Identity](./agent-identity.md#error-codes) lists the other identity codes.
 
 The `aistudio_token_auth_refusals_total` metric counts refusals by reason and issuer, and the request's auth span carries `aistudio.auth.method`, `aistudio.auth.issuer` and `aistudio.auth.reason` (see [Observability](./observability.md)). An accepted request is recorded with auth method `token` and the identity the token gave it: see [Identity in analytics](./agent-identity.md#identity-in-analytics).
 
-A 503 means token authentication cannot run: on AI Studio's embedded gateway, or when the Microgateway cannot read the client's App.
+A 503 without that code means token authentication cannot run: on AI Studio's embedded gateway, or when the Microgateway cannot read the client's App.
 
 ## API
 

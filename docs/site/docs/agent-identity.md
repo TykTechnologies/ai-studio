@@ -104,7 +104,7 @@ A binding says which credential is this agent. An identity can be bound to one A
 
 An agent's own key works without a `key` binding: a request made with it is always that agent's.
 
-> `cimd` and `spiffe` bindings can be stored, but the gateways do not accept those credentials yet.
+For `spiffe` bindings, see [Workload Identity with SPIFFE](./workload-identity.md). `cimd` bindings can be stored, but the gateways do not accept those credentials yet.
 
 When a token names both an actor and a client, and they are bound to different agents, the actor's agent is used. A token whose *user* is bound as an agent is refused with `invalid_token`.
 
@@ -131,7 +131,7 @@ Every authenticated request gets one level, from weakest to strongest:
 | `key` | A shared secret: an App key, a personal key, or a credential an auth plugin accepted. |
 | `jwt` | A token from a trusted issuer that identifies the client, but no person. |
 | `delegated` | A token that proves both a person and the client or agent acting for them. |
-| `attested` | A workload identity, such as SPIFFE. No credential the gateways accept reaches this level yet. |
+| `attested` | A workload identity: a [SPIFFE SVID](./workload-identity.md). |
 
 A personal key names its owner as a verified subject, but its level is still `key`.
 
@@ -151,7 +151,7 @@ In the API these are the `identity_requirements` object. Leave it out to keep th
 Before you set them:
 
 - **They cover gateway requests only.** Chats in AI Studio, and plugins that query a data source through the plugin SDK, are not checked.
-- **Do not set `attested` yet.** It refuses every request.
+- **`attested` lets only workloads in** that prove a [SPIFFE identity](./workload-identity.md) to a Microgateway. It refuses everybody else.
 - **Upgrade Microgateways first.** An older one ignores requirements, so saving is refused with 409 while one that would receive the resource is connected. The answer lists them.
 - **Behind a router**, the requirements of the LLM that the router picks apply.
 - **A Community Edition gateway** cannot check requirements, so it refuses every request to a resource that has any.
@@ -271,6 +271,7 @@ The gateway then sets `safety_identifier` (OpenAI chat completions and responses
 
 - [Coding Agents](./coding-agents.md): recognised agents, coding sessions and agent types
 - [Token Authentication](./token-authentication.md)
+- [Workload Identity with SPIFFE](./workload-identity.md)
 - [Agent Call Tracing](./agent-tracing.md)
 - [Projects for Administrators](./projects-admin.md)
 - [Plugin SDK: request identity](./plugins-sdk.md#request-identity)
