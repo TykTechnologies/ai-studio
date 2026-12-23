@@ -674,3 +674,20 @@ func TestSentAgentKeepsItsAgeOverARestart(t *testing.T) {
 		assert.Equal(t, held, InstalledAgents().Agent(12) != nil, "stored %s ago", age)
 	}
 }
+
+// A revoked agent whose App is then deleted leaves the suspended list. The
+// agents list held from before does not bring it back.
+func TestHeldRevokedAgentStaysRevoked(t *testing.T) {
+	resetAgents(t)
+	db := setupEdgeSyncTestDB(t)
+	keepLists(t, db)
+	store := restartEdge(t, db)
+	require.NoError(t, store.ApplyAgentLists(agentsList(agentCfg(10, models.AgentStatusRevoked, ""), agentCfg(11, models.AgentStatusSuspended, ""))))
+	require.NoError(t, store.ApplyAgentLists(noLists()))
+	require.NoError(t, store.ApplyAgentLists(suspendedList()))
+	for _, when := range []string{"held", "restarted"} {
+		assert.False(t, InstalledAgents().Agent(10).Usable(), when)
+		assert.True(t, InstalledAgents().Agent(11).Usable(), "%s: a suspended one is resumed", when)
+		restartEdge(t, db)
+	}
+}
