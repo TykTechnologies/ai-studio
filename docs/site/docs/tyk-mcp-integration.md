@@ -360,6 +360,10 @@ the App's own key for the connection, at `/app-<app id>-mcp/` on the gateway.
   are missing unless it also answers without `/mcp`. Call it directly.
 - **Limits:** all servers in the aggregator share one rate limit and one
   quota, the strictest of theirs. A server without a limit shares them too.
+  On a Dashboard connection a consumption policy limits the whole key in Tyk,
+  so every one on the key counts, also that of a server outside the
+  aggregator. If two of them cannot be ranked, such as 100 calls a day and
+  1,000 a month, the aggregator's limit is at least as strict as each.
   Calls through the aggregator count separately from direct calls, so an App
   can use its allowance once directly and once through the aggregator.
 - **Allowed and blocked tools** of the servers' access policies apply in the
@@ -367,8 +371,9 @@ the App's own key for the connection, at `/app-<app id>-mcp/` on the gateway.
   the key on the Tyk Dashboard, from the next sync.
 - **Servers it cannot take:** a server is left out if its policies limit
   single tools, methods or endpoints, if its access policy has rules an
-  aggregator cannot apply, or if its limit cannot be ranked against the
-  others, such as 100 calls a day and 1,000 a month. A server that needs more
+  aggregator cannot apply, or if a limit of its own cannot be ranked against
+  the others: one in its access policy, or on a Tyk Gateway connection its key
+  access. A server that needs more
   than the App's key, such as a client certificate or an HMAC signature, is
   left out too: call it directly.
 - **Policies AI Studio cannot read:** if the key has a policy from the Tyk
