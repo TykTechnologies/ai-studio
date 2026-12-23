@@ -41438,6 +41438,55 @@ paths:
       summary: Policy for Claude Code's policy helper
       tags:
       - oauth
+  /x/{agentType}/setup:
+    get:
+      description: The settings files for the user, project and agent type of the
+        sign-in token, as GET /common/projects/{id}/agent-setup returns them (Enterprise).
+        For tyk-ai setup. A sign-in without a project is refused.
+      parameters:
+      - description: claude-code or codex
+        in: path
+        name: agentType
+        required: true
+        type: string
+      - description: The model provider to use, one of providers
+        in: query
+        name: provider_id
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/services.AgentSetup'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "429":
+          description: Too Many Requests
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+      summary: Set up the signed-in coding agent
+      tags:
+      - oauth
 securityDefinitions:
   BearerAuth:
     in: header

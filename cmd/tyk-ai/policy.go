@@ -7,15 +7,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"io/fs"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/cliflags"
 	"github.com/TykTechnologies/midsommar/v2/cmd/tyk-ai/internal/httpx"
@@ -30,8 +27,8 @@ const (
 	policyMaxAge = 7 * 24 * time.Hour
 	// With such a copy, getting a token and getting the policy may each take
 	// policyTimeout. Without one it is httpx.Timeout and policyLastTimeout. A
-	// refresh that was sent can take 15 seconds more, and all of it has to stay
-	// below the 30 seconds (timeoutMs) that the policy helper is given.
+	// refresh that was sent can take 15 seconds more. That is 29 seconds in all;
+	// the docs give the policy helper 45 (timeoutMs).
 	policyTimeout     = 3 * time.Second
 	policyLastTimeout = 4 * time.Second
 	// policyMaxOutput is the most Claude Code reads from a policy helper.
@@ -186,7 +183,11 @@ func (a *app) policy(ctx context.Context, t cliflags.Target) error {
 	}
 	if answer != nil {
 		for _, w := range answer.Warnings {
-			a.logins.Message(strings.TrimSpace("Warning: " + oneLine(w.Field+": "+w.Message)))
+			text := w.Message
+			if w.Field != "" { // without one, it is about the whole policy
+				text = w.Field + ": " + text
+			}
+			a.logins.Message("Warning: " + oneLine(text))
 		}
 	}
 	_, err = a.stdout.Write(out)
@@ -252,93 +253,26 @@ func readPolicyCopy(path, id string, now time.Time) (*policyCopy, error) {
 	return &c, nil
 }
 
-// errTokenRefused: Studio does not take the token, although it has not expired.
-var errTokenRefused = errors.New("AI Studio does not accept the sign-in any more")
-
 // fetchPolicy asks Studio for the policy in force: nil when none is assigned,
 // that of saved when it has not changed. The error is login.ErrUnavailable
 // only when a copy may be used instead.
 func (a *app) fetchPolicy(ctx context.Context, t cliflags.Target, saved *policyCopy) (*policyAnswer, string, error) {
-	tokenTimeout, timeout := httpx.Timeout, policyLastTimeout
+	etag, tokenTimeout, timeout := "", httpx.Timeout, policyLastTimeout
 	if saved != nil {
-		tokenTimeout, timeout = policyTimeout, policyTimeout
+		etag, tokenTimeout, timeout = saved.ETag, policyTimeout, policyTimeout
 	}
-	tokenCtx, cancel := context.WithTimeout(ctx, tokenTimeout)
-	defer cancel()
-	token, err := a.logins.Token(tokenCtx, t, 0)
-	if err != nil {
-		return nil, "", err
-	}
-	// The policy has its own time: a refresh can outlast that of the token.
-	ctx, cancel = context.WithTimeout(ctx, timeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.Studio+"/x/"+t.Agent+"/policy", nil)
-	if err != nil {
-		return nil, "", err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/json")
-	if saved != nil {
-		req.Header.Set("If-None-Match", saved.ETag)
-	}
-	unavailable := func(detail string) error { return fmt.Errorf("%w: %s", login.ErrUnavailable, detail) }
-	res, err := a.logins.HTTP.Do(req)
-	if err != nil {
-		var ue *url.Error
-		if errors.As(err, &ue) {
-			err = ue.Err
-		}
-		if errors.Is(err, context.DeadlineExceeded) {
-			err = errors.New("no answer in time")
-		}
-		return nil, "", unavailable(oneLine(err.Error()))
-	}
-	defer res.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(res.Body, 2*policyMaxOutput))
-	if err != nil {
-		return nil, "", unavailable("the answer broke off")
-	}
-
-	var refused struct {
-		Error       any    `json:"error"`
-		Description string `json:"error_description"`
-	}
-	detail := oneLine(res.Status)
-	if res.StatusCode >= 400 {
-		_ = json.Unmarshal(body, &refused)
-		if d := oneLine(refused.Description); d != "" {
-			detail += ": " + d
-		}
-	}
+	res, err := a.get(ctx, t, "/policy", etag, tokenTimeout, timeout)
 	switch {
-	case res.StatusCode == http.StatusOK:
-		var p policyAnswer
-		if json.Unmarshal(body, &p) != nil || !p.valid() {
-			return nil, "", fmt.Errorf("%w: 200, but no policy; check the address of AI Studio", login.ErrUnexpected)
-		}
-		return &p, res.Header.Get("ETag"), nil
-	case res.StatusCode == http.StatusNoContent:
+	case err != nil:
+		return nil, "", err
+	case res.status == http.StatusNoContent:
 		return nil, "", nil
-	case res.StatusCode == http.StatusNotModified && saved != nil:
+	case res.status == http.StatusNotModified:
 		return &saved.Policy, saved.ETag, nil
-	case res.StatusCode >= 500 || res.StatusCode == http.StatusTooManyRequests:
-		return nil, "", unavailable(detail)
-	case res.StatusCode == http.StatusUnauthorized && refused.Error == "invalid_token":
-		return nil, "", fmt.Errorf("%w. Run: %s", errTokenRefused, t.Command("login"))
-	case refused.Error == "policy_not_servable":
-		return nil, "", errors.New(oneLine(refused.Description))
-	case refused.Description == "":
-		detail += "; check the address of AI Studio"
 	}
-	return nil, "", fmt.Errorf("%w: %s", login.ErrUnexpected, detail)
-}
-
-// oneLine keeps a server's text from writing to the terminal's controls.
-func oneLine(s string) string {
-	return strings.TrimSpace(strings.Map(func(r rune) rune {
-		if unicode.IsPrint(r) {
-			return r
-		}
-		return ' '
-	}, s))
+	var p policyAnswer
+	if json.Unmarshal(res.body, &p) != nil || !p.valid() {
+		return nil, "", fmt.Errorf("%w: 200, but no policy; check the address of AI Studio", login.ErrUnexpected)
+	}
+	return &p, res.etag, nil
 }
