@@ -98,6 +98,16 @@ func (c *compiler) mcp() {
 	}
 	// Empty, it blocks every server.
 	c.main.requirements["mcp_servers"] = allowed
+	// Codex has a list of its own for the servers of each plugin.
+	// https://learn.chatgpt.com/docs/config-file/config-reference#requirementstoml
+	switch {
+	case len(allowed) == 0:
+	case c.Locks(m.Section):
+		c.main.requirements.table("features")["plugins"] = false
+		c.out.Warn(emit.WarnRequires, "", "A locked list of allowed MCP servers blocks every Codex plugin. To allow plugins, leave the MCP section on default.")
+	default:
+		c.out.Warn(emit.WarnRequires, "", "The user cannot change the list of allowed MCP servers, but can still install Codex plugins, and the list does not cover the MCP servers of a plugin. To block plugins, lock the MCP section.")
+	}
 	c.Wrote(allowField, m.Enforcement)
 }
 

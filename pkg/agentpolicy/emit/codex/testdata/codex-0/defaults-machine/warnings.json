@@ -1,5 +1,9 @@
 [
   {
+    "code": "requires",
+    "message": "The user cannot change the list of allowed MCP servers, but can still install Codex plugins, and the list does not cover the MCP servers of a plugin. To block plugins, lock the MCP section."
+  },
+  {
     "code": "unsupported",
     "field": "client_version.min",
     "message": "The agent has no such setting. Codex has no limit on its version."

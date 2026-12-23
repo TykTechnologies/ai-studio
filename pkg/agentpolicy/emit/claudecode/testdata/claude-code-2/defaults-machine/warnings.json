@@ -1,5 +1,9 @@
 [
   {
+    "code": "requires",
+    "message": "The user cannot lift the denied MCP servers, the deny and ask rules, or the sandbox, but can still install Claude Code mods. A mod can add tools, is not sandboxed, and what it does itself can skip these rules. To block such mods, lock the MCP, permissions or sandbox section."
+  },
+  {
     "code": "always_locked",
     "field": "client_version.max",
     "message": "The policy lets the user change this, but the agent only takes it as locked."
