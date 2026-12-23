@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/x509"
 	"net/url"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -15,7 +16,9 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/logger"
 )
 
 // certStub is stubValidator with X.509-SVIDs: it accepts any but /expired.
@@ -104,11 +107,22 @@ func TestTokenAuthenticator_Certificates(t *testing.T) {
 	assert.ErrorIs(t, err, ErrTokenAuthUnavailable)
 }
 
+// openSQLiteFile is a migrated database in a file: the hub lists are written in
+// the background, and each connection to ":memory:" has a database of its own.
+func openSQLiteFile(t *testing.T) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "edge.db")+"?_busy_timeout=5000"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = database.Close(db) })
+	require.NoError(t, database.Migrate(db))
+	return db
+}
+
 // An edge restarted without its control plane goes by the bindings it was sent
 // last, not by its older snapshot: on SQLite, and on Postgres when
 // MGW_TEST_POSTGRES_DSN is set.
 func TestTokenAuthenticator_CertificatesAfterARestart(t *testing.T) {
-	for name, open := range map[string]func(*testing.T) *gorm.DB{"sqlite": setupEdgeSyncTestDB, "postgres": openPostgresSchema} {
+	for name, open := range map[string]func(*testing.T) *gorm.DB{"sqlite": openSQLiteFile, "postgres": openPostgresSchema} {
 		t.Run(name, func(t *testing.T) {
 			db := open(t)
 			resetInstalledTokenAuth(t)
