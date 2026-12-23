@@ -46,6 +46,7 @@ type gateway struct {
 	lost map[uint]bool
 
 	model, system, meta, thread, turn string
+	tools                             []obj
 	class                             models.RequestClass
 	read, write                       int64 // of the next call's input
 	reasoning                         *int64
@@ -55,7 +56,8 @@ type gateway struct {
 
 func newGateway(t testing.TB) *gateway {
 	g := &gateway{t: t, entries: make(chan *capture.Entry, 1), at: time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC),
-		lost: map[uint]bool{}, model: "m", system: "You are an agent.", currency: "USD"}
+		lost: map[uint]bool{}, model: "m", system: "You are an agent.", currency: "USD",
+		tools: []obj{{"name": "Read"}, {"name": "mcp__jira__search"}, {"name": "mcp__jira__edit"}}}
 	g.restart(1)
 	return g
 }
@@ -90,7 +92,7 @@ func (g *gateway) call(messages ...obj) uint {
 		system = slices.Insert(system, 0, obj{"type": "text", "text": "x-anthropic-billing-header: " + g.meta})
 	}
 	body, err := json.Marshal(obj{"system": system, "messages": sent,
-		"tools": []obj{{"name": "Read"}, {"name": "mcp__jira__search"}, {"name": "mcp__jira__edit"}}})
+		"tools": g.tools})
 	require.NoError(g.t, err)
 	req, err := contextledger.ReadRequest(contextledger.FormatAnthropic, body)
 	require.NoError(g.t, err)
@@ -605,6 +607,42 @@ func TestRoll_ClientMetadataInTheCache(t *testing.T) {
 	both := byCategory(g.roll().session.Usage)
 	assert.Equal(t, first[contextledger.CategoryClientMeta].UncachedTokens, both[contextledger.CategoryClientMeta].CacheReadTokens)
 	assert.Zero(t, both[contextledger.CategorySystemPrompt].CacheReadTokens)
+}
+
+// The header's rows and the other static ones are often of different calls, with
+// other blocks around them.
+func TestRoll_ClientMetadataOfAnotherCall(t *testing.T) {
+	order := func(g *gateway) (kinds []contextledger.Kind) {
+		rows := g.arrived()
+		records := make([]*models.LLMChatRecord, len(rows.records))
+		for i := range rows.records {
+			records[i] = &rows.records[i]
+		}
+		l := newLedger(rows, records)
+		for _, b := range l.blocksOf(l.of[records[len(records)-1]]) {
+			if b.Part == contextledger.PartStatic {
+				kinds = append(kinds, b.Kind)
+			}
+		}
+		return kinds
+	}
+	tool, meta, text := contextledger.KindToolDef, contextledger.KindClientMeta, contextledger.KindText
+
+	later := newGateway(t)
+	later.call(user("a"), assistant("b"))
+	later.meta = "aa"
+	later.call(user("a"), assistant("b"), user("c"), assistant("d"))
+	assert.Equal(t, []contextledger.Kind{tool, tool, tool, meta, text}, order(later), "the header came later")
+
+	fewer := newGateway(t)
+	fewer.meta = "aa"
+	fewer.call(user("a"), assistant("b"))
+	fewer.tools = fewer.tools[:1]
+	fewer.call(user("a"), assistant("b"), user("c"), assistant("d"))
+	assert.Equal(t, []contextledger.Kind{tool, meta, text}, order(fewer), "the tools changed")
+	fewer.tools = nil
+	fewer.call(user("a"), assistant("b"), user("c"), assistant("d"), user("e"), assistant("f"))
+	assert.Equal(t, []contextledger.Kind{meta, text}, order(fewer), "no tools")
 }
 
 // Two calls of one request to the same LLM.

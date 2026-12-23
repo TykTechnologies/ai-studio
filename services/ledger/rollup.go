@@ -307,8 +307,14 @@ func (l *ledger) startsTurn(r *models.LLMChatRecord) bool {
 func (l *ledger) blocksOf(c *call) []*block {
 	l.static = append(l.static[:0], c.static.defs...)
 	if m := metaOf(c); m != nil {
-		l.static = append(l.static, m.meta...)
-		slices.SortStableFunc(l.static, func(a, b *block) int { return cmp.Compare(a.Ordinal, b.Ordinal) })
+		// Its rows can be of another call than the others, so their ordinals do not
+		// compare. The header is the first block of the system prompt, which comes
+		// after the tools.
+		i := slices.IndexFunc(l.static, func(b *block) bool { return b.Kind != contextledger.KindToolDef })
+		if i < 0 {
+			i = len(l.static)
+		}
+		l.static = slices.Insert(l.static, i, m.meta...)
 	}
 	// From the last message back to the first: of each earlier call, the rows
 	// that were kept.
