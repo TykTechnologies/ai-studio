@@ -58,6 +58,7 @@ func TestPluginEndpoint_PersonalKey(t *testing.T) {
 		}))
 	}
 	snapshot("1", true)
+	dropCachedApps(t, 7501, 7502, 7503)
 	t.Cleanup(func() { snapshot("9", false) }) // settings and registry are process-wide
 
 	hasher, err := credhash.New("0123456789abcdef0123456789abcdef")
@@ -106,6 +107,7 @@ func TestPluginEndpoint_PersonalKey(t *testing.T) {
 		require.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 		require.NotNil(t, pm.got)
 		assert.Equal(t, app, pm.got.App.GetId(), "%q: the plugin gets the member App", project)
+		assert.Equal(t, map[uint32]string{7501: "PROJ-A", 7502: "PROJ-B"}[app], rr.Header().Get(projects.HeaderProject), "%q: the budget code", project)
 	}
 	for project, code := range map[string]string{"PROJ-C": "membership_suspended", "NOT-MINE": "project_not_allowed"} {
 		rr, pm := serve(project)
@@ -170,6 +172,7 @@ func TestPluginEndpoint_AgentFromActorOrClient(t *testing.T) {
 	})
 	t.Cleanup(func() { authidentity.RegisterRequirementsEnforcer(nil) })
 	t.Cleanup(func() { snapshot("2", nil) }) // process-wide
+	dropCachedApps(t, 7603)
 	endpointAppCache.set(7603, &pb.App{Id: 7603, IsActive: true})
 
 	agenttrace.SetEnabled(true)
@@ -228,6 +231,20 @@ func TestPluginEndpoint_AgentFromActorOrClient(t *testing.T) {
 	}
 }
 
+// dropCachedApps removes the Apps from the process-wide endpoint cache now and
+// when the test ends.
+func dropCachedApps(t *testing.T, ids ...uint) {
+	drop := func() {
+		endpointAppCache.mu.Lock()
+		defer endpointAppCache.mu.Unlock()
+		for _, id := range ids {
+			delete(endpointAppCache.items, id)
+		}
+	}
+	drop()
+	t.Cleanup(drop)
+}
+
 // agentGrantsManagement answers GetApp with one acting agent's App.
 type agentGrantsManagement struct {
 	services.ManagementServiceInterface
@@ -254,11 +271,13 @@ func TestPluginEndpoint_ActingAgentGrants(t *testing.T) {
 	require.NoError(t, err)
 	own := []*pb.AppPluginResourceAssociation{assoc(41, "servers", "shared", "app-only"), assoc(41, "prompts", "shared")}
 	appA := &pb.App{Id: 7611, Name: "A", IsActive: true, MonthlyBudget: 5, Metadata: map[string]string{"k": "v"}, PluginResources: own}
+	dropCachedApps(t, 7611)
 	endpointAppCache.set(7611, appA, false)
 
 	for _, tc := range []struct {
 		name, agentID string
 		mgmt          agentGrantsManagement
+		noStore       bool
 		status        int
 		body          string
 		want          []*pb.AppPluginResourceAssociation
@@ -270,6 +289,8 @@ func TestPluginEndpoint_ActingAgentGrants(t *testing.T) {
 		{name: "no agent", mgmt: agentGrantsManagement{err: errors.New("not read")}, status: http.StatusOK, want: own},
 		{name: "inactive agent App", agentID: "7612", mgmt: agentGrantsManagement{app: &database.App{PluginResourcesJSON: held}},
 			status: http.StatusForbidden, body: "app is inactive"},
+		{name: "no agent App", agentID: "7612", status: http.StatusServiceUnavailable, body: "credential_check_unavailable"},
+		{name: "no App store", agentID: "7612", noStore: true, status: http.StatusServiceUnavailable, body: "credential_check_unavailable"},
 		{name: "agent App not readable", agentID: "7612", mgmt: agentGrantsManagement{err: errors.New("db down")},
 			status: http.StatusServiceUnavailable, body: "credential_check_unavailable"},
 		{name: "agent grants not readable", agentID: "7612", mgmt: agentGrantsManagement{app: &database.App{IsActive: true, PluginResourcesJSON: []byte("{")}},
@@ -277,10 +298,14 @@ func TestPluginEndpoint_ActingAgentGrants(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pm := &endpointPluginManager{route: &EndpointRouteInfo{PluginID: 41, PluginName: "grants-ep", RequireAuth: true}}
+			svcs := &services.ServiceContainer{Management: &tc.mgmt}
+			if tc.noStore {
+				svcs = nil
+			}
 			router := gin.New()
 			router.Any("/plugins/*path", handlePluginEndpoint(&RouterConfig{
 				PluginManager: pm,
-				Services:      &services.ServiceContainer{Management: &tc.mgmt},
+				Services:      svcs,
 				TokenAuth: func(*http.Request, proxy.AuthTarget, string) proxy.TokenAuthResult {
 					return proxy.TokenAuthResult{Outcome: proxy.TokenAuthAccepted, AppID: 7611, IssuerSlug: "idp", ClientID: "client",
 						Identity: &authidentity.IdentityContext{AgentID: tc.agentID, Client: &authidentity.Client{ID: "client"}}}
