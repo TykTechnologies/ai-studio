@@ -47,6 +47,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/v2/pkg/netguard"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/mockllm"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 )
@@ -143,6 +144,7 @@ type liveEdgeOpts struct {
 	tenantClaim, clientIDClaim string // "" keeps the defaults (tid, azp)
 	tenant, client             string // bound to the active App
 	inactive                   bool   // bind the client to an inactive App instead
+	subjectMode                string // "" keeps the default (auto)
 }
 
 // newLiveEdge starts a microgateway with no plugins: one LLM on a mock
@@ -214,6 +216,7 @@ func newLiveEdge(t *testing.T, o liveEdgeOpts) *confEdge {
 		TokenIssuers: []*pb.TokenIssuerConfig{{
 			Id: liveIssuerID, Slug: "live", Name: "live", IssuerUrl: o.issuerURL, Audience: o.audience,
 			TenantClaim: o.tenantClaim, ClientIdClaim: o.clientIDClaim, Enabled: true,
+			SubjectMode: o.subjectMode,
 		}},
 		TokenAuthSettings: &pb.TokenAuthSettingsConfig{JwksCacheTtlSeconds: 3600, JwksMaxStaleSeconds: 86400, TokenLeewaySeconds: 30},
 	}
@@ -273,7 +276,11 @@ func runLiveIDP(t *testing.T, idp liveIDP) {
 		e := newLiveEdge(t, o)
 		status, body := e.chat(t, tok)
 		require.Equal(t, http.StatusUnauthorized, status, "%s", body)
-		assert.JSONEq(t, `{"status":401,"message":"invalid_token","error":"invalid_token"}`, string(body))
+		want := `{"status":401,"message":"invalid_token","error":"invalid_token"}`
+		if tok == "" {
+			want = `{"status":401,"message":"invalid credential"}`
+		}
+		assert.JSONEq(t, want, string(body))
 		assert.Zero(t, e.backend.GetRequestCount(), "nothing went upstream")
 		e.refusalLogged(t, 0, reason)
 		for _, s := range tokens {
@@ -327,13 +334,17 @@ func runLiveIDP(t *testing.T, idp liveIDP) {
 			o.audience = "api://not-this-api"
 			refused(t, o, tok, "wrong_audience")
 		})
+		// These tokens' sub differs from the client ID, so in subject mode
+		// auto an unbound client's is taken for a person's.
+		service := mapped
+		service.subjectMode = tokenauth.SubjectModeNever
 		t.Run("unbound client", func(t *testing.T) {
-			o := mapped
+			o := service
 			o.client = "some-other-client"
 			refused(t, o, tok, "unknown_client")
 		})
 		t.Run("client bound in another tenant", func(t *testing.T) {
-			o := mapped
+			o := service
 			o.tenant = "some-other-tenant"
 			refused(t, o, tok, "unknown_client")
 		})
