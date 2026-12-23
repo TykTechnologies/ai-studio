@@ -244,6 +244,8 @@ A waiting client is not asked about on every request: Microgateways remember a p
 
 A client stops being accepted when its App is deactivated or deleted, its App's key is deactivated, the App's owner is disabled or deleted, its binding is removed or changed, or its issuer is disabled or deleted. Connected Microgateways refuse it within about a second, as for App keys. Disabling a user stops the tokens that name them just as fast, through every client. A suspension that arrives while a Microgateway stores a new configuration takes effect when that is done, which can take a few seconds with thousands of Apps. A Microgateway that was disconnected catches up within one heartbeat (30 s) of reconnecting. Microgateways keep the last list of bound clients across restarts, so a revoked client stays refused from the first request after a restart.
 
+A Microgateway that is cut off from AI Studio goes on accepting tokens from what it last received, for `EDGE_CREDENTIAL_SYNC_MAX_AGE` (24 hours by default, `0` for no limit). This applies with and without full credential sync, and also to a Microgateway that restarts while it is cut off. After that it answers 503 `credential_check_unavailable` with `Retry-After`, and accepts tokens again as soon as it is back in contact.
+
 ## FIPS
 
 Tokens signed with RS256, RS384, RS512, PS256, PS384, PS512, ES256, ES384 or ES512 are accepted; HMAC (`HS256` and the like) and `none` are always refused. In a [FIPS build](./fips.md), RSA keys must be at least 2048 bits.
@@ -281,7 +283,7 @@ A valid token that names a person, or an agent, can be refused with a code the c
 | 400 | `project_required` | Send `X-Tyk-Project`, or have the user choose a default project. |
 | 403 | `membership_suspended` | The user's membership in the project is suspended. |
 | 403 | `user_tokens_unavailable` | Set `EDGE_CREDENTIAL_SYNC=full` on the Microgateway. If it is set, the control plane does not offer credential sync. |
-| 503 | `credential_check_unavailable` | Retry after the time in `Retry-After`. The Microgateway's credential list has not synced yet, or is older than `EDGE_CREDENTIAL_SYNC_MAX_AGE`. Or it has no usable signing keys for the token's issuer; check that it can reach the issuer. |
+| 503 | `credential_check_unavailable` | Retry after the time in `Retry-After`. The Microgateway's credential list or client bindings have not synced yet, or AI Studio last confirmed them longer ago than `EDGE_CREDENTIAL_SYNC_MAX_AGE`. Or it has no usable signing keys for the token's issuer; check that it can reach the issuer. |
 
 [Agent Identity](./agent-identity.md#error-codes) lists the other identity codes.
 
