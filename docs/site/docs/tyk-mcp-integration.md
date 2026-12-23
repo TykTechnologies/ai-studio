@@ -313,6 +313,9 @@ evaluates that on the spot and on every sync:
 - **Widening** (an access policy that grants a proxy the key did not reach)
   waits as `pending_widen` for an administrator to apply, unless the person
   who caused it may already execute on credentials.
+  Only the new servers wait. New limits and tool rules of the servers the key
+  already has, and removals, are applied meanwhile. If the App has no other
+  server left on the key, the key is switched off until the approval.
 - A **vanished policy** is dropped; a key left without an access policy is
   switched off rather than left open.
 - Policies someone added to the key on the Dashboard are preserved,
@@ -370,7 +373,8 @@ the App's own key for the connection, at `/app-<app id>-mcp/` on the gateway.
   AI Studio tries again at every sync, and the App page shows a message until
   then.
 - **Adding a server:** choose **Save again** on the App page. A server the App
-  gains does not join by itself.
+  gains does not join by itself. If it is waiting for an administrator to add
+  it to the App's key, it can join only after that.
 - **Removing a server:** a server the App's key no longer reaches leaves the
   aggregator at once, and so does a tool. If the aggregator cannot be updated,
   the key loses it instead. If the key cannot be updated either, it keeps what
