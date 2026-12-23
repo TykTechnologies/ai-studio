@@ -148,6 +148,11 @@ func (b *IdentityBudgets) Record(userID uint, agentType string, dollars float64)
 func (b *IdentityBudgets) Sync(list []budget.IdentityBudgetData, recalculated bool) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	return b.sync(list, recalculated)
+}
+
+// sync is Sync with b.mu held.
+func (b *IdentityBudgets) sync(list []budget.IdentityBudgetData, recalculated bool) bool {
 	next := make(map[identityBudgetKey]*identityBudget, len(list))
 	changed := len(list) != len(b.entries)
 	now := b.now()
@@ -173,11 +178,13 @@ func (b *IdentityBudgets) Sync(list []budget.IdentityBudgetData, recalculated bo
 	return changed
 }
 
-// restore takes the stored budgets and their stored spend, at a start.
+// restore takes the stored budgets and their stored spend, at a start. Requests
+// may be served meanwhile: what they spend is recorded before or after, never
+// in between.
 func (b *IdentityBudgets) restore(list []budget.IdentityBudgetData, spend []database.BudgetSpend) {
-	b.Sync(list, false)
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.sync(list, false)
 	clear(b.unsaved) // it is what is stored
 	for _, r := range spend {
 		if e := b.entries[identityBudgetKey{r.Scope, r.SpendKey}]; e != nil && samePeriod(r, e.start, e.end) {

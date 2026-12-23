@@ -6,6 +6,7 @@ package services
 import (
 	"slices"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -334,6 +335,102 @@ func TestBudgetRestore_EmptySyncClearsUnreadRows(t *testing.T) {
 	_, blocked := x.h.blocks.Reason(3)
 	assert.False(t, blocked)
 	x.requireRefused(false, "removed")
+}
+
+// The stored spend could not be read and a sync brought the control plane's:
+// from then on the spend is stored again.
+func TestBudgetSpend_StoredAgainAfterASync(t *testing.T) {
+	x := newSpendRestartTest(t, setupEdgeSyncTestDB(t))
+	pool, err := x.svc.db.DB()
+	require.NoError(t, err)
+	pool.SetMaxOpenConns(1)
+	table := &database.BudgetSpend{}
+	require.NoError(t, x.svc.db.Migrator().RenameTable(table, "away"))
+	x.restart()
+	x.figures(0.2, false)
+	require.NoError(t, x.svc.db.Migrator().RenameTable("away", table))
+	x.spend(0.4)
+	x.w.flush(nil)
+	x.restart()
+	x.requireSpent(0.6, "the sync's 0.2 and 0.4 after it")
+}
+
+// The stored App blocks could not be read, and those a sync brought could not
+// be stored: a later try does not bring the old ones back.
+func TestBudgetRestore_RetryKeepsSyncedBlocks(t *testing.T) {
+	x := newSpendRestartTest(t, setupEdgeSyncTestDB(t))
+	pool, err := x.svc.db.DB()
+	require.NoError(t, err)
+	pool.SetMaxOpenConns(1)
+	x.sync(BudgetSyncPayload{Blocks: map[uint32]string{3: "old"}})
+	table := &database.BudgetBlock{}
+	require.NoError(t, x.svc.db.Migrator().RenameTable(table, "away"))
+	x.restart()
+	x.sync(BudgetSyncPayload{Blocks: map[uint32]string{4: "new"}})
+	require.NoError(t, x.svc.db.Migrator().RenameTable("away", table))
+	var stored []database.BudgetBlock
+	require.NoError(t, x.svc.db.Find(&stored).Error)
+	require.Len(t, stored, 1)
+	require.EqualValues(t, 3, stored[0].AppID, "the old set is what is stored")
+
+	x.h.mu.Lock()
+	err = x.h.loadAppBlocks(x.svc.db)
+	x.h.mu.Unlock()
+	require.NoError(t, err)
+	_, blocked := x.h.blocks.Reason(3)
+	assert.False(t, blocked, "the old block")
+	_, blocked = x.h.blocks.Reason(4)
+	assert.True(t, blocked, "the new block")
+}
+
+// A budget's period changed and the gateway restarted before the next flush:
+// the spend stored for the old period, which has not ended, does not count.
+func TestBudgetSpend_OtherPeriodIsNotRestored(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		x := newSpendRestartTest(t, db)
+		x.figures(0.9, false)
+		x.w.flush(nil)
+		d := x.data(models.IdentityBudgetUser, "5", 1, 0, "")
+		d.PeriodEnd = x.to.Add(24 * time.Hour)
+		x.syncBudgets(d)
+		x.restart()
+		require.NoError(t, x.svc.CheckIdentityBudget(5, ""))
+		require.Zero(t, x.spent()[1])
+		x.spend(0.2)
+		require.InDelta(t, 0.2, x.spent()[1], 1e-9)
+	})
+}
+
+// Requests served while the stored budgets are restored: whatever was recorded
+// on a budget counts on top of its stored spend.
+func TestIdentityBudgets_RecordDuringRestore(t *testing.T) {
+	now := time.Now()
+	start, end := now.Add(-time.Hour), now.Add(time.Hour)
+	key := identityBudgetKey{models.IdentityBudgetUser, "5"}
+	list := []budget.IdentityBudgetData{{Scope: key.scope, Key: key.key, Limit: 9, PeriodStart: start, PeriodEnd: end}}
+	stored := []database.BudgetSpend{newSpendRow(key.scope, key.key, start, end, 2, false).BudgetSpend}
+	for range 300 {
+		b := NewIdentityBudgets()
+		recorded := 0
+		b.now = func() time.Time { // called with the lock held, by each Record once
+			if b.entries[key] != nil {
+				recorded++
+			}
+			return now
+		}
+		b.any.Store(true)
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() {
+				for range 200 {
+					b.Record(5, "", 1)
+				}
+			})
+		}
+		b.restore(list, stored)
+		wg.Wait()
+		require.Equal(t, 2+float64(recorded), b.entries[key].spent)
+	}
 }
 
 // The gateway's writer stores the spend of the sets the budget service and
