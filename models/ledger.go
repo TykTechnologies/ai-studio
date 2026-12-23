@@ -1,6 +1,7 @@
 package models
 
 import (
+	"bytes"
 	"fmt"
 	"time"
 
@@ -28,13 +29,12 @@ import (
 // session id, or one of an edge that writes no ledger. It counts in Calls and
 // not in CoveredCalls, and is never shown as zero tokens or as a first call.
 //
-// A call with a row is covered only when the calls it builds on have theirs:
-// its ParentCallID and that one's, back to a first call, and the StaticCallID.
-// One can be missing because its batch was lost or its rows were left out (see
-// below). What the kept blocks were is then unknown, so the call counts in
-// Calls only, and none of its rows count. The next first call of the thread is
-// covered again. As rollups are recomputed, so is the call when the missing
-// rows still arrive.
+// A call with a row is covered only when the calls it builds on are: its
+// ParentCallID, back to a first call, and its StaticCallID. One can be missing
+// because its batch was lost or its rows were left out (see below). What the
+// kept blocks were is then unknown, so the call counts in Calls only, and none
+// of its rows count. The next first call of the thread is covered again. As
+// rollups are recomputed, so is the call when the missing rows still arrive.
 //
 // A guardrail judge's call (GuardrailJudgeInteraction) is not one of the
 // agent's calls, although its chat record has the user, agent type and session
@@ -260,27 +260,36 @@ func SessionLedgerBlocks(db *gorm.DB, appID, userID uint, sessionID string) ([]L
 }
 
 // coveredLedgerCalls returns, by CallID, the calls of a session that build
-// only on calls that are stored too.
+// only on calls that are covered too.
 func coveredLedgerCalls(calls []LedgerCall) map[string]*LedgerCall {
-	stored, children := make(map[string]*LedgerCall, len(calls)), map[string][]*LedgerCall{}
-	for i := range calls {
-		stored[string(calls[i].CallID)] = &calls[i]
-	}
+	needs, dependents := make(map[*LedgerCall]int, len(calls)), map[string][]*LedgerCall{}
 	var next []*LedgerCall
-	for _, c := range stored {
-		switch {
-		case stored[string(c.StaticCallID)] == nil:
-		case len(c.ParentCallID) == 0:
+	for i := range calls {
+		c := &calls[i]
+		need := func(id []byte) {
+			needs[c]++
+			dependents[string(id)] = append(dependents[string(id)], c)
+		}
+		if len(c.ParentCallID) > 0 {
+			need(c.ParentCallID)
+		}
+		if !bytes.Equal(c.StaticCallID, c.CallID) {
+			need(c.StaticCallID)
+		}
+		if needs[c] == 0 {
 			next = append(next, c)
-		default:
-			children[string(c.ParentCallID)] = append(children[string(c.ParentCallID)], c)
 		}
 	}
 	covered := make(map[string]*LedgerCall, len(calls))
 	for len(next) > 0 {
 		c := next[len(next)-1]
+		next = next[:len(next)-1]
 		covered[string(c.CallID)] = c
-		next = append(next[:len(next)-1], children[string(c.CallID)]...)
+		for _, d := range dependents[string(c.CallID)] {
+			if needs[d]--; needs[d] == 0 {
+				next = append(next, d)
+			}
+		}
 	}
 	return covered
 }

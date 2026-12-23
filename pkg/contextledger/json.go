@@ -1,6 +1,7 @@
 package contextledger
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"unicode/utf16"
@@ -81,7 +82,7 @@ func (o *object) without(names ...string) *object {
 
 // with returns a copy of o with another value for a member it has.
 func (o *object) with(key string, v any) *object {
-	out := &object{members: slices.Clone(o.members), index: o.index}
+	out := &object{members: slices.Clone(o.members), index: maps.Clone(o.index)}
 	out.members[o.find(key)].value = v
 	return out
 }
@@ -136,6 +137,8 @@ func (p *jsonParser) expect(c byte) {
 	}
 }
 
+var literals = [...]member{{"null", nil}, {"true", true}, {"false", false}}
+
 func (p *jsonParser) value(depth int) any {
 	p.space()
 	switch c := p.peek(); {
@@ -153,10 +156,10 @@ func (p *jsonParser) value(depth int) any {
 	case c == '-' || c >= '0' && c <= '9':
 		return p.number()
 	}
-	for word, v := range map[string]any{"null": nil, "true": true, "false": false} {
-		if strings.HasPrefix(p.s[p.i:], word) {
-			p.i += len(word)
-			return v
+	for _, l := range literals {
+		if strings.HasPrefix(p.s[p.i:], l.key) {
+			p.i += len(l.key)
+			return l.value
 		}
 	}
 	p.fail()

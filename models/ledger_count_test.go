@@ -185,6 +185,16 @@ func TestSessionLedgerBlocks_Postgres(t *testing.T) {
 			e.send("", "a", "b")
 			e.lose(lost)
 		}, 2, 1, 1},
+		// The call with the static blocks is stored, but builds on a lost one.
+		{"a static call that is not covered", func(e *ledgerEdge) {
+			e.send("", "a")
+			lost := e.send("agent-1", "task")
+			main := e.threads[""]
+			main.staticCall = e.send("agent-1", "task", "x")
+			e.threads[""] = main
+			e.send("", "a", "b")
+			e.lose(lost)
+		}, 3, 1, 1},
 	}
 	pgtest.ForEachEngine(t, func(t *testing.T, engine pgtest.Engine, db *gorm.DB) {
 		if engine == pgtest.Postgres {
