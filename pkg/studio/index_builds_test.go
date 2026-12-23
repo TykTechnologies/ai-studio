@@ -161,41 +161,12 @@ func replicaPool(t *testing.T, db *gorm.DB) *gorm.DB {
 	return other
 }
 
-// holdIndexBuild opens a transaction that has written to proxy_logs: a
-// concurrent index build waits for it until release commits it, so the
-// build stays in progress for as long as the test needs.
-func holdIndexBuild(t *testing.T, db *gorm.DB) (release func()) {
-	t.Helper()
-	tx := db.Begin()
-	require.NoError(t, tx.Error)
-	require.NoError(t, tx.Exec(`INSERT INTO proxy_logs (created_at, updated_at, time_stamp, response_code)
-		VALUES (now(), now(), now(), 200)`).Error)
-	var once sync.Once
-	release = func() { once.Do(func() { require.NoError(t, tx.Commit().Error) }) }
-	t.Cleanup(release)
-	return release
-}
-
 // indexBuilders lists the sessions running a CREATE INDEX on proxy_logs.
 func indexBuilders(t *testing.T, db *gorm.DB) []int {
 	t.Helper()
 	var pids []int
 	require.NoError(t, db.Raw(`SELECT pid FROM pg_stat_progress_create_index WHERE relid = to_regclass('proxy_logs')`).Scan(&pids).Error)
 	return pids
-}
-
-// waitIndexBuildHeld waits until a build waits for the writer that
-// holdIndexBuild keeps open. The INVALID index is in the catalog by then.
-// Postgres lists the build from before that, so its being listed is not
-// enough.
-func waitIndexBuildHeld(t *testing.T, db *gorm.DB) {
-	t.Helper()
-	require.Eventually(t, func() bool {
-		var n int
-		db.Raw(`SELECT COUNT(*) FROM pg_stat_progress_create_index
-			WHERE relid = to_regclass('proxy_logs') AND phase = 'waiting for writers before build'`).Scan(&n)
-		return n > 0
-	}, 30*time.Second, 10*time.Millisecond, "the build waits for the open writer")
 }
 
 // Two replicas starting together on Postgres: the one holding the leader
@@ -205,7 +176,7 @@ func TestConcurrentIndexBuilds_TwoReplicasStartingTogether(t *testing.T) {
 	db := pgtest.OpenPostgres(t, 6)
 	require.NoError(t, db.AutoMigrate(models.AnalyticsModels()...))
 	pools := []*gorm.DB{db, replicaPool(t, db)}
-	release := holdIndexBuild(t, db)
+	release := pgtest.HoldIndexBuild(t, db)
 
 	ctx, cancel := context.WithCancel(t.Context())
 	var wg sync.WaitGroup
@@ -224,7 +195,7 @@ func TestConcurrentIndexBuilds_TwoReplicasStartingTogether(t *testing.T) {
 
 	// The leader's build waits for the open writer; meanwhile nobody else
 	// builds, and the build is not dropped.
-	waitIndexBuildHeld(t, db)
+	pgtest.WaitIndexBuildHeld(t, db)
 	first := indexBuilders(t, db)
 	time.Sleep(500 * time.Millisecond)
 	assert.Equal(t, first, indexBuilders(t, db), "one build, still the same one")
@@ -278,7 +249,7 @@ func TestConcurrentIndexBuilds_LeaderDiesMidBuild(t *testing.T) {
 	db := pgtest.OpenPostgres(t, 4)
 	require.NoError(t, db.AutoMigrate(models.AnalyticsModels()...))
 	other := replicaPool(t, db)
-	release := holdIndexBuild(t, db)
+	release := pgtest.HoldIndexBuild(t, db)
 	opts := cluster.LeadershipOptions{TTL: 3 * time.Second, Renew: 200 * time.Millisecond}
 
 	a := cluster.NewLeadership(db, cluster.LeaderLease, "a", opts)
@@ -300,7 +271,7 @@ func TestConcurrentIndexBuilds_LeaderDiesMidBuild(t *testing.T) {
 	}()
 
 	// A's build is under way (waiting for the open writer).
-	waitIndexBuildHeld(t, db)
+	pgtest.WaitIndexBuildHeld(t, db)
 	// A dies: its build is cancelled, its lease goes.
 	killA()
 	<-aDone
@@ -332,7 +303,7 @@ func TestConcurrentIndexBuilds_RetriesWhileNotBuilt(t *testing.T) {
 	t.Cleanup(func() { indexBuildRetry = retry })
 
 	admin := replicaPool(t, db)
-	release := holdIndexBuild(t, db)
+	release := pgtest.HoldIndexBuild(t, db)
 	adminCtx, cancelAdmin := context.WithCancel(t.Context())
 	adminDone := make(chan error, 1)
 	go func() {

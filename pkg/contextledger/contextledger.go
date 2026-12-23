@@ -91,9 +91,10 @@ const (
 type Delta int16
 
 const (
-	// DeltaFirst: no call the edge knows shares a prefix; every block has a
-	// row. After a restart, or on another replica, that can be a call in the
-	// middle of a session.
+	// DeltaFirst: no call the edge knows shares a prefix, or none whose tokens
+	// this one's can be built on: it went to another model, or its total is
+	// less than its kept blocks took. Every block has a row. After a restart, or
+	// on another replica, that can be a call in the middle of a session.
 	DeltaFirst Delta = 1
 	// DeltaAppend: the messages start with all of the parent's; only the
 	// blocks after them have rows.
@@ -144,8 +145,8 @@ type Classification struct {
 	Confidence float32
 }
 
-// Classifier is one tier of classification: the structural rules, the
-// dictionary, or the classifier model. Tiers are asked in that order until
+// Classifier is a tier of classification after the structural rules (Rule):
+// the dictionary, or the classifier model. Tiers are asked in that order until
 // one answers. ok is false when this tier cannot place the block.
 type Classifier interface {
 	Classify(ctx context.Context, b Block, fp Hash) (c Classification, ok bool, err error)

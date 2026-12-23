@@ -451,7 +451,7 @@ func TestAgentAdminHold_ConcurrentOwnerResume_Postgres(t *testing.T) {
 	for round := 0; round < 25; round++ {
 		_, err := s.SetOwnAgentStatus(agent.ID, models.AgentStatusSuspended, user.ID)
 		require.NoError(t, err)
-		errs := runConcurrently(2, func(i int) error {
+		errs := runConcurrently(t, 2, func(i int) error {
 			if i == 0 {
 				_, err := s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, 0)
 				return err
