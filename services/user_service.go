@@ -377,10 +377,8 @@ func (s *Service) SetUserDisabled(actorID, id uint, disabled bool) (*models.User
 	if err != nil {
 		return nil, err
 	}
+	defer s.syncAppMCPGrants(uniqueUintIDs(changedApps)...)
 	s.publishCredentialChanged(revoked...)
-	for _, appID := range uniqueUintIDs(changedApps) {
-		s.syncAppMCPGrants(appID)
-	}
 	if disabled {
 		if err := s.revokeUserOAuthGrants(id); err != nil {
 			return nil, err
@@ -662,10 +660,12 @@ func (s *Service) DeleteUser(user *models.User) error {
 	if err := tx.Commit().Error; err != nil {
 		return err
 	}
-	s.publishCredentialChanged(revoked...)
+	appIDs := make([]uint, 0, len(userApps))
 	for _, app := range userApps {
-		s.syncAppMCPGrants(app.ID)
+		appIDs = append(appIDs, app.ID)
 	}
+	defer s.syncAppMCPGrants(appIDs...)
+	s.publishCredentialChanged(revoked...)
 	if err := s.revokeUserOAuthGrants(user.ID); err != nil {
 		return err
 	}

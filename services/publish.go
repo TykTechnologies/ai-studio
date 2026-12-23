@@ -102,13 +102,13 @@ func (s *Service) SetAppActive(id uint, active bool, userID uint) (*models.App, 
 		return nil, err
 	}
 	app.IsActive = active
+	defer s.syncAppMCPGrants(id)
 	if s.SystemEvents != nil {
 		s.SystemEvents.EmitAppUpdated(app, app.ID, userID)
 	}
 	// Edges drop what they cached for the App's key: an inactive App's
 	// key is refused at once.
 	s.appCredentialChanged(app)
-	s.syncAppMCPGrants(id)
 	if !active {
 		// ...and the MCP OAuth tokens issued for it.
 		if err := s.revokeAppOAuthGrants(app.ID); err != nil {

@@ -785,6 +785,8 @@ func (s *Service) deleteApp(id uint, emit, projectHost bool) error {
 		return &AppIsTemplateError{PermissionTags: tags}
 	}
 
+	// Also when a step below fails: the key may be gone by then.
+	defer s.syncAppMCPGrants(id)
 	// Delete the associated credential
 	if app.CredentialID != 0 {
 		if err := s.deleteCredential(app.CredentialID); err != nil {
@@ -819,7 +821,6 @@ func (s *Service) deleteApp(id uint, emit, projectHost bool) error {
 	if err := app.Delete(s.DB); err != nil {
 		return err
 	}
-	s.syncAppMCPGrants(id)
 	// Deleting the credential above revoked its Apps' MCP OAuth tokens; an
 	// App without one is revoked here (midsommar-clean-vhgj.186).
 	if app.CredentialID == 0 {
@@ -896,7 +897,7 @@ func (s *Service) activateApp(app *models.App, projectHost bool) error {
 	if err := app.ActivateCredential(s.DB); err != nil {
 		return err
 	}
-	s.syncAppMCPGrants(app.ID)
+	defer s.syncAppMCPGrants(app.ID)
 	s.appCredentialChanged(app)
 
 	// Emit app approved event (credential activated)
@@ -938,7 +939,7 @@ func (s *Service) deactivateApp(app *models.App, projectHost bool) error {
 	if err := app.DeactivateCredential(s.DB); err != nil {
 		return err
 	}
-	s.syncAppMCPGrants(app.ID)
+	defer s.syncAppMCPGrants(app.ID)
 	s.appCredentialChanged(app)
 	return s.revokeCredentialOAuthGrants(app.CredentialID)
 }

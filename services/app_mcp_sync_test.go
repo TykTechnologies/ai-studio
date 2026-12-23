@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services/tykmcp"
@@ -72,4 +73,82 @@ func TestAppAccessChanges_SyncTheMCPGrants(t *testing.T) {
 	syncs.usable = nil
 	require.NoError(t, s.DeleteUser(owner))
 	assert.Equal(t, []bool{false, false}, syncs.usable, "both of the owner's apps")
+}
+
+// tokensAtSync records, at each SyncAppGrants, the App's MCP OAuth tokens
+// and how long the call may take.
+type tokensAtSync struct {
+	tykmcp.Service
+	s         *Service
+	tokens    []int64
+	deadlines []time.Time
+}
+
+func (g *tokensAtSync) SyncAppGrants(ctx context.Context, appID uint) error {
+	var n int64
+	if err := g.s.DB.Model(&models.AccessToken{}).Where("app_id = ?", appID).Count(&n).Error; err != nil {
+		return err
+	}
+	deadline, _ := ctx.Deadline()
+	g.tokens, g.deadlines = append(g.tokens, n), append(g.deadlines, deadline)
+	return nil
+}
+
+// Tyk may be slow: every change that ends an App's access ends its OAuth
+// tokens first, and a change of several Apps waits for Tyk only once.
+func TestAppAccessChanges_AskTykLast(t *testing.T) {
+	for name, change := range map[string]func(*Service, *models.User, *models.App) error{
+		"App switched off": func(s *Service, _ *models.User, a *models.App) error {
+			_, err := s.SetAppActive(a.ID, false, 1)
+			return err
+		},
+		"App's key switched off": func(s *Service, _ *models.User, a *models.App) error { return s.DeactivateAppCredential(a.ID) },
+		"App deleted":            func(s *Service, _ *models.User, a *models.App) error { return s.DeleteApp(a.ID) },
+		"credential switched off": func(s *Service, _ *models.User, a *models.App) error {
+			return s.DeactivateCredential(a.CredentialID)
+		},
+		"credential saved as off": func(s *Service, _ *models.User, a *models.App) error {
+			cred, err := s.GetCredentialByID(a.CredentialID)
+			if err != nil {
+				return err
+			}
+			cred.Active = false
+			return s.UpdateCredential(cred)
+		},
+		"credential deleted": func(s *Service, _ *models.User, a *models.App) error { return s.DeleteCredential(a.CredentialID) },
+		"user disabled": func(s *Service, u *models.User, _ *models.App) error {
+			_, err := s.SetUserDisabled(u.ID+100, u.ID, true)
+			return err
+		},
+		"user deleted": func(s *Service, u *models.User, _ *models.App) error { return s.DeleteUser(u) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, db := setupAppTest(t)
+			owner := createTestAppUser(t, s, "owner@example.com", "Owner")
+			var apps []*models.App
+			for _, n := range []string{"A", "B"} {
+				app := &models.App{Name: n, UserID: owner.ID}
+				require.NoError(t, app.Create(db))
+				require.NoError(t, app.ActivateCredential(db))
+				_, _, err := NewAccessTokenService(db).CreateAccessToken(CreateAccessTokenArgs{
+					ClientID: "client", UserID: owner.ID, Scope: "mcp", ExpiresIn: time.Hour, AppID: &app.ID,
+				})
+				require.NoError(t, err)
+				apps = append(apps, app)
+			}
+			syncs := &tokensAtSync{s: s}
+			s.TykMCP = syncs
+			require.NoError(t, change(s, owner, apps[0]))
+
+			want := []int64{0}
+			if name == "user disabled" || name == "user deleted" {
+				want = []int64{0, 0}
+			}
+			require.Equal(t, want, syncs.tokens)
+			for _, d := range syncs.deadlines {
+				assert.False(t, d.IsZero(), "the wait for Tyk is bounded")
+				assert.Equal(t, syncs.deadlines[0], d, "for all Apps together")
+			}
+		})
+	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -147,15 +148,29 @@ func (s *Service) GetAppMCPServers(appID uint) ([]models.MCPServer, error) {
 	return app.MCPServers, nil
 }
 
-// syncAppMCPGrants asks the Tyk MCP integration (Enterprise) to reconcile
-// the grant ledger. Best effort: a failure is logged, never surfaced to the
-// App operation that triggered it.
-func (s *Service) syncAppMCPGrants(appID uint) {
-	if s.TykMCP == nil {
+// mcpGrantSyncTimeout bounds what one change waits for Tyk, however many
+// Apps and keys it touches.
+const mcpGrantSyncTimeout = 30 * time.Second
+
+// syncAppMCPGrants asks the Tyk MCP integration (Enterprise) to bring the
+// grants and Tyk keys of Apps in step with them. Best effort: a failure is
+// logged, never surfaced to the operation that triggered it, and the
+// integration's next scheduled sync tries again.
+//
+// Tyk may be slow or not answer, so callers defer it: ending the App's OAuth
+// tokens and telling the edges never wait for it.
+func (s *Service) syncAppMCPGrants(appIDs ...uint) {
+	if s.TykMCP == nil || len(appIDs) == 0 {
 		return
 	}
-	if err := s.TykMCP.SyncAppGrants(context.Background(), appID); err != nil {
-		logAppMCPGrantSyncFailure(appID, err)
+	ctx, cancel := context.WithTimeout(context.Background(), mcpGrantSyncTimeout)
+	defer cancel()
+	// Every App is visited, also once the time is up: its grants are closed
+	// in Studio's own database, and its keys record why they are not off.
+	for _, appID := range appIDs {
+		if err := s.TykMCP.SyncAppGrants(ctx, appID); err != nil {
+			logAppMCPGrantSyncFailure(appID, err)
+		}
 	}
 }
 
@@ -170,9 +185,7 @@ func (s *Service) syncMCPGrantsOfCredential(credentialID uint) {
 		logger.Warnf("mcp access grants of credential %d not reconciled: %v", credentialID, err)
 		return
 	}
-	for _, id := range appIDs {
-		s.syncAppMCPGrants(id)
-	}
+	s.syncAppMCPGrants(appIDs...)
 }
 
 // MCPKeyWarnings says which Tyk keys of an App that was just suspended or
