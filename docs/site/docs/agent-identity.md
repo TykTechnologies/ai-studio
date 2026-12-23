@@ -248,6 +248,8 @@ GET /api/v1/analytics/identity-usage?start_date=2026-12-01&end_date=2026-12-31&g
 
 `group_by` is `agent_id`, `user_id` or `agent_type_id`. You can filter by `agent_id`, `user_id`, `agent_type_id`, `agent_type_source` and `app_id`. A client can declare any agent type, so filter by `agent_type_source`: `registry` counts the types set on your agents, `token` those of sign-in tokens. The report needs `analytics` read.
 
+The report leaves out a guardrail's calls to its [judge LLM](./guardrails.md#second-opinion-llm-judge). They are the judge LLM's spend, not the spend of the user or agent whose request was judged. Their records keep the identity, so you can still see whose request it was.
+
 ## Identity in traces
 
 The gateway's request span carries `tyk.identity.*` attributes, such as `tyk.identity.agent.id`, `tyk.identity.assurance` and `tyk.identity.delegation_mode`. A request refused for its identity has `tyk.identity.decision` set to `deny`, and the error code in `tyk.identity.deny_reason`. The [attribute table](./agent-tracing.md) lists them all. Spans never carry tokens or keys.
