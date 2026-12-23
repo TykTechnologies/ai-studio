@@ -252,7 +252,7 @@ func TestControlServer_StopEndsEdgeStreams(t *testing.T) {
 	// before it is claimed. Over gRPC the handler's return ends the stream,
 	// and Stop waits for that.
 	stream.cancel()
-	server.receivers.Wait()
+	waitReceivers(t, server)
 	_, closed, _ := rec.snapshot()
 	assert.Equal(t, [][2]string{{"edge-1", session}}, closed)
 	assert.Equal(t, models.EdgeStatusDisconnected, streamEdgeRow(t, db, "edge-1").Status)
