@@ -5,17 +5,13 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 func setupManifestServiceTest(t *testing.T) (*PluginManifestService, *gorm.DB) {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
-	err = studiodb.Migrate(db)
-	require.NoError(t, err)
+	db := studiodb.Open(t)
 
 	service := NewPluginManifestService(db, nil)
 	return service, db

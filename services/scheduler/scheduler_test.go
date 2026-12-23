@@ -7,10 +7,10 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -32,11 +32,10 @@ func (m *mockPluginClient) ExecuteScheduledTask(ctx context.Context, pluginID ui
 
 // setupTestDB creates an in-memory SQLite database for testing
 func setupTestDB(t *testing.T) *gorm.DB {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
+	db := studiodb.OpenEmpty(t)
 
 	// Migrate tables
-	err = db.AutoMigrate(
+	err := db.AutoMigrate(
 		&models.Plugin{},
 		&models.PluginSchedule{},
 		&models.PluginScheduleExecution{},

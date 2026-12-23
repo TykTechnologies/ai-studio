@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/postgres"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -474,6 +475,7 @@ func TestNativeResourceStore_ReadsAndWritesUseTheirHandles(t *testing.T) {
 	open := func() *gorm.DB {
 		db, err := gorm.Open(sqlite.Open(filepath.Join(dir, "rw.db")+"?_busy_timeout=5000"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 		require.NoError(t, err)
+		studiodb.CloseAfter(t, db)
 		return db
 	}
 	read, write := open(), open()

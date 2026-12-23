@@ -9,7 +9,6 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -20,9 +19,7 @@ import (
 // requests that find the copy stale read the database once between them.
 // (Visor on #1272; .55)
 func TestEndpointsWithTokenAuth_SharedRead(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
-	require.NoError(t, studiodb.Migrate(db))
+	db := studiodb.Open(t)
 	require.NoError(t, models.SaveEndpointTokenAuth(db, &models.EndpointTokenAuth{ObjectType: models.EndpointTypeLLM, ObjectID: 7, Enabled: true}))
 	require.NoError(t, models.SaveEndpointTokenAuth(db, &models.EndpointTokenAuth{ObjectType: models.EndpointTypeTool, ObjectID: 8}))
 	svc := NewService(db)
@@ -73,9 +70,7 @@ func TestEndpointsWithTokenAuth_SharedRead(t *testing.T) {
 // neither drops the other's copy. (Visor on #1272)
 func TestEndpointsWithTokenAuth_PerService(t *testing.T) {
 	open := func(llmID uint) (*Service, *int) {
-		db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-		require.NoError(t, err)
-		require.NoError(t, studiodb.Migrate(db))
+		db := studiodb.Open(t)
 		require.NoError(t, models.SaveEndpointTokenAuth(db, &models.EndpointTokenAuth{ObjectType: models.EndpointTypeLLM, ObjectID: llmID, Enabled: true}))
 		reads := new(int)
 		require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:endpoint_token_auth_reads", func(tx *gorm.DB) {
@@ -114,9 +109,7 @@ func TestEndpointsWithTokenAuth_NoDatabase(t *testing.T) {
 // closed together instead of each reading again in turn (a lock convoy);
 // a later request reads again. (Visor on #1272)
 func TestEndpointsWithTokenAuth_FailedReadShared(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
-	require.NoError(t, studiodb.Migrate(db))
+	db := studiodb.Open(t)
 	svc := NewService(db)
 
 	var mu sync.Mutex
@@ -153,7 +146,7 @@ func TestEndpointsWithTokenAuth_FailedReadShared(t *testing.T) {
 	failing = false
 	mu.Unlock()
 
-	_, err = svc.EndpointsWithTokenAuth(context.Background())
+	_, err := svc.EndpointsWithTokenAuth(context.Background())
 	require.NoError(t, err, "a later request reads again")
 	mu.Lock()
 	defer mu.Unlock()
