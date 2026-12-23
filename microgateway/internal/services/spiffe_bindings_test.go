@@ -74,15 +74,16 @@ func TestAuthenticateWorkload_NeedsALiveBinding(t *testing.T) {
 	refused(auth(store), authidentity.ErrInvalidToken, "a full table without them")
 
 	// A suspended or revoked agent that is then deleted: it leaves the
-	// suspended list, and the snapshot is older than either.
-	for _, status := range []string{models.AgentStatusSuspended, models.AgentStatusRevoked} {
+	// suspended list, and the snapshot is older than either. A revoked one
+	// stays revoked.
+	for status, deleted := range map[string]string{models.AgentStatusSuspended: authidentity.ErrInvalidToken, models.AgentStatusRevoked: authidentity.ErrAgentSuspended} {
 		ForgetAgents()
 		snapshot(status)
 		holdSPIFFE(t, store)
 		installAgentLists(&pb.TokenBindingTable{SuspendedAgentApps: []uint32{id}, AgentStatusSet: true})
 		refused(auth(store), authidentity.ErrAgentSuspended, status)
 		installAgentLists(&pb.TokenBindingTable{AgentStatusSet: true})
-		refused(auth(store), authidentity.ErrInvalidToken, status+", then deleted")
+		refused(auth(store), deleted, status+", then deleted")
 	}
 
 	// Restarted without the control plane: the last list sent.
@@ -112,4 +113,17 @@ func TestAuthenticateWorkload_NeedsALiveBinding(t *testing.T) {
 	require.NoError(t, auth(unread))
 	waitStored(t, unread.lists)
 	require.NoError(t, auth(restart()), "stored again")
+
+	// The agents cannot be read, the bindings can: the agent may be one the
+	// snapshot does not have yet.
+	require.NoError(t, db.Create(&database.HubList{Kind: hubListAgents, Hash: "x", StoredAt: time.Now(), Data: []byte("x")}).Error)
+	for _, known := range []bool{true, false} {
+		ForgetAgents()
+		if known {
+			snapshot(models.AgentStatusActive)
+		}
+		assert.ErrorIs(t, auth(restart()), coresvc.ErrCredentialCheckUnavailable, "in the snapshot: %v", known)
+	}
+	snapshot(models.AgentStatusSuspended)
+	refused(auth(unread), authidentity.ErrAgentSuspended, "known to be suspended")
 }

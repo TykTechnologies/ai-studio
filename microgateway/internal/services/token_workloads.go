@@ -2,12 +2,14 @@ package services
 
 import (
 	"errors"
+	"fmt"
 	"strconv"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
+	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 )
 
 // Workload identity (identity contract R10, TAS-84 znqr.49). A JWT-SVID
@@ -28,7 +30,8 @@ import (
 // the JWKS max staleness, an unbound SPIFFE ID) is the contract's
 // invalid_token (401); the reason goes to the log, the auth span and the
 // refusal metric only. A suspended or
-// revoked agent is agent_suspended.
+// revoked agent is agent_suspended. While the edge cannot read the lists it last
+// held, the answer is a retryable 503.
 
 // authenticateWorkload resolves a JWT-SVID's agent App.
 func (a *TokenAuthenticator) authenticateWorkload(res *tokenauth.Result) (*TokenAuthentication, error) {
@@ -38,7 +41,11 @@ func (a *TokenAuthenticator) authenticateWorkload(res *tokenauth.Result) (*Token
 		id.Actor == nil || id.Actor.ID != res.SPIFFEID || id.Actor.Verification != authidentity.VerificationVerified {
 		return nil, refuseWorkload(tokenauth.ReasonMalformedToken, "the validator returned no attested identity for the SPIFFE ID")
 	}
-	agent := InstalledAgents().Bound(agentregistry.Key{Kind: models.AppBindingSPIFFE, Value: res.SPIFFEID})
+	registry := InstalledAgents()
+	agent := registry.Bound(agentregistry.Key{Kind: models.AppBindingSPIFFE, Value: res.SPIFFEID})
+	if (agent == nil || agent.Usable()) && registry.Unchecked() {
+		return nil, fmt.Errorf("the agents this gateway last held cannot be read: %w", coresvc.ErrCredentialCheckUnavailable)
+	}
 	if agent == nil {
 		return nil, refuseWorkload(tokenauth.ReasonUnboundSPIFFEID, "no Agent is bound to the SPIFFE ID")
 	}
