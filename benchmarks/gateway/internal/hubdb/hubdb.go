@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -41,12 +40,33 @@ type Sample struct {
 	T      int64              `json:"t_unix_ns"`
 	Tables map[string]Table   `json:"tables,omitempty"`
 	Gauges map[string]float64 `json:"gauges,omitempty"`
-	Err    string             `json:"err,omitempty"`
+	// LoadEnd names the cell whose load ended just before this sample.
+	LoadEnd string `json:"load_end,omitempty"`
+	Err     string `json:"err,omitempty"`
 }
 
-// Start checks the connection, samples into path until the returned function
-// is called, and takes a last sample then.
-func Start(ctx context.Context, cfg Config, path string, log func(string, ...any)) (func(), error) {
+// Sampler samples the database in the background until Stop.
+type Sampler struct {
+	loadEnds   chan string
+	stop, done chan struct{}
+}
+
+// LoadEnded takes a sample now, so that what was written between the last one
+// and the end of cell's load counts as written during it. It returns when the
+// sample is taken.
+func (s *Sampler) LoadEnded(cell string) {
+	s.loadEnds <- cell
+	s.loadEnds <- "" // received after the sample
+}
+
+// Stop takes a last sample and waits for it.
+func (s *Sampler) Stop() {
+	close(s.stop)
+	<-s.done
+}
+
+// Start checks the connection and samples into path until Stop.
+func Start(ctx context.Context, cfg Config, path string, log func(string, ...any)) (*Sampler, error) {
 	if cfg.Interval <= 0 {
 		cfg.Interval = 5 * time.Second
 	}
@@ -62,7 +82,7 @@ func Start(ctx context.Context, cfg Config, path string, log func(string, ...any
 	}
 	enc := json.NewEncoder(f)
 	warned := false
-	sample := func() {
+	sample := func(loadEnd string) {
 		// Its own deadline: a canceled run still gets its last sample.
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
@@ -72,55 +92,57 @@ func Start(ctx context.Context, cfg Config, path string, log func(string, ...any
 			}
 		}
 		s := take(sctx, conn, cfg.Gauges)
+		s.LoadEnd = loadEnd
 		if s.Err != "" && !warned {
 			warned = true
 			log("hub sampler: %s (further errors are recorded in hub.jsonl only)", s.Err)
 		}
 		_ = enc.Encode(s)
 	}
-	stop := make(chan struct{})
-	var wg sync.WaitGroup
-	wg.Add(1)
+	sampler := &Sampler{loadEnds: make(chan string), stop: make(chan struct{}), done: make(chan struct{})}
 	go func() {
-		defer wg.Done()
+		defer close(sampler.done)
 		defer f.Close()
 		defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
 		tick := time.NewTicker(cfg.Interval)
 		defer tick.Stop()
+		sample("")
 		for {
-			sample()
 			select {
-			case <-stop:
+			case <-sampler.stop:
 				time.Sleep(cfg.Settle)
-				sample()
+				sample("")
 				return
+			case cell := <-sampler.loadEnds:
+				sample(cell)
+				<-sampler.loadEnds
 			case <-tick.C:
+				sample("")
 			}
 		}
 	}()
-	return func() { close(stop); wg.Wait() }, nil
+	return sampler, nil
 }
 
 func take(ctx context.Context, conn *pgx.Conn, gauges map[string]string) Sample {
-	s := Sample{T: time.Now().UnixNano(), Tables: map[string]Table{}, Gauges: map[string]float64{}}
+	s := Sample{T: time.Now().UnixNano(), Gauges: map[string]float64{}}
 	var errs []string
 	// The counters only grow, unlike a row count, and cost no scan.
 	rows, err := conn.Query(ctx, `SELECT relname, n_tup_ins, n_tup_upd, COALESCE(pg_total_relation_size(relid), 0)
 		FROM pg_stat_user_tables WHERE n_tup_ins + n_tup_upd > 0`)
 	if err == nil {
-		var name string
-		var t Table
-		_, err = pgx.ForEachRow(rows, []any{&name, &t.Inserted, &t.Updated, &t.Bytes}, func() error {
-			s.Tables[name] = t
-			return nil
-		})
+		s.Tables, err = readTables(rows)
 	}
 	if err != nil {
 		errs = append(errs, "tables: "+err.Error())
 	}
 	for name, query := range gauges {
 		var v *float64
-		if err := conn.QueryRow(ctx, query).Scan(&v); err != nil {
+		// A gauge comes from a scenario file: it can read, not write.
+		err := pgx.BeginTxFunc(ctx, conn, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, query).Scan(&v)
+		})
+		if err != nil {
 			errs = append(errs, name+": "+err.Error())
 		} else if v != nil { // NULL: nothing to measure yet
 			s.Gauges[name] = *v
@@ -128,4 +150,19 @@ func take(ctx context.Context, conn *pgx.Conn, gauges map[string]string) Sample 
 	}
 	s.Err = strings.Join(errs, "; ")
 	return s
+}
+
+// readTables returns every table or none: a table missing from a sample reads
+// as one without writes.
+func readTables(rows pgx.Rows) (map[string]Table, error) {
+	tables := map[string]Table{}
+	var name string
+	var t Table
+	if _, err := pgx.ForEachRow(rows, []any{&name, &t.Inserted, &t.Updated, &t.Bytes}, func() error {
+		tables[name] = t
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return tables, nil
 }

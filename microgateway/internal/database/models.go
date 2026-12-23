@@ -590,6 +590,22 @@ type AppliedSnapshot struct {
 	Snapshot []byte
 }
 
+// HubList is the last list of one kind the control plane sent outside the
+// configuration snapshot (agent Apps with their status, suspended agents),
+// stored whole so that an edge restarted without its control plane still
+// goes by it, over the older snapshot it has (services.hubLists).
+type HubList struct {
+	Kind string `gorm:"primaryKey;size:64"`
+	// Hash is the SHA-256 of the list, in hex.
+	Hash string `gorm:"size:64"`
+	// Namespace is the edge's. A list of another namespace is not used.
+	Namespace string `gorm:"size:255"`
+	StoredAt  time.Time
+	// Data is the list's protobuf message, encrypted as
+	// AppliedSnapshot.Snapshot is.
+	Data []byte
+}
+
 // SyncedCredential is one App key as an edge with full credential sync
 // (EDGE_CREDENTIAL_SYNC=full) knows it: the key's credential hash
 // (pkg/credhash), never the key, and whether it may be used. The control

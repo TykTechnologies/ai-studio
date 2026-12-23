@@ -146,9 +146,10 @@ type TokenAuthentication struct {
 	*tokenauth.Result
 	UserID  uint
 	Project *projects.Resolution
-	// ForUserID: the client is bound to an agent App and the token's
-	// verified subject is linked to this user, for whom the agent acts
-	// (TAS-84 znqr.25); AppID is the agent App.
+	// ForUserID: the client, or the actor of an unbound client's token, is
+	// bound to an agent App and the token's verified subject is linked to
+	// this user, for whom the agent acts (TAS-84 znqr.25); AppID is the
+	// agent App.
 	ForUserID uint
 }
 
@@ -204,7 +205,18 @@ func (a *TokenAuthenticator) AuthenticateRequest(ctx context.Context, credential
 			return a.bound(res, appID, credential)
 		}
 	}
-	// Not bound: a token whose verified subject is linked to a user with a
+	// Not bound: the token's verified actor may be an agent of its own, which
+	// the request then runs as.
+	if !ok {
+		agentID, err := a.actorApp(res)
+		if err != nil {
+			return nil, err
+		}
+		if agentID != 0 {
+			return a.bound(res, agentID, credential)
+		}
+	}
+	// Else a token whose verified subject is linked to a user with a
 	// project member App acts as that user (TAS-84 znqr.27). A linked user
 	// with none is not one this edge can serve as its own access: the
 	// client may still be auto-provisioned an App, else the subject is not

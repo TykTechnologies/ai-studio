@@ -169,6 +169,7 @@ func autoMigrate(db *gorm.DB) error {
 		&ControlPayload{},
 		&SyncState{},
 		&AppliedSnapshot{},
+		&HubList{},
 		&SyncedCredential{},
 		&SyncedAppFingerprint{},
 		&BudgetBlock{},

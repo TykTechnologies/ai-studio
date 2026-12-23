@@ -3,6 +3,7 @@ package codex
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/pelletier/go-toml/v2"
@@ -262,8 +263,11 @@ func TestMCP(t *testing.T) {
 		}}},
 	}, servers(r))
 	assert.Len(t, r.warnings["mcp.allow"], 3, "wiki, the URL and the command")
-	assert.Equal(t, []emit.WarningCode{emit.WarnPartial, emit.WarnUnsupported}, r.warnings["mcp.deny"])
-	assert.Contains(t, r.messages, "The URL https://evil* is not denied for servers the policy allows by name only: wiki.", "a is set up with a URL")
+	assert.Equal(t, []emit.WarningCode{emit.WarnNotEnforced, emit.WarnNotEnforced}, r.warnings["mcp.deny"])
+	assert.Contains(t, r.messages, "The user can still add the URL https://evil*, which this entry forbids, under a name the policy allows: wiki.", "a is set up with a URL")
+
+	r2 := mustCompile(t, emit.Machine, `"mcp":{"allow":[{"name":"g"},{"name":"f"},{"name":"e"},{"name":"d"},{"name":"c"},{"name":"b"},{"name":"a"},{"name":"a"}],"deny":[{"url":"https://evil"}]}`)
+	assert.Contains(t, r2.messages, "a name the policy allows: a, b, c, d, e and 2 more.")
 
 	// A required server that is also denied is not set up.
 	assert.Equal(t, []emit.WarningCode{emit.WarnPartial, emit.WarnNotLockable}, r.warnings["mcp.required"])
@@ -279,13 +283,21 @@ func TestMCP(t *testing.T) {
 	r = mustCompile(t, emit.Machine, `"mcp":{"deny":[{"command":["b","x"]}],"required":[{"name":"b","command":["b","x"]}]}`)
 	assert.Empty(t, r.files)
 
+	// With every allowed server set up by the policy, no other gets through.
+	const required = `,"required":[{"name":"a","url":"https://a.corp/mcp"}],"deny":[{"url":"https://evil/*"}]}`
+	for allow, code := range map[string]emit.WarningCode{`[]`: emit.WarnUnsupported, `[{"name":"a"}]`: emit.WarnUnsupported, `[{"name":"wiki"}]`: emit.WarnNotEnforced} {
+		r = mustCompile(t, emit.Served, `"mcp":{"enforcement":"lock","allow":`+allow+required)
+		assert.Contains(t, r.warnings["mcp.deny"], code, allow)
+		assert.Equal(t, code == emit.WarnNotEnforced, strings.Contains(r.messages, "can still"), allow)
+	}
+
 	// An entry without a name that a required server covers loses nothing.
 	r = mustCompile(t, emit.Machine, `"mcp":{"enforcement":"lock","allow":[{"url":"https://*.corp/mcp"}],"required":[{"name":"a","url":"https://a.corp/mcp"}]}`)
 	assert.Empty(t, r.warnings["mcp.allow"])
 }
 
 func TestPermissions(t *testing.T) {
-	r := mustCompile(t, emit.Machine, `"permissions":{"enforcement":"lock",
+	r := mustCompile(t, emit.Machine, `"permissions":{
 		"allow":["shell:make *"],"ask":["shell:git push *","mcp:a/*"],
 		"deny":["shell:rm","shell:git * --force","shell:rm*","shell:*","shell:echo \"x\" *","read:**/.env","read:~/.ssh/**","read:/etc/shadow","read:docs/**","read:/**/x","read:/*/x","write:/etc/**"]}`)
 	req := r.files[RequirementsFile]
@@ -306,8 +318,8 @@ func TestPermissions(t *testing.T) {
 	assert.Equal(t, WorkspaceProfile, req["default_permissions"])
 	assert.Equal(t, map[string]any{WorkspaceProfile: true, ReadOnlyProfile: true}, req["allowed_permission_profiles"])
 	assert.Equal(t, []emit.WarningCode{emit.WarnUnsupported}, r.warnings["permissions.allow"])
-	assert.Len(t, r.warnings["permissions.ask"], 1)
-	assert.Len(t, r.warnings["permissions.deny"], 10, "rm with arguments, four patterns, two from the root, a write, the search, the profiles")
+	assert.Len(t, r.warnings["permissions.ask"], 2, "the MCP server, always locked")
+	assert.Len(t, r.warnings["permissions.deny"], 11, "always locked, rm with arguments, four patterns, two from the root, a write, the search, the profiles")
 
 	// Codex takes the strictest rule that matches, in any order. Denials are
 	// first all the same. https://developers.openai.com/codex/rules
@@ -488,5 +500,7 @@ func TestEmptyLists(t *testing.T) { emittest.EmptyLists(t, registry(t), inputs()
 
 // Every field is in the settings or in a warning, and so is a lock.
 func TestWritten(t *testing.T) {
-	emittest.Written(t, registry(t), emittest.Exceptions{Refusals: []string{"no OpenAI Responses base URL"}}, inputs()...)
+	emittest.Written(t, registry(t), emittest.Exceptions{Refusals: []string{"no OpenAI Responses base URL", emittest.Unenforced}}, inputs()...)
 }
+
+func TestHookEvents(t *testing.T) { emittest.HookEvents(t, hookEvents) }
