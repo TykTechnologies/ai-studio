@@ -9,10 +9,12 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/pem"
+	"fmt"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -53,15 +55,16 @@ func TestClientCertificateHeader(t *testing.T) {
 	}
 	nginx := func(s string) string { return strings.ReplaceAll(url.QueryEscape(s), "+", "%20") }
 	sf := func(c *x509.Certificate) string { return ":" + base64.StdEncoding.EncodeToString(c.Raw) + ":" }
+	repeat := func(c *x509.Certificate, n int) []*x509.Certificate { return slices.Repeat([]*x509.Certificate{c}, n) }
 	const lb, client = "10.1.2.3:4711", "192.0.2.1:4711"
-	const none, unreadable = "none", "unreadable"
+	const none, unreadable, tooLarge = "none", "unreadable", "too large"
 
 	for name, tc := range map[string]struct {
 		format string
 		peer   string
 		leaf   []string
 		chain  []string
-		want   string // the leaf's SPIFFE ID, none or unreadable
+		want   string // the leaf's SPIFFE ID, none, unreadable or tooLarge
 		certs  int
 	}{
 		"ALB, leaf":                  {leaf: []string{alb(armor(bot))}, want: "bot", certs: 1},
@@ -84,15 +87,22 @@ func TestClientCertificateHeader(t *testing.T) {
 		"x-forwarded-client-cert":    {leaf: []string{`Hash=ab;URI=spiffe://example.org/bot`}, want: unreadable},
 		"RFC 9440 as PEM":            {leaf: []string{sf(bot)}, want: unreadable},
 
-		"RFC 9440":                 {format: "rfc9440", leaf: []string{sf(bot)}, want: "bot", certs: 1},
-		"RFC 9440, chain":          {format: "rfc9440", leaf: []string{sf(bot)}, chain: []string{sf(issuer) + ", " + sf(own), sf(issuer)}, want: "bot", certs: 4},
-		"RFC 9440, no leaf":        {format: "rfc9440", chain: []string{sf(bot)}, want: none},
-		"RFC 9440, bad chain":      {format: "rfc9440", leaf: []string{sf(bot)}, chain: []string{"x"}, want: unreadable},
-		"RFC 9440, repeated":       {format: "rfc9440", leaf: []string{sf(bot), sf(own)}, want: unreadable},
-		"RFC 9440, list":           {format: "rfc9440", leaf: []string{sf(bot) + "," + sf(own)}, want: unreadable},
-		"RFC 9440, not DER":        {format: "rfc9440", leaf: []string{":AAAA:"}, want: unreadable},
-		"RFC 9440, PEM":            {format: "rfc9440", leaf: []string{nginx(armor(bot))}, want: unreadable},
-		"RFC 9440, untrusted peer": {format: "rfc9440", peer: client, leaf: []string{sf(bot)}, chain: []string{sf(issuer)}, want: none},
+		"RFC 9440":                                  {format: "rfc9440", leaf: []string{sf(bot)}, want: "bot", certs: 1},
+		"RFC 9440, chain":                           {format: "rfc9440", leaf: []string{sf(bot)}, chain: []string{sf(issuer) + ", " + sf(own), sf(issuer)}, want: "bot", certs: 4},
+		"RFC 9440, no leaf":                         {format: "rfc9440", chain: []string{sf(bot)}, want: none},
+		"RFC 9440, bad chain":                       {format: "rfc9440", leaf: []string{sf(bot)}, chain: []string{"x"}, want: unreadable},
+		"RFC 9440, repeated":                        {format: "rfc9440", leaf: []string{sf(bot), sf(own)}, want: unreadable},
+		"RFC 9440, list":                            {format: "rfc9440", leaf: []string{sf(bot) + "," + sf(own)}, want: unreadable},
+		"RFC 9440, not DER":                         {format: "rfc9440", leaf: []string{":AAAA:"}, want: unreadable},
+		"RFC 9440, PEM":                             {format: "rfc9440", leaf: []string{nginx(armor(bot))}, want: unreadable},
+		"as many certificates as allowed":           {leaf: []string{nginx(armor(repeat(bot, 10)...))}, want: "bot", certs: 10},
+		"too many certificates":                     {leaf: []string{nginx(armor(repeat(bot, 11)...))}, want: tooLarge},
+		"too many bytes":                            {leaf: []string{nginx(armor(bot)) + strings.Repeat("%0A", maxHeaderCertificateBytes/3)}, want: tooLarge},
+		"RFC 9440, as many certificates as allowed": {format: "rfc9440", leaf: []string{sf(bot)}, chain: []string{strings.Repeat(sf(issuer)+",", 8) + sf(issuer)}, want: "bot", certs: 10},
+		"RFC 9440, too many certificates":           {format: "rfc9440", leaf: []string{sf(bot)}, chain: []string{strings.Repeat(sf(issuer)+",", 5) + sf(issuer), strings.Repeat(sf(issuer)+",", 3) + sf(issuer)}, want: tooLarge},
+		"RFC 9440, too many bytes":                  {format: "rfc9440", leaf: []string{sf(bot)}, chain: []string{strings.Repeat(" ", maxHeaderCertificateBytes)}, want: tooLarge},
+		"RFC 9440, no leaf, too many bytes":         {format: "rfc9440", chain: []string{strings.Repeat(",", maxHeaderCertificateBytes+1)}, want: none},
+		"RFC 9440, untrusted peer":                  {format: "rfc9440", peer: client, leaf: []string{sf(bot)}, chain: []string{sf(issuer)}, want: none},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if tc.format == "" {
@@ -134,6 +144,10 @@ func TestClientCertificateHeader(t *testing.T) {
 				case unreadable:
 					assert.Empty(t, chain)
 					assert.Error(t, err)
+					assert.NotContains(t, fmt.Sprint(err), errHeaderTooLarge.Error())
+				case tooLarge:
+					assert.Empty(t, chain)
+					assert.ErrorContains(t, err, errHeaderTooLarge.Error())
 				default:
 					assert.NoError(t, err)
 					require.Len(t, chain, tc.certs)

@@ -34,7 +34,7 @@ func TestLoad_SPIFFEX509(t *testing.T) {
 		t.Setenv("SPIFFE_X509_HEADER", "X-Amzn-Mtls-Clientcert")
 		_, err := Load("")
 		assert.ErrorContains(t, err, "needs SPIFFE_X509_TRUSTED_PROXIES")
-		for _, bad := range []string{"0.0.0.0/0", "::/0", "lb.example.org", "10.0.0.0/33", "::ffff:10.0.0.0/104"} {
+		for _, bad := range []string{"0.0.0.0/0", "::/0", "0.0.0.0/1", "128.0.0.0/1", "8000::/1", "10.0.0.0/7", "2000::/15", "lb.example.org", "10.0.0.0/33", "::ffff:10.0.0.0/104"} {
 			t.Setenv("SPIFFE_X509_TRUSTED_PROXIES", "10.1.0.0/16,"+bad)
 			_, err = Load("")
 			assert.ErrorContains(t, err, "SPIFFE_X509_TRUSTED_PROXIES", bad)
@@ -46,6 +46,17 @@ func TestLoad_SPIFFEX509(t *testing.T) {
 		ranges, err := cfg.Server.TrustedProxyRanges()
 		require.NoError(t, err)
 		assert.Equal(t, "[10.1.0.0/16 192.0.2.7/32 2001:db8::/64]", fmt.Sprint(ranges))
+		t.Setenv("SPIFFE_X509_TRUSTED_PROXIES", "10.0.0.0/8,fd00::/16")
+		_, err = Load("")
+		require.NoError(t, err, "the widest ranges")
+
+		for _, own := range []string{"Authorization", "authorization", "X-Api-Key", "X-Goog-Api-Key", "Dummy-Authorization", "Cookie", "Host", "X-Forwarded-For",
+			"Content-Length", "Transfer-Encoding", "x-tyk-project", "X-Tyk"} { // X-Tyk-Chain
+			t.Setenv("SPIFFE_X509_HEADER", own)
+			_, err = Load("")
+			assert.ErrorContains(t, err, "the gateway itself uses", own)
+		}
+		t.Setenv("SPIFFE_X509_HEADER", "X-Amzn-Mtls-Clientcert")
 
 		t.Setenv("SPIFFE_X509_HEADER_FORMAT", "xfcc")
 		_, err = Load("")

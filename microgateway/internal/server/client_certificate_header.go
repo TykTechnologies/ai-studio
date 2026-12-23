@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -90,8 +91,17 @@ func isTrusted(trusted []netip.Prefix, remoteAddr string) bool {
 	return false
 }
 
+// A trusted proxy may pass on what the client wrote, such as the chain header.
+// So what one request can make the gateway decode and parse is bounded, before
+// it does either: leaf and chain together, as they came.
+const (
+	maxHeaderCertificates     = 10 // as many as the validator accepts in a chain
+	maxHeaderCertificateBytes = 64 << 10
+)
+
 // Errors name no part of the header's value.
 var (
+	errHeaderTooLarge    = fmt.Errorf("the client certificate header has more than %d certificates or %d bytes", maxHeaderCertificates, maxHeaderCertificateBytes)
 	errHeaderRepeated    = errors.New("the client certificate header is repeated: the load balancer must replace the client's own")
 	errHeaderCertificate = errors.New("the client certificate header holds no certificate in the configured format")
 )
@@ -107,6 +117,17 @@ func single(values []string) (string, error) {
 	return "", errHeaderRepeated
 }
 
+// tooLarge reports whether the headers together are over the limit in bytes.
+func tooLarge(values [][]string) bool {
+	n := 0
+	for _, header := range values {
+		for _, v := range header {
+			n += len(v)
+		}
+	}
+	return n > maxHeaderCertificateBytes
+}
+
 // certificatesFromPEM reads URL-encoded PEM certificates, leaf first. AWS ALB
 // leaves + unescaped, so + is not a space.
 func certificatesFromPEM(values [][]string) ([]*x509.Certificate, error) {
@@ -114,9 +135,16 @@ func certificatesFromPEM(values [][]string) ([]*x509.Certificate, error) {
 	if err != nil || v == "" {
 		return nil, err
 	}
+	if tooLarge(values) {
+		return nil, errHeaderTooLarge
+	}
 	decoded, err := url.PathUnescape(v)
 	if err != nil {
 		return nil, errHeaderCertificate
+	}
+	blocks := strings.Count(decoded, "-----BEGIN")
+	if blocks > maxHeaderCertificates {
+		return nil, errHeaderTooLarge
 	}
 	var chain []*x509.Certificate
 	for rest := []byte(strings.TrimSpace(decoded)); len(rest) > 0; {
@@ -135,7 +163,7 @@ func certificatesFromPEM(values [][]string) ([]*x509.Certificate, error) {
 		rest = []byte(strings.TrimSpace(string(rest)))
 	}
 	// pem.Decode skips a block it cannot read; the leaf must not be skipped.
-	if len(chain) == 0 || len(chain) != strings.Count(decoded, "-----BEGIN") {
+	if len(chain) == 0 || len(chain) != blocks {
 		return nil, errHeaderCertificate
 	}
 	return chain, nil
@@ -148,8 +176,14 @@ func certificatesFromRFC9440(values [][]string) ([]*x509.Certificate, error) {
 	if err != nil || leaf == "" {
 		return nil, err
 	}
+	if tooLarge(values) {
+		return nil, errHeaderTooLarge
+	}
 	items := []string{leaf}
 	if list := strings.Join(values[1], ","); strings.TrimSpace(list) != "" {
+		if strings.Count(list, ",")+2 > maxHeaderCertificates { // the leaf, and one more than commas
+			return nil, errHeaderTooLarge
+		}
 		items = append(items, strings.Split(list, ",")...)
 	}
 	chain := make([]*x509.Certificate, 0, len(items))
