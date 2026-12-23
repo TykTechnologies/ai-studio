@@ -490,3 +490,5 @@ func TestEmptyLists(t *testing.T) { emittest.EmptyLists(t, registry(t), inputs()
 func TestWritten(t *testing.T) {
 	emittest.Written(t, registry(t), emittest.Exceptions{Refusals: []string{"no OpenAI Responses base URL"}}, inputs()...)
 }
+
+func TestHookEvents(t *testing.T) { emittest.HookEvents(t, hookEvents) }

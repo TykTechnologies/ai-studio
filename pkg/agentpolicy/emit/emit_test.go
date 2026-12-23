@@ -336,6 +336,8 @@ func TestCompile_ChecksThePolicy(t *testing.T) {
 		"no version":              {agentpolicy.Policy{Permissions: &agentpolicy.Permissions{Section: section}}, "schema_version"},
 		"an empty list":           {agentpolicy.Policy{SchemaVersion: 1, Models: &agentpolicy.Models{Section: section, Allow: []string{}}}, "models.allow"},
 		"an empty list in a list": {agentpolicy.Policy{SchemaVersion: 1, MCP: &agentpolicy.MCP{Section: section, Deny: []agentpolicy.MCPMatch{{Name: "x", Command: []string{}}}}}, "command"},
+		"a gateway without a URL": {agentpolicy.Policy{SchemaVersion: 1, Gateway: &agentpolicy.Gateway{Section: section}, Models: &agentpolicy.Models{Section: section, Default: "m"}}, "gateway.base_urls"},
+		"an unknown wire format":  {agentpolicy.Policy{SchemaVersion: 1, Gateway: &agentpolicy.Gateway{Section: section, BaseURLs: map[string]string{"smtp": "https://gw"}}}, "smtp"},
 		"a bad rule":              {agentpolicy.Policy{SchemaVersion: 1, Permissions: &agentpolicy.Permissions{Section: section, Deny: []string{"nope"}}}, "permissions.deny"},
 	} {
 		res, err := registry(t, newFake()).Compile(emit.Input{Policy: &tc.policy, AgentType: "fake", Delivery: emit.Machine})
