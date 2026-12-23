@@ -1,6 +1,6 @@
 // Package ledger runs the context ledger on the hub (Enterprise): its
-// settings and how long its raw rows are kept. What the rows mean is in
-// models/ledger.go.
+// settings and taxonomies, how long its raw rows are kept and the dictionary
+// of shared blocks. What the rows mean is in models/ledger.go.
 package ledger
 
 import (

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -330,12 +331,7 @@ func categoryIDs(tx *gorm.DB, categories []TaxonomyCategory) (map[string]context
 // outcome reports whether key is one of the categories of content nothing
 // placed. The edge sets them; they are not a choice of the classifier.
 func outcome(key string) bool {
-	for _, c := range contextledger.StarterCategories {
-		if c.Key == key {
-			return c.ID == contextledger.CategoryUnclassified || c.Parent == contextledger.CategoryUnclassified
-		}
-	}
-	return false
+	return slices.ContainsFunc(contextledger.Unplaced, func(c contextledger.Category) bool { return c.Key == key })
 }
 
 // checkCategories returns the categories with trimmed texts, or what is wrong
