@@ -191,7 +191,10 @@ func (l *hubLists) write() {
 		if l.settled(err) {
 			return
 		}
-		if err != nil && l.stop.Err() == nil {
+		if err == nil {
+			continue // a newer list came meanwhile
+		}
+		if l.stop.Err() == nil {
 			log.Error().Err(err).Dur("retry_in", wait).Msg("The control plane's latest lists are used but not stored: a restart without the control plane would go by older ones")
 		}
 		select {
