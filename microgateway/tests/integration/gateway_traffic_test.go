@@ -19,6 +19,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -26,6 +27,7 @@ import (
 	mgwdb "github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/server"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
+	"github.com/TykTechnologies/midsommar/v2/pkg/sqlitedsn"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/mockllm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -51,16 +53,27 @@ func setupTrafficTestWithGateway(t *testing.T, gwCfg config.GatewayConfig) (stri
 	return setupTrafficTestSeeded(t, gwCfg, nil)
 }
 
+// openTestDB opens an empty database as the gateway opens its own: a WAL file
+// whose writers wait for each other. The server writes in the background, and
+// in a shared-cache in-memory database that makes a concurrent statement fail
+// at once with "database table is locked".
+func openTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	dsn, _ := sqlitedsn.Normalize(filepath.Join(t.TempDir(), "gateway.db"))
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	return db
+}
+
 // setupTrafficTestSeeded is setupTrafficTestWithGateway with seed run on the
 // database, its LLM and its App before the gateway starts.
 func setupTrafficTestSeeded(t *testing.T, gwCfg config.GatewayConfig, seed func(db *gorm.DB, llm *mgwdb.LLM, app *mgwdb.App)) (string, *mockllm.MockLLMBackend) {
 	t.Helper()
 
-	// Shared-cache named in-memory DB: the server handles requests concurrently,
-	// so every pooled connection must see the same database.
-	dsn := fmt.Sprintf("file:gwtraffic_%d?mode=memory&cache=shared", time.Now().UnixNano())
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
-	require.NoError(t, err)
+	db := openTestDB(t)
 	require.NoError(t, mgwdb.Migrate(db))
 
 	// Mock OpenAI-compatible upstream
