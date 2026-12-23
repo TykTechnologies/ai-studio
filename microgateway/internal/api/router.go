@@ -23,6 +23,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/middleware"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/pkg/warnlimit"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
@@ -507,6 +508,19 @@ func registerGatewayRoutes(router *gin.Engine, config *RouterConfig) {
 	}
 }
 
+// respondTokenRefused answers a request to a plugin endpoint whose token was
+// refused, in the endpoint's error shape: invalid_token for a JWT, as on the
+// other routes (proxy/token_auth.go, refuseToken).
+func respondTokenRefused(c *gin.Context) {
+	if tokenauth.LooksLikeJWT(c.GetHeader("Authorization")) {
+		ie := authidentity.NewError(authidentity.ErrInvalidToken, "")
+		c.Header("WWW-Authenticate", proxy.IdentityChallenge(ie))
+		c.JSON(ie.Status(), gin.H{"error": ie.Code})
+		return
+	}
+	c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credential"})
+}
+
 // handlePluginEndpoint dispatches HTTP requests to the appropriate plugin's custom endpoint handler.
 // URL format: /plugins/{pluginName}/{subPath...}
 func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
@@ -649,14 +663,14 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 							log.Warn().Str("code", ie.Code).Str("reason", ie.Detail).Str("issuer", res.IssuerSlug).Str("client_id", res.ClientID).
 								Uint("app_id", res.AppID).Uint("plugin_id", route.PluginID).Msg("identity refusal")
 						}
-						if ch := ie.Challenge(); ch != "" {
+						if ch := proxy.IdentityChallenge(ie); ch != "" {
 							c.Header("WWW-Authenticate", ch)
 						}
 						c.JSON(ie.Status(), gin.H{"error": ie.Code})
 						return
 					}
 					proxy.RecordTokenAuthRefusal(c.Request, target, res.IssuerSlug, res.Reason, res.Err)
-					c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credential"})
+					respondTokenRefused(c)
 					return
 				case proxy.TokenAuthAccepted:
 					// A token acting for a user, an agent's (TAS-84
@@ -876,7 +890,7 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 				}
 				if reason != "" {
 					proxy.RecordTokenAuthRefusal(c.Request, target, tokenIssuer, reason, nil)
-					c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credential"})
+					respondTokenRefused(c)
 					return
 				}
 			}
