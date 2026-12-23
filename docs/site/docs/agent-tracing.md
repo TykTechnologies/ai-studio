@@ -765,7 +765,7 @@ A session can have calls for more than one end user.
 - **Other people's calls can lose their captured content.** An agent repeats the earlier conversation in each request, so later calls can contain the erased person's text. From the person's first call in that session on, the captured content of everybody's calls is deleted. Calls before it keep theirs.
 - **The result says how many.** `other_calls_content_deleted`, in the response and in the audit entry, is the number of other people's calls that lost their content. It names nobody.
 
-**Sessions recorded before the upgrade to 2.4.** Earlier versions stored the end user only on the session, which names the first person it saw, and not on each call. For those calls:
+**Sessions recorded before the upgrade to 2.4.** These sessions name one end user, the first one seen, and their calls don't store one. Their calls can't be separated by person:
 
 - If the session names the person, the whole session is deleted, including any calls by others.
 - If the session names somebody else, an erasure can't find the person's calls by `end_user`. It still finds calls made on their behalf (`on_behalf_of`). If you know the session, delete it by its id.
