@@ -1,6 +1,8 @@
 # Token Authentication (Enterprise)
 
-Microgateways can authenticate requests with OAuth2 **client-credentials access tokens** (JWTs) issued by your own identity provider, such as Microsoft Entra ID, Okta, Auth0 or Keycloak. A machine client gets a token from the identity provider and sends it as `Authorization: Bearer <token>`. The Microgateway checks the token's signature and claims, looks up which App the client is bound to, and serves the request with that App's access, exactly as if the App's key had been sent.
+Microgateways can authenticate requests with OAuth2 **client-credentials access tokens** (JWTs) issued by your own identity provider, such as Microsoft Entra ID, Okta, Auth0 or Keycloak. A machine client gets a token from the identity provider and sends it as `Authorization: Bearer <token>`. The Microgateway checks the token's signature and claims, looks up which App the client is bound to, and serves the request with that App's access, as if the App's key had been sent.
+
+Tokens can also name a **person**. Such a token acts as that person's AI Studio user, or lets an agent act for them: see [Tokens that name a person](#tokens-that-name-a-person).
 
 Token authentication needs an Enterprise build and any Enterprise license. In the Community Edition its pages are hidden and its API routes answer 402.
 
@@ -17,7 +19,7 @@ It replaces the OAuth2 Client Credentials plugin, which is deprecated. To move f
 3. Each client is **bound to an App**, in the App's **OAuth client** section, by its issuer, tenant ID and client ID. A client belongs to one App, and an App has at most one client. With auto-provisioning on, a new client can get its App on its first request instead (see [Auto-provisioning and approval](#auto-provisioning-and-approval)).
 4. On a request, the Microgateway validates the token, finds the client's App and checks that the App is active and holds the endpoint, as for an App key.
 
-**A token gives exactly the access of its App.** Scopes, roles and other claims in the token do not narrow it. The permissions claim is only used to choose templates during auto-provisioning. To narrow what a client can reach, narrow its App. To treat two kinds of token differently, use two clients, each bound to its own App.
+**A bound client's token gives the access of its App.** There is one exception: an agent acting for a user reaches only what that user may reach too. Scopes, roles and other claims in the token do not narrow it. The permissions claim is only used to choose templates during auto-provisioning. To narrow what a client can reach, narrow its App. To treat two kinds of token differently, use two clients, each bound to its own App.
 
 ## Token issuers
 
@@ -32,8 +34,11 @@ Add issuers under **Settings > Token authentication > Issuers** (full administra
 | Accept tokens for any audience | Lets the audience stay empty, so a token the identity provider issued for any of its services, not only for AI Studio, is accepted. Leave it off and set an audience unless the provider puts no usable `aud` in its tokens. Issuers saved without an audience before 2.4.0 have it on. |
 | Tenant claim | The claim holding the client's tenant. Default `tid`. |
 | Client ID claim | The claim holding the client's ID. Default `azp`. |
-| Subject claim | Recorded as the request's on-behalf-of user, for audit only. Default `sub`. |
+| Subject claim | The claim holding the person's stable ID. Default `sub`. With the Entra adapter, a token without an `act` claim uses `oid` instead. |
 | Permissions claim | Used to match template mappings during auto-provisioning. Default `permissions`. A JSON array or a space-separated string. |
+| Identity adapter | How this provider's tokens name the person and the agent: **Generic** or **Microsoft Entra ID**. See [Who a token names](#who-a-token-names). |
+| Subject mode | For the generic adapter: whether a token without an `act` claim names a person. **Automatic** (the default), **Always a person** or **Never a person**. |
+| Create a user on first request, Email claim, Name claim, Groups claim | How people are matched to AI Studio users. See [Linking people to users](#linking-people-to-users). |
 | Additional claims | Claims that must be present with exactly this value. |
 | Request headers | Headers sent with the discovery and key requests, for example `Authorization` for a private JWKS endpoint. Each value is stored encrypted or taken from a stored secret. |
 | CA bundle (PEM) | Extra CA certificates for an identity provider with a private CA. |
@@ -59,10 +64,13 @@ Register an application for your API, with **app roles** for the permissions you
 | Tenant claim | `tid` |
 | Client ID claim | `azp` |
 | Permissions claim | `roles` |
+| Identity adapter | **Microsoft Entra ID (with Agent ID)** |
 
 Bind the client with **Tenant ID** = the directory (tenant) ID and **Client ID** = the client application's Application (client) ID. The client gets a token from `https://login.microsoftonline.com/<tenant-id>/oauth2/v2.0/token` with `grant_type=client_credentials` and `scope=<API Application ID URI>/.default`.
 
-Version 1 tokens have the issuer `https://sts.windows.net/<tenant-id>/`, the Application ID URI as audience and the client in `appid`. To accept them instead, use those values and set the client ID claim to `appid`.
+Use the Entra adapter even if you only have service clients. Entra puts the service principal's ID, not the client ID, in `sub`, so the generic adapter would take it for a person.
+
+Version 1 tokens have the issuer `https://sts.windows.net/<tenant-id>/`, the Application ID URI as audience and the client in `appid`. To accept them instead, use those values. The Entra adapter reads `appid` when there is no `azp`; with the generic adapter, set the client ID claim to `appid`.
 
 ### Okta
 
@@ -98,9 +106,81 @@ Neither profile has a `tid` claim, so the default tenant claim (`tid`) refuses e
 | Tenant claim | `iss` |
 | Client ID claim | `client_id` (RFC 9068 profile) or `azp` (Auth0 profile) |
 | Subject claim | `sub` (the default) |
+| Subject mode | **Never a person** for Machine to Machine clients. With the RFC 9068 profile their `sub` differs from the client ID, so **Automatic** takes it for a person. |
 | Permissions claim | `scope` (the granted scopes), or `permissions` when the API has **Enable RBAC** and **Add Permissions in the Access Token** turned on |
 
-Auth0 tokens carry no tenant claim, so the issuer serves as the tenant: bind the client with **Tenant ID** = the issuer exactly as it appears in the token's `iss`, including the trailing slash, and **Client ID** = the Machine to Machine application's client ID. The acting agent is recorded as `azp` when present, else `client_id`.
+Auth0 tokens carry no tenant claim, so the issuer serves as the tenant: bind the client with **Tenant ID** = the issuer exactly as it appears in the token's `iss`, including the trailing slash, and **Client ID** = the Machine to Machine application's client ID.
+
+## Who a token names
+
+After a token is validated, the issuer's **identity adapter** decides who it is about: a person (the subject), an agent (the actor), or both.
+
+**A token with an `act` claim** (RFC 8693) was delegated, with either adapter: `sub` is the person and `act.sub` the agent acting for them.
+
+**Generic, without `act`.** The **subject mode** decides:
+
+| Subject mode | The token names |
+|---|---|
+| Automatic | A person when the subject differs from the client ID. Otherwise the client itself. |
+| Always a person | A person. |
+| Never a person | The client itself. |
+
+**Microsoft Entra ID, without `act`.** The adapter reads Entra's own claims. People are identified by `oid`, not `sub`:
+
+| Entra token | The token names |
+|---|---|
+| An agent identity signed in as its own agent user | The agent |
+| An agent identity acting on behalf of a user | The user, and the agent acting for them |
+| App-only (`idtyp` is `app`, or `roles` without `scp`) | The client |
+| Delegated (`scp`) through an ordinary client | The user |
+| Anything else | The client. It never becomes a person. |
+
+> **Issuers that issue service tokens only: choose Never a person.** Some providers give service clients a `sub` that differs from the client ID, and **Automatic** then takes it for a person. If such a client is bound to an [agent](./agent-identity.md#agents), its tokens are refused with 403 `subject_not_provisioned`. Look for warnings with `code=subject_not_provisioned` in the gateway log.
+
+## Tokens that name a person
+
+What such a token may do depends on its client:
+
+| The token's client is | The request gets |
+|---|---|
+| Bound to an agent App | The agent's access, narrowed to what the user may reach. See [What an agent may reach for a user](./agent-identity.md#what-an-agent-may-reach-for-a-user). |
+| Bound to any other App | That App's access. The person is recorded only. |
+| Not bound | The user's own access, in one of their projects. |
+
+In the first and last case the person must be [linked to an AI Studio user](#linking-people-to-users).
+
+### Acting as the user
+
+A token through an unbound client works like the user's [personal key](./projects-members.md#personal-key). It is charged to the project named in the `X-Tyk-Project` header, or to the user's default project. It needs:
+
+- **Personal keys** switched on in the project settings.
+- **An active membership** in the project.
+- **Full credential sync** on the Microgateway: `EDGE_CREDENTIAL_SYNC=full` (Enterprise).
+
+A linked user without any project is refused with `subject_not_provisioned`, unless [auto-provisioning](#auto-provisioning-and-approval) gives the client an App.
+
+An agent acting for a user needs neither a project membership nor full credential sync.
+
+### Linking people to users
+
+AI Studio finds a person by the issuer and their subject ID. The email address never decides who somebody is. There are two ways to make the link:
+
+- **By hand:** open the user's page and add the issuer and subject under **External identities** (full administrators).
+- **Automatically:** turn on **Create a user on first request** on the issuer.
+
+With automatic creation:
+
+1. The person's first request is refused with 403 `subject_not_provisioned`, and the Microgateway sends the token to AI Studio. Each Microgateway asks at most once every 30 seconds for each person.
+2. AI Studio validates the token itself, then creates and links the user. The name and email come from the **Name claim** and **Email claim**.
+3. The link reaches the Microgateways, and a retry succeeds. A person who acts through an unbound client must first join a project; until then, the refusal stays.
+
+No user is created when the token has no email, or when a user with that email exists already. Link that user by hand.
+
+**Teams.** Set a **Groups claim** to give users their teams from the identity provider. **Group mapping** turns claim values into teams. If no value maps, the user gets the **Default team**, when one is set. Everybody keeps the built-in Default group.
+
+**What drops links.** Changing an issuer's URL, subject claim or adapter deletes all its links, because the same ID could then mean somebody else. The audit trail records how many. Deleting the issuer deletes them too.
+
+**Links are global.** Every Microgateway gets the links of all users, whatever its namespace. The access that comes with a link is limited to global resources and those of the Microgateway's own namespace.
 
 ## Validation defaults
 
@@ -126,7 +206,7 @@ The setting is saved right after the object, so it can be set when the object is
 
 On an endpoint with token authentication on:
 
-- **A JWT** is checked by token authentication, which decides: an accepted token is served as its App, and a refused one gets a 401. Authentication plugins attached to the endpoint are not consulted.
+- **A JWT** is checked by token authentication, which decides: an accepted token is served, and one that is not valid gets a 401. A valid token can still be refused for who it names; see [Identity and project refusals](#identity-and-project-refusals). Authentication plugins attached to the endpoint are not consulted.
 - **Anything else** (an App key) is refused, unless **Accept App keys too** is on. Then it is authenticated as before, by App key or by the endpoint's authentication plugins.
 
 The request body is never read for token authentication, so large requests authenticate as small ones do.
@@ -163,7 +243,7 @@ Tokens signed with RS256, RS384, RS512, PS256, PS384, PS512, ES256, ES384 or ES5
 
 ## Troubleshooting
 
-A refused token always gets a plain 401, with no detail for the caller. The Microgateway logs the reason in the `reason` field, never the token itself:
+A token that is not valid gets a plain 401, with no detail for the caller. The Microgateway logs the reason in the `reason` field, never the token itself:
 
 | Reason | Meaning |
 |---|---|
@@ -181,7 +261,24 @@ A refused token always gets a plain 401, with no detail for the caller. The Micr
 | `pending_approval` | The client's App is waiting for approval. |
 | `app_inactive` | The client's App is inactive. |
 
-The `aistudio_token_auth_refusals_total` metric counts refusals by reason and issuer, and the request's auth span carries `aistudio.auth.method`, `aistudio.auth.issuer` and `aistudio.auth.reason` (see [Observability](./observability.md)). An accepted request is recorded with auth method `token`, the token's subject as the on-behalf-of user and its actor (`act.sub`, else `azp`, else the client ID) as the acting agent.
+### Identity and project refusals
+
+A valid token that names a person, or an agent, can be refused with a code the caller sees:
+
+| HTTP | Code | What to do |
+|---|---|---|
+| 403 | `subject_not_provisioned` | Link the person to a user, or have them join a project. For a service client, set the subject mode to **Never a person**. |
+| 403 | `subject_not_entitled` | The user may not reach this resource, so the agent acting for them may not either. |
+| 403 | `agent_suspended` | The agent is suspended or revoked. |
+| 403 | `project_not_allowed` | The user is not a member of the named project, or personal keys are switched off. |
+| 400 | `project_required` | Send `X-Tyk-Project`, or have the user choose a default project. |
+| 403 | `membership_suspended` | The user's membership in the project is suspended. |
+| 403 | `user_tokens_unavailable` | Set `EDGE_CREDENTIAL_SYNC=full` on the Microgateway. If it is set, the control plane does not offer credential sync. |
+| 503 | `credential_check_unavailable` | Retry after the time in `Retry-After`. The Microgateway's credential list has not synced yet, or is older than `EDGE_CREDENTIAL_SYNC_MAX_AGE`. |
+
+[Agent Identity](./agent-identity.md#error-codes) lists the other identity codes.
+
+The `aistudio_token_auth_refusals_total` metric counts refusals by reason and issuer, and the request's auth span carries `aistudio.auth.method`, `aistudio.auth.issuer` and `aistudio.auth.reason` (see [Observability](./observability.md)). An accepted request is recorded with auth method `token` and the identity the token gave it: see [Identity in analytics](./agent-identity.md#identity-in-analytics).
 
 A 503 means token authentication cannot run: on AI Studio's embedded gateway, or when the Microgateway cannot read the client's App.
 
@@ -198,5 +295,6 @@ A 503 means token authentication cannot run: on AI Studio's embedded gateway, or
 | `POST /api/v1/apps/{id}/token-binding/approve` | Publish on Apps |
 | `POST /api/v1/apps/{id}/token-binding/reject` | Delete on Apps |
 | `GET /api/v1/apps?token_approval=pending` | Apps awaiting approval |
+| `GET/POST /api/v1/users/{id}/external-identities`, `DELETE .../{identityId}` | Full administrators |
 
 See the API reference for the request and response bodies.

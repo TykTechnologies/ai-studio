@@ -18,13 +18,13 @@ Jira: TAS-51. User docs: `docs/site/docs/token-authentication.md` and the migrat
 6. Owner disable raises `credential.changed` for each owned App credential, which also fixes the delay for API keys.
 7. Tools, datasources, model routers, semantic routers and plugin custom endpoints get token auth too.
 
-**Token scopes are not enforced.** A valid token gives exactly the access of the App its client is bound to, whatever `scope`, `scp` or `roles` it carries. The permissions claim is only used to choose templates during auto-provisioning. To narrow what a client can reach, narrow its App.
+**Token scopes are not enforced.** A bound client's token gives the access of its App (narrowed to the user's entitlements when an agent acts for a user, below), whatever `scope`, `scp` or `roles` it carries. The permissions claim is only used to choose templates during auto-provisioning. To narrow what a client can reach, narrow its App.
 
 ## Data model (core `models/token_auth.go`)
 
 Schema version 54 added the tables (additive).
 
-- **TokenIssuer** (`token_issuers`): `name`, `slug` (unique), `issuer_url`, `jwks_uri` (optional; discovered from `<issuer>/.well-known/openid-configuration` when empty), `audience` (required unless `allow_any_audience`), `allow_any_audience` (schema version 63; issuers stored without an audience get it at start, `BackfillTokenIssuerAudienceWaiver`), `tenant_claim` (default `tid`), `client_id_claim` (default `azp`), `subject_claim` (default `sub`), `permissions_claim` (default `permissions`; Entra ID uses `roles`), `additional_claims` (name to exact value; dot paths allowed), `request_headers` (name to value; every value is a credential), `ca_bundle` (PEM, optional), `enabled`.
+- **TokenIssuer** (`token_issuers`): `name`, `slug` (unique), `issuer_url`, `jwks_uri` (optional; discovered from `<issuer>/.well-known/openid-configuration` when empty), `audience` (required unless `allow_any_audience`), `allow_any_audience` (schema version 63; issuers stored without an audience get it at start, `BackfillTokenIssuerAudienceWaiver`), `tenant_claim` (default `tid`), `client_id_claim` (default `azp`), `subject_claim` (default `sub`), `permissions_claim` (default `permissions`; Entra ID uses `roles`), `adapter` (`generic` or `entra`; default `generic`), `subject_mode` (`auto`, `always` or `never`; default `auto`), `jit_provisioning` (default off), `email_claim`, `name_claim`, `groups_claim`, `group_mapping` and `default_group_id` (User resolution, below), `additional_claims` (name to exact value; dot paths allowed), `request_headers` (name to value; every value is a credential), `ca_bundle` (PEM, optional), `enabled`.
   - **Validation:** name and issuer URL required; issuer URL and JWKS URI must be https (after secret resolution); claim names non-empty; header names valid tokens.
   - **Secrets:** the issuer URL and JWKS URI accept `$SECRET/` references (resolved with `secrets.ForEdge`). Header values are literals encrypted at rest or `$SECRET/` references (`secrets.ForEdgeCredential`). The API returns `[redacted]` for stored literals and keeps the stored value when `[redacted]` comes back. Writing a reference needs `secrets:read`. An `AfterSave` hook records secret references, so a referenced secret cannot be deleted or moved while in use.
   - **Delete:** refused (409) while bindings or endpoints use the issuer, listing them.
@@ -61,8 +61,34 @@ Schema version 54 added the tables (additive).
 - **Claims:** `exp` required; `nbf` checked when present; leeway from settings; audience when configured (an issuer has one unless `allow_any_audience` is set); additional claims exact match. Claim names are looked up as a full top-level key first, then as a dot path, so URI-namespaced claims (Auth0's `https://example.com/roles`) work. The tenant and client claims must be present and non-empty (`claim_mismatch` otherwise). The permissions claim may be a JSON array or a space-delimited string.
 - **JWKS cache:** cache time from settings. An unknown `kid` or an expired cache triggers a refetch, at most once every 5 minutes per URI. When a fetch fails, cached keys stay usable until the cache time plus the maximum stale time, each use logged as a warning; after that tokens are refused (`jwks_unavailable`). Discovery is retried on the refresh schedule.
 - **HTTP:** 10 s timeout, 1 MB body limit, https only, at most 3 redirects. Request headers and the CA bundle are applied. Request headers go only to the issuer URL's origin (discovery, and a discovered `jwks_uri` there), to a configured JWKS URI, and through redirects that stay on the same host. A discovered `jwks_uri` on another origin is fetched without them, with a warning naming its host. Internal addresses follow `ALLOW_INTERNAL_NETWORK_ACCESS`.
-- **Identity:** App from the binding table; Subject = the subject claim (`on_behalf_of`); Claims[`auth_actor`] = `act.sub`, else `azp`, else `client_id`, else the client (`acting_agent`); auth method `token`. Post-auth plugins see `token_issuer`, `token_client_id` and `token_tenant_id` claims.
-- **Reason codes** (structured log field `reason`, one per refusal): `missing_credential`, `malformed_token`, `unknown_issuer`, `bad_signature`, `unknown_key`, `wrong_audience`, `expired`, `not_yet_valid`, `claim_mismatch`, `jwks_unavailable`, `issuer_unusable`, `unknown_client`, `pending_approval`, `app_inactive`. The client always gets a 401 with no detail. The token and header values are never logged.
+- **Identity:** App from the binding table, or the user's member App (User resolution); the identity context comes from the issuer's adapter (Identity adapters); auth method `token`. Post-auth plugins see `token_issuer`, `token_client_id` and `token_tenant_id` claims.
+- **Reason codes** (structured log field `reason`, one per refusal): `missing_credential`, `malformed_token`, `unknown_issuer`, `bad_signature`, `unknown_key`, `wrong_audience`, `expired`, `not_yet_valid`, `claim_mismatch`, `jwks_unavailable`, `issuer_unusable`, `unknown_client`, `pending_approval`, `app_inactive`. The client gets a 401 with no detail for these. A valid token refused for its identity or project gets that refusal's own status and code (`subject_not_provisioned`, `project_not_allowed` and so on). The token and header values are never logged.
+
+## Identity adapters (Enterprise `features/tokenauth/identity.go`)
+
+An issuer's adapter turns the claims of a validated token into the identity context. `may_act` is never read.
+
+- **`act` present, either adapter:** delegated. The subject is `(iss, sub)`, the actor `(act.iss or iss, act.sub)`, both verified; nested `act` entries are prior actors, most recent first. An `act` without `sub`, or one that is not an object, refuses the token (`invalid_token`).
+- **`generic`, no `act`:** the subject mode decides whether `sub` is a person. `auto`: when it differs from the client ID claim, `client_id` and `azp`. With a person there is no actor; without one the actor is the client.
+- **`entra`, no `act`:** the first match applies.
+  1. `xms_sub_fct` has 13 (an agent user): no subject; the actor is `azp`, with the agent user's `oid` for logging.
+  2. `scp`, and `xms_act_fct` has 11: the subject is `oid`, the actor `azp`.
+  3. `idtyp` is `app`, or `roles` without `scp`: no subject; the actor is `azp`.
+  4. `scp` only: the subject is `oid`; no actor.
+  5. Anything else, or a missing `oid` or `azp`: no subject; the actor is the client.
+
+  `azp` is read as `appid` when absent (v1 tokens). Facets are tested by code, never by presence.
+
+## User resolution (`services/token_user.go`, `microgateway/internal/services/token_users.go`)
+
+A verified subject is the Studio user linked to it in `user_external_identities`, by issuer and subject ID. An asserted subject, or one that equals the client ID, is never a user, and the email never finds one.
+
+- **What a token gets:** a client bound to an agent App acts for the linked user, narrowed to that user's entitlements. A client bound to another App gets that App. An unbound client whose linked user has a project member App acts as the user, resolved like a personal key (`X-Tyk-Project`, else the default project). Any other unbound client goes to auto-provisioning, and is refused with `subject_not_provisioned` when it names a verified subject and gets no App.
+- **Acting as the user** needs personal keys on and a trusted credential list (`EDGE_CREDENTIAL_SYNC=full`): 403 `user_tokens_unavailable` without the list, 503 `credential_check_unavailable` when it is stale or has not synced.
+- **Just-in-time provisioning:** the edge sends the token to the hub on the control stream, never on the event bus, at most once per subject per 30 s. The hub validates it with its own issuer configuration and reads the claims from it. It creates no user without an email, for an email in use, or when the sign-up rules refuse it. The creation is audited, without the subject.
+- **Groups:** `groups_claim` values map to teams through `group_mapping`, else `default_group_id`; the Default group always stays.
+- **Links** are sent to edges with the binding table, for every namespace. The entitlement IDs on them are limited to global resources and those of the edge's namespace. A change of the issuer's URL, subject claim or adapter drops the issuer's links (audited); a `$SECRET/` URL whose value changed makes them unusable until an administrator relinks.
+- **Admin API** (`authz.FullAdmin`): `GET/POST /users/:id/external-identities`, `DELETE /users/:id/external-identities/:identityId`. A subject linked already answers 409.
 
 ## Proxy integration (`proxy/token_auth.go`, `microgateway/internal/api/token_auth.go`)
 
