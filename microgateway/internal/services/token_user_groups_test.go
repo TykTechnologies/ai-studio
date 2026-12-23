@@ -28,7 +28,9 @@ import (
 )
 
 // groupsValidator authenticates alice|<client>|<iat>|<group>,... for
-// issuer 7; "-" for the groups leaves the claim out. An iat of 0 is none.
+// issuer 7; "-" for the groups leaves the claim out, "left-out" says that the
+// identity provider did, and "act:<id>" that it is a delegated token without
+// one. An iat of 0 is none.
 type groupsValidator struct{}
 
 func (groupsValidator) Update(tokenauth.Config) {}
@@ -39,15 +41,22 @@ func (groupsValidator) Validate(_ context.Context, credential string, _ []uint) 
 	if iat, _ := strconv.ParseFloat(p[2], 64); iat != 0 {
 		claims["iat"] = iat
 	}
-	if p[3] != "-" {
+	id := &authidentity.IdentityContext{Subject: &authidentity.Principal{ID: p[0], Verification: authidentity.VerificationVerified}, Client: &authidentity.Client{ID: p[1]}}
+	actor, delegated := strings.CutPrefix(p[3], "act:")
+	switch {
+	case p[3] == "-":
+	case p[3] == "left-out":
+		claims["_claim_names"] = map[string]any{"groups": "src1"}
+	case delegated:
+		id.Actor = &authidentity.Principal{ID: actor, Verification: authidentity.VerificationVerified}
+	default:
 		groups := []any{}
 		for _, g := range strings.Split(p[3], ",") {
 			groups = append(groups, g)
 		}
 		claims["groups"] = groups
 	}
-	return &tokenauth.Result{IssuerID: 7, IssuerSlug: "idp", TenantID: "t", ClientID: p[1], Subject: p[0], Claims: claims,
-		Identity: &authidentity.IdentityContext{Subject: &authidentity.Principal{ID: p[0], Verification: authidentity.VerificationVerified}, Client: &authidentity.Client{ID: p[1]}}}, nil
+	return &tokenauth.Result{IssuerID: 7, IssuerSlug: "idp", TenantID: "t", ClientID: p[1], Subject: p[0], Claims: claims, Identity: id}, nil
 }
 
 // fakeHub answers SyncTokenUser with answer, and records the tokens.
@@ -165,6 +174,84 @@ func TestFollowGroups(t *testing.T) {
 	assert.Equal(t, []uint{groupEng, groupOps}, f.llms(t))
 }
 
+// A token with the groups the user has needs no question, and still makes
+// older tokens older: one issued before it changes nothing, though it is newer
+// than the token the control plane recorded.
+func TestFollowGroups_NewestTokenSeen(t *testing.T) {
+	now := time.Now().Unix()
+	token := func(age int64, groups string) string { return "alice|cli|" + strconv.FormatInt(now-age, 10) + "|" + groups }
+	start := func(t *testing.T) *groupsFixture {
+		f := newGroupsFixture(t)
+		f.hold(t, linkWithGroups(now-300, groupEng))
+		return f
+	}
+	t.Run("an older token with other groups", func(t *testing.T) {
+		f := start(t)
+		require.NoError(t, f.auth(token(100, "eng")))
+		require.NoError(t, f.auth(token(150, "eng")), "the newest one counts")
+		require.NoError(t, f.auth(token(120, "eng,ops")))
+		assert.Zero(t, f.hub.asked())
+		assert.Equal(t, []uint{groupEng}, f.llms(t))
+		// Also once the list is sent again.
+		f.hold(t, linkWithGroups(now-300, groupEng))
+		require.NoError(t, f.auth(token(120, "eng,ops")))
+		assert.Zero(t, f.hub.asked())
+
+		f.hub.answer = synced(linkWithGroups(now-50, groupOps))
+		require.NoError(t, f.auth(token(50, "ops")), "a newer one still changes them")
+		assert.Equal(t, []uint{groupOps}, f.llms(t))
+	})
+	t.Run("the control plane has other groups since", func(t *testing.T) {
+		f := start(t)
+		require.NoError(t, f.auth(token(100, "eng")))
+		f.hold(t, linkWithGroups(now-200, groupOps))
+		f.hub.answer = synced(linkWithGroups(now-150))
+		require.NoError(t, f.auth(token(150, "none")), "what was seen says nothing about the new groups")
+		assert.Equal(t, 1, f.hub.asked())
+	})
+	t.Run("a token from the future", func(t *testing.T) {
+		f := start(t)
+		require.NoError(t, f.auth(token(-3600, "eng")))
+		f.hub.answer = synced(linkWithGroups(now+60, groupOps))
+		require.NoError(t, f.auth(token(-60, "ops")), "does not hold up later ones")
+		assert.Equal(t, 1, f.hub.asked())
+	})
+}
+
+// A token that says nothing about the groups is served with those held.
+func TestFollowGroups_Keep(t *testing.T) {
+	f := newGroupsFixture(t)
+	f.hold(t, linkWithGroups(100, groupEng))
+	for _, groups := range []string{"left-out", "act:helper"} {
+		require.NoError(t, f.auth("alice|cli|200|"+groups), groups)
+	}
+	assert.Zero(t, f.hub.asked())
+	assert.Equal(t, []uint{groupEng}, f.llms(t))
+	f.hub.answer = synced(linkWithGroups(150, groupOps))
+	require.NoError(t, f.auth("alice|cli|150|ops"), "nor does it make a token older")
+	assert.Equal(t, 1, f.hub.asked())
+}
+
+func TestMakeRoom(t *testing.T) {
+	m := map[int]bool{} // expired
+	for i := range 40 {
+		m[i] = i%4 == 0
+	}
+	makeRoom(m, 41, func(e bool) bool { return e })
+	assert.Len(t, m, 40, "there is room")
+	makeRoom(m, 40, func(e bool) bool { return e })
+	assert.Len(t, m, 39, "an expired one is enough")
+	live := 0
+	for _, expired := range m {
+		if !expired {
+			live++
+		}
+	}
+	assert.Equal(t, 30, live)
+	makeRoom(m, 39, func(bool) bool { return false })
+	assert.Len(t, m, 38, "one goes when none is expired")
+}
+
 // The same for an agent acting for the user: its App's requests are
 // narrowed to the entitlements the user has with the token's groups.
 func TestFollowGroups_Delegated(t *testing.T) {
@@ -184,6 +271,9 @@ func TestFollowGroups_Delegated(t *testing.T) {
 	err = f.auth("alice|agent|300|eng")
 	assert.ErrorIs(t, err, ErrTokenUserUnavailable)
 	assert.ErrorIs(t, err, coresvc.ErrCredentialCheckUnavailable, "the gateway answers it with a retryable 503")
+	var refused *BoundRefusal
+	require.ErrorAs(t, err, &refused)
+	assert.EqualValues(t, 5, refused.AppID, "the agent trace has the agent's App")
 }
 
 // Without a verdict of the hub a token that would change the groups is not
@@ -247,7 +337,12 @@ func TestFollowGroups_Refused(t *testing.T) {
 			return &pb.SyncTokenUserResponse{Status: want.status, Reason: "r"}, nil
 		}
 		before := f.hub.asked()
-		assert.Equal(t, want.code, identityCode(t, f.auth(token)))
+		var refused *BoundRefusal
+		require.ErrorAs(t, f.auth(token), &refused)
+		assert.Equal(t, "cli", refused.ClientID, "the log and the agent trace say whose request it was")
+		assert.Equal(t, "idp", refused.IssuerSlug)
+		assert.Equal(t, "alice", refused.Identity.Subject.ID)
+		assert.Equal(t, want.code, identityCode(t, refused))
 		assert.Equal(t, want.code, identityCode(t, f.auth(token)))
 		assert.Equal(t, before+1, f.hub.asked(), "kept")
 	}
@@ -546,6 +641,59 @@ func TestTokenBindingStore_ReplaceUser(t *testing.T) {
 	require.NoError(t, err)
 	check(restarted)
 	assert.Equal(t, tokenbinding.UserGroupsHash([]*pb.TokenUserLink{next, bob}), restarted.UserGroupsHash())
+}
+
+// An answer that comes late does not take a subject back from the user it has
+// moved to since, nor give back one that was removed after such a move.
+func TestTokenBindingStore_ReplaceUserLateAnswer(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		link := tokenUserLink
+		holder := func(s *TokenBindingStore, subject string) uint {
+			l, _ := s.LookupUser(7, subject)
+			return l.UserID
+		}
+		store, err := NewTokenBindingStore(db)
+		require.NoError(t, err)
+		require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{link("s", 42, 0), link("a", 42, 0), link("b", 43, 0)}))
+		asked := store.UserLinksSeq()
+		require.NoError(t, store.ReplaceUser(store.UserLinksSeq(), []*pb.TokenUserLink{link("s", 43, 0), link("b", 43, 0)}))
+		late := []*pb.TokenUserLink{link("s", 42, 0), link("a", 42, 0)}
+		assert.ErrorIs(t, store.ReplaceUser(asked, late), errUserLinksChanged)
+		assert.EqualValues(t, 43, holder(store, "s"))
+		// The subject's new holder alone is reason enough: 44 is about no user
+		// whose links changed.
+		assert.ErrorIs(t, store.ReplaceUser(asked, []*pb.TokenUserLink{link("s", 44, 0)}), errUserLinksChanged)
+		assert.EqualValues(t, 43, holder(store, "s"))
+		// Then it is removed, so nobody holds it.
+		require.NoError(t, store.ReplaceUser(store.UserLinksSeq(), []*pb.TokenUserLink{link("b", 43, 0)}))
+		assert.ErrorIs(t, store.ReplaceUser(asked, late), errUserLinksChanged)
+		assert.Zero(t, holder(store, "s"))
+		checkUserLinkIndex(t, store)
+
+		restarted, err := NewTokenBindingStore(db)
+		require.NoError(t, err)
+		assert.Zero(t, holder(restarted, "s"))
+		assert.EqualValues(t, 42, holder(restarted, "a"))
+	})
+}
+
+// An answer is stored with its entitlements also when the list held came from
+// a control plane that sends none.
+func TestTokenBindingStore_ReplaceUserAfterAListWithoutEntitlements(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		store, err := NewTokenBindingStore(db)
+		require.NoError(t, err)
+		require.NoError(t, store.ApplyUserLinksFrom(true, false, []*pb.TokenUserLink{tokenUserLink("alice", edgeUser, 1), tokenUserLink("bob", 43, 1)}))
+		require.NoError(t, store.ReplaceUser(store.UserLinksSeq(), []*pb.TokenUserLink{linkWithGroups(100, groupEng)}))
+		assert.False(t, store.EntitlementsKnown(), "bob's are not")
+		var rows []database.TokenUserLink
+		require.NoError(t, db.Find(&rows).Error)
+		require.Len(t, rows, 2)
+		for _, r := range rows {
+			assert.Equal(t, r.Subject == "alice", r.EntitlementsSet, r.Subject)
+			assert.Equal(t, r.Subject == "alice", r.Entitlements != "", r.Subject)
+		}
+	})
 }
 
 // checkUserLinkIndex checks that byUser names exactly the links held.

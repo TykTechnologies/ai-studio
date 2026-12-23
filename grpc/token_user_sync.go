@@ -3,6 +3,7 @@ package grpc
 import (
 	"context"
 	"errors"
+	"strconv"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
@@ -22,6 +23,10 @@ const tokenUserSyncsMax = 32
 
 // tokenUserSyncTimeout bounds one request, whatever deadline the edge set.
 const tokenUserSyncTimeout = 10 * time.Second
+
+// tokenUserTokenMax bounds the token of a request, in bytes. Tokens with
+// hundreds of groups stay well below it.
+const tokenUserTokenMax = 64 << 10
 
 // headlessTokenUsersMessage is what an edge logs when a headless control
 // plane holds its connection.
@@ -43,17 +48,19 @@ func (s *ControlServer) SyncTokenUser(ctx context.Context, req *pb.SyncTokenUser
 		return nil, err
 	}
 	p := s.tokenUserProvision.Load()
+	// Never Unimplemented, which an edge takes for an older control plane and
+	// serves the token with the groups it holds (znqr.367). An edge asks only
+	// about an issuer that decides its users' groups, so a control plane that
+	// never had one, such as a Community one, is not asked.
 	if p == nil && s.config.Headless {
-		// Not Unimplemented, which an edge takes for an older control plane
-		// and serves the token with the groups it holds (znqr.367).
 		return nil, status.Error(codes.FailedPrecondition, headlessTokenUsersMessage)
 	}
 	if p == nil {
-		return nil, status.Error(codes.Unimplemented, "this control plane does not resolve token users")
+		return nil, status.Error(codes.FailedPrecondition, "this control plane does not resolve token users")
 	}
 	tokens, ok := p.tokens.(svctokenauth.GroupsTokenValidator)
 	if !ok {
-		return nil, status.Error(codes.Unimplemented, "this control plane does not update groups from tokens")
+		return nil, status.Error(codes.FailedPrecondition, "this control plane does not update groups from tokens")
 	}
 	token := tokenauth.BearerToken(req.Token)
 	if req.IssuerId == 0 || token == "" {
@@ -65,13 +72,24 @@ func (s *ControlServer) SyncTokenUser(ctx context.Context, req *pb.SyncTokenUser
 		return nil, status.Error(codes.FailedPrecondition, unlicensedNamespaceMessage(namespace))
 	}
 	log := logger.Log.With().Str("edge_id", req.EdgeId).Uint32("issuer_id", req.IssuerId).Logger()
+	// Each fault once in a while: edges keep no answer of it, so every request
+	// with such a token asks again. The key has the issuer only once it is
+	// read, so requests cannot make up keys.
+	var issuer models.TokenIssuer
 	unavailable := func(err error, what string) (*pb.SyncTokenUserResponse, error) {
-		log.Error().Err(err).Msg("Token user groups: " + what)
+		event := log.Debug()
+		if p.faults.Allow(strconv.FormatUint(uint64(issuer.ID), 10) + " " + what) {
+			event = log.Error()
+		}
+		event.Err(err).Msg("Token user groups: " + what)
 		return nil, status.Error(codes.Unavailable, what)
 	}
 	answer := func(st pb.SyncTokenUserResponse_Status, reason string) (*pb.SyncTokenUserResponse, error) {
 		log.Info().Str("reason", reason).Msg("Token user groups: refused the token an edge sent")
 		return &pb.SyncTokenUserResponse{Status: st, Reason: reason}, nil
+	}
+	if len(token) > tokenUserTokenMax {
+		return answer(pb.SyncTokenUserResponse_INVALID_TOKEN, "the token is too long")
 	}
 
 	ctx, cancel := context.WithTimeout(ctx, tokenUserSyncTimeout)
@@ -84,7 +102,6 @@ func (s *ControlServer) SyncTokenUser(ctx context.Context, req *pb.SyncTokenUser
 	}
 
 	db := s.db.WithContext(ctx)
-	var issuer models.TokenIssuer
 	if err := db.First(&issuer, req.IssuerId).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 		return answer(pb.SyncTokenUserResponse_INVALID_TOKEN, "the issuer does not exist")
 	} else if err != nil {

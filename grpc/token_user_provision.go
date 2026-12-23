@@ -11,6 +11,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
+	"github.com/TykTechnologies/midsommar/v2/pkg/warnlimit"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	svctokenauth "github.com/TykTechnologies/midsommar/v2/services/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -43,6 +44,8 @@ type tokenUserProvisioner struct {
 	// syncs bounds SyncTokenUser's requests, on which edges wait: apart
 	// from slots, which a slow identity provider may fill.
 	syncs chan struct{}
+	// faults limits how often a fault of SyncTokenUser is logged.
+	faults warnlimit.Limiter
 	// running holds the subjects being provisioned, so the requests of
 	// several edges for one subject run once.
 	running sync.Map

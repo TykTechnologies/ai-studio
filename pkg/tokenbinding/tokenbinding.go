@@ -279,13 +279,15 @@ func UserLinksHash(links []*pb.TokenUserLink) string {
 // UserGroupsHash is the hash of the groups a token user link list carries
 // (HeartbeatResponse.user_groups_hash, TAS-84 znqr.312), in any order. Like
 // UserLinksHash it is never empty; that one leaves the groups out, as edges
-// and control planes that predate them do.
+// and control planes that predate them do. When the token was issued is left
+// out too: it moves with every newer token that has the same groups, and an
+// edge that holds an older time only asks the control plane more often.
 func UserGroupsHash(links []*pb.TokenUserLink) string {
 	h := sha256.New()
 	h.Write([]byte("user-groups\n"))
 	for _, l := range UserLinks(links) {
 		if g := l.Groups; g != nil {
-			fmt.Fprintf(h, "%d %q %d %v %d\n", l.IssuerId, l.Subject, g.IssuerId, g.GroupIds, g.IssuedAt)
+			fmt.Fprintf(h, "%d %q %d %v\n", l.IssuerId, l.Subject, g.IssuerId, g.GroupIds)
 		}
 	}
 	return hex.EncodeToString(h.Sum(nil))

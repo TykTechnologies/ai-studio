@@ -364,14 +364,20 @@ func (s *Service) syncTokenUserGroups(user *models.User, issuer *models.TokenIss
 		return "", err
 	}
 	inLine := models.SameIDs(user.ExtractGroupIDs(), want)
-	if inLine && rec.Same(issuer.ID, mapped) {
+	same := rec.Same(issuer.ID, mapped)
+	if inLine && same {
+		// Nothing changes but how new a token with these groups is. Edges
+		// are not told: they learn it when they next ask.
+		if at := min(req.IssuedAt, time.Now().Unix()); at > rec.IssuedAt {
+			return "", models.AdvanceUserTokenGroups(s.DB, rec, at)
+		}
 		return "", nil
 	}
 	next := models.UserTokenGroups{UserID: user.ID, IssuerID: issuer.ID, Groups: mapped, IssuedAt: req.IssuedAt}
 	switch settings, err := models.GetTokenAuthSettings(s.DB); {
 	case err != nil:
 		return "", err
-	case rec.Same(issuer.ID, mapped):
+	case same:
 		next.IssuedAt = rec.IssuedAt
 	case created && req.KeepGroups:
 		// The token says nothing about the groups: the next that does
@@ -416,7 +422,7 @@ func (s *Service) syncTokenUserGroups(user *models.User, issuer *models.TokenIss
 	}); err != nil {
 		return "", fmt.Errorf("update token user groups: %w", err)
 	}
-	if recorded && (changed || !rec.Same(issuer.ID, mapped)) {
+	if recorded && (changed || !same) {
 		// Edges compare a token's groups with the record.
 		s.emitTokenUserLinksChanged(user.ID)
 	}

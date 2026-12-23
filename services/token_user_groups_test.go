@@ -100,6 +100,23 @@ func TestTokenUserGroups_NewestTokenCounts(t *testing.T) {
 	assert.Equal(t, f.now-100, f.record().IssuedAt)
 }
 
+// A newer token with the same groups makes older ones older, though it
+// changes nothing itself.
+func TestTokenUserGroups_NewerTokenWithTheSameGroups(t *testing.T) {
+	f := newTokenGroupsFixture(t)
+	f.use(300, nil, "eng")
+	f.use(100, nil, "eng")
+	assert.Equal(t, f.now-100, f.record().IssuedAt)
+	st, teams := f.use(200, nil, "eng", "ops")
+	assert.Equal(t, services.TokenUserResolved, st)
+	assert.Equal(t, []string{"eng"}, teams)
+	f.use(200, nil, "eng")
+	f.use(0, func(r *services.TokenUserRequest) { r.IssuedAt = 0 }, "eng")
+	assert.Equal(t, f.now-100, f.record().IssuedAt, "never back")
+	f.use(-3600, nil, "eng")
+	assert.InDelta(t, time.Now().Unix(), f.record().IssuedAt, 5, "never in the future")
+}
+
 // A token that would change the groups must say when it was issued.
 func TestTokenUserGroups_IssuedAt(t *testing.T) {
 	noIAT := func(r *services.TokenUserRequest) { r.IssuedAt = 0 }

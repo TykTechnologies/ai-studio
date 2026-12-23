@@ -1,6 +1,7 @@
 package grpc
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"strconv"
@@ -8,11 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
@@ -248,14 +251,14 @@ func TestSyncTokenUser_HubFaultsAreErrors(t *testing.T) {
 		f := newSyncFixture(t)
 		f.server.SetTokenUserResolver(services.NewService(f.db), &fakeUserTokens{})
 		_, err := f.sync(tokenAt(now, "eng"))
-		assert.Equal(t, codes.Unimplemented, status.Code(err), "the edge goes on as before: %v", err)
+		assert.Equal(t, codes.FailedPrecondition, status.Code(err), "not taken for an older control plane: %v", err)
 		assert.Empty(t, f.groups(t))
 	})
 	t.Run("a hub without token users", func(t *testing.T) {
 		f := newSyncFixture(t)
 		f.server.SetTokenUserResolver(nil, nil)
 		_, err := f.sync(tokenAt(now, "eng"))
-		assert.Equal(t, codes.Unimplemented, status.Code(err), "%v", err)
+		assert.Equal(t, codes.FailedPrecondition, status.Code(err), "not taken for an older control plane: %v", err)
 	})
 	t.Run("a headless control plane", func(t *testing.T) {
 		f := newSyncFixture(t)
@@ -265,6 +268,58 @@ func TestSyncTokenUser_HubFaultsAreErrors(t *testing.T) {
 		assert.Equal(t, codes.FailedPrecondition, status.Code(err), "not taken for an older control plane: %v", err)
 		assert.ErrorContains(t, err, "headless control plane")
 	})
+}
+
+// What the hub refuses, and what is no question at all.
+func TestSyncTokenUser_Refusals(t *testing.T) {
+	f := newSyncFixture(t)
+	token := tokenAt(time.Now().Unix(), "eng")
+	ask := func(issuer uint, token string) (*pb.SyncTokenUserResponse, error) {
+		return f.server.SyncTokenUser(tokenCtx(f.server, ""), &pb.SyncTokenUserRequest{EdgeId: "e", IssuerId: uint32(issuer), Token: token})
+	}
+	_, err := ask(0, token)
+	assert.Equal(t, codes.InvalidArgument, status.Code(err), "no issuer: %v", err)
+	_, err = ask(f.issuer.ID, "")
+	assert.Equal(t, codes.InvalidArgument, status.Code(err), "no token: %v", err)
+
+	validated := 0
+	f.tokens.before = func() { validated++ }
+	for name, resp := range map[string]func() (*pb.SyncTokenUserResponse, error){
+		"no such issuer": func() (*pb.SyncTokenUserResponse, error) { return ask(f.issuer.ID+99, token) },
+		"a token that is too long": func() (*pb.SyncTokenUserResponse, error) {
+			return ask(f.issuer.ID, token+strings.Repeat("x", tokenUserTokenMax))
+		},
+	} {
+		got, err := resp()
+		require.NoError(t, err, name)
+		assert.Equal(t, pb.SyncTokenUserResponse_INVALID_TOKEN, got.Status, name)
+	}
+	assert.Zero(t, validated)
+
+	got, err := ask(f.issuer.ID, "cli|1|eng") // the client itself
+	require.NoError(t, err)
+	assert.Equal(t, pb.SyncTokenUserResponse_REFUSED, got.Status, "no user subject")
+	assert.Empty(t, f.groups(t))
+	// The link's issuer has another key since: no edge may resolve it.
+	require.NoError(t, f.db.Model(&models.UserExternalIdentity{}).Where("user_id = ?", f.user.ID).UpdateColumn("issuer_key", "another").Error)
+	got, err = ask(f.issuer.ID, token)
+	require.NoError(t, err)
+	assert.Equal(t, pb.SyncTokenUserResponse_REFUSED, got.Status, "no link of the issuer as it is")
+}
+
+// A fault that every request meets is logged once in a while, per issuer.
+func TestSyncTokenUser_FaultsAreLoggedOnce(t *testing.T) {
+	f := newSyncFixture(t)
+	f.server.SetTokenUserResolver(failingResolver{}, f.tokens)
+	var out bytes.Buffer
+	saved := *logger.Current()
+	logger.Use(zerolog.New(&out).Level(zerolog.ErrorLevel))
+	t.Cleanup(func() { logger.Use(saved) })
+	for range 3 {
+		_, err := f.sync(tokenAt(time.Now().Unix(), "eng"))
+		assert.Equal(t, codes.Unavailable, status.Code(err), "%v", err)
+	}
+	assert.Equal(t, 1, strings.Count(out.String(), "disk full"), out.String())
 }
 
 // A validator that answers with another issuer's result changes nothing.
@@ -304,6 +359,10 @@ func TestTokenUserLinksCarryTheGroups(t *testing.T) {
 	require.Len(t, msgs, 2)
 	require.True(t, msgs[1].UserLinksSet)
 	assert.Equal(t, now, msgs[1].UserLinks[0].Groups.IssuedAt)
+	// A newer token with the same groups moves the record, and is no reason
+	// to send the lists again.
+	require.NoError(t, f.db.Model(&models.UserTokenGroups{}).Where("user_id = ?", f.user.ID).Update("issued_at", now+5).Error)
+	f.server.tokenBindingTables.invalidateUsers()
 	require.NoError(t, f.server.sendTokenBindings(edge, stream, false, nil))
 	assert.Len(t, tokenBindingMessages(stream), 2, "nothing changed since")
 }

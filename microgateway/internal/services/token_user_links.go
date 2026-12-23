@@ -239,7 +239,8 @@ func (u userLinks) rows() []database.TokenUserLink {
 }
 
 // errUserLinksChanged: links of the user were applied after the control plane
-// was asked, so its answer may be older than what is held, and is not used.
+// was asked, or of a user who holds one of its subjects now, so its answer may
+// be older than what is held, and is not used.
 var errUserLinksChanged = errors.New("the user's links changed while the control plane was asked")
 
 // replacedLinksHash is the hash held once ReplaceUser has changed the list.
@@ -258,8 +259,9 @@ func (s *TokenBindingStore) UserLinksSeq() uint64 {
 // ReplaceUser holds links, every link of one user as the control plane read
 // them for an answer (SyncTokenUser), in place of those held for that user and
 // for the same subjects. asked is UserLinksSeq from before the question: when
-// a list, or an answer about the user, was applied since, the links are
-// dropped with errUserLinksChanged. They could bring back what that change
+// a list, or an answer about the user or about one who holds or gave up one of
+// the subjects, was applied since, the links are dropped with
+// errUserLinksChanged. They could bring back what that change
 // took away, such as the link of a disabled user (znqr.363). As in
 // ApplyUserLinksFrom, a failed store is returned and the links are used.
 func (s *TokenBindingStore) ReplaceUser(asked uint64, links []*pb.TokenUserLink) error {
@@ -270,6 +272,11 @@ func (s *TokenBindingStore) ReplaceUser(asked uint64, links []*pb.TokenUserLink)
 	changed := s.usersListSeq > asked
 	for id := range next.byUser {
 		changed = changed || s.userSeq[id] > asked
+	}
+	for k := range next.links { // who holds the subject may have got it since
+		if held, ok := s.users.links[k]; ok {
+			changed = changed || s.userSeq[held.UserID] > asked
+		}
 	}
 	if changed {
 		s.mu.Unlock()
@@ -283,7 +290,6 @@ func (s *TokenBindingStore) ReplaceUser(asked uint64, links []*pb.TokenUserLink)
 		s.userSeq[id] = s.usersSeq
 	}
 	s.users.hash, s.users.groupsHash = replacedLinksHash, replacedLinksHash
-	next.legacy = s.users.legacy
 	if s.users.links == nil {
 		s.users.links, s.users.byUser, s.users.entitlements = map[userLinkKey]UserLink{}, map[uint][]userLinkKey{}, map[uint]*delegation.Entitlements{}
 	}
@@ -296,6 +302,7 @@ func (s *TokenBindingStore) ReplaceUser(asked uint64, links []*pb.TokenUserLink)
 	for k := range next.links {
 		if old, ok := s.users.links[k]; ok { // another user's until now
 			s.users.byUser[old.UserID] = withoutKey(s.users.byUser[old.UserID], k)
+			s.userSeq[old.UserID] = s.usersSeq // an answer that still has it is late
 		}
 	}
 	maps.Copy(s.users.links, next.links)

@@ -240,7 +240,7 @@ func (a *TokenAuthenticator) AuthenticateRequest(ctx context.Context, credential
 	if !ok && user.linked && user.link.HasMemberApp {
 		link, err := a.followGroups(ctx, res, user.link, credential)
 		if err != nil {
-			return nil, err
+			return nil, refusedToken(res, 0, err)
 		}
 		return a.authenticateUser(ctx, res, link, project)
 	}

@@ -31,7 +31,12 @@ import (
 //
 // Tokens issued before a change stay valid after it. One that is older than
 // the token the groups followed is served with the groups the user has now,
-// and changes nothing.
+// and changes nothing. Tokens with the groups the user has are not taken to
+// the control plane, so each edge notes the newest one it has served
+// (seenGroups): an older token does not count as newer than that one either.
+// The note is this edge's own and does not outlive a restart. So a token that
+// another edge has seen no newer one of can still set the groups, for as long
+// as it is valid.
 //
 // While the control plane cannot be asked, such a token is answered with a
 // retryable 503. The groups held may be wider than the token's.
@@ -67,7 +72,42 @@ const (
 	// warning; userSyncLoggedMax bounds the reasons remembered.
 	userSyncLogEvery  = time.Minute
 	userSyncLoggedMax = 100
+	// userSeenMax bounds the users whose newest token is noted.
+	userSeenMax = 100000
 )
+
+// makeRoom deletes entries of a full map m until it has room for one more:
+// the expired ones among a few, or else any one. It never reads the whole map.
+func makeRoom[K comparable, V any](m map[K]V, limit int, expired func(V) bool) {
+	read := 0
+	for k, v := range m {
+		if len(m) < limit || read == 50 {
+			break
+		}
+		read++
+		if expired(v) {
+			delete(m, k)
+		}
+	}
+	for k := range m {
+		if len(m) < limit {
+			return
+		}
+		delete(m, k)
+	}
+}
+
+// seenGroups is the newest token this edge has served with the groups its
+// user had, and those groups. It counts only while the user has them.
+type seenGroups struct {
+	issuerID uint32
+	groupIDs []uint32
+	issuedAt int64
+}
+
+func (s seenGroups) of(held *UserGroups) bool {
+	return held != nil && s.issuerID == held.IssuerID && slices.Equal(s.groupIDs, held.GroupIDs)
+}
 
 // userSyncKey names a question to the control plane: a user, a token by its
 // SHA-256, and the groups the issuer's settings on this edge map it to.
@@ -97,6 +137,44 @@ type userSyncs struct {
 	answers map[userSyncKey]userSyncAnswer
 	// logged is when each reason for a 503 was last logged as a warning.
 	logged map[string]time.Time
+
+	// seenMu is apart from mu: every request reads seen.
+	seenMu sync.RWMutex
+	seen   map[uint]seenGroups
+}
+
+// newest is when the newest token known to have the groups held was issued.
+func (u *userSyncs) newest(user uint, held *UserGroups) int64 {
+	u.seenMu.RLock()
+	defer u.seenMu.RUnlock()
+	if s := u.seen[user]; s.of(held) && s.issuedAt > held.IssuedAt {
+		return s.issuedAt
+	}
+	return held.IssuedAt
+}
+
+// see notes a token with the groups held. One from the future counts as
+// issued now, so it does not hold up the tokens issued before then.
+func (u *userSyncs) see(user uint, held *UserGroups, issuedAt int64, now time.Time) {
+	if n := now.Unix(); issuedAt > n {
+		issuedAt = n
+	}
+	if issuedAt <= u.newest(user, held) {
+		return
+	}
+	u.seenMu.Lock()
+	defer u.seenMu.Unlock()
+	s, ok := u.seen[user]
+	if s.of(held) && s.issuedAt >= issuedAt {
+		return
+	}
+	if u.seen == nil {
+		u.seen = map[uint]seenGroups{}
+	}
+	if !ok {
+		makeRoom(u.seen, userSeenMax, func(seenGroups) bool { return false })
+	}
+	u.seen[user] = seenGroups{issuerID: held.IssuerID, groupIDs: held.GroupIDs, issuedAt: issuedAt}
 }
 
 // logDue reports whether reason is to be logged as a warning now: once per
@@ -107,9 +185,10 @@ func (u *userSyncs) logDue(reason string, now time.Time) bool {
 	if last, ok := u.logged[reason]; ok && now.Sub(last) < userSyncLogEvery {
 		return false
 	}
-	if u.logged == nil || len(u.logged) >= userSyncLoggedMax {
+	if u.logged == nil {
 		u.logged = map[string]time.Time{}
 	}
+	makeRoom(u.logged, userSyncLoggedMax, func(last time.Time) bool { return now.Sub(last) >= userSyncLogEvery })
 	u.logged[reason] = now
 	return true
 }
@@ -127,8 +206,12 @@ func (u *userSyncs) answer(k userSyncKey, held *UserGroups, now time.Time) (user
 func (u *userSyncs) remember(k userSyncKey, a userSyncAnswer) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if u.answers == nil || len(u.answers) >= userSyncsMax {
+	if u.answers == nil {
 		u.answers = map[userSyncKey]userSyncAnswer{}
+	}
+	if _, ok := u.answers[k]; !ok {
+		now := time.Now()
+		makeRoom(u.answers, userSyncsMax, func(a userSyncAnswer) bool { return now.After(a.until) })
 	}
 	u.answers[k] = a
 }
@@ -152,9 +235,14 @@ func (a *TokenAuthenticator) followGroups(ctx context.Context, res *tokenauth.Re
 		return link, nil
 	}
 	mapped := issuerGroups(is, token.Values)
+	same := func(held *UserGroups) bool {
+		return held != nil && held.IssuerID == is.Id && slices.Equal(held.GroupIDs, mapped)
+	}
 	upToDate := func(held *UserGroups) bool {
-		return held != nil && ((held.IssuerID == is.Id && slices.Equal(held.GroupIDs, mapped)) ||
-			(token.IssuedAt != 0 && token.IssuedAt < held.IssuedAt))
+		return same(held) || held != nil && token.IssuedAt != 0 && token.IssuedAt < a.userSyncs.newest(link.UserID, held)
+	}
+	if same(link.Groups) {
+		a.userSyncs.see(link.UserID, link.Groups, token.IssuedAt, time.Now())
 	}
 	if upToDate(link.Groups) {
 		return link, nil
