@@ -25,7 +25,7 @@
     "message": "The agent has no such setting. OpenCode has no hooks that run commands."
   },
   {
-    "code": "partial",
+    "code": "not_enforced",
     "field": "mcp.allow",
     "message": "The server wiki is allowed with any URL or command: OpenCode only checks its name."
   },

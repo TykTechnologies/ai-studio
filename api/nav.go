@@ -135,6 +135,12 @@ func adminNav(in navInputs) []NavItem {
 	// being governed: what agents did with them.
 	out = append(out, when(f("feature_agent_tracing"), NavItem{ID: "agent-sessions", Text: "Agent sessions",
 		Icon: "account-tree", Path: "/admin/agent-sessions", Permission: string(r("traces"))})...)
+	// Coding agents (TAS-83), in both editions: their sessions come from the
+	// chat records, not from Agent Call Tracing.
+	out = append(out, group("coding-agents", "Coding agents", "terminal", []NavItem{
+		page("coding-sessions", "Coding sessions", "/admin/coding-sessions", r("analytics")),
+		page("agent-types", "Agent types", "/admin/agent-types", r("agent-types")),
+	}))
 	mcpServers := page("mcp-servers", "MCP servers", "/admin/mcp-servers", r("mcp-servers"))
 	mcpServers.Exact = true
 	out = append(out,

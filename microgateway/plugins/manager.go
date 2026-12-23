@@ -21,6 +21,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/plugins"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/capture"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/gatewayplugin/interfaces"
 	"github.com/TykTechnologies/midsommar/v2/pkg/gatewayplugin/sdk"
@@ -2119,6 +2120,27 @@ func (pm *PluginManager) EnableAgentTracingCapture(s plugins.CaptureSettings) bo
 		return true
 	}
 	return false
+}
+
+// EnableContextLedger lets the analytics pulse carry the context ledger's rows
+// while on reports true. It returns whether a pulse plugin exists to do so.
+func (pm *PluginManager) EnableContextLedger(on func() bool) bool {
+	pm.mu.RLock()
+	defer pm.mu.RUnlock()
+	p := pm.analyticsPulseLocked()
+	if p != nil {
+		p.EnableLedger(on)
+	}
+	return p != nil
+}
+
+// BufferLedgerEntry hands a call's ledger rows to the analytics pulse plugin.
+// It returns false when they were not taken.
+func (pm *PluginManager) BufferLedgerEntry(e *capture.Entry) bool {
+	pm.mu.RLock()
+	p := pm.analyticsPulseLocked()
+	pm.mu.RUnlock()
+	return p != nil && p.BufferLedgerEntry(e)
 }
 
 // BufferCaptureEvents forwards agent tracing capture events to the analytics

@@ -288,7 +288,7 @@ const TokenAuthenticationSettings = () => {
 
         <Section
           title="SPIFFE trust domains"
-          description={trustDomainsUnavailable ? undefined : "Workloads present a JWT-SVID from one of these trust domains to authenticate as the Agent their SPIFFE ID is bound to. An endpoint with token authentication on accepts all of them unless it names its accepted issuers; then it refuses JWT-SVIDs. Bundles from an endpoint are refreshed like issuer JWKS and kept for the JWKS max staleness when the endpoint is unreachable."}
+          description={trustDomainsUnavailable ? undefined : "Workloads present a SPIFFE SVID from one of these trust domains to authenticate as the Agent their SPIFFE ID is bound to. An endpoint with token authentication on accepts all of them unless it names its accepted issuers; then it refuses SVIDs. X.509-SVIDs also need a Microgateway that asks for client certificates (SPIFFE_X509_ENABLED). Bundles from an endpoint are refreshed like issuer JWKS and kept for the JWKS max staleness when the endpoint is unreachable."}
           sx={{ mb: 2 }}
           data-testid="token-auth-trust-domains"
           actions={trustDomainsUnavailable ? undefined : <Button onClick={() => setEditingTrustDomain(null)}>Add trust domain</Button>}
@@ -513,7 +513,7 @@ const TokenAuthenticationSettings = () => {
           deleting?.kind === "issuer"
             ? `Delete the issuer "${deleting.item.name}"? Tokens from it stop being accepted.`
             : deleting?.kind === "trustDomain"
-              ? `Delete the trust domain "${deleting.item.name}"? JWT-SVIDs from it stop being accepted.`
+              ? `Delete the trust domain "${deleting.item.name}"? SVIDs from it stop being accepted.`
               : `Remove the mapping for "${deleting?.item.permission_tag}"?`
         }
         buttonLabel={deleting?.kind === "mapping" ? "Remove" : "Delete"}

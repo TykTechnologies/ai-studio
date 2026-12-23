@@ -521,3 +521,48 @@ func TestRecordSessions_ReadsOnlyItsSessions_Postgres(t *testing.T) {
 		assert.Nil(t, sessionUnit(t, db, 2, 2, "main").ParentID)
 	})
 }
+
+// SessionCalls are the calls SessionUsages adds up, in order. A guardrail
+// judge's call is in neither, and turns are the session's own.
+func TestSessionCalls_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		turn := func(r *models.LLMChatRecord, id string) *models.LLMChatRecord {
+			r.TurnID = id
+			return r
+		}
+		judge := turn(sessionCall(1, 2, "root", "", 2), "t9")
+		judge.InteractionType = models.GuardrailJudgeInteraction
+		noCurrency := turn(sessionCall(1, 2, "root", "", 9), "t2")
+		noCurrency.Currency = ""
+		storeCalls(t, db, noCurrency, turn(sessionCall(1, 2, "root", "", 0), "t1"), turn(sessionCall(1, 2, "root", "", 1), "t1"),
+			turn(sessionCall(1, 2, "child", "root", 5), "c1"), judge,
+			sessionCall(1, 3, "root", "", 3), sessionCall(1, 0, "root", "", 4), sessionCall(8, 2, "root", "", 6))
+		// An older row has NULL where later columns are.
+		require.NoError(t, db.Exec("UPDATE llm_chat_records SET request_class = NULL, agent_version_flag = NULL, agent_type_mismatch = NULL, request_id = NULL").Error)
+		require.NoError(t, db.Exec("UPDATE llm_chat_records SET agent_type_mismatch = 'unknown' WHERE turn_id = 't2'").Error)
+
+		root, child, nobody := sessionUnit(t, db, 1, 2, "root"), sessionUnit(t, db, 1, 2, "child"), sessionUnit(t, db, 1, 0, "root")
+		calls, total, err := models.SessionCalls(db, root.ID, 0, 10)
+		require.NoError(t, err)
+		assert.EqualValues(t, 4, total)
+		var got []string
+		for _, c := range calls {
+			got = append(got, fmt.Sprint(c.TurnID, " ", c.WorkUnitID == child.ID, " ", c.TimeStamp.Sub(sessionT0).Seconds(), " ", c.Currency, " ", c.AgentTypeMismatch))
+		}
+		assert.Equal(t, []string{"t1 false 0 USD ", "t1 false 1 USD ", "c1 true 5 USD ", "t2 false 9 USD unknown"}, got)
+
+		calls, total, err = models.SessionCalls(db, root.ID, 3, 2)
+		require.NoError(t, err)
+		assert.EqualValues(t, 4, total)
+		require.Len(t, calls, 1)
+		assert.Equal(t, "t2", calls[0].TurnID)
+
+		use := sessionUsage(t, db, root.ID, child.ID, nobody.ID)
+		assert.EqualValues(t, 4, use[root.ID].Calls, "one row: no currency is USD")
+		assert.EqualValues(t, 1, use[nobody.ID].Calls)
+
+		turns, err := models.SessionTurns(db, []uint{root.ID, child.ID, nobody.ID})
+		require.NoError(t, err)
+		assert.Equal(t, map[uint]int64{root.ID: 2, child.ID: 1}, turns)
+	})
+}

@@ -11,7 +11,7 @@ var ledgerCallsTotal otelmetric.Int64Counter
 
 func initLedger(meter failSoftMeter) {
 	ledgerCallsTotal, _ = meter.Int64Counter("aistudio_ledger_calls_total",
-		otelmetric.WithDescription("Coding agent calls handed to the context ledger on this gateway, by outcome (recorded, not_covered, too_large, queue_full, sink_full, error)"),
+		otelmetric.WithDescription("Coding agent calls handed to the context ledger on this gateway, by outcome (recorded, not_covered, too_large, queue_full, sink_full, error), and recorded calls whose rows were given up before the hub had them (not_delivered)"),
 	)
 }
 

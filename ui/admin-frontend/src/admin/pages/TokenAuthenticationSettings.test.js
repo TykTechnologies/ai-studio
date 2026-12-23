@@ -575,7 +575,7 @@ describe("SPIFFE trust domains", () => {
     renderPage();
     const section = await trustDomainsSection();
     expect(within(section).getByText("SPIFFE trust domains are not available in this build")).toBeInTheDocument();
-    expect(within(section).queryByText(/JWT-SVID/)).not.toBeInTheDocument();
+    expect(within(section).queryByText(/SPIFFE SVID/)).not.toBeInTheDocument();
     expect(within(section).queryByRole("button", { name: "Add trust domain" })).not.toBeInTheDocument();
     expect(screen.getByTestId("token-auth-validation")).toBeInTheDocument();
   });
@@ -583,7 +583,7 @@ describe("SPIFFE trust domains", () => {
   it("lists trust domains with their bundle source and state", async () => {
     renderPage();
     const section = await trustDomainsSection();
-    expect(within(section).getByText(/Workloads present a JWT-SVID from one of these trust domains/)).toBeInTheDocument();
+    expect(within(section).getByText(/Workloads present a SPIFFE SVID from one of these trust domains/)).toBeInTheDocument();
     const prod = within(section).getByRole("row", { name: /Prod mesh/ });
     expect(within(prod).getByText("prod.example.org")).toBeInTheDocument();
     expect(within(prod).getByText("Static bundle")).toBeInTheDocument();

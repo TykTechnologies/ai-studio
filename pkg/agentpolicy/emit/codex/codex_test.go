@@ -230,7 +230,8 @@ func TestBundle(t *testing.T) {
 	assert.Equal(t, empty, string(b), "no policy assigned")
 	b, err = Bundle("eng@1", "Engineering", mustCompile(t, emit.Served, "").raw)
 	require.NoError(t, err)
-	assert.Equal(t, empty, string(b), "an empty policy, without the machine's file")
+	assert.JSONEq(t, `{"config_toml":{"enterprise_managed":[{"id":"eng@1","name":"Engineering","contents":"# This policy has no settings to serve.\n"}]},
+		"requirements_toml":{"enterprise_managed":[]}}`, string(b), "a policy, although it serves nothing")
 
 	b, err = Bundle("eng@1", "Engineering", mustCompile(t, emit.Served, `"models":{"default":"m"},"telemetry":{"enforcement":"lock","enabled":false}`).raw)
 	require.NoError(t, err)
@@ -443,11 +444,11 @@ func TestSandbox(t *testing.T) {
 	assert.Equal(t, map[string]any{"enabled": true, "domains": map[string]any{"*": "allow"}}, access)
 	got, _, _ = network("workspace_write", `"allow":["a.test"],"deny":["a.test"]`)
 	assert.Equal(t, map[string]any{"a.test": "deny"}, got.(map[string]any)["domains"])
-	for _, mode := range []string{"read_only", "off"} {
+	for mode, code := range map[string]emit.WarningCode{"read_only": emit.WarnNotWritten, "off": emit.WarnNotEnforced} {
 		got, _, r = network(mode, `"allow":["a.test"],"deny":["b.test"]`)
 		assert.Nil(t, got)
-		assert.Equal(t, []emit.WarningCode{emit.WarnNotWritten}, r.warnings["sandbox.network.allow"])
-		assert.Equal(t, []emit.WarningCode{emit.WarnNotWritten}, r.warnings["sandbox.network.deny"])
+		assert.Equal(t, []emit.WarningCode{code}, r.warnings["sandbox.network.allow"])
+		assert.Equal(t, []emit.WarningCode{code}, r.warnings["sandbox.network.deny"])
 	}
 }
 

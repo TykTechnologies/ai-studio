@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/rs/zerolog/log"
 )
@@ -40,6 +41,37 @@ func (cv *CredentialValidator) postAuth(w http.ResponseWriter, r *http.Request, 
 	return r, false
 }
 
+// ResolveRequestAgent puts the Agent of an authenticated request on id, with
+// resolve (AuthHooks.ResolveAgent). It returns the refusal of a suspended or
+// revoked one, an *authidentity.Error; any other error means that the check
+// could not run. The Microgateway's plugin endpoints use it too.
+func ResolveRequestAgent(r *http.Request, id *AuthIdentity, resolve func(*http.Request, *AuthIdentity) error) error {
+	if err := resolve(r, id); err != nil {
+		return err
+	}
+	// The registry's agent type may disagree with a declared one.
+	markIdentityConflicts(r, id)
+	return nil
+}
+
+// CheckAgent applies, once the request's project is resolved, what its Agent
+// (ResolveRequestAgent) demands of it, in the order of the LLM routes: the
+// Agent's minimum assurance, then the App of an acting agent that is not the
+// request's own. It returns that App, nil for none, and the caller holds the
+// request to its grants. app reads an App. The error is a refusal
+// (ClassifyRefusal); one that is none of those means that the check could not
+// run.
+//
+// It is for the Microgateway's plugin endpoints. Middleware runs the same two
+// checks in its own steps: enforceIdentityRequirements, with the target's
+// requirements, and enforceAgentGrants.
+func CheckAgent(id *AuthIdentity, app func(id uint) (*models.App, error)) (*models.App, error) {
+	if ie := checkRequirements(id); ie != nil {
+		return nil, ie
+	}
+	return actingAgentApp(id, app)
+}
+
 // resolveAgent runs AuthHooks.ResolveAgent on an authenticated request and
 // reports whether it refused it (and has answered). Without the hook, or
 // with no identity on the request, nothing is resolved.
@@ -51,10 +83,8 @@ func (cv *CredentialValidator) resolveAgent(w http.ResponseWriter, r *http.Reque
 	if id == nil {
 		return false
 	}
-	err := cv.authHooks.ResolveAgent(r, id)
+	err := ResolveRequestAgent(r, id, cv.authHooks.ResolveAgent)
 	if err == nil {
-		// The registry's agent type may disagree with a declared one.
-		markIdentityConflicts(r, id)
 		return false
 	}
 	var ie *authidentity.Error

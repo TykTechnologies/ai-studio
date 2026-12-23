@@ -943,9 +943,14 @@ type AppConfig struct {
 	// TokenBindingTable.agents lists it enforces its min_assurance and status
 	// from the first request. Unset in the snapshot, whose agent_apps lists
 	// them. An older control plane never sets it.
-	Agent         *AgentAppConfig `protobuf:"bytes,32,opt,name=agent,proto3" json:"agent,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Agent *AgentAppConfig `protobuf:"bytes,32,opt,name=agent,proto3" json:"agent,omitempty"`
+	// The agent types (CatalogAgentType.ID) the App's project expects its LLM
+	// requests to come from, and what happens to a request of another type
+	// ("flag" or "refuse"). Both empty when the project expects none.
+	ExpectedAgentTypes      []string `protobuf:"bytes,34,rep,name=expected_agent_types,json=expectedAgentTypes,proto3" json:"expected_agent_types,omitempty"`
+	AgentTypeMismatchAction string   `protobuf:"bytes,35,opt,name=agent_type_mismatch_action,json=agentTypeMismatchAction,proto3" json:"agent_type_mismatch_action,omitempty"`
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *AppConfig) Reset() {
@@ -1200,6 +1205,20 @@ func (x *AppConfig) GetAgent() *AgentAppConfig {
 		return x.Agent
 	}
 	return nil
+}
+
+func (x *AppConfig) GetExpectedAgentTypes() []string {
+	if x != nil {
+		return x.ExpectedAgentTypes
+	}
+	return nil
+}
+
+func (x *AppConfig) GetAgentTypeMismatchAction() string {
+	if x != nil {
+		return x.AgentTypeMismatchAction
+	}
+	return ""
 }
 
 // TokenConfig represents an API token configuration
@@ -5232,7 +5251,8 @@ const file_proto_common_proto_rawDesc = "" +
 	"\abackend\x18\x02 \x01(\tR\abackend\x12.\n" +
 	"\x13redis_url_encrypted\x18\x03 \x01(\tR\x11redisUrlEncrypted\x128\n" +
 	"\x18redis_password_encrypted\x18\x04 \x01(\tR\x16redisPasswordEncrypted\x12\x1b\n" +
-	"\tfail_open\x18\x05 \x01(\bR\bfailOpen\"\xdc\t\n" +
+	"\tfail_open\x18\x05 \x01(\bR\bfailOpen\"\xcb\n" +
+	"\n" +
 	"\tAppConfig\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
@@ -5271,7 +5291,9 @@ const file_proto_common_proto_rawDesc = "" +
 	"\fproject_code\x18\x1d \x01(\tR\vprojectCode\x12)\n" +
 	"\x10project_archived\x18\x1e \x01(\bR\x0fprojectArchived\x12,\n" +
 	"\x12managed_by_project\x18\x1f \x01(\bR\x10managedByProject\x122\n" +
-	"\x05agent\x18  \x01(\v2\x1c.microgateway.AgentAppConfigR\x05agent\"\xe8\x02\n" +
+	"\x05agent\x18  \x01(\v2\x1c.microgateway.AgentAppConfigR\x05agent\x120\n" +
+	"\x14expected_agent_types\x18\" \x03(\tR\x12expectedAgentTypes\x12;\n" +
+	"\x1aagent_type_mismatch_action\x18# \x01(\tR\x17agentTypeMismatchAction\"\xe8\x02\n" +
 	"\vTokenConfig\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x14\n" +
 	"\x05token\x18\x02 \x01(\tR\x05token\x12\x12\n" +

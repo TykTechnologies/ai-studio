@@ -29,9 +29,9 @@
     "message": "The policy lets the user change this, but the agent only takes it as locked."
   },
   {
-    "code": "partial",
+    "code": "not_enforced",
     "field": "mcp.allow",
-    "message": "The server wiki is allowed at any URL, but not as a local command: Codex allows a command only if the policy names it."
+    "message": "The user can give any remote server the allowed name wiki. To prevent that, add the server with its URL to mcp.required instead. The name does not allow a local command."
   },
   {
     "code": "always_locked",
