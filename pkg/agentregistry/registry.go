@@ -188,7 +188,7 @@ func (r *Registry) Resolve(req Request) (*Agent, error) {
 			}
 		}
 	}
-	agent := r.fromActor(req)
+	agent, _ := r.fromActor(req)
 	if agent == nil {
 		agent = r.fromClient(req)
 	}
@@ -207,27 +207,38 @@ func (r *Registry) Resolve(req Request) (*Agent, error) {
 	return agent, nil
 }
 
+// ActorAgent returns the agent the request's verified actor is bound to,
+// usable or not, and the kind of the binding; nil when there is none.
+func (r *Registry) ActorAgent(req Request) (agent *Agent, kind string) {
+	if r == nil || req.Identity == nil {
+		return nil, ""
+	}
+	return r.fromActor(req)
+}
+
 // fromActor is the agent the verified actor is bound to: under a token
 // issuer as a token subject, an Entra agent or a client (a client acting
 // for itself is the actor); as a SPIFFE ID when a workload identity
 // authenticated.
-func (r *Registry) fromActor(req Request) *Agent {
+func (r *Registry) fromActor(req Request) (*Agent, string) {
 	actor := req.Identity.Actor
 	if !actor.Verified() {
-		return nil
+		return nil, ""
 	}
 	if req.IssuerID != 0 {
 		for _, kind := range []string{models.AppBindingTokenSubject, models.AppBindingEntraAgent, models.AppBindingTokenClient} {
 			if a := r.Bound(Key{Kind: kind, IssuerID: req.IssuerID, TenantID: req.TenantID, Value: actor.ID}); a != nil {
-				return a
+				return a, kind
 			}
 		}
 	}
 	switch req.Identity.CredentialType {
 	case authidentity.CredentialSVIDJWT, authidentity.CredentialSVIDX509:
-		return r.Bound(Key{Kind: models.AppBindingSPIFFE, Value: actor.ID})
+		if a := r.Bound(Key{Kind: models.AppBindingSPIFFE, Value: actor.ID}); a != nil {
+			return a, models.AppBindingSPIFFE
+		}
 	}
-	return nil
+	return nil, ""
 }
 
 // fromClient is the agent the token's client is bound to: an issuer's

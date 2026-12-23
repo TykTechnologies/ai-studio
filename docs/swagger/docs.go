@@ -44,6 +44,53 @@ const docTemplate = `{
                 }
             }
         },
+        "/.well-known/oauth-authorization-server/x/{agentType}": {
+            "get": {
+                "description": "RFC 8414 metadata of a coding agent's sign-in client, served at {gateway URL}/.well-known/oauth-authorization-server where the gateway URL is /x/{agent-type}, and at the RFC 8414 path /.well-known/oauth-authorization-server/x/{agent-type} (Enterprise). The endpoints are under the same path and need no client_id.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "oauth"
+                ],
+                "summary": "Sign-in client authorization server metadata",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Agent type: claude-code, codex, opencode or generic",
+                        "name": "agentType",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthServerMetadata"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/agent-tracing/config": {
             "get": {
                 "security": [
@@ -860,6 +907,229 @@ const docTemplate = `{
                     },
                     "503": {
                         "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/agent-types": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The catalog of coding agents: built-in, custom, and discovered in traffic. request_count is approximate; usage reports have the exact numbers. last_seen_version is the version the latest call gave, not the highest one, as the client reports it. meta.discovered_full says that the list of discovered types is at its limit; a new type is only added if an old unused one can make room.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agent-types"
+                ],
+                "summary": "List agent types",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.AgentTypeListResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The id of a discovered type makes that a custom one. detection.user_agent_pattern is the product name at the start of the User-Agent, or its beginning followed by \"*\"; it is used on hub-managed Microgateways only, not by the gateway embedded in AI Studio. Without a pattern, a type is known only from clients that declare it and from verified agents. A client that declares its type with \"-\" or \".\" (X-Tyk-Agent-Type) belongs to the id with \"_\" instead; usage records keep the id as it was sent. min_version and blocked_versions flag requests and block nothing. At most 100 custom types.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agent-types"
+                ],
+                "summary": "Create a custom agent type",
+                "parameters": [
+                    {
+                        "description": "Agent type",
+                        "name": "input",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.AgentTypeCreateInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/models.CatalogAgentType"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/agent-types/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "request_count is approximate. last_seen_version is the version the latest call gave, not the highest one, as the client reports it.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agent-types"
+                ],
+                "summary": "Get an agent type",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Agent type ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/models.CatalogAgentType"
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "A field left out keeps its value. A built-in type has only min_version and blocked_versions to change; a discovered type becomes a custom one. detection.user_agent_pattern is used on hub-managed Microgateways only. min_version and blocked_versions flag requests and block nothing.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "agent-types"
+                ],
+                "summary": "Update an agent type",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Agent type ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Changes",
+                        "name": "input",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.AgentTypeInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/models.CatalogAgentType"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "A custom or discovered one. If it is still used, it comes back as a discovered type. Refused for a built-in type and while a policy pack is assigned to it. Usage records keep the id.",
+                "tags": [
+                    "agent-types"
+                ],
+                "summary": "Delete an agent type",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Agent type ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -4451,7 +4721,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "What an agent of the App, acting for the user, may reach at the gateway: each LLM, router, data source, tool and MCP server the App is granted, whether the user is entitled to it through their groups' catalogues, and whether it is effective (both). The gateway enforces the same rule: a request for a resource that is not effective is refused with 403 subject_not_entitled. A router both hold reaches its LLMs, and an LLM both may use reaches its failover rungs. In the Community Edition there is no group filtering, and an admin is entitled to everything (admin); either way the user is unrestricted and the App's grants apply as they are. linked is false when the user has no token identity, or the App's namespace is not licensed (its edges are sent no token identities): a Microgateway then refuses agent tokens for the user (subject_not_provisioned). Agent Apps only: any other App is answered 400 app_not_agent (its tokens are served as the App, with its grants). Needs users:read as well as apps:read.",
+                "description": "What an agent of the App, acting for the user, may reach at the gateway: each LLM, router, data source, tool and MCP server the App is granted, whether the user is entitled to it through their groups' catalogues, and whether it is effective (both). The gateway enforces the same rule: a request for a resource that is not effective is refused with 403 subject_not_entitled. When the agent uses a token whose client is bound to another App, the request is also held to that App's grants, which can only reduce what is listed here. A router both hold reaches its LLMs, and an LLM both may use reaches its failover rungs. In the Community Edition there is no group filtering, and an admin is entitled to everything (admin); either way the user is unrestricted and the App's grants apply as they are. linked is false when the user has no token identity, or the App's namespace is not licensed (its edges are sent no token identities): a Microgateway then refuses agent tokens for the user (subject_not_provisioned). Agent Apps only: any other App is answered 400 app_not_agent (its tokens are served as the App, with its grants). Needs users:read as well as apps:read.",
                 "produces": [
                     "application/json"
                 ],
@@ -8012,6 +8282,68 @@ const docTemplate = `{
                 }
             }
         },
+        "/chat-history-records/messages/{session_id}": {
+            "get": {
+                "description": "Get paginated messages for a given session ID, ordered from oldest to newest",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "common"
+                ],
+                "summary": "Get messages for a session",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Session ID",
+                        "name": "session_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page number (default 1)",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size (default 10)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.CMessageListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/chat-history-records/{id}": {
             "get": {
                 "description": "Get a chat history record by its ID",
@@ -8337,7 +8669,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "An agent the caller can see (as GET /common/agent-identities lists them) with its identity bindings: identifiers only, never a secret. Any other App answers 404.",
+                "description": "An agent the caller can see (as GET /common/agent-identities lists them) with its identity bindings (identifiers only, never a secret) and what it can reach: the models, tools, datasources and MCP servers the gateways serve to its App, each MCP server with who governs access to it. suspend_in is idp when an identity provider alone governs everything it reaches, so suspending it in AI Studio would stop nothing. Any other App answers 404.",
                 "produces": [
                     "application/json"
                 ],
@@ -9892,6 +10224,61 @@ const docTemplate = `{
                 }
             }
         },
+        "/common/history": {
+            "get": {
+                "description": "List the signed-in user's chat history records",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "chat-history"
+                ],
+                "summary": "List my chat history records",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Page number",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size",
+                        "name": "page_size",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Retrieve all records",
+                        "name": "all",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ChatHistoryRecordListResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/common/mcp/connections": {
             "get": {
                 "produces": [
@@ -10803,7 +11190,7 @@ const docTemplate = `{
         },
         "/common/sessions/{session_id}/messages": {
             "get": {
-                "description": "Get paginated messages for a given session ID, ordered from oldest to newest",
+                "description": "Get the last X messages for a given session ID, ordered from oldest to newest",
                 "consumes": [
                     "application/json"
                 ],
@@ -10813,7 +11200,7 @@ const docTemplate = `{
                 "tags": [
                     "common"
                 ],
-                "summary": "Get messages for a session",
+                "summary": "Get last messages for a session",
                 "parameters": [
                     {
                         "type": "string",
@@ -10824,14 +11211,8 @@ const docTemplate = `{
                     },
                     {
                         "type": "integer",
-                        "description": "Page number (default 1)",
-                        "name": "page",
-                        "in": "query"
-                    },
-                    {
-                        "type": "integer",
-                        "description": "Page size (default 10)",
-                        "name": "page_size",
+                        "description": "Number of messages to retrieve (default 10)",
+                        "name": "limit",
                         "in": "query"
                     }
                 ],
@@ -10839,7 +11220,10 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "$ref": "#/definitions/api.CMessageListResponse"
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/api.CMessageResponse"
+                            }
                         }
                     },
                     "400": {
@@ -14654,7 +15038,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Get a list of registered edge instances with optional namespace filtering",
+                "description": "Get a list of registered edge instances with optional namespace filtering. Community Edition ignores namespace: all its edges are in \"default\".",
                 "consumes": [
                     "application/json"
                 ],
@@ -14716,7 +15100,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Push the current configuration to every edge gateway in every namespace, as one operation. The response carries the operation under data.attributes and, for clients written against v2.2, data.message, data.operations (one entry per namespace, all with the same operation_id) and data.operations_count. 409 when there is no edge to push to (up to v2.2: 202 with no operations).",
+                "description": "Push the current configuration to every edge gateway in every namespace, as one operation. In Enterprise the response carries the operation under data.attributes and, for clients written against v2.2, data.message, data.operations (one entry per namespace, all with the same operation_id) and data.operations_count; Community Edition answers with data.attributes only. 409 when there is no edge to push to (up to v2.2: 202 with no operations).",
                 "consumes": [
                     "application/json"
                 ],
@@ -14773,7 +15157,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Get list of active reload operations",
+                "description": "List the last day's reload operations (pushes) with their status and per-edge outcome counts, under data",
                 "consumes": [
                     "application/json"
                 ],
@@ -14788,8 +15172,8 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "array",
-                            "items": {}
+                            "type": "object",
+                            "additionalProperties": true
                         }
                     }
                 }
@@ -14854,7 +15238,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Remove an edge instance registration",
+                "description": "Remove an edge instance registration. Community Edition answers 200 with a status and a message instead of 204.",
                 "consumes": [
                     "application/json"
                 ],
@@ -14875,6 +15259,13 @@ const docTemplate = `{
                     }
                 ],
                 "responses": {
+                    "200": {
+                        "description": "Community Edition",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
                     "204": {
                         "description": "No Content"
                     },
@@ -23196,7 +23587,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "List all namespaces (Enterprise Edition only)",
+                "description": "Get a list of available namespaces with statistics (Enterprise; 402 in Community Edition)",
                 "consumes": [
                     "application/json"
                 ],
@@ -23211,12 +23602,17 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/api.NamespaceListResponse"
                         }
                     },
                     "402": {
-                        "description": "Payment Required",
+                        "description": "Community Edition",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -23231,7 +23627,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Get all edges in a namespace (Enterprise Edition only)",
+                "description": "Get all edge instances in a specific namespace (Enterprise; 402 in Community Edition)",
                 "consumes": [
                     "application/json"
                 ],
@@ -23241,11 +23637,11 @@ const docTemplate = `{
                 "tags": [
                     "namespaces"
                 ],
-                "summary": "Get namespace edges",
+                "summary": "Get edges in namespace",
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Namespace name",
+                        "description": "Namespace name (use 'global' for global namespace)",
                         "name": "namespace",
                         "in": "path",
                         "required": true
@@ -23255,12 +23651,17 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/api.EdgeListResponse"
                         }
                     },
                     "402": {
-                        "description": "Payment Required",
+                        "description": "Community Edition",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -23275,7 +23676,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Trigger reload for all edges in a namespace (Enterprise Edition only)",
+                "description": "Push the current configuration to every edge in a namespace (connected, registered, or offline for less than 5 minutes; offline edges are waited for until the push's deadline). Returns the push operation (ID \"push-...\"); follow it with GET /api/v1/reload-operations/{operation_id}/status. 409 when the namespace has no edge to push to (up to v2.2: 404). Enterprise; 402 in Community Edition.",
                 "consumes": [
                     "application/json"
                 ],
@@ -23285,26 +23686,63 @@ const docTemplate = `{
                 "tags": [
                     "namespaces"
                 ],
-                "summary": "Reload namespace",
+                "summary": "Trigger namespace reload",
                 "parameters": [
                     {
                         "type": "string",
-                        "description": "Namespace name",
+                        "description": "Namespace name (use 'global' for global namespace)",
                         "name": "namespace",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "description": "Optional push precondition (Enterprise Workspaces): refuse the push while changes from outside this Workspace are pending",
+                        "name": "body",
+                        "in": "body",
+                        "schema": {
+                            "$ref": "#/definitions/api.PushPreconditionInput"
+                        }
                     }
                 ],
                 "responses": {
-                    "200": {
-                        "description": "OK",
+                    "202": {
+                        "description": "Accepted",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/api.ReloadResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
                         }
                     },
                     "402": {
-                        "description": "Payment Required",
+                        "description": "Community Edition",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "push_stained (only_workspace_id), or no edges to push to",
+                        "schema": {
+                            "$ref": "#/definitions/api.PushStainedBody"
+                        }
+                    },
+                    "422": {
+                        "description": "only_workspace_id names no Workspace",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -28447,7 +28885,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Get status of a specific reload operation",
+                "description": "Get the status of a push (\"reload\") operation, per edge (Enterprise; 402 in Community Edition). status is in_progress until every edge has answered or the deadline passed, then one of succeeded, succeeded_with_warnings, partially_failed, failed or expired (up to v2.2: completed, failed or timed_out).",
                 "consumes": [
                     "application/json"
                 ],
@@ -28471,8 +28909,13 @@ const docTemplate = `{
                     "200": {
                         "description": "OK",
                         "schema": {
-                            "type": "object",
-                            "additionalProperties": true
+                            "$ref": "#/definitions/api.ReloadResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Community Edition",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
                         }
                     },
                     "404": {
@@ -39241,7 +39684,7 @@ const docTemplate = `{
         },
         "/x/{agentType}/.well-known/oauth-authorization-server": {
             "get": {
-                "description": "RFC 8414 metadata of a coding agent's sign-in client, served at {gateway URL}/.well-known/oauth-authorization-server where the gateway URL is /x/{agent-type} (Enterprise). The endpoints are under the same path and need no client_id.",
+                "description": "RFC 8414 metadata of a coding agent's sign-in client, served at {gateway URL}/.well-known/oauth-authorization-server where the gateway URL is /x/{agent-type}, and at the RFC 8414 path /.well-known/oauth-authorization-server/x/{agent-type} (Enterprise). The endpoints are under the same path and need no client_id.",
                 "produces": [
                     "application/json"
                 ],
@@ -39835,6 +40278,90 @@ const docTemplate = `{
             "properties": {
                 "data": {
                     "$ref": "#/definitions/api.AppResponse"
+                }
+            }
+        },
+        "api.AgentTypeCreateInput": {
+            "type": "object",
+            "properties": {
+                "blocked_versions": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "detection": {
+                    "description": "Detection holds user_agent_pattern: the product name at the start of\nthe User-Agent, or its beginning followed by \"*\". Only hub-managed\nMicrogateways use it.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.AgentTypeDetection"
+                        }
+                    ]
+                },
+                "id": {
+                    "type": "string"
+                },
+                "min_version": {
+                    "description": "MinVersion and BlockedVersions flag requests of other versions; they\nblock nothing.",
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.AgentTypeInput": {
+            "type": "object",
+            "properties": {
+                "blocked_versions": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "detection": {
+                    "description": "Detection holds user_agent_pattern: the product name at the start of\nthe User-Agent, or its beginning followed by \"*\". Only hub-managed\nMicrogateways use it.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/models.AgentTypeDetection"
+                        }
+                    ]
+                },
+                "min_version": {
+                    "description": "MinVersion and BlockedVersions flag requests of other versions; they\nblock nothing.",
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.AgentTypeListMeta": {
+            "type": "object",
+            "properties": {
+                "discovered": {
+                    "type": "integer"
+                },
+                "discovered_full": {
+                    "description": "DiscoveredFull is set when the list is at its limit; a new type is only\nadded if an old unused one can make room. Delete discovered types, or\nmake them custom ones, to make room.",
+                    "type": "boolean"
+                },
+                "discovered_limit": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.AgentTypeListResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/models.CatalogAgentType"
+                    }
+                },
+                "meta": {
+                    "$ref": "#/definitions/api.AgentTypeListMeta"
                 }
             }
         },
@@ -42458,9 +42985,6 @@ const docTemplate = `{
                         "last_sync_ack": {
                             "type": "string"
                         },
-                        "license_state": {
-                            "type": "string"
-                        },
                         "loaded_checksum": {
                             "type": "string"
                         },
@@ -42472,6 +42996,7 @@ const docTemplate = `{
                             "additionalProperties": true
                         },
                         "namespace": {
+                            "description": "Always \"default\" in CE",
                             "type": "string"
                         },
                         "owner_label": {
@@ -45265,6 +45790,14 @@ const docTemplate = `{
         "api.PortalAgent": {
             "type": "object",
             "properties": {
+                "access": {
+                    "description": "Access is what the agent can reach through the gateways (detail\nonly; nil when it could not be read).",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/services.AgentAccess"
+                        }
+                    ]
+                },
                 "agent_status": {
                     "type": "string"
                 },
@@ -45317,6 +45850,10 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "project_name": {
+                    "type": "string"
+                },
+                "suspend_in": {
+                    "description": "SuspendIn says where the agent is suspended (detail only): studio, or\nidp when all it reaches is MCP servers whose access an identity\nprovider alone governs, so that suspending it in AI Studio would stop\nnothing. It is studio when that cannot be told.",
                     "type": "string"
                 },
                 "usage": {
@@ -50727,6 +51264,40 @@ const docTemplate = `{
                 }
             }
         },
+        "models.AgentTypeDetection": {
+            "type": "object",
+            "properties": {
+                "user_agent_pattern": {
+                    "type": "string"
+                }
+            }
+        },
+        "models.AgentTypeKind": {
+            "type": "string",
+            "enum": [
+                "coding_agent"
+            ],
+            "x-enum-varnames": [
+                "AgentTypeKindCodingAgent"
+            ]
+        },
+        "models.AgentTypeStatus": {
+            "type": "string",
+            "enum": [
+                "builtin",
+                "custom",
+                "discovered"
+            ],
+            "x-enum-comments": {
+                "AgentTypeStatusBuiltin": "seeded by Studio",
+                "AgentTypeStatusCustom": "created by an admin"
+            },
+            "x-enum-varnames": [
+                "AgentTypeStatusBuiltin",
+                "AgentTypeStatusCustom",
+                "AgentTypeStatusDiscovered"
+            ]
+        },
         "models.AppBudgetUsageResponse": {
             "type": "object",
             "properties": {
@@ -50959,6 +51530,57 @@ const docTemplate = `{
                 "user_id": {
                     "description": "ID of the user who owns the app",
                     "type": "integer"
+                }
+            }
+        },
+        "models.CatalogAgentType": {
+            "type": "object",
+            "properties": {
+                "blocked_versions": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "detection": {
+                    "$ref": "#/definitions/models.AgentTypeDetection"
+                },
+                "first_seen_at": {
+                    "description": "FirstSeenAt and LastSeenAt are nil until the type is seen in traffic.",
+                    "type": "string"
+                },
+                "id": {
+                    "type": "string"
+                },
+                "kind": {
+                    "$ref": "#/definitions/models.AgentTypeKind"
+                },
+                "last_seen_at": {
+                    "type": "string"
+                },
+                "last_seen_version": {
+                    "description": "LastSeenVersion is the version the latest call gave, not the highest\none seen; \"\" when no call gave a readable one. Clients report it\nthemselves.",
+                    "type": "string"
+                },
+                "min_version": {
+                    "description": "MinVersion is the lowest version in good standing (\"\" for any), and\nBlockedVersions the exact versions that are not.",
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "request_count": {
+                    "description": "RequestCount is about how many model calls were seen. It is written\nevery few seconds and not at shutdown, so it is approximate; usage\nreports read the chat records.",
+                    "type": "integer"
+                },
+                "status": {
+                    "$ref": "#/definitions/models.AgentTypeStatus"
+                },
+                "updated_at": {
+                    "type": "string"
                 }
             }
         },
@@ -54537,6 +55159,118 @@ const docTemplate = `{
                 "TargetLLM",
                 "TargetModelRouter"
             ]
+        },
+        "services.AgentAccess": {
+            "type": "object",
+            "properties": {
+                "datasources": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.AgentDatasource"
+                    }
+                },
+                "mcp_servers": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.AgentMCPServer"
+                    }
+                },
+                "models": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.AgentModelRoute"
+                    }
+                },
+                "tools": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.AgentTool"
+                    }
+                }
+            }
+        },
+        "services.AgentDatasource": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "services.AgentMCPServer": {
+            "type": "object",
+            "properties": {
+                "governance": {
+                    "$ref": "#/definitions/models.MCPGovernance"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "slug": {
+                    "type": "string"
+                }
+            }
+        },
+        "services.AgentModelRoute": {
+            "type": "object",
+            "properties": {
+                "any_model": {
+                    "description": "AnyModel is true for an LLM without a list of allowed models.",
+                    "type": "boolean"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "kind": {
+                    "description": "llm, model_router or semantic_router",
+                    "type": "string"
+                },
+                "models": {
+                    "description": "Models are the model names the route lists: an LLM's allowed models\n(patterns included) and its default if they allow it, or what a router\nadvertises.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "name": {
+                    "type": "string"
+                },
+                "slug": {
+                    "type": "string"
+                }
+            }
+        },
+        "services.AgentTool": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "mcp_access_enabled": {
+                    "type": "boolean"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "operations": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "rest_access_enabled": {
+                    "type": "boolean"
+                },
+                "slug": {
+                    "type": "string"
+                }
+            }
         },
         "services.CatalogueGroup": {
             "type": "object",

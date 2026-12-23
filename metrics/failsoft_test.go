@@ -121,6 +121,8 @@ func recordEverything(ctx context.Context) {
 	RecordGoroutinePanic(ctx, "g")
 	RecordAgentHeaderInvalid(ctx, "codex", "thread-id")
 	RecordAgentSessionsNotRecorded(ctx, 1)
+	RecordAgentTypesNotListed(ctx, 1)
+	RecordAgentTypeCallsDropped(ctx, 1)
 	RecordAgentTokens(ctx, "codex", "main", "openai", "prompt", 1)
 	ObserveRequestDuration(ctx, "openai", "gpt-4", true, 1.5, http.StatusOK)
 	ObserveToolDuration(ctx, "search", 0.3)

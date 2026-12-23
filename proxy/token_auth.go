@@ -58,7 +58,7 @@ type TokenAuthResult struct {
 	// the user's default), as for the user's personal key.
 	UserID  uint
 	Project *projects.Resolution
-	// ForUserID is set for a token whose client is bound to an agent App
+	// ForUserID is set for a token whose client or actor is bound to an agent App
 	// and whose verified subject resolved to a user (TAS-84 znqr.25): the
 	// agent acts for that user. AppID stays the agent App, which is
 	// charged; access is narrowed to the user's entitlements.

@@ -236,8 +236,8 @@ func TestTokenIdentity_JWTSVIDIsAttested(t *testing.T) {
 }
 
 // The /ai/ loopback hands the whole identity context to the inner hop; the
-// derived values are recomputed there, and an unreadable context is
-// dropped rather than trusted.
+// derived values are recomputed there, and one with an unreadable context
+// is no hand-off.
 func TestAuthHandoffCarriesTheContext(t *testing.T) {
 	p := &Proxy{failoverToken: "tok"}
 	uid := uint(118)
@@ -264,10 +264,8 @@ func TestAuthHandoffCarriesTheContext(t *testing.T) {
 	assert.Equal(t, authidentity.AssuranceKey, got.Assurance())
 
 	r.Header.Set(hdrAuthHandoffIdentity, `{"contract_version":"9"}`)
-	got, ok = p.parseAuthHandoff(r)
-	require.True(t, ok)
-	assert.Nil(t, got.Subject)
-	assert.Equal(t, uint(9), got.AppID)
+	_, ok = p.parseAuthHandoff(r)
+	assert.False(t, ok, "without the context the agent whose grants narrow the request is unknown: no hand-off")
 
 	r.Header.Set("X-Tyk-Auth-Subject", "mallory")
 	stripAuthHandoffHeaders(r.Header)

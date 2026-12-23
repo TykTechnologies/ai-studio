@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -58,8 +57,7 @@ output := {block: text.contains(input.raw_input, "answer b"), message: "withheld
 	assert.Equal(t, "errored", blocked.Result.Type)
 	assert.Contains(t, blocked.Result.Error.Error.Message, "withheld by policy")
 
-	require.Eventually(t, func() bool {
-		recs := h.chatRecords(h.appA)
-		return len(recs) == 1 && recs[0].PromptTokens == 30
-	}, 5*time.Second, 50*time.Millisecond, "the blocked request is still billed")
+	recs := h.chatRecords(h.appA)
+	require.Len(t, recs, 1, "the blocked request is still billed")
+	assert.Equal(t, 30, recs[0].PromptTokens)
 }

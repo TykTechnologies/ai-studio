@@ -281,3 +281,34 @@ func TestNewUnchecked(t *testing.T) {
 		}
 	}
 }
+
+func TestActorAgent(t *testing.T) {
+	r := testRegistry()
+	for _, tc := range []struct {
+		name  string
+		actor *authidentity.Principal
+		app   uint
+		kind  string
+	}{
+		{"token subject", verified("sub-10"), 10, models.AppBindingTokenSubject},
+		{"entra agent", verified("agent-oid-11"), 11, models.AppBindingEntraAgent},
+		{"client", verified("client-10"), 10, models.AppBindingTokenClient},
+		{"suspended agent is returned", verified("client-13"), 13, models.AppBindingTokenClient},
+		{"no agent", verified("stranger"), 0, ""},
+		{"asserted actor", &authidentity.Principal{ID: "sub-10", Verification: authidentity.VerificationAsserted}, 0, ""},
+		{"no actor", nil, 0, ""},
+	} {
+		agent, kind := r.ActorAgent(Request{IssuerID: 1, TenantID: "t1", Identity: &authidentity.IdentityContext{
+			Actor: tc.actor, Client: &authidentity.Client{ID: "client-10"}}})
+		assert.Equal(t, tc.kind, kind, tc.name)
+		if tc.app == 0 {
+			assert.Nil(t, agent, tc.name)
+		} else if assert.NotNil(t, agent, tc.name) {
+			assert.Equal(t, tc.app, agent.AppID, tc.name)
+		}
+	}
+	agent, _ := r.ActorAgent(Request{IssuerID: 1, TenantID: "t1"})
+	assert.Nil(t, agent, "no identity")
+	agent, _ = (*Registry)(nil).ActorAgent(Request{})
+	assert.Nil(t, agent, "no registry")
+}
