@@ -102,7 +102,7 @@ func (d *SPIFFETrustDomain) Validate() error {
 			return errors.New("CA bundle holds no PEM certificate")
 		}
 	case tokenauth.BundleSourceHTTPSSPIFFE:
-		return errors.New("bundle source https_spiffe (a bundle endpoint authenticated by its own SPIFFE ID) is not supported: use https_web, with the CA of the endpoint's own certificate in ca_bundle if it is a private one, or a static bundle")
+		return errors.New("bundle source https_spiffe (a bundle endpoint authenticated by its own X.509-SVID) is not supported: use https_web, with the CA of the endpoint's own certificate in ca_bundle if it is a private one, or a static bundle")
 	default:
 		return fmt.Errorf("bundle source must be one of %s", strings.Join(tokenauth.BundleSources, ", "))
 	}
