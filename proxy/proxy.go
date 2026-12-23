@@ -2611,14 +2611,14 @@ func (p *Proxy) handleStreamingLLMRequest(w http.ResponseWriter, r *http.Request
 							Msgf("Tool call filter error on a stream: %v", tcErr)
 					}
 					if tcBlocked {
-						// The flagged call's events are never sent.
+						// The flagged call's events are never sent, those before it are.
 						recordPolicyBlock(r.Context(), "response_filter", "filter")
 						logger.Log.Warn().Ctx(r.Context()).
 							Msgf("Streamed tool call blocked by filter: %s", tcMsg)
-						release = textBuffer.release(release)
-						textBuffer.sent = textBuffer.passed
-						w.Write(release)
-						sent += len(release)
+						if release = releaseBeforeBlock(llm, textBuffer, release, resp.StatusCode, r); len(release) > 0 {
+							w.Write(release)
+							sent += len(release)
+						}
 						markStreamBlocked(w, r, tcMsg)
 						w.Write(blockEnding(tcMsg, nil))
 						if f, ok := w.(http.Flusher); ok {
