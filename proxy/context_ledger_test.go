@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -126,7 +127,7 @@ func TestLedger_NativeCalls(t *testing.T) {
 	}
 }
 
-// Tokens the gateway estimated, a negative count, a failed call, another API
+// Tokens the gateway estimated, a negative or huge count, a failed call, another API
 // and a call without a session leave no row.
 func TestLedger_NoRow(t *testing.T) {
 	noUsage := func(w http.ResponseWriter, _ *http.Request) {
@@ -152,6 +153,9 @@ func TestLedger_NoRow(t *testing.T) {
 		"vendor error":    {serveStatus(500), models.ANTHROPIC, "/llm/call/primary/v1/messages", ledgerBody, claudeCodeHeaders, 500},
 		"estimated usage": {noUsage, models.OPENAI, "/llm/stream/primary/v1/chat/completions", failoverStreamBody, session, 200},
 		"negative input":  {counts(-6, 5), models.ANTHROPIC, "/llm/call/primary/v1/messages", ledgerBody, claudeCodeHeaders, 200},
+		"huge input":      {counts(math.MaxInt64, 5), models.ANTHROPIC, "/llm/call/primary/v1/messages", ledgerBody, claudeCodeHeaders, 200},
+		"huge sum":        {counts(math.MaxInt32, 5), models.ANTHROPIC, "/llm/call/primary/v1/messages", ledgerBody, claudeCodeHeaders, 200},
+		"huge output":     {counts(6, math.MaxInt32+1), models.ANTHROPIC, "/llm/call/primary/v1/messages", ledgerBody, claudeCodeHeaders, 200},
 		"negative output": {counts(6, -5), models.ANTHROPIC, "/llm/call/primary/v1/messages", ledgerBody, claudeCodeHeaders, 200},
 		"bridge":          {serveClaude("hello"), models.ANTHROPIC, "/ai/primary/v1/chat/completions", bridged, session, 200},
 		"bridge, stream":  {serveClaude("hello"), models.ANTHROPIC, "/ai/primary/v1/chat/completions", `{"stream":true,` + bridged[1:], session, 200},

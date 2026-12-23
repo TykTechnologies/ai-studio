@@ -3,6 +3,7 @@ package proxy
 import (
 	"bytes"
 	"context"
+	"math"
 	"net/http"
 	"strings"
 
@@ -41,10 +42,11 @@ func recordLedgerCall(r *http.Request, llm *models.LLM, record *models.LLMChatRe
 	format := ledgerFormat(r.URL.Path)
 	if format == "" || input == 0 ||
 		min(record.PromptTokens, record.CacheReadPromptTokens, record.CacheWritePromptTokens, record.ResponseTokens) < 0 ||
+		max(input, record.PromptTokens, record.CacheReadPromptTokens, record.CacheWritePromptTokens, record.ResponseTokens) > math.MaxInt32 ||
 		strings.Contains(record.RequestedModel, ":prompt/") {
-		// Another API, a vendor that reported no usage or a negative count, or a
-		// Bedrock prompt (its ARN in place of a model), whose text is at the
-		// vendor.
+		// Another API, a vendor that reported no usage or a count that can't be
+		// right (or fit a block's row), or a Bedrock prompt (its ARN in place of
+		// a model), whose text is at the vendor.
 		return
 	}
 

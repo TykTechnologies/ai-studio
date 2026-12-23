@@ -213,26 +213,29 @@ func TestTokens_OfWhatACallAdded(t *testing.T) {
 		settings, model, vendor string
 		input, out              int64
 		reasoning               int64 // -1: not reported
+		unknown                 bool  // nor by the call before
 	}
 	for _, c := range []struct {
 		name string
 		next turn // after a call of 100 input and 30 output tokens, 20 of them reasoning
 		want string
 	}{
-		{"one result", turn{thinking + "," + use, result("1", "data"), "", "", "", "", 137, 0, 0}, "append: 20 10 7"},
-		{"two results share", turn{thinking + "," + use, result("1", "123456") + "," + text("123"), "", "", "", "", 139, 0, 0}, "append: 20~ 10~ 6~ 3~"},
-		{"reasoning is left out", turn{use, result("1", "data"), "", "", "", "", 117, 0, 0}, "append: 10 7"},
-		{"the answer is left out", turn{"", text("summarize"), "", "", "", "", 107, 0, 0}, "append: 7"},
-		{"another answer after its reasoning", turn{thinking + "," + use2, result("2", strings.Repeat("x", 38)), "", "", "", "", 140, 0, 0}, "append: 0~ 2~ 38~"},
-		{"another answer", turn{use2, result("2", strings.Repeat("x", 38)), "", "", "", "", 140, 0, 0}, "append: 2~ 38~"},
-		{"the vendor drops reasoning", turn{thinking + "," + use, text("go on"), "", "", "", "", 115, 0, 0}, "append: 0~ 10~ 5~"},
-		{"other settings", turn{use, result("1", "data"), "", `"tool_choice":{"type":"any"},`, "", "", 117, 0, 0}, "append: 5~ 12~"},
-		{"less than before", turn{use, result("1", "data"), "", "", "", "", 90, 0, 0}, "first"},
-		{"another model", turn{use, result("1", "data"), "", "", "b", "", 117, 0, 0}, "first"},
-		{"another vendor", turn{use, result("1", "data"), "", "", "", "other", 117, 0, 0}, "first"},
-		{"output", turn{use, result("1", "data"), thinking + "," + text("a") + "," + text("abc"), "", "", "", 117, 28, 20}, "append: 10 7 | 20 2~ 6~"},
-		{"reasoning is not shown", turn{use, result("1", "data"), text("a"), "", "", "", 117, 28, 20}, "append: 10 7 | 8 20"},
-		{"reasoning is not counted", turn{use, result("1", "data"), thinking + "," + text("12345678"), "", "", "", 117, 28, -1}, "append: 10 7 | 26~ 2~"},
+		{"one result", turn{thinking + "," + use, result("1", "data"), "", "", "", "", 137, 0, 0, false}, "append: 20 10 7"},
+		{"two results share", turn{thinking + "," + use, result("1", "123456") + "," + text("123"), "", "", "", "", 139, 0, 0, false}, "append: 20~ 10~ 6~ 3~"},
+		{"reasoning is left out", turn{use, result("1", "data"), "", "", "", "", 117, 0, 0, false}, "append: 10 7"},
+		{"reasoning that was estimated comes back", turn{thinking + "," + use, result("1", "data"), "", "", "", "", 137, 0, 0, true}, "append: 29~ 1~ 7"},
+		{"reasoning that was estimated is left out", turn{use, result("1", "data"), "", "", "", "", 107, 0, 0, true}, "append: 1~ 6~"},
+		{"the answer is left out", turn{"", text("summarize"), "", "", "", "", 107, 0, 0, false}, "append: 7"},
+		{"another answer after its reasoning", turn{thinking + "," + use2, result("2", strings.Repeat("x", 38)), "", "", "", "", 140, 0, 0, false}, "append: 0~ 2~ 38~"},
+		{"another answer", turn{use2, result("2", strings.Repeat("x", 38)), "", "", "", "", 140, 0, 0, false}, "append: 2~ 38~"},
+		{"the vendor drops reasoning", turn{thinking + "," + use, text("go on"), "", "", "", "", 115, 0, 0, false}, "append: 0~ 10~ 5~"},
+		{"other settings", turn{use, result("1", "data"), "", `"tool_choice":{"type":"any"},`, "", "", 117, 0, 0, false}, "append: 5~ 12~"},
+		{"less than before", turn{use, result("1", "data"), "", "", "", "", 90, 0, 0, false}, "first"},
+		{"another model", turn{use, result("1", "data"), "", "", "b", "", 117, 0, 0, false}, "first"},
+		{"another vendor", turn{use, result("1", "data"), "", "", "", "other", 117, 0, 0, false}, "first"},
+		{"output", turn{use, result("1", "data"), thinking + "," + text("a") + "," + text("abc"), "", "", "", 117, 28, 20, false}, "append: 10 7 | 20 2~ 6~"},
+		{"reasoning is not shown", turn{use, result("1", "data"), text("a"), "", "", "", 117, 28, 20, false}, "append: 10 7 | 8 20"},
+		{"reasoning is not counted", turn{use, result("1", "data"), thinking + "," + text("12345678"), "", "", "", 117, 28, -1, false}, "append: 10 7 | 26~ 2~"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e, h := newEdge(t, Options{}), history{}
@@ -252,7 +255,11 @@ func TestTokens_OfWhatACallAdded(t *testing.T) {
 				return en
 			}
 			const question = `{"role":"user","content":"question"}`
-			call(question, turn{input: 100, out: 30, reasoning: 20, output: thinking + "," + use})
+			first := turn{input: 100, out: 30, reasoning: 20, output: thinking + "," + use}
+			if c.next.unknown {
+				first.reasoning = -1
+			}
+			call(question, first)
 			messages := question
 			if c.next.assistant != "" {
 				messages += `,{"role":"assistant","content":[` + c.next.assistant + `]}`

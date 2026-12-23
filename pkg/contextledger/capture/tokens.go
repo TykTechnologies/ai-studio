@@ -33,7 +33,7 @@ func divide(total int64, weights []int64) []share {
 	out := make([]share, len(weights))
 	for i, w := range weights {
 		upTo += w
-		part := total * upTo / sum // megabytes times millions of tokens: no overflow
+		part := total * upTo / sum // megabytes times 31 bits of tokens (recordLedgerCall): no overflow
 		out[i] = share{part - given, true}
 		given = part
 	}
@@ -116,7 +116,7 @@ func inputShares(format string, blocks []contextledger.Block, fps []contextledge
 	}
 	// The parent's answer comes back first. It took as many tokens as the vendor
 	// said it had.
-	out := echo(parent.output, fps)
+	out, exact := echo(parent.output, fps)
 	n, rest := len(out), total
 	var thought int64
 	for i, s := range out {
@@ -131,11 +131,12 @@ func inputShares(format string, blocks []contextledger.Block, fps []contextledge
 	case n < len(blocks) && rest > 0:
 		out = append(out, divide(rest, w[n:])...)
 		if len(blocks) == n+1 {
-			out[n].apportioned = false
+			out[n].apportioned = !exact
 		}
 		return out
 	case n < len(blocks) && rest+thought > 0:
-		// The vendor did not count the reasoning that came back.
+		// Nothing is left for the new blocks, so the vendor did not count the
+		// reasoning that came back.
 		for i := range out {
 			if blocks[i].Kind == contextledger.KindReasoning {
 				out[i] = share{0, true}
@@ -147,18 +148,21 @@ func inputShares(format string, blocks []contextledger.Block, fps []contextledge
 }
 
 // echo are the tokens of the blocks at the start of fps that are the answer
-// output, none unless all of it is there. Harnesses leave out reasoning.
-func echo(output []outputBlock, fps []contextledger.Hash) []share {
-	var out []share
+// output, none unless all of it is there. Harnesses leave out reasoning. The sum
+// is exact unless they left out a block whose tokens are not.
+func echo(output []outputBlock, fps []contextledger.Hash) (out []share, exact bool) {
+	exact = true
 	for _, o := range output {
 		switch {
 		case len(out) < len(fps) && fps[len(out)] == o.fingerprint:
 			out = append(out, o.share)
 		case !o.optional:
-			return nil
+			return nil, true
+		case o.apportioned:
+			exact = false
 		}
 	}
-	return out
+	return out, exact
 }
 
 // forgets reports whether the vendor may have left earlier reasoning out of its
