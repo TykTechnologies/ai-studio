@@ -98,12 +98,7 @@ func (l *hubLists) close() {
 		return
 	}
 	l.cancel()
-	l.mu.Lock()
-	settled := l.settledLocked()
-	l.mu.Unlock()
-	if settled {
-		return
-	}
+	// Waits for a write in progress, which may be of an older list.
 	if err := l.flush(); err != nil {
 		log.Error().Err(err).Msg("The control plane's latest lists are not stored: a start without the control plane goes by older ones")
 	}
