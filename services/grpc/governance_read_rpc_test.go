@@ -363,6 +363,14 @@ func TestSetAppGovernanceState(t *testing.T) {
 	assert.Equal(t, codes.NotFound, status.Code(err))
 	_, err = server.SetAppGovernanceState(ctx, &pb.SetAppGovernanceStateRequest{AppId: uint32(app.ID), Flags: map[string]string{"bad name": "x"}})
 	assert.Equal(t, codes.InvalidArgument, status.Code(err))
+	for _, v := range []string{"true", ""} {
+		_, err = server.SetAppGovernanceState(ctx, &pb.SetAppGovernanceStateRequest{AppId: uint32(app.ID), IsActive: &inactive, Flags: map[string]string{services.PortalAgentRegisteredFlag: v}})
+		assert.Equal(t, codes.InvalidArgument, status.Code(err), "a plugin does not decide that a registration is complete")
+	}
+	stored = models.App{}
+	require.NoError(t, db.First(&stored, app.ID).Error)
+	assert.True(t, stored.IsActive, "a refused call changes nothing")
+	assert.False(t, services.IsPortalAgentRegistered(&stored))
 	tooMany := map[string]string{}
 	for i := 0; i <= maxAppGovernanceFlags; i++ {
 		tooMany[fmt.Sprintf("flag_%d", i)] = "x"
