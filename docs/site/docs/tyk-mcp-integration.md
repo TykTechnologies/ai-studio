@@ -389,6 +389,8 @@ the App's own key for the connection, at `/app-<app id>-mcp/` on the gateway.
     ones, and you cannot save it.
   - If the aggregator cannot be written, the key keeps it only if Tyk shows
     that it allows no more than the key. Otherwise the key loses it.
+- **Rotating a key:** the old and the new key share the aggregator. Until the
+  old key is revoked, the aggregator can allow it what only the new key has.
 - **Adding a server:** choose **Save again** on the App page. A server the App
   gains does not join by itself. If it is waiting for an administrator to add
   it to the App's key, it can join only after that.
