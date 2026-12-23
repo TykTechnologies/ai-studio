@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -49,6 +48,7 @@ func (a *API) managedSettingsService() *services.ManagedSettingsService {
 // @Failure 401 {object} OAuthErrorResponse
 // @Failure 402 {object} OAuthErrorResponse
 // @Failure 403 {object} OAuthErrorResponse
+// @Failure 429 {object} ErrorResponse
 // @Failure 500 {object} OAuthErrorResponse
 // @Router /x/{agentType}/managed/settings [get]
 func (a *API) handleManagedSettings(c *gin.Context) {
@@ -107,7 +107,7 @@ func (a *API) handleManagedSettings(c *gin.Context) {
 		"checksum", settings.Checksum, "user_id", token.UserID, "project_id", projectID, "token_id", token.ID)
 	etag := `"` + settings.Checksum + `"`
 	c.Header("ETag", etag)
-	if matchesETag(c.GetHeader("If-None-Match"), etag) {
+	if etagMatches(c.GetHeader("If-None-Match"), etag) {
 		c.Status(http.StatusNotModified)
 		return
 	}
@@ -117,11 +117,12 @@ func (a *API) handleManagedSettings(c *gin.Context) {
 var errInvalidSignInToken = errors.New("not a valid sign-in token")
 
 // signInToken returns the access token in an Authorization header if the
-// sign-in client of agentType issued it, it is valid and its user is active.
+// sign-in client of agentType issued it, it is valid, its user is active and,
+// if it is for a project, still an active member there.
 // Otherwise the error is errInvalidSignInToken, or why that is not known.
 func (a *API) signInToken(authorization, agentType string) (*models.AccessToken, error) {
-	scheme, value, _ := strings.Cut(authorization, " ")
-	if value = strings.TrimSpace(value); !strings.EqualFold(scheme, "Bearer") || value == "" {
+	value, ok := bearerToken(authorization)
+	if !ok {
 		return nil, errInvalidSignInToken
 	}
 	token, err := services.NewAccessTokenService(a.config.DB).GetValidAccessTokenByToken(value)
@@ -139,15 +140,17 @@ func (a *API) signInToken(authorization, agentType string) (*models.AccessToken,
 	if errors.Is(err, gorm.ErrRecordNotFound) || err == nil && user.Disabled {
 		return nil, errInvalidSignInToken
 	}
-	return token, err
-}
-
-// matchesETag reports whether an If-None-Match header names etag.
-func matchesETag(header, etag string) bool {
-	for _, tag := range strings.Split(header, ",") {
-		if tag = strings.TrimSpace(tag); tag == "*" || strings.TrimPrefix(tag, "W/") == etag {
-			return true
+	if err != nil {
+		return nil, err
+	}
+	if token.ProjectID != nil {
+		member, err := models.IsSignInProjectMember(a.config.DB, token.UserID, *token.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		if !member {
+			return nil, errInvalidSignInToken
 		}
 	}
-	return false
+	return token, nil
 }

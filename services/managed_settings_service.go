@@ -129,6 +129,9 @@ var managedAgentTypes = []string{models.AgentTypeClaudeCode}
 // under one of assignments, before it is in force there: the agent would not
 // start. The error names every such agent type, and what assigns it.
 //
+// An assignment counts even where a more specific one applies instead: once
+// that is removed, which checks nothing, this one is in force.
+//
 // It is about the policy alone, so it does not use this Studio's own URLs.
 func checkServable(v *models.PolicyPackVersion, assignments []models.AgentPolicyAssignment) error {
 	const studio = "https://studio.example.com"

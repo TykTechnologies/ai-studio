@@ -188,6 +188,12 @@ func TestManagedSettings_Token(t *testing.T) {
 	require.NoError(t, err)
 	unauthorized(valid, "revoked")
 
+	project, _ := f.joinProject(t, "alpha")
+	inProject := f.signIn(t, models.AgentTypeClaudeCode, &project, time.Hour)
+	require.Equal(t, http.StatusNoContent, f.get(managedSettingsPath, inProject, "").Code)
+	require.NoError(t, f.db.Exec("DELETE FROM project_members WHERE project_id = ?", project).Error)
+	unauthorized(inProject, "for a project that the user has left")
+
 	valid = f.signIn(t, models.AgentTypeClaudeCode, nil, time.Hour)
 	require.NoError(t, f.db.Delete(&models.User{}, f.user.ID).Error)
 	unauthorized(valid, "a deleted user's")
@@ -208,12 +214,14 @@ func TestManagedSettings_FailsClosed(t *testing.T) {
 		},
 		"no token lookup":      dropTable("access_tokens"),
 		"no user lookup":       dropTable("users"),
+		"no member lookup":     dropTable("project_members"),
 		"no assignment lookup": dropTable("agent_policy_assignments"),
 		"no version lookup":    dropTable("policy_pack_versions"),
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newSettingsFixture(t)
-			token := f.signIn(t, models.AgentTypeClaudeCode, nil, time.Hour)
+			project, _ := f.joinProject(t, "alpha")
+			token := f.signIn(t, models.AgentTypeClaudeCode, &project, time.Hour)
 			f.publish(t, "p", "x *")
 			f.assign(t, nil, "p")
 			breakIt(t, f)
@@ -249,4 +257,18 @@ func TestManagedSettings_Route(t *testing.T) {
 	w := performRequest(a.router, "GET", managedSettingsPath, nil)
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 	assert.Contains(t, w.Body.String(), "invalid_token")
+}
+
+// The route has a limit per IP of its own: many starts in an office do not
+// keep its users from signing in.
+func TestManagedSettings_LimitPerIP(t *testing.T) {
+	withDeviceGrant(t, true)
+	a, db := setupTestAPI(t)
+	require.NoError(t, models.EnsureSignInClients(db))
+	_, err := a.authThrottle.count(t.Context(), limitSettingsPerIP, "ip:10.9.0.1", limitSettingsPerIP.Max-1)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusUnauthorized, authRequest(a.router, "GET", managedSettingsPath, "10.9.0.1", nil).Code, "the last one within the limit")
+	assert.Equal(t, http.StatusTooManyRequests, authRequest(a.router, "GET", managedSettingsPath, "10.9.0.1", nil).Code)
+	assert.Equal(t, http.StatusUnauthorized, authRequest(a.router, "GET", managedSettingsPath, "10.9.0.2", nil).Code, "another IP")
+	assert.NotEqual(t, http.StatusTooManyRequests, authRequest(a.router, "POST", "/x/claude-code/oauth/token", "10.9.0.1", nil).Code, "signing in")
 }
