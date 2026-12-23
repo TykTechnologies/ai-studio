@@ -90,6 +90,8 @@ describe("AgentSetup", () => {
       .mockRejectedValueOnce(new Error("offline"))
       .mockResolvedValueOnce([claude({ providers, provider_id: 2 }), codex({ unavailable: "Changed." })]);
     renderSetup(load);
+    // The notice is there before a provider is chosen.
+    expect(await screen.findByTestId("agent-setup-notice")).toHaveTextContent("claude -p");
     const pick = async (name) => {
       fireEvent.mouseDown(await screen.findByLabelText("Model provider"));
       fireEvent.click(within(screen.getByRole("listbox")).getByText(name));
@@ -101,6 +103,7 @@ describe("AgentSetup", () => {
     expect(screen.queryByText("Could not load the setup")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("tab", { name: "Codex" }));
     expect(screen.getByText("This project has no OpenAI provider.")).toBeInTheDocument();
+    expect(screen.getByTestId("agent-setup-notice")).toHaveTextContent("Not enforced.");
     fireEvent.click(screen.getByRole("tab", { name: "Claude Code" }));
     expect(screen.getByTestId("agent-setup-file")).toBeInTheDocument();
     expect(load).toHaveBeenCalledTimes(3);

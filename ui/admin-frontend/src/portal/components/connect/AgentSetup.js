@@ -49,9 +49,6 @@ const AgentSteps = ({ setup, keyName }) => {
   const differences = setup.warnings.filter((w) => !IMPORTANT.includes(w.code));
   return (
     <>
-      <Alert severity="warning" sx={{ mt: 2 }} data-testid="agent-setup-notice">
-        {setup.notice}
-      </Alert>
       {important.map((w) => (
         <Alert key={`${w.field}-${w.message}`} severity="info" sx={{ mt: 1 }}>
           {w.message}
@@ -158,6 +155,9 @@ const AgentSetup = ({ load, keyName }) => {
           <Tab key={s.agent_type} value={s.agent_type} label={s.name} />
         ))}
       </Tabs>
+      <Alert severity="warning" sx={{ mt: 2 }} data-testid="agent-setup-notice">
+        {setup.notice}
+      </Alert>
       {setup.policy && (
         <Typography variant="body2" sx={{ mt: 2 }} data-testid="agent-setup-policy">
           These settings follow your organization&apos;s policy {setup.policy.pack_id}, version{" "}
