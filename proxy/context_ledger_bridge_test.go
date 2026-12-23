@@ -244,6 +244,18 @@ func TestLedger_BridgeNoRow(t *testing.T) {
 			noLedgerHopsLeft(t)
 		})
 	}
+	t.Run("legacy text completion", func(t *testing.T) {
+		metrics.Init()
+		h := ledgerHarness(t, serveClaude("This is a test!"))
+		rows := ledgerRows(t, h)
+		before := scrapeMetric(t, "aistudio_ledger_calls_total", "outcome", "not_covered")
+		resp, got := h.post("/ai/primary/v1/completions", legacyCompletionBody, ledgerSession...)
+		require.Equal(t, http.StatusOK, resp.StatusCode, string(got))
+		require.Contains(t, string(got), "This is a test!")
+		assert.Empty(t, rows())
+		assert.Equal(t, before, scrapeMetric(t, "aistudio_ledger_calls_total", "outcome", "not_covered"), "not a call the ledger is for")
+		noLedgerHopsLeft(t)
+	})
 }
 
 // A caller that leaves while the vendor answers leaves nothing behind.

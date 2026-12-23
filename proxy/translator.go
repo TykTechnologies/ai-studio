@@ -634,9 +634,7 @@ func (p *Proxy) handleChatCompletionStream(
 			// is committed to it and it writes everything through [DONE].
 			opened, whole, answer, fail := p.bedrockStreamAttempt(w, flusher, r, a, req, completionID, created)
 			if opened {
-				if whole != nil {
-					recordBridgedLedgerCall(r, contextledger.FormatOpenAI, whole, reqBody, tee.written())
-				}
+				recordBridgedLedgerCall(r, contextledger.FormatOpenAI, whole, reqBody, tee.written())
 				if answer != nil {
 					p.captureOuterCall(r, a, tried, http.StatusOK, reqBody, answer)
 				}
