@@ -46,10 +46,12 @@ type Error struct {
 	AppID uint
 }
 
-// ForApp sets the App the refused credential belongs to and returns e.
+// ForApp returns e with the App the refused credential belongs to, as a copy:
+// requests can share a refusal.
 func (e *Error) ForApp(appID uint) *Error {
-	e.AppID = appID
-	return e
+	bound := *e
+	bound.AppID = appID
+	return &bound
 }
 
 // NewError returns the refusal code with detail for the log.

@@ -242,6 +242,57 @@ func appProjectRefusal(ctx context.Context, src AppProjectSource, appID uint, co
 	return res.BudgetCode, nil, nil
 }
 
+// refuseEndpointCredential answers a custom endpoint's refused token, App key
+// or personal key that is more than an invalid credential, classified as on
+// the other routes (proxy/token_auth.go, respondCredentialLookupError): a
+// project refusal, a check that could not run, an inactive App, an identity
+// refusal. The client gets the code; the detail is for the log. It reports
+// false, having written nothing, for an invalid credential. warnings limits
+// the log lines of a refusal every request repeats.
+func refuseEndpointCredential(c *gin.Context, config *RouterConfig, warnings *warnlimit.Limiter, capture proxy.PluginEndpointCapture, pluginID uint, res proxy.TokenAuthResult) bool {
+	if pe, ok := projects.AsError(res.Err); ok {
+		if warnings.Allow(fmt.Sprintf("%s/%d", pe.Code, pluginID)) {
+			log.Warn().Str("code", string(pe.Code)).Uint("plugin_id", pluginID).Msg("project refusal")
+		}
+		c.JSON(pe.Status, gin.H{"error": string(pe.Code)})
+		return true
+	}
+	if errors.Is(res.Err, coresvc.ErrCredentialCheckUnavailable) {
+		if warnings.Allow(fmt.Sprintf("credential-check/%d", pluginID)) {
+			log.Warn().Err(res.Err).Uint("plugin_id", pluginID).Msg("Credential could not be checked; answering 503 on the plugin endpoint")
+		}
+		proxy.WriteCredentialCheckUnavailable(c.Writer)
+		return true
+	}
+	if errors.Is(res.Err, coresvc.ErrAppInactive) {
+		c.JSON(http.StatusForbidden, gin.H{"error": coresvc.AppInactiveMessage})
+		return true
+	}
+	var ie *authidentity.Error
+	if !errors.As(res.Err, &ie) {
+		return false
+	}
+	// The refusing check names the App when it knows it (a suspended agent's
+	// JWT-SVID has it only there).
+	if ie.AppID == 0 {
+		ie = ie.ForApp(res.AppID)
+	}
+	if warnings.Allow(fmt.Sprintf("%s/%d/%d", ie.Code, pluginID, ie.AppID)) {
+		log.Warn().Str("code", ie.Code).Str("reason", ie.Detail).Str("issuer", res.IssuerSlug).Str("client_id", res.ClientID).
+			Uint("app_id", ie.AppID).Uint("plugin_id", pluginID).Msg("identity refusal")
+	}
+	if ch := ie.Challenge(); ch != "" {
+		c.Header("WWW-Authenticate", ch)
+	}
+	capture.RefuseIdentity(ie, res.Identity, config.tracingOff)
+	// A refused JWT-SVID has a token refusal's reason too, and counts as one.
+	if res.Reason != "" {
+		metrics.RecordTokenAuthRefusal(c.Request.Context(), string(res.Reason), res.IssuerSlug)
+	}
+	c.JSON(ie.Status(), gin.H{"error": ie.Code})
+	return true
+}
+
 // endpointProjectHeader replaces the client's X-Tyk-Project, however it is
 // spelled, in the headers a custom endpoint's plugin gets with budget, the
 // code the gateway resolved ("": none), as the other routes strip it before
@@ -624,9 +675,9 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 		if route.RequireAuth {
 			var appID uint
 			pluginAuthenticated := false
-			tokenAuthenticated := false                     // native token auth accepted the request
-			tokenIssuer := ""                               // its issuer's slug
-			var tokenIdentity *authidentity.IdentityContext // who it verified as
+			tokenAuthenticated := false                // native token auth accepted the request
+			tokenIssuer := ""                          // its issuer's slug
+			var identity *authidentity.IdentityContext // who authentication found, for a refusal's trace
 			target := proxy.AuthTarget{Kind: proxy.AuthTargetPlugin, ID: route.PluginID, Slug: pluginName}
 			// Native token auth first, so that a missing token is refused
 			// with its reason too (missing_credential).
@@ -638,48 +689,7 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 					c.JSON(http.StatusServiceUnavailable, gin.H{"error": proxy.TokenAuthUnavailableMessage})
 					return
 				case proxy.TokenAuthRefused:
-					// A refusal that is not an invalid credential says what it
-					// is, classified as on the other routes
-					// (proxy/token_auth.go): a project refusal of a token
-					// acting as its user, a credential list that cannot vouch
-					// for the user right now, an identity refusal.
-					if pe, ok := projects.AsError(res.Err); ok {
-						if refusalWarnings.Allow(fmt.Sprintf("%s/%d", pe.Code, route.PluginID)) {
-							log.Warn().Str("code", string(pe.Code)).Uint("plugin_id", route.PluginID).Msg("project refusal")
-						}
-						c.JSON(pe.Status, gin.H{"error": string(pe.Code)})
-						return
-					}
-					if errors.Is(res.Err, coresvc.ErrCredentialCheckUnavailable) {
-						if refusalWarnings.Allow(fmt.Sprintf("credential-check/%d", route.PluginID)) {
-							log.Warn().Err(res.Err).Uint("plugin_id", route.PluginID).Msg("Credential could not be checked; answering 503 on the plugin endpoint")
-						}
-						proxy.WriteCredentialCheckUnavailable(c.Writer)
-						return
-					}
-					var ie *authidentity.Error
-					if errors.As(res.Err, &ie) {
-						// The refusing check names the App when it knows it
-						// (a suspended agent's JWT-SVID has it only there).
-						// On a copy: a refusal may be shared between requests.
-						if ie.AppID == 0 {
-							bound := *ie
-							ie = bound.ForApp(res.AppID)
-						}
-						if refusalWarnings.Allow(fmt.Sprintf("%s/%d/%d", ie.Code, route.PluginID, ie.AppID)) {
-							log.Warn().Str("code", ie.Code).Str("reason", ie.Detail).Str("issuer", res.IssuerSlug).Str("client_id", res.ClientID).
-								Uint("app_id", ie.AppID).Uint("plugin_id", route.PluginID).Msg("identity refusal")
-						}
-						if ch := ie.Challenge(); ch != "" {
-							c.Header("WWW-Authenticate", ch)
-						}
-						capture.RefuseIdentity(ie, res.Identity, config.tracingOff)
-						// A refused JWT-SVID has a token refusal's reason
-						// too, and counts as one.
-						if res.Reason != "" {
-							metrics.RecordTokenAuthRefusal(c.Request.Context(), string(res.Reason), res.IssuerSlug)
-						}
-						c.JSON(ie.Status(), gin.H{"error": ie.Code})
+					if refuseEndpointCredential(c, config, refusalWarnings, capture, route.PluginID, res) {
 						return
 					}
 					proxy.RecordTokenAuthRefusal(c.Request, target, res.IssuerSlug, res.Reason, res.Err)
@@ -708,7 +718,7 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 					pluginAuthenticated = true
 					tokenAuthenticated = true
 					tokenIssuer = res.IssuerSlug
-					tokenIdentity = res.Identity
+					identity = res.Identity
 					endpointReq.Subject = res.Subject
 					endpointReq.Claims = proxy.TokenAuthClaims(res)
 				}
@@ -736,15 +746,23 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 				case result.Outcome == proxy.AuthAccepted:
 					appID = result.AppID
 					pluginAuthenticated = true
+					identity = proxy.PluginIdentity(result)
 					endpointReq.Subject = result.Subject
 					endpointReq.Claims = result.Claims
 				}
 			}
 
 			if !pluginAuthenticated {
+				identity = &authidentity.IdentityContext{CredentialType: authidentity.CredentialAppSecret}
 				tokenResult, err := config.Services.GatewayService.ValidateAPIToken(token)
 				if err != nil {
-					c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
+					if refuseEndpointCredential(c, config, refusalWarnings, capture, route.PluginID, proxy.TokenAuthResult{Err: err, Identity: identity}) {
+						return
+					}
+					// The error's text is for the log: it can name an App
+					// or a failed lookup.
+					log.Debug().Err(err).Uint("plugin_id", route.PluginID).Msg("Custom endpoint: invalid credential")
+					c.JSON(http.StatusUnauthorized, gin.H{"error": "invalid credential"})
 					return
 				}
 				appID = tokenResult.AppID
@@ -763,7 +781,7 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 			registry := agents()
 			if ie := agentAppRefusal(registry, appID); ie != nil {
 				log.Warn().Str("code", ie.Code).Uint("app_id", appID).Msg("identity refusal")
-				capture.RefuseIdentity(ie, tokenIdentity, config.tracingOff)
+				capture.RefuseIdentity(ie, identity, config.tracingOff)
 				c.JSON(ie.Status(), gin.H{"error": ie.Code})
 				return
 			}

@@ -177,8 +177,7 @@ func (cv *CredentialValidator) tokenAuth(w http.ResponseWriter, r *http.Request,
 				r = r.WithContext(WithAuthIdentity(r.Context(), tokenIdentity(res.AppID, res, nil)))
 			}
 			if ie.AppID == 0 && res.AppID != 0 {
-				bound := *ie
-				ie = bound.ForApp(res.AppID)
+				ie = ie.ForApp(res.AppID)
 			}
 			cv.refuseIdentity(w, r, ie, nil)
 			return true

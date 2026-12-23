@@ -110,6 +110,12 @@ func pluginIdentity(appID uint, result AuthResult, credential bool) *AuthIdentit
 	return id
 }
 
+// PluginIdentity is pluginIdentity's context for the Microgateway's plugin
+// endpoints, which auth plugins authenticate too, always with a credential.
+func PluginIdentity(result AuthResult) *authidentity.IdentityContext {
+	return &pluginIdentity(result.AppID, result, true).IdentityContext
+}
+
 // tokenIdentity is the identity of a request native token auth accepted:
 // the context the issuer's adapter built from the validated token (contract
 // rules R2, R4), as a JWT credential (or a JWT-SVID, R10) of the App the

@@ -419,7 +419,9 @@ func (c PluginEndpointCapture) Finish(status int) {
 		ev.HTTPStatus = status
 		if status >= http.StatusBadRequest {
 			ev.Status = agenttrace.StatusError
-			ev.ErrorType = strconv.Itoa(status)
+			if ev.ErrorType == "" { // else a refusal's code (RefuseIdentity)
+				ev.ErrorType = strconv.Itoa(status)
+			}
 		}
 	})
 	c.rec.Finish()
