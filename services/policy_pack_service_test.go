@@ -328,18 +328,18 @@ func TestPolicyPackConcurrentWrites_Postgres(t *testing.T) {
 // An assignment that names a version gets that one or fails, also when
 // another one is published at the same time.
 func TestSignInAssignPolicyVersion_Postgres(t *testing.T) {
-	db := pgtest.OpenPostgres(t, 30)
+	db := pgtest.OpenPostgres(t, pgtest.MaxConns)
 	s, _ := policyFixture(t, db)
 	require.NoError(t, models.EnsureSignInClients(db))
 	_, err := s.Create("eng", "Engineering", "")
 	require.NoError(t, err)
 	_, err = s.Publish("eng", []byte(policyHaiku), 1)
 	require.NoError(t, err)
-	pgtest.WarmPool(t, db, 30)
+	pgtest.WarmPool(t, db, pgtest.MaxConns)
 	tried := make(chan struct{}) // nothing is published before the first assignment
 	var once sync.Once
 	var assigned atomic.Int32
-	for _, err := range pgtest.Concurrently(30, func(i int) error {
+	for _, err := range pgtest.Concurrently(pgtest.MaxConns, func(i int) error {
 		if i%2 == 0 {
 			<-tried
 			_, err := s.Publish("eng", []byte(policyOpus), 1)
@@ -369,7 +369,7 @@ func TestSignInAssignPolicyVersion_Postgres(t *testing.T) {
 func TestPolicyAssignmentChanges_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		s, _ := policyFixture(t, db)
-		const n = 24
+		const n = pgtest.MaxConns
 		for i := range n + 1 {
 			id := fmt.Sprintf("p%d", i)
 			_, err := s.Create(id, id, "")
