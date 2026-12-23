@@ -103,6 +103,19 @@
       "permission": "traces:read"
     },
     {
+      "id": "coding-agents",
+      "text": "Coding agents",
+      "icon": "terminal",
+      "items": [
+        {
+          "id": "coding-sessions",
+          "text": "Coding sessions",
+          "path": "/admin/coding-sessions",
+          "permission": "analytics:read"
+        }
+      ]
+    },
+    {
       "id": "llm-management",
       "text": "Model management",
       "icon": "microchip-ai",
