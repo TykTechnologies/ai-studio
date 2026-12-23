@@ -530,32 +530,51 @@ func TestFollowGroups_ListDuringTheQuestion(t *testing.T) {
 	})
 }
 
-// The hub's clock is set back after an answer, so its lists look older. A
-// disabled user is refused at once all the same. One who is deleted, whom a
-// list only leaves out, is served until a list is newer than the answer.
+// The hub's clock is set back after an answer, so its lists look older and the
+// time held is in the future, also after a restart of the edge. A disabled
+// user is refused at once all the same. One who is deleted, whom a list only
+// leaves out, is served until a list is newer than the answer.
 func TestFollowGroups_ClockSetBackAfterTheAnswer(t *testing.T) {
 	const token = "alice|cli|200|ops"
-	start := func(t *testing.T) *groupsFixture {
-		f := newGroupsFixture(t)
-		listAt(t, f.store, 1, linkWithGroups(100, groupEng))
-		f.hub.answer = answerAt(5, linkWithGroups(200, groupOps))
-		require.NoError(t, f.auth(token))
-		return f
+	restart := func(t *testing.T, f *groupsFixture) {
+		f.store.Close()
+		store, err := NewTokenBindingStore(f.store.db)
+		require.NoError(t, err)
+		f.store, f.a = store, NewTokenAuthenticator(store.db, tokenFakeDecrypt, store)
+		f.a.SetCredentialSync(currentCredentialList(t, store.db))
+		f.a.SetTokenUserSyncer(f.hub)
 	}
-	t.Run("disabled", func(t *testing.T) {
-		f := start(t)
-		listAt(t, f.store, 3, disabledUser(linkWithGroups(0)))
-		assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, f.auth(token)))
-		assert.Equal(t, 1, f.hub.asked(), "without a question")
-	})
-	t.Run("deleted", func(t *testing.T) {
-		f := start(t)
-		listAt(t, f.store, 3)
-		assert.NoError(t, f.auth(token))
-		assert.Equal(t, replacedLinksHash, f.store.UserLinksHash(), "each heartbeat asks for the list")
-		listAt(t, f.store, 6)
-		assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, f.auth(token)))
-	})
+	for name, then := range map[string]func(*testing.T, *groupsFixture){
+		"running":   func(*testing.T, *groupsFixture) {},
+		"restarted": restart,
+	} {
+		start := func(t *testing.T) *groupsFixture {
+			f := newGroupsFixture(t)
+			listAt(t, f.store, 1, linkWithGroups(100, groupEng))
+			f.hub.answer = answerAt(5, linkWithGroups(200, groupOps))
+			require.NoError(t, f.auth(token))
+			then(t, f)
+			return f
+		}
+		t.Run(name+", disabled", func(t *testing.T) {
+			f := start(t)
+			listAt(t, f.store, 3, disabledUser(linkWithGroups(0)))
+			assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, f.auth(token)))
+			then(t, f)
+			assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, f.auth(token)))
+			assert.Equal(t, 1, f.hub.asked(), "without a question")
+		})
+		t.Run(name+", deleted", func(t *testing.T) {
+			f := start(t)
+			listAt(t, f.store, 3)
+			assert.NoError(t, f.auth(token))
+			assert.Equal(t, replacedLinksHash, f.store.UserLinksHash(), "each heartbeat asks for the list")
+			then(t, f)
+			assert.NoError(t, f.auth(token))
+			listAt(t, f.store, 6)
+			assert.Equal(t, authidentity.ErrSubjectNotProvisioned, identityCode(t, f.auth(token)))
+		})
+	}
 }
 
 // An answer that does not say when its links were read is a fault.
