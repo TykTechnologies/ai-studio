@@ -32,6 +32,16 @@ func fromTrustedProxy(r *http.Request) bool {
 	return r.Context().Value(trustedProxyKey{}) != nil
 }
 
+// logTrustedHeader says at start whose header is believed.
+func logTrustedHeader(cfg config.ServerConfig) {
+	if cfg.SPIFFEX509Header == "" {
+		return
+	}
+	trusted, _ := cfg.TrustedProxyRanges() // checked by Validate
+	log.Info().Str("header", cfg.SPIFFEX509Header).Str("format", cfg.SPIFFEX509HeaderFormat).Interface("trusted_proxies", trusted).
+		Msg("Client certificates are accepted in a request header from the trusted proxies; they must set or remove it on every request")
+}
+
 // withHeaderCertificate hands the certificate in the header to token auth, if
 // a trusted proxy sent it. The header goes no further, whoever sent it. An
 // empty one, or none, is a client without a certificate.
@@ -44,9 +54,6 @@ func withHeaderCertificate(cfg config.ServerConfig, next http.Handler) http.Hand
 	if cfg.SPIFFEX509HeaderFormat == config.SPIFFEX509HeaderRFC9440 {
 		read, headers = certificatesFromRFC9440, append(headers, cfg.SPIFFEX509Header+"-Chain")
 	}
-	log.Info().Str("header", cfg.SPIFFEX509Header).Str("format", cfg.SPIFFEX509HeaderFormat).Interface("trusted_proxies", trusted).
-		Msg("Client certificates are accepted in a request header from the trusted proxies; they must set or remove it on every request")
-
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		values := make([][]string, len(headers))
 		for i, h := range headers {

@@ -147,6 +147,7 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 	if err := checkClientCertificates(cfg); err != nil {
 		return nil, err
 	}
+	logTrustedHeader(cfg.Server)
 
 	// Set gin mode based on log level
 	if cfg.IsDevelopment() {
