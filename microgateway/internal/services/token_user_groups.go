@@ -217,8 +217,7 @@ func (u *userSyncs) remember(k userSyncKey, a userSyncAnswer) {
 }
 
 // SetTokenUserSyncer has the authenticator take tokens whose groups differ
-// from their user's to the control plane; without one the user keeps the
-// groups the control plane sent.
+// from their user's to the control plane; without one they are answered 503.
 func (a *TokenAuthenticator) SetTokenUserSyncer(s TokenUserSyncer) { a.userSyncs.syncer = s }
 
 // followGroups returns link, the link of a validated token's subject, once
@@ -227,30 +226,37 @@ func (a *TokenAuthenticator) SetTokenUserSyncer(s TokenUserSyncer) { a.userSyncs
 // could not decide.
 func (a *TokenAuthenticator) followGroups(ctx context.Context, res *tokenauth.Result, link UserLink, credential string) (UserLink, error) {
 	is := installedIssuer(res.IssuerID)
-	if is == nil || is.GroupsClaim == "" || a.userSyncs.syncer == nil {
+	if is == nil { // gone since the token was validated
+		return UserLink{}, fmt.Errorf("%w: the token's issuer is no longer installed", ErrTokenUserUnavailable)
+	}
+	if is.GroupsClaim == "" {
 		return link, nil
 	}
 	token := tokenauth.GroupsOf(res, is.GroupsClaim)
-	if token.Keep {
+	if token.Keep && !link.Outdated {
 		return link, nil
 	}
 	mapped := issuerGroups(is, token.Values)
 	same := func(held *UserGroups) bool {
 		return held != nil && held.IssuerID == is.Id && slices.Equal(held.GroupIDs, mapped)
 	}
-	upToDate := func(held *UserGroups) bool {
-		return same(held) || held != nil && token.IssuedAt != 0 && token.IssuedAt < a.userSyncs.newest(link.UserID, held)
+	upToDate := func(l UserLink) bool {
+		return !l.Outdated && (token.Keep || same(l.Groups) ||
+			l.Groups != nil && token.IssuedAt != 0 && token.IssuedAt < a.userSyncs.newest(l.UserID, l.Groups))
 	}
-	if same(link.Groups) {
+	if same(link.Groups) && !link.Outdated {
 		a.userSyncs.see(link.UserID, link.Groups, token.IssuedAt, time.Now())
 	}
-	if upToDate(link.Groups) {
+	if upToDate(link) {
 		return link, nil
+	}
+	if a.userSyncs.syncer == nil {
+		return UserLink{}, fmt.Errorf("%w: this gateway has no control plane to ask", ErrTokenUserUnavailable)
 	}
 
 	bearer := tokenauth.BearerToken(credential)
 	key := userSyncKey{user: link.UserID, token: sha256.Sum256([]byte(bearer)), groups: fmt.Sprint(is.Id, mapped)}
-	if ans, ok := a.userSyncs.answer(key, link.Groups, time.Now()); ok {
+	if ans, ok := a.userSyncs.answer(key, link.Groups, time.Now()); ok && (ans.err != nil || !link.Outdated) {
 		return link, ownRefusal(ans.err)
 	}
 	// The question runs to its own timeout, for every request that waits;
@@ -272,16 +278,7 @@ func (a *TokenAuthenticator) followGroups(ctx context.Context, res *tokenauth.Re
 // issuerGroups maps the values of a token's groups claim with the issuer's
 // settings, as the control plane does (tokenauth.MapGroups).
 func issuerGroups(is *pb.TokenIssuerConfig, values []string) []uint32 {
-	mapping := make(map[string]uint, len(is.GroupMapping))
-	for v, id := range is.GroupMapping {
-		mapping[v] = uint(id)
-	}
-	ids := tokenauth.MapGroups(values, mapping, uint(is.DefaultGroupId))
-	out := make([]uint32, len(ids))
-	for i, id := range ids {
-		out[i] = uint32(id)
-	}
-	return out
+	return tokenauth.MapGroups(values, is.GroupMapping, is.DefaultGroupId)
 }
 
 // ownRefusal is a copy of a refusal that other requests hold too, so a
@@ -296,9 +293,9 @@ func ownRefusal(err error) error {
 
 // syncUser is followGroups's question to the control plane, asked again when
 // the user's links change before the answer is here: the answer may then be
-// older than the change. upToDate reports whether held groups need no
+// older than the change. upToDate reports whether a held link needs no
 // question.
-func (a *TokenAuthenticator) syncUser(ctx context.Context, res *tokenauth.Result, key userSyncKey, token string, upToDate func(*UserGroups) bool) (UserLink, error) {
+func (a *TokenAuthenticator) syncUser(ctx context.Context, res *tokenauth.Result, key userSyncKey, token string, upToDate func(UserLink) bool) (UserLink, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), userSyncTimeout)
 	defer cancel()
 	log := log.With().Uint("issuer_id", res.IssuerID).Str("issuer", res.IssuerSlug).Uint("user_id", key.user).Logger()
@@ -325,7 +322,7 @@ func (a *TokenAuthenticator) syncUser(ctx context.Context, res *tokenauth.Result
 	for try := range userSyncTries {
 		asked := a.bindings.UserLinksSeq()
 		link, err := current()
-		if err != nil || (try > 0 && upToDate(link.Groups)) {
+		if err != nil || (try > 0 && upToDate(link)) {
 			return link, err
 		}
 		refuse := func(err error) (UserLink, error) {

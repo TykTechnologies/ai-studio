@@ -43,6 +43,9 @@ type UserLink struct {
 	Groups *UserGroups
 	// Disabled: the user is disabled, so the subject's tokens are refused.
 	Disabled bool
+	// Outdated: the control plane has already answered with newer groups than
+	// these. It read the list they came with before that, so the list is late.
+	Outdated bool
 }
 
 // UserGroups is the last token a user's groups followed (TokenUserGroups):
@@ -59,6 +62,14 @@ func (g *UserGroups) equal(o *UserGroups) bool {
 		return g == o
 	}
 	return g.IssuerID == o.IssuerID && g.IssuedAt == o.IssuedAt && slices.Equal(g.GroupIDs, o.GroupIDs)
+}
+
+// issuedAt is g's time, 0 when there is none.
+func issuedAt(g *UserGroups) int64 {
+	if g == nil {
+		return 0
+	}
+	return g.IssuedAt
 }
 
 // userGroups is g as held.
@@ -203,6 +214,18 @@ func (s *TokenBindingStore) ApplyUserLinksFrom(set, withEntitlements bool, links
 		next = newUserLinks(links, !withEntitlements)
 	}
 	s.mu.Lock()
+	for id, at := range s.answeredGroups {
+		keys := next.byUser[id]
+		if len(keys) == 0 || issuedAt(next.links[keys[0]].Groups) >= at {
+			delete(s.answeredGroups, id)
+			continue
+		}
+		for _, k := range keys {
+			l := next.links[k]
+			l.Outdated = true
+			next.links[k] = l
+		}
+	}
 	s.users = next
 	s.usersSeq++
 	s.usersListSeq, s.userSeq = s.usersSeq, nil
@@ -286,8 +309,12 @@ func (s *TokenBindingStore) ReplaceUser(asked uint64, links []*pb.TokenUserLink)
 	if s.userSeq == nil {
 		s.userSeq = map[uint]uint64{}
 	}
-	for id := range next.byUser {
+	if s.answeredGroups == nil {
+		s.answeredGroups = map[uint]int64{}
+	}
+	for id, keys := range next.byUser {
 		s.userSeq[id] = s.usersSeq
+		s.answeredGroups[id] = issuedAt(next.links[keys[0]].Groups)
 	}
 	s.users.hash, s.users.groupsHash = replacedLinksHash, replacedLinksHash
 	if s.users.links == nil {

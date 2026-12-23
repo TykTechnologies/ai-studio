@@ -75,8 +75,8 @@ func issuedAt(claims map[string]any) int64 {
 // as SSO login maps a profile's group field: each value found in mapping
 // gives its group; when none is found, defaultGroup (0: none). The result
 // is sorted, without repeats, and never nil.
-func MapGroups(values []string, mapping map[string]uint, defaultGroup uint) []uint {
-	ids := []uint{}
+func MapGroups[ID uint | uint32](values []string, mapping map[string]ID, defaultGroup ID) []ID {
+	ids := []ID{}
 	for _, v := range values {
 		if id, ok := mapping[strings.TrimSpace(v)]; ok {
 			ids = append(ids, id)

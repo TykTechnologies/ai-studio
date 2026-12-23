@@ -179,7 +179,9 @@ func TestFollowGroups(t *testing.T) {
 // than the token the control plane recorded.
 func TestFollowGroups_NewestTokenSeen(t *testing.T) {
 	now := time.Now().Unix()
-	token := func(age int64, groups string) string { return "alice|cli|" + strconv.FormatInt(now-age, 10) + "|" + groups }
+	token := func(age int64, groups string) string {
+		return "alice|cli|" + strconv.FormatInt(now-age, 10) + "|" + groups
+	}
 	start := func(t *testing.T) *groupsFixture {
 		f := newGroupsFixture(t)
 		f.hold(t, linkWithGroups(now-300, groupEng))
@@ -205,7 +207,7 @@ func TestFollowGroups_NewestTokenSeen(t *testing.T) {
 		f := start(t)
 		require.NoError(t, f.auth(token(100, "eng")))
 		f.hold(t, linkWithGroups(now-200, groupOps))
-		f.hub.answer = synced(linkWithGroups(now-150))
+		f.hub.answer = synced(linkWithGroups(now - 150))
 		require.NoError(t, f.auth(token(150, "none")), "what was seen says nothing about the new groups")
 		assert.Equal(t, 1, f.hub.asked())
 	})
@@ -216,6 +218,33 @@ func TestFollowGroups_NewestTokenSeen(t *testing.T) {
 		require.NoError(t, f.auth(token(-60, "ops")), "does not hold up later ones")
 		assert.Equal(t, 1, f.hub.asked())
 	})
+}
+
+// A list that the hub read before a change can come after its answer. The
+// groups in it then count for no token, not even one that says nothing about
+// them; the hub is asked again.
+func TestFollowGroups_LateList(t *testing.T) {
+	for _, token := range []string{"alice|cli|100|eng", "alice|cli|50|ops", "alice|cli|300|act:helper", "alice|cli|200|ops"} {
+		f := newGroupsFixture(t)
+		f.hold(t, linkWithGroups(100, groupEng))
+		f.hub.answer = synced(linkWithGroups(200, groupOps))
+		require.NoError(t, f.auth("alice|cli|200|ops"))
+		f.hold(t, linkWithGroups(100, groupEng)) // late
+		f.hub.answer = func(string) (*pb.SyncTokenUserResponse, error) { return nil, errors.New("down") }
+		assert.ErrorIs(t, f.auth(token), ErrTokenUserUnavailable, token)
+		f.hub.answer = synced(linkWithGroups(200, groupOps))
+		for range 2 {
+			require.NoError(t, f.auth(token), token)
+		}
+		assert.Equal(t, 3, f.hub.asked(), "%s: asked once more", token)
+		assert.Equal(t, []uint{groupOps}, f.llms(t), token)
+
+		f.hold(t, linkWithGroups(100, groupEng))
+		f.hold(t, linkWithGroups(200, groupOps)) // the current list
+		require.NoError(t, f.auth(token), token)
+		assert.Equal(t, 3, f.hub.asked(), "%s: up to date", token)
+		assert.Empty(t, f.store.answeredGroups)
+	}
 }
 
 // A token that says nothing about the groups is served with those held.
@@ -414,8 +443,8 @@ func TestFollowGroups_OneQuestionAtATime(t *testing.T) {
 	assert.Equal(t, 1, f.hub.asked())
 }
 
-// Nothing changes for an issuer that does not decide groups, or without a
-// hub to ask.
+// The hub is not asked for an issuer that does not decide groups, or when
+// there is none.
 func TestFollowGroups_NotAsked(t *testing.T) {
 	f := newGroupsFixture(t)
 	f.hold(t, linkWithGroups(100, groupEng))
@@ -423,7 +452,8 @@ func TestFollowGroups_NotAsked(t *testing.T) {
 	require.NoError(t, f.auth("alice|cli|200|ops"))
 	installedIssuer(7).GroupsClaim = "groups"
 	f.a.SetTokenUserSyncer(nil)
-	require.NoError(t, f.auth("alice|cli|200|ops"))
+	require.NoError(t, f.auth("alice|cli|200|eng"), "no change")
+	assert.ErrorIs(t, f.auth("alice|cli|200|ops"), ErrTokenUserUnavailable, "nobody to ask: never the groups held")
 	assert.Zero(t, f.hub.asked())
 
 	// A token without the claim gives the default groups, as at SSO login.
