@@ -1091,6 +1091,234 @@ TABLE kv_pairs
   constraint PRIMARY KEY (`store_key`)
   autoindex origin=pk unique=1 (store_key)
   index CREATE INDEX `idx_kv_pairs_org_id` ON `kv_pairs`(`org_id`)
+TABLE ledger_blocks
+  column `call_id` blob
+  column `part` smallint
+  column `ordinal` integer
+  column `called_at` datetime NOT NULL
+  column `kind` smallint NOT NULL
+  column `role` smallint NOT NULL
+  column `name` varchar(255) NOT NULL DEFAULT ""
+  column `fingerprint` blob NOT NULL
+  column `chain_hash` blob
+  column `tool_ref` blob
+  column `bytes` integer NOT NULL
+  column `tokens` integer NOT NULL
+  column `apportioned` numeric NOT NULL
+  column `category_id` smallint NOT NULL
+  column `source` smallint NOT NULL
+  column `classifier_llm_id` integer
+  column `confidence` real
+  constraint PRIMARY KEY (`call_id`,`part`,`ordinal`,`called_at`)
+  autoindex origin=pk unique=1 (call_id, part, ordinal, called_at)
+  index CREATE INDEX idx_ledger_blocks_called_at ON ledger_blocks (called_at)
+TABLE ledger_calls
+  column `call_id` blob
+  column `called_at` datetime NOT NULL
+  column `request_id` varchar(64) NOT NULL
+  column `edge_id` varchar(255) NOT NULL DEFAULT ""
+  column `app_id` integer NOT NULL
+  column `user_id` integer NOT NULL
+  column `session_id` varchar(255) NOT NULL
+  column `thread_id` varchar(255) NOT NULL DEFAULT ""
+  column `turn_id` varchar(255) NOT NULL DEFAULT ""
+  column `llm_id` integer NOT NULL
+  column `vendor` varchar(64) NOT NULL
+  column `model` varchar(255) NOT NULL
+  column `wire_format` varchar(32) NOT NULL
+  column `fp_version` integer NOT NULL
+  column `key_id` integer NOT NULL
+  column `taxonomy_version_id` integer NOT NULL
+  column `delta` smallint NOT NULL
+  column `parent_call_id` blob
+  column `kept_blocks` integer NOT NULL
+  column `static_call_id` blob NOT NULL
+  column `static_blocks` integer NOT NULL
+  column `message_blocks` integer NOT NULL
+  column `static_set` blob NOT NULL
+  column `static_digest` blob NOT NULL
+  column `static_digest_received` blob
+  column `chain_hash` blob NOT NULL
+  column `chain_hash_received` blob
+  column `settings_digest` blob NOT NULL
+  column `settings_digest_received` blob
+  column `prompt_cache_key` blob
+  column `prompt_cache_key_received` blob
+  column `cache_markers` text
+  column `uncached_tokens` integer NOT NULL
+  column `cache_read_tokens` integer NOT NULL
+  column `cache_write_tokens` integer NOT NULL
+  column `cache_write_1h_tokens` integer NOT NULL
+  column `output_tokens` integer NOT NULL
+  column `reasoning_tokens` integer
+  constraint PRIMARY KEY (`call_id`,`called_at`)
+  autoindex origin=pk unique=1 (call_id, called_at)
+  index CREATE INDEX `idx_ledger_calls_request_id` ON `ledger_calls`(`request_id`)
+  index CREATE INDEX `idx_ledger_calls_session` ON `ledger_calls`(`app_id`,`user_id`,`session_id`,`called_at`)
+  index CREATE INDEX idx_ledger_calls_called_at ON ledger_calls (called_at)
+TABLE ledger_categories
+  column `id` smallint
+  column `key` varchar(128) NOT NULL
+  column `created_at` datetime
+  constraint PRIMARY KEY (`id`)
+  autoindex origin=pk unique=1 (id)
+  index CREATE UNIQUE INDEX `idx_ledger_categories_key` ON `ledger_categories`(`key`)
+TABLE ledger_daily_rollups
+  column `day` date
+  column `user_id` integer
+  column `app_id` integer
+  column `project_id` integer
+  column `team_id` integer
+  column `agent_type` varchar(64)
+  column `llm_id` integer
+  column `model` varchar(255)
+  column `category_id` smallint
+  column `tool` varchar(255)
+  column `currency` varchar(8)
+  column `calls` integer NOT NULL DEFAULT 0
+  column `covered_calls` integer NOT NULL DEFAULT 0
+  column `blocks` integer NOT NULL DEFAULT 0
+  column `bytes` integer NOT NULL DEFAULT 0
+  column `uncached_tokens` integer NOT NULL DEFAULT 0
+  column `cache_read_tokens` integer NOT NULL DEFAULT 0
+  column `cache_write_tokens` integer NOT NULL DEFAULT 0
+  column `output_tokens` integer NOT NULL DEFAULT 0
+  column `carried_tokens` integer NOT NULL DEFAULT 0
+  column `apportioned_tokens` integer NOT NULL DEFAULT 0
+  column `cost_nanos` integer NOT NULL DEFAULT 0
+  column `carried_cost_nanos` integer NOT NULL DEFAULT 0
+  column `updated_at` datetime
+  constraint PRIMARY KEY (`day`,`user_id`,`app_id`,`project_id`,`team_id`,`agent_type`,`llm_id`,`model`,`category_id`,`tool`,`currency`)
+  autoindex origin=pk unique=1 (day, user_id, app_id, project_id, team_id, agent_type, llm_id, model, category_id, tool, currency)
+TABLE ledger_fingerprint_categories
+  column `fingerprint_id` integer
+  column `taxonomy_version_id` integer
+  column `category_id` smallint NOT NULL
+  column `source` smallint NOT NULL
+  column `classifier_llm_id` integer
+  column `confidence` real
+  column `updated_at` datetime
+  constraint PRIMARY KEY (`fingerprint_id`,`taxonomy_version_id`)
+  autoindex origin=pk unique=1 (fingerprint_id, taxonomy_version_id)
+TABLE ledger_fingerprints
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `fp_version` integer NOT NULL
+  column `key_id` integer NOT NULL
+  column `fingerprint` blob NOT NULL
+  column `kind` smallint NOT NULL
+  column `name` varchar(255) NOT NULL DEFAULT ""
+  column `bytes` integer NOT NULL
+  column `sessions` integer NOT NULL
+  column `first_seen_at` datetime NOT NULL
+  column `last_seen_at` datetime NOT NULL
+  index CREATE INDEX `idx_ledger_fingerprints_last_seen_at` ON `ledger_fingerprints`(`last_seen_at`)
+  index CREATE UNIQUE INDEX `idx_ledger_fingerprints_hash` ON `ledger_fingerprints`(`fp_version`,`key_id`,`fingerprint`)
+TABLE ledger_insights
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `rule` varchar(64) NOT NULL
+  column `rule_version` integer NOT NULL
+  column `scope_type` varchar(16) NOT NULL
+  column `scope_id` varchar(64) NOT NULL
+  column `dedupe_key` varchar(64) NOT NULL
+  column `app_id` integer
+  column `user_id` integer
+  column `project_id` integer
+  column `agent_type` varchar(64) NOT NULL DEFAULT ""
+  column `evidence_call_ids` text
+  column `details` text
+  column `wasted_tokens` integer NOT NULL DEFAULT 0
+  column `wasted_cost_nanos` integer NOT NULL DEFAULT 0
+  column `currency` varchar(8) NOT NULL DEFAULT ""
+  column `first_call_at` datetime NOT NULL
+  column `last_call_at` datetime NOT NULL
+  column `dismissed_at` datetime
+  column `dismissed_by` integer
+  column `created_at` datetime
+  column `updated_at` datetime
+  index CREATE INDEX `idx_ledger_insights_last_call_at` ON `ledger_insights`(`last_call_at`)
+  index CREATE INDEX `idx_ledger_insights_project` ON `ledger_insights`(`project_id`,`last_call_at`)
+  index CREATE INDEX `idx_ledger_insights_user` ON `ledger_insights`(`user_id`,`last_call_at`)
+  index CREATE UNIQUE INDEX `idx_ledger_insights_finding` ON `ledger_insights`(`rule`,`rule_version`,`scope_type`,`scope_id`,`dedupe_key`)
+TABLE ledger_keys
+  column `id` integer
+  column `secret_encrypted` text NOT NULL
+  column `created_at` datetime NOT NULL
+  constraint PRIMARY KEY (`id`)
+TABLE ledger_session_rollups
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `app_id` integer NOT NULL
+  column `user_id` integer NOT NULL
+  column `session_id` varchar(255) NOT NULL
+  column `work_unit_id` integer
+  column `agent_type` varchar(64) NOT NULL DEFAULT ""
+  column `project_id` integer
+  column `team_id` integer
+  column `started_at` datetime NOT NULL
+  column `ended_at` datetime NOT NULL
+  column `turns` integer NOT NULL DEFAULT 0
+  column `raw_expired_on` date
+  column `calls` integer NOT NULL DEFAULT 0
+  column `covered_calls` integer NOT NULL DEFAULT 0
+  column `blocks` integer NOT NULL DEFAULT 0
+  column `bytes` integer NOT NULL DEFAULT 0
+  column `uncached_tokens` integer NOT NULL DEFAULT 0
+  column `cache_read_tokens` integer NOT NULL DEFAULT 0
+  column `cache_write_tokens` integer NOT NULL DEFAULT 0
+  column `output_tokens` integer NOT NULL DEFAULT 0
+  column `carried_tokens` integer NOT NULL DEFAULT 0
+  column `apportioned_tokens` integer NOT NULL DEFAULT 0
+  column `cost_nanos` integer NOT NULL DEFAULT 0
+  column `carried_cost_nanos` integer NOT NULL DEFAULT 0
+  column `reasoning_tokens` integer NOT NULL DEFAULT 0
+  column `currency` varchar(8) NOT NULL DEFAULT ""
+  column `usage` text
+  column `taxonomy_version_id` integer NOT NULL
+  column `updated_at` datetime
+  index CREATE INDEX `idx_ledger_session_rollups_agent_type` ON `ledger_session_rollups`(`agent_type`,`started_at`)
+  index CREATE INDEX `idx_ledger_session_rollups_project` ON `ledger_session_rollups`(`project_id`,`started_at`)
+  index CREATE INDEX `idx_ledger_session_rollups_started` ON `ledger_session_rollups`(`started_at`)
+  index CREATE INDEX `idx_ledger_session_rollups_team` ON `ledger_session_rollups`(`team_id`,`started_at`)
+  index CREATE INDEX `idx_ledger_session_rollups_user` ON `ledger_session_rollups`(`user_id`,`started_at`)
+  index CREATE INDEX `idx_ledger_session_rollups_work_unit_id` ON `ledger_session_rollups`(`work_unit_id`)
+  index CREATE UNIQUE INDEX `idx_ledger_session_rollups_session` ON `ledger_session_rollups`(`app_id`,`user_id`,`session_id`)
+TABLE ledger_settings
+  column `id` integer
+  column `enabled` numeric NOT NULL
+  column `retention_days` integer NOT NULL DEFAULT 7
+  column `taxonomy_version_id` integer NOT NULL DEFAULT 0
+  column `classifier_llm_id` integer
+  column `classifier_sample` real NOT NULL
+  column `archive` text NOT NULL DEFAULT ""
+  column `created_at` datetime
+  column `updated_at` datetime
+  constraint PRIMARY KEY (`id`)
+TABLE ledger_turn_rollups
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `app_id` integer NOT NULL
+  column `user_id` integer NOT NULL
+  column `session_id` varchar(255) NOT NULL
+  column `turn_id` varchar(255) NOT NULL
+  column `started_at` datetime NOT NULL
+  column `ended_at` datetime NOT NULL
+  column `calls` integer NOT NULL DEFAULT 0
+  column `covered_calls` integer NOT NULL DEFAULT 0
+  column `blocks` integer NOT NULL DEFAULT 0
+  column `bytes` integer NOT NULL DEFAULT 0
+  column `uncached_tokens` integer NOT NULL DEFAULT 0
+  column `cache_read_tokens` integer NOT NULL DEFAULT 0
+  column `cache_write_tokens` integer NOT NULL DEFAULT 0
+  column `output_tokens` integer NOT NULL DEFAULT 0
+  column `carried_tokens` integer NOT NULL DEFAULT 0
+  column `apportioned_tokens` integer NOT NULL DEFAULT 0
+  column `cost_nanos` integer NOT NULL DEFAULT 0
+  column `carried_cost_nanos` integer NOT NULL DEFAULT 0
+  column `reasoning_tokens` integer NOT NULL DEFAULT 0
+  column `currency` varchar(8) NOT NULL DEFAULT ""
+  column `usage` text
+  column `taxonomy_version_id` integer NOT NULL
+  column `updated_at` datetime
+  index CREATE INDEX `idx_ledger_turn_rollups_started_at` ON `ledger_turn_rollups`(`started_at`)
+  index CREATE UNIQUE INDEX `idx_ledger_turn_rollups_turn` ON `ledger_turn_rollups`(`app_id`,`user_id`,`session_id`,`turn_id`)
 TABLE licensed_namespaces
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `namespace` text NOT NULL
@@ -2599,6 +2827,35 @@ TABLE tags
   column `deleted_at` datetime
   column `name` text
   index CREATE INDEX `idx_tags_deleted_at` ON `tags`(`deleted_at`)
+TABLE taxonomies
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `slug` varchar(128) NOT NULL
+  column `name` varchar(255) NOT NULL
+  column `description` text NOT NULL DEFAULT ""
+  column `builtin` numeric NOT NULL
+  column `forked_from_version_id` integer
+  column `current_version_id` integer
+  column `created_at` datetime
+  column `updated_at` datetime
+  index CREATE UNIQUE INDEX `idx_taxonomies_slug` ON `taxonomies`(`slug`)
+TABLE taxonomy_categories
+  column `taxonomy_version_id` integer
+  column `category_id` smallint
+  column `parent_id` smallint
+  column `name` varchar(255) NOT NULL
+  column `description` text NOT NULL DEFAULT ""
+  column `position` integer NOT NULL
+  constraint PRIMARY KEY (`taxonomy_version_id`,`category_id`)
+  autoindex origin=pk unique=1 (taxonomy_version_id, category_id)
+TABLE taxonomy_versions
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `taxonomy_id` integer NOT NULL
+  column `version` integer NOT NULL
+  column `published_at` datetime
+  column `published_by` integer
+  column `created_at` datetime
+  column `updated_at` datetime
+  index CREATE UNIQUE INDEX `idx_taxonomy_versions_version` ON `taxonomy_versions`(`taxonomy_id`,`version`)
 TABLE team_app_quotas
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `group_id` integer NOT NULL
@@ -3116,6 +3373,22 @@ TABLE webhook_targets
   autoindex origin=pk unique=1 (id)
   index CREATE INDEX `idx_webhook_targets_status` ON `webhook_targets`(`status`)
   index CREATE INDEX `idx_webhook_targets_workspace_id` ON `webhook_targets`(`workspace_id`)
+TABLE whatif_results
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `name` varchar(255) NOT NULL
+  column `created_by` integer NOT NULL
+  column `shared` numeric NOT NULL
+  column `project_id` integer
+  column `scope` text NOT NULL
+  column `levers` text NOT NULL
+  column `baseline` text NOT NULL
+  column `projected` text NOT NULL
+  column `currency` varchar(8) NOT NULL DEFAULT ""
+  column `prices` text NOT NULL
+  column `created_at` datetime
+  index CREATE INDEX `idx_whatif_results_created_at` ON `whatif_results`(`created_at`)
+  index CREATE INDEX `idx_whatif_results_created_by` ON `whatif_results`(`created_by`)
+  index CREATE INDEX `idx_whatif_results_project_id` ON `whatif_results`(`project_id`)
 TABLE work_units
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `type` varchar(32) NOT NULL

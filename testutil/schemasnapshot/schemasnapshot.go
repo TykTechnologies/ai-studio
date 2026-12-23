@@ -199,12 +199,24 @@ func dumpPostgres(db *gorm.DB) (string, error) {
 		return "", err
 	}
 
+	var partitioned []struct{ TableName, Key string }
+	if err := db.Raw(`SELECT c.relname AS table_name, pg_get_partkeydef(c.oid) AS key
+		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = current_schema() AND c.relkind = 'p'`).Scan(&partitioned).Error; err != nil {
+		return "", err
+	}
+
 	var b strings.Builder
 	table := ""
 	for _, c := range columns {
 		if c.TableName != table {
 			table = c.TableName
 			fmt.Fprintf(&b, "TABLE %s\n", table)
+			for _, p := range partitioned {
+				if p.TableName == table {
+					fmt.Fprintf(&b, "  partition by %s\n", p.Key)
+				}
+			}
 			for _, con := range constraints {
 				if unqualify(con.TableName) == table {
 					fmt.Fprintf(&b, "  constraint %s %s\n", con.Name, unqualify(con.Def))

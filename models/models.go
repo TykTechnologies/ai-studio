@@ -214,6 +214,11 @@ func InitModels(db *gorm.DB) error {
 		return err
 	}
 
+	// The context ledger (Enterprise; tables exist in CE, unused; ledger.go).
+	if err := migrateLedger(db); err != nil {
+		return err
+	}
+
 	// external_id: the partial unique index on every table embedding
 	// ExternalRef (external_ref.go). Runs on every start (IF NOT EXISTS).
 	if err := EnsureExternalIDIndexes(db); err != nil {
@@ -240,9 +245,13 @@ func InitModels(db *gorm.DB) error {
 	if err := EnsureAgentTypes(db); err != nil {
 		return err
 	}
-	// Sign-in clients are Enterprise: Community Edition seeds none.
+	// Sign-in clients and the context ledger are Enterprise: Community
+	// Edition seeds none.
 	if config.IsEnterprise() {
 		if err := EnsureSignInClients(db); err != nil {
+			return err
+		}
+		if err := EnsureStarterTaxonomy(db); err != nil {
 			return err
 		}
 	}
