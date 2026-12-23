@@ -485,6 +485,22 @@ func TestTokenAuthAppResult(t *testing.T) {
 	}
 }
 
+// A token that cannot be checked for want of its issuer's keys has the reason
+// on the auth span too.
+func TestTokenAuth_SpanWithoutKeys(t *testing.T) {
+	rec := withSpanRecorder(t)
+	tokens := newFakeTokenAuth().enable(AuthTargetLLM, "primary")
+	h := phaseHarness(t, &AuthHooks{TokenAuth: tokens.hook})
+	tokens.results["Bearer no-keys"] = TokenAuthResult{Outcome: TokenAuthRefused, Reason: tokenauth.ReasonJWKSUnavailable, IssuerSlug: "span-idp", Err: services.ErrCredentialCheckUnavailable}
+
+	resp, body := h.post("/llm/rest/primary/v1/chat/completions", phaseBody, "traceparent", phaseInbound, "Authorization", "Bearer no-keys")
+	require.Equal(t, http.StatusServiceUnavailable, resp.StatusCode, "body: %s", body)
+	auth := phaseSpans(t, rec, spanRequest)[spanAuth]
+	require.NotNil(t, auth)
+	assert.Equal(t, "span-idp", phaseAttr(auth, attrAuthIssuer))
+	assert.Equal(t, string(tokenauth.ReasonJWKSUnavailable), phaseAttr(auth, attrAuthReason))
+}
+
 // The auth span carries method=token, the issuer slug and, on a refusal,
 // the reason; the edge log carries the reason code but never the token
 // (TAS-51 ddge.5: auth span attributes; criterion 2 reason in the log).
