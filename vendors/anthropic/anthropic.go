@@ -113,21 +113,21 @@ func (v *Anthropic) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, s
 
 		body := strings.TrimPrefix(part, "data:")
 
-		tempResp := map[string]interface{}{}
-		err := json.Unmarshal([]byte(body), &tempResp)
-		if err != nil {
-			return nil, nil, nil, err
+		// A line that is not JSON (an SSE comment, a broken event) carries no
+		// usage; the other events still do. One with a field of another type
+		// is read as far as it goes.
+		if !json.Valid([]byte(body)) {
+			continue
 		}
+		tempResp := map[string]interface{}{}
+		_ = json.Unmarshal([]byte(body), &tempResp)
 
 		tp, ok := tempResp["type"]
 		if ok {
 			switch tp {
 			case "message_start":
 				startMsg = &responses.AnthropicStreamingChunkStart{}
-				err := json.Unmarshal([]byte(body), startMsg)
-				if err != nil {
-					return nil, nil, nil, err
-				}
+				_ = json.Unmarshal([]byte(body), startMsg)
 
 				logrus.WithFields(logrus.Fields{
 					"input_tokens": startMsg.Message.Usage.InputTokens,
@@ -146,10 +146,7 @@ func (v *Anthropic) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, s
 
 			case "message_delta":
 				deltaMsg := &responses.AnthropicStreamingChunkDelta{}
-				err := json.Unmarshal([]byte(body), deltaMsg)
-				if err != nil {
-					return nil, nil, nil, err
-				}
+				_ = json.Unmarshal([]byte(body), deltaMsg)
 
 				logrus.WithField("output_tokens", deltaMsg.Usage.OutputTokens).Debug("Processing message_delta")
 
@@ -163,10 +160,7 @@ func (v *Anthropic) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, s
 
 			case "content_block_start":
 				startBlock := &responses.AnthropicStreamingChunkCBStart{}
-				err := json.Unmarshal([]byte(body), startBlock)
-				if err != nil {
-					return nil, nil, nil, err
-				}
+				_ = json.Unmarshal([]byte(body), startBlock)
 
 				if startBlock.ContentBlock.Type == "tool_use" {
 					aggregate.ToolCalls += 1

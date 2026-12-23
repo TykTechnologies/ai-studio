@@ -540,3 +540,139 @@ func TestEndedStream_OllamaNativeUsageIsKept(t *testing.T) {
 	logs := waitForLogs(t, h, 1)
 	assert.Equal(t, http.StatusOK, logs[0].ResponseCode)
 }
+
+// A stream's usage is read from every event that can be read, whatever else
+// the stream holds: a broken event, SSE comments and event names, CRLF line
+// ends.
+func TestEndedStream_UsageOfReadableEvents(t *testing.T) {
+	const (
+		chatPath, chatReq = "/v1/chat/completions", `{"model":"gpt-4o","stream":true,"stream_options":{"include_usage":true},"messages":[{"role":"user","content":"Tell me a story"}]}`
+		msgPath, msgReq   = "/v1/messages", `{"model":"gpt-4o","stream":true,"max_tokens":500,"messages":[{"role":"user","content":"Tell me a story"}]}`
+		genPath, genReq   = "/v1beta/models/gpt-4o:streamGenerateContent", `{"contents":[{"role":"user","parts":[{"text":"Tell me a story"}]}]}`
+
+		chatText  = "data: {\"model\":\"gpt-4o\",\"choices\":[{\"delta\":{\"content\":\"Once upon a time\"}}]}\n\n"
+		chatEnd   = "data: {\"model\":\"gpt-4o\",\"choices\":[],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":3,\"total_tokens\":14}}\n\ndata: [DONE]\n\n"
+		msgText   = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"gpt-4o\",\"usage\":{\"input_tokens\":11,\"output_tokens\":1}}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Once upon a time\"}}\n\n"
+		msgEnd    = "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":3}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+		genText   = `{"candidates":[{"content":{"role":"model","parts":[{"text":"Once upon a time"}]}}],"modelVersion":"gpt-4o"}`
+		genEnd    = `{"candidates":[{"content":{"parts":[]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":11,"candidatesTokenCount":3},"modelVersion":"gpt-4o"}`
+		broken    = "data: {oops\n\n"
+		keepAlive = ": keep-alive\n\n"
+	)
+	crlf := func(s string) string { return strings.ReplaceAll(s, "\n", "\r\n") }
+	const sse = "text/event-stream"
+	for _, tc := range []struct {
+		name                         string
+		vendor                       models.Vendor
+		path, req, contentType, body string
+	}{
+		{"openai broken event", models.OPENAI, chatPath, chatReq, sse, chatText + broken + chatEnd},
+		{"openai comment", models.OPENAI, chatPath, chatReq, sse, keepAlive + chatText + chatEnd},
+		{"openai event name", models.OPENAI, chatPath, chatReq, sse, "event: message\n" + chatText + chatEnd},
+		{"openai crlf", models.OPENAI, chatPath, chatReq, sse, crlf(chatText + chatEnd)},
+		{"openai field of another type", models.OPENAI, chatPath, chatReq, sse, chatText + strings.Replace(chatEnd, `"choices"`, `"created":"now","choices"`, 1)},
+		{"ollama broken event", models.OLLAMA, chatPath, chatReq, sse, chatText + broken + chatEnd},
+		{"anthropic broken event", models.ANTHROPIC, msgPath, msgReq, sse, msgText + broken + msgEnd},
+		{"anthropic comment", models.ANTHROPIC, msgPath, msgReq, sse, keepAlive + msgText + msgEnd},
+		{"anthropic crlf", models.ANTHROPIC, msgPath, msgReq, sse, crlf(msgText + msgEnd)},
+		{"google comment", models.GOOGLEAI, genPath + "?alt=sse", genReq, sse, keepAlive + "data: " + genText + "\n\ndata: " + genEnd + "\n\n"},
+		{"google broken array element", models.GOOGLEAI, genPath, genReq, "application/json", "[" + genText + ",{oops},\n" + genEnd + "]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newFailoverHarness(t, answerWith(http.StatusOK, tc.contentType, tc.body), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+				primary.Vendor = tc.vendor
+				primary.Failover = models.LLMFailover{}
+			})
+			h.addPrice("gpt-4o", tc.vendor, 0.001)
+
+			resp, body := h.post("/llm/stream/primary"+tc.path, tc.req)
+			require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+			waitForAnalytics(t, h.db, 1)
+			h.proxy.waitForAnalyzers()
+			recs := h.chatRecords()
+			require.Len(t, recs, 1)
+			assert.Equal(t, 11, recs[0].PromptTokens, "the vendor's prompt count")
+			assert.Equal(t, 3, recs[0].ResponseTokens, "the vendor's completion count")
+			assert.Positive(t, recs[0].Cost)
+			assert.Equal(t, http.StatusOK, waitForLogs(t, h, 1)[0].ResponseCode)
+		})
+	}
+}
+
+// When the event that broke is the one with the usage, the call is charged
+// from an estimate.
+func TestEndedStream_BrokenUsageEventIsEstimated(t *testing.T) {
+	t.Parallel()
+	h := newFailoverHarness(t, answerWith(http.StatusOK, "text/event-stream",
+		"data: {\"model\":\"gpt-4o\",\"choices\":[{\"delta\":{\"content\":\"Once upon a time there was a dragon\"}}]}\n\n"+
+			"data: {\"model\":\"gpt-4o\",\"choices\":[],\"usage\":{\"prompt_tok\n\ndata: [DONE]\n\n"), serveOpenAIText("never"), noFailover)
+	h.addPrice("gpt-4o", models.OPENAI, 0.001)
+
+	resp, body := h.post("/llm/stream/primary/v1/chat/completions", `{"model":"gpt-4o","stream":true,"messages":[{"role":"user","content":"Tell me a story"}]}`)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
+	waitForAnalytics(t, h.db, 1)
+	h.proxy.waitForAnalyzers()
+	recs := h.chatRecords()
+	require.Len(t, recs, 1)
+	assert.Positive(t, recs[0].PromptTokens, "prompt estimated from the request")
+	assert.Positive(t, recs[0].ResponseTokens, "completion estimated from the text streamed")
+	assert.Positive(t, recs[0].Cost)
+}
+
+// An error answer to a streamed call is recorded at zero, whatever its format.
+func TestEndedStream_ErrorAnswerIsLogged(t *testing.T) {
+	const html, indented = "<html>\nbad gateway</html>", "{\n  \"error\": {\n    \"message\": \"slow down\"\n  }\n}\n"
+	for _, tc := range []struct {
+		name                    string
+		vendor                  models.Vendor
+		path, contentType, body string
+		status                  int
+	}{
+		{"openai html", models.OPENAI, "/v1/chat/completions", "text/html", html, http.StatusBadGateway},
+		{"openai indented", models.OPENAI, "/v1/chat/completions", "application/json", indented, http.StatusTooManyRequests},
+		{"anthropic html", models.ANTHROPIC, "/v1/messages", "text/html", html, http.StatusBadGateway},
+		{"google html", models.GOOGLEAI, "/v1beta/models/gpt-4o:streamGenerateContent", "text/html", html, http.StatusBadGateway},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newFailoverHarness(t, answerWith(tc.status, tc.contentType, tc.body), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+				primary.Vendor = tc.vendor
+				primary.Failover = models.LLMFailover{}
+			})
+			h.addPrice("gpt-4o", tc.vendor, 0.001)
+
+			resp, _ := h.post("/llm/stream/primary"+tc.path, `{"model":"gpt-4o","stream":true,"max_tokens":5,"messages":[{"role":"user","content":"Hi"}],"contents":[{"role":"user","parts":[{"text":"Hi"}]}]}`)
+			require.Equal(t, tc.status, resp.StatusCode)
+			waitForAnalytics(t, h.db, 1)
+			h.proxy.waitForAnalyzers()
+			recs := h.chatRecords()
+			require.Len(t, recs, 1)
+			assert.Zero(t, recs[0].TotalTokens)
+			assert.Zero(t, recs[0].Cost)
+			assert.Equal(t, tc.status, waitForLogs(t, h, 1)[0].ResponseCode)
+		})
+	}
+}
+
+// A streamed call the gateway refuses is logged for a vendor without streams
+// too: its parser reads none.
+func TestRefusedStream_IsLoggedForAVendorWithoutStreams(t *testing.T) {
+	t.Parallel()
+	h := newFailoverHarness(t, serveOpenAIText("never"), serveOpenAIText("never"), func(primary, _ *models.LLM) {
+		primary.Vendor = models.SYSTEMONE
+		primary.Failover = models.LLMFailover{}
+	})
+	resp, body := h.post("/llm/stream/primary/v1/decisions", `{"model":"gpt-4o","stream":true,"state":{},"questions":{}}`)
+	require.Equal(t, http.StatusBadRequest, resp.StatusCode, string(body))
+	assert.Equal(t, http.StatusBadRequest, waitForLogs(t, h, 1)[0].ResponseCode)
+}
+
+// answerWith is a vendor that answers every call the same way.
+func answerWith(status int, contentType, body string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", contentType)
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}
+}

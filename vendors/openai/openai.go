@@ -142,11 +142,14 @@ func (v *OpenAI) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, stat
 	for _, p := range parts {
 		pBody := strings.TrimPrefix(p, "data:")
 		if pBody != "" && strings.Trim(pBody, " ") != "[DONE]" {
-			tempResp := &responses.OpenAIStreamingResponse{}
-			err := json.Unmarshal([]byte(pBody), tempResp)
-			if err != nil {
-				return nil, nil, nil, fmt.Errorf("failed to unmarshal streaming chunk %v (%s)", err, pBody)
+			// A line that is not JSON (an SSE comment or event name, a broken
+			// event) carries no usage; the other events still do. One with a
+			// field of another type is read as far as it goes.
+			if !json.Valid([]byte(pBody)) {
+				continue
 			}
+			tempResp := &responses.OpenAIStreamingResponse{}
+			_ = json.Unmarshal([]byte(pBody), tempResp)
 
 			if strings.Contains(pBody, `"service_tier"`) {
 				var tier serviceTierProbe

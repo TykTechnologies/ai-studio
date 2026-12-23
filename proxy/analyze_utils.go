@@ -80,14 +80,12 @@ func AnalyzeResponse(service services.ServiceInterface, llm *models.LLM, app *mo
 func AnalyzeStreamingResponse(service services.ServiceInterface, llm *models.LLM, app *models.App, statusCode int, responses []byte, reqBody []byte, r *http.Request, chunks [][]byte, timestamp time.Time, contentEncoding string) {
 	decompressedResponses, err := decompressResponseBody(responses, contentEncoding)
 	if err != nil {
-		logger.Log.Error().Ctx(reqLogCtx(r)).Msgf("Failed to analyze streaming response: %v", err)
-		return
+		logger.Log.Error().Ctx(reqLogCtx(r)).Msgf("Failed to decompress streaming response: %v", err)
 	}
 
-	llm, app, response, err := switches.AnalyzeStreamingResponse(llm, app, statusCode, decompressedResponses, r, chunks)
+	response, err := readStreamUsage(llm, app, statusCode, decompressedResponses, r, chunks)
 	if err != nil {
-		logger.Log.Error().Ctx(reqLogCtx(r)).Msgf("Failed to analyze streaming response: %v", err)
-		return
+		logger.Log.Error().Ctx(reqLogCtx(r)).Msgf("Failed to analyze streaming response, it is recorded without the vendor's usage: %v", err)
 	}
 	recordStreamExchange(service, llm, app, response, statusCode, decompressedResponses, reqBody, r, timestamp)
 }

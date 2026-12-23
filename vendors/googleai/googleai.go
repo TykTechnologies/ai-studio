@@ -134,13 +134,12 @@ func (v *GoogleAI) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, st
 
 // isSSEFormat checks if the response data is in SSE (Server-Sent Events) format.
 func isSSEFormat(data []byte) bool {
-	// Check first non-empty line for "data:" prefix
-	for _, line := range strings.SplitN(string(data), "\n", 5) {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
+	// The first non-empty line is a field or a comment (a keep-alive).
+	line, _, _ := strings.Cut(strings.TrimSpace(string(data)), "\n")
+	for _, field := range []string{"data:", ":", "event:", "id:", "retry:"} {
+		if strings.HasPrefix(line, field) {
+			return true
 		}
-		return strings.HasPrefix(line, "data:")
 	}
 	return false
 }

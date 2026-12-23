@@ -102,13 +102,17 @@ func analyzeCutStream(service services.ServiceInterface, llm *models.LLM, app *m
 func analyzeEndedStream(service services.ServiceInterface, llm *models.LLM, app *models.App, cut cutStream, raw, reqBody []byte, r *http.Request, chunks [][]byte, timestamp time.Time) {
 	stream, err := decompressResponseBody(raw, cut.contentEncoding)
 	if err != nil {
-		logger.Log.Error().Ctx(reqLogCtx(r)).Msgf("Failed to analyze streaming response: %v", err)
-		return
+		logger.Log.Error().Ctx(reqLogCtx(r)).Msgf("streaming response not decompressed, its usage is estimated: %v", err)
+		stream = nil
 	}
-	llm, app, response, err := switches.AnalyzeStreamingResponse(llm, app, cut.upstreamStatus, stream, r, chunks)
+	response, err := readStreamUsage(llm, app, cut.upstreamStatus, stream, r, chunks)
 	if err != nil {
-		logger.Log.Error().Ctx(reqLogCtx(r)).Msgf("Failed to analyze streaming response: %v", err)
-		return
+		// What can be read of it is still charged.
+		whole, _ := wholeEvents(stream, cut.contentType, cut.dialect)
+		response, err = readStreamUsage(llm, app, cut.upstreamStatus, whole, r, chunks)
+	}
+	if err != nil {
+		logger.Log.Error().Ctx(reqLogCtx(r)).Msgf("Failed to analyze streaming response, it is recorded without the vendor's usage: %v", err)
 	}
 	if cut.upstreamStatus >= 200 && cut.upstreamStatus < 300 && !reportsUsage(response) && !backgroundResponses(cut.dialect, reqBody) {
 		_, text := wholeEvents(stream, cut.contentType, cut.dialect)
@@ -119,6 +123,17 @@ func analyzeEndedStream(service services.ServiceInterface, llm *models.LLM, app 
 		}
 	}
 	recordStreamExchange(service, llm, app, response, cut.upstreamStatus, stream, reqBody, r, timestamp)
+}
+
+// readStreamUsage is the usage the vendor's parser reads from a stream. The
+// exchange is recorded whatever the stream held, so a stream the parser
+// refuses yields an empty response with the error.
+func readStreamUsage(llm *models.LLM, app *models.App, statusCode int, stream []byte, r *http.Request, chunks [][]byte) (models.ITokenResponse, error) {
+	_, _, response, err := switches.AnalyzeStreamingResponse(llm, app, statusCode, stream, r, chunks)
+	if err != nil {
+		return &responses.GenericResponse{Choices: 1}, err
+	}
+	return response, nil
 }
 
 // reportsUsage reports a response that carries any token count.
@@ -180,8 +195,8 @@ func readStreamEnd(raw []byte, cut cutStream) (ended, closed bool) {
 
 // wholeEvents returns the whole events of a stream, as the vendor's parser
 // reads a complete stream, and the text they carry. A last event cut off
-// mid-way is left out: vendors' parsers reject it, and with it everything
-// before.
+// mid-way is left out, and so is an element of a JSON array that is not JSON:
+// with it the array could not be read at all.
 func wholeEvents(stream []byte, contentType string, dialect streamDialect) ([]byte, string) {
 	f := newEventFramer(contentType)
 	events := f.feed(stream)
@@ -190,8 +205,11 @@ func wholeEvents(stream []byte, contentType string, dialect streamDialect) ([]by
 	if f.wire == wireJSONArray {
 		// The array's elements, closed again.
 		whole.WriteByte('[')
-		for i, ev := range events {
-			if i > 0 {
+		for _, ev := range events {
+			if !json.Valid(ev.data) {
+				continue
+			}
+			if whole.Len() > 1 {
 				whole.WriteByte(',')
 			}
 			whole.Write(ev.data)
