@@ -197,4 +197,6 @@ The `https_spiffe` profile is not supported. Use one of the two sources above.
 
 A certificate or JWT-SVID that fails its check is answered with 401 `invalid_token`. The reason is in the Microgateway's log and on the request's span, not in the answer. A suspended Agent gets 403 `agent_suspended`.
 
+Behind nginx, an expired or not yet valid certificate is refused by nginx itself, with 400 `The SSL certificate error`, also with `ssl_verify_client optional_no_ca`. Such a request never reaches the Microgateway, so its log has no entry for it.
+
 The Microgateway does not start when `SPIFFE_X509_ENABLED` or `SPIFFE_X509_HEADER` is set in the Community Edition, or when a setting they need is missing. The error says which.
