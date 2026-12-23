@@ -7,6 +7,7 @@
 package identityaudit
 
 import (
+	"context"
 	"math"
 	"strconv"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"github.com/rs/zerolog/log"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 )
 
 // Interval is how often one agent's refusals with one code on one resource
@@ -68,9 +70,14 @@ func Audited(code string) bool {
 	return code == authidentity.ErrInsufficientIdentityAssurance || code == authidentity.ErrDelegationDepthExceeded
 }
 
-// New is the denial for refusal e.
-func New(e *authidentity.Error) Denial {
-	return Denial{Code: e.Code, Detail: e.Detail}
+// New is the denial for refusal e of the request of ctx, whose caller is c
+// (nil when it has none).
+func New(ctx context.Context, e *authidentity.Error, c *authidentity.IdentityContext) Denial {
+	d := Denial{Code: e.Code, Detail: e.Detail, RequestID: requestid.FromContext(ctx)}
+	if c != nil {
+		d.SetIdentity(c)
+	}
+	return d
 }
 
 // SetIdentity fills the caller from the request's identity.

@@ -80,8 +80,9 @@ func TestEdgeIdentityDenialReports(t *testing.T) {
 	report(identityaudit.Denial{Code: authidentity.ErrDelegationDepthExceeded, AppID: 8})
 	send("test.sentinel", []byte(`{}`))
 
-	require.Eventually(t, func() bool { _, ok := onBus.Load("test.sentinel"); return ok && len(rec.all()) == 2 }, 5*time.Second, 10*time.Millisecond)
-	time.Sleep(50 * time.Millisecond)
+	require.Eventually(t, func() bool { _, ok := onBus.Load("test.sentinel"); return ok }, 5*time.Second, 10*time.Millisecond)
+	stream.cancel()
+	waitReceivers(t, server) // and with them the reports being recorded
 	got := rec.all()
 	require.Len(t, got, 2, "one per App: the burst is one record")
 	for _, r := range got {

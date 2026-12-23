@@ -271,6 +271,7 @@ var denialResourceTables = map[string]string{
 	"tool":            "tools",
 	"model_router":    "model_routers",
 	"semantic_router": "semantic_routers",
+	"plugin":          "plugins",
 }
 
 // BoundEdgeDenial prepares an edge's report for the rate limit, which holds

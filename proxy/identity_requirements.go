@@ -5,7 +5,6 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
-	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 	"github.com/rs/zerolog/log"
 )
 
@@ -66,11 +65,11 @@ func (cv *CredentialValidator) reportIdentityDenial(r *http.Request, id *AuthIde
 	if cv.authHooks == nil || cv.authHooks.IdentityDenied == nil || !identityaudit.Audited(ie.Code) {
 		return
 	}
-	d := identityaudit.New(ie)
-	d.RequestID = requestid.FromContext(r.Context())
+	var c *authidentity.IdentityContext
 	if id != nil {
-		d.SetIdentity(&id.IdentityContext)
+		c = &id.IdentityContext
 	}
+	d := identityaudit.New(r.Context(), ie, c)
 	if t, ok := cv.authTarget(r); ok {
 		d.ResourceType, d.ResourceID = t.Kind, t.ID
 	}

@@ -289,6 +289,15 @@ func TestRecordIdentityDenial_EdgeReportsAreChecked(t *testing.T) {
 	}
 	require.NoError(t, svc.RecordIdentityDenial(context.Background(), ok, eu))
 	assert.Len(t, trail.take(), 1)
+
+	// A plugin's custom endpoint is a resource too.
+	plugin := &models.Plugin{Name: "things", Command: "file:///p", HookType: "post_auth", Namespace: "eu"}
+	require.NoError(t, svc.DB.Create(plugin).Error)
+	ok.ResourceType, ok.ResourceID = "plugin", plugin.ID
+	require.NoError(t, svc.RecordIdentityDenial(context.Background(), ok, eu))
+	recs := trail.take()
+	require.Len(t, recs, 1)
+	assert.Equal(t, []string{"plugin", "things"}, []string{recs[0].ResourceType, recs[0].ResourceName})
 }
 
 type failingAudit struct{ audit.Service }
