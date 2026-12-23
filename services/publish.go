@@ -7,6 +7,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // The Set*Active methods flip an object's live switch and nothing else. They
@@ -85,6 +86,9 @@ func (s *Service) SetDatasourceActive(id uint, active bool, userID uint) (*model
 }
 
 // SetAppActive sets the is_active flag of an app. Apps have no object hooks.
+// Activating one that awaits approval approves its identity;
+// ErrSPIFFEApprovalNeedsAdmin when that is a SPIFFE ID and userID (0 for a
+// plugin) is no administrator.
 func (s *Service) SetAppActive(id uint, active bool, userID uint) (*models.App, error) {
 	return s.SetAppActiveIn(context.Background(), id, active, userID)
 }
@@ -113,7 +117,18 @@ func (s *Service) setAppActive(ctx context.Context, id uint, active bool, userID
 		// the member instead.
 		return nil, projects.ErrManagedByProject.WithMessage("this App is managed by its project, so it is not switched on or off here: suspend, reactivate or remove the member instead")
 	}
-	if err := s.DB.Model(&models.App{}).Where("id = ?", id).Update("is_active", active).Error; err != nil {
+	// Activating an App awaiting approval for its identity approves it
+	// (TAS-51), in the same transaction: refused (a SPIFFE ID needs an
+	// administrator), the App stays inactive.
+	var approved []uint
+	if err := s.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&models.App{}).Where("id = ?", id).Update("is_active", active).Error; err != nil || !active {
+			return err
+		}
+		var err error
+		approved, err = approvePendingBindings(tx, app, userID)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	app.IsActive = active
@@ -131,9 +146,7 @@ func (s *Service) setAppActive(ctx context.Context, id uint, active bool, userID
 		}
 	}
 	if active {
-		// Activating an App awaiting approval for its identity approves it
-		// (TAS-51).
-		s.approveTokenBindingOnActivation(ctx, app, userID)
+		s.finishApprovalOnActivation(ctx, app, approved, userID)
 	}
 	return app, nil
 }

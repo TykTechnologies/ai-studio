@@ -11,6 +11,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -98,12 +99,22 @@ func (f *myAgentsFixture) failOn(t *testing.T, table string, err error) (restore
 	return func() { require.NoError(t, db.Callback().Update().Remove(name)) }
 }
 
+// administrator adds an administrator and returns its id.
+func (f *myAgentsFixture) administrator(t *testing.T) uint {
+	t.Helper()
+	u := models.NewUser()
+	u.Email, u.Name, u.Password, u.EmailVerified, u.IsAdmin = "admin@example.com", "Admin", "hash", true, true
+	require.NoError(t, u.Create(f.a.service.DB))
+	return u.ID
+}
+
 // A standalone agent with a SPIFFE ID is inactive and in the token
 // approvals until an approver accepts it, by approving or by activating it;
 // rejecting it deletes it and frees the SPIFFE ID.
 func TestRegisterMyAgent_SPIFFE(t *testing.T) {
 	enterpriseBindings(t)
 	f := newMyAgentsFixture(t)
+	admin := f.administrator(t)
 	const id = "spiffe://example.org/ns/a/sa/bot"
 
 	reg := func(name string) uint {
@@ -142,7 +153,7 @@ func TestRegisterMyAgent_SPIFFE(t *testing.T) {
 	second := reg("Second")
 	// A failed approval leaves it awaiting approval.
 	restore := f.failOn(t, "credentials", errors.New("refused"))
-	_, err = f.a.service.ApproveTokenBinding(second, 1)
+	_, err = f.a.service.ApproveTokenBinding(second, admin)
 	assert.ErrorContains(t, err, "refused")
 	restore()
 	f.assertFlagged(t, true, second)
@@ -151,10 +162,10 @@ func TestRegisterMyAgent_SPIFFE(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, app.IsActive)
 
-	_, err = f.a.service.ApproveTokenBinding(second, 1)
+	_, err = f.a.service.ApproveTokenBinding(second, admin)
 	require.NoError(t, err)
 	live(second)
-	_, err = f.a.service.ApproveTokenBinding(second, 1)
+	_, err = f.a.service.ApproveTokenBinding(second, admin)
 	assert.ErrorIs(t, err, services.ErrTokenBindingNotPending)
 	assert.ErrorIs(t, f.a.service.RejectTokenBinding(second, 1), services.ErrTokenBindingNotPending)
 
@@ -168,8 +179,37 @@ func TestRegisterMyAgent_SPIFFE(t *testing.T) {
 	assert.Equal(t, before, f.appCount(t), "no App is left behind")
 
 	require.NoError(t, f.a.service.DeleteApp(second))
+
+	// Activated after an administrator deleted its pending SPIFFE ID: it
+	// awaits nothing.
+	bare := reg("Bare")
+	require.NoError(t, models.DeleteAppBindings(f.a.service.DB, bare))
+	_, err = f.a.service.SetAppActive(bare, true, admin)
+	require.NoError(t, err)
+	f.assertFlagged(t, false, bare)
+
+	// Given a token client while its SPIFFE ID waits: approving decides
+	// about the SPIFFE ID too.
+	both := reg("Both")
+	require.NoError(t, models.CreateAppBinding(f.a.service.DB, &models.AppTokenBinding{AppID: both, Kind: models.AppBindingTokenClient,
+		IssuerID: 1, TenantID: "t", ClientID: "c", ApprovalStatus: models.TokenBindingApproved}))
+	_, err = f.a.service.ApproveTokenBinding(both, admin)
+	require.NoError(t, err)
+	live(both)
+	require.NoError(t, f.a.service.DeleteApp(both))
+
+	// Only an administrator approves a SPIFFE ID, whichever way.
 	third := reg("Third")
-	_, err = f.a.service.SetAppActive(third, true, 1)
+	_, err = f.a.service.ApproveTokenBinding(third, f.alice.ID)
+	assert.ErrorIs(t, err, services.ErrSPIFFEApprovalNeedsAdmin)
+	_, err = f.a.service.SetAppActive(third, true, f.alice.ID)
+	assert.ErrorIs(t, err, services.ErrSPIFFEApprovalNeedsAdmin)
+	f.assertFlagged(t, true, third)
+	assert.Equal(t, models.TokenBindingPending, f.bindingStatus(t, id))
+	app, err = f.a.service.GetAppByID(third)
+	require.NoError(t, err)
+	assert.False(t, app.IsActive)
+	_, err = f.a.service.SetAppActive(third, true, admin)
 	require.NoError(t, err)
 	live(third)
 }
@@ -232,7 +272,7 @@ func TestRegisterMyAgent_MemberWithoutTokenClient(t *testing.T) {
 
 		t.Run(name+": approve", func(t *testing.T) {
 			f, spy, appID := setup(t)
-			_, err := f.a.service.ApproveTokenBinding(appID, 1)
+			_, err := f.a.service.ApproveTokenBinding(appID, f.administrator(t))
 			require.NoError(t, err)
 			assert.Equal(t, []uint{appID}, spy.approved)
 			assert.Equal(t, tc.status[1], f.bindingStatus(t, id))
@@ -247,10 +287,11 @@ func TestRegisterMyAgent_MemberWithoutTokenClient(t *testing.T) {
 			settled(t, f, appID)
 		})
 		// A decision that stopped before its flag was cleared: the same
-		// decision finishes it, the other one is refused.
+		// decision finishes it, by anyone who may approve (the SPIFFE ID is
+		// approved already); the other one is refused.
 		t.Run(name+": approved, flag left", func(t *testing.T) {
 			f, spy, appID := setup(t)
-			require.NoError(t, spy.ApprovePendingAgentMember(t.Context(), appID))
+			require.NoError(t, spy.ApprovePendingAgentMember(projects.WithApprover(t.Context(), f.administrator(t)), appID))
 			assert.ErrorIs(t, f.a.service.RejectTokenBinding(appID, 1), services.ErrTokenBindingNotPending)
 			f.assertFlagged(t, true, appID)
 			_, err := f.a.service.ApproveTokenBinding(appID, 1)

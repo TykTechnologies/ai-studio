@@ -86,14 +86,25 @@ func (s *pendingAgentsSpy) PendingAgentApp(_ context.Context, appID uint) (bool,
 }
 
 // ApprovePendingAgentMember makes the member active and approves its
-// bindings, as the Enterprise service does.
-func (s *pendingAgentsSpy) ApprovePendingAgentMember(_ context.Context, appID uint) error {
-	s.approved = append(s.approved, appID)
+// bindings, as the Enterprise service does: a SPIFFE ID for an administrator
+// only.
+func (s *pendingAgentsSpy) ApprovePendingAgentMember(ctx context.Context, appID uint) error {
 	db := s.f.a.service.DB
 	var app models.App
 	if err := db.First(&app, appID).Error; err != nil {
 		return err
 	}
+	var spiffe []uint
+	if err := db.Model(&models.AppTokenBinding{}).Where("app_id = ? AND kind = ? AND approval_status = ?", appID,
+		models.AppBindingSPIFFE, models.TokenBindingPending).Pluck("id", &spiffe).Error; err != nil {
+		return err
+	}
+	if err := db.Transaction(func(tx *gorm.DB) error {
+		return services.ApproveSPIFFEBindings(tx, spiffe, projects.Approver(ctx))
+	}); err != nil {
+		return err
+	}
+	s.approved = append(s.approved, appID)
 	return errors.Join(
 		db.Model(&models.ProjectMember{}).Where("app_id = ?", appID).Update("status", models.ProjectMemberActive).Error,
 		db.Model(&models.AppTokenBinding{}).Where("app_id = ?", appID).Update("approval_status", models.TokenBindingApproved).Error,

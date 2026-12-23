@@ -360,7 +360,7 @@ func (a *API) addProjectAgentMember(c *gin.Context) {
 }
 
 // @Summary Change a project's agent member
-// @Description status suspends (the agent's status becomes suspended and its key stops working) or reactivates an agent member; allocation sets its own allocation and use_default drops it. A member's allocation needs a Project Lead or projects write. Enterprise.
+// @Description status suspends (the agent's status becomes suspended and its key stops working) or reactivates an agent member; allocation sets its own allocation and use_default drops it. A member's allocation needs a Project Lead or projects write. Setting an agent that awaits approval active approves it: this needs the publish permission on apps, and an administrator to approve a SPIFFE ID (403 otherwise). Enterprise.
 // @Tags projects
 // @Accept json
 // @Produce json

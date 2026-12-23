@@ -331,7 +331,7 @@ func (a *API) getApp(c *gin.Context) {
 }
 
 // @Summary Update an app
-// @Description Update an existing app's information
+// @Description Update an existing app's information. Setting is_active true on an app that awaits approval approves it; if that approves a SPIFFE ID, an administrator must do it (403 otherwise, and nothing is saved).
 // @Tags apps
 // @Accept json
 // @Produce json
@@ -460,6 +460,16 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 	if input.Data.Attributes.IsActive != nil {
 		if !a.requirePublishIfChangedIn(c, "apps", stored.WorkspaceID, stored.IsActive, *input.Data.Attributes.IsActive) {
 			return nil, false
+		}
+		// Activating it may approve its SPIFFE ID, which needs an
+		// administrator: refused before anything is saved.
+		if *input.Data.Attributes.IsActive {
+			if err := a.service.CheckAppActivation(stored, currentUserID(c)); err != nil {
+				if !writeSPIFFEApprovalRefusal(c, err) {
+					jsonError(c, http.StatusInternalServerError, "Internal Server Error", err.Error())
+				}
+				return nil, false
+			}
 		}
 	}
 
@@ -652,7 +662,7 @@ func (a *API) applyAppSwitchAndServers(ctx context.Context, c *gin.Context, app 
 	if input.Data.Attributes.IsActive != nil && app.IsActive != *input.Data.Attributes.IsActive {
 		reset := app.GuardrailCapabilityReset
 		if app, err = a.service.SetAppActiveIn(ctx, app.ID, *input.Data.Attributes.IsActive, currentUserID(c)); err != nil {
-			if writeProjectRefusal(c, err) {
+			if writeProjectRefusal(c, err) || writeSPIFFEApprovalRefusal(c, err) {
 				return nil, false
 			}
 			c.JSON(http.StatusInternalServerError, ErrorResponse{

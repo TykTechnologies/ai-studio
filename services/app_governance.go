@@ -131,7 +131,9 @@ func (s *Service) updateAppKeepingFlags(app *models.App) error {
 // empty value is cleared. It returns the App and what changed (for the audit
 // trail): {"is_active": {old, new}, "flag:<name>": {old, new}}. A flag
 // only Studio writes (AgentAdminHoldFlag, PortalAgentRegisteredFlag) is
-// refused (ErrReservedGovernanceFlag), and nothing is written.
+// refused (ErrReservedGovernanceFlag), and nothing is written; so is
+// activating an App whose SPIFFE ID awaits approval
+// (ErrSPIFFEApprovalNeedsAdmin).
 func (s *Service) SetAppGovernanceState(appID uint, active *bool, flags map[string]string, reason, setBy string) (*models.App, map[string]interface{}, error) {
 	for _, reserved := range []string{AgentAdminHoldFlag, PortalAgentRegisteredFlag} {
 		if _, ok := flags[reserved]; ok {
@@ -145,6 +147,17 @@ func (s *Service) SetAppGovernanceState(appID uint, active *bool, flags map[stri
 func (s *Service) setAppGovernanceState(appID uint, active *bool, flags map[string]string, reason, setBy string) (*models.App, map[string]interface{}, error) {
 	flags = clearPortalAgentRegistered(flags)
 	diff := map[string]interface{}{}
+	if active != nil && *active {
+		// Before the flags are written: a refused activation changes
+		// nothing.
+		app, err := s.GetAppByID(appID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := s.CheckAppActivation(app, 0); err != nil {
+			return nil, nil, err
+		}
+	}
 	if len(flags) > 0 {
 		err := s.DB.Transaction(func(tx *gorm.DB) error {
 			app, err := lockApp(tx, appID)

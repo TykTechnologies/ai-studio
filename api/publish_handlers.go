@@ -32,7 +32,7 @@ func publishTargetID(c *gin.Context, what string) (uint, bool) {
 }
 
 func writePublishError(c *gin.Context, err error, what string) {
-	if writeProjectRefusal(c, err) {
+	if writeProjectRefusal(c, err) || writeSPIFFEApprovalRefusal(c, err) {
 		return
 	}
 	if err == gorm.ErrRecordNotFound {
@@ -181,7 +181,7 @@ func (a *API) setDatasourceActive(c *gin.Context, active bool) {
 // --- Apps ---
 
 // @Summary Activate an app
-// @Description Sets the app active so its credential is accepted by the gateway. Requires apps:publish.
+// @Description Sets the app active so its credential is accepted by the gateway. An app that awaits approval is approved by it; if that approves a SPIFFE ID, an administrator must do it (403 otherwise, and nothing changes). Requires apps:publish.
 // @Tags apps
 // @Param id path int true "App ID"
 // @Success 200 {object} AppResponse

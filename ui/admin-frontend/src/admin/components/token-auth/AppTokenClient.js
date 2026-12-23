@@ -6,6 +6,8 @@ import Section from "../common/Section";
 import ConfirmationDialog from "../common/ConfirmationDialog";
 import { useIssuerOptions } from "./EndpointTokenAuthSection";
 import { apiErrorText } from "./tokenAuthApi";
+import { usePermissions } from "../../context/PermissionsContext";
+import { listBindings } from "../../services/agentIdentityService";
 
 // An App's OAuth client (TAS-51): the issuer client it is bound to, so the
 // client's access tokens authenticate as the App on Microgateways, and the
@@ -222,12 +224,36 @@ export const AppTokenClientSection = ({ client, appId }) => {
 };
 
 /** Why the App awaits approval. */
-const pendingText = (binding) => {
-  if (!binding)
-    return "This agent was registered in the portal with a SPIFFE ID or a generated key and awaits approval: its calls are refused until it is approved. Review its identity and what it was granted before approving.";
+const pendingText = (binding, spiffeIds) => {
+  if (!binding) {
+    const identity = spiffeIds?.length ? `SPIFFE ID ${spiffeIds.join(", ")}` : "a SPIFFE ID or a generated key";
+    return `This agent was registered in the portal with ${identity} and awaits approval: its calls are refused until it is approved. Review its identity and what it was granted before approving.`;
+  }
   if (!binding.auto_provisioned)
     return `This agent was registered in the portal for client ${binding.client_id} and awaits approval: the client authenticates nothing until it is approved. Review what it was granted before approving.`;
   return `This App was created for client ${binding.client_id} from template mappings and awaits approval: the client authenticates nothing until it is approved. Review what it was granted before approving.`;
+};
+
+/**
+ * The SPIFFE IDs an App awaits approval for: null while they load, [] when
+ * there are none or they cannot be read (the API decides anyway).
+ */
+const usePendingSpiffeIds = (appId, active) => {
+  const [ids, setIds] = useState(null);
+  useEffect(() => {
+    if (!active) {
+      setIds([]);
+      return undefined;
+    }
+    let live = true;
+    listBindings(appId)
+      .then((list) => live && setIds(list.filter((b) => b.kind === "spiffe" && b.approval_status === PENDING).map((b) => b.value)))
+      .catch(() => live && setIds([]));
+    return () => {
+      live = false;
+    };
+  }, [appId, active]);
+  return ids;
 };
 
 /** The template Apps' names, each linked; "App N" when it cannot be read. */
@@ -261,6 +287,10 @@ const useAppNames = (ids) => {
 const PendingBanner = ({ appId, binding, projectAgent, canApprove, canReject, onApproved, onRejected }) => {
   const templates = binding?.provisioned_template_ids || [];
   const names = useAppNames(templates);
+  const { isAdmin } = usePermissions();
+  const spiffeIds = usePendingSpiffeIds(appId, !binding?.auto_provisioned);
+  // Approving a SPIFFE ID takes an administrator, as adding one does.
+  const needsAdmin = !isAdmin && spiffeIds?.length > 0;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState(false);
@@ -282,7 +312,7 @@ const PendingBanner = ({ appId, binding, projectAgent, canApprove, canReject, on
   return (
     <Alert severity="warning" data-testid="token-client-pending" sx={{ mb: 2 }}>
       <Typography variant="body2" sx={{ mb: 1 }}>
-        {pendingText(binding)}
+        {pendingText(binding, spiffeIds)}
       </Typography>
       {binding?.auto_provisioned ? (
         <>
@@ -309,10 +339,15 @@ const PendingBanner = ({ appId, binding, projectAgent, canApprove, canReject, on
         </Typography>
       )}
       {error && <Typography color="error" variant="body2">{error}</Typography>}
+      {canApprove && needsAdmin && (
+        <Typography variant="body2" sx={{ mb: 1 }}>
+          An administrator must approve a SPIFFE ID.
+        </Typography>
+      )}
       {(canApprove || canReject) && (
         <Box sx={{ display: "flex", gap: 1 }}>
           {canApprove && (
-            <Button variant="contained" size="small" disabled={busy} onClick={() => act("approve")}>
+            <Button variant="contained" size="small" disabled={busy || spiffeIds === null || needsAdmin} onClick={() => act("approve")}>
               Approve
             </Button>
           )}
@@ -352,7 +387,7 @@ const PendingBanner = ({ appId, binding, projectAgent, canApprove, canReject, on
  * now active); `onRejected` leaves the page (the App is gone), or reloads a
  * project's agent (`projectAgent`: revoked, not deleted).
  * `awaitingPortalApproval` shows the banner for an agent registered in the
- * portal without a client.
+ * portal whose SPIFFE ID or generated key awaits approval.
  */
 export const AppTokenClientPanel = ({
   appId,
@@ -383,7 +418,7 @@ export const AppTokenClientPanel = ({
   return (
     <Section title="OAuth client" description={DESCRIPTION} data-testid="token-client-panel">
       {client.loadError && <Alert severity="error">{client.loadError}</Alert>}
-      {(pendingClient || (awaitingPortalApproval && client.ready && !binding)) && (
+      {(pendingClient || (awaitingPortalApproval && client.ready)) && (
         <PendingBanner
           appId={appId}
           binding={pendingClient ? binding : null}

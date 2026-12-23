@@ -6,12 +6,16 @@ import { MemoryRouter } from "react-router-dom";
 import testTheme from "../../utils/testTheme";
 import apiClient from "../../utils/apiClient";
 import { AppTokenClientPanel } from "./AppTokenClient";
+import { usePermissions } from "../../context/PermissionsContext";
 import { TOKEN_ISSUERS } from "../../../test-utils/tokenAuth";
 
 // The OAuth client panel of the App detail page (TAS-51): bind, change and
 // remove the client in place, the conflict with a link to the App holding
 // the client, and the approval banner of an auto-provisioned App.
 
+jest.mock("../../context/PermissionsContext", () => ({
+  usePermissions: jest.fn(),
+}));
 jest.mock("../../utils/apiClient", () => ({
   __esModule: true,
   default: { get: jest.fn(), post: jest.fn(), put: jest.fn(), delete: jest.fn() },
@@ -36,12 +40,16 @@ const pending = {
 };
 
 let binding;
+let identities; // the App's bindings of every kind
 const notFound = () => Promise.reject({ response: { status: 404, data: { errors: [{ detail: "Not found" }] } } });
 
 beforeEach(() => {
   jest.clearAllMocks();
   binding = stored;
+  identities = [];
+  usePermissions.mockReturnValue({ isAdmin: false, can: () => true, canIn: () => true, canAnywhere: () => true });
   apiClient.get.mockImplementation((url) => {
+    if (url === "/apps/7/bindings") return Promise.resolve({ data: { data: identities } });
     if (url === "/apps/7/token-binding") return binding ? Promise.resolve({ data: { data: binding } }) : notFound();
     if (url === "/token-auth/issuer-options") return Promise.resolve({ data: { data: TOKEN_ISSUERS } });
     if (url === "/apps/2") return Promise.resolve({ data: { data: { id: "2", attributes: { name: "Billing template" } } } });
@@ -187,9 +195,37 @@ it("approves an agent registered in the portal without a client", async () => {
   expect(banner).toHaveTextContent(/registered in the portal with a SPIFFE ID or a generated key/);
   expect(within(banner).queryByText("Templates:")).not.toBeInTheDocument();
   expect(within(banner).getByRole("link", { name: "See the agent's identity" })).toHaveAttribute("href", "/admin/agent-identities/7");
+  await waitFor(() => expect(within(banner).getByRole("button", { name: "Approve" })).toBeEnabled());
   fireEvent.click(within(banner).getByRole("button", { name: "Approve" }));
   await waitFor(() => expect(apiClient.post).toHaveBeenCalledWith("/apps/7/token-binding/approve"));
   await waitFor(() => expect(onApproved).toHaveBeenCalled());
+});
+
+it("lets only an administrator approve a SPIFFE ID, and anyone who may reject it do so", async () => {
+  binding = null;
+  identities = [{ id: 1, kind: "spiffe", value: "spiffe://example.org/w", approval_status: "pending" }];
+  renderPanel({ awaitingPortalApproval: true });
+  let banner = await screen.findByTestId("token-client-pending");
+  expect(await within(banner).findByText("An administrator must approve a SPIFFE ID.")).toBeInTheDocument();
+  expect(banner).toHaveTextContent("spiffe://example.org/w");
+  expect(within(banner).getByRole("button", { name: "Approve" })).toBeDisabled();
+  expect(within(banner).getByRole("button", { name: "Reject" })).toBeEnabled();
+  cleanup();
+
+  usePermissions.mockReturnValue({ isAdmin: true, can: () => true, canIn: () => true, canAnywhere: () => true });
+  renderPanel({ awaitingPortalApproval: true });
+  banner = await screen.findByTestId("token-client-pending");
+  await waitFor(() => expect(within(banner).getByRole("button", { name: "Approve" })).toBeEnabled());
+  expect(within(banner).queryByText("An administrator must approve a SPIFFE ID.")).not.toBeInTheDocument();
+});
+
+it("still asks for the SPIFFE ID's approval when the agent has a client already", async () => {
+  binding = stored;
+  identities = [{ id: 1, kind: "spiffe", value: "spiffe://example.org/w", approval_status: "pending" }];
+  renderPanel({ awaitingPortalApproval: true });
+  const banner = await screen.findByTestId("token-client-pending");
+  await waitFor(() => expect(banner).toHaveTextContent("spiffe://example.org/w"));
+  expect(within(banner).getByRole("button", { name: "Approve" })).toBeDisabled();
 });
 
 it("says a project's agent is revoked, not deleted, when it is rejected", async () => {

@@ -46,41 +46,66 @@ const tokenClientFlagSetter = "token-auth"
 var ErrTokenBindingNotPending = errors.New("the App is not awaiting approval")
 
 // approvalBindings are the App's bindings its approval decides about: its
-// token client or, for an agent registered in the portal without one, its
-// SPIFFE IDs. Its other bindings are left alone.
-func (s *Service) approvalBindings(app *models.App) (*gorm.DB, error) {
-	kind := models.AppBindingTokenClient
+// token client and, for an agent registered in the portal without one, its
+// SPIFFE IDs (with a token client an administrator gave it meanwhile, both).
+// Its other bindings are left alone.
+func approvalBindings(db *gorm.DB, app *models.App) *gorm.DB {
+	kinds := []string{models.AppBindingTokenClient}
 	if IsPortalAgentRegistered(app) {
-		var n int64
-		if err := s.DB.Model(&models.AppTokenBinding{}).Where("app_id = ? AND kind = ?", app.ID, models.AppBindingTokenClient).
-			Count(&n).Error; err != nil {
-			return nil, err
-		}
-		if n == 0 {
-			kind = models.AppBindingSPIFFE
-		}
+		kinds = append(kinds, models.AppBindingSPIFFE)
 	}
-	return s.DB.Model(&models.AppTokenBinding{}).Where("app_id = ? AND kind = ?", app.ID, kind), nil
+	return db.Model(&models.AppTokenBinding{}).Where("app_id = ? AND kind IN ?", app.ID, kinds)
 }
 
 // approvePendingBindings approves the App's pending bindings
-// (approvalBindings) and returns their ids, for a failed approval to put
-// back; none when nothing was pending, or another approval took them.
-func (s *Service) approvePendingBindings(app *models.App) ([]uint, error) {
-	q, err := s.approvalBindings(app)
-	if err != nil {
+// (approvalBindings) for userID and returns their ids, for a failed approval
+// to put back; none when nothing was pending, or another approval took them.
+// A SPIFFE ID needs an administrator (ApproveSPIFFEBindings). tx is a
+// transaction that holds the App's row; the caller rolls it back on an error,
+// so either all are approved or none.
+func approvePendingBindings(tx *gorm.DB, app *models.App, userID uint) ([]uint, error) {
+	var pending []models.AppTokenBinding
+	if err := approvalBindings(tx, app).Where("approval_status = ?", models.TokenBindingPending).Select("id", "kind").Find(&pending).Error; err != nil {
 		return nil, err
 	}
-	var ids []uint
-	if err := q.Where("approval_status = ?", models.TokenBindingPending).Pluck("id", &ids).Error; err != nil || len(ids) == 0 {
+	var clients, spiffe []uint
+	for _, b := range pending {
+		if b.Kind == models.AppBindingSPIFFE {
+			spiffe = append(spiffe, b.ID)
+		} else {
+			clients = append(clients, b.ID)
+		}
+	}
+	if len(clients) > 0 {
+		res := tx.Model(&models.AppTokenBinding{}).Where("id IN ? AND approval_status = ?", clients, models.TokenBindingPending).
+			Update("approval_status", models.TokenBindingApproved)
+		if res.Error != nil {
+			return nil, res.Error
+		}
+		if res.RowsAffected == 0 {
+			clients = nil
+		}
+	}
+	if err := ApproveSPIFFEBindings(tx, spiffe, userID); err != nil {
 		return nil, err
 	}
-	res := s.DB.Model(&models.AppTokenBinding{}).Where("id IN ? AND approval_status = ?", ids, models.TokenBindingPending).
-		Update("approval_status", models.TokenBindingApproved)
-	if res.Error != nil || res.RowsAffected == 0 {
-		return nil, res.Error
+	return append(clients, spiffe...), nil
+}
+
+// CheckAppActivation answers ErrSPIFFEApprovalNeedsAdmin when activating the
+// App would approve a pending SPIFFE ID and userID is no administrator, for a
+// caller that writes something else before SetAppActive, which refuses it
+// too.
+func (s *Service) CheckAppActivation(app *models.App, userID uint) error {
+	if app.IsActive || !IsPortalAgentRegistered(app) {
+		return nil
 	}
-	return ids, nil
+	var n int64
+	if err := approvalBindings(s.DB, app).Where("kind = ? AND approval_status = ?", models.AppBindingSPIFFE, models.TokenBindingPending).
+		Count(&n).Error; err != nil || n == 0 {
+		return err
+	}
+	return requireSPIFFEApprover(s.DB, userID)
 }
 
 // ApproveTokenBinding accepts an App awaiting approval: its binding is
@@ -89,6 +114,8 @@ func (s *Service) approvePendingBindings(app *models.App) ([]uint, error) {
 // first and the App activated after, so the App is never live while
 // pending. It is all or nothing: if any step fails, the binding is pending
 // again and the App inactive and flagged, so it stays in the approvals list.
+// A SPIFFE ID needs userID to be an administrator
+// (ErrSPIFFEApprovalNeedsAdmin); without one nothing changes.
 func (s *Service) ApproveTokenBinding(appID, userID uint) (*models.App, error) {
 	app, err := s.GetAppByID(appID)
 	if err != nil {
@@ -105,8 +132,15 @@ func (s *Service) ApproveTokenBinding(appID, userID uint) (*models.App, error) {
 		}
 		return s.GetAppByID(appID)
 	}
-	approved, err := s.approvePendingBindings(app)
-	if err != nil {
+	var approved []uint
+	if err := s.DB.Transaction(func(tx *gorm.DB) error {
+		if _, err := lockApp(tx, appID); err != nil {
+			return err
+		}
+		var err error
+		approved, err = approvePendingBindings(tx, app, userID)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	if len(approved) == 0 {
@@ -159,16 +193,18 @@ func (s *Service) activateApprovedTokenClient(ctx context.Context, appID uint, a
 	return app, nil
 }
 
-// approveTokenBindingOnActivation is SetAppActive's: an approver may accept
-// an App awaiting approval by activating it in the Apps UI.
-func (s *Service) approveTokenBindingOnActivation(ctx context.Context, app *models.App, userID uint) {
+// finishApprovalOnActivation is SetAppActive's: an approver may accept an
+// App awaiting approval by activating it in the Apps UI. approved are the
+// bindings that approved, with the activation.
+func (s *Service) finishApprovalOnActivation(ctx context.Context, app *models.App, approved []uint, userID uint) {
 	appID := app.ID
-	approved, err := s.approvePendingBindings(app)
-	if err != nil {
-		logger.Error(fmt.Sprintf("App %d was activated, but its token binding could not be approved: %v", appID, err))
-		return
-	}
 	if len(approved) == 0 {
+		// Its pending SPIFFE ID was deleted: live now, it awaits nothing.
+		if IsPortalAgentRegistered(app) {
+			if _, _, err := s.SetAppGovernanceState(appID, nil, map[string]string{TokenClientPendingApprovalFlag: ""}, "Activated", tokenClientFlagSetter); err != nil {
+				logger.Error(fmt.Sprintf("App %d was activated, but its awaiting-approval flag could not be cleared: %v", appID, err))
+			}
+		}
 		return
 	}
 	logger.Info(fmt.Sprintf("App %d was activated while awaiting approval; its token binding is approved", appID))
@@ -193,12 +229,8 @@ func (s *Service) RejectTokenBinding(appID, userID uint) error {
 	if done, err := s.finishProjectAgentRejection(app, userID); err != nil || done {
 		return err
 	}
-	q, err := s.approvalBindings(app)
-	if err != nil {
-		return err
-	}
 	var pending int64
-	if err := q.Where("approval_status = ?", models.TokenBindingPending).Count(&pending).Error; err != nil {
+	if err := approvalBindings(s.DB, app).Where("approval_status = ?", models.TokenBindingPending).Count(&pending).Error; err != nil {
 		return err
 	}
 	if pending == 0 {
@@ -256,12 +288,8 @@ func (s *Service) approvePendingAgentMember(pm projects.PendingAgentMembers, app
 // themselves, which the callers check, say what was decided. An approval
 // needs the registration to be complete; a rejection does not.
 func (s *Service) identityDecided(app *models.App, status string) (bool, error) {
-	q, err := s.approvalBindings(app)
-	if err != nil {
-		return false, err
-	}
 	var statuses []string
-	if err := q.Pluck("approval_status", &statuses).Error; err != nil {
+	if err := approvalBindings(s.DB, app).Pluck("approval_status", &statuses).Error; err != nil {
 		return false, err
 	}
 	if len(statuses) == 0 {
