@@ -31,13 +31,7 @@ type exceptionFixture struct {
 
 func newExceptionFixture(t *testing.T, capability string) *exceptionFixture {
 	t.Helper()
-	db := studiodb.OpenEmpty(t)
-	// One connection: each new connection to :memory: is a new, empty
-	// database, and hits are written from other goroutines.
-	sqlDB, err := db.DB()
-	require.NoError(t, err)
-	sqlDB.SetMaxOpenConns(1)
-	require.NoError(t, studiodb.Migrate(db))
+	db := studiodb.Open(t)
 	require.NoError(t, db.AutoMigrate(&models.ComplianceEvent{}))
 	svc := NewService(db)
 	svc.NotificationService = NewTestNotificationService(db)

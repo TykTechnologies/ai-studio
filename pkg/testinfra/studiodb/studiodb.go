@@ -15,6 +15,7 @@ package studiodb
 import (
 	"testing"
 
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/sqlitetemplate"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
@@ -46,13 +47,21 @@ func Open(t testing.TB) *gorm.DB {
 }
 
 // OpenEmpty returns a new in-memory database without tables. It is closed when
-// the test ends.
+// the test ends. It has one connection, as each connection to ":memory:" is a
+// database of its own: a query made while the same goroutine holds rows or a
+// transaction open waits forever.
 func OpenEmpty(t testing.TB) *gorm.DB {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	db, err := gorm.Open(sqlite.Open(":memory:"), logger.GetGormConfig())
 	if err != nil {
 		t.Fatalf("open the test database: %v", err)
 	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatalf("test database handle: %v", err)
+	}
+	sqlDB.SetMaxOpenConns(1)
+	sqlDB.SetMaxIdleConns(1)
 	CloseAfter(t, db)
 	return db
 }

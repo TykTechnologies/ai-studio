@@ -404,7 +404,10 @@ func TestSecurity_UserDeletion_UGCCleanupIsTransactional(t *testing.T) {
 	assert.True(t, ds.Active)
 	assert.True(t, ds.CommunitySubmitted)
 
-	// Delete the user
+	// Delete the user. Without the notification to the administrators: it is
+	// sent on a connection of its own while the deletion's transaction is open,
+	// and this database has only one.
+	svc.NotificationService = nil
 	err := svc.DeleteUser(user)
 	require.NoError(t, err)
 
