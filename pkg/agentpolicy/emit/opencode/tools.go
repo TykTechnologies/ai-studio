@@ -94,16 +94,20 @@ func describe(m agentpolicy.MCPMatch) string {
 // locked question takes away every way to skip it, the user's saved
 // approvals included. The others are ordinary rules, which an agent's own
 // rules can change.
-func (c *compiler) permissions() {
+func (c *compiler) permissions() error {
 	const denyField = "permissions.deny"
 	p := c.policy.Permissions
 	if p == nil {
-		return
+		return nil
 	}
 	locked := p.Enforcement == agentpolicy.Lock
 	if locked && p.Allow == nil && p.Ask == nil && p.Deny == nil {
 		c.NothingSet("permissions")
-		return
+		return nil
+	}
+	named, open, err := c.servers()
+	if err != nil {
+		return err
 	}
 	var rules []settings
 	// In OpenCode the last rule that matches wins.
@@ -122,9 +126,18 @@ func (c *compiler) permissions() {
 		for _, raw := range l.rules {
 			r, err := permission.Parse(raw)
 			if err != nil {
-				continue // a parsed policy has none
+				return err
 			}
 			t, problem := translate(r, asPolicy)
+			if r.Kind == permission.MCP && r.Server != "*" {
+				others := named
+				if l.effect == "allow" {
+					others = slices.DeleteFunc(slices.Clone(named), func(n string) bool { return slices.Contains(open, n) })
+				}
+				if other := collision(t.action, r.Server, others); other != "" {
+					t.wider = strings.TrimSpace(t.wider + " It also matches tools of the server " + other + ".")
+				}
+			}
 			if problem == "" && slices.ContainsFunc(t.resources, variable) {
 				problem = "OpenCode would replace a part of it with another value."
 			}
@@ -175,6 +188,46 @@ func (c *compiler) permissions() {
 	if len(rules) > 0 {
 		c.main["permissions"] = rules
 	}
+	return nil
+}
+
+// servers are the names of the MCP servers in the policy, but for denied
+// ones. open are those with every tool allowed: an allow rule that matches
+// too much grants nothing more there.
+func (c *compiler) servers() (names, open []string, err error) {
+	if m := c.policy.MCP; m != nil {
+		for _, a := range m.Allow {
+			names = append(names, a.Name)
+		}
+		for _, s := range m.Required {
+			names = append(names, s.Name)
+		}
+	}
+	p := c.policy.Permissions
+	for _, raw := range slices.Concat(p.Allow, p.Ask, p.Deny) {
+		r, err := permission.Parse(raw)
+		if err != nil {
+			return nil, nil, err
+		}
+		names = append(names, r.Server)
+		if r.Tool == "*" && slices.Contains(p.Allow, raw) {
+			open = append(open, r.Server)
+		}
+	}
+	return slices.DeleteFunc(names, func(n string) bool { return n == "" || n == "*" }), open, nil
+}
+
+// collision returns one of the named servers, other than server, with a tool
+// that action could match, or "". OpenCode only sees the joined name.
+func collision(action, server string, named []string) string {
+	head, _, open := strings.Cut(action, "*")
+	for _, n := range named {
+		start := mcpSeparator.ReplaceAllString(n+"_", "_")
+		if n != server && (strings.HasPrefix(head, start) && (open || len(head) > len(start)) || open && strings.HasPrefix(start, head)) {
+			return n
+		}
+	}
+	return ""
 }
 
 // translation is a rule in OpenCode's terms: an action, and patterns for
@@ -207,19 +260,24 @@ func translate(r permission.Rule, asPolicy bool) (translation, string) {
 		return t, ""
 	case permission.MCP:
 		action := mcpSeparator.ReplaceAllString(r.Server+"_"+r.Tool, "_")
-		own := slices.IndexFunc(builtin, func(name string) bool {
-			match, _ := path.Match(action, name) // neither has a character that is special there, but for *
-			return match
-		})
-		if own >= 0 && r.Server == "*" {
+		var own []string
+		for _, name := range builtin {
+			if match, _ := path.Match(action, name); match { // neither has a character that is special there, but for *
+				own = append(own, name)
+			}
+		}
+		if own != nil && r.Server == "*" {
 			return translation{}, "OpenCode cannot tell the tools of all servers from its own by this pattern. To block every server, set an empty list of allowed servers."
 		}
 		t := translation{action: action, resources: []string{"*"}}
 		if strings.Contains(r.Server+r.Tool, ".") {
 			t.wider = "OpenCode reads the dot as _, so the names with a _ there match too."
 		}
-		if own >= 0 {
-			t.wider = strings.TrimSpace(t.wider + " It also matches OpenCode's own " + builtin[own] + ".")
+		if r.Server == "*" && (!strings.HasPrefix(r.Tool, "*") || strings.Contains(action[2:], "_")) {
+			t.wider = strings.TrimSpace(t.wider + " OpenCode joins the names of a server and its tool with a _, so a rule for the tool foo also matches x_foo.")
+		}
+		if own != nil {
+			t.wider = strings.TrimSpace(t.wider + " It also matches OpenCode's own " + strings.Join(own, " and ") + ".")
 		}
 		return t, ""
 	}
@@ -292,7 +350,13 @@ func paths(starts []string, path string) (patterns []string, wider, ok bool) {
 		}
 		patterns = next
 	}
-	return patterns, wider, true
+	var unique []string
+	for _, p := range patterns {
+		if !slices.Contains(unique, p) {
+			unique = append(unique, p)
+		}
+	}
+	return unique, wider, true
 }
 
 // collapse removes a ** that follows another one.

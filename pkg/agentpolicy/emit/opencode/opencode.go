@@ -60,6 +60,11 @@ type provider struct {
 	// path is what the client leaves out of the base URL, compared with the
 	// vendor's own client.
 	path string
+	// transport is how the client connects, if not its own choice: a
+	// WebSocket for Responses, which the gateway refuses.
+	transport string
+	// claude: the format is for models whose name starts with claude.
+	claude bool
 }
 
 func (p provider) field() emit.Field { return emit.Field("gateway.base_urls." + p.format) }
@@ -67,9 +72,10 @@ func (p provider) field() emit.Field { return emit.Field("gateway.base_urls." + 
 // providers are in the order of preference for a model that could be used
 // with more than one.
 var providers = []provider{
-	{id: "tyk", format: "openai_responses", pkg: "@opencode/ai/providers/openai-compatible/responses", name: providerName, label: "the OpenAI Responses format"},
+	{id: "tyk", format: "openai_responses", pkg: "@opencode/ai/providers/openai-compatible/responses", name: providerName, label: "the OpenAI Responses format",
+		transport: "http"},
 	{id: "tyk-chat", format: "openai", pkg: "@opencode/ai/providers/openai-compatible", name: providerName + " (Chat Completions)", label: "the Chat Completions format"},
-	{id: "tyk-anthropic", format: "anthropic", pkg: "@opencode/ai/providers/anthropic-compatible", name: providerName + " (Anthropic)", label: "the Anthropic format", path: "/v1"},
+	{id: "tyk-anthropic", format: "anthropic", pkg: "@opencode/ai/providers/anthropic-compatible", name: providerName + " (Anthropic)", label: "the Anthropic format", path: "/v1", claude: true},
 }
 
 // Emitter covers OpenCode 2 from 2.6.0, the first version with identities.
@@ -153,7 +159,9 @@ func (e Emitter) Emit(in emit.Input, out *emit.Output) error {
 		return err
 	}
 	c.mcp()
-	c.permissions()
+	if err := c.permissions(); err != nil {
+		return err
+	}
 	c.plugins()
 
 	if in.Delivery == emit.Served {
@@ -173,8 +181,15 @@ func (c *compiler) plugins() {
 		c.out.Warn(emit.WarnRequires, "", "Locked MCP servers or permissions block every OpenCode plugin, also those the user installed.")
 	case c.listed:
 		c.out.Warn(emit.WarnRequires, "", "The user cannot change the MCP list, but OpenCode plugins stay allowed, and a plugin can add tools that are not in the list. To block plugins, lock the MCP section.")
-	case len(c.policy.Locked()) > 0:
-		c.out.Warn(emit.WarnRequires, "", "These settings do not block OpenCode plugins. Only locked MCP servers or permissions in the machine file do.")
+	case slices.ContainsFunc(c.policy.Locked(), func(section string) bool { return section == "mcp" || section == "permissions" }):
+		msg := "These settings do not block OpenCode plugins, and a plugin can add tools that the policy does not list."
+		switch c.in.Delivery {
+		case emit.Machine:
+			msg += " To block plugins, lock a list of allowed MCP servers, or a denied or ask rule."
+		case emit.Served:
+			msg += " To block plugins, deliver the locked MCP servers or permissions to the machine."
+		}
+		c.out.Warn(emit.WarnRequires, "", msg)
 	}
 }
 
@@ -321,9 +336,8 @@ func (c *compiler) gateway() error {
 			def[k] = v
 		}
 		s := settings{"baseURL": strings.TrimRight(base, "/") + p.path}
-		if p.format == "openai_responses" {
-			// Not a WebSocket, which the gateway refuses.
-			s["transport"] = "http"
+		if p.transport != "" {
+			s["transport"] = p.transport
 		}
 		def["settings"] = s
 		c.machine.object("providers")[p.id] = def
@@ -361,10 +375,12 @@ func (c *compiler) credential(def settings, mode agentpolicy.CredentialMode) err
 			return err
 		}
 		identity["type"], identity["command"] = "command", []string(helper)
-	default:
+	case agentpolicy.CredentialStatic:
 		def["env"] = []string{StaticKeyEnv}
 		c.out.Warn(emit.WarnRequires, "credential.mode", "The user must set the environment variable "+StaticKeyEnv+" to their key.")
 		return nil
+	default:
+		return fmt.Errorf("OpenCode has no credential for the mode %q", mode)
 	}
 	c.machine.object("identities")[IdentityID] = identity
 	def["identity"] = IdentityID
@@ -426,7 +442,7 @@ func (c *compiler) models(used []provider) {
 	}
 	at := func(model string) provider {
 		for _, p := range used {
-			if strings.HasPrefix(model, "claude") == (p.format == "anthropic") {
+			if strings.HasPrefix(model, "claude") == p.claude {
 				return p
 			}
 		}
@@ -456,10 +472,10 @@ func (c *compiler) models(used []provider) {
 	}
 	if len(used) > 1 {
 		guess := "The policy does not say which wire format a model needs, so this is a guess by its name: "
-		if used[len(used)-1].format == "anthropic" {
-			guess += "names that start with claude use " + used[len(used)-1].label + ", all others " + used[0].label + "."
+		if claude, other := at("claude"), at(""); claude.id != other.id {
+			guess += "names that start with claude use " + claude.label + ", all others " + other.label + "."
 		} else {
-			guess += "every model uses " + used[0].label + "."
+			guess += "every model uses " + other.label + "."
 		}
 		if allow != nil {
 			c.out.Partial(allowField, guess)

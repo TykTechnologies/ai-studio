@@ -1,9 +1,5 @@
 [
   {
-    "code": "requires",
-    "message": "These settings do not block OpenCode plugins. Only locked MCP servers or permissions in the machine file do."
-  },
-  {
     "code": "not_lockable",
     "field": "credential.mode",
     "message": "The policy locks this, but the user can change it."

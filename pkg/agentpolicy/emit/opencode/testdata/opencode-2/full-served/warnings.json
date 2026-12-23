@@ -5,7 +5,7 @@
   },
   {
     "code": "requires",
-    "message": "These settings do not block OpenCode plugins. Only locked MCP servers or permissions in the machine file do."
+    "message": "These settings do not block OpenCode plugins, and a plugin can add tools that the policy does not list. To block plugins, deliver the locked MCP servers or permissions to the machine."
   },
   {
     "code": "unsupported",

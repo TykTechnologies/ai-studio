@@ -423,6 +423,56 @@ func TestPermissions(t *testing.T) {
 	r = mustCompile(t, emit.Machine, `"permissions":{"deny":`+own+`}`)
 	assert.Contains(t, r.rules(SettingsFile, "permissions"), "deny external_* *")
 	assert.Contains(t, r.messages, "mcp:external/* applies to more than it says. It also matches OpenCode's own external_directory.")
+	assert.Contains(t, r.messages, "It also matches OpenCode's own opencode_list_mcp_resources and opencode_read_mcp_resource.")
+
+	// So can those of another server. An allow rule is only left out if the
+	// policy has that server.
+	const pair = `{"name":"jira","url":"https://a"},{"name":"jira_admin","url":"https://b"}`
+	const both = "It also matches tools of the server jira_admin."
+	none := []string{}
+	for _, c := range []struct {
+		sections string
+		rules    []string
+		message  string
+	}{
+		{`"permissions":{"allow":["mcp:jira/*"]}`, []string{"allow jira_* *"}, ""},
+		{`"mcp":{"required":[` + pair + `]},"permissions":{"allow":["mcp:jira/*"]}`, none, "would allow more. " + both},
+		{`"mcp":{"allow":[{"name":"jira"},{"name":"jira.admin"}]},"permissions":{"allow":["mcp:jira/*"]}`, none, "the server jira.admin."},
+		{`"mcp":{"deny":[{"name":"jira_admin"}]},"permissions":{"allow":["mcp:jira/*"]}`, []string{"allow jira_* *"}, ""},
+		{`"permissions":{"allow":["mcp:jira/*"],"deny":["mcp:jira_admin/drop"]}`, []string{"deny jira_admin_drop *"}, "would allow more. " + both},
+		{`"permissions":{"allow":["mcp:jira/*","mcp:jira_admin/*"]}`, []string{"allow jira_* *", "allow jira_admin_* *"}, ""},
+		{`"mcp":{"required":[` + pair + `]},"permissions":{"allow":["mcp:jira/get"]}`, []string{"allow jira_get *"}, ""},
+		{`"mcp":{"required":[` + pair + `]},"permissions":{"allow":["mcp:jira/admin_x"]}`, none, "would allow more. " + both},
+		{`"mcp":{"required":[` + pair + `]},"permissions":{"allow":["mcp:jira_admin/x"]}`, none, "the server jira."},
+		{`"permissions":{"allow":["mcp:jira_admin/*","shell:ls"],"deny":["mcp:jira/*"]}`, []string{"allow shell ls", "deny jira_* *"}, "mcp:jira/* applies to more than it says. " + both},
+		{`"permissions":{"allow":["mcp:*/foo"]}`, none, "also matches x_foo."},
+		{`"permissions":{"ask":["mcp:*/foo"]}`, []string{"ask *_foo *"}, "also matches x_foo."},
+	} {
+		r := mustCompile(t, emit.Machine, c.sections)
+		assert.Equal(t, c.rules, r.rules(SettingsFile, "permissions"), c.sections)
+		if c.message != "" {
+			assert.Contains(t, r.messages, c.message, c.sections)
+		} else {
+			assert.NotContains(t, r.messages, "It also matches", c.sections)
+		}
+	}
+}
+
+// Compile refuses these before they get here. A mistake there must not turn
+// into settings without the rule or the credential.
+func TestRefusesUnchecked(t *testing.T) {
+	section := agentpolicy.Section{Enforcement: agentpolicy.Lock}
+	for want, p := range map[string]agentpolicy.Policy{
+		"nope": {Permissions: &agentpolicy.Permissions{Section: section, Deny: []string{"nope"}}},
+		"magic": {
+			Gateway:    &agentpolicy.Gateway{Section: section, BaseURLs: map[string]string{"openai": "https://gw"}},
+			Credential: &agentpolicy.Credential{Section: section, Mode: "magic"},
+		},
+	} {
+		in := input(emit.Machine)
+		in.Policy = &p
+		assert.ErrorContains(t, Emitter{}.Emit(in, &emit.Output{}), want)
+	}
 }
 
 // A lock on MCP servers or permissions in the machine's file blocks plugins.
@@ -441,7 +491,8 @@ func TestPlugins(t *testing.T) {
 		{emit.Machine, `"permissions":{"enforcement":"lock","ask":["shell:rm *"]}`, blocked},
 		{emit.Machine, `"mcp":{"enforcement":"lock","deny":[{"name":"a"}]}`, blocked},
 		{emit.Machine, `"permissions":{"enforcement":"lock","allow":["shell:rm *"]}`, open}, // no lock is written
-		{emit.Machine, gw, open},
+		{emit.Machine, gw, ""},
+		{emit.User, `"permissions":{"enforcement":"lock","deny":["shell:rm *"]}`, open},
 		{emit.Served, `"mcp":{"enforcement":"lock","allow":[]}`, open},
 		{emit.User, `"mcp":{"enforcement":"lock","allow":[]}`, open},
 		{emit.Machine, `"mcp":{"allow":[]},"permissions":{"deny":["shell:rm *"]}`, listed},
@@ -487,13 +538,17 @@ func TestTranslate(t *testing.T) {
 		{"read:/**", true, []string{"/*"}, false},
 		{"read:~/.ssh/**", true, []string{".ssh/*", ".ssh", "*/.ssh/*", "*/.ssh"}, true},
 		{"read:~/.ssh/**", false, []string{"~/.ssh/*", "~/.ssh"}, false},
+		{"read:~/**/a", true, []string{"a", "*/a", "*/*/a"}, true},
 		{"read:~/**", true, nil, false},
 		{"read:~/*/**", true, nil, false},
 		{"read:~/**", false, []string{"~/*", "~"}, false},
 		{"read:~", true, nil, false},
 		{"read:a/**/b/**/c/**/d/**", true, nil, false},
 		{"shell:curl * | sh", true, nil, false},
-		{"mcp:*/delete_*", true, []string{"*"}, false},
+		{"mcp:*/delete_*", true, []string{"*"}, true},
+		{"mcp:*/foo", false, []string{"*"}, true},
+		{"mcp:*/*foo", false, []string{"*"}, false},
+		{"mcp:*/*a_b", false, []string{"*"}, true},
 		{"mcp:jira_eu/get", true, []string{"*"}, false},
 		{"mcp:jira.eu/get", true, []string{"*"}, true},
 		{"mcp:jira/get.x", false, []string{"*"}, true},
