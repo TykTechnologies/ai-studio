@@ -213,6 +213,101 @@ func TestStopDuringARegistrationLeavesNothingBehind(t *testing.T) {
 	}
 }
 
+// Over gRPC, Stop returns only once the receive loop has cleaned up after a
+// claim that came late.
+func TestStopWaitsForALateClaim(t *testing.T) {
+	db := setupTestDB(t)
+	server := replicaServer(t, db, "node-a")
+	rec := &recordingPushes{}
+	server.SetPushDelivery(rec)
+	const edgeID = "edge-stop-grpc"
+	registerEdge(t, server, edgeID, "default")
+	release := make(chan struct{})
+	held := holdEdgeRow(t, db, "update", func(tx *gorm.DB) bool {
+		values, ok := tx.Statement.Dest.(map[string]interface{})
+		return ok && values["owner_node_id"] == "node-a"
+	}, release)
+	stream, err := isolationHub(t, server).SubscribeToChanges(as(testAuthToken))
+	require.NoError(t, err)
+	require.NoError(t, stream.Send(registration(edgeID)))
+	<-held
+
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		server.Stop()
+	}()
+	require.Eventually(t, func() bool { _, closed, _ := rec.snapshot(); return len(closed) == 1 }, 30*time.Second, 5*time.Millisecond, "the handler cleans up")
+	select {
+	case <-stopped:
+		require.Fail(t, "Stop did not wait for the claim")
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case <-stopped:
+	case <-time.After(30 * time.Second):
+		require.Fail(t, "Stop did not return")
+	}
+	row := streamEdgeRow(t, db, edgeID)
+	require.Equal(t, models.EdgeStatusDisconnected, row.Status)
+	require.Empty(t, row.StreamSessionID)
+}
+
+// Neither a receive loop nor a unary call that never ends keeps Stop from
+// returning.
+func TestStopIsBounded(t *testing.T) {
+	grace := stopGracePeriod
+	stopGracePeriod = 200 * time.Millisecond
+	t.Cleanup(func() { stopGracePeriod = grace })
+
+	for _, stuck := range []string{"receive loop", "unary call"} {
+		t.Run(stuck, func(t *testing.T) {
+			db := setupTestDB(t)
+			server := replicaServer(t, db, "node-a")
+			const edgeID = "edge-stop-stuck"
+			registerEdge(t, server, edgeID, "default")
+			release := make(chan struct{})
+			client := isolationHub(t, server)
+			called := make(chan struct{})
+			var held chan struct{}
+			if stuck == "receive loop" {
+				held = holdEdgeRow(t, db, "update", func(tx *gorm.DB) bool {
+					values, ok := tx.Statement.Dest.(map[string]interface{})
+					return ok && values["owner_node_id"] == "node-a"
+				}, release)
+				stream, err := client.SubscribeToChanges(as(testAuthToken))
+				require.NoError(t, err)
+				require.NoError(t, stream.Send(registration(edgeID)))
+				close(called)
+			} else {
+				held = holdEdgeRow(t, db, "query", func(*gorm.DB) bool { return true }, release)
+				go func() {
+					defer close(called)
+					_, _ = client.RegisterEdge(as(testAuthToken), &pb.EdgeRegistrationRequest{EdgeId: edgeID, EdgeNamespace: "default"})
+				}()
+			}
+			<-held
+
+			stopped := make(chan struct{})
+			go func() {
+				defer close(stopped)
+				server.Stop()
+			}()
+			select {
+			case <-stopped:
+			case <-time.After(30 * time.Second):
+				t.Error("Stop did not return")
+			}
+			// What was held ends before the database goes.
+			close(release)
+			<-called
+			server.grpcServer.GracefulStop()
+			server.receivers.Wait()
+		})
+	}
+}
+
 // The handler must not read what the receive loop writes without
 // synchronisation, which only the race detector sees, and only when nothing
 // else orders the two. So the registration goes on when Stop begins, not when

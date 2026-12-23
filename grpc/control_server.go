@@ -550,34 +550,35 @@ func (s *ControlServer) Stop() {
 	server := s.grpcServer
 	s.serverMu.Unlock()
 	if server != nil {
+		limit := time.After(stopGracePeriod)
 		done := make(chan struct{})
 		go func() {
+			defer close(done)
 			server.GracefulStop()
-			close(done)
+			// The handlers have returned, which ends their streams, but a
+			// receive loop may still be handling a message and have to clean
+			// up after it.
+			s.receivers.Wait()
 		}()
 		select {
 		case <-done:
-		case <-time.After(stopGracePeriod):
-			logger.Log.Warn().Dur("grace", stopGracePeriod).Msg("gRPC control server did not stop gracefully in time; closing remaining connections")
+			return
+		case <-time.After(stopGracePeriod * 9 / 10):
+			logger.Log.Warn().Msg("gRPC control server did not stop gracefully in time; closing remaining connections")
 			server.Stop()
-			<-done
 		}
-		// The handlers have returned, which ends their streams, but a receive
-		// loop may still be handling a message and have to clean up after it.
-		received := make(chan struct{})
-		go func() {
-			s.receivers.Wait()
-			close(received)
-		}()
 		select {
-		case <-received:
-		case <-time.After(stopGracePeriod):
-			logger.Log.Warn().Dur("grace", stopGracePeriod).Msg("An edge stream's receive loop did not finish in time; its edge may show as connected until it reconnects")
+		case <-done:
+		case <-limit:
+			logger.Log.Warn().Dur("grace", stopGracePeriod).Msg("gRPC calls or edge streams are still being handled after the stop; an edge may show as connected until it reconnects")
 		}
 	}
 }
 
-// stopGracePeriod bounds how long Stop waits for in-flight unary calls.
+// stopGracePeriod bounds how long Stop waits, for in-flight unary calls and
+// the receive loops of the edge streams together: Studio's whole shutdown has
+// 30 seconds. After nine tenths of it the remaining connections are closed,
+// and what is left is for the cleanup after that.
 var stopGracePeriod = 10 * time.Second
 
 // RegisterEdge handles edge instance registration
