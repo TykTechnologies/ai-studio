@@ -62,7 +62,7 @@ func TestSpendAnomalyTablesRoundTrip_Postgres(t *testing.T) {
 		h := time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC)
 		limit, pct := 100.0, 12.5
 		a := spendAnomaly(9, "USD", models.SpendAnomalyStatusOpen, h)
-		a.Contributors = []models.SpendAnomalyContributor{{Dimension: "model", Value: "gpt-4o", Expected: 1, Actual: 9}}
+		a.Contributors = []models.SpendAnomalyStoredContributor{{Dimension: "model", Value: "gpt-4o", Expected: 1, Actual: 9}}
 		a.RelatedScopes = []models.SpendAnomalyRelatedScope{{Type: models.SpendScopeLLM, ID: 3, Name: "OpenAI"}}
 		a.Budget = &models.SpendAnomalyBudget{HasBudget: true, Limit: &limit, PctUsed: &pct}
 		require.NoError(t, db.Create(a).Error)
