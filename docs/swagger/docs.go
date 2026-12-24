@@ -7523,6 +7523,12 @@ const docTemplate = `{
                         "name": "provider",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Page of Studio to open after signing in, without the base path",
+                        "name": "next",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -24850,7 +24856,7 @@ const docTemplate = `{
                 ],
                 "responses": {
                     "302": {
-                        "description": "Redirects to client's redirect_uri with code and state or to consent page"
+                        "description": "Redirects to client's redirect_uri with code and state, to the consent page, or a signed-out browser to the login page"
                     },
                     "400": {
                         "description": "Invalid request parameters",
@@ -24859,7 +24865,7 @@ const docTemplate = `{
                         }
                     },
                     "401": {
-                        "description": "User not authenticated (redirects to login)"
+                        "description": "User not authenticated, and the caller does not accept HTML"
                     },
                     "404": {
                         "description": "Client not found",
@@ -32902,7 +32908,7 @@ const docTemplate = `{
                 ],
                 "responses": {
                     "302": {
-                        "description": "Redirect to the dashboard or portal",
+                        "description": "Redirect to the page the login was started from, or to the dashboard or portal",
                         "schema": {
                             "type": "string"
                         }

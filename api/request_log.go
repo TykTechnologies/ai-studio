@@ -56,9 +56,17 @@ func redactQuery(path string) string {
 	}
 	changed := false
 	for k := range q {
-		if secretQueryKey(k) {
+		switch {
+		case secretQueryKey(k):
 			q[k] = []string{"REDACTED"}
 			changed = true
+		case k == returnParam:
+			// The page to come back to can be /oauth/authorize?state=...
+			for i, v := range q[k] {
+				if safe := redactQuery(v); safe != v {
+					q[k][i], changed = safe, true
+				}
+			}
 		}
 	}
 	if !changed {

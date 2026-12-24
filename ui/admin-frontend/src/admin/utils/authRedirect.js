@@ -44,7 +44,8 @@ export const hostSignInURL = (loc = window.location) => {
 export const RETURN_PARAM = 'next';
 
 // safeReturnPath accepts a return address only when it is a console route on
-// this origin: a single leading slash (no "//host" or "/\host", which
+// this origin (the server has the same rules in api/return_path.go; change
+// both together): a single leading slash (no "//host" or "/\host", which
 // browsers treat as another origin), no control characters, and not a
 // sign-in or password page. Anything else yields null, so /login?next= can
 // never send a user off-site.
@@ -82,6 +83,24 @@ export const studioLoginPath = (loc = window.location) => {
 // or null.
 export const requestedReturnPath = (search = window.location.search) =>
   safeReturnPath(new URLSearchParams(search).get(RETURN_PARAM));
+
+// isServerPage reports whether a return path is a page the server answers
+// itself (the OAuth authorization endpoints), not a route of the console: the
+// browser has to load it.
+export const isServerPage = (path) => {
+  const route = new URL(path, 'http://studio.invalid').pathname;
+  return route === '/oauth/authorize' || route.startsWith('/x/');
+};
+
+// ssoLoginURL is the SSO start link with the requested ?next= page, which the
+// server opens after the login.
+export const ssoLoginURL = (loginURL, search = window.location.search) => {
+  const back = requestedReturnPath(search);
+  if (!loginURL || !back) {
+    return loginURL;
+  }
+  return `${loginURL}${loginURL.includes('?') ? '&' : '?'}${RETURN_PARAM}=${encodeURIComponent(back)}`;
+};
 
 // loginLocation is where a signed-out user goes: the host application's
 // sign-in page when it authenticates users, else Studio's own.

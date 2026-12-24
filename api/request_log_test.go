@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -36,6 +37,10 @@ func TestRequestLoggerRedactsOAuthQuery(t *testing.T) {
 	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/other?api_key=the-api-key&Password=the-password&page=3", nil))
 	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/oauth/authorize?state=%zz-the-state", nil))
 
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/other?next="+url.QueryEscape(
+		"/oauth/authorize?client_id=back&state=the-state&code_challenge=the-challenge"), nil))
+	r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/other?next=%2Fadmin%2Fapps%3Ftab%3Dkeys", nil))
+
 	log := out.String()
 	for _, s := range secrets {
 		assert.NotContains(t, log, s)
@@ -44,6 +49,8 @@ func TestRequestLoggerRedactsOAuthQuery(t *testing.T) {
 	assert.Contains(t, log, "code_challenge_method=S256")
 	assert.Contains(t, log, "code_challenge=REDACTED")
 	assert.Contains(t, log, `"/other?page=2"`)
+	assert.Contains(t, log, "client_id%3Dback", "the page to come back to is shown")
+	assert.Contains(t, log, `"/other?next=%2Fadmin%2Fapps%3Ftab%3Dkeys"`)
 	assert.Contains(t, log, `"/auth/validate-reset-token?token=REDACTED"`)
 	assert.Contains(t, log, "page=3", "non-secret keys next to secret ones are kept")
 	assert.Contains(t, log, `"/oauth/authorize?REDACTED"`, "an unparsable query is dropped")

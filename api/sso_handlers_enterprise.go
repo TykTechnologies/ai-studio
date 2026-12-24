@@ -4,8 +4,10 @@
 package api
 
 import (
+	"encoding/base64"
 	"net/http"
 	"sync"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/helpers"
 	"github.com/TykTechnologies/midsommar/v2/logger"
@@ -22,6 +24,7 @@ import (
 // @Produce json
 // @Param id path string true "Identity provider ID"
 // @Param provider path string true "Provider name"
+// @Param next query string false "Page of Studio to open after signing in, without the base path"
 // @Success 302 {string} string "Redirect to the provider's authentication page"
 // @Failure 400 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
@@ -29,7 +32,7 @@ import (
 func (a *API) handleTIBAuth(c *gin.Context) {
 	user := a.auth.GetAuthenticatedUser(c)
 	if user != nil {
-		c.Redirect(http.StatusFound, a.publicPath("/"))
+		c.Redirect(http.StatusFound, a.returnPage(c.Query(returnParam)))
 		return
 	}
 
@@ -56,6 +59,7 @@ func (a *API) handleTIBAuth(c *gin.Context) {
 		"provider": provider,
 	}
 
+	a.rememberReturnPage(c)
 	identityProvider.Handle(c.Writer, c.Request, params, *profile)
 }
 
@@ -73,7 +77,7 @@ func (a *API) handleTIBAuth(c *gin.Context) {
 func (a *API) handleTIBAuthCallback(c *gin.Context) {
 	user := a.auth.GetAuthenticatedUser(c)
 	if user != nil {
-		c.Redirect(http.StatusFound, a.publicPath("/"))
+		c.Redirect(http.StatusFound, a.takeReturnPage(c))
 		return
 	}
 
@@ -130,7 +134,7 @@ func (a *API) handleSAMLMetadata(c *gin.Context) {
 // @Accept json
 // @Produce json
 // @Param nonce query string true "Nonce token for authentication"
-// @Success 302 {string} string "Redirect to the dashboard or portal"
+// @Success 302 {string} string "Redirect to the page the login was started from, or to the dashboard or portal"
 // @Failure 400 {object} ErrorResponse "Bad request or invalid token"
 // @Failure 500 {object} ErrorResponse "Internal server error"
 // @Router /sso [get]
@@ -160,7 +164,65 @@ func (a *API) handleSSO(c *gin.Context) {
 		return
 	}
 
-	c.Redirect(http.StatusFound, a.publicPath("/"))
+	c.Redirect(http.StatusFound, a.takeReturnPage(c))
+}
+
+// ssoReturnCookie holds the page to open after an SSO login, from the start
+// link until GET /sso, where every provider type ends. It is not in the
+// request to the identity provider (state, RelayState): what comes back from
+// there is not ours. SameSite=Lax is enough for SAML too: its response is a
+// POST from another site, but the cookie is read by the GET after it.
+const ssoReturnCookie = "studio_sso_next"
+
+// ssoReturnTTL is how long a sign-in at the identity provider may take and
+// still lead back to the page; later it ends on the home page.
+const ssoReturnTTL = 30 * time.Minute
+
+// rememberReturnPage keeps the start link's ?next= for takeReturnPage. A
+// login without one forgets that of an earlier login that was not finished.
+func (a *API) rememberReturnPage(c *gin.Context) {
+	if next := c.Query(returnParam); safeReturnPath(next) {
+		a.setReturnCookie(c, base64.RawURLEncoding.EncodeToString([]byte(next)), int(ssoReturnTTL.Seconds()))
+	} else if _, err := c.Request.Cookie(ssoReturnCookie); err == nil {
+		a.setReturnCookie(c, "", -1)
+	}
+}
+
+// takeReturnPage is where the browser goes after an SSO login: the
+// remembered page, once, else the home page.
+func (a *API) takeReturnPage(c *gin.Context) string {
+	cookie, err := c.Request.Cookie(ssoReturnCookie)
+	if err != nil {
+		return a.publicPath("/")
+	}
+	a.setReturnCookie(c, "", -1)
+	next, err := base64.RawURLEncoding.DecodeString(cookie.Value)
+	if err != nil {
+		return a.publicPath("/")
+	}
+	return a.returnPage(string(next))
+}
+
+// returnPage is next as the browser sees it, or the home page if next is not
+// a page of this Studio.
+func (a *API) returnPage(next string) string {
+	if !safeReturnPath(next) {
+		next = "/"
+	}
+	return a.publicPath(next)
+}
+
+func (a *API) setReturnCookie(c *gin.Context, value string, maxAge int) {
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name:     ssoReturnCookie,
+		Value:    value,
+		MaxAge:   maxAge,
+		Path:     a.cookiePath(),
+		Domain:   a.config.CookieDomain,
+		Secure:   a.config.CookieSecure,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+	})
 }
 
 // SSOAuthMiddleware admits the identity broker's calls to the nonce

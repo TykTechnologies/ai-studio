@@ -3,8 +3,10 @@ import {
   isPublicPath,
   loginLocation,
   redirectToLogin,
+  isServerPage,
   requestedReturnPath,
   safeReturnPath,
+  ssoLoginURL,
   studioLoginPath,
 } from './authRedirect';
 
@@ -114,6 +116,36 @@ describe('Studio sign-in return address (?next=)', () => {
     expect(requestedReturnPath('?next=%2Fadmin%2Fapps%2F1')).toBe('/admin/apps/1');
     expect(requestedReturnPath('?next=%2F%2Fevil.example')).toBeNull();
     expect(requestedReturnPath('')).toBeNull();
+  });
+});
+
+describe('SSO start link', () => {
+  test('carries the requested page', () => {
+    expect(ssoLoginURL('https://studio.example/auth/kc/openid-connect', '?next=%2Foauth%2Fdevice%3Fuser_code%3DAB-CD')).toBe(
+      'https://studio.example/auth/kc/openid-connect?next=%2Foauth%2Fdevice%3Fuser_code%3DAB-CD',
+    );
+    expect(ssoLoginURL('/auth/kc/saml?x=1', '?next=%2Fadmin')).toBe('/auth/kc/saml?x=1&next=%2Fadmin');
+  });
+
+  test.each(['', '?next=%2F%2Fevil.example', '?next=https%3A%2F%2Fevil.example', '?next=%2Flogin'])(
+    'stays as it is for %s',
+    (search) => {
+      expect(ssoLoginURL('/auth/kc/saml', search)).toBe('/auth/kc/saml');
+    },
+  );
+});
+
+describe('isServerPage', () => {
+  test.each([
+    ['/oauth/authorize?state=a', true],
+    ['/x/codex/oauth/authorize?state=a', true],
+    ['/admin/../oauth/authorize', true],
+    ['/oauth/device?user_code=AB', false],
+    ['/oauth/consent?auth_req_id=1', false],
+    ['/admin/apps?back=/oauth/authorize', false],
+    ['/xyz', false],
+  ])('%s: %s', (path, want) => {
+    expect(isServerPage(path)).toBe(want);
   });
 });
 
