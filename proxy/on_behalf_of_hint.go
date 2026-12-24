@@ -54,8 +54,9 @@ func ApplyOnBehalfOfHint(mode authidentity.HintMode, h http.Header, id *AuthIden
 	case !authidentity.SubjectPatternPermits(id.AgentSubjectPattern, hint):
 		detail = "the agent may not assert this subject"
 	default:
+		replaced := id.OnBehalfOf()
 		if id.AssertSubject(hint) {
-			id.SubjectFromHint = true
+			id.SubjectFromHint, id.HintReplaced = true, replaced
 		}
 		return nil
 	}

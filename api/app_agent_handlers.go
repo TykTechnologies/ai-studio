@@ -43,8 +43,9 @@ func appAgentOption(c *gin.Context, in *AppInput, stored *models.App) (services.
 		if !subjectAssertionAllowed(c, in, stored) {
 			return nil, false
 		}
+		may, pattern := changedSubjectAssertion(in, stored)
 		return services.WithAgent(services.AgentSpec{AgentType: at.AgentType, MinAssurance: at.MinAssurance,
-			MayAssertSubject: at.MayAssertSubject, AssertSubjectPattern: at.AssertSubjectPattern}), true
+			MayAssertSubject: may, AssertSubjectPattern: pattern}), true
 	}
 	switch kind {
 	case "", models.AppKindApp:
@@ -81,14 +82,27 @@ func appAgentOption(c *gin.Context, in *AppInput, stored *models.App) (services.
 // its owner included, would otherwise decide whom it can claim to act for.
 // Writing back the stored values is no change.
 func subjectAssertionAllowed(c *gin.Context, in *AppInput, stored *models.App) bool {
-	at := in.Data.Attributes
-	changed := at.MayAssertSubject != nil && *at.MayAssertSubject != stored.MayAssertSubject ||
-		at.AssertSubjectPattern != nil && *at.AssertSubjectPattern != stored.AssertSubjectPattern
-	if changed && !authz.Can(c, authz.FullAdmin) {
+	may, pattern := changedSubjectAssertion(in, stored)
+	if (may != nil || pattern != nil) && !authz.Can(c, authz.FullAdmin) {
 		jsonError(c, http.StatusForbidden, "Forbidden", "only a full administrator may change may_assert_subject and assert_subject_pattern")
 		return false
 	}
 	return true
+}
+
+// changedSubjectAssertion is which subjects an agent may assert as the
+// request changes it: nil for what it leaves out or writes back as stored.
+// Only these are saved, so that a value written back cannot undo an
+// administrator's change made since stored was read.
+func changedSubjectAssertion(in *AppInput, stored *models.App) (may *bool, pattern *string) {
+	at := in.Data.Attributes
+	if at.MayAssertSubject != nil && *at.MayAssertSubject != stored.MayAssertSubject {
+		may = at.MayAssertSubject
+	}
+	if at.AssertSubjectPattern != nil && *at.AssertSubjectPattern != stored.AssertSubjectPattern {
+		pattern = at.AssertSubjectPattern
+	}
+	return may, pattern
 }
 
 // writeAgentError answers the App kind, agent and binding errors, and

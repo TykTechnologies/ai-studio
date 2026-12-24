@@ -637,7 +637,11 @@ func (a *API) updateAppCore(c *gin.Context, id uint, input *AppInput, present ma
 		app.WorkspaceID = *moveTo
 	}
 	updated = true
-	a.service.AuditSubjectAssertion(c.Request.Context(), stored, app, currentUserID(c))
+	// Only this request's own change: app is read again after the save, and
+	// may have one an administrator made in the meantime.
+	if may, pattern := changedSubjectAssertion(input, stored); may != nil || pattern != nil {
+		a.service.AuditSubjectAssertion(c.Request.Context(), stored, app, currentUserID(c))
+	}
 
 	if input.Data.Attributes.IsActive != nil && app.IsActive != *input.Data.Attributes.IsActive {
 		reset := app.GuardrailCapabilityReset

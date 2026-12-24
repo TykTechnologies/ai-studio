@@ -46,6 +46,10 @@ type Identity struct {
 	// asserted or declared. The loopback hands it to the inner hop with
 	// the context. Not part of the contract's JSON shape.
 	SubjectFromHint bool
+	// HintReplaced is the id of the subject the hint took the place of: a
+	// declared one, such as the user an auth plugin named. VouchedSubject
+	// keeps it.
+	HintReplaced string
 	// Claims are the auth plugin's claims (or native token auth's), for
 	// post-auth plugins and audit. ClaimActor among them is also the actor.
 	Claims map[string]string
@@ -67,12 +71,13 @@ func (id *Identity) OnBehalfOf() string {
 	return id.Subject.ID
 }
 
-// VouchedSubject is OnBehalfOf without a subject the caller named itself in
-// an on-behalf-of hint, permitted or not: for what takes the subject as who
-// the request belongs to.
+// VouchedSubject is OnBehalfOf as it is without the on-behalf-of hint: the
+// subject the credential or an auth plugin named, never the one the caller
+// named itself, permitted or not. For what takes the subject as who the
+// request belongs to.
 func (id *Identity) VouchedSubject() string {
-	if id == nil || id.SubjectFromHint {
-		return ""
+	if id != nil && id.SubjectFromHint {
+		return id.HintReplaced
 	}
 	return id.OnBehalfOf()
 }

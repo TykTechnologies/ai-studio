@@ -494,8 +494,9 @@ func createPostAuthHook(serviceContainer *services.ServiceContainer, pluginManag
 		}
 
 		// Who authenticated the request, and how (proxy.AuthIdentity). The
-		// subject is set when an auth plugin said who the call is for; one
-		// the caller named in a hint is in the typed identity only.
+		// subject is set when an auth plugin said who the call is for, and
+		// stays that user when the caller names another one in a hint: that
+		// one is in the typed identity only.
 		subject := ""
 		authClaims := make(map[string]string)
 		if ident := proxy.AuthIdentityFromContext(r.Context()); ident != nil {

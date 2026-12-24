@@ -156,6 +156,23 @@ func ValidateSubjectPattern(s string) error {
 	return nil
 }
 
+// SetAppSubjectAssertion writes which subjects an agent App may assert, the
+// given values only: App.Update leaves both columns alone. The pattern is
+// one ValidateSubjectPattern accepts, normalized.
+func SetAppSubjectAssertion(db *gorm.DB, appID uint, may *bool, pattern *string) error {
+	set := map[string]any{}
+	if may != nil {
+		set["may_assert_subject"] = *may
+	}
+	if pattern != nil {
+		set["assert_subject_pattern"] = *pattern
+	}
+	if len(set) == 0 {
+		return nil
+	}
+	return db.Model(&App{}).Where("id = ?", appID).Updates(set).Error
+}
+
 // ValidateAgentStatus checks an agent status value.
 func ValidateAgentStatus(s string) error {
 	switch s {

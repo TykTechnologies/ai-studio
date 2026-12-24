@@ -78,6 +78,11 @@ type Context struct {
 	// established (Verification) and the request's Assurance. Only
 	// verified values are policy inputs. Nil before authentication and
 	// outside request hooks. Treat it as read-only.
+	//
+	// EnrichedRequest.user_id (EndpointRequest.subject on custom endpoints)
+	// is who the auth plugin named; Identity.Subject is on whose behalf the
+	// agent says it acts. They differ when an agent that may do so names
+	// another user in X-Tyk-User-Id (Verification "asserted").
 	Identity *authidentity.IdentityContext
 
 	// Services provides access to host services (KV storage, logging, app management)

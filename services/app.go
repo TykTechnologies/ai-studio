@@ -405,6 +405,9 @@ func (s *Service) UpdateApp(id uint, name, description string, userID uint, data
 		if err := app.Update(s.DB); err != nil {
 			return err
 		}
+		if err := saveSubjectAssertion(s.DB, app, o.agent); err != nil {
+			return err
+		}
 		if repin {
 			return models.SetAppProject(s.DB, app.ID, o.projectID)
 		}

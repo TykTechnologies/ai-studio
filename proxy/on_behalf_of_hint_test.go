@@ -231,3 +231,54 @@ func TestOnBehalfOfHint_VendorEndUserAndPlugins(t *testing.T) {
 	assert.Equal(t, "|bob", vendorEndUserInput(id), "an auth plugin's subject counts")
 	assert.Equal(t, "bob", id.VouchedSubject())
 }
+
+// The user an auth plugin named stays what the request belongs to
+// (VouchedSubject) next to a permitted hint: before the post-auth plugins,
+// after them, and on the inner hop of the loopback, where the plugins of an
+// /ai/ request run.
+func TestOnBehalfOfHint_KeepsTheAuthPluginsUser(t *testing.T) {
+	for _, user := range []string{"alice", "", "Zo\u00eb \"x\""} {
+		t.Run(user, func(t *testing.T) {
+			hooked := 0
+			check := func(id *AuthIdentity) {
+				t.Helper()
+				assert.Equal(t, user, id.VouchedSubject())
+				assert.Equal(t, "bob", id.OnBehalfOf())
+				assert.True(t, id.SubjectAsserted())
+				assert.Zero(t, id.UserID)
+			}
+			cv := requirementsValidator()
+			cv.p.failoverToken = newFailoverToken()
+			cv.service = &appService{apps: map[uint]*models.App{7: {ID: 7, IsActive: true, LLMs: []models.LLM{{Name: "open", Active: true}}}}}
+			cv.authHooks = &AuthHooks{OnBehalfOfHint: authidentity.HintReject,
+				ResolveAgent: func(_ *http.Request, id *AuthIdentity) error {
+					id.AgentID, id.AgentMayAssertSubject = "7", true
+					return nil
+				},
+				PostAuth: func(_ http.ResponseWriter, r *http.Request, _ uint) bool {
+					hooked++
+					check(AuthIdentityFromContext(r.Context()))
+					return false
+				}}
+			r := httptest.NewRequest(http.MethodPost, "/llm/call/open", nil)
+			r.Header.Set("X-Tyk-User-Id", "bob")
+			id := pluginIdentity(7, AuthResult{Outcome: AuthAccepted, AppID: 7, Subject: user}, true)
+			r, blocked := cv.postAuth(httptest.NewRecorder(), r.WithContext(WithAuthIdentity(r.Context(), id)), 7)
+			require.False(t, blocked)
+			check(AuthIdentityFromContext(r.Context()))
+
+			inner := httptest.NewRequest(http.MethodPost, "/llm/call/open", nil)
+			require.True(t, authHandoffHeaders(r.Context(), inner.Header))
+			inner.Header.Set(hdrFailoverToken, cv.p.failoverToken)
+			inner.Header.Set(hdrInternalHop, internalHopToken)
+			inner.RemoteAddr = "127.0.0.1:40000"
+			w, served := httptest.NewRecorder(), false
+			require.True(t, cv.handoffAuth(w, inner, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				served = true
+				check(AuthIdentityFromContext(r.Context()))
+			})))
+			assert.True(t, served, w.Body.String())
+			assert.Equal(t, 2, hooked, "on both hops")
+		})
+	}
+}

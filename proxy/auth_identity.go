@@ -312,7 +312,8 @@ const (
 	// hdrAuthHandoffDelegated carries Identity.Delegated: the inner hop
 	// narrows to the user's entitlements as the outer hop did.
 	hdrAuthHandoffDelegated = "X-Tyk-Auth-Delegated"
-	// hdrAuthHandoffHint carries Identity.SubjectFromHint.
+	// hdrAuthHandoffHint is there with Identity.SubjectFromHint, and holds
+	// HintReplaced as JSON.
 	hdrAuthHandoffHint = "X-Tyk-Auth-Subject-Hint"
 	// hdrAuthHandoffAgentCall carries the outer request's agentident.Call:
 	// the harness's own headers do not reach the inner hop.
@@ -346,7 +347,9 @@ func authHandoffHeaders(ctx context.Context, h http.Header) bool {
 		h.Set(hdrAuthHandoffDelegated, "1")
 	}
 	if id.SubjectFromHint {
-		h.Set(hdrAuthHandoffHint, "1")
+		if b, err := json.Marshal(id.HintReplaced); err == nil {
+			h.Set(hdrAuthHandoffHint, string(b))
+		}
 	}
 	if call := agentident.CallFrom(ctx); call != nil {
 		if b, err := json.Marshal(call); err == nil {
@@ -389,7 +392,12 @@ func (p *Proxy) parseAuthHandoff(r *http.Request) (*AuthIdentity, bool) {
 		_ = json.Unmarshal([]byte(c), &id.Claims)
 	}
 	id.Delegated = r.Header.Get(hdrAuthHandoffDelegated) != ""
-	id.SubjectFromHint = r.Header.Get(hdrAuthHandoffHint) != ""
+	if v := r.Header.Get(hdrAuthHandoffHint); v != "" {
+		id.SubjectFromHint = true
+		if err := json.Unmarshal([]byte(v), &id.HintReplaced); err != nil {
+			return nil, false
+		}
+	}
 	return id, true
 }
 

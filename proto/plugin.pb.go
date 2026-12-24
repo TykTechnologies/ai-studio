@@ -926,12 +926,15 @@ func (x *AuthResponse) GetActor() *IdentityPrincipalProto {
 }
 
 type EnrichedRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Request       *PluginRequest         `protobuf:"bytes,1,opt,name=request,proto3" json:"request,omitempty"`
-	UserId        string                 `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
-	AppId         string                 `protobuf:"bytes,3,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
-	AuthClaims    map[string]string      `protobuf:"bytes,4,rep,name=auth_claims,json=authClaims,proto3" json:"auth_claims,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	Authenticated bool                   `protobuf:"varint,5,opt,name=authenticated,proto3" json:"authenticated,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Request *PluginRequest         `protobuf:"bytes,1,opt,name=request,proto3" json:"request,omitempty"`
+	// Who the credential or the auth plugin says the request is for. Never
+	// the user an agent names in X-Tyk-User-Id: that one is identity.subject
+	// only, so the two can differ.
+	UserId        string            `protobuf:"bytes,2,opt,name=user_id,json=userId,proto3" json:"user_id,omitempty"`
+	AppId         string            `protobuf:"bytes,3,opt,name=app_id,json=appId,proto3" json:"app_id,omitempty"`
+	AuthClaims    map[string]string `protobuf:"bytes,4,rep,name=auth_claims,json=authClaims,proto3" json:"auth_claims,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	Authenticated bool              `protobuf:"varint,5,opt,name=authenticated,proto3" json:"authenticated,omitempty"`
 	// The request's identity context; the same as request.context.identity.
 	Identity      *IdentityContextProto `protobuf:"bytes,6,opt,name=identity,proto3" json:"identity,omitempty"`
 	unknownFields protoimpl.UnknownFields

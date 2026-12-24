@@ -105,6 +105,23 @@ func applySubjectAssertion(app *models.App, spec *AgentSpec) error {
 	return nil
 }
 
+// saveSubjectAssertion writes what applySubjectAssertion set on an existing
+// App: the values spec names, which a save of the App leaves out.
+func saveSubjectAssertion(db *gorm.DB, app *models.App, spec *AgentSpec) error {
+	if spec == nil {
+		return nil
+	}
+	var may *bool
+	var pattern *string
+	if spec.MayAssertSubject != nil {
+		may = &app.MayAssertSubject
+	}
+	if spec.AssertSubjectPattern != nil {
+		pattern = &app.AssertSubjectPattern
+	}
+	return models.SetAppSubjectAssertion(db, app.ID, may, pattern)
+}
+
 // errAgentMemberStatus refuses an agent member's status change outside its
 // project: the membership sets it.
 var errAgentMemberStatus = projects.ErrManagedByProject.WithMessage(

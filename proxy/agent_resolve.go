@@ -37,7 +37,7 @@ func (cv *CredentialValidator) postAuth(w http.ResponseWriter, r *http.Request, 
 		if r, refused = cv.applyOnBehalfOfHint(w, r); refused {
 			return r, true
 		}
-		id.Subject, id.SubjectFromHint = seen.Subject, seen.SubjectFromHint
+		id.Subject, id.SubjectFromHint, id.HintReplaced = seen.Subject, seen.SubjectFromHint, seen.HintReplaced
 	}
 	if runAuthHook(r, spanPostAuth, "post_auth", func() bool { return cv.authHooks.PostAuth(w, r, appID) }) {
 		return r, true

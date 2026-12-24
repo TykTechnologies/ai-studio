@@ -16,6 +16,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/audit"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 type auditSpy struct {
@@ -147,4 +148,35 @@ func TestAgentSubjectAssertion_NotTheOwner(t *testing.T) {
 	assert.Zero(t, n)
 	require.NoError(t, api.service.DB.Model(&models.App{}).Where("name = ? AND kind = ?", "mine", models.AppKindApp).Count(&n).Error)
 	assert.EqualValues(t, 1, n)
+}
+
+// Values written back as stored are no change: they are not saved again, so
+// they cannot undo what an administrator changed since; and a change an
+// administrator makes during another's save is not recorded as theirs.
+func TestAgentSubjectAssertion_WrittenBackIsNoChange(t *testing.T) {
+	api, do := agentGateAPI(t, false)
+	trail := &auditSpy{}
+	api.service.SetAuditService(trail)
+	path, stored := storedAgent(t, api, do(http.MethodPost, "/api/v1/apps", map[string]any{"may_assert_subject": true, "assert_subject_pattern": "bob"}))
+	require.Len(t, trail.recs, 1)
+	trail.recs = nil
+
+	var during func(tx *gorm.DB)
+	require.NoError(t, api.service.DB.Callback().Update().Before("gorm:begin_transaction").Register("test:during", func(tx *gorm.DB) {
+		if a, ok := tx.Statement.Dest.(*models.App); ok && a.ID != 0 && during != nil {
+			f := during
+			during = nil
+			f(tx.Session(&gorm.Session{NewDB: true}))
+		}
+	}))
+	during = func(tx *gorm.DB) {
+		require.NoError(t, tx.Exec("UPDATE apps SET may_assert_subject = ?, assert_subject_pattern = ? WHERE id = ?", false, "eve", stored().ID).Error)
+	}
+	w := do(http.MethodPatch, path, map[string]any{"name": "renamed", "may_assert_subject": true, "assert_subject_pattern": "bob"})
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Nil(t, during)
+	assert.False(t, stored().MayAssertSubject)
+	assert.Equal(t, "eve", stored().AssertSubjectPattern)
+	assert.Equal(t, "renamed", stored().Name)
+	assert.Empty(t, trail.recs)
 }

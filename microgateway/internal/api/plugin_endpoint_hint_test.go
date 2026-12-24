@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity/authidentitypb"
+	"github.com/TykTechnologies/midsommar/v2/pkg/gatewayplugin/interfaces"
 	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
@@ -25,10 +27,10 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
-// The on-behalf-of hint on a custom endpoint and on an LLM route: the same
-// answer and audit record, and the plugin of either gets the same identity
-// (TAS-120, znqr.24).
-func TestPluginEndpoint_OnBehalfOfHint(t *testing.T) {
+// hintGateway is an edge with the Apps 7731, 7732 (an agent that may assert
+// subjects of acme.com) and 7733 (an agent that may not), and the LLM "mock".
+func hintGateway(t *testing.T) (*gorm.DB, *database.LLM, services.GatewayServiceInterface, services.ManagementServiceInterface, *services.GatewayServiceAdapter, *proxy.Proxy) {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	db, err := gorm.Open(sqlite.Open(fmt.Sprintf("file:plugin_hint_%d?mode=memory&cache=shared", time.Now().UnixNano())), &gorm.Config{})
 	require.NoError(t, err)
@@ -61,7 +63,16 @@ func TestPluginEndpoint_OnBehalfOfHint(t *testing.T) {
 	adapter.SetProjects(services.NewEdgeProjects(db, adapter.GetAppByCredentialID))
 	p := proxy.New(adapter, nil, &proxy.Config{})
 	require.NoError(t, p.Reload())
+	return db, llm, gateway, management, adapter, p
+}
 
+// The on-behalf-of hint on a custom endpoint and on an LLM route: the same
+// answer and audit record, and the plugin of either gets the same identity
+// (TAS-120, znqr.24).
+func TestPluginEndpoint_OnBehalfOfHint(t *testing.T) {
+	db, llm, gateway, management, adapter, p := hintGateway(t)
+
+	const app = 7731
 	type want struct{ id, how string }
 	const ignore, reject = authidentity.HintIgnore, authidentity.HintReject
 	for _, tc := range []struct {
@@ -169,4 +180,107 @@ func TestPluginEndpoint_OnBehalfOfHint(t *testing.T) {
 		require.NotNil(t, pm.got)
 		assert.Nil(t, pm.got.Context.GetIdentity())
 	})
+}
+
+// userBlockingChain is a post-auth plugin that blocks one user.
+type userBlockingChain struct {
+	headerChain
+	block string
+	got   *interfaces.EnrichedRequest
+}
+
+func (c *userBlockingChain) ExecutePluginChain(_ uint, _ interfaces.HookType, input interface{}, _ *interfaces.PluginContext) (interface{}, error) {
+	c.got = input.(*interfaces.EnrichedRequest)
+	if c.got.UserID == c.block {
+		return &interfaces.PluginResponse{Block: true, StatusCode: http.StatusForbidden, Body: []byte("blocked user")}, nil
+	}
+	return &interfaces.PluginResponse{}, nil
+}
+
+// The user an auth plugin named stays the plugins' user next to a hint, so
+// a plugin that blocks that user still does; a hint never becomes that user.
+// The identity's subject is the hint's when the agent may give it (R9).
+func TestOnBehalfOfHint_AuthPluginsUserStays(t *testing.T) {
+	db, llm, gateway, management, adapter, p := hintGateway(t)
+	llms := &hookLLMLookup{gateway: slugGateway{llm: llm}}
+	for _, tc := range []struct {
+		name, user string
+		app        uint
+		mode       authidentity.HintMode
+		subject    string
+		how        authidentity.Verification
+		refused    bool
+	}{
+		{"permitted", "alice", 7732, authidentity.HintReject, "bob@acme.com", authidentity.VerificationAsserted, false},
+		{"permitted, another user", "carol", 7732, authidentity.HintReject, "bob@acme.com", authidentity.VerificationAsserted, false},
+		{"permitted, no user", "", 7732, authidentity.HintReject, "bob@acme.com", authidentity.VerificationAsserted, false},
+		{"ignored", "alice", 7733, authidentity.HintIgnore, "alice", authidentity.VerificationDeclared, false},
+		{"ignored, no user", "", 7733, authidentity.HintIgnore, "bob@acme.com", authidentity.VerificationDeclared, false},
+		{"rejected", "alice", 7733, authidentity.HintReject, "", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			auth := func(*http.Request, proxy.AuthTarget, string, string) (proxy.AuthResult, error) {
+				return proxy.AuthResult{Outcome: proxy.AuthAccepted, AppID: tc.app, Subject: tc.user, PluginID: 5, PluginName: "sso"}, nil
+			}
+			var denied []identityaudit.Denial
+			identityDenied := func(d identityaudit.Denial) { denied = append(denied, d) }
+			chain := &userBlockingChain{block: "alice"}
+			cv := proxy.NewCredentialValidator(adapter, p)
+			cv.SetAuthHooks(&proxy.AuthHooks{CustomAuth: auth, IdentityDenied: identityDenied, OnBehalfOfHint: tc.mode,
+				PostAuth:     createPostAuthHook(&services.ServiceContainer{}, chain, llms),
+				ResolveAgent: newResolveAgentHook(services.InstalledAgents, services.TokenIssuerID)})
+			send := func(h http.Handler, path string) *httptest.ResponseRecorder {
+				req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"model":"gpt-4","messages":[]}`))
+				req = req.WithContext(context.WithValue(req.Context(), "request_id", "req-1"))
+				req.Header.Set("Authorization", "Bearer plugin-credential")
+				req.Header.Set("X-Tyk-User-Id", "bob@acme.com")
+				rr := httptest.NewRecorder()
+				h.ServeHTTP(rr, req)
+				return rr
+			}
+
+			var served *proxy.AuthIdentity
+			rr := send(cv.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				served = proxy.AuthIdentityFromContext(r.Context())
+			})), "/llm/rest/mock/v1/chat/completions")
+			pm := &endpointPluginManager{route: &EndpointRouteInfo{PluginID: 44, PluginName: "hint-ep", RequireAuth: true}}
+			router := gin.New()
+			router.Any("/plugins/*path", handlePluginEndpoint(&RouterConfig{PluginManager: pm, PluginAuth: auth, AppProjects: adapter, OnBehalfOfHint: tc.mode,
+				Services: &services.ServiceContainer{DB: db, GatewayService: gateway, Management: management, IdentityDenied: identityDenied}}))
+			ep := send(router, "/plugins/hint-ep/things")
+
+			if tc.refused {
+				for _, w := range []*httptest.ResponseRecorder{rr, ep} {
+					assert.Equal(t, http.StatusForbidden, w.Code)
+					assert.Equal(t, authidentity.ErrOnBehalfOfNotPermitted, refusalText(w.Body.Bytes()))
+				}
+				assert.Nil(t, chain.got)
+				assert.Nil(t, pm.got)
+				assert.Len(t, denied, 2)
+				return
+			}
+			assert.Len(t, denied, map[authidentity.HintMode]int{authidentity.HintIgnore: 2}[tc.mode])
+
+			require.NotNil(t, chain.got, rr.Body.String())
+			assert.Equal(t, tc.user, chain.got.UserID, "who the auth plugin named")
+			require.NotNil(t, chain.got.Context.Identity.Subject)
+			assert.Equal(t, tc.subject, chain.got.Context.Identity.Subject.ID)
+			assert.Equal(t, tc.how, chain.got.Context.Identity.Subject.Verification)
+			if tc.user == "alice" {
+				assert.Equal(t, http.StatusForbidden, rr.Code)
+				assert.Nil(t, served, "blocked")
+			} else {
+				require.NotNil(t, served, rr.Body.String())
+				assert.Zero(t, served.UserID, "no budget, limit or access of a user")
+				assert.False(t, served.Delegated)
+				assert.Equal(t, tc.app, served.AppID)
+			}
+
+			require.NotNil(t, pm.got, ep.Body.String())
+			assert.Equal(t, tc.user, pm.got.Subject, "who the auth plugin named")
+			assert.Equal(t, tc.subject, pm.got.Context.GetIdentity().GetSubject().GetId())
+			assert.Equal(t, string(tc.how), pm.got.Context.GetIdentity().GetSubject().GetVerification())
+			assert.Zero(t, pm.got.Context.GetIdentity().GetUserId())
+		})
+	}
 }
