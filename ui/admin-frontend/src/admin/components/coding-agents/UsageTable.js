@@ -10,7 +10,7 @@ const about = (row) => (row.apportioned_tokens > 0 ? "~" : "");
 const tokens = (row, field) => (row[field] ? `${about(row)}${formatTokens(row[field])}` : "–");
 
 const CATEGORY = [{ field: "category_name", headerName: "Category" }];
-const CATEGORY_AND_TOOL = [
+export const CATEGORY_AND_TOOL = [
   ...CATEGORY,
   { field: "tool", headerName: "Tool", sx: { wordBreak: "break-all" }, renderCell: (r) => r.tool || "–" },
 ];
