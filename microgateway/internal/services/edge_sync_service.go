@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -656,14 +657,32 @@ func upsertByID(tx *gorm.DB, row interface{}, id uint, isActive bool) error {
 	return tx.Model(row).Where("id = ?", id).Update("is_active", false).Error
 }
 
+// A database takes only so many values in one statement (SQLite 32,766, Postgres
+// 65,535), and a snapshot's lists have no limit: syncBatch bounds the rows of an
+// INSERT, syncIDs the IDs of a condition.
+const (
+	syncBatch = 200
+	syncIDs   = 5000
+)
+
 // retireMissing soft-deletes the rows of model in this edge's namespaces
 // whose IDs are not in keep.
 func retireMissing(tx *gorm.DB, model interface{}, namespace string, keep []uint) error {
-	q := tx.Where(namespaceScope, namespace)
-	if len(keep) > 0 {
-		q = q.Where("id NOT IN ?", keep)
+	var stored []uint
+	if err := tx.Model(model).Where(namespaceScope, namespace).Pluck("id", &stored).Error; err != nil {
+		return err
 	}
-	return q.Delete(model).Error
+	kept := make(map[uint]struct{}, len(keep))
+	for _, id := range keep {
+		kept[id] = struct{}{}
+	}
+	missing := slices.DeleteFunc(stored, func(id uint) bool { _, ok := kept[id]; return ok })
+	for ids := range slices.Chunk(missing, syncIDs) {
+		if err := tx.Where("id IN ?", ids).Delete(model).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // budgetRaise is a stored period usage a sync raised, for the ledger.
@@ -837,27 +856,27 @@ func (s *EdgeSyncService) syncApps(tx *gorm.DB, apps []*pb.AppConfig, kept []uin
 
 	// Batch insert all join table records
 	if len(allAppLLMs) > 0 {
-		if err := tx.Create(&allAppLLMs).Error; err != nil {
+		if err := tx.CreateInBatches(&allAppLLMs, syncBatch).Error; err != nil {
 			return nil, fmt.Errorf("failed to batch insert app_llms: %w", err)
 		}
 	}
 	if len(allAppTools) > 0 {
-		if err := tx.Create(&allAppTools).Error; err != nil {
+		if err := tx.CreateInBatches(&allAppTools, syncBatch).Error; err != nil {
 			return nil, fmt.Errorf("failed to batch insert app_tools: %w", err)
 		}
 	}
 	if len(allAppDatasources) > 0 {
-		if err := tx.Create(&allAppDatasources).Error; err != nil {
+		if err := tx.CreateInBatches(&allAppDatasources, syncBatch).Error; err != nil {
 			return nil, fmt.Errorf("failed to batch insert app_datasources: %w", err)
 		}
 	}
 	if len(allAppModelRouters) > 0 {
-		if err := tx.Create(&allAppModelRouters).Error; err != nil {
+		if err := tx.CreateInBatches(&allAppModelRouters, syncBatch).Error; err != nil {
 			return nil, fmt.Errorf("failed to batch insert app_model_routers: %w", err)
 		}
 	}
 	if len(allAppSemanticRouters) > 0 {
-		if err := tx.Create(&allAppSemanticRouters).Error; err != nil {
+		if err := tx.CreateInBatches(&allAppSemanticRouters, syncBatch).Error; err != nil {
 			return nil, fmt.Errorf("failed to batch insert app_semantic_routers: %w", err)
 		}
 	}
@@ -905,7 +924,18 @@ func (s *EdgeSyncService) appsNewerThan(tx *gorm.DB, snapshot []*pb.AppConfig, c
 	}
 	log.Info().Interface("app_ids", k.appIDs).Time("snapshot_time", cutoff).
 		Msg("Keeping Apps created after the configuration snapshot was taken")
-	return k, k.readGrants(tx, k.appIDs)
+	for ids := range slices.Chunk(k.appIDs, syncIDs) {
+		var part keptApps
+		if err := part.readGrants(tx, ids); err != nil {
+			return nil, err
+		}
+		k.llms = append(k.llms, part.llms...)
+		k.tools = append(k.tools, part.tools...)
+		k.datasources = append(k.datasources, part.datasources...)
+		k.modelRouters = append(k.modelRouters, part.modelRouters...)
+		k.semanticRouters = append(k.semanticRouters, part.semanticRouters...)
+	}
+	return k, nil
 }
 
 // storedApps returns the grants of every App in this edge's namespaces.
@@ -914,7 +944,8 @@ func (s *EdgeSyncService) storedApps(tx *gorm.DB) (*keptApps, error) {
 	return k, k.readGrants(tx, tx.Model(&database.App{}).Unscoped().Select("id").Where(namespaceScope, s.namespace))
 }
 
-// readGrants reads the grants of apps, IDs or a query for them.
+// readGrants reads the grants of apps: at most syncIDs IDs, or a query for
+// them.
 func (k *keptApps) readGrants(tx *gorm.DB, apps interface{}) error {
 	for _, dest := range []interface{}{&k.llms, &k.tools, &k.datasources, &k.modelRouters, &k.semanticRouters} {
 		if err := tx.Where("app_id IN (?)", apps).Find(dest).Error; err != nil {
@@ -954,13 +985,15 @@ func restoreGrants[G any](tx *gorm.DB, grants []G, target func(G) uint, model in
 			ids = append(ids, id)
 		}
 	}
-	var have []uint
-	if err := tx.Model(model).Where("id IN ?", ids).Pluck("id", &have).Error; err != nil {
-		return err
-	}
-	found := make(map[uint]bool, len(have))
-	for _, id := range have {
-		found[id] = true
+	found := make(map[uint]bool, len(ids))
+	for batch := range slices.Chunk(ids, syncIDs) {
+		var have []uint
+		if err := tx.Model(model).Where("id IN ?", batch).Pluck("id", &have).Error; err != nil {
+			return err
+		}
+		for _, id := range have {
+			found[id] = true
+		}
 	}
 	var rows []G
 	for _, g := range grants {
@@ -1421,13 +1454,13 @@ func (s *EdgeSyncService) syncTools(tx *gorm.DB, tools []*pb.ToolConfig) error {
 	}
 
 	// Batch insert tools
-	if err := tx.Create(&toolRecords).Error; err != nil {
+	if err := tx.CreateInBatches(&toolRecords, syncBatch).Error; err != nil {
 		return fmt.Errorf("failed to batch insert tools: %w", err)
 	}
 
 	// Batch insert tool_filters
 	if len(toolFilterRecords) > 0 {
-		if err := tx.Create(&toolFilterRecords).Error; err != nil {
+		if err := tx.CreateInBatches(&toolFilterRecords, syncBatch).Error; err != nil {
 			return fmt.Errorf("failed to batch insert tool_filters: %w", err)
 		}
 	}
@@ -1479,7 +1512,7 @@ func (s *EdgeSyncService) syncDatasources(tx *gorm.DB, datasources []*pb.Datasou
 	}
 
 	// Batch insert datasources
-	if err := tx.Create(&records).Error; err != nil {
+	if err := tx.CreateInBatches(&records, syncBatch).Error; err != nil {
 		return fmt.Errorf("failed to batch insert datasources: %w", err)
 	}
 
@@ -1513,7 +1546,7 @@ func (s *EdgeSyncService) syncOAuthClients(tx *gorm.DB, clients []*pb.OAuthClien
 		})
 	}
 
-	if err := tx.Create(&records).Error; err != nil {
+	if err := tx.CreateInBatches(&records, syncBatch).Error; err != nil {
 		return fmt.Errorf("failed to batch insert OAuth clients: %w", err)
 	}
 
@@ -1549,7 +1582,7 @@ func (s *EdgeSyncService) syncAccessTokens(tx *gorm.DB, tokens []*pb.AccessToken
 		})
 	}
 
-	if err := tx.Create(&records).Error; err != nil {
+	if err := tx.CreateInBatches(&records, syncBatch).Error; err != nil {
 		return fmt.Errorf("failed to batch insert access tokens: %w", err)
 	}
 
