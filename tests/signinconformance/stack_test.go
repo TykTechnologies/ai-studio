@@ -327,14 +327,12 @@ type usage struct {
 	Cost          float64
 }
 
-func (s *stack) usage(t *testing.T) []usage {
-	t.Helper()
-	var out []usage
-	query(t, s.studioD, &out, `SELECT user_id, app_id, sum(name = @model) AS calls,
+func (s *stack) tryUsage() (out []usage, err error) {
+	err = tryQuery(s.studioD, &out, `SELECT user_id, app_id, sum(name = @model) AS calls,
 		sum(CASE WHEN name = @model THEN total_tokens ELSE 0 END) AS tokens,
 		sum(CASE WHEN name = @model THEN cost ELSE 0 END) / 10000 AS cost
 		FROM llm_chat_records GROUP BY user_id, app_id`, sql.Named("model", s.model))
-	return out
+	return out, err
 }
 
 // edgeHolds reports whether the Microgateway has the access token.

@@ -133,8 +133,7 @@ func testPolicy(t *testing.T, agent string, public bool, version, address *strin
 	require.Equal(t, http.StatusOK, s.models(t, access))
 	require.Equal(t, http.StatusOK, s.settingsStatus(t, access))
 	s.admin.do("POST", fmt.Sprintf("/api/v1/apps/%d/deactivate-credential", s.appID), nil, 0, nil)
-	require.Eventually(t, func() bool { return s.models(t, access) == http.StatusUnauthorized },
-		30*time.Second, 200*time.Millisecond, "the token still works on the edge")
+	s.waitRefused(t, access)
 	require.Equal(t, http.StatusUnauthorized, s.settingsStatus(t, access))
 	c.expireSettings()
 	answered, before := s.vendor.answered(), len(s.front.seen(func(call) bool { return true }))
@@ -155,7 +154,8 @@ func testPolicy(t *testing.T, agent string, public bool, version, address *strin
 
 // waitFor tries until there is no error, at most for limit. An error only means
 // not yet: an agent can stop while it renews its token, and a database can be
-// locked. The last one is in the failure.
+// locked. The last one is in the failure. try runs in the test's goroutine;
+// require.Eventually has one of its own, where require must not be used.
 func waitFor(t *testing.T, what string, limit, every time.Duration, try func() error) {
 	t.Helper()
 	deadline := time.Now().Add(limit)
@@ -479,9 +479,7 @@ func (c *policyClient) signIn() {
 		term.signIn(c.s)
 		return
 	}
-	code := ""
-	require.Eventually(c.t, func() bool { code = userCode.FindString(term.screen()); return code != "" }, time.Minute, time.Second, "no code on the screen")
-	c.s.approve(c.t, code)
+	c.s.approve(c.t, term.waitCode())
 	codexTerminal{term}.ready()
 }
 

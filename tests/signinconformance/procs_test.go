@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -46,6 +47,7 @@ var (
 
 func TestMain(m *testing.M) {
 	if o := os.Getenv(reaperVar); o != "" {
+		signal.Ignore(syscall.SIGPIPE)       // nobody may be left to read what it logs
 		_, _ = io.Copy(io.Discard, os.Stdin) // ends with the test binary
 		stopOwned(func(v string) bool { return v == o })
 		_ = os.RemoveAll(os.Getenv(rootVar))
@@ -78,7 +80,8 @@ func startReaper() error {
 		return err
 	}
 	cmd := exec.Command(self)
-	cmd.Env = []string{reaperVar + "=" + owner, rootVar + "=" + tmpRoot, "PATH=" + os.Getenv("PATH")}
+	cmd.Env = append(dockerEnv(), reaperVar+"="+owner, rootVar+"="+tmpRoot)
+	cmd.Stderr = os.Stderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // Ctrl-C does not reach it
 	if reaperPipe, err = cmd.StdinPipe(); err != nil {
 		return err
@@ -86,21 +89,45 @@ func startReaper() error {
 	return cmd.Start()
 }
 
+// dockerEnv is what the docker command needs to find the same daemon as here.
+func dockerEnv() []string {
+	e := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")}
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "DOCKER_") {
+			e = append(e, kv)
+		}
+	}
+	return e
+}
+
 // removeNetworks removes the Docker networks whose owner, which they carry as
 // a label, matches. A network goes only after its containers.
 func removeNetworks(match func(owner string) bool) {
-	out, _ := exec.Command("docker", "network", "ls", "--filter", "label="+ownerVar,
-		"--format", `{{.ID}} {{.Label "`+ownerVar+`"}}`).Output()
+	if _, err := exec.LookPath("docker"); err != nil {
+		return // then there are none: not every test needs Docker
+	}
+	var stderr bytes.Buffer
+	ls := exec.Command("docker", "network", "ls", "--filter", "label="+ownerVar,
+		"--format", `{{.ID}} {{.Label "`+ownerVar+`"}}`)
+	ls.Stderr = &stderr
+	out, err := ls.Output()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "signinconformance: networks not cleaned up: docker network ls: %v: %s\n", err, bytes.TrimSpace(stderr.Bytes()))
+		return
+	}
 	for _, line := range strings.Split(string(out), "\n") {
 		id, owner, _ := strings.Cut(line, " ")
 		if owner == "" || !match(owner) {
 			continue
 		}
 		for range 20 {
-			if exec.Command("docker", "network", "rm", id).Run() == nil {
+			if out, err = exec.Command("docker", "network", "rm", id).CombinedOutput(); err == nil {
 				break
 			}
 			time.Sleep(500 * time.Millisecond)
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "signinconformance: network %s is left: %v: %s\n", id, err, bytes.TrimSpace(out))
 		}
 	}
 }
@@ -196,7 +223,7 @@ func TestReaper(t *testing.T) {
 	require.NoError(t, err)
 	out := filepath.Join(t.TempDir(), "victim")
 	victim := exec.Command(self, "-test.run=^TestReaper$")
-	victim.Env = []string{"PATH=/usr/bin:/bin", "TMPDIR=" + tmpRoot, victimVar + "=" + out}
+	victim.Env = append(dockerEnv(), "TMPDIR="+tmpRoot, victimVar+"="+out)
 	require.NoError(t, victim.Start())
 	var info []byte
 	require.Eventually(t, func() bool { info, err = os.ReadFile(out); return err == nil }, 10*time.Second, 20*time.Millisecond)

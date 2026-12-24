@@ -58,9 +58,7 @@ token_url = '%[1]s/x/codex/oauth/token'
 	require.Contains(t, out, "sign-in required")
 
 	term := device.terminal()
-	code := ""
-	require.Eventually(t, func() bool { code = userCode.FindString(term.screen()); return code != "" }, time.Minute, time.Second, "no code on the screen")
-	s.approve(t, code)
+	s.approve(t, term.waitCode())
 	term.ready()
 	require.Len(t, s.front.seen(tokenGrant(deviceGrant, http.StatusOK)), 1)
 	term.close()
@@ -123,8 +121,7 @@ args = ['token', '--agent', 'codex', '--studio', '%s']
 	// its own: logged, not asserted, since it is Codex's.
 	access, _ := s.front.tokens()
 	helper.run("tyk-ai", "logout", "--agent", "codex", "--studio", s.front.url)
-	require.Eventually(t, func() bool { return s.models(t, access) == http.StatusUnauthorized },
-		30*time.Second, 200*time.Millisecond, "the token still works on the edge after tyk-ai logout")
+	s.waitRefused(t, access)
 	t.Logf("codex logout: %s", device.run("codex", "logout"))
 	out, err = device.exec(prompt)
 	t.Logf("a call after codex logout works: %t", err == nil && strings.Contains(out, s.reply()))
@@ -136,8 +133,7 @@ args = ['token', '--agent', 'codex', '--studio', '%s']
 	// codex exec opens one itself and waits.)
 	access, _ = s.front.tokens()
 	s.admin.do("POST", fmt.Sprintf("/api/v1/apps/%d/deactivate-credential", s.appID), nil, 0, nil)
-	require.Eventually(t, func() bool { return s.models(t, access) == http.StatusUnauthorized },
-		30*time.Second, 200*time.Millisecond, "the token still works on the edge after the App's key was switched off")
+	s.waitRefused(t, access)
 	ended := time.Now()
 	out, err = device.exec(prompt)
 	require.Error(t, err)
@@ -148,7 +144,7 @@ args = ['token', '--agent', 'codex', '--studio', '%s']
 	}, tokenTTL+time.Minute, 5*time.Second, "codex exec does not ask for a new sign-in")
 	t.Logf("codex exec asks for a new sign-in %s after its sign-in ended", time.Since(ended).Round(time.Second))
 	term = device.terminal()
-	require.Eventually(t, func() bool { return userCode.MatchString(term.screen()) }, time.Minute, time.Second, "codex does not offer a new sign-in")
+	term.waitCode()
 	term.close()
 	if s.vendor != nil {
 		assert.Empty(t, s.vendor.refused())
@@ -304,7 +300,9 @@ func (c codexTerminal) ready() {
 func (c codexTerminal) askCodex(prompt, reply string, n int) {
 	c.t.Helper()
 	c.typeLine(prompt)
-	require.Eventually(c.t, func() bool { return strings.Count(c.screen(), "• "+reply) >= n }, 90*time.Second, 500*time.Millisecond, "no reply to %q", prompt)
+	c.waitScreen(fmt.Sprintf("reply to %q", prompt), 90*time.Second, 500*time.Millisecond, func(screen string) bool {
+		return strings.Count(screen, "• "+reply) >= n
+	})
 }
 
 func (c codexTerminal) close() { _ = c.command("kill-server").Run() }
