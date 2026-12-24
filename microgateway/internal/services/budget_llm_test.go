@@ -417,3 +417,31 @@ func TestCheckBudgetStatus_LLMRefusalNamesThePeriod(t *testing.T) {
 		assert.EqualError(t, err, want, "period %q", period)
 	}
 }
+
+// The refusal of a project member's App says that its budget is the project
+// allocation; other Apps keep their text, and so does every other reason.
+func TestCheckBudgetStatus_NamesTheProjectAllocation(t *testing.T) {
+	db, repo := setupBudgetServiceTestDB(t)
+	svc := NewDatabaseBudgetService(db, repo, nil).(*DatabaseBudgetService)
+	member := &database.App{Name: "member", IsActive: true, Kind: models.AppKindProjectMember, MonthlyBudget: 10}
+	other := &database.App{Name: "other", IsActive: true, ManagedByProject: true, MonthlyBudget: 10}
+	require.NoError(t, db.Create(member).Error)
+	require.NoError(t, db.Create(other).Error)
+	for _, tc := range []struct {
+		app         uint
+		block, want string
+	}{
+		{member.ID, "", "budget exceeded: project allocation exceeded: current=0.00, estimated=11.00, limit=10.00"},
+		{other.ID, "", "budget exceeded: current=0.00, estimated=11.00, limit=10.00"},
+		{member.ID, "app weekly budget is 0", "budget exceeded: project allocation is 0"},
+		{other.ID, "app weekly budget is 0", "budget exceeded: app weekly budget is 0"},
+		{member.ID, "project monthly budget exceeded", "budget exceeded: project monthly budget exceeded"},
+	} {
+		svc.budgetBlocks = &BudgetBlocks{blocks: map[uint]string{}}
+		if tc.block != "" {
+			svc.budgetBlocks.blocks[tc.app] = tc.block
+		}
+		_, _, err := svc.CheckBudgetStatus(tc.app, nil, 11)
+		assert.EqualError(t, err, tc.want)
+	}
+}

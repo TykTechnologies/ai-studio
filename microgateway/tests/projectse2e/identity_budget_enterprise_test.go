@@ -5,6 +5,7 @@ package projectse2e
 
 import (
 	"net/http"
+	"strconv"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 )
 
 // One Microgateway knows its own spend at once, between budget syncs and on
@@ -52,4 +54,77 @@ func TestE2E_IdentityBudgetStopsBetweenSyncs(t *testing.T) {
 	}
 	assert.GreaterOrEqual(t, served, 5, "$0.45 left at $0.10 a request")
 	assert.LessOrEqual(t, served, 6)
+}
+
+// A project member's key counts towards the member's own budget (contract
+// rule R7), and the refusal says which budget is spent: the user's own or the
+// project allocation. Another member's key in the project is served, and so is
+// the key of an App of the project the member owns.
+func TestE2E_MemberKeyBudgets(t *testing.T) {
+	s := startStudio(t, studioDB(t))
+	llm, _, _ := agentOnLLM(t, s, "member-budget", models.OPENAI, newUpstream(t).URL+"/v1", model, "support")
+	project := &models.Project{Name: "Apollo", BudgetCode: "APL"}
+	require.NoError(t, s.db.Create(project).Error)
+	user := func(name string) uint {
+		u := &models.User{Email: name + "@example.test", Name: name, EmailVerified: true}
+		require.NoError(t, s.db.Create(u).Error)
+		return u.ID
+	}
+	alice, bob, carol := user("alice"), user("bob"), user("carol")
+	allocation := 0.05 // spent by one request: 10 tokens at $0.01
+	hub := &agentTypeProject{Service: projects.NewCommunityService(), id: project.ID, apps: map[uint]bool{}}
+	s.server.SetProjects(hub)
+	key := func(name string, member bool, userID uint, budget *float64) string {
+		t.Helper()
+		cred := &models.Credential{KeyID: name + "-id", Secret: name + "-key", Active: true}
+		require.NoError(t, s.db.Create(cred).Error)
+		app := &models.App{Name: name, UserID: userID, IsActive: true, CredentialID: cred.ID, LLMs: []models.LLM{*llm},
+			ProjectID: &project.ID, ManagedByProject: member, MonthlyBudget: budget}
+		require.NoError(t, s.db.Create(app).Error)
+		if member {
+			require.Equal(t, models.AppKindProjectMember, app.Kind)
+		}
+		hub.apps[app.ID] = true
+		return cred.Secret
+	}
+	aliceKey := key("alice-member", true, alice, nil)
+	bobKey := key("bob-member", true, bob, nil)
+	carolKey := key("carol-member", true, carol, &allocation)
+	projectKey := key("project-app", false, alice, nil)
+	e := startHubEdge(t, "edge-member-budget", s.addr)
+	s.push(t, e.id)
+
+	now := time.Now()
+	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
+	sync := func(list ...budget.IdentityBudgetData) {
+		ev, err := eventbridge.NewEvent(services.BudgetSyncTopic, "control", eventbridge.DirDown,
+			services.BudgetSyncPayload{SequenceNumber: uint64(time.Now().UnixNano()), IdentityIncluded: true, IdentityBudgets: list})
+		require.NoError(t, err)
+		services.NewBudgetSyncHandler(e.db).HandleBudgetSync(ev)
+	}
+	t.Cleanup(func() { sync() })
+	userBudget := func(id uint, usage float64) budget.IdentityBudgetData {
+		return budget.IdentityBudgetData{Scope: models.IdentityBudgetUser, Key: strconv.FormatUint(uint64(id), 10), Limit: 5, Usage: usage,
+			PeriodStart: start, PeriodEnd: start.AddDate(0, 1, 0).Add(-time.Second)}
+	}
+	sync(userBudget(alice, 5), userBudget(carol, 0))
+
+	path := "/llm/rest/" + models.LLMRouteSlug(llm.Name) + "/v1/chat/completions"
+	code, body := e.post(t, aliceKey, path, chat())
+	require.Equal(t, http.StatusForbidden, code, body)
+	assert.Contains(t, body, "user monthly budget exceeded")
+	assert.NotContains(t, body, "allocation")
+	for name, k := range map[string]string{"another member's key": bobKey, "a project App's key": projectKey} {
+		code, body = e.post(t, k, path, chat())
+		assert.Equal(t, http.StatusOK, code, "%s: %s", name, body)
+	}
+
+	code, body = e.post(t, carolKey, path, chat())
+	require.Equal(t, http.StatusOK, code, body)
+	require.Eventually(t, func() bool {
+		code, body = e.post(t, carolKey, path, chat())
+		return code == http.StatusForbidden
+	}, 10*time.Second, 50*time.Millisecond, "the allocation is spent")
+	assert.Contains(t, body, "project allocation exceeded: current=")
+	assert.NotContains(t, body, "user monthly budget")
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/plugins"
 	"github.com/TykTechnologies/midsommar/v2/pkg/gatewayplugin/interfaces"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/rs/zerolog/log"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -73,6 +74,7 @@ type budgetApp struct {
 	monthlyBudget   float64
 	budgetPeriod    string
 	budgetStartDate *time.Time
+	projectMember   bool // its budget is the member's allocation in a project
 }
 
 // llmBudget is the part of an LLM's config its own budget needs: the limit
@@ -245,10 +247,23 @@ func (s *DatabaseBudgetService) budgetApp(appID uint) (budgetApp, error) {
 			monthlyBudget:   app.MonthlyBudget,
 			budgetPeriod:    app.BudgetPeriod,
 			budgetStartDate: app.BudgetStartDate,
+			projectMember:   app.Kind == models.AppKindProjectMember,
 		}, nil
 	})
 }
 
+// blockReason is the control plane's reason for refusing an App, as the
+// caller reads it. A project member's key also counts towards the member's
+// own budget, so the refusal says that this one is the project allocation.
+func (s *DatabaseBudgetService) blockReason(appID uint, reason string) string {
+	if !strings.HasPrefix(reason, "app ") || !strings.HasSuffix(reason, " budget is 0") {
+		return reason
+	}
+	if app, err := s.budgetApp(appID); err != nil || !app.projectMember {
+		return reason
+	}
+	return "project allocation is 0"
+}
 
 // CheckBudget validates if the request is within budget limits
 func (s *DatabaseBudgetService) CheckBudget(appID uint, llmID *uint, estimatedCost float64) error {
@@ -274,7 +289,7 @@ func (s *DatabaseBudgetService) CheckBudgetStatus(appID uint, llmID *uint, estim
 		blocks = edgeBudgetBlocks
 	}
 	if reason, blocked := blocks.Reason(appID); blocked {
-		return 0, 0, fmt.Errorf("budget exceeded: %s", reason)
+		return 0, 0, fmt.Errorf("budget exceeded: %s", s.blockReason(appID, reason))
 	}
 
 	// Get app's monthly budget and budget_start_date
@@ -322,8 +337,12 @@ func (s *DatabaseBudgetService) CheckBudgetStatus(appID uint, llmID *uint, estim
 
 	// Check if request would exceed budget
 	if currentCost+estimatedCost > monthlyBudget {
-		return currentCost, monthlyBudget, fmt.Errorf("budget exceeded: current=%s, estimated=%s, limit=%s",
-			formatBudgetAmount(currentCost), formatBudgetAmount(estimatedCost), formatBudgetAmount(monthlyBudget))
+		which := "" // other Apps keep the text clients have always seen
+		if app.projectMember {
+			which = "project allocation exceeded: "
+		}
+		return currentCost, monthlyBudget, fmt.Errorf("budget exceeded: %scurrent=%s, estimated=%s, limit=%s",
+			which, formatBudgetAmount(currentCost), formatBudgetAmount(estimatedCost), formatBudgetAmount(monthlyBudget))
 	}
 	// Within the App's budget; the LLM's own budget still applies.
 	if spent, limit, err := s.checkLLMBudget(llmID, estimatedCost); err != nil {
