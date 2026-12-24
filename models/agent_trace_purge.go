@@ -92,6 +92,8 @@ func PurgeAgentTraceSession(db *gorm.DB, appID uint, sessionID string) (int64, e
 // payloads, and the bodies the gateway's own log of the same calls keeps
 // (unless the LLM does not log bodies). The log rows stay, as billing and
 // analytics count them (jyx.130). It returns the number of payloads deleted.
+// For spans that stay, the caller sets their content_state and strips their
+// staged capture events.
 func PurgeAgentTraceContent(db *gorm.DB, appID uint, spanIDs [][]byte) (int64, error) {
 	var total int64
 	for start := 0; start < len(spanIDs); start += purgeChunk {
@@ -144,10 +146,14 @@ func hexSpanIDs(ids [][]byte) []string {
 // end user or on-behalf-of subject is endUser (exact match), or with a span
 // that declared endUser or was made on their behalf, for a right-to-erasure
 // purge. The subject, and a span's end user, are compared as stored, cut by
-// BoundTraceIdentity.
+// BoundTraceIdentity. A session can hold other people's calls too. An empty
+// endUser names nobody: no session.
 func AgentTraceSessionsOfEndUser(db *gorm.DB, scope AgentTraceAppScope, endUser string) ([]AgentTraceSession, error) {
 	var out []AgentTraceSession
 	subject := BoundTraceIdentity(endUser)
+	if subject == "" {
+		return nil, nil // else every session that names nobody
+	}
 	onBehalf := scope.apply(db.Model(&AgentTraceSpan{}), "app_id").Select("session_id").
 		Where("on_behalf_of = ?", subject)
 	// Repeats the predicate of AgentTraceSpanEndUserIndex.

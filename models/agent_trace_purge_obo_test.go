@@ -128,6 +128,11 @@ func TestAgentTraceSessionsOfEndUser_SpanEndUser(t *testing.T) {
 			require.NoError(t, err)
 			assert.Empty(t, got)
 		}
+		// Sessions c and d, their spans and every on_behalf_of name nobody.
+		require.NoError(t, db.Model(&AgentTraceSession{}).Where("id IN ?", []string{"c", "d"}).Update("end_user", "").Error)
+		got, err := AgentTraceSessionsOfEndUser(db, AgentTraceAppScope{AllApps: true}, "")
+		require.NoError(t, err)
+		assert.Empty(t, got, "an empty end user matches no session")
 
 		explain, scan := "EXPLAIN QUERY PLAN ", ""
 		if db.Dialector.Name() == "postgres" {
