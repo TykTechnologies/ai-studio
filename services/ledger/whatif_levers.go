@@ -47,11 +47,17 @@ func (m routing) apply(_ context.Context, db *gorm.DB, s *whatIfScope, out *mode
 		out.Skipped = models.WhatIfCurrency
 		return nil
 	}
-	s.prices[p.ID] = p
+	stored := p
 	// Without a price for the cache, its tokens are not free.
 	p.CacheReadPT, p.CacheWritePT = cmp.Or(p.CacheReadPT, p.CPIT), cmp.Or(p.CacheWritePT, p.CPIT)
+	cost := listCost(p, moved.UncachedTokens, moved.OutputTokens, moved.CacheReadTokens, moved.CacheWriteTokens, 0)
+	if cost == 0 { // a price below 0 or far too high: the model is not free
+		out.Skipped = models.WhatIfNoPrice
+		return nil
+	}
+	s.prices[p.ID] = stored
 	baseline, projected := s.baseline, s.baseline
-	projected.CostNanos += listCost(p, moved.UncachedTokens, moved.OutputTokens, moved.CacheReadTokens, moved.CacheWriteTokens, 0) - moved.CostNanos
+	projected.CostNanos += cost - moved.CostNanos
 	out.Baseline, out.Projected, out.QualityUnknown = &baseline, &projected, true
 	return nil
 }
@@ -86,8 +92,9 @@ func (t cacheLifetime) apply(_ context.Context, _ *gorm.DB, s *whatIfScope, out 
 			llm           uint
 		}
 		type before struct {
-			at   time.Time
-			hour bool // it wrote for an hour
+			at    time.Time
+			hour  bool // it or one before it wrote for an hour
+			short bool // the last write had a part for 5 minutes
 		}
 		last := map[cache]before{}
 		for _, r := range l.records {
@@ -97,7 +104,11 @@ func (t cacheLifetime) apply(_ context.Context, _ *gorm.DB, s *whatIfScope, out 
 			}
 			k := cache{c.ThreadID, c.Model, c.LLMID}
 			b := last[k]
-			last[k] = before{c.CalledAt, b.hour || c.CacheWrite1hTokens > 0}
+			now := before{c.CalledAt, b.hour || c.CacheWrite1hTokens > 0, b.short}
+			if c.CacheWriteTokens > 0 {
+				now.short = c.CacheWrite1hTokens < c.CacheWriteTokens
+			}
+			last[k] = now
 			applies = true
 			p := l.price(r)
 			was := listCost(p, c.UncachedTokens, c.OutputTokens, c.CacheReadTokens, c.CacheWriteTokens, c.CacheWrite1hTokens)
@@ -107,7 +118,7 @@ func (t cacheLifetime) apply(_ context.Context, _ *gorm.DB, s *whatIfScope, out 
 			}
 			read, write := c.CacheReadTokens, c.CacheWriteTokens
 			if pause := c.CalledAt.Sub(b.at); !b.at.IsZero() && pause > 5*time.Minute && pause <= time.Hour {
-				if more := min(l.kept(c)-read, write); t.Minutes == 60 && !b.hour && more > 0 {
+				if more := min(l.kept(c)-read, write); t.Minutes == 60 && b.short && more > 0 {
 					read, write = read+more, write-more
 				} else if t.Minutes == 5 && b.hour {
 					read, write = 0, read+write
@@ -120,10 +131,10 @@ func (t cacheLifetime) apply(_ context.Context, _ *gorm.DB, s *whatIfScope, out 
 			// What the call cost, at the rate of its list prices: it can have been
 			// charged with a discount.
 			cost := nanos(r.Cost)
-			now := int64(math.Round(float64(cost) * float64(listCost(p, c.UncachedTokens, c.OutputTokens, read, write, hour)) / float64(was)))
+			changed := int64(math.Round(float64(cost) * float64(listCost(p, c.UncachedTokens, c.OutputTokens, read, write, hour)) / float64(was)))
 			change.CacheReadTokens += read - c.CacheReadTokens
 			change.CacheWriteTokens += write - c.CacheWriteTokens
-			change.CostNanos += now - cost
+			change.CostNanos += changed - cost
 		}
 	}, func(baseline models.WhatIfTotals) {
 		switch {
