@@ -314,6 +314,7 @@ func TestResolveTokenUserJITLostRace_Postgres(t *testing.T) {
 			require.True(t, raced)
 			require.Equal(t, services.TokenUserResolved, res.Status, res.Reason)
 			assert.Equal(t, first.ID, res.User.ID)
+			assert.False(t, res.Created)
 			var n int64
 			require.NoError(t, db.Unscoped().Model(&models.User{}).Where("email LIKE ?", "jo%").Count(&n).Error)
 			assert.EqualValues(t, 1, n)
@@ -341,6 +342,7 @@ func TestResolveTokenUserJITLostRaceBeforeEmailCheck(t *testing.T) {
 	require.True(t, raced)
 	require.Equal(t, services.TokenUserResolved, res.Status, res.Reason)
 	assert.Equal(t, first.ID, res.User.ID)
+	assert.False(t, res.Created)
 }
 
 func TestLinkUserExternalIdentity(t *testing.T) {

@@ -153,13 +153,12 @@ func (s *Service) ResolveTokenUser(ctx context.Context, req TokenUserRequest) (*
 			return &TokenUserResult{Status: TokenUserNotProvisioned, Reason: fmt.Sprintf("no user is linked to the subject of issuer %q and just-in-time provisioning is off", issuer.Slug)}, nil
 		}
 		var reason string
-		if user, reason, err = s.provisionTokenUser(ctx, &issuer, req); err != nil || user == nil {
+		if user, created, reason, err = s.provisionTokenUser(ctx, &issuer, req); err != nil || user == nil {
 			if err == nil {
 				return &TokenUserResult{Status: TokenUserNotProvisioned, Reason: reason}, nil
 			}
 			return nil, err
 		}
-		created = true
 	}
 	switch {
 	case user.Disabled:
@@ -210,31 +209,32 @@ func (s *Service) linkedTokenUser(db *gorm.DB, issuer *models.TokenIssuer, subje
 
 // provisionTokenUser creates and links the user of an unlinked subject
 // (just-in-time provisioning). It returns a nil user and the reason when
-// the token cannot make one.
-func (s *Service) provisionTokenUser(ctx context.Context, issuer *models.TokenIssuer, req TokenUserRequest) (*models.User, string, error) {
+// the token cannot make one. created is false for the user of another replica
+// that was first: its groups may already be a newer token's.
+func (s *Service) provisionTokenUser(ctx context.Context, issuer *models.TokenIssuer, req TokenUserRequest) (user *models.User, created bool, reason string, err error) {
 	key := issuer.LinkKey()
 	if key == "" {
-		return nil, fmt.Sprintf("the URL of issuer %q does not resolve", issuer.Slug), nil
+		return nil, false, fmt.Sprintf("the URL of issuer %q does not resolve", issuer.Slug), nil
 	}
 	email := strings.TrimSpace(req.Email)
 	if email == "" || !strings.Contains(email, "@") {
-		return nil, fmt.Sprintf("just-in-time provisioning needs an email in the %q claim", issuer.EmailClaim), nil
+		return nil, false, fmt.Sprintf("just-in-time provisioning needs an email in the %q claim", issuer.EmailClaim), nil
 	}
 	unique, err := models.IsEmailUnique(s.DB, email, 0)
 	if err != nil {
-		return nil, "", err
+		return nil, false, "", err
 	}
 	if !unique {
 		// Another replica may have provisioned the subject since the caller
 		// looked for its link: its user.
-		existing, stale, err := s.linkedTokenUser(issuer, req.Subject)
+		existing, stale, err := s.linkedTokenUser(s.DB, issuer, req.Subject)
 		if err != nil {
-			return nil, "", err
+			return nil, false, "", err
 		}
 		if existing != nil && !stale {
-			return existing, "", nil
+			return existing, false, "", nil
 		}
-		return nil, "a user with the token's email exists; an administrator links the subject to that user", nil
+		return nil, false, "a user with the token's email exists; an administrator links the subject to that user", nil
 	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
@@ -244,12 +244,12 @@ func (s *Service) provisionTokenUser(ctx context.Context, issuer *models.TokenIs
 	// satisfies the account model and is never disclosed.
 	password, err := randomPassword()
 	if err != nil {
-		return nil, "", err
+		return nil, false, "", err
 	}
 	// The user and its link are stored together: a user without the link
 	// would hold the email, and the subject could never be provisioned.
 	var stored uint
-	user, err := s.createUser(UserDTO{
+	user, err = s.createUser(UserDTO{
 		Email:         email,
 		Name:          name,
 		Password:      password,
@@ -265,23 +265,23 @@ func (s *Service) provisionTokenUser(ctx context.Context, issuer *models.TokenIs
 		// Another replica provisioned the subject first: its user. (This
 		// one's, when a later step failed: the next token finds it.)
 		if existing, stale, lerr := s.linkedTokenUser(s.DB, issuer, req.Subject); lerr == nil && existing != nil && !stale && existing.ID != stored {
-			return existing, "", nil
+			return existing, false, "", nil
 		}
 		var he helpers.ErrorResponse
 		if errors.As(err, &he) && he.StatusCode < 500 {
 			// Refused by the account rules (the allowed sign-up domains, a
 			// plugin): not provisioned, with the reason.
-			return nil, "the user could not be created: " + he.Message, nil
+			return nil, false, "the user could not be created: " + he.Message, nil
 		}
-		return nil, "", fmt.Errorf("provision token user: %w", err)
+		return nil, false, "", fmt.Errorf("provision token user: %w", err)
 	}
 	s.emitTokenUserLinksChanged(user.ID)
 	if err := s.DB.Preload("Groups").First(user, user.ID).Error; err != nil {
-		return nil, "", err
+		return nil, false, "", err
 	}
 	logger.Infof("Provisioned user %d for a subject of token issuer %q", user.ID, issuer.Slug)
 	s.auditTokenUserCreated(ctx, issuer, user)
-	return user, "", nil
+	return user, true, "", nil
 }
 
 // auditTokenUserCreated records a just-in-time provisioned user in the
