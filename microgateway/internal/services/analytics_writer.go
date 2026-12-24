@@ -66,6 +66,11 @@ type AnalyticsWriter struct {
 	stopOnce sync.Once
 	started  atomic.Bool
 
+	// eventsRefused: the database had no room for a flush with events, and
+	// none were stored since (noteFlush). Only the writer's goroutine uses
+	// it.
+	eventsRefused bool
+
 	written     atomic.Uint64
 	expired     atomic.Uint64
 	dropped     atomic.Uint64
@@ -228,7 +233,7 @@ func (w *AnalyticsWriter) flush(events []*database.AnalyticsEvent) {
 	// what grows it. Noted for /ready and the metrics; the rows are handled
 	// as before.
 	if err == nil || !isBusyError(err) {
-		_ = database.NoteWrite(database.WriteAnalytics, err)
+		w.noteFlush(len(events) > 0, err)
 	}
 	// While there is no room, every flush fails the same way, several times
 	// a second: NoteWrite logs the condition once when it begins and once
@@ -292,6 +297,21 @@ func (w *AnalyticsWriter) flush(events []*database.AnalyticsEvent) {
 	if err != nil && !full {
 		log.Error().Err(err).Int("events", failed).Msg("Analytics writer: flush failed; events dropped, budget usage kept for the next flush")
 	}
+}
+
+// noteFlush reports a flush's outcome to database.NoteWrite. Budget usage
+// mostly updates rows in place, which a full database can still allow: once
+// events were refused, only a flush that stores events shows there is room.
+func (w *AnalyticsWriter) noteFlush(hasEvents bool, err error) {
+	switch {
+	case hasEvents && database.IsStorageFull(err):
+		w.eventsRefused = true
+	case hasEvents && err == nil:
+		w.eventsRefused = false
+	case err == nil && w.eventsRefused:
+		return
+	}
+	_ = database.NoteWrite(database.WriteAnalytics, err)
 }
 
 // withBusyRetry runs fn in a transaction, retrying while the database is

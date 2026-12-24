@@ -3,6 +3,7 @@ package data_session
 import (
 	"context"
 	"crypto/tls"
+	"database/sql"
 	"fmt"
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"net"
@@ -13,6 +14,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/netguard"
 	"github.com/TykTechnologies/midsommar/v2/pkg/netguard/conntargets"
+	"github.com/TykTechnologies/midsommar/v2/switches"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/postgres"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/vectorstores/pgvector"
@@ -89,16 +91,27 @@ func pineconeClient(d *models.Datasource) (*pineconeSDK.Client, error) {
 }
 
 // openPostgres opens the datasource's pgvector database through the
-// datasource's dialer.
-func openPostgres(d *models.Datasource) (*gorm.DB, error) {
+// datasource's dialer. The caller calls the returned function when it is done
+// with the database and has read its results.
+func openPostgres(d *models.Datasource) (*gorm.DB, func(), error) {
 	cfg, err := pgx.ParseConfig(d.DBConnString)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	cfg.DialFunc = exemption(d).DialContext
 	cfg.LookupFunc = pgLookup(d)
-	return gorm.Open(postgres.New(postgres.Config{Conn: stdlib.OpenDB(*cfg)}), pgvectorGormConfig())
+	pool := openPool(*cfg)
+	closePool := func() { closeWithin(closeWait, func() { switches.CloseClient(pool) }) }
+	db, err := gorm.Open(postgres.New(postgres.Config{Conn: pool}), pgvectorGormConfig())
+	if err != nil {
+		closePool()
+		return nil, nil, err
+	}
+	return db, closePool, nil
 }
+
+// openPool opens the connection pool of openPostgres; tests replace it.
+var openPool = func(cfg pgx.ConnConfig) *sql.DB { return stdlib.OpenDB(cfg) }
 
 // pgvectorGormConfig is the gorm configuration of a datasource's pgvector
 // connection. Its logger is the application's: a statement is logged with

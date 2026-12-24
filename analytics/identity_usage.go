@@ -93,7 +93,7 @@ func GetIdentityUsage(db *gorm.DB, startDate, endDate time.Time, groupBy string,
 	}
 	q := db.Model(&models.LLMChatRecord{}).
 		Where("time_stamp >= ? AND time_stamp < ?", startDate, endDate).
-		Where("(interaction_type IS NULL OR interaction_type <> ?)", models.GuardrailJudgeInteraction)
+		Where(models.NotOwnCallSQL(""))
 	if f.AgentID != nil {
 		q = q.Where("agent_id = ?", *f.AgentID)
 	}

@@ -431,19 +431,21 @@ func TestRoll_Coverage(t *testing.T) {
 	assert.Zero(t, got.session.TaxonomyVersionID)
 }
 
-// A judge's record has the session, request id and user of the request it
-// judged.
-func TestRoll_JudgeCalls(t *testing.T) {
+// The gateway's own calls are no calls of a session, whatever their records
+// say: a judge's has the session, request id and user of the request it judged.
+func TestRoll_OwnCalls(t *testing.T) {
 	g := newGateway(t)
 	g.cost = 1
 	g.call(user("a"), assistant("b"))
 	want := g.roll()
-	judge := g.rows.records[0]
-	judge.InteractionType, judge.ID = models.GuardrailJudgeInteraction, 9
-	judge.TimeStamp = judge.TimeStamp.Add(-time.Second)
-	g.rows.records = append(g.rows.records, judge)
-	assert.Equal(t, want, g.roll())
-	assert.Equal(t, rollups{}, roll(sessionRows{records: []models.LLMChatRecord{judge}}, priced))
+	for i, interaction := range []models.InteractionType{models.GuardrailJudgeInteraction, models.ContextClassifierInteraction} {
+		own := g.rows.records[0]
+		own.InteractionType, own.ID = interaction, uint(9+i)
+		own.TimeStamp = own.TimeStamp.Add(-time.Second)
+		g.rows.records = append(g.rows.records, own)
+		assert.Equal(t, want, g.roll(), interaction)
+		assert.Equal(t, rollups{}, roll(sessionRows{records: []models.LLMChatRecord{own}}, priced), interaction)
+	}
 }
 
 // An administrator publishes a new version while the session runs. A row keeps
