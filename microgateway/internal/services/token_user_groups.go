@@ -360,7 +360,7 @@ func (a *TokenAuthenticator) syncUser(ctx context.Context, res *tokenauth.Result
 				log.Debug().Msg("Token auth: the user's links changed while the control plane was asked; asking again")
 				continue
 			} else if err != nil {
-				log.Error().Err(err).Msg("Token auth: a token user's links are used, but a restart before the next change loads the previous ones")
+				log.Error().Err(err).Msg("Token auth: the control plane's answer about a token user is not held")
 			}
 			answer = UserLink{UserID: uint(resp.UserLinks[0].UserId), Groups: userGroups(resp.UserLinks[0].Groups)}
 		}

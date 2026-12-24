@@ -41,6 +41,8 @@ const (
 	textStart = 3 << 10
 	textEnd   = 1 << 10
 	toolName  = 128
+	// MaxText is about the most that is sent of a block, in bytes.
+	MaxText = textStart + textEnd
 )
 
 // textOf is what may be sent of a block, "" for nothing: only what its format
@@ -112,7 +114,7 @@ func input(b *capture.Block, text string) json.RawMessage {
 		Tool string `json:"tool,omitempty"`
 		Text string `json:"text"`
 	}{b.Kind.String(), b.Role.String(), cut(b.Tool, toolName), text}
-	if len(in.Text) > textStart+textEnd {
+	if len(in.Text) > MaxText {
 		end := in.Text[len(in.Text)-textEnd:]
 		for len(end) > 0 && !utf8.RuneStart(end[0]) {
 			end = end[1:]

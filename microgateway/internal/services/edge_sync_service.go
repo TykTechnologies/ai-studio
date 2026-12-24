@@ -681,17 +681,6 @@ func (s *EdgeSyncService) syncApps(tx *gorm.DB, apps []*pb.AppConfig, kept []uin
 	log.Debug().Int("count", len(apps)).Msg("Syncing Apps to local SQLite")
 
 	var raised []budgetRaise
-	// The upsert writes whole rows: the agent flag is kept, as a snapshot
-	// that does not list an App as an agent may be older than the App's
-	// other sources, or an older control plane's.
-	flagged, err := loadAgentFlags(tx)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read which Apps are agents: %w", err)
-	}
-	wasAgent := make(map[uint32]bool, len(flagged))
-	for _, id := range flagged {
-		wasAgent[id] = true
-	}
 	ids := append(make([]uint, 0, len(apps)+len(kept)), kept...)
 
 	// Collect join table records across all apps for batch insert
@@ -728,8 +717,6 @@ func (s *EdgeSyncService) syncApps(tx *gorm.DB, apps []*pb.AppConfig, kept []uin
 
 			ExpectedAgentTypes:      database.JSONList(pbApp.ExpectedAgentTypes),
 			AgentTypeMismatchAction: pbApp.AgentTypeMismatchAction,
-
-			Agent: wasAgent[pbApp.Id],
 		}
 
 		// Handle JSON fields with proper conversion
@@ -757,7 +744,11 @@ func (s *EdgeSyncService) syncApps(tx *gorm.DB, apps []*pb.AppConfig, kept []uin
 			}
 		}
 
-		if err := upsertByID(tx, app, uint(pbApp.Id), pbApp.IsActive); err != nil {
+		// Without the agent flag, which stays as it is: a snapshot that does
+		// not list an App as an agent may be older than the App's other
+		// sources, or an older control plane's, and the flag may be written
+		// at the same time (storeAgentAppFlags).
+		if err := upsertByID(tx.Omit("Agent").Session(&gorm.Session{}), app, uint(pbApp.Id), pbApp.IsActive); err != nil {
 			return nil, fmt.Errorf("failed to insert App %d: %w", pbApp.Id, err)
 		}
 

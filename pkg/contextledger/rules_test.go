@@ -65,7 +65,7 @@ func TestRule(t *testing.T) {
 
 func TestSplitCache(t *testing.T) {
 	assert.Equal(t, []CacheSplit{{Read: 10}, {Read: 5, Write: 7, Uncached: 0}, {}, {Write: 1, Uncached: 7}},
-		SplitCache([]int64{10, 12, 0, 8}, 15, 8))
+		SplitCache(nil, []int64{10, 12, 0, 8}, 15, 8))
 	for range 1000 {
 		tokens, total := make([]int64, rand.IntN(6)), int64(0)
 		for i := range tokens {
@@ -75,7 +75,7 @@ func TestSplitCache(t *testing.T) {
 		read := rand.Int64N(total + 1)
 		write := rand.Int64N(total - read + 1)
 		var sum CacheSplit
-		for i, s := range SplitCache(tokens, read, write) {
+		for i, s := range SplitCache(nil, tokens, read, write) {
 			assert.Equal(t, tokens[i], s.Read+s.Write+s.Uncached)
 			sum.Read, sum.Write, sum.Uncached = sum.Read+s.Read, sum.Write+s.Write, sum.Uncached+s.Uncached
 		}

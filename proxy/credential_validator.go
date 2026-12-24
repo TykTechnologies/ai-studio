@@ -755,14 +755,13 @@ func (cv *CredentialValidator) authenticate(next http.Handler) http.Handler {
 
 					// For tool requests, validate the app has access to the tool
 					if toolSlug := toolSlugFromPath(r.URL.Path); toolSlug != "" {
-						toolCtx, ok := cv.authorizeToolAccess(w, r, app, toolSlug)
+						// On top of ctx: the checks after authentication need the
+						// identity.
+						toolCtx, ok := cv.authorizeToolAccess(w, r.WithContext(ctx), app, toolSlug)
 						if !ok {
 							return
 						}
-						ctx = context.WithValue(toolCtx, "app", app)
-
-						captureApp(ctx, app)
-						next.ServeHTTP(w, r.WithContext(ctx))
+						next.ServeHTTP(w, r.WithContext(toolCtx))
 						return
 					}
 

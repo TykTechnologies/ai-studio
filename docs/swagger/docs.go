@@ -1926,6 +1926,146 @@ const docTemplate = `{
                 }
             }
         },
+        "/analytics/coding-sessions/{id}/insights": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "What fixed rules found in the session, those that waste most first, from the context ledger (Enterprise): large tool results that many later calls sent again, tool calls repeated in a turn with the same result, prompt cache misses, large or unused definitions of MCP tools, and small turns by an expensive model. The waste is an estimate, and different rules can find the same tokens. Only covered_calls of the session's calls were looked at. The sessions it started are not included.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "List the insights on a coding-agent session",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Session ID (id, not session_id)",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.CodingSessionInsightList"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/analytics/coding-sessions/{id}/screening-hits": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The session's compliance events, the last ones first, with those of the same finding put together: an agent sends its whole conversation with every call, so a finding comes again with each one. Blocked requests are included. A script filter's events are there only if the script writes the request_id to their metadata. A guardrail's hit names the tool call whose result was flagged, from the context ledger (Enterprise). It never has the text. Needs the permission to read compliance events as well. The sessions it started are not included.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "List what filters and guardrails flagged in a coding-agent session",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Session ID (id, not session_id)",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page number (default 1)",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Hits per page (default 25, at most 100)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.CodingSessionScreeningHitList"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Busy: try again after the seconds in Retry-After",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/analytics/coding-sessions/{id}/tool-calls": {
             "get": {
                 "security": [
@@ -2271,6 +2411,113 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/analytics/insights": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "What fixed rules found in the sessions of coding agents, the latest first, and what it comes to by rule and currency, from the context ledger (Enterprise). An insight is of the UTC day of its last call. The waste is an estimate, and different rules can find the same tokens, so their totals must not be added up, nor amounts of different currencies. Only covered_calls of the calls were looked at.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "List the insights on coding-agent sessions",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Start date (YYYY-MM-DD)",
+                        "name": "start_date",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date (YYYY-MM-DD)",
+                        "name": "end_date",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only this rule: resent_tool_result, tool_call_loop, cache_miss, mcp_tool_definitions or top_model_small_turns",
+                        "name": "rule",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only this agent type of the catalog",
+                        "name": "agent_type_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Only this App",
+                        "name": "app_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Only this project; 0 for sessions without one",
+                        "name": "project_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Only this team; 0 for sessions without one",
+                        "name": "team_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Only this Studio user; 0 for sessions without a known user",
+                        "name": "user_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page number (default 1)",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Insights per page (default 25, at most 100)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.LedgerInsightList"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
                         "schema": {
                             "$ref": "#/definitions/models.ErrorResponse"
                         }
@@ -19423,6 +19670,43 @@ const docTemplate = `{
                         "description": "Service Unavailable",
                         "schema": {
                             "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/ledger-classifier": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "For the last 7 UTC days, today included: the LLMs that can be the classifier, each with an estimate of what it would cost without sampling; the calls and cost of the one in the settings; and the blocks it did not get. The estimate is the price of the input of one call for each recorded block it would be asked about. cost is null without a model price. Full administrators only (Enterprise).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ledger"
+                ],
+                "summary": "Get what the context ledger's classifier costs and leaves out",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.LedgerClassifierResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
                         }
                     }
                 }
@@ -44600,6 +44884,48 @@ const docTemplate = `{
                 }
             }
         },
+        "api.CodingSessionHitToolCall": {
+            "type": "object",
+            "properties": {
+                "call_id": {
+                    "type": "integer"
+                },
+                "mcp_server": {
+                    "type": "string"
+                },
+                "sub_agent": {
+                    "type": "boolean"
+                },
+                "time": {
+                    "type": "string"
+                },
+                "turn_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.CodingSessionInsightList": {
+            "type": "object",
+            "properties": {
+                "calls": {
+                    "type": "integer"
+                },
+                "covered_calls": {
+                    "description": "CoveredCalls are the calls the breakdown is of. The others cost something\ntoo, but what their context was made of is not known.",
+                    "type": "integer"
+                },
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.LedgerInsight"
+                    }
+                },
+                "updated_at": {
+                    "description": "UpdatedAt is when the session was last looked at, a few minutes after a call,\nnull when it was not yet.",
+                    "type": "string"
+                }
+            }
+        },
         "api.CodingSessionList": {
             "type": "object",
             "properties": {
@@ -44633,6 +44959,73 @@ const docTemplate = `{
             "properties": {
                 "data": {
                     "$ref": "#/definitions/api.CodingSession"
+                }
+            }
+        },
+        "api.CodingSessionScreeningHit": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "description": "Action is what the filter did, such as block, redact or quarantine.",
+                    "type": "string"
+                },
+                "event_id": {
+                    "description": "EventID is the last of its compliance events (/compliance/events/{id}).",
+                    "type": "integer"
+                },
+                "event_type": {
+                    "description": "EventType is that of the compliance events, for a guardrail \"guardrail.\"\nand the detector.",
+                    "type": "string"
+                },
+                "filter": {
+                    "type": "string"
+                },
+                "first_at": {
+                    "type": "string"
+                },
+                "last_at": {
+                    "type": "string"
+                },
+                "requests": {
+                    "description": "Requests is how many of the session's requests it was flagged in.",
+                    "type": "integer"
+                },
+                "severity": {
+                    "type": "string"
+                },
+                "tool": {
+                    "description": "Tool is the tool whose call or result was flagged, \"\" for anything else or\nwhen it is not known.",
+                    "type": "string"
+                },
+                "tool_call": {
+                    "description": "ToolCall is that tool call as /tool-calls lists it. It is null when the\nresult never reached the model, or its details are gone.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.CodingSessionHitToolCall"
+                        }
+                    ]
+                }
+            }
+        },
+        "api.CodingSessionScreeningHitList": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.CodingSessionScreeningHit"
+                    }
+                },
+                "meta": {
+                    "$ref": "#/definitions/api.CodingSessionPageMeta"
+                },
+                "raw_expired_on": {
+                    "description": "RawExpiredOn is the day (YYYY-MM-DD) since when the tool call of a hit\ncannot be told, null while it can.",
+                    "type": "string"
+                },
+                "truncated": {
+                    "description": "Truncated is true when the session has so many compliance events that the\noldest are left out.",
+                    "type": "boolean"
                 }
             }
         },
@@ -44673,6 +45066,10 @@ const docTemplate = `{
                 "mcp_server": {
                     "description": "MCPServer is the tool's server, \"\" for none.",
                     "type": "string"
+                },
+                "screening_hits": {
+                    "description": "ScreeningHits is how many of the session's screening hits are of this tool\ncall, of its last 5,000 compliance events. It is null without the permission\nto read them.",
+                    "type": "integer"
                 },
                 "sub_agent": {
                     "description": "SubAgent is true for a sub-agent within the session.",
@@ -47145,6 +47542,14 @@ const docTemplate = `{
                 }
             }
         },
+        "api.LedgerClassifierResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/ledger.ClassifierReport"
+                }
+            }
+        },
         "api.LedgerCoverage": {
             "type": "object",
             "properties": {
@@ -47153,6 +47558,166 @@ const docTemplate = `{
                 },
                 "covered_calls": {
                     "description": "CoveredCalls are the calls the breakdown is of. The others cost something\ntoo, but what their context was made of is not known.",
+                    "type": "integer"
+                }
+            }
+        },
+        "api.LedgerInsight": {
+            "type": "object",
+            "properties": {
+                "call_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "calls": {
+                    "description": "Calls is how many calls it is about, and CallIDs the first 20 of them.",
+                    "type": "integer"
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "details": {
+                    "description": "Details are more figures, by rule:\n  - resent_tool_result: tool (the client chose the name), result_tokens\n  - tool_call_loop: tool, turn_id, sub_agent\n  - cache_miss: cause (prefix_changed, other_model, expired, or\n    probably_expired when the vendor names no lifetime), caused_by (harness or\n    gateway for prefix_changed, else \"\"), changed (which of tools_or_system,\n    settings, prompt_cache_key and messages)\n  - mcp_tool_definitions: server, tools, unused_tools, and the most that the\n    definitions took of one call, definition_tokens and unused_tokens\n  - top_model_small_turns: model, tokens, cost and currency of those turns",
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "first_call_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "last_call_at": {
+                    "type": "string"
+                },
+                "rule": {
+                    "description": "Rule is resent_tool_result (a large tool result that many later calls sent\nagain), tool_call_loop (the same tool call with the same result, again and\nagain in one turn), cache_miss (calls that did not read what the call before\nhad left in the vendor's prompt cache), mcp_tool_definitions (an MCP server\nwhose tool definitions are large, or were never used) or\ntop_model_small_turns (turns with one short question and answer, by a model\nof which the vendor has a much cheaper one). RuleVersion changes with what the\nrule finds.",
+                    "type": "string"
+                },
+                "rule_version": {
+                    "type": "integer"
+                },
+                "wasted_cost": {
+                    "description": "WastedCost is null when there is none in one currency.",
+                    "type": "number"
+                },
+                "wasted_tokens": {
+                    "description": "WastedTokens and WastedCost are estimates: what the result came to in the\nlater calls, what the calls took that asked for the same again, the tokens that\nwere not read from the cache and what they cost above a read, or what the\ndefinitions of unused tools took. They are 0 and null for\ntop_model_small_turns: whether the cheaper model answers as well is not known.",
+                    "type": "integer"
+                }
+            }
+        },
+        "api.LedgerInsightList": {
+            "type": "object",
+            "properties": {
+                "calls": {
+                    "type": "integer"
+                },
+                "covered_calls": {
+                    "description": "CoveredCalls are the calls the breakdown is of. The others cost something\ntoo, but what their context was made of is not known.",
+                    "type": "integer"
+                },
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.LedgerSessionInsight"
+                    }
+                },
+                "meta": {
+                    "$ref": "#/definitions/api.CodingSessionPageMeta"
+                },
+                "totals": {
+                    "description": "Totals are of all pages.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.LedgerInsightTotal"
+                    }
+                }
+            }
+        },
+        "api.LedgerInsightTotal": {
+            "type": "object",
+            "properties": {
+                "currency": {
+                    "description": "Currency is \"\" for insights without a cost in one currency.",
+                    "type": "string"
+                },
+                "insights": {
+                    "type": "integer"
+                },
+                "rule": {
+                    "type": "string"
+                },
+                "wasted_cost": {
+                    "type": "number"
+                },
+                "wasted_tokens": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.LedgerSessionInsight": {
+            "type": "object",
+            "properties": {
+                "agent_type_id": {
+                    "description": "AgentTypeID is the agent type in the catalog, \"\" when it is not known.",
+                    "type": "string"
+                },
+                "app_id": {
+                    "type": "integer"
+                },
+                "call_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "calls": {
+                    "description": "Calls is how many calls it is about, and CallIDs the first 20 of them.",
+                    "type": "integer"
+                },
+                "coding_session_id": {
+                    "description": "CodingSessionID is the session's id in /analytics/coding-sessions, null when\nit is not there any more. Session has the calls of it.",
+                    "type": "integer"
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "details": {
+                    "description": "Details are more figures, by rule:\n  - resent_tool_result: tool (the client chose the name), result_tokens\n  - tool_call_loop: tool, turn_id, sub_agent\n  - cache_miss: cause (prefix_changed, other_model, expired, or\n    probably_expired when the vendor names no lifetime), caused_by (harness or\n    gateway for prefix_changed, else \"\"), changed (which of tools_or_system,\n    settings, prompt_cache_key and messages)\n  - mcp_tool_definitions: server, tools, unused_tools, and the most that the\n    definitions took of one call, definition_tokens and unused_tokens\n  - top_model_small_turns: model, tokens, cost and currency of those turns",
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "first_call_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "last_call_at": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "rule": {
+                    "description": "Rule is resent_tool_result (a large tool result that many later calls sent\nagain), tool_call_loop (the same tool call with the same result, again and\nagain in one turn), cache_miss (calls that did not read what the call before\nhad left in the vendor's prompt cache), mcp_tool_definitions (an MCP server\nwhose tool definitions are large, or were never used) or\ntop_model_small_turns (turns with one short question and answer, by a model\nof which the vendor has a much cheaper one). RuleVersion changes with what the\nrule finds.",
+                    "type": "string"
+                },
+                "rule_version": {
+                    "type": "integer"
+                },
+                "session": {
+                    "$ref": "#/definitions/api.LedgerCoverage"
+                },
+                "wasted_cost": {
+                    "description": "WastedCost is null when there is none in one currency.",
+                    "type": "number"
+                },
+                "wasted_tokens": {
+                    "description": "WastedTokens and WastedCost are estimates: what the result came to in the\nlater calls, what the calls took that asked for the same again, the tokens that\nwere not read from the cache and what they cost above a read, or what the\ndefinitions of unused tools took. They are 0 and null for\ntop_model_small_turns: whether the cheaper model answers as well is not known.",
                     "type": "integer"
                 }
             }
@@ -54752,6 +55317,95 @@ const docTemplate = `{
                 }
             }
         },
+        "ledger.ClassifierLLM": {
+            "type": "object",
+            "properties": {
+                "blocks": {
+                    "description": "Blocks are the recorded blocks that it would be asked about without\nsampling, with the taxonomy version in the settings, and ClassifierCalls.\nOne it knows is not asked about again, so there are fewer calls.",
+                    "type": "integer"
+                },
+                "cost": {
+                    "description": "Cost is the estimated cost of the input of a call for each of them, null\nwithout a model price.",
+                    "type": "number"
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "privacy_score": {
+                    "type": "integer"
+                },
+                "vendor": {
+                    "type": "string"
+                }
+            }
+        },
+        "ledger.ClassifierReport": {
+            "type": "object",
+            "properties": {
+                "classifier_calls": {
+                    "description": "ClassifierCalls are the calls that classifiers got. The ledger has a\nblock that one placed in the category it chose, like one that a rule\nplaced there, so the calls are counted with the blocks of each LLM. A\nblock can be in both.",
+                    "type": "integer"
+                },
+                "days": {
+                    "type": "integer"
+                },
+                "llms": {
+                    "description": "LLMs are those that can be the classifier, by name.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ledger.ClassifierLLM"
+                    }
+                },
+                "not_attempted_blocks": {
+                    "type": "integer"
+                },
+                "privacy_blocks": {
+                    "description": "PrivacyBlocks were not sent as the classifier's privacy score is too\nlow, and NotAttemptedBlocks as it was busy, unavailable or sampling.\nNeither counts blocks that a rule had placed: they stay in the rule's\ncategory.",
+                    "type": "integer"
+                },
+                "recorded_blocks": {
+                    "description": "RecordedBlocks are all blocks in the ledger.",
+                    "type": "integer"
+                },
+                "unscored_llms": {
+                    "description": "UnscoredLLMs are the names of the active LLMs whose privacy score is 0,\nwhich is also what one without a score has: every classifier may get\ntheir content. Those in LLMs are left out.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "usage": {
+                    "description": "Usage is what the calls to the LLM in the settings cost, by currency.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ledger.ClassifierUsage"
+                    }
+                }
+            }
+        },
+        "ledger.ClassifierUsage": {
+            "type": "object",
+            "properties": {
+                "calls": {
+                    "type": "integer"
+                },
+                "cost": {
+                    "type": "number"
+                },
+                "currency": {
+                    "type": "string"
+                }
+            }
+        },
         "ledger.TaxonomyCategory": {
             "type": "object",
             "properties": {
@@ -61182,6 +61836,10 @@ const docTemplate = `{
                 "network": {
                     "$ref": "#/definitions/tykmcp.TykNetworkStats"
                 },
+                "oauth_id": {
+                    "description": "OauthID is the OAuth client of the token the call was made with: on a\nproxy that validates JWTs, the token's clientId, cid or client_id claim\n(Tyk Gateway reads no other, so a token with only azp leaves it empty).\nIt is used to attribute the call and never persisted.",
+                    "type": "string"
+                },
                 "org_id": {
                     "type": "string"
                 },
@@ -61219,6 +61877,10 @@ const docTemplate = `{
         "tykmcp.TykMCPStats": {
             "type": "object",
             "properties": {
+                "aggregator_api_id": {
+                    "description": "AggregatorAPIID is the MCP aggregator (Gateway 5.17) the call came\nthrough. The record's key, alias and OAuth client are then those of the\naggregator's caller.",
+                    "type": "string"
+                },
                 "declared_protocol_version": {
                     "type": "string"
                 },

@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/llms"
 	openaiVendor "github.com/TykTechnologies/midsommar/v2/vendors/openai"
 )
@@ -121,4 +122,23 @@ func TestResponsesReconstructor(t *testing.T) {
 	// Output that adds a message cannot be mapped onto the request.
 	_, err = (&OpenAIResponsesMessageReconstructor{}).Reconstruct(append(msgs, map[string]interface{}{"role": "system", "content": "extra"}), []byte(body))
 	assert.Error(t, err)
+}
+
+// A guardrail's event is linked to the tool call it is about by the call's id,
+// which the filters and the context ledger read each on their own.
+func TestResponsesToolIDsAreTheLedgers(t *testing.T) {
+	body := []byte(`{"model":"m","input":[{"role":"user","content":"go"},
+		{"type":"function_call","id":"fc_1","call_id":"c1","name":"read","arguments":"{}"},{"type":"custom_tool_call","id":"ct_2","call_id":"c2","name":"patch","input":"x"},
+		{"type":"function_call_output","call_id":"c1","output":"a file"},{"type":"custom_tool_call_output","call_id":"c2","output":[{"type":"input_text","text":"done"}]}]}`)
+	var filters, ledger []string
+	for _, m := range (&OpenAIResponsesMessageExtractor{}).messageTools(body) {
+		filters = append(filters, m.CallID)
+	}
+	req, err := contextledger.ReadRequest(contextledger.FormatOpenAIResponses, body)
+	require.NoError(t, err)
+	for _, b := range req.Messages {
+		ledger = append(ledger, b.ToolID)
+	}
+	assert.Equal(t, []string{"", "c1", "c2", "c1", "c2"}, ledger)
+	assert.Equal(t, ledger, filters)
 }

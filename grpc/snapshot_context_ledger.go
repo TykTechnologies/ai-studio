@@ -30,16 +30,12 @@ func (s *ControlServer) snapshotContextLedger(llms []models.LLM) (*pb.ContextLed
 		logger.Log.Error().Err(err).Msg("Context ledger: leaving it out of the snapshot; edges record nothing")
 		return nil, nil
 	}
-	version := settings[0].TaxonomyVersionID
+	version, err := ledger.VersionInEffect(s.db, settings[0])
+	if err != nil {
+		return nil, err
+	}
 	if version == 0 {
-		var starter []models.Taxonomy
-		if err := s.db.Where("slug = ?", contextledger.StarterTaxonomy).Limit(1).Find(&starter).Error; err != nil {
-			return nil, err
-		}
-		if len(starter) == 0 || starter[0].CurrentVersionID == nil {
-			return leaveOut(errors.New("the starter taxonomy has no published version"))
-		}
-		version = *starter[0].CurrentVersionID
+		return leaveOut(errors.New("the starter taxonomy has no published version"))
 	}
 	id, key, err := models.CurrentLedgerKey(s.db)
 	if err != nil && !errors.Is(err, models.ErrLedgerKeyUnusable) {

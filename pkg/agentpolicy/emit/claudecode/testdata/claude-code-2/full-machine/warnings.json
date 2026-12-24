@@ -26,5 +26,15 @@
     "code": "requires",
     "field": "sandbox.mode",
     "message": "Claude Code then only starts where its sandbox works: not on native Windows, and on Linux and WSL2 only with bubblewrap and socat installed."
+  },
+  {
+    "code": "not_written",
+    "field": "telemetry.enabled",
+    "message": "Telemetry is left out of these settings, because after the gateway login Claude Code would send it to the gateway, which does not take it. It only takes the policy's endpoint from the settings that Studio serves after the sign-in. Studio serves them where the policy is assigned."
+  },
+  {
+    "code": "not_written",
+    "field": "telemetry.endpoint",
+    "message": "It is left out with the rest of the telemetry settings."
   }
 ]

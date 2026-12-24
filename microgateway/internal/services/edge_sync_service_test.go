@@ -2,6 +2,8 @@
 package services
 
 import (
+	"context"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -15,12 +17,26 @@ import (
 )
 
 func setupEdgeSyncTestDB(t *testing.T) *gorm.DB {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	// A file: writes run in the background, and one that is cancelled ends its
+	// connection, and a :memory: database with it.
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "edge.db")), &gorm.Config{})
 	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() {
+		// The one connection: a write in progress is over then.
+		if conn, err := sqlDB.Conn(context.Background()); err == nil {
+			_ = sqlDB.Close()
+			_ = conn.Close()
+		}
+	})
 
 	// Run migrations
 	err = database.Migrate(db)
 	require.NoError(t, err)
+	// As Connect does, before anything writes in the background.
+	require.NoError(t, database.EnsureConfigGenerationCallbacks(db))
 
 	return db
 }

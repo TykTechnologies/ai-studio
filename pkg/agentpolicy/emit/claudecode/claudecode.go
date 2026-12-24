@@ -96,9 +96,9 @@ func (Emitter) Capabilities(d emit.Delivery) map[emit.Field]emit.Capability {
 		"hooks.commands":        machine(emit.Lockable),
 		"client_version.min":    managedOnly(managed(emit.LockOnly), onlyManaged),
 		"client_version.max":    managedOnly(managed(emit.LockOnly), onlyManaged),
-		"telemetry.enabled":     machine(emit.LockOnly),
-		"telemetry.endpoint":    machine(emit.LockOnly),
-		"telemetry.log_prompts": machine(emit.LockOnly),
+		"telemetry.enabled":     managed(emit.LockOnly),
+		"telemetry.endpoint":    managed(emit.LockOnly),
+		"telemetry.log_prompts": managed(emit.LockOnly),
 		"sandbox.mode":          managed(emit.Lockable),
 		"sandbox.network.allow": managed(emit.Lockable),
 		"sandbox.network.deny":  managed(emit.LockOnly),
@@ -228,7 +228,9 @@ type compiler struct {
 	// that the user cannot lift.
 	guarded, listed bool
 	// toGateway: the settings send the model requests to the gateway.
-	toGateway     bool
+	toGateway bool
+	// login: the client signs in to the gateway.
+	login         *url.URL
 	customHeaders []string
 }
 
@@ -275,7 +277,7 @@ func (c *compiler) gateway() error {
 		}
 		c.machine["forceLoginMethod"] = "gateway"
 		c.machine["forceLoginGatewayUrl"] = login.String()
-		c.toGateway = true
+		c.toGateway, c.login = true, login
 		field := emit.Field("")
 		if cred != nil && cred.Mode == agentpolicy.CredentialGatewayLogin {
 			field = credField
@@ -541,42 +543,84 @@ func (c *compiler) mods() {
 	}
 }
 
-// telemetry writes to the machine: the client asks the user to approve an
-// endpoint in served settings, and takes the telemetry variables from one
-// source only.
+// telemetry keeps the variables together: the client takes most of them from
+// one source only.
+//
+// After the gateway login, the client sends its telemetry to the gateway,
+// unless the settings that the gateway serves name an endpoint that is not the
+// gateway's own. The user approves that endpoint. Studio takes no telemetry.
+//
+// https://code.claude.com/docs/en/claude-apps-gateway-config#export-directly-to-your-collector
 func (c *compiler) telemetry() {
 	t := c.policy.Telemetry
 	if t == nil {
 		return
 	}
-	c.Wrote("telemetry.enabled", t.Enforcement)
+	const enabled, endpoint, prompts = "telemetry.enabled", "telemetry.endpoint", "telemetry.log_prompts"
 	if !t.Enabled {
-		c.machine.env("CLAUDE_CODE_ENABLE_TELEMETRY", "0")
+		c.main.env("CLAUDE_CODE_ENABLE_TELEMETRY", "0")
+		c.Wrote(enabled, t.Enforcement)
 		const off = "It is left out, because the policy turns telemetry off."
 		if t.Endpoint != "" {
-			c.out.Partial("telemetry.endpoint", off)
+			c.out.Partial(endpoint, off)
 		}
 		if t.LogPrompts {
-			c.out.Partial("telemetry.log_prompts", off)
+			c.out.Partial(prompts, off)
 		}
 		return
 	}
-	c.machine.env("CLAUDE_CODE_ENABLE_TELEMETRY", "1")
-	c.machine.env("OTEL_METRICS_EXPORTER", "otlp")
-	c.machine.env("OTEL_LOGS_EXPORTER", "otlp")
-	c.machine.env("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
+	if c.login != nil {
+		if why := c.noExport(t.Endpoint); why != "" {
+			c.out.Partial(enabled, "Telemetry is left out of these settings, because after the gateway login Claude Code would send it to the gateway, which does not take it. "+why)
+			if t.Endpoint != "" {
+				c.out.Partial(endpoint, "It is left out with the rest of the telemetry settings.")
+			}
+			if t.LogPrompts {
+				c.out.Partial(prompts, "It is left out with the rest of the telemetry settings.")
+			}
+			return
+		}
+		c.out.Warn(emit.WarnRequires, endpoint, "Claude Code asks each developer to approve this endpoint when they first get it and when it changes. A session of a developer who declines ends.")
+	}
+	c.Wrote(enabled, t.Enforcement)
+	c.main.env("CLAUDE_CODE_ENABLE_TELEMETRY", "1")
+	c.main.env("OTEL_METRICS_EXPORTER", "otlp")
+	c.main.env("OTEL_LOGS_EXPORTER", "otlp")
+	c.main.env("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
 	if t.Endpoint != "" {
-		c.machine.env("OTEL_EXPORTER_OTLP_ENDPOINT", t.Endpoint)
-		c.Wrote("telemetry.endpoint", t.Enforcement)
+		c.main.env("OTEL_EXPORTER_OTLP_ENDPOINT", t.Endpoint)
+		c.Wrote(endpoint, t.Enforcement)
 	} else {
-		c.out.Warn(emit.WarnRequires, "telemetry.enabled", "The policy names no endpoint, so the data goes where the user's environment says.")
+		c.out.Warn(emit.WarnRequires, enabled, "The policy names no endpoint, so the data goes where the user's environment says.")
 	}
-	prompts := "0"
+	log := "0"
 	if t.LogPrompts {
-		prompts = "1"
-		c.Wrote("telemetry.log_prompts", t.Enforcement)
+		log = "1"
+		c.Wrote(prompts, t.Enforcement)
 	}
-	c.machine.env("OTEL_LOG_USER_PROMPTS", prompts)
+	c.main.env("OTEL_LOG_USER_PROMPTS", log)
+}
+
+// noExport says why the client, signed in to the gateway, would not send its
+// telemetry to this endpoint of these settings, "" if it does.
+func (c *compiler) noExport(endpoint string) string {
+	if endpoint == "" {
+		return "Add an endpoint to the policy."
+	}
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return "The endpoint is not a URL."
+	}
+	addr, _ := netip.ParseAddr(u.Hostname())
+	switch {
+	case u.Scheme != "https" && u.Hostname() != "localhost" && !addr.IsLoopback():
+		return "The endpoint has to use https."
+	case strings.EqualFold(u.Hostname(), c.login.Hostname()):
+		return "The endpoint has to be on another host than the gateway."
+	case c.in.Delivery != emit.Served:
+		return "It only takes the policy's endpoint from the settings that Studio serves after the sign-in. Studio serves them where the policy is assigned."
+	}
+	return ""
 }
 
 func (c *compiler) sandbox() {

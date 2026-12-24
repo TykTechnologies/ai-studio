@@ -228,14 +228,14 @@ func (g *guardrailRunner) shadow(input *ScriptInput, p *preparedGuardrail, svc s
 				}
 				out.ComplianceEvents[i].Metadata["shadow"] = true
 			}
-			g.recordEvents(record, ctx, out)
+			g.recordEvents(record, ctx, requestIDOf(&in), out)
 		}
 	}
 	if reason := currentShadowPool().enqueue(job); reason != "" {
 		metrics.RecordGuardrailShadowDropped(parent, cfg.Provider, reason)
 		dropped := &ScriptOutput{ComplianceEvents: []ComplianceEventOutput{shadowDroppedEvent(g.filter.Name, cfg, input, reason)}}
 		g.noteFailed(input, dropped)
-		g.recordEvents(record, detached, dropped)
+		g.recordEvents(record, detached, requestIDOf(input), dropped)
 	}
 	return passThrough(input)
 }

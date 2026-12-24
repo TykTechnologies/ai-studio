@@ -54,6 +54,7 @@ func TestEdge_ClientCertificateHeader(t *testing.T) {
 		db = d
 		store, err := services.NewTokenBindingStore(d)
 		require.NoError(t, err)
+		t.Cleanup(store.Close)
 		c.TokenBindings = store
 		c.IdentityDenied = denied.add
 		store.ApplySPIFFEBindings(&pb.TokenBindingTable{SpiffeBindings: &pb.SPIFFEBindings{Bindings: []*pb.SPIFFEBinding{{SpiffeId: workloadID, AppId: 21}, {SpiffeId: nestedWorkloadID, AppId: 21}}}})

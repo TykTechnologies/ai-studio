@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,15 +14,14 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
 // Token user links on the edge (TAS-84 znqr.27, identity contract R12):
 // which Studio user each verified token subject is, for the users this
 // edge can serve. The control plane sends them with the token binding
 // table (TokenBindingTable.user_links): whole in a full table, and in a
-// delta when they changed. They are held with the table, stored before
-// use and loaded at start. Each carries the user's entitlements (TAS-84
+// delta when they changed. They are held with the table, stored in the
+// background and loaded at start. Each carries the user's entitlements (TAS-84
 // znqr.25), which narrow what an agent acting for the user, or the user's
 // own token, may reach (EntitlementsOf).
 
@@ -101,9 +101,9 @@ type userLinks struct {
 	legacy bool
 }
 
-// withoutKey is keys without k.
+// withoutKey is keys without k; keys, which others may be reading, stays.
 func withoutKey(keys []userLinkKey, k userLinkKey) []userLinkKey {
-	return slices.DeleteFunc(keys, func(o userLinkKey) bool { return o == k })
+	return slices.DeleteFunc(slices.Clone(keys), func(o userLinkKey) bool { return o == k })
 }
 
 // loadUserLinks reads the stored links.
@@ -281,8 +281,8 @@ func (u *userLinks) keep(held *userLinks, readAt time.Time) {
 // ApplyUserLinks holds the token user links sent with a table
 // (grpc.UserLinksSink): set false (a full table from a control plane that
 // sends none) drops them, so no token acts as a user. Like the table, they
-// are in use at once and then stored; a failed store is returned, and the
-// links held are used anyway.
+// are in use when it returns and stored in the background; the error is
+// always nil.
 func (s *TokenBindingStore) ApplyUserLinks(set bool, links []*pb.TokenUserLink) error {
 	return s.ApplyUserLinksFrom(set, true, links, time.Time{})
 }
@@ -304,40 +304,79 @@ func (s *TokenBindingStore) ApplyUserLinksFrom(set, withEntitlements bool, links
 	if !readAt.IsZero() {
 		next.keep(&s.users, readAt)
 	}
+	changed := next.differs(&s.users)
 	s.users = next
 	s.usersSeq++
 	s.usersListSeq, s.userSeq = s.usersSeq, nil
 	s.mu.Unlock()
-	err := s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("1 = 1").Delete(&database.TokenUserLink{}).Error; err != nil {
-			return err
-		}
-		if len(next.links) == 0 {
-			return nil
-		}
-		return tx.CreateInBatches(next.rows(), 100).Error
-	})
-	s.linksUnstored = err != nil
-	if err = database.NoteWrite(database.WriteConfiguration, err); err != nil {
-		return fmt.Errorf("store the token user links (they are used, but a restart before the next change loads the previous ones): %w", err)
+	if changed {
+		s.lists.store("the token user links", s.storeUserLinks)
 	}
 	return nil
 }
 
-// rows is the links as stored.
-func (u userLinks) rows() []database.TokenUserLink {
-	rows := make([]database.TokenUserLink, 0, len(u.links))
+// storeUserLinks stores the links held, as storeTable does the table.
+func (s *TokenBindingStore) storeUserLinks(ctx context.Context) error {
+	db := s.db.WithContext(ctx)
+	if s.checkUsers.Swap(false) {
+		s.storedUsers = nil
+	}
+	s.mu.RLock()
+	next := s.users // replaced whole, never changed
+	s.mu.RUnlock()
+	var change tableChange[userLinkKey, database.TokenUserLink]
+	if stored := s.storedUsers; stored != nil {
+		// Users no answer or list has changed share their entitlements: nothing
+		// of them is encoded.
+		same := func(was, is UserLink) bool {
+			id := is.UserID
+			return was == is && stored.legacy == next.legacy && stored.entitlements[id] == next.entitlements[id] && stored.answered[id].Equal(next.answered[id])
+		}
+		change = changeOf(stored.links, next.links, same, stored.rows(), next.rows())
+	} else {
+		var err error
+		if change, err = changeOfRows(db, next.links, func(r *database.TokenUserLink) userLinkKey {
+			return userLinkKey{issuerID: r.IssuerID, subject: r.Subject}
+		}, next.rows()); err != nil {
+			return fmt.Errorf("read the token user links: %w", err)
+		}
+	}
+	unknown, err := change.store(db, func(tx *gorm.DB) error {
+		return change.write(tx, []string{"issuer_id", "subject"}, func(k userLinkKey) []interface{} {
+			return []interface{}{k.issuerID, k.subject}
+		}, []string{"issuer_key", "user_id", "default_project_id", "has_member_app", "entitlements", "entitlements_set", "disabled", "groups"})
+	})
+	switch {
+	case err == nil:
+		s.storedUsers = &next
+	case unknown:
+		s.storedUsers = nil
+	}
+	return err
+}
+
+// differs reports whether what is stored of u can be other than of held. The
+// hashes cover the links, entitlements and groups of a whole list, but not
+// which users of it were left as they are (replacedLinksHash).
+func (u *userLinks) differs(held *userLinks) bool {
+	if len(u.links)+len(held.links) == 0 {
+		return false // no links are stored as no rows
+	}
+	return u.hash != held.hash || u.groupsHash != held.groupsHash || u.hash == replacedLinksHash || !maps.EqualFunc(u.answered, held.answered, time.Time.Equal)
+}
+
+// rows returns the row of each link.
+func (u *userLinks) rows() func(userLinkKey, UserLink) database.TokenUserLink {
 	encoded := make(map[uint]string, len(u.entitlements)) // once per user, not per link
-	for k, l := range u.links {
+	return func(k userLinkKey, l UserLink) database.TokenUserLink {
 		e, ok := encoded[l.UserID]
 		if !ok {
 			e = encodeEntitlements(u.entitlements[l.UserID])
 			encoded[l.UserID] = e
 		}
-		rows = append(rows, database.TokenUserLink{IssuerID: k.issuerID, Subject: k.subject, IssuerKey: l.IssuerKey, UserID: uint32(l.UserID), DefaultProjectID: uint32(l.DefaultProjectID),
-			HasMemberApp: l.HasMemberApp, Disabled: l.Disabled, Entitlements: e, EntitlementsSet: !u.legacy, Groups: encodeUserGroups(l.Groups, u.answered[l.UserID])})
+		return database.TokenUserLink{IssuerID: k.issuerID, Subject: k.subject, IssuerKey: l.IssuerKey, UserID: uint32(l.UserID), DefaultProjectID: uint32(l.DefaultProjectID),
+			HasMemberApp: l.HasMemberApp, Disabled: l.Disabled, Entitlements: e, EntitlementsSet: !u.legacy || u.entitlements[l.UserID] != nil, Groups: encodeUserGroups(l.Groups, u.answered[l.UserID])}
 	}
-	return rows
 }
 
 // errUserLinksChanged: links of the user were applied after the control plane
@@ -368,8 +407,8 @@ func (s *TokenBindingStore) UserLinksSeq() uint64 {
 // took away, such as the link of a disabled user (znqr.363). readAt is when
 // the control plane had read the links, for the lists that come later
 // (ApplyUserLinksFrom); it takes the place of an earlier answer's, also when
-// the control plane's clock was set back between the two. As in
-// ApplyUserLinksFrom, a failed store is returned and the links are used.
+// the control plane's clock was set back between the two. The links are in use
+// when it returns and stored in the background.
 func (s *TokenBindingStore) ReplaceUser(asked uint64, links []*pb.TokenUserLink, readAt time.Time) error {
 	if len(links) == 0 || readAt.IsZero() {
 		return errors.New("the control plane's answer has no links or no time")
@@ -377,7 +416,7 @@ func (s *TokenBindingStore) ReplaceUser(asked uint64, links []*pb.TokenUserLink,
 	s.applyMu.Lock()
 	defer s.applyMu.Unlock()
 	next := newUserLinks(links, false)
-	s.mu.Lock()
+	s.mu.RLock()
 	changed := s.usersListSeq > asked
 	for id := range next.byUser {
 		changed = changed || s.userSeq[id] > asked
@@ -387,51 +426,52 @@ func (s *TokenBindingStore) ReplaceUser(asked uint64, links []*pb.TokenUserLink,
 			changed = changed || s.userSeq[held.UserID] > asked
 		}
 	}
+	s.mu.RUnlock()
 	if changed {
-		s.mu.Unlock()
 		return errUserLinksChanged
 	}
+
+	// New maps: a background write may be reading those held.
+	users := s.users
+	users.links, users.byUser, users.entitlements, users.answered = copied(users.links), copied(users.byUser), copied(users.entitlements), copied(users.answered)
+	users.hash, users.groupsHash = replacedLinksHash, replacedLinksHash
+	for id := range next.byUser {
+		users.answered[id] = readAt
+		users.drop(id)
+	}
+	var former []uint // who had one of the subjects until now
+	for k := range next.links {
+		if old, ok := users.links[k]; ok {
+			users.dropLink(k)
+			former = append(former, old.UserID)
+		}
+	}
+	maps.Copy(users.links, next.links)
+	maps.Copy(users.byUser, next.byUser)
+	maps.Copy(users.entitlements, next.entitlements)
+
+	s.mu.Lock()
+	s.users = users
 	s.usersSeq++
 	if s.userSeq == nil {
 		s.userSeq = map[uint]uint64{}
 	}
-	if s.users.answered == nil {
-		s.users.answered = map[uint]time.Time{}
-	}
-	next.answered = map[uint]time.Time{}
 	for id := range next.byUser {
 		s.userSeq[id] = s.usersSeq
-		s.users.answered[id], next.answered[id] = readAt, readAt
 	}
-	s.users.hash, s.users.groupsHash = replacedLinksHash, replacedLinksHash
-	if s.users.links == nil {
-		s.users.links, s.users.byUser, s.users.entitlements = map[userLinkKey]UserLink{}, map[uint][]userLinkKey{}, map[uint]*delegation.Entitlements{}
+	for _, id := range former {
+		s.userSeq[id] = s.usersSeq // an answer that still has the subject is late
 	}
-	for id := range next.byUser {
-		s.users.drop(id)
-	}
-	for k := range next.links {
-		if old, ok := s.users.links[k]; ok { // another user's until now
-			s.users.dropLink(k)
-			s.userSeq[old.UserID] = s.usersSeq // an answer that still has it is late
-		}
-	}
-	maps.Copy(s.users.links, next.links)
-	maps.Copy(s.users.byUser, next.byUser)
-	maps.Copy(s.users.entitlements, next.entitlements)
 	s.mu.Unlock()
-	err := s.db.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("user_id IN ?", slices.Collect(maps.Keys(next.byUser))).Delete(&database.TokenUserLink{}).Error; err != nil {
-			return err
-		}
-		// A subject that was another user's keeps its row.
-		return tx.Clauses(clause.OnConflict{UpdateAll: true}).CreateInBatches(next.rows(), 100).Error
-	})
-	if err = database.NoteWrite(database.WriteConfiguration, err); err != nil {
-		s.linksUnstored = true // until a whole list is stored
-		return fmt.Errorf("store a token user's links: %w", err)
-	}
+	s.lists.store("the token user links", s.storeUserLinks)
 	return nil
+}
+
+// copied is a copy of m that can be written to, also when m is nil.
+func copied[M ~map[K]V, K comparable, V any](m M) M {
+	c := make(M, len(m)+1)
+	maps.Copy(c, m)
+	return c
 }
 
 // UserGroupsHash is the hash of the groups the links held carry ("" when no

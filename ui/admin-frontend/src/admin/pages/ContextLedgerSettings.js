@@ -5,6 +5,7 @@ import apiClient from "../utils/apiClient";
 import Section from "../components/common/Section";
 import ConfirmationDialog from "../components/common/ConfirmationDialog";
 import { apiErrorText } from "../components/token-auth/tokenAuthApi";
+import ClassifierSection, { sampleOf } from "../components/ledger/ClassifierSection";
 import { NEW_TRAFFIC_TEXT, TAXONOMIES_PATH } from "../components/taxonomies/categories";
 import { taxonomyService } from "../services/taxonomyService";
 import { useUnsavedChangesGuard } from "../../components/unsaved-changes";
@@ -12,7 +13,7 @@ import { ContentBox, PrimaryButton, StyledPaper, TitleBox } from "../styles/shar
 
 // Settings > Context ledger (TAS-103): whether Microgateways record the
 // context ledger, how many days its raw rows are kept, and the taxonomy
-// version it sorts content by (TAS-104). Full administrators, in the Enterprise Edition (api/nav.go, routes.js,
+// version and the classifier model it sorts content by (TAS-104). Full administrators, in the Enterprise Edition (api/nav.go, routes.js,
 // AdminRoutes.js).
 
 const days = (n) => `${n} ${n === 1 ? "day" : "days"}`;
@@ -26,11 +27,18 @@ const versionChoices = (taxonomies) => [
   ),
 ];
 
+// The sample as a percentage; 100 before the first classifier.
+const percentOf = (settings) => String(Number(((settings.classifier_sample || 1) * 100).toFixed(4)));
+
 const ContextLedgerSettings = () => {
   const [stored, setStored] = useState(null);
   const [enabled, setEnabled] = useState(false);
   const [retention, setRetention] = useState(""); // as typed
   const [taxonomyVersion, setTaxonomyVersion] = useState(0);
+  const [classifier, setClassifier] = useState(0); // an LLM's id, 0 for none
+  const [percent, setPercent] = useState(""); // the sample, as typed
+  const [report, setReport] = useState(null);
+  const [reportError, setReportError] = useState("");
   const [taxonomies, setTaxonomies] = useState([]);
   const [taxonomyError, setTaxonomyError] = useState("");
   const [loadError, setLoadError] = useState(null);
@@ -43,13 +51,25 @@ const ContextLedgerSettings = () => {
     setEnabled(settings.enabled);
     setRetention(String(settings.retention_days));
     setTaxonomyVersion(settings.taxonomy_version_id);
+    setClassifier(settings.classifier_llm_id);
+    setPercent(percentOf(settings));
   };
+
+  const loadReport = () =>
+    apiClient
+      .get("/ledger-classifier")
+      .then((res) => {
+        setReport(res.data.data);
+        setReportError("");
+      })
+      .catch((err) => setReportError(apiErrorText(err, "Failed to load what is known of the classifier.")));
 
   useEffect(() => {
     apiClient
       .get("/ledger-settings")
       .then((res) => show(res.data.data))
       .catch((err) => setLoadError(apiErrorText(err, "Failed to load the context ledger's settings.")));
+    loadReport();
     taxonomyService
       .list()
       .then(setTaxonomies)
@@ -57,8 +77,12 @@ const ContextLedgerSettings = () => {
   }, []);
 
   const otherTaxonomy = !!stored && taxonomyVersion !== stored.taxonomy_version_id;
+  const otherClassifier =
+    !!stored &&
+    (classifier !== stored.classifier_llm_id || (classifier !== 0 && percent !== percentOf(stored)));
   const dirty =
-    !!stored && (enabled !== stored.enabled || retention !== String(stored.retention_days) || otherTaxonomy);
+    !!stored &&
+    (enabled !== stored.enabled || retention !== String(stored.retention_days) || otherTaxonomy || otherClassifier);
   useUnsavedChangesGuard(dirty);
 
   if (loadError) return <Alert severity="error">{loadError}</Alert>;
@@ -67,6 +91,7 @@ const ContextLedgerSettings = () => {
   const max = stored.max_retention_days;
   const retentionDays = Number(retention);
   const valid = Number.isInteger(retentionDays) && retentionDays >= 1 && retentionDays <= max;
+  const sample = sampleOf(percent);
   const rangeText = `1 to ${max}${stored.database === "sqlite" ? ". Studio on SQLite keeps less than on PostgreSQL." : "."}`;
 
   const choices = versionChoices(taxonomies);
@@ -81,13 +106,18 @@ const ContextLedgerSettings = () => {
     try {
       const input = { enabled, retention_days: retentionDays };
       if (otherTaxonomy) input.taxonomy_version_id = taxonomyVersion;
-      const forEdges = enabled !== stored.enabled || (enabled && otherTaxonomy);
+      if (otherClassifier) {
+        input.classifier_llm_id = classifier;
+        if (classifier !== 0) input.classifier_sample = sample;
+      }
+      const forEdges = enabled !== stored.enabled || (enabled && (otherTaxonomy || otherClassifier));
       const res = await apiClient.put("/ledger-settings", input);
       show(res.data.data);
       setMessage({
         severity: "success",
         text: forEdges ? "Saved. Edges get the change with their next configuration push." : "Saved.",
       });
+      if (otherTaxonomy || otherClassifier) loadReport();
     } catch (err) {
       setMessage({ severity: "error", text: apiErrorText(err, "Failed to save the settings.") });
     } finally {
@@ -164,10 +194,20 @@ const ContextLedgerSettings = () => {
             ))}
           </TextField>
         </Section>
+        <ClassifierSection
+          report={report}
+          error={reportError}
+          llmId={classifier}
+          storedLLMId={stored.classifier_llm_id}
+          onLLM={setClassifier}
+          percent={percent}
+          onPercent={setPercent}
+          disabled={busy}
+        />
         <PrimaryButton
           sx={{ mt: 3 }}
           onClick={() => (retentionDays < stored.retention_days ? setConfirming(true) : save())}
-          disabled={busy || !dirty || !valid}
+          disabled={busy || !dirty || !valid || (classifier !== 0 && sample === null)}
         >
           Save
         </PrimaryButton>

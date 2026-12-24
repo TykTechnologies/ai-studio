@@ -80,100 +80,125 @@ func (r *roller) finalize(ctx context.Context, day, on time.Time) error {
 	}
 	// Until a pass finds none: more can come while this runs.
 	for {
-		if err := r.markFinal(ctx, day, on); err != nil {
+		open, err := openSessions(r.db.WithContext(ctx), day)
+		if err != nil {
 			return err
 		}
-		done, err := r.finalizeRest(ctx, day, raw)
+		done, err := r.finalizeAll(ctx, open, day, raw)
 		if err != nil || done == 0 {
 			return err
 		}
 	}
 }
 
-// openSessions selects the sessions with calls on day that are not final. Those
-// without a rollup have no id.
-func openSessions(db *gorm.DB, day time.Time) *gorm.DB {
-	return db.Table("ledger_calls AS c").
-		Joins("LEFT JOIN ledger_session_rollups s ON s.app_id = c.app_id AND s.user_id = c.user_id AND s.session_id = c.session_id").
-		Where("c.called_at >= ? AND c.called_at < ? AND s.raw_expired_on IS NULL", day, day.AddDate(0, 0, 1))
+// openSession is a session that is not final. ID is its rollup's, 0 for none.
+type openSession struct {
+	models.SessionKey
+	ID uint
 }
 
-// markFinal marks the sessions whose stored rollups are what a last computation
-// would give: nothing of them waits for the roller, and none of their raw rows is
-// of the day on or later.
-func (r *roller) markFinal(ctx context.Context, day, on time.Time) error {
-	const upToDate = `NOT EXISTS (SELECT 1 FROM ledger_roll_requests q WHERE q.app_id = s.app_id AND q.user_id = s.user_id AND q.session_id = s.session_id)
-		AND NOT EXISTS (SELECT 1 FROM ledger_calls l WHERE l.app_id = s.app_id AND l.user_id = s.user_id AND l.session_id = s.session_id AND l.called_at >= ?)`
-	db := r.db.WithContext(ctx)
-	for after := uint(0); ; {
-		var ids []uint
-		if err := openSessions(db, day).Where("s.id > ?", after).Where(upToDate, on).
-			Distinct().Order("s.id").Limit(finalBatch).Pluck("s.id", &ids).Error; err != nil || len(ids) == 0 {
-			return err
-		}
-		// The roller deletes a request in the transaction that writes the rollup, so
-		// it is not writing one that has none.
-		if err := db.Exec("UPDATE ledger_session_rollups AS s SET raw_expired_on = ? WHERE s.id IN ? AND s.raw_expired_on IS NULL AND "+upToDate,
-			on, ids, on).Error; err != nil {
-			return err
-		}
-		after = ids[len(ids)-1]
-	}
+// openSessions returns the sessions with calls on day that are not final. It
+// reads all calls of the day, so it is not for a page of them.
+func openSessions(db *gorm.DB, day time.Time) (open []openSession, err error) {
+	err = db.Raw(`SELECT c.app_id, c.user_id, c.session_id, COALESCE(s.id, 0) AS id
+		FROM (SELECT DISTINCT app_id, user_id, session_id FROM ledger_calls WHERE called_at >= ? AND called_at < ?) AS c
+		LEFT JOIN ledger_session_rollups s ON s.app_id = c.app_id AND s.user_id = c.user_id AND s.session_id = c.session_id
+		WHERE s.raw_expired_on IS NULL ORDER BY c.app_id, c.user_id, c.session_id`, day, day.AddDate(0, 0, 1)).Scan(&open).Error
+	return open, err
 }
 
-// finalizeRest computes the other sessions a last time. It returns how many
-// became final. One that fails does not stop the others.
-func (r *roller) finalizeRest(ctx context.Context, day time.Time, raw period) (done int, err error) {
-	var last models.SessionKey
+// finalizeAll makes sessions final. It returns how many became so. One that fails
+// does not stop the others.
+func (r *roller) finalizeAll(ctx context.Context, open []openSession, day time.Time, raw period) (done int, err error) {
 	var first error
 	failed := 0
-	result := func() (int, error) {
-		if failed == 0 {
-			return done, nil
-		}
-		return done, fmt.Errorf("%d sessions could not be made final, the first: %w", failed, first)
-	}
-	for {
-		var keys []models.SessionKey
-		err := openSessions(r.db.WithContext(ctx), day).
-			Where("(c.app_id, c.user_id, c.session_id) > (?, ?, ?)", last.AppID, last.UserID, last.SessionID).
-			Distinct("c.app_id", "c.user_id", "c.session_id").Order("c.app_id, c.user_id, c.session_id").Limit(finalBatch).Scan(&keys).Error
+	for batch := range slices.Chunk(open, finalBatch) {
+		rest, err := r.markFinal(ctx, batch, raw.to)
 		if err != nil {
 			return done, err
 		}
-		for _, key := range keys {
-			var req *models.LedgerRollRequest
-			var ok bool
-			for range finalTries {
-				if req, err = r.requestFinal(ctx, key, day); err != nil { // the database's, not the session's
-					return done, err
-				}
-				err = guarded(func() (err error) {
-					ok, err = r.finalizeSession(ctx, req, raw)
-					return err
-				})
-				if !errors.Is(err, errOvertaken) {
-					break
-				}
-			}
-			if ctx.Err() != nil {
-				return done, ctx.Err()
-			}
+		done += len(batch) - len(rest)
+		for _, s := range rest {
+			ok, why, err := r.finalizeOne(ctx, s.SessionKey, day, raw)
 			if err != nil {
-				if ok, err = r.giveUp(ctx, req, day, raw.to, err); err != nil {
-					first = cmp.Or(first, err)
-					failed++
-				}
+				return done, err
+			}
+			if why != nil {
+				first = cmp.Or(first, why)
+				failed++
 			}
 			if ok {
 				done++
 			}
 		}
-		if len(keys) < finalBatch {
-			return result()
-		}
-		last = keys[len(keys)-1]
 	}
+	if failed > 0 {
+		return done, fmt.Errorf("%d sessions could not be made final, the first: %w", failed, first)
+	}
+	return done, nil
+}
+
+// markFinal marks the sessions whose stored rollups are what a last computation
+// would give: nothing of them waits for the roller, and none of their raw rows is
+// of the day on or later. It returns the others.
+func (r *roller) markFinal(ctx context.Context, open []openSession, on time.Time) (rest []openSession, err error) {
+	var ids []uint
+	for _, s := range open {
+		if s.ID != 0 {
+			ids = append(ids, s.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return open, nil
+	}
+	db := r.db.WithContext(ctx)
+	// The roller deletes a request in the transaction that writes the rollup, so
+	// it is not writing one that has none.
+	if err := db.Exec(`UPDATE ledger_session_rollups AS s SET raw_expired_on = ? WHERE s.id IN ? AND s.raw_expired_on IS NULL
+		AND NOT EXISTS (SELECT 1 FROM ledger_roll_requests q WHERE q.app_id = s.app_id AND q.user_id = s.user_id AND q.session_id = s.session_id)
+		AND NOT EXISTS (SELECT 1 FROM ledger_calls l WHERE l.app_id = s.app_id AND l.user_id = s.user_id AND l.session_id = s.session_id AND l.called_at >= ?)`,
+		on, ids, on).Error; err != nil {
+		return nil, err
+	}
+	var final []uint
+	if err := db.Model(&models.LedgerSessionRollup{}).Where("id IN ? AND raw_expired_on IS NOT NULL", ids).Pluck("id", &final).Error; err != nil {
+		return nil, err
+	}
+	marked := make(map[uint]bool, len(final))
+	for _, id := range final {
+		marked[id] = true
+	}
+	for _, s := range open {
+		if !marked[s.ID] {
+			rest = append(rest, s)
+		}
+	}
+	return rest, nil
+}
+
+// finalizeOne computes a session a last time. ok is whether it became final and
+// why what kept it from that. An error is the database's, not the session's.
+func (r *roller) finalizeOne(ctx context.Context, key models.SessionKey, day time.Time, raw period) (ok bool, why, err error) {
+	var req *models.LedgerRollRequest
+	for range finalTries {
+		if req, err = r.requestFinal(ctx, key, day); err != nil {
+			return false, nil, err
+		}
+		why = guarded(func() (err error) {
+			ok, err = r.finalizeSession(ctx, req, raw)
+			return err
+		})
+		if !errors.Is(why, errOvertaken) {
+			break
+		}
+	}
+	if ctx.Err() != nil {
+		return false, nil, ctx.Err()
+	}
+	if why != nil {
+		ok, why = r.giveUp(ctx, req, day, raw.to, why)
+	}
+	return ok, why, nil
 }
 
 // requestFinal requests the rollups of a session. The last computation goes
