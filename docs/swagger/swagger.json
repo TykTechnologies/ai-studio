@@ -1856,7 +1856,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Tokens and cost of one call by category of content and tool, from the context ledger (Enterprise). The call is one that /analytics/coding-sessions/{id}/calls lists. The details are kept for some days: after that, raw_expired_on is set and usage is empty.",
+                "description": "Tokens and cost of one call by category of content and tool, from the context ledger (Enterprise), and how the content got its category. The call is one that /analytics/coding-sessions/{id}/calls lists. The details are kept for some days: after that, raw_expired_on is set and usage is empty.",
                 "produces": [
                     "application/json"
                 ],
@@ -44857,7 +44857,7 @@
                     "description": "Usage is by category, tool and currency.",
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/api.LedgerUsageRow"
+                        "$ref": "#/definitions/api.LedgerCallUsageRow"
                     }
                 }
             }
@@ -47538,6 +47538,100 @@
                 },
                 "uncached_tokens": {
                     "description": "The tokens and costs are of all calls that sent or produced it.",
+                    "type": "integer"
+                }
+            }
+        },
+        "api.LedgerCallUsageRow": {
+            "type": "object",
+            "properties": {
+                "apportioned_tokens": {
+                    "description": "ApportionedTokens is the part of the tokens that is an estimate.",
+                    "type": "integer"
+                },
+                "blocks": {
+                    "description": "Blocks and Bytes are the content that came in, each counted once.",
+                    "type": "integer"
+                },
+                "bytes": {
+                    "type": "integer"
+                },
+                "cache_read_tokens": {
+                    "type": "integer"
+                },
+                "cache_write_tokens": {
+                    "type": "integer"
+                },
+                "carried_cost": {
+                    "type": "number"
+                },
+                "carried_tokens": {
+                    "description": "CarriedTokens is the part of the input tokens, and CarriedCost of the cost,\nin calls after the one that first sent the content.",
+                    "type": "integer"
+                },
+                "category": {
+                    "description": "Category is the category's stable name and CategoryName the one to show.",
+                    "type": "string"
+                },
+                "category_id": {
+                    "type": "integer"
+                },
+                "category_name": {
+                    "type": "string"
+                },
+                "classified_by": {
+                    "description": "ClassifiedBy is how the content got its category. It has several entries\nwhen that differs within the row, and none for content that was not\nclassified.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.LedgerClassification"
+                    }
+                },
+                "cost": {
+                    "type": "number"
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "output_tokens": {
+                    "type": "integer"
+                },
+                "tool": {
+                    "description": "Tool is the tool the content belongs to, or its MCP server, \"\" for none.\nThe client chose the name. \"(other tools)\" are all but the 200 that cost\nmost.",
+                    "type": "string"
+                },
+                "uncached_tokens": {
+                    "description": "The tokens and costs are of all calls that sent or produced it.",
+                    "type": "integer"
+                }
+            }
+        },
+        "api.LedgerClassification": {
+            "type": "object",
+            "properties": {
+                "max_confidence": {
+                    "type": "number"
+                },
+                "min_confidence": {
+                    "description": "The lowest and the highest confidence of the model's answers, from 0 to 1,\nnull for the other sources.",
+                    "type": "number"
+                },
+                "source": {
+                    "description": "Source is rule, model for an answer of the classifier model, or cache for an\nearlier answer about the same content that was used again.",
+                    "type": "string",
+                    "enum": [
+                        "rule",
+                        "cache",
+                        "model"
+                    ]
+                },
+                "taxonomy_name": {
+                    "type": "string"
+                },
+                "taxonomy_version": {
+                    "type": "integer"
+                },
+                "taxonomy_version_id": {
+                    "description": "The taxonomy version it was classified by. Content that an earlier call sent\nkeeps the version of that call.",
                     "type": "integer"
                 }
             }
