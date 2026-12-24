@@ -905,6 +905,11 @@ test-vendors: ## Run live vendor conformance tests (needs test-secrets/vendors.e
 
 .PHONY: test-vendors-cache
 test-vendors-cache: ## Live check that prompt caches hit through the gateway as they do directly (needs test-secrets/vendors.env)
+	@if [ ! -f "$${VENDOR_TESTS_ENV_FILE:-test-secrets/vendors.env}" ]; then \
+		echo "test-secrets/vendors.env not found."; \
+		echo "  cp test-secrets/vendors.env.example test-secrets/vendors.env"; \
+		exit 1; \
+	fi
 	cd microgateway && VENDOR_TESTS_VENDORS="$(VENDORS)" \
 		go test -tags vendorlive -v -count=1 -timeout $(VENDOR_TEST_TIMEOUT) \
 		-run TestPromptCacheLive ./tests/vendorconformance/

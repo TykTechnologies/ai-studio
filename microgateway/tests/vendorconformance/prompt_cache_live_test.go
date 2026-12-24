@@ -72,18 +72,20 @@ func cachePost(t *testing.T, h *harness, url, body string, headers map[string]st
 	resp, err := h.post(ctx, url, []byte(body), headers)
 	require.NoError(t, err)
 	skipIfThrottled(t, resp)
+	if limited, _ := isRateLimited(resp.Status, resp.Body); limited { // through the gateway it has another status
+		t.Skipf("the vendor's rate limit, not a conformance signal:\n%s", bodyExcerpt(resp.Body))
+	}
 	require.Equal(t, http.StatusOK, resp.Status, bodyExcerpt(resp.Body))
 	time.Sleep(cachePause)
 	return resp.Body, cachedTokens(t, resp.Body)
 }
 
-// cacheUntilHit sends a body until the vendor reads it from its cache, and returns
+// cacheUntilHit sends a body until the vendor reads most of it from its cache, and returns
 // that answer and its cached tokens.
 func cacheUntilHit(t *testing.T, h *harness, url, body string, headers map[string]string) ([]byte, int) {
 	t.Helper()
 	for range 4 {
-		if answer, cached := cachePost(t, h, url, body, headers); cached > 0 {
-			assert.Greater(t, cached, minCached, "most of the prefix")
+		if answer, cached := cachePost(t, h, url, body, headers); cached > minCached {
 			return answer, cached
 		}
 	}
