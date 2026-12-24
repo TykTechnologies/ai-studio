@@ -13,11 +13,9 @@
 package vendorconformance
 
 import (
-	"bytes"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -32,6 +30,9 @@ import (
 // cacheSlack is how many tokens two reads of one prefix may differ by: vendors
 // cache in steps.
 const cacheSlack = 128
+
+// minCached is less than the prefix of any case has.
+const minCached = 8000
 
 // cacheTool has the keys of its schema in an order that sorting would change.
 const cacheTool = `"name":"read_file","description":"Reads a <file> & returns it."`
@@ -69,30 +70,31 @@ func cachePost(t *testing.T, h *harness, url, body string, headers map[string]st
 	return resp.Body, cachedTokens(t, resp.Body)
 }
 
-// cacheDirect sends a body to the vendor itself until it reads it from the cache.
-func cacheDirect(t *testing.T, h *harness, url, body string, headers map[string]string) int {
+// cacheUntilHit sends a body until the vendor reads it from its cache, and returns
+// that answer and its cached tokens.
+func cacheUntilHit(t *testing.T, h *harness, url, body string, headers map[string]string) ([]byte, int) {
 	t.Helper()
 	for range 4 {
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url, bytes.NewReader([]byte(body)))
-		require.NoError(t, err)
-		req.Header.Set("Content-Type", "application/json")
-		for k, v := range headers {
-			req.Header.Set(k, v)
+		if answer, cached := cachePost(t, h, url, body, headers); cached > 0 {
+			assert.Greater(t, cached, minCached, "most of the prefix")
+			return answer, cached
 		}
-		resp, err := h.client.Do(req)
-		require.NoError(t, err)
-		answer, err := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-		require.NoError(t, err)
-		skipIfThrottled(t, &response{Status: resp.StatusCode, Body: answer})
-		require.Equal(t, http.StatusOK, resp.StatusCode, bodyExcerpt(answer))
-		if cached := cachedTokens(t, answer); cached > 0 {
-			return cached
-		}
-		time.Sleep(3 * time.Second)
 	}
-	t.Skip("inconclusive: the vendor did not cache the direct call")
-	return 0
+	t.Skip("inconclusive: the prefix was not cached")
+	return nil, 0
+}
+
+// checkNext sends the next call of a conversation, whose last message ends with
+// what body gets, and checks that it reads what the calls before have cached. A
+// vendor can miss its own cache now and then, so another next call may follow.
+func checkNext(t *testing.T, h *harness, route string, body func(end string) string, headers map[string]string, cached int) {
+	t.Helper()
+	next := 0
+	for i := 0; i < 3 && next < cached-cacheSlack; i++ {
+		_, next = cachePost(t, h, route, body(fmt.Sprintf("Say no. %d", i)), headers)
+		t.Logf("cached tokens: %d before, %d in the next call", cached, next)
+	}
+	assert.GreaterOrEqual(t, next, cached-cacheSlack)
 }
 
 func cachePrefixText(nonce string) string {
@@ -117,14 +119,12 @@ func TestPromptCacheLive(t *testing.T) {
 	}
 	// check compares a call through the gateway with the direct one, then sends
 	// the next call of the conversation.
-	check := func(t *testing.T, route, direct string, vendorHeaders, gatewayHeaders map[string]string, first, second string) {
-		want := cacheDirect(t, h, direct, first, vendorHeaders)
+	check := func(t *testing.T, route, direct string, vendorHeaders, gatewayHeaders map[string]string, first string, second func(end string) string) {
+		_, want := cacheUntilHit(t, h, direct, first, vendorHeaders)
 		_, got := cachePost(t, h, route, first, gatewayHeaders)
 		t.Logf("cached tokens: direct %d, gateway %d", want, got)
 		assert.InDelta(t, want, got, cacheSlack, "the gateway's call must hit what the direct one cached")
-		_, next := cachePost(t, h, route, second, gatewayHeaders)
-		t.Logf("cached tokens of the next call: %d", next)
-		assert.GreaterOrEqual(t, next, got-cacheSlack)
+		checkNext(t, h, route, second, gatewayHeaders, got)
 	}
 	at := func(v vc.VendorConfig, path string) (route, direct string) {
 		return fmt.Sprintf("%s/llm/call/%s/%s", h.baseURL, v.Slug(), path), strings.TrimSuffix(v.Endpoint, "/") + "/" + path
@@ -135,27 +135,31 @@ func TestPromptCacheLive(t *testing.T) {
 		v, nonce := vendor(t, "anthropic"), rand.Text()
 		route, direct := at(v, nativePath(v))
 		headers := vendorHeaders(vc.SurfaceSDK, v)
-		withKey := map[string]string{"x-api-key": v.APIKey}
+		withKey := map[string]string{"x-api-key": v.APIKey, "Authorization": ""}
 		for k, value := range headers {
 			withKey[k] = value
 		}
 		model := v.Models[vc.ModelLatest]
-		check(t, route, direct, withKey, headers, anthropicCacheBody(model, nonce, ""), anthropicCacheBody(model, nonce,
-			`,{"role":"assistant","content":[{"type":"text","text":"Yes."}]},{"role":"user","content":[{"type":"text","text":"Say no."}]}`))
+		check(t, route, direct, withKey, headers, anthropicCacheBody(model, nonce, ""), func(end string) string {
+			return anthropicCacheBody(model, nonce, `,{"role":"assistant","content":[{"type":"text","text":"Yes."}]},{"role":"user","content":[{"type":"text","text":"`+end+`"}]}`)
+		})
 	})
 
 	responses := func(model, nonce, more, input string) string {
 		return `{"model":"` + model + `","store":true,"max_output_tokens":16,"prompt_cache_key":"` + nonce + `","instructions":"` + cachePrefixText(nonce) + `",` +
 			`"tools":[{"type":"function",` + cacheTool + `,"strict":false,"parameters":` + cacheToolSchema + `}],` + more + `"input":[` + input + `]}`
 	}
-	const sayYes, sayNo = `{"type":"message","role":"user","content":[{"type":"input_text","text":"Say yes."}]}`, `{"type":"message","role":"user","content":[{"type":"input_text","text":"Say no."}]}`
+	say := func(text string) string {
+		return `{"type":"message","role":"user","content":[{"type":"input_text","text":"` + text + `"}]}`
+	}
+	sayYes := say("Say yes.")
 	t.Run("openai responses", func(t *testing.T) {
 		t.Parallel()
 		v, nonce := vendor(t, "openai"), rand.Text()
 		route, direct := at(v, strings.TrimSuffix(nativePath(v), "chat/completions")+"responses")
 		model := v.Models[vc.ModelLatest]
 		check(t, route, direct, map[string]string{"Authorization": "Bearer " + v.APIKey}, nil,
-			responses(model, nonce, "", sayYes), responses(model, nonce, "", sayYes+","+sayNo))
+			responses(model, nonce, "", sayYes), func(end string) string { return responses(model, nonce, "", sayYes+","+say(end)) })
 	})
 	// The gateway swaps its id of the stored response for the vendor's.
 	t.Run("openai previous response", func(t *testing.T) {
@@ -163,18 +167,12 @@ func TestPromptCacheLive(t *testing.T) {
 		v, nonce := vendor(t, "openai"), rand.Text()
 		route, _ := at(v, strings.TrimSuffix(nativePath(v), "chat/completions")+"responses")
 		model := v.Models[vc.ModelLatest]
-		answer, cached := []byte(nil), 0
-		for i := 0; i < 4 && cached == 0; i++ {
-			answer, cached = cachePost(t, h, route, responses(model, nonce, "", sayYes), nil)
-		}
-		if cached == 0 {
-			t.Skip("inconclusive: the vendor did not cache the first call")
-		}
+		answer, cached := cacheUntilHit(t, h, route, responses(model, nonce, "", sayYes), nil)
 		var first struct{ ID string }
 		require.NoError(t, json.Unmarshal(answer, &first))
-		_, next := cachePost(t, h, route, responses(model, nonce, `"previous_response_id":"`+first.ID+`",`, sayNo), nil)
-		t.Logf("cached tokens: first %d, continued %d", cached, next)
-		assert.GreaterOrEqual(t, next, cached-cacheSlack)
+		checkNext(t, h, route, func(end string) string {
+			return responses(model, nonce, `"previous_response_id":"`+first.ID+`",`, say(end))
+		}, nil, cached)
 	})
 
 	t.Run("google_ai", func(t *testing.T) {
@@ -186,8 +184,10 @@ func TestPromptCacheLive(t *testing.T) {
 			return `{"systemInstruction":{"parts":[{"text":"` + cachePrefixText(nonce) + `"}]},"tools":[{"functionDeclarations":[{` + cacheTool + `,"parameters":` + cacheToolSchema + `}]}],` +
 				`"generationConfig":{"maxOutputTokens":64},"contents":[{"role":"user","parts":[{"text":"Say yes."}]}` + more + `]}`
 		}
-		check(t, route, direct, map[string]string{"x-goog-api-key": v.APIKey}, nil,
-			body(""), body(`,{"role":"model","parts":[{"text":"Yes."}]},{"role":"user","parts":[{"text":"Say no."}]}`))
+		check(t, route, direct, map[string]string{"x-goog-api-key": v.APIKey, "Authorization": ""}, nil,
+			body(""), func(end string) string {
+				return body(`,{"role":"model","parts":[{"text":"Yes."}]},{"role":"user","parts":[{"text":"` + end + `"}]}`)
+			})
 	})
 
 	// Bedrock's Converse body is the bridge's own, so there is no direct call to
@@ -199,16 +199,9 @@ func TestPromptCacheLive(t *testing.T) {
 			t.Skip("VT_BEDROCK_ANTHROPIC_MODEL not set")
 		}
 		route := fmt.Sprintf("%s/anthropic/%s/v1/messages", h.baseURL, h.filteredBedrock.Slug)
-		cached := 0
-		for i := 0; i < 3 && cached == 0; i++ {
-			_, cached = cachePost(t, h, route, anthropicCacheBody("claude", nonce, ""), nil)
-		}
-		if cached == 0 {
-			t.Skip("inconclusive: Bedrock did not cache the prefix")
-		}
-		_, next := cachePost(t, h, route, anthropicCacheBody("claude", nonce,
-			`,{"role":"assistant","content":[{"type":"text","text":"Yes."}]},{"role":"user","content":[{"type":"text","text":"Say no."}]}`), nil)
-		t.Logf("cached tokens: first %d, next %d", cached, next)
-		assert.GreaterOrEqual(t, next, cached-cacheSlack)
+		_, cached := cacheUntilHit(t, h, route, anthropicCacheBody("claude", nonce, ""), nil)
+		checkNext(t, h, route, func(end string) string {
+			return anthropicCacheBody("claude", nonce, `,{"role":"assistant","content":[{"type":"text","text":"Yes."}]},{"role":"user","content":[{"type":"text","text":"`+end+`"}]}`)
+		}, nil, cached)
 	})
 }
