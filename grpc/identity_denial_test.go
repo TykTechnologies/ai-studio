@@ -9,9 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
@@ -225,10 +227,62 @@ func TestIdentityDenialIntake(t *testing.T) {
 		// The answer is kept, whatever the license says now.
 		conn.Namespace = "team-a"
 		server.handleIdentityDenialFrame(conn, valid)
+		appID := uint(8)
+		next := func() {
+			appID++
+			server.handleIdentityDenialFrame(conn, payload(identityaudit.Denial{Code: authidentity.ErrDelegationDepthExceeded, AppID: appID}))
+		}
+		conn.denialIntake.licensedAt = time.Now().Add(-unlicensedKept)
+		next() // a no is read again soon: a failed read looks the same
+		conn.Namespace = "team-b"
+		conn.denialIntake.licensedAt = time.Now().Add(-unlicensedKept)
+		next() // a yes is kept longer
 		conn.denialIntake.licensedAt = time.Now().Add(-identityaudit.Interval)
-		server.handleIdentityDenialFrame(conn, payload(identityaudit.Denial{Code: authidentity.ErrDelegationDepthExceeded, AppID: 9}))
-		got := recorded()
-		require.Len(t, got, 1, "read again after an interval")
-		assert.Equal(t, uint(9), got[0].d.AppID)
+		next()
+		var apps []uint
+		for _, r := range recorded() {
+			apps = append(apps, r.d.AppID)
+		}
+		assert.ElementsMatch(t, []uint{9, 10}, apps)
 	})
+}
+
+// Reports held back when the stream ends are logged then: no later report
+// does it.
+func TestIdentityDenialsHeldAreLoggedAtStreamEnd(t *testing.T) {
+	var logs lockedBuffer
+	prev := logger.Log.Logger()
+	logger.Use(zerolog.New(&logs))
+	t.Cleanup(func() { logger.Use(prev) })
+	server, _ := setupTestServer(t, nil)
+	t.Cleanup(server.Stop)
+	registerEdge(t, server, "edge-1", "default")
+	stream := newFakeEdgeStream()
+	handler := make(chan struct{})
+	go func() {
+		defer close(handler)
+		_ = server.SubscribeToChanges(stream)
+	}()
+	stream.in <- registration("edge-1")
+	event := func(topic string) *pb.EdgeMessage {
+		return &pb.EdgeMessage{Message: &pb.EdgeMessage_Event{Event: &pb.EventFrame{Id: "x", Topic: topic, Dir: int32(eventbridge.DirUp), Payload: []byte("{}")}}}
+	}
+	for range maxDenialFrames + 3 {
+		stream.in <- event(eventbridge.IdentityDenialTopic)
+	}
+	handled := make(chan struct{})
+	server.eventBus.SubscribeAll(func(ev eventbridge.Event) {
+		if ev.Topic == "test.sentinel" {
+			close(handled)
+		}
+	})
+	stream.in <- event("test.sentinel")
+	within(t, handled, "the reports")
+	const held = "An edge sent too many identity refusal reports"
+	assert.NotContains(t, logs.String(), held)
+	stream.cancel()
+	within(t, handler, "the handler")
+	waitReceivers(t, server)
+	assert.Contains(t, logs.String(), held)
+	assert.Contains(t, logs.String(), `"reports":3`)
 }
