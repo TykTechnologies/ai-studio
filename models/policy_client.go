@@ -80,17 +80,26 @@ func SavePolicyClientToken(db *gorm.DB, c PolicyClient) error {
 func SavePolicyClientServed(db *gorm.DB, c PolicyClient) error {
 	at := c.ServedAt.UTC()
 	c.ServedAt = &at
-	res := db.Model(&PolicyClient{}).
-		Where("family_id = ?", c.FamilyID).
-		Where("served_at IS NULL OR served_at < ? OR served_pack_id <> ? OR served_version <> ? OR served_via <> ? OR reported_etag <> ?",
-			at.Add(-policyConfirmInterval), c.ServedPackID, c.ServedVersion, c.ServedVia, c.ReportedETag).
-		Updates(map[string]any{"served_at": at, "served_pack_id": c.ServedPackID, "served_version": c.ServedVersion,
-			"served_via": c.ServedVia, "reported_etag": c.ReportedETag})
+	update := func() (bool, error) {
+		res := db.Model(&PolicyClient{}).
+			Where("family_id = ?", c.FamilyID).
+			Where("served_at IS NULL OR served_at < ? OR served_pack_id <> ? OR served_version <> ? OR served_via <> ? OR reported_etag <> ?",
+				at.Add(-policyConfirmInterval), c.ServedPackID, c.ServedVersion, c.ServedVia, c.ReportedETag).
+			Updates(map[string]any{"served_at": at, "served_pack_id": c.ServedPackID, "served_version": c.ServedVersion,
+				"served_via": c.ServedVia, "reported_etag": c.ReportedETag})
+		return res.RowsAffected > 0, res.Error
+	}
+	if done, err := update(); err != nil || done {
+		return err
+	}
+	c.AssignedAt, c.TokenIssuedAt, c.ExpiresAt = c.TokenIssuedAt.UTC(), c.TokenIssuedAt.UTC(), c.ExpiresAt.UTC()
+	res := db.Clauses(clause.OnConflict{DoNothing: true}).Create(&c)
 	if res.Error != nil || res.RowsAffected > 0 {
 		return res.Error
 	}
-	c.AssignedAt, c.TokenIssuedAt, c.ExpiresAt = c.TokenIssuedAt.UTC(), c.TokenIssuedAt.UTC(), c.ExpiresAt.UTC()
-	return db.Clauses(clause.OnConflict{DoNothing: true}).Create(&c).Error
+	// There is a row: nothing to write, or a token's row came after the update.
+	_, err := update()
+	return err
 }
 
 // DeleteExpiredPolicyClients deletes the rows of the sign-ins that ended
