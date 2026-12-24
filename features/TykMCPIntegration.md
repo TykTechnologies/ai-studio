@@ -107,7 +107,7 @@ A **Tyk connection** is one Dashboard URL + one Dashboard user access key + one 
 | `mcp_write` | `POST /api/mcps?dryRun=true` (schema validation only) | `unverified` until first successful create |
 | `mdcb_read` (only when MDCB is configured) | `GET {mdcb_url}/dataplanes` | ok / denied / unreachable; never blocks the connection |
 | `policies_write` | none exists | `unverified` until first successful create |
-| `key_delete_by_hash` | none exists (gateway config) | learned on first revoke (§7.4) |
+| `key_update_by_hash`, `key_delete_by_hash` | a throwaway key that is changed and deleted by its hash (§7.4) | ok / denied; `unverified` without an MCP proxy to make the key for. A revoke also updates the second |
 
 The effective mode is the lower of the declared mode and the probed capabilities; `unverified` capabilities let the mode stand but are shown as such in the UI, and the first 401/403 on a real call flips the connection to `degraded` with the failing capability named, notifies admins (`NotificationService.NotifyDirect`), and the Studio action returns `ErrCapabilityUnavailable` (typed, not a 500).
 
@@ -143,7 +143,7 @@ All new tables use `gorm.Model` unless noted; timestamps in UTC; JSON columns as
 | `dashboard_access_token` (`json:"-"`) | Dashboard user access key, encrypted by hooks. DTO carries `has_token` + last-4 hint. |
 | `org_id` | admin-entered / pre-filled (see §4) |
 | `declared_mode`, `effective_mode` | `catalogue \| broker \| full` |
-| `capabilities` (text JSON) | per-capability `ok \| denied \| unverified \| no` + probe time; `dashboard_version` if detectable; `revoke_mode` (`delete \| inactive_only`) learned on first revoke |
+| `capabilities` (text JSON) | per-capability `ok \| denied \| unverified \| no` + probe time; `dashboard_version` if detectable |
 | `status` | `pending \| active \| disabled`; `degraded bool`, `degraded_reason` |
 | `sync_interval_seconds` | default 300; min `TYK_MCP_SYNC_MIN_INTERVAL` |
 | `next_sync_at`, `sync_lease_owner`, `sync_lease_until` | lease columns (§7.1) |
@@ -355,7 +355,7 @@ Update proposals reuse `is_update`; on approval Studio applies the diff via the 
 **Reconciliation on sync**: `GET /api/keys/{hash}?hashed=true` per live credential. 404 ⇒ `revoked`, reason `deleted_on_dashboard`, grants closed, owner notified. `apply_policies` differs from `applied ∪ external`: ids that belong to a pinned bundle are adopted into `applied`; ids that belong to no bundle are recorded as `external_policy_ids` and reported (`external_change` audit + event) but **never removed**, so Studio and a Dashboard operator do not ping-pong. Drift is then re-evaluated on Studio-owned ids only.
 
 **Suspend / revoke** (`broker.go`). `appBlockedReason` says whether an App may hold a working key: its agent is active, the App is active, its credential is on and it is not orphaned. `followApp` brings a key in step with that: suspended while the App is blocked, resumed when that was the only reason, revoked when the App is gone. It runs in the request that changes the App, credential, user or agent (`SyncAppGrants`), and for every live key at each sync.
-- **Order in core** (`services/app_mcp.go`): callers defer `syncAppMCPGrants`, so ending OAuth tokens and telling the edges never wait for Tyk. One change waits at most 30 s in total (`mcpGrantSyncTimeout`). A failure is logged, not returned; a key that could not be switched off stays `active` with `last_error`.
+- **Order in core** (`services/app_mcp.go`): callers defer `syncAppMCPGrants` or call it last, so ending OAuth tokens and telling the edges never wait for Tyk. One call waits at most 30 s for all its Apps (`mcpGrantSyncTimeout`); each member App of a project gets its own call. A failure is logged, not returned; a key that could not be switched off stays `active` with `last_error`.
 - **Off at a Dashboard** means `is_inactive` and no policies: Tyk decides from the policies whether a key is active. The policies stay on the row (`applied`, `external`), and the key keeps their rights inline, because a key with neither policies nor rights may use every API. `putSession` refuses to write such a key. If none of the key's APIs exists, it cannot be switched off (`errNoRightLeft`); it reaches nothing meanwhile, and each sync tries again.
 - **Every switch-off is read back.** `revoke_mode=switched_off` on a suspended row means that a read showed the key to be off. The API shows this as `tyk_confirmed`.
 - **Resume** (`resumeWithAccess`): the policies are worked out first and written in the change that switches the key on. An aggregator is narrowed before and widened afterwards. With nothing left to grant, the key stays suspended with `no access policy remains on the key` and returns by itself.
@@ -365,7 +365,7 @@ Update proposals reuse `is_update`; on approval Studio applies the diff via the 
 - **Disabled connections** are not synced, but `finishKeys` goes on switching off or ending keys that no read has confirmed. It resumes none.
 - **Whose key is it:** Studio changes or deletes a key only if its `meta_data.studio_credential_id` names the credential. Tyk's usual key hash has 32 bits, so another key can have the hash of one that is gone.
 - **Unreadable key id** (`errKeyIDUnreadable`): `CloseCredential` marks the row revoked after an administrator confirmed the deletion (`key_deleted_in_tyk`), audited as "Close MCP credential without checking its key".
-- **Key ids stored in clear text** (up to 2.3.1, Dashboards without key hashing) are encrypted at start (`encryptPlainKeyIDs`). Error texts are cleaned of keys once an hour per connection (`maskStoredErrors`).
+- **Key ids stored in clear text** (up to 2.3.1, where Tyk does not hash keys) are encrypted at start (`encryptPlainKeyIDs`). Error texts are cleaned of keys once an hour per connection (`maskStoredErrors`).
 - **Key settings** (`key_settings.go`): the capabilities `key_update_by_hash` and `key_delete_by_hash` come from a throwaway key, because the Dashboard looks for the key before it looks at the setting. A mint for an agent on a Dashboard requires the first (`requireKeyCanBeSwitchedOff`).
 - **Portal texts** (`api/portal_mcp_errors.go`): errors that quote Tyk or the network are replaced; AI Studio's own are kept.
 

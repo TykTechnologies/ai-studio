@@ -155,7 +155,7 @@ Connected Microgateways get a change of status within a second or two, without a
 
 **Upgrade Microgateways while they can reach AI Studio.** One that is upgraded without a connection knows only the agents in its last stored configuration until AI Studio answers.
 
-**Its MCP keys.** The agent's [Tyk key](./tyk-mcp-integration.md#suspending-resuming-and-revoking) on each connection is switched off with a suspend or revoke, and comes back when you reactivate the agent. If Tyk has not confirmed that a key is off, the agent's page names it, because it may still work; in the API, the answer has `warnings`. AI Studio tries again at every sync.
+**Its MCP keys.** The agent's [Tyk key](./tyk-mcp-integration.md#suspending-resuming-and-revoking) on each connection is switched off with a suspend or revoke, and comes back when you reactivate the agent, unless an administrator suspended it or the agent's own key stays off. The answer to a suspend or revoke names each key that Tyk has not confirmed to be off, because it may still work (`warnings` in the API). The agent's page shows this once. Later, and for an agent in a project, look under **AI Portal → MCP credentials**, where such a key can also be shown as active with an error. AI Studio tries again at every sync.
 
 These actions need `apps` publish. For an agent in a project, suspend or remove the member instead.
 

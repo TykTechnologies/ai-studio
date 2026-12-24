@@ -375,7 +375,8 @@ and comes back by itself once it has access.
 
 **If Tyk is slow or refuses.** When an App or its owner changes, AI Studio
 first ends the App's OAuth tokens and tells the Microgateways. It then waits
-for Tyk for up to 30 seconds in total, however many Apps the change affects.
+for Tyk for up to 30 seconds. A user's Apps share that time; each project
+membership that ends has its own.
 What is not done by then, or is refused, is tried again at every sync, and
 until that succeeds the key may still work. This is how you see it:
 
@@ -390,7 +391,8 @@ until that succeeds the key may still work. This is how you see it:
 - **A refused suspend of a single key** is an error too, but AI Studio does not
   try it again: the key stays active. Correct the cause and suspend it again.
 - **A connection** cannot be disabled while one of its keys cannot be switched
-  off. It cannot be deleted while a revoked key is not confirmed to be off,
+  off. Its other keys are suspended by then and stay so: resume them under MCP
+  credentials if you keep the connection active. A connection also cannot be deleted while a revoked key is not confirmed to be off,
   unless you delete it with force. AI Studio then no longer looks at that key.
 - **App owners** see in the portal that a key may still work. Hosts, addresses
   and paths are shown to administrators only.
@@ -399,7 +401,7 @@ until that succeeds the key may still work. This is how you see it:
 metadata still has the `studio_credential_id` it wrote. Without it, the
 credential shows an error, and you have to delete the key in Tyk.
 
-**Keys AI Studio can no longer read.** On a Dashboard without key hashing, the
+**Keys AI Studio can no longer read.** Where Tyk does not hash keys, the
 stored key id cannot be decrypted after `TYK_AI_SECRET_KEY` was changed. Delete
 the key in Tyk, choose **Revoke** and confirm that you have deleted it. AI
 Studio then closes the credential without asking Tyk and records that in the
