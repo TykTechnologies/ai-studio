@@ -62,12 +62,12 @@ A certificate is public. If the load balancer lets a header through that the cli
 
 - **Name only the load balancers in `SPIFFE_X509_TRUSTED_PROXIES`.** Anyone who can connect from a trusted address can claim any certificate they have a copy of.
 - **Remove or overwrite both headers**: the one with the certificate, and with `rfc9440` also the one with `-Chain`.
-- Don't let clients in before the [forged header test](#test-with-a-forged-header) has passed.
+- Run the [forged header test](#test-with-a-forged-header) before you let clients in.
 :::
 
-1. Configure the load balancer: see [nginx](#nginx) and [Envoy](#envoy).
+1. Configure the load balancer: see [nginx](#nginx), [Envoy](#envoy) and [AWS Application Load Balancer](#aws-application-load-balancer).
 2. Set the header, and the addresses to trust, on the Microgateway.
-3. Run the [forged header test](#test-with-a-forged-header). This step is required.
+3. Run the [forged header test](#test-with-a-forged-header). This step is required, except behind an AWS Application Load Balancer that is set up as described below. We recommend it there too.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -82,6 +82,8 @@ Don't use `X-Forwarded-Client-Cert`: its format is not supported.
 ### Certificates with intermediates
 
 nginx and Envoy 1.40 pass on only the client's own certificate, without its intermediates. A workload whose certificate needs an intermediate is therefore refused behind them. This is the case with a SPIRE server that has an `UpstreamAuthority`: its own CA is an intermediate. Such workloads work when they connect [directly to the Microgateway](#mutual-tls-on-the-microgateway).
+
+An AWS Application Load Balancer in `verify` mode also passes on only the client's own certificate. In `passthrough` mode it passes on the whole chain, according to AWS. We have not tested that with an intermediate.
 
 ### nginx
 
@@ -134,7 +136,66 @@ request_headers_to_add:
 
 ### AWS Application Load Balancer
 
-We have not tested the Application Load Balancer. The encoding of its `X-Amzn-Mtls-Clientcert` and `X-Amzn-Mtls-Clientcert-Leaf` headers, as AWS documents it, is the one that `pem` reads. AWS does not document what happens to such a header when the client sends it. Do not use it before the forged header test has passed on your load balancer, in the mutual TLS mode you use.
+Tested in December 2026 with X.509-SVIDs from SPIRE, in both mutual TLS modes, with the format `pem`.
+
+| | `passthrough` | `verify` |
+|---|---|---|
+| **`SPIFFE_X509_HEADER`** | `X-Amzn-Mtls-Clientcert` | `X-Amzn-Mtls-Clientcert-Leaf` |
+| **The load balancer checks** | Only that the client holds the certificate's private key | Also that the certificate is valid now and comes from a CA in its trust store |
+| **The Microgateway checks** | Everything else: CA, validity, trust domain, SPIFFE ID and Agent | The same |
+| **A client without a certificate** | Is let through, and can use another credential | Cannot connect |
+| **Trust store** | None | Must follow every change of SPIRE's CA |
+
+`passthrough` is easier to run, because there is no trust store to keep up to date. With `verify`, a workload whose CA is missing from the trust store cannot connect. SPIRE's own CA changes [about every 20 hours by default](#the-trust-domain-s-bundle).
+
+**1. Create the listener**, here with `passthrough`:
+
+```bash
+aws elbv2 create-listener --load-balancer-arn "$ALB_ARN" \
+  --protocol HTTPS --port 443 \
+  --ssl-policy ELBSecurityPolicy-TLS13-1-2-2021-06 \
+  --certificates "CertificateArn=$SERVER_CERT_ARN" \
+  --default-actions "Type=forward,TargetGroupArn=$TARGET_GROUP_ARN" \
+  --mutual-authentication Mode=passthrough
+```
+
+For `verify`, create a trust store from SPIRE's CA certificates (`spire-server bundle show -format pem`) in an S3 bucket, and use it in the listener's last option:
+
+```bash
+aws elbv2 create-trust-store --name spire \
+  --ca-certificates-bundle-s3-bucket "$BUCKET" \
+  --ca-certificates-bundle-s3-key ca.pem
+
+# In create-listener:
+#   --mutual-authentication "Mode=verify,TrustStoreArn=$TRUST_STORE_ARN,IgnoreClientCertificateExpiry=false"
+```
+
+**2. Drop invalid header names.** This setting is off by default:
+
+```bash
+aws elbv2 modify-load-balancer-attributes --load-balancer-arn "$ALB_ARN" \
+  --attributes Key=routing.http.drop_invalid_header_fields.enabled,Value=true
+```
+
+The load balancer removes or replaces headers with these names that the client wrote. Without the setting, it still passes on spellings with underscores, such as `X_Amzn_Mtls_Clientcert`. The Microgateway ignores those, but a proxy in between that turns `_` into `-` would make them count. Don't put such a proxy in between.
+
+**3. Let only the load balancer reach the Microgateway.** This rule for the Microgateway's security group accepts connections from the load balancer's security group. Remove other rules that open the port:
+
+```bash
+aws ec2 authorize-security-group-ingress --group-id "$GATEWAY_SG" --ip-permissions \
+  "[{\"IpProtocol\":\"tcp\",\"FromPort\":8080,\"ToPort\":8080,\"UserIdGroupPairs\":[{\"GroupId\":\"$ALB_SG\"}]}]"
+```
+
+**4. Set the Microgateway's variables.** Trust only the load balancer's subnets:
+
+```bash
+SPIFFE_X509_HEADER=X-Amzn-Mtls-Clientcert   # with verify: X-Amzn-Mtls-Clientcert-Leaf
+SPIFFE_X509_TRUSTED_PROXIES=10.0.1.0/26,10.0.1.64/26   # the load balancer's subnets
+```
+
+**5. Run the [forged header test](#test-with-a-forged-header)** on your own setup. We recommend it, also after every change.
+
+Not tested: certificate revocation lists, a change of the CA in a trust store that is in use, and CloudFront or a Network Load Balancer in front of the Application Load Balancer.
 
 ### Test with a forged header
 
