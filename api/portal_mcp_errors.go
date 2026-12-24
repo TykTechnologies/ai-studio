@@ -18,6 +18,9 @@ func portalKeyText(text string) string {
 	if text == "" {
 		return ""
 	}
+	if before, _, found := strings.Cut(text, tykmcp.KeyLimitsNote); found && (before == "" || strings.HasPrefix(before, "MCP aggregator: ")) {
+		return strings.TrimSpace(portalKeyText(before) + " Not every server of this app is on the key with its own limit. An administrator can see why.")
+	}
 	var settings []string
 	for _, name := range []string{"enable_update_key_by_hash", "enable_delete_key_by_hash"} {
 		if strings.Contains(text, name) {
@@ -67,6 +70,9 @@ func portalMCPError(err error) error {
 	var refused interface{ KeyRefused() bool }
 	if errors.As(err, &refused) && refused.KeyRefused() {
 		return shownError{err, portalKeyText(err.Error())}
+	}
+	if errors.Is(err, tykmcp.ErrInvalidBundle) { // its text names policies
+		return shownError{err, "The servers of this app cannot be on one key with the policies they have now. Ask an administrator to change the policies."}
 	}
 	for _, own := range []error{
 		tykmcp.ErrEnterpriseFeature, tykmcp.ErrDisabled, tykmcp.ErrNotFound, tykmcp.ErrNotVisible, tykmcp.ErrConflict,

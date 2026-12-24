@@ -197,6 +197,14 @@ type MintInput struct {
 	ConnectionID uint `json:"connection_id"`
 }
 
+// KeyLimitsNote starts the part of a credential's last_error that says which
+// servers do not have their own limit on the key. The key itself works.
+const KeyLimitsNote = "Limits: "
+
+// SkippedForLimits is the reason of a SkippedServer that could not have its own
+// limit on the key. App owners read it; last_error has the details.
+const SkippedForLimits = "it cannot have its own limit on this key; an administrator can see why"
+
 // SkippedServer is a bound server the key could not cover.
 type SkippedServer struct {
 	ID     uint   `json:"id"`

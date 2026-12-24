@@ -40,6 +40,18 @@ func TestPortalKeyText(t *testing.T) {
 	assert.Empty(t, portalCredential(models.MCPCredentialResponse{}).LastError)
 	assert.Equal(t, models.MCPCredentialResponse{Drift: models.MCPDriftError},
 		portalCredential(models.MCPCredentialResponse{Drift: models.MCPDriftError, DriftDetail: "detail"}))
+	const limits = "Not every server of this app is on the key with its own limit. An administrator can see why."
+	for text, want := range map[string]string{
+		`Limits: "Weather" has a stricter limit on this key than its own: AI Studio cannot read the policy 0rgk3y on the key.`:                               limits,
+		"Limits: a policy could not be made: the key still works, dial tcp 10.0.0.5:3000":                                                                    limits,
+		"MCP aggregator: tyk dashboard PUT /api/mcps/x: dial tcp 10.0.0.5:3000 Limits: A server was not added to this key: AI Studio cannot read the policy": "Tyk refused the request or could not be reached. Try again later, or ask an administrator, who can see the details. " + limits,
+	} {
+		assert.Equal(t, want, portalCredential(models.MCPCredentialResponse{LastError: text}).LastError)
+	}
+
+	bundle := portalMCPError(fmt.Errorf("%w: \"Weather\" cannot get its own limit on this key: AI Studio cannot read the policy 0rgk3y on the key", tykmcp.ErrInvalidBundle))
+	assert.ErrorIs(t, bundle, tykmcp.ErrInvalidBundle)
+	assert.Equal(t, "The servers of this app cannot be on one key with the policies they have now. Ask an administrator to change the policies.", bundle.Error())
 
 	for _, own := range []error{
 		fmt.Errorf("%w: credential is suspended; resume it first", tykmcp.ErrInvalidState),
