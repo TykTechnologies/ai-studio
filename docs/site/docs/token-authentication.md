@@ -198,7 +198,7 @@ After a Microgateway has served a person's newer token, it reports it to AI Stud
 
 **Upgrade every Microgateway to 2.4 before you rely on this.** An older Microgateway serves the newer token and reports nothing, so a token from before the removal can still bring the team back.
 
-A removed team can also come back if the person's newer tokens never reached AI Studio: they were not used at a Microgateway, or they expired, or the Microgateway restarted, before the report. The same applies if the newer tokens say nothing about groups, because they do not show that a team was removed. The person's next newer token with groups corrects it, and so does their next SSO sign-in. Short token lifetimes at the identity provider make this less likely.
+A removed team can also come back if the person's newer tokens never reached AI Studio: they were not used at a Microgateway, or they expired, or the Microgateway restarted, before the report. The same applies if the newer tokens say nothing about groups, because they do not show that a team was removed. The person's next newer token with groups corrects it, and so does their next SSO sign-in. Short token lifetimes at the identity provider make this less likely. Keep the clocks of the Microgateways, AI Studio and the identity provider in sync: a token whose issue time is more than a minute ahead of the Microgateway's clock is not reported at that use.
 
 **What drops links.** Changing an issuer's URL, subject claim or adapter deletes all its links, because the same ID could then mean somebody else. The audit trail records how many. Deleting the issuer deletes them too.
 
