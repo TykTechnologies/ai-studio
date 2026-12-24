@@ -313,6 +313,7 @@ func TestMCPNameWithURL(t *testing.T) {
 	}{
 		{"URL", `"allow":[{"name":"a","url":"https://a.corp/mcp"}]`, map[string]any{"a": url("https://a.corp/mcp")}, nil, nil},
 		{"pattern", `"allow":[{"name":"a","url":"https://a.corp/*"}]`, map[string]any{"a": regex(`^https://a\.corp/(?:\.?[^.%\\\x00-\x20])*\.?$`)}, nil, nil},
+		{"host in upper case", `"allow":[{"name":"a","url":"https://A.Corp/MCP"},{"name":"b","url":"https://B.Corp/X"},{"name":"b","url":"https://b.corp/y"}]`, map[string]any{"a": url("https://a.corp/MCP"), "b": regex(`^https://b\.corp/X$|^https://b\.corp/y$`)}, nil, nil},
 		{"two URLs", `"allow":[{"name":"a","url":"https://a.corp/1"},{"name":"a","url":"https://a.corp/2"}]`, map[string]any{"a": regex(`^https://a\.corp/1$|^https://a\.corp/2$`)}, nil, nil},
 		{"command", `"allow":[{"name":"a","command":["run","a"]}]`, map[string]any{"a": command}, nil, nil},
 		{"command and URL", `"allow":[{"name":"a","command":["run","a"]},{"name":"a","url":"https://a.corp/mcp"}]`, map[string]any{"a": url("https://a.corp/mcp")}, []emit.WarningCode{partial}, nil},

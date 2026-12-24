@@ -163,7 +163,7 @@ func identityOf(list []agentpolicy.MCPMatch, anyURL bool, set []agentpolicy.MCPS
 				left = append(left, a)
 			}
 		case a.URL != "":
-			urls = append(urls, a.URL)
+			urls = append(urls, emit.LowerHost(a.URL)) // as users write it
 		}
 	}
 	if len(set) > 0 {
@@ -185,18 +185,18 @@ func identityOf(list []agentpolicy.MCPMatch, anyURL bool, set []agentpolicy.MCPS
 		id = settings{"url": urls[0]}
 	case len(urls) > 0:
 		for i, u := range urls {
-			urls[i] = urlExpression(u)
+			urls[i] = allowExpression(u)
 		}
 		id = settings{"url": settings{"match": "regex", "expression": strings.Join(urls, "|")}}
 	}
 	return id, left
 }
 
-// urlExpression is an allowed URL pattern as a regular expression. In the host,
+// allowExpression is an allowed URL pattern as a regular expression. In the host,
 // a * stands for characters of a host name or port. In the path it stands for
 // anything but a % and two dots in a row, and for a query only at the end of
 // the pattern.
-func urlExpression(pattern string) string {
+func allowExpression(pattern string) string {
 	path := len(pattern)
 	if host := strings.Index(pattern, "://") + len("://"); strings.Contains(pattern[host:], "/") {
 		path = host + strings.Index(pattern[host:], "/")
