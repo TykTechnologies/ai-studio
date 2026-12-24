@@ -599,12 +599,10 @@ type SPIFFEBindingsSink interface {
 // services.TokenBindingStore).
 type UserLinksSink interface {
 	// ApplyUserLinksFrom holds the links of a table message (set false: a
-	// full table from a control plane that sends none). withEntitlements:
-	// the links carry has_member_app and the users'
-	// entitlements (TokenBindingTable.entitlements_set). readAt: when the
+	// full table from a control plane that sends none). readAt: when the
 	// control plane began to read them (user_links_read_at), zero when it
 	// did not say.
-	ApplyUserLinksFrom(set, withEntitlements bool, links []*pb.TokenUserLink, readAt time.Time) error
+	ApplyUserLinksFrom(set bool, links []*pb.TokenUserLink, readAt time.Time) error
 	// UserLinksHash is the hash of the links held, "" when none were sent.
 	UserLinksHash() string
 	// UserGroupsHash is the hash of the groups the links carry, "" when no
@@ -654,7 +652,7 @@ func (c *SimpleEdgeClient) handleTokenBindings(msg *pb.TokenBindingTable) error 
 		if msg.UserLinksReadAt != nil {
 			readAt = msg.UserLinksReadAt.AsTime()
 		}
-		if err := us.ApplyUserLinksFrom(msg.UserLinksSet, msg.EntitlementsSet, msg.UserLinks, readAt); err != nil {
+		if err := us.ApplyUserLinksFrom(msg.UserLinksSet, msg.UserLinks, readAt); err != nil {
 			log.Error().Err(err).Msg("Token user links from the control plane")
 		}
 	}

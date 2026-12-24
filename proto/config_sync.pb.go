@@ -1551,13 +1551,6 @@ type TokenBindingTable struct {
 	// them, covers it.
 	AgentApps    []uint32 `protobuf:"varint,10,rep,packed,name=agent_apps,json=agentApps,proto3" json:"agent_apps,omitempty"`
 	AgentAppsSet bool     `protobuf:"varint,11,opt,name=agent_apps_set,json=agentAppsSet,proto3" json:"agent_apps_set,omitempty"`
-	// entitlements_set: the user_links carry has_member_app and the users'
-	// entitlements (TAS-84 znqr.25). A control plane that predates them
-	// leaves it false; the edge then treats every link as having a member
-	// App (that control plane sent only such users) and refuses both a
-	// token acting as its user and an agent acting for a user with 503, as
-	// it cannot check the user's entitlements (fail closed).
-	EntitlementsSet bool `protobuf:"varint,12,opt,name=entitlements_set,json=entitlementsSet,proto3" json:"entitlements_set,omitempty"`
 	// Every agent App the namespace may serve, whatever its status, with its
 	// approved identity bindings: what the snapshot's agent_apps lists,
 	// without waiting for a push of the configuration. Whole on every full
@@ -1698,13 +1691,6 @@ func (x *TokenBindingTable) GetAgentApps() []uint32 {
 func (x *TokenBindingTable) GetAgentAppsSet() bool {
 	if x != nil {
 		return x.AgentAppsSet
-	}
-	return false
-}
-
-func (x *TokenBindingTable) GetEntitlementsSet() bool {
-	if x != nil {
-		return x.EntitlementsSet
 	}
 	return false
 }
@@ -7529,7 +7515,7 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x1b\n" +
 	"\tclient_id\x18\x03 \x01(\tR\bclientId\x12\x15\n" +
 	"\x06app_id\x18\x04 \x01(\rR\x05appId\x12\x17\n" +
-	"\aapp_off\x18\x05 \x01(\bR\x06appOff\"\x8e\x06\n" +
+	"\aapp_off\x18\x05 \x01(\bR\x06appOff\"\xfb\x05\n" +
 	"\x11TokenBindingTable\x12\x12\n" +
 	"\x04full\x18\x01 \x01(\bR\x04full\x126\n" +
 	"\bbindings\x18\x02 \x03(\v2\x1a.microgateway.TokenBindingR\bbindings\x124\n" +
@@ -7544,14 +7530,13 @@ const file_proto_config_sync_proto_rawDesc = "" +
 	"\n" +
 	"agent_apps\x18\n" +
 	" \x03(\rR\tagentApps\x12$\n" +
-	"\x0eagent_apps_set\x18\v \x01(\bR\fagentAppsSet\x12)\n" +
-	"\x10entitlements_set\x18\f \x01(\bR\x0fentitlementsSet\x124\n" +
+	"\x0eagent_apps_set\x18\v \x01(\bR\fagentAppsSet\x124\n" +
 	"\x06agents\x18\r \x03(\v2\x1c.microgateway.AgentAppConfigR\x06agents\x12\x1d\n" +
 	"\n" +
 	"agents_set\x18\x0e \x01(\bR\tagentsSet\x123\n" +
 	"\aread_at\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\x06readAt\x12E\n" +
 	"\x0fspiffe_bindings\x18\x10 \x01(\v2\x1c.microgateway.SPIFFEBindingsR\x0espiffeBindings\x12G\n" +
-	"\x12user_links_read_at\x18\x11 \x01(\v2\x1a.google.protobuf.TimestampR\x0fuserLinksReadAt\"I\n" +
+	"\x12user_links_read_at\x18\x11 \x01(\v2\x1a.google.protobuf.TimestampR\x0fuserLinksReadAtJ\x04\b\f\x10\rR\x10entitlements_set\"I\n" +
 	"\x0eSPIFFEBindings\x127\n" +
 	"\bbindings\x18\x01 \x03(\v2\x1b.microgateway.SPIFFEBindingR\bbindings\"C\n" +
 	"\rSPIFFEBinding\x12\x1b\n" +
