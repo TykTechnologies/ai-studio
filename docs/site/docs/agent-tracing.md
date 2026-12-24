@@ -760,10 +760,16 @@ The table gives the Prometheus names. Over OTLP the same instruments arrive unde
 
 A session can have calls for more than one end user.
 
-- **A session with only that person's calls** is deleted whole.
+- **A session with nothing of other people** is deleted whole.
+- **Calls that name nobody** are deleted when the session names the person, or when they are in the same turn as one of the person's calls. Otherwise they stay, and lose their content like other people's calls do.
 - **In a shared session**, the person's calls are deleted. Other people's calls stay, with their usage, cost and links, and the session's totals are reduced to match.
 - **Other people's calls can lose their captured content.** An agent repeats the earlier conversation in each request, so later calls can contain the erased person's text. From the person's first call in that session on, the captured content of everybody's calls is deleted. Calls before it keep theirs.
 - **The result says how many.** `other_calls_content_deleted`, in the response and in the audit entry, is the number of other people's calls that lost their content. It names nobody.
+
+**What an erasure doesn't cover:**
+
+- **Calls that arrive after it.** The erasure deletes what is there when it runs. If the person's agents keep calling, stop them first or run the erasure again.
+- **Spans already sent to another system** by the [OpenTelemetry export](#privacy-and-erasure). Studio can't delete them there: delete them in that system.
 
 **Sessions recorded before the upgrade to 2.4.** These sessions name one end user, the first one seen, and their calls don't store one. Their calls can't be separated by person:
 
