@@ -201,7 +201,7 @@ The `https_spiffe` profile is not supported. Use one of the two sources above.
 
 A certificate or JWT-SVID that fails its check is answered with 401 `invalid_token`. The reason is in the Microgateway's log and on the request's span, not in the answer. A suspended Agent gets 403 `agent_suspended`. A token that does not go with the certificate is logged with the reason `agent_mismatch`.
 
-The answer is 503 `credential_check_unavailable` with `Retry-After` when the Microgateway has no usable bundle for the trust domain: it was never fetched, or it is too old. The same goes for the signing keys of a token's issuer. The client should retry.
+The answer is 503 `credential_check_unavailable` with `Retry-After` when the Microgateway has no usable bundle for the trust domain: it was never fetched, or it is too old. The same goes for the signing keys of a token's issuer. A Microgateway that is cut off from AI Studio also gives this answer once `EDGE_CREDENTIAL_SYNC_MAX_AGE` has passed; see [Revocation](./token-authentication.md#revocation). The client should retry.
 
 Behind nginx, an expired or not yet valid certificate is refused by nginx itself, with 400 `The SSL certificate error`, also with `ssl_verify_client optional_no_ca`. Such a request never reaches the Microgateway, so its log has no entry for it.
 
