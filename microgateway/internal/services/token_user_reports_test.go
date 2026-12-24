@@ -379,6 +379,20 @@ func TestReportToken_AnsweredUnavailable(t *testing.T) {
 	f.goOn <- struct{}{}
 	f.idle(t)
 
+	// Likewise when the edge had not served the user since it started.
+	f.a.userSyncs.seen = nil
+	soon = f.token(100, "eng") + "|" + strconv.FormatInt(f.now+180, 10)
+	require.ErrorIs(t, f.auth(soon), ErrTokenUserUnavailable)
+	f.answers(t, soon, away)
+	require.NoError(t, f.auth(f.token(200, "eng,ops")))
+	f.clock.Store(180)
+	f.goOn <- struct{}{}
+	f.idle(t)
+	require.NoError(t, f.auth(f.token(200, "eng,ops")))
+	f.answers(t, f.token(200, "eng,ops"), nil)
+	f.goOn <- struct{}{}
+	f.idle(t)
+
 	// A refusal is an answer: nothing is reported.
 	f.hub.answer = func(string) (*pb.SyncTokenUserResponse, error) {
 		return &pb.SyncTokenUserResponse{Status: pb.SyncTokenUserResponse_REFUSED}, nil
