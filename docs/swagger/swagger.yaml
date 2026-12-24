@@ -2118,7 +2118,8 @@ definitions:
       screening_hits:
         description: |-
           ScreeningHits is how many of the session's screening hits are of this tool
-          call. It is null without the permission to read compliance events.
+          call, of its last 5,000 compliance events. It is null without the permission
+          to read them.
         type: integer
       sub_agent:
         description: SubAgent is true for a sub-agent within the session.
@@ -15737,9 +15738,11 @@ paths:
       description: 'The session''s compliance events, the last ones first, with those
         of the same finding put together: an agent sends its whole conversation with
         every call, so a finding comes again with each one. Blocked requests are included.
-        A guardrail''s hit names the tool call whose result was flagged, from the
-        context ledger (Enterprise). It never has the text. Needs the permission to
-        read compliance events as well. The sessions it started are not included.'
+        A script filter''s events are there only if the script writes the request_id
+        to their metadata. A guardrail''s hit names the tool call whose result was
+        flagged, from the context ledger (Enterprise). It never has the text. Needs
+        the permission to read compliance events as well. The sessions it started
+        are not included.'
       parameters:
       - description: Session ID (id, not session_id)
         in: path

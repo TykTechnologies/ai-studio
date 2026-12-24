@@ -1927,7 +1927,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "The session's compliance events, the last ones first, with those of the same finding put together: an agent sends its whole conversation with every call, so a finding comes again with each one. Blocked requests are included. A guardrail's hit names the tool call whose result was flagged, from the context ledger (Enterprise). It never has the text. Needs the permission to read compliance events as well. The sessions it started are not included.",
+                "description": "The session's compliance events, the last ones first, with those of the same finding put together: an agent sends its whole conversation with every call, so a finding comes again with each one. Blocked requests are included. A script filter's events are there only if the script writes the request_id to their metadata. A guardrail's hit names the tool call whose result was flagged, from the context ledger (Enterprise). It never has the text. Needs the permission to read compliance events as well. The sessions it started are not included.",
                 "produces": [
                     "application/json"
                 ],
@@ -44642,7 +44642,7 @@
                     "type": "string"
                 },
                 "screening_hits": {
-                    "description": "ScreeningHits is how many of the session's screening hits are of this tool\ncall. It is null without the permission to read compliance events.",
+                    "description": "ScreeningHits is how many of the session's screening hits are of this tool\ncall, of its last 5,000 compliance events. It is null without the permission\nto read them.",
                     "type": "integer"
                 },
                 "sub_agent": {

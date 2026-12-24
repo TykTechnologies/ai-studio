@@ -153,7 +153,8 @@ type CodingSessionToolCall struct {
 	// Costs has one entry per currency.
 	Costs []CodingSessionToolCallCost `json:"costs"`
 	// ScreeningHits is how many of the session's screening hits are of this tool
-	// call. It is null without the permission to read compliance events.
+	// call, of its last 5,000 compliance events. It is null without the permission
+	// to read them.
 	ScreeningHits *int `json:"screening_hits"`
 }
 
@@ -469,7 +470,7 @@ func (a *API) listCodingSessionToolCalls(c *gin.Context) {
 }
 
 // @Summary List what filters and guardrails flagged in a coding-agent session
-// @Description The session's compliance events, the last ones first, with those of the same finding put together: an agent sends its whole conversation with every call, so a finding comes again with each one. Blocked requests are included. A guardrail's hit names the tool call whose result was flagged, from the context ledger (Enterprise). It never has the text. Needs the permission to read compliance events as well. The sessions it started are not included.
+// @Description The session's compliance events, the last ones first, with those of the same finding put together: an agent sends its whole conversation with every call, so a finding comes again with each one. Blocked requests are included. A script filter's events are there only if the script writes the request_id to their metadata. A guardrail's hit names the tool call whose result was flagged, from the context ledger (Enterprise). It never has the text. Needs the permission to read compliance events as well. The sessions it started are not included.
 // @Tags Analytics
 // @Produce json
 // @Param id path int true "Session ID (id, not session_id)"

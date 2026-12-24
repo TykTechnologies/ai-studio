@@ -57,6 +57,7 @@ func TestHits_Postgres(t *testing.T) {
 		// The first result is flagged in both calls that send it, by two detectors.
 		flag(t, db, g, 1, "req-2", at(1), "injection", "critical", "t1")
 		flag(t, db, g, 1, "req-2", at(1), "injection", "warning", "t1") // twice in a request
+		flag(t, db, g, 1, "req-3", at(0), "injection", "warning", "t1") // and with another in between
 		last := flag(t, db, g, 1, "req-3", at(2), "injection", "warning", "t1", "t2")
 		flag(t, db, g, 1, "req-3", at(3), "pii", "info", "t1")
 		// A tool call is flagged in the response, before it has a result.
@@ -106,7 +107,7 @@ func TestHits_Postgres(t *testing.T) {
 		}, said)
 		both := got.Hits[3]
 		assert.Equal(t, last, both.EventID)
-		assert.True(t, both.FirstAt.Equal(at(1)) && both.LastAt.Equal(at(2)), "%v to %v", both.FirstAt, both.LastAt)
+		assert.True(t, both.FirstAt.Equal(at(0)) && both.LastAt.Equal(at(2)), "%v to %v", both.FirstAt, both.LastAt)
 
 		// The tool calls count them.
 		tools, err := ReadToolResults(t.Context(), db, key, start, 0, 10)

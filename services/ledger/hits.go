@@ -144,7 +144,11 @@ func hitsOf(events []hitEvent, results []ToolResult) []Hit {
 	}
 	at := map[key]int{}
 	var out []Hit
-	var last []string          // the request of each hit that was counted last
+	type request struct {
+		hit int
+		id  string
+	}
+	counted := map[request]bool{}
 	for _, e := range events { // the last one first
 		refs := e.refs
 		if len(refs) == 0 {
@@ -170,11 +174,11 @@ func hitsOf(events []hitEvent, results []ToolResult) []Hit {
 				} else if len(e.tools) == 1 {
 					h.Tool = e.tools[0]
 				}
-				out, last = append(out, h), append(last, "")
+				out = append(out, h)
 			}
 			h := &out[i]
-			if last[i] != *e.RequestID { // a request can have several events
-				last[i] = *e.RequestID
+			if r := (request{i, *e.RequestID}); !counted[r] { // a request can have several events
+				counted[r] = true
 				h.Requests++
 			}
 			h.FirstAt = e.TimeStamp.UTC()
