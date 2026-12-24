@@ -158,6 +158,7 @@ As an administrator:
 
 - **With a policy assigned,** Claude Code uses the policy and ignores the rest of the file, apart from [a few keys](https://code.claude.com/docs/en/settings-reference#policyhelper). Proxy and certificate settings or locks that are only in the file are then lost without a message.
 - **With no policy assigned,** the other settings in the file apply. Keep the locks there too.
+- **Settings that only Claude Desktop uses** must stay in the file, because Claude Desktop [does not run the helper](https://code.claude.com/docs/en/settings-reference#keys-that-only-claude-desktop-uses).
 
 Steps 1 and 2 on Linux:
 
