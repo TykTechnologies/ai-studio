@@ -419,7 +419,7 @@ func TestCheckBudgetStatus_LLMRefusalNamesThePeriod(t *testing.T) {
 }
 
 // The refusal of a project member's App says that its budget is the project
-// allocation; other Apps keep their text, and so does every other reason.
+// allocation; other Apps keep their text. The control plane words its blocks.
 func TestCheckBudgetStatus_NamesTheProjectAllocation(t *testing.T) {
 	db, repo := setupBudgetServiceTestDB(t)
 	svc := NewDatabaseBudgetService(db, repo, nil).(*DatabaseBudgetService)
@@ -433,9 +433,7 @@ func TestCheckBudgetStatus_NamesTheProjectAllocation(t *testing.T) {
 	}{
 		{member.ID, "", "budget exceeded: project allocation exceeded: current=0.00, estimated=11.00, limit=10.00"},
 		{other.ID, "", "budget exceeded: current=0.00, estimated=11.00, limit=10.00"},
-		{member.ID, "app weekly budget is 0", "budget exceeded: project allocation is 0"},
-		{other.ID, "app weekly budget is 0", "budget exceeded: app weekly budget is 0"},
-		{member.ID, "project monthly budget exceeded", "budget exceeded: project monthly budget exceeded"},
+		{member.ID, "weekly project allocation is 0", "budget exceeded: weekly project allocation is 0"},
 	} {
 		svc.budgetBlocks = &BudgetBlocks{blocks: map[uint]string{}}
 		if tc.block != "" {

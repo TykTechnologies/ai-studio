@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
@@ -71,7 +72,13 @@ func TestE2E_MemberKeyBudgets(t *testing.T) {
 		return u.ID
 	}
 	alice, bob, carol := user("alice"), user("bob"), user("carol")
-	allocation := 0.05 // spent by one request: 10 tokens at $0.01
+	// The upstream's answer is 10 tokens. A budget of half a request's cost
+	// serves the first one, refused only once spend is above it.
+	var price models.ModelPrice
+	require.NoError(t, s.db.First(&price, "model_name = ?", model).Error)
+	require.Equal(t, price.CPT, price.CPIT)
+	half := 10 * price.CPT / 2
+	require.Positive(t, half)
 	hub := &agentTypeProject{Service: projects.NewCommunityService(), id: project.ID, apps: map[uint]bool{}}
 	s.server.SetProjects(hub)
 	key := func(name string, member bool, userID uint, budget *float64) string {
@@ -89,7 +96,7 @@ func TestE2E_MemberKeyBudgets(t *testing.T) {
 	}
 	aliceKey := key("alice-member", true, alice, nil)
 	bobKey := key("bob-member", true, bob, nil)
-	carolKey := key("carol-member", true, carol, &allocation)
+	carolKey := key("carol-member", true, carol, &half)
 	projectKey := key("project-app", false, alice, nil)
 	e := startHubEdge(t, "edge-member-budget", s.addr)
 	s.push(t, e.id)
@@ -103,11 +110,11 @@ func TestE2E_MemberKeyBudgets(t *testing.T) {
 		services.NewBudgetSyncHandler(e.db).HandleBudgetSync(ev)
 	}
 	t.Cleanup(func() { sync() })
-	userBudget := func(id uint, usage float64) budget.IdentityBudgetData {
-		return budget.IdentityBudgetData{Scope: models.IdentityBudgetUser, Key: strconv.FormatUint(uint64(id), 10), Limit: 5, Usage: usage,
+	userBudget := func(id uint, limit, usage float64) budget.IdentityBudgetData {
+		return budget.IdentityBudgetData{Scope: models.IdentityBudgetUser, Key: strconv.FormatUint(uint64(id), 10), Limit: limit, Usage: usage,
 			PeriodStart: start, PeriodEnd: start.AddDate(0, 1, 0).Add(-time.Second)}
 	}
-	sync(userBudget(alice, 5), userBudget(carol, 0))
+	sync(userBudget(alice, 5, 5), userBudget(bob, half, 0), userBudget(carol, half, 0))
 
 	path := "/llm/rest/" + models.LLMRouteSlug(llm.Name) + "/v1/chat/completions"
 	code, body := e.post(t, aliceKey, path, chat())
@@ -119,8 +126,16 @@ func TestE2E_MemberKeyBudgets(t *testing.T) {
 		assert.Equal(t, http.StatusOK, code, "%s: %s", name, body)
 	}
 
+	// Each member's request is their own spend: past a user budget of half a
+	// request, without a sync that says so.
+	spent := services.NewDatabaseBudgetService(e.db, database.NewRepository(e.db), nil).(*services.DatabaseBudgetService)
+	require.NoError(t, spent.CheckIdentityBudget(carol, ""))
 	code, body = e.post(t, carolKey, path, chat())
 	require.Equal(t, http.StatusOK, code, body)
+	for name, id := range map[string]uint{"bob": bob, "carol": carol} {
+		assert.Eventually(t, func() bool { return spent.CheckIdentityBudget(id, "") != nil },
+			10*time.Second, 50*time.Millisecond, "%s's own spend", name)
+	}
 	require.Eventually(t, func() bool {
 		code, body = e.post(t, carolKey, path, chat())
 		return code == http.StatusForbidden

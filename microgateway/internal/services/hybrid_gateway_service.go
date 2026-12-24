@@ -840,7 +840,6 @@ func storePulledApp(db *gorm.DB, pbApp *pb.AppConfig) error {
 			"project_archived":  app.ProjectArchived,
 
 			"managed_by_project": app.ManagedByProject,
-			"kind":               app.Kind,
 
 			"expected_agent_types":       app.ExpectedAgentTypes,
 			"agent_type_mismatch_action": app.AgentTypeMismatchAction,
@@ -852,6 +851,9 @@ func storePulledApp(db *gorm.DB, pbApp *pb.AppConfig) error {
 			// Only ever set here: an older control plane does not say
 			// whether an App is an agent.
 			values["agent"] = true
+		}
+		if app.Kind != "" { // nor which kind it is
+			values["kind"] = app.Kind
 		}
 		if err := tx.Unscoped().Where("id = ?", pbApp.Id).
 			Assign(values).

@@ -34,6 +34,7 @@ func TestBudgetSyncService_MixedCurrencyBlocks(t *testing.T) {
 		{Name: "eur", MonthlyBudget: limit(100)},
 		{Name: "unbudgeted"},
 		{Name: "mixed-weekly", MonthlyBudget: limit(100), BudgetPeriod: "weekly"},
+		{Name: "mixed-member", MonthlyBudget: limit(100), ManagedByProject: true},
 	}
 	for i := range apps {
 		require.NoError(t, db.Create(&apps[i]).Error)
@@ -51,6 +52,8 @@ func TestBudgetSyncService_MixedCurrencyBlocks(t *testing.T) {
 		{AppID: apps[2].ID, LLMID: 2, Cost: 10000, Currency: "eur", TimeStamp: now},
 		{AppID: apps[3].ID, LLMID: 3, Cost: 10000, Currency: "", TimeStamp: now},
 		{AppID: apps[3].ID, LLMID: 3, Cost: 10000, Currency: "EUR", TimeStamp: now},
+		{AppID: apps[4].ID, LLMID: 4, Cost: 10000, Currency: "", TimeStamp: now},
+		{AppID: apps[4].ID, LLMID: 4, Cost: 10000, Currency: "EUR", TimeStamp: now},
 	} {
 		require.NoError(t, db.Create(&r).Error)
 	}
@@ -65,6 +68,7 @@ func TestBudgetSyncService_MixedCurrencyBlocks(t *testing.T) {
 	assert.Contains(t, p.Blocks[uint32(apps[0].ID)], "app monthly budget's period has spend in EUR, USD")
 	// A weekly or daily budget is named by its period (TAS-46).
 	assert.Contains(t, p.Blocks[uint32(apps[3].ID)], "app weekly budget's period has spend in EUR, USD")
+	assert.Contains(t, p.Blocks[uint32(apps[4].ID)], "the monthly project allocation's period has spend in EUR, USD")
 	assert.Contains(t, p.LLMBlocks[3], "LLM daily budget's period has spend in EUR, USD")
 	assert.InDelta(t, 1, p.AppBudgets[uint32(apps[1].ID)].Usage, 1e-9, "EUR-only counts as it is")
 	assert.NotContains(t, p.Blocks, uint32(apps[1].ID))

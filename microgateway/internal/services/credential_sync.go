@@ -775,6 +775,11 @@ func appFingerprint(app *pb.AppConfig) (string, error) {
 // is added.
 const appStoreFormat = "apps+kind\n"
 
+// keepUnknownKind stores the kind the control plane sent. An older one sends
+// none, which leaves the stored kind as it is.
+var keepUnknownKind = clause.Assignment{Column: clause.Column{Name: "kind"},
+	Value: gorm.Expr("CASE WHEN excluded.kind = '' THEN apps.kind ELSE excluded.kind END")}
+
 // storeApps upserts the Apps of a page, and their LLM grants, in tx, as
 // pull-on-miss stores an App (the same columns), with is_active written
 // explicitly, false included: on insert a struct's false would be replaced
@@ -877,10 +882,10 @@ func storeApps(tx *gorm.DB, apps []*pb.AppConfig) error {
 	for i := 0; i < len(rows); i += appBatch {
 		if err := tx.Table("apps").Clauses(clause.OnConflict{
 			Columns: []clause.Column{{Name: "id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"updated_at", "deleted_at", "name", "description", "owner_email",
+			DoUpdates: append(clause.AssignmentColumns([]string{"updated_at", "deleted_at", "name", "description", "owner_email",
 				"user_id", "is_active", "monthly_budget", "budget_start_date", "budget_period", "rate_limit_rpm", "namespace", "metadata",
-				"project_id", "project_code", "project_archived", "managed_by_project", "kind",
-				"expected_agent_types", "agent_type_mismatch_action"}),
+				"project_id", "project_code", "project_archived", "managed_by_project",
+				"expected_agent_types", "agent_type_mismatch_action"}), keepUnknownKind),
 		}).Create(rows[i:min(i+appBatch, len(rows))]).Error; err != nil {
 			return fmt.Errorf("store apps: %w", err)
 		}

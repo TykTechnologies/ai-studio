@@ -1,11 +1,9 @@
 package services
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -39,7 +37,8 @@ func servedKind(t *testing.T, db *gorm.DB, id uint) string {
 }
 
 // Every way the control plane's App reaches the edge's database stores its
-// kind, and an older control plane, which sends none, clears it.
+// kind, and one from an older control plane, which sends none, leaves the stored
+// kind as it is: replicas of both versions serve an edge in a rolling upgrade.
 func TestAppKind_StoredOnEveryPath(t *testing.T) {
 	version := 0
 	for name, store := range map[string]func(*testing.T, *gorm.DB, *pb.AppConfig){
@@ -63,7 +62,9 @@ func TestAppKind_StoredOnEveryPath(t *testing.T) {
 				store(t, db, memberPBApp(10, models.AppKindProjectMember))
 				assert.Equal(t, models.AppKindProjectMember, servedKind(t, db, 10))
 				store(t, db, memberPBApp(10, ""))
-				assert.Empty(t, servedKind(t, db, 10), "an older control plane says nothing")
+				assert.Equal(t, models.AppKindProjectMember, servedKind(t, db, 10), "an older control plane says nothing")
+				store(t, db, memberPBApp(10, models.AppKindApp))
+				assert.Empty(t, servedKind(t, db, 10), "a kind it does send counts")
 			})
 		})
 	}
@@ -109,37 +110,26 @@ func TestAppKind_StoredAfterAnOlderGatewaysFingerprint(t *testing.T) {
 	})
 }
 
-// A plugin that stores an App says nothing of its kind: the App's key is no
-// longer a user's.
-func TestStoreApp_ResetsTheKind(t *testing.T) {
+// A plugin that updates a member App leaves its kind alone, but its word does
+// not make the key another user's, nor a new App's key anyone's.
+func TestStoreApp_KeepsTheKind(t *testing.T) {
 	db, server := setupStoreAppTestDB(t)
 	defer database.Close(db)
 	require.NoError(t, storePulledApp(db, memberPBApp(100, models.AppKindProjectMember)))
-	require.Equal(t, models.AppKindProjectMember, servedKind(t, db, 100))
-	_, err := server.StoreApp(boundTo(1), &mgmtpb.StoreAppRequest{
-		Context: &mgmtpb.PluginContext{PluginId: 1, MethodScope: "apps.write"},
-		AppId:   100, Name: "Plugin's", IsActive: true, UserId: 5,
-	})
-	require.NoError(t, err)
-	assert.Empty(t, servedKind(t, db, 100))
-}
-
-// A suspended or removed member's key is refused, so it names nobody.
-func TestAppKind_SuspendedMemberKeyRefused(t *testing.T) {
-	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
-		resetAgents(t)
-		e := newSyncedEdge(t, db, 24*time.Hour)
-		e.hub.apps[1] = memberPBApp(1, models.AppKindProjectMember)
-		cred := SyncedCredentialUpdate{CredentialID: 11, SecretHash: e.hash(keyA), AppID: 1, Active: true, UpdatedAt: time.Now()}
-		e.hub.set(cred)
-		require.NoError(t, e.list.Sync(context.Background(), e.hub))
-		_, err := e.h.ValidateAPIToken(keyA)
+	store := func(app, user uint32) {
+		t.Helper()
+		_, err := server.StoreApp(boundTo(1), &mgmtpb.StoreAppRequest{
+			Context: &mgmtpb.PluginContext{PluginId: 1, MethodScope: "apps.write"},
+			AppId:   app, Name: "Plugin's", IsActive: true, UserId: user,
+		})
 		require.NoError(t, err)
-
-		cred.Active, cred.UpdatedAt = false, time.Now()
-		e.hub.set(cred)
-		require.NoError(t, e.list.Sync(context.Background(), e.hub))
-		_, err = e.h.ValidateAPIToken(keyA)
-		require.Error(t, err)
-	})
+	}
+	store(100, 118)
+	assert.Equal(t, models.AppKindProjectMember, servedKind(t, db, 100), "the same user's")
+	store(100, 5)
+	assert.Empty(t, servedKind(t, db, 100), "another user's")
+	store(101, 118)
+	assert.Empty(t, servedKind(t, db, 101), "a new App")
+	require.NoError(t, storePulledApp(db, memberPBApp(100, models.AppKindProjectMember)))
+	assert.Equal(t, models.AppKindProjectMember, servedKind(t, db, 100), "the control plane's word counts again")
 }

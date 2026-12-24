@@ -749,7 +749,12 @@ func (s *EdgeSyncService) syncApps(tx *gorm.DB, apps []*pb.AppConfig, kept []uin
 		// not list an App as an agent may be older than the App's other
 		// sources, or an older control plane's, and the flag may be written
 		// at the same time (storeAgentAppFlags).
-		if err := upsertByID(tx.Omit("Agent").Session(&gorm.Session{}), app, uint(pbApp.Id), pbApp.IsActive); err != nil {
+		// An older control plane does not send the kind either.
+		omit := []string{"Agent"}
+		if app.Kind == "" {
+			omit = append(omit, "Kind")
+		}
+		if err := upsertByID(tx.Omit(omit...).Session(&gorm.Session{}), app, uint(pbApp.Id), pbApp.IsActive); err != nil {
 			return nil, fmt.Errorf("failed to insert App %d: %w", pbApp.Id, err)
 		}
 

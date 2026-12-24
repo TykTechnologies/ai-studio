@@ -173,8 +173,9 @@ type App struct {
 	Agent bool `gorm:"not null;default:false" json:"-"`
 
 	// Kind is the App's kind on the control plane (models.AppKind*); "" is
-	// unknown (an older control plane, or an App stored before this column).
-	// Only project_member is acted on: the App's key is its user's.
+	// unknown (an App stored before this column), and one an older control
+	// plane sends without a kind keeps what is stored. Only project_member is
+	// acted on (MemberKey).
 	Kind string `gorm:"size:32;not null;default:''" json:"-"`
 
 	// Relationships
@@ -191,6 +192,10 @@ type App struct {
 	BudgetUsage []BudgetUsage    `gorm:"foreignKey:AppID"`
 	Events      []AnalyticsEvent `gorm:"foreignKey:AppID"`
 }
+
+// MemberKey reports whether the App's own key is its user's: a project
+// member's App (identity contract rule R7), and not one known to be an agent.
+func (a *App) MemberKey() bool { return a.Kind == models.AppKindProjectMember && !a.Agent }
 
 // Credential represents app credentials
 type Credential struct {
