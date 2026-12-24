@@ -43156,6 +43156,10 @@ const docTemplate = `{
                 "kind": {
                     "type": "string"
                 },
+                "switched_off": {
+                    "description": "SwitchedOff is true for an agent's own key that is switched off (the\nportal's agent detail only): it identifies no call until it is on.",
+                    "type": "boolean"
+                },
                 "tenant_id": {
                     "type": "string"
                 },
@@ -49850,12 +49854,16 @@ const docTemplate = `{
                 "agent_type": {
                     "type": "string"
                 },
+                "app_active": {
+                    "description": "AppActive is whether the agent's App is switched on (App.IsActive): the\ngateways refuse every call of an agent whose App is off, whatever\nidentifies it.",
+                    "type": "boolean"
+                },
                 "awaiting_approval": {
                     "description": "AwaitingApproval: the agent serves nothing until an administrator\napproves it (models.AgentsAwaitingApproval).",
                     "type": "boolean"
                 },
                 "bindings": {
-                    "description": "Bindings are the identities that resolve to the agent (detail only).\nThe agent's own key is one while it is switched on; it has id 0\nunless a key binding is stored for it.",
+                    "description": "Bindings are the identities that resolve to the agent (detail only).\nThe agent's own key is one, switched off or not; it has id 0 unless a\nkey binding is stored for it.",
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/api.AppBindingOutput"
@@ -49875,7 +49883,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "key_active": {
-                    "description": "KeyActive is whether the agent's key is switched on (App.IsActive),\napart from its status.",
+                    "description": "KeyActive is whether the agent's own key is switched on\n(Credential.Active); false without a key. While it is off the gateways\nrefuse every call of the agent, by its other identities too. Both\nswitches are apart from its status.",
                     "type": "boolean"
                 },
                 "last_seen_at": {

@@ -98,10 +98,47 @@ describe("MyAgentDetail", () => {
     expect(screen.queryByText("None", { selector: "[data-testid=my-agent-project]" })).not.toBeInTheDocument();
   });
 
-  it("says when the key is off", async () => {
-    answer({ data: agent(2, { key_active: false }), spend_tracked: true });
+  const OFF_KEY = { id: 0, kind: "key", value: "17", approval_status: "approved", switched_off: true };
+  const CLIENT = { id: 6, kind: "token_client", issuer_id: 3, tenant_id: "contoso", value: "client-abc", approval_status: "approved" };
+
+  it("says that calls are refused when the key is off, with an approved client too", async () => {
+    // Suspending it at its identity provider is not what stops it now.
+    const servers = [{ id: 6, name: "Tickets", slug: "tickets", governance: { mode: "idp", issuers: ["https://idp.example"] } }];
+    answer({
+      data: agent(2, { key_active: false, bindings: [OFF_KEY, CLIENT], suspend_in: "idp", access: access({ mcp_servers: servers }) }),
+      spend_tracked: true,
+    });
     renderAt();
-    expect(await screen.findByText(/key is switched off/)).toBeInTheDocument();
+    expect(await screen.findByTestId("my-agent-off")).toHaveTextContent("key is switched off, so AI Studio's gateways refuse its calls");
+    expect(within(screen.getByTestId("my-agent-binding-0")).getByText("Switched off")).toBeInTheDocument();
+    expect(within(screen.getByTestId("my-agent-binding-6")).queryByText("Switched off")).not.toBeInTheDocument();
+    expect(screen.getByText(/None of them works while its key is switched off/)).toBeInTheDocument();
+    expect(screen.queryByTestId("my-agent-suspend-at-provider")).not.toBeInTheDocument();
+  });
+
+  it("says nothing of a key for an agent that has none", async () => {
+    answer({ data: agent(2, { key_active: false, bindings: [CLIENT] }), spend_tracked: true });
+    renderAt();
+    await screen.findByTestId("my-agent-binding-6");
+    expect(screen.queryByTestId("my-agent-off")).not.toBeInTheDocument();
+    expect(screen.queryByText(/None of them works/)).not.toBeInTheDocument();
+  });
+
+  it("says when the App is off, not the key", async () => {
+    answer({ data: agent(2, { app_active: false, bindings: [{ ...OFF_KEY, switched_off: undefined }] }), spend_tracked: true });
+    renderAt();
+    const notice = await screen.findByTestId("my-agent-off");
+    expect(notice).toHaveTextContent("App is switched off, so AI Studio's gateways refuse its calls");
+    expect(notice).not.toHaveTextContent("key");
+    expect(screen.queryByText("Switched off")).not.toBeInTheDocument();
+    expect(screen.queryByText(/None of them works/)).not.toBeInTheDocument();
+  });
+
+  it("lists a suspended agent's key as switched off", async () => {
+    answer({ data: agent(2, { agent_status: "suspended", key_active: false, bindings: [OFF_KEY] }), spend_tracked: true });
+    renderAt();
+    expect(within(await screen.findByTestId("my-agent-binding-0")).getByText("Switched off")).toBeInTheDocument();
+    expect(screen.queryByTestId("my-agent-off")).not.toBeInTheDocument();
   });
 
   const STUDIO = { mode: "studio" };
@@ -184,7 +221,8 @@ describe("MyAgentDetail", () => {
   describe.each([
     ["suspended", { agent_status: "suspended" }, /^Suspending does not stop/],
     ["revoked", { agent_status: "revoked" }, /^Revoking does not stop/],
-    ["key off", { key_active: false }, /^Switching the key off does not stop/],
+    ["key off", { key_active: false, bindings: [OFF_KEY] }, /^Switching the key off does not stop/],
+    ["App off", { app_active: false }, /^Switching the App off does not stop/],
   ])("%s", (_, state, stops) => {
     it.each([
       ["an identity provider's", [IDP_SERVER], "idp", ["Tickets"], ["by your identity provider, revoke"], ["outside AI Studio, or"]],
@@ -334,14 +372,14 @@ describe("MyAgentDetail", () => {
       expect(screen.queryByTestId("my-agent-resume")).not.toBeInTheDocument();
     });
 
-    it("with its key off, says its calls are refused whatever its other identities, and still offers Suspend", async () => {
+    it("with its App off, says its calls are refused whatever its identities, and still offers Suspend", async () => {
       const bindings = [
         { id: 5, kind: "key", value: "17", approval_status: "approved" },
         { id: 6, kind: "token_client", issuer_id: 3, tenant_id: "contoso", value: "client-abc", approval_status: "approved" },
       ];
-      answer({ data: agent(2, { key_active: false, bindings }), spend_tracked: true });
+      answer({ data: agent(2, { app_active: false, bindings }), spend_tracked: true });
       renderAt();
-      expect(await screen.findByText(/key is switched off, so AI Studio's gateways refuse its calls/)).toBeInTheDocument();
+      expect(await screen.findByText(/App is switched off, so AI Studio's gateways refuse its calls/)).toBeInTheDocument();
       expect(screen.getByTestId("my-agent-suspend")).toBeInTheDocument();
     });
 

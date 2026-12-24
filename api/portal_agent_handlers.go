@@ -12,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
 )
 
@@ -30,8 +31,14 @@ type PortalAgent struct {
 	AgentType    string `json:"agent_type"`
 	AgentStatus  string `json:"agent_status"`
 	MinAssurance string `json:"min_assurance"`
-	// KeyActive is whether the agent's key is switched on (App.IsActive),
-	// apart from its status.
+	// AppActive is whether the agent's App is switched on (App.IsActive): the
+	// gateways refuse every call of an agent whose App is off, whatever
+	// identifies it.
+	AppActive bool `json:"app_active"`
+	// KeyActive is whether the agent's own key is switched on
+	// (Credential.Active); false without a key. While it is off the gateways
+	// refuse every call of the agent, by its other identities too. Both
+	// switches are apart from its status.
 	KeyActive bool `json:"key_active"`
 	// AwaitingApproval: the agent serves nothing until an administrator
 	// approves it (models.AgentsAwaitingApproval).
@@ -60,8 +67,8 @@ type PortalAgent struct {
 	// budget) and 30-day LLM requests, from its analytics records.
 	Usage *AppUsageSummary `json:"usage"`
 	// Bindings are the identities that resolve to the agent (detail only).
-	// The agent's own key is one while it is switched on; it has id 0
-	// unless a key binding is stored for it.
+	// The agent's own key is one, switched off or not; it has id 0 unless a
+	// key binding is stored for it.
 	Bindings []AppBindingOutput `json:"bindings,omitempty"`
 	// Access is what the agent can reach through the gateways (detail
 	// only; nil when it could not be read).
@@ -199,6 +206,10 @@ func (a *API) portalAgentViews(c *gin.Context, user *models.User, apps []models.
 	if err != nil {
 		return nil, false, err
 	}
+	keyOn, err := activeAppKeys(db, apps)
+	if err != nil {
+		return nil, false, err
+	}
 	// A project the caller's own agent is charged to may be one they are
 	// not in; its name is still theirs to see. Another user's agent names
 	// only the caller's own projects (projectIDs): any other project's id
@@ -225,6 +236,7 @@ func (a *API) portalAgentViews(c *gin.Context, user *models.User, apps []models.
 		app := &apps[i]
 		v := portalAgentBasics(user, app)
 		v.AwaitingApproval = awaiting[app.ID]
+		v.KeyActive = keyOn[app.CredentialID]
 		if app.ProjectID != nil && (app.OwnedBy(user.ID) || visible[*app.ProjectID]) {
 			v.ProjectID = app.ProjectID
 			v.ProjectName = names[*app.ProjectID]
@@ -252,12 +264,35 @@ func portalAgentBasics(user *models.User, app *models.App) PortalAgent {
 		AgentType:        app.AgentType,
 		AgentStatus:      app.AgentStatus,
 		MinAssurance:     app.MinAssurance,
-		KeyActive:        app.IsActive,
+		AppActive:        app.IsActive,
 		SuspendedByAdmin: services.AgentUnderAdminHold(app),
 		OwnerType:        app.OwnerType,
 		CreatedAt:        app.CreatedAt,
 		Mine:             app.OwnedBy(user.ID),
 	}
+}
+
+// activeAppKeys is the set of credential ids among the Apps' own that are
+// switched on.
+func activeAppKeys(db *gorm.DB, apps []models.App) (map[uint]bool, error) {
+	ids := make([]uint, 0, len(apps))
+	for _, app := range apps {
+		if app.CredentialID != 0 {
+			ids = append(ids, app.CredentialID)
+		}
+	}
+	on := map[uint]bool{}
+	if len(ids) == 0 {
+		return on, nil
+	}
+	var active []uint
+	if err := db.Model(&models.Credential{}).Where("id IN ? AND active = ?", ids, true).Pluck("id", &active).Error; err != nil {
+		return nil, err
+	}
+	for _, id := range active {
+		on[id] = true
+	}
+	return on, nil
 }
 
 // portalAgentManagedBy decides who manages an agent, for can_manage and for

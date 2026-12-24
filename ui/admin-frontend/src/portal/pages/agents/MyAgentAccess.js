@@ -41,13 +41,24 @@ const Section = ({ title, columns, rows, empty, testId }) => (
 const issuersOf = (servers) => [...new Set(servers.flatMap((s) => s.governance?.issuers || []))];
 
 /**
+ * What is switched off on an active agent: its App (app_off) or its own key
+ * (key_off). Either stops all its calls, by its other identities too. Null
+ * when both are on, or when it has no key and its App is on.
+ */
+export const switchedOff = (agent) => {
+  if (agent.agent_status !== "active") return null;
+  if (!agent.app_active) return "app_off";
+  return (agent.bindings || []).some((b) => b.switched_off) ? "key_off" : null;
+};
+
+/**
  * Where to suspend an agent that AI Studio cannot stop: everything it
  * reaches is governed by an identity provider (suspend_in idp). Shown to
  * whoever could suspend it otherwise. For an agent that is not active or has
- * its key off, NotStopped says so to everybody.
+ * its key or its App off, NotStopped says so to everybody.
  */
 export const SuspendAtProviderNotice = ({ agent }) => {
-  if (agent.suspend_in !== "idp" || !agent.can_manage || agent.agent_status !== "active" || !agent.key_active) return null;
+  if (agent.suspend_in !== "idp" || !agent.can_manage || agent.agent_status !== "active" || switchedOff(agent)) return null;
   const issuers = issuersOf(agent.access?.mcp_servers || []);
   return (
     <Alert severity="info" sx={{ mb: 2 }} data-testid="my-agent-suspend-at-provider">
@@ -63,7 +74,7 @@ export const SuspendAtProviderNotice = ({ agent }) => {
   );
 };
 
-/** The MCP servers a suspended or revoked agent, or one with its key off, may still reach. */
+/** The MCP servers a suspended or revoked agent, or one with its key or its App off, may still reach. */
 export const NotStopped = ({ agent, action }) => {
   const servers = agent.access?.mcp_servers || [];
   if (!servers.some((s) => governedOutsideStudio(s.governance))) return null;

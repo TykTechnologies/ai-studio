@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -473,7 +474,7 @@ func TestMyAgents_Detail(t *testing.T) {
 		code, body, raw := f.get(t, f.alice, f.apolloGone.ID)
 		require.Equal(t, http.StatusOK, code, raw)
 		assert.Equal(t, models.AgentStatusRevoked, body.Data.AgentStatus)
-		assert.False(t, body.Data.KeyActive)
+		assert.False(t, body.Data.AppActive)
 		require.Len(t, body.Data.Bindings, 1)
 		assert.Equal(t, models.AppBindingKey, body.Data.Bindings[0].Kind)
 		assert.Equal(t, strconv.FormatUint(uint64(f.apolloGone.CredentialID), 10), body.Data.Bindings[0].Value)
@@ -656,8 +657,31 @@ func TestMyAgents_Access(t *testing.T) {
 	assert.Equal(t, services.AgentSuspendInUnknown, body.Data.SuspendIn)
 }
 
-// The agent's own key is one of its identities while it is switched on,
-// without a stored binding: once, by its id only.
+// The App's switch and the key's are told apart, in the detail and the list.
+func TestMyAgents_AppAndKeySwitch(t *testing.T) {
+	f := newMyAgentsFixture(t)
+	db := f.a.service.DB
+	for _, tc := range []struct{ app, key bool }{{true, true}, {true, false}, {false, true}, {false, false}} {
+		t.Run(fmt.Sprintf("app %t key %t", tc.app, tc.key), func(t *testing.T) {
+			require.NoError(t, db.Model(&models.App{}).Where("id = ?", f.aliceAgent.ID).UpdateColumn("is_active", tc.app).Error)
+			require.NoError(t, db.Model(&models.Credential{}).Where("id = ?", f.aliceAgent.CredentialID).UpdateColumn("active", tc.key).Error)
+			code, body, raw := f.get(t, f.alice, f.aliceAgent.ID)
+			require.Equal(t, http.StatusOK, code, raw)
+			assert.Equal(t, tc.app, body.Data.AppActive)
+			assert.Equal(t, tc.key, body.Data.KeyActive)
+			require.Len(t, body.Data.Bindings, 1)
+			assert.Equal(t, !tc.key, body.Data.Bindings[0].SwitchedOff)
+			_, list, _ := f.list(t, f.alice, "?scope=own")
+			i := slices.IndexFunc(list.Data, func(a PortalAgent) bool { return a.ID == f.aliceAgent.ID })
+			require.GreaterOrEqual(t, i, 0)
+			assert.Equal(t, tc.app, list.Data[i].AppActive)
+			assert.Equal(t, tc.key, list.Data[i].KeyActive)
+		})
+	}
+}
+
+// The agent's own key is one of its identities, switched off or not, without
+// a stored binding: once, by its id only.
 func TestMyAgents_OwnKeyIsAnIdentity(t *testing.T) {
 	f := newMyAgentsFixture(t)
 	db := f.a.service.DB
@@ -678,12 +702,12 @@ func TestMyAgents_OwnKeyIsAnIdentity(t *testing.T) {
 		require.NoError(t, db.Model(&models.Credential{}).Where("id = ?", cred.ID).UpdateColumn("active", on).Error)
 	}
 
+	value := strconv.FormatUint(uint64(cred.ID), 10)
 	setOn(false)
 	got, _ := bindings()
-	assert.Empty(t, got, "a key that is off identifies nothing")
+	assert.Equal(t, []AppBindingOutput{{Kind: models.AppBindingKey, Value: value, SwitchedOff: true}}, got)
 
 	setOn(true)
-	value := strconv.FormatUint(uint64(cred.ID), 10)
 	got, raw := bindings()
 	assert.Equal(t, []AppBindingOutput{{Kind: models.AppBindingKey, Value: value, ApprovalStatus: models.TokenBindingApproved}}, got)
 	assert.NotContains(t, raw, cred.Secret)
@@ -697,6 +721,15 @@ func TestMyAgents_OwnKeyIsAnIdentity(t *testing.T) {
 	got, _ = bindings()
 	require.Len(t, got, 2)
 	assert.Equal(t, []uint{stored.ID, client.ID}, []uint{got[0].ID, got[1].ID})
+	assert.False(t, got[0].SwitchedOff)
+	_, err = f.a.service.SetAgentStatus(app.ID, models.AgentStatusSuspended, 0)
+	require.NoError(t, err)
+	got, _ = bindings()
+	require.Len(t, got, 2)
+	assert.True(t, got[0].SwitchedOff, "a suspended agent's key is off")
+	assert.False(t, got[1].SwitchedOff)
+	_, err = f.a.service.SetAgentStatus(app.ID, models.AgentStatusActive, 0)
+	require.NoError(t, err)
 	require.NoError(t, db.Unscoped().Delete(stored).Error)
 	got, _ = bindings()
 	require.Len(t, got, 2)

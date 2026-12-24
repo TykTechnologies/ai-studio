@@ -254,6 +254,9 @@ type AppBindingOutput struct {
 	TenantID       string `json:"tenant_id,omitempty"`
 	Value          string `json:"value"`
 	ApprovalStatus string `json:"approval_status"`
+	// SwitchedOff is true for an agent's own key that is switched off (the
+	// portal's agent detail only): it identifies no call until it is on.
+	SwitchedOff bool `json:"switched_off,omitempty"`
 }
 
 // AppBindingsResponse lists an App's identity bindings.

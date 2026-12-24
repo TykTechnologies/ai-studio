@@ -509,6 +509,11 @@ definitions:
         type: integer
       kind:
         type: string
+      switched_off:
+        description: |-
+          SwitchedOff is true for an agent's own key that is switched off (the
+          portal's agent detail only): it identifies no call until it is on.
+        type: boolean
       tenant_id:
         type: string
       value:
@@ -5471,6 +5476,12 @@ definitions:
         type: string
       agent_type:
         type: string
+      app_active:
+        description: |-
+          AppActive is whether the agent's App is switched on (App.IsActive): the
+          gateways refuse every call of an agent whose App is off, whatever
+          identifies it.
+        type: boolean
       awaiting_approval:
         description: |-
           AwaitingApproval: the agent serves nothing until an administrator
@@ -5479,8 +5490,8 @@ definitions:
       bindings:
         description: |-
           Bindings are the identities that resolve to the agent (detail only).
-          The agent's own key is one while it is switched on; it has id 0
-          unless a key binding is stored for it.
+          The agent's own key is one, switched off or not; it has id 0 unless a
+          key binding is stored for it.
         items:
           $ref: '#/definitions/api.AppBindingOutput'
         type: array
@@ -5497,8 +5508,10 @@ definitions:
         type: integer
       key_active:
         description: |-
-          KeyActive is whether the agent's key is switched on (App.IsActive),
-          apart from its status.
+          KeyActive is whether the agent's own key is switched on
+          (Credential.Active); false without a key. While it is off the gateways
+          refuse every call of the agent, by its other identities too. Both
+          switches are apart from its status.
         type: boolean
       last_seen_at:
         description: |-
