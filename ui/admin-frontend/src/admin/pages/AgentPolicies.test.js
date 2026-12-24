@@ -13,6 +13,8 @@ jest.mock("../utils/apiClient", () => ({
   __esModule: true,
   default: { get: jest.fn(), post: jest.fn(), put: jest.fn(), delete: jest.fn() },
 }));
+let mockEnterprise = true;
+jest.mock("../context/EditionContext", () => ({ useEdition: () => ({ isEnterprise: mockEnterprise }) }));
 let mockGranted = () => true;
 jest.mock("../context/PermissionsContext", () => ({ usePermissions: () => ({ can: (p) => mockGranted(p), canAnywhere: (p) => mockGranted(p) }) }));
 
@@ -43,6 +45,7 @@ const action = async (name, item) => {
 beforeEach(() => {
   jest.clearAllMocks();
   mockGranted = () => true;
+  mockEnterprise = true;
   routes = {
     "/policy-packs": [eng, draft],
     "/policy-packs/eng": eng,
@@ -344,6 +347,57 @@ describe("AgentPolicyDetail", () => {
   it("offers no assignment before a version is published", async () => {
     renderAt("/admin/agent-policies/draft?tab=assignments");
     expect(await screen.findByRole("button", { name: "Assign" })).toBeDisabled();
+  });
+
+  const blobOf = (data) => ({ text: async () => JSON.stringify(data) });
+  const openPack = async () => {
+    apiClient.post.mockImplementationOnce(previewed);
+    renderAt("/admin/agent-policies/eng?tab=versions");
+    await action("version 1", "Files for managed machines");
+    await screen.findByLabelText("Agent type");
+    pick("Agent type", "codex");
+    pick("Platform", "Linux");
+  };
+
+  it("downloads the files of a version for managed machines, after a confirmation", async () => {
+    const saved = [];
+    URL.createObjectURL = jest.fn(() => "blob:x");
+    URL.revokeObjectURL = jest.fn();
+    const click = jest.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function save() {
+      saved.push(this.download);
+    });
+    await openPack();
+    // Errors of a download come as a blob too.
+    const refused = needs("codex");
+    refused.response.data = blobOf(refused.response.data);
+    apiClient.post.mockRejectedValueOnce(refused);
+    apiClient.post.mockResolvedValueOnce({ data: "zip", headers: { "content-disposition": 'attachment; filename="eng-v1-codex-linux.zip"' } });
+    fireEvent.click(screen.getByRole("button", { name: "Download" }));
+    fireEvent.click(await screen.findByLabelText("I accept this for codex"));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(saved).toEqual(["eng-v1-codex-linux.zip"]));
+    expect(URL.createObjectURL).toHaveBeenCalledWith("zip");
+    click.mockRestore();
+    const input = { agent_type: "codex", platform: "linux", delivery: "served", project_id: null };
+    expect(apiClient.post.mock.calls.slice(1)).toEqual([
+      ["/policy-packs/eng/versions/1/mdm-pack", { ...input, confirmed_agent_types: [] }, { responseType: "blob" }],
+      ["/policy-packs/eng/versions/1/mdm-pack", { ...input, confirmed_agent_types: ["codex"] }, { responseType: "blob" }],
+    ]);
+  });
+
+  it("shows why there are no files for managed machines", async () => {
+    await openPack();
+    apiClient.post.mockRejectedValueOnce({ response: { status: 400, data: blobOf({ errors: [{ detail: "It puts nothing there." }] }) } });
+    fireEvent.click(screen.getByRole("button", { name: "Download" }));
+    expect(await screen.findByText("It puts nothing there.")).toBeInTheDocument();
+  });
+
+  it("offers no files for managed machines in the Community Edition", async () => {
+    mockEnterprise = false;
+    renderAt("/admin/agent-policies/eng?tab=versions");
+    fireEvent.click(await screen.findByLabelText("Actions for version 1"));
+    expect(await screen.findByRole("menuitem", { name: /Roll back/ })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /managed machines/ })).not.toBeInTheDocument();
   });
 
   it("says when there is no such policy", async () => {

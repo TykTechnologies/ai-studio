@@ -4,6 +4,7 @@ import { Alert, Box, Chip, CircularProgress, Tab, Tabs, Typography } from "@mui/
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import ConfirmationDialog from "../components/common/ConfirmationDialog";
 import DataTable from "../components/common/DataTable";
+import MachinePackDialog from "../components/agent-policies/MachinePackDialog";
 import PolicyAssignments from "../components/agent-policies/PolicyAssignments";
 import PolicyDialog from "../components/agent-policies/PolicyDialog";
 import { assignmentText } from "../components/agent-policies/assignmentText";
@@ -15,6 +16,7 @@ import { apiError, formatTime } from "../components/coding-agents/format";
 import { agentPolicyService } from "../services/agentPolicyService";
 import { ContentBox, DangerButton, SecondaryLinkButton, SecondaryOutlineButton, TitleBox } from "../styles/sharedStyles";
 import { P } from "../rbac/permissions";
+import { useEdition } from "../context/EditionContext";
 import { usePermissions } from "../context/PermissionsContext";
 
 const NONE = [];
@@ -48,6 +50,7 @@ const AgentPolicyDetail = () => {
   const navigate = useNavigate();
   const location = useLocation();
   const { can } = usePermissions();
+  const { isEnterprise } = useEdition();
   const catalog = useAgentTypeCatalog();
   const load = useCallback(() => fetchPolicy(id), [id]);
   const { data, error, reload } = useLoaded(load);
@@ -58,6 +61,7 @@ const AgentPolicyDetail = () => {
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [rollingBack, setRollingBack] = useState(null);
+  const [packing, setPacking] = useState(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState(null);
   const confirmation = usePolicyConfirmation();
@@ -150,6 +154,9 @@ const AgentPolicyDetail = () => {
             disabled: busy || v.version === policy.current_version,
             onClick: () => setRollingBack(v.version),
           },
+          ...(isEnterprise
+            ? [{ key: "machine-pack", label: "Files for managed machines", onClick: () => setPacking(v.version) }]
+            : []),
         ]
       : []),
   ];
@@ -250,6 +257,9 @@ const AgentPolicyDetail = () => {
             reload();
           }}
         />
+      )}
+      {packing && (
+        <MachinePackDialog policy={policy} version={packing} catalog={catalog} onClose={() => setPacking(null)} />
       )}
       <ConfirmationDialog
         open={Boolean(rollingBack)}
