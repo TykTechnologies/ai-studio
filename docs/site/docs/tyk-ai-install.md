@@ -56,7 +56,7 @@ Install `tyk-ai` where only an administrator can change it:
 | Linux, macOS | `/opt/tyk-ai/tyk-ai` |
 | Windows | `C:\Program Files\tyk-ai\tyk-ai.exe` |
 
-**The agent must also find it by its name.** The settings files that AI Studio generates call plain `tyk-ai`, because one file serves all systems. So `tyk-ai` must be in the `PATH`, for the agent as well as in a terminal. The steps below do that, and none of them is optional.
+**On Linux and macOS, the agent must also find it by its name.** The settings files that AI Studio generates call plain `tyk-ai`, so it must be in the `PATH`, for the agent as well as in a terminal. The steps below do that, and none of them is optional.
 
 The commands below are for Intel and AMD on Linux and Windows, and for Apple silicon on macOS. Change the file name for other machines. To update, run the same commands with the new file. If you use the [policy helper](#optional-claude-code-s-policy-helper), replace its copy too.
 
@@ -104,15 +104,15 @@ Then add the folder to the `PATH` of the machine:
 3. Under **System variables**, not the user's variables, select **Path** and then **Edit**.
 4. Select **New**, enter `C:\Program Files\tyk-ai` and confirm all windows with **OK**.
 
-Restart open terminals and running agents. They only see the new `PATH` after that.
+Open a new terminal to use `tyk-ai`. Open ones don't see the new `PATH`.
 
-These steps have not been tried on Windows.
+These steps have not been tried on Windows. Using `tyk-ai` from a coding agent has not been tested there yet either.
 
 ### Use the full path in your own settings file
 
 If you write and deploy a settings file yourself, you can name the full path in it instead of `tyk-ai`. Then nobody can put another program of that name first in the `PATH`.
 
-This is for Linux and macOS. **On Windows, use the plain name `tyk-ai`** and the `PATH` of the machine. The full path there contains a space, and we have not tested whether agents run it correctly.
+This is for Linux and macOS. Using `tyk-ai` from a coding agent has not been tested on Windows yet.
 
 ### Optional: Claude Code's policy helper
 
@@ -170,7 +170,7 @@ The user must be signed in with `tyk-ai login --agent claude-code` and the same 
 
 **When you update `tyk-ai`, replace both copies.**
 
-The path on Windows contains a space. Whether Claude Code runs the helper from there has not been tried.
+The policy helper has not been tested on Windows yet.
 
 ## Warnings on macOS and Windows
 
@@ -191,7 +191,7 @@ Your company's device management may not allow either of these. In that case, as
 ## Check the version
 
 ```bash
-tyk-ai --version
+tyk-ai version
 ```
 
 It prints the AI Studio version that the file belongs to, such as `2.4.0`.

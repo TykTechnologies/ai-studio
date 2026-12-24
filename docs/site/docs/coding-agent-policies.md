@@ -258,7 +258,7 @@ This was tried with Codex 0.179.0. Claude Code under a base path has not been tr
    tyk-ai login --agent claude-code --studio https://studio.example.com
    ```
 
-2. Name the helper in the machine file. The agent finds `tyk-ai` through the `PATH`. In a file you write yourself you can also use [the full path](./tyk-ai-install.md#use-the-full-path-in-your-own-settings-file). For Claude Code:
+2. Name the helper in the machine file. On Linux and macOS the agent finds `tyk-ai` through the `PATH`, and in a file you write yourself you can also use [the full path](./tyk-ai-install.md#use-the-full-path-in-your-own-settings-file). Using `tyk-ai` from a coding agent has not been tested on Windows yet. For Claude Code:
 
    ```json
    {
