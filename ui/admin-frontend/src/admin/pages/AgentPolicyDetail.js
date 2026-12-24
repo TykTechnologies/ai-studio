@@ -56,7 +56,7 @@ const AgentPolicyDetail = () => {
   const { data, error, reload } = useLoaded(load);
   // In the URL, so that other pages can link to a tab.
   const [params, setParams] = useSearchParams();
-  const tab = TABS[params.get("tab")] ? params.get("tab") : "policy";
+  const tab = Object.hasOwn(TABS, params.get("tab")) ? params.get("tab") : "policy";
   const [shown, setShown] = useState("");
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);

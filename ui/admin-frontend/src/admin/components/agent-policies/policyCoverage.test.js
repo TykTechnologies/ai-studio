@@ -33,6 +33,11 @@ it.each([
     ["Signed-in Codex clients then run without a managed policy in all projects that have no policy of their own."]],
   ["nothing for a whole project", wholeProject, [wholeProject, row(4, "", 8)],
     ["Signed-in clients of all agent types then run without a managed policy in project Checkout."]],
+  ["an own policy without a version", wholeProject, [wholeProject, { ...typeInProject, invalid: true }, studioWide],
+    [
+      "Signed-in Codex clients then run without a managed policy in project Checkout.",
+      "Signed-in clients of all other agent types then run without a managed policy in project Checkout.",
+    ]],
   ["something for some of a project", wholeProject, [wholeProject, typeInProject, studioWide, row(4, "claude_code", null)],
     [
       "Codex keeps its own policy in project Checkout.",

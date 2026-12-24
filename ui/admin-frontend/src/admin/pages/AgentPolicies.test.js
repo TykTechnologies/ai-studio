@@ -297,14 +297,46 @@ describe("AgentPolicyDetail", () => {
     expect(await screen.findByText("Codex cannot use it.")).toBeInTheDocument();
   });
 
-  it("asks for no project where there are none", async () => {
+  it.each([
+    ["there are no projects", () => answer([])],
+    ["the edition has no projects", () => Promise.reject({ response: { status: 402 } })],
+  ])("shows the scope where %s", async (_, projects) => {
     apiClient.post.mockImplementation(previewed);
-    delete routes["/projects"];
+    const get = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((url, config) => (url === "/projects" ? projects() : get(url, config)));
     renderAt("/admin/agent-policies/eng?tab=assignments");
     fireEvent.click(await screen.findByRole("button", { name: "Assign" }));
     fireEvent.mouseDown(await screen.findByRole("combobox", { name: /^Agent type/ }));
     expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Claude Code", "codex"]);
-    expect(screen.queryByLabelText("Project")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("option", { name: "codex" }));
+    expect(screen.getByRole("combobox", { name: /^Project/ })).toHaveTextContent("All projects (Studio-wide)");
+    expect(screen.getByRole("button", { name: "Assign" })).toBeEnabled();
+  });
+
+  it("assigns nothing while the projects are unknown", async () => {
+    apiClient.post.mockImplementation(previewed);
+    renderAt("/admin/agent-policies/eng?tab=assignments");
+    await screen.findByText("All agent types, project Checkout", { exact: false });
+    const get = apiClient.get.getMockImplementation();
+    let fail;
+    apiClient.get.mockImplementation((url, config) =>
+      url === "/projects" ? new Promise((_, reject) => (fail = reject)) : get(url, config),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Assign" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await waitFor(() => expect(fail).toBeDefined());
+    expect(dialog.getByRole("progressbar")).toBeInTheDocument();
+    expect(dialog.queryByLabelText(/^Agent type/)).not.toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Assign" })).toBeDisabled();
+    await act(async () => fail({ response: { status: 500, data: { errors: [{ detail: "no projects now" }] } } }));
+    expect(dialog.getByText("no projects now")).toBeInTheDocument();
+    expect(dialog.queryByLabelText(/^Agent type/)).not.toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Assign" })).toBeDisabled();
+  });
+
+  it("falls back to the first tab for a name that is none", async () => {
+    renderAt("/admin/agent-policies/eng?tab=constructor");
+    expect(await screen.findByRole("tab", { name: "Policy" })).toHaveAttribute("aria-selected", "true");
   });
 
   const claude = "Claude Code, Studio-wide";

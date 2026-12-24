@@ -36,11 +36,17 @@ export const removalEffects = (removed, assignments, { catalog, projectName, pol
   // All agent types of a project: those with a policy of their own there keep
   // it, and those with a Studio-wide one get that.
   const types = (rows) => rows.map((a) => a.agent_type).filter(Boolean);
-  const own = types(rest.filter((a) => project(a) === place));
+  const inPlace = rest.filter((a) => project(a) === place);
+  const own = types(inPlace);
   const studio = types(rest.filter((a) => !project(a))).filter((t) => !own.includes(t));
   const others = own.length + studio.length > 0 ? "all other" : "all";
   return [
-    ...own.map((t) => `${agentTypeName(t, catalog)} keeps its own policy ${where}.`),
+    // One without a published version gives them nothing, before and after.
+    ...inPlace.filter((a) => a.agent_type).map((a) =>
+      a.invalid
+        ? effect(a.agent_type)
+        : `${agentTypeName(a.agent_type, catalog)} keeps its own policy ${where}.`,
+    ),
     ...studio.map(effect),
     `Signed-in clients of ${others} agent types then run without a managed policy ${where}.`,
   ];

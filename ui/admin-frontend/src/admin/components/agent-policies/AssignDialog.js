@@ -15,7 +15,7 @@ import {
 import { PrimaryButton } from "../../styles/sharedStyles";
 import { agentPolicyService } from "../../services/agentPolicyService";
 import { agentTypeName, apiError } from "../coding-agents/format";
-import { useLoaded, useProjects } from "./useAgentPolicies";
+import { fetchProjects, useLoaded } from "./useAgentPolicies";
 import usePolicyConfirmation from "./usePolicyConfirmation";
 
 const ALL = "all";
@@ -26,15 +26,16 @@ const AssignDialog = ({ policy, catalog, onClose, onAssigned }) => {
   const [projectId, setProjectId] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const projects = useProjects(true);
   const confirmation = usePolicyConfirmation();
   const load = useCallback(async () => {
-    const [agentTypes, assignments, policies] = await Promise.all([
+    const [agentTypes, assignments, policies, projects] = await Promise.all([
       agentPolicyService.agentTypes(policy.id, policy.current_version),
       agentPolicyService.assignments(),
       agentPolicyService.list(),
+      // Without them the dialog could not show what "Studio-wide" leaves out.
+      fetchProjects(),
     ]);
-    return { agentTypes, assignments, policies };
+    return { agentTypes, assignments, policies, projects };
   }, [policy.id, policy.current_version]);
   const { data, error: loadError } = useLoaded(load);
 
@@ -69,7 +70,7 @@ const AssignDialog = ({ policy, catalog, onClose, onAssigned }) => {
       <Dialog open onClose={onClose} fullWidth maxWidth="sm">
         <DialogTitle>Assign {policy.name}</DialogTitle>
         <DialogContent>
-          {loadError && <Alert severity="error">{apiError(loadError, "Could not load the assignments.")}</Alert>}
+          {loadError && <Alert severity="error">{apiError(loadError, "Could not load where the policy can be assigned.")}</Alert>}
           {!data && !loadError && <CircularProgress />}
           {data && (
             <Stack spacing={2} sx={{ pt: 1 }}>
@@ -81,30 +82,28 @@ const AssignDialog = ({ policy, catalog, onClose, onAssigned }) => {
                 value={agentType}
                 onChange={(e) => setAgentType(e.target.value)}
               >
-                {projects.length > 0 && <MenuItem value={ALL}>All agent types of a project</MenuItem>}
+                {data.projects.length > 0 && <MenuItem value={ALL}>All agent types of a project</MenuItem>}
                 {data.agentTypes.map((t) => (
                   <MenuItem key={t} value={t}>
                     {agentTypeName(t, catalog)}
                   </MenuItem>
                 ))}
               </TextField>
-              {projects.length > 0 && (
-                <TextField
-                  select
-                  id="assign-project"
-                  label="Project"
-                  value={projectId}
-                  onChange={(e) => setProjectId(Number(e.target.value))}
-                  helperText="A policy for the agent type in a project comes first, then the project's policy for all agent types, then the agent type's Studio-wide one."
-                >
-                  <MenuItem value={0}>{agentType === ALL ? "Choose a project" : "All projects (Studio-wide)"}</MenuItem>
-                  {projects.map((p) => (
-                    <MenuItem key={p.id} value={p.id}>
-                      {p.name}
-                    </MenuItem>
-                  ))}
-                </TextField>
-              )}
+              <TextField
+                select
+                id="assign-project"
+                label="Project"
+                value={projectId}
+                onChange={(e) => setProjectId(Number(e.target.value))}
+                helperText="A policy for the agent type in a project comes first, then the project's policy for all agent types, then the agent type's Studio-wide one."
+              >
+                <MenuItem value={0}>{agentType === ALL ? "Choose a project" : "All projects (Studio-wide)"}</MenuItem>
+                {data.projects.map((p) => (
+                  <MenuItem key={p.id} value={p.id}>
+                    {p.name}
+                  </MenuItem>
+                ))}
+              </TextField>
               {replaced && (
                 <Alert severity="info">
                   {replaced.pack_id === policy.id
