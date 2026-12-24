@@ -2263,6 +2263,26 @@ TABLE plugins
   index CREATE INDEX `idx_plugins_is_active` ON `plugins`(`is_active`)
   index CREATE INDEX `idx_plugins_service_access` ON `plugins`(`service_access_authorized`)
   index CREATE INDEX `idx_plugins_workspace_id` ON `plugins`(`workspace_id`)
+TABLE policy_clients
+  column `family_id` varchar(36)
+  column `user_id` integer NOT NULL
+  column `agent_type` varchar(64) NOT NULL
+  column `project_id` integer
+  column `assigned_pack_id` varchar(255) NOT NULL DEFAULT ""
+  column `assigned_version` varchar(64) NOT NULL DEFAULT ""
+  column `assigned_at` datetime NOT NULL
+  column `token_issued_at` datetime NOT NULL
+  column `token_ttl_seconds` integer NOT NULL
+  column `served_pack_id` varchar(255) NOT NULL DEFAULT ""
+  column `served_version` varchar(64) NOT NULL DEFAULT ""
+  column `served_via` varchar(32) NOT NULL DEFAULT ""
+  column `served_at` datetime
+  column `reported_etag` varchar(128) NOT NULL DEFAULT ""
+  column `expires_at` datetime NOT NULL
+  constraint PRIMARY KEY (`family_id`)
+  autoindex origin=pk unique=1 (family_id)
+  index CREATE INDEX `idx_policy_clients_expires_at` ON `policy_clients`(`expires_at`)
+  index CREATE INDEX `idx_policy_clients_user_id` ON `policy_clients`(`user_id`)
 TABLE policy_pack_versions
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `pack_id` varchar(255) NOT NULL

@@ -2419,6 +2419,26 @@ TABLE plugins
   column service_access_authorized boolean(bool) nullable=YES default=false
   column service_scopes text(text) nullable=YES
   column allow_internal_host boolean(bool) nullable=NO default=false
+TABLE policy_clients
+  constraint policy_clients_pkey PRIMARY KEY (family_id)
+  index CREATE INDEX idx_policy_clients_expires_at ON policy_clients USING btree (expires_at)
+  index CREATE INDEX idx_policy_clients_user_id ON policy_clients USING btree (user_id)
+  index CREATE UNIQUE INDEX policy_clients_pkey ON policy_clients USING btree (family_id)
+  column family_id character varying(varchar) nullable=NO len=36
+  column user_id bigint(int8) nullable=NO precision=64 scale=0
+  column agent_type character varying(varchar) nullable=NO len=64
+  column project_id bigint(int8) nullable=YES precision=64 scale=0
+  column assigned_pack_id character varying(varchar) nullable=NO len=255 default=''::character varying
+  column assigned_version character varying(varchar) nullable=NO len=64 default=''::character varying
+  column assigned_at timestamp with time zone(timestamptz) nullable=NO
+  column token_issued_at timestamp with time zone(timestamptz) nullable=NO
+  column token_ttl_seconds bigint(int8) nullable=NO precision=64 scale=0
+  column served_pack_id character varying(varchar) nullable=NO len=255 default=''::character varying
+  column served_version character varying(varchar) nullable=NO len=64 default=''::character varying
+  column served_via character varying(varchar) nullable=NO len=32 default=''::character varying
+  column served_at timestamp with time zone(timestamptz) nullable=YES
+  column reported_etag character varying(varchar) nullable=NO len=128 default=''::character varying
+  column expires_at timestamp with time zone(timestamptz) nullable=NO
 TABLE policy_pack_versions
   constraint policy_pack_versions_pkey PRIMARY KEY (id)
   index CREATE UNIQUE INDEX idx_policy_pack_versions_pack_version ON policy_pack_versions USING btree (pack_id, version)

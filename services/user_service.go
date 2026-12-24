@@ -637,6 +637,12 @@ func (s *Service) DeleteUser(user *models.User) error {
 		return err
 	}
 
+	// And what is known of the policies of the user's coding agents.
+	if err := models.DeleteUserPolicyClients(tx, user.ID); err != nil {
+		tx.Rollback()
+		return err
+	}
+
 	if err := user.Delete(tx); err != nil {
 		tx.Rollback()
 		return err

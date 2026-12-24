@@ -1,23 +1,38 @@
 import React, { useEffect, useState } from "react";
-import { Alert, CircularProgress, FormControlLabel, Stack, Switch, TextField, Typography } from "@mui/material";
+import { Link as RouterLink } from "react-router-dom";
+import { Alert, CircularProgress, FormControlLabel, Link, MenuItem, Stack, Switch, TextField, Typography } from "@mui/material";
 import apiClient from "../utils/apiClient";
 import Section from "../components/common/Section";
 import ConfirmationDialog from "../components/common/ConfirmationDialog";
 import { apiErrorText } from "../components/token-auth/tokenAuthApi";
+import { NEW_TRAFFIC_TEXT, TAXONOMIES_PATH } from "../components/taxonomies/categories";
+import { taxonomyService } from "../services/taxonomyService";
 import { useUnsavedChangesGuard } from "../../components/unsaved-changes";
 import { ContentBox, PrimaryButton, StyledPaper, TitleBox } from "../styles/sharedStyles";
 
 // Settings > Context ledger (TAS-103): whether Microgateways record the
-// context ledger, and how many days its raw rows are kept. Full
-// administrators, in the Enterprise Edition (api/nav.go, routes.js,
+// context ledger, how many days its raw rows are kept, and the taxonomy
+// version it sorts content by (TAS-104). Full administrators, in the Enterprise Edition (api/nav.go, routes.js,
 // AdminRoutes.js).
 
 const days = (n) => `${n} ${n === 1 ? "day" : "days"}`;
+
+// The published versions as { id, label }. 0 stands for the current version of
+// Studio's own taxonomy, also after an upgrade brings a new one.
+const versionChoices = (taxonomies) => [
+  { id: 0, label: "Studio's own taxonomy, always its current version" },
+  ...taxonomies.flatMap((t) =>
+    t.versions.filter((v) => v.published_at).map((v) => ({ id: v.id, label: `${t.name}, version ${v.version}` })),
+  ),
+];
 
 const ContextLedgerSettings = () => {
   const [stored, setStored] = useState(null);
   const [enabled, setEnabled] = useState(false);
   const [retention, setRetention] = useState(""); // as typed
+  const [taxonomyVersion, setTaxonomyVersion] = useState(0);
+  const [taxonomies, setTaxonomies] = useState([]);
+  const [taxonomyError, setTaxonomyError] = useState("");
   const [loadError, setLoadError] = useState(null);
   const [message, setMessage] = useState(null);
   const [confirming, setConfirming] = useState(false);
@@ -27,6 +42,7 @@ const ContextLedgerSettings = () => {
     setStored(settings);
     setEnabled(settings.enabled);
     setRetention(String(settings.retention_days));
+    setTaxonomyVersion(settings.taxonomy_version_id);
   };
 
   useEffect(() => {
@@ -34,9 +50,15 @@ const ContextLedgerSettings = () => {
       .get("/ledger-settings")
       .then((res) => show(res.data.data))
       .catch((err) => setLoadError(apiErrorText(err, "Failed to load the context ledger's settings.")));
+    taxonomyService
+      .list()
+      .then(setTaxonomies)
+      .catch((err) => setTaxonomyError(apiErrorText(err, "Failed to load the taxonomies.")));
   }, []);
 
-  const dirty = !!stored && (enabled !== stored.enabled || retention !== String(stored.retention_days));
+  const otherTaxonomy = !!stored && taxonomyVersion !== stored.taxonomy_version_id;
+  const dirty =
+    !!stored && (enabled !== stored.enabled || retention !== String(stored.retention_days) || otherTaxonomy);
   useUnsavedChangesGuard(dirty);
 
   if (loadError) return <Alert severity="error">{loadError}</Alert>;
@@ -47,14 +69,25 @@ const ContextLedgerSettings = () => {
   const valid = Number.isInteger(retentionDays) && retentionDays >= 1 && retentionDays <= max;
   const rangeText = `1 to ${max}${stored.database === "sqlite" ? ". Studio on SQLite keeps less than on PostgreSQL." : "."}`;
 
+  const choices = versionChoices(taxonomies);
+  if (!choices.some((c) => c.id === taxonomyVersion)) {
+    choices.push({ id: taxonomyVersion, label: `Taxonomy version with the ID ${taxonomyVersion}` });
+  }
+
   const save = async () => {
     setConfirming(false);
     setBusy(true);
     setMessage(null);
     try {
-      const res = await apiClient.put("/ledger-settings", { enabled, retention_days: retentionDays });
+      const input = { enabled, retention_days: retentionDays };
+      if (otherTaxonomy) input.taxonomy_version_id = taxonomyVersion;
+      const forEdges = enabled !== stored.enabled || (enabled && otherTaxonomy);
+      const res = await apiClient.put("/ledger-settings", input);
       show(res.data.data);
-      setMessage({ severity: "success", text: "Saved. Edges get a change with their next configuration push." });
+      setMessage({
+        severity: "success",
+        text: forEdges ? "Saved. Edges get the change with their next configuration push." : "Saved.",
+      });
     } catch (err) {
       setMessage({ severity: "error", text: apiErrorText(err, "Failed to save the settings.") });
     } finally {
@@ -99,19 +132,50 @@ const ContextLedgerSettings = () => {
               inputProps={{ min: 1, max }}
               sx={{ width: 360, maxWidth: "100%" }}
             />
-            <PrimaryButton
-              onClick={() => (retentionDays < stored.retention_days ? setConfirming(true) : save())}
-              disabled={busy || !dirty || !valid}
-            >
-              Save
-            </PrimaryButton>
           </Stack>
         </Section>
+        <Section
+          title="Taxonomy"
+          description={`The categories that content is sorted into. ${NEW_TRAFFIC_TEXT}`}
+          actions={
+            <Link component={RouterLink} to={TAXONOMIES_PATH}>
+              Manage taxonomies
+            </Link>
+          }
+          sx={{ mt: 3 }}
+        >
+          {taxonomyError && (
+            <Alert severity="error" sx={{ mb: 2 }}>
+              {taxonomyError}
+            </Alert>
+          )}
+          <TextField
+            select
+            label="Taxonomy version"
+            value={taxonomyVersion}
+            disabled={busy}
+            onChange={(e) => setTaxonomyVersion(e.target.value)}
+            sx={{ width: 480, maxWidth: "100%" }}
+          >
+            {choices.map((c) => (
+              <MenuItem key={c.id} value={c.id}>
+                {c.label}
+              </MenuItem>
+            ))}
+          </TextField>
+        </Section>
+        <PrimaryButton
+          sx={{ mt: 3 }}
+          onClick={() => (retentionDays < stored.retention_days ? setConfirming(true) : save())}
+          disabled={busy || !dirty || !valid}
+        >
+          Save
+        </PrimaryButton>
       </ContentBox>
       <ConfirmationDialog
         open={confirming}
         title="Shorten the retention?"
-        message={`The retention goes from ${days(stored.retention_days)} to ${days(retentionDays)}. Detailed records older than that are deleted within minutes and cannot be restored.`}
+        message={`The retention goes from ${days(stored.retention_days)} to ${days(retentionDays)}. Detailed records older than that are deleted and cannot be restored. Whole UTC days are deleted, so it can take up to about a day longer.`}
         buttonLabel="Shorten and delete"
         primaryButtonComponent="danger"
         iconName="hexagon-exclamation"

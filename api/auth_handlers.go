@@ -1266,6 +1266,12 @@ func (a *API) handleSubmitConsent(c *gin.Context) {
 			c.Redirect(http.StatusFound, finalRedirectURL.String())
 			return
 		}
+		// The client's list may have changed since the authorization began: a
+		// code never goes to a URI that is no longer on it.
+		if ok, err := services.NewOAuthClientService(a.config.DB).ValidateRedirectURI(consentClient, pendingRequest.RedirectURI); err != nil || !ok {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "error_description": "redirect_uri is no longer valid for this client"})
+			return
+		}
 		signIn := consentClient.IsSignInClient()
 
 		// A coding agent's sign-in is bound to a project: the one chosen,

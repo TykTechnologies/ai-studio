@@ -405,6 +405,9 @@ func (s *PolicyPackService) Replace(agentType string, projectID *uint, packID st
 		case err != nil:
 			return err
 		}
+		if a.PackID != packID && !policyOffered(agentType) {
+			return policyNotOffered(agentType)
+		}
 		a.PackID, a.PackVersion, a.Checksum = packID, v.Version, v.Checksum
 		out.New = &a
 		err = tx.Save(&a).Error

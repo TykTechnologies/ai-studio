@@ -3830,6 +3830,47 @@ definitions:
       type:
         type: string
     type: object
+  api.LedgerAmounts:
+    properties:
+      apportioned_tokens:
+        description: ApportionedTokens is the part of the tokens that is an estimate.
+        type: integer
+      blocks:
+        description: Blocks and Bytes are the content that came in, each counted once.
+        type: integer
+      bytes:
+        type: integer
+      cache_read_tokens:
+        type: integer
+      cache_write_tokens:
+        type: integer
+      carried_cost:
+        type: number
+      carried_tokens:
+        description: |-
+          CarriedTokens is the part of the input tokens, and CarriedCost of the cost,
+          in calls after the one that first sent the content.
+        type: integer
+      cost:
+        type: number
+      currency:
+        type: string
+      output_tokens:
+        type: integer
+      uncached_tokens:
+        description: The tokens and costs are of all calls that sent or produced it.
+        type: integer
+    type: object
+  api.LedgerCoverage:
+    properties:
+      calls:
+        type: integer
+      covered_calls:
+        description: |-
+          CoveredCalls are the calls the breakdown is of. The others cost something
+          too, but what their context was made of is not known.
+        type: integer
+    type: object
   api.LedgerSettings:
     properties:
       classifier_llm_id:
@@ -3896,6 +3937,45 @@ definitions:
     properties:
       data:
         $ref: '#/definitions/api.LedgerSettings'
+    type: object
+  api.LedgerTotals:
+    properties:
+      calls:
+        type: integer
+      covered_calls:
+        description: |-
+          CoveredCalls are the calls the breakdown is of. The others cost something
+          too, but what their context was made of is not known.
+        type: integer
+      data:
+        items:
+          $ref: '#/definitions/api.LedgerTotalsRow'
+        type: array
+      group_by:
+        type: string
+    type: object
+  api.LedgerTotalsRow:
+    properties:
+      coverage:
+        allOf:
+        - $ref: '#/definitions/api.LedgerCoverage'
+        description: 'Coverage is there by agent type only: a call has several categories
+          and tools.'
+      key:
+        description: |-
+          Key is the agent type's id in the catalog, the category's stable name or the
+          tool. It is "" for an agent type that is not known and for what belongs to
+          no tool. A tool's name is the client's, or its MCP server's; "(other tools)"
+          are all but the 200 that cost most.
+        type: string
+      name:
+        description: Name is the name to show of a category, else the key.
+        type: string
+      usage:
+        description: Usage has one entry per currency, and none when no call is covered.
+        items:
+          $ref: '#/definitions/api.LedgerAmounts'
+        type: array
     type: object
   api.LedgerUsageRow:
     properties:
@@ -6988,6 +7068,15 @@ definitions:
     - from_version_id
     - name
     - slug
+    type: object
+  api.TaxonomyInput:
+    properties:
+      description:
+        type: string
+      name:
+        type: string
+    required:
+    - name
     type: object
   api.TaxonomyListResponse:
     properties:
@@ -12804,6 +12893,58 @@ definitions:
           type: string
         type: array
     type: object
+  services.PolicyClientStatus:
+    properties:
+      agent_type:
+        type: string
+      assigned:
+        allOf:
+        - $ref: '#/definitions/services.PolicyVersionRef'
+        description: |-
+          Assigned is the policy that applies now. Its version is empty if the
+          pack has none.
+      id:
+        type: string
+      last_seen_at:
+        description: LastSeenAt is when the client last asked for its policy or a
+          token.
+        type: string
+      note:
+        description: Note says why the state is unknown, or what it cannot tell.
+        type: string
+      project_id:
+        type: integer
+      reported_etag:
+        description: |-
+          ReportedETag is the ETag the client sent with its last request. It is
+          only the client's word, and State does not depend on it.
+        type: string
+      served:
+        allOf:
+        - $ref: '#/definitions/services.PolicyVersionRef'
+        description: Served is the policy the client last got from Studio.
+      served_at:
+        description: ServedAt is when the client last asked, to a few minutes.
+        type: string
+      served_via:
+        description: ServedVia is "managed_settings", "policy_helper" or "config_bundle".
+        type: string
+      state:
+        enum:
+        - current
+        - pending
+        - behind
+        - not_in_use
+        - unknown
+        - none
+        type: string
+      user_email:
+        type: string
+      user_id:
+        type: integer
+      user_name:
+        type: string
+    type: object
   services.PolicyPreview:
     properties:
       agents:
@@ -12821,6 +12962,13 @@ definitions:
         description: |-
           Version is the one that is shown, "" for a draft, and CurrentVersion the
           one it is compared with, "" for none.
+        type: string
+    type: object
+  services.PolicyVersionRef:
+    properties:
+      pack_id:
+        type: string
+      version:
         type: string
     type: object
   services.SetupFile:
@@ -15839,6 +15987,73 @@ paths:
       security:
       - BearerAuth: []
       summary: Get usage by agent, user or agent type
+      tags:
+      - Analytics
+  /analytics/ledger:
+    get:
+      description: 'Tokens and cost of a period by agent type, category of content
+        or tool, those that cost most first, from the context ledger (Enterprise).
+        Days are UTC days. Only covered_calls of the calls are in the usage: what
+        the context of the others was made of is not known. Amounts of different currencies
+        must not be added up.'
+      parameters:
+      - description: Start date (YYYY-MM-DD)
+        in: query
+        name: start_date
+        required: true
+        type: string
+      - description: End date (YYYY-MM-DD)
+        in: query
+        name: end_date
+        required: true
+        type: string
+      - description: agent_type, category or tool
+        in: query
+        name: group_by
+        required: true
+        type: string
+      - description: Only this agent type of the catalog
+        in: query
+        name: agent_type_id
+        type: string
+      - description: Only this App
+        in: query
+        name: app_id
+        type: integer
+      - description: Only this project; 0 for calls without one
+        in: query
+        name: project_id
+        type: integer
+      - description: Only this team; 0 for calls without one
+        in: query
+        name: team_id
+        type: integer
+      - description: Only this Studio user; 0 for calls without a known user
+        in: query
+        name: user_id
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.LedgerTotals'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get what coding agents' context was made of
       tags:
       - Analytics
   /analytics/mcp/apps/{id}:
@@ -27271,15 +27486,16 @@ paths:
     put:
       consumes:
       - application/json
-      description: 'Edges get the change with their next configuration push. Switching
-        the ledger off keeps the raw rows until the retention removes them. A shorter
-        retention removes the older rows within minutes. The longest retention is
-        30 days, and 3 on SQLite. taxonomy_version_id is optional and takes a published
-        version; it applies to new calls only, and stored calls keep the version they
-        were classified with. classifier_llm_id and classifier_sample are optional
-        too: Microgateways send the text of blocks the rules leave open to that LLM,
-        only from calls to LLMs whose privacy score is not higher than its own. Full
-        administrators only (Enterprise).'
+      description: 'Edges get a change of the switch, the taxonomy or the classifier
+        with their next configuration push. Switching the ledger off keeps the raw
+        rows until the retention removes them. A shorter retention removes the older
+        rows a whole UTC day at a time, so a row can stay up to about a day longer.
+        The longest retention is 30 days, and 3 on SQLite. taxonomy_version_id is
+        optional and takes a published version; it applies to new calls only, and
+        stored calls keep the version they were classified with. classifier_llm_id
+        and classifier_sample are optional too: Microgateways send the text of blocks
+        the rules leave open to that LLM, only from calls to LLMs whose privacy score
+        is not higher than its own. Full administrators only (Enterprise).'
       parameters:
       - description: Settings
         in: body
@@ -32433,6 +32649,94 @@ paths:
       summary: Remove a policy pack assignment
       tags:
       - policy-packs
+  /policy-clients:
+    get:
+      description: One entry per sign-in of an agent that gets its settings from Studio
+        (Claude Code and Codex), with the policy version assigned to it now and the
+        one it was last served (Enterprise). It is what Studio served, not proof of
+        what the client enforces. The state is "current"; "pending" (another version
+        is assigned and the client can be expected to ask for it); "behind" (the client
+        is in use and has not asked for longer than it should); "not_in_use" (another
+        version is assigned and the client has no valid token); "unknown" (a policy
+        is assigned and the client never asked Studio for it, as one with a policy
+        file on the machine); or "none" (no policy). Clients that do not sign in to
+        Studio are not listed. Needs the permissions to read policy packs and to read
+        users.
+      parameters:
+      - description: Only this state
+        enum:
+        - current
+        - pending
+        - behind
+        - not_in_use
+        - unknown
+        - none
+        in: query
+        name: state
+        type: string
+      - description: Only where this pack is assigned or was last served
+        in: query
+        name: pack_id
+        type: string
+      - description: Only this agent type
+        in: query
+        name: agent_type
+        type: string
+      - description: Only sign-ins for this project
+        in: query
+        name: project_id
+        type: integer
+      - description: Only this user's
+        in: query
+        name: user_id
+        type: integer
+      - description: Page number
+        in: query
+        name: page
+        type: integer
+      - description: Page size
+        in: query
+        name: page_size
+        type: integer
+      - description: All in one page
+        in: query
+        name: all
+        type: boolean
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          headers:
+            X-Total-Count:
+              description: Number of matching sign-ins
+              type: integer
+            X-Total-Pages:
+              description: Number of pages
+              type: integer
+          schema:
+            additionalProperties:
+              items:
+                $ref: '#/definitions/services.PolicyClientStatus'
+              type: array
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List coding agent sign-ins with the state of their policy
+      tags:
+      - policy-packs
   /policy-packs:
     get:
       description: Managed policies of coding agents.
@@ -36731,6 +37035,58 @@ paths:
       security:
       - BearerAuth: []
       summary: Fork a taxonomy
+      tags:
+      - ledger
+  /taxonomies/{id}:
+    put:
+      consumes:
+      - application/json
+      description: Replaces the name and description; a description left out is removed.
+        The slug stays. 409 for a built-in taxonomy. Full administrators only (Enterprise).
+      parameters:
+      - description: Taxonomy ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Name and description
+        in: body
+        name: taxonomy
+        required: true
+        schema:
+          $ref: '#/definitions/api.TaxonomyInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/api.Taxonomy'
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Rename a taxonomy
       tags:
       - ledger
   /taxonomies/{id}/draft:

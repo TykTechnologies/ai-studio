@@ -34,7 +34,7 @@ export const getUserProjects = (userId, params = {}) => read(`/analytics/users/$
 
 // A refused export answers JSON in a Blob (responseType blob); read it so
 // the error carries the API's message rather than the HTTP status line.
-const readBlobError = async (error) => {
+export const readBlobError = async (error) => {
   const data = error?.response?.data;
   if (data && typeof data.text === 'function') {
     try {

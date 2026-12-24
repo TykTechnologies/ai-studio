@@ -432,6 +432,9 @@ const (
 	//     o_auth_client_assertion_jtis (new table). The minimum reader moves
 	//     to 89: older code does not know private_key_jwt and would accept
 	//     such a client, which has no secret, without an assertion.
+	// 90: policy_clients (new table): the policy version each sign-in of a
+	//     coding agent was issued with and served (midsommar-clean-d5wx.33,
+	//     TAS-102). Additive; older code ignores it.
 	// 91: agent_trace_spans.end_user (nullable; NULL on older rows, which are
 	//     not rewritten) and idx_agent_trace_spans_end_user (partial,
 	//     models.ConcurrentIndexes): an end-user erasure removes one person's

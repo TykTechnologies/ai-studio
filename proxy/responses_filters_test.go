@@ -111,6 +111,13 @@ func TestResponsesReconstructor(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"input":"x [REDACTED]"}`, string(out))
 
+	// Only the texts that changed are written anew, however they were escaped.
+	out, err = (&OpenAIResponsesMessageReconstructor{}).Reconstruct(
+		[]map[string]interface{}{{"role": "system", "content": "a < b"}, {"role": "user", "content": "x [REDACTED]"}},
+		[]byte(`{ "tools":[{"type":"function","name":"n"}], "instructions":"a \u003c b", "top_p":1.0, "input":"x \u0053ECRET"}`))
+	require.NoError(t, err)
+	assert.Equal(t, `{ "tools":[{"type":"function","name":"n"}], "instructions":"a \u003c b", "top_p":1.0, "input":"x [REDACTED]"}`, string(out))
+
 	// Output that adds a message cannot be mapped onto the request.
 	_, err = (&OpenAIResponsesMessageReconstructor{}).Reconstruct(append(msgs, map[string]interface{}{"role": "system", "content": "extra"}), []byte(body))
 	assert.Error(t, err)
