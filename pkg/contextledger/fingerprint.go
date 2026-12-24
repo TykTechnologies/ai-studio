@@ -9,9 +9,9 @@ import (
 	"sort"
 )
 
-// FPVersion is the version of the rules below. They are fixed: a stored
-// fingerprint can only be compared with one made by the same rules and the
-// same key, so any change to them needs a new version. Rows of another
+// FPVersion is the version of the rules below. They are fixed once a release
+// has them: a stored fingerprint can only be compared with one made by the same
+// rules and the same key, so any later change needs a new version. Rows of another
 // version or key id never match; a call that finds only such rows is a
 // first call.
 //
@@ -142,7 +142,11 @@ import (
 // H(fields...) is the first 16 bytes of HMAC-SHA-256 under the installation's
 // key over the fields, each preceded by its length as 8 bytes, little endian.
 //
-//   - Fingerprint of a block: H("fp1", kind, role, name, form, body).
+//   - Fingerprint of a block: H("fp1", kind, role, name, form, body). For a
+//     tool_call named Bash (Claude Code) or bash (GitHub Copilot CLI) whose
+//     body is a JSON object, also one in a text, body is that object in
+//     canonical JSON without its description: a label for the user, which
+//     differs between calls that run the same command.
 //   - Chain over the message blocks: c(0) is 16 zero bytes and
 //     c(i) = H("ch1", c(i-1), fp(i)). The chain hash of a call is its last c.
 //     Two calls share the message prefix of length i when their c(i) agree.
@@ -243,11 +247,17 @@ type Block struct {
 	// ToolID is the vendor's id of a tool call, on the call and its result,
 	// for ToolRef. It is not part of the fingerprint.
 	ToolID string
+
+	covered string // what the fingerprint covers of Body, "" for all of it
 }
 
 // Fingerprint is the fingerprint of b.
 func (k *Key) Fingerprint(b Block) Hash {
-	return k.hash("fp1", []byte(b.Kind.String()), []byte(b.Role.String()), []byte(b.Name), []byte(b.Form), []byte(b.Body))
+	body := b.Body
+	if b.covered != "" {
+		body = b.covered
+	}
+	return k.hash("fp1", []byte(b.Kind.String()), []byte(b.Role.String()), []byte(b.Name), []byte(b.Form), []byte(body))
 }
 
 // Chain extends the chain hash prev, the zero Hash at the start, by the

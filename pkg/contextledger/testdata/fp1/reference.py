@@ -458,6 +458,18 @@ def mac(key, *fields):
     return h.digest()[:16]
 
 
+def covered(b):
+    """The part of a block's body that its fingerprint covers."""
+    if b["kind"] == "tool_call" and b["name"] in ("Bash", "bash"):
+        try:
+            args = parse(b["body"].encode())
+        except NotCovered:  # a text need not be JSON
+            args = None
+        if type(args) is dict:
+            return encode({k: v for k, v in args.items() if k != "description"})
+    return b["body"]
+
+
 def describe(key, fmt, raw, response=False):
     try:
         q = parse(raw)
@@ -472,7 +484,7 @@ def describe(key, fmt, raw, response=False):
     except NotCovered:
         return {"not_covered": True}
     for b in r.static + r.messages:
-        b["fp"] = mac(key, "fp1", b["kind"], b["role"], b["name"], b["form"], b["body"]).hex()
+        b["fp"] = mac(key, "fp1", b["kind"], b["role"], b["name"], b["form"], covered(b)).hex()
     if response:
         return {"output": r.messages}
     chain = [bytes(16)]

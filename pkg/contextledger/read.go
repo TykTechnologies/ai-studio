@@ -236,6 +236,16 @@ type blockBody struct {
 func textBody(s string) blockBody { return blockBody{FormText, s} }
 func jsonBody(v any) blockBody    { return blockBody{FormJSON, canonical(v)} }
 
+// withoutDescription is a JSON object without that member, "" for anything else.
+func withoutDescription(body string) (out string) {
+	var none error // arguments in a text need not be JSON
+	defer recoverRefusal(&none)
+	if args, ok := parseJSON([]byte(body)).(*object); ok {
+		out = canonical(args.without("description"))
+	}
+	return out
+}
+
 // value is the body of arguments: text for a string, else JSON.
 func value(v any) blockBody {
 	switch v := v.(type) {
@@ -308,6 +318,9 @@ func (r *reader) add(static bool, b Block, body blockBody, raw *object, ttls []i
 		refuse("a name that cannot be stored")
 	}
 	b.Form, b.Body = body.form, body.body
+	if b.Kind == KindToolCall && (b.Name == "Bash" || b.Name == "bash") {
+		b.covered = withoutDescription(b.Body)
+	}
 	if (b.Kind == KindText || b.Kind == KindReasoning) && b.Form == FormText && b.Body == "" {
 		return
 	}
