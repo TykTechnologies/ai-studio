@@ -2,6 +2,8 @@
 
 Which coding agent made a call, and the session it belongs to, in both editions and with agent tracing off. **Jira:** TAS-99. **User docs:** `docs/site/docs/coding-agents.md`.
 
+What a session's context was made of: [ContextLedger.md](ContextLedger.md).
+
 **Everything a client says about itself is information.** Detection, sessions and version flags never grant or refuse anything, and no decision (budget, limit, access) reads a session row.
 
 ## Parts

@@ -113,6 +113,15 @@ This is an estimate with assumptions, not a measurement. 1,000 developers make 5
 
 Without added categories the cost is close to zero, as the rules leave almost nothing open.
 
+### Answers the Microgateways share
+
+System prompts and tool definitions are the same in many sessions. AI Studio collects the classifier's answers about those it saw in at least 5 sessions within 24 hours, and gives them to the Microgateways, so that not each of them has to ask.
+
+- **A running Microgateway gets new answers only with its next configuration.** They don't mark it as pending. Until then it asks once and remembers the answer. To hand them out sooner, push the configuration.
+- Each namespace learns its own answers, so a block used in several is asked once per namespace.
+- If the classifier leaves a block in its rule's category, that answer is not shared. Each Microgateway asks once.
+- A new taxonomy version or another classifier starts without answers. If you only change the default model of the same provider, the shared answers stay.
+
 ### Where the cost shows up
 
 The calls count in the budget and the usage of the classifier's provider, and in total costs. They are nobody's usage: they don't appear under a user, an App, an agent type or a session.
