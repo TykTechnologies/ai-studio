@@ -1,21 +1,24 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Alert, Box, Chip, CircularProgress, Tab, Tabs, Typography } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import ConfirmationDialog from "../components/common/ConfirmationDialog";
 import DataTable from "../components/common/DataTable";
+import PolicyAssignments from "../components/agent-policies/PolicyAssignments";
 import PolicyDialog from "../components/agent-policies/PolicyDialog";
 import { assignmentText } from "../components/agent-policies/assignmentText";
+import { inForceMessage } from "../components/agent-policies/inForceMessage";
 import { fetchPolicy, useAssignedProjects, useLoaded } from "../components/agent-policies/useAgentPolicies";
 import usePolicyConfirmation from "../components/agent-policies/usePolicyConfirmation";
 import useAgentTypeCatalog from "../components/coding-agents/useAgentTypeCatalog";
-import { agentTypeName, apiError, formatTime } from "../components/coding-agents/format";
+import { apiError, formatTime } from "../components/coding-agents/format";
 import { agentPolicyService } from "../services/agentPolicyService";
 import { ContentBox, DangerButton, SecondaryLinkButton, SecondaryOutlineButton, TitleBox } from "../styles/sharedStyles";
 import { P } from "../rbac/permissions";
 import { usePermissions } from "../context/PermissionsContext";
 
 const NONE = [];
+const TABS = { policy: "Policy", versions: "Versions", assignments: "Assignments" };
 
 /** One published version as JSON. */
 const VersionDocument = ({ id, version }) => {
@@ -43,11 +46,14 @@ const VersionDocument = ({ id, version }) => {
 const AgentPolicyDetail = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const { can } = usePermissions();
   const catalog = useAgentTypeCatalog();
   const load = useCallback(() => fetchPolicy(id), [id]);
   const { data, error, reload } = useLoaded(load);
-  const [tab, setTab] = useState("policy");
+  // In the URL, so that other pages can link to a tab.
+  const [params, setParams] = useSearchParams();
+  const tab = TABS[params.get("tab")] ? params.get("tab") : "policy";
   const [shown, setShown] = useState("");
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -55,14 +61,20 @@ const AgentPolicyDetail = () => {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState(null);
   const confirmation = usePolicyConfirmation();
-  const assigned = (data?.assignments || NONE).filter((a) => a.pack_id === id);
+  const assigned = data?.assignments || NONE;
   const projects = useAssignedProjects(assigned);
 
   useEffect(() => {
-    setTab("policy");
     setShown("");
     setMessage(null);
   }, [id]);
+
+  // The editor's message after publishing, once.
+  useEffect(() => {
+    if (!location.state?.message) return;
+    setMessage(location.state.message);
+    navigate(location.pathname + location.search, { replace: true });
+  }, [location, navigate]);
 
   const back = (
     <SecondaryLinkButton startIcon={<ArrowBackIcon />} onClick={() => navigate("/admin/agent-policies")}>
@@ -106,15 +118,7 @@ const AgentPolicyDetail = () => {
     try {
       const done = await confirmation.run((confirmed) => agentPolicyService.rollback(id, version, confirmed));
       if (!done) return;
-      const refused = (done.agents || []).filter((a) => a.refused);
-      setMessage({
-        severity: refused.length > 0 ? "warning" : "success",
-        lines: [
-          `Version ${version} is now the current version.`,
-          ...(done.note ? [done.note] : []),
-          ...refused.map((a) => `${agentTypeName(a.agent_type, catalog)} gets no settings: ${a.refused}`),
-        ],
-      });
+      setMessage(inForceMessage(done, catalog));
       await reload();
     } catch (err) {
       setMessage({ severity: "error", lines: [apiError(err, `Could not roll back to version ${version}.`)] });
@@ -166,6 +170,11 @@ const AgentPolicyDetail = () => {
           {can(P.POLICY_PACKS_WRITE) && (
             <SecondaryOutlineButton onClick={() => setEditing(true)}>Edit details</SecondaryOutlineButton>
           )}
+          {can(P.POLICY_PACKS_PUBLISH) && (
+            <SecondaryOutlineButton onClick={() => navigate(`/admin/agent-policies/${encodeURIComponent(id)}/edit`)}>
+              Edit policy
+            </SecondaryOutlineButton>
+          )}
           {can(P.POLICY_PACKS_DELETE) && <DangerButton onClick={() => setDeleting(true)}>Delete</DangerButton>}
         </Box>
       </TitleBox>
@@ -190,9 +199,10 @@ const AgentPolicyDetail = () => {
             ))}
           </Alert>
         )}
-        <Tabs value={tab} onChange={(_, value) => setTab(value)} sx={{ mb: 3 }}>
-          <Tab value="policy" label="Policy" />
-          <Tab value="versions" label="Versions" />
+        <Tabs value={tab} onChange={(_, value) => setParams({ tab: value }, { replace: true })} sx={{ mb: 3 }}>
+          {Object.entries(TABS).map(([value, label]) => (
+            <Tab key={value} value={value} label={label} />
+          ))}
         </Tabs>
         {tab === "policy" &&
           (policy.current_version ? (
@@ -217,6 +227,18 @@ const AgentPolicyDetail = () => {
               </Box>
             )}
           </>
+        )}
+        {tab === "assignments" && (
+          <PolicyAssignments
+            policy={policy}
+            assignments={assigned}
+            catalog={catalog}
+            projects={projects}
+            onChanged={(result) => {
+              setMessage(result);
+              reload();
+            }}
+          />
         )}
       </ContentBox>
       {editing && (

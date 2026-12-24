@@ -80,7 +80,7 @@ func loadInlineRouter(t *testing.T, endpoint string, decrypt func(string) (strin
 	return svc
 }
 
-func classify(svc *SemanticRouterService, text string) sr.Decision {
+func route(svc *SemanticRouterService, text string) sr.Decision {
 	r, _ := svc.GetRouter("smart")
 	return svc.Classify(context.Background(), r, sr.Request{Model: sr.ReservedAutoModel,
 		Messages: []sr.Message{{Role: "user", Content: text}}})
@@ -94,9 +94,9 @@ func TestSemanticRouter_InlineEmbedderOnTheEdge(t *testing.T) {
 
 	// Examples embed in the background; until then the stage is skipped.
 	require.Eventually(t, func() bool {
-		return classify(svc, "solve this integral").Reason == sr.ReasonEmbedding
+		return route(svc, "solve this integral").Reason == sr.ReasonEmbedding
 	}, 5*time.Second, 20*time.Millisecond)
-	assert.Equal(t, "maths", classify(svc, "solve this integral").Route)
+	assert.Equal(t, "maths", route(svc, "solve this integral").Route)
 	assert.Contains(t, auth(), "Bearer sk-edge", "the decrypted key reaches the embedder")
 }
 
@@ -105,7 +105,7 @@ func TestSemanticRouter_InlineEmbedderOnTheEdge(t *testing.T) {
 func TestSemanticRouter_InlineEmbedderWithoutDecrypter(t *testing.T) {
 	srv, auth := embeddingStub(t)
 	svc := loadInlineRouter(t, srv.URL+"/v1", nil)
-	d := classify(svc, "solve this integral")
+	d := route(svc, "solve this integral")
 	assert.Equal(t, "simple", d.Route)
 	assert.NotEqual(t, sr.ReasonEmbedding, d.Reason)
 	for _, a := range auth() {

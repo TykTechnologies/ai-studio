@@ -74,6 +74,12 @@ message SyncTokenUserRequest {
   string edge_namespace = 2;
   uint32 issuer_id = 3;
   string token = 4;
+  // The edge has served the token, as its groups are the ones the user has,
+  // and no request waits. With the groups of the user's record the control
+  // plane only notes how new the token is, so that an older one no longer
+  // changes them. The answer has no user_links: a change comes with the next
+  // TokenBindingTable. RESOURCE_EXHAUSTED: ask again later.
+  bool report = 5;
 }
 
 // SyncTokenUserResponse says what the edge does with the token.

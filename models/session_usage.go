@@ -154,3 +154,15 @@ func SessionCalls(db *gorm.DB, workUnitID uint, offset, limit int) (calls []Sess
 		ORDER BY r.time_stamp, r.id LIMIT ? OFFSET ?`, ids, limit, offset).Scan(&calls).Error
 	return calls, total, err
 }
+
+// CallSession returns the session that made a call: the one with this work unit
+// id or a sub-agent's own. It is nil for a call that SessionCalls does not list.
+func CallSession(db *gorm.DB, workUnitID, callID uint) (*SessionKey, error) {
+	var found []SessionKey
+	err := db.Raw(sessionTreeSQL+` SELECT t.app_id AS app_id, t.user_id AS user_id, t.external_key AS session_id `+sessionTreeCallsSQL+` AND r.id = ? LIMIT 1`,
+		[]uint{workUnitID}, callID).Scan(&found).Error
+	if err != nil || len(found) == 0 {
+		return nil, err
+	}
+	return &found[0], nil
+}

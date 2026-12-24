@@ -711,6 +711,7 @@ func (a *API) setupRoutes() error {
 	authed.POST("/apps", a.createUserApp)
 	authed.GET("/accessible-llms", a.getUserAccessibleLLMs)
 	authed.GET("/apps/:id", a.getUserAppDetails)
+	authed.GET("/apps/:id/agent-setup", a.getMyAppAgentSetup)
 	authed.DELETE("/apps/:id", a.deleteUserApp)
 	authed.GET("/apps/:id/plugin-resources", a.getAppPluginResources)
 	authed.GET("/apps/:id/mcp", a.getUserAppMCP)
@@ -1472,6 +1473,11 @@ func (a *API) setupRoutes() error {
 	v1.GET("/analytics/coding-sessions", authz.Read("analytics"), a.listCodingSessions)
 	v1.GET("/analytics/coding-sessions/:id", authz.Read("analytics"), a.getCodingSession)
 	v1.GET("/analytics/coding-sessions/:id/calls", authz.Read("analytics"), a.listCodingSessionCalls)
+	// From the context ledger (Enterprise; CE answers 402).
+	v1.GET("/analytics/coding-sessions/:id/breakdown", authz.Read("analytics"), a.getCodingSessionBreakdown)
+	v1.GET("/analytics/coding-sessions/:id/turns", authz.Read("analytics"), a.listCodingSessionTurns)
+	v1.GET("/analytics/coding-sessions/:id/calls/:call_id/breakdown", authz.Read("analytics"), a.getCodingSessionCallBreakdown)
+	v1.GET("/analytics/coding-sessions/:id/tool-calls", authz.Read("analytics"), a.listCodingSessionToolCalls)
 	// MCP traffic proxied by Tyk Gateways (ingested from Tyk Pump).
 	v1.GET("/analytics/mcp/overview", authz.Read("analytics"), a.getMCPAnalyticsOverview)
 	v1.GET("/analytics/mcp/servers/:id/summary", authz.Read("analytics"), a.getMCPServerSummary)

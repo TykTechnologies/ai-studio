@@ -167,6 +167,7 @@ func (g *gateway) roll() rollups {
 	rows := g.arrived()
 	out := roll(rows, priced)
 	checkSums(g.t, out)
+	checkAttribution(g.t, rows, out)
 	return out
 }
 

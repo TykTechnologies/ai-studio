@@ -8,6 +8,7 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
+  Link,
   MenuItem,
   Stack,
   Table,
@@ -18,6 +19,7 @@ import {
   TextField,
   Typography,
 } from "@mui/material";
+import { Link as RouterLink } from "react-router-dom";
 import apiClient from "../utils/apiClient";
 import Section from "../components/common/Section";
 import { apiErrorText } from "../components/token-auth/tokenAuthApi";
@@ -25,8 +27,8 @@ import { ContentBox, PrimaryButton, StyledPaper, TitleBox } from "../styles/shar
 
 // Settings > Coding agent sign-in (znqr.32, TAS-122): the public OAuth
 // client of each coding agent type (Claude Code, Codex, OpenCode, generic),
-// its gateway URL, token lifetime and default project, and the policy packs
-// assigned to it, Studio-wide or per project. Full administrators, in the
+// its gateway URL, token lifetime and default project, and the policies in
+// force for it, which are assigned on the policy's page. Full administrators, in the
 // Enterprise Edition (api/nav.go, routes.js, AdminRoutes.js).
 
 const projectRows = (res) =>
@@ -118,93 +120,12 @@ const ClientDialog = ({ client, projects, onClose, onSaved }) => {
   );
 };
 
-const PolicyDialog = ({ client, projects, onClose, onSaved }) => {
-  const [projectId, setProjectId] = useState(0);
-  const [packId, setPackId] = useState("");
-  const [packs, setPacks] = useState(null);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  // Read when the dialog opens: the assignment needs the current version.
-  useEffect(() => {
-    let current = true;
-    apiClient
-      .get("/policy-packs")
-      .then((res) => current && setPacks((res.data?.data || []).filter((p) => p.current_version)))
-      .catch((err) => current && setError(apiErrorText(err, "The policy packs could not be loaded.")));
-    return () => {
-      current = false;
-    };
-  }, []);
-  const pack = (packs || []).find((p) => p.id === packId);
-
-  const save = async () => {
-    setBusy(true);
-    setError("");
-    try {
-      const body = { pack_id: pack.id, pack_version: pack.current_version };
-      if (Number(projectId)) body.project_id = Number(projectId);
-      await apiClient.put(`/sign-in-clients/${client.agent_type}/policies`, body);
-      onSaved();
-    } catch (err) {
-      setError(apiErrorText(err, "The policy pack could not be assigned."));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Dialog open onClose={onClose} fullWidth maxWidth="sm">
-      <DialogTitle>Assign a policy pack to {client.client_name}</DialogTitle>
-      <DialogContent>
-        <Stack spacing={2} sx={{ mt: 1 }}>
-          {error && <Alert severity="error">{error}</Alert>}
-          <TextField select label="Scope" value={projectId} onChange={(e) => setProjectId(e.target.value)}>
-            <MenuItem value={0}>All projects (Studio-wide)</MenuItem>
-            {projects.map((p) => (
-              <MenuItem key={p.id} value={p.id}>
-                {p.name}
-              </MenuItem>
-            ))}
-          </TextField>
-          <TextField
-            select
-            id="sign-in-policy-pack"
-            label="Policy pack"
-            value={packId}
-            onChange={(e) => setPackId(e.target.value)}
-            disabled={!packs?.length}
-            helperText={packs?.length === 0 ? "No policy pack has a published version yet." : "Published packs, at their current version."}
-          >
-            {(packs || []).map((p) => (
-              <MenuItem key={p.id} value={p.id}>
-                {`${p.name} (${p.id}@${p.current_version})`}
-              </MenuItem>
-            ))}
-          </TextField>
-          <Typography variant="body2" color="text.secondary">
-            Replaces the pack already assigned to the same scope, and follows the pack when a new version is published.
-            Tokens issued from now on, refreshes included, carry it.
-          </Typography>
-        </Stack>
-      </DialogContent>
-      <DialogActions>
-        <Button onClick={onClose}>Cancel</Button>
-        <PrimaryButton onClick={save} disabled={busy || !pack}>
-          Assign
-        </PrimaryButton>
-      </DialogActions>
-    </Dialog>
-  );
-};
-
 const SignInClientsSettings = () => {
   const [clients, setClients] = useState(null);
   const [projects, setProjects] = useState([]);
   const [loadError, setLoadError] = useState(null);
   const [message, setMessage] = useState(null);
   const [editing, setEditing] = useState(null);
-  const [assigning, setAssigning] = useState(null);
 
   const load = useCallback(async () => {
     const res = await apiClient.get("/sign-in-clients");
@@ -219,20 +140,8 @@ const SignInClientsSettings = () => {
       .catch(() => setProjects([]));
   }, [load]);
 
-  const removePolicy = async (client, policy) => {
-    setMessage(null);
-    try {
-      const q = policy.project_id ? `?project_id=${policy.project_id}` : "";
-      await apiClient.delete(`/sign-in-clients/${client.agent_type}/policies${q}`);
-      await load();
-    } catch (err) {
-      setMessage({ severity: "error", text: apiErrorText(err, "The assignment could not be removed.") });
-    }
-  };
-
   const saved = (text) => async () => {
     setEditing(null);
-    setAssigning(null);
     await load();
     setMessage({ severity: "success", text });
   };
@@ -249,7 +158,11 @@ const SignInClientsSettings = () => {
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
           Coding agents sign users in with their own login against these clients, one per agent type. Point the agent
           at its gateway URL (for Claude Code, forceLoginGatewayUrl). The tokens are bound to the agent type, the
-          project the user picks and the policy pack assigned below.
+          project the user picks and the policy in force below. Assign policies on{" "}
+          <Link component={RouterLink} to="/admin/agent-policies">
+            Agent policies
+          </Link>
+          .
         </Typography>
         {message && (
           <Alert severity={message.severity} sx={{ mb: 2 }} onClose={() => setMessage(null)}>
@@ -264,10 +177,7 @@ const SignInClientsSettings = () => {
             sx={{ mb: 2 }}
             data-testid={`sign-in-client-${client.slug}`}
             actions={
-              <Stack direction="row" spacing={1}>
-                <Button onClick={() => setAssigning(client)}>Assign policy pack</Button>
-                <Button onClick={() => setEditing(client)}>Edit</Button>
-              </Stack>
+              <Button onClick={() => setEditing(client)}>Edit</Button>
             }
           >
             <Table size="small">
@@ -298,7 +208,7 @@ const SignInClientsSettings = () => {
             </Table>
             <Box sx={{ mt: 2 }}>
               <Typography variant="headingSmall" component="h3" sx={{ mb: 1 }}>
-                Policy packs
+                Policies
               </Typography>
               {client.effective_policies.length === 0 ? (
                 <Typography variant="body2" color="text.secondary" data-testid="sign-in-client-no-policy">
@@ -309,9 +219,8 @@ const SignInClientsSettings = () => {
                   <TableHead>
                     <TableRow>
                       <TableCell>Project</TableCell>
-                      <TableCell>Pack in force</TableCell>
+                      <TableCell>Policy in force</TableCell>
                       <TableCell>Assigned to</TableCell>
-                      <TableCell />
                     </TableRow>
                   </TableHead>
                   <TableBody>
@@ -319,22 +228,17 @@ const SignInClientsSettings = () => {
                       <TableRow key={projectId || 0}>
                         <TableCell>{projectId ? projectName(projects, projectId) : "All other projects"}</TableCell>
                         <TableCell>
-                          {packLabel(assignment)}
+                          <Link component={RouterLink} to={`/admin/agent-policies/${encodeURIComponent(assignment.pack_id)}?tab=assignments`}>
+                            {packLabel(assignment)}
+                          </Link>
                           {assignment.invalid && (
                             <Alert severity="warning" sx={{ mt: 1 }}>
-                              Invalid: this pack does not exist or has no published version. No policy is in force here.
-                              Assign a published pack or remove this one.
+                              Invalid: this policy does not exist or has no published version. No policy is in force here.
+                              Assign a published one instead.
                             </Alert>
                           )}
                         </TableCell>
                         <TableCell>{policySource(assignment)}</TableCell>
-                        <TableCell align="right">
-                          {assignment.agent_type && (
-                            <Button size="small" color="error" onClick={() => removePolicy(client, assignment)}>
-                              Remove
-                            </Button>
-                          )}
-                        </TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -346,14 +250,6 @@ const SignInClientsSettings = () => {
       </ContentBox>
       {editing && (
         <ClientDialog client={editing} projects={projects} onClose={() => setEditing(null)} onSaved={saved("Saved.")} />
-      )}
-      {assigning && (
-        <PolicyDialog
-          client={assigning}
-          projects={projects}
-          onClose={() => setAssigning(null)}
-          onSaved={saved("Policy pack assigned.")}
-        />
       )}
     </StyledPaper>
   );

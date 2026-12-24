@@ -193,6 +193,12 @@ type SyncTokenUserRequest struct {
 	EdgeNamespace string                 `protobuf:"bytes,2,opt,name=edge_namespace,json=edgeNamespace,proto3" json:"edge_namespace,omitempty"`
 	IssuerId      uint32                 `protobuf:"varint,3,opt,name=issuer_id,json=issuerId,proto3" json:"issuer_id,omitempty"`
 	Token         string                 `protobuf:"bytes,4,opt,name=token,proto3" json:"token,omitempty"`
+	// The edge has served the token, as its groups are the ones the user has,
+	// and no request waits. With the groups of the user's record the control
+	// plane only notes how new the token is, so that an older one no longer
+	// changes them. The answer has no user_links: a change comes with the next
+	// TokenBindingTable. RESOURCE_EXHAUSTED: ask again later.
+	Report        bool `protobuf:"varint,5,opt,name=report,proto3" json:"report,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -253,6 +259,13 @@ func (x *SyncTokenUserRequest) GetToken() string {
 		return x.Token
 	}
 	return ""
+}
+
+func (x *SyncTokenUserRequest) GetReport() bool {
+	if x != nil {
+		return x.Report
+	}
+	return false
 }
 
 // SyncTokenUserResponse says what the edge does with the token.
@@ -7396,12 +7409,13 @@ var File_proto_config_sync_proto protoreflect.FileDescriptor
 
 const file_proto_config_sync_proto_rawDesc = "" +
 	"\n" +
-	"\x17proto/config_sync.proto\x12\fmicrogateway\x1a\x12proto/common.proto\x1a\x1bgoogle/protobuf/empty.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x89\x01\n" +
+	"\x17proto/config_sync.proto\x12\fmicrogateway\x1a\x12proto/common.proto\x1a\x1bgoogle/protobuf/empty.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa1\x01\n" +
 	"\x14SyncTokenUserRequest\x12\x17\n" +
 	"\aedge_id\x18\x01 \x01(\tR\x06edgeId\x12%\n" +
 	"\x0eedge_namespace\x18\x02 \x01(\tR\redgeNamespace\x12\x1b\n" +
 	"\tissuer_id\x18\x03 \x01(\rR\bissuerId\x12\x14\n" +
-	"\x05token\x18\x04 \x01(\tR\x05token\"\xb2\x02\n" +
+	"\x05token\x18\x04 \x01(\tR\x05token\x12\x16\n" +
+	"\x06report\x18\x05 \x01(\bR\x06report\"\xb2\x02\n" +
 	"\x15SyncTokenUserResponse\x12B\n" +
 	"\x06status\x18\x01 \x01(\x0e2*.microgateway.SyncTokenUserResponse.StatusR\x06status\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\x12:\n" +

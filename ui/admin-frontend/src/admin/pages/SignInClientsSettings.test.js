@@ -3,10 +3,11 @@ import { render, screen, fireEvent, waitFor, within } from "@testing-library/rea
 import "@testing-library/jest-dom";
 import { ThemeProvider } from "@mui/material/styles";
 import theme from "../theme";
+import { MemoryRouter } from "react-router-dom";
 import apiClient from "../utils/apiClient";
 import SignInClientsSettings, { packLabel } from "./SignInClientsSettings";
 
-jest.mock("../utils/apiClient", () => ({ get: jest.fn(), put: jest.fn(), delete: jest.fn() }));
+jest.mock("../utils/apiClient", () => ({ get: jest.fn(), put: jest.fn() }));
 
 const client = (over = {}) => ({
   agent_type: "claude_code",
@@ -25,25 +26,21 @@ const client = (over = {}) => ({
 
 const policy = (over) => ({ project_id: over.project_id, assignment: { agent_type: "claude_code", ...over } });
 
-const PACKS = [
-  { id: "acme", name: "Acme", current_version: "5" },
-  { id: "draft", name: "Draft", current_version: "" },
-];
-
-const respond = (clients, packs = PACKS) =>
+const respond = (clients) =>
   apiClient.get.mockImplementation((path) => {
     const data = {
       "/projects": [{ id: "3", attributes: { name: "Alpha" } }],
-      "/policy-packs": packs,
       "/sign-in-clients": clients,
     }[path];
-    return data instanceof Error ? Promise.reject(data) : Promise.resolve({ data: { data } });
+    return Promise.resolve({ data: { data } });
   });
 
 const renderPage = () =>
   render(
     <ThemeProvider theme={theme}>
-      <SignInClientsSettings />
+      <MemoryRouter>
+        <SignInClientsSettings />
+      </MemoryRouter>
     </ThemeProvider>,
   );
 
@@ -91,40 +88,12 @@ describe("SignInClientsSettings", () => {
     );
   });
 
-  test("assigns and removes a policy pack", async () => {
+  test("links to the policy in force, where it is assigned", async () => {
     respond([client({ effective_policies: [policy({ id: 2, project_id: 3, pack_id: "alpha", pack_version: "1" })] })]);
-    apiClient.put.mockResolvedValue({});
-    apiClient.delete.mockResolvedValue({});
     renderPage();
-
-    fireEvent.click(await screen.findByRole("button", { name: "Assign policy pack" }));
-    expect(screen.getByRole("button", { name: "Assign" })).toBeDisabled();
-    const picker = screen.getByLabelText("Policy pack");
-    await waitFor(() => expect(picker).not.toHaveAttribute("aria-disabled"));
-    fireEvent.mouseDown(picker);
-    expect(screen.queryByRole("option", { name: /Draft/ })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("option", { name: "Acme (acme@5)" }));
-    fireEvent.click(screen.getByRole("button", { name: "Assign" }));
-    await waitFor(() =>
-      expect(apiClient.put).toHaveBeenCalledWith("/sign-in-clients/claude_code/policies", { pack_id: "acme", pack_version: "5" }),
-    );
-
-    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
-    await waitFor(() => expect(apiClient.delete).toHaveBeenCalledWith("/sign-in-clients/claude_code/policies?project_id=3"));
-  });
-
-  test("says when no pack is published or the packs cannot be loaded", async () => {
-    respond([client()], [PACKS[1]]);
-    const { unmount } = renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: "Assign policy pack" }));
-    expect(await screen.findByText("No policy pack has a published version yet.")).toBeInTheDocument();
-    unmount();
-
-    respond([client()], new Error("down"));
-    renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: "Assign policy pack" }));
-    expect(await screen.findByRole("alert")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Assign" })).toBeDisabled();
+    expect(await screen.findByRole("link", { name: "alpha@1" })).toHaveAttribute("href", "/admin/agent-policies/alpha?tab=assignments");
+    expect(screen.getByRole("link", { name: "Agent policies" })).toHaveAttribute("href", "/admin/agent-policies");
+    expect(screen.queryByRole("button", { name: /Assign|Remove/ })).not.toBeInTheDocument();
   });
 
   test("marks an assignment without a published pack as invalid", async () => {
@@ -142,7 +111,7 @@ describe("SignInClientsSettings", () => {
     expect(screen.getAllByText(/^Invalid:/)).toHaveLength(1);
   });
 
-  test("shows the pack a project sets for every agent type, without a remove button", async () => {
+  test("shows the pack a project sets for every agent type", async () => {
     respond([
       client({
         effective_policies: [
@@ -154,8 +123,6 @@ describe("SignInClientsSettings", () => {
     renderPage();
     const row = await screen.findByRole("row", { name: /alpha@1/ });
     expect(within(row).getByText("The project, for every agent type")).toBeInTheDocument();
-    expect(within(row).queryByRole("button")).not.toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Remove" })).toHaveLength(1);
   });
 
   test("shows a load error", async () => {
