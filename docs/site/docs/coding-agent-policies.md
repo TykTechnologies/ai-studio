@@ -334,7 +334,7 @@ Agents differ in what they can lock. This table is for a locked section in the m
 | `permissions` | Yes | Ask about or deny commands, deny reading files |
 | `hooks` | Yes | Yes |
 | `client_version` | Yes | None |
-| `telemetry` | Yes | Yes |
+| `telemetry` | Yes; with the gateway sign-in only in served settings | Yes |
 | `sandbox` | In part | In part |
 | `headers` | Yes | Yes, except `hints` |
 
@@ -345,7 +345,8 @@ When a policy asks for something an agent cannot do, that rule is left out and t
 ### Claude Code
 
 - **Wider path rules.** Claude Code reads some path rules more widely than they are written: `write:Makefile` also covers `sub/Makefile`. An allow rule like that is left out, and the warning says what to write instead.
-- **Sandbox.** The user can still exclude single commands from a locked sandbox. With it on, Claude Code does not start on native Windows, and on Linux and WSL2 it needs `bubblewrap` and `socat`. The lock was tested on Linux only.
+- **Sandbox.** The user can still exclude single commands from a locked sandbox. With it on, Claude Code does not start on native Windows, and on Linux and WSL2 it needs `bubblewrap` and `socat`. On Ubuntu 24.04, `bubblewrap` also needs [its AppArmor profile](https://code.claude.com/docs/en/sandbox-troubleshooting#add-an-apparmor-profile-for-bubblewrap); without it, Claude Code does not start with a locked sandbox. The lock was tested on Linux only.
+- **Telemetry with the gateway sign-in.** Claude Code only takes the endpoint from the settings that AI Studio serves after the sign-in, so [assign the policy](#publish-and-assign-a-policy), also if you install all settings on the machine. Each developer is asked to approve the endpoint the first time and when it changes; a developer who declines cannot start a session, and is asked again at the next start. `claude -p` does not ask. If a policy with an endpoint was assigned before AI Studio served it, its developers are asked once after the update. The endpoint must use `https` and be on another host than the gateway, otherwise telemetry is left out with a warning. See [Anthropic's documentation](https://code.claude.com/docs/en/claude-apps-gateway-config#export-directly-to-your-collector).
 - **MCP servers by name.** Users choose the names, so any server can have an allowed name. Allow servers by URL or command.
 - **Allow rules that end in `:*`** make Claude Code print a notice at every start.
 - **Credential.** The gateway sign-in can be locked. A token helper cannot: a token in the user's own environment [replaces it](https://code.claude.com/docs/en/authentication#authentication-precedence).
