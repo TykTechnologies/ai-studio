@@ -3,6 +3,7 @@ package ledger
 import (
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -224,13 +225,17 @@ func TestAttribution_Busy(t *testing.T) {
 	for range cap(sessionReads) {
 		sessionReads <- struct{}{}
 	}
+	free := sync.OnceFunc(func() {
+		for range cap(sessionReads) {
+			<-sessionReads
+		}
+	})
+	defer free()
 	_, err := ReadCall(t.Context(), db, key, 1)
 	assert.ErrorIs(t, err, ErrBusy)
 	_, err = ReadToolResults(t.Context(), db, key, 0, 10)
 	assert.ErrorIs(t, err, ErrBusy)
-	for range cap(sessionReads) {
-		<-sessionReads
-	}
+	free()
 	_, err = ReadCall(t.Context(), db, key, 1)
 	assert.NoError(t, err)
 }

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -157,4 +158,16 @@ func TestLedgerReadError_Busy(t *testing.T) {
 	assert.Equal(t, http.StatusServiceUnavailable, w.Code)
 	assert.NotEmpty(t, w.Header().Get("Retry-After"))
 	assert.Contains(t, w.Body.String(), "Try again")
+}
+
+// Nobody reads the answer, and it is no failure to log.
+func TestLedgerReadError_ClientGone(t *testing.T) {
+	f := newWorkspaceFixture(t)
+	c, w := f.ctx(nil, "")
+	ctx, cancel := context.WithCancel(c.Request.Context())
+	c.Request = c.Request.WithContext(ctx)
+	cancel()
+	ledgerReadError(c, fmt.Errorf("read: %w", ctx.Err()))
+	assert.Equal(t, 499, c.Writer.Status())
+	assert.Empty(t, w.Body.String())
 }
