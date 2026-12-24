@@ -105,7 +105,7 @@ type EdgeInstanceConnection struct {
 
 	// identityDenials records the refusals the edge reports
 	// (identity_denial.go).
-	identityDenials *identityaudit.Reporter
+	identityDenials *identityaudit.EdgeReporter
 	// denialIntake limits what the edge's reports cost before that.
 	denialIntake denialIntake
 }

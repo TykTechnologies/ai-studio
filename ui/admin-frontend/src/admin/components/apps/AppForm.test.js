@@ -616,7 +616,7 @@ describe("AppForm for an agent", () => {
     mockParams = {};
     mockFeatures = {};
     useEdition.mockReturnValue({ isEnterprise: true });
-    loaded = loadAgent({ agent_type: "coding", min_assurance: "jwt" });
+    loaded = loadAgent({ agent_type: "coding", min_assurance: "jwt", may_assert_subject: true });
     apiClient.get.mockImplementation((url) => {
       if (url === "/users") return Promise.resolve({ data: { data: users } });
       if (url === "/llms") return Promise.resolve({ data: { data: llms } });
@@ -719,6 +719,7 @@ describe("AppForm for an agent", () => {
     await waitFor(() => expect(apiClient.patch).toHaveBeenCalled());
     const { attributes } = apiClient.patch.mock.calls[0][1].data;
     expect(attributes).toMatchObject({ agent_type: "coding", min_assurance: "" });
+    ["may_assert_subject", "assert_subject_pattern"].forEach((k) => expect(attributes).not.toHaveProperty(k));
     expect(attributes).not.toHaveProperty("kind");
   });
 

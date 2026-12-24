@@ -447,7 +447,11 @@ const (
 	//     dropped once and fill again from new calls. The minimum reader
 	//     moves to 92: the new column is NOT NULL without a default, so older
 	//     code can't write the dictionary.
-	SchemaVersion          = 92
+	// 93: apps gains may_assert_subject and assert_subject_pattern
+	//     (defaulted, additive; TAS-120, midsommar-clean-znqr.24): which
+	//     subjects an agent may name in X-Tyk-User-Id. Older code ignores
+	//     them, and its edges take no subject from the header.
+	SchemaVersion          = 93
 	MinReaderSchemaVersion = 92
 )
 

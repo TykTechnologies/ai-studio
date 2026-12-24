@@ -162,7 +162,12 @@ func studioUserSubject(userID uint) *authidentity.Principal {
 // match detects the agents; nil detects only the built-in ones. It returns the
 // coding agent it detected.
 func applyIdentitySources(r *http.Request, match *agentident.Matcher) agentident.Agent {
-	id := AuthIdentityFromContext(r.Context())
+	return ApplyIdentitySources(r, AuthIdentityFromContext(r.Context()), match)
+}
+
+// ApplyIdentitySources is applyIdentitySources for id, which need not be on
+// the request's context: the Microgateway's plugin endpoints use it.
+func ApplyIdentitySources(r *http.Request, id *AuthIdentity, match *agentident.Matcher) agentident.Agent {
 	if id == nil {
 		return agentident.Agent{}
 	}
@@ -307,6 +312,9 @@ const (
 	// hdrAuthHandoffDelegated carries Identity.Delegated: the inner hop
 	// narrows to the user's entitlements as the outer hop did.
 	hdrAuthHandoffDelegated = "X-Tyk-Auth-Delegated"
+	// hdrAuthHandoffHint is there with Identity.SubjectFromHint, and holds
+	// HintReplaced as JSON.
+	hdrAuthHandoffHint = "X-Tyk-Auth-Subject-Hint"
 	// hdrAuthHandoffAgentCall carries the outer request's agentident.Call:
 	// the harness's own headers do not reach the inner hop.
 	hdrAuthHandoffAgentCall = "X-Tyk-Auth-Agent-Call"
@@ -337,6 +345,11 @@ func authHandoffHeaders(ctx context.Context, h http.Header) bool {
 	}
 	if id.Delegated {
 		h.Set(hdrAuthHandoffDelegated, "1")
+	}
+	if id.SubjectFromHint {
+		if b, err := json.Marshal(id.HintReplaced); err == nil {
+			h.Set(hdrAuthHandoffHint, string(b))
+		}
 	}
 	if call := agentident.CallFrom(ctx); call != nil {
 		if b, err := json.Marshal(call); err == nil {
@@ -379,6 +392,12 @@ func (p *Proxy) parseAuthHandoff(r *http.Request) (*AuthIdentity, bool) {
 		_ = json.Unmarshal([]byte(c), &id.Claims)
 	}
 	id.Delegated = r.Header.Get(hdrAuthHandoffDelegated) != ""
+	if v := r.Header.Get(hdrAuthHandoffHint); v != "" {
+		id.SubjectFromHint = true
+		if err := json.Unmarshal([]byte(v), &id.HintReplaced); err != nil {
+			return nil, false
+		}
+	}
 	return id, true
 }
 
@@ -395,6 +414,7 @@ func stripAuthHandoffHeaders(h http.Header) {
 	h.Del("X-Tyk-Auth-Subject")
 	h.Del(hdrAuthHandoffClaims)
 	h.Del(hdrAuthHandoffDelegated)
+	h.Del(hdrAuthHandoffHint)
 	h.Del(hdrAuthHandoffAgentCall)
 	h.Del(hdrAuthHandoffClient)
 	h.Del(hdrAuthHandoffMismatch)

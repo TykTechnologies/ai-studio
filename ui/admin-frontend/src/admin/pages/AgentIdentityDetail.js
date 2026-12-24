@@ -8,6 +8,7 @@ import ConfirmationDialog from "../components/common/ConfirmationDialog";
 import { ManagedBadge, ManagedLock, useManagedDetail } from "../components/common/ExternallyManaged";
 import FeedbackSnackbar, { useFeedbackSnackbar } from "../components/common/FeedbackSnackbar";
 import EditAgentDialog from "../components/agent-identities/EditAgentDialog";
+import { subjectAssertionText } from "../components/agent-identities/SubjectAssertionFields";
 import { ManagedByProjectBanner, isMemberApp } from "../components/apps/AppProject";
 import AgentBindings from "../components/agent-identities/AgentBindings";
 import AgentEffectivePermissions from "../components/agent-identities/AgentEffectivePermissions";
@@ -72,7 +73,7 @@ const AgentIdentityDetail = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const isEnterprise = useIsEnterprise();
-  const { can } = usePermissions();
+  const { can, isFullAdmin } = usePermissions();
   const { canOn } = useWorkspaceAccess();
   const [app, setApp] = useState(null);
   const [notFound, setNotFound] = useState(false);
@@ -162,8 +163,9 @@ const AgentIdentityDetail = () => {
           <ManagedBadge managedBy={managedBy} />
         </Box>
         <Box sx={{ display: "flex", gap: 1 }}>
-          {/* A project's member agent changes only through its project. */}
-          {canWrite && at.agent_status !== "revoked" && !isMemberApp(at) && (
+          {/* A project's member agent changes only through its project, but
+              for the users it may name, which a full administrator sets. */}
+          {canWrite && at.agent_status !== "revoked" && (!isMemberApp(at) || isFullAdmin) && (
             <ManagedLock locked={managedLocked} managedBy={managedBy}>
               <SecondaryOutlineButton startIcon={<EditIcon />} onClick={() => setEditing(true)}>
                 Edit agent
@@ -201,6 +203,7 @@ const AgentIdentityDetail = () => {
           )}
           <Field label="Agent type">{at.agent_type || "None"}</Field>
           <Field label="Minimum assurance">{at.min_assurance || "None"}</Field>
+          <Field label="Users it may name">{subjectAssertionText(at)}</Field>
           {canAnalytics && (
             <Field label="Spend this period">
               <span data-testid="agent-spend">
@@ -238,6 +241,7 @@ const AgentIdentityDetail = () => {
       </ContentBox>
       {editing && (
         <EditAgentDialog
+          isFullAdmin={isFullAdmin}
           app={app}
           isEnterprise={isEnterprise}
           onClose={() => setEditing(false)}

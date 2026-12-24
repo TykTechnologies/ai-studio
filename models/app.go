@@ -59,6 +59,12 @@ type App struct {
 	AgentType    string `json:"agent_type,omitempty" gorm:"size:64;not null;default:''"`
 	AgentStatus  string `json:"agent_status,omitempty" gorm:"size:16;not null;default:''"`
 	MinAssurance string `json:"min_assurance,omitempty" gorm:"size:32;not null;default:''"`
+	// MayAssertSubject lets the agent name the subject it acts for in
+	// X-Tyk-User-Id (identity contract R9), and AssertSubjectPattern says
+	// which (authidentity.NormalizeSubjectPattern; "" is any value). Only a
+	// full administrator sets them.
+	MayAssertSubject     bool   `json:"may_assert_subject,omitempty" gorm:"not null;default:false"`
+	AssertSubjectPattern string `json:"assert_subject_pattern,omitempty" gorm:"size:1024;not null;default:''"`
 	Metadata        map[string]interface{} `json:"metadata,omitempty" gorm:"serializer:json"`
 	// Hub-and-Spoke Configuration
 	Namespace   string       `json:"namespace" gorm:"default:'';index:idx_app_namespace"`
@@ -97,11 +103,12 @@ type App struct {
 	GuardrailCapabilityReset bool `json:"-" gorm:"-"`
 }
 
-// AppGuardedColumns are written only by the guardrail capability service
-// (Service.SetAppGuardrailCapability and the reset on a resource change),
-// never by a save of the whole App, which could write back a stale value
-// loaded before an administrator changed it.
-var AppGuardedColumns = []string{"guardrail_capability", "guardrail_capability_reset_by", "guardrail_capability_reset_at"}
+// AppGuardedColumns are never written by a save of the whole App, which
+// could write back a stale value loaded before an administrator changed it.
+// Only the guardrail capability service (Service.SetAppGuardrailCapability
+// and the reset on a resource change) and SetAppSubjectAssertion write them.
+var AppGuardedColumns = []string{"guardrail_capability", "guardrail_capability_reset_by", "guardrail_capability_reset_at",
+	"may_assert_subject", "assert_subject_pattern"}
 
 type Apps []App
 
@@ -131,7 +138,7 @@ func (a *App) Get(db *gorm.DB, id uint) error {
 	return db.Preload("Credential").Preload("Datasources").Preload("LLMs").Preload("Tools").Preload("MCPServers").Preload("ModelRouters").Preload("SemanticRouters").Preload("Tags").First(a, id).Error
 }
 
-// Update an existing app. The guardrail capability columns
+// Update an existing app. The columns an administrator decides
 // (AppGuardedColumns) and the agent status (SetAgentStatus) are left alone.
 func (a *App) Update(db *gorm.DB) error {
 	omit := make([]string, 0, len(AppGuardedColumns)+1)
