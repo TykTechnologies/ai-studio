@@ -125,6 +125,11 @@ type AgentSetup struct {
 	Warnings []emit.Warning `json:"warnings"`
 }
 
+// HasAgentSetup reports whether AgentSetups has an entry for agentType.
+func HasAgentSetup(agentType string) bool {
+	return slices.ContainsFunc(setupAgents, func(a setupAgent) bool { return a.agentType == agentType })
+}
+
 // AgentSetups returns the setup of every agent that has one. An error is
 // about Studio; what stands in the way of one agent is in its Unavailable.
 func AgentSetups(db *gorm.DB, in AgentSetupInput) ([]AgentSetup, error) {
