@@ -218,7 +218,7 @@ Then [name the helper in the agent's settings](./coding-agent-policies.md#use-a-
 
 ## What was tested
 
-**Linux:** the commands on this page, on an Intel or AMD machine.
+**Linux:** the commands on this page, on an Intel or AMD machine. `tyk-ai setup` and `tyk-ai token` were tested with Claude Code 2.1.358 and Codex 0.180.0.
 
 **Windows:** Windows Server 2025 on an Intel or AMD machine, with Claude Code 2.1.355 and Codex 0.179.0. A test server stood in for AI Studio and the gateway. These worked:
 

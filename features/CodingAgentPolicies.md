@@ -50,7 +50,8 @@ The agent's sign-in token decides the project and agent type. The status codes m
 | Unchanged | 304, by `ETag` | Not used: Codex sends no `If-None-Match` |
 
 - Never answer Claude Code with 404 while a policy may be in force: it would drop the policy it has.
-- Claude Code asks at every start and about once an hour. Codex keeps a copy for one hour and does not ask before it expires.
+- Claude Code asks at every start and about once an hour, and an open session applies what it gets. If its token has expired at that moment, an idle session can miss a check.
+- Codex keeps a copy for one hour, and a new session does not ask while there is a valid one. An open session fetches the bundle every 15 minutes and renews the copy, but keeps the rules it started with. For open sessions of both agents, only a changed deny rule was tested.
 - The assignment is looked up for the token's project on every request. The compiled version is cached in memory by agent type, pack, version, checksum, and the Studio and sign-in URLs, because a version never changes. What an agent does not follow is logged once, when a version is first served.
 - The pinned certificate check (`NODE_TLS_REJECT_UNAUTHORIZED`) is only in the machine file. In served settings it makes Claude Code ask the user to approve them before an interactive session starts.
 - Every sign-in URL in a managed file carries `BASE_PATH`. Codex does not find the OAuth metadata under a base path, so its file always names the OAuth URLs.
@@ -68,4 +69,4 @@ The agent's sign-in token decides the project and agent type. The status codes m
 ## Tests
 
 - **Golden files** per emitter and client version in `testdata/`, checked against the agents' published schemas where there is one.
-- The client behavior above comes from runs of the real clients: Claude Code 2.1.355, and Codex 0.173.0 and 0.179.0, on Linux.
+- The client behavior above comes from runs of the real clients: Claude Code 2.1.355 and 2.1.358, and Codex 0.173.0, 0.179.0 and 0.180.0, on Linux.
