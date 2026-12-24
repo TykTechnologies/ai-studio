@@ -29,6 +29,7 @@ func (r *roller) prune(ctx context.Context, now time.Time) error {
 	}{
 		{"ledger_turn_rollups", "started_at", today.AddDate(0, 0, -turnDays)},
 		{"ledger_session_rollups", "started_at", today.AddDate(0, -sessionMonths, 0)},
+		{"ledger_insights", "last_call_at", today.AddDate(0, -sessionMonths, 0)}, // their sessions have gone
 		{"ledger_daily_rollups", "day", today.AddDate(0, -dailyMonths, 0)},
 	} {
 		if err := r.deleteBefore(ctx, t.table, t.column, t.before); err != nil {

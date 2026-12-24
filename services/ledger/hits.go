@@ -66,7 +66,7 @@ func readHits(ctx context.Context, db *gorm.DB, key models.SessionKey, start tim
 	}
 	var results []ToolResult
 	if flags := flagsOf(events); len(flags) > 0 {
-		out.RawExpiredOn, err = readRaw(ctx, db, key, size, func(l sessionLedger) { results = l.toolResultsOf(flags) })
+		out.RawExpiredOn, err = readRaw(ctx, db, key, size, func(l sessionLedger) { results = l.toolResultsOf(flags, nil) })
 		if err != nil {
 			return out, err
 		}

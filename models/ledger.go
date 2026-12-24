@@ -638,8 +638,9 @@ type LedgerInsight struct {
 	UserID    *uint  `gorm:"index:idx_ledger_insights_user,priority:1"`
 	ProjectID *uint  `gorm:"index:idx_ledger_insights_project,priority:1"`
 	AgentType string `gorm:"type:varchar(64);not null;default:''"`
-	// EvidenceCallIDs are LedgerCall.CallID values in hex, a bounded number;
-	// Details are the rule's figures. Neither holds content.
+	// EvidenceCallIDs are LLMChatRecord.ID values, a bounded number; Details are
+	// the rule's figures, "calls" among them, which counts all of the calls.
+	// Neither holds content.
 	EvidenceCallIDs []string       `gorm:"type:text;serializer:json"`
 	Details         map[string]any `gorm:"type:text;serializer:json"`
 	WastedTokens    int64          `gorm:"not null;default:0"` // estimates

@@ -158,7 +158,7 @@ func TestHitsOf_SameID(t *testing.T) {
 		return hitEvent{ComplianceEvent: models.ComplianceEvent{RequestID: &request, TimeStamp: at}, refs: []string{string(ref)}}
 	}
 	of := func(events ...hitEvent) (calls []uint) {
-		for _, h := range hitsOf(events, rawLedger(g.arrived()).toolResultsOf(flagsOf(events))) {
+		for _, h := range hitsOf(events, rawLedger(g.arrived()).toolResultsOf(flagsOf(events), nil)) {
 			if h.Result == nil {
 				calls = append(calls, 0)
 				continue

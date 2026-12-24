@@ -179,6 +179,18 @@ type ToolResult struct {
 	// belongs to and requests those that sent it, of the ones asked for.
 	ref, thread string
 	requests    []toolFlag
+	// For the rules: key is what it is known by, calls are the chat records of the
+	// first maxEvidence calls that sent it, between firstAt and lastAt.
+	key             resultKey
+	calls           []uint
+	firstAt, lastAt time.Time
+}
+
+// resultKey tells the tool results of a session apart.
+type resultKey struct {
+	fpVersion    int16
+	keyID        int32
+	thread, hash string
 }
 
 // ToolResultCost is what a result cost in the call that first sent it and in
@@ -222,7 +234,7 @@ func readToolResults(ctx context.Context, db *gorm.DB, key models.SessionKey, st
 		}
 	}
 	out.RawExpiredOn, err = readRaw(ctx, db, key, size, func(l sessionLedger) {
-		all := l.toolResultsOf(flagsOf(events))
+		all := l.toolResultsOf(flagsOf(events), nil)
 		for _, h := range hitsOf(events, all) {
 			if h.Result != nil {
 				h.Result.Hits++
@@ -248,19 +260,18 @@ func readToolResults(ctx context.Context, db *gorm.DB, key models.SessionKey, st
 	return out, requestOf(key).Records(db.WithContext(ctx)).Count(&out.Calls).Error
 }
 
-func (l sessionLedger) toolResults() []ToolResult { return l.toolResultsOf(nil) }
+func (l sessionLedger) toolResults() []ToolResult { return l.toolResultsOf(nil, nil) }
 
-// toolResultsOf notes which of the flags are of a result.
-func (l sessionLedger) toolResultsOf(flags map[toolFlag]bool) []ToolResult {
-	type content struct {
-		fpVersion    int16
-		keyID        int32
-		thread, hash string
-	}
-	at := map[content]int{}
+// toolResultsOf notes which of the flags are of a result. It calls check, if
+// there is one, for each call.
+func (l sessionLedger) toolResultsOf(flags map[toolFlag]bool, check func()) []ToolResult {
+	at := map[resultKey]int{}
 	var out []ToolResult
 	turns := l.turns(l.records)
 	for n, r := range l.records {
+		if check != nil {
+			check()
+		}
 		c := l.of[r]
 		if c == nil {
 			continue
@@ -271,16 +282,20 @@ func (l sessionLedger) toolResultsOf(flags map[toolFlag]bool) []ToolResult {
 				continue
 			}
 			by := l.covered[string(b.CallID)] // the call that brought the row
-			k := content{by.FPVersion, by.KeyID, by.ThreadID, string(b.ChainHash)}
+			k := resultKey{by.FPVersion, by.KeyID, by.ThreadID, string(b.ChainHash)}
 			j, ok := at[k]
 			if !ok {
 				j = len(out)
 				at[k] = j
 				out = append(out, ToolResult{At: by.CalledAt.UTC(), TurnID: turns[n], SubAgent: by.ThreadID != "",
 					Tool: b.tool, Server: contextledger.MCPServer(b.tool), CategoryID: b.CategoryID,
-					Bytes: int64(b.Bytes), Tokens: int64(b.Tokens), Apportioned: b.Apportioned, ref: string(b.ToolRef), thread: by.ThreadID})
+					Bytes: int64(b.Bytes), Tokens: int64(b.Tokens), Apportioned: b.Apportioned, ref: string(b.ToolRef), thread: by.ThreadID,
+					key: k, firstAt: moment(r.TimeStamp)})
 			}
 			t := &out[j]
+			if t.lastAt = moment(r.TimeStamp); len(t.calls) < maxEvidence {
+				t.calls = append(t.calls, r.ID)
+			}
 			if f := (toolFlag{r.RequestID, t.ref}); flags[f] {
 				t.requests = append(t.requests, f)
 			}

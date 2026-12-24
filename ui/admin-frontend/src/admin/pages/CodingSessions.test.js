@@ -345,8 +345,9 @@ describe("CodingSessionDetail with the context ledger", () => {
 
   it("has no tabs in the Community Edition", async () => {
     mockEnterprise = false;
-    renderAt("/admin/coding-sessions/5");
+    renderAt("/admin/coding-sessions/5?call=1");
     expect(await screen.findByRole("table", { name: "Calls" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
     expect(screen.queryByRole("tabpanel")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "$0.50" })).not.toBeInTheDocument();
@@ -474,6 +475,79 @@ describe("CodingSessionDetail with the context ledger", () => {
     await open("Context cost");
     expect(await screen.findByText(/Turns are kept from 2026-09-25 on/)).toBeInTheDocument();
     expect(screen.queryByText("Turn 1")).not.toBeInTheDocument();
+  });
+
+  describe("insights", () => {
+    const insight = (over = {}) => ({
+      id: 1,
+      rule: "resent_tool_result",
+      rule_version: 2,
+      calls: 45,
+      call_ids: [1, 12],
+      details: { tool: "Read", result_tokens: 6000 },
+      wasted_tokens: 9000,
+      wasted_cost: 1.25,
+      currency: "USD",
+      first_call_at: "2026-12-22T10:00:00Z",
+      last_call_at: "2026-12-22T10:04:00Z",
+      ...over,
+    });
+    const insights = (over = {}) => ({ data: [insight()], calls: 5, covered_calls: 5, updated_at: "2026-12-22T10:06:00Z", ...over });
+
+    it("shows any rule with its version, details and calls", async () => {
+      const other = insight({ id: 2, rule: "some_new_rule", rule_version: 1, calls: 1, call_ids: [7], details: { is_big: true }, wasted_cost: null, currency: "" });
+      ledger.insights = () => Promise.resolve({ data: insights({ data: [insight(), other] }) });
+      await open("Insights");
+      const rows = within(await screen.findByRole("table", { name: "Insights" })).getAllByRole("row").slice(1);
+      const shown = rows.map(cells).map((r) => [...r.slice(0, 3), ...r.slice(4)]);
+      expect(shown).toEqual([
+        ["Resent tool resultVersion 2", "Tool: ReadResult tokens: 6,000", "1, 12The first 2 of 45 calls", "~9,000", "~$1.25"],
+        ["Some new ruleVersion 1", "Is big: yes", "71 call", "~9,000", "Not known"],
+      ]);
+      expect(within(rows[0]).getByRole("link", { name: "12" })).toHaveAttribute("href", "/admin/coding-sessions/5?call=12");
+    });
+
+    it("shows a hint without wasted tokens as no waste, and lists and costs in words", async () => {
+      const none = { wasted_tokens: 0, wasted_cost: null, currency: "" };
+      const data = [
+        insight({ rule: "cache_miss", details: { cause: "prefix_changed", caused_by: "harness", changed: ["tools_or_system", "messages"] } }),
+        insight({ id: 2, rule: "mcp_tool_definitions", details: { server: "my_server", unused_tools: ["a_b", "c"], changed: [] }, ...none }),
+        insight({ id: 3, rule: "top_model_small_turns", details: { model: "m", cost: 1.5, currency: "USD" }, ...none }),
+      ];
+      ledger.insights = () => Promise.resolve({ data: insights({ data }) });
+      await open("Insights");
+      const rows = within(await screen.findByRole("table", { name: "Insights" })).getAllByRole("row").slice(1);
+      expect(rows.map(cells).map((r) => [r[1], ...r.slice(4)])).toEqual([
+        ["Cause: prefix changedCaused by: harnessChanged: tools or system, messages", "~9,000", "~$1.25"],
+        ["Server: my_serverUnused tools: a_b, c", "–", "–"],
+        ["Model: mCost: $1.50", "–", "–"],
+      ]);
+    });
+
+    it("opens a call that a link names, and drops it from the URL when closed", async () => {
+      ledger["calls/12/breakdown"] = () => Promise.resolve({ data: { data: { covered: true, usage: [part()], raw_expired_on: null } } });
+      renderAt("/admin/coding-sessions/5?call=12");
+      const dialog = await screen.findByRole("dialog", { name: "Context cost of call 12" });
+      expect(await within(dialog).findByRole("table", { name: "Context of the call" })).toBeInTheDocument();
+      fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+      await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(/^\/admin\/coding-sessions\/5$/));
+      expect(requests(`${LIST}/5`)).toHaveLength(1);
+    });
+
+    it("says when the session was not looked at, is not covered, or has no insight", async () => {
+      ledger.insights = () => Promise.resolve({ data: insights({ data: [], covered_calls: 0, updated_at: null }) });
+      await open("Insights");
+      expect(await screen.findByText(/was not looked at/)).toBeInTheDocument();
+      ledger.insights = () => Promise.resolve({ data: insights({ data: [], covered_calls: 0 }) });
+      fireEvent.click(screen.getByRole("tab", { name: "Calls" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
+      expect(await screen.findByText(/covers none of this session's calls/)).toBeInTheDocument();
+      ledger.insights = () => Promise.resolve({ data: insights({ data: [], covered_calls: 3 }) });
+      fireEvent.click(screen.getByRole("tab", { name: "Calls" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Insights" }));
+      expect(await screen.findByText(/^The rules found nothing/)).toBeInTheDocument();
+      expect(screen.getByText(/covers 3 of 5 calls/)).toBeInTheDocument();
+    });
   });
 
   describe("screening hits", () => {

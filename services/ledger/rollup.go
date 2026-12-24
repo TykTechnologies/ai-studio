@@ -29,6 +29,9 @@ type rollups struct {
 	session *models.LedgerSessionRollup // nil without a call
 	turns   []models.LedgerTurnRollup
 	days    []models.LedgerDailyRollup
+	// insights replace the stored ones when judged is set.
+	insights []models.LedgerInsight
+	judged   bool
 }
 
 // listPrice returns the list price a record was priced by; the zero value when
@@ -42,7 +45,12 @@ func roll(rows sessionRows, price listPrice) rollups {
 	if len(records) == 0 {
 		return rollups{}
 	}
-	l := newLedger(rows, records)
+	return sessionLedger{newLedger(rows, records), records, price}.roll()
+}
+
+// roll computes the rollups of a session with calls.
+func (l sessionLedger) roll() rollups {
+	records, price := l.records, l.price
 	turnIDs := l.turns(records)
 
 	first, last := records[0], records[len(records)-1]
@@ -147,11 +155,12 @@ type ledger struct {
 	prompts map[*call]bool
 	kinds   []kind
 	// Reused by usage, for each call.
-	context, static []*block
-	tokens          []int64
-	weights         []float64
-	costs           []int64
-	amounts         []models.LedgerAmounts // by block.kind
+	context, static, blocks []*block
+	tokens                  []int64
+	split                   []contextledger.CacheSplit
+	weights                 []float64
+	costs                   []int64
+	amounts                 []models.LedgerAmounts // by block.kind
 }
 
 // kind is what the blocks of a call are added up by.
@@ -172,6 +181,7 @@ type call struct {
 
 type block struct {
 	*models.LedgerBlock
+	of    *call
 	kind  int  // in ledger.kinds
 	first bool // the row that counts of its content (models.CountedLedgerBlocks)
 	// tool is the tool a result is of, "" when unknown and for other blocks.
@@ -228,7 +238,7 @@ func newLedger(rows sessionRows, records []*models.LLMChatRecord) *ledger {
 			n = len(l.kinds)
 			kinds[k], l.kinds = n, append(l.kinds, k)
 		}
-		b := &block{LedgerBlock: row, kind: n, first: first[row]}
+		b := &block{LedgerBlock: row, of: c, kind: n, first: first[row]}
 		if row.Kind == contextledger.KindToolResult {
 			b.tool = cmp.Or(row.Name, tools[ref])
 		}
@@ -402,7 +412,8 @@ func (l *ledger) blocksOf(c *call) []*block {
 		}
 	}
 	slices.Reverse(l.context)
-	return append(l.static, l.context...)
+	l.blocks = append(append(l.blocks[:0], l.static...), l.context...)
+	return l.blocks
 }
 
 // metaOf is the call whose client metadata c sent: its own when that is new or
@@ -439,7 +450,8 @@ func (l *ledger) divide(c *call, r *models.LLMChatRecord, price models.ModelPric
 	for _, b := range blocks {
 		l.tokens = append(l.tokens, int64(b.Tokens))
 	}
-	split = contextledger.SplitCache(l.tokens, c.CacheReadTokens, c.CacheWriteTokens)
+	l.split = contextledger.SplitCache(l.split, l.tokens, c.CacheReadTokens, c.CacheWriteTokens)
+	split = l.split
 
 	// The price today divides what the call cost then.
 	weigh := func(p rates) (sum float64) {
@@ -475,7 +487,7 @@ func (l *ledger) divide(c *call, r *models.LLMChatRecord, price models.ModelPric
 }
 
 // isFirst reports whether a call is the one that brought a block of it.
-func (b *block) isFirst(c *call) bool { return b.first && string(b.CallID) == string(c.CallID) }
+func (b *block) isFirst(c *call) bool { return b.first && b.of == c }
 
 // usage is what the call of a record spent on each kind of content.
 func (l *ledger) usage(c *call, r *models.LLMChatRecord, price models.ModelPrice) []models.LedgerUsage {
@@ -689,7 +701,8 @@ func mergeDay(days map[dayKey]*models.LedgerDailyRollup, row models.LedgerDailyR
 	k := dayKeyOf(&row)
 	have := days[k]
 	if have == nil {
-		days[k] = &row
+		kept := row // so that only a new one is allocated
+		days[k] = &kept
 		return
 	}
 	have.Calls += row.Calls
