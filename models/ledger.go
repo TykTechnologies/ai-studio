@@ -76,24 +76,29 @@ import (
 // What a call's context was made of is known only while every raw row of its
 // session exists, and sessions can last longer than the retention. So before a
 // partition is dropped, on day D (UTC), the pre-drop hook of whichever raw
-// table comes first does this, in one transaction, for every session that has
-// rows in it and no RawExpiredOn yet:
+// table comes first does this for every session that has rows in it and no
+// RawExpiredOn yet, in one transaction for each:
 //
-//  1. It computes the session, its turns, and the days of its App and user a
-//     last time, from the calls before D only. Days that are already final are
-//     left as they are: another session's rows of that day may be gone.
+//  1. It computes the session, its turns and its share of its days a last time,
+//     from the raw rows of the calls before D only. A session without calls on D
+//     whose rollups are up to date is left as it is.
 //  2. It sets the session's RawExpiredOn to D.
 //
-// Only then does the partition go. A session that has a RawExpiredOn is left
-// alone, so when the drop fails and runs again on a later day, the first D
-// stays. From then on
+// Only then does the partition go. A session that could not be computed for
+// three days keeps the rollups it has, or gets one without a breakdown, and its
+// RawExpiredOn without step 1, so that it does not keep the partition. A session
+// that has a RawExpiredOn is left alone, so when the drop fails and runs again on
+// a later day, the first D stays. From then on the breakdown, CoveredCalls and
+// amounts of the session and its turns are final, and so is its share of each
+// day. Its calls on D and later, and any that arrive later, count in Calls only,
+// in every rollup.
 //
-//   - the breakdown, CoveredCalls and amounts of the session and its turns
-//     are final. Its calls on D and later count in Calls only, in every rollup;
-//   - day X of an App and user is final when one of their sessions with calls on
-//     X has a RawExpiredOn after X. A call of X that arrives later changes
-//     nothing in it. Days of other Apps are not affected, also for UserID 0,
-//     which stands for the unresolved users of every App.
+// A day of an App and user is the sum of its sessions' shares
+// (LedgerSessionDay), so a final session does not keep the others from being
+// computed again. The day itself is final once its shares are gone, some days
+// after its raw rows (LedgerSettings.SessionDaysFrom). A call of it that arrives
+// later changes nothing in it. Other Apps are not affected, also for UserID 0,
+// which stands for the unresolved users of every App.
 //
 // RawExpiredOn is a whole day, and step 1 stops before it, so that the session
 // and the day D agree on which calls are covered: also when the retention is

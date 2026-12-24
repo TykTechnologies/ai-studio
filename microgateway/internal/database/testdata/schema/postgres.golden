@@ -206,6 +206,15 @@ TABLE budget_blocks
   column app_id bigint(int8) nullable=NO precision=64 scale=0
   column reason character varying(varchar) nullable=YES len=255
   column updated_at timestamp with time zone(timestamptz) nullable=YES
+TABLE budget_spends
+  constraint budget_spends_pkey PRIMARY KEY (scope, spend_key, period_start, period_end)
+  index CREATE UNIQUE INDEX budget_spends_pkey ON budget_spends USING btree (scope, spend_key, period_start, period_end)
+  column scope character varying(varchar) nullable=NO len=16
+  column spend_key character varying(varchar) nullable=NO len=255
+  column period_start bigint(int8) nullable=NO precision=64 scale=0
+  column period_end bigint(int8) nullable=NO precision=64 scale=0
+  column spent numeric(numeric) nullable=NO
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE budget_usage
   constraint budget_usage_pkey PRIMARY KEY (id)
   constraint fk_apps_budget_usage FOREIGN KEY (app_id) REFERENCES apps(id)

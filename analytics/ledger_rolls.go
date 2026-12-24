@@ -47,8 +47,8 @@ func (h *DatabaseHandler) requestLedgerRolls(tx *gorm.DB, records []*models.LLMC
 }
 
 // tryRolls runs request in a savepoint. When it fails, tx keeps what it has: a
-// rollup is then out of date until the session's next call, and that is no
-// reason to lose spend.
+// rollup that is out of date is no reason to lose spend. It stays so until the
+// session's next call. If there is none, that is how the rollup becomes final.
 func tryRolls(tx *gorm.DB, records []*models.LLMChatRecord, calls []*models.LedgerCallRows, request func(*gorm.DB) error) {
 	if err := tx.Transaction(request); err != nil {
 		logRollsNotRequested(err, records, calls)

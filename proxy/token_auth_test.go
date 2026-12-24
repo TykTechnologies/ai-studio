@@ -53,7 +53,12 @@ func (f *fakeTokenAuth) enable(kind, slug string) *fakeTokenAuth {
 
 func (f *fakeTokenAuth) accept(token string, appID uint) {
 	f.results["Bearer "+token] = TokenAuthResult{Outcome: TokenAuthAccepted, AppID: appID, IssuerSlug: "idp",
-		TenantID: "tenant-1", ClientID: "client-1", Subject: "alice@example.com", Actor: "agent-7"}
+		TenantID: "tenant-1", ClientID: "client-1", Subject: "alice@example.com", Actor: "agent-7",
+		Identity: &authidentity.IdentityContext{
+			Subject: &authidentity.Principal{ID: "alice@example.com", Verification: authidentity.VerificationVerified},
+			Actor:   &authidentity.Principal{ID: "agent-7", Verification: authidentity.VerificationVerified},
+			Client:  &authidentity.Client{ID: "client-1"},
+		}}
 }
 
 func (f *fakeTokenAuth) hook(r *http.Request, target AuthTarget, authorization string) TokenAuthResult {

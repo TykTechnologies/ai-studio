@@ -29,28 +29,45 @@ const (
 // sizeLimit is maxCalls and maxBlocks, except in tests.
 type sizeLimit struct{ calls, blocks int }
 
-// loadSession reads the rows of a session, up to the limit, in order of time and
-// id: the same rows give the same result. over is whether there are more.
-func loadSession(db *gorm.DB, r *models.LedgerRollRequest, limit sizeLimit) (rows sessionRows, over bool, err error) {
+// period is a time range, without its end.
+type period struct{ from, to time.Time }
+
+// allTime has every call.
+var allTime = period{to: time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)}
+
+// loadRecords reads the chat records of a session, up to the limit, in order of
+// time and id: the same records give the same result. over is whether there are
+// more.
+func loadRecords(db *gorm.DB, r *models.LedgerRollRequest, limit sizeLimit) (records []models.LLMChatRecord, over bool, err error) {
 	err = r.Records(db).Select("id", "name", "vendor", "requested_model", "llm_id", "app_id", "time_stamp", "cost", "currency", "interaction_type",
 		"prompt_tokens", "response_tokens", "cache_read_prompt_tokens", "cache_write_prompt_tokens",
 		"team_id", "project_id", "identity_user_id", "session_id", "agent_type_id", "agent_type_source", "turn_id", "request_class", "request_id").
-		Order("time_stamp, id").Limit(limit.calls + 1).Find(&rows.records).Error
+		Order("time_stamp, id").Limit(limit.calls + 1).Find(&records).Error
 	if err != nil {
-		return rows, false, fmt.Errorf("reading its chat records: %w", err)
+		return nil, false, fmt.Errorf("reading its chat records: %w", err)
 	}
-	if len(rows.records) > limit.calls {
-		rows.records, over = rows.records[:limit.calls], true
+	if len(records) > limit.calls {
+		return records[:limit.calls], true, nil
 	}
-	if err = ofSession(db, r).Order("called_at, call_id").Limit(limit.calls).Find(&rows.calls).Error; err != nil || len(rows.calls) == 0 {
+	return records, false, nil
+}
+
+// loadSession reads the rows of a session, up to the limit: its chat records, and
+// the raw ledger of the calls in a period. over is whether there are more.
+func loadSession(db *gorm.DB, r *models.LedgerRollRequest, raw period, limit sizeLimit) (rows sessionRows, over bool, err error) {
+	if rows.records, over, err = loadRecords(db, r, limit); err != nil {
+		return rows, false, err
+	}
+	if err = ofSession(db, r).Where("called_at >= ? AND called_at < ?", raw.from, raw.to).
+		Order("called_at, call_id").Limit(limit.calls).Find(&rows.calls).Error; err != nil || len(rows.calls) == 0 {
 		return rows, over, err
 	}
 	// called_at leaves out the partitions of other days.
 	last := rows.calls[len(rows.calls)-1].CalledAt
 	err = db.Raw(`SELECT b.* FROM ledger_calls c JOIN ledger_blocks b ON b.call_id = c.call_id AND b.called_at = c.called_at
-		WHERE c.app_id = ? AND c.user_id = ? AND c.session_id = ? AND c.called_at <= ?
+		WHERE c.app_id = ? AND c.user_id = ? AND c.session_id = ? AND c.called_at >= ? AND c.called_at <= ?
 		ORDER BY b.called_at, b.call_id, b.part, b.ordinal LIMIT ?`,
-		r.AppID, r.UserID, r.SessionID, last, limit.blocks+1).Scan(&rows.blocks).Error
+		r.AppID, r.UserID, r.SessionID, raw.from, last, limit.blocks+1).Scan(&rows.blocks).Error
 	if err != nil || len(rows.blocks) <= limit.blocks {
 		return rows, over, err
 	}
@@ -166,16 +183,18 @@ func lockUser(tx *gorm.DB, appID, userID uint) error {
 	return tx.Exec("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", fmt.Sprintf("ledger rollups %d/%d", appID, userID)).Error
 }
 
-// isFinal reports whether some of a session's raw rows are gone, so that it
-// cannot be computed again.
-func isFinal(tx *gorm.DB, r *models.LedgerRollRequest) (bool, error) {
-	var n int64
-	err := ofSession(tx.Model(&models.LedgerSessionRollup{}), r).Where("raw_expired_on IS NOT NULL").Count(&n).Error
-	return n > 0, err
+// storedSession is a session's rollup, nil for none.
+func storedSession(db *gorm.DB, r *models.LedgerRollRequest) (*models.LedgerSessionRollup, error) {
+	var s []models.LedgerSessionRollup
+	if err := ofSession(db, r).Find(&s).Error; err != nil || len(s) == 0 {
+		return nil, err
+	}
+	return &s[0], nil
 }
 
 // writeSession replaces the rollups of a session and its turns.
-func writeSession(tx *gorm.DB, r *models.LedgerRollRequest, got rollups, now time.Time) error {
+// stored is what there is of it.
+func writeSession(tx *gorm.DB, r *models.LedgerRollRequest, stored *models.LedgerSessionRollup, got rollups, now time.Time) error {
 	var unit []uint
 	if err := tx.Model(&models.WorkUnit{}).Where("type = ? AND app_id = ? AND user_id = ? AND external_key = ?",
 		models.WorkUnitSession, r.AppID, r.UserID, r.SessionID).Pluck("id", &unit).Error; err != nil {
@@ -184,12 +203,8 @@ func writeSession(tx *gorm.DB, r *models.LedgerRollRequest, got rollups, now tim
 	if len(unit) > 0 {
 		got.session.WorkUnitID = &unit[0]
 	}
-	var id []uint
-	if err := ofSession(tx.Model(&models.LedgerSessionRollup{}), r).Pluck("id", &id).Error; err != nil {
-		return err
-	}
-	if len(id) > 0 { // insights and what-if results refer to it
-		got.session.ID = id[0]
+	if stored != nil { // insights and what-if results refer to it
+		got.session.ID = stored.ID
 	}
 	got.session.UpdatedAt = now
 	if err := tx.Save(got.session).Error; err != nil {
@@ -305,6 +320,14 @@ func requestAll(ctx context.Context, db *gorm.DB, now time.Time) error {
 	if !isSQLite(db) {
 		order += ` COLLATE "C"`
 	}
+	// In the order of RequestLedgerRolls, here and below. A session that is being
+	// computed for the first time is not in the rollups yet.
+	err = db.WithContext(ctx).Exec(`INSERT INTO ledger_roll_requests (app_id, user_id, session_id, changes, queued_at, due_at, since_day)
+		SELECT app_id, user_id, session_id, changes, queued_at, due_at, since_day FROM ledger_roll_requests WHERE session_id <> '' ORDER BY ` + order + `
+		ON CONFLICT (app_id, user_id, session_id) DO UPDATE SET changes = ledger_roll_requests.changes + 1`).Error
+	if err != nil {
+		return err
+	}
 	for after := uint(0); ; {
 		var ids []uint
 		err := db.WithContext(ctx).Model(&models.LedgerSessionRollup{}).
@@ -312,8 +335,7 @@ func requestAll(ctx context.Context, db *gorm.DB, now time.Time) error {
 		if err != nil || len(ids) == 0 {
 			return err
 		}
-		// In the order of RequestLedgerRolls. One that waits already may have been
-		// read with the old costs.
+		// One that waits already may have been read with the old costs.
 		err = db.WithContext(ctx).Exec(`INSERT INTO ledger_roll_requests (app_id, user_id, session_id, changes, queued_at, due_at, since_day)
 			SELECT app_id, user_id, session_id, 1, ?, ?, ? FROM ledger_session_rollups WHERE id IN ? ORDER BY `+order+`
 			ON CONFLICT (app_id, user_id, session_id) DO UPDATE SET changes = ledger_roll_requests.changes + 1`,

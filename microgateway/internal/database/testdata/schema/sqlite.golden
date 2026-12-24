@@ -196,6 +196,15 @@ TABLE budget_blocks
   column `reason` text
   column `updated_at` datetime
   constraint PRIMARY KEY (`app_id`)
+TABLE budget_spends
+  column `scope` text
+  column `spend_key` text
+  column `period_start` integer
+  column `period_end` integer
+  column `spent` real NOT NULL
+  column `updated_at` datetime
+  constraint PRIMARY KEY (`scope`,`spend_key`,`period_start`,`period_end`)
+  autoindex origin=pk unique=1 (scope, spend_key, period_start, period_end)
 TABLE budget_usage
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `app_id` integer NOT NULL
