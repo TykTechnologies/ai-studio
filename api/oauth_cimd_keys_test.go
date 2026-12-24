@@ -262,6 +262,24 @@ func TestCIMDInlineKeys_RemovedThenUnreadable(t *testing.T) {
 	require.Equal(t, unavailable, f.sign("new"))
 }
 
+// An authorization after the last read stored a new key. While the document is
+// down, that older read does not remove it.
+func TestCIMDInlineKeys_StoredSinceTheLastRead(t *testing.T) {
+	f := newKeysFixture(t)
+	f.advance(services.CIMDClientTTL)
+	require.Equal(t, accepted, f.sign("new"))
+	require.EqualValues(t, 1, f.docs.fetches.Load())
+
+	f.advance(cimdKeysGrace / 6)
+	f.publish(inlineKeys("new", "added"))
+	f.store(t)
+	f.fail(true)
+	f.advance(services.CIMDClientTTL)
+	require.Equal(t, accepted, f.sign("added"))
+	require.EqualValues(t, 1, f.docs.fetches.Load(), "it was tried")
+	require.Contains(t, f.row(t).JWKS, "added")
+}
+
 // The clock was set back: the stored copy's age is unknown, so the document
 // is read, and what it says counts.
 func TestCIMDInlineKeys_StoredInTheFuture(t *testing.T) {
