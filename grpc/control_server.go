@@ -3142,6 +3142,11 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 	for i := range apps {
 		snapshotAppsByID[apps[i].ID] = &apps[i]
 	}
+	bindings := make([]models.SignInBinding, len(accessTokens))
+	for i := range accessTokens {
+		bindings[i] = accessTokens[i].SignInBinding
+	}
+	checksums := policyChecksums(s.db, bindings...)
 	for _, token := range accessTokens {
 		// A sign-in token the edge would refuse for its App (znqr.171) is
 		// not sent: the same check as ValidateAccessToken's
@@ -3187,7 +3192,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			UpdatedAt:      timestamppb.New(token.UpdatedAt),
 			Grant:          token.Grant,
 			Identity:       token.Identity,
-			SignIn:         signInBindingPB(token.SignInBinding),
+			SignIn:         signInBindingPB(token.SignInBinding, checksums),
 		}
 		snapshot.AccessTokens = append(snapshot.AccessTokens, pbToken)
 	}
