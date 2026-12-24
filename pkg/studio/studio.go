@@ -1037,7 +1037,11 @@ func (s *Studio) wireEventBus(bus eventbridge.Bus) {
 	s.performance = performance.NewRoller(s.db, s.conf.Performance)
 	s.performance.Start()
 	var err error
-	if s.stopLedger, err = ledger.StartRetention(s.db, studioLeader{lease: s.leadership}); err != nil {
+	var notifier ledger.Notifier // a nil service would not be a nil Notifier
+	if s.notifications != nil {
+		notifier = s.notifications
+	}
+	if s.stopLedger, err = ledger.StartRetention(s.db, studioLeader{lease: s.leadership}, notifier); err != nil {
 		logger.Errorf("Context ledger: retention not started: %v", err)
 	}
 	s.stopDictionary = ledger.StartDictionary(s.db, studioLeader{lease: s.leadership})

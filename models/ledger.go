@@ -552,8 +552,7 @@ type LedgerSettings struct {
 	// SessionDaysFrom is the first day LedgerSessionDay still has all rows of.
 	// Daily rollups before it are never written again. NULL until some went.
 	SessionDaysFrom *time.Time `gorm:"type:date"`
-	// Archive is the configuration of the archive sink, "" for none.
-	// Credentials in it are secret references, never values.
+	// Archive is a LedgerArchive as JSON, "" for none.
 	Archive   string `gorm:"type:text;not null;default:''"`
 	CreatedAt time.Time
 	UpdatedAt time.Time
