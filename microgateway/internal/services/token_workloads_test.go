@@ -28,6 +28,7 @@ func TestTokenAuthenticator_Workloads(t *testing.T) {
 	t.Cleanup(func() { tokenauth.Register(nil) })
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	a := NewTokenAuthenticator(db, tokenFakeDecrypt, store)
 	held := &database.App{Name: "support-bot", IsActive: true}
 	require.NoError(t, db.Create(held).Error)
@@ -104,6 +105,7 @@ func TestAuthenticateWorkload_NeedsTheAttestedIdentity(t *testing.T) {
 		Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingSPIFFE, Value: bot}}}}, time.Time{}, time.Time{})
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	holdSPIFFE(t, store, &pb.SPIFFEBinding{SpiffeId: bot, AppId: uint32(held.ID)})
 	a := NewTokenAuthenticator(db, tokenFakeDecrypt, store)
 

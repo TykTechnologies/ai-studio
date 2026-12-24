@@ -1,6 +1,8 @@
 package grpc
 
 import (
+	"context"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"testing"
@@ -56,11 +58,25 @@ func edgeWithTokenBindings(t *testing.T) (*SimpleEdgeClient, *services.TokenBind
 
 func edgeWithTokenBindingsDB(t *testing.T) (*SimpleEdgeClient, *services.TokenBindingStore, *recordingStream, *gorm.DB) {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	// A file: writes run in the background, and one that is cancelled ends its
+	// connection, and a :memory: database with it.
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "edge.db")), &gorm.Config{})
 	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() {
+		// The one connection: a write in progress is over then.
+		if conn, err := sqlDB.Conn(context.Background()); err == nil {
+			_ = sqlDB.Close()
+			_ = conn.Close()
+		}
+	})
 	require.NoError(t, database.Migrate(db))
+	require.NoError(t, database.EnsureConfigGenerationCallbacks(db)) // as Connect does
 	store, err := services.NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	c := NewSimpleEdgeClient(&config.Config{HubSpoke: config.HubSpokeConfig{EdgeID: "edge-1", EdgeNamespace: "ns"}}, "test", "h", "t")
 	c.SetTokenBindings(store)
 	stream := &recordingStream{}

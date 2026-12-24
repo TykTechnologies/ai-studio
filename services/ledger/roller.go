@@ -51,7 +51,7 @@ type roller struct {
 	now    func() time.Time // time.Now, except in tests
 	limit  sizeLimit
 
-	prices   atomic.Pointer[listPrice]
+	prices   atomic.Pointer[priceList]
 	repriced atomic.Bool // stored costs changed
 
 	mu      sync.Mutex
@@ -141,7 +141,7 @@ func (r *roller) keep(ctx context.Context) error {
 		return nil
 	}
 	db, now := r.db.WithContext(ctx), r.now().UTC().Truncate(time.Microsecond)
-	prices, err := loadPrices(ctx, db)
+	prices, err := loadPriceList(ctx, db)
 	if err != nil {
 		return err
 	}
@@ -260,6 +260,7 @@ type rolled struct {
 	from time.Time // days before it were not computed
 	// expiredOn is the stored RawExpiredOn it was computed for.
 	expiredOn *time.Time
+	replaces  uint // the id of the session's rollup before, 0 for none
 }
 
 // roll computes and writes a group. The rows are read and computed outside of a
@@ -361,7 +362,7 @@ func (r *roller) rollSession(ctx context.Context, req *models.LedgerRollRequest,
 	}
 	prices := r.prices.Load()
 	if prices == nil {
-		p, err := loadPrices(ctx, db)
+		p, err := loadPriceList(ctx, db)
 		if err != nil {
 			return rollups{}, err
 		}
@@ -369,9 +370,9 @@ func (r *roller) rollSession(ctx context.Context, req *models.LedgerRollRequest,
 		r.prices.Store(prices)
 	}
 	if records := agentCalls(rows); len(records) > 0 {
-		l := sessionLedger{newLedger(rows, records), records, *prices}
+		l := sessionLedger{newLedger(rows, records), records, prices.of}
 		got = l.roll()
-		got.insights, got.judged = judge(l, rules), true
+		got.insights, got.judged = judge(l, prices.cheaper, rules), true
 	}
 	if over && got.session != nil {
 		r.isOver(req)
@@ -443,6 +444,9 @@ func (r *roller) write(ctx context.Context, sessions []rolled) error {
 					return err
 				}
 				if d.judged {
+					if stored != nil {
+						d.replaces = stored.ID
+					}
 					judged = append(judged, d)
 				}
 			}
