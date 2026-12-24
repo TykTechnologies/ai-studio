@@ -159,6 +159,25 @@ describe("AgentIdentityDetail", () => {
     expect(screen.queryByTestId("agent-last-seen")).not.toBeInTheDocument();
   });
 
+  it("blocks the owner's resume of an agent the owner suspended", async () => {
+    const held = { governance_flags: { agent_suspended_by_admin: { value: "true" } } };
+    svc.getAgentApp.mockResolvedValue(agent({ agent_status: "suspended" }));
+    svc.setAgentStatus.mockResolvedValue(agent({ agent_status: "suspended", metadata: held }));
+    renderDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "Block resume" }));
+    fireEvent.click(within(dialog()).getByRole("button", { name: "Block resume" }));
+    await waitFor(() => expect(svc.setAgentStatus).toHaveBeenCalledWith("9", "suspend"));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Block resume" })).not.toBeInTheDocument());
+    expect(await screen.findByRole("button", { name: "Reactivate" })).toBeInTheDocument();
+  });
+
+  it("does not offer it on a project's agent", async () => {
+    svc.getAgentApp.mockResolvedValue(agent({ agent_status: "suspended", managed_by_project: true }));
+    renderDetail();
+    expect(await screen.findByText("suspended")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Block resume" })).not.toBeInTheDocument();
+  });
+
   it("suspends after confirmation and shows the new status", async () => {
     svc.setAgentStatus.mockResolvedValue(agent({ agent_status: "suspended" }));
     renderDetail();

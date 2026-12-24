@@ -40,11 +40,22 @@ export const actionsFor = (status) =>
     suspended: ["reactivate", "revoke"],
   })[status] || [];
 
+// An agent its owner suspended can still be suspended here, so that only an
+// administrator resumes it. A project's agent follows its membership.
+const ADMIN_HOLD_FLAG = "agent_suspended_by_admin";
+const canHold = (at) =>
+  at.agent_status === "suspended" && !at.managed_by_project && !at.metadata?.governance_flags?.[ADMIN_HOLD_FLAG];
+
 const ACTION_TEXT = {
   suspend: {
     label: "Suspend",
     title: "Suspend agent",
     message: "Calls made as this agent are refused until it is reactivated. Its key is switched off and its token client is taken off the edges.",
+  },
+  hold: {
+    label: "Block resume",
+    title: "Block the owner from resuming this agent",
+    message: "The agent is already suspended. After this, only an administrator can reactivate it.",
   },
   reactivate: {
     label: "Reactivate",
@@ -135,7 +146,7 @@ const AgentIdentityDetail = () => {
     setPending(null);
     setError("");
     try {
-      setApp(await setAgentStatus(id, action));
+      setApp(await setAgentStatus(id, action === "hold" ? "suspend" : action));
     } catch (e) {
       setError(errorDetail(e, `Failed to ${action} the agent`));
     }
@@ -173,7 +184,7 @@ const AgentIdentityDetail = () => {
             </ManagedLock>
           )}
           {canPublish &&
-            actionsFor(at.agent_status).map((action) => {
+            [...(canHold(at) ? ["hold"] : []), ...actionsFor(at.agent_status)].map((action) => {
               const Button = action === "reactivate" ? PrimaryButton : DangerButton;
               return (
                 <Button key={action} variant="contained" onClick={() => setPending(action)}>

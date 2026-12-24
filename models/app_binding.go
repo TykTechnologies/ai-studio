@@ -81,7 +81,14 @@ func NormalizeAppBinding(b *AppTokenBinding) error {
 		return nil
 	}
 	switch b.Kind {
-	case AppBindingTokenClient, AppBindingTokenSubject, AppBindingEntraAgent:
+	case AppBindingTokenClient:
+		// A token client is a tenant's client: both claims identify it, as
+		// the App token binding route requires (tokenauth SetBinding).
+		if b.TenantID == "" {
+			return fmt.Errorf("%w: a token client binding needs a tenant", ErrInvalidBinding)
+		}
+		return issuer(true)
+	case AppBindingTokenSubject, AppBindingEntraAgent:
 		return issuer(true)
 	case AppBindingKey:
 		if _, err := strconv.ParseUint(b.ClientID, 10, 64); err != nil {

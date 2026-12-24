@@ -18,9 +18,16 @@ const AppGovernanceFlagsKey = "governance_flags"
 // governance flags through the generic metadata paths.
 var ErrReservedAppMetadataKey = errors.New("metadata key " + AppGovernanceFlagsKey + " is reserved for governance plugins (SetAppGovernanceState)")
 
+// ErrReservedGovernanceFlag is returned when a caller of
+// SetAppGovernanceState names a flag that only Studio writes: the one that
+// holds an administrator's suspension (suspending or reactivating the agent
+// writes it), or the one of a complete portal registration.
+var ErrReservedGovernanceFlag = errors.New("flags " + AgentAdminHoldFlag + " (set by suspending or reactivating the agent) and " + PortalAgentRegisteredFlag + " (set when an agent's registration is complete) are written only by Studio")
+
 // keepGovernanceFlags returns incoming metadata carrying the App's existing
-// governance flags, whatever the caller sent: only SetAppGovernanceState
-// writes them, so an App edit (from a form loaded before a flag was raised,
+// governance flags, whatever the caller sent: only writeGovernanceFlag
+// writes them (for SetAppGovernanceState and an administrator's hold on an
+// agent), so an App edit (from a form loaded before a flag was raised,
 // or an API client that omits metadata) cannot erase or forge them.
 func keepGovernanceFlags(incoming, existing map[string]interface{}) map[string]interface{} {
 	flags, had := existing[AppGovernanceFlagsKey]
@@ -48,15 +55,88 @@ type AppGovernanceFlag struct {
 	At     time.Time `json:"at"`
 }
 
+// writeGovernanceFlag sets one flag in the App's metadata, or clears it when
+// value is empty, and returns the value it had ("" for none). It is the only
+// writer of the flags. The caller holds the App's row (lockApp) and saves
+// the metadata (saveGovernanceFlags).
+func writeGovernanceFlag(app *models.App, name, value, reason, setBy string) (old string) {
+	flags, _ := app.Metadata[AppGovernanceFlagsKey].(map[string]interface{})
+	switch prev := flags[name].(type) {
+	case map[string]interface{}:
+		old, _ = prev["value"].(string)
+	case AppGovernanceFlag:
+		old = prev.Value
+	}
+	if value == "" {
+		delete(flags, name)
+		if len(flags) == 0 {
+			delete(app.Metadata, AppGovernanceFlagsKey)
+		}
+		return old
+	}
+	if flags == nil {
+		flags = map[string]interface{}{}
+	}
+	if app.Metadata == nil {
+		app.Metadata = map[string]interface{}{}
+	}
+	flags[name] = AppGovernanceFlag{Value: value, Reason: reason, SetBy: setBy, At: time.Now().UTC()}
+	app.Metadata[AppGovernanceFlagsKey] = flags
+	return old
+}
+
+// saveGovernanceFlags saves the metadata writeGovernanceFlag changed: a
+// struct update, so the JSON serializer applies (a map argument to Update
+// bypasses it).
+func saveGovernanceFlags(tx *gorm.DB, app *models.App) error {
+	return tx.Model(app).Select("metadata").Updates(app).Error
+}
+
+// lockApp reads an App's kind, status, key and metadata (only those columns,
+// as every App edit goes through it) for a read-then-write in tx, with its row
+// locked. Its result is not a whole App: never Save it.
+func lockApp(tx *gorm.DB, appID uint) (*models.App, error) {
+	query := tx
+	if tx.Dialector.Name() == "postgres" {
+		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+	} else if err := tx.Exec("UPDATE apps SET id = id WHERE id = ?", appID).Error; err != nil {
+		// SQLite: take the write lock before reading. A transaction
+		// that reads and then writes fails at once ("database is
+		// locked", no busy wait) if another connection wrote between.
+		return nil, err
+	}
+	var app models.App
+	if err := query.Select("id", "kind", "agent_status", "credential_id", "managed_by_project", "metadata").First(&app, appID).Error; err != nil {
+		return nil, err
+	}
+	return &app, nil
+}
+
+// updateAppKeepingFlags saves an edited App with the governance flags
+// stored now, not those it was loaded with, so an edit never drops a flag
+// raised since (an administrator's hold on an agent, say).
+func (s *Service) updateAppKeepingFlags(app *models.App) error {
+	return s.DB.Transaction(func(tx *gorm.DB) error {
+		stored, err := lockApp(tx, app.ID)
+		if err != nil {
+			return err
+		}
+		app.Metadata = keepGovernanceFlags(app.Metadata, stored.Metadata)
+		return app.Update(tx)
+	})
+}
+
 // SetAppGovernanceState changes an App's active state and governance flags
 // for a governance plugin. active nil leaves the state alone; a flag with an
 // empty value is cleared. It returns the App and what changed (for the audit
-// trail): {"is_active": {old, new}, "flag:<name>": {old, new}}. A flag only
-// Studio writes is refused (ErrReservedGovernanceFlag), and nothing is
-// written.
+// trail): {"is_active": {old, new}, "flag:<name>": {old, new}}. A flag
+// only Studio writes (AgentAdminHoldFlag, PortalAgentRegisteredFlag) is
+// refused (ErrReservedGovernanceFlag), and nothing is written.
 func (s *Service) SetAppGovernanceState(appID uint, active *bool, flags map[string]string, reason, setBy string) (*models.App, map[string]interface{}, error) {
-	if _, ok := flags[PortalAgentRegisteredFlag]; ok {
-		return nil, nil, ErrReservedGovernanceFlag
+	for _, reserved := range []string{AgentAdminHoldFlag, PortalAgentRegisteredFlag} {
+		if _, ok := flags[reserved]; ok {
+			return nil, nil, ErrReservedGovernanceFlag
+		}
 	}
 	return s.setAppGovernanceState(appID, active, flags, reason, setBy)
 }
@@ -67,51 +147,16 @@ func (s *Service) setAppGovernanceState(appID uint, active *bool, flags map[stri
 	diff := map[string]interface{}{}
 	if len(flags) > 0 {
 		err := s.DB.Transaction(func(tx *gorm.DB) error {
-			var app models.App
-			query := tx
-			if s.DB.Dialector.Name() == "postgres" {
-				query = query.Clauses(clause.Locking{Strength: "UPDATE"})
-			} else if err := tx.Exec("UPDATE apps SET id = id WHERE id = ?", appID).Error; err != nil {
-				// SQLite: take the write lock before reading. A transaction
-				// that reads and then writes fails at once ("database is
-				// locked", no busy wait) if another connection wrote between.
+			app, err := lockApp(tx, appID)
+			if err != nil {
 				return err
-			}
-			if err := query.First(&app, appID).Error; err != nil {
-				return err
-			}
-			if app.Metadata == nil {
-				app.Metadata = map[string]interface{}{}
-			}
-			current, _ := app.Metadata[AppGovernanceFlagsKey].(map[string]interface{})
-			if current == nil {
-				current = map[string]interface{}{}
 			}
 			for name, value := range flags {
-				old := ""
-				if prev, ok := current[name].(map[string]interface{}); ok {
-					old, _ = prev["value"].(string)
-				}
-				if value == "" {
-					if _, ok := current[name]; !ok {
-						continue
-					}
-					delete(current, name)
-				} else {
-					current[name] = AppGovernanceFlag{Value: value, Reason: reason, SetBy: setBy, At: time.Now().UTC()}
-				}
-				if old != value {
+				if old := writeGovernanceFlag(app, name, value, reason, setBy); old != value {
 					diff["flag:"+name] = map[string]interface{}{"old": old, "new": value}
 				}
 			}
-			if len(current) == 0 {
-				delete(app.Metadata, AppGovernanceFlagsKey)
-			} else {
-				app.Metadata[AppGovernanceFlagsKey] = current
-			}
-			// A struct update so the JSON serializer applies (a map argument to
-			// Update bypasses it).
-			return tx.Model(&app).Select("metadata").Updates(&app).Error
+			return saveGovernanceFlags(tx, app)
 		})
 		if err != nil {
 			return nil, nil, err
