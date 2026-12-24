@@ -69,6 +69,10 @@ func TestDatabaseUnavailableIsNot401(t *testing.T) {
 		c.Status(http.StatusOK)
 	})
 	r.GET("/api/v1/me", a.AuthMiddleware(), func(c *gin.Context) { c.Status(http.StatusOK) })
+	r.GET("/page", a.AuthMiddlewareOr(func(c *gin.Context) bool {
+		c.Redirect(http.StatusFound, "/login")
+		return true
+	}), func(c *gin.Context) { c.Status(http.StatusOK) })
 
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/auth/login", strings.NewReader("{}")))
@@ -82,6 +86,13 @@ func TestDatabaseUnavailableIsNot401(t *testing.T) {
 
 	req = httptest.NewRequest(http.MethodGet, "/api/v1/me", nil)
 	req.Header.Set("Authorization", "Bearer an-api-key")
+	w = httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	assertDatabaseUnavailable(t, w)
+
+	// Nor is a browser sent to the login page: it may be signed in.
+	req = httptest.NewRequest(http.MethodGet, "/page", nil)
+	req.AddCookie(&http.Cookie{Name: "session", Value: "a-session-token"})
 	w = httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	assertDatabaseUnavailable(t, w)
