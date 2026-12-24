@@ -60,6 +60,15 @@ export const codingSessionService = {
     return response.data;
   },
 
+  // What the context of all sessions was made of (Enterprise), by group_by
+  // agent_type, category or tool: { data, calls, covered_calls }. Further
+  // params: start_date, end_date, agent_type_id, app_id, project_id, team_id,
+  // user_id (0: none).
+  ledgerTotals: async (params) => {
+    const response = await apiClient.get("/analytics/ledger", { params });
+    return response.data;
+  },
+
   // Usage by agent type as the catalog lists it: { rows, truncated }.
   usageByAgentType: async (params) => {
     const response = await apiClient.get("/analytics/identity-usage", {

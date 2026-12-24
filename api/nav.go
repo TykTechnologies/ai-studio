@@ -147,6 +147,8 @@ func adminNav(in navInputs) []NavItem {
 	},
 		// Which policy version each sign-in was served (TAS-102).
 		when(in.enterprise && in.readsUsers, page("policy-status", "Policy status", "/admin/policy-status", r("policy-packs"))),
+		// From the context ledger, which only the Enterprise Edition has.
+		when(in.enterprise, page("context-cost", "Context cost", "/admin/context-cost", r("analytics"))),
 	))
 	mcpServers := page("mcp-servers", "MCP servers", "/admin/mcp-servers", r("mcp-servers"))
 	mcpServers.Exact = true

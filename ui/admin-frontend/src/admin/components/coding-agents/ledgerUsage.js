@@ -50,6 +50,31 @@ export const groupUsage = (usage, byTool) => {
     .sort((a, b) => a.currency.localeCompare(b.currency) || b.cost - a.cost || b.input_tokens - a.input_tokens);
 };
 
+/**
+ * The rows of GET /analytics/ledger, one per currency, in its order. A row
+ * without any covered call has no usage: its cost is not known (null).
+ */
+export const totalsRows = (data) => {
+  const totals = {};
+  data.forEach((r) =>
+    r.usage.forEach((u) => {
+      totals[u.currency] = (totals[u.currency] || 0) + u.cost;
+    }),
+  );
+  return data.flatMap(({ usage, ...row }) =>
+    usage.length === 0
+      ? [{ ...row, id: row.key, key: JSON.stringify([row.key]), cost: null, share: null }]
+      : usage.map((u) => ({
+          ...row,
+          ...u,
+          id: row.key,
+          key: JSON.stringify([row.key, u.currency]),
+          input_tokens: u.uncached_tokens + u.cache_read_tokens + u.cache_write_tokens,
+          share: totals[u.currency] > 0 ? u.cost / totals[u.currency] : null,
+        })),
+  );
+};
+
 export const ESTIMATED_TEXT = "~ marks numbers that are partly estimated: the vendor counts tokens for a call, not for each part of its context.";
 
 const n = (value) => Number(value).toLocaleString();

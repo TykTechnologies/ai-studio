@@ -130,6 +130,12 @@
           "text": "Policy status",
           "path": "/admin/policy-status",
           "permission": "policy-packs:read"
+        },
+        {
+          "id": "context-cost",
+          "text": "Context cost",
+          "path": "/admin/context-cost",
+          "permission": "analytics:read"
         }
       ]
     },
