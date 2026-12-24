@@ -346,6 +346,77 @@ func TestStoppedEdgeStoresTheLatestTables(t *testing.T) {
 	assert.True(t, agentFlag(t, db, 10))
 }
 
+// countRows counts the rows written and deleted from now on.
+func countRows(t *testing.T, db *gorm.DB) func() int64 {
+	t.Helper()
+	var rows atomic.Int64
+	count := func(tx *gorm.DB) { rows.Add(tx.RowsAffected) }
+	require.NoError(t, db.Callback().Create().After("gorm:create").Register("test:rows", count))
+	require.NoError(t, db.Callback().Delete().After("gorm:delete").Register("test:rows", count))
+	return rows.Load
+}
+
+// Two processes share the edge database. One stores a table and stops; what it
+// wrote is no longer so. The other never held that table, and corrects the rows
+// with its next full table, also when that is the one it holds: an edge
+// restarted without its control plane goes by them.
+func TestFullTableCorrectsRowsOfAnotherProcess(t *testing.T) {
+	left, off, plain := tokenbinding.Key{IssuerID: 1, ClientID: "left"}, tokenbinding.Key{IssuerID: 1, ClientID: "off"}, tokenbinding.Key{IssuerID: 1, ClientID: "plain"}
+	same, more := tokenbinding.Key{IssuerID: 1, ClientID: "same"}, tokenbinding.Key{IssuerID: 1, ClientID: "more"}
+	full := func(table tokenbinding.Table, agents ...uint32) *pb.TokenBindingTable {
+		msg := tokenbinding.Full(table)
+		msg.AgentApps, msg.AgentAppsSet = agents, true
+		return msg
+	}
+	disabled := tokenUserLink("disabled", 2, 1)
+	disabled.Disabled, disabled.Entitlements = true, nil
+	for _, changed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("another table %t", changed), func(t *testing.T) {
+			forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+				resetAgents(t)
+				b := restartEdge(t, db)
+				apply := func(s *TokenBindingStore, msg *pb.TokenBindingTable, links ...*pb.TokenUserLink) {
+					t.Helper()
+					require.NoError(t, s.ApplyUserLinks(true, links))
+					require.NoError(t, s.Apply(msg))
+					waitStored(t, s.lists)
+				}
+				now := tokenbinding.Table{same: {AppID: 9}, off: {AppID: 10, Off: true}, plain: {AppID: 11}}
+				links := []*pb.TokenUserLink{disabled, tokenUserLink("same", 3, 1)}
+				apply(b, full(now, 11), links...)
+				a, err := NewTokenBindingStore(db) // not restartEdge, which stops b
+				require.NoError(t, err)
+				apply(a, full(tokenbinding.Table{same: {AppID: 9}, off: {AppID: 10}, plain: {AppID: 11}, left: {AppID: 12}}),
+					tokenUserLink("gone", 1, 1), tokenUserLink("disabled", 2, 1), tokenUserLink("same", 3, 1))
+				a.Close()
+
+				rows, want := countRows(t, db), int64(5) // left, off, the agent flag; gone, disabled
+				if changed {
+					now[more] = tokenbinding.Binding{AppID: 13}
+					links = append(links, tokenUserLink("more", 4, 1))
+					want += 2
+				}
+				apply(b, full(now, 11), links...)
+				assert.Equal(t, want, rows(), "only the rows that are not as they must be")
+				b.Close()
+
+				again := restartEdge(t, db)
+				assert.Equal(t, now.Hash(), again.Hash())
+				_, ok := again.Lookup(1, "", "left")
+				assert.False(t, ok, "a removed binding")
+				got, ok := again.Lookup(1, "", "off")
+				assert.True(t, ok && got.Off, "switched off")
+				assert.True(t, again.AgentApp(11), "an agent")
+				_, ok = again.LookupUser(7, "gone")
+				assert.False(t, ok, "a removed link")
+				link, ok := again.LookupUser(7, "disabled")
+				assert.True(t, ok && link.Disabled, "disabled")
+				assert.Equal(t, b.UserLinksHash(), again.UserLinksHash())
+			})
+		})
+	}
+}
+
 // An edge that is stopped while a table is being written has that write
 // finish, or, when it is cancelled, writes the change again: never the whole
 // table, which can take longer than a stop has.
@@ -365,10 +436,7 @@ func TestStoppedEdgeWritesOnlyTheChange(t *testing.T) {
 			require.NoError(t, store.ApplyUserLinks(true, links))
 			waitStored(t, store.lists)
 
-			var rows atomic.Int64
-			count := func(tx *gorm.DB) { rows.Add(tx.RowsAffected) }
-			require.NoError(t, db.Callback().Create().After("gorm:create").Register("test:rows", count))
-			require.NoError(t, db.Callback().Delete().After("gorm:delete").Register("test:rows", count))
+			rows := countRows(t, db)
 			started, release := make(chan struct{}), make(chan struct{})
 			var once sync.Once
 			require.NoError(t, db.Callback().Delete().Before("gorm:delete").Register("test:hold", func(*gorm.DB) {
@@ -392,7 +460,7 @@ func TestStoppedEdgeWritesOnlyTheChange(t *testing.T) {
 			}
 			close(release)
 			<-closed
-			assert.LessOrEqual(t, rows.Load(), int64(3), "two rows of the table and one link")
+			assert.LessOrEqual(t, rows(), int64(3), "two rows of the table and one link")
 
 			again := restartEdge(t, db)
 			_, ok := again.Lookup(1, "", "c1")

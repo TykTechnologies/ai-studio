@@ -318,25 +318,30 @@ func (s *TokenBindingStore) ApplyUserLinksFrom(set, withEntitlements bool, links
 // storeUserLinks stores the links held, as storeTable does the table.
 func (s *TokenBindingStore) storeUserLinks(ctx context.Context) error {
 	db := s.db.WithContext(ctx)
-	if s.storedUsers == nil {
-		stored, err := loadUserLinks(db)
-		if err != nil {
-			return err
-		}
-		s.storedUsers = &stored
+	if s.checkUsers.Swap(false) {
+		s.storedUsers = nil
 	}
 	s.mu.RLock()
 	next := s.users // replaced whole, never changed
 	s.mu.RUnlock()
-	stored := s.storedUsers
-	// Users no answer or list has changed share their entitlements: nothing
-	// of them is encoded.
-	same := func(was, is UserLink) bool {
-		id := is.UserID
-		return was == is && stored.legacy == next.legacy && stored.entitlements[id] == next.entitlements[id] && stored.answered[id].Equal(next.answered[id])
+	var change tableChange[userLinkKey, database.TokenUserLink]
+	if stored := s.storedUsers; stored != nil {
+		// Users no answer or list has changed share their entitlements: nothing
+		// of them is encoded.
+		same := func(was, is UserLink) bool {
+			id := is.UserID
+			return was == is && stored.legacy == next.legacy && stored.entitlements[id] == next.entitlements[id] && stored.answered[id].Equal(next.answered[id])
+		}
+		change = changeOf(stored.links, next.links, same, stored.rows(), next.rows())
+	} else {
+		var err error
+		if change, err = changeOfRows(db, next.links, func(r *database.TokenUserLink) userLinkKey {
+			return userLinkKey{issuerID: r.IssuerID, subject: r.Subject}
+		}, next.rows()); err != nil {
+			return fmt.Errorf("read the token user links: %w", err)
+		}
 	}
-	change := changeOf(stored.links, next.links, same, stored.rows(), next.rows())
-	unknown, err := inTransaction(db, func(tx *gorm.DB) error {
+	unknown, err := change.store(db, func(tx *gorm.DB) error {
 		return change.write(tx, []string{"issuer_id", "subject"}, func(k userLinkKey) []interface{} {
 			return []interface{}{k.issuerID, k.subject}
 		}, []string{"issuer_key", "user_id", "default_project_id", "has_member_app", "entitlements", "entitlements_set", "disabled", "groups"})

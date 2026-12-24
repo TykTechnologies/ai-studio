@@ -271,10 +271,14 @@ func TestTokenBindingStore_DeltaWritesItsRowsOnly(t *testing.T) {
 	require.NoError(t, db.Callback().Create().Remove("test:count_creates"))
 	require.NoError(t, db.Callback().Delete().Remove("test:count_deletes"))
 
-	// The same again, and an empty delta, write nothing.
-	require.NoError(t, store.Apply(tokenbinding.Full(t2)))
+	// An empty delta has nothing written, nor the same table in full, which is
+	// compared with the rows.
 	require.NoError(t, store.Apply(tokenbinding.Delta(t2, t2.Hash(), t2)))
 	assert.True(t, settledNow(store.lists))
+	writes := countRows(t, db)
+	require.NoError(t, store.Apply(tokenbinding.Full(t2)))
+	waitStored(t, store.lists)
+	assert.Zero(t, writes())
 
 	// A delta that cannot be stored is used anyway, and tried again: then
 	// what changed since the last write is stored, with what came later.

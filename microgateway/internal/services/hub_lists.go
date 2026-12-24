@@ -31,12 +31,20 @@ import (
 //
 // Gateway processes that share an edge database each store what they
 // receive, and the last writer wins. They receive the same lists, so the
-// row ends up the same; one that is behind replaces a newer list only until
-// it receives that list itself.
+// row ends up the same; one that is behind replaces a newer list until it
+// receives that list itself or, if it stops before that, until another
+// process receives a list that is not the one it stored last.
 //
 // What the same messages say that has tables of its own (the token binding
 // table, the token user links, which Apps are agents) is stored the same
-// way, by functions that write what is current when they run (write).
+// way, by functions that write what is current when they run (write). Of the
+// first two only the rows that change are written. After a delta these are
+// told from what this process stored last, so a row that another process
+// wrote and did not live to change stays. A full table, whether or not it is
+// the one held, is compared with the rows themselves and corrects such a row,
+// unless it is written between that comparison and the write that follows:
+// then the next full table does. One comes at every connect, and when a delta
+// or the hashes of a heartbeat are not of what this process holds.
 
 // The kinds of list.
 const (
