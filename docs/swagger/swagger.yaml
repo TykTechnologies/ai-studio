@@ -9467,8 +9467,8 @@ definitions:
       blocks:
         description: |-
           Blocks are the recorded blocks that it would be asked about without
-          sampling, with the taxonomy version in the settings. One it knows is not
-          asked about again, so there are fewer calls.
+          sampling, with the taxonomy version in the settings, and ClassifierCalls.
+          One it knows is not asked about again, so there are fewer calls.
         type: integer
       cost:
         description: |-
@@ -9490,6 +9490,13 @@ definitions:
     type: object
   ledger.ClassifierReport:
     properties:
+      classifier_calls:
+        description: |-
+          ClassifierCalls are the calls that classifiers got. The ledger has a
+          block that one placed in the category it chose, like one that a rule
+          placed there, so the calls are counted with the blocks of each LLM. A
+          block can be in both.
+        type: integer
       days:
         type: integer
       llms:

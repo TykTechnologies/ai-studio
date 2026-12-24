@@ -29,6 +29,7 @@ const report = (over = {}) => ({
   recorded_blocks: 9000,
   llms: [LUNA],
   unscored_llms: [],
+  classifier_calls: 0,
   usage: [],
   privacy_blocks: 0,
   not_attempted_blocks: 0,
@@ -156,6 +157,14 @@ describe("ContextLedgerSettings", () => {
     expect(screen.getByTestId("classifier-estimate")).not.toHaveTextContent("$");
   });
 
+  test("the estimate says that it counts the calls of a classifier that ran", async () => {
+    await renderPage(settings(), report({ classifier_calls: 1200 }));
+    await chooseLuna();
+    expect(screen.getByTestId("classifier-estimate")).toHaveTextContent(
+      /^Estimate: at most about .* counts the 1,200 calls to classifiers in that time, so some content can be in it twice\.$/,
+    );
+  });
+
   test("shows what the classifier did, and switches it off", async () => {
     await renderPage(
       settings({ classifier_llm_id: 7, classifier_sample: 0.07 }),
@@ -172,6 +181,7 @@ describe("ContextLedgerSettings", () => {
     expect(usage).toHaveTextContent("sampling: 30 blocks. As its privacy score is too low: 1 block.");
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "Model provider" }));
     fireEvent.click(await screen.findByRole("option", { name: "None" }));
+    expect(screen.queryByTestId("classifier-usage")).not.toBeInTheDocument();
     fireEvent.click(saveButton());
     await screen.findByText(/^Saved\. Edges get/);
     expect(apiClient.put).toHaveBeenCalledWith("/ledger-settings", { enabled: true, retention_days: 7, classifier_llm_id: 0 });

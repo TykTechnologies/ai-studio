@@ -116,6 +116,6 @@ func TestLedgerSettings(t *testing.T) {
 
 	w := performRequest(api.router, "GET", "/api/v1/ledger-classifier", nil)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	assert.JSONEq(t, `{"data": {"days": 7, "recorded_blocks": 0, "privacy_blocks": 0, "not_attempted_blocks": 0, "unscored_llms": [], "usage": [],
+	assert.JSONEq(t, `{"data": {"days": 7, "recorded_blocks": 0, "classifier_calls": 0, "privacy_blocks": 0, "not_attempted_blocks": 0, "unscored_llms": [], "usage": [],
 		"llms": [{"id": 1, "name": "classifier", "vendor": "openai", "model": "gpt-6-luna", "privacy_score": 0, "blocks": 0, "cost": null, "currency": ""}]}}`, w.Body.String())
 }

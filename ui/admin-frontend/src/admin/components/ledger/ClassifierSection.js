@@ -21,10 +21,14 @@ export const estimateText = (report, llm, sample) => {
     return `The context ledger recorded nothing in ${last} that this model would be asked about, with the saved taxonomy version.`;
   }
   const basis = `${blocks(asked)} from ${last} that it would be asked about, with the saved taxonomy version`;
-  if (llm.cost === null) return `No estimate: ${llm.model} has no model price. There were at most ${basis}.`;
+  const calls = report.classifier_calls;
+  const twice = calls
+    ? ` That counts the ${count(calls)} ${calls === 1 ? "call" : "calls"} to classifiers in that time, so some content can be in it twice.`
+    : "";
+  if (llm.cost === null) return `No estimate: ${llm.model} has no model price. There were at most ${basis}.${twice}`;
   return (
     `Estimate: at most about ${formatMoney(llm.cost * sample, llm.currency)} for ${report.days} days. ` +
-    `It is the input price of ${llm.model} for ${basis}. Gateways remember answers, so it can be less.`
+    `It is the input price of ${llm.model} for ${basis}. Gateways remember answers, so it can be less.${twice}`
   );
 };
 
@@ -111,7 +115,7 @@ const ClassifierSection = ({ report, error, llmId, storedLLMId, onLLM, percent, 
             </Typography>
           </>
         )}
-        {report && storedLLMId !== 0 && (
+        {report && storedLLMId !== 0 && llmId === storedLLMId && (
           <Typography variant="body2" component="div" data-testid="classifier-usage">
             <strong>Last {report.days} days</strong>
             <div>{usageText(report)}</div>

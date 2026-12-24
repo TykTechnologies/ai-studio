@@ -30,6 +30,11 @@ type ClassifierReport struct {
 	// which is also what one without a score has: every classifier may get
 	// their content. Those in LLMs are left out.
 	UnscoredLLMs []string `json:"unscored_llms"`
+	// ClassifierCalls are the calls that classifiers got. The ledger has a
+	// block that one placed in the category it chose, like one that a rule
+	// placed there, so the calls are counted with the blocks of each LLM. A
+	// block can be in both.
+	ClassifierCalls int64 `json:"classifier_calls"`
 	// Usage is what the calls to the LLM in the settings cost, by currency.
 	Usage []ClassifierUsage `json:"usage"`
 	// PrivacyBlocks were not sent as the classifier's privacy score is too
@@ -48,8 +53,8 @@ type ClassifierLLM struct {
 	Model        string `json:"model"`
 	PrivacyScore int    `json:"privacy_score"`
 	// Blocks are the recorded blocks that it would be asked about without
-	// sampling, with the taxonomy version in the settings. One it knows is not
-	// asked about again, so there are fewer calls.
+	// sampling, with the taxonomy version in the settings, and ClassifierCalls.
+	// One it knows is not asked about again, so there are fewer calls.
 	Blocks int64 `json:"blocks"`
 	// Cost is the estimated cost of the input of a call for each of them, null
 	// without a model price.
@@ -118,11 +123,30 @@ func ReportClassifier(db *gorm.DB, now time.Time) (out ClassifierReport, err err
 		return out, err
 	}
 	scores := map[uint]int{}
-	for _, l := range llms {
-		if l.Active {
+	var classifiers []uint // now or before
+	if settings.ClassifierLLMID != nil {
+		classifiers = append(classifiers, *settings.ClassifierLLMID)
+	}
+	for i := range llms {
+		if l := &llms[i]; l.Active {
 			scores[l.ID] = l.PrivacyScore
 		}
+		if hasDecisionModel(&llms[i]) {
+			classifiers = append(classifiers, llms[i].ID)
+		}
 	}
+	calls := func(llms ...uint) *gorm.DB {
+		return db.Model(&models.LLMChatRecord{}).
+			Where("llm_id IN ? AND time_stamp >= ? AND interaction_type = ?", llms, from, models.ContextClassifierInteraction)
+	}
+	var asked struct{ Calls, Tokens int64 }
+	if len(classifiers) > 0 {
+		if err := calls(classifiers...).Select("COUNT(*) AS calls, " +
+			"COALESCE(SUM(prompt_tokens + cache_write_prompt_tokens + cache_read_prompt_tokens), 0) AS tokens").Scan(&asked).Error; err != nil {
+			return out, err
+		}
+	}
+	out.ClassifierCalls = asked.Calls
 	for i := range llms {
 		l := &llms[i]
 		if !canClassify(l) {
@@ -131,8 +155,8 @@ func ReportClassifier(db *gorm.DB, now time.Time) (out ClassifierReport, err err
 			}
 			continue
 		}
-		c := ClassifierLLM{ID: l.ID, Name: l.Name, Vendor: string(l.Vendor), Model: l.DefaultModel, PrivacyScore: l.PrivacyScore}
-		var tokens int64
+		c := ClassifierLLM{ID: l.ID, Name: l.Name, Vendor: string(l.Vendor), Model: l.DefaultModel, PrivacyScore: l.PrivacyScore, Blocks: asked.Calls}
+		tokens := asked.Tokens
 		for _, b := range blocks {
 			score, known := scores[b.LLMID]
 			if question, ok := asks.about(b.CategoryID); ok && known && score <= l.PrivacyScore && b.Blocks > 0 {
@@ -156,8 +180,7 @@ func ReportClassifier(db *gorm.DB, now time.Time) (out ClassifierReport, err err
 	if settings.ClassifierLLMID == nil {
 		return out, nil
 	}
-	err = db.Model(&models.LLMChatRecord{}).
-		Where("llm_id = ? AND time_stamp >= ? AND interaction_type = ?", *settings.ClassifierLLMID, from, models.ContextClassifierInteraction).
+	err = calls(*settings.ClassifierLLMID).
 		Select("currency, COUNT(*) AS calls, SUM(cost) / 10000.0 AS cost").Group("currency").Order("currency").Scan(&out.Usage).Error
 	return out, err
 }
@@ -202,17 +225,19 @@ func newAsks(db *gorm.DB, version uint) (asks, error) {
 
 // about returns the size of the question about a block of this category, and
 // whether there is one. An added category has what the model placed: the
-// question was about the category above that a rule had chosen.
+// question was about the category above that a rule had chosen, or, if there is
+// none about that, about a block that was not placed.
 func (a asks) about(id contextledger.CategoryID) (int64, bool) {
 	switch id {
 	case contextledger.CategoryUnclassified, contextledger.CategoryPrivacy, contextledger.CategoryNotAttempted:
 		id = 0
 	default:
+		added := id >= contextledger.FirstCustomCategory
 		for id >= contextledger.FirstCustomCategory { // no category is part of itself
 			id = a.parents[id]
 		}
-		if id == 0 {
-			return 0, false
+		if _, ok := a.tokens[id]; !ok && added {
+			id = 0
 		}
 	}
 	tokens, ok := a.tokens[id]

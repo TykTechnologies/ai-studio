@@ -54684,7 +54684,7 @@ const docTemplate = `{
             "type": "object",
             "properties": {
                 "blocks": {
-                    "description": "Blocks are the recorded blocks that it would be asked about without\nsampling, with the taxonomy version in the settings. One it knows is not\nasked about again, so there are fewer calls.",
+                    "description": "Blocks are the recorded blocks that it would be asked about without\nsampling, with the taxonomy version in the settings, and ClassifierCalls.\nOne it knows is not asked about again, so there are fewer calls.",
                     "type": "integer"
                 },
                 "cost": {
@@ -54714,6 +54714,10 @@ const docTemplate = `{
         "ledger.ClassifierReport": {
             "type": "object",
             "properties": {
+                "classifier_calls": {
+                    "description": "ClassifierCalls are the calls that classifiers got. The ledger has a\nblock that one placed in the category it chose, like one that a rule\nplaced there, so the calls are counted with the blocks of each LLM. A\nblock can be in both.",
+                    "type": "integer"
+                },
                 "days": {
                     "type": "integer"
                 },

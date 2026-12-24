@@ -150,8 +150,11 @@ func Classifier(db *gorm.DB, id uint) (*models.LLM, error) {
 }
 
 func canClassify(llm *models.LLM) bool {
-	return llm.Active && llm.Namespace == "" && llm.DefaultModel != "" &&
-		slices.Contains(switches.ModelCapabilities(llm.Vendor, llm.DefaultModel), "decisions")
+	return llm.Active && llm.Namespace == "" && hasDecisionModel(llm)
+}
+
+func hasDecisionModel(llm *models.LLM) bool {
+	return llm.DefaultModel != "" && slices.Contains(switches.ModelCapabilities(llm.Vendor, llm.DefaultModel), "decisions")
 }
 
 // publishedVersion refuses a taxonomy version edges can't classify by. A
