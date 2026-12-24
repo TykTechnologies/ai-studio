@@ -706,6 +706,7 @@ From the Tyk Weaver registry the exporter is checked against:
 | `tyk.identity.managed_policy.id` | string | Policy pack the client was set up with. |
 | `tyk.identity.managed_policy.verification` | string | verified when a gateway-issued token carries the binding, else declared. |
 | `tyk.identity.managed_policy.version` | string | Version of that policy pack. |
+| `tyk.identity.prior_actors` | string | The actors before the current one in a delegation chain, most recent first: a JSON array of objects with id and, when known, iss. At most 16 entries of up to 255 bytes a value. Omitted when there are none. |
 | `tyk.identity.subject.issuer` | string | Issuer of the subject. |
 | `tyk.identity.subject.verification` | string | How the subject was established: verified, asserted, declared or none. |
 | `tyk.identity.user.id` | string | Tyk AI Studio user the subject resolved to (not the identity provider's subject, which is user.id). |
