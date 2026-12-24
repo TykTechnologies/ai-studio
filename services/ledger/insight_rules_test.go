@@ -27,8 +27,12 @@ func ofRule(g *gateway, name string) (out []models.LedgerInsight) {
 
 // cached is a conversation whose first call left tokens in the cache, and whose
 // next call reads them.
-func cached(t *testing.T, tokens int64) *talk {
+func cached(t *testing.T, tokens int64) *talk { return cachedAs(t, tokens, nil) }
+
+// cachedAs is one of which the caller had sent received.
+func cachedAs(t *testing.T, tokens int64, received func(string) string) *talk {
 	k := newTalk(newGateway(t))
+	k.received = received
 	k.system, k.cost = strings.Repeat("s", 20_000), 10000
 	k.marker = obj{"type": "ephemeral"}
 	k.write = tokens
@@ -62,10 +66,13 @@ func TestCacheMisses(t *testing.T) {
 			k.tools[0]["name"] = "Read2"
 			k.received = redact("Read2", "Read")
 		}},
-		"the gateway's messages": {"prefix_changed gateway [messages]", func(k *talk) { k.sent[2] = user("[removed]"); k.received = redact("[removed]", "one") }},
-		"another model":          {"other_model  []", func(k *talk) { k.model = "m2" }},
-		"a pause":                {"expired  []", func(k *talk) { k.at = k.at.Add(5 * time.Minute) }},
-		"after a restart":        {"expired  []", func(k *talk) { k.at = k.at.Add(5 * time.Minute); k.restart(1) }},
+		"no longer redacted": {"prefix_changed gateway [messages]", func(k *talk) {
+			*k = *cachedAs(t, tokens, redact("one", "secret"))
+			k.read, k.sent[2], k.received = 0, user("secret"), nil
+		}},
+		"another model":   {"other_model  []", func(k *talk) { k.model = "m2" }},
+		"a pause":         {"expired  []", func(k *talk) { k.at = k.at.Add(5 * time.Minute) }},
+		"after a restart": {"expired  []", func(k *talk) { k.at = k.at.Add(5 * time.Minute); k.restart(1) }},
 
 		"nothing that is known":    {"", func(*talk) {}},
 		"a compaction":             {"", func(k *talk) { k.sent = []obj{user(reminder)}; k.at = k.at.Add(time.Hour) }},
@@ -75,6 +82,12 @@ func TestCacheMisses(t *testing.T) {
 			k.read = tokens
 			k.say("after a pause, with other tools")
 			k.read, k.sent[4] = 0, user("[cut]")
+		}},
+		"a redaction, its start not proven": {"", func(k *talk) { k.sent[2] = user("[removed]"); k.received = redact("[removed]", "one") }},
+		"the harness cut, the gateway redacts the next": {"", func(k *talk) {
+			k.sent[2] = user("[cut]")
+			k.sent = append(k.sent, user("my password is [removed]"))
+			k.received = redact("[removed]", "secret")
 		}},
 		"changed by both and alike": {"", func(k *talk) { k.received = redact("one", "secret") }},
 		"a sub-agent":               {"", func(k *talk) { k.thread, k.tools = "agent-1", k.tools[1:] }},
@@ -125,6 +138,32 @@ func TestCacheMisses(t *testing.T) {
 		return float64(nanos(k.cost)) * (write*(testPrice.CacheWritePT-testPrice.CacheReadPT) + input*(testPrice.CPIT-testPrice.CacheReadPT)) / all
 	}
 	assert.InDelta(t, cost(2, 6000, 3000)+cost(4, 6000, 0), got[0].WastedCostNanos, 2)
+
+	// The gateway redacts the conversation, not the small call the harness made
+	// in between.
+	for pause, want := range map[time.Duration]int{0: 0, time.Hour: 1} {
+		k = cachedAs(t, tokens, redact("one", "secret"))
+		conversation := k.received
+		k.received, k.class = nil, models.RequestClassAuxiliary
+		k.call(user("Write a title for: go"), assistant("Title"))
+		k.received, k.class, k.at, k.read = conversation, "", k.at.Add(pause), 0
+		k.say("three")
+		got = ofRule(k.gateway, RuleCacheMiss)
+		if assert.Len(t, got, want, pause) && want > 0 {
+			assert.Equal(t, missExpired, got[0].Details["cause"])
+		}
+	}
+
+	// The same messages again, redacted only now.
+	k = cached(t, tokens)
+	last := k.rows.calls[1]
+	again := last
+	again.ChainHash, again.ChainHashReceived = []byte("changed"), last.ChainHash
+	before, c := &call{LedgerCall: &last}, &call{LedgerCall: &again}
+	c.input = []*block{{LedgerBlock: &models.LedgerBlock{Ordinal: last.MessageBlocks - 1, ChainHash: again.ChainHash}}}
+	assert.True(t, gatewayChangedMessages(before, c))
+	again.ChainHashReceived = []byte("the harness changed them too")
+	assert.False(t, gatewayChangedMessages(before, c))
 
 	// A longer lifetime, and none that is known.
 	k = cached(t, tokens)
@@ -198,6 +237,13 @@ func TestTopModel(t *testing.T) {
 	assert.Positive(t, i.Details["tokens"])
 	assert.Equal(t, []any{int64(0), int64(0), ""}, []any{i.WastedTokens, i.WastedCostNanos, i.Currency}, "no waste is claimed")
 	assert.Equal(t, []string{"1", "2", "3"}, i.EvidenceCallIDs)
+
+	assert.Len(t, ofRule(session(func(k *talk, n int) {
+		small(k, n)
+		k.class = models.RequestClassAuxiliary
+		k.call(append(k.sent[:len(k.sent):len(k.sent)], user("suggest the next prompt"), assistant("x"))...)
+		k.class = ""
+	}).gateway, RuleTopModel), 1, "with a call of the harness's own in each turn")
 
 	for name, do := range map[string]func(k *talk, turn int){
 		"a tool":            func(k *talk, n int) { k.sent = append(k.sent, user("go")); k.step("Read", "x") },

@@ -92,8 +92,8 @@ type (
 
 // goesOnFrom is the earlier call whose messages a call starts with, all of them,
 // nil for none: what follows a compaction is a new prompt. The call before in the
-// same cache counts too when the gateway changed its messages. last has the last
-// call with the same messages.
+// same cache counts too when the gateway changed the messages of one of them.
+// last has the last call with the same messages.
 func goesOnFrom(c, before *call, last map[messages]*call) *call {
 	if before != nil && gatewayChangedMessages(before, c) {
 		return before
@@ -114,16 +114,18 @@ func goesOnFrom(c, before *call, last map[messages]*call) *call {
 }
 
 // gatewayChangedMessages reports whether a call does not start with the messages
-// of the one before because the gateway changed those of one of them only. After
-// a compaction there are fewer.
+// that the one before sent although the caller had sent the same ones. The rows
+// prove that only when the gateway left the messages of the call alone, or when
+// both calls have as many; a hash made with another key proves nothing either.
 func gatewayChangedMessages(before, c *call) bool {
-	if (before.ChainHashReceived == nil) == (c.ChainHashReceived == nil) || c.MessageBlocks < before.MessageBlocks {
+	if c.ChainHashReceived != nil && c.MessageBlocks != before.MessageBlocks {
 		return false
 	}
 	for from, n := c, c.MessageBlocks; from != nil; from, n = from.parent, min(n, from.KeptBlocks) {
 		for _, b := range from.input {
 			if b.Ordinal == before.MessageBlocks-1 && b.Ordinal < n {
-				return !bytes.Equal(b.ChainHash, before.ChainHash)
+				return !bytes.Equal(b.ChainHash, before.ChainHash) &&
+					bytes.Equal(received(c.ChainHashReceived, b.ChainHash), received(before.ChainHashReceived, before.ChainHash))
 			}
 		}
 	}
@@ -294,8 +296,10 @@ const (
 // waste: whether the other model answers as well is not known.
 func topModel(s *judged) (out []finding) {
 	size := map[string]int{}
-	for _, turn := range s.turnIDs {
-		size[turn]++
+	for n, turn := range s.turnIDs {
+		if s.records[n].RequestClass != models.RequestClassAuxiliary { // a title, or a suggestion
+			size[turn]++
+		}
 	}
 	type model struct{ name, currency string }
 	type turns struct {
