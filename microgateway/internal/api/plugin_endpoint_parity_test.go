@@ -219,9 +219,7 @@ func (v *fixedValidator) Validate(context.Context, string, []uint) (*tokenauth.R
 // again once it is back on.
 func TestPluginEndpoint_RefusesSwitchedOffAsTheLLMRoutes(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	db, err := gorm.Open(sqlite.Open(fmt.Sprintf("file:plugin_parity_off_%d?mode=memory&cache=shared", time.Now().UnixNano())), &gorm.Config{})
-	require.NoError(t, err)
-	require.NoError(t, database.Migrate(db))
+	db := openEdgeDB(t)
 	const app, bot, issuerURL = 7721, 7722, "https://idp.example.test"
 	llm := &database.LLM{Name: "Mock", Slug: "mock", Vendor: "openai", Endpoint: "http://127.0.0.1:1", DefaultModel: "gpt-4", IsActive: true}
 	require.NoError(t, db.Create(llm).Error)

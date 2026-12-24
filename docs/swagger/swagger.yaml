@@ -4002,9 +4002,16 @@ definitions:
       details:
         additionalProperties: {}
         description: |-
-          Details are more figures, by rule: tool (the client chose the name) for both,
-          result_tokens for resent_tool_result, turn_id and sub_agent for
-          tool_call_loop.
+          Details are more figures, by rule:
+            - resent_tool_result: tool (the client chose the name), result_tokens
+            - tool_call_loop: tool, turn_id, sub_agent
+            - cache_miss: cause (prefix_changed, other_model, expired, or
+              probably_expired when the vendor names no lifetime), caused_by (harness or
+              gateway for prefix_changed, else ""), changed (which of tools_or_system,
+              settings, prompt_cache_key and messages)
+            - mcp_tool_definitions: server, tools, unused_tools, and the most that the
+              definitions took of one call, definition_tokens and unused_tokens
+            - top_model_small_turns: model, tokens, cost and currency of those turns
         type: object
       first_call_at:
         type: string
@@ -4015,8 +4022,13 @@ definitions:
       rule:
         description: |-
           Rule is resent_tool_result (a large tool result that many later calls sent
-          again) or tool_call_loop (the same tool call with the same result, again and
-          again in one turn). RuleVersion changes with what the rule finds.
+          again), tool_call_loop (the same tool call with the same result, again and
+          again in one turn), cache_miss (calls that did not read what the call before
+          had left in the vendor's prompt cache), mcp_tool_definitions (an MCP server
+          whose tool definitions are large, or were never used) or
+          top_model_small_turns (turns with one short question and answer, by a model
+          of which the vendor has a much cheaper one). RuleVersion changes with what the
+          rule finds.
         type: string
       rule_version:
         type: integer
@@ -4026,7 +4038,10 @@ definitions:
       wasted_tokens:
         description: |-
           WastedTokens and WastedCost are estimates: what the result came to in the
-          later calls, or what the calls took that asked for the same again.
+          later calls, what the calls took that asked for the same again, the tokens that
+          were not read from the cache and what they cost above a read, or what the
+          definitions of unused tools took. They are 0 and null for
+          top_model_small_turns: whether the cheaper model answers as well is not known.
         type: integer
     type: object
   api.LedgerInsightList:
@@ -4090,9 +4105,16 @@ definitions:
       details:
         additionalProperties: {}
         description: |-
-          Details are more figures, by rule: tool (the client chose the name) for both,
-          result_tokens for resent_tool_result, turn_id and sub_agent for
-          tool_call_loop.
+          Details are more figures, by rule:
+            - resent_tool_result: tool (the client chose the name), result_tokens
+            - tool_call_loop: tool, turn_id, sub_agent
+            - cache_miss: cause (prefix_changed, other_model, expired, or
+              probably_expired when the vendor names no lifetime), caused_by (harness or
+              gateway for prefix_changed, else ""), changed (which of tools_or_system,
+              settings, prompt_cache_key and messages)
+            - mcp_tool_definitions: server, tools, unused_tools, and the most that the
+              definitions took of one call, definition_tokens and unused_tokens
+            - top_model_small_turns: model, tokens, cost and currency of those turns
         type: object
       first_call_at:
         type: string
@@ -4105,8 +4127,13 @@ definitions:
       rule:
         description: |-
           Rule is resent_tool_result (a large tool result that many later calls sent
-          again) or tool_call_loop (the same tool call with the same result, again and
-          again in one turn). RuleVersion changes with what the rule finds.
+          again), tool_call_loop (the same tool call with the same result, again and
+          again in one turn), cache_miss (calls that did not read what the call before
+          had left in the vendor's prompt cache), mcp_tool_definitions (an MCP server
+          whose tool definitions are large, or were never used) or
+          top_model_small_turns (turns with one short question and answer, by a model
+          of which the vendor has a much cheaper one). RuleVersion changes with what the
+          rule finds.
         type: string
       rule_version:
         type: integer
@@ -4118,7 +4145,10 @@ definitions:
       wasted_tokens:
         description: |-
           WastedTokens and WastedCost are estimates: what the result came to in the
-          later calls, or what the calls took that asked for the same again.
+          later calls, what the calls took that asked for the same again, the tokens that
+          were not read from the cache and what they cost above a read, or what the
+          definitions of unused tools took. They are 0 and null for
+          top_model_small_turns: whether the cheaper model answers as well is not known.
         type: integer
     type: object
   api.LedgerSettings:
@@ -14445,6 +14475,13 @@ definitions:
         type: string
       network:
         $ref: '#/definitions/tykmcp.TykNetworkStats'
+      oauth_id:
+        description: |-
+          OauthID is the OAuth client of the token the call was made with: on a
+          proxy that validates JWTs, the token's clientId, cid or client_id claim
+          (Tyk Gateway reads no other, so a token with only azp leaves it empty).
+          It is used to attribute the call and never persisted.
+        type: string
       org_id:
         type: string
       path:
@@ -14469,6 +14506,12 @@ definitions:
     type: object
   tykmcp.TykMCPStats:
     properties:
+      aggregator_api_id:
+        description: |-
+          AggregatorAPIID is the MCP aggregator (Gateway 5.17) the call came
+          through. The record's key, alias and OAuth client are then those of the
+          aggregator's caller.
+        type: string
       declared_protocol_version:
         type: string
       effective_protocol_version:
@@ -14806,8 +14849,19 @@ paths:
     post:
       consumes:
       - application/json
-      description: Deletes every session whose declared end user is end_user (right
-        to erasure). Audited by session ids, never by the end user itself.
+      description: Deletes every call that declared end_user or was made on their
+        behalf (right to erasure), with everything captured for it. Someone limited
+        to certain Apps erases only in those Apps. Calls refused before they had an
+        App belong to none, so only someone with access to all Apps can erase them.
+        A session with nobody else's calls is deleted whole. In a session with other
+        people's calls, those stay, but the ones from end_user's first call on lose
+        their captured content, because it can repeat end_user's text; other_calls_content_deleted
+        says how many. Sessions that continue such a session lose their captured content
+        too, from the start, and all of these sessions lose their name. Calls of a
+        session of several people that were stored before calls recorded their end
+        user are found only when end_user is the session's first; the rest go with
+        the metadata retention. Audited by session ids and that number, never by the
+        end user itself.
       parameters:
       - description: What to erase
         in: body
@@ -14837,7 +14891,7 @@ paths:
             $ref: '#/definitions/api.ErrorResponse'
       security:
       - BearerAuth: []
-      summary: Purge an end user's agent sessions
+      summary: Purge an end user's agent calls
       tags:
       - agent-tracing
   /agent-tracing/sessions:
@@ -16057,9 +16111,11 @@ paths:
     get:
       description: 'What fixed rules found in the session, those that waste most first,
         from the context ledger (Enterprise): large tool results that many later calls
-        sent again, and tool calls repeated in a turn with the same result. The waste
-        is an estimate, and different rules can find the same tokens. Only covered_calls
-        of the session''s calls were looked at. The sessions it started are not included.'
+        sent again, tool calls repeated in a turn with the same result, prompt cache
+        misses, large or unused definitions of MCP tools, and small turns by an expensive
+        model. The waste is an estimate, and different rules can find the same tokens.
+        Only covered_calls of the session''s calls were looked at. The sessions it
+        started are not included.'
       parameters:
       - description: Session ID (id, not session_id)
         in: path
@@ -16425,7 +16481,8 @@ paths:
         name: end_date
         required: true
         type: string
-      - description: 'Only this rule: resent_tool_result or tool_call_loop'
+      - description: 'Only this rule: resent_tool_result, tool_call_loop, cache_miss,
+          mcp_tool_definitions or top_model_small_turns'
         in: query
         name: rule
         type: string

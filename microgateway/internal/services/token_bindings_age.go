@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -37,13 +38,16 @@ func (s *TokenBindingStore) Confirm() { s.confirmAt(time.Now()) }
 
 func (s *TokenBindingStore) confirmAt(now time.Time) {
 	s.confirmed.Store(now.UnixNano())
-	s.applyMu.Lock()
-	defer s.applyMu.Unlock()
-	// The time is of what is stored: when a write failed or is still to be
-	// made, a restart loads something older, which was not confirmed now.
-	if s.lists == nil || s.unstored || s.linksUnstored || s.flagsUnstored || !s.lists.allStored() {
+	if s.lists == nil || s.lists.sealer == nil {
 		return
 	}
+	// The time is of what is stored: when a write failed or is still to be
+	// made, a restart loads something older, which was not confirmed now. So
+	// it is written after those, in the background like them.
+	s.lists.whenStored(func(ctx context.Context) { s.storeConfirmed(ctx, now) })
+}
+
+func (s *TokenBindingStore) storeConfirmed(ctx context.Context, now time.Time) {
 	// By the wall clock, as it is stored. One set back since the last write
 	// is written at once: the row's time may be in the future now.
 	now = now.UTC().Round(0)
@@ -52,7 +56,7 @@ func (s *TokenBindingStore) confirmAt(now time.Time) {
 	}
 	row := database.SyncState{Topic: tokenBindingsTopic, LastSyncAt: now.Truncate(time.Second)}
 	row.SequenceNumber = controlContactTag(s.lists.sealer.contactKey, tokenBindingsTopic, row.LastSyncAt)
-	err := s.db.Clauses(clause.OnConflict{
+	err := s.db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "topic"}},
 		DoUpdates: clause.AssignmentColumns([]string{"last_sync_at", "sequence_number", "updated_at"}),
 	}).Create(&row).Error
@@ -72,7 +76,7 @@ func (s *TokenBindingStore) saveInterval() time.Duration {
 }
 
 func (s *TokenBindingStore) loadConfirmed() error {
-	if s.lists == nil {
+	if s.lists == nil || s.lists.sealer == nil {
 		return nil
 	}
 	var state database.SyncState

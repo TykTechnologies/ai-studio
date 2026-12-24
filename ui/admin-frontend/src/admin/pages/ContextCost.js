@@ -4,6 +4,7 @@ import { Alert, Button, MenuItem, Stack, TextField, Typography } from "@mui/mate
 import DateRangePicker from "../components/common/DateRangePicker";
 import Section from "../components/common/Section";
 import { useLoaded } from "../components/agent-policies/useAgentPolicies";
+import InsightsSection from "../components/coding-agents/InsightsSection";
 import ResourceFilter from "../components/coding-agents/ResourceFilter";
 import UsageTable from "../components/coding-agents/UsageTable";
 import useAgentTypeCatalog from "../components/coding-agents/useAgentTypeCatalog";
@@ -61,25 +62,28 @@ const ContextCost = () => {
     setSearchParams(params, { replace: true });
   };
 
-  const request = useCallback(
-    () =>
-      load({
-        start_date: start,
-        end_date: end,
-        ...(type && { agent_type_id: type }),
-        ...(project && { project_id: project }),
-        ...(team && { team_id: team }),
-        ...(app && { app_id: app }),
-        ...(user && { user_id: user }),
-      }),
+  const selection = useMemo(
+    () => ({
+      start_date: start,
+      end_date: end,
+      ...(type && { agent_type_id: type }),
+      ...(project && { project_id: project }),
+      ...(team && { team_id: team }),
+      ...(app && { app_id: app }),
+      ...(user && { user_id: user }),
+    }),
     [start, end, type, project, team, app, user],
   );
+  const request = useCallback(() => load(selection), [selection]);
   const { data, error } = useLoaded(request);
 
   const types = useMemo(() => totalsRows(data?.types.data || NONE), [data]);
   const categories = useMemo(() => totalsRows(data?.categories.data || NONE), [data]);
   const tools = useMemo(() => totalsRows(data?.tools.data || NONE), [data]);
+  // A tool with costs in several currencies has several rows.
+  const toolIds = useMemo(() => [...new Set(tools.map((r) => r.id))], [tools]);
   const [allTools, setAllTools] = useState(false);
+  const shownTools = allTools ? tools : tools.filter((r) => toolIds.indexOf(r.id) < FEW);
   const typeOptions = useMemo(
     () => [...new Set([...catalog.map((t) => t.id), ...types.map((r) => r.id), type])].filter(Boolean).sort(),
     [catalog, types, type],
@@ -135,13 +139,14 @@ const ContextCost = () => {
           <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
             A tool&apos;s definition, calls and results. The tools of an MCP server are one row.
           </Typography>
-          <UsageTable first={TOOL} rows={allTools ? tools : tools.slice(0, FEW)} loading={!data} ariaLabel="Context cost by tool" />
-          {tools.length > FEW && (
+          <UsageTable first={TOOL} rows={shownTools} loading={!data} ariaLabel="Context cost by tool" />
+          {toolIds.length > FEW && (
             <Button size="small" sx={{ mt: 1 }} onClick={() => setAllTools(!allTools)}>
-              {allTools ? `Show the first ${FEW}` : `Show all ${tools.length}`}
+              {allTools ? `Show the first ${FEW}` : `Show all ${toolIds.length}`}
             </Button>
           )}
         </Section>
+        {data && <InsightsSection key={JSON.stringify(selection)} params={selection} catalog={catalog} />}
       </>
     );
   }

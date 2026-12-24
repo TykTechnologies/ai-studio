@@ -47,7 +47,11 @@ func (k *talk) say(text string) uint {
 	return call
 }
 
-func insightsOf(g *gateway) []models.LedgerInsight { return judge(rawLedger(g.arrived()), rules) }
+func noCheaper(models.ModelPrice) bool { return false }
+
+func insightsOf(g *gateway) []models.LedgerInsight {
+	return judge(rawLedger(g.arrived()), noCheaper, rules)
+}
 
 func TestResentResults(t *testing.T) {
 	result := func(tokens int) string { return strings.Repeat("x", tokens-3) }
@@ -235,7 +239,7 @@ func TestJudge_Failures(t *testing.T) {
 		}
 		return out
 	}
-	got := judge(rawLedger(k.arrived()), append([]rule{
+	got := judge(rawLedger(k.arrived()), noCheaper, append([]rule{
 		{"panics", 1, func(*judged) []finding { panic("content") }},
 		{"slow", 1, func(s *judged) []finding { s.until = s.until.Add(-ruleTime); s.check(); return many(s) }},
 		{"many", 1, many},
@@ -265,7 +269,8 @@ func looping(h *hub, id string) *talk {
 func TestInsights_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		h := newHub(t, db)
-		h.put(conversation(h, "control").rows)
+		quiet := conversation(h, "control")
+		h.put(quiet.rows)
 		k := looping(h, "s")
 		h.put(k.rows)
 		h.work()
@@ -307,6 +312,15 @@ func TestInsights_Postgres(t *testing.T) {
 		}
 		assert.Equal(t, second[0].WastedTokens, got[n].WastedTokens)
 		assert.Equal(t, second[0].ID, got[n].ID)
+
+		// Also when it was the only one, on a session without any other.
+		control, _ := h.stored("control")
+		old.ID, old.ScopeID = 0, strconv.Itoa(int(control.ID))
+		require.NoError(t, db.Create(&old).Error)
+		require.Len(t, h.insights(), 3)
+		require.NoError(t, models.RequestLedgerRolls(db, []*models.LLMChatRecord{&quiet.rows.records[0]}, nil, h.at))
+		h.work()
+		assert.Len(t, h.insights(), 2)
 
 		// They stay when the raw rows go, and go with the session.
 		h.expire()

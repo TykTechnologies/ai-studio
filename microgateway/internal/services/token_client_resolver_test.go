@@ -76,6 +76,7 @@ func newResolverFixture(t *testing.T) *resolverFixture {
 	t.Cleanup(func() { tokenauth.Register(nil) })
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	f := &resolverFixture{a: NewTokenAuthenticator(db, tokenFakeDecrypt, store), store: store, hub: &fakeTokenClients{}}
 	f.a.SetTokenClientResolver(f.hub)
 	installProvisioning(true, false, 3)

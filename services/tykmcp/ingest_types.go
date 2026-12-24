@@ -19,16 +19,21 @@ type TykAnalyticsRecord struct {
 	// APIKey is the key's hash when the Gateway runs with hash_keys (the
 	// default), and the raw key otherwise. It is used to attribute the call
 	// and never persisted.
-	APIKey    string          `json:"api_key"`
-	TimeStamp time.Time       `json:"timestamp"`
-	APIName   string          `json:"api_name"`
-	APIID     string          `json:"api_id"`
-	OrgID     string          `json:"org_id"`
-	Network   TykNetworkStats `json:"network"`
-	Latency   TykLatency      `json:"latency"`
-	Tags      []string        `json:"tags"`
-	Alias     string          `json:"alias"`
-	MCPStats  TykMCPStats     `json:"mcp_stats"`
+	APIKey    string    `json:"api_key"`
+	TimeStamp time.Time `json:"timestamp"`
+	APIName   string    `json:"api_name"`
+	APIID     string    `json:"api_id"`
+	OrgID     string    `json:"org_id"`
+	// OauthID is the OAuth client of the token the call was made with: on a
+	// proxy that validates JWTs, the token's clientId, cid or client_id claim
+	// (Tyk Gateway reads no other, so a token with only azp leaves it empty).
+	// It is used to attribute the call and never persisted.
+	OauthID  string          `json:"oauth_id"`
+	Network  TykNetworkStats `json:"network"`
+	Latency  TykLatency      `json:"latency"`
+	Tags     []string        `json:"tags"`
+	Alias    string          `json:"alias"`
+	MCPStats TykMCPStats     `json:"mcp_stats"`
 }
 
 // TykNetworkStats is tyk-pump analytics.NetworkStats.
@@ -58,6 +63,10 @@ type TykMCPStats struct {
 	EffectiveProtocolVersion string `json:"effective_protocol_version"`
 	DeclaredProtocolVersion  string `json:"declared_protocol_version"`
 	ProtocolVersionSource    string `json:"protocol_version_source"`
+	// AggregatorAPIID is the MCP aggregator (Gateway 5.17) the call came
+	// through. The record's key, alias and OAuth client are then those of the
+	// aggregator's caller.
+	AggregatorAPIID string `json:"aggregator_api_id"`
 }
 
 // Tag prefixes the Gateway writes into a record's tags.

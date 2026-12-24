@@ -51,11 +51,11 @@ const Content = ({ sessionId, call }) => {
   );
 };
 
-/** What the context of one call was made of. Loaded when it opens. */
+/** What the context of one call was made of. Loaded when it opens. call.time may be missing. */
 const CallBreakdownDialog = ({ sessionId, call, onClose }) => (
   <Dialog open onClose={onClose} maxWidth="lg" fullWidth aria-labelledby="call-breakdown-title">
     <DialogTitle id="call-breakdown-title">
-      Context cost of the call at {formatTime(call.time)}
+      {call.time ? `Context cost of the call at ${formatTime(call.time)}` : `Context cost of call ${call.id}`}
     </DialogTitle>
     <DialogContent>
       <Content sessionId={sessionId} call={call} />

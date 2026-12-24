@@ -124,7 +124,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Deletes every session whose declared end user is end_user (right to erasure). Audited by session ids, never by the end user itself.",
+                "description": "Deletes every call that declared end_user or was made on their behalf (right to erasure), with everything captured for it. Someone limited to certain Apps erases only in those Apps. Calls refused before they had an App belong to none, so only someone with access to all Apps can erase them. A session with nobody else's calls is deleted whole. In a session with other people's calls, those stay, but the ones from end_user's first call on lose their captured content, because it can repeat end_user's text; other_calls_content_deleted says how many. Sessions that continue such a session lose their captured content too, from the start, and all of these sessions lose their name. Calls of a session of several people that were stored before calls recorded their end user are found only when end_user is the session's first; the rest go with the metadata retention. Audited by session ids and that number, never by the end user itself.",
                 "consumes": [
                     "application/json"
                 ],
@@ -134,7 +134,7 @@ const docTemplate = `{
                 "tags": [
                     "agent-tracing"
                 ],
-                "summary": "Purge an end user's agent sessions",
+                "summary": "Purge an end user's agent calls",
                 "parameters": [
                     {
                         "description": "What to erase",
@@ -1933,7 +1933,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "What fixed rules found in the session, those that waste most first, from the context ledger (Enterprise): large tool results that many later calls sent again, and tool calls repeated in a turn with the same result. The waste is an estimate, and different rules can find the same tokens. Only covered_calls of the session's calls were looked at. The sessions it started are not included.",
+                "description": "What fixed rules found in the session, those that waste most first, from the context ledger (Enterprise): large tool results that many later calls sent again, tool calls repeated in a turn with the same result, prompt cache misses, large or unused definitions of MCP tools, and small turns by an expensive model. The waste is an estimate, and different rules can find the same tokens. Only covered_calls of the session's calls were looked at. The sessions it started are not included.",
                 "produces": [
                     "application/json"
                 ],
@@ -2456,7 +2456,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Only this rule: resent_tool_result or tool_call_loop",
+                        "description": "Only this rule: resent_tool_result, tool_call_loop, cache_miss, mcp_tool_definitions or top_model_small_turns",
                         "name": "rule",
                         "in": "query"
                     },
@@ -47593,7 +47593,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "details": {
-                    "description": "Details are more figures, by rule: tool (the client chose the name) for both,\nresult_tokens for resent_tool_result, turn_id and sub_agent for\ntool_call_loop.",
+                    "description": "Details are more figures, by rule:\n  - resent_tool_result: tool (the client chose the name), result_tokens\n  - tool_call_loop: tool, turn_id, sub_agent\n  - cache_miss: cause (prefix_changed, other_model, expired, or\n    probably_expired when the vendor names no lifetime), caused_by (harness or\n    gateway for prefix_changed, else \"\"), changed (which of tools_or_system,\n    settings, prompt_cache_key and messages)\n  - mcp_tool_definitions: server, tools, unused_tools, and the most that the\n    definitions took of one call, definition_tokens and unused_tokens\n  - top_model_small_turns: model, tokens, cost and currency of those turns",
                     "type": "object",
                     "additionalProperties": {}
                 },
@@ -47607,7 +47607,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "rule": {
-                    "description": "Rule is resent_tool_result (a large tool result that many later calls sent\nagain) or tool_call_loop (the same tool call with the same result, again and\nagain in one turn). RuleVersion changes with what the rule finds.",
+                    "description": "Rule is resent_tool_result (a large tool result that many later calls sent\nagain), tool_call_loop (the same tool call with the same result, again and\nagain in one turn), cache_miss (calls that did not read what the call before\nhad left in the vendor's prompt cache), mcp_tool_definitions (an MCP server\nwhose tool definitions are large, or were never used) or\ntop_model_small_turns (turns with one short question and answer, by a model\nof which the vendor has a much cheaper one). RuleVersion changes with what the\nrule finds.",
                     "type": "string"
                 },
                 "rule_version": {
@@ -47618,7 +47618,7 @@ const docTemplate = `{
                     "type": "number"
                 },
                 "wasted_tokens": {
-                    "description": "WastedTokens and WastedCost are estimates: what the result came to in the\nlater calls, or what the calls took that asked for the same again.",
+                    "description": "WastedTokens and WastedCost are estimates: what the result came to in the\nlater calls, what the calls took that asked for the same again, the tokens that\nwere not read from the cache and what they cost above a read, or what the\ndefinitions of unused tools took. They are 0 and null for\ntop_model_small_turns: whether the cheaper model answers as well is not known.",
                     "type": "integer"
                 }
             }
@@ -47700,7 +47700,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "details": {
-                    "description": "Details are more figures, by rule: tool (the client chose the name) for both,\nresult_tokens for resent_tool_result, turn_id and sub_agent for\ntool_call_loop.",
+                    "description": "Details are more figures, by rule:\n  - resent_tool_result: tool (the client chose the name), result_tokens\n  - tool_call_loop: tool, turn_id, sub_agent\n  - cache_miss: cause (prefix_changed, other_model, expired, or\n    probably_expired when the vendor names no lifetime), caused_by (harness or\n    gateway for prefix_changed, else \"\"), changed (which of tools_or_system,\n    settings, prompt_cache_key and messages)\n  - mcp_tool_definitions: server, tools, unused_tools, and the most that the\n    definitions took of one call, definition_tokens and unused_tokens\n  - top_model_small_turns: model, tokens, cost and currency of those turns",
                     "type": "object",
                     "additionalProperties": {}
                 },
@@ -47717,7 +47717,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "rule": {
-                    "description": "Rule is resent_tool_result (a large tool result that many later calls sent\nagain) or tool_call_loop (the same tool call with the same result, again and\nagain in one turn). RuleVersion changes with what the rule finds.",
+                    "description": "Rule is resent_tool_result (a large tool result that many later calls sent\nagain), tool_call_loop (the same tool call with the same result, again and\nagain in one turn), cache_miss (calls that did not read what the call before\nhad left in the vendor's prompt cache), mcp_tool_definitions (an MCP server\nwhose tool definitions are large, or were never used) or\ntop_model_small_turns (turns with one short question and answer, by a model\nof which the vendor has a much cheaper one). RuleVersion changes with what the\nrule finds.",
                     "type": "string"
                 },
                 "rule_version": {
@@ -47731,7 +47731,7 @@ const docTemplate = `{
                     "type": "number"
                 },
                 "wasted_tokens": {
-                    "description": "WastedTokens and WastedCost are estimates: what the result came to in the\nlater calls, or what the calls took that asked for the same again.",
+                    "description": "WastedTokens and WastedCost are estimates: what the result came to in the\nlater calls, what the calls took that asked for the same again, the tokens that\nwere not read from the cache and what they cost above a read, or what the\ndefinitions of unused tools took. They are 0 and null for\ntop_model_small_turns: whether the cheaper model answers as well is not known.",
                     "type": "integer"
                 }
             }
@@ -61850,6 +61850,10 @@ const docTemplate = `{
                 "network": {
                     "$ref": "#/definitions/tykmcp.TykNetworkStats"
                 },
+                "oauth_id": {
+                    "description": "OauthID is the OAuth client of the token the call was made with: on a\nproxy that validates JWTs, the token's clientId, cid or client_id claim\n(Tyk Gateway reads no other, so a token with only azp leaves it empty).\nIt is used to attribute the call and never persisted.",
+                    "type": "string"
+                },
                 "org_id": {
                     "type": "string"
                 },
@@ -61887,6 +61891,10 @@ const docTemplate = `{
         "tykmcp.TykMCPStats": {
             "type": "object",
             "properties": {
+                "aggregator_api_id": {
+                    "description": "AggregatorAPIID is the MCP aggregator (Gateway 5.17) the call came\nthrough. The record's key, alias and OAuth client are then those of the\naggregator's caller.",
+                    "type": "string"
+                },
                 "declared_protocol_version": {
                     "type": "string"
                 },

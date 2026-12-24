@@ -100,14 +100,21 @@ func TestE2E_TokenUserGroups(t *testing.T) {
 			}
 			return err
 		}
-		// reach is what the edge lets alice reach, from its own database: a
-		// restart keeps it.
+		// reach is what the edge lets alice reach, and stored what it has in
+		// its database, right after, so that a restart keeps it.
 		reach := func(e *tokenEdge) []uint {
+			ent, _ := e.store.EntitlementsOf(alice.ID)
+			if ent == nil {
+				return nil // not pushed yet
+			}
+			return ent.LLMs
+		}
+		stored := func(e *tokenEdge) []uint {
 			// Not with a second store: it would replace the agent lists of
 			// the running edges, which are the process's, with the stored ones.
 			var rows []database.TokenUserLink
 			if err := e.db.Where("user_id = ?", alice.ID).Limit(1).Find(&rows).Error; !assert.NoError(t, err) || len(rows) == 0 {
-				return nil // not pushed yet
+				return nil
 			}
 			var ent delegation.Entitlements
 			assert.NoError(t, json.Unmarshal([]byte(rows[0].Entitlements), &ent))
@@ -129,6 +136,7 @@ func TestE2E_TokenUserGroups(t *testing.T) {
 
 		require.NoError(t, serve(one, at(2*time.Minute, "ops")))
 		assert.Equal(t, []uint{llms["ops"]}, reach(one), "the removed group is gone with this very request")
+		require.Eventually(t, func() bool { return assert.ObjectsAreEqual([]uint{llms["ops"]}, stored(one)) }, 3*time.Second, 20*time.Millisecond)
 		pushed(llms["ops"])
 		for _, e := range []*tokenEdge{one, two} {
 			require.NoError(t, serve(e, both), "a token stays valid after the user's groups change")

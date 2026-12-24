@@ -219,6 +219,7 @@ func openTestDBFile(t *testing.T, file string) *gorm.DB {
 	dsn, _ := sqlitedsn.Normalize(file)
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	require.NoError(t, err)
+	require.NoError(t, mgwdb.EnsureConfigGenerationCallbacks(db)) // as Connect does
 	t.Cleanup(func() { _ = mgwdb.Close(db) })
 	return db
 }

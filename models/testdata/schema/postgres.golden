@@ -226,6 +226,7 @@ TABLE agent_trace_spans
   index CREATE UNIQUE INDEX agent_trace_spans_pkey ON agent_trace_spans USING btree (app_id, span_id)
   index CREATE INDEX idx_agent_trace_spans_app_kind_start ON agent_trace_spans USING btree (app_id, kind, start_time)
   index CREATE INDEX idx_agent_trace_spans_app_tool_start ON agent_trace_spans USING btree (app_id, tool_name, start_time)
+  index CREATE INDEX idx_agent_trace_spans_end_user ON agent_trace_spans USING btree (end_user, app_id) WHERE ((end_user)::text <> ''::text)
   index CREATE INDEX idx_agent_trace_spans_session_start ON agent_trace_spans USING btree (session_id, start_time)
   index CREATE INDEX idx_agent_trace_spans_span_id ON agent_trace_spans USING btree (span_id)
   index CREATE INDEX idx_agent_trace_spans_trace_start ON agent_trace_spans USING btree (app_id, trace_id, start_time)
@@ -246,6 +247,7 @@ TABLE agent_trace_spans
   column error_message text(text) nullable=YES
   column credential_id character varying(varchar) nullable=YES len=128
   column user_id bigint(int8) nullable=YES precision=64 scale=0
+  column end_user character varying(varchar) nullable=YES len=255
   column on_behalf_of character varying(varchar) nullable=YES len=255
   column acting_agent character varying(varchar) nullable=YES len=255
   column resource_type character varying(varchar) nullable=YES len=16

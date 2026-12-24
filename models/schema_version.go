@@ -435,7 +435,12 @@ const (
 	// 90: policy_clients (new table): the policy version each sign-in of a
 	//     coding agent was issued with and served (midsommar-clean-d5wx.33,
 	//     TAS-102). Additive; older code ignores it.
-	// 93: (91 and 92 are taken by changes that merge first)
+	// 91: agent_trace_spans.end_user (nullable; NULL on older rows, which are
+	//     not rewritten) and idx_agent_trace_spans_end_user (partial,
+	//     models.ConcurrentIndexes): an end-user erasure removes one person's
+	//     calls from a session of several (midsommar-clean-4p52). Additive.
+	//     Older code writes NULL there.
+	// 93: (92 is taken by a change that merges first)
 	//     apps gains may_assert_subject and assert_subject_pattern
 	//     (defaulted, additive; TAS-120, midsommar-clean-znqr.24): which
 	//     subjects an agent may name in X-Tyk-User-Id. Older code ignores

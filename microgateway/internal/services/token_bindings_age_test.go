@@ -2,6 +2,8 @@ package services
 
 import (
 	"context"
+	"fmt"
+	"maps"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -86,85 +89,181 @@ func TestTokenAuthenticator_BindingTableTooOld(t *testing.T) {
 // stored, a confirmation is not stored either, so a restart does not take
 // the older table for a fresh one. It is written at most once a minute.
 func TestTokenBindingStore_ConfirmationIsOfWhatIsStored(t *testing.T) {
+	defer func(d time.Duration) { hubListRetryMin = d }(hubListRetryMin)
+	hubListRetryMin = 10 * time.Millisecond
 	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
 		e := newSwitchedOffEdge(t, db, true)
 		e.restart(t)
+		waitStored(t, e.store.lists)
 		stored := func() time.Time {
 			t.Helper()
 			var row database.SyncState
 			require.NoError(t, db.Where("topic = ?", tokenBindingsTopic).Limit(1).Find(&row).Error)
 			return row.LastSyncAt.UTC()
 		}
+		confirm := func(at time.Time) {
+			t.Helper()
+			e.store.confirmAt(at)
+			assert.NoError(t, e.store.tooOld(at), "confirmed at once")
+			waitTaken(t, e.store.lists)
+		}
 		first := time.Now().UTC().Truncate(time.Second)
-		e.store.confirmAt(first)
+		confirm(first)
 		require.Equal(t, first, stored())
-		e.store.confirmAt(first.Add(30 * time.Second))
+		confirm(first.Add(30 * time.Second))
 		assert.Equal(t, first, stored(), "at most once a minute")
 
-		at := first
-		for part, unstored := range map[string]*bool{"table": &e.store.unstored, "links": &e.store.linksUnstored, "agent flags": &e.store.flagsUnstored} {
-			*unstored = true
-			before := stored()
-			at = at.Add(2 * time.Minute)
-			e.store.confirmAt(at)
-			assert.Equal(t, before, stored(), part)
-			assert.NoError(t, e.store.tooOld(at), "%s: in use, and confirmed", part)
-			*unstored = false
-			e.store.confirmAt(at)
-			assert.Equal(t, at, stored(), "%s: stored again", part)
-		}
-
-		// The marks follow the writes: a write that fails sets its own.
 		var failing atomic.Value // the table whose writes fail
 		failing.Store("")
+		var hold atomic.Pointer[chan struct{}]
+		var held atomic.Bool // a write has waited for hold
 		fail := func(tx *gorm.DB) {
-			if tx.Statement.Table == failing.Load() {
-				_ = tx.AddError(context.DeadlineExceeded)
+			if tx.Statement.Table != failing.Load() {
+				return
 			}
+			if c := hold.Load(); c != nil {
+				held.Store(true)
+				<-*c
+				return
+			}
+			_ = tx.AddError(context.DeadlineExceeded)
 		}
 		require.NoError(t, db.Callback().Create().Before("gorm:create").Register("test:age", fail))
 		require.NoError(t, db.Callback().Update().Before("gorm:update").Register("test:age", fail))
-		lists := agentsList(switchedOffBot(e.bot, models.AgentStatusSuspended))
-		lists.AgentStatusSet, lists.SuspendedAgentApps = true, []uint32{e.bot}
-		// So that there is a flag to write.
-		require.NoError(t, db.Model(&database.App{}).Where("id = ?", e.bot).UpdateColumn("agent", false).Error)
+		lists := func(status string) *pb.TokenBindingTable {
+			l := agentsList(switchedOffBot(e.bot, status))
+			l.AgentStatusSet = true
+			if status == models.AgentStatusSuspended {
+				l.SuspendedAgentApps = []uint32{e.bot}
+			}
+			return l
+		}
+		at, client := first, 0
 		for _, w := range []struct {
 			table string
-			mark  *bool // the agent lists' background write holds the time back too
 			apply func() error
 		}{
-			{"token_user_links", &e.store.linksUnstored, func() error {
-				return e.store.ApplyUserLinks(true, []*pb.TokenUserLink{tokenUserLink("alice", edgeUser, 1)})
+			{"token_bindings", func() error {
+				client++
+				next := maps.Clone(e.store.table)
+				next[tokenbinding.Key{IssuerID: 7, ClientID: fmt.Sprint("new-", client)}] = tokenbinding.Binding{AppID: e.bot}
+				return e.store.Apply(tokenbinding.Full(next))
 			}},
-			{"apps", &e.store.flagsUnstored, func() error { return e.store.ApplyAgentLists(lists) }},
+			{"token_user_links", func() error {
+				client++
+				return e.store.ApplyUserLinks(true, []*pb.TokenUserLink{tokenUserLink("alice", edgeUser, 1), tokenUserLink(fmt.Sprint("new-", client), edgeUser, 1)})
+			}},
+			{"apps", func() error {
+				// So that there is a flag to write.
+				require.NoError(t, db.Exec("UPDATE apps SET agent = ? WHERE id = ?", false, e.bot).Error)
+				return e.store.ApplyAgentLists(lists(models.AgentStatusActive))
+			}},
+			{"hub_lists", func() error {
+				if client++; client%2 == 0 {
+					return e.store.ApplyAgentLists(lists(models.AgentStatusActive))
+				}
+				return e.store.ApplyAgentLists(lists(models.AgentStatusSuspended))
+			}},
 		} {
-			failing.Store(w.table)
-			require.Error(t, w.apply(), w.table)
-			assert.True(t, *w.mark, w.table)
 			before := stored()
+			failing.Store("none")
+			require.NoError(t, w.apply(), w.table)
+			waitStored(t, e.store.lists)
+			hash := e.store.Hash()
+			failing.Store(w.table)
+			require.NoError(t, w.apply(), w.table)
+			at = at.Add(2 * time.Minute)
+			confirm(at)
+			assert.Equal(t, before, stored(), "%s: not stored", w.table)
+			assert.False(t, settledNow(e.store.lists), w.table)
+			if w.table == "token_bindings" {
+				restarted, err := NewTokenBindingStore(db)
+				require.NoError(t, err)
+				t.Cleanup(restarted.Close)
+				assert.Equal(t, hash, restarted.Hash(), "an edge that starts now has the older table")
+				assert.Equal(t, before.UnixNano(), restarted.confirmed.Load(), "with the older time")
+				// The agent lists are stored by the store made last.
+				agentState.mu.Lock()
+				agentState.lists = e.store.lists
+				agentState.mu.Unlock()
+			}
+			failing.Store("none")
+			waitStored(t, e.store.lists)
+			assert.Equal(t, before, stored(), "%s: dropped, until the next confirmation", w.table)
+			confirm(at)
+			assert.Equal(t, at, stored(), "%s: stored again", w.table)
+
+			// A confirmation while the write is running waits for it.
+			release := make(chan struct{})
+			hold.Store(&release)
+			failing.Store(w.table)
+			require.NoError(t, w.apply(), w.table)
 			at = at.Add(2 * time.Minute)
 			e.store.confirmAt(at)
-			assert.Equal(t, before, stored(), w.table)
-			failing.Store("")
-			require.NoError(t, w.apply(), w.table)
-			assert.False(t, *w.mark, w.table)
-			require.Eventually(t, func() bool { e.store.confirmAt(at); return stored().Equal(at) }, 10*time.Second, 10*time.Millisecond, "%s: stored again", w.table)
+			assert.NoError(t, e.store.tooOld(at), "%s: confirmed at once", w.table)
+			assert.False(t, settledNow(e.store.lists), w.table)
+			close(release)
+			waitStored(t, e.store.lists)
+			assert.Equal(t, at, stored(), "%s: after the write", w.table)
+			hold.Store(nil)
 		}
 
-		// The agent lists are stored in the background. While that fails, an
-		// agent is suspended here and not yet in the rows.
-		require.NoError(t, e.store.ApplyAgentLists(agentsList(switchedOffBot(e.bot, models.AgentStatusActive))))
-		require.Eventually(t, func() bool { return e.store.lists.allStored() }, 10*time.Second, 10*time.Millisecond)
-		failing.Store("hub_lists")
-		require.NoError(t, e.store.ApplyAgentLists(lists))
-		before := stored()
+		// A full table: its links are being written when the lists, which that
+		// write is past, and the confirmation come. It waits for the lists too.
+		release := make(chan struct{})
+		held.Store(false)
+		hold.Store(&release)
+		failing.Store("token_user_links")
+		require.NoError(t, e.store.ApplyUserLinks(true, []*pb.TokenUserLink{tokenUserLink("the-last", edgeUser, 1)}))
+		require.Eventually(t, held.Load, 10*time.Second, time.Millisecond)
+		for _, status := range []string{models.AgentStatusActive, models.AgentStatusSuspended} { // one of them is a change
+			require.NoError(t, e.store.ApplyAgentLists(lists(status)))
+		}
 		at = at.Add(2 * time.Minute)
 		e.store.confirmAt(at)
-		assert.Equal(t, before, stored(), "agent lists")
-		failing.Store("")
-		require.NoError(t, e.store.ApplyAgentLists(lists))
-		require.Eventually(t, func() bool { e.store.confirmAt(at); return stored().Equal(at) }, 10*time.Second, 10*time.Millisecond, "agent lists: stored again")
+		close(release)
+		waitStored(t, e.store.lists)
+		assert.Equal(t, at, stored(), "of a full table")
+		hold.Store(nil)
+
+		// An edge that stops right after stores it too.
+		at = at.Add(2 * time.Minute)
+		e.store.confirmAt(at)
+		e.store.Close()
+		assert.Equal(t, at, stored())
+
+		// So does one whose write in progress is cancelled at the stop, as
+		// after hubTableFinishTimeout: the last write stores the change.
+		e.restart(t)
+		waitStored(t, e.store.lists)
+		stopped, end := make(chan struct{}), make(chan struct{})
+		held.Store(false)
+		hold.Store(&stopped)
+		failing.Store("token_user_links")
+		require.NoError(t, e.store.ApplyUserLinks(true, []*pb.TokenUserLink{tokenUserLink("at-the-stop", edgeUser, 1)}))
+		require.Eventually(t, held.Load, 10*time.Second, time.Millisecond)
+		at = at.Add(2 * time.Minute)
+		e.store.confirmAt(at)
+		go func() { e.store.Close(); close(end) }()
+		<-e.store.lists.stop.Done()
+		e.store.lists.cancelWrites()
+		close(stopped)
+		<-end
+		assert.Equal(t, at, stored(), "cancelled at the stop")
+		hold.Store(nil)
 	})
+}
+
+// waitTaken waits until a confirmation was written or dropped.
+func waitTaken(t *testing.T, l *hubLists) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		l.writeMu.Lock() // no write is running
+		defer l.writeMu.Unlock()
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		return l.last == nil
+	}, 10*time.Second, time.Millisecond)
 }
 
 // The clock is set back. A confirmation that is further ahead than clocks may
@@ -240,11 +339,13 @@ func TestTokenBindingStore_ConfirmationWithoutAKey(t *testing.T) {
 	for range 2 {
 		s, err := NewTokenBindingStore(db)
 		require.NoError(t, err)
-		require.Nil(t, s.lists)
+		t.Cleanup(s.Close)
+		require.Nil(t, s.lists.sealer)
 		s.SetMaxAge(time.Hour)
 		assert.ErrorIs(t, s.tooOld(now), coresvc.ErrCredentialCheckUnavailable)
 		s.confirmAt(now)
 		assert.NoError(t, s.tooOld(now))
+		s.Close()
 	}
 }
 

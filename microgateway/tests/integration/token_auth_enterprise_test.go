@@ -187,6 +187,7 @@ func setupTokenAuthEdgeWith(t *testing.T, idp *testIDP, prepare func(*config.Con
 
 	store, err := services.NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	table := tokenbinding.FromProto([]*pb.TokenBinding{
 		{IssuerId: 4, TenantId: "tenant-1", ClientId: "client-a", AppId: 7},
 		{IssuerId: 4, TenantId: "tenant-1", ClientId: "client-off", AppId: 8},

@@ -31,8 +31,8 @@ type TokenBinding struct {
 	IssuerID uint32 `gorm:"primaryKey;autoIncrement:false" json:"issuer_id"`
 	TenantID string `gorm:"primaryKey;size:255" json:"tenant_id"`
 	ClientID string `gorm:"primaryKey;size:255" json:"client_id"`
-	// AppID is indexed: the agent flags are stored by App
-	// (TokenBindingStore.storeAgentFlags).
+	// AppID is indexed for lookups by App. (The agent flags are stored with
+	// the rows: TokenBindingStore.storeTable.)
 	AppID uint32 `gorm:"not null;index" json:"app_id"`
 	// Agent: the App is an agent (TokenBindingTable.agent_apps, TAS-84
 	// znqr.25), so a restarted edge narrows its tokens acting for a user

@@ -520,6 +520,7 @@ func newConfEdge(t *testing.T, capture bool) *confEdge {
 
 	store, err := services.NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	bindings := []*pb.TokenBinding{{IssuerId: confIssuerMain, TenantId: "tenant-1", ClientId: "client-off", AppId: confInactiveApp}}
 	for _, id := range []uint32{confIssuerMain, confIssuerRotation, confIssuerOutage, confIssuerDown, confIssuerUnusable} {
 		bindings = append(bindings, &pb.TokenBinding{IssuerId: id, TenantId: "tenant-1", ClientId: "client-a", AppId: confAppID})

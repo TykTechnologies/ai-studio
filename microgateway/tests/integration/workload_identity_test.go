@@ -57,6 +57,7 @@ func TestEdge_WorkloadIdentityOnLLMRoutes(t *testing.T) {
 		db = d
 		store, err := services.NewTokenBindingStore(d)
 		require.NoError(t, err)
+		t.Cleanup(store.Close)
 		store.ApplySPIFFEBindings(&pb.TokenBindingTable{SpiffeBindings: &pb.SPIFFEBindings{
 			Bindings: []*pb.SPIFFEBinding{{SpiffeId: workloadID, AppId: 21}}}})
 		c.TokenBindings = store
