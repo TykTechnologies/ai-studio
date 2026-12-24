@@ -869,10 +869,11 @@ type AccessTokenEdge struct {
 
 // SignInBindingEdge is a sign-in token's binding (pb.SignInBinding).
 type SignInBindingEdge struct {
-	AgentType     string `gorm:"type:varchar(64);not null;default:''" json:"agent_type,omitempty"`
-	ProjectID     uint   `gorm:"not null;default:0" json:"project_id,omitempty"`
-	PolicyID      string `gorm:"type:varchar(255);not null;default:''" json:"policy_id,omitempty"`
-	PolicyVersion string `gorm:"type:varchar(64);not null;default:''" json:"policy_version,omitempty"`
+	AgentType      string `gorm:"type:varchar(64);not null;default:''" json:"agent_type,omitempty"`
+	ProjectID      uint   `gorm:"not null;default:0" json:"project_id,omitempty"`
+	PolicyID       string `gorm:"type:varchar(255);not null;default:''" json:"policy_id,omitempty"`
+	PolicyVersion  string `gorm:"type:varchar(64);not null;default:''" json:"policy_version,omitempty"`
+	PolicyChecksum string `gorm:"type:varchar(128);not null;default:''" json:"policy_checksum,omitempty"`
 }
 
 // AppTool represents the many-to-many relationship between apps and tools

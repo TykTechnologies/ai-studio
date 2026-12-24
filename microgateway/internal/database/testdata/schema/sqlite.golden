@@ -16,6 +16,7 @@ TABLE access_tokens
   column `sign_in_project_id` integer NOT NULL DEFAULT 0
   column `sign_in_policy_id` varchar(255) NOT NULL DEFAULT ""
   column `sign_in_policy_version` varchar(64) NOT NULL DEFAULT ""
+  column `sign_in_policy_checksum` varchar(128) NOT NULL DEFAULT ""
   index CREATE INDEX `idx_access_tokens_app_id` ON `access_tokens`(`app_id`)
   index CREATE INDEX `idx_access_tokens_deleted_at` ON `access_tokens`(`deleted_at`)
   index CREATE UNIQUE INDEX `idx_access_tokens_token_hash` ON `access_tokens`(`token_hash`)
