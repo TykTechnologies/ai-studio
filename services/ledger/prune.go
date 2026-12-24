@@ -35,6 +35,13 @@ func (r *roller) prune(ctx context.Context, now time.Time) error {
 			return err
 		}
 	}
+	// The insights go with their sessions.
+	if err := r.db.WithContext(ctx).Exec(`DELETE FROM ledger_insights WHERE scope_type = ? AND id IN (
+		SELECT i.id FROM ledger_insights i LEFT JOIN ledger_session_rollups s
+			ON s.id = CASE WHEN i.scope_type = ? THEN CAST(i.scope_id AS BIGINT) END
+		WHERE s.id IS NULL)`, models.LedgerInsightSession, models.LedgerInsightSession).Error; err != nil {
+		return err
+	}
 	return r.pruneShares(ctx, today)
 }
 

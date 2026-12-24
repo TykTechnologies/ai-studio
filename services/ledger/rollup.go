@@ -29,6 +29,9 @@ type rollups struct {
 	session *models.LedgerSessionRollup // nil without a call
 	turns   []models.LedgerTurnRollup
 	days    []models.LedgerDailyRollup
+	// insights replace the stored ones when judged is set.
+	insights []models.LedgerInsight
+	judged   bool
 }
 
 // listPrice returns the list price a record was priced by; the zero value when
@@ -42,7 +45,12 @@ func roll(rows sessionRows, price listPrice) rollups {
 	if len(records) == 0 {
 		return rollups{}
 	}
-	l := newLedger(rows, records)
+	return sessionLedger{newLedger(rows, records), records, price}.roll()
+}
+
+// roll computes the rollups of a session with calls.
+func (l sessionLedger) roll() rollups {
+	records, price := l.records, l.price
 	turnIDs := l.turns(records)
 
 	first, last := records[0], records[len(records)-1]

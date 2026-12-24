@@ -1926,6 +1926,64 @@ const docTemplate = `{
                 }
             }
         },
+        "/analytics/coding-sessions/{id}/insights": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "What fixed rules found in the session, those that waste most first, from the context ledger (Enterprise): large tool results that many later calls sent again, and tool calls repeated in a turn with the same result. The waste is an estimate, and different rules can find the same tokens. Only covered_calls of the session's calls were looked at. The sessions it started are not included.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "List the insights on a coding-agent session",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Session ID (id, not session_id)",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.CodingSessionInsightList"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/analytics/coding-sessions/{id}/screening-hits": {
             "get": {
                 "security": [
@@ -2353,6 +2411,113 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/analytics/insights": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "What fixed rules found in the sessions of coding agents, the latest first, and what it comes to by rule and currency, from the context ledger (Enterprise). An insight is of the UTC day of its last call. The waste is an estimate, and different rules can find the same tokens, so their totals must not be added up, nor amounts of different currencies. Only covered_calls of the calls were looked at.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "List the insights on coding-agent sessions",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Start date (YYYY-MM-DD)",
+                        "name": "start_date",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date (YYYY-MM-DD)",
+                        "name": "end_date",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only this rule: resent_tool_result or tool_call_loop",
+                        "name": "rule",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only this agent type of the catalog",
+                        "name": "agent_type_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Only this App",
+                        "name": "app_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Only this project; 0 for sessions without one",
+                        "name": "project_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Only this team; 0 for sessions without one",
+                        "name": "team_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Only this Studio user; 0 for sessions without a known user",
+                        "name": "user_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page number (default 1)",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Insights per page (default 25, at most 100)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.LedgerInsightList"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
                         "schema": {
                             "$ref": "#/definitions/models.ErrorResponse"
                         }
@@ -44702,6 +44867,28 @@ const docTemplate = `{
                 }
             }
         },
+        "api.CodingSessionInsightList": {
+            "type": "object",
+            "properties": {
+                "calls": {
+                    "type": "integer"
+                },
+                "covered_calls": {
+                    "description": "CoveredCalls are the calls the breakdown is of. The others cost something\ntoo, but what their context was made of is not known.",
+                    "type": "integer"
+                },
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.LedgerInsight"
+                    }
+                },
+                "updated_at": {
+                    "description": "UpdatedAt is when the session was last looked at, a few minutes after a call,\nnull when it was not yet.",
+                    "type": "string"
+                }
+            }
+        },
         "api.CodingSessionList": {
             "type": "object",
             "properties": {
@@ -47326,6 +47513,166 @@ const docTemplate = `{
                 },
                 "covered_calls": {
                     "description": "CoveredCalls are the calls the breakdown is of. The others cost something\ntoo, but what their context was made of is not known.",
+                    "type": "integer"
+                }
+            }
+        },
+        "api.LedgerInsight": {
+            "type": "object",
+            "properties": {
+                "call_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "calls": {
+                    "description": "Calls is how many calls it is about, and CallIDs the first 20 of them.",
+                    "type": "integer"
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "details": {
+                    "description": "Details are more figures, by rule: tool (the client chose the name) for both,\nresult_tokens for resent_tool_result, turn_id and sub_agent for\ntool_call_loop.",
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "first_call_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "last_call_at": {
+                    "type": "string"
+                },
+                "rule": {
+                    "description": "Rule is resent_tool_result (a large tool result that many later calls sent\nagain) or tool_call_loop (the same tool call with the same result, again and\nagain in one turn). RuleVersion changes with what the rule finds.",
+                    "type": "string"
+                },
+                "rule_version": {
+                    "type": "integer"
+                },
+                "wasted_cost": {
+                    "description": "WastedCost is null when there is none in one currency.",
+                    "type": "number"
+                },
+                "wasted_tokens": {
+                    "description": "WastedTokens and WastedCost are estimates: what the result came to in the\nlater calls, or what the calls took that asked for the same again.",
+                    "type": "integer"
+                }
+            }
+        },
+        "api.LedgerInsightList": {
+            "type": "object",
+            "properties": {
+                "calls": {
+                    "type": "integer"
+                },
+                "covered_calls": {
+                    "description": "CoveredCalls are the calls the breakdown is of. The others cost something\ntoo, but what their context was made of is not known.",
+                    "type": "integer"
+                },
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.LedgerSessionInsight"
+                    }
+                },
+                "meta": {
+                    "$ref": "#/definitions/api.CodingSessionPageMeta"
+                },
+                "totals": {
+                    "description": "Totals are of all pages.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.LedgerInsightTotal"
+                    }
+                }
+            }
+        },
+        "api.LedgerInsightTotal": {
+            "type": "object",
+            "properties": {
+                "currency": {
+                    "description": "Currency is \"\" for insights without a cost in one currency.",
+                    "type": "string"
+                },
+                "insights": {
+                    "type": "integer"
+                },
+                "rule": {
+                    "type": "string"
+                },
+                "wasted_cost": {
+                    "type": "number"
+                },
+                "wasted_tokens": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.LedgerSessionInsight": {
+            "type": "object",
+            "properties": {
+                "agent_type_id": {
+                    "description": "AgentTypeID is the agent type in the catalog, \"\" when it is not known.",
+                    "type": "string"
+                },
+                "app_id": {
+                    "type": "integer"
+                },
+                "call_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "integer"
+                    }
+                },
+                "calls": {
+                    "description": "Calls is how many calls it is about, and CallIDs the first 20 of them.",
+                    "type": "integer"
+                },
+                "coding_session_id": {
+                    "description": "CodingSessionID is the session's id in /analytics/coding-sessions, null when\nit is not there any more. Session has the calls of it.",
+                    "type": "integer"
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "details": {
+                    "description": "Details are more figures, by rule: tool (the client chose the name) for both,\nresult_tokens for resent_tool_result, turn_id and sub_agent for\ntool_call_loop.",
+                    "type": "object",
+                    "additionalProperties": {}
+                },
+                "first_call_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "last_call_at": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "rule": {
+                    "description": "Rule is resent_tool_result (a large tool result that many later calls sent\nagain) or tool_call_loop (the same tool call with the same result, again and\nagain in one turn). RuleVersion changes with what the rule finds.",
+                    "type": "string"
+                },
+                "rule_version": {
+                    "type": "integer"
+                },
+                "session": {
+                    "$ref": "#/definitions/api.LedgerCoverage"
+                },
+                "wasted_cost": {
+                    "description": "WastedCost is null when there is none in one currency.",
+                    "type": "number"
+                },
+                "wasted_tokens": {
+                    "description": "WastedTokens and WastedCost are estimates: what the result came to in the\nlater calls, or what the calls took that asked for the same again.",
                     "type": "integer"
                 }
             }
