@@ -182,7 +182,7 @@ func NewControlPlane(opts ControlPlaneOptions) (_ *ControlPlane, err error) {
 		return nil, err
 	}
 
-	c.licensing = licensing.NewService(licensing.Config{
+	c.licensing = newLicensingService(licensing.Config{
 		LicenseKey:          conf.LicenseKey,
 		LicenseSource:       opts.License,
 		TelemetryDisabled:   true,
@@ -221,14 +221,16 @@ func NewControlPlane(opts ControlPlaneOptions) (_ *ControlPlane, err error) {
 		tracing.Use(opts.TracerProvider, opts.Propagator)
 	}
 
-	analytics.StartRecording(backgroundCtx, c.db, analytics.WithAgentTypeCatalog())
+	analytics.StartRecording(backgroundCtx, c.db, analytics.WithAgentTypeCatalog(), analytics.WithLedgerRollups())
 	if len(opts.AnalyticsSinks) > 0 {
 		c.analyticsPrimary = analytics.GetHandler()
 		c.analyticsTee = analytics.NewTee(c.analyticsPrimary, opts.AnalyticsSinks...)
 		analytics.SetHandler(c.analyticsTee)
 	}
 
-	c.control, err = grpc.NewControlServer(controlServerConfig(conf, nodeID, opts.TLSConfig), c.db)
+	serverConfig := controlServerConfig(conf, nodeID, opts.TLSConfig)
+	serverConfig.Headless = true
+	c.control, err = grpc.NewControlServer(serverConfig, c.db)
 	if err != nil {
 		return nil, fmt.Errorf("studio: create gRPC control server: %w", err)
 	}

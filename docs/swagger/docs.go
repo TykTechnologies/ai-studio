@@ -41154,6 +41154,77 @@ const docTemplate = `{
                     }
                 }
             }
+        },
+        "/x/{agentType}/setup": {
+            "get": {
+                "description": "The settings files for the user, project and agent type of the sign-in token, as GET /common/projects/{id}/agent-setup returns them (Enterprise). For tyk-ai setup. A sign-in without a project is refused.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "oauth"
+                ],
+                "summary": "Set up the signed-in coding agent",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "claude-code or codex",
+                        "name": "agentType",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "The model provider to use, one of providers",
+                        "name": "provider_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/services.AgentSetup"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    }
+                }
+            }
         }
     },
     "definitions": {
@@ -50749,7 +50820,7 @@ const docTemplate = `{
                     }
                 },
                 "groups_claim": {
-                    "description": "GroupsClaim names the claim (dot path) listing the user's groups at\nthe identity provider. Set, the user's Studio groups (teams) follow\nit on every request, as at SSO login (TokenUserGroups): each value\nin GroupMapping gives its group; with none matched the user gets\nDefaultGroupID, if set; every user keeps the Default group. Empty,\nthe user's groups are left to Studio's administration.",
+                    "description": "GroupsClaim names the claim (dot path) listing the user's groups at\nthe identity provider. Set, the user's Studio groups (teams) follow\nit on every request, as at SSO login (TokenUserGroups; UserTokenGroups\nkeeps an older token from undoing a newer one): each value\nin GroupMapping gives its group; with none matched the user gets\nDefaultGroupID, if set; every user keeps the Default group. Empty,\nthe user's groups are left to Studio's administration.",
                     "type": "string"
                 },
                 "id": {
@@ -57823,6 +57894,10 @@ const docTemplate = `{
                         }
                     ]
                 },
+                "project": {
+                    "description": "Project is the budget code of the project that the setup is for.",
+                    "type": "string"
+                },
                 "provider_id": {
                     "description": "ProviderID is the one Files are for. Without it, and with several\nProviders, the user has to pick one first.",
                     "type": "integer"
@@ -57833,6 +57908,10 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/services.SetupProvider"
                     }
+                },
+                "setup_command": {
+                    "description": "SetupCommand is the tyk-ai command that signs in and writes Files, \"\" if\nthere is none.",
+                    "type": "string"
                 },
                 "sign_in_command": {
                     "description": "SignInCommand signs the agent in, \"\" if the agent does that itself.",

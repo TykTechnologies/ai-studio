@@ -22,6 +22,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/capture"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/classify"
 )
 
 // A coding agent's calls through a Microgateway are in the hub's context
@@ -52,6 +53,17 @@ func TestE2E_ContextLedgerReachesTheHub(t *testing.T) {
 	const key = "ledger-e2e-app-key"
 	cred := &models.Credential{KeyID: "ledger-key-id", Secret: key, Active: true}
 	require.NoError(t, s.db.Create(cred).Error)
+	// The model that is asked about what the rules can't place.
+	var asked atomic.Int32
+	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		body, _ := io.ReadAll(r.Body)
+		assert.Contains(t, string(body), "result of a call before the summary")
+		_, _ = io.WriteString(w, `{"model":"gpt-6-luna","answers":[{"type":"choice","name":"category","choice":"tool_result.search","confidence":0.75}],"usage":{"input_tokens":300,"output_tokens":1}}`)
+	}))
+	t.Cleanup(vendor.Close)
+	classifierLLM := &models.LLM{Name: "Classifier", Vendor: models.OPENAI, Active: true, APIEndpoint: vendor.URL, APIKey: "classifier-key", DefaultModel: "gpt-6-luna", AllowInternalHost: true}
+	require.NoError(t, s.db.Create(classifierLLM).Error)
 	app := &models.App{Name: "ledger", IsActive: true, CredentialID: cred.ID, LLMs: []models.LLM{*llm}}
 	require.NoError(t, s.db.Create(app).Error)
 
@@ -65,14 +77,15 @@ func TestE2E_ContextLedgerReachesTheHub(t *testing.T) {
 	}}))
 	// As cmd/microgateway does it.
 	var recorded atomic.Int32
-	ledger := capture.New(func(en *capture.Entry) bool { defer recorded.Add(1); return pm.BufferLedgerEntry(en) }, capture.Options{})
+	classifier := classify.New(pm, services.LedgerAsker(e.srv.GatewayServices().(*services.GatewayServiceAdapter)))
+	ledger := capture.New(func(en *capture.Entry) bool { defer recorded.Add(1); return classifier.Take(en) }, capture.Options{})
 	require.True(t, pm.EnableContextLedger(ledger.On))
-	services.StartContextLedger(ledger)
-	t.Cleanup(func() { capture.Install(nil) })
+	services.StartContextLedger(ledger, classifier)
+	t.Cleanup(func() { services.StartContextLedger(nil, nil) })
 
 	const (
 		off   = `{"role":"user","content":"before it is on"}`
-		first = `{"role":"user","content":"hi"}`
+		first = `{"role":"user","content":[{"type":"text","text":"hi"},{"type":"tool_result","tool_use_id":"toolu_0","content":"result of a call before the summary"}]}`
 		then  = first + `,{"role":"assistant","content":[` + toolUse + `]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"and now?"}]}`
 	)
 	post := func(messages string) {
@@ -94,7 +107,7 @@ func TestE2E_ContextLedgerReachesTheHub(t *testing.T) {
 	require.False(t, ledger.On())
 	post(off)
 	require.Eventually(t, func() bool { return pulses.count() == 1 }, 10*time.Second, 20*time.Millisecond)
-	require.NoError(t, s.db.Model(settings).Update("enabled", true).Error)
+	require.NoError(t, s.db.Model(settings).Updates(map[string]any{"enabled": true, "classifier_llm_id": classifierLLM.ID, "classifier_sample": 1}).Error)
 	s.push(t, e.id)
 	require.True(t, ledger.On())
 	post(first)
@@ -111,7 +124,7 @@ func TestE2E_ContextLedgerReachesTheHub(t *testing.T) {
 	pulses.release(t)
 	pulses.release(t) // sent again: nothing is stored twice
 
-	hubRecords(t, s, app.ID, 3)
+	hubRecords(t, s, app.ID, 3) // the model's own usage is not the App's
 	var calls []models.LedgerCall
 	require.NoError(t, s.db.Order("called_at").Find(&calls).Error)
 	require.Len(t, calls, 2)
@@ -140,9 +153,16 @@ func TestE2E_ContextLedgerReachesTheHub(t *testing.T) {
 	}
 	assert.Equal(t, 32, input, "the last call's input: its new blocks and those it kept")
 	assert.Equal(t, 12, output)
-	assert.Len(t, blocks, 6, "system, hi, tool call; tool call, its result, done")
-	for _, b := range blocks[2:5] {
+	require.Len(t, blocks, 7, "system, hi, unknown result, tool call; tool call, its result, done")
+	for _, b := range blocks[3:6] {
 		assert.Len(t, b.ToolRef, contextledger.ToolRefSize, "%s %s", b.Kind, b.Name)
-		assert.Equal(t, blocks[2].ToolRef, b.ToolRef)
+		assert.Equal(t, blocks[3].ToolRef, b.ToolRef)
 	}
+	assert.Equal(t, []any{contextledger.CategorySearch, contextledger.SourceModel}, []any{blocks[2].CategoryID, blocks[2].Source})
+	require.NotNil(t, blocks[2].ClassifierLLMID)
+	assert.Equal(t, classifierLLM.ID, *blocks[2].ClassifierLLMID)
+	assert.EqualValues(t, 1, asked.Load())
+	var own models.LLMChatRecord
+	require.NoError(t, s.db.First(&own, "llm_id = ?", classifierLLM.ID).Error)
+	assert.Equal(t, []any{models.ContextClassifierInteraction, 300, uint(0), uint(0), ""}, []any{own.InteractionType, own.PromptTokens, own.AppID, own.UserID, own.SessionID})
 }

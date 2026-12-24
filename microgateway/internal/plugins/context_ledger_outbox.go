@@ -12,6 +12,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/capture"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/classify"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/wire"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 )
@@ -40,7 +41,8 @@ type ledgerOutbox struct {
 
 	mu    sync.Mutex
 	queue []ledgerItem // oldest first
-	bytes int64
+	bytes int64        // of the queue and of the calls held back from it
+	held  int64        // the part of bytes that is held back
 	// The first pending calls of the queue were sent as the batch seq and not
 	// acknowledged. The batch is sent again as it was, since the hub stores a
 	// batch once by its number.
@@ -71,9 +73,49 @@ func (p *AnalyticsPulsePlugin) EnableLedger(on func() bool) {
 // without the content they stand for. It never blocks, and returns false when
 // it did not take the call.
 func (p *AnalyticsPulsePlugin) BufferLedgerEntry(e *capture.Entry) bool {
+	o, msg := p.ledgerMessage(e)
+	if msg == nil {
+		return false
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if !o.reserve(int64(len(msg))) {
+		return false
+	}
+	o.push(msg)
+	return true
+}
+
+// HoldLedgerEntry takes a call's rows as BufferLedgerEntry does, but queues them
+// only when release is called, with the categories found since. Until then they
+// count twice in the queue's size, for what waits with them.
+func (p *AnalyticsPulsePlugin) HoldLedgerEntry(e *capture.Entry) (release func([]classify.Placement), ok bool) {
+	o, msg := p.ledgerMessage(e)
+	if msg == nil {
+		return nil, false
+	}
+	held := 2 * int64(len(msg))
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if !o.reserve(held) {
+		return nil, false
+	}
+	o.held += held
+	return func(placements []classify.Placement) {
+		msg := place(msg, placements)
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		o.bytes += int64(len(msg)) - held
+		o.held -= held
+		o.push(msg)
+	}, true
+}
+
+// ledgerMessage is a call's serialized rows, nil when they can't be sent.
+func (p *AnalyticsPulsePlugin) ledgerMessage(e *capture.Entry) (*ledgerOutbox, []byte) {
 	o := p.ledger.Load()
 	if o == nil {
-		return false
+		return nil, nil
 	}
 	blocks := make([]*models.LedgerBlock, len(e.Blocks))
 	for i := range e.Blocks {
@@ -82,11 +124,39 @@ func (p *AnalyticsPulsePlugin) BufferLedgerEntry(e *capture.Entry) bool {
 	msg, err := proto.Marshal(wire.ToProto(&e.Call, blocks))
 	if err != nil {
 		log.Error().Err(err).Str("request_id", e.Call.RequestID).Msg("Context ledger: a call's rows could not be serialized")
-		return false
+		return nil, nil
 	}
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.bytes+int64(len(msg)) > o.maxBytes {
+	return o, msg
+}
+
+// place is a serialized call with these categories in its rows.
+func place(msg []byte, placements []classify.Placement) []byte {
+	if len(placements) == 0 {
+		return msg
+	}
+	call := &pb.LedgerCallProto{}
+	if proto.Unmarshal(msg, call) != nil { // this process marshalled it
+		return msg
+	}
+	for _, p := range placements {
+		b := call.Blocks[p.Block]
+		b.CategoryId, b.Source, b.Confidence = uint32(p.Category), uint32(p.Source), p.Confidence
+		if p.LLMID != 0 {
+			id := uint32(p.LLMID)
+			b.ClassifierLlmId = &id
+		}
+	}
+	out, err := proto.Marshal(call)
+	if err != nil {
+		return msg
+	}
+	return out
+}
+
+// reserve counts size bytes as queued, or returns false when they do not fit.
+// The caller holds mu.
+func (o *ledgerOutbox) reserve(size int64) bool {
+	if o.bytes+size > o.maxBytes {
 		if o.refused++; time.Since(o.loggedFull) >= ledgerFullLogEvery {
 			log.Warn().Int("ledger_calls", o.refused).Int64("queued_bytes", o.bytes).
 				Msg("Context ledger rows discarded: the queue for the control plane is full. Usage records are not affected")
@@ -94,17 +164,21 @@ func (p *AnalyticsPulsePlugin) BufferLedgerEntry(e *capture.Entry) bool {
 		}
 		return false
 	}
+	o.bytes += size
+	return true
+}
+
+// push queues a call whose bytes are counted. The caller holds mu.
+func (o *ledgerOutbox) push(msg []byte) {
 	o.queue = append(o.queue, ledgerItem{msg, time.Now()})
-	o.bytes += int64(len(msg))
 	// While a batch is pending the loop is sending it, and goes on with the rest,
 	// or the hub did not take it: then the timer brings the next attempt.
-	if o.pending == 0 && (len(o.queue) >= ledgerBatchCalls || o.bytes >= ledgerBatchBytes) {
+	if o.pending == 0 && (len(o.queue) >= ledgerBatchCalls || o.bytes-o.held >= ledgerBatchBytes) {
 		select {
 		case o.kick <- struct{}{}:
 		default:
 		}
 	}
-	return true
 }
 
 func (p *AnalyticsPulsePlugin) runLedger(o *ledgerOutbox) {

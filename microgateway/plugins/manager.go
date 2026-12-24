@@ -22,6 +22,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/plugins"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/capture"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/classify"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/gatewayplugin/interfaces"
 	"github.com/TykTechnologies/midsommar/v2/pkg/gatewayplugin/sdk"
@@ -2141,6 +2142,18 @@ func (pm *PluginManager) BufferLedgerEntry(e *capture.Entry) bool {
 	p := pm.analyticsPulseLocked()
 	pm.mu.RUnlock()
 	return p != nil && p.BufferLedgerEntry(e)
+}
+
+// HoldLedgerEntry is BufferLedgerEntry for a call whose blocks' categories are
+// still being found: its rows go out once release is called.
+func (pm *PluginManager) HoldLedgerEntry(e *capture.Entry) (release func([]classify.Placement), ok bool) {
+	pm.mu.RLock()
+	p := pm.analyticsPulseLocked()
+	pm.mu.RUnlock()
+	if p == nil {
+		return nil, false
+	}
+	return p.HoldLedgerEntry(e)
 }
 
 // BufferCaptureEvents forwards agent tracing capture events to the analytics

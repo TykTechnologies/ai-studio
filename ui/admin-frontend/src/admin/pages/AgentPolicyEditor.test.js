@@ -1,0 +1,323 @@
+import React from "react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import "@testing-library/jest-dom";
+import { ThemeProvider } from "@mui/material/styles";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { UnsavedChangesProvider } from "../../components/unsaved-changes";
+import testTheme from "../utils/testTheme";
+import AgentPolicyDetail from "./AgentPolicyDetail";
+import AgentPolicyEditor from "./AgentPolicyEditor";
+import apiClient from "../utils/apiClient";
+
+jest.mock("../utils/apiClient", () => ({
+  __esModule: true,
+  default: { get: jest.fn(), post: jest.fn(), put: jest.fn(), delete: jest.fn() },
+}));
+jest.mock("../context/PermissionsContext", () => ({ usePermissions: () => ({ can: () => true, canAnywhere: () => true }) }));
+let mockEnterprise = true;
+jest.mock("../context/EditionContext", () => ({ useEdition: () => ({ isEnterprise: mockEnterprise }) }));
+
+const answer = (data) => Promise.resolve({ data: { data } });
+const refuse = (status, ...details) => Promise.reject({ response: { status, data: { errors: details.map((detail) => ({ detail })) } } });
+
+let current;
+let policies;
+let preview;
+let publish;
+const agent = (more) => ({ agent_type: "claude_code", assigned: true, warnings: [], not_enforced: [], changes: [], files: [], ...more });
+
+// The bodies of the requests to a path, as text.
+const sent = (path) => apiClient.post.mock.calls.filter(([url]) => url === `/policy-packs/eng/${path}`).map(([, body]) => body);
+const lastPolicy = () => JSON.parse(sent("preview").at(-1)).policy;
+const json = () => screen.getByLabelText("Policy as JSON");
+const openJSON = () => fireEvent.click(screen.getByRole("tab", { name: "JSON" }));
+const openForm = () => fireEvent.click(screen.getByRole("tab", { name: "Form" }));
+const section = (key) => within(screen.getByTestId(`section-${key}`));
+const previewed = () => waitFor(() => expect(screen.getByRole("button", { name: "Publish" })).toBeEnabled(), { timeout: 3000 });
+
+const renderEditor = async () => {
+  render(
+    <ThemeProvider theme={testTheme}>
+      <MemoryRouter initialEntries={["/admin/agent-policies/eng/edit"]}>
+        <UnsavedChangesProvider>
+          <Routes>
+            <Route path="/admin/agent-policies/:id" element={<AgentPolicyDetail />} />
+            <Route path="/admin/agent-policies/:id/edit" element={<AgentPolicyEditor />} />
+          </Routes>
+        </UnsavedChangesProvider>
+      </MemoryRouter>
+    </ThemeProvider>,
+  );
+  await screen.findByRole("tab", { name: "Form" });
+};
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockEnterprise = true;
+  current = "1";
+  policies = { 1: { schema_version: 1, models: { enforcement: "default", default: "model-1" } } };
+  preview = () => answer({ current_version: current, agents: [agent()] });
+  publish = () => {
+    current = "2";
+    policies[2] = policies[1];
+    return answer({ version: "2", agents: [] });
+  };
+  apiClient.get.mockImplementation((url) => {
+    if (url === "/policy-packs/eng") return answer({ id: "eng", name: "Engineering", current_version: current });
+    if (url === "/agent-types") return answer([{ id: "claude_code", name: "Claude Code" }, { id: "codex", name: "Codex" }]);
+    const version = url.match(/versions\/(.+)$/)?.[1];
+    if (version) return answer({ version, checksum: "sum", policy: policies[version] });
+    return answer([]);
+  });
+  apiClient.post.mockImplementation((url) => (url.endsWith("/preview") ? preview() : publish()));
+});
+
+describe("AgentPolicyEditor form", () => {
+  it("edits the text of the JSON view, and keeps what it cannot show", async () => {
+    policies[1] = {
+      schema_version: 1,
+      later: { a: 1 },
+      models: { enforcement: "lock", default: "model-1", later: true },
+      permissions: { deny: ["read:a\nb"], ask: ["shell:rm *"] },
+      sandbox: "strict",
+    };
+    await renderEditor();
+    expect(screen.getAllByText("Only in the JSON view, and kept as it is: later")).toHaveLength(2);
+    expect(section("permissions").getByText(/Deny: the form cannot show this value/)).toBeInTheDocument();
+    expect(screen.getByText(/The form cannot show this section/)).toBeInTheDocument();
+    fireEvent.change(section("models").getByLabelText("Default model"), { target: { value: "model-9" } });
+    fireEvent.change(section("permissions").getByLabelText("Ask"), { target: { value: "shell:rm *\n\nwrite:~/x " } });
+    openJSON();
+    const expected = {
+      schema_version: 1,
+      later: { a: 1 },
+      models: { enforcement: "lock", default: "model-9", later: true },
+      permissions: { deny: ["read:a\nb"], ask: ["shell:rm *", "write:~/x"] },
+      sandbox: "strict",
+    };
+    expect(JSON.parse(json().value)).toEqual(expected);
+    await previewed();
+    expect(lastPolicy()).toEqual(expected);
+  });
+
+  it("shows what is typed as JSON", async () => {
+    await renderEditor();
+    openJSON();
+    fireEvent.change(json(), { target: { value: '{"schema_version":1,"models":{"default":"typed"}}' } });
+    openForm();
+    expect(section("models").getByLabelText("Default model")).toHaveValue("typed");
+    openJSON();
+    fireEvent.change(json(), { target: { value: "{" } });
+    expect(await screen.findByText(/Not valid JSON/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Publish" })).toBeDisabled();
+    openForm();
+    expect(screen.getByText(/The form cannot show this policy/)).toBeInTheDocument();
+  });
+
+  it("adds, locks and removes sections", async () => {
+    await renderEditor();
+    const state = (key) => section(key).getByLabelText(/enforcement$/);
+    expect(state("sandbox")).toHaveValue("none");
+    fireEvent.change(state("sandbox"), { target: { value: "lock" } });
+    fireEvent.click(section("sandbox").getByLabelText(/only reach the hosts listed/));
+    openJSON();
+    expect(JSON.parse(json().value).sandbox).toEqual({ enforcement: "lock", mode: "workspace_write", network: { allow: [] } });
+    openForm();
+    fireEvent.click(section("sandbox").getByLabelText(/only reach the hosts listed/));
+    fireEvent.change(state("models"), { target: { value: "none" } });
+    openJSON();
+    expect(JSON.parse(json().value)).toEqual({ schema_version: 1, sandbox: { enforcement: "lock", mode: "workspace_write" } });
+  });
+
+  it("restores a section that is switched off and on again", async () => {
+    await renderEditor();
+    const state = section("models").getByLabelText(/enforcement$/);
+    fireEvent.change(state, { target: { value: "none" } });
+    fireEvent.change(state, { target: { value: "default" } });
+    expect(section("models").getByLabelText("Default model")).toHaveValue("model-1");
+  });
+
+  it("edits MCP servers and hooks", async () => {
+    policies[1] = { schema_version: 1, mcp: {}, hooks: { commands: [] } };
+    await renderEditor();
+    const required = within(section("mcp").getByRole("group", { name: "Servers set up for every user" }));
+    fireEvent.click(required.getByRole("button", { name: "Add server" }));
+    fireEvent.change(required.getByLabelText("Name"), { target: { value: "jira" } });
+    fireEvent.change(required.getByLabelText("By"), { target: { value: "command" } });
+    fireEvent.change(required.getByLabelText("Command"), { target: { value: "npx\n-y\njira" } });
+    const denied = within(section("mcp").getByRole("group", { name: "Denied servers" }));
+    fireEvent.click(denied.getByRole("button", { name: "Add server" }));
+    fireEvent.click(denied.getByRole("button", { name: "Add server" }));
+    fireEvent.change(denied.getAllByLabelText("Name")[1], { target: { value: "b" } });
+    fireEvent.click(denied.getByRole("button", { name: "Remove Denied servers 1" }));
+    fireEvent.click(section("hooks").getByRole("button", { name: "Add hook" }));
+    fireEvent.change(section("hooks").getByLabelText("Event"), { target: { value: "stop" } });
+    fireEvent.change(section("hooks").getByLabelText("Command"), { target: { value: "echo done" } });
+    fireEvent.change(section("hooks").getByLabelText("Timeout (seconds)"), { target: { value: "5" } });
+    openJSON();
+    expect(JSON.parse(json().value)).toEqual({
+      schema_version: 1,
+      mcp: { required: [{ name: "jira", command: ["npx", "-y", "jira"] }], deny: [{ name: "b" }] },
+      hooks: { commands: [{ event: "stop", command: "echo done", timeout_seconds: 5 }] },
+    });
+  });
+
+  it("offers no locks in the Community Edition, and shows what AI Studio says", async () => {
+    mockEnterprise = false;
+    preview = () => refuse(402, "Locks need Enterprise.");
+    policies[1].models.enforcement = "lock";
+    await renderEditor();
+    expect(section("sandbox").getByRole("option", { name: "Locked (Enterprise)" })).toBeDisabled();
+    expect(await screen.findByText("Locks need Enterprise.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Publish" })).toBeDisabled();
+  });
+});
+
+describe("AgentPolicyEditor preview", () => {
+  it("shows each agent type with its files, differences and changes", async () => {
+    const lost = { code: "not_enforced", field: "sandbox.mode", message: "It can still write." };
+    preview = () =>
+      answer({
+        current_version: "1",
+        note: "Generic gets nothing.",
+        agents: [
+          agent({
+            warnings: [lost, { code: "requires", field: "gateway", message: "Needs a login." }],
+            not_enforced: [lost],
+            files: [{ name: "settings.json", content: '{"model": "x"}' }],
+            changes: [
+              { kind: "changed", file: "settings.json", path: ["env", "MODEL"], old: "a", new: false },
+              { kind: "added", file: "settings.json", path: ["rules"], list: "last_wins", position: 3, new: "deny" },
+            ],
+          }),
+          agent({ agent_type: "codex", assigned: false, refused: "no address" }),
+        ],
+      });
+    await renderEditor();
+    const claude = within(await screen.findByTestId("preview-claude_code", {}, { timeout: 3000 }));
+    expect(claude.getAllByText(/It can still write/)).toHaveLength(1);
+    expect(claude.getByText(/Needs a login/)).toBeInTheDocument();
+    expect(claude.getByText('{"model": "x"}')).toBeInTheDocument();
+    const changes = within(claude.getByRole("list", { name: "Changes" })).getAllByRole("listitem");
+    expect(changes[0]).toHaveTextContent('Changed env › MODEL in settings.jsonBefore: "a"After: false');
+    expect(changes[1]).toHaveTextContent('Added rules in settings.json, rule 3After: "deny"');
+    expect(screen.getByText("Generic gets nothing.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Codex" }));
+    expect(screen.getByText("It gets no settings: no address")).toBeInTheDocument();
+    expect(screen.getByText("The policy is not assigned to this agent type.")).toBeInTheDocument();
+  });
+
+  it("lists every problem, and drops an answer for an older text", async () => {
+    let first;
+    preview = () => new Promise((resolve) => { first = resolve; });
+    await renderEditor();
+    await waitFor(() => expect(first).toBeDefined(), { timeout: 3000 });
+    preview = () => refuse(400, "models.default is too long", "gateway needs base_urls");
+    fireEvent.change(section("models").getByLabelText("Default model"), { target: { value: "x" } });
+    const problems = await screen.findByTestId("policy-problems", {}, { timeout: 3000 });
+    expect(problems).toHaveTextContent("models.default is too long");
+    expect(problems).toHaveTextContent("gateway needs base_urls");
+    await act(async () => first({ data: { data: { agents: [agent()] } } }));
+    expect(screen.getByTestId("policy-problems")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Publish" })).toBeDisabled();
+  });
+});
+
+describe("AgentPolicyEditor publish", () => {
+  const openDialog = async () => {
+    await previewed();
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Publish policy" }));
+    await waitFor(() => expect(dialog.getByRole("button", { name: "Publish" })).toBeEnabled());
+    return dialog;
+  };
+
+  it("shows the changes, publishes the text as it is, and goes back to the policy", async () => {
+    preview = () =>
+      answer({
+        current_version: current,
+        agents: [
+          agent({ changes: [{ kind: "removed", file: "settings.json", path: ["model"], old: "a" }] }),
+          agent({ agent_type: "codex", assigned: false }),
+        ],
+      });
+    await renderEditor();
+    openJSON();
+    const text = '{"schema_version":1,"models":{"default":"a","default":"b"}}';
+    fireEvent.change(json(), { target: { value: text } });
+    const dialog = await openDialog();
+    expect(dialog.getByTestId("publish-claude_code")).toHaveTextContent("Removed model");
+    expect(dialog.queryByTestId("publish-codex")).not.toBeInTheDocument();
+    expect(dialog.queryByText(/after you opened the editor/)).not.toBeInTheDocument();
+    fireEvent.click(dialog.getByRole("button", { name: "Publish" }));
+    expect(await screen.findByText("Version 2 is now the current version.")).toBeInTheDocument();
+    expect(sent("versions")).toEqual([`{"policy":${text},"confirmed_agent_types":[]}`]);
+  });
+
+  it("does not publish over a version that it did not compare with", async () => {
+    await renderEditor();
+    const dialog = await openDialog();
+    current = "5";
+    fireEvent.click(dialog.getByRole("button", { name: "Publish" }));
+    expect(await dialog.findByText(/Version 5 was published after you opened the editor/)).toBeInTheDocument();
+    expect(sent("versions")).toEqual([]);
+    publish = () => answer({ version: "6", agents: [] });
+    policies[5] = policies[1];
+    fireEvent.click(dialog.getByRole("button", { name: "Publish" }));
+    expect(await screen.findByText("Version 6 is now the current version.")).toBeInTheDocument();
+    expect(sent("versions")).toHaveLength(1);
+  });
+
+  it("checks the version again after a confirmation, and sends the same policy", async () => {
+    const needs = { response: { status: 409, data: { needs_confirmation: [{ agent_type: "codex", not_enforced: [] }] } } };
+    publish = () => Promise.reject(needs);
+    await renderEditor();
+    const dialog = await openDialog();
+    const confirm = async () => {
+      fireEvent.click(await screen.findByLabelText("I accept this for Codex"));
+      fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+      await waitFor(() => expect(screen.queryByLabelText("I accept this for Codex")).not.toBeInTheDocument());
+    };
+    fireEvent.click(dialog.getByRole("button", { name: "Publish" }));
+    await screen.findByLabelText("I accept this for Codex");
+    current = "5";
+    policies[5] = policies[1];
+    await confirm();
+    expect(await dialog.findByText(/Version 5 was published/)).toBeInTheDocument();
+    expect(sent("versions")).toHaveLength(1);
+    // What was confirmed for the comparison with version 1 is asked again.
+    fireEvent.click(dialog.getByRole("button", { name: "Publish" }));
+    await screen.findByLabelText("I accept this for Codex");
+    publish = () => answer({ version: "6", agents: [] });
+    await confirm();
+    expect(await screen.findByText("Version 6 is now the current version.")).toBeInTheDocument();
+    const bodies = sent("versions").map((b) => JSON.parse(b));
+    expect(bodies.map((b) => b.confirmed_agent_types)).toEqual([[], [], ["codex"]]);
+    expect(new Set(bodies.map((b) => JSON.stringify(b.policy))).size).toBe(1);
+  });
+
+  it("stays open with the reason when it is refused", async () => {
+    publish = () => refuse(400, "claude_code: no address");
+    await renderEditor();
+    const dialog = await openDialog();
+    fireEvent.click(dialog.getByRole("button", { name: "Publish" }));
+    expect(await dialog.findByText("claude_code: no address")).toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Publish" })).toBeEnabled();
+  });
+});
+
+describe("AgentPolicyEditor leaving", () => {
+  it("asks before it drops changes", async () => {
+    await renderEditor();
+    fireEvent.change(section("models").getByLabelText("Default model"), { target: { value: "x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    expect(screen.getByTestId("section-models")).toBeInTheDocument();
+  });
+
+  it("does not ask without changes", async () => {
+    await renderEditor();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByTestId("policy-assigned")).toBeInTheDocument();
+  });
+});

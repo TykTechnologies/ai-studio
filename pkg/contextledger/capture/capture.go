@@ -53,6 +53,7 @@ type Entry struct {
 type Block struct {
 	models.LedgerBlock
 	Content contextledger.Block
+	Tool    string // of a tool result, "" when it is not known
 }
 
 // Sink takes an entry. It returns false when it had to drop it: later calls
@@ -331,7 +332,7 @@ func build(cfg *config, c *Call, heads []*head) (*Entry, *head, error) {
 				category = contextledger.CategoryUnclassified
 			}
 		}
-		e.Blocks = append(e.Blocks, Block{Content: b, LedgerBlock: models.LedgerBlock{
+		e.Blocks = append(e.Blocks, Block{Content: b, Tool: tool, LedgerBlock: models.LedgerBlock{
 			CallID: call.CallID, CalledAt: call.CalledAt, Part: part, Ordinal: i,
 			Kind: b.Kind, Role: b.Role, Name: b.Name, Fingerprint: raw(fp), Bytes: len(b.Body),
 			CategoryID: category, Source: source,

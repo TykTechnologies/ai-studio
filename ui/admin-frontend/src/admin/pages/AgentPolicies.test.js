@@ -1,0 +1,256 @@
+import React from "react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import "@testing-library/jest-dom";
+import { ThemeProvider } from "@mui/material/styles";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import testTheme from "../utils/testTheme";
+import AgentPolicies from "./AgentPolicies";
+import AgentPolicyDetail from "./AgentPolicyDetail";
+import { useLoaded } from "../components/agent-policies/useAgentPolicies";
+import apiClient from "../utils/apiClient";
+
+jest.mock("../utils/apiClient", () => ({
+  __esModule: true,
+  default: { get: jest.fn(), post: jest.fn(), put: jest.fn(), delete: jest.fn() },
+}));
+let mockGranted = () => true;
+jest.mock("../context/PermissionsContext", () => ({ usePermissions: () => ({ can: (p) => mockGranted(p), canAnywhere: (p) => mockGranted(p) }) }));
+
+const eng = { id: "eng", name: "Engineering", description: "For all.", current_version: "2", updated_at: "2026-12-01T10:00:00Z" };
+const draft = { id: "draft", name: "Draft", description: "", current_version: "", updated_at: "2026-12-01T10:00:00Z" };
+const version = (n) => ({ pack_id: "eng", version: n, checksum: `sum-of-version-${n}`, published_by: 1, published_at: "2026-12-01T10:00:00Z" });
+const policyOf = (n) => ({ schema_version: 1, models: { default: `model-${n}` } });
+const answer = (data) => Promise.resolve({ data: { data } });
+const only = (list, packId) => (packId ? list.filter((a) => a.pack_id === packId) : list);
+let routes;
+
+const renderAt = (path) =>
+  render(
+    <ThemeProvider theme={testTheme}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/admin/agent-policies" element={<AgentPolicies />} />
+          <Route path="/admin/agent-policies/:id" element={<AgentPolicyDetail />} />
+        </Routes>
+      </MemoryRouter>
+    </ThemeProvider>,
+  );
+const action = async (name, item) => {
+  fireEvent.click(await screen.findByLabelText(`Actions for ${name}`));
+  fireEvent.click(await screen.findByRole("menuitem", { name: item }));
+};
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockGranted = () => true;
+  routes = {
+    "/policy-packs": [eng, draft],
+    "/policy-packs/eng": eng,
+    "/policy-packs/draft": draft,
+    "/policy-packs/eng/versions": [version("2"), version("1")],
+    "/policy-packs/draft/versions": [],
+    "/policy-packs/eng/versions/1": { ...version("1"), policy: policyOf("1") },
+    "/policy-packs/eng/versions/2": { ...version("2"), policy: policyOf("2") },
+    "/policy-assignments": [
+      { id: 1, agent_type: "claude_code", pack_id: "eng", pack_version: "2" },
+      { id: 2, agent_type: "", project_id: 7, pack_id: "eng", pack_version: "2" },
+      { id: 3, agent_type: "codex", pack_id: "other", pack_version: "1" },
+    ],
+    "/agent-types": [{ id: "claude_code", name: "Claude Code" }],
+    "/projects": [{ id: "7", attributes: { name: "Checkout" } }],
+  };
+  apiClient.get.mockImplementation((url, config) =>
+    routes[url] ? answer(only(routes[url], config?.params?.pack_id)) : Promise.reject({ response: { status: 404, data: { errors: [{ detail: `no ${url}` }] } } }),
+  );
+});
+
+describe("AgentPolicies", () => {
+  it("lists the policies and where they are assigned", async () => {
+    renderAt("/admin/agent-policies");
+    const table = await screen.findByRole("table", { name: "Agent policies" });
+    expect(await within(table).findByText("Claude Code, Studio-wide")).toBeInTheDocument();
+    expect(await within(table).findByText("All agent types, project Checkout")).toBeInTheDocument();
+    expect(within(table).queryByText(/codex/)).not.toBeInTheDocument();
+    expect(within(table).getByText("Not published")).toBeInTheDocument();
+    expect(within(table).getByText("Nothing")).toBeInTheDocument();
+  });
+
+  it("does not ask for projects without the permission to read them", async () => {
+    mockGranted = (p) => p === "policy-packs:read";
+    renderAt("/admin/agent-policies");
+    expect(await screen.findByText("All agent types, project #7")).toBeInTheDocument();
+    expect(apiClient.get.mock.calls.map(([url]) => url)).not.toContain("/projects");
+  });
+
+  it("does not say that there are no policies if they could not be loaded", async () => {
+    const policies = routes["/policy-packs"];
+    delete routes["/policy-packs"];
+    renderAt("/admin/agent-policies");
+    expect(await screen.findByText("no /policy-packs")).toBeInTheDocument();
+    expect(screen.queryByText("No policies")).not.toBeInTheDocument();
+    routes["/policy-packs"] = policies;
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    expect(await screen.findByText("Engineering")).toBeInTheDocument();
+    expect(screen.queryByText("no /policy-packs")).not.toBeInTheDocument();
+  });
+
+  it("creates a policy and opens it", async () => {
+    apiClient.post.mockRejectedValueOnce({ response: { status: 409, data: { errors: [{ detail: "it exists" }] } } });
+    apiClient.post.mockImplementationOnce(() => answer(draft));
+    renderAt("/admin/agent-policies");
+    fireEvent.click(await screen.findByRole("button", { name: "Add policy" }));
+    fireEvent.change(screen.getByLabelText(/^ID/), { target: { value: " draft " } });
+    fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: "Draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("it exists")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("No version is published yet.")).toBeInTheDocument();
+    expect(apiClient.post).toHaveBeenLastCalledWith("/policy-packs", { id: "draft", name: "Draft", description: "" });
+  });
+});
+
+describe("AgentPolicyDetail", () => {
+  it("shows the current version and where it is assigned", async () => {
+    renderAt("/admin/agent-policies/eng");
+    expect(await screen.findByTestId("policy-document")).toHaveTextContent('"default": "model-2"');
+    await waitFor(() =>
+      expect(screen.getByTestId("policy-assigned")).toHaveTextContent(
+        "Assigned to: Claude Code, Studio-wide; All agent types, project Checkout.",
+      ),
+    );
+  });
+
+  it("offers nothing that needs a permission the user lacks", async () => {
+    mockGranted = (p) => p.endsWith(":read");
+    const view = renderAt("/admin/agent-policies");
+    await screen.findByText("Engineering");
+    expect(screen.queryByRole("button", { name: "Add policy" })).not.toBeInTheDocument();
+    view.unmount();
+    renderAt("/admin/agent-policies/eng");
+    fireEvent.click(await screen.findByRole("tab", { name: "Versions" }));
+    expect(screen.queryByRole("button", { name: "Edit details" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByLabelText("Actions for version 1"));
+    expect(await screen.findByRole("menuitem", { name: "View" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /Roll back/ })).not.toBeInTheDocument();
+  });
+
+  it("offers roll back to someone who may only publish", async () => {
+    mockGranted = (p) => p === "policy-packs:read" || p === "policy-packs:publish";
+    renderAt("/admin/agent-policies/eng");
+    fireEvent.click(await screen.findByRole("tab", { name: "Versions" }));
+    expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
+    await action("version 1", "View");
+    expect(await screen.findByText(/"model-1"/)).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText("Actions for version 1"));
+    expect(await screen.findByRole("menuitem", { name: /Roll back/ })).toBeInTheDocument();
+  });
+
+  const startRollback = async () => {
+    renderAt("/admin/agent-policies/eng");
+    fireEvent.click(await screen.findByRole("tab", { name: "Versions" }));
+    await action("version 1", "Roll back to this version");
+    expect(await screen.findByText(/Version 1 replaces version 2 for: Claude Code, Studio-wide/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Roll back" }));
+  };
+  const needs = (...agents) => ({
+    response: {
+      status: 409,
+      data: {
+        errors: [{ detail: "confirm" }],
+        needs_confirmation: agents.map((agent_type) => ({
+          agent_type,
+          not_enforced: [{ code: "not_enforced", field: "sandbox.mode", message: `${agent_type} can still write.` }],
+        })),
+      },
+    },
+  });
+
+  it("rolls back once every agent type that needs it is confirmed", async () => {
+    apiClient.post.mockRejectedValueOnce(needs("claude_code", "codex"));
+    apiClient.post.mockImplementationOnce(() => {
+      routes["/policy-packs/eng"] = { ...eng, current_version: "1" };
+      return answer({ ...version("1"), note: "Generic gets nothing.", agents: [{ agent_type: "codex", refused: "no address" }] });
+    });
+    await startRollback();
+    const go = await screen.findByRole("button", { name: "Continue" });
+    expect(screen.getByTestId("confirm-claude_code")).toHaveTextContent("claude_code can still write.");
+    fireEvent.click(screen.getByLabelText("I accept this for Claude Code"));
+    expect(go).toBeDisabled();
+    fireEvent.click(screen.getByLabelText("I accept this for codex"));
+    fireEvent.click(go);
+    expect(await screen.findByText("Version 1 is now the current version.")).toBeInTheDocument();
+    expect(screen.getByText("Generic gets nothing.")).toBeInTheDocument();
+    expect(screen.getByText("codex gets no settings: no address")).toBeInTheDocument();
+    expect(apiClient.post.mock.calls).toEqual([
+      ["/policy-packs/eng/rollback", { version: "1", confirmed_agent_types: [] }],
+      ["/policy-packs/eng/rollback", { version: "1", confirmed_agent_types: ["claude_code", "codex"] }],
+    ]);
+    await waitFor(() => expect(apiClient.get.mock.calls.filter(([url]) => url === "/policy-packs/eng")).toHaveLength(2));
+  });
+
+  it("asks again if more is needed, and changes nothing when cancelled", async () => {
+    apiClient.post.mockRejectedValueOnce(needs("claude_code")).mockRejectedValueOnce(needs("codex"));
+    await startRollback();
+    fireEvent.click(await screen.findByLabelText("I accept this for Claude Code"));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByLabelText("I accept this for codex")).not.toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByTestId("confirm-codex")).not.toBeInTheDocument());
+    expect(apiClient.post).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(/is now the current version/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Could not roll back/)).not.toBeInTheDocument();
+  });
+
+  it("sends all that was confirmed, and nothing else", async () => {
+    apiClient.post.mockRejectedValueOnce(needs("claude_code")).mockRejectedValueOnce(needs("codex"));
+    apiClient.post.mockImplementationOnce(() => answer(version("1")));
+    await startRollback();
+    fireEvent.click(await screen.findByLabelText("I accept this for Claude Code"));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(await screen.findByLabelText("I accept this for codex"));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByText("Version 1 is now the current version.")).toBeInTheDocument();
+    expect(apiClient.post.mock.calls.map(([, body]) => body.confirmed_agent_types)).toEqual([
+      [],
+      ["claude_code"],
+      ["claude_code", "codex"],
+    ]);
+  });
+
+  it("does not offer to roll back to the current version", async () => {
+    renderAt("/admin/agent-policies/eng");
+    fireEvent.click(await screen.findByRole("tab", { name: "Versions" }));
+    fireEvent.click(await screen.findByLabelText("Actions for version 2"));
+    expect(await screen.findByRole("menuitem", { name: "Roll back to this version" })).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("shows why a roll back or a deletion is refused", async () => {
+    apiClient.post.mockRejectedValueOnce({ response: { status: 402, data: { errors: [{ detail: "Locks need Enterprise." }] } } });
+    apiClient.delete.mockRejectedValueOnce({ response: { status: 409, data: { errors: [{ detail: "It is assigned." }] } } });
+    await startRollback();
+    expect(await screen.findByText("Locks need Enterprise.")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete policy" }));
+    expect(await screen.findByText("It is assigned.")).toBeInTheDocument();
+  });
+
+  it("says when there is no such policy", async () => {
+    renderAt("/admin/agent-policies/gone");
+    expect(await screen.findByText("no /policy-packs/gone")).toBeInTheDocument();
+  });
+});
+
+describe("useLoaded", () => {
+  it("drops an answer that a newer request has overtaken", async () => {
+    const answers = [];
+    const load = () => new Promise((resolve) => answers.push(resolve));
+    const { result } = renderHook(() => useLoaded(load));
+    act(() => {
+      result.current.reload();
+    });
+    await act(async () => answers[1]("new"));
+    await act(async () => answers[0]("old"));
+    expect(result.current.data).toBe("new");
+  });
+});
