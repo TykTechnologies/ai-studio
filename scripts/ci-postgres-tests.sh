@@ -192,6 +192,10 @@ ROOT_GOWORK=$ROOT/enterprise.work
 # measurement: it takes minutes with -race, and asserts response times.
 SKIP='^TestCredentialSync_FullSyncOf50000WhileValidating$'
 
+# For one package. go test's own limit is 10 minutes, which ./models/ comes
+# close to with four packages sharing the server; the job ends after 40.
+TIMEOUT=20m
+
 # --- Expand the suites into one run per package. ---------------------------
 linked=false
 labels=() dirs=() tags=() runs=() vars=() pkgs=()
@@ -249,7 +253,7 @@ run_one() {
 	[ -z "${runs[i]}" ] || runflag=(-run "${runs[i]}")
 	! root_ent "${dirs[i]}" "${tags[i]}" || env+=(GOWORK="$ROOT_GOWORK")
 	cd "${dirs[i]}" &&
-		env "${env[@]}" go test "${tagflag[@]}" -json -v -race -count=1 -skip "$SKIP" "${runflag[@]}" "${pkgs[i]}" 2>&1 |
+		env "${env[@]}" go test "${tagflag[@]}" -json -v -race -count=1 -timeout "$TIMEOUT" -skip "$SKIP" "${runflag[@]}" "${pkgs[i]}" 2>&1 |
 		"$TEE" tee "$OUT/run$i.json" >"$OUT/run$i.log"
 }
 
