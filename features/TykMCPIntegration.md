@@ -217,7 +217,7 @@ The GORM relation on `models.App` is `MCPServers []MCPServer gorm:"many2many:app
 |---|---|
 | `id` (UUID string PK) | |
 | `app_id`, `connection_id` | partial unique index where `status IN (minting, active, suspended)` — one live key per App per connection |
-| `status` | `minting \| active \| suspended \| revoked \| failed` |
+| `status` | `minting \| active \| suspended \| rotating_out \| revoked \| failed` |
 | `tyk_key_hash` | stable identifier; plaintext never stored |
 | `tyk_key_plain_token` (`json:"-"`, encrypted) | only when the Dashboard runs unhashed keys (`key_id` equals the plaintext); needed for update/delete |
 | `alias` | `<alias_prefix>app:<app_id>` |
@@ -227,7 +227,7 @@ The GORM relation on `models.App` is `MCPServers []MCPServer gorm:"many2many:app
 | `drift` | `none \| pending_widen \| applying \| error` |
 | `expires_at` | read back from the mint response `data.expires` (policies' `key_expires_in` override the request) |
 | `minted_by_user_id`, `minted_at`, `revealed_to_user_id`, `revealed_at` | reveal happens exactly once, in the mint response |
-| `revoked_by_user_id`, `revoked_at`, `revoke_reason`, `revoke_mode` (`deleted \| inactive_only`) | |
+| `revoked_by_user_id`, `revoked_at`, `revoke_reason`, `revoke_mode` (`deleted \| inactive_only \| switched_off \| requested`, §7.4) | |
 | `last_synced_at`, `last_error`, `lock_version` | |
 
 ### `mcp_access_grants`
@@ -354,7 +354,20 @@ Update proposals reuse `is_update`; on approval Studio applies the diff via the 
 
 **Reconciliation on sync**: `GET /api/keys/{hash}?hashed=true` per live credential. 404 ⇒ `revoked`, reason `deleted_on_dashboard`, grants closed, owner notified. `apply_policies` differs from `applied ∪ external`: ids that belong to a pinned bundle are adopted into `applied`; ids that belong to no bundle are recorded as `external_policy_ids` and reported (`external_change` audit + event) but **never removed**, so Studio and a Dashboard operator do not ping-pong. Drift is then re-evaluated on Studio-owned ids only.
 
-**Suspend / revoke.** App deactivated or credential deactivated → `PUT … is_inactive:true` (`suspended`, reversible; resume re-checks brokerable + drift). App deleted, server unbound from every App on the connection, owner disabled/deleted, admin revoke, connection disabled → `DELETE /api/keys/{hash}?hashed=true`, then **verify with `GET … ?hashed=true` expecting 404**; only then `revoked/deleted`. Any other outcome (400, 200 no-op) ⇒ `PUT is_inactive:true`, `revoke_mode=inactive_only`, and the connection learns `revoke_mode=inactive_only` so the UI says "suspended on Dashboard, delete manually".
+**Suspend / revoke** (`broker.go`). `appBlockedReason` says whether an App may hold a working key: its agent is active, the App is active, its credential is on and it is not orphaned. `followApp` brings a key in step with that: suspended while the App is blocked, resumed when that was the only reason, revoked when the App is gone. It runs in the request that changes the App, credential, user or agent (`SyncAppGrants`), and for every live key at each sync.
+- **Order in core** (`services/app_mcp.go`): callers defer `syncAppMCPGrants`, so ending OAuth tokens and telling the edges never wait for Tyk. One change waits at most 30 s in total (`mcpGrantSyncTimeout`). A failure is logged, not returned; a key that could not be switched off stays `active` with `last_error`.
+- **Off at a Dashboard** means `is_inactive` and no policies: Tyk decides from the policies whether a key is active. The policies stay on the row (`applied`, `external`), and the key keeps their rights inline, because a key with neither policies nor rights may use every API. `putSession` refuses to write such a key. If none of the key's APIs exists, it cannot be switched off (`errNoRightLeft`); it reaches nothing meanwhile, and each sync tries again.
+- **Every switch-off is read back.** `revoke_mode=switched_off` on a suspended row means that a read showed the key to be off. The API shows this as `tyk_confirmed`.
+- **Resume** (`resumeWithAccess`): the policies are worked out first and written in the change that switches the key on. An aggregator is narrowed before and widened afterwards. With nothing left to grant, the key stays suspended with `no access policy remains on the key` and returns by itself.
+- **Suspend reasons decide who resumes:** `app credential inactive` follows the App. A reason typed by an administrator that equals one of AI Studio's own is stored with the prefix `by an administrator:`. A key switched off at Tyk (`switched off on the …`) becomes active again if it is switched on there.
+- **Revoke** (`revokeKey`): the row is marked `revoke_mode=requested` first, so no other change of the key starts. Then delete and read; if Tyk refuses, switch off. If that fails too, the row stays live as `requested`, and every sync tries again.
+- **Second look:** a revoked key is looked at again (`recheckRevoked`) until no change that was under way can still arrive (12 request timeouts after the revoke). At most 100 keys per pass: the 50 revoked last, and those that have waited longest.
+- **Disabled connections** are not synced, but `finishKeys` goes on switching off or ending keys that no read has confirmed. It resumes none.
+- **Whose key is it:** Studio changes or deletes a key only if its `meta_data.studio_credential_id` names the credential. Tyk's usual key hash has 32 bits, so another key can have the hash of one that is gone.
+- **Unreadable key id** (`errKeyIDUnreadable`): `CloseCredential` marks the row revoked after an administrator confirmed the deletion (`key_deleted_in_tyk`), audited as "Close MCP credential without checking its key".
+- **Key ids stored in clear text** (up to 2.3.1, Dashboards without key hashing) are encrypted at start (`encryptPlainKeyIDs`). Error texts are cleaned of keys once an hour per connection (`maskStoredErrors`).
+- **Key settings** (`key_settings.go`): the capabilities `key_update_by_hash` and `key_delete_by_hash` come from a throwaway key, because the Dashboard looks for the key before it looks at the setting. A mint for an agent on a Dashboard requires the first (`requireKeyCanBeSwitchedOff`).
+- **Portal texts** (`api/portal_mcp_errors.go`): errors that quote Tyk or the network are replaced; AI Studio's own are kept.
 
 **Rotate.** Mint new (steps 1–4, allowed because the old row moves to `status=rotating_out`, excluded from the unique index), then revoke old. No grace window in v1.
 
@@ -439,7 +452,7 @@ Admin pages, built on the platform's list/detail/form primitives (`DataTable` + 
 | Dashboard < 5.13 (no `/api/mcps`) | probe `mcp_supported=no`; connection saved, not activatable |
 | Dashboard 5.13/5.14 (no `x-tyk-mcp-server`) | REST-to-MCP hidden in wizard and submission form |
 | Unhashed keys on the Dashboard | plaintext key id stored encrypted; key ops without `hashed=true` |
-| Delete-by-hash unavailable | learned on first revoke by the verify-GET; degrade to `inactive_only` and say so |
+| Change or delete by hash not allowed | found by the key settings check (§7.4), or on the first refusal. Without delete, a revoked key is switched off; without change, a key cannot be suspended or narrowed |
 | Proxy deleted on Dashboard with live keys | `missing`, unpublished, keys suspended, owners + admins notified; same id reappearing resumes after re-check; new id = new asset |
 | Pinned policy deleted on Dashboard | dropped from keys; key suspended if left with no access policy; server not brokerable; admins notified |
 | Policy limits edited on Dashboard | nothing to do (Tyk applies dynamically); cache refresh |
@@ -558,7 +571,7 @@ What the run found and fixed (M8): Dashboard 5.14 persists dry runs (previews ar
 
 ## 20. Tyk 5.17 identity settings and governance (TAS-125)
 
-User documentation: `docs/site/docs/tyk-mcp-integration.md`. Per-agent Tyk keys are not built yet. This section overrides the older sections where they differ.
+User documentation: `docs/site/docs/tyk-mcp-integration.md`. An agent is an App, so it has its own key per connection with the alias `app:<app id>`; there is no separate agent id in the key's metadata. This section overrides the older sections where they differ.
 
 **Capabilities.** `token_exchange_actor`, `mcp_aggregator`, `remote_tool_overrides`, `mcp_2026_07_28` (`models.TykMCP517Capabilities`), in the connection's capabilities JSON. A Dashboard is judged by markers in `GET /api/schemas/apidefs/mcp`; there is none for 2026-07-28, so the aggregator marker stands for it. A known gateway node or MDCB data plane older than 5.17 turns them to `no`; an unknown version to `unverified`. The UI offers a setting only for `ok` (`tykSupports`), and the service refuses it otherwise (`ErrCapabilityUnavailable`). `info.version` of proxies and aggregators is `2026-07-28` when supported, else `2025-11-25`.
 

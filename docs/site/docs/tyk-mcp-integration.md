@@ -140,6 +140,17 @@ manage keys there.
 
 Tyk Gateway connections, and Dashboards without key hashing, need neither.
 
+AI Studio checks both settings when you probe a connection and during syncs:
+once a day while keys can be changed, otherwise once an hour. It needs an MCP
+proxy on the Dashboard for that. The check creates a key named
+`ai-studio-probe` that is switched off, tries to change it, and deletes it. If
+it cannot be deleted, it expires within the hour. While the Dashboard refuses
+to let AI Studio change keys, the connection page shows a warning that names
+the settings.
+
+An [agent](./agent-identity.md) gets a key on a Dashboard connection only if
+the check shows that AI Studio can switch the key off again.
+
 ### API template
 
 A connection can name a Dashboard **API template** (Assets → API templates;
@@ -297,6 +308,11 @@ key** on the App page, one per connection. Minting:
    and an `mcp-remote` snippet, in a response sent with
    `Cache-Control: no-store`.
 
+An App has at most one live key per connection. An agent is an App, so it has
+its own key, never its owner's. The alias is `app:<app id>` after the prefix in
+the connection's key defaults, and that is how the key appears in Tyk's
+analytics.
+
 The plaintext is never stored. AI Studio keeps the key hash (and, on a
 Dashboard that runs unhashed keys, the plaintext id encrypted at rest,
 because that is the only way to update or delete such a key). Administrators
@@ -341,9 +357,55 @@ evaluates that on the spot and on every sync:
 - Policies someone added to the key on the Dashboard are preserved,
   reported as external, and never removed.
 
-Revoking deletes the key and verifies the deletion with a read. Where the
-Dashboard [does not allow that](#dashboard-settings-for-keys), the key is
-switched off instead.
+### Suspending, resuming and revoking
+
+A key follows its App. AI Studio changes the key at Tyk in the same request and
+reads it back to confirm the change.
+
+| In AI Studio | Key at Tyk |
+|---|---|
+| App deactivated, its credential switched off or deleted, its owner disabled or deleted, or the agent [suspended or revoked](./agent-identity.md#suspend-and-revoke) | Switched off. The same key comes back when the App can be used again. A revoked agent's key stays off. |
+| App deleted | Revoked. |
+| Key suspended by an administrator, or its connection disabled | Switched off. An administrator resumes each key under **AI Portal → MCP credentials**, once the connection is active. |
+| Key revoked | Deleted. Where the Dashboard [does not allow that](#dashboard-settings-for-keys), switched off for good. |
+
+A resumed key gets the access it should have now, not what it had before. If
+no access policy is left, or the new one waits for approval, the key stays off
+and comes back by itself once it has access.
+
+**If Tyk is slow or refuses.** When an App or its owner changes, AI Studio
+first ends the App's OAuth tokens and tells the Microgateways. It then waits
+for Tyk for up to 30 seconds in total, however many Apps the change affects.
+What is not done by then, or is refused, is tried again at every sync, and
+until that succeeds the key may still work. This is how you see it:
+
+- **A key that should follow its App** but could not be switched off is still
+  shown as active, with the error.
+- **Suspended and revoked keys** that Tyk has not confirmed to be off show
+  **not yet switched off at Tyk** under MCP credentials. In the API,
+  `tyk_confirmed` is `false`, and `last_error` gives the reason if it is known.
+- **A refused revoke** is an error. The key keeps its status with
+  `revoke_mode` `requested`, cannot be resumed, and is revoked by the first
+  sync that can.
+- **A refused suspend of a single key** is an error too, but AI Studio does not
+  try it again: the key stays active. Correct the cause and suspend it again.
+- **A connection** cannot be disabled while one of its keys cannot be switched
+  off. It cannot be deleted while a revoked key is not confirmed to be off,
+  unless you delete it with force. AI Studio then no longer looks at that key.
+- **App owners** see in the portal that a key may still work. Hosts, addresses
+  and paths are shown to administrators only.
+
+**Keys AI Studio leaves alone.** AI Studio changes or deletes a key only if its
+metadata still has the `studio_credential_id` it wrote. Without it, the
+credential shows an error, and you have to delete the key in Tyk.
+
+**Keys AI Studio can no longer read.** On a Dashboard without key hashing, the
+stored key id cannot be decrypted after `TYK_AI_SECRET_KEY` was changed. Delete
+the key in Tyk, choose **Revoke** and confirm that you have deleted it. AI
+Studio then closes the credential without asking Tyk and records that in the
+audit trail. In the API, send `{"key_deleted_in_tyk": true}` to
+`POST /api/v1/mcp-credentials/{id}/revoke`; for any other key this is refused
+with 409.
 
 ### Servers without keys
 
