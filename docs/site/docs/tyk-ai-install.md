@@ -56,7 +56,7 @@ Install `tyk-ai` where only an administrator can change it:
 | Linux, macOS | `/opt/tyk-ai/tyk-ai` |
 | Windows | `C:\Program Files\tyk-ai\tyk-ai.exe` |
 
-**On Linux and macOS, the agent must also find it by its name.** The settings files that AI Studio generates call plain `tyk-ai`, so it must be in the `PATH`, for the agent as well as in a terminal. The steps below do that, and none of them is optional.
+**The agent must also find it by its name.** The settings files that AI Studio generates call plain `tyk-ai`, so it must be in the `PATH`, for the agent as well as in a terminal. The steps below do that, and none of them is optional.
 
 The commands below are for Intel and AMD on Linux and Windows, and for Apple silicon on macOS. Change the file name for other machines. To update, run the same commands with the new file. If you use the [policy helper](#optional-claude-code-s-policy-helper), replace its copy too.
 
@@ -106,13 +106,13 @@ Then add the folder to the `PATH` of the machine:
 
 Open a new terminal to use `tyk-ai`. Open ones don't see the new `PATH`.
 
-These steps have not been tried on Windows. Using `tyk-ai` from a coding agent has not been tested there yet either.
+See [What was tested](#what-was-tested) for the Windows version that this was tried on.
 
 ### Use the full path in your own settings file
 
 If you write and deploy a settings file yourself, you can name the full path in it instead of `tyk-ai`. Then nobody can put another program of that name first in the `PATH`.
 
-This is for Linux and macOS. Using `tyk-ai` from a coding agent has not been tested on Windows yet.
+This is for Linux and macOS. It has not been tested on Windows.
 
 ### Optional: Claude Code's policy helper
 
@@ -174,7 +174,7 @@ The user must be signed in with `tyk-ai login --agent claude-code` and the same 
 
 **When you update `tyk-ai`, replace both copies.**
 
-The policy helper has not been tested on Windows yet.
+On Windows, the path in step 3 is `C:\\Program Files\\tyk-ai\\tyk-ai-policy.exe`, with doubled backslashes because the file is JSON. See [What was tested](#what-was-tested).
 
 ## Warnings on macOS and Windows
 
@@ -212,11 +212,30 @@ tyk-ai login --agent claude-code --studio https://studio.example.com
 
 For Codex use `--agent codex`, and for OpenCode `--agent opencode`.
 
+**On Windows, the sign-in is kept in Credential Manager** if you logged on with a password. In an SSH session that you opened with a key, `tyk-ai` keeps it in a file in your user profile instead. A sign-in in Credential Manager cannot be read in such a session, so run `tyk-ai login` again there.
+
 Then [name the helper in the agent's settings](./coding-agent-policies.md#use-a-token-helper-instead), if your administrator has not done that yet.
 
 ## What was tested
 
-The commands for Linux were run on an Intel or AMD machine. The files for macOS, Windows and ARM are built the same way but have not been run yet, and the commands for macOS and Windows have not been tried.
+**Linux:** the commands on this page, on an Intel or AMD machine.
+
+**Windows:** Windows Server 2025 on an Intel or AMD machine, with Claude Code 2.1.355 and Codex 0.179.0. A test server stood in for AI Studio and the gateway. These worked:
+
+- the installation with the commands on this page, except that a script changed the machine's `PATH`, not the settings window
+- `tyk-ai setup` for Claude Code and for Codex, and one request from each with a token from `tyk-ai`
+- Claude Code with managed settings from the file and from the registry, and with the policy helper
+- Codex with `requirements.toml`
+
+The policies in this test only set the gateway and the token helper. Permissions, hooks, MCP servers and the sandbox were not tried on Windows, and neither was sending the settings to a machine with a device management system.
+
+**Not tested yet:**
+
+- Windows 11, Windows on ARM and WSL
+- on a Windows desktop: the settings window for the `PATH`, the warning about unsigned files, and `tyk-ai login --browser`
+- the ADMX template
+- OpenCode on Windows
+- the files for macOS and for Linux on ARM, and the commands for macOS
 
 ## See also
 
