@@ -451,8 +451,13 @@ const (
 	//     (defaulted, additive; TAS-120, midsommar-clean-znqr.24): which
 	//     subjects an agent may name in X-Tyk-User-Id. Older code ignores
 	//     them, and its edges take no subject from the header.
-	SchemaVersion          = 93
-	MinReaderSchemaVersion = 92
+	// 94: whatif_results gains status, error (defaulted) and finished_at
+	//     (nullable), and loses projected (midsommar-clean-d5wx.51). The
+	//     minimum reader moves to 94: the migration of older code adds
+	//     projected again, NOT NULL without a default, which fails once a run
+	//     is saved.
+	SchemaVersion          = 94
+	MinReaderSchemaVersion = 94
 )
 
 // studioSchemaRowID is the one row of studio_schema.

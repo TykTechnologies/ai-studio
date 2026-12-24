@@ -662,53 +662,107 @@ type LedgerInsight struct {
 // TableName pins the table name.
 func (LedgerInsight) TableName() string { return "ledger_insights" }
 
-// WhatIfScope is what a what-if run recalculated: the named sessions, or all
-// that match the other members.
+// WhatIfScope is what a what-if run recalculates: named sessions, or all calls of
+// a period that match the other members.
 type WhatIfScope struct {
 	SessionRollupIDs []uint     `json:"session_rollup_ids,omitempty"`
 	ProjectID        *uint      `json:"project_id,omitempty"`
 	AgentType        string     `json:"agent_type,omitempty"`
-	From             *time.Time `json:"from,omitempty"`
-	To               *time.Time `json:"to,omitempty"`
+	From             *time.Time `json:"from,omitempty"` // UTC days
+	To               *time.Time `json:"to,omitempty"`   // exclusive
 }
 
-// WhatIfLever is a lever of a run. Skipped is why it was not applied, "" when
-// it was.
+// WhatIfReason is why a lever was not applied, or why calls are not in a figure.
+type WhatIfReason string
+
+const (
+	WhatIfNotAvailable  WhatIfReason = "not_available"  // this version cannot calculate it
+	WhatIfNeedsSessions WhatIfReason = "needs_sessions" // not for a period
+	WhatIfNoCalls       WhatIfReason = "no_calls"       // no covered call to calculate with
+	WhatIfRawExpired    WhatIfReason = "raw_expired"    // raw rows are gone
+	WhatIfTooManyTools  WhatIfReason = "too_many_tools" // LedgerOtherTools hides which were called
+	WhatIfSessionGone   WhatIfReason = "session_gone"
+	WhatIfCurrency      WhatIfReason = "currency" // priced in another one than the run, or in several
+)
+
+// WhatIfLever is a lever of a run and what it comes to. Each is calculated on
+// its own, so the savings of two do not add up.
 type WhatIfLever struct {
-	ID      string              `json:"id"`
-	Level   contextledger.Level `json:"level"`
-	Params  map[string]any      `json:"params,omitempty"`
-	Skipped string              `json:"skipped,omitempty"`
+	ID     string         `json:"id"`
+	Params map[string]any `json:"params,omitempty"`
+	// Level is the data it was calculated from, or would need.
+	Level contextledger.Level `json:"level"`
+	// Skipped is why it was not applied, "" when it was. It has no figures then,
+	// which is not the same as no savings.
+	Skipped WhatIfReason `json:"skipped,omitempty"`
+	// Baseline is what Projected compares with. It can have fewer calls than the
+	// run's.
+	Baseline  *WhatIfTotals `json:"baseline,omitempty"`
+	Projected *WhatIfTotals `json:"projected,omitempty"`
+	// Items are the tools or servers that would save most, and ItemCount how many
+	// there are in all.
+	Items     []WhatIfItem `json:"items,omitempty"`
+	ItemCount int          `json:"item_count,omitempty"`
 }
 
-// WhatIfTotals are the baseline or the projection of a run.
+// WhatIfItem is what a lever saves on one tool or MCP server.
+type WhatIfItem struct {
+	Name      string `json:"name"`
+	Blocks    int64  `json:"blocks"` // definitions or results
+	Tokens    int64  `json:"tokens"` // in all calls that sent them
+	CostNanos int64  `json:"cost_nanos"`
+}
+
+// WhatIfTotals are the baseline or the projection of a run. All but Calls is of
+// the covered calls only (see "Coverage").
 type WhatIfTotals struct {
-	Calls              int64  `json:"calls"`
-	FailedCalls        int64  `json:"failed_calls"` // counted unchanged, as a lever failed on them
-	UncachedTokens     int64  `json:"uncached_tokens"`
-	CacheReadTokens    int64  `json:"cache_read_tokens"`
-	CacheWriteTokens   int64  `json:"cache_write_tokens"`
-	CacheWrite1hTokens int64  `json:"cache_write_1h_tokens"`
-	OutputTokens       int64  `json:"output_tokens"`
-	CostNanos          int64  `json:"cost_nanos"`
-	Tokenizer          string `json:"tokenizer,omitempty"`
+	Calls            int64  `json:"calls"`
+	CoveredCalls     int64  `json:"covered_calls"`
+	FailedCalls      int64  `json:"failed_calls,omitempty"` // counted unchanged, as a lever failed on them
+	UncachedTokens   int64  `json:"uncached_tokens"`
+	CacheReadTokens  int64  `json:"cache_read_tokens"`
+	CacheWriteTokens int64  `json:"cache_write_tokens"`
+	OutputTokens     int64  `json:"output_tokens"`
+	CostNanos        int64  `json:"cost_nanos"`
+	Tokenizer        string `json:"tokenizer,omitempty"`
+	// LeftOut is the part of the scope that is in none of the figures above.
+	LeftOut []WhatIfLeftOut `json:"left_out,omitempty"`
 }
 
-// WhatIfResult is a saved what-if run. Its figures are estimates at the
-// prices recorded with it.
+// WhatIfLeftOut are calls that are not in a figure: those of a session, or of a
+// period when SessionRollupID is 0.
+type WhatIfLeftOut struct {
+	SessionRollupID uint         `json:"session_rollup_id,omitempty"`
+	Calls           int64        `json:"calls"`
+	Reason          WhatIfReason `json:"reason"`
+}
+
+// WhatIfStatus is the state of a run.
+type WhatIfStatus string
+
+const (
+	WhatIfRunning WhatIfStatus = "running"
+	WhatIfDone    WhatIfStatus = "done"
+	WhatIfFailed  WhatIfStatus = "failed"
+)
+
+// WhatIfResult is a saved what-if run. Its figures are estimates.
 type WhatIfResult struct {
-	ID        uint          `gorm:"primaryKey"`
-	Name      string        `gorm:"type:varchar(255);not null"`
-	CreatedBy uint          `gorm:"not null;index"` // User.ID
-	Shared    bool          `gorm:"not null"`       // visible to others who may see its scope
-	ProjectID *uint         `gorm:"index"`          // the scope's, for access checks
-	Scope     WhatIfScope   `gorm:"type:text;not null;serializer:json"`
-	Levers    []WhatIfLever `gorm:"type:text;not null;serializer:json"`
-	Baseline  WhatIfTotals  `gorm:"type:text;not null;serializer:json"`
-	Projected WhatIfTotals  `gorm:"type:text;not null;serializer:json"`
-	Currency  string        `gorm:"type:varchar(8);not null;default:''"`
-	Prices    []ModelPrice  `gorm:"type:text;not null;serializer:json"`
-	CreatedAt time.Time     `gorm:"index"`
+	ID         uint          `gorm:"primaryKey"`
+	Name       string        `gorm:"type:varchar(255);not null"`
+	CreatedBy  uint          `gorm:"not null;index"` // User.ID
+	Shared     bool          `gorm:"not null"`       // visible to others who may see its scope
+	ProjectID  *uint         `gorm:"index"`          // the scope's, for access checks
+	Status     WhatIfStatus  `gorm:"type:varchar(16);not null;default:'running'"`
+	Error      string        `gorm:"type:text;not null;default:''"` // of a failed run, for its user
+	FinishedAt *time.Time    // nil while it runs
+	Scope      WhatIfScope   `gorm:"type:text;not null;serializer:json"`
+	Levers     []WhatIfLever `gorm:"type:text;not null;serializer:json"`
+	Baseline   WhatIfTotals  `gorm:"type:text;not null;serializer:json"`
+	Currency   string        `gorm:"type:varchar(8);not null;default:''"`
+	// Prices are the list prices that recorded costs were divided by.
+	Prices    []ModelPrice `gorm:"type:text;not null;serializer:json"`
+	CreatedAt time.Time    `gorm:"index"`
 }
 
 // TableName pins the table name.
@@ -738,6 +792,13 @@ func migrateLedger(db *gorm.DB) error {
 	// made from calls stored from now on: those before have no namespace.
 	if m := db.Migrator(); m.HasTable(&LedgerFingerprint{}) && !m.HasColumn(&LedgerFingerprint{}, "namespace") {
 		if err := m.DropTable(&LedgerFingerprintCategory{}, &LedgerFingerprint{}); err != nil {
+			return err
+		}
+	}
+	// It was NOT NULL without a default, from schema 84 on. Each lever has its own
+	// projection now.
+	if db.Migrator().HasColumn(&WhatIfResult{}, "projected") {
+		if err := db.Exec("ALTER TABLE whatif_results DROP COLUMN projected").Error; err != nil {
 			return err
 		}
 	}

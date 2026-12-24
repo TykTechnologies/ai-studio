@@ -3484,10 +3484,12 @@ TABLE whatif_results
   column `created_by` integer NOT NULL
   column `shared` numeric NOT NULL
   column `project_id` integer
+  column `status` varchar(16) NOT NULL DEFAULT "running"
+  column `error` text NOT NULL DEFAULT ""
+  column `finished_at` datetime
   column `scope` text NOT NULL
   column `levers` text NOT NULL
   column `baseline` text NOT NULL
-  column `projected` text NOT NULL
   column `currency` varchar(8) NOT NULL DEFAULT ""
   column `prices` text NOT NULL
   column `created_at` datetime
