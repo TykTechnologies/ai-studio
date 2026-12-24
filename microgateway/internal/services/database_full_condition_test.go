@@ -45,7 +45,7 @@ func TestDatabaseFull_BudgetUsageAloneDoesNotEndTheCondition(t *testing.T) {
 			_ = database.NoteWrite(database.WriteAnalytics, nil)
 			t.Cleanup(func() { _ = database.NoteWrite(database.WriteAnalytics, nil) })
 			const apps = 300 // more new budget_usage rows than the pages it has hold
-			for i := 1; i <= apps; i++ {
+			for i := 1; i <= 2*apps; i++ {
 				require.NoError(t, db.Create(&database.App{Name: fmt.Sprintf("app-%d", i), IsActive: true}).Error)
 			}
 			logs := &lockedBuffer{}
@@ -102,18 +102,26 @@ func TestDatabaseFull_BudgetUsageAloneDoesNotEndTheCondition(t *testing.T) {
 			flush(1, 0)
 			check(false, 1, 1, "events are stored again")
 
-			// Usage that was refused itself is tried again with every flush:
-			// once it is stored there is room, without waiting for events.
+			// Usage that needs new rows is refused as well. Storing it later
+			// does not end the condition either: the events may still not fit.
 			limit(true)
 			flush(20, 0)
 			check(true, 2, 1, "events are refused")
 			flush(0, apps)
-			check(true, 2, 1, "usage that needs new rows is refused")
-			flush(0, 0)
-			check(true, 2, 1, "and again")
+			check(true, 2, 1, "usage is refused too")
 			limit(false)
 			flush(0, 0)
-			check(false, 2, 2, "the refused usage is stored")
+			check(true, 2, 1, "the refused usage is stored")
+			flush(1, 0)
+			check(false, 2, 2, "events are stored again")
+
+			// Without refused events the usage itself tells.
+			limit(true)
+			flush(0, 2*apps)
+			check(true, 3, 2, "usage alone is refused")
+			limit(false)
+			flush(0, 0)
+			check(false, 3, 3, "the refused usage is stored")
 		})
 	}
 }

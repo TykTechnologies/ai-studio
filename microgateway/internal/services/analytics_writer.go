@@ -59,9 +59,9 @@ type AnalyticsWriter struct {
 	stopOnce sync.Once
 	started  atomic.Bool
 
-	// eventsRefused: the last flush the database had no room for had
-	// events, and none were stored since (noteFlush). Only the writer's
-	// goroutine uses it.
+	// eventsRefused: the database had no room for a flush with events, and
+	// none were stored since (noteFlush). Only the writer's goroutine uses
+	// it.
 	eventsRefused bool
 
 	written     atomic.Uint64
@@ -267,14 +267,13 @@ func (w *AnalyticsWriter) flush(events []*database.AnalyticsEvent) {
 }
 
 // noteFlush reports a flush's outcome to database.NoteWrite. Budget usage
-// mostly updates rows in place, which a full database can still allow, so
-// storing it shows that there is room again only if usage alone was what the
-// database refused last. After refused events, that takes stored events.
+// mostly updates rows in place, which a full database can still allow: once
+// events were refused, only a flush that stores events shows there is room.
 func (w *AnalyticsWriter) noteFlush(hasEvents bool, err error) {
 	switch {
-	case database.IsStorageFull(err):
-		w.eventsRefused = hasEvents
-	case err == nil && hasEvents:
+	case hasEvents && database.IsStorageFull(err):
+		w.eventsRefused = true
+	case hasEvents && err == nil:
 		w.eventsRefused = false
 	case err == nil && w.eventsRefused:
 		return
