@@ -36,10 +36,10 @@ import (
 // of its rows count. The next first call of the thread is covered again. As
 // rollups are recomputed, so is the call when the missing rows still arrive.
 //
-// A guardrail judge's call (GuardrailJudgeInteraction) is not one of the
-// agent's calls, although its chat record has the user, agent type and session
-// id of the request it judged. It never gets a ledger row, and counts neither
-// in Calls nor in CoveredCalls, in any rollup.
+// A call the gateway makes for itself (InteractionType.OwnCall) is not one of
+// the agent's calls, although a guardrail judge's chat record has the user,
+// agent type and session id of the request it judged. It never gets a ledger
+// row, and counts neither in Calls nor in CoveredCalls, in any rollup.
 //
 // The daily rollup counts the calls with a session id or an agent type. Other
 // API traffic can have no ledger row, so it is not in the figure either.
