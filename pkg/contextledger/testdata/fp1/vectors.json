@@ -967,6 +967,192 @@
    }
   },
   {
+   "name": "bash_description",
+   "note": "The description of a Bash call is in its body, but not in its fingerprint.",
+   "format": "anthropic",
+   "body": "{\"model\": \"m\", \"max_tokens\": 1, \"messages\": [{\"role\": \"assistant\", \"content\": [{\"type\": \"tool_use\", \"id\": \"t0\", \"name\": \"Bash\", \"input\": {\"command\": \"./check.sh\", \"description\": \"Run check.sh (attempt 1)\"}}, {\"type\": \"tool_use\", \"id\": \"t1\", \"name\": \"Bash\", \"input\": {\"description\": \"Run check.sh (attempt 2)\", \"command\": \"./check.sh\"}}, {\"type\": \"tool_use\", \"id\": \"t2\", \"name\": \"Bash\", \"input\": {\"command\": \"./check.sh\"}}, {\"type\": \"tool_use\", \"id\": \"t3\", \"name\": \"Bash\", \"input\": {\"command\": \"./check.sh -v\", \"description\": \"Run check.sh (attempt 1)\"}}, {\"type\": \"tool_use\", \"id\": \"t4\", \"name\": \"Bash\", \"input\": {\"command\": \"./check.sh\", \"timeout\": 5000}}, {\"type\": \"tool_use\", \"id\": \"t5\", \"name\": \"Bash\", \"input\": {\"command\": \"./check.sh\", \"env\": {\"description\": \"1\"}}}, {\"type\": \"tool_use\", \"id\": \"t6\", \"name\": \"Bash\", \"input\": {\"command\": \"./check.sh\", \"env\": {\"description\": \"2\"}}}, {\"type\": \"tool_use\", \"id\": \"t7\", \"name\": \"Task\", \"input\": {\"prompt\": \"p\", \"description\": \"1\"}}, {\"type\": \"tool_use\", \"id\": \"t8\", \"name\": \"Task\", \"input\": {\"prompt\": \"p\", \"description\": \"2\"}}, {\"type\": \"tool_use\", \"id\": \"t9\", \"name\": \"Bash\", \"input\": \"./check.sh\"}]}]}",
+   "want": {
+    "static": [],
+    "messages": [
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "Bash",
+      "form": "json",
+      "body": "{\"command\":\"./check.sh\",\"description\":\"Run check.sh (attempt 1)\"}",
+      "tool_id": "t0",
+      "fp": "3ddeca40fce8e95fa586d9b8747227da"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "Bash",
+      "form": "json",
+      "body": "{\"command\":\"./check.sh\",\"description\":\"Run check.sh (attempt 2)\"}",
+      "tool_id": "t1",
+      "fp": "3ddeca40fce8e95fa586d9b8747227da"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "Bash",
+      "form": "json",
+      "body": "{\"command\":\"./check.sh\"}",
+      "tool_id": "t2",
+      "fp": "3ddeca40fce8e95fa586d9b8747227da"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "Bash",
+      "form": "json",
+      "body": "{\"command\":\"./check.sh -v\",\"description\":\"Run check.sh (attempt 1)\"}",
+      "tool_id": "t3",
+      "fp": "935ac690079dbccf0d7a5771fee9a0db"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "Bash",
+      "form": "json",
+      "body": "{\"command\":\"./check.sh\",\"timeout\":5000}",
+      "tool_id": "t4",
+      "fp": "b1469b1cc97ba0875e87c31cffa659e5"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "Bash",
+      "form": "json",
+      "body": "{\"command\":\"./check.sh\",\"env\":{\"description\":\"1\"}}",
+      "tool_id": "t5",
+      "fp": "77e175e297611866e08a329418f93f7a"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "Bash",
+      "form": "json",
+      "body": "{\"command\":\"./check.sh\",\"env\":{\"description\":\"2\"}}",
+      "tool_id": "t6",
+      "fp": "b3ef7c667787b8325e5b678f047a7b19"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "Task",
+      "form": "json",
+      "body": "{\"description\":\"1\",\"prompt\":\"p\"}",
+      "tool_id": "t7",
+      "fp": "7bbaf217cf0e3beae662bbc28996b941"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "Task",
+      "form": "json",
+      "body": "{\"description\":\"2\",\"prompt\":\"p\"}",
+      "tool_id": "t8",
+      "fp": "823c86bc785844a8c489a6dac26b5d07"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "Bash",
+      "form": "text",
+      "body": "./check.sh",
+      "tool_id": "t9",
+      "fp": "6836fe3dd7f841ebefa53a68f058b4b8"
+     }
+    ],
+    "static_set": "f69052c884120d79eaa2eebd8d6d2d5f",
+    "static_digest": "382e06e701df797183ba643295a7289a",
+    "chain": [
+     "8abb3c0bda353d84acc2e8aac8cc79b9",
+     "cda81aea574dc7c449b1728d9ba212ca",
+     "8ef8dad262e87ab594986678bf82cf89",
+     "d76ceb9ef96757e833c9dc8dfa847126",
+     "78cff0cbdfece48eae36ddd9be858b19",
+     "5fdc98bec6def990235f673f3106a44b",
+     "e4787da3a23545a5d4a6030e60a1bbe0",
+     "658a0341b024a059510698ea00674737",
+     "bd75ffb7086bb4bdba85bdf7b76d6ce8",
+     "ee15a9139c00f2e5085a84ce2be2be3f"
+    ],
+    "markers": [],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
+   "name": "bash_description_chat",
+   "note": "The same for GitHub Copilot CLI's bash, whose arguments are a string, and strings that are no JSON object.",
+   "format": "openai",
+   "body": "{\"model\": \"m\", \"messages\": [{\"role\": \"assistant\", \"tool_calls\": [{\"id\": \"c0\", \"type\": \"function\", \"function\": {\"name\": \"bash\", \"arguments\": \"{\\\"command\\\":\\\"./check.sh\\\",\\\"description\\\":\\\"Run check.sh (attempt 1)\\\"}\"}}, {\"id\": \"c1\", \"type\": \"function\", \"function\": {\"name\": \"bash\", \"arguments\": \"{\\\"command\\\":\\\"./check.sh\\\",\\\"description\\\":\\\"Run check.sh (attempt 2)\\\"}\"}}, {\"id\": \"c2\", \"type\": \"function\", \"function\": {\"name\": \"bash\", \"arguments\": \"{\\\"command\\\":\\\"./check.sh -v\\\",\\\"description\\\":\\\"Run check.sh (attempt 1)\\\"}\"}}, {\"id\": \"c3\", \"type\": \"function\", \"function\": {\"name\": \"bash\", \"arguments\": \"{\\\"command\\\":\\\"./check.sh\\\"\"}}, {\"id\": \"c4\", \"type\": \"function\", \"function\": {\"name\": \"bash\", \"arguments\": \"[\\\"description\\\"]\"}}]}]}",
+   "want": {
+    "static": [],
+    "messages": [
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "bash",
+      "form": "text",
+      "body": "{\"command\":\"./check.sh\",\"description\":\"Run check.sh (attempt 1)\"}",
+      "tool_id": "c0",
+      "fp": "5e99604494db63e263cdd5d4a8be4f9c"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "bash",
+      "form": "text",
+      "body": "{\"command\":\"./check.sh\",\"description\":\"Run check.sh (attempt 2)\"}",
+      "tool_id": "c1",
+      "fp": "5e99604494db63e263cdd5d4a8be4f9c"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "bash",
+      "form": "text",
+      "body": "{\"command\":\"./check.sh -v\",\"description\":\"Run check.sh (attempt 1)\"}",
+      "tool_id": "c2",
+      "fp": "c1d9bae031ea08d8439cda1264a81ac4"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "bash",
+      "form": "text",
+      "body": "{\"command\":\"./check.sh\"",
+      "tool_id": "c3",
+      "fp": "997806385f0c16d8e14847388792cbe3"
+     },
+     {
+      "kind": "tool_call",
+      "role": "assistant",
+      "name": "bash",
+      "form": "text",
+      "body": "[\"description\"]",
+      "tool_id": "c4",
+      "fp": "3402cd01f5edca96469ba3c0b6c1d7ec"
+     }
+    ],
+    "static_set": "f69052c884120d79eaa2eebd8d6d2d5f",
+    "static_digest": "382e06e701df797183ba643295a7289a",
+    "chain": [
+     "e1f3c6bf80beb535c49fb90abf464f33",
+     "953c848ee35e06bc93257bc721e39c98",
+     "e21e930415557b5ad1c2126ca80b49ad",
+     "c76db6c10f1fb26ba38a72e80ad8f265",
+     "2a474c53d3124666d66977e1eefc478d"
+    ],
+    "markers": [],
+    "settings": "{}",
+    "settings_digest": "18e27793ea5cf627ed9b7c322e821739"
+   }
+  },
+  {
    "name": "anthropic_json_edges",
    "note": "Escapes, a surrogate pair and a lone one, repeated keys, numbers as written, empty containers.",
    "format": "anthropic",
@@ -1135,7 +1321,7 @@
       "form": "text",
       "body": "{\"cmd\": \"ls\"}",
       "tool_id": "call_1",
-      "fp": "ce2d22240c553ed1aa0a009800d6aab2"
+      "fp": "ac30b10c9bc4494c639bde46e814adf7"
      },
      {
       "kind": "tool_call",
@@ -1194,13 +1380,13 @@
     "chain": [
      "618afbc57fe37453dd8099339bd3f164",
      "acb00d10feca5871738a514bcb197752",
-     "48a8acf5a35914adc92ce4d880cfee50",
-     "eec4e867c98a7333341386b5344dd05e",
-     "0f7486a9301498686b9740b6460ccb81",
-     "2d5238bcbae60ce16fab4d615049bb03",
-     "c1622ffae3b41335e871f1028b86914d",
-     "0c8c94466d4b2b47bb6a44d07680dbad",
-     "974e24affd8d8ac00a57ee62cc97a9bc"
+     "a1a0c7bedbc421f5c1b235a0837d402e",
+     "cb64aeac05650857a707790194354b6a",
+     "3c091eb44b6c000165e03c036121e882",
+     "965142b65ddab99b9127394d7d6c4f03",
+     "ed2286e7de8aafec870e064ad22c497c",
+     "cfbc25713e918ac11af804cabf79bddd",
+     "c9fc55ac2a21a1c5647ab08592c56edf"
     ],
     "markers": [],
     "settings": "{\"parallel_tool_calls\":true,\"reasoning_effort\":\"low\"}",
@@ -1722,7 +1908,7 @@
       "form": "text",
       "body": "{\"cmd\": \"ls\"}",
       "tool_id": "call_1",
-      "fp": "ce2d22240c553ed1aa0a009800d6aab2"
+      "fp": "ac30b10c9bc4494c639bde46e814adf7"
      },
      {
       "kind": "tool_call",
@@ -1781,13 +1967,13 @@
     "chain": [
      "618afbc57fe37453dd8099339bd3f164",
      "acb00d10feca5871738a514bcb197752",
-     "48a8acf5a35914adc92ce4d880cfee50",
-     "eec4e867c98a7333341386b5344dd05e",
-     "0f7486a9301498686b9740b6460ccb81",
-     "2d5238bcbae60ce16fab4d615049bb03",
-     "c1622ffae3b41335e871f1028b86914d",
-     "0c8c94466d4b2b47bb6a44d07680dbad",
-     "974e24affd8d8ac00a57ee62cc97a9bc"
+     "a1a0c7bedbc421f5c1b235a0837d402e",
+     "cb64aeac05650857a707790194354b6a",
+     "3c091eb44b6c000165e03c036121e882",
+     "965142b65ddab99b9127394d7d6c4f03",
+     "ed2286e7de8aafec870e064ad22c497c",
+     "cfbc25713e918ac11af804cabf79bddd",
+     "c9fc55ac2a21a1c5647ab08592c56edf"
     ],
     "markers": [],
     "settings": "{\"parallel_tool_calls\":true,\"reasoning_effort\":\"low\"}",
