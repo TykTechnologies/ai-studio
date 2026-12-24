@@ -185,7 +185,9 @@ for the host-facing API.
   the public proxy. Only the microgateway module (its own `go.mod`) imports
   the enterprise module directly.
 - `grpc.ControlServer.Serve(listener)` serves on a host-supplied listener;
-  `API.Shutdown` stops the audit writer even when the host served the router.
+  `API.Shutdown` does not stop the audit writer. A host that uses the API
+  directly calls `API.StopAuditTrail` last, after the gateway and the control
+  server; `Studio.Stop` does this.
 
 ## Base path (Phase 3)
 

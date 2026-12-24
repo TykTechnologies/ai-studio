@@ -251,7 +251,8 @@ server, in the spirit of the Tyk Developer Portal's products and plans:
 - exactly one **access policy** whose access rights name the proxy
   (unpartitioned, or carrying the `acl` partition), and
 - any number of **consumption policies** carrying the `rate_limit` and/or
-  `quota` partitions.
+  `quota` partitions. On Tyk 5.15.1 one MCP request was seen to count as 2
+  against a quota; on 5.17.0 it counts as 1.
 
 A key minted for an App carries the union of the bundles of every MCP
 server the App uses on that connection. Editing a pinned policy on the

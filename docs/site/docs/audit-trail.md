@@ -30,6 +30,9 @@ Recording happens after the handler completes, off the request path: records are
 | `timestamp` | When the request started (UTC). |
 | `ip` | Client IP (respects `X-Forwarded-For` from trusted proxies). |
 | `user`, `user_id`, `user_name` | The authenticated user. For a failed login the attempted email is recorded with `user_id` 0. It is the string the visitor typed (bounded to 255 characters), not a resolved account, so typos and probes for non-existent addresses appear verbatim; treat it as untrusted input in privacy reviews and exports. |
+| `actor_type` | What the actor is: `user`, `service_account` or `agent`. Empty when no actor is known, as for a failed login or a record AI Studio writes on its own. |
+| `on_behalf_of` | The person or system an agent acted for, by the ID its identity provider uses. See [Who acted, and for whom](#who-acted-and-for-whom). |
+| `actor_verification`, `subject_verification` | How the actor and `on_behalf_of` were established: `verified`, `asserted`, `declared` or `none`. |
 | `user_agent` | The client's user agent. |
 | `action` | Human-readable action, e.g. `Update LLM`, `Delete User`, `Add User To Group`, `Roll User API Key`, `Login Failed`, `SSO Login`. |
 | `method`, `url`, `route` | HTTP method, the full request URI, and the matched route template (`/api/v1/llms/:id`). |
@@ -39,6 +42,49 @@ Recording happens after the handler completes, off the request path: records are
 | `error` | The error message from the response body when the request failed. |
 | `duration_ms` | Handler time. |
 | `request_dump`, `response_dump` | Redacted headers and body. Only populated when `AUDIT_DETAILED_RECORDING=true`. |
+
+### Who acted, and for whom
+
+An action in the admin UI, the portal or the management API is made by a signed-in user or a service account. Its `actor_type` is `user` or `service_account`, `actor_verification` is `verified`, and `on_behalf_of` is empty.
+
+An [agent](./agent-identity.md) can act for someone else. Its records are the [refused gateway requests](#refused-gateway-requests) below. They have `actor_type` `agent`, the agent's name in `user_name`, and in `on_behalf_of` the subject it acted for, if there was one.
+
+The two verification fields say how far to trust the names:
+
+| Value | Meaning |
+|---|---|
+| `verified` | Checked: a signed-in user, a validated token or a key. |
+| `asserted` | Named by an agent that is allowed to name its user. |
+| `declared` | The caller's own word, which nothing checked. The email typed at a failed login is recorded like this. Don't treat it as a fact. |
+| `none` | The record names nobody. |
+
+An empty value means that the record doesn't say.
+
+### Refused gateway requests
+
+Requests to the gateway are not part of the audit trail, with one exception. These refusals under your [identity requirements](./agent-identity.md#identity-requirements-enterprise) are recorded:
+
+| Action | When | Error code |
+|---|---|---|
+| **Identity assurance denied** | The request's assurance level is below the minimum of the LLM, the data source or the agent. | `insufficient_identity_assurance` |
+| **Delegation depth denied** | There are more agents in the chain than the LLM or data source allows. | `delegation_depth_exceeded` |
+
+Other refusals, such as `agent_suspended` or `subject_required`, are only in the gateway's log.
+
+Such a record has method `SYSTEM`, status `403`, and the error code with the reason in `error`. The resource is what the request addressed, or the agent or App when it named nothing the gateway has. The actor is the agent, or else the user whose own credential it was. An App's shared key names nobody, so the actor is then empty. The `diff` holds the details:
+
+| Field | Description |
+|---|---|
+| `code` | The error code. |
+| `app_id`, `app` | The App the request authenticated as. |
+| `agent_id` | The agent's App ID. |
+| `on_behalf_of_issuer` | The issuer of the subject's ID. |
+| `edge_id`, `edge_namespace` | The Microgateway that refused the request. Missing when it was AI Studio's own gateway. |
+| `suppressed_since_last_record` | How many like refusals were not recorded one by one. |
+
+A client that keeps retrying doesn't fill the trail. Each gateway reports the same agent (or App), resource and error code at most about once a minute, and the next record counts the refusals in between. If none follows, those are not counted.
+
+Microgateways send their refusals to AI Studio, which must be reachable. While it isn't, a refusal is counted in the next like report after the connection is back. Refusals still waiting when a gateway stops are not recorded, and neither are reports lost with a broken connection. The Microgateway logs a warning with their number.
 
 ### Diffs
 
@@ -89,8 +135,9 @@ Records average around 700 bytes without detailed recording and 1 to 3 KB with i
 
 **Governance → Audit trail** in the admin UI lists records newest first with:
 
-* a date range, free-text search, and filters for user, action, resource type, HTTP method and status class;
+* a date range, free-text search, and filters for user, action, resource type, HTTP method, status class, actor type and **On behalf of**;
 * summary tiles for total actions, failures and distinct users in the range;
+* the actor of each record, with its type when it is a service account or an agent, and whom it acted for. A name that is only asserted or declared is marked;
 * an expandable row per record showing the request id, route, resource, error, the field-level diff, and (with detailed recording) the request and response dumps;
 * CSV and JSON export of the current filter (up to 50,000 records). CSV cells that a spreadsheet would evaluate as a formula (`=`, `+`, `-`, `@` prefixes) are escaped, since attacker-influenced values such as URLs and error messages end up in this file.
 
@@ -118,6 +165,8 @@ All endpoints require an admin session and live under `/api/v1/audit`. They are 
 | `start_date`, `end_date` | `YYYY-MM-DD` or RFC3339. A date-only end is inclusive of that day. |
 | `user` | Case-insensitive substring of the user email. |
 | `user_id` | Exact user id. |
+| `actor_type` | `user`, `service_account` or `agent`. |
+| `on_behalf_of` | The subject an agent acted for: the whole ID, in upper or lower case. |
 | `action` | Exact action name, e.g. `Update LLM`. |
 | `resource_type`, `resource_id` | Exact match. |
 | `method` | HTTP method. |
@@ -159,11 +208,19 @@ curl -s -H "Authorization: Bearer $ADMIN_API_KEY" \
   | jq -r '.records[] | "\(.ip) \(.user)"' | sort | uniq -c | sort -rn
 ```
 
+Which requests did agents make for this person that were refused for their identity?
+
+```bash
+curl -s -H "Authorization: Bearer $ADMIN_API_KEY" \
+  "https://studio.example.com/api/v1/audit/records?actor_type=agent&on_behalf_of=alice@example.com" \
+  | jq '.records[] | {timestamp, action, user_name, on_behalf_of, subject_verification, resource_name}'
+```
+
 ---
 
 ## Operational notes
 
 * **Immutability.** Records have no update or delete API. Retention is the only delete path. Restrict database access to the `audit_records` table accordingly.
 * **Shutdown.** The queue is flushed on graceful shutdown. A hard kill can lose up to `AUDIT_QUEUE_SIZE` unwritten records.
-* **Edge gateways.** Data-plane traffic through Microgateways is not part of the audit trail; that is what [Analytics](./analytics.md) and [Compliance Events](./compliance-events.md) cover. Control-plane operations against edges (reload, delete, namespace reload) are recorded.
+* **Edge gateways.** Data-plane traffic through Microgateways is not part of the audit trail, except for [requests refused for their identity](#refused-gateway-requests); that is what [Analytics](./analytics.md) and [Compliance Events](./compliance-events.md) cover. Control-plane operations against edges (reload, delete, namespace reload) are recorded.
 * **SIEM forwarding.** Use `AUDIT_STORE_TYPE=both` with `AUDIT_FILE_FORMAT=json` and ship the file with your log forwarder. Each line is a complete record.
