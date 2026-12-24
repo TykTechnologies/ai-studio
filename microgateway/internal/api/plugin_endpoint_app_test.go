@@ -17,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
@@ -181,6 +182,50 @@ func TestPluginEndpoint_NeedsItsApp(t *testing.T) {
 		assert.Equal(t, http.StatusUnauthorized, rr.Code, rr.Body.String())
 		assert.Nil(t, pm.got)
 	})
+}
+
+// The agent checks apply to every way of sending an App key to a plugin
+// endpoint.
+func TestPluginEndpoint_AgentChecksEveryKeyForm(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const id = 7191
+	for _, form := range []struct{ name, header, query string }{
+		{"Bearer", "Bearer credential", ""},
+		{"Authorization", "credential", ""},
+		{"query", "", "?token=credential"},
+	} {
+		for _, tc := range []struct {
+			name   string
+			agents []*pb.AgentAppConfig
+			status int
+			code   string
+		}{
+			{"ordinary App", nil, http.StatusOK, ""},
+			{"suspended agent", []*pb.AgentAppConfig{{AppId: id, Status: models.AgentStatusSuspended}}, http.StatusForbidden, authidentity.ErrAgentSuspended},
+			{"below the minimum assurance", []*pb.AgentAppConfig{{AppId: id, Status: models.AgentStatusActive, MinAssurance: "attested"}}, http.StatusForbidden, authidentity.ErrInsufficientIdentityAssurance},
+		} {
+			t.Run(form.name+"/"+tc.name, func(t *testing.T) {
+				dropCachedApps(t, id)
+				endpointAppCache.set(id, &pb.App{Id: id, IsActive: true})
+				reg := agentregistry.New(tc.agents)
+				pm := &endpointPluginManager{route: &EndpointRouteInfo{PluginID: 44, PluginName: "app-ep", RequireAuth: true}}
+				router := gin.New()
+				router.Any("/plugins/*path", handlePluginEndpoint(&RouterConfig{PluginManager: pm, Agents: func() *agentregistry.Registry { return reg },
+					Services: &services.ServiceContainer{GatewayService: &endpointKeyGateway{appID: id}}}))
+				req := httptest.NewRequest(http.MethodGet, "/plugins/app-ep/things"+form.query, nil)
+				if form.header != "" {
+					req.Header.Set("Authorization", form.header)
+				}
+				rr := httptest.NewRecorder()
+				router.ServeHTTP(rr, req)
+				assert.Equal(t, tc.status, rr.Code, rr.Body.String())
+				assert.Equal(t, tc.status == http.StatusOK, pm.got != nil)
+				if tc.code != "" {
+					assert.Contains(t, rr.Body.String(), tc.code)
+				}
+			})
+		}
+	}
 }
 
 // The acting agent's App is read with one query for what the checks need.
