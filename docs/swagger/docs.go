@@ -124,7 +124,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Deletes every session whose declared end user is end_user (right to erasure). Audited by session ids, never by the end user itself.",
+                "description": "Deletes every call that declared end_user or was made on their behalf (right to erasure), with everything captured for it. Someone limited to certain Apps erases only in those Apps. Calls refused before they had an App belong to none, so only someone with access to all Apps can erase them. A session with nobody else's calls is deleted whole. In a session with other people's calls, those stay, but the ones from end_user's first call on lose their captured content, because it can repeat end_user's text; other_calls_content_deleted says how many. Sessions that continue such a session lose their captured content too, from the start, and all of these sessions lose their name. Calls of a session of several people that were stored before calls recorded their end user are found only when end_user is the session's first; the rest go with the metadata retention. Audited by session ids and that number, never by the end user itself.",
                 "consumes": [
                     "application/json"
                 ],
@@ -134,7 +134,7 @@ const docTemplate = `{
                 "tags": [
                     "agent-tracing"
                 ],
-                "summary": "Purge an end user's agent sessions",
+                "summary": "Purge an end user's agent calls",
                 "parameters": [
                     {
                         "description": "What to erase",

@@ -19,8 +19,9 @@ const purgeChunk = 500
 //
 // The deletes run one after another, children first and the session row
 // last, so a purge that fails part-way leaves the session visible and can
-// simply be run again. No transaction: a long one would hold locks on the
-// trace tables, and every step is idempotent.
+// simply be run again. No transaction around them: a long one would hold
+// locks on the trace tables, and every step is idempotent. Only the last step,
+// the session row and its place in the chain, is one.
 func PurgeAgentTraceSession(db *gorm.DB, appID uint, sessionID string) (int64, error) {
 	var spanIDs [][]byte
 	if err := db.Model(&AgentTraceSpan{}).Where("app_id = ? AND session_id = ?", appID, sessionID).
@@ -40,7 +41,6 @@ func PurgeAgentTraceSession(db *gorm.DB, appID uint, sessionID string) (int64, e
 			model any
 		}{
 			{db.Where("app_id = ? AND (span_id IN ? OR linked_span_id IN ?)", appID, ids, ids), &AgentTraceSpanLink{}},
-			{db.Where("app_id = ? AND span_id IN ?", appID, ids), &AgentTracePayload{}},
 			{db.Where("app_id = ? AND span_id IN ?", appID, ids), &AgentTraceCaptureEvent{}},
 			{db.Where("app_id = ? AND span_id IN ?", appID, ids), &AgentTraceCorrelationKey{}},
 		}
@@ -49,17 +49,11 @@ func PurgeAgentTraceSession(db *gorm.DB, appID uint, sessionID string) (int64, e
 				return total, err
 			}
 		}
-		// The gateway's own log of the same calls keeps their bodies (unless
-		// the LLM does not log bodies); the erasure blanks them and keeps
-		// the rows, which billing and analytics count (jyx.130).
-		hexIDs := make([]string, len(ids))
-		for i, id := range ids {
-			hexIDs[i] = hex.EncodeToString(id)
-		}
-		if err := db.Model(&ProxyLog{}).Where("app_id = ? AND trace_span_id IN ?", appID, hexIDs).
-			Updates(map[string]any{"request_body": "", "response_body": ""}).Error; err != nil {
-			return total, err
-		}
+	}
+	n, err := PurgeAgentTraceContent(db, appID, spanIDs)
+	total += n
+	if err != nil {
+		return total, err
 	}
 	rest := []struct {
 		q     *gorm.DB
@@ -72,28 +66,117 @@ func PurgeAgentTraceSession(db *gorm.DB, appID uint, sessionID string) (int64, e
 		{db.Where("session_id = ?", sessionID), &AgentTraceSessionAgent{}},
 		{db.Where("app_id = ? AND session_id = ?", appID, sessionID), &AgentTraceSpan{}},
 		{db.Where("app_id = ? AND session_id = ?", appID, sessionID), &AgentTraceTrace{}},
-		{db.Where("app_id = ? AND id = ?", appID, sessionID), &AgentTraceSession{}},
 	}
 	for _, s := range rest {
 		if err := del(s.q, s.model); err != nil {
 			return total, err
 		}
 	}
+	// The session that continues this one now continues the one before it: a
+	// later erasure follows the chain (previous_session_id). That changes
+	// together with the session row, so a purge that fails leaves the chain.
+	var self []AgentTraceSession
+	if err := db.Select("id", "previous_session_id").Where("app_id = ? AND id = ?", appID, sessionID).
+		Find(&self).Error; err != nil || len(self) == 0 {
+		return total, err
+	}
+	err = db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&AgentTraceSession{}).Where("app_id = ? AND previous_session_id = ?", appID, sessionID).
+			Update("previous_session_id", self[0].PreviousSessionID).Error; err != nil {
+			return err
+		}
+		return tx.Where("app_id = ? AND id = ?", appID, sessionID).Delete(&AgentTraceSession{}).Error
+	})
+	if err != nil {
+		return total, err
+	}
+	return total + 1, nil
+}
+
+// PurgeAgentTraceContent deletes the captured content of an App's spans: their
+// payloads, and the bodies the gateway's own log of the same calls keeps
+// (unless the LLM does not log bodies). The log rows stay, as billing and
+// analytics count them (jyx.130); soft-deleted ones lose theirs too. It returns the number of payloads deleted.
+// For spans that stay, the caller sets their content_state and strips their
+// staged capture events.
+func PurgeAgentTraceContent(db *gorm.DB, appID uint, spanIDs [][]byte) (int64, error) {
+	var total int64
+	for start := 0; start < len(spanIDs); start += purgeChunk {
+		ids := spanIDs[start:min(start+purgeChunk, len(spanIDs))]
+		res := db.Where("app_id = ? AND span_id IN ?", appID, ids).Delete(&AgentTracePayload{})
+		total += res.RowsAffected
+		if res.Error != nil {
+			return total, res.Error
+		}
+		if err := db.Unscoped().Model(&ProxyLog{}).Where("app_id = ? AND trace_span_id IN ?", appID, hexSpanIDs(ids)).
+			Updates(map[string]any{"request_body": "", "response_body": ""}).Error; err != nil {
+			return total, err
+		}
+	}
 	return total, nil
+}
+
+// AgentTraceSpansWithContent returns which of an App's spans have captured
+// content that PurgeAgentTraceContent deletes, as lowercase hex ids.
+func AgentTraceSpansWithContent(db *gorm.DB, appID uint, spanIDs [][]byte) (map[string]bool, error) {
+	out := map[string]bool{}
+	for start := 0; start < len(spanIDs); start += purgeChunk {
+		ids := spanIDs[start:min(start+purgeChunk, len(spanIDs))]
+		var payloads [][]byte
+		if err := db.Model(&AgentTracePayload{}).Where("app_id = ? AND span_id IN ?", appID, ids).
+			Distinct().Pluck("span_id", &payloads).Error; err != nil {
+			return nil, err
+		}
+		var logs []string
+		if err := db.Unscoped().Model(&ProxyLog{}).Where("app_id = ? AND trace_span_id IN ? AND (request_body <> '' OR response_body <> '')",
+			appID, hexSpanIDs(ids)).Pluck("trace_span_id", &logs).Error; err != nil {
+			return nil, err
+		}
+		for _, id := range append(hexSpanIDs(payloads), logs...) {
+			out[id] = true
+		}
+	}
+	return out, nil
+}
+
+func hexSpanIDs(ids [][]byte) []string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = hex.EncodeToString(id)
+	}
+	return out
 }
 
 // AgentTraceSessionsOfEndUser returns the sessions in scope whose declared
 // end user or on-behalf-of subject is endUser (exact match), or with a span
-// on behalf of endUser, for a right-to-erasure purge. The subject is
-// compared as stored, cut by BoundTraceIdentity.
+// that declared endUser or was made on their behalf, for a right-to-erasure
+// purge. The subject, and a span's end user, are compared as stored, cut by
+// BoundTraceIdentity. A session can hold other people's calls too. An empty
+// endUser names nobody: no session.
 func AgentTraceSessionsOfEndUser(db *gorm.DB, scope AgentTraceAppScope, endUser string) ([]AgentTraceSession, error) {
 	var out []AgentTraceSession
 	subject := BoundTraceIdentity(endUser)
-	spans := scope.apply(db.Model(&AgentTraceSpan{}), "app_id").Select("session_id").
+	if subject == "" {
+		return nil, nil // else every session that names nobody
+	}
+	onBehalf := scope.apply(db.Model(&AgentTraceSpan{}), "app_id").Select("session_id").
 		Where("on_behalf_of = ?", subject)
+	// Repeats the predicate of AgentTraceSpanEndUserIndex.
+	declared := scope.apply(db.Model(&AgentTraceSpan{}), "app_id").Select("session_id").
+		Where("end_user = ? AND end_user <> ''", subject)
 	err := scope.apply(db.Model(&AgentTraceSession{}), "app_id").Select("id", "app_id").
-		Where("end_user = ? OR on_behalf_of = ? OR id IN (?)", endUser, subject, spans).Find(&out).Error
+		Where("end_user IN ? OR on_behalf_of = ? OR id IN (?) OR id IN (?)", []string{endUser, subject}, subject, onBehalf, declared).Find(&out).Error
 	return out, err
+}
+
+// NamesEndUser reports whether the span declared endUser or was made on their
+// behalf: AgentTraceSessionsOfEndUser's rule for one span. There is no query
+// for a person's spans, as an erasure reads every span of such a session: the
+// ones of others stay and make up its new totals, and events and tool calls
+// that name nobody go with the call they belong to.
+func (s *AgentTraceSpan) NamesEndUser(endUser string) bool {
+	subject := BoundTraceIdentity(endUser)
+	return subject != "" && (s.OnBehalfOf == subject || s.EndUser != nil && *s.EndUser == subject)
 }
 
 // BoundTraceIdentity is how an on-behalf-of subject or acting agent is stored

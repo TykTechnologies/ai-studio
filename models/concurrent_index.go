@@ -60,6 +60,9 @@ var ConcurrentIndexes = []ConcurrentIndex{
 	// LOWER(on_behalf_of) = LOWER(?).
 	{Name: AuditActorTypeIndex, On: "ON audit_records (actor_type, timestamp)"},
 	{Name: AuditOnBehalfOfIndex, On: "ON audit_records (lower(on_behalf_of), timestamp)"},
+	// The agent trace calls of a declared end user, for an erasure; only rows
+	// that have one, so a query must repeat the condition (end_user <> '').
+	{Name: AgentTraceSpanEndUserIndex, On: "ON agent_trace_spans (end_user, app_id) WHERE end_user <> ''"},
 }
 
 // AuditActorTypeIndex and AuditOnBehalfOfIndex index the actor_type and
@@ -77,6 +80,9 @@ const (
 	ChatRecordSessionIndex      = "idx_llm_chat_records_session_time"
 	ChatRecordAgentTypeIndex    = "idx_llm_chat_records_agent_type_time"
 )
+
+// AgentTraceSpanEndUserIndex is on the end_user column of agent_trace_spans.
+const AgentTraceSpanEndUserIndex = "idx_agent_trace_spans_end_user"
 
 // ComplianceEventActionIndex and ComplianceEventRequestIDIndex index the
 // action and request_id columns of compliance_events (ComplianceEvent).
