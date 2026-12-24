@@ -79,9 +79,19 @@
     "message": "The policy lets the user change this, but the agent only takes it as locked."
   },
   {
+    "code": "not_written",
+    "field": "telemetry.enabled",
+    "message": "Telemetry is left out of these settings, because after the gateway login Claude Code would send it to the gateway, which does not take it. It only takes the policy's endpoint from the settings that Studio serves after the sign-in. Studio serves them where the policy is assigned."
+  },
+  {
     "code": "always_locked",
     "field": "telemetry.enabled",
     "message": "The policy lets the user change this, but the agent only takes it as locked."
+  },
+  {
+    "code": "not_written",
+    "field": "telemetry.endpoint",
+    "message": "It is left out with the rest of the telemetry settings."
   },
   {
     "code": "always_locked",

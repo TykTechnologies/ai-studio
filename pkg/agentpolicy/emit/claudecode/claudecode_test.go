@@ -212,7 +212,8 @@ func TestSignInURL(t *testing.T) {
 }
 
 // With Served delivery, both files together have what the machine file alone
-// would have, and nothing the client ignores or asks the user about is served.
+// would have. Nothing the client ignores is served, and nothing it asks the
+// user about but the telemetry endpoint.
 func TestServedSplit(t *testing.T) {
 	const sections = `"gateway":{"enforcement":"lock","base_urls":{"anthropic":"` + signIn + `"},"internal_networks":["11.0.0.0/8"]},
 		"credential":{"enforcement":"lock","mode":"gateway_login"},
@@ -224,6 +225,13 @@ func TestServedSplit(t *testing.T) {
 	whole := mustCompile(t, emit.Machine, sections).files[ManagedFile]
 	r := mustCompile(t, emit.Served, sections)
 	served, machine := r.files[ServedFile], r.files[ManagedFile]
+	// The machine file alone has no telemetry (TestTelemetryAfterGatewayLogin).
+	for name, value := range map[string]string{"CLAUDE_CODE_ENABLE_TELEMETRY": "1", "OTEL_METRICS_EXPORTER": "otlp", "OTEL_LOGS_EXPORTER": "otlp",
+		"OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf", "OTEL_EXPORTER_OTLP_ENDPOINT": "https://otel", "OTEL_LOG_USER_PROMPTS": "0"} {
+		env := served["env"].(map[string]any)
+		assert.Equal(t, value, env[name], name)
+		delete(env, name)
+	}
 	assert.Equal(t, "merge", served["managedSourcesBehavior"])
 	delete(served, "managedSourcesBehavior")
 	for _, k := range []string{"forceLoginMethod", "forceLoginGatewayUrl", "gatewayInternalNetworks", "allowedProviders", "hooks", "allowManagedHooksOnly"} {
@@ -702,6 +710,53 @@ func TestTelemetry(t *testing.T) {
 	assert.NotContains(t, r.files[ManagedFile]["env"], "OTEL_EXPORTER_OTLP_ENDPOINT")
 	assert.Equal(t, "0", env(`"enabled":true,"endpoint":"https://o"`).(map[string]any)["OTEL_LOG_USER_PROMPTS"])
 	assert.Equal(t, "1", env(`"enabled":true,"endpoint":"https://o","log_prompts":true`).(map[string]any)["OTEL_LOG_USER_PROMPTS"])
+}
+
+// After the gateway login, telemetry only leaves the client for an endpoint
+// that Studio serves and that the client accepts. Anything else is left out,
+// with a warning.
+func TestTelemetryAfterGatewayLogin(t *testing.T) {
+	const login = `"credential":{"enforcement":"lock","mode":"gateway_login"},"telemetry":{"enforcement":"lock","log_prompts":true,`
+	own := strings.TrimSuffix(signIn, "/x/claude-code")
+	for _, tc := range []struct {
+		delivery        emit.Delivery
+		telemetry, says string
+	}{
+		{emit.Served, `"enabled":true,"endpoint":"https://otel:4318"`, ""},
+		{emit.Served, `"enabled":true,"endpoint":"https://otel/a/b"`, ""},
+		{emit.Served, `"enabled":true,"endpoint":"http://localhost:4318"`, ""},
+		{emit.Served, `"enabled":true,"endpoint":"http://127.0.0.1:4318"`, ""},
+		{emit.Served, `"enabled":true,"endpoint":"http://otel:4318"`, "has to use https"},
+		{emit.Served, `"enabled":true,"endpoint":"` + own + `/otel"`, "on another host than the gateway"},
+		{emit.Served, `"enabled":true,"endpoint":"` + own + `:4318"`, "on another host than the gateway"},
+		{emit.Served, `"enabled":true`, "Add an endpoint"},
+		{emit.Machine, `"enabled":true,"endpoint":"https://otel:4318"`, "where the policy is assigned"},
+		{emit.User, `"enabled":true,"endpoint":"https://otel:4318"`, "where the policy is assigned"},
+		{emit.Machine, `"enabled":true,"endpoint":"http://otel:4318"`, "has to use https"},
+	} {
+		t.Run(string(tc.delivery)+" "+tc.telemetry, func(t *testing.T) {
+			r := mustCompile(t, tc.delivery, login+tc.telemetry+`}`)
+			var with []string
+			for name, file := range r.files {
+				if env, _ := file["env"].(map[string]any); env["CLAUDE_CODE_ENABLE_TELEMETRY"] != nil || env["OTEL_EXPORTER_OTLP_ENDPOINT"] != nil {
+					with = append(with, name)
+				}
+			}
+			if tc.says == "" {
+				assert.Equal(t, []string{ServedFile}, with)
+				assert.Contains(t, r.warnings["telemetry.endpoint"], emit.WarnRequires, "the developer's approval")
+				assert.NotContains(t, r.warnings, emit.Field("telemetry.enabled"))
+				return
+			}
+			assert.Empty(t, with)
+			assert.Contains(t, r.messages, tc.says)
+			for _, f := range []emit.Field{"telemetry.enabled", "telemetry.log_prompts"} {
+				assert.Contains(t, r.warnings[f], emit.WarnNotWritten, f)
+			}
+		})
+	}
+	r := mustCompile(t, emit.Served, `"telemetry":{"enforcement":"lock","enabled":false}`)
+	assert.Equal(t, "0", r.files[ServedFile]["env"].(map[string]any)["CLAUDE_CODE_ENABLE_TELEMETRY"])
 }
 
 // Our own checks of the settings the vendor's schema does not cover.

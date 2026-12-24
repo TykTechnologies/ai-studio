@@ -27,13 +27,7 @@
   "enforceAvailableModels": true,
   "env": {
     "ANTHROPIC_CUSTOM_HEADERS": "X-Tyk-Project: ACME\nX-Tyk-Agent-Type: claude_code",
-    "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
-    "CLAUDE_CODE_GATEWAY_HINT_HEADERS": "1",
-    "OTEL_EXPORTER_OTLP_ENDPOINT": "https://otel.example.com",
-    "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
-    "OTEL_LOGS_EXPORTER": "otlp",
-    "OTEL_LOG_USER_PROMPTS": "0",
-    "OTEL_METRICS_EXPORTER": "otlp"
+    "CLAUDE_CODE_GATEWAY_HINT_HEADERS": "1"
   },
   "forceLoginGatewayUrl": "https://studio.corp.internal/x/claude-code",
   "forceLoginMethod": "gateway",

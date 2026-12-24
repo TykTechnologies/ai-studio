@@ -41,20 +41,8 @@
   <dict>
     <key>ANTHROPIC_CUSTOM_HEADERS</key>
     <string>X-Tyk-Project: ACME&#xA;X-Tyk-Agent-Type: claude_code</string>
-    <key>CLAUDE_CODE_ENABLE_TELEMETRY</key>
-    <string>1</string>
     <key>CLAUDE_CODE_GATEWAY_HINT_HEADERS</key>
     <string>1</string>
-    <key>OTEL_EXPORTER_OTLP_ENDPOINT</key>
-    <string>https://otel.example.com</string>
-    <key>OTEL_EXPORTER_OTLP_PROTOCOL</key>
-    <string>http/protobuf</string>
-    <key>OTEL_LOGS_EXPORTER</key>
-    <string>otlp</string>
-    <key>OTEL_LOG_USER_PROMPTS</key>
-    <string>0</string>
-    <key>OTEL_METRICS_EXPORTER</key>
-    <string>otlp</string>
   </dict>
   <key>forceLoginGatewayUrl</key>
   <string>https://studio.corp.internal/x/claude-code</string>
