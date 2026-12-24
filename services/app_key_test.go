@@ -3,9 +3,6 @@ package services
 import (
 	"context"
 	"errors"
-	"runtime/debug"
-	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -34,21 +31,15 @@ func readAgentKeyState(t *testing.T, s *Service, appID uint) agentKeyState {
 }
 
 // failStatement makes the nth statement from now on fail, and reports
-// whether it was reached and whether the change must answer with the error:
-// all but two steps that follow the commit and are logged at most, the
-// event that tells the edges at once and the removal of the ended sign-ins
-// from the policy status. Call stop before reading the outcome.
-func failStatement(t *testing.T, db *gorm.DB, n int) (stop func() (reached, mustFail bool)) {
+// whether it was reached. Call stop before reading the outcome; the test's
+// end does it otherwise.
+func failStatement(t *testing.T, db *gorm.DB, n int) (stop func() (reached bool)) {
 	t.Helper()
 	boom := errors.New("injected")
-	seen, hit, bestEffort := 0, false, false
+	seen, hit, on := 0, false, true
 	inject := func(tx *gorm.DB) {
 		if seen++; seen == n {
 			hit = true
-			_, policy := tx.Statement.Model.(*models.PolicyClient)
-			// Its delete reads the family ids in a subquery.
-			policy = policy || slices.Equal(tx.Statement.Selects, []string{"family_id"})
-			bestEffort = policy || strings.Contains(string(debug.Stack()), ".appCredentialChanged(")
 			_ = tx.AddError(boom)
 		}
 	}
@@ -58,14 +49,19 @@ func failStatement(t *testing.T, db *gorm.DB, n int) (stop func() (reached, must
 	require.NoError(t, cb.Delete().Before("gorm:delete").Register("test:fail", inject))
 	require.NoError(t, cb.Query().Before("gorm:query").Register("test:fail", inject))
 	require.NoError(t, cb.Raw().Before("gorm:raw").Register("test:fail", inject))
-	return func() (bool, bool) {
-		require.NoError(t, cb.Create().Remove("test:fail"))
-		require.NoError(t, cb.Update().Remove("test:fail"))
-		require.NoError(t, cb.Delete().Remove("test:fail"))
-		require.NoError(t, cb.Query().Remove("test:fail"))
-		require.NoError(t, cb.Raw().Remove("test:fail"))
-		return hit, hit && !bestEffort
+	stop = func() bool {
+		if on {
+			on = false
+			assert.NoError(t, cb.Create().Remove("test:fail"))
+			assert.NoError(t, cb.Update().Remove("test:fail"))
+			assert.NoError(t, cb.Delete().Remove("test:fail"))
+			assert.NoError(t, cb.Query().Remove("test:fail"))
+			assert.NoError(t, cb.Raw().Remove("test:fail"))
+		}
+		return hit
 	}
+	t.Cleanup(func() { stop() })
+	return stop
 }
 
 type agentKeyOp struct {
@@ -89,6 +85,18 @@ func agentStatusOps() []agentKeyOp {
 	}
 }
 
+// agentStatusOp is the operation of agentStatusOps with that name.
+func agentStatusOp(t *testing.T, name string) agentKeyOp {
+	t.Helper()
+	for _, op := range agentStatusOps() {
+		if op.name == name {
+			return op
+		}
+	}
+	t.Fatalf("no operation %q", name)
+	return agentKeyOp{}
+}
+
 // Whichever statement of a change fails, the status, the hold, the key and
 // its reason are all as before or all changed, and repeating the change
 // completes it.
@@ -97,7 +105,7 @@ func TestAppKey_AFailedChangeIsAllOrNothing(t *testing.T) {
 	user := &models.User{Email: "all-or-nothing@example.com", Name: "Owner"}
 	require.NoError(t, user.Create(s.DB))
 	ops := agentStatusOps()
-	starts := map[string][]agentKeyOp{"active": nil, "suspended by its owner": {ops[2]}, "held": {ops[0]}}
+	starts := map[string][]agentKeyOp{"active": nil, "suspended by its owner": {agentStatusOp(t, "owner suspends")}, "held": {agentStatusOp(t, "admin suspends")}}
 	for start, setup := range starts {
 		for _, op := range ops {
 			t.Run(start+"/"+op.name, func(t *testing.T) {
@@ -113,7 +121,7 @@ func TestAppKey_AFailedChangeIsAllOrNothing(t *testing.T) {
 					before := readAgentKeyState(t, s, app.ID)
 					stop := failStatement(t, s.DB, n)
 					err = op.run(s, app)
-					reached, mustFail := stop()
+					reached := stop()
 					after := readAgentKeyState(t, s, app.ID)
 					if n == 0 {
 						want = &after
@@ -125,14 +133,14 @@ func TestAppKey_AFailedChangeIsAllOrNothing(t *testing.T) {
 						}
 						return
 					}
-					if mustFail {
-						require.Error(t, err, "statement %d", n)
+					if err == nil {
+						// Only a step after the commit may fail unsaid.
+						require.Equal(t, *want, after, "statement %d failed without an error", n)
 					}
 					if after != before {
 						require.Equal(t, *want, after, "statement %d (%v)", n, err)
 					} else if *want != before {
 						undone++
-						require.Error(t, err, "statement %d undid the change", n)
 					}
 					_ = op.run(s, app)
 					require.Equal(t, *want, readAgentKeyState(t, s, app.ID), "repeated after statement %d failed", n)
@@ -173,7 +181,7 @@ func TestAppKey_AFailedMemberChangeIsAllOrNothing(t *testing.T) {
 				before := readAgentKeyState(t, s, app.ID)
 				stop := failStatement(t, s.DB, n)
 				err = c.op.run(s, app)
-				reached, mustFail := stop()
+				reached := stop()
 				after := readAgentKeyState(t, s, app.ID)
 				if n == 0 {
 					require.NoError(t, err)
@@ -184,14 +192,14 @@ func TestAppKey_AFailedMemberChangeIsAllOrNothing(t *testing.T) {
 					require.Positive(t, undone, "no failure undid the change")
 					return
 				}
-				if mustFail {
-					require.Error(t, err, "statement %d", n)
+				if err == nil {
+					// Only a step after the commit may fail unsaid.
+					require.Equal(t, want, after, "statement %d failed without an error", n)
 				}
 				if after != before {
 					require.Equal(t, want, after, "statement %d", n)
 				} else {
 					undone++
-					require.Error(t, err, "statement %d undid the change", n)
 				}
 				require.NoError(t, c.op.run(s, app))
 				require.Equal(t, want, readAgentKeyState(t, s, app.ID))
@@ -297,14 +305,14 @@ func TestAgentStatus_FailureSaysWhatItLeft(t *testing.T) {
 		s, agent := adminHoldAgent(t)
 		stop := failStatement(t, s.DB, n)
 		_, err := s.SetAgentStatus(agent.ID, models.AgentStatusSuspended, 0)
-		reached, mustFail := stop()
+		reached := stop()
 		if !reached {
 			require.NoError(t, err)
 			break
 		}
 		if err == nil {
-			require.False(t, mustFail, "statement %d", n)
-			continue // a best-effort step after the commit
+			require.Equal(t, models.AgentStatusSuspended, readAgentKeyState(t, s, agent.ID).Status, "statement %d", n)
+			continue // a step after the commit
 		}
 		var failure *AgentStatusError
 		if !errors.As(err, &failure) {
@@ -468,7 +476,7 @@ func TestAgentStatus_RepeatingCompletesTheFollowUp(t *testing.T) {
 		{models.AgentStatusSuspended, models.AgentStatusActive},
 	} {
 		t.Run(tc.to, func(t *testing.T) {
-			s, sink := credentialChangedService(t)
+			s, _ := credentialChangedService(t)
 			user := &models.User{Email: "repeat@example.com", Name: "Owner"}
 			require.NoError(t, user.Create(s.DB))
 			interrupted := 0
@@ -482,7 +490,7 @@ func TestAgentStatus_RepeatingCompletesTheFollowUp(t *testing.T) {
 
 				stop := failStatement(t, s.DB, n)
 				_, err = s.SetAgentStatus(agent.ID, tc.to, 0)
-				if reached, _ := stop(); !reached {
+				if !stop() {
 					require.NoError(t, err)
 					break
 				}
@@ -490,15 +498,17 @@ func TestAgentStatus_RepeatingCompletesTheFollowUp(t *testing.T) {
 					continue
 				}
 				interrupted++
-				time.Sleep(50 * time.Millisecond) // the events so far
-				sink.mu.Lock()
-				sink.events = nil
-				sink.mu.Unlock()
+				// A bus of its own: events are delivered later, and one of the
+				// failed attempt must not count.
+				bus, sink := eventbridge.NewBus(), &changeSink{}
+				sub := bus.Subscribe(eventbridge.CredentialChangedTopic, sink.handle)
+				s.EventBus = bus
 				syncs := 0
 				s.TykMCP = &lastProbeMCP{Service: tykmcp.NewCommunityService(), look: func() { syncs++ }}
 				_, err = s.SetAgentStatus(agent.ID, tc.to, 0)
 				require.NoError(t, err)
 				sink.take(t, 1)
+				bus.Unsubscribe(sub)
 				assert.Equal(t, 1, syncs, "statement %d", n)
 			}
 			assert.NotZero(t, interrupted, "no statement after the commit failed")
@@ -517,7 +527,7 @@ func TestAppKey_ConcurrentPairs_Postgres(t *testing.T) {
 	refusal := func(err error) bool {
 		return err == nil || errors.Is(err, ErrAgentAdminHold) || errors.Is(err, ErrAgentSuspended) || errors.Is(err, models.ErrAgentRevoked)
 	}
-	starts := [][]agentKeyOp{nil, {ops[2]}, {ops[0]}}
+	starts := [][]agentKeyOp{nil, {agentStatusOp(t, "owner suspends")}, {agentStatusOp(t, "admin suspends")}}
 	for i, a := range ops {
 		for _, b := range ops[i:] {
 			t.Run(a.name+" and "+b.name, func(t *testing.T) {

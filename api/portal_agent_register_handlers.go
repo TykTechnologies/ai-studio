@@ -141,6 +141,7 @@ func writePortalAgentError(c *gin.Context, err error) {
 		if errors.As(err, &se) {
 			detail = se.Outcome
 		}
+		logger.Errorf("portal: %s %s: %v", c.Request.Method, c.FullPath(), err)
 		simpleError(c, http.StatusInternalServerError, "Internal Server Error", detail)
 	}
 }
@@ -352,12 +353,14 @@ func (a *API) setMyAgentStatus(c *gin.Context, status string) {
 		// agents has none, and any other failure to find it refuses.
 		pm, err := projects.PendingAgentMembersOf(a.service.ProjectsService())
 		if err != nil && !errors.Is(err, projects.ErrEnterpriseFeature) {
+			logger.Errorf("portal: reading the approval of agent App %d: %v", app.ID, err)
 			simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading the agent's approval failed")
 			return
 		}
 		if err == nil {
 			pending, err := pm.PendingAgentApp(c.Request.Context(), app.ID)
 			if err != nil {
+				logger.Errorf("portal: reading the approval of agent App %d: %v", app.ID, err)
 				simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading the agent's approval failed")
 				return
 			}
