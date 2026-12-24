@@ -34,9 +34,8 @@ import (
 // and changes nothing. Tokens with the groups the user has are not taken to
 // the control plane, so each edge notes the newest one it has served
 // (seenGroups): an older token does not count as newer than that one either.
-// The note is this edge's own and does not outlive a restart. So a token that
-// another edge has seen no newer one of can still set the groups, for as long
-// as it is valid.
+// The note is this edge's own and does not outlive a restart, so the edge also
+// reports such a token to the control plane afterwards (token_user_reports.go).
 //
 // While the control plane cannot be asked, such a token is answered with a
 // retryable 503. The groups held may be wider than the token's.
@@ -99,6 +98,8 @@ type seenGroups struct {
 	issuerID uint32
 	groupIDs []uint32
 	issuedAt int64
+	// reported is the issuedAt of the last token taken for a report.
+	reported int64
 }
 
 func (s seenGroups) of(held *UserGroups) bool {
@@ -138,6 +139,8 @@ type userSyncs struct {
 	// seenMu is apart from mu: every request reads seen.
 	seenMu sync.RWMutex
 	seen   map[uint]seenGroups
+
+	reports userReports
 }
 
 // newest is when the newest token known to have the groups held was issued.
@@ -171,7 +174,11 @@ func (u *userSyncs) see(user uint, held *UserGroups, issuedAt int64, now time.Ti
 	if !ok {
 		makeRoom(u.seen, userSeenMax, func(seenGroups) bool { return false })
 	}
-	u.seen[user] = seenGroups{issuerID: held.IssuerID, groupIDs: held.GroupIDs, issuedAt: issuedAt}
+	reported := int64(0)
+	if s.of(held) {
+		reported = s.reported
+	}
+	u.seen[user] = seenGroups{issuerID: held.IssuerID, groupIDs: held.GroupIDs, issuedAt: issuedAt, reported: reported}
 }
 
 func (u *userSyncs) answer(k userSyncKey, held *UserGroups, now time.Time) (userSyncAnswer, bool) {
@@ -226,6 +233,9 @@ func (a *TokenAuthenticator) followGroups(ctx context.Context, res *tokenauth.Re
 	}
 	if same(link.Groups) {
 		a.userSyncs.see(link.UserID, link.Groups, token.IssuedAt, a.now())
+		if a.userSyncs.reportDue(link.UserID, link.Groups, token.IssuedAt) {
+			a.reportToken(link.UserID, token, is.Id, credential)
+		}
 	}
 	if upToDate(link) {
 		return link, nil
@@ -242,7 +252,12 @@ func (a *TokenAuthenticator) followGroups(ctx context.Context, res *tokenauth.Re
 	// The question runs to its own timeout, for every request that waits;
 	// a request that ends stops waiting.
 	ch := a.userSyncs.flights.DoChan(fmt.Sprintf("%d/%x/%s", key.user, key.token, key.groups), func() (any, error) {
-		return a.syncUser(ctx, res, key, bearer, upToDate)
+		l, err := a.syncUser(ctx, res, key, bearer, upToDate)
+		if errors.Is(err, ErrTokenUserUnavailable) && token.IssuedAt != 0 {
+			// The client may not come back with it before it expires.
+			a.reportToken(link.UserID, token, is.Id, credential)
+		}
+		return l, err
 	})
 	select {
 	case r := <-ch:

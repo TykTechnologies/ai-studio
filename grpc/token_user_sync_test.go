@@ -1,12 +1,12 @@
 package grpc
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -317,7 +317,7 @@ func TestSyncTokenUser_Refusals(t *testing.T) {
 func TestSyncTokenUser_FaultsAreLoggedOnce(t *testing.T) {
 	f := newSyncFixture(t)
 	f.server.SetTokenUserResolver(failingResolver{}, f.tokens)
-	var out bytes.Buffer
+	var out lockedBuffer // background services log into it too
 	saved := *logger.Current()
 	logger.Use(zerolog.New(&out).Level(zerolog.ErrorLevel))
 	t.Cleanup(func() { logger.Use(saved) })
@@ -388,6 +388,35 @@ func TestReadTimesOfTokenUserLinks(t *testing.T) {
 		} else {
 			db = setupTestDB(t)
 		}
+		// Each read, with the time just before it, by this machine's clock,
+		// which is the test database's too. The callbacks are registered before
+		// the server starts: its background services query the same database.
+		type read struct {
+			table string
+			at    time.Time
+			own   bool // of the question that this test asks
+		}
+		type ownKey struct{}
+		var mu sync.Mutex
+		var seen []read
+		note := func(tx *gorm.DB) {
+			if tx.Statement.Table != "" {
+				mu.Lock()
+				defer mu.Unlock()
+				seen = append(seen, read{tx.Statement.Table, time.Now(), tx.Statement.Context.Value(ownKey{}) != nil})
+			}
+		}
+		require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:reads", note))
+		require.NoError(t, db.Callback().Row().Before("gorm:row").Register("test:rows", note))
+		// take is the reads since the last call.
+		take := func() []read {
+			mu.Lock()
+			defer mu.Unlock()
+			reads := seen
+			seen = nil
+			return reads
+		}
+		ofLinks := func(r read) bool { return r.table == (models.UserExternalIdentity{}).TableName() }
 		f := newSyncFixtureOn(t, tokenAuthServer(t, db), db)
 		send := func(ns string) (*pb.TokenBindingTable, error) {
 			stream := newFakeEdgeStream()
@@ -405,36 +434,20 @@ func TestReadTimesOfTokenUserLinks(t *testing.T) {
 			require.NotNil(t, msg.UserLinksReadAt)
 			return msg.UserLinksReadAt.AsTime()
 		}
-		// Each read, with the time just before it, by this machine's clock,
-		// which is the test database's too.
-		type read struct {
-			table string
-			at    time.Time
-		}
-		var reads []read
-		watching := false
-		note := func(tx *gorm.DB) {
-			if watching && tx.Statement.Table != "" {
-				reads = append(reads, read{tx.Statement.Table, time.Now()})
-			}
-		}
-		require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:reads", note))
-		require.NoError(t, db.Callback().Row().Before("gorm:row").Register("test:rows", note))
-		links := func() int {
-			return slices.IndexFunc(reads, func(r read) bool { return r.table == (models.UserExternalIdentity{}).TableName() })
-		}
-		watching = true
+		take()
 		one := list("default")
-		require.GreaterOrEqual(t, links(), 0)
-		assert.True(t, one.Before(reads[links()].at))
+		reads := take()
+		first := slices.IndexFunc(reads, ofLinks) // no background service reads them
+		require.GreaterOrEqual(t, first, 0)
+		assert.True(t, one.Before(reads[first].at))
 
-		reads = nil
-		resp, err := f.sync(tokenAt(time.Now().Unix(), "eng"))
+		resp, err := f.server.SyncTokenUser(context.WithValue(tokenCtx(f.server, ""), ownKey{}, true),
+			&pb.SyncTokenUserRequest{EdgeId: "e", IssuerId: uint32(f.issuer.ID), Token: tokenAt(time.Now().Unix(), "eng")})
 		require.NoError(t, err)
-		require.GreaterOrEqual(t, links(), 0)
+		reads = slices.DeleteFunc(take(), func(r read) bool { return !r.own })
+		require.True(t, slices.ContainsFunc(reads, ofLinks))
 		require.NotNil(t, resp.ReadAt)
 		assert.True(t, resp.ReadAt.AsTime().After(reads[len(reads)-1].at), "after the last row")
-		watching = false
 
 		// This replica has heard of no change: both what it cached and what it
 		// makes of that for another namespace are from before the answer.
@@ -474,4 +487,93 @@ func TestSnapshotTokenIssuersGroups(t *testing.T) {
 	assert.Empty(t, issuers[1].GroupsClaim)
 	assert.Nil(t, issuers[1].GroupMapping)
 	assert.Zero(t, issuers[1].DefaultGroupId)
+}
+
+// znqr.453: a report of a token that an edge served makes older tokens older,
+// and takes away what one of them gave before the report. It does not undo an
+// administrator's change, tells the edge nothing, and has a limit of its own.
+func TestSyncTokenUser_Report(t *testing.T) {
+	now := time.Now().Unix()
+	report := func(f *syncFixture, token string) (*pb.SyncTokenUserResponse, error) {
+		return f.server.SyncTokenUser(tokenCtx(f.server, ""), &pb.SyncTokenUserRequest{EdgeId: "e", IssuerId: uint32(f.issuer.ID), Token: token, Report: true})
+	}
+	synced := func(t *testing.T, f *syncFixture, token string) {
+		t.Helper()
+		resp, err := report(f, token)
+		require.NoError(t, err)
+		assert.Equal(t, pb.SyncTokenUserResponse_SYNCED, resp.Status)
+		assert.Empty(t, resp.UserLinks)
+		assert.Nil(t, resp.ReadAt)
+	}
+	start := func(t *testing.T) *syncFixture {
+		f := newSyncFixture(t)
+		_, err := f.sync(tokenAt(now-60, "eng"))
+		require.NoError(t, err)
+		return f
+	}
+	t.Run("before the older token", func(t *testing.T) {
+		f := start(t)
+		synced(t, f, tokenAt(now-20, "eng"))
+		resp, err := f.sync(tokenAt(now-40, "eng,ops"))
+		require.NoError(t, err)
+		assert.Equal(t, now-20, resp.UserLinks[0].Groups.IssuedAt)
+		assert.Equal(t, []uint{f.eng}, f.groups(t))
+	})
+	t.Run("after the older token", func(t *testing.T) {
+		f := start(t)
+		_, err := f.sync(tokenAt(now-40, "eng,ops"))
+		require.NoError(t, err)
+		require.Equal(t, []uint{f.eng, f.ops}, f.groups(t))
+		synced(t, f, tokenAt(now-20, "eng"))
+		assert.Equal(t, []uint{f.eng}, f.groups(t), "the group goes again")
+		synced(t, f, tokenAt(now-30, "ops"))
+		assert.Equal(t, []uint{f.eng}, f.groups(t), "an older report changes nothing")
+	})
+	t.Run("a team removed by hand", func(t *testing.T) {
+		f := start(t)
+		require.NoError(t, f.db.Exec("DELETE FROM user_groups WHERE user_id = ? AND group_id = ?", f.user.ID, f.eng).Error)
+		synced(t, f, tokenAt(now-20, "eng"))
+		assert.Empty(t, f.groups(t), "stays removed")
+		rec, err := models.FindUserTokenGroups(f.db, f.user.ID)
+		require.NoError(t, err)
+		assert.Equal(t, now-20, rec.IssuedAt)
+	})
+	t.Run("a token of nobody", func(t *testing.T) {
+		f := start(t)
+		resp, err := report(f, "bob|"+strconv.FormatInt(now, 10)+"|eng")
+		require.NoError(t, err)
+		assert.Equal(t, pb.SyncTokenUserResponse_REFUSED, resp.Status)
+	})
+	t.Run("the limit", func(t *testing.T) {
+		f := start(t)
+		p := f.server.tokenUserProvision.Load()
+		for range cap(p.reports) {
+			p.reports <- struct{}{}
+		}
+		_, err := report(f, tokenAt(now-20, "eng"))
+		assert.Equal(t, codes.ResourceExhausted, status.Code(err))
+		_, err = f.sync(tokenAt(now-20, "eng"))
+		assert.NoError(t, err, "requests that wait have their own")
+		<-p.reports
+		synced(t, f, tokenAt(now-10, "eng"))
+		assert.Len(t, p.reports, cap(p.reports)-1, "given back")
+	})
+	t.Run("cost", func(t *testing.T) {
+		f := start(t)
+		reads, writes := 0, 0
+		read, write := func(*gorm.DB) { reads++ }, func(*gorm.DB) { writes++ }
+		cb := f.db.Callback()
+		require.NoError(t, cb.Query().Before("gorm:query").Register("test:q", read))
+		require.NoError(t, cb.Row().Before("gorm:row").Register("test:r", read))
+		require.NoError(t, cb.Update().Before("gorm:update").Register("test:u", write))
+		require.NoError(t, cb.Create().Before("gorm:create").Register("test:c", write))
+		require.NoError(t, cb.Delete().Before("gorm:delete").Register("test:d", write))
+		require.NoError(t, cb.Raw().Before("gorm:raw").Register("test:x", write))
+		synced(t, f, tokenAt(now-20, "eng"))
+		t.Logf("%d reads, %d writes", reads, writes)
+		assert.LessOrEqual(t, reads, 8)
+		assert.Equal(t, 1, writes)
+		synced(t, f, tokenAt(now-20, "eng"))
+		assert.Equal(t, 1, writes, "a repeat writes nothing")
+	})
 }

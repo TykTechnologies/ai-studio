@@ -45,10 +45,15 @@ import (
 	_ "github.com/TykTechnologies/ai-studio-enterprise/v2/features/tokenauth/edge"
 )
 
-// groupsHubDown is a control plane that cannot update a user's groups.
+// groupsHubDown is a control plane that cannot update a user's groups. It
+// takes the reports that follow: a failed one is logged in the background,
+// while the test replaces the logger.
 type groupsHubDown struct{}
 
-func (groupsHubDown) SyncTokenUser(context.Context, *pb.SyncTokenUserRequest) (*pb.SyncTokenUserResponse, error) {
+func (groupsHubDown) SyncTokenUser(_ context.Context, req *pb.SyncTokenUserRequest) (*pb.SyncTokenUserResponse, error) {
+	if req.Report {
+		return &pb.SyncTokenUserResponse{Status: pb.SyncTokenUserResponse_SYNCED}, nil
+	}
 	return nil, errors.New("not connected")
 }
 

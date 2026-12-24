@@ -70,6 +70,7 @@ func InitModels(db *gorm.DB) error {
 		&AccessToken{},
 		&RefreshToken{}, // Rotating MCP OAuth refresh tokens (hash only)
 		&PendingOAuthRequest{},
+		&OAuthClientAssertionJTI{},
 		&DeviceAuthorization{},   // RFC 8628 device grant (hashes only)
 		&AgentPolicyAssignment{}, // Policy packs of sign-in agent types (znqr.32)
 		// Coding-agent governance (TAS-83)
@@ -78,6 +79,7 @@ func InitModels(db *gorm.DB) error {
 		&Dimension{},         // Open key/value attribution of records
 		&PolicyPack{},        // Managed policies
 		&PolicyPackVersion{}, // Their published versions (immutable)
+		&PolicyClient{},      // Which version each sign-in was served
 		// Hub-and-Spoke Models
 		&EdgeInstance{},       // Edge instance tracking
 		&EdgeToken{},          // Namespace-bound edge credentials (hash only)

@@ -133,7 +133,7 @@ func (s *ControlServer) ValidateAccessToken(ctx context.Context, req *pb.AccessT
 			UpdatedAt: timestamppb.New(token.UpdatedAt),
 			Grant:     token.Grant,
 			Identity:  token.Identity,
-			SignIn:    signInBindingPB(token.SignInBinding),
+			SignIn:    signInBindingPB(token.SignInBinding, policyChecksums(s.db.WithContext(ctx), token.SignInBinding)),
 		},
 		App: s.convertAppToProto(&app),
 		Client: &pb.OAuthClientConfig{
@@ -182,14 +182,25 @@ func accessTokenAppRefusal(db *gorm.DB, token *models.AccessToken, app *models.A
 
 // signInBindingPB is a sign-in token's binding as sent to edges (TAS-84
 // znqr.33, R13); nil for a token no sign-in client was issued, which edges
-// then refuse on LLM routes.
-func signInBindingPB(b models.SignInBinding) *pb.SignInBinding {
+// then refuse on LLM routes. checksums are policyChecksums of it.
+func signInBindingPB(b models.SignInBinding, checksums map[[2]string]string) *pb.SignInBinding {
 	if !b.IsSet() {
 		return nil
 	}
-	out := &pb.SignInBinding{AgentType: b.AgentType, PolicyId: b.PolicyID, PolicyVersion: b.PolicyVersion}
+	out := &pb.SignInBinding{AgentType: b.AgentType, PolicyId: b.PolicyID, PolicyVersion: b.PolicyVersion,
+		PolicyChecksum: checksums[[2]string{b.PolicyID, b.PolicyVersion}]}
 	if b.ProjectID != nil {
 		out.ProjectId = uint32(*b.ProjectID)
+	}
+	return out
+}
+
+// policyChecksums is models.PolicyChecksums for edges. The checksum is
+// information only, so tokens go out without one when it cannot be read.
+func policyChecksums(db *gorm.DB, bindings ...models.SignInBinding) map[[2]string]string {
+	out, err := models.PolicyChecksums(db, bindings...)
+	if err != nil {
+		logger.Log.Warn().Err(err).Msg("The checksums of sign-in tokens' policies could not be read; edges record the policies without them")
 	}
 	return out
 }

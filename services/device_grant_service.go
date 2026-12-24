@@ -270,6 +270,7 @@ func (s *DeviceGrantService) Poll(deviceCode, clientID string, check func(*model
 	if err != nil {
 		return nil, err
 	}
+	recordPolicyToken(s.db, issued.policyClient)
 	return issued, nil
 }
 

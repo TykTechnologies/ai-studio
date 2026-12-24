@@ -88,6 +88,7 @@ func setupControlServer(t *testing.T, db *gorm.DB) *ControlServer {
 
 	server, err := NewControlServer(config, db)
 	require.NoError(t, err)
+	t.Cleanup(server.Stop) // or its background services go on into the next tests
 	return server
 }
 
@@ -556,6 +557,7 @@ func BenchmarkSendAnalyticsPulse_BatchProcessing(b *testing.B) {
 
 	server, err := NewControlServer(config, db)
 	require.NoError(b, err)
+	b.Cleanup(server.Stop)
 
 	// Create a pulse with many analytics events
 	createPulse := func(eventCount int) *pb.AnalyticsPulse {

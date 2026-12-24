@@ -38,9 +38,14 @@ func TestControlServer_SignInBindingTravelsToEdges(t *testing.T) {
 			UserID: user.ID, Scope: scope, ExpiresAt: time.Now().Add(time.Hour), AppID: &app.ID, SignInBinding: b}).Error)
 		return edgeHash(raw)
 	}
+	require.NoError(t, db.Create(&[]models.PolicyPackVersion{
+		{PackID: "eng-default", Version: "6", Checksum: "sum-6", PublishedAt: time.Now()},
+		{PackID: "eng-default", Version: "7", Checksum: "sum-7", PublishedAt: time.Now()},
+		{PackID: "other", Version: "7", Checksum: "sum-other", PublishedAt: time.Now()}}).Error)
 	signIn := mint("sign-in-token", "llm", models.SignInBinding{AgentType: models.AgentTypeClaudeCode, ProjectID: &project, PolicyID: "eng-default", PolicyVersion: "7"})
+	gone := mint("no-such-version", "llm", models.SignInBinding{AgentType: models.AgentTypeClaudeCode, ProjectID: &project, PolicyID: "eng-default", PolicyVersion: "9"})
 	plain := mint("mcp-token", "mcp", models.SignInBinding{})
-	want := &pb.SignInBinding{AgentType: models.AgentTypeClaudeCode, ProjectId: uint32(project), PolicyId: "eng-default", PolicyVersion: "7"}
+	want := &pb.SignInBinding{AgentType: models.AgentTypeClaudeCode, ProjectId: uint32(project), PolicyId: "eng-default", PolicyVersion: "7", PolicyChecksum: "sum-7"}
 
 	validate := func(hash string) *pb.AccessTokenConfig {
 		t.Helper()
@@ -53,6 +58,8 @@ func TestControlServer_SignInBindingTravelsToEdges(t *testing.T) {
 	require.NotNil(t, got)
 	assert.Equal(t, want.String(), got.String())
 	assert.Nil(t, validate(plain).GetSignIn())
+	assert.Empty(t, validate(gone).GetSignIn().GetPolicyChecksum(), "a version that does not exist has none")
+	assert.Equal(t, "9", validate(gone).GetSignIn().GetPolicyVersion())
 
 	snapshot, err := server.getConfigurationSnapshot("")
 	require.NoError(t, err)
@@ -65,10 +72,20 @@ func TestControlServer_SignInBindingTravelsToEdges(t *testing.T) {
 	require.NotNil(t, byHash[signIn].GetSignIn())
 	assert.Equal(t, want.String(), byHash[signIn].GetSignIn().String())
 	assert.Nil(t, byHash[plain].GetSignIn())
+	require.Contains(t, byHash, gone)
+	assert.Empty(t, byHash[gone].GetSignIn().GetPolicyChecksum())
 
 	// A binding without a project sends project_id 0 (none).
-	assert.Zero(t, signInBindingPB(models.SignInBinding{AgentType: "codex"}).GetProjectId())
-	assert.Nil(t, signInBindingPB(models.SignInBinding{}))
+	assert.Zero(t, signInBindingPB(models.SignInBinding{AgentType: "codex"}, nil).GetProjectId())
+	assert.Nil(t, signInBindingPB(models.SignInBinding{}, nil))
+
+	// Checksums that cannot be read hold back no token.
+	require.NoError(t, db.Migrator().DropTable(&models.PolicyPackVersion{}))
+	assert.Equal(t, "7", validate(signIn).GetSignIn().GetPolicyVersion())
+	assert.Empty(t, validate(signIn).GetSignIn().GetPolicyChecksum())
+	snapshot, err = server.getConfigurationSnapshot("")
+	require.NoError(t, err)
+	assert.Len(t, snapshot.AccessTokens, 3)
 }
 
 // TAS-84 znqr.171: the hub never ships a sign-in token an edge would

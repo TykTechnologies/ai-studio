@@ -1860,6 +1860,41 @@ definitions:
       user_name:
         type: string
     type: object
+  api.CodingSessionBreakdown:
+    properties:
+      calls:
+        type: integer
+      covered_calls:
+        description: |-
+          CoveredCalls are the calls the breakdown is of. The others cost something
+          too, but what their context was made of is not known.
+        type: integer
+      raw_expired_on:
+        description: |-
+          RawExpiredOn is the day (YYYY-MM-DD) since when the session's calls and tool
+          calls have no breakdown, null while they can. The session's own has not
+          changed since.
+        type: string
+      reasoning_tokens:
+        type: integer
+      turns:
+        type: integer
+      updated_at:
+        description: |-
+          UpdatedAt is when this was computed, a few minutes after a call. It is null
+          for a session without a breakdown.
+        type: string
+      usage:
+        description: Usage is by category, tool and currency.
+        items:
+          $ref: '#/definitions/api.LedgerUsageRow'
+        type: array
+    type: object
+  api.CodingSessionBreakdownResponse:
+    properties:
+      data:
+        $ref: '#/definitions/api.CodingSessionBreakdown'
+    type: object
   api.CodingSessionCall:
     properties:
       agent_type:
@@ -1923,6 +1958,29 @@ definitions:
       vendor:
         type: string
     type: object
+  api.CodingSessionCallBreakdown:
+    properties:
+      covered:
+        description: Covered is false for a call the ledger does not know.
+        type: boolean
+      raw_expired_on:
+        description: |-
+          RawExpiredOn is the day (YYYY-MM-DD) since when the session's calls have no
+          breakdown, null while they can. Covered is then false and says nothing.
+        type: string
+      reasoning_tokens:
+        type: integer
+      usage:
+        description: Usage is by category, tool and currency.
+        items:
+          $ref: '#/definitions/api.LedgerUsageRow'
+        type: array
+    type: object
+  api.CodingSessionCallBreakdownResponse:
+    properties:
+      data:
+        $ref: '#/definitions/api.CodingSessionCallBreakdown'
+    type: object
   api.CodingSessionCallList:
     properties:
       data:
@@ -1954,6 +2012,133 @@ definitions:
     properties:
       data:
         $ref: '#/definitions/api.CodingSession'
+    type: object
+  api.CodingSessionToolCall:
+    properties:
+      bytes:
+        description: |-
+          Bytes and Tokens are the size of the result. TokensEstimated says that
+          Tokens is a share of a total.
+        type: integer
+      call_id:
+        description: CallID is the call that first sent the result, null when it is
+          not known.
+        type: integer
+      carried_calls:
+        description: |-
+          CarriedCalls is how many later calls sent the result again, until a
+          compaction or the end of the session, and CarriedTokens what it came to in
+          them.
+        type: integer
+      carried_tokens:
+        type: integer
+      category:
+        type: string
+      category_id:
+        type: integer
+      category_name:
+        type: string
+      costs:
+        description: Costs has one entry per currency.
+        items:
+          $ref: '#/definitions/api.CodingSessionToolCallCost'
+        type: array
+      mcp_server:
+        description: MCPServer is the tool's server, "" for none.
+        type: string
+      sub_agent:
+        description: SubAgent is true for a sub-agent within the session.
+        type: boolean
+      time:
+        type: string
+      tokens:
+        type: integer
+      tokens_estimated:
+        type: boolean
+      tool:
+        description: Tool is "" when it is not known. The client chose the name.
+        type: string
+      turn_id:
+        type: string
+    type: object
+  api.CodingSessionToolCallCost:
+    properties:
+      carried_cost:
+        type: number
+      currency:
+        type: string
+      first_cost:
+        description: FirstCost is of the call that first sent it, CarriedCost of the
+          later ones.
+        type: number
+    type: object
+  api.CodingSessionToolCallList:
+    properties:
+      calls:
+        type: integer
+      covered_calls:
+        description: |-
+          CoveredCalls are the calls the breakdown is of. The others cost something
+          too, but what their context was made of is not known.
+        type: integer
+      data:
+        items:
+          $ref: '#/definitions/api.CodingSessionToolCall'
+        type: array
+      meta:
+        $ref: '#/definitions/api.CodingSessionPageMeta'
+      raw_expired_on:
+        description: |-
+          RawExpiredOn is the day (YYYY-MM-DD) since when the session's tool calls are
+          gone, null while they are there. The list is then empty.
+        type: string
+    type: object
+  api.CodingSessionTurn:
+    properties:
+      calls:
+        type: integer
+      covered_calls:
+        description: |-
+          CoveredCalls are the calls the breakdown is of. The others cost something
+          too, but what their context was made of is not known.
+        type: integer
+      ended_at:
+        type: string
+      reasoning_tokens:
+        type: integer
+      started_at:
+        type: string
+      turn_id:
+        description: |-
+          TurnID is the harness's id, or one that starts with "studio-" when it names
+          none.
+        type: string
+      usage:
+        description: Usage is by category and currency.
+        items:
+          $ref: '#/definitions/api.LedgerUsageRow'
+        type: array
+    type: object
+  api.CodingSessionTurnList:
+    properties:
+      calls:
+        type: integer
+      covered_calls:
+        description: |-
+          CoveredCalls are the calls the breakdown is of. The others cost something
+          too, but what their context was made of is not known.
+        type: integer
+      data:
+        items:
+          $ref: '#/definitions/api.CodingSessionTurn'
+        type: array
+      kept_from:
+        description: |-
+          KeptFrom is the first day (YYYY-MM-DD) whose turns are kept, when the
+          session started before it. Earlier turns are not in the list.
+        type: string
+      meta:
+        $ref: '#/definitions/api.CodingSessionPageMeta'
     type: object
   api.CodingSessionUsage:
     properties:
@@ -1993,6 +2178,12 @@ definitions:
         items:
           $ref: '#/definitions/api.AppWithTools'
         type: array
+      client_host:
+        description: |-
+          ClientHost is set for a client identified by a metadata document
+          URL: the host serving it, which is what vouches for the client (its
+          name is whatever the document says).
+        type: string
       client_name:
         type: string
       default_project_id:
@@ -3639,6 +3830,47 @@ definitions:
       type:
         type: string
     type: object
+  api.LedgerAmounts:
+    properties:
+      apportioned_tokens:
+        description: ApportionedTokens is the part of the tokens that is an estimate.
+        type: integer
+      blocks:
+        description: Blocks and Bytes are the content that came in, each counted once.
+        type: integer
+      bytes:
+        type: integer
+      cache_read_tokens:
+        type: integer
+      cache_write_tokens:
+        type: integer
+      carried_cost:
+        type: number
+      carried_tokens:
+        description: |-
+          CarriedTokens is the part of the input tokens, and CarriedCost of the cost,
+          in calls after the one that first sent the content.
+        type: integer
+      cost:
+        type: number
+      currency:
+        type: string
+      output_tokens:
+        type: integer
+      uncached_tokens:
+        description: The tokens and costs are of all calls that sent or produced it.
+        type: integer
+    type: object
+  api.LedgerCoverage:
+    properties:
+      calls:
+        type: integer
+      covered_calls:
+        description: |-
+          CoveredCalls are the calls the breakdown is of. The others cost something
+          too, but what their context was made of is not known.
+        type: integer
+    type: object
   api.LedgerSettings:
     properties:
       classifier_llm_id:
@@ -3705,6 +3937,90 @@ definitions:
     properties:
       data:
         $ref: '#/definitions/api.LedgerSettings'
+    type: object
+  api.LedgerTotals:
+    properties:
+      calls:
+        type: integer
+      covered_calls:
+        description: |-
+          CoveredCalls are the calls the breakdown is of. The others cost something
+          too, but what their context was made of is not known.
+        type: integer
+      data:
+        items:
+          $ref: '#/definitions/api.LedgerTotalsRow'
+        type: array
+      group_by:
+        type: string
+    type: object
+  api.LedgerTotalsRow:
+    properties:
+      coverage:
+        allOf:
+        - $ref: '#/definitions/api.LedgerCoverage'
+        description: 'Coverage is there by agent type only: a call has several categories
+          and tools.'
+      key:
+        description: |-
+          Key is the agent type's id in the catalog, the category's stable name or the
+          tool. It is "" for an agent type that is not known and for what belongs to
+          no tool. A tool's name is the client's, or its MCP server's; "(other tools)"
+          are all but the 200 that cost most.
+        type: string
+      name:
+        description: Name is the name to show of a category, else the key.
+        type: string
+      usage:
+        description: Usage has one entry per currency, and none when no call is covered.
+        items:
+          $ref: '#/definitions/api.LedgerAmounts'
+        type: array
+    type: object
+  api.LedgerUsageRow:
+    properties:
+      apportioned_tokens:
+        description: ApportionedTokens is the part of the tokens that is an estimate.
+        type: integer
+      blocks:
+        description: Blocks and Bytes are the content that came in, each counted once.
+        type: integer
+      bytes:
+        type: integer
+      cache_read_tokens:
+        type: integer
+      cache_write_tokens:
+        type: integer
+      carried_cost:
+        type: number
+      carried_tokens:
+        description: |-
+          CarriedTokens is the part of the input tokens, and CarriedCost of the cost,
+          in calls after the one that first sent the content.
+        type: integer
+      category:
+        description: Category is the category's stable name and CategoryName the one
+          to show.
+        type: string
+      category_id:
+        type: integer
+      category_name:
+        type: string
+      cost:
+        type: number
+      currency:
+        type: string
+      output_tokens:
+        type: integer
+      tool:
+        description: |-
+          Tool is the tool the content belongs to, or its MCP server, "" for none.
+          The client chose the name. "(other tools)" are all but the 200 that cost
+          most.
+        type: string
+      uncached_tokens:
+        description: The tokens and costs are of all calls that sent or produced it.
+        type: integer
     type: object
   api.LoginInput:
     description: Login input model
@@ -4260,6 +4576,11 @@ definitions:
     properties:
       authorization_endpoint:
         type: string
+      client_id_metadata_document_supported:
+        description: |-
+          ClientIDMetadataDocumentSupported says an https client_id names a
+          Client ID Metadata Document (MCP authorization 2026-07-28).
+        type: boolean
       code_challenge_methods_supported:
         items:
           type: string
@@ -4300,6 +4621,10 @@ definitions:
         items:
           type: string
         type: array
+      revocation_endpoint_auth_signing_alg_values_supported:
+        items:
+          type: string
+        type: array
       scopes_supported:
         items:
           type: string
@@ -4311,6 +4636,13 @@ definitions:
       token_endpoint:
         type: string
       token_endpoint_auth_methods_supported:
+        items:
+          type: string
+        type: array
+      token_endpoint_auth_signing_alg_values_supported:
+        description: |-
+          The JWS algorithms a private_key_jwt client assertion may use at the
+          token and revocation endpoints (RFC 8414); set with private_key_jwt.
         items:
           type: string
         type: array
@@ -6736,6 +7068,15 @@ definitions:
     - from_version_id
     - name
     - slug
+    type: object
+  api.TaxonomyInput:
+    properties:
+      description:
+        type: string
+      name:
+        type: string
+    required:
+    - name
     type: object
   api.TaxonomyListResponse:
     properties:
@@ -12155,7 +12496,9 @@ definitions:
         - $ref: '#/definitions/services.SetupPolicy'
         description: Policy is nil if none is assigned.
       project:
-        description: Project is the budget code of the project that the setup is for.
+        description: |-
+          Project is the budget code of the project that the setup is for, "" for
+          an App.
         type: string
       provider_id:
         description: |-
@@ -12550,6 +12893,58 @@ definitions:
           type: string
         type: array
     type: object
+  services.PolicyClientStatus:
+    properties:
+      agent_type:
+        type: string
+      assigned:
+        allOf:
+        - $ref: '#/definitions/services.PolicyVersionRef'
+        description: |-
+          Assigned is the policy that applies now. Its version is empty if the
+          pack has none.
+      id:
+        type: string
+      last_seen_at:
+        description: LastSeenAt is when the client last asked for its policy or a
+          token.
+        type: string
+      note:
+        description: Note says why the state is unknown, or what it cannot tell.
+        type: string
+      project_id:
+        type: integer
+      reported_etag:
+        description: |-
+          ReportedETag is the ETag the client sent with its last request. It is
+          only the client's word, and State does not depend on it.
+        type: string
+      served:
+        allOf:
+        - $ref: '#/definitions/services.PolicyVersionRef'
+        description: Served is the policy the client last got from Studio.
+      served_at:
+        description: ServedAt is when the client last asked, to a few minutes.
+        type: string
+      served_via:
+        description: ServedVia is "managed_settings", "policy_helper" or "config_bundle".
+        type: string
+      state:
+        enum:
+        - current
+        - pending
+        - behind
+        - not_in_use
+        - unknown
+        - none
+        type: string
+      user_email:
+        type: string
+      user_id:
+        type: integer
+      user_name:
+        type: string
+    type: object
   services.PolicyPreview:
     properties:
       agents:
@@ -12567,6 +12962,13 @@ definitions:
         description: |-
           Version is the one that is shown, "" for a draft, and CurrentVersion the
           one it is compared with, "" for none.
+        type: string
+    type: object
+  services.PolicyVersionRef:
+    properties:
+      pack_id:
+        type: string
+      version:
         type: string
     type: object
   services.SetupFile:
@@ -15189,6 +15591,47 @@ paths:
       summary: Get a coding-agent session
       tags:
       - Analytics
+  /analytics/coding-sessions/{id}/breakdown:
+    get:
+      description: 'Tokens and cost of the session by category of content, tool and
+        currency, from the context ledger (Enterprise). The sessions it started are
+        not included. Only covered_calls of the session''s calls are in the usage:
+        what the context of the others was made of is not known. Amounts of different
+        currencies must not be added up.'
+      parameters:
+      - description: Session ID (id, not session_id)
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.CodingSessionBreakdownResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get what a coding-agent session's context was made of
+      tags:
+      - Analytics
   /analytics/coding-sessions/{id}/calls:
     get:
       consumes:
@@ -15232,6 +15675,157 @@ paths:
       security:
       - BearerAuth: []
       summary: List the calls of a coding-agent session
+      tags:
+      - Analytics
+  /analytics/coding-sessions/{id}/calls/{call_id}/breakdown:
+    get:
+      description: 'Tokens and cost of one call by category of content and tool, from
+        the context ledger (Enterprise). The call is one that /analytics/coding-sessions/{id}/calls
+        lists. The details are kept for some days: after that, raw_expired_on is set
+        and usage is empty.'
+      parameters:
+      - description: Session ID (id, not session_id)
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Call ID
+        in: path
+        name: call_id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.CodingSessionCallBreakdownResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "503":
+          description: 'Busy: try again after the seconds in Retry-After'
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get what the context of a coding-agent call was made of
+      tags:
+      - Analytics
+  /analytics/coding-sessions/{id}/tool-calls:
+    get:
+      description: 'The tool results the model got in the session, those that cost
+        most first: size, cost in the call that first sent the result, and cost in
+        the later calls that sent it again, until a compaction or the end of the session.
+        From the context ledger (Enterprise). The details are kept for some days:
+        after that, raw_expired_on is set and the list is empty. The sessions it started
+        are not included. Amounts of different currencies must not be added up.'
+      parameters:
+      - description: Session ID (id, not session_id)
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Page number (default 1)
+        in: query
+        name: page
+        type: integer
+      - description: Tool calls per page (default 25, at most 100)
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.CodingSessionToolCallList'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "503":
+          description: 'Busy: try again after the seconds in Retry-After'
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List the tool calls of a coding-agent session
+      tags:
+      - Analytics
+  /analytics/coding-sessions/{id}/turns:
+    get:
+      description: The turns of the session, oldest first, each with its tokens and
+        cost by category of content and currency, from the context ledger (Enterprise).
+        Turns are kept for 90 days; kept_from is set when the session has older ones.
+        The sessions it started are not included.
+      parameters:
+      - description: Session ID (id, not session_id)
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Page number (default 1)
+        in: query
+        name: page
+        type: integer
+      - description: Turns per page (default 25, at most 100)
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.CodingSessionTurnList'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List the turns of a coding-agent session
       tags:
       - Analytics
   /analytics/cost-analysis:
@@ -15382,6 +15976,73 @@ paths:
       security:
       - BearerAuth: []
       summary: Get usage by agent, user or agent type
+      tags:
+      - Analytics
+  /analytics/ledger:
+    get:
+      description: 'Tokens and cost of a period by agent type, category of content
+        or tool, those that cost most first, from the context ledger (Enterprise).
+        Days are UTC days. Only covered_calls of the calls are in the usage: what
+        the context of the others was made of is not known. Amounts of different currencies
+        must not be added up.'
+      parameters:
+      - description: Start date (YYYY-MM-DD)
+        in: query
+        name: start_date
+        required: true
+        type: string
+      - description: End date (YYYY-MM-DD)
+        in: query
+        name: end_date
+        required: true
+        type: string
+      - description: agent_type, category or tool
+        in: query
+        name: group_by
+        required: true
+        type: string
+      - description: Only this agent type of the catalog
+        in: query
+        name: agent_type_id
+        type: string
+      - description: Only this App
+        in: query
+        name: app_id
+        type: integer
+      - description: Only this project; 0 for calls without one
+        in: query
+        name: project_id
+        type: integer
+      - description: Only this team; 0 for calls without one
+        in: query
+        name: team_id
+        type: integer
+      - description: Only this Studio user; 0 for calls without a known user
+        in: query
+        name: user_id
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.LedgerTotals'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get what coding agents' context was made of
       tags:
       - Analytics
   /analytics/mcp/apps/{id}:
@@ -20253,6 +20914,58 @@ paths:
           schema:
             $ref: '#/definitions/api.ErrorResponse'
       summary: Get details of a specific app for the authenticated user
+      tags:
+      - common
+  /common/apps/{id}/agent-setup:
+    get:
+      description: 'The caller''s own settings files for Claude Code and Codex, for
+        use with the App''s key. They follow the policy assigned for the whole Studio;
+        without one, they only send the agent to the App''s model provider. If several
+        providers fit, the files come once provider_id names one. An agent that cannot
+        be set up has the reason in unavailable. Neither the files nor the answer
+        hold the key: key_env names the environment variable for it. The setup is
+        not enforced: show each notice to the user. Community Edition only: the Enterprise
+        Edition answers 404 and has GET /common/projects/{id}/agent-setup.'
+      parameters:
+      - description: App ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: The model provider to use, one of providers
+        in: query
+        name: provider_id
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.AgentSetupsBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Set up coding agents with one of my Apps
       tags:
       - common
   /common/apps/{id}/analytics/interactions:
@@ -26762,15 +27475,16 @@ paths:
     put:
       consumes:
       - application/json
-      description: 'Edges get the change with their next configuration push. Switching
-        the ledger off keeps the raw rows until the retention removes them. A shorter
-        retention removes the older rows within minutes. The longest retention is
-        30 days, and 3 on SQLite. taxonomy_version_id is optional and takes a published
-        version; it applies to new calls only, and stored calls keep the version they
-        were classified with. classifier_llm_id and classifier_sample are optional
-        too: Microgateways send the text of blocks the rules leave open to that LLM,
-        only from calls to LLMs whose privacy score is not higher than its own. Full
-        administrators only (Enterprise).'
+      description: 'Edges get a change of the switch, the taxonomy or the classifier
+        with their next configuration push. Switching the ledger off keeps the raw
+        rows until the retention removes them. A shorter retention removes the older
+        rows a whole UTC day at a time, so a row can stay up to about a day longer.
+        The longest retention is 30 days, and 3 on SQLite. taxonomy_version_id is
+        optional and takes a published version; it applies to new calls only, and
+        stored calls keep the version they were classified with. classifier_llm_id
+        and classifier_sample are optional too: Microgateways send the text of blocks
+        the rules leave open to that LLM, only from calls to LLMs whose privacy score
+        is not higher than its own. Full administrators only (Enterprise).'
       parameters:
       - description: Settings
         in: body
@@ -31924,6 +32638,94 @@ paths:
       summary: Remove a policy pack assignment
       tags:
       - policy-packs
+  /policy-clients:
+    get:
+      description: One entry per sign-in of an agent that gets its settings from Studio
+        (Claude Code and Codex), with the policy version assigned to it now and the
+        one it was last served (Enterprise). It is what Studio served, not proof of
+        what the client enforces. The state is "current"; "pending" (another version
+        is assigned and the client can be expected to ask for it); "behind" (the client
+        is in use and has not asked for longer than it should); "not_in_use" (another
+        version is assigned and the client has no valid token); "unknown" (a policy
+        is assigned and the client never asked Studio for it, as one with a policy
+        file on the machine); or "none" (no policy). Clients that do not sign in to
+        Studio are not listed. Needs the permissions to read policy packs and to read
+        users.
+      parameters:
+      - description: Only this state
+        enum:
+        - current
+        - pending
+        - behind
+        - not_in_use
+        - unknown
+        - none
+        in: query
+        name: state
+        type: string
+      - description: Only where this pack is assigned or was last served
+        in: query
+        name: pack_id
+        type: string
+      - description: Only this agent type
+        in: query
+        name: agent_type
+        type: string
+      - description: Only sign-ins for this project
+        in: query
+        name: project_id
+        type: integer
+      - description: Only this user's
+        in: query
+        name: user_id
+        type: integer
+      - description: Page number
+        in: query
+        name: page
+        type: integer
+      - description: Page size
+        in: query
+        name: page_size
+        type: integer
+      - description: All in one page
+        in: query
+        name: all
+        type: boolean
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          headers:
+            X-Total-Count:
+              description: Number of matching sign-ins
+              type: integer
+            X-Total-Pages:
+              description: Number of pages
+              type: integer
+          schema:
+            additionalProperties:
+              items:
+                $ref: '#/definitions/services.PolicyClientStatus'
+              type: array
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List coding agent sign-ins with the state of their policy
+      tags:
+      - policy-packs
   /policy-packs:
     get:
       description: Managed policies of coding agents.
@@ -36222,6 +37024,58 @@ paths:
       security:
       - BearerAuth: []
       summary: Fork a taxonomy
+      tags:
+      - ledger
+  /taxonomies/{id}:
+    put:
+      consumes:
+      - application/json
+      description: Replaces the name and description; a description left out is removed.
+        The slug stays. 409 for a built-in taxonomy. Full administrators only (Enterprise).
+      parameters:
+      - description: Taxonomy ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Name and description
+        in: body
+        name: taxonomy
+        required: true
+        schema:
+          $ref: '#/definitions/api.TaxonomyInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/api.Taxonomy'
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Rename a taxonomy
       tags:
       - ledger
   /taxonomies/{id}/draft:

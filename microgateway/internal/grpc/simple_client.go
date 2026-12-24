@@ -110,9 +110,6 @@ type SimpleEdgeClient struct {
 	// userProvisionSends holds a slot per provision request being sent
 	// (RequestUserProvision).
 	userProvisionSends chan struct{}
-	// denialReports counts the identity refusals reported on the current
-	// stream until the control plane is known to have them.
-	denialReports denialReports
 
 	// Build information
 	version   string
@@ -124,7 +121,7 @@ type SimpleEdgeClient struct {
 	// events and reload statuses are being sent), and it is always a
 	// serialSendStream: gRPC allows one Send at a time per stream.
 	streamMu     sync.RWMutex
-	stream       pb.ConfigurationSyncService_SubscribeToChangesClient
+	stream       *serialSendStream
 	// streamDone is closed when the receive loop of the current stream has
 	// ended and cleaned up after itself (guarded by streamMu). A failback
 	// waits for it before it opens the stream on the first endpoint.
@@ -1118,7 +1115,7 @@ func (c *SimpleEdgeClient) handleIncomingMessages() {
 		if c.streamCancel != nil {
 			c.streamCancel()
 		}
-		c.denialReports.streamEnded()
+		stream.denials.streamEnded()
 
 		// Start reconnection process if not already stopping
 		if !c.stopping() {
@@ -1133,6 +1130,9 @@ func (c *SimpleEdgeClient) handleIncomingMessages() {
 			errorCategory := c.categorizeStreamError(err)
 			c.handleStreamError(err, errorCategory)
 			return
+		}
+		if msg.GetHeartbeatResponse() != nil {
+			stream.denials.heartbeatAnswered()
 		}
 
 		// Process message with error handling
@@ -1308,7 +1308,6 @@ func (c *SimpleEdgeClient) handleConfigurationChange(change *pb.ConfigurationCha
 
 // handleHeartbeatResponse processes heartbeat responses
 func (c *SimpleEdgeClient) handleHeartbeatResponse(resp *pb.HeartbeatResponse) error {
-	c.denialReports.heartbeatAnswered()
 	log.Debug().
 		Bool("acknowledged", resp.Acknowledged).
 		Str("message", resp.Message).
@@ -1602,9 +1601,7 @@ func (c *SimpleEdgeClient) sendHeartbeatMessage() {
 		}
 	}
 
-	c.denialReports.heartbeatSent()
-	if err := c.send(heartbeat); err != nil {
-		c.denialReports.heartbeatNotSent()
+	if err := c.sendCountedHeartbeat(heartbeat); err != nil {
 		if len(matched) > 0 {
 			matches.Requeue(matched)
 		}
@@ -1618,6 +1615,16 @@ func (c *SimpleEdgeClient) sendHeartbeatMessage() {
 			Str("checksum", loadedChecksum).
 			Msg("Heartbeat sent with config checksum")
 	}
+}
+
+// sendCountedHeartbeat writes a heartbeat on the current stream, whose answer
+// then confirms the refusal reports sent on that stream before it.
+func (c *SimpleEdgeClient) sendCountedHeartbeat(msg *pb.EdgeMessage) error {
+	stream := c.currentStream()
+	if stream == nil {
+		return errNoStream
+	}
+	return stream.denials.heartbeat(func() error { return stream.Send(msg) })
 }
 
 // sendPendingControlPayloads sends pending plugin control payloads to the control server
@@ -2192,6 +2199,9 @@ func (c *SimpleEdgeClient) authStreamInterceptor() grpc.StreamClientInterceptor 
 type serialSendStream struct {
 	pb.ConfigurationSyncService_SubscribeToChangesClient
 	mu sync.Mutex
+	// denials counts the identity refusals reported on this stream until the
+	// control plane is known to have them.
+	denials denialReports
 }
 
 func (s *serialSendStream) Send(msg *pb.EdgeMessage) error {
@@ -2201,17 +2211,19 @@ func (s *serialSendStream) Send(msg *pb.EdgeMessage) error {
 }
 
 func (c *SimpleEdgeClient) setStream(stream pb.ConfigurationSyncService_SubscribeToChangesClient) {
+	var serial *serialSendStream
 	if stream != nil {
-		if _, ok := stream.(*serialSendStream); !ok {
-			stream = &serialSendStream{ConfigurationSyncService_SubscribeToChangesClient: stream}
-		}
+		serial = &serialSendStream{ConfigurationSyncService_SubscribeToChangesClient: stream}
 	}
 	c.streamMu.Lock()
-	c.stream = stream
+	c.stream = serial
 	c.streamMu.Unlock()
 }
 
-func (c *SimpleEdgeClient) currentStream() pb.ConfigurationSyncService_SubscribeToChangesClient {
+// errNoStream is a send without a stream.
+var errNoStream = errors.New("no stream to control")
+
+func (c *SimpleEdgeClient) currentStream() *serialSendStream {
 	c.streamMu.RLock()
 	defer c.streamMu.RUnlock()
 	return c.stream
@@ -2221,7 +2233,7 @@ func (c *SimpleEdgeClient) currentStream() pb.ConfigurationSyncService_Subscribe
 func (c *SimpleEdgeClient) send(msg *pb.EdgeMessage) error {
 	stream := c.currentStream()
 	if stream == nil {
-		return fmt.Errorf("no stream to control")
+		return errNoStream
 	}
 	return stream.Send(msg)
 }

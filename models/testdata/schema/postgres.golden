@@ -2152,6 +2152,16 @@ TABLE notifications
   column read boolean(bool) nullable=YES
   column sent_at timestamp with time zone(timestamptz) nullable=YES
   column link text(text) nullable=YES
+TABLE o_auth_client_assertion_jtis
+  constraint o_auth_client_assertion_jtis_pkey PRIMARY KEY (id)
+  index CREATE INDEX idx_o_auth_client_assertion_jtis_expires_at ON o_auth_client_assertion_jtis USING btree (expires_at)
+  index CREATE UNIQUE INDEX idx_oauth_assertion_jti ON o_auth_client_assertion_jtis USING btree (client_id, jti)
+  index CREATE UNIQUE INDEX o_auth_client_assertion_jtis_pkey ON o_auth_client_assertion_jtis USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('o_auth_client_assertion_jtis_id_seq'::regclass)
+  column client_id character varying(varchar) nullable=NO len=255
+  column jti character varying(varchar) nullable=NO len=255
+  column expires_at timestamp with time zone(timestamptz) nullable=NO
+  column created_at timestamp with time zone(timestamptz) nullable=YES
 TABLE o_auth_clients
   constraint fk_o_auth_clients_user FOREIGN KEY (user_id) REFERENCES users(id)
   constraint o_auth_clients_pkey PRIMARY KEY (id)
@@ -2176,6 +2186,8 @@ TABLE o_auth_clients
   column agent_type character varying(varchar) nullable=NO len=64 default=''::character varying
   column token_ttl_seconds bigint(int8) nullable=NO precision=64 scale=0 default=0
   column default_project_id bigint(int8) nullable=YES precision=64 scale=0
+  column jwks text(text) nullable=NO default=''::text
+  column jwks_uri character varying(varchar) nullable=NO len=2048 default=''::character varying
 TABLE object_metadata
   constraint object_metadata_pkey PRIMARY KEY (id)
   index CREATE INDEX idx_object_metadata_deleted_at ON object_metadata USING btree (deleted_at)
@@ -2405,6 +2417,26 @@ TABLE plugins
   column service_access_authorized boolean(bool) nullable=YES default=false
   column service_scopes text(text) nullable=YES
   column allow_internal_host boolean(bool) nullable=NO default=false
+TABLE policy_clients
+  constraint policy_clients_pkey PRIMARY KEY (family_id)
+  index CREATE INDEX idx_policy_clients_expires_at ON policy_clients USING btree (expires_at)
+  index CREATE INDEX idx_policy_clients_user_id ON policy_clients USING btree (user_id)
+  index CREATE UNIQUE INDEX policy_clients_pkey ON policy_clients USING btree (family_id)
+  column family_id character varying(varchar) nullable=NO len=36
+  column user_id bigint(int8) nullable=NO precision=64 scale=0
+  column agent_type character varying(varchar) nullable=NO len=64
+  column project_id bigint(int8) nullable=YES precision=64 scale=0
+  column assigned_pack_id character varying(varchar) nullable=NO len=255 default=''::character varying
+  column assigned_version character varying(varchar) nullable=NO len=64 default=''::character varying
+  column assigned_at timestamp with time zone(timestamptz) nullable=NO
+  column token_issued_at timestamp with time zone(timestamptz) nullable=NO
+  column token_ttl_seconds bigint(int8) nullable=NO precision=64 scale=0
+  column served_pack_id character varying(varchar) nullable=NO len=255 default=''::character varying
+  column served_version character varying(varchar) nullable=NO len=64 default=''::character varying
+  column served_via character varying(varchar) nullable=NO len=32 default=''::character varying
+  column served_at timestamp with time zone(timestamptz) nullable=YES
+  column reported_etag character varying(varchar) nullable=NO len=128 default=''::character varying
+  column expires_at timestamp with time zone(timestamptz) nullable=NO
 TABLE policy_pack_versions
   constraint policy_pack_versions_pkey PRIMARY KEY (id)
   index CREATE UNIQUE INDEX idx_policy_pack_versions_pack_version ON policy_pack_versions USING btree (pack_id, version)

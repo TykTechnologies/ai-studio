@@ -44,6 +44,10 @@ type TokenUserRequest struct {
 	// LinkedOnly resolves only a subject that has a user: no user is created
 	// for another one, whatever the issuer's just-in-time provisioning says.
 	LinkedOnly bool
+	// Served: an edge has served the token already, with the groups of the
+	// user's record. When the record has the token's groups, only how new they
+	// are is noted: an administrator's change of the groups stays.
+	Served bool
 }
 
 // TokenUserStatus is what ResolveTokenUser decided.
@@ -391,12 +395,15 @@ func (s *Service) applyTokenUserGroups(db *gorm.DB, user *models.User, issuer *m
 	if err != nil {
 		return "", err
 	}
-	want, err := s.tokenUserGroupIDs(db, user, mapped)
-	if err != nil {
-		return "", err
-	}
-	inLine := models.SameIDs(user.ExtractGroupIDs(), want)
 	same := rec.Same(issuer.ID, mapped)
+	var want []uint
+	inLine := same && req.Served
+	if !inLine {
+		if want, err = s.tokenUserGroupIDs(db, user, mapped); err != nil {
+			return "", err
+		}
+		inLine = models.SameIDs(user.ExtractGroupIDs(), want)
+	}
 	at := min(req.IssuedAt, time.Now().Unix())
 	if inLine && same {
 		// Nothing changes but how new a token with these groups is. Edges

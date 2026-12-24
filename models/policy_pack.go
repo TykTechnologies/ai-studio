@@ -2,6 +2,7 @@ package models
 
 import (
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -40,6 +41,33 @@ type PolicyPackVersion struct {
 
 // TableName pins the table name.
 func (PolicyPackVersion) TableName() string { return "policy_pack_versions" }
+
+// PolicyChecksums returns the checksum of the policy pack version each binding
+// names, by pack id and version. A version that does not exist has none.
+func PolicyChecksums(db *gorm.DB, bindings ...SignInBinding) (map[[2]string]string, error) {
+	wanted := map[[2]string]bool{}
+	var packs []string
+	for _, b := range bindings {
+		if b.PolicyID != "" && b.PolicyVersion != "" && !wanted[[2]string{b.PolicyID, b.PolicyVersion}] {
+			wanted[[2]string{b.PolicyID, b.PolicyVersion}] = true
+			packs = append(packs, b.PolicyID)
+		}
+	}
+	out := make(map[[2]string]string, len(wanted))
+	slices.Sort(packs)
+	for some := range slices.Chunk(slices.Compact(packs), 500) {
+		var rows []PolicyPackVersion
+		if err := db.Select("pack_id", "version", "checksum").Where("pack_id IN ?", some).Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, v := range rows {
+			if k := [2]string{v.PackID, v.Version}; wanted[k] {
+				out[k] = v.Checksum
+			}
+		}
+	}
+	return out, nil
+}
 
 // ErrPolicyPackVersionImmutable is returned for an update of a published
 // policy pack version.

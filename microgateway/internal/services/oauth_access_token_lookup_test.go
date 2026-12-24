@@ -337,7 +337,7 @@ func TestAccessTokenLookup_KeepsTheSignInBinding(t *testing.T) {
 		resp := validAnswer(hash, 51)
 		if hash == tokenHashOf(signIn) {
 			resp.Token.Scope = "llm"
-			resp.Token.SignIn = &pb.SignInBinding{AgentType: "claude_code", ProjectId: 3, PolicyId: "eng-default", PolicyVersion: "7"}
+			resp.Token.SignIn = &pb.SignInBinding{AgentType: "claude_code", ProjectId: 3, PolicyId: "eng-default", PolicyVersion: "7", PolicyChecksum: "4be1"}
 		}
 		return resp, nil
 	}}
@@ -350,10 +350,11 @@ func TestAccessTokenLookup_KeepsTheSignInBinding(t *testing.T) {
 	assert.EqualValues(t, 3, *at.SignInBinding.ProjectID)
 	assert.Equal(t, "eng-default", at.PolicyID)
 	assert.Equal(t, "7", at.PolicyVersion)
+	assert.Equal(t, "4be1", at.PolicyChecksum)
 
 	var stored database.AccessTokenEdge
 	require.NoError(t, a.db.Where("token_hash = ?", tokenHashOf(signIn)).First(&stored).Error)
-	assert.Equal(t, database.SignInBindingEdge{AgentType: "claude_code", ProjectID: 3, PolicyID: "eng-default", PolicyVersion: "7"}, stored.SignIn)
+	assert.Equal(t, database.SignInBindingEdge{AgentType: "claude_code", ProjectID: 3, PolicyID: "eng-default", PolicyVersion: "7", PolicyChecksum: "4be1"}, stored.SignIn)
 
 	at, err = a.GetValidAccessTokenByToken(plain)
 	require.NoError(t, err)

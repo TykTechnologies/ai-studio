@@ -13,6 +13,8 @@ jest.mock("../utils/apiClient", () => ({
   __esModule: true,
   default: { get: jest.fn(), post: jest.fn(), put: jest.fn(), delete: jest.fn() },
 }));
+let mockEnterprise = true;
+jest.mock("../context/EditionContext", () => ({ useEdition: () => ({ isEnterprise: mockEnterprise }) }));
 let mockGranted = () => true;
 jest.mock("../context/PermissionsContext", () => ({ usePermissions: () => ({ can: (p) => mockGranted(p), canAnywhere: (p) => mockGranted(p) }) }));
 
@@ -43,6 +45,7 @@ const action = async (name, item) => {
 beforeEach(() => {
   jest.clearAllMocks();
   mockGranted = () => true;
+  mockEnterprise = true;
   routes = {
     "/policy-packs": [eng, draft],
     "/policy-packs/eng": eng,
@@ -233,6 +236,200 @@ describe("AgentPolicyDetail", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
     fireEvent.click(await screen.findByRole("button", { name: "Delete policy" }));
     expect(await screen.findByText("It is assigned.")).toBeInTheDocument();
+  });
+
+  const pick = (label, option) => {
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: new RegExp(label) }));
+    fireEvent.click(screen.getByRole("option", { name: option }));
+  };
+  const openAssign = async () => {
+    renderAt("/admin/agent-policies/eng?tab=assignments");
+    fireEvent.click(await screen.findByRole("button", { name: "Assign" }));
+    await screen.findByText("Assign Engineering");
+    await screen.findByLabelText("Project");
+  };
+  const previewed = () => answer({ agents: [{ agent_type: "claude_code" }, { agent_type: "codex" }] });
+
+  it("assigns the policy, after a confirmation", async () => {
+    apiClient.post.mockImplementation(previewed);
+    apiClient.put.mockRejectedValueOnce(needs("codex"));
+    apiClient.put.mockImplementationOnce(() => answer({ id: 9, note: "Generic gets nothing." }));
+    await openAssign();
+    expect(apiClient.post).toHaveBeenCalledWith("/policy-packs/eng/preview", { version: "2" });
+    pick("Agent type", "All agent types of a project");
+    expect(screen.getByRole("button", { name: "Assign" })).toBeDisabled();
+    pick("Agent type", "codex");
+    expect(screen.getByText('This replaces "other", which is assigned there now.')).toBeInTheDocument();
+    pick("Project", "Checkout");
+    expect(screen.queryByText(/This replaces/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Assign" }));
+    fireEvent.click(await screen.findByLabelText("I accept this for codex"));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByText("Generic gets nothing.")).toBeInTheDocument();
+    const target = { agent_type: "codex", project_id: 7, pack_id: "eng" };
+    expect(apiClient.put.mock.calls).toEqual([
+      ["/policy-assignments", { ...target, confirmed_agent_types: [] }],
+      ["/policy-assignments", { ...target, confirmed_agent_types: ["codex"] }],
+    ]);
+  });
+
+  it("does not assign a version that was published meanwhile", async () => {
+    apiClient.post.mockImplementation(previewed);
+    apiClient.put.mockImplementationOnce(() => {
+      routes["/policy-packs/eng"] = { ...eng, current_version: "3" };
+      return Promise.reject(needs("codex"));
+    });
+    await openAssign();
+    pick("Agent type", "codex");
+    fireEvent.click(screen.getByRole("button", { name: "Assign" }));
+    fireEvent.click(await screen.findByLabelText("I accept this for codex"));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByText(/^Version 3 is the current version now/)).toBeInTheDocument();
+    expect(apiClient.put).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows why an assignment is refused", async () => {
+    apiClient.post.mockImplementation(previewed);
+    apiClient.put.mockRejectedValueOnce({ response: { status: 400, data: { errors: [{ detail: "Codex cannot use it." }] } } });
+    await openAssign();
+    pick("Agent type", "codex");
+    fireEvent.click(screen.getByRole("button", { name: "Assign" }));
+    expect(await screen.findByText("Codex cannot use it.")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["there are no projects", () => answer([])],
+    ["the edition has no projects", () => Promise.reject({ response: { status: 402 } })],
+  ])("shows the scope where %s", async (_, projects) => {
+    apiClient.post.mockImplementation(previewed);
+    const get = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((url, config) => (url === "/projects" ? projects() : get(url, config)));
+    renderAt("/admin/agent-policies/eng?tab=assignments");
+    fireEvent.click(await screen.findByRole("button", { name: "Assign" }));
+    fireEvent.mouseDown(await screen.findByRole("combobox", { name: /^Agent type/ }));
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Claude Code", "codex"]);
+    fireEvent.click(screen.getByRole("option", { name: "codex" }));
+    expect(screen.getByRole("combobox", { name: /^Project/ })).toHaveTextContent("All projects (Studio-wide)");
+    expect(screen.getByRole("button", { name: "Assign" })).toBeEnabled();
+  });
+
+  it("assigns nothing while the projects are unknown", async () => {
+    apiClient.post.mockImplementation(previewed);
+    renderAt("/admin/agent-policies/eng?tab=assignments");
+    await screen.findByText("All agent types, project Checkout", { exact: false });
+    const get = apiClient.get.getMockImplementation();
+    let fail;
+    apiClient.get.mockImplementation((url, config) =>
+      url === "/projects" ? new Promise((_, reject) => (fail = reject)) : get(url, config),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Assign" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    await waitFor(() => expect(fail).toBeDefined());
+    expect(dialog.getByRole("progressbar")).toBeInTheDocument();
+    expect(dialog.queryByLabelText(/^Agent type/)).not.toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Assign" })).toBeDisabled();
+    await act(async () => fail({ response: { status: 500, data: { errors: [{ detail: "no projects now" }] } } }));
+    expect(dialog.getByText("no projects now")).toBeInTheDocument();
+    expect(dialog.queryByLabelText(/^Agent type/)).not.toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Assign" })).toBeDisabled();
+  });
+
+  it("falls back to the first tab for a name that is none", async () => {
+    renderAt("/admin/agent-policies/eng?tab=constructor");
+    expect(await screen.findByRole("tab", { name: "Policy" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  const claude = "Claude Code, Studio-wide";
+  it("says what applies without an assignment before it removes one", async () => {
+    apiClient.delete.mockResolvedValue({});
+    renderAt("/admin/agent-policies/eng?tab=assignments");
+    await action("All agent types, project Checkout", "Remove");
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByText('Claude Code then gets "Engineering" in project Checkout, its Studio-wide policy.')).toBeInTheDocument();
+    // From another policy's assignment: the list of this one is not enough.
+    expect(dialog.getByText('codex then gets "other" in project Checkout, its Studio-wide policy.')).toBeInTheDocument();
+    expect(dialog.getByText(/^Signed-in clients of all other agent types then run without/)).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    expect(apiClient.delete).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await action(claude, "Remove");
+    expect(await screen.findByText(/^Signed-in Claude Code clients then run without a managed policy/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Remove assignment" }));
+    expect(await screen.findByText(`Removed: ${claude}.`)).toBeInTheDocument();
+    expect(apiClient.delete).toHaveBeenCalledWith("/policy-assignments/1");
+  });
+
+  it("does not offer a removal whose effect it cannot tell", async () => {
+    renderAt("/admin/agent-policies/eng?tab=assignments");
+    await screen.findByLabelText(`Actions for ${claude}`);
+    delete routes["/policy-assignments"];
+    await action(claude, "Remove");
+    expect((await screen.findAllByText("no /policy-assignments")).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "Remove assignment" })).not.toBeInTheDocument();
+  });
+
+  it("shows assignments read-only without a full administrator", async () => {
+    mockGranted = (p) => p !== "*";
+    renderAt("/admin/agent-policies/eng?tab=assignments");
+    expect(await screen.findByRole("table", { name: "Assignments" })).toHaveTextContent("Claude Code");
+    expect(screen.queryByRole("button", { name: "Assign" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(`Actions for ${claude}`)).not.toBeInTheDocument();
+  });
+
+  it("offers no assignment before a version is published", async () => {
+    renderAt("/admin/agent-policies/draft?tab=assignments");
+    expect(await screen.findByRole("button", { name: "Assign" })).toBeDisabled();
+  });
+
+  const blobOf = (data) => ({ text: async () => JSON.stringify(data) });
+  const openPack = async () => {
+    apiClient.post.mockImplementationOnce(previewed);
+    renderAt("/admin/agent-policies/eng?tab=versions");
+    await action("version 1", "Files for managed machines");
+    await screen.findByLabelText("Agent type");
+    pick("Agent type", "codex");
+    pick("Platform", "Linux");
+  };
+
+  it("downloads the files of a version for managed machines, after a confirmation", async () => {
+    const saved = [];
+    URL.createObjectURL = jest.fn(() => "blob:x");
+    URL.revokeObjectURL = jest.fn();
+    const click = jest.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function save() {
+      saved.push(this.download);
+    });
+    await openPack();
+    // Errors of a download come as a blob too.
+    const refused = needs("codex");
+    refused.response.data = blobOf(refused.response.data);
+    apiClient.post.mockRejectedValueOnce(refused);
+    apiClient.post.mockResolvedValueOnce({ data: "zip", headers: { "content-disposition": 'attachment; filename="eng-v1-codex-linux.zip"' } });
+    fireEvent.click(screen.getByRole("button", { name: "Download" }));
+    fireEvent.click(await screen.findByLabelText("I accept this for codex"));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(saved).toEqual(["eng-v1-codex-linux.zip"]));
+    expect(URL.createObjectURL).toHaveBeenCalledWith("zip");
+    click.mockRestore();
+    const input = { agent_type: "codex", platform: "linux", delivery: "served", project_id: null };
+    expect(apiClient.post.mock.calls.slice(1)).toEqual([
+      ["/policy-packs/eng/versions/1/mdm-pack", { ...input, confirmed_agent_types: [] }, { responseType: "blob" }],
+      ["/policy-packs/eng/versions/1/mdm-pack", { ...input, confirmed_agent_types: ["codex"] }, { responseType: "blob" }],
+    ]);
+  });
+
+  it("shows why there are no files for managed machines", async () => {
+    await openPack();
+    apiClient.post.mockRejectedValueOnce({ response: { status: 400, data: blobOf({ errors: [{ detail: "It puts nothing there." }] }) } });
+    fireEvent.click(screen.getByRole("button", { name: "Download" }));
+    expect(await screen.findByText("It puts nothing there.")).toBeInTheDocument();
+  });
+
+  it("offers no files for managed machines in the Community Edition", async () => {
+    mockEnterprise = false;
+    renderAt("/admin/agent-policies/eng?tab=versions");
+    fireEvent.click(await screen.findByLabelText("Actions for version 1"));
+    expect(await screen.findByRole("menuitem", { name: /Roll back/ })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /managed machines/ })).not.toBeInTheDocument();
   });
 
   it("says when there is no such policy", async () => {

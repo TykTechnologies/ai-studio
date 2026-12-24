@@ -23,6 +23,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/pkg/middleware"
+	"github.com/TykTechnologies/midsommar/v2/pkg/oauthcimd"
 	"github.com/TykTechnologies/midsommar/v2/pkg/ociplugins"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
 	"github.com/TykTechnologies/midsommar/v2/secrets"
@@ -120,6 +121,11 @@ type API struct {
 	// authThrottle counts login, password-reset, registration and OAuth
 	// token attempts (C-L6).
 	authThrottle *authThrottle
+	// cimdFetcher fetches client metadata documents (oauth_cimd.go).
+	cimdFetcher *oauthcimd.Fetcher
+	// cimdKeyReads is what was last read from the documents of clients that
+	// list their keys themselves (oauth_cimd_keys.go).
+	cimdKeyReads *cimdKeyReads
 	// webhooksFallback answers webhook routes when the service has no
 	// webhooks implementation attached (community stub semantics).
 	webhooksFallback webhooks.Service
@@ -233,6 +239,8 @@ func New(service *services.Service, disableCORS bool, authService *auth.AuthServ
 
 	api := &API{
 		authThrottle:     newAuthThrottle(),
+		cimdFetcher:      oauthcimd.NewFetcher(),
+		cimdKeyReads:     newCIMDKeyReads(),
 		webhooksFallback: webhooks.NewCommunityService(),
 		tykMCPFallback:   tykmcp.NewCommunityService(),
 		service:          service,
@@ -703,6 +711,7 @@ func (a *API) setupRoutes() error {
 	authed.POST("/apps", a.createUserApp)
 	authed.GET("/accessible-llms", a.getUserAccessibleLLMs)
 	authed.GET("/apps/:id", a.getUserAppDetails)
+	authed.GET("/apps/:id/agent-setup", a.getMyAppAgentSetup)
 	authed.DELETE("/apps/:id", a.deleteUserApp)
 	authed.GET("/apps/:id/plugin-resources", a.getAppPluginResources)
 	authed.GET("/apps/:id/mcp", a.getUserAppMCP)
@@ -1225,6 +1234,7 @@ func (a *API) setupRoutes() error {
 	v1.PUT("/ledger-settings", authz.FullAdmin, a.updateLedgerSettings)
 	v1.GET("/taxonomies", authz.FullAdmin, a.listTaxonomies)
 	v1.POST("/taxonomies", authz.FullAdmin, a.forkTaxonomy)
+	v1.PUT("/taxonomies/:id", authz.FullAdmin, a.updateTaxonomy)
 	v1.GET("/taxonomies/:id/versions/:version", authz.FullAdmin, a.getTaxonomyVersion)
 	v1.POST("/taxonomies/:id/draft", authz.FullAdmin, a.startTaxonomyDraft)
 	v1.PUT("/taxonomies/:id/draft", authz.FullAdmin, a.saveTaxonomyDraft)
@@ -1280,6 +1290,8 @@ func (a *API) setupRoutes() error {
 	// A pack puts the policy in force on the machines that get it.
 	v1.POST("/policy-packs/:id/versions/:version/mdm-pack", authz.Publish("policy-packs"), a.downloadPolicyMDMPack)
 	v1.GET("/policy-assignments", authz.Read("policy-packs"), a.listPolicyAssignments)
+	// It names users, so its handler needs users read too.
+	v1.GET("/policy-clients", authz.Read("policy-packs"), sic, a.listPolicyClients)
 	v1.GET("/agent-types", authz.Read("agent-types"), a.listAgentTypes)
 	v1.POST("/agent-types", authz.Write("agent-types"), a.createAgentType)
 	v1.GET("/agent-types/:id", authz.Read("agent-types"), a.getAgentType)
@@ -1464,6 +1476,12 @@ func (a *API) setupRoutes() error {
 	v1.GET("/analytics/coding-sessions", authz.Read("analytics"), a.listCodingSessions)
 	v1.GET("/analytics/coding-sessions/:id", authz.Read("analytics"), a.getCodingSession)
 	v1.GET("/analytics/coding-sessions/:id/calls", authz.Read("analytics"), a.listCodingSessionCalls)
+	// From the context ledger (Enterprise; CE answers 402).
+	v1.GET("/analytics/coding-sessions/:id/breakdown", authz.Read("analytics"), a.getCodingSessionBreakdown)
+	v1.GET("/analytics/coding-sessions/:id/turns", authz.Read("analytics"), a.listCodingSessionTurns)
+	v1.GET("/analytics/coding-sessions/:id/calls/:call_id/breakdown", authz.Read("analytics"), a.getCodingSessionCallBreakdown)
+	v1.GET("/analytics/coding-sessions/:id/tool-calls", authz.Read("analytics"), a.listCodingSessionToolCalls)
+	v1.GET("/analytics/ledger", authz.Read("analytics"), a.getLedgerTotals)
 	// MCP traffic proxied by Tyk Gateways (ingested from Tyk Pump).
 	v1.GET("/analytics/mcp/overview", authz.Read("analytics"), a.getMCPAnalyticsOverview)
 	v1.GET("/analytics/mcp/servers/:id/summary", authz.Read("analytics"), a.getMCPServerSummary)

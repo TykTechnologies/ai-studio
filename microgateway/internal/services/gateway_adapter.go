@@ -434,7 +434,7 @@ func (a *GatewayServiceAdapter) GetValidAccessTokenByToken(token string) (*model
 		Identity:  dbToken.Identity,
 	}
 	b := dbToken.SignIn
-	binding := models.SignInBinding{AgentType: b.AgentType, PolicyID: b.PolicyID, PolicyVersion: b.PolicyVersion}
+	binding := models.SignInBinding{AgentType: b.AgentType, PolicyID: b.PolicyID, PolicyVersion: b.PolicyVersion, PolicyChecksum: b.PolicyChecksum}
 	if b.ProjectID != 0 {
 		projectID := b.ProjectID
 		binding.ProjectID = &projectID

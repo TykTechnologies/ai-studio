@@ -195,6 +195,8 @@ func setupTestAPIWithMocks(t *testing.T) (*API, *gin.Engine, *MockOAuthClientSer
 		config:  authConfig,
 		auth:    realAuthService,
 		service: realService,
+
+		cimdKeyReads: newCIMDKeyReads(),
 	}
 
 	// Configure the default behavior for AuthMiddleware() calls during router setup

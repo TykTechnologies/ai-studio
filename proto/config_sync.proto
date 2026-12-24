@@ -74,6 +74,12 @@ message SyncTokenUserRequest {
   string edge_namespace = 2;
   uint32 issuer_id = 3;
   string token = 4;
+  // The edge has served the token, as its groups are the ones the user has,
+  // and no request waits. With the groups of the user's record the control
+  // plane only notes how new the token is, so that an older one no longer
+  // changes them. The answer has no user_links: a change comes with the next
+  // TokenBindingTable. RESOURCE_EXHAUSTED: ask again later.
+  bool report = 5;
 }
 
 // SyncTokenUserResponse says what the edge does with the token.
@@ -837,7 +843,7 @@ message IdentityContextProto {
   string token_jti_hash = 17;     // hmac-sha256:<hex>, never the raw jti
   string session_id = 18;
   bool agent_type_conflict = 19;     // a declared agent type differed from the verified one
-  bool managed_policy_conflict = 20; // a declared policy differed from the token's binding
+  bool managed_policy_conflict = 20; // a declared policy differed from the token's binding, in what both have
 }
 
 message IdentityPrincipalProto {

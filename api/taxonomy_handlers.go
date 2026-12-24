@@ -3,12 +3,14 @@ package api
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services/audit"
 	"github.com/TykTechnologies/midsommar/v2/services/ledger"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
@@ -64,6 +66,12 @@ type TaxonomyForkInput struct {
 	FromVersionID uint `json:"from_version_id" binding:"required"`
 	// Slug can't be changed later.
 	Slug        string `json:"slug" binding:"required"`
+	Name        string `json:"name" binding:"required"`
+	Description string `json:"description"`
+}
+
+// TaxonomyInput is the body of PUT /taxonomies/{id}.
+type TaxonomyInput struct {
 	Name        string `json:"name" binding:"required"`
 	Description string `json:"description"`
 }
@@ -186,6 +194,43 @@ func (a *API) forkTaxonomy(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusCreated, gin.H{"data": taxonomyResponse(t)})
+}
+
+// @Summary Rename a taxonomy
+// @Description Replaces the name and description; a description left out is removed. The slug stays. 409 for a built-in taxonomy. Full administrators only (Enterprise).
+// @Tags ledger
+// @Accept json
+// @Produce json
+// @Param id path int true "Taxonomy ID"
+// @Param taxonomy body TaxonomyInput true "Name and description"
+// @Success 200 {object} map[string]Taxonomy
+// @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
+// @Router /taxonomies/{id} [put]
+// @Security BearerAuth
+func (a *API) updateTaxonomy(c *gin.Context) {
+	if !ledgerSettingsEnterprise(c) {
+		return
+	}
+	id, ok := parseUintParam(c, "id")
+	if !ok {
+		return
+	}
+	var in TaxonomyInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
+	before, after, err := ledger.Rename(a.taxonomyDB(c), id, in.Name, in.Description)
+	if err != nil {
+		taxonomyError(c, err)
+		return
+	}
+	audit.ReportChange(c, audit.Change{ID: strconv.FormatUint(uint64(id), 10), Old: &before, New: &after.Taxonomy})
+	c.JSON(http.StatusOK, gin.H{"data": taxonomyResponse(after)})
 }
 
 // @Summary Get a version of a taxonomy

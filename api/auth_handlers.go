@@ -19,6 +19,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/pkg/corsutil"
+	"github.com/TykTechnologies/midsommar/v2/pkg/oauthcimd"
 	"github.com/TykTechnologies/midsommar/v2/pkg/oauthredirect"
 	"github.com/TykTechnologies/midsommar/v2/pkg/oauthscope"
 	tokenauthpkg "github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
@@ -838,14 +839,34 @@ func (a *API) handleOAuthAuthorize(c *gin.Context) {
 		return
 	}
 
-	oauthClientService := services.NewOAuthClientService(a.config.DB)
-	client, err := oauthClientService.GetClient(clientID)
-	if err != nil {
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			log.Printf("Error fetching client %s: %v", clientID, err)
-		}
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "error_description": "Invalid client_id or server error."})
+	userCtx, exists := c.Get("user")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "access_denied", "error_description": "User not authenticated"})
 		return
+	}
+	currentUser, ok := userCtx.(*models.User)
+	if !ok || currentUser == nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "server_error", "error_description": "Invalid user session type"})
+		return
+	}
+
+	oauthClientService := services.NewOAuthClientService(a.config.DB)
+	var client *models.OAuthClient
+	if oauthcimd.IsClientIDURL(clientID) {
+		// A client_id URL names a Client ID Metadata Document.
+		if client = a.resolveCIMDClient(c, oauthClientService, clientID, currentUser); client == nil {
+			return
+		}
+	} else {
+		var err error
+		client, err = oauthClientService.GetClient(clientID)
+		if err != nil {
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				log.Printf("Error fetching client %s: %v", clientID, err)
+			}
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "error_description": "Invalid client_id or server error."})
+			return
+		}
 	}
 
 	validRedirect, err := oauthClientService.ValidateRedirectURI(client, redirectURI)
@@ -878,17 +899,6 @@ func (a *API) handleOAuthAuthorize(c *gin.Context) {
 	scope, scopeErr := clientScope(client, requestedScope)
 	if scopeErr != "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_scope", "error_description": scopeErr})
-		return
-	}
-
-	userCtx, exists := c.Get("user")
-	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "access_denied", "error_description": "User not authenticated"})
-		return
-	}
-	currentUser, ok := userCtx.(*models.User)
-	if !ok || currentUser == nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "server_error", "error_description": "Invalid user session type"})
 		return
 	}
 
@@ -1092,6 +1102,7 @@ func (a *API) handleGetConsentDetails(c *gin.Context) {
 		Scopes:          scopesList,
 		AvailableApps:   availableApps,
 		NoAppsMessage:   noAppsMessage,
+		ClientHost:      cimdClientHost(clientDetails.ClientID),
 		RedirectURI:     pendingRequest.RedirectURI,
 		RedirectHost:    redirectHost,
 		RedirectKind:    string(redirectKind),
@@ -1134,6 +1145,10 @@ type ConsentDetailsResponse struct {
 	Projects         []models.SignInProject `json:"projects,omitempty"`
 	DefaultProjectID *uint                  `json:"default_project_id,omitempty"`
 	ProjectRequired  bool                   `json:"project_required,omitempty"`
+	// ClientHost is set for a client identified by a metadata document
+	// URL: the host serving it, which is what vouches for the client (its
+	// name is whatever the document says).
+	ClientHost string `json:"client_host,omitempty"`
 }
 
 type AppWithTools struct {
@@ -1249,6 +1264,12 @@ func (a *API) handleSubmitConsent(c *gin.Context) {
 			qParams.Set("error_description", "Could not retrieve client details.")
 			finalRedirectURL.RawQuery = qParams.Encode()
 			c.Redirect(http.StatusFound, finalRedirectURL.String())
+			return
+		}
+		// The client's list may have changed since the authorization began: a
+		// code never goes to a URI that is no longer on it.
+		if ok, err := services.NewOAuthClientService(a.config.DB).ValidateRedirectURI(consentClient, pendingRequest.RedirectURI); err != nil || !ok {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "error_description": "redirect_uri is no longer valid for this client"})
 			return
 		}
 		signIn := consentClient.IsSignInClient()
@@ -1720,8 +1741,36 @@ func writeIssuedTokens(c *gin.Context, issued *services.IssuedTokens) {
 // header). A client uses one authentication method per request. It answers
 // the request and reports false for credentials that do not parse or mix
 // methods.
+//
+// A client_assertion (RFC 7523 section 2.2, private_key_jwt) is returned in
+// place of the secret, with authMethod private_key_jwt; without a
+// client_id, the client is the assertion's (unverified) sub, which
+// authenticateOAuthClient then verifies against that client's own keys.
 func oauthClientCredentials(c *gin.Context, clientID, clientSecret string) (string, string, string, bool) {
 	authMethod := "none"
+	if assertionType, assertion := c.PostForm("client_assertion_type"), c.PostForm("client_assertion"); assertionType != "" || assertion != "" {
+		if assertionType != oauthcimd.ClientAssertionType || assertion == "" {
+			invalidClient(c, "client_assertion_type must be "+oauthcimd.ClientAssertionType+", with a client_assertion.")
+			return "", "", "", false
+		}
+		if len(assertion) > oauthcimd.MaxAssertionLength {
+			invalidClient(c, "Client authentication failed (the client assertion is too long).")
+			return "", "", "", false
+		}
+		if clientSecret != "" || strings.HasPrefix(strings.ToLower(c.GetHeader("Authorization")), "basic ") {
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Use one client authentication method: a client assertion or a client secret, not both."})
+			return "", "", "", false
+		}
+		if clientID == "" {
+			sub, ok := oauthcimd.UnverifiedSubject(assertion)
+			if !ok {
+				invalidClient(c, "Client authentication failed (malformed client assertion).")
+				return "", "", "", false
+			}
+			clientID = sub
+		}
+		return clientID, assertion, oauthcimd.AuthMethodPrivateKeyJWT, true
+	}
 	if basicID, basicSecret, ok, err := clientSecretBasic(c.Request); err != nil {
 		invalidClient(c, "Malformed Basic client credentials.")
 		return "", "", "", false
@@ -1752,6 +1801,24 @@ func (a *API) authenticateOAuthClient(c *gin.Context, where, clientID, clientSec
 		log.Printf("%s: Client not found %s: %v", where, clientID, err)
 		invalidClient(c, "Client authentication failed.")
 		return nil, false
+	}
+
+	// A private_key_jwt client authenticates with an assertion and nothing
+	// else, and only it may send one. It has no secret, so the public
+	// client path below must never see it. Code older than this check
+	// lets one through with empty Basic credentials, which is why its
+	// schema change raises the minimum reader (models/schema_version.go).
+	pkJWT := authMethod == oauthcimd.AuthMethodPrivateKeyJWT
+	if pkJWT != (client.TokenEndpointAuthMethod == oauthcimd.AuthMethodPrivateKeyJWT) {
+		log.Printf(where+": client %s authenticated with %s, registered %s", clientID, authMethod, client.TokenEndpointAuthMethod)
+		invalidClient(c, "Client authentication failed (the client must use its registered token_endpoint_auth_method).")
+		return nil, false
+	}
+	if pkJWT {
+		if !a.verifyClientAssertion(c, where, client, clientSecret) {
+			return nil, false
+		}
+		return client, true
 	}
 
 	// A public client (registered with none) never authenticates with a
@@ -1868,6 +1935,13 @@ type OAuthServerMetadata struct {
 	OpPolicyURI                           string   `json:"op_policy_uri,omitempty"`
 	OpTosURI                              string   `json:"op_tos_uri,omitempty"`
 	JwksURI                               string   `json:"jwks_uri,omitempty"`
+	// ClientIDMetadataDocumentSupported says an https client_id names a
+	// Client ID Metadata Document (MCP authorization 2026-07-28).
+	ClientIDMetadataDocumentSupported bool `json:"client_id_metadata_document_supported,omitempty"`
+	// The JWS algorithms a private_key_jwt client assertion may use at the
+	// token and revocation endpoints (RFC 8414); set with private_key_jwt.
+	TokenEndpointAuthSigningAlgValuesSupported      []string `json:"token_endpoint_auth_signing_alg_values_supported,omitempty"`
+	RevocationEndpointAuthSigningAlgValuesSupported []string `json:"revocation_endpoint_auth_signing_alg_values_supported,omitempty"`
 }
 
 // @Summary OAuth Authorization Server Metadata
@@ -1911,8 +1985,18 @@ func (a *API) handleOAuthMetadata(c *gin.Context) {
 		GrantTypesSupported:               []string{"authorization_code", "refresh_token"},
 		TokenEndpointAuthMethodsSupported: []string{"client_secret_post", "client_secret_basic", "none"},
 		CodeChallengeMethodsSupported:     []string{"S256"},
+		ClientIDMetadataDocumentSupported: true,
 		RevocationEndpoint:                resolve("/oauth/revoke"),
 		RevocationEndpointAuthMethods:     []string{"client_secret_post", "client_secret_basic", "none"},
+	}
+	// private_key_jwt (metadata document clients) needs the Enterprise
+	// verifier; the token and revocation endpoints both accept it.
+	if v := oauthcimd.ClientAssertionVerifierOf(); v != nil {
+		algs := v.SigningAlgorithms()
+		metadata.TokenEndpointAuthMethodsSupported = append(metadata.TokenEndpointAuthMethodsSupported, oauthcimd.AuthMethodPrivateKeyJWT)
+		metadata.RevocationEndpointAuthMethods = append(metadata.RevocationEndpointAuthMethods, oauthcimd.AuthMethodPrivateKeyJWT)
+		metadata.TokenEndpointAuthSigningAlgValuesSupported = algs
+		metadata.RevocationEndpointAuthSigningAlgValuesSupported = algs
 	}
 	if deviceGrantAvailable() {
 		metadata.DeviceAuthorizationEndpoint = resolve("/oauth/device_authorization")

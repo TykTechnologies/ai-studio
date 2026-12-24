@@ -2019,6 +2019,14 @@ TABLE notifications
   index CREATE INDEX `idx_notifications_deleted_at` ON `notifications`(`deleted_at`)
   index CREATE INDEX `idx_notifications_user_sent` ON `notifications`(`user_id`,`sent_at`)
   index CREATE UNIQUE INDEX `idx_notifications_notification_id` ON `notifications`(`notification_id`)
+TABLE o_auth_client_assertion_jtis
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `client_id` varchar(255) NOT NULL
+  column `jti` varchar(255) NOT NULL
+  column `expires_at` datetime NOT NULL
+  column `created_at` datetime
+  index CREATE INDEX `idx_o_auth_client_assertion_jtis_expires_at` ON `o_auth_client_assertion_jtis`(`expires_at`)
+  index CREATE UNIQUE INDEX `idx_oauth_assertion_jti` ON `o_auth_client_assertion_jtis`(`client_id`,`jti`)
 TABLE o_auth_clients
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime
@@ -2036,6 +2044,8 @@ TABLE o_auth_clients
   column `agent_type` varchar(64) NOT NULL DEFAULT ""
   column `token_ttl_seconds` integer NOT NULL DEFAULT 0
   column `default_project_id` integer
+  column `jwks` text NOT NULL DEFAULT ""
+  column `jwks_uri` varchar(2048) NOT NULL DEFAULT ""
   constraint CONSTRAINT `fk_o_auth_clients_user` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`)
   index CREATE INDEX `idx_o_auth_clients_deleted_at` ON `o_auth_clients`(`deleted_at`)
   index CREATE INDEX `idx_o_auth_clients_user_id` ON `o_auth_clients`(`user_id`)
@@ -2251,6 +2261,26 @@ TABLE plugins
   index CREATE INDEX `idx_plugins_is_active` ON `plugins`(`is_active`)
   index CREATE INDEX `idx_plugins_service_access` ON `plugins`(`service_access_authorized`)
   index CREATE INDEX `idx_plugins_workspace_id` ON `plugins`(`workspace_id`)
+TABLE policy_clients
+  column `family_id` varchar(36)
+  column `user_id` integer NOT NULL
+  column `agent_type` varchar(64) NOT NULL
+  column `project_id` integer
+  column `assigned_pack_id` varchar(255) NOT NULL DEFAULT ""
+  column `assigned_version` varchar(64) NOT NULL DEFAULT ""
+  column `assigned_at` datetime NOT NULL
+  column `token_issued_at` datetime NOT NULL
+  column `token_ttl_seconds` integer NOT NULL
+  column `served_pack_id` varchar(255) NOT NULL DEFAULT ""
+  column `served_version` varchar(64) NOT NULL DEFAULT ""
+  column `served_via` varchar(32) NOT NULL DEFAULT ""
+  column `served_at` datetime
+  column `reported_etag` varchar(128) NOT NULL DEFAULT ""
+  column `expires_at` datetime NOT NULL
+  constraint PRIMARY KEY (`family_id`)
+  autoindex origin=pk unique=1 (family_id)
+  index CREATE INDEX `idx_policy_clients_expires_at` ON `policy_clients`(`expires_at`)
+  index CREATE INDEX `idx_policy_clients_user_id` ON `policy_clients`(`user_id`)
 TABLE policy_pack_versions
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `pack_id` varchar(255) NOT NULL

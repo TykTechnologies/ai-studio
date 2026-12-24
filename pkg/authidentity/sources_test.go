@@ -165,6 +165,42 @@ func TestApplySourcesCopiesInputs(t *testing.T) {
 	assert.Equal(t, Verification(""), pol.Verification)
 }
 
+// What a client leaves out, or an older hub does not send, is no conflict. The
+// verified policy is recorded as the token has it, never completed from the
+// header.
+func TestPolicyConflict(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		token    ManagedPolicy
+		header   string
+		conflict bool
+	}{
+		{"equal", ManagedPolicy{ID: "eng", Version: "7", Checksum: "ab"}, "eng@7;ab", false},
+		{"prefix in the header", ManagedPolicy{ID: "eng", Version: "7", Checksum: "ab"}, "eng@7;sha256:ab", false},
+		{"prefix in the token", ManagedPolicy{ID: "eng", Version: "7", Checksum: "sha256:ab"}, "eng@7;ab", false},
+		{"no checksum in the header", ManagedPolicy{ID: "eng", Version: "7", Checksum: "ab"}, "eng@7", false},
+		{"no checksum in the token", ManagedPolicy{ID: "eng", Version: "7"}, "eng@7;sha256:ab", false},
+		{"no version in the header", ManagedPolicy{ID: "eng", Version: "7", Checksum: "ab"}, "eng", false},
+		{"no version, equal checksum", ManagedPolicy{ID: "eng", Version: "7", Checksum: "ab"}, "eng;ab", false},
+		{"no version in the token", ManagedPolicy{ID: "eng"}, "eng@7", false},
+		{"another id", ManagedPolicy{ID: "eng", Version: "7", Checksum: "ab"}, "ops@7;ab", true},
+		{"another id alone", ManagedPolicy{ID: "eng", Version: "7"}, "ops", true},
+		{"another version", ManagedPolicy{ID: "eng", Version: "7", Checksum: "ab"}, "eng@6;ab", true},
+		{"another version without a checksum", ManagedPolicy{ID: "eng", Version: "7", Checksum: "ab"}, "eng@6", true},
+		{"another checksum", ManagedPolicy{ID: "eng", Version: "7", Checksum: "ab"}, "eng@7;sha256:cd", true},
+		{"another checksum without a version", ManagedPolicy{ID: "eng", Version: "7", Checksum: "ab"}, "eng;cd", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var c IdentityContext
+			c.ApplySources(Sources{TokenPolicy: &tc.token, Header: hdr(HeaderPolicy, tc.header)})
+			assert.Equal(t, tc.conflict, c.ManagedPolicyConflict)
+			want := tc.token
+			want.Verification = VerificationVerified
+			assert.Equal(t, &want, c.ManagedPolicy)
+		})
+	}
+}
+
 // The conflict flags are information only (contract v9): they change no
 // policy input. A declared value never becomes verified, and the assurance,
 // the verified agent type and the verified policy are the same with and
