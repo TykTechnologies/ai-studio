@@ -1,6 +1,6 @@
 // Package classify is the last tier of the context ledger's classification: it
-// asks a decision model for the category of blocks the rules and the dictionary
-// leave open (contextledger.Rule, capture.Recorder).
+// asks a decision model for the category of blocks the rules leave open
+// (contextledger.Rule), unless the hub knows what a model said about them.
 //
 // It runs behind the recorder, after the response was sent, so no request waits
 // for it. As ledger rows can't be changed later, the rows of a call wait for its
@@ -80,6 +80,9 @@ type Config struct {
 	// contextledger.Unplaced.
 	TaxonomyVersionID uint
 	Categories        []contextledger.Category
+	// Known are the categories the hub has from earlier answers of this LLM, by
+	// fingerprint. One that is not among a block's choices is not used.
+	Known map[contextledger.Hash]contextledger.CategoryID
 }
 
 // Placement is the category of the block with this index in its Entry. LLMID is
@@ -129,7 +132,8 @@ type setup struct {
 
 type question struct {
 	decisions.Question
-	byKey map[string]contextledger.CategoryID
+	byKey   map[string]contextledger.CategoryID
+	choices map[contextledger.CategoryID]bool
 }
 
 // answers are what the model said, and who waits for what it is being asked.
@@ -252,9 +256,9 @@ var neverSent = []contextledger.CategoryID{contextledger.CategoryAttachment, con
 	contextledger.CategoryReasoning, contextledger.CategoryToolCall, contextledger.CategoryClientMeta}
 
 func newQuestion(categories []contextledger.Category) *question {
-	q := &question{Question(categories), map[string]contextledger.CategoryID{}}
+	q := &question{Question(categories), map[string]contextledger.CategoryID{}, map[contextledger.CategoryID]bool{}}
 	for _, c := range categories {
-		q.byKey[c.Key] = c.ID
+		q.byKey[c.Key], q.choices[c.ID] = c.ID, true
 	}
 	return q
 }
@@ -274,6 +278,15 @@ func (s *setup) question(b *capture.Block) (*question, contextledger.CategoryID)
 		placed = 0
 	}
 	return s.questions[placed], placed
+}
+
+// hubKnows is the answer the hub has about a block, if q offers it.
+func (s *setup) hubKnows(b *capture.Block, q *question) (a answer, ok bool) {
+	if len(b.Fingerprint) != len(contextledger.Hash{}) {
+		return a, false
+	}
+	a.category = s.Known[contextledger.Hash(b.Fingerprint)]
+	return a, q.choices[a.category]
 }
 
 // Take is the recorder's sink (capture.Sink).
@@ -296,7 +309,11 @@ func (c *Classifier) Take(e *capture.Entry) bool {
 			continue
 		}
 		o := open{i, string(binary.BigEndian.AppendUint16(slices.Clip(b.Fingerprint), uint16(placed))), q, nil}
-		if a, ok := s.answers.known.Get(o.key); ok {
+		a, ok := s.answers.known.Get(o.key)
+		if !ok {
+			a, ok = s.hubKnows(b, q)
+		}
+		if ok {
 			metrics.RecordLedgerClassifierBlock(outcomeReused)
 			if p, ok := a.placement(i, placed, contextledger.SourceCache); ok {
 				b.CategoryID, b.Source = p.Category, p.Source

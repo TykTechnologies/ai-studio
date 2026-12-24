@@ -5,6 +5,7 @@ package projectse2e
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -23,6 +24,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/capture"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/classify"
+	hubledger "github.com/TykTechnologies/midsommar/v2/services/ledger"
 )
 
 // A coding agent's calls through a Microgateway are in the hub's context
@@ -165,4 +167,110 @@ func TestE2E_ContextLedgerReachesTheHub(t *testing.T) {
 	var own models.LLMChatRecord
 	require.NoError(t, s.db.First(&own, "llm_id = ?", classifierLLM.ID).Error)
 	assert.Equal(t, []any{models.ContextClassifierInteraction, 300, uint(0), uint(0), ""}, []any{own.InteractionType, own.PromptTokens, own.AppID, own.UserID, own.SessionID})
+}
+
+type leading struct{}
+
+func (leading) IsLeader() bool          { return true }
+func (leading) OnLeading(func()) func() { return func() {} }
+
+// What a decision model told one Microgateway about a tool definition that many
+// sessions share, the next one gets with its configuration, and does not ask.
+func TestE2E_ContextLedgerAnswersAreShared(t *testing.T) {
+	t.Setenv("TYK_AI_SECRET_KEY", "ledger-e2e-key")
+	s := startStudio(t, studioDB(t))
+	require.NoError(t, models.EnsureStarterTaxonomy(s.db))
+	var starter models.Taxonomy
+	require.NoError(t, s.db.Where("slug = ?", contextledger.StarterTaxonomy).First(&starter).Error)
+	const own = contextledger.CategoryID(1000)
+	below := contextledger.CategoryToolDefs
+	require.NoError(t, s.db.Create(&models.LedgerCategory{ID: own, Key: "tool_defs.files"}).Error)
+	require.NoError(t, s.db.Create(&models.TaxonomyCategory{TaxonomyVersionID: *starter.CurrentVersionID, CategoryID: own, ParentID: &below, Name: "File tools", Position: 1000}).Error)
+
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"msg_1","type":"message","role":"assistant","model":"`+model+`",`+
+			`"content":[{"type":"text","text":"done"}],"stop_reason":"end_turn","usage":{"input_tokens":20,"output_tokens":5}}`)
+	}))
+	t.Cleanup(up.Close)
+	var asked atomic.Int32
+	vendor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		_, _ = io.WriteString(w, `{"model":"gpt-6-luna","answers":[{"type":"choice","name":"category","choice":"tool_defs.files","confidence":0.75}],"usage":{"input_tokens":300,"output_tokens":1}}`)
+	}))
+	t.Cleanup(vendor.Close)
+	llm := &models.LLM{Name: "Ledger", Vendor: models.ANTHROPIC, Active: true, APIEndpoint: up.URL, APIKey: "upstream-key", DefaultModel: model, AllowInternalHost: true}
+	require.NoError(t, s.db.Create(llm).Error)
+	classifierLLM := &models.LLM{Name: "Classifier", Vendor: models.OPENAI, Active: true, APIEndpoint: vendor.URL, APIKey: "classifier-key", DefaultModel: "gpt-6-luna", AllowInternalHost: true}
+	require.NoError(t, s.db.Create(classifierLLM).Error)
+	require.NoError(t, s.db.Create(&models.LedgerSettings{ID: 1, Enabled: true, RetentionDays: 7, ClassifierLLMID: &classifierLLM.ID, ClassifierSample: 1}).Error)
+	const key = "ledger-e2e-app-key"
+	cred := &models.Credential{KeyID: "ledger-key-id", Secret: key, Active: true}
+	require.NoError(t, s.db.Create(cred).Error)
+	require.NoError(t, s.db.Create(&models.App{Name: "ledger", IsActive: true, CredentialID: cred.ID, LLMs: []models.LLM{*llm}}).Error)
+	require.NoError(t, analytics.Migrate(s.db))
+	t.Cleanup(analytics.ResetHandler)
+
+	// through sends the first call of these sessions through a new edge, and
+	// returns the stored rows of the tool's definition.
+	through := func(id string, sessions int) (rows []models.LedgerBlock) {
+		t.Helper()
+		e := startHubEdge(t, id, s.addr)
+		pulses := &heldPulses{edge: e.client}
+		pm := e.sc.PluginManager
+		pm.SetEdgeClient(pulses)
+		require.NoError(t, pm.LoadDeferredBuiltinPlugins([]plugins.DataCollectionPluginConfig{{
+			Name: "analytics_pulse", Enabled: true, HookTypes: []string{"analytics"},
+			Config: map[string]interface{}{"interval_seconds": 3600, "max_buffer_size": 1, "timeout_seconds": 5},
+		}}))
+		classifier := classify.New(pm, services.LedgerAsker(e.srv.GatewayServices().(*services.GatewayServiceAdapter)))
+		ledger := capture.New(classifier.Take, capture.Options{})
+		require.True(t, pm.EnableContextLedger(ledger.On))
+		services.StartContextLedger(ledger, classifier)
+		defer services.StartContextLedger(nil, nil)
+		s.push(t, e.id)
+		require.True(t, ledger.On())
+		for i := range sessions {
+			req, err := http.NewRequest(http.MethodPost, e.baseURL+"/llm/rest/"+models.LLMRouteSlug(llm.Name)+"/v1/messages",
+				strings.NewReader(`{"model":"`+model+`","max_tokens":100,"tools":[{"name":"Read","description":"Reads a file.","input_schema":{"type":"object"}}],"messages":[{"role":"user","content":"hi"}]}`))
+			require.NoError(t, err)
+			for k, v := range map[string]string{"Content-Type": "application/json", "Authorization": "Bearer " + key,
+				"User-Agent": "claude-cli/2.1.355 (external, cli)", "X-Claude-Code-Session-Id": fmt.Sprintf("c8f8137c-8377-4e3d-81ad-%012d", i)} {
+				req.Header.Set(k, v)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			require.NoError(t, err)
+			_ = resp.Body.Close()
+			require.Equal(t, http.StatusOK, resp.StatusCode)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		require.NoError(t, e.srv.Shutdown(ctx))
+		analytics.ResetHandler() // the edge's
+		analytics.InitDefault(t.Context(), s.db)
+		pulses.release(t)
+		require.NoError(t, s.db.Raw(`SELECT b.* FROM ledger_blocks b JOIN ledger_calls c ON c.call_id = b.call_id
+			WHERE c.edge_id = ? AND b.kind = ?`, id, contextledger.KindToolDef).Scan(&rows).Error)
+		require.Len(t, rows, sessions)
+		return rows
+	}
+
+	bySource := map[contextledger.Source]int{}
+	for _, b := range through("edge-1", 5) {
+		assert.Equal(t, own, b.CategoryID)
+		bySource[b.Source]++
+	}
+	assert.Equal(t, map[contextledger.Source]int{contextledger.SourceModel: 1, contextledger.SourceCache: 4}, bySource)
+	require.EqualValues(t, 1, asked.Load())
+
+	stop := hubledger.StartDictionary(s.db, leading{})
+	defer stop()
+	require.Eventually(t, func() bool {
+		var n int64
+		return s.db.Model(&models.LedgerFingerprintCategory{}).Count(&n).Error == nil && n == 1
+	}, 10*time.Second, 20*time.Millisecond)
+
+	b := through("edge-2", 1)[0]
+	assert.Equal(t, []any{own, contextledger.SourceCache}, []any{b.CategoryID, b.Source})
+	assert.EqualValues(t, 1, asked.Load(), "no other call")
 }

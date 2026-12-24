@@ -54,28 +54,20 @@ func TestEdgeSync_ContextLedger(t *testing.T) {
 	}
 	hub, err := contextledger.NewKey(7, bytes.Repeat([]byte{0x3C}, contextledger.KeySize))
 	require.NoError(t, err)
-	unknown := hub.Fingerprint(contextledger.Block{Kind: contextledger.KindOther, Role: contextledger.RoleAssistant, Form: contextledger.FormJSON, Name: "new_kind", Body: "{}"})
-	cfg := ledgerConfig(t)
-	cfg.KnownFingerprints = []*pb.KnownFingerprintConfig{
-		{Fingerprint: unknown[:], CategoryId: 1000}, {Fingerprint: unknown[:4], CategoryId: 1001}, {Fingerprint: unknown[:], CategoryId: 1 << 15}, {},
-	}
-	apply("1", cfg)
+	apply("1", ledgerConfig(t))
 	require.True(t, r.On())
 	block := contextledger.Block{Kind: contextledger.KindText, Role: contextledger.RoleAssistant, Form: contextledger.FormText, Body: "ok"}
 	r.Record(&capture.Call{
 		Row:     models.LedgerCall{SessionID: "s", WireFormat: contextledger.FormatAnthropic},
 		Request: []byte(`{"messages":[{"role":"user","content":"hi"}]}`),
 		Response: func() ([]contextledger.Block, error) {
-			return []contextledger.Block{
-				{Kind: contextledger.KindOther, Role: contextledger.RoleAssistant, Form: contextledger.FormJSON, Name: "new_kind", Body: "{}"}, block}, nil
+			return []contextledger.Block{block}, nil
 		},
 	})
 	select {
 	case e := <-entries:
 		assert.EqualValues(t, 7, e.Call.KeyID)
 		assert.EqualValues(t, 5, e.Call.TaxonomyVersionID)
-		known := e.Blocks[len(e.Blocks)-2]
-		assert.Equal(t, []any{contextledger.CategoryID(1000), contextledger.SourceCache}, []any{known.CategoryID, known.Source}, "the hub's dictionary")
 		fp := hub.Fingerprint(block)
 		assert.Equal(t, fp[:], e.Blocks[len(e.Blocks)-1].Fingerprint)
 	case <-time.After(10 * time.Second):
@@ -112,6 +104,12 @@ func TestContextLedger_Classifier(t *testing.T) {
 			cfg := ledgerConfig(t)
 			cfg.Classifier = &pb.LedgerClassifierConfig{LlmId: 5, Model: "m", Sample: 1, ReadableLlmIds: []uint32{1},
 				Categories: []*pb.LedgerCategoryConfig{{Id: 1, Key: "a", Name: "A"}, {Id: 2, Key: "b", Name: "B"}}}
+			hub, err := contextledger.NewKey(7, bytes.Repeat([]byte{0x3C}, contextledger.KeySize))
+			require.NoError(t, err)
+			known := hub.Fingerprint(contextledger.Block{Kind: contextledger.KindToolResult, Role: contextledger.RoleUser, Form: contextledger.FormText, Body: "known"})
+			cfg.KnownFingerprints = []*pb.KnownFingerprintConfig{
+				{Fingerprint: known[:], CategoryId: 2}, {Fingerprint: known[:4], CategoryId: 1}, {Fingerprint: known[:], CategoryId: 1 << 15}, {},
+			}
 			if first {
 				installContextLedger(cfg)
 				StartContextLedger(r, classifier)
@@ -130,6 +128,11 @@ func TestContextLedger_Classifier(t *testing.T) {
 			call("1")
 			<-out
 			assert.EqualValues(t, 1, asked.Load())
+			call("known")
+			e := <-out
+			assert.EqualValues(t, 1, asked.Load(), "the hub knows it")
+			require.Len(t, e.Blocks, 1)
+			assert.Equal(t, []any{contextledger.CategoryID(2), contextledger.SourceCache}, []any{e.Blocks[0].CategoryID, e.Blocks[0].Source})
 			installContextLedger(ledgerConfig(t))
 			call("2")
 			<-out

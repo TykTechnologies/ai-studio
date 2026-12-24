@@ -122,6 +122,9 @@ type LedgerCall struct {
 	// failover several calls share it, so join on LLMID as well.
 	RequestID string `gorm:"type:varchar(64);not null;index:idx_ledger_calls_request_id"`
 	EdgeID    string `gorm:"type:varchar(255);not null;default:''"` // "" for Studio's embedded gateway
+	// EdgeNamespace is whose dictionary the call counts for: the namespace of the
+	// credential the edge reported it with (CanonicalNamespace). NULL is not known.
+	EdgeNamespace *string `gorm:"type:varchar(255)"`
 
 	// The session, as on LLMChatRecord: the client declares SessionID, so
 	// always select by App and resolved user as well (0 = none).
@@ -338,14 +341,15 @@ type LedgerKey struct {
 // TableName pins the table name.
 func (LedgerKey) TableName() string { return "ledger_keys" }
 
-// LedgerFingerprint is a static block seen in many sessions: a system prompt,
-// a tool definition, an instruction file. Blocks of a single session, and
-// client metadata, are never in here.
+// LedgerFingerprint is a static block seen in many sessions of a namespace: a
+// system prompt, a tool definition, an instruction file. Blocks of a single
+// session, and client metadata, are never in here.
 type LedgerFingerprint struct {
 	ID          uint               `gorm:"primaryKey"`
-	FPVersion   int16              `gorm:"not null;uniqueIndex:idx_ledger_fingerprints_hash,priority:1"`
-	KeyID       int32              `gorm:"not null;uniqueIndex:idx_ledger_fingerprints_hash,priority:2"`
-	Fingerprint []byte             `gorm:"not null;uniqueIndex:idx_ledger_fingerprints_hash,priority:3"`
+	Namespace   string             `gorm:"type:varchar(255);not null;uniqueIndex:idx_ledger_fingerprints_hash,priority:1"` // LedgerCall.EdgeNamespace
+	FPVersion   int16              `gorm:"not null;uniqueIndex:idx_ledger_fingerprints_hash,priority:2"`
+	KeyID       int32              `gorm:"not null;uniqueIndex:idx_ledger_fingerprints_hash,priority:3"`
+	Fingerprint []byte             `gorm:"not null;uniqueIndex:idx_ledger_fingerprints_hash,priority:4"`
 	Kind        contextledger.Kind `gorm:"type:smallint;not null"`
 	Name        string             `gorm:"type:varchar(255);not null;default:''"`
 	Bytes       int                `gorm:"type:integer;not null"`
@@ -357,8 +361,9 @@ type LedgerFingerprint struct {
 // TableName pins the table name.
 func (LedgerFingerprint) TableName() string { return "ledger_fingerprints" }
 
-// LedgerFingerprintCategory is the category of a dictionary entry in one
-// taxonomy version. The hub sends edges no pairs yet.
+// LedgerFingerprintCategory is a model's category for a dictionary entry in one
+// taxonomy version. Edges get those of their own namespace with their
+// configuration.
 type LedgerFingerprintCategory struct {
 	FingerprintID     uint                     `gorm:"primaryKey;autoIncrement:false"`
 	TaxonomyVersionID uint                     `gorm:"primaryKey;autoIncrement:false"`
@@ -729,6 +734,13 @@ func ledgerModels() []any {
 // rows until pkg/partition maintains them (a table named "ledger_calls" or
 // "ledger_blocks", by Day).
 func migrateLedger(db *gorm.DB) error {
+	// The dictionary was one for all namespaces before. It starts empty and is
+	// made from calls stored from now on: those before have no namespace.
+	if m := db.Migrator(); m.HasTable(&LedgerFingerprint{}) && !m.HasColumn(&LedgerFingerprint{}, "namespace") {
+		if err := m.DropTable(&LedgerFingerprintCategory{}, &LedgerFingerprint{}); err != nil {
+			return err
+		}
+	}
 	if err := db.AutoMigrate(ledgerModels()...); err != nil {
 		return err
 	}
