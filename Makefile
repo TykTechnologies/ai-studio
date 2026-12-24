@@ -339,6 +339,7 @@ build-enterprise: build-prod-ent
 #   make package                    Build all packages (auto-detect edition)
 #   make package-studio             Build AI Studio packages only
 #   make package-microgateway       Build Microgateway packages only
+#   make package-tyk-ai             Build the tyk-ai archives (Linux, macOS, Windows)
 #   make package-ce                 Build CE packages for both components
 #   make package-ent                Build ENT packages for both components
 # ============================================================================
@@ -414,6 +415,15 @@ package-microgateway:
 	$(call run_goreleaser,ci/goreleaser/goreleaser-microgateway.yml,$(BUILD_TAGS))
 	@echo "✅ Microgateway packages:"
 	@ls -la dist/tyk-microgateway*.deb dist/tyk-microgateway*.rpm 2>/dev/null
+
+# Build tyk-ai, the sign-in helper for coding agents, for Linux, macOS and
+# Windows. Both editions ship the same one. A local build is not signed.
+.PHONY: package-tyk-ai
+package-tyk-ai:
+	@echo "📦 Building tyk-ai archives..."
+	$(call run_goreleaser,ci/goreleaser/goreleaser-tyk-ai.yml,)
+	@echo "✅ tyk-ai archives:"
+	@ls -la dist/tyk-ai/*.tar.gz dist/tyk-ai/*.zip dist/tyk-ai/tyk-ai_checksums.txt
 
 # CE variants
 # GoReleaser uses --clean which wipes dist/ each run. For combined builds,
@@ -496,6 +506,7 @@ package-help:
 	@echo "  make package                    Build all packages (auto-detect edition)"
 	@echo "  make package-studio             Build AI Studio packages"
 	@echo "  make package-microgateway       Build Microgateway packages"
+	@echo "  make package-tyk-ai             Build the tyk-ai archives (Linux, macOS, Windows)"
 	@echo "  make package-ce                 Build all CE packages"
 	@echo "  make package-ent                Build all ENT packages"
 	@echo "  make package-studio-ce          Build AI Studio CE packages"

@@ -3651,6 +3651,11 @@ definitions:
         type: integer
       retention_days:
         type: integer
+      taxonomy_version_id:
+        description: |-
+          TaxonomyVersionID is the taxonomy version new calls are classified by,
+          0 for the starter taxonomy's current one.
+        type: integer
       updated_at:
         description: UpdatedAt is when they were last saved, null for never.
         type: string
@@ -3663,6 +3668,12 @@ definitions:
         description: |-
           RetentionDays is how long the raw ledger is kept, from 1 to
           max_retention_days.
+        type: integer
+      taxonomy_version_id:
+        description: |-
+          TaxonomyVersionID is the id of the published taxonomy version new calls
+          are classified by, 0 for the starter taxonomy's current one. Without it
+          the setting stays as it is.
         type: integer
     required:
     - enabled
@@ -6620,6 +6631,133 @@ definitions:
       type:
         type: string
     type: object
+  api.Taxonomy:
+    properties:
+      builtin:
+        description: 'Builtin taxonomies are Studio''s: they can be forked, not changed.'
+        type: boolean
+      current_version_id:
+        description: CurrentVersionID is the version published last, null before the
+          first.
+        type: integer
+      description:
+        type: string
+      forked_from_version_id:
+        type: integer
+      id:
+        type: integer
+      name:
+        type: string
+      slug:
+        type: string
+      versions:
+        description: Versions are the newest first; the draft, if there is one, comes
+          first.
+        items:
+          $ref: '#/definitions/api.TaxonomyVersionInfo'
+        type: array
+    type: object
+  api.TaxonomyCategoryInput:
+    properties:
+      description:
+        type: string
+      key:
+        description: |-
+          Key is the category's stable name. The same key is the same category in
+          every taxonomy.
+        type: string
+      name:
+        type: string
+      parent:
+        description: Parent is the key of the category it is part of, "" for none.
+        type: string
+    type: object
+  api.TaxonomyDraftInput:
+    properties:
+      categories:
+        description: Categories replace the draft's, in this order.
+        items:
+          $ref: '#/definitions/api.TaxonomyCategoryInput'
+        type: array
+      updated_at:
+        description: UpdatedAt is the draft's updated_at when it was read.
+        type: string
+    required:
+    - categories
+    - updated_at
+    type: object
+  api.TaxonomyForkInput:
+    properties:
+      description:
+        type: string
+      from_version_id:
+        type: integer
+      name:
+        type: string
+      slug:
+        description: Slug can't be changed later.
+        type: string
+    required:
+    - from_version_id
+    - name
+    - slug
+    type: object
+  api.TaxonomyListResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/api.Taxonomy'
+        type: array
+    type: object
+  api.TaxonomyPublishInput:
+    properties:
+      updated_at:
+        description: UpdatedAt is the draft's updated_at when it was read.
+        type: string
+    required:
+    - updated_at
+    type: object
+  api.TaxonomyVersionDetail:
+    properties:
+      categories:
+        items:
+          $ref: '#/definitions/ledger.TaxonomyCategory'
+        type: array
+      id:
+        type: integer
+      published_at:
+        description: PublishedAt is null for the draft.
+        type: string
+      published_by:
+        description: PublishedBy is a user id, null for Studio's own.
+        type: integer
+      updated_at:
+        description: UpdatedAt is what a change of the draft has to give back.
+        type: string
+      version:
+        type: integer
+    type: object
+  api.TaxonomyVersionInfo:
+    properties:
+      id:
+        type: integer
+      published_at:
+        description: PublishedAt is null for the draft.
+        type: string
+      published_by:
+        description: PublishedBy is a user id, null for Studio's own.
+        type: integer
+      updated_at:
+        description: UpdatedAt is what a change of the draft has to give back.
+        type: string
+      version:
+        type: integer
+    type: object
+  api.TaxonomyVersionResponse:
+    properties:
+      data:
+        $ref: '#/definitions/api.TaxonomyVersionDetail'
+    type: object
   api.TeamBudgetSettingsBody:
     properties:
       enabled:
@@ -7808,6 +7946,13 @@ definitions:
         description: an ASCII letter A-Z
         type: boolean
     type: object
+  authidentity.PriorActor:
+    properties:
+      id:
+        type: string
+      iss:
+        type: string
+    type: object
   authz.Action:
     enum:
     - read
@@ -8304,6 +8449,62 @@ definitions:
         description: filter_block, model_access, budget_exceeded, auth_failure
         type: string
     type: object
+  contextledger.CategoryID:
+    enum:
+    - 1000
+    - 0
+    - 1
+    - 2
+    - 3
+    - 4
+    - 5
+    - 6
+    - 20
+    - 21
+    - 22
+    - 23
+    - 40
+    - 41
+    - 42
+    - 43
+    - 44
+    - 45
+    - 46
+    - 47
+    - 60
+    - 61
+    - 62
+    - 90
+    - 91
+    - 92
+    type: integer
+    x-enum-varnames:
+    - FirstCustomCategory
+    - CategoryNone
+    - CategorySystemPrompt
+    - CategoryInstructions
+    - CategorySkills
+    - CategoryToolDefs
+    - CategoryMCPToolDefs
+    - CategoryClientMeta
+    - CategoryUserInput
+    - CategoryAttachment
+    - CategoryHarnessContext
+    - CategoryCompaction
+    - CategoryToolResult
+    - CategoryFileRead
+    - CategoryFileEdit
+    - CategorySearch
+    - CategoryShell
+    - CategoryWeb
+    - CategoryMCPResult
+    - CategorySubagent
+    - CategoryToolCall
+    - CategoryAnswer
+    - CategoryReasoning
+    - CategoryUnclassified
+    - CategoryPrivacy
+    - CategoryNotAttempted
   delegation.Kind:
     enum:
     - llm
@@ -8880,6 +9081,25 @@ definitions:
           endpoint for a self-hosted Guard).
         type: boolean
     type: object
+  ledger.TaxonomyCategory:
+    properties:
+      description:
+        type: string
+      id:
+        allOf:
+        - $ref: '#/definitions/contextledger.CategoryID'
+        description: |-
+          ID is the category's number in the ledger. It is the same in every
+          taxonomy that has the key.
+      key:
+        description: Key is the category's stable name.
+        type: string
+      name:
+        type: string
+      parent:
+        description: Parent is the key of the category it is part of, "" for none.
+        type: string
+    type: object
   mcpintrospect.Tool:
     properties:
       description:
@@ -9028,6 +9248,20 @@ definitions:
       action:
         description: What happened
         type: string
+      actor_type:
+        description: |-
+          ActorType is what the actor is: AuditActorUser,
+          AuditActorServiceAccount or AuditActorAgent; empty where no actor is
+          known (failed logins, system records) and on rows from before it.
+        type: string
+      actor_verification:
+        description: |-
+          ActorVerification and SubjectVerification are how the actor and
+          OnBehalfOf were established: "verified", "asserted" (named by an agent
+          allowed to), "declared" (the caller's word, unchecked: not a fact) or
+          "none" (the record names no such identity). Empty where it was not
+          recorded, as on rows from before the columns.
+        type: string
       auth_method:
         description: |-
           AuthMethod is how the actor authenticated: "session" (browser
@@ -9051,6 +9285,12 @@ definitions:
         type: string
       method:
         type: string
+      on_behalf_of:
+        description: |-
+          OnBehalfOf is the subject an agent acted for, by the id its identity
+          provider gave it. Never a token or a claim set. Both columns are
+          indexed outside AutoMigrate (ConcurrentIndexes).
+        type: string
       req_id:
         type: string
       request_dump:
@@ -9069,6 +9309,8 @@ definitions:
         type: string
       status:
         type: integer
+      subject_verification:
+        type: string
       timestamp:
         type: string
       url:
@@ -9272,6 +9514,13 @@ definitions:
         type: string
       on_behalf_of_issuer:
         type: string
+      prior_actors:
+        description: |-
+          PriorActors are the actors before acting_agent in a delegation chain,
+          most recent first. Information only: no policy reads them.
+        items:
+          $ref: '#/definitions/authidentity.PriorActor'
+        type: array
       session_id:
         type: string
       subject_verification:
@@ -18108,6 +18357,14 @@ paths:
         in: query
         name: req_id
         type: string
+      - description: 'Kind of actor: user, service_account or agent'
+        in: query
+        name: actor_type
+        type: string
+      - description: 'Subject an agent acted for: the whole value, ignoring case'
+        in: query
+        name: on_behalf_of
+        type: string
       - description: Free text over action, URL, user, resource name, IP, request
           ID
         in: query
@@ -26460,7 +26717,9 @@ paths:
       description: Edges get the change with their next configuration push. Switching
         the ledger off keeps the raw rows until the retention removes them. A shorter
         retention removes the older rows within minutes. The longest retention is
-        30 days, and 3 on SQLite. Full administrators only (Enterprise).
+        30 days, and 3 on SQLite. taxonomy_version_id is optional and takes a published
+        version; it applies to new calls only, and stored calls keep the version they
+        were classified with. Full administrators only (Enterprise).
       parameters:
       - description: Settings
         in: body
@@ -35844,6 +36103,300 @@ paths:
       summary: Search tags by name
       tags:
       - tags
+  /taxonomies:
+    get:
+      description: The built-in ones first, each with its versions, newest first.
+        Full administrators only (Enterprise).
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.TaxonomyListResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List the context ledger's taxonomies
+      tags:
+      - ledger
+    post:
+      consumes:
+      - application/json
+      description: Makes a new taxonomy with a draft that has the categories of a
+        published version. Full administrators only (Enterprise).
+      parameters:
+      - description: The version to start from, and the new taxonomy
+        in: body
+        name: taxonomy
+        required: true
+        schema:
+          $ref: '#/definitions/api.TaxonomyForkInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/api.Taxonomy'
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Fork a taxonomy
+      tags:
+      - ledger
+  /taxonomies/{id}/draft:
+    delete:
+      description: A taxonomy that was never published is removed with its draft.
+        updated_at is the draft's when it was read; 409 when it was changed since.
+        Full administrators only (Enterprise).
+      parameters:
+      - description: Taxonomy ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: The draft's updated_at
+        in: query
+        name: updated_at
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Discard the draft of a taxonomy
+      tags:
+      - ledger
+    post:
+      description: The draft has the categories of the current version. 409 when there
+        is a draft already, or for a built-in taxonomy, which can only be forked.
+        Full administrators only (Enterprise).
+      parameters:
+      - description: Taxonomy ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.TaxonomyVersionResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Start a draft of a taxonomy
+      tags:
+      - ledger
+    put:
+      consumes:
+      - application/json
+      description: Replaces the draft's categories, in the order given. updated_at
+        is the draft's when it was read; 409 when it was changed since. Full administrators
+        only (Enterprise).
+      parameters:
+      - description: Taxonomy ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Categories
+        in: body
+        name: draft
+        required: true
+        schema:
+          $ref: '#/definitions/api.TaxonomyDraftInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.TaxonomyVersionResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Save the draft of a taxonomy
+      tags:
+      - ledger
+  /taxonomies/{id}/publish:
+    post:
+      consumes:
+      - application/json
+      description: The draft becomes the taxonomy's current version, which can't be
+        changed afterwards. It needs every category of the starter taxonomy. Calls
+        are classified by it once /ledger-settings names it as taxonomy_version_id.
+        updated_at is the draft's when it was read; 409 when it was changed since.
+        Full administrators only (Enterprise).
+      parameters:
+      - description: Taxonomy ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: The draft as it was read
+        in: body
+        name: draft
+        required: true
+        schema:
+          $ref: '#/definitions/api.TaxonomyPublishInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.TaxonomyVersionResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Publish the draft of a taxonomy
+      tags:
+      - ledger
+  /taxonomies/{id}/versions/{version}:
+    get:
+      description: A published version or the draft, with its categories. Full administrators
+        only (Enterprise).
+      parameters:
+      - description: Taxonomy ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Version number
+        in: path
+        name: version
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.TaxonomyVersionResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a version of a taxonomy
+      tags:
+      - ledger
   /team-budgets/settings:
     get:
       description: Whether team budgets allocate and enforce (Enterprise)

@@ -27,6 +27,7 @@ import (
 	mgwdb "github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -36,7 +37,12 @@ func TestEdge_ClientCertificateHeader(t *testing.T) {
 	ca := newTestAuthority(t)
 	tokenauth.Register(func() tokenauth.Validator { return certificateValidator{ca: ca.pool} })
 	t.Cleanup(func() { tokenauth.Register(nil) })
+	authidentity.RegisterRequirementsEnforcer(func(r authidentity.Requirements, c *authidentity.IdentityContext) *authidentity.Error {
+		return r.Check(c)
+	})
+	t.Cleanup(func() { authidentity.RegisterRequirementsEnforcer(nil) })
 	var db *gorm.DB
+	var denied denials
 	apply := func(snap *pb.ConfigurationSnapshot) {
 		snap.Version, snap.SnapshotTime = fmt.Sprint(time.Now().UnixNano()), timestamppb.Now()
 		require.NoError(t, services.NewEdgeSyncService(db, "").SyncConfiguration(snap))
@@ -49,14 +55,18 @@ func TestEdge_ClientCertificateHeader(t *testing.T) {
 		store, err := services.NewTokenBindingStore(d)
 		require.NoError(t, err)
 		c.TokenBindings = store
-		store.ApplySPIFFEBindings(&pb.TokenBindingTable{SpiffeBindings: &pb.SPIFFEBindings{Bindings: []*pb.SPIFFEBinding{{SpiffeId: workloadID, AppId: 21}}}})
+		c.IdentityDenied = denied.add
+		store.ApplySPIFFEBindings(&pb.TokenBindingTable{SpiffeBindings: &pb.SPIFFEBindings{Bindings: []*pb.SPIFFEBinding{{SpiffeId: workloadID, AppId: 21}, {SpiffeId: nestedWorkloadID, AppId: 21}}}})
 		created := timestamppb.New(time.Now().Add(-time.Hour))
 		apply(&pb.ConfigurationSnapshot{
 			Llms: []*pb.LLMConfig{{Id: 11, Name: "open", Slug: "open", Vendor: "openai", Endpoint: llm.Endpoint, DefaultModel: "gpt-4",
-				IsActive: true, CreatedAt: created, UpdatedAt: created, TokenAuth: &pb.EndpointTokenAuthConfig{Enabled: true}}},
-			Apps: []*pb.AppConfig{{Id: 21, Name: "bot", IsActive: true, LlmIds: []uint32{11}, CreatedAt: created, UpdatedAt: created}},
+				IsActive: true, CreatedAt: created, UpdatedAt: created, TokenAuth: &pb.EndpointTokenAuthConfig{Enabled: true}},
+				{Id: 16, Name: "shallow", Slug: "shallow", Vendor: "openai", Endpoint: llm.Endpoint, DefaultModel: "gpt-4",
+					IsActive: true, CreatedAt: created, UpdatedAt: created, TokenAuth: &pb.EndpointTokenAuthConfig{Enabled: true},
+					IdentityRequirements: &pb.IdentityRequirements{MaxDelegationDepth: 1}}},
+			Apps: []*pb.AppConfig{{Id: 21, Name: "bot", IsActive: true, LlmIds: []uint32{11, 16}, CreatedAt: created, UpdatedAt: created}},
 			AgentApps: []*pb.AgentAppConfig{{AppId: 21, Status: models.AgentStatusActive,
-				Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingSPIFFE, Value: workloadID}}}},
+				Bindings: []*pb.AgentBindingConfig{{Kind: models.AppBindingSPIFFE, Value: workloadID}, {Kind: models.AppBindingSPIFFE, Value: nestedWorkloadID}}}},
 		})
 	})
 	t.Cleanup(func() { apply(&pb.ConfigurationSnapshot{}) })
@@ -84,7 +94,10 @@ func TestEdge_ClientCertificateHeader(t *testing.T) {
 		require.NoError(t, err)
 		return resp.StatusCode, string(body)
 	}
-	header := url.PathEscape(string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.svid(t, workloadID, time.Hour).Certificate[0]})))
+	headerOf := func(spiffeID string) string {
+		return url.PathEscape(string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.svid(t, spiffeID, time.Hour).Certificate[0]})))
+	}
+	header := headerOf(workloadID)
 	const lb, client = "127.0.0.2", "127.0.0.1"
 	for _, route := range []string{"/llm/call/open/v1/chat/completions", "/ai/open/v1/chat/completions"} {
 		status, body := post(lb, route, header)
@@ -99,5 +112,14 @@ func TestEdge_ClientCertificateHeader(t *testing.T) {
 			assert.Equal(t, http.StatusUnauthorized, status, "%s, %s: %s", route, name, body)
 		}
 		assert.Equal(t, before, backend.GetRequestCount(), "not sent to the vendor")
+	}
+	assert.Empty(t, denied.take(), "an invalid credential is not a requirement's refusal")
+
+	// A refused workload is reported for the audit trail as on the gateway's
+	// own mTLS connections.
+	for _, route := range []string{"/llm/call/shallow/v1/chat/completions", "/ai/shallow/v1/chat/completions"} {
+		status, body := post(lb, route, headerOf(nestedWorkloadID))
+		assert.Equal(t, http.StatusForbidden, status, "%s: %s", route, body)
+		denied.nestedWorkloadRefusal(t, 16)
 	}
 }
