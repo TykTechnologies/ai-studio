@@ -72,7 +72,7 @@ func cachePost(t *testing.T, h *harness, url, body string, headers map[string]st
 	resp, err := h.post(ctx, url, []byte(body), headers)
 	require.NoError(t, err)
 	skipIfThrottled(t, resp)
-	if limited, _ := isRateLimited(resp.Status, resp.Body); limited { // through the gateway it has another status
+	if limited, _ := isRateLimited(resp.Status, resp.Body); limited && resp.Status != http.StatusOK { // through the gateway it has another status
 		t.Skipf("the vendor's rate limit, not a conformance signal:\n%s", bodyExcerpt(resp.Body))
 	}
 	require.Equal(t, http.StatusOK, resp.Status, bodyExcerpt(resp.Body))
