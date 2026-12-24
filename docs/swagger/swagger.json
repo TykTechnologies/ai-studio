@@ -27151,6 +27151,123 @@
                 }
             }
         },
+        "/policy-clients": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "One entry per sign-in of an agent that gets its settings from Studio (Claude Code and Codex), with the policy version assigned to it now and the one it was last served (Enterprise). It is what Studio served, not proof of what the client enforces. The state is \"current\"; \"pending\" (another version is assigned and the client can be expected to ask for it); \"behind\" (the client is in use and has not asked for longer than it should); \"not_in_use\" (another version is assigned and the client has no valid token); \"unknown\" (a policy is assigned and the client never asked Studio for it, as one with a policy file on the machine); or \"none\" (no policy). Clients that do not sign in to Studio are not listed. Needs the permissions to read policy packs and to read users.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "policy-packs"
+                ],
+                "summary": "List coding agent sign-ins with the state of their policy",
+                "parameters": [
+                    {
+                        "enum": [
+                            "current",
+                            "pending",
+                            "behind",
+                            "not_in_use",
+                            "unknown",
+                            "none"
+                        ],
+                        "type": "string",
+                        "description": "Only this state",
+                        "name": "state",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only where this pack is assigned or was last served",
+                        "name": "pack_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only this agent type",
+                        "name": "agent_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Only sign-ins for this project",
+                        "name": "project_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Only this user's",
+                        "name": "user_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page number",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page size",
+                        "name": "page_size",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "All in one page",
+                        "name": "all",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                    "$ref": "#/definitions/services.PolicyClientStatus"
+                                }
+                            }
+                        },
+                        "headers": {
+                            "X-Total-Count": {
+                                "type": "integer",
+                                "description": "Number of matching sign-ins"
+                            },
+                            "X-Total-Pages": {
+                                "type": "integer",
+                                "description": "Number of pages"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/policy-packs": {
             "get": {
                 "security": [
@@ -59057,6 +59174,76 @@
                 }
             }
         },
+        "services.PolicyClientStatus": {
+            "type": "object",
+            "properties": {
+                "agent_type": {
+                    "type": "string"
+                },
+                "assigned": {
+                    "description": "Assigned is the policy that applies now. Its version is empty if the\npack has none.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/services.PolicyVersionRef"
+                        }
+                    ]
+                },
+                "id": {
+                    "type": "string"
+                },
+                "last_seen_at": {
+                    "description": "LastSeenAt is when the client last asked for its policy or a token.",
+                    "type": "string"
+                },
+                "note": {
+                    "description": "Note says why the state is unknown, or what it cannot tell.",
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "reported_etag": {
+                    "description": "ReportedETag is the ETag the client sent with its last request. It is\nonly the client's word, and State does not depend on it.",
+                    "type": "string"
+                },
+                "served": {
+                    "description": "Served is the policy the client last got from Studio.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/services.PolicyVersionRef"
+                        }
+                    ]
+                },
+                "served_at": {
+                    "description": "ServedAt is when the client last asked, to a few minutes.",
+                    "type": "string"
+                },
+                "served_via": {
+                    "description": "ServedVia is \"managed_settings\", \"policy_helper\" or \"config_bundle\".",
+                    "type": "string"
+                },
+                "state": {
+                    "type": "string",
+                    "enum": [
+                        "current",
+                        "pending",
+                        "behind",
+                        "not_in_use",
+                        "unknown",
+                        "none"
+                    ]
+                },
+                "user_email": {
+                    "type": "string"
+                },
+                "user_id": {
+                    "type": "integer"
+                },
+                "user_name": {
+                    "type": "string"
+                }
+            }
+        },
         "services.PolicyPreview": {
             "type": "object",
             "properties": {
@@ -59078,6 +59265,17 @@
                 },
                 "version": {
                     "description": "Version is the one that is shown, \"\" for a draft, and CurrentVersion the\none it is compared with, \"\" for none.",
+                    "type": "string"
+                }
+            }
+        },
+        "services.PolicyVersionRef": {
+            "type": "object",
+            "properties": {
+                "pack_id": {
+                    "type": "string"
+                },
+                "version": {
                     "type": "string"
                 }
             }

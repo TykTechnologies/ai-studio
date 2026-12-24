@@ -12804,6 +12804,58 @@ definitions:
           type: string
         type: array
     type: object
+  services.PolicyClientStatus:
+    properties:
+      agent_type:
+        type: string
+      assigned:
+        allOf:
+        - $ref: '#/definitions/services.PolicyVersionRef'
+        description: |-
+          Assigned is the policy that applies now. Its version is empty if the
+          pack has none.
+      id:
+        type: string
+      last_seen_at:
+        description: LastSeenAt is when the client last asked for its policy or a
+          token.
+        type: string
+      note:
+        description: Note says why the state is unknown, or what it cannot tell.
+        type: string
+      project_id:
+        type: integer
+      reported_etag:
+        description: |-
+          ReportedETag is the ETag the client sent with its last request. It is
+          only the client's word, and State does not depend on it.
+        type: string
+      served:
+        allOf:
+        - $ref: '#/definitions/services.PolicyVersionRef'
+        description: Served is the policy the client last got from Studio.
+      served_at:
+        description: ServedAt is when the client last asked, to a few minutes.
+        type: string
+      served_via:
+        description: ServedVia is "managed_settings", "policy_helper" or "config_bundle".
+        type: string
+      state:
+        enum:
+        - current
+        - pending
+        - behind
+        - not_in_use
+        - unknown
+        - none
+        type: string
+      user_email:
+        type: string
+      user_id:
+        type: integer
+      user_name:
+        type: string
+    type: object
   services.PolicyPreview:
     properties:
       agents:
@@ -12821,6 +12873,13 @@ definitions:
         description: |-
           Version is the one that is shown, "" for a draft, and CurrentVersion the
           one it is compared with, "" for none.
+        type: string
+    type: object
+  services.PolicyVersionRef:
+    properties:
+      pack_id:
+        type: string
+      version:
         type: string
     type: object
   services.SetupFile:
@@ -32420,6 +32479,94 @@ paths:
       security:
       - BearerAuth: []
       summary: Remove a policy pack assignment
+      tags:
+      - policy-packs
+  /policy-clients:
+    get:
+      description: One entry per sign-in of an agent that gets its settings from Studio
+        (Claude Code and Codex), with the policy version assigned to it now and the
+        one it was last served (Enterprise). It is what Studio served, not proof of
+        what the client enforces. The state is "current"; "pending" (another version
+        is assigned and the client can be expected to ask for it); "behind" (the client
+        is in use and has not asked for longer than it should); "not_in_use" (another
+        version is assigned and the client has no valid token); "unknown" (a policy
+        is assigned and the client never asked Studio for it, as one with a policy
+        file on the machine); or "none" (no policy). Clients that do not sign in to
+        Studio are not listed. Needs the permissions to read policy packs and to read
+        users.
+      parameters:
+      - description: Only this state
+        enum:
+        - current
+        - pending
+        - behind
+        - not_in_use
+        - unknown
+        - none
+        in: query
+        name: state
+        type: string
+      - description: Only where this pack is assigned or was last served
+        in: query
+        name: pack_id
+        type: string
+      - description: Only this agent type
+        in: query
+        name: agent_type
+        type: string
+      - description: Only sign-ins for this project
+        in: query
+        name: project_id
+        type: integer
+      - description: Only this user's
+        in: query
+        name: user_id
+        type: integer
+      - description: Page number
+        in: query
+        name: page
+        type: integer
+      - description: Page size
+        in: query
+        name: page_size
+        type: integer
+      - description: All in one page
+        in: query
+        name: all
+        type: boolean
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          headers:
+            X-Total-Count:
+              description: Number of matching sign-ins
+              type: integer
+            X-Total-Pages:
+              description: Number of pages
+              type: integer
+          schema:
+            additionalProperties:
+              items:
+                $ref: '#/definitions/services.PolicyClientStatus'
+              type: array
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List coding agent sign-ins with the state of their policy
       tags:
       - policy-packs
   /policy-packs:

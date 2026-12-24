@@ -1285,6 +1285,8 @@ func (a *API) setupRoutes() error {
 	// A pack puts the policy in force on the machines that get it.
 	v1.POST("/policy-packs/:id/versions/:version/mdm-pack", authz.Publish("policy-packs"), a.downloadPolicyMDMPack)
 	v1.GET("/policy-assignments", authz.Read("policy-packs"), a.listPolicyAssignments)
+	// It names users, so its handler needs users read too.
+	v1.GET("/policy-clients", authz.Read("policy-packs"), sic, a.listPolicyClients)
 	v1.GET("/agent-types", authz.Read("agent-types"), a.listAgentTypes)
 	v1.POST("/agent-types", authz.Write("agent-types"), a.createAgentType)
 	v1.GET("/agent-types/:id", authz.Read("agent-types"), a.getAgentType)

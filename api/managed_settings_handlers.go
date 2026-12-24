@@ -64,6 +64,7 @@ func (a *API) handleManagedSettings(c *gin.Context) {
 	}
 	settings, err := a.managedSettingsService().ForClaudeCode(r.token.ProjectID, r.studioURL, r.signInURL)
 	if errors.Is(err, models.ErrAgentPolicyAssignmentNotFound) {
+		a.recordPolicyServed(c, r, nil, models.PolicyViaManagedSettings)
 		c.Status(http.StatusNoContent)
 		return
 	}
@@ -72,6 +73,7 @@ func (a *API) handleManagedSettings(c *gin.Context) {
 		return
 	}
 	r.logServed(settings, settings.Checksum)
+	a.recordPolicyServed(c, r, settings, models.PolicyViaManagedSettings)
 	etag := `"` + settings.Checksum + `"`
 	c.Header("ETag", etag)
 	if etagMatches(c.GetHeader("If-None-Match"), etag) {
@@ -114,6 +116,7 @@ func (a *API) handleCodexConfigBundle(c *gin.Context) {
 			managedSettingsFailed(c, models.AgentTypeCodex, err)
 			return
 		}
+		a.recordPolicyServed(c, r, nil, models.PolicyViaConfigBundle)
 		c.Data(http.StatusOK, gin.MIMEJSON, empty)
 		return
 	}
@@ -122,6 +125,7 @@ func (a *API) handleCodexConfigBundle(c *gin.Context) {
 		return
 	}
 	r.logServed(settings, settings.Checksum)
+	a.recordPolicyServed(c, r, settings, models.PolicyViaConfigBundle)
 	c.Data(http.StatusOK, gin.MIMEJSON, settings.Settings)
 }
 
@@ -165,6 +169,7 @@ func (a *API) handlePolicyHelper(c *gin.Context) {
 	settings, err := a.managedSettingsService().ForClaudeCodeHelper(r.token.ProjectID, r.studioURL, r.signInURL)
 	switch {
 	case errors.Is(err, models.ErrAgentPolicyAssignmentNotFound):
+		a.recordPolicyServed(c, r, nil, models.PolicyViaPolicyHelper)
 		c.Status(http.StatusNoContent)
 		return
 	case errors.Is(err, services.ErrPolicyNotServable): // logged already
@@ -184,6 +189,7 @@ func (a *API) handlePolicyHelper(c *gin.Context) {
 	sum := sha256.Sum256(body.Bytes())
 	checksum := "sha256:" + hex.EncodeToString(sum[:])
 	r.logServed(settings, checksum)
+	a.recordPolicyServed(c, r, settings, models.PolicyViaPolicyHelper)
 	etag := `"` + checksum + `"`
 	c.Header("ETag", etag)
 	if etagMatches(c.GetHeader("If-None-Match"), etag) {
@@ -259,6 +265,16 @@ func (r *managedSettingsRequest) logServed(s *services.ManagedSettings, checksum
 	}
 	slog.Info("managed settings served", "agent_type", r.token.AgentType, "pack_id", s.PackID, "pack_version", s.PackVersion,
 		"checksum", checksum, "user_id", r.token.UserID, "project_id", projectID, "token_id", r.token.ID)
+}
+
+// recordPolicyServed records for the policy status that r's client was served
+// s, nil for no policy.
+func (a *API) recordPolicyServed(c *gin.Context, r *managedSettingsRequest, s *services.ManagedSettings, via string) {
+	var packID, version string
+	if s != nil {
+		packID, version = s.PackID, s.PackVersion
+	}
+	services.RecordPolicyServed(a.config.DB, r.token, packID, version, via, c.GetHeader("If-None-Match"))
 }
 
 var errInvalidSignInToken = errors.New("not a valid sign-in token")
