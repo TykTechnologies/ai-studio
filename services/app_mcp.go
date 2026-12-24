@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
@@ -149,8 +150,8 @@ func (s *Service) GetAppMCPServers(appID uint) ([]models.MCPServer, error) {
 }
 
 // mcpGrantSyncTimeout bounds what one change waits for Tyk, however many
-// Apps and keys it touches.
-const mcpGrantSyncTimeout = 30 * time.Second
+// Apps and keys it touches. A variable for tests.
+var mcpGrantSyncTimeout = 30 * time.Second
 
 // syncAppMCPGrants asks the Tyk MCP integration (Enterprise) to bring the
 // grants and Tyk keys of Apps in step with them. Best effort: a failure is
@@ -172,6 +173,51 @@ func (s *Service) syncAppMCPGrants(appIDs ...uint) {
 			logAppMCPGrantSyncFailure(appID, err)
 		}
 	}
+}
+
+// mcpGrantBatch collects the Apps of one SyncMCPGrantsOnce.
+type mcpGrantBatch struct {
+	mu     sync.Mutex
+	appIDs []uint
+	closed bool
+}
+
+type mcpGrantBatchKey struct{}
+
+func (b *mcpGrantBatch) add(appIDs []uint) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.closed {
+		b.appIDs = append(b.appIDs, appIDs...)
+	}
+	return !b.closed
+}
+
+func (b *mcpGrantBatch) close() []uint {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.closed = true
+	return uniqueUintIDs(b.appIDs)
+}
+
+// SyncMCPGrantsOnce runs a change of several Apps and asks Tyk once, for all
+// of them, when it is over: every App is off in AI Studio before the first
+// wait, and they share one limit. It does so also if the change fails part
+// way. Inside another SyncMCPGrantsOnce that one asks. What still uses the
+// context afterwards asks for itself.
+func (s *Service) SyncMCPGrantsOnce(ctx context.Context, change func(context.Context) error) error {
+	b := &mcpGrantBatch{}
+	defer func() { s.syncAppMCPGrantsIn(ctx, b.close()...) }()
+	return change(context.WithValue(ctx, mcpGrantBatchKey{}, b))
+}
+
+// syncAppMCPGrantsIn is syncAppMCPGrants, left to the SyncMCPGrantsOnce that
+// ctx comes from, if any.
+func (s *Service) syncAppMCPGrantsIn(ctx context.Context, appIDs ...uint) {
+	if b, ok := ctx.Value(mcpGrantBatchKey{}).(*mcpGrantBatch); ok && b.add(appIDs) {
+		return
+	}
+	s.syncAppMCPGrants(appIDs...)
 }
 
 // syncMCPGrantsOfCredential is syncAppMCPGrants for the App a credential

@@ -390,21 +390,27 @@ func (s *Service) SetUserDisabled(actorID, id uint, disabled bool) (*models.User
 	if err != nil {
 		return nil, err
 	}
-	defer s.syncAppMCPGrants(uniqueUintIDs(changedApps)...)
-	s.publishCredentialChanged(revoked...)
-	if disabled {
-		if err := s.revokeUserOAuthGrants(id); err != nil {
-			return nil, err
+	err = s.SyncMCPGrantsOnce(context.Background(), func(ctx context.Context) (err error) {
+		s.syncAppMCPGrantsIn(ctx, changedApps...)
+		s.publishCredentialChanged(revoked...)
+		if disabled {
+			if err := s.revokeUserOAuthGrants(id); err != nil {
+				return err
+			}
+			s.endProjectMemberships(ctx, id)
 		}
-		s.endProjectMemberships(id)
-	}
 
-	user, err = s.GetUserByID(id, "Groups")
+		user, err = s.GetUserByID(id, "Groups")
+		if err != nil {
+			return err
+		}
+		if s.SystemEvents != nil {
+			s.SystemEvents.EmitUserUpdated(user, user.ID, actorID)
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	if s.SystemEvents != nil {
-		s.SystemEvents.EmitUserUpdated(user, user.ID, actorID)
 	}
 	return user, nil
 }
@@ -677,38 +683,40 @@ func (s *Service) DeleteUser(user *models.User) error {
 	for _, app := range userApps {
 		appIDs = append(appIDs, app.ID)
 	}
-	defer s.syncAppMCPGrants(appIDs...)
-	s.publishCredentialChanged(revoked...)
-	if err := s.revokeUserOAuthGrants(user.ID); err != nil {
-		return err
-	}
-
-	// Orphaned Apps live on without an owner; their team allocations go
-	// back to the pool.
-	s.releaseTeamAllocations(userApps)
-	s.endProjectMemberships(user.ID)
-
-	// Execute "after_delete" hooks
-	if s.HookManager != nil {
-		_, err := s.HookManager.ExecuteHooks(
-			context.Background(),
-			ObjectTypeUser,
-			HookAfterDelete,
-			user,
-			uint32(user.ID),
-		)
-		if err != nil {
-			// Log but don't fail the operation
-			logger.Warn(fmt.Sprintf("After-delete hooks failed: %v", err))
+	return s.SyncMCPGrantsOnce(context.Background(), func(ctx context.Context) error {
+		s.syncAppMCPGrantsIn(ctx, appIDs...)
+		s.publishCredentialChanged(revoked...)
+		if err := s.revokeUserOAuthGrants(user.ID); err != nil {
+			return err
 		}
-	}
 
-	// Emit system event
-	if s.SystemEvents != nil {
-		s.SystemEvents.EmitUserDeleted(user.ID, 0)
-	}
+		// Orphaned Apps live on without an owner; their team allocations go
+		// back to the pool.
+		s.releaseTeamAllocations(userApps)
+		s.endProjectMemberships(ctx, user.ID)
 
-	return nil
+		// Execute "after_delete" hooks
+		if s.HookManager != nil {
+			_, err := s.HookManager.ExecuteHooks(
+				context.Background(),
+				ObjectTypeUser,
+				HookAfterDelete,
+				user,
+				uint32(user.ID),
+			)
+			if err != nil {
+				// Log but don't fail the operation
+				logger.Warn(fmt.Sprintf("After-delete hooks failed: %v", err))
+			}
+		}
+
+		// Emit system event
+		if s.SystemEvents != nil {
+			s.SystemEvents.EmitUserDeleted(user.ID, 0)
+		}
+
+		return nil
+	})
 }
 
 var (

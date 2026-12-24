@@ -381,6 +381,12 @@ func (s *Service) SetMemberAppBudget(_ context.Context, appID uint, monthlyBudge
 // with it, in one transaction (changeAppKey); a revoked agent stays
 // revoked.
 func (s *Service) SetMemberAppActive(ctx context.Context, appID uint, active bool, reason string) error {
+	return s.SyncMCPGrantsOnce(ctx, func(ctx context.Context) error {
+		return s.setMemberAppActive(ctx, appID, active, reason)
+	})
+}
+
+func (s *Service) setMemberAppActive(ctx context.Context, appID uint, active bool, reason string) error {
 	app, err := s.GetAppByID(appID)
 	if err != nil {
 		return err
@@ -449,7 +455,7 @@ func (s *Service) switchMemberApp(ctx context.Context, app *models.App, status s
 	if statusChanged && audited {
 		s.auditAgentStatus(ctx, app.ID, previous, status, 0, true)
 	}
-	defer s.syncAppMCPGrants(app.ID)
+	defer s.syncAppMCPGrantsIn(ctx, app.ID)
 	if next.active {
 		err = s.appActivated(app.ID)
 	} else {
@@ -523,8 +529,8 @@ func sameBudget(a, b *float64) bool {
 // memberships (their member Apps' credentials are already off with the
 // rest of their Apps). Best effort, logged: the account change stands, and
 // the user's keys are off whatever the membership rows say.
-func (s *Service) endProjectMemberships(userID uint) {
-	if err := s.ProjectsService().UserDeactivated(context.Background(), userID); err != nil {
+func (s *Service) endProjectMemberships(ctx context.Context, userID uint) {
+	if err := s.ProjectsService().UserDeactivated(ctx, userID); err != nil {
 		logger.Warn(fmt.Sprintf("projects: ending the memberships of user %d: %v", userID, err))
 	}
 }
