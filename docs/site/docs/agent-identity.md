@@ -242,6 +242,7 @@ Proxy logs, chat records and tool call records store the identity of each reques
 
 - `user_id` in this object is the AI Studio user the request was for. The log's own `user_id` is still the App's owner. The two differ when an agent acts for someone else.
 - `acting_agent` is the actor or, when there is none, the OAuth client.
+- `prior_actors` is present when `delegation_depth` is above 1. It lists the agents before `acting_agent` in the chain, most recent first, for example `[{"iss": "https://idp.example.com", "id": "orchestrator"}]`. It holds at most 16 entries. It is for information only: no rule reads it.
 - `agent_id` is recorded by Microgateways. AI Studio's embedded gateway leaves it empty.
 - `agent_type_source` is `registry`, `token`, `declared` or `detected`. Only `registry` and `token` are verified. See [Which agent type wins](./coding-agents.md#which-agent-type-wins).
 - `agent_type_version` is the version the client reports, when it reports one.
