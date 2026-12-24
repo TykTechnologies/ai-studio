@@ -22,14 +22,22 @@ type AgentSpec struct {
 	// must carry ("" = none).
 	MinAssurance *string
 	// MayAssertSubject and AssertSubjectPattern are models.App's: a full
-	// administrator's to change (ByFullAdmin), else ErrSubjectAssertionAdmin.
+	// administrator's to change (Admin), else ErrSubjectAssertionAdmin.
 	MayAssertSubject     *bool
 	AssertSubjectPattern *string
-	// ByFullAdmin: a full administrator makes the change.
-	ByFullAdmin bool
+	// Admin is the full administrator who makes the change, nil when it is
+	// not one. The audit trail names them.
+	Admin *AdminActor
 	// OwnedByProject makes the agent's project (WithAppProject) its owner
 	// instead of its user. Create only.
 	OwnedByProject bool
+}
+
+// AdminActor is a full administrator who changes an agent, and the audit id
+// of their request (audit.RequestIDFrom; "" for none).
+type AdminActor struct {
+	UserID    uint
+	RequestID string
 }
 
 // WithAgent creates an agent App, or updates an agent App's fields. On an
@@ -110,30 +118,33 @@ func applySubjectAssertion(app *models.App, spec *AgentSpec) error {
 		}
 		pattern, _ = authidentity.NormalizeSubjectPattern(*spec.AssertSubjectPattern)
 	}
-	if !spec.ByFullAdmin && (may != app.MayAssertSubject || pattern != app.AssertSubjectPattern) {
+	if spec.Admin == nil && (may != app.MayAssertSubject || pattern != app.AssertSubjectPattern) {
 		return ErrSubjectAssertionAdmin
 	}
 	app.MayAssertSubject, app.AssertSubjectPattern = may, pattern
 	return nil
 }
 
-// saveSubjectAssertion writes what applySubjectAssertion set on an existing
-// App: the values spec names, which a save of the App leaves out. Without
-// ByFullAdmin they are the stored ones, and writing them could undo an
-// administrator's change made since.
-func saveSubjectAssertion(db *gorm.DB, app *models.App, spec *AgentSpec) error {
-	if spec == nil || !spec.ByFullAdmin {
+// saveSubjectAssertion writes the values spec names to an existing App, which
+// a save of the App leaves out, and records what that changed. Without an Admin
+// they are the stored ones, and writing them could undo an administrator's
+// change made since.
+func (s *Service) saveSubjectAssertion(app *models.App, spec *AgentSpec) error {
+	if spec == nil || spec.Admin == nil {
 		return nil
 	}
-	var may *bool
-	var pattern *string
-	if spec.MayAssertSubject != nil {
-		may = &app.MayAssertSubject
+	was, is, err := models.SetAppSubjectAssertion(s.DB, app.ID, spec.MayAssertSubject, spec.AssertSubjectPattern)
+	if err != nil {
+		return err
 	}
-	if spec.AssertSubjectPattern != nil {
-		pattern = &app.AssertSubjectPattern
-	}
-	return models.SetAppSubjectAssertion(db, app.ID, may, pattern)
+	s.auditSubjectAssertion(app, spec, was, is)
+	return nil
+}
+
+// auditNewSubjectAssertion records which subjects an agent just created with
+// spec may assert.
+func (s *Service) auditNewSubjectAssertion(app *models.App, spec *AgentSpec) {
+	s.auditSubjectAssertion(app, spec, models.SubjectAssertion{}, models.SubjectAssertion{May: app.MayAssertSubject, Pattern: app.AssertSubjectPattern})
 }
 
 // errAgentMemberStatus refuses an agent member's status change outside its

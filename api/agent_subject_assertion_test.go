@@ -30,8 +30,8 @@ func (s *auditSpy) Record(_ context.Context, r *models.AuditRecord) error {
 }
 
 // TAS-120 (znqr.24): a full administrator sets which subjects an agent may
-// assert, on every write path; the record of the change has both fields and
-// says when any value is allowed.
+// assert, on every write path; the record of the change has the fields that
+// changed and says when any value is allowed.
 func TestAgentSubjectAssertion_Admin(t *testing.T) {
 	const byExt = "/api/v1/apps/by-external-id/bot"
 	api, do := agentGateAPI(t, false)
@@ -58,7 +58,7 @@ func TestAgentSubjectAssertion_Admin(t *testing.T) {
 	assert.Contains(t, w.Body.String(), `"may_assert_subject":true`)
 	_, diff := last()
 	assert.Equal(t, map[string]any{"old": false, "new": true}, diff["may_assert_subject"])
-	assert.Equal(t, map[string]any{"old": "", "new": ""}, diff["assert_subject_pattern"], "though unchanged")
+	assert.NotContains(t, diff, "assert_subject_pattern", "unchanged")
 	assert.Equal(t, "any value", diff["subjects_allowed"]["new"])
 
 	w = do(http.MethodPatch, path, map[string]any{"assert_subject_pattern": " *@acme.com, bob "})

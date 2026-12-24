@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 
@@ -8,9 +9,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/services/audit"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
+
+var admin = &AdminActor{UserID: 1}
 
 // A save of an App under way while a full administrator changes which
 // subjects the agent may assert does not write the old values back; the
@@ -43,7 +47,7 @@ func TestAgentSubjectAssertion_StaleSave(t *testing.T) {
 			},
 		} {
 			t.Run(name, func(t *testing.T) {
-				app, err := s.CreateApp("bot", "", u.ID, nil, nil, nil, &budget, nil, nil, WithAgent(AgentSpec{MayAssertSubject: &yes, ByFullAdmin: true}))
+				app, err := s.CreateApp("bot", "", u.ID, nil, nil, nil, &budget, nil, nil, WithAgent(AgentSpec{MayAssertSubject: &yes, Admin: admin}))
 				require.NoError(t, err)
 				during = func(tx *gorm.DB) {
 					require.NoError(t, tx.Exec("UPDATE apps SET may_assert_subject = ?, assert_subject_pattern = ? WHERE id = ?", false, pattern, app.ID).Error)
@@ -76,7 +80,7 @@ func TestAgentSubjectAssertion_StaleSave(t *testing.T) {
 				{AgentSpec{MayAssertSubject: &no}, false, pattern},
 				{AgentSpec{MayAssertSubject: &yes, AssertSubjectPattern: &empty}, true, ""},
 			} {
-				step.spec.ByFullAdmin = true
+				step.spec.Admin = admin
 				got, err := s.UpdateApp(app.ID, "bot", "", u.ID, nil, nil, nil, &budget, nil, nil, WithAgent(step.spec))
 				require.NoError(t, err)
 				assert.Equal(t, step.may, got.MayAssertSubject)
@@ -129,7 +133,7 @@ func TestAgentSubjectAssertion_FullAdminOnly(t *testing.T) {
 	_, err = create(AgentSpec{MayAssertSubject: &no, AssertSubjectPattern: &empty})
 	require.NoError(t, err, "the defaults are no change")
 
-	app, err := create(AgentSpec{MayAssertSubject: &yes, AssertSubjectPattern: &pattern, ByFullAdmin: true})
+	app, err := create(AgentSpec{MayAssertSubject: &yes, AssertSubjectPattern: &pattern, Admin: admin})
 	require.NoError(t, err)
 	update := func(spec AgentSpec) error {
 		_, err := s.UpdateApp(app.ID, "renamed", "", u.ID, nil, nil, nil, nil, nil, nil, WithAgent(spec))
@@ -144,4 +148,83 @@ func TestAgentSubjectAssertion_FullAdminOnly(t *testing.T) {
 	assert.True(t, a.MayAssertSubject)
 	assert.Equal(t, pattern, a.AssertSubjectPattern)
 	require.NoError(t, update(AgentSpec{MayAssertSubject: &yes, AssertSubjectPattern: &spaced}), "the stored values are no change")
+}
+
+// assertionAudit keeps the audit records it is given.
+type assertionAudit struct {
+	audit.Service
+	recs []*models.AuditRecord
+}
+
+func (a *assertionAudit) Record(_ context.Context, rec *models.AuditRecord) error {
+	a.recs = append(a.recs, rec)
+	return nil
+}
+
+// Two administrators change a field each at the same time: both changes hold,
+// and each has a record of its own that names its administrator and field,
+// wherever between read and write the other one falls.
+func TestAgentSubjectAssertion_OverlappingChangesAudited(t *testing.T) {
+	yes, pattern := true, "*@acme.com"
+	run := func(t *testing.T, s *Service) {
+		trail := &assertionAudit{}
+		s.SetAuditService(trail)
+		first := &models.User{Email: "first@x.io", Name: "first"}
+		second := &models.User{Email: "second@x.io", Name: "second"}
+		require.NoError(t, s.DB.Create(first).Error)
+		require.NoError(t, s.DB.Create(second).Error)
+		change := func(id uint, by *models.User, spec AgentSpec) error {
+			spec.Admin = &AdminActor{UserID: by.ID, RequestID: "req-" + by.Name}
+			_, err := s.UpdateApp(id, "bot", "", first.ID, nil, nil, nil, nil, nil, nil, WithAgent(spec))
+			return err
+		}
+		var during func()
+		var at string
+		require.NoError(t, s.DB.Callback().Update().Before("gorm:begin_transaction").Register("test:during", func(tx *gorm.DB) {
+			_, app := tx.Statement.Dest.(*models.App)
+			fields, _ := tx.Statement.Dest.(map[string]any)
+			_, own := fields["may_assert_subject"]
+			if during != nil && (app && at == "the App's save" || own && at == "its own write") {
+				f := during
+				during = nil
+				f()
+			}
+		}))
+		for _, at = range []string{"the App's save", "its own write"} {
+			t.Run("during "+at, func(t *testing.T) {
+				app, err := s.CreateApp("bot", "", first.ID, nil, nil, nil, nil, nil, nil, WithAgent(AgentSpec{}))
+				require.NoError(t, err)
+				trail.recs = nil
+				during = func() { require.NoError(t, change(app.ID, second, AgentSpec{AssertSubjectPattern: &pattern})) }
+				require.NoError(t, change(app.ID, first, AgentSpec{MayAssertSubject: &yes}))
+				require.Nil(t, during, "the other change came in between")
+
+				var a models.App
+				require.NoError(t, s.DB.First(&a, app.ID).Error)
+				assert.True(t, a.MayAssertSubject)
+				assert.Equal(t, pattern, a.AssertSubjectPattern)
+				require.Len(t, trail.recs, 2)
+				for i, want := range []struct{ name, diff string }{
+					{"second", `{"assert_subject_pattern":{"old":"","new":"*@acme.com"}}`},
+					{"first", `{"may_assert_subject":{"old":false,"new":true}}`},
+				} {
+					assert.Equal(t, want.name+"@x.io", trail.recs[i].UserEmail)
+					assert.Equal(t, "req-"+want.name, trail.recs[i].RequestID)
+					assert.JSONEq(t, want.diff, string(trail.recs[i].Diff))
+				}
+			})
+		}
+	}
+	t.Run("sqlite", func(t *testing.T) {
+		db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "apps.db")+"?_busy_timeout=10000"), &gorm.Config{})
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			if sqlDB, err := db.DB(); err == nil {
+				sqlDB.Close()
+			}
+		})
+		require.NoError(t, models.InitModels(db))
+		run(t, NewService(db))
+	})
+	t.Run("postgres", func(t *testing.T) { run(t, setupIsolatedPostgresService(t)) })
 }

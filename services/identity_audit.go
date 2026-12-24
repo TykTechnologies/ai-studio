@@ -92,25 +92,18 @@ func (s *Service) auditAgentStatus(ctx context.Context, appID uint, previous, st
 	}
 }
 
-// AuditSubjectAssertion records a change of which subjects an agent may
-// assert (R9): before is the App as it was, nil when it was just created. The
-// record has both fields, changed or not, and says when the pattern allows
-// any value.
-func (s *Service) AuditSubjectAssertion(ctx context.Context, before, after *models.App, userID uint) {
+// auditSubjectAssertion records that spec's administrator changed which
+// subjects an agent may assert (R9), from was to is: the fields that changed
+// only. It says when the pattern allows any value.
+func (s *Service) auditSubjectAssertion(app *models.App, spec *AgentSpec, was, is models.SubjectAssertion) {
 	a := s.Audit()
-	if a == nil || after == nil {
+	if a == nil || spec == nil || spec.Admin == nil || was == is {
 		return
 	}
-	if before == nil {
-		before = &models.App{}
-	}
-	if before.MayAssertSubject == after.MayAssertSubject && before.AssertSubjectPattern == after.AssertSubjectPattern {
-		return
-	}
-	id := strconv.FormatUint(uint64(after.ID), 10)
+	id := strconv.FormatUint(uint64(app.ID), 10)
 	now := time.Now().UTC()
 	rec := &models.AuditRecord{
-		RequestID:    audit.RequestIDFrom(ctx),
+		RequestID:    spec.Admin.RequestID,
 		Timestamp:    now,
 		Action:       "Agent subject assertion changed",
 		Method:       "SYSTEM",
@@ -119,25 +112,28 @@ func (s *Service) AuditSubjectAssertion(ctx context.Context, before, after *mode
 		Status:       200,
 		ResourceType: "agent",
 		ResourceID:   id,
-		ResourceName: after.Name,
+		ResourceName: app.Name,
 
 		ActorVerification:   string(authidentity.VerificationNone),
 		SubjectVerification: string(authidentity.VerificationNone),
 	}
 	if rec.RequestID == "" {
-		rec.RequestID = fmt.Sprintf("agent-subject-assertion-%d-%d", after.ID, now.UnixNano())
+		rec.RequestID = fmt.Sprintf("agent-subject-assertion-%d-%d", app.ID, now.UnixNano())
 	}
-	diff := map[string]any{
-		"may_assert_subject":     map[string]any{"old": before.MayAssertSubject, "new": after.MayAssertSubject},
-		"assert_subject_pattern": map[string]any{"old": before.AssertSubjectPattern, "new": after.AssertSubjectPattern},
+	diff := map[string]any{}
+	if was.May != is.May {
+		diff["may_assert_subject"] = map[string]any{"old": was.May, "new": is.May}
 	}
-	if after.MayAssertSubject && after.AssertSubjectPattern == "" {
+	if was.Pattern != is.Pattern {
+		diff["assert_subject_pattern"] = map[string]any{"old": was.Pattern, "new": is.Pattern}
+	}
+	if is.May && is.Pattern == "" {
 		diff["subjects_allowed"] = map[string]any{"new": "any value"}
 	}
-	setAuditUser(s.DB, rec, userID)
+	setAuditUser(s.DB, rec, spec.Admin.UserID)
 	setAuditDiff(rec, diff)
-	if err := a.Record(ctx, rec); err != nil {
-		logger.Warnf("Agent App %d: audit record of its subject assertion change dropped: %v", after.ID, err)
+	if err := a.Record(context.Background(), rec); err != nil {
+		logger.Warnf("Agent App %d: audit record of its subject assertion change dropped: %v", app.ID, err)
 	}
 }
 

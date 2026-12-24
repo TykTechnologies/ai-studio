@@ -9,6 +9,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/audit"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
 )
@@ -46,7 +47,7 @@ func appAgentOption(c *gin.Context, in *AppInput, stored *models.App) (services.
 		}
 		may, pattern := changedSubjectAssertion(in, stored)
 		return services.WithAgent(services.AgentSpec{AgentType: at.AgentType, MinAssurance: at.MinAssurance,
-			MayAssertSubject: may, AssertSubjectPattern: pattern, ByFullAdmin: authz.Can(c, authz.FullAdmin)}), true
+			MayAssertSubject: may, AssertSubjectPattern: pattern, Admin: fullAdminActor(c)}), true
 	}
 	switch kind {
 	case "", models.AppKindApp:
@@ -62,7 +63,7 @@ func appAgentOption(c *gin.Context, in *AppInput, stored *models.App) (services.
 		return nil, false
 	}
 	spec := services.AgentSpec{AgentType: at.AgentType, MinAssurance: at.MinAssurance,
-		MayAssertSubject: at.MayAssertSubject, AssertSubjectPattern: at.AssertSubjectPattern, ByFullAdmin: authz.Can(c, authz.FullAdmin)}
+		MayAssertSubject: at.MayAssertSubject, AssertSubjectPattern: at.AssertSubjectPattern, Admin: fullAdminActor(c)}
 	if at.OwnerType != nil {
 		switch *at.OwnerType {
 		case models.AppOwnerUser:
@@ -76,6 +77,14 @@ func appAgentOption(c *gin.Context, in *AppInput, stored *models.App) (services.
 		}
 	}
 	return services.WithAgent(spec), true
+}
+
+// fullAdminActor is the caller when they are a full administrator, else nil.
+func fullAdminActor(c *gin.Context) *services.AdminActor {
+	if !authz.Can(c, authz.FullAdmin) {
+		return nil
+	}
+	return &services.AdminActor{UserID: currentUserID(c), RequestID: audit.RequestIDFrom(c.Request.Context())}
 }
 
 // subjectAssertionAllowed refuses (403) a change of which subjects an agent

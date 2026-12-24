@@ -134,6 +134,7 @@ func (a *App) normalizeKind() error {
 	if err := ValidateSubjectPattern(a.AssertSubjectPattern); err != nil {
 		return err
 	}
+	a.AssertSubjectPattern, _ = authidentity.NormalizeSubjectPattern(a.AssertSubjectPattern)
 	return ValidateAgentStatus(a.AgentStatus)
 }
 
@@ -156,21 +157,55 @@ func ValidateSubjectPattern(s string) error {
 	return nil
 }
 
+// SubjectAssertion is which subjects an agent App may assert
+// (App.MayAssertSubject, App.AssertSubjectPattern).
+type SubjectAssertion struct {
+	May     bool
+	Pattern string
+}
+
 // SetAppSubjectAssertion writes which subjects an agent App may assert, the
-// given values only: App.Update leaves both columns alone. The pattern is
-// one ValidateSubjectPattern accepts, normalized.
-func SetAppSubjectAssertion(db *gorm.DB, appID uint, may *bool, pattern *string) error {
-	set := map[string]any{}
-	if may != nil {
-		set["may_assert_subject"] = *may
-	}
+// given values only: App.Update leaves both columns alone. It returns what was
+// stored until this write and what is now. The write holds only while the
+// former still is (as in ChangeAgentStatus), so of two changes at once each
+// returns its own.
+func SetAppSubjectAssertion(db *gorm.DB, appID uint, may *bool, pattern *string) (was, is SubjectAssertion, err error) {
 	if pattern != nil {
-		set["assert_subject_pattern"] = *pattern
+		p, err := authidentity.NormalizeSubjectPattern(*pattern)
+		if err != nil {
+			return was, is, fmt.Errorf("%w: assert_subject_pattern: %v", ErrInvalidAppKind, err)
+		}
+		pattern = &p
 	}
-	if len(set) == 0 {
-		return nil
+	for range agentStatusAttempts {
+		var app App
+		if err := db.Select("id", "kind", "may_assert_subject", "assert_subject_pattern").First(&app, appID).Error; err != nil {
+			return was, is, err
+		}
+		if !app.IsAgent() {
+			return was, is, fmt.Errorf("%w: App %d is not an agent", ErrInvalidAppKind, appID)
+		}
+		was = SubjectAssertion{May: app.MayAssertSubject, Pattern: app.AssertSubjectPattern}
+		is = was
+		if may != nil {
+			is.May = *may
+		}
+		if pattern != nil {
+			is.Pattern = *pattern
+		}
+		if is == was {
+			return was, is, nil
+		}
+		res := db.Model(&App{}).Where("id = ? AND may_assert_subject = ? AND assert_subject_pattern = ?", appID, was.May, was.Pattern).
+			Updates(map[string]any{"may_assert_subject": is.May, "assert_subject_pattern": is.Pattern})
+		if res.Error != nil {
+			return was, is, res.Error
+		}
+		if res.RowsAffected == 1 {
+			return was, is, nil
+		}
 	}
-	return db.Model(&App{}).Where("id = ?", appID).Updates(set).Error
+	return was, is, fmt.Errorf("which subjects agent App %d may assert kept changing; try again", appID)
 }
 
 // ValidateAgentStatus checks an agent status value.
