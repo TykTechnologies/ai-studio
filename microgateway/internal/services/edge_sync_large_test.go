@@ -121,6 +121,12 @@ func TestEdgeSync_ManyIDs(t *testing.T) {
 		last := keep[len(keep)-1]
 		grants := []database.AppLLM{{AppID: 1, LLMID: 1, IsActive: true}, {AppID: last, LLMID: 1, IsActive: true}}
 		require.NoError(t, db.Create(&grants).Error)
+		for _, app := range []uint{1, last} {
+			require.NoError(t, db.Create(&database.AppTool{AppID: app, ToolID: 1}).Error)
+			require.NoError(t, db.Create(&database.AppDatasource{AppID: app, DatasourceID: 1}).Error)
+			require.NoError(t, db.Create(&database.AppModelRouter{AppID: app, ModelRouterID: 1}).Error)
+			require.NoError(t, db.Create(&database.AppSemanticRouter{AppID: app, SemanticRouterID: 1}).Error)
+		}
 
 		visible := func() (n int64) {
 			require.NoError(t, db.Model(&database.App{}).Count(&n).Error)
@@ -132,7 +138,12 @@ func TestEdgeSync_ManyIDs(t *testing.T) {
 		kept, err := NewEdgeSyncService(db, "").appsNewerThan(db, nil, cutoff)
 		require.NoError(t, err)
 		assert.Len(t, kept.appIDs, len(keep))
-		require.Len(t, kept.llms, 2, "the grants of the first and of the last App")
+		// The grants of the first and of the last App, read in different batches.
+		require.Len(t, kept.llms, 2)
+		require.Len(t, kept.tools, 2)
+		require.Len(t, kept.datasources, 2)
+		require.Len(t, kept.modelRouters, 2)
+		require.Len(t, kept.semanticRouters, 2)
 
 		require.NoError(t, db.Where("1 = 1").Delete(&database.AppLLM{}).Error)
 		for id := uint(2); id <= manyValues; id++ {
