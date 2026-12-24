@@ -44,11 +44,16 @@ func TestHostSignInRefusedByALicenceLimit(t *testing.T) {
 
 	r := gin.New()
 	r.GET("/api/v1/me", a.AuthMiddleware(), func(c *gin.Context) { c.Status(http.StatusOK) })
-	get := func() *httptest.ResponseRecorder {
+	r.GET("/page", a.AuthMiddlewareOr(func(c *gin.Context) bool {
+		c.Redirect(http.StatusFound, "/login")
+		return true
+	}), func(c *gin.Context) { t.Error("the page is not served to a signed-out browser") })
+	open := func(path string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
-		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/me", nil))
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 		return w
 	}
+	get := func() *httptest.ResponseRecorder { return open("/api/v1/me") }
 
 	provisionErr = fmt.Errorf("provision host user: %w", entitlements.NewExceededError(msg))
 	w := get()
@@ -63,9 +68,11 @@ func TestHostSignInRefusedByALicenceLimit(t *testing.T) {
 	require.Len(t, body.Errors, 1)
 	assert.Equal(t, entitlements.CodeQuotaExceeded, body.Errors[0].Code)
 	assert.Equal(t, msg, body.Errors[0].Detail, "only the friendly text, not the wrapping")
+	require.Equal(t, http.StatusConflict, open("/page").Code, "a page shows the limit, not the login page")
 
 	provisionErr = errors.New("db exploded: secret detail")
 	w = get()
 	assert.Equal(t, http.StatusUnauthorized, w.Code)
 	assert.NotContains(t, w.Body.String(), "secret detail")
+	assert.Equal(t, http.StatusFound, open("/page").Code)
 }

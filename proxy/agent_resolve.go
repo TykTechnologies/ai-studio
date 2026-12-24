@@ -15,7 +15,9 @@ import (
 //
 // The hook is the policy point, so it sees the request's Agent and agent type
 // as the response hooks do (TAS-84 znqr.322), and a suspended or revoked Agent
-// is refused before it. It sees them on a copy of the identity: Middleware
+// is refused before it, as is an on-behalf-of hint that is not permitted.
+// It sees them on a copy of the identity, of which only the hint's subject
+// stays: Middleware
 // resolves the original after the hook, from the headers the plugins leave,
 // and checks the project, assurance, the Agent's grants and the user's
 // entitlements there.
@@ -31,6 +33,11 @@ func (cv *CredentialValidator) postAuth(w http.ResponseWriter, r *http.Request, 
 		if cv.resolveAgent(w, r) {
 			return r, true
 		}
+		var refused bool
+		if r, refused = cv.applyOnBehalfOfHint(w, r); refused {
+			return r, true
+		}
+		id.Subject, id.SubjectFromHint, id.HintReplaced = seen.Subject, seen.SubjectFromHint, seen.HintReplaced
 	}
 	if runAuthHook(r, spanPostAuth, "post_auth", func() bool { return cv.authHooks.PostAuth(w, r, appID) }) {
 		return r, true

@@ -16,8 +16,8 @@ import (
 // (Enterprise): nil while it is off, so the default leaves the checksum as it
 // was. The fingerprint key is encrypted with the microgateway key like LLM API
 // keys. Without a usable key or a published taxonomy the ledger is left out, and
-// edges record nothing; the rest of their configuration still goes out. llms are
-// the snapshot's.
+// edges record nothing; the rest of their configuration still goes out.
+// llms are the snapshot's.
 func (s *ControlServer) snapshotContextLedger(llms []models.LLM) (*pb.ContextLedgerConfig, error) {
 	if !config.IsEnterprise() {
 		return nil, nil
@@ -48,10 +48,29 @@ func (s *ControlServer) snapshotContextLedger(llms []models.LLM) (*pb.ContextLed
 	if err != nil {
 		return leaveOut(err)
 	}
-	// KnownFingerprints stays empty: the hub sends no pairs of its dictionary yet.
 	out := &pb.ContextLedgerConfig{FpVersion: contextledger.FPVersion, KeyId: id, KeyEncrypted: sealed, TaxonomyVersionId: uint32(version)}
 	out.Classifier, err = s.snapshotLedgerClassifier(&settings[0], version, llms)
 	return out, err
+}
+
+// addKnownFingerprints adds the classifier's earlier answers to c, for edges of
+// a namespace (canonical). Without them an edge asks its classifier, so failing
+// to read them holds nothing up.
+func (s *ControlServer) addKnownFingerprints(namespace string, c *pb.ContextLedgerConfig) {
+	if c.GetClassifier() == nil {
+		return
+	}
+	known, err := ledger.KnownCategories(s.db, ledger.KnownFor{Namespace: namespace, KeyID: c.KeyId,
+		TaxonomyVersionID: uint(c.TaxonomyVersionId), ClassifierLLMID: uint(c.Classifier.LlmId)})
+	if err != nil {
+		logger.Log.Error().Err(err).Str("namespace", namespace).
+			Msg("Context ledger: the snapshot goes out without the classifier's earlier answers; edges ask it again")
+		return
+	}
+	c.KnownFingerprints = make([]*pb.KnownFingerprintConfig, len(known))
+	for i, k := range known {
+		c.KnownFingerprints[i] = &pb.KnownFingerprintConfig{Fingerprint: k.Fingerprint, CategoryId: uint32(k.CategoryID)}
+	}
 }
 
 // snapshotLedgerClassifier is the decision model edges ask about blocks, nil

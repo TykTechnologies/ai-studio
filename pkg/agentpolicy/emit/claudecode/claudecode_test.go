@@ -354,6 +354,19 @@ func TestMods(t *testing.T) {
 	}
 }
 
+// Claude Code takes one of name, URL and command per entry, and any name in the
+// denylist.
+func TestMCPEntries(t *testing.T) {
+	r := mustCompile(t, emit.Machine, `"mcp":{"enforcement":"lock","allow":[{"name":"a","url":"https://a.corp/mcp"},{"name":"b.c","command":["run","a"]}],"deny":[{"name":"claude.ai Slack"}]}`)
+	assert.Equal(t, []any{
+		map[string]any{"serverUrl": "https://a.corp/mcp"}, map[string]any{"serverCommand": []any{"run", "a"}},
+	}, r.files[ManagedFile]["allowedMcpServers"])
+	assert.Equal(t, []any{map[string]any{"serverName": "claude.ai Slack"}}, r.files[ManagedFile]["deniedMcpServers"])
+	assert.Equal(t, []emit.WarningCode{emit.WarnNotEnforced}, r.warnings["mcp.allow"])
+	assert.Contains(t, r.messages, "but not the name next to it")
+	assert.Empty(t, r.warnings["mcp.deny"])
+}
+
 // A locked section that sets nothing still locks what it can, and is in a
 // warning where that is nothing.
 func TestEmptyLockedSections(t *testing.T) {

@@ -113,7 +113,7 @@ func TestShutdown_SendsTheLedgerCallsStillRead(t *testing.T) {
 	require.NoError(t, err)
 	services.StartContextLedger(ledger, nil)
 	t.Cleanup(func() { services.StartContextLedger(nil, nil) })
-	ledger.SetKey(key, 1, nil)
+	ledger.SetKey(key, 1)
 
 	ledger.Record(&capture.Call{
 		Row:     models.LedgerCall{SessionID: "s", RequestID: "r", WireFormat: contextledger.FormatAnthropic, CalledAt: time.Now(), UncachedTokens: 5},
@@ -153,7 +153,7 @@ func TestShutdown_SendsTheLedgerCallsBeingClassified(t *testing.T) {
 	t.Cleanup(func() { services.StartContextLedger(nil, nil) })
 	key, err := contextledger.NewKey(1, make([]byte, contextledger.KeySize))
 	require.NoError(t, err)
-	ledger.SetKey(key, 1, nil)
+	ledger.SetKey(key, 1)
 	classifier.SetConfig(&classify.Config{LLMID: 5, Model: "m", Sample: 1, ReadableLLMs: map[uint]bool{1: true}, TaxonomyVersionID: 1, Categories: []contextledger.Category{
 		{ID: contextledger.CategoryUserInput, Key: "user_input", Name: "User input"}, {ID: 1000, Key: "specs", Name: "Specs", Parent: contextledger.CategoryUserInput}}})
 

@@ -191,7 +191,8 @@ type IdentityContext struct {
 	AgentType     *AgentType
 	ManagedPolicy *ManagedPolicy
 	// UserID is the Studio user the subject resolved to (R12), or the
-	// owner of a personal key (R7) or OAuth token (R6).
+	// owner of a personal key, a project member App's key (R7) or an OAuth
+	// token (R6).
 	UserID uint
 	// AppID is the App the request authenticated as.
 	AppID          uint

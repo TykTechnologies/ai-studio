@@ -188,7 +188,7 @@ describe("RateLimitsDrawer", () => {
       fireEvent.click(within(dialog).getByRole("checkbox", { name: "Agent type" }));
       expect(within(dialog).getByText(/only where the agent type is verified/)).toBeInTheDocument();
       fireEvent.click(within(dialog).getByRole("checkbox", { name: "Signed-in user" }));
-      expect(within(dialog).getByText(/Requests with an App key are not limited/)).toBeInTheDocument();
+      expect(within(dialog).getByText(/a project member.s key.*Requests with another App key are not limited/)).toBeInTheDocument();
     });
   });
 

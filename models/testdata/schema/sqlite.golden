@@ -430,6 +430,8 @@ TABLE apps
   column `agent_type` text NOT NULL DEFAULT ""
   column `agent_status` text NOT NULL DEFAULT ""
   column `min_assurance` text NOT NULL DEFAULT ""
+  column `may_assert_subject` numeric NOT NULL DEFAULT false
+  column `assert_subject_pattern` text NOT NULL DEFAULT ""
   column `metadata` text
   column `namespace` text DEFAULT ""
   column `tracing` json
@@ -1135,6 +1137,7 @@ TABLE ledger_calls
   column `called_at` datetime NOT NULL
   column `request_id` varchar(64) NOT NULL
   column `edge_id` varchar(255) NOT NULL DEFAULT ""
+  column `edge_namespace` varchar(255)
   column `app_id` integer NOT NULL
   column `user_id` integer NOT NULL
   column `session_id` varchar(255) NOT NULL
@@ -1220,6 +1223,7 @@ TABLE ledger_fingerprint_categories
   autoindex origin=pk unique=1 (fingerprint_id, taxonomy_version_id)
 TABLE ledger_fingerprints
   column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `namespace` varchar(255) NOT NULL
   column `fp_version` integer NOT NULL
   column `key_id` integer NOT NULL
   column `fingerprint` blob NOT NULL
@@ -1230,7 +1234,7 @@ TABLE ledger_fingerprints
   column `first_seen_at` datetime NOT NULL
   column `last_seen_at` datetime NOT NULL
   index CREATE INDEX `idx_ledger_fingerprints_last_seen_at` ON `ledger_fingerprints`(`last_seen_at`)
-  index CREATE UNIQUE INDEX `idx_ledger_fingerprints_hash` ON `ledger_fingerprints`(`fp_version`,`key_id`,`fingerprint`)
+  index CREATE UNIQUE INDEX `idx_ledger_fingerprints_hash` ON `ledger_fingerprints`(`namespace`,`fp_version`,`key_id`,`fingerprint`)
 TABLE ledger_insights
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `rule` varchar(64) NOT NULL
@@ -3480,10 +3484,12 @@ TABLE whatif_results
   column `created_by` integer NOT NULL
   column `shared` numeric NOT NULL
   column `project_id` integer
+  column `status` varchar(16) NOT NULL DEFAULT "running"
+  column `error` text NOT NULL DEFAULT ""
+  column `finished_at` datetime
   column `scope` text NOT NULL
   column `levers` text NOT NULL
   column `baseline` text NOT NULL
-  column `projected` text NOT NULL
   column `currency` varchar(8) NOT NULL DEFAULT ""
   column `prices` text NOT NULL
   column `created_at` datetime

@@ -625,6 +625,43 @@ describe("CodingSessionDetail with the context ledger", () => {
       await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     });
 
+    describe("says how it was classified", () => {
+      const by = (source, over = {}) => ({
+        source,
+        taxonomy_version_id: 4,
+        taxonomy_name: "Ours",
+        taxonomy_version: 3,
+        min_confidence: null,
+        max_confidence: null,
+        ...over,
+      });
+      const classified = async (...rows) => {
+        const usage = rows.map((r, i) => part({ tool: `tool${i}`, cost: 10 - i, classified_by: r }));
+        const dialog = await openCall(() => Promise.resolve({ data: { data: one({ usage }) } }));
+        const table = await within(dialog).findByRole("table", { name: "Context of the call" });
+        expect(within(table).getByRole("columnheader", { name: "Classified by" })).toBeInTheDocument();
+        return [dialog, within(table).getAllByRole("row").slice(1).map((r) => cells(r)[2])];
+      };
+
+      it("with the taxonomy version once", async () => {
+        const [dialog, texts] = await classified(
+          [by("rule")],
+          [by("cache")],
+          [by("model", { min_confidence: 0.7, max_confidence: 0.7 })],
+          [by("rule"), by("model", { min_confidence: 0.55, max_confidence: 0.9 })],
+          [],
+        );
+        expect(texts).toEqual(["Rule", "Reused answer", "Model (70% confidence)", "Rule; Model (55–90% confidence)", "–"]);
+        expect(within(dialog).getByText(/^Taxonomy: Ours, version 3\./)).toHaveTextContent("earlier answer of the classifier model");
+      });
+
+      it("with the taxonomy version of each when they differ", async () => {
+        const [dialog, texts] = await classified([by("rule"), by("rule", { taxonomy_version_id: 5, taxonomy_version: 4 })]);
+        expect(texts).toEqual(["Rule – Ours, version 3; Rule – Ours, version 4"]);
+        expect(within(dialog).queryByText(/^Taxonomy:/)).not.toBeInTheDocument();
+      });
+    });
+
     it("says when the call is not covered, and when its details have expired", async () => {
       let dialog = await openCall(() => Promise.resolve({ data: { data: one({ covered: false, usage: [] }) } }));
       expect(await within(dialog).findByText(/does not cover this call/)).toBeInTheDocument();

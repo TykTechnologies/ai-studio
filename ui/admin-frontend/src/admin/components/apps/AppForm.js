@@ -625,6 +625,9 @@ const AppForm = ({ kind = "app" }) => {
       kind: appKind,
       agent_type: agentType,
       min_assurance: minAssurance,
+      // Changed on the agent's own page only.
+      may_assert_subject: _mayAssertSubject,
+      assert_subject_pattern: _assertSubjectPattern,
       ...appFields
     } = app;
     // Only an agent App may carry the agent fields. kind is set on create.

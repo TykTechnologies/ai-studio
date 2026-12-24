@@ -25,7 +25,8 @@ jest.mock("../services/agentIdentityService", () => ({
 let mockEnterprise = false;
 jest.mock("../context/EditionContext", () => ({ useIsEnterprise: () => mockEnterprise }));
 let mockGranted = () => true;
-jest.mock("../context/PermissionsContext", () => ({ usePermissions: () => ({ can: (p) => mockGranted(p) }) }));
+let mockFullAdmin = false;
+jest.mock("../context/PermissionsContext", () => ({ usePermissions: () => ({ can: (p) => mockGranted(p), isFullAdmin: mockFullAdmin }) }));
 jest.mock("../components/workspaces/workspaceFields", () => ({
   useWorkspaceAccess: () => ({ canOn: (_ws, p) => mockGranted(p), canAnywhere: (p) => mockGranted(p) }),
 }));
@@ -305,6 +306,50 @@ describe("AgentIdentityDetail", () => {
     renderDetail();
     expect(await screen.findByText("Payments (owns this agent)")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Traces" })).toHaveAttribute("href", "/admin/agent-sessions?app=9");
+  });
+
+  describe("editing which users the agent may name", () => {
+    afterEach(() => {
+      mockFullAdmin = false;
+    });
+    const openEdit = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Edit agent" }));
+      return screen.getByTestId("agent-edit-dialog");
+    };
+
+    it("lets a full administrator allow it, saying that an empty pattern is anyone", async () => {
+      mockFullAdmin = true;
+      svc.updateAgent.mockResolvedValue(agent({ may_assert_subject: true, assert_subject_pattern: "*@acme.com" }));
+      renderDetail();
+      expect(await screen.findByText("Not allowed")).toBeInTheDocument();
+      const dlg = await openEdit();
+      expect(screen.getByTestId("agent-assert-pattern")).toBeDisabled();
+      fireEvent.click(screen.getByTestId("agent-may-assert"));
+      expect(within(dlg).getByText(/Empty: the agent may name anyone\./)).toBeInTheDocument();
+      fireEvent.change(screen.getByTestId("agent-assert-pattern"), { target: { value: " *@acme.com " } });
+      fireEvent.click(within(dlg).getByRole("button", { name: "Save" }));
+      await waitFor(() =>
+        expect(svc.updateAgent).toHaveBeenCalledWith("9", { may_assert_subject: true, assert_subject_pattern: "*@acme.com" })
+      );
+      expect(await screen.findByText("*@acme.com")).toBeInTheDocument();
+    });
+
+    it("does not offer it to anyone else, who sees the setting", async () => {
+      svc.getAgentApp.mockResolvedValue(agent({ may_assert_subject: true }));
+      renderDetail();
+      expect(await screen.findByText("Anyone")).toBeInTheDocument();
+      await openEdit();
+      expect(screen.queryByTestId("agent-may-assert")).not.toBeInTheDocument();
+    });
+
+    it("offers only it on a project's member agent", async () => {
+      mockFullAdmin = true;
+      svc.getAgentApp.mockResolvedValue(agent({ project_id: 4, owner_type: "project", managed_by_project: true }));
+      renderDetail();
+      await openEdit();
+      expect(screen.getByTestId("agent-may-assert")).toBeInTheDocument();
+      expect(screen.queryByTestId("agent-type")).not.toBeInTheDocument();
+    });
   });
 
   describe("editing the type and minimum assurance", () => {

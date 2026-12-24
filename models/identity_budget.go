@@ -82,10 +82,11 @@ func DeleteUserIdentityBudget(db *gorm.DB, userID uint) error {
 }
 
 // BudgetIdentity is who a record counts towards in identity budgets: the
-// verified Studio user (0: none) and the verified agent type ("": none). An
-// App key names no user, and an asserted or declared subject or agent type
-// never counts. Nor does one of the gateway's own calls: a guardrail's judge call
-// has the identity of the request it judged but counts towards the judge LLM only.
+// verified Studio user (0: none) and the verified agent type ("": none). A
+// personal key and a project member's key name their user, other App keys name
+// none, and an asserted or declared subject or agent type never counts. Nor
+// does one of the gateway's own calls: a guardrail's judge call has the
+// identity of the request it judged but counts towards the judge LLM only.
 func (r *LLMChatRecord) BudgetIdentity() (userID uint, agentType string) {
 	if r.InteractionType.OwnCall() {
 		return 0, ""

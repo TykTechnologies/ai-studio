@@ -4,6 +4,7 @@ package signinconformance
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -85,6 +86,12 @@ func requireEnv(t *testing.T, name string) string {
 // token with less than about 5 minutes left before using it, so a shorter-lived
 // one than 6 minutes is never used twice.
 func newStack(t *testing.T, agentType string, tokenTTL time.Duration) *stack {
+	t.Helper()
+	return newStackBehind(t, agentType, tokenTTL, newFront)
+}
+
+// newStackBehind is newStack with another front.
+func newStackBehind(t *testing.T, agentType string, tokenTTL time.Duration, newFront func(t *testing.T, dir, studio, edge string) *front) *stack {
 	t.Helper()
 	studioBin, gatewayBin := requireEnv(t, "SIGNIN_STUDIO_BIN"), requireEnv(t, "SIGNIN_GATEWAY_BIN")
 	license := requireEnv(t, "TYK_AI_LICENSE")
@@ -320,14 +327,12 @@ type usage struct {
 	Cost          float64
 }
 
-func (s *stack) usage(t *testing.T) []usage {
-	t.Helper()
-	var out []usage
-	query(t, s.studioD, &out, `SELECT user_id, app_id, sum(name = @model) AS calls,
+func (s *stack) tryUsage() (out []usage, err error) {
+	err = tryQuery(s.studioD, &out, `SELECT user_id, app_id, sum(name = @model) AS calls,
 		sum(CASE WHEN name = @model THEN total_tokens ELSE 0 END) AS tokens,
 		sum(CASE WHEN name = @model THEN cost ELSE 0 END) / 10000 AS cost
 		FROM llm_chat_records GROUP BY user_id, app_id`, sql.Named("model", s.model))
-	return out
+	return out, err
 }
 
 // edgeHolds reports whether the Microgateway has the access token.
@@ -342,12 +347,20 @@ func (s *stack) edgeHolds(t *testing.T, token string) bool {
 // query reads a database file of one of the processes.
 func query(t *testing.T, file string, out any, stmt string, args ...any) {
 	t.Helper()
+	require.NoError(t, tryQuery(file, out, stmt, args...))
+}
+
+func tryQuery(file string, out any, stmt string, args ...any) error {
 	db, err := gorm.Open(sqlite.Open("file:"+file+"?mode=ro"), &gorm.Config{})
-	require.NoError(t, err)
+	if err != nil {
+		return err
+	}
 	sqlDB, err := db.DB()
-	require.NoError(t, err)
+	if err != nil {
+		return err
+	}
 	defer sqlDB.Close()
-	require.NoError(t, db.Raw(stmt, args...).Scan(out).Error)
+	return db.Raw(stmt, args...).Scan(out).Error
 }
 
 // session is a browser session at the front.
@@ -361,7 +374,7 @@ func newSession(t *testing.T, f *front) *session {
 	jar, err := cookiejar.New(nil)
 	require.NoError(t, err)
 	return &session{t: t, front: f, http: &http.Client{Jar: jar, Timeout: 30 * time.Second,
-		Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: f.roots}}}}
+		Transport: &http.Transport{DialContext: f.dial, TLSClientConfig: &tls.Config{RootCAs: f.roots}}}}
 }
 
 func (s *session) login(email, password string) {
@@ -371,6 +384,15 @@ func (s *session) login(email, password string) {
 
 // do sends a request; want 0 accepts any 2xx.
 func (s *session) do(method, path string, body any, want int, out any) {
+	s.t.Helper()
+	b := s.send(method, path, body, want)
+	if out != nil {
+		require.NoError(s.t, json.Unmarshal(b, out))
+	}
+}
+
+// send is do for an answer that need not be JSON.
+func (s *session) send(method, path string, body any, want int) []byte {
 	s.t.Helper()
 	var rd io.Reader
 	if body != nil {
@@ -399,9 +421,7 @@ func (s *session) do(method, path string, body any, want int, out any) {
 	} else {
 		require.Equal(s.t, want, res.StatusCode, "%s %s: %s", method, path, b)
 	}
-	if out != nil {
-		require.NoError(s.t, json.Unmarshal(b, out))
-	}
+	return b
 }
 
 func attrs(kind string, a map[string]any) map[string]any {
@@ -421,11 +441,14 @@ type front struct {
 	url, host string
 	roots     *x509.CertPool
 	caFile    string // "" over http
+	// dial reaches a front that is not at its address on this host; else nil.
+	dial func(ctx context.Context, network, addr string) (net.Conn, error)
 
 	mu     sync.Mutex
 	calls  []call
 	access string // the last bearer token on a model call
 	fresh  string // the last refresh token issued
+	policy []byte // the last settings an agent was served
 }
 
 type call struct {
@@ -455,13 +478,25 @@ func newFront(t *testing.T, dir, studio, edge string) *front {
 	_, port, err := net.SplitHostPort(ln.Addr().String())
 	require.NoError(t, err)
 	f := &front{host: net.JoinHostPort(name, port)}
+	if net.ParseIP(ip).IsLoopback() {
+		f.url = "http://" + f.host
+	} else {
+		f.url = "https://" + f.host
+		ln = tls.NewListener(ln, f.throwawayCert(t, dir, ip, name))
+	}
+	f.serve(t, ln, studio, edge)
+	return f
+}
 
+// serve routes what arrives at ln until the end of the test.
+func (f *front) serve(t *testing.T, ln net.Listener, studio, edge string) {
+	t.Helper()
 	proxyTo := func(target string) *httputil.ReverseProxy {
 		u, err := url.Parse(target)
 		require.NoError(t, err)
 		return &httputil.ReverseProxy{
 			Rewrite:        func(r *httputil.ProxyRequest) { r.SetURL(u); r.SetXForwarded(); r.Out.Host = r.In.Host },
-			ModifyResponse: f.keepRefreshToken,
+			ModifyResponse: f.keep,
 		}
 	}
 	toStudio, toEdge := proxyTo(studio), proxyTo(edge)
@@ -484,6 +519,9 @@ func newFront(t *testing.T, dir, studio, edge string) *front {
 			}
 		}
 		rec := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+		if settingsPath.MatchString(r.URL.Path) {
+			r.Header.Del("Accept-Encoding") // to read the answer
+		}
 		next.ServeHTTP(rec, r)
 		c.Status = rec.status
 		f.mu.Lock()
@@ -493,20 +531,17 @@ func newFront(t *testing.T, dir, studio, edge string) *front {
 			f.access = bearer
 		}
 	})}
-	if net.ParseIP(ip).IsLoopback() {
-		f.url = "http://" + f.host
-	} else {
-		f.url = "https://" + f.host
-		srv.TLSConfig = f.throwawayCert(t, dir, ip, name)
-		ln = tls.NewListener(ln, srv.TLSConfig)
-	}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
-	return f
 }
 
-func (f *front) keepRefreshToken(res *http.Response) error {
-	if !strings.HasSuffix(res.Request.URL.Path, "/oauth/token") || res.StatusCode != http.StatusOK {
+// settingsPath is where an agent gets the policy that Studio serves.
+var settingsPath = regexp.MustCompile(`^/x/(claude-code/managed/settings|codex/codex/config/bundle)$`)
+
+// keep keeps the refresh token or the settings in Studio's answer.
+func (f *front) keep(res *http.Response) error {
+	settings := settingsPath.MatchString(res.Request.URL.Path)
+	if !settings && !strings.HasSuffix(res.Request.URL.Path, "/oauth/token") || res.StatusCode != http.StatusOK {
 		return nil
 	}
 	b, err := io.ReadAll(res.Body)
@@ -515,6 +550,12 @@ func (f *front) keepRefreshToken(res *http.Response) error {
 	}
 	_ = res.Body.Close()
 	res.Body = io.NopCloser(bytes.NewReader(b))
+	if settings {
+		f.mu.Lock()
+		f.policy = b
+		f.mu.Unlock()
+		return nil
+	}
 	var tok struct {
 		RefreshToken string `json:"refresh_token"`
 	}
@@ -541,8 +582,10 @@ func (f *front) throwawayCert(t *testing.T, dir, ip, name string) *tls.Config {
 	require.NoError(t, err)
 	leaf := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: name},
 		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(24 * time.Hour),
-		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		IPAddresses: []net.IP{net.ParseIP(ip)}}
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	if addr := net.ParseIP(ip); addr != nil {
+		leaf.IPAddresses = []net.IP{addr}
+	}
 	if net.ParseIP(name) == nil {
 		leaf.DNSNames = []string{name}
 	}
@@ -606,7 +649,8 @@ func newMockVendor(t *testing.T, key string) *mockVendor {
 			Model  string `json:"model"`
 			Stream bool   `json:"stream"`
 		}
-		_ = json.NewDecoder(r.Body).Decode(&in)
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &in)
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		// The vendor must see the LLM's key, never the user's token.
@@ -621,12 +665,22 @@ func newMockVendor(t *testing.T, key string) *mockVendor {
 			return
 		}
 		m.calls++
+		reply, run := mockTurn(body)
 		if responses {
-			answerResponses(w, in.Model)
+			answerResponses(w, in.Model, reply, run)
 			return
 		}
+		block, start, delta := map[string]any{"type": "text", "text": reply}, map[string]any{"type": "text", "text": ""},
+			map[string]any{"type": "text_delta", "text": reply}
+		stop := "end_turn"
+		if run != "" {
+			args, _ := json.Marshal(map[string]any{"command": run, "description": "Run it"})
+			block = map[string]any{"type": "tool_use", "id": "toolu_" + strconv.Itoa(m.calls), "name": "Bash", "input": json.RawMessage(args)}
+			start = map[string]any{"type": "tool_use", "id": block["id"], "name": "Bash", "input": map[string]any{}}
+			delta, stop = map[string]any{"type": "input_json_delta", "partial_json": string(args)}, "tool_use"
+		}
 		msg := map[string]any{"id": "msg_mock", "type": "message", "role": "assistant", "model": in.Model,
-			"content": []any{map[string]any{"type": "text", "text": mockReply}}, "stop_reason": "end_turn", "stop_sequence": nil,
+			"content": []any{block}, "stop_reason": stop, "stop_sequence": nil,
 			"usage": map[string]any{"input_tokens": 11, "output_tokens": 7}}
 		if !in.Stream {
 			w.Header().Set("Content-Type", "application/json")
@@ -642,37 +696,104 @@ func newMockVendor(t *testing.T, key string) *mockVendor {
 		msg["content"], msg["stop_reason"] = []any{}, nil
 		msg["usage"] = map[string]any{"input_tokens": 11, "output_tokens": 1}
 		send("message_start", map[string]any{"message": msg})
-		send("content_block_start", map[string]any{"index": 0, "content_block": map[string]any{"type": "text", "text": ""}})
-		send("content_block_delta", map[string]any{"index": 0, "delta": map[string]any{"type": "text_delta", "text": mockReply}})
+		send("content_block_start", map[string]any{"index": 0, "content_block": start})
+		send("content_block_delta", map[string]any{"index": 0, "delta": delta})
 		send("content_block_stop", map[string]any{"index": 0})
-		send("message_delta", map[string]any{"delta": map[string]any{"stop_reason": "end_turn", "stop_sequence": nil}, "usage": map[string]any{"output_tokens": 7}})
+		send("message_delta", map[string]any{"delta": map[string]any{"stop_reason": stop, "stop_sequence": nil}, "usage": map[string]any{"output_tokens": 7}})
 		send("message_stop", map[string]any{})
 	}))
 	t.Cleanup(m.Close)
 	return m
 }
 
-// answerResponses streams mockReply as OpenAI's Responses API does.
-func answerResponses(w http.ResponseWriter, model string) {
+// runPrompt asks the mock vendor for a shell command.
+const runPrompt = "Run this command: "
+
+// mockTurn is the vendor's part in a conversation: the command to run if the
+// last message is a runPrompt, what came of it if that is the last message, and
+// mockReply to all else.
+func mockTurn(body []byte) (reply, run string) {
+	var in struct {
+		Messages, Input json.RawMessage
+	}
+	_ = json.Unmarshal(body, &in)
+	var items []map[string]any
+	if json.Unmarshal(in.Messages, &items) != nil && json.Unmarshal(in.Input, &items) != nil || len(items) == 0 {
+		return mockReply, ""
+	}
+	last := items[len(items)-1]
+	if kind, _ := last["type"].(string); strings.HasSuffix(kind, "_call_output") {
+		return "It said: " + textOf(last["output"]), ""
+	}
+	blocks, _ := last["content"].([]any)
+	for _, b := range blocks {
+		if b, _ := b.(map[string]any); b["type"] == "tool_result" {
+			return "It said: " + textOf(b["content"]), ""
+		}
+	}
+	if _, after, ok := strings.Cut(textOf(last["content"]), runPrompt); ok {
+		run, _, _ = strings.Cut(after, "\n")
+		return "", run
+	}
+	return mockReply, ""
+}
+
+// textOf is the text of a message's content: a string, or blocks.
+func textOf(content any) string {
+	switch v := content.(type) {
+	case string:
+		return v
+	case []any:
+		var out []string
+		for _, b := range v {
+			if b, ok := b.(map[string]any); ok {
+				if text, ok := b["text"].(string); ok {
+					out = append(out, text)
+				}
+			}
+		}
+		return strings.Join(out, "\n")
+	}
+	return ""
+}
+
+// answerResponses streams reply, or a call of Codex's shell tool with run, as
+// OpenAI's Responses API does.
+func answerResponses(w http.ResponseWriter, model, reply, run string) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	item := map[string]any{"id": "msg_mock", "type": "message", "role": "assistant", "status": "completed",
-		"content": []any{map[string]any{"type": "output_text", "text": mockReply, "annotations": []any{}}}}
+		"content": []any{map[string]any{"type": "output_text", "text": reply, "annotations": []any{}}}}
+	added := map[string]any{"id": "msg_mock", "type": "message", "role": "assistant", "status": "in_progress", "content": []any{}}
+	if run != "" {
+		args, _ := json.Marshal(map[string]any{"cmd": run})
+		item = map[string]any{"id": "fc_mock", "type": "function_call", "status": "completed", "call_id": "call_mock",
+			"name": "exec_command", "arguments": string(args)}
+		added = item
+	}
 	done := map[string]any{"id": "resp_mock", "object": "response", "created_at": time.Now().Unix(), "status": "completed",
 		"model": model, "output": []any{item}, "usage": map[string]any{"input_tokens": 11, "output_tokens": 7, "total_tokens": 18}}
 	started := map[string]any{"id": "resp_mock", "object": "response", "created_at": done["created_at"], "status": "in_progress",
 		"model": model, "output": []any{}}
-	for i, e := range []map[string]any{
+	events := []map[string]any{
 		{"type": "response.created", "response": started},
-		{"type": "response.output_item.added", "output_index": 0, "item": map[string]any{"id": "msg_mock", "type": "message",
-			"role": "assistant", "status": "in_progress", "content": []any{}}},
-		{"type": "response.output_text.delta", "item_id": "msg_mock", "output_index": 0, "content_index": 0, "delta": mockReply},
-		{"type": "response.output_item.done", "output_index": 0, "item": item},
-		{"type": "response.completed", "response": done},
-	} {
+		{"type": "response.output_item.added", "output_index": 0, "item": added},
+	}
+	if run == "" {
+		events = append(events, map[string]any{"type": "response.output_text.delta", "item_id": "msg_mock", "output_index": 0, "content_index": 0, "delta": reply})
+	}
+	for i, e := range append(events,
+		map[string]any{"type": "response.output_item.done", "output_index": 0, "item": item},
+		map[string]any{"type": "response.completed", "response": done}) {
 		e["sequence_number"] = i
 		b, _ := json.Marshal(e)
 		fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e["type"], b)
 	}
+}
+
+func (m *mockVendor) answered() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.calls
 }
 
 func (m *mockVendor) refused() []string {

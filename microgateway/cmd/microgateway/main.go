@@ -181,7 +181,7 @@ func main() {
 	var serviceContainer *services.ServiceContainer
 	// identityDenials reports identity refusals to the control plane; nil
 	// off an edge.
-	var identityDenials *identityaudit.Reporter
+	var identityDenials *identityaudit.EdgeReporter
 	var hubSpokeContainer *services.HubSpokeServiceContainer
 	var edgeReloadHandler *services.EdgeReloadHandler // For setting gateway reloader after server creation
 	// gatewayReloader refreshes the AI Gateway's in-memory LLMs; set once the
@@ -210,7 +210,7 @@ func main() {
 			// the event bus plugins see: the request carries the token
 			// (TAS-84 znqr.27).
 			serviceContainer.UserProvision = edgeClient.RequestUserProvision
-			identityDenials = identityaudit.NewReporter(identityaudit.Interval, edgeClient.SendIdentityDenial)
+			identityDenials = identityaudit.NewEdgeReporter(0, edgeClient.SendIdentityDenial)
 			serviceContainer.IdentityDenied = identityDenials.Report
 		}
 		wirePluginLicensing(serviceContainer.PluginManager, licensingService)

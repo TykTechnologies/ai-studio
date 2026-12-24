@@ -58,20 +58,41 @@ func (h *endUserHasher) hash(input string) string {
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
+// What the input of the other kinds of end user starts with. The kinds are
+// kept apart on purpose: user 5, agent App 5, client "5" and a "5" that an
+// agent asserted are four end users, and a name an agent chose never shares a
+// verified user's value. No issuer holds a NUL, so no other subject's input
+// starts like this.
+const (
+	vendorEndUserAsserted = "asserted\x00"
+	vendorEndUserActor    = "actor\x00"
+	vendorEndUserClient   = "client\x00"
+)
+
 // vendorEndUserInput is what the value is made from: the subject
-// ("iss|id"), else the actor ("iss|id"), else the OAuth client ("|id");
-// empty when the request has none of them (a shared App secret).
+// ("iss|id"; vendorEndUserAsserted before it when it is asserted), else the
+// actor (vendorEndUserActor and "iss|id"), else the OAuth client
+// (vendorEndUserClient and its id); empty when the request has none of them
+// (a shared App secret). A subject from an on-behalf-of hint counts only when
+// the Agent may assert it: the value is not the caller's to choose. An auth
+// plugin that names a Studio user's id without an issuer means that user.
 func vendorEndUserInput(id *authidentity.Identity) string {
 	if id == nil {
 		return ""
 	}
-	for _, p := range []*authidentity.Principal{id.Subject, id.Actor} {
-		if p != nil && p.ID != "" {
-			return p.Issuer + "|" + p.ID
-		}
+	subject := id.Subject
+	if id.SubjectFromHint && !id.SubjectAsserted() {
+		subject = nil
 	}
-	if id.Client != nil && id.Client.ID != "" {
-		return "|" + id.Client.ID
+	switch {
+	case subject != nil && subject.ID != "" && id.SubjectAsserted():
+		return vendorEndUserAsserted + subject.Issuer + "|" + subject.ID
+	case subject != nil && subject.ID != "":
+		return subject.Issuer + "|" + subject.ID
+	case id.Actor != nil && id.Actor.ID != "":
+		return vendorEndUserActor + id.Actor.Issuer + "|" + id.Actor.ID
+	case id.Client != nil && id.Client.ID != "":
+		return vendorEndUserClient + id.Client.ID
 	}
 	return ""
 }

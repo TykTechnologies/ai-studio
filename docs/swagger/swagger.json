@@ -1856,7 +1856,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Tokens and cost of one call by category of content and tool, from the context ledger (Enterprise). The call is one that /analytics/coding-sessions/{id}/calls lists. The details are kept for some days: after that, raw_expired_on is set and usage is empty.",
+                "description": "Tokens and cost of one call by category of content and tool, from the context ledger (Enterprise), and how the content got its category. The call is one that /analytics/coding-sessions/{id}/calls lists. The details are kept for some days: after that, raw_expired_on is set and usage is empty.",
                 "produces": [
                     "application/json"
                 ],
@@ -7764,6 +7764,12 @@
                         "name": "provider",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Page of Studio to open after signing in, without the base path",
+                        "name": "next",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -7819,7 +7825,7 @@
                 ],
                 "responses": {
                     "302": {
-                        "description": "Redirect to the dashboard or portal",
+                        "description": "Redirect to the page the login was started from, or to the dashboard or portal",
                         "schema": {
                             "type": "string"
                         }
@@ -19419,7 +19425,7 @@
                         "BearerAuth": []
                     }
                 ],
-                "description": "Every budget of a signed-in user (across all Apps and projects) or an agent type, with its spend this period (Enterprise). Microgateways enforce them, Studio's embedded gateway does not. A user's budget counts requests with a verified user, also those through Studio's embedded gateway: a personal key counts for its owner, an App key names no user. An agent type's budget is not a limit on everything a tool spends: it counts requests through hub-managed Microgateways from registered agents of that type and from coding agents signed in to AI Studio, not those with a personal key or the key of an App that is not an agent, and none through Studio's embedded gateway. Studio chat is neither counted nor refused. An agent's own budget is its App's. User budgets need users:read, agent type budgets agent-types:read; a caller with one of them gets those budgets only.",
+                "description": "Every budget of a signed-in user (across all Apps and projects) or an agent type, with its spend this period (Enterprise). Microgateways enforce them, Studio's embedded gateway does not. A user's budget counts requests with a verified user, also those through Studio's embedded gateway: a personal key or a project member's key counts for that user, other App keys name no user. An agent type's budget is not a limit on everything a tool spends: it counts requests through hub-managed Microgateways from registered agents of that type and from coding agents signed in to AI Studio, not those with a personal key or the key of an App that is not an agent, and none through Studio's embedded gateway. Studio chat is neither counted nor refused. An agent's own budget is its App's. User budgets need users:read, agent type budgets agent-types:read; a caller with one of them gets those budgets only.",
                 "produces": [
                     "application/json"
                 ],
@@ -25138,7 +25144,7 @@
                 ],
                 "responses": {
                     "302": {
-                        "description": "Redirects to client's redirect_uri with code and state or to consent page"
+                        "description": "Redirects to client's redirect_uri with code and state, to the consent page, or a signed-out browser to the login page"
                     },
                     "400": {
                         "description": "Invalid request parameters",
@@ -25147,7 +25153,7 @@
                         }
                     },
                     "401": {
-                        "description": "User not authenticated (redirects to login)"
+                        "description": "User not authenticated, and the caller does not accept HTML"
                     },
                     "404": {
                         "description": "Client not found",
@@ -33190,7 +33196,7 @@
                 ],
                 "responses": {
                     "302": {
-                        "description": "Redirect to the dashboard or portal",
+                        "description": "Redirect to the page the login was started from, or to the dashboard or portal",
                         "schema": {
                             "type": "string"
                         }
@@ -43084,6 +43090,9 @@
                                     "description": "AgentType and MinAssurance are an agent App's fields\n(omitted = unchanged on update). min_assurance is key, jwt,\ndelegated, attested or \"\" (none). Setting it is Enterprise,\nand refused while a Microgateway that would receive the App\ncannot enforce it.",
                                     "type": "string"
                                 },
+                                "assert_subject_pattern": {
+                                    "type": "string"
+                                },
                                 "budget_period": {
                                     "description": "\"monthly\", \"weekly\", \"daily\" or \"\" (unset: the team's period, else monthly); omitted keeps the stored value",
                                     "type": "string"
@@ -43113,6 +43122,10 @@
                                     "items": {
                                         "type": "integer"
                                     }
+                                },
+                                "may_assert_subject": {
+                                    "description": "MayAssertSubject lets an agent App name the subject it acts\nfor in the X-Tyk-User-Id header, recorded as asserted.\nAssertSubjectPattern says which: comma-separated exact values\nand *@domain entries; \"\" allows any value. Only a full\nadministrator can change them.",
+                                    "type": "boolean"
                                 },
                                 "mcp_server_ids": {
                                     "description": "MCPServerIDs binds Tyk-managed MCP servers (Enterprise). Omitted\nleaves the bindings unchanged on update; an empty list clears them.",
@@ -43377,6 +43390,9 @@
                         "agent_type": {
                             "type": "string"
                         },
+                        "assert_subject_pattern": {
+                            "type": "string"
+                        },
                         "budget_code": {
                             "type": "string"
                         },
@@ -43434,6 +43450,10 @@
                             "type": "string"
                         },
                         "managed_by_project": {
+                            "type": "boolean"
+                        },
+                        "may_assert_subject": {
+                            "description": "MayAssertSubject and AssertSubjectPattern (\"\" is any value) are\nwhich subjects an agent App may name in X-Tyk-User-Id.",
                             "type": "boolean"
                         },
                         "mcp_server_ids": {
@@ -44868,7 +44888,7 @@
                     "description": "Usage is by category, tool and currency.",
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/api.LedgerUsageRow"
+                        "$ref": "#/definitions/api.LedgerCallUsageRow"
                     }
                 }
             }
@@ -47549,6 +47569,100 @@
                 },
                 "uncached_tokens": {
                     "description": "The tokens and costs are of all calls that sent or produced it.",
+                    "type": "integer"
+                }
+            }
+        },
+        "api.LedgerCallUsageRow": {
+            "type": "object",
+            "properties": {
+                "apportioned_tokens": {
+                    "description": "ApportionedTokens is the part of the tokens that is an estimate.",
+                    "type": "integer"
+                },
+                "blocks": {
+                    "description": "Blocks and Bytes are the content that came in, each counted once.",
+                    "type": "integer"
+                },
+                "bytes": {
+                    "type": "integer"
+                },
+                "cache_read_tokens": {
+                    "type": "integer"
+                },
+                "cache_write_tokens": {
+                    "type": "integer"
+                },
+                "carried_cost": {
+                    "type": "number"
+                },
+                "carried_tokens": {
+                    "description": "CarriedTokens is the part of the input tokens, and CarriedCost of the cost,\nin calls after the one that first sent the content.",
+                    "type": "integer"
+                },
+                "category": {
+                    "description": "Category is the category's stable name and CategoryName the one to show.",
+                    "type": "string"
+                },
+                "category_id": {
+                    "type": "integer"
+                },
+                "category_name": {
+                    "type": "string"
+                },
+                "classified_by": {
+                    "description": "ClassifiedBy is how the content got its category. It has several entries\nwhen that differs within the row, and none for content that was not\nclassified.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.LedgerClassification"
+                    }
+                },
+                "cost": {
+                    "type": "number"
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "output_tokens": {
+                    "type": "integer"
+                },
+                "tool": {
+                    "description": "Tool is the tool the content belongs to, or its MCP server, \"\" for none.\nThe client chose the name. \"(other tools)\" are all but the 200 that cost\nmost.",
+                    "type": "string"
+                },
+                "uncached_tokens": {
+                    "description": "The tokens and costs are of all calls that sent or produced it.",
+                    "type": "integer"
+                }
+            }
+        },
+        "api.LedgerClassification": {
+            "type": "object",
+            "properties": {
+                "max_confidence": {
+                    "type": "number"
+                },
+                "min_confidence": {
+                    "description": "The lowest and the highest confidence of the model's answers, from 0 to 1,\nnull for the other sources.",
+                    "type": "number"
+                },
+                "source": {
+                    "description": "Source is rule, model for an answer of the classifier model, or cache for an\nearlier answer about the same content that was used again.",
+                    "type": "string",
+                    "enum": [
+                        "rule",
+                        "cache",
+                        "model"
+                    ]
+                },
+                "taxonomy_name": {
+                    "type": "string"
+                },
+                "taxonomy_version": {
+                    "type": "integer"
+                },
+                "taxonomy_version_id": {
+                    "description": "The taxonomy version it was classified by. Content that an earlier call sent\nkeeps the version of that call.",
                     "type": "integer"
                 }
             }
@@ -50326,7 +50440,7 @@
                     "type": "string"
                 },
                 "dimensions": {
-                    "description": "Dimensions bucket the counters (app_id, user_id, identity_user_id,\nagent_type, api_key, global, llm_slug, model). user_id is the App's\nowner. identity_user_id is the Studio user the request is made for and\nagent_type the caller's agent type, both only when verified: a request\nwithout one is not counted by the rule. An App key is for no user, and\nhas an agent type only when the App is an agent with one.",
+                    "description": "Dimensions bucket the counters (app_id, user_id, identity_user_id,\nagent_type, api_key, global, llm_slug, model). user_id is the App's\nowner. identity_user_id is the Studio user the request is made for and\nagent_type the caller's agent type, both only when verified: a request\nwithout one is not counted by the rule. A personal key and a project\nmember's key are for that user, other App keys for no user. An App key\nhas an agent type only when the App is an agent with one.",
                     "type": "array",
                     "items": {
                         "type": "string"

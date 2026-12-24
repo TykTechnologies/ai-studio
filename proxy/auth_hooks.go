@@ -93,9 +93,16 @@ type AuthHooks struct {
 	// it is nil, the built-in agents are detected.
 	AgentMatcher func() *agentident.Matcher
 
+	// OnBehalfOfHint is what happens to an on-behalf-of hint
+	// (X-Tyk-User-Id, contract rule R9) the caller may not give. Only the
+	// Microgateway sets it; where it is empty, hints are left to agent
+	// tracing and never reach the identity.
+	OnBehalfOfHint authidentity.HintMode
+
 	// IdentityDenied is told of a request refused by an assurance or
-	// delegation depth requirement (contract section 9), for the audit
-	// trail, after the refusal was decided and before it is answered. It
+	// delegation depth requirement or for its on-behalf-of hint, and of one
+	// served without that hint (Denial.Ignored; contract section 9), for
+	// the audit trail, after it was decided and before it is answered. It
 	// must not block and cannot change the outcome.
 	IdentityDenied func(identityaudit.Denial)
 }

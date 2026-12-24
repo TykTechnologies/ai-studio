@@ -204,6 +204,13 @@ message AppConfig {
   // them. An older control plane never sets it.
   AgentAppConfig agent = 32;
 
+  // The App's kind on the control plane: app, project_member or agent
+  // (models.AppKind*). A project member App's own key is its user's (rule
+  // R7 of the identity contract), so only project_member makes user_id a
+  // verified subject. An older control plane leaves it empty: unknown, no
+  // subject.
+  string kind = 33;
+
   // The agent types (CatalogAgentType.ID) the App's project expects its LLM
   // requests to come from, and what happens to a request of another type
   // ("flag" or "refuse"). Both empty when the project expects none.
@@ -682,6 +689,12 @@ message AgentAppConfig {
   string min_assurance = 4;
   repeated AgentBindingConfig bindings = 5;
   string name = 6;          // the App's name (tyk.identity.agent.name)
+  // Whether the agent may name the subject it acts for in X-Tyk-User-Id
+  // (identity contract R9), and which: comma-separated exact values and
+  // *@domain entries, "" for any. An edge released before them does not
+  // take a subject from the header.
+  bool may_assert_subject = 7;
+  string assert_subject_pattern = 8;
 }
 
 // AgentBindingConfig is one identity binding of an agent App

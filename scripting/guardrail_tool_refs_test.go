@@ -133,7 +133,7 @@ func ledgerRecorder(t *testing.T) *capture.Recorder {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec.SetKey(key, 1, nil)
+	rec.SetKey(key, 1)
 	before := capture.Installed()
 	capture.Install(rec)
 	t.Cleanup(func() {

@@ -175,6 +175,9 @@ message AuthResponse {
 
 message EnrichedRequest {
     PluginRequest request = 1;
+    // Who the credential or the auth plugin says the request is for. Never
+    // the user an agent names in X-Tyk-User-Id: that one is identity.subject
+    // only, so the two can differ.
     string user_id = 2;
     string app_id = 3;
     map<string, string> auth_claims = 4;

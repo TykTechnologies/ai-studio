@@ -42,7 +42,7 @@ export const listAgentApps = async (params) => {
 
 export const getAgentApp = async (id) => (await apiClient.get(`/apps/${id}`)).data.data;
 
-/** Changes an agent App's agent_type or min_assurance; returns the updated App. */
+/** Changes an agent App's own fields (agent_type, min_assurance, may_assert_subject, assert_subject_pattern); returns the updated App. */
 export const updateAgent = async (id, attributes) =>
   (await apiClient.patch(`/apps/${id}`, { data: { type: "apps", attributes } })).data.data;
 

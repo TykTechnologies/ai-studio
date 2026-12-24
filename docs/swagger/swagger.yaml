@@ -662,6 +662,8 @@ definitions:
                   and refused while a Microgateway that would receive the App
                   cannot enforce it.
                 type: string
+              assert_subject_pattern:
+                type: string
               budget_period:
                 description: '"monthly", "weekly", "daily" or "" (unset: the team''s
                   period, else monthly); omitted keeps the stored value'
@@ -691,6 +693,14 @@ definitions:
                 items:
                   type: integer
                 type: array
+              may_assert_subject:
+                description: |-
+                  MayAssertSubject lets an agent App name the subject it acts
+                  for in the X-Tyk-User-Id header, recorded as asserted.
+                  AssertSubjectPattern says which: comma-separated exact values
+                  and *@domain entries; "" allows any value. Only a full
+                  administrator can change them.
+                type: boolean
               mcp_server_ids:
                 description: |-
                   MCPServerIDs binds Tyk-managed MCP servers (Enterprise). Omitted
@@ -888,6 +898,8 @@ definitions:
             type: string
           agent_type:
             type: string
+          assert_subject_pattern:
+            type: string
           budget_code:
             type: string
           budget_period:
@@ -939,6 +951,11 @@ definitions:
           managed_by:
             type: string
           managed_by_project:
+            type: boolean
+          may_assert_subject:
+            description: |-
+              MayAssertSubject and AssertSubjectPattern ("" is any value) are
+              which subjects an agent App may name in X-Tyk-User-Id.
             type: boolean
           mcp_server_ids:
             description: Tyk-managed MCP servers bound to the app (Enterprise).
@@ -1980,7 +1997,7 @@ definitions:
       usage:
         description: Usage is by category, tool and currency.
         items:
-          $ref: '#/definitions/api.LedgerUsageRow'
+          $ref: '#/definitions/api.LedgerCallUsageRow'
         type: array
     type: object
   api.CodingSessionCallBreakdownResponse:
@@ -3960,6 +3977,87 @@ definitions:
         type: integer
       uncached_tokens:
         description: The tokens and costs are of all calls that sent or produced it.
+        type: integer
+    type: object
+  api.LedgerCallUsageRow:
+    properties:
+      apportioned_tokens:
+        description: ApportionedTokens is the part of the tokens that is an estimate.
+        type: integer
+      blocks:
+        description: Blocks and Bytes are the content that came in, each counted once.
+        type: integer
+      bytes:
+        type: integer
+      cache_read_tokens:
+        type: integer
+      cache_write_tokens:
+        type: integer
+      carried_cost:
+        type: number
+      carried_tokens:
+        description: |-
+          CarriedTokens is the part of the input tokens, and CarriedCost of the cost,
+          in calls after the one that first sent the content.
+        type: integer
+      category:
+        description: Category is the category's stable name and CategoryName the one
+          to show.
+        type: string
+      category_id:
+        type: integer
+      category_name:
+        type: string
+      classified_by:
+        description: |-
+          ClassifiedBy is how the content got its category. It has several entries
+          when that differs within the row, and none for content that was not
+          classified.
+        items:
+          $ref: '#/definitions/api.LedgerClassification'
+        type: array
+      cost:
+        type: number
+      currency:
+        type: string
+      output_tokens:
+        type: integer
+      tool:
+        description: |-
+          Tool is the tool the content belongs to, or its MCP server, "" for none.
+          The client chose the name. "(other tools)" are all but the 200 that cost
+          most.
+        type: string
+      uncached_tokens:
+        description: The tokens and costs are of all calls that sent or produced it.
+        type: integer
+    type: object
+  api.LedgerClassification:
+    properties:
+      max_confidence:
+        type: number
+      min_confidence:
+        description: |-
+          The lowest and the highest confidence of the model's answers, from 0 to 1,
+          null for the other sources.
+        type: number
+      source:
+        description: |-
+          Source is rule, model for an answer of the classifier model, or cache for an
+          earlier answer about the same content that was used again.
+        enum:
+        - rule
+        - cache
+        - model
+        type: string
+      taxonomy_name:
+        type: string
+      taxonomy_version:
+        type: integer
+      taxonomy_version_id:
+        description: |-
+          The taxonomy version it was classified by. Content that an earlier call sent
+          keeps the version of that call.
         type: integer
     type: object
   api.LedgerClassifierResponse:
@@ -5989,7 +6087,8 @@ definitions:
           agent_type, api_key, global, llm_slug, model). user_id is the App's
           owner. identity_user_id is the Studio user the request is made for and
           agent_type the caller's agent type, both only when verified: a request
-          without one is not counted by the rule. An App key is for no user, and
+          without one is not counted by the rule. A personal key and a project
+          member's key are for that user, other App keys for no user. An App key
           has an agent type only when the App is an agent with one.
         items:
           type: string
@@ -16066,9 +16165,9 @@ paths:
   /analytics/coding-sessions/{id}/calls/{call_id}/breakdown:
     get:
       description: 'Tokens and cost of one call by category of content and tool, from
-        the context ledger (Enterprise). The call is one that /analytics/coding-sessions/{id}/calls
-        lists. The details are kept for some days: after that, raw_expired_on is set
-        and usage is empty.'
+        the context ledger (Enterprise), and how the content got its category. The
+        call is one that /analytics/coding-sessions/{id}/calls lists. The details
+        are kept for some days: after that, raw_expired_on is set and usage is empty.'
       parameters:
       - description: Session ID (id, not session_id)
         in: path
@@ -19783,6 +19882,10 @@ paths:
         name: provider
         required: true
         type: string
+      - description: Page of Studio to open after signing in, without the base path
+        in: query
+        name: next
+        type: string
       produces:
       - application/json
       responses:
@@ -19821,7 +19924,8 @@ paths:
       - application/json
       responses:
         "302":
-          description: Redirect to the dashboard or portal
+          description: Redirect to the page the login was started from, or to the
+            dashboard or portal
           schema:
             type: string
         "400":
@@ -27835,14 +27939,14 @@ paths:
         or an agent type, with its spend this period (Enterprise). Microgateways enforce
         them, Studio''s embedded gateway does not. A user''s budget counts requests
         with a verified user, also those through Studio''s embedded gateway: a personal
-        key counts for its owner, an App key names no user. An agent type''s budget
-        is not a limit on everything a tool spends: it counts requests through hub-managed
-        Microgateways from registered agents of that type and from coding agents signed
-        in to AI Studio, not those with a personal key or the key of an App that is
-        not an agent, and none through Studio''s embedded gateway. Studio chat is
-        neither counted nor refused. An agent''s own budget is its App''s. User budgets
-        need users:read, agent type budgets agent-types:read; a caller with one of
-        them gets those budgets only.'
+        key or a project member''s key counts for that user, other App keys name no
+        user. An agent type''s budget is not a limit on everything a tool spends:
+        it counts requests through hub-managed Microgateways from registered agents
+        of that type and from coding agents signed in to AI Studio, not those with
+        a personal key or the key of an App that is not an agent, and none through
+        Studio''s embedded gateway. Studio chat is neither counted nor refused. An
+        agent''s own budget is its App''s. User budgets need users:read, agent type
+        budgets agent-types:read; a caller with one of them gets those budgets only.'
       produces:
       - application/json
       responses:
@@ -31670,14 +31774,14 @@ paths:
         type: string
       responses:
         "302":
-          description: Redirects to client's redirect_uri with code and state or to
-            consent page
+          description: Redirects to client's redirect_uri with code and state, to
+            the consent page, or a signed-out browser to the login page
         "400":
           description: Invalid request parameters
           schema:
             $ref: '#/definitions/api.ErrorResponse'
         "401":
-          description: User not authenticated (redirects to login)
+          description: User not authenticated, and the caller does not accept HTML
         "404":
           description: Client not found
           schema:
@@ -37059,7 +37163,8 @@ paths:
       - application/json
       responses:
         "302":
-          description: Redirect to the dashboard or portal
+          description: Redirect to the page the login was started from, or to the
+            dashboard or portal
           schema:
             type: string
         "400":

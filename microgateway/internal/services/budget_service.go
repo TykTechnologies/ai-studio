@@ -73,6 +73,7 @@ type budgetApp struct {
 	monthlyBudget   float64
 	budgetPeriod    string
 	budgetStartDate *time.Time
+	projectMember   bool // its budget is the member's allocation in a project
 }
 
 // llmBudget is the part of an LLM's config its own budget needs: the limit
@@ -245,10 +246,10 @@ func (s *DatabaseBudgetService) budgetApp(appID uint) (budgetApp, error) {
 			monthlyBudget:   app.MonthlyBudget,
 			budgetPeriod:    app.BudgetPeriod,
 			budgetStartDate: app.BudgetStartDate,
+			projectMember:   app.MemberKey(),
 		}, nil
 	})
 }
-
 
 // CheckBudget validates if the request is within budget limits
 func (s *DatabaseBudgetService) CheckBudget(appID uint, llmID *uint, estimatedCost float64) error {
@@ -322,8 +323,12 @@ func (s *DatabaseBudgetService) CheckBudgetStatus(appID uint, llmID *uint, estim
 
 	// Check if request would exceed budget
 	if currentCost+estimatedCost > monthlyBudget {
-		return currentCost, monthlyBudget, fmt.Errorf("budget exceeded: current=%s, estimated=%s, limit=%s",
-			formatBudgetAmount(currentCost), formatBudgetAmount(estimatedCost), formatBudgetAmount(monthlyBudget))
+		which := "" // other Apps keep the text clients have always seen
+		if app.projectMember {
+			which = "project allocation exceeded: "
+		}
+		return currentCost, monthlyBudget, fmt.Errorf("budget exceeded: %scurrent=%s, estimated=%s, limit=%s",
+			which, formatBudgetAmount(currentCost), formatBudgetAmount(estimatedCost), formatBudgetAmount(monthlyBudget))
 	}
 	// Within the App's budget; the LLM's own budget still applies.
 	if spent, limit, err := s.checkLLMBudget(llmID, estimatedCost); err != nil {

@@ -196,7 +196,7 @@ func AgentsHash(agents []*pb.AgentAppConfig) string {
 		if a == nil {
 			continue
 		}
-		fmt.Fprintf(h, "%d %q %q %q %q\n", a.AppId, a.Name, a.AgentType, a.Status, a.MinAssurance)
+		fmt.Fprintf(h, "%d %q %q %q %q %t %q\n", a.AppId, a.Name, a.AgentType, a.Status, a.MinAssurance, a.MayAssertSubject, a.AssertSubjectPattern)
 		for _, b := range a.Bindings {
 			if b != nil {
 				fmt.Fprintf(h, " %q %d %q %q\n", b.Kind, b.IssuerId, b.TenantId, b.Value)

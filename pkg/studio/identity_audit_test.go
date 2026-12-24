@@ -166,27 +166,54 @@ func TestStudioGatewayAuditsIdentityDenials(t *testing.T) {
 	require.NoError(t, opts.DB.Create(llm).Error)
 	user, err := s.service.CreateUser(services.UserDTO{Email: "denied@example.com", Name: "d", Password: "password123"})
 	require.NoError(t, err)
-	app, err := s.service.CreateApp("Coder", "", user.ID, nil, []uint{llm.ID}, nil, nil, nil, nil, services.WithAgent(services.AgentSpec{}))
+	agent, err := s.service.CreateApp("Coder", "", user.ID, nil, []uint{llm.ID}, nil, nil, nil, nil, services.WithAgent(services.AgentSpec{}))
 	require.NoError(t, err)
-	require.NoError(t, s.service.ActivateAppCredential(app.ID))
-	app, err = s.service.GetAppByID(app.ID)
+	member, err := s.service.CreateApp("Member", "", user.ID, nil, []uint{llm.ID}, nil, nil, nil, nil)
 	require.NoError(t, err)
+	// Only a membership makes such an App, and projects are Enterprise.
+	require.NoError(t, opts.DB.Model(&models.App{}).Where("id = ?", member.ID).UpdateColumn("kind", models.AppKindProjectMember).Error)
+	shared, err := s.service.CreateApp("Shared", "", user.ID, nil, []uint{llm.ID}, nil, nil, nil, nil)
+	require.NoError(t, err)
+	for _, a := range []*models.App{agent, member, shared} {
+		require.NoError(t, s.service.ActivateAppCredential(a.ID))
+	}
 	require.NoError(t, s.proxy.Reload())
 
-	r := httptest.NewRequest(http.MethodPost, "/llm/rest/guarded/v1/chat/completions", strings.NewReader(`{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`))
-	r.Header.Set("Authorization", "Bearer "+app.Credential.Secret)
-	r.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	s.ProxyHandler().ServeHTTP(w, r)
-	require.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+	// denied sends a request with the App's key and returns its record.
+	denied := func(id uint) models.AuditRecord {
+		t.Helper()
+		app, err := s.service.GetAppByID(id)
+		require.NoError(t, err)
+		before := len(sink.identityRecords())
+		r := httptest.NewRequest(http.MethodPost, "/llm/rest/guarded/v1/chat/completions", strings.NewReader(`{"model":"gpt-4o","messages":[{"role":"user","content":"hi"}]}`))
+		r.Header.Set("Authorization", "Bearer "+app.Credential.Secret)
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		s.ProxyHandler().ServeHTTP(w, r)
+		require.Equal(t, http.StatusForbidden, w.Code, w.Body.String())
+		require.Eventually(t, func() bool { return len(sink.identityRecords()) == before+1 }, 10*time.Second, 10*time.Millisecond)
+		rec := sink.identityRecords()[before]
+		assert.Contains(t, rec.Error, authidentity.ErrInsufficientIdentityAssurance)
+		assert.Equal(t, "Guarded", rec.ResourceName)
+		assert.Contains(t, rec.Diff, `"`+app.Name+`"`)
+		assert.NotContains(t, rec.Diff, "edge_id")
+		return rec
+	}
+	actor := func(r models.AuditRecord) []string {
+		return []string{r.ActorType, r.UserName, r.ActorVerification, r.OnBehalfOf, r.SubjectVerification}
+	}
 
-	require.Eventually(t, func() bool { return len(sink.identityRecords()) == 1 }, 10*time.Second, 10*time.Millisecond)
-	rec := sink.identityRecords()[0]
-	assert.Contains(t, rec.Error, authidentity.ErrInsufficientIdentityAssurance)
-	assert.Equal(t, "Guarded", rec.ResourceName)
-	// Studio's own gateway resolves no agents (AuthHooks.ResolveAgent): the
-	// record names the App and no actor.
-	assert.Contains(t, rec.Diff, `"Coder"`)
-	assert.Equal(t, []string{"", "", "none"}, []string{rec.ActorType, rec.UserName, rec.ActorVerification})
-	assert.NotContains(t, rec.Diff, "edge_id")
+	// Whose key it was (rule R7): the agent, by name, or the member. Any
+	// other App's key is shared and names nobody.
+	rec := denied(agent.ID)
+	assert.Equal(t, []string{models.AuditActorAgent, "Coder", "verified", "", "none"}, actor(rec))
+	assert.Contains(t, rec.Diff, "agent_id")
+	assert.Zero(t, rec.UserID, "not the user who made the agent")
+	rec = denied(member.ID)
+	assert.Equal(t, []string{models.AuditActorUser, "d", "verified", "", "none"}, actor(rec))
+	assert.Equal(t, user.ID, rec.UserID)
+	assert.NotContains(t, rec.Diff, "agent_id")
+	rec = denied(shared.ID)
+	assert.Equal(t, []string{"", "", "none", "", "none"}, actor(rec))
+	assert.Zero(t, rec.UserID)
 }

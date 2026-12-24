@@ -88,6 +88,7 @@ func (s *Service) CreateApp(name, description string, userID uint, datasourceIDs
 	if err := s.EntitlementsService().GuardAppCreate(s.DB, userID, o.selfService, func(tx *gorm.DB) error { return app.Create(tx) }); err != nil {
 		return nil, err
 	}
+	s.auditNewSubjectAssertion(app, o.agent)
 
 	if err := s.setAppRouterGrants(app, o, true); err != nil {
 		return nil, err
@@ -245,6 +246,7 @@ func (s *Service) CreateAppWithNamespace(name, description string, userID uint, 
 	if err := s.EntitlementsService().GuardAppCreate(s.DB, userID, o.selfService, func(tx *gorm.DB) error { return app.Create(tx) }); err != nil {
 		return nil, err
 	}
+	s.auditNewSubjectAssertion(app, o.agent)
 
 	if err := s.setAppRouterGrants(app, o, true); err != nil {
 		return nil, err
@@ -403,6 +405,9 @@ func (s *Service) UpdateApp(id uint, name, description string, userID uint, data
 		}
 
 		if err := app.Update(s.DB); err != nil {
+			return err
+		}
+		if err := s.saveSubjectAssertion(app, o.agent); err != nil {
 			return err
 		}
 		if repin {

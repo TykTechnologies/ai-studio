@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -108,13 +109,38 @@ type CodingSessionTurnList struct {
 	KeptFrom *string `json:"kept_from"`
 }
 
+// LedgerCallUsageRow is a usage row of one call.
+type LedgerCallUsageRow struct {
+	LedgerUsageRow
+	// ClassifiedBy is how the content got its category. It has several entries
+	// when that differs within the row, and none for content that was not
+	// classified.
+	ClassifiedBy []LedgerClassification `json:"classified_by"`
+}
+
+// LedgerClassification is a way in which content got its category.
+type LedgerClassification struct {
+	// Source is rule, model for an answer of the classifier model, or cache for an
+	// earlier answer about the same content that was used again.
+	Source string `json:"source" enums:"rule,cache,model"`
+	// The taxonomy version it was classified by. Content that an earlier call sent
+	// keeps the version of that call.
+	TaxonomyVersionID uint   `json:"taxonomy_version_id"`
+	TaxonomyName      string `json:"taxonomy_name"`
+	TaxonomyVersion   int    `json:"taxonomy_version"`
+	// The lowest and the highest confidence of the model's answers, from 0 to 1,
+	// null for the other sources.
+	MinConfidence *float32 `json:"min_confidence"`
+	MaxConfidence *float32 `json:"max_confidence"`
+}
+
 // CodingSessionCallBreakdown is what the context of a call was made of.
 type CodingSessionCallBreakdown struct {
 	// Covered is false for a call the ledger does not know.
 	Covered         bool  `json:"covered"`
 	ReasoningTokens int64 `json:"reasoning_tokens"`
 	// Usage is by category, tool and currency.
-	Usage []LedgerUsageRow `json:"usage"`
+	Usage []LedgerCallUsageRow `json:"usage"`
 	// RawExpiredOn is the day (YYYY-MM-DD) since when the session's calls have no
 	// breakdown, null while they can. Covered is then false and says nothing.
 	RawExpiredOn *string `json:"raw_expired_on"`
@@ -274,6 +300,24 @@ func ledgerUsageRows(usage []models.LedgerUsage, byTool bool, names map[contextl
 	return out
 }
 
+var ledgerSources = map[contextledger.Source]string{
+	contextledger.SourceRule: "rule", contextledger.SourceCache: "cache", contextledger.SourceModel: "model",
+}
+
+func ledgerCallUsageRows(call ledger.Call, names map[contextledger.CategoryID]ledger.CategoryName, taxonomies map[uint]ledger.TaxonomyName) []LedgerCallUsageRow {
+	out := []LedgerCallUsageRow{}
+	for _, u := range ledgerUsageRows(call.Usage, true, names) {
+		row := LedgerCallUsageRow{LedgerUsageRow: u, ClassifiedBy: []LedgerClassification{}}
+		for _, w := range call.Classified[ledger.CategoryTool{CategoryID: u.CategoryID, Tool: u.Tool}] {
+			taxonomy := taxonomies[w.TaxonomyVersionID]
+			row.ClassifiedBy = append(row.ClassifiedBy, LedgerClassification{Source: ledgerSources[w.Source], TaxonomyVersionID: w.TaxonomyVersionID,
+				TaxonomyName: taxonomy.Name, TaxonomyVersion: taxonomy.Version, MinConfidence: w.MinConfidence, MaxConfidence: w.MaxConfidence})
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
 // @Summary Get what a coding-agent session's context was made of
 // @Description Tokens and cost of the session by category of content, tool and currency, from the context ledger (Enterprise). The sessions it started are not included. Only covered_calls of the session's calls are in the usage: what the context of the others was made of is not known. Amounts of different currencies must not be added up.
 // @Tags Analytics
@@ -360,7 +404,7 @@ func (a *API) listCodingSessionTurns(c *gin.Context) {
 }
 
 // @Summary Get what the context of a coding-agent call was made of
-// @Description Tokens and cost of one call by category of content and tool, from the context ledger (Enterprise). The call is one that /analytics/coding-sessions/{id}/calls lists. The details are kept for some days: after that, raw_expired_on is set and usage is empty.
+// @Description Tokens and cost of one call by category of content and tool, from the context ledger (Enterprise), and how the content got its category. The call is one that /analytics/coding-sessions/{id}/calls lists. The details are kept for some days: after that, raw_expired_on is set and usage is empty.
 // @Tags Analytics
 // @Produce json
 // @Param id path int true "Session ID (id, not session_id)"
@@ -403,9 +447,21 @@ func (a *API) getCodingSessionCallBreakdown(c *gin.Context) {
 		ledgerReadError(c, err)
 		return
 	}
+	var versions []uint
+	for _, ways := range call.Classified {
+		for _, w := range ways {
+			versions = append(versions, w.TaxonomyVersionID)
+		}
+	}
+	slices.Sort(versions)
+	taxonomies, err := ledger.TaxonomyNames(ctx, db, slices.Compact(versions))
+	if err != nil {
+		ledgerReadError(c, err)
+		return
+	}
 	c.JSON(http.StatusOK, CodingSessionCallBreakdownResponse{Data: CodingSessionCallBreakdown{
 		Covered: call.CoveredCalls > 0, ReasoningTokens: call.ReasoningTokens,
-		Usage: ledgerUsageRows(call.Usage, true, names), RawExpiredOn: dateOrNull(call.RawExpiredOn),
+		Usage: ledgerCallUsageRows(call, names, taxonomies), RawExpiredOn: dateOrNull(call.RawExpiredOn),
 	}})
 }
 

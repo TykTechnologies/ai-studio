@@ -514,7 +514,7 @@ func (a *API) setupRoutes() error {
 		oauthGroup.OPTIONS("/register_client", a.handleRegisterOAuthClient)
 		// Authorization Endpoint - requires user authentication (user logs in to grant access)
 		// This endpoint will now redirect to a consent page if needed.
-		oauthGroup.GET("/authorize", a.auth.AuthMiddleware(), refuseServiceAccount(), a.handleOAuthAuthorize)
+		oauthGroup.GET("/authorize", a.auth.AuthMiddlewareOr(a.sendToLogin), refuseServiceAccount(), a.handleOAuthAuthorize)
 		oauthGroup.OPTIONS("/authorize", a.handleOAuthAuthorize)
 		// Token Endpoint - typically requires client authentication
 		oauthGroup.POST("/token", a.authThrottle.perIP(limitOAuthPerIP), a.handleOAuthToken)
@@ -545,7 +545,7 @@ func (a *API) setupRoutes() error {
 		signIn.GET("/policy", a.authThrottle.perIP(limitSettingsPerIP), a.handlePolicyHelper)
 		signIn.GET("/setup", a.authThrottle.perIP(limitSettingsPerIP), a.getSignedInAgentSetup)
 		signIn.GET("/codex/config/bundle", a.authThrottle.perIP(limitSettingsPerIP), a.handleCodexConfigBundle)
-		signIn.GET("/oauth/authorize", a.auth.AuthMiddleware(), refuseServiceAccount(), a.handleOAuthAuthorize)
+		signIn.GET("/oauth/authorize", a.auth.AuthMiddlewareOr(a.sendToLogin), refuseServiceAccount(), a.handleOAuthAuthorize)
 		signIn.OPTIONS("/oauth/authorize", a.handleOAuthAuthorize)
 		signIn.POST("/oauth/device_authorization", a.authThrottle.perIP(limitOAuthPerIP), a.handleDeviceAuthorization)
 		signIn.OPTIONS("/oauth/device_authorization", a.handleDeviceAuthorization)
