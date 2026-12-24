@@ -54,6 +54,10 @@ const (
 	// maxDenialPayload bounds a report before it is decoded. An edge cuts the
 	// texts first (services.BoundEdgeDenial), so its reports are smaller.
 	maxDenialPayload = 16 << 10
+	// unlicensedKept is how long a namespace counts as not licensed before
+	// it is looked up again. It is short because a failed lookup gives the
+	// same answer.
+	unlicensedKept = 10 * time.Second
 )
 
 // denialIntake limits the work a connection's reports cause before they
@@ -92,10 +96,15 @@ func (i *denialIntake) logHeld(edgeID string) {
 }
 
 // denialsLicensed reports whether conn's namespace is licensed. The answer
-// is kept for an interval: finding it out can read the database.
+// is kept, a yes for an interval and a no for unlicensedKept: finding it out
+// can read the database.
 func (s *ControlServer) denialsLicensed(conn *EdgeInstanceConnection, now time.Time) bool {
 	i := &conn.denialIntake
-	if i.licensedAt.IsZero() || now.Sub(i.licensedAt) >= identityaudit.Interval {
+	kept := unlicensedKept
+	if i.licensed {
+		kept = identityaudit.Interval
+	}
+	if i.licensedAt.IsZero() || now.Sub(i.licensedAt) >= kept {
 		i.licensed, i.licensedAt = s.namespaceLicensed(conn.Namespace), now
 	}
 	return i.licensed

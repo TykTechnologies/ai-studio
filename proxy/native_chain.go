@@ -158,7 +158,7 @@ func (ch *nativeChain) prepare(w http.ResponseWriter, r *http.Request, body []by
 	if !changed {
 		return true
 	}
-	out, err := json.Marshal(obj)
+	out, err := encodeEdited(body, obj)
 	if err != nil {
 		ch.fail(w, http.StatusInternalServerError, nativeErrAPI, "failed to encode request body")
 		return false

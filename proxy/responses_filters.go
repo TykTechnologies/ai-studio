@@ -543,5 +543,5 @@ func (r *OpenAIResponsesMessageReconstructor) Reconstruct(messages []map[string]
 			slots[i].set(content)
 		}
 	}
-	return json.Marshal(obj)
+	return encodeEdited(originalBody, obj)
 }
