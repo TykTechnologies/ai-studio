@@ -118,9 +118,11 @@ func applySubjectAssertion(app *models.App, spec *AgentSpec) error {
 }
 
 // saveSubjectAssertion writes what applySubjectAssertion set on an existing
-// App: the values spec names, which a save of the App leaves out.
+// App: the values spec names, which a save of the App leaves out. Without
+// ByFullAdmin they are the stored ones, and writing them could undo an
+// administrator's change made since.
 func saveSubjectAssertion(db *gorm.DB, app *models.App, spec *AgentSpec) error {
-	if spec == nil {
+	if spec == nil || !spec.ByFullAdmin {
 		return nil
 	}
 	var may *bool

@@ -35,6 +35,7 @@ func TestAgentSubjectAssertion_StaleSave(t *testing.T) {
 		for name, save := range map[string]func(id uint) error{
 			"rename":            func(id uint) error { return update(id) },
 			"other agent field": func(id uint) error { return update(id, WithAgent(AgentSpec{AgentType: &pattern})) },
+			"written back":      func(id uint) error { return update(id, WithAgent(AgentSpec{MayAssertSubject: &yes})) },
 			"budget reset":      s.ResetAppBudget,
 			"metadata": func(id uint) error {
 				_, err := s.PatchAppMetadata(id, "k", "v", false)
