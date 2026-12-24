@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -45,7 +46,7 @@ func appAgentOption(c *gin.Context, in *AppInput, stored *models.App) (services.
 		}
 		may, pattern := changedSubjectAssertion(in, stored)
 		return services.WithAgent(services.AgentSpec{AgentType: at.AgentType, MinAssurance: at.MinAssurance,
-			MayAssertSubject: may, AssertSubjectPattern: pattern}), true
+			MayAssertSubject: may, AssertSubjectPattern: pattern, ByFullAdmin: authz.Can(c, authz.FullAdmin)}), true
 	}
 	switch kind {
 	case "", models.AppKindApp:
@@ -61,7 +62,7 @@ func appAgentOption(c *gin.Context, in *AppInput, stored *models.App) (services.
 		return nil, false
 	}
 	spec := services.AgentSpec{AgentType: at.AgentType, MinAssurance: at.MinAssurance,
-		MayAssertSubject: at.MayAssertSubject, AssertSubjectPattern: at.AssertSubjectPattern}
+		MayAssertSubject: at.MayAssertSubject, AssertSubjectPattern: at.AssertSubjectPattern, ByFullAdmin: authz.Can(c, authz.FullAdmin)}
 	if at.OwnerType != nil {
 		switch *at.OwnerType {
 		case models.AppOwnerUser:
@@ -80,11 +81,12 @@ func appAgentOption(c *gin.Context, in *AppInput, stored *models.App) (services.
 // subjectAssertionAllowed refuses (403) a change of which subjects an agent
 // may assert by anyone but a full administrator: whoever may write the App,
 // its owner included, would otherwise decide whom it can claim to act for.
-// Writing back the stored values is no change.
+// Writing back the stored values is no change. The service refuses it too;
+// here it is refused before anything else about the request is looked at.
 func subjectAssertionAllowed(c *gin.Context, in *AppInput, stored *models.App) bool {
 	may, pattern := changedSubjectAssertion(in, stored)
 	if (may != nil || pattern != nil) && !authz.Can(c, authz.FullAdmin) {
-		jsonError(c, http.StatusForbidden, "Forbidden", "only a full administrator may change may_assert_subject and assert_subject_pattern")
+		jsonError(c, http.StatusForbidden, "Forbidden", services.ErrSubjectAssertionAdmin.Error())
 		return false
 	}
 	return true
@@ -99,8 +101,12 @@ func changedSubjectAssertion(in *AppInput, stored *models.App) (may *bool, patte
 	if at.MayAssertSubject != nil && *at.MayAssertSubject != stored.MayAssertSubject {
 		may = at.MayAssertSubject
 	}
-	if at.AssertSubjectPattern != nil && *at.AssertSubjectPattern != stored.AssertSubjectPattern {
-		pattern = at.AssertSubjectPattern
+	if at.AssertSubjectPattern != nil {
+		// One that is not valid is a change, refused when it is saved.
+		p, err := authidentity.NormalizeSubjectPattern(*at.AssertSubjectPattern)
+		if err != nil || p != stored.AssertSubjectPattern {
+			pattern = at.AssertSubjectPattern
+		}
 	}
 	return may, pattern
 }
@@ -117,7 +123,7 @@ func writeAgentError(c *gin.Context, err error) bool {
 	case errors.Is(err, models.ErrAgentRevoked), errors.Is(err, models.ErrProjectOwnedAgent), errors.Is(err, models.ErrBindingTaken),
 		errors.Is(err, models.ErrTokenClientRoute):
 		jsonError(c, http.StatusConflict, "Conflict", err.Error())
-	case errors.Is(err, models.ErrBindingNotOwner):
+	case errors.Is(err, models.ErrBindingNotOwner), errors.Is(err, services.ErrSubjectAssertionAdmin):
 		jsonError(c, http.StatusForbidden, "Forbidden", err.Error())
 	case errors.Is(err, models.ErrInvalidAppKind), errors.Is(err, models.ErrInvalidBinding):
 		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())

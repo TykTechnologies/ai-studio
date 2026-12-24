@@ -22,9 +22,11 @@ type AgentSpec struct {
 	// must carry ("" = none).
 	MinAssurance *string
 	// MayAssertSubject and AssertSubjectPattern are models.App's: a full
-	// administrator's to set, which the caller checks.
+	// administrator's to change (ByFullAdmin), else ErrSubjectAssertionAdmin.
 	MayAssertSubject     *bool
 	AssertSubjectPattern *string
+	// ByFullAdmin: a full administrator makes the change.
+	ByFullAdmin bool
 	// OwnedByProject makes the agent's project (WithAppProject) its owner
 	// instead of its user. Create only.
 	OwnedByProject bool
@@ -39,6 +41,10 @@ func WithAgent(spec AgentSpec) AppOption {
 // ErrNotAnAgent is returned for an agent operation on an App that is not an
 // agent.
 var ErrNotAnAgent = fmt.Errorf("%w: the App is not an agent", models.ErrInvalidAppKind)
+
+// ErrSubjectAssertionAdmin refuses a change of which subjects an agent may
+// assert by anyone but a full administrator.
+var ErrSubjectAssertionAdmin = errors.New("only a full administrator may change may_assert_subject and assert_subject_pattern")
 
 // applyNewAgent sets a new App's kind and agent fields from the options.
 func applyNewAgent(app *models.App, o appOptions) error {
@@ -91,17 +97,23 @@ func applyAgentUpdate(app *models.App, o appOptions) error {
 	return applySubjectAssertion(app, o.agent)
 }
 
-// applySubjectAssertion sets which subjects the agent may assert (R9).
+// applySubjectAssertion sets which subjects the agent may assert (R9): a
+// full administrator's to change, whoever calls.
 func applySubjectAssertion(app *models.App, spec *AgentSpec) error {
+	may, pattern := app.MayAssertSubject, app.AssertSubjectPattern
 	if spec.MayAssertSubject != nil {
-		app.MayAssertSubject = *spec.MayAssertSubject
+		may = *spec.MayAssertSubject
 	}
 	if spec.AssertSubjectPattern != nil {
 		if err := models.ValidateSubjectPattern(*spec.AssertSubjectPattern); err != nil {
 			return err
 		}
-		app.AssertSubjectPattern, _ = authidentity.NormalizeSubjectPattern(*spec.AssertSubjectPattern)
+		pattern, _ = authidentity.NormalizeSubjectPattern(*spec.AssertSubjectPattern)
 	}
+	if !spec.ByFullAdmin && (may != app.MayAssertSubject || pattern != app.AssertSubjectPattern) {
+		return ErrSubjectAssertionAdmin
+	}
+	app.MayAssertSubject, app.AssertSubjectPattern = may, pattern
 	return nil
 }
 

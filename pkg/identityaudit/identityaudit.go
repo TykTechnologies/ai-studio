@@ -72,8 +72,9 @@ type Denial struct {
 	// Suppressed counts the like refusals since the last report delivered
 	// that were not reported themselves, or whose report was not delivered.
 	Suppressed int `json:"suppressed,omitempty"`
-	// Ignored: the request was served, without the on-behalf-of hint it
-	// was not permitted (ErrOnBehalfOfNotPermitted only).
+	// Ignored: the request went on without the on-behalf-of hint it was not
+	// permitted (ErrOnBehalfOfNotPermitted only); a later check may still
+	// have refused it.
 	Ignored bool `json:"ignored,omitempty"`
 }
 

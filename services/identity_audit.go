@@ -247,7 +247,7 @@ func (s *IdentityDenialRecorder) RecordIdentityDenial(ctx context.Context, d ide
 		rec.Error += ": " + detail
 	}
 	if d.Ignored {
-		// The request was served; what became of it is not known here.
+		// The request went on; what became of it is not known here.
 		rec.Action, rec.Status = "On-behalf-of hint ignored", http.StatusOK
 	}
 

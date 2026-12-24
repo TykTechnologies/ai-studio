@@ -42,7 +42,7 @@ func TestAgentSubjectAssertion_StaleSave(t *testing.T) {
 			},
 		} {
 			t.Run(name, func(t *testing.T) {
-				app, err := s.CreateApp("bot", "", u.ID, nil, nil, nil, &budget, nil, nil, WithAgent(AgentSpec{MayAssertSubject: &yes}))
+				app, err := s.CreateApp("bot", "", u.ID, nil, nil, nil, &budget, nil, nil, WithAgent(AgentSpec{MayAssertSubject: &yes, ByFullAdmin: true}))
 				require.NoError(t, err)
 				during = func(tx *gorm.DB) {
 					require.NoError(t, tx.Exec("UPDATE apps SET may_assert_subject = ?, assert_subject_pattern = ? WHERE id = ?", false, pattern, app.ID).Error)
@@ -75,6 +75,7 @@ func TestAgentSubjectAssertion_StaleSave(t *testing.T) {
 				{AgentSpec{MayAssertSubject: &no}, false, pattern},
 				{AgentSpec{MayAssertSubject: &yes, AssertSubjectPattern: &empty}, true, ""},
 			} {
+				step.spec.ByFullAdmin = true
 				got, err := s.UpdateApp(app.ID, "bot", "", u.ID, nil, nil, nil, &budget, nil, nil, WithAgent(step.spec))
 				require.NoError(t, err)
 				assert.Equal(t, step.may, got.MayAssertSubject)
@@ -99,4 +100,47 @@ func TestAgentSubjectAssertion_StaleSave(t *testing.T) {
 		run(t, NewService(db))
 	})
 	t.Run("postgres", func(t *testing.T) { run(t, setupIsolatedPostgresService(t)) })
+}
+
+// Whoever calls the service: which subjects an agent may assert changes only
+// for a full administrator, and a refused change saves nothing.
+func TestAgentSubjectAssertion_FullAdminOnly(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "apps.db")), &gorm.Config{})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		if sqlDB, err := db.DB(); err == nil {
+			sqlDB.Close()
+		}
+	})
+	require.NoError(t, models.InitModels(db))
+	s := NewService(db)
+	u := &models.User{Email: "o@x.io", Name: "o"}
+	require.NoError(t, db.Create(u).Error)
+	yes, no, pattern, other, spaced, empty := true, false, "*@acme.com,bob", "eve", " *@acme.com, bob ", ""
+	create := func(spec AgentSpec) (*models.App, error) {
+		return s.CreateApp("bot", "", u.ID, nil, nil, nil, nil, nil, nil, WithAgent(spec))
+	}
+
+	for _, spec := range []AgentSpec{{MayAssertSubject: &yes}, {AssertSubjectPattern: &pattern}} {
+		_, err := create(spec)
+		require.ErrorIs(t, err, ErrSubjectAssertionAdmin)
+	}
+	_, err = create(AgentSpec{MayAssertSubject: &no, AssertSubjectPattern: &empty})
+	require.NoError(t, err, "the defaults are no change")
+
+	app, err := create(AgentSpec{MayAssertSubject: &yes, AssertSubjectPattern: &pattern, ByFullAdmin: true})
+	require.NoError(t, err)
+	update := func(spec AgentSpec) error {
+		_, err := s.UpdateApp(app.ID, "renamed", "", u.ID, nil, nil, nil, nil, nil, nil, WithAgent(spec))
+		return err
+	}
+	for _, spec := range []AgentSpec{{MayAssertSubject: &no}, {AssertSubjectPattern: &other}, {AssertSubjectPattern: &empty}} {
+		require.ErrorIs(t, update(spec), ErrSubjectAssertionAdmin)
+	}
+	var a models.App
+	require.NoError(t, db.First(&a, app.ID).Error)
+	assert.Equal(t, "bot", a.Name)
+	assert.True(t, a.MayAssertSubject)
+	assert.Equal(t, pattern, a.AssertSubjectPattern)
+	require.NoError(t, update(AgentSpec{MayAssertSubject: &yes, AssertSubjectPattern: &spaced}), "the stored values are no change")
 }

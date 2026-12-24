@@ -83,12 +83,25 @@ func TestAgentSubjectAssertion_Admin(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, w.Code, "not an agent")
 	assert.Empty(t, trail.recs)
 
+	w = do(http.MethodPatch, path, map[string]any{"may_assert_subject": false, "assert_subject_pattern": ""})
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.False(t, stored().MayAssertSubject, "taken away")
+	assert.Empty(t, stored().AssertSubjectPattern, "cleared")
+	_, diff = last()
+	assert.Equal(t, map[string]any{"old": true, "new": false}, diff["may_assert_subject"])
+	assert.Equal(t, map[string]any{"old": "*@acme.com,bob", "new": ""}, diff["assert_subject_pattern"])
+
 	_, ext := storedAgent(t, api, do(http.MethodPut, byExt, map[string]any{"may_assert_subject": true, "assert_subject_pattern": "bob"}))
 	assert.True(t, ext().MayAssertSubject)
 	last()
 	w = do(http.MethodPut, byExt, map[string]any{"assert_subject_pattern": "eve"})
 	require.Less(t, w.Code, 300, w.Body.String())
 	assert.Equal(t, "eve", ext().AssertSubjectPattern, "a change by external_id is not taken for a no-op")
+	last()
+	w = do(http.MethodPut, byExt, map[string]any{"may_assert_subject": false, "assert_subject_pattern": ""})
+	require.Less(t, w.Code, 300, w.Body.String())
+	assert.False(t, ext().MayAssertSubject)
+	assert.Empty(t, ext().AssertSubjectPattern)
 	last()
 }
 
@@ -131,11 +144,13 @@ func TestAgentSubjectAssertion_NotTheOwner(t *testing.T) {
 		assert.False(t, ok, name)
 		assert.Equal(t, http.StatusForbidden, code, name)
 	}
-	cur.MayAssertSubject, cur.AssertSubjectPattern = true, pattern
-	ok, _ := check(func(in *AppInput) {
-		in.Data.Attributes.MayAssertSubject, in.Data.Attributes.AssertSubjectPattern = &yes, &pattern
-	}, &cur)
-	assert.True(t, ok, "writing back the stored values is no change")
+	cur.MayAssertSubject, cur.AssertSubjectPattern = true, "*@acme.com,bob"
+	for _, same := range []string{"*@acme.com,bob", " *@acme.com, bob "} {
+		ok, _ := check(func(in *AppInput) {
+			in.Data.Attributes.MayAssertSubject, in.Data.Attributes.AssertSubjectPattern = &yes, &same
+		}, &cur)
+		assert.True(t, ok, "writing back the stored values is no change: %q", same)
+	}
 
 	// The portal's create takes no agent field at all.
 	w = apitest.PerformAuthRequest(api.router, http.MethodPost, "/common/apps", map[string]any{

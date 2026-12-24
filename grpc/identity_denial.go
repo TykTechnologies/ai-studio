@@ -48,8 +48,9 @@ func (s *ControlServer) edgeIdentityDenials(edgeID, namespace string) *identitya
 const (
 	// maxDenialFrames is how many reports a connection may send in an
 	// identityaudit.Interval. An edge follows that many kinds of refusals at
-	// once, and reports each once in that time, besides ignored hints.
-	maxDenialFrames = identityaudit.MaxKeys + identityaudit.HintsPerInterval
+	// once, and reports each once in that time, besides ignored hints: two
+	// bursts of those, since the edge's interval begins at another time.
+	maxDenialFrames = identityaudit.MaxKeys + 2*identityaudit.HintsPerInterval
 	// maxDenialPayload bounds a report before it is decoded. An edge cuts the
 	// texts first (services.BoundEdgeDenial), so its reports are smaller.
 	maxDenialPayload = 16 << 10
