@@ -239,9 +239,9 @@ type Studio struct {
 	// performance keeps the hourly LLM performance rollups (TAS-135): the
 	// leader rolls chat records and proxy logs up; every replica prunes.
 	performance *performance.Roller
-	// stopLedger stops the retention of the raw context ledger, which runs
-	// on the leader.
-	stopLedger func()
+	// stopLedger stops the retention of the raw context ledger, and
+	// stopDictionary its dictionary, which run on the leader.
+	stopLedger, stopDictionary func()
 	// notifications is the SMTP-configured notification service.
 	notifications *services.NotificationService
 	// relayed applies other replicas' changes to this replica's caches.
@@ -1038,6 +1038,7 @@ func (s *Studio) wireEventBus(bus eventbridge.Bus) {
 	if s.stopLedger, err = ledger.StartRetention(s.db, studioLeader{lease: s.leadership}); err != nil {
 		logger.Errorf("Context ledger: retention not started: %v", err)
 	}
+	s.stopDictionary = ledger.StartDictionary(s.db, studioLeader{lease: s.leadership})
 }
 
 // controlServerConfig is the gRPC control server's configuration, for a full
@@ -1174,6 +1175,9 @@ func (s *Studio) stop(ctx context.Context) error {
 	s.performance.Stop()
 	if s.stopLedger != nil {
 		s.stopLedger()
+	}
+	if s.stopDictionary != nil {
+		s.stopDictionary()
 	}
 	if s.service != nil {
 		// Before the bus's subscriptions go: no entitlement event is

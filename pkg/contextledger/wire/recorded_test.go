@@ -55,7 +55,7 @@ func TestRecordedCalls(t *testing.T) {
 			t.Cleanup(func() { _ = rec.Close(context.Background()) })
 			key, err := contextledger.NewKey(3, make([]byte, contextledger.KeySize))
 			require.NoError(t, err)
-			rec.SetKey(key, 5)
+			rec.SetKey(key, 5, nil)
 
 			var calls []*Call
 			for i, more := range []string{"", tc.more} {

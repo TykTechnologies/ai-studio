@@ -50,5 +50,6 @@ func (s *ControlServer) snapshotContextLedger() (*pb.ContextLedgerConfig, error)
 	if err != nil {
 		return leaveOut(err)
 	}
+	// KnownFingerprints stays empty: the hub sends no pairs of its dictionary yet.
 	return &pb.ContextLedgerConfig{FpVersion: contextledger.FPVersion, KeyId: id, KeyEncrypted: sealed, TaxonomyVersionId: uint32(version)}, nil
 }

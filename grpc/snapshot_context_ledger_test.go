@@ -116,6 +116,15 @@ func TestSnapshot_ContextLedger(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, on.Checksum, again.Checksum, "building it again keeps edges in sync")
 
+	// The dictionary stays on the hub.
+	entry := models.LedgerFingerprint{FPVersion: contextledger.FPVersion, KeyID: 1, Fingerprint: bytes.Repeat([]byte{1}, 16), Kind: contextledger.KindOther}
+	require.NoError(t, db.Create(&entry).Error)
+	require.NoError(t, db.Create(&models.LedgerFingerprintCategory{
+		FingerprintID: entry.ID, TaxonomyVersionID: *starter.CurrentVersionID, CategoryID: 1000, Source: contextledger.SourceModel}).Error)
+	again, err = server.getConfigurationSnapshot("default")
+	require.NoError(t, err)
+	assert.Empty(t, again.ContextLedger.KnownFingerprints)
+
 	// Without a published starter taxonomy, and without the taxonomy at all.
 	for _, change := range []func() error{
 		func() error { return db.Model(&starter).Update("current_version_id", nil).Error },

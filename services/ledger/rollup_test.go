@@ -76,7 +76,7 @@ func (g *gateway) restart(taxonomy uint) {
 func (g *gateway) taxonomy(version uint) {
 	key, err := contextledger.NewKey(1, []byte(strings.Repeat("k", contextledger.KeySize)))
 	require.NoError(g.t, err)
-	g.rec.SetKey(key, version)
+	g.rec.SetKey(key, version, nil)
 }
 
 // vendorTokens is a token for each byte of a block's body and name, and 3 more.

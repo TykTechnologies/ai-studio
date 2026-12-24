@@ -338,7 +338,7 @@ type LedgerFingerprint struct {
 	Kind        contextledger.Kind `gorm:"type:smallint;not null"`
 	Name        string             `gorm:"type:varchar(255);not null;default:''"`
 	Bytes       int                `gorm:"type:integer;not null"`
-	Sessions    int64              `gorm:"not null"` // sessions it was seen in
+	Sessions    int64              `gorm:"not null"` // the most sessions it was seen in within 24 hours
 	FirstSeenAt time.Time          `gorm:"not null"`
 	LastSeenAt  time.Time          `gorm:"not null;index"`
 }
@@ -347,7 +347,7 @@ type LedgerFingerprint struct {
 func (LedgerFingerprint) TableName() string { return "ledger_fingerprints" }
 
 // LedgerFingerprintCategory is the category of a dictionary entry in one
-// taxonomy version. Edges receive these pairs with their configuration.
+// taxonomy version. The hub sends edges no pairs yet.
 type LedgerFingerprintCategory struct {
 	FingerprintID     uint                     `gorm:"primaryKey;autoIncrement:false"`
 	TaxonomyVersionID uint                     `gorm:"primaryKey;autoIncrement:false"`
