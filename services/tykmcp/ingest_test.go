@@ -79,3 +79,12 @@ func TestIngestToken(t *testing.T) {
 	assert.NotEqual(t, tok, tok2)
 	assert.NotEqual(t, hash, hash2)
 }
+
+// The OAuth client and the aggregator, which attribution reads, decode from
+// the names Tyk Pump writes them under.
+func TestTykAnalyticsRecord_DecodesTokenClientAndAggregator(t *testing.T) {
+	var r TykAnalyticsRecord
+	require.NoError(t, json.Unmarshal([]byte(`{"oauth_id":"agent-12","mcp_stats":{"is_mcp":true,"aggregator_api_id":"agg-1"}}`), &r))
+	assert.Equal(t, "agent-12", r.OauthID)
+	assert.Equal(t, "agg-1", r.MCPStats.AggregatorAPIID)
+}
