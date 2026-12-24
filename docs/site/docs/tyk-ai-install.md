@@ -4,11 +4,11 @@
 
 It is a single file for Linux, macOS and Windows. The Community and Enterprise Editions use the same one, but signing in needs the Enterprise Edition.
 
-> **Draft.** Releases do not contain `tyk-ai` yet: the release job still needs approval. Before this page is published, this note goes away and the download address is added.
+> **`tyk-ai` comes with AI Studio 2.4.0.** Earlier releases do not contain the files below.
 
 ## Download
 
-Get the file for your machine from the GitHub release of your AI Studio version, together with `tyk-ai_checksums.txt`:
+Open the [releases page](https://github.com/TykTechnologies/ai-studio/releases) and choose your AI Studio version. Get the file for your machine, together with `tyk-ai_checksums.txt`:
 
 | System | Processor | File |
 |---|---|---|
@@ -116,9 +116,9 @@ This is for Linux and macOS. Using `tyk-ai` from a coding agent has not been tes
 
 ### Optional: Claude Code's policy helper
 
-> **In review** (#1894). This works only with a `tyk-ai` that contains that change.
-
 Claude Code can run a [policy helper](https://code.claude.com/docs/en/settings-reference#policyhelper) at each start, which gets it the settings of the user's policy. `tyk-ai` does this when it runs under the name `tyk-ai-policy`.
+
+> **The helper runs as the user.** It delivers the policy and keeps it up to date, but it is not a control against the user of the machine. Where a policy must hold against the user, put the settings themselves in the managed settings file or the MDM policy, and don't use the helper.
 
 **This is an alternative to signing in to AI Studio from Claude Code itself.** With that sign-in, AI Studio serves the settings. They take precedence, and the helper does not run.
 
@@ -150,13 +150,17 @@ As an administrator:
    }
    ```
 
-   Keep the 45 seconds. Claude Code waits 10 by default, and the helper can need longer when it renews a token. If the helper fails or takes too long, Claude Code does not start.
+   Keep the 45 seconds. Claude Code waits 10 by default, and the helper can need longer when it renews a token.
 
-**Put everything you need in both places, the policy and the managed settings file:**
+When AI Studio cannot be reached, the helper uses the last policy it got, for up to seven days. Claude Code does not start if there is none, if the user is not signed in or the sign-in is no longer valid, or if the helper fails or takes too long. The same happens when AI Studio cannot turn the policy into settings for the machine, for example because the policy locks the gateway but has no Anthropic base URL. The preview of the policy warns about that case.
 
-- **With a policy assigned,** Claude Code uses the policy and ignores the rest of the file, apart from [a few keys](https://code.claude.com/docs/en/settings-reference#policyhelper). Proxy and certificate settings or locks that are only in the file are then lost without a message.
-- **With no policy assigned,** the other settings in the file apply. Keep the locks there too.
+**What applies from the managed settings file depends on the policy:**
+
+- **With a policy assigned,** Claude Code uses the policy and ignores the rest of the file, apart from `env` values, as described below, and [a few other keys](https://code.claude.com/docs/en/settings-reference#policyhelper). A model or a deny rule that is only in the file is then lost without a message, so put it in the policy.
+- **With no policy assigned,** everything in the file applies. Keep in the file what must apply then.
 - **Settings that only Claude Desktop uses** must stay in the file, because Claude Desktop [does not run the helper](https://code.claude.com/docs/en/settings-reference#keys-that-only-claude-desktop-uses).
+
+A policy has no field for proxy and certificate settings such as `HTTPS_PROXY` and `NODE_EXTRA_CA_CERTS`. With the helper, set them as environment variables of the machine, which Claude Code [reads at start](https://code.claude.com/docs/en/network-config). They can also go in `env` in the managed settings file: with Claude Code 2.1.355, `env` values there still applied in our test, although Anthropic's reference says that the file is ignored, so test that with your version. Put no other `env` values in the file.
 
 Steps 1 and 2 on Linux:
 
