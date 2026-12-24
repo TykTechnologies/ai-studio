@@ -172,8 +172,8 @@ func (l *hubLists) store(name string, write func(context.Context) error) {
 }
 
 // whenStored has write run once in the background, after what is not stored
-// yet. If some of that cannot be stored then, or something newer has come,
-// write is dropped, as is one that another call replaces.
+// yet, and what comes until it runs. If some of that cannot be stored, write
+// is dropped, as is one that another call replaces.
 func (l *hubLists) whenStored(write func(context.Context)) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -217,9 +217,10 @@ func (l *hubLists) note(kind string, msg proto.Message) (bool, error) {
 }
 
 // flush writes the lists whose row is not the latest, then the tables, and
-// when all of it is stored what whenStored was given. Writes
-// are one at a time and each takes the latest list, so an older one never
-// replaces it. A table's write ends with tables or after tableTimeout.
+// when all of it is stored what whenStored was given; when something newer
+// has come meanwhile, the next flush does. Writes are one at a time and each
+// takes the latest list, so an older one never replaces it. A table's write
+// ends with tables or after tableTimeout.
 func (l *hubLists) flush(tables context.Context, tableTimeout time.Duration) error {
 	l.writeMu.Lock()
 	defer l.writeMu.Unlock()
@@ -249,10 +250,12 @@ func (l *hubLists) flush(tables context.Context, tableTimeout time.Duration) err
 	}
 	failed = errors.Join(failed, l.flushTables(tables, tableTimeout))
 	l.mu.Lock()
-	last := l.last
-	l.last = nil
-	if !l.settledLocked() {
-		last = nil
+	var last func(context.Context)
+	if settled := l.settledLocked(); settled || failed != nil {
+		if settled {
+			last = l.last
+		}
+		l.last = nil
 	}
 	l.mu.Unlock()
 	if last != nil {

@@ -116,11 +116,13 @@ func TestTokenBindingStore_ConfirmationIsOfWhatIsStored(t *testing.T) {
 		var failing atomic.Value // the table whose writes fail
 		failing.Store("")
 		var hold atomic.Pointer[chan struct{}]
+		var held atomic.Bool // a write has waited for hold
 		fail := func(tx *gorm.DB) {
 			if tx.Statement.Table != failing.Load() {
 				return
 			}
 			if c := hold.Load(); c != nil {
+				held.Store(true)
 				<-*c
 				return
 			}
@@ -179,6 +181,10 @@ func TestTokenBindingStore_ConfirmationIsOfWhatIsStored(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, hash, restarted.Hash(), "an edge that starts now has the older table")
 				assert.Equal(t, before.UnixNano(), restarted.confirmed.Load(), "with the older time")
+				// The agent lists are stored by the store made last.
+				agentState.mu.Lock()
+				agentState.lists = e.store.lists
+				agentState.mu.Unlock()
 			}
 			failing.Store("none")
 			waitStored(t, e.store.lists)
@@ -200,6 +206,24 @@ func TestTokenBindingStore_ConfirmationIsOfWhatIsStored(t *testing.T) {
 			assert.Equal(t, at, stored(), "%s: after the write", w.table)
 			hold.Store(nil)
 		}
+
+		// A full table: its links are being written when the lists, which that
+		// write is past, and the confirmation come. It waits for the lists too.
+		release := make(chan struct{})
+		held.Store(false)
+		hold.Store(&release)
+		failing.Store("token_user_links")
+		require.NoError(t, e.store.ApplyUserLinks(true, []*pb.TokenUserLink{tokenUserLink("the-last", edgeUser, 1)}))
+		require.Eventually(t, held.Load, 10*time.Second, time.Millisecond)
+		for _, status := range []string{models.AgentStatusActive, models.AgentStatusSuspended} { // one of them is a change
+			require.NoError(t, e.store.ApplyAgentLists(lists(status)))
+		}
+		at = at.Add(2 * time.Minute)
+		e.store.confirmAt(at)
+		close(release)
+		waitStored(t, e.store.lists)
+		assert.Equal(t, at, stored(), "of a full table")
+		hold.Store(nil)
 
 		// An edge that stops right after stores it too.
 		at = at.Add(2 * time.Minute)
