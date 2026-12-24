@@ -49,20 +49,30 @@ func TestEdgeSync_ContextLedger(t *testing.T) {
 		require.NoError(t, sync.SyncConfiguration(&pb.ConfigurationSnapshot{
 			Version: version, EdgeNamespace: "ns", SnapshotTime: timestamppb.Now(), ContextLedger: c}))
 	}
-	apply("1", ledgerConfig(t))
+	hub, err := contextledger.NewKey(7, bytes.Repeat([]byte{0x3C}, contextledger.KeySize))
+	require.NoError(t, err)
+	unknown := hub.Fingerprint(contextledger.Block{Kind: contextledger.KindOther, Role: contextledger.RoleAssistant, Form: contextledger.FormJSON, Name: "new_kind", Body: "{}"})
+	cfg := ledgerConfig(t)
+	cfg.KnownFingerprints = []*pb.KnownFingerprintConfig{
+		{Fingerprint: unknown[:], CategoryId: 1000}, {Fingerprint: unknown[:4], CategoryId: 1001}, {Fingerprint: unknown[:], CategoryId: 1 << 15}, {},
+	}
+	apply("1", cfg)
 	require.True(t, r.On())
 	block := contextledger.Block{Kind: contextledger.KindText, Role: contextledger.RoleAssistant, Form: contextledger.FormText, Body: "ok"}
 	r.Record(&capture.Call{
-		Row:      models.LedgerCall{SessionID: "s", WireFormat: contextledger.FormatAnthropic},
-		Request:  []byte(`{"messages":[{"role":"user","content":"hi"}]}`),
-		Response: func() ([]contextledger.Block, error) { return []contextledger.Block{block}, nil },
+		Row:     models.LedgerCall{SessionID: "s", WireFormat: contextledger.FormatAnthropic},
+		Request: []byte(`{"messages":[{"role":"user","content":"hi"}]}`),
+		Response: func() ([]contextledger.Block, error) {
+			return []contextledger.Block{
+				{Kind: contextledger.KindOther, Role: contextledger.RoleAssistant, Form: contextledger.FormJSON, Name: "new_kind", Body: "{}"}, block}, nil
+		},
 	})
 	select {
 	case e := <-entries:
 		assert.EqualValues(t, 7, e.Call.KeyID)
 		assert.EqualValues(t, 5, e.Call.TaxonomyVersionID)
-		hub, err := contextledger.NewKey(7, bytes.Repeat([]byte{0x3C}, contextledger.KeySize))
-		require.NoError(t, err)
+		known := e.Blocks[len(e.Blocks)-2]
+		assert.Equal(t, []any{contextledger.CategoryID(1000), contextledger.SourceCache}, []any{known.CategoryID, known.Source}, "the hub's dictionary")
 		fp := hub.Fingerprint(block)
 		assert.Equal(t, fp[:], e.Blocks[len(e.Blocks)-1].Fingerprint)
 	case <-time.After(10 * time.Second):

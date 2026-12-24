@@ -1,13 +1,15 @@
 // Package ledger runs the context ledger on the hub (Enterprise): its
-// settings and how long its raw rows are kept. What the rows mean is in
-// models/ledger.go.
+// settings and taxonomies, how long its raw rows are kept and the dictionary
+// of shared blocks. What the rows mean is in models/ledger.go.
 package ledger
 
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/switches"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
@@ -52,11 +54,22 @@ func Settings(db *gorm.DB) (models.LedgerSettings, error) {
 	return s, nil
 }
 
-// Save switches the ledger on or off and sets its retention and, unless
-// taxonomyVersion is nil, the taxonomy version edges classify by: a published
-// one, or 0 for the starter taxonomy's current one. It returns the settings in
-// effect before and after; the others are kept.
-func Save(db *gorm.DB, enabled bool, retentionDays int, taxonomyVersion *uint) (before, after models.LedgerSettings, err error) {
+// Optional are settings that Save changes only when they are given.
+type Optional struct {
+	// TaxonomyVersionID is the version edges classify by: a published one, or 0
+	// for the starter taxonomy's current one.
+	TaxonomyVersionID *uint
+	// ClassifierLLMID is the decision model for blocks the rules leave open, 0
+	// for none. ClassifierSample is the share of them it is asked about, above 0
+	// and up to 1 with a classifier.
+	ClassifierLLMID  *uint
+	ClassifierSample *float64
+}
+
+// Save switches the ledger on or off and sets its retention and what more is
+// given. It returns the settings in effect before and after; the others are
+// kept.
+func Save(db *gorm.DB, enabled bool, retentionDays int, more Optional) (before, after models.LedgerSettings, err error) {
 	if limit := MaxRetentionDays(db); retentionDays < 1 || retentionDays > limit {
 		where := ""
 		if isSQLite(db) {
@@ -75,11 +88,14 @@ func Save(db *gorm.DB, enabled bool, retentionDays int, taxonomyVersion *uint) (
 			return err
 		}
 		set := map[string]any{"enabled": enabled, "retention_days": retentionDays}
-		if taxonomyVersion != nil {
-			if err := publishedVersion(tx, *taxonomyVersion); err != nil {
+		if more.TaxonomyVersionID != nil {
+			if err := publishedVersion(tx, *more.TaxonomyVersionID); err != nil {
 				return err
 			}
-			set["taxonomy_version_id"] = *taxonomyVersion
+			set["taxonomy_version_id"] = *more.TaxonomyVersionID
+		}
+		if err := more.classifier(tx, before, set); err != nil {
+			return err
 		}
 		if err := tx.Model(&models.LedgerSettings{ID: 1}).Updates(set).Error; err != nil {
 			return err
@@ -88,6 +104,50 @@ func Save(db *gorm.DB, enabled bool, retentionDays int, taxonomyVersion *uint) (
 		return err
 	})
 	return before, after, err
+}
+
+// classifier adds the changes of the classifier to set, or refuses them.
+func (o Optional) classifier(db *gorm.DB, now models.LedgerSettings, set map[string]any) error {
+	if o.ClassifierLLMID == nil && o.ClassifierSample == nil {
+		return nil // also when the LLM has become unusable since
+	}
+	chosen, sample := now.ClassifierLLMID != nil, now.ClassifierSample
+	if o.ClassifierLLMID != nil {
+		chosen = *o.ClassifierLLMID != 0
+		set["classifier_llm_id"] = nil
+		if chosen {
+			llm, err := Classifier(db, *o.ClassifierLLMID)
+			if err != nil {
+				return err
+			}
+			if llm == nil {
+				return fmt.Errorf("%w: classifier_llm_id must be an active LLM without a namespace whose default model is a decision model", ErrInvalidSettings)
+			}
+			set["classifier_llm_id"] = llm.ID
+		}
+	}
+	if o.ClassifierSample != nil {
+		sample = *o.ClassifierSample
+		set["classifier_sample"] = sample
+	}
+	if sample < 0 || sample > 1 || chosen && sample == 0 {
+		return fmt.Errorf("%w: classifier_sample must be above 0, up to 1", ErrInvalidSettings)
+	}
+	return nil
+}
+
+// Classifier returns the LLM with this id when it can classify blocks, else
+// nil. It has to be in no namespace, so that every edge has it.
+func Classifier(db *gorm.DB, id uint) (*models.LLM, error) {
+	var found []models.LLM
+	if err := db.Where("id = ? AND active = ? AND namespace = ''", id, true).Find(&found).Error; err != nil || len(found) == 0 {
+		return nil, err
+	}
+	llm := &found[0]
+	if llm.DefaultModel == "" || !slices.Contains(switches.ModelCapabilities(llm.Vendor, llm.DefaultModel), "decisions") {
+		return nil, nil
+	}
+	return llm, nil
 }
 
 // publishedVersion refuses a taxonomy version edges can't classify by. A

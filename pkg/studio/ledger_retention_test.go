@@ -1,6 +1,7 @@
 package studio
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services/licensing"
@@ -85,4 +87,49 @@ func TestStudioRunsTheLedgerRetention_Postgres(t *testing.T) {
 		}
 		assert.Eventually(t, done, 15*time.Second, 50*time.Millisecond)
 	})
+}
+
+// A full Studio and a headless control plane request the ledger's rollups of the
+// records they store.
+func TestLedgerRollupsAreRequested_Postgres(t *testing.T) {
+	if !config.IsEnterprise() {
+		t.Skip("Community Edition has no ledger")
+	}
+	prev := newLicensingService
+	t.Cleanup(func() { newLicensingService = prev })
+	newLicensingService = func(licensing.Config, *gorm.DB) licensing.Service {
+		return anyLicense{}
+	}
+	forEachStudioDatabase(t, func(t *testing.T, opts Options) {
+		s, err := New(opts)
+		require.NoError(t, err)
+		func() {
+			defer stopStudio(t, s)
+			requireLedgerRollRequest(t, opts.DB, "studio")
+		}()
+		if opts.DB.Dialector.Name() != "postgres" {
+			return
+		}
+		conf := *opts.Config
+		conf.GatewayMode, conf.GRPCTLSEnabled = "control", false
+		conf.MicrogatewayEncryptionKey = "0123456789abcdef0123456789abcdef"
+		conf.GRPCAuthToken = "a-token-for-the-edges-of-this-test"
+		c, err := NewControlPlane(ControlPlaneOptions{Config: &conf, DB: opts.DB, Version: "test"})
+		require.NoError(t, err)
+		defer func() { assert.NoError(t, c.Stop(context.Background())) }()
+		requireLedgerRollRequest(t, opts.DB, "headless")
+	})
+}
+
+// requireLedgerRollRequest checks that this process's analytics request the
+// rollups of a stored record.
+func requireLedgerRollRequest(t *testing.T, db *gorm.DB, session string) {
+	t.Helper()
+	require.NoError(t, db.Save(&models.LedgerSettings{ID: 1, Enabled: true, RetentionDays: 1}).Error)
+	analytics.RecordChatRecord(context.Background(), &models.LLMChatRecord{AppID: 1, Name: "m", TimeStamp: time.Now(),
+		AnalyticsIdentity: models.AnalyticsIdentity{SessionID: session}})
+	require.Eventually(t, func() bool {
+		var n int64
+		return db.Model(&models.LedgerRollRequest{}).Where("session_id = ?", session).Count(&n).Error == nil && n == 1
+	}, 10*time.Second, 50*time.Millisecond)
 }

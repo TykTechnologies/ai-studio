@@ -31,7 +31,7 @@ func (r *reportedChanges) Middleware() gin.HandlerFunc {
 }
 
 func TestLedgerSettings(t *testing.T) {
-	api, _ := setupTestAPI(t)
+	api, db := setupTestAPI(t)
 	trail := &reportedChanges{Service: audit.NewService(nil, config.AuditConfig{})}
 	api.SetAuditService(trail)
 	call := func(method string, body any) (int, string, LedgerSettings) {
@@ -85,4 +85,31 @@ func TestLedgerSettings(t *testing.T) {
 		before, after := trail.changes[i].Old.(*models.LedgerSettings), trail.changes[i].New.(*models.LedgerSettings)
 		assert.Equal(t, want, []any{before.Enabled, before.RetentionDays, after.Enabled, after.RetentionDays})
 	}
+
+	// The classifier: refused, chosen, kept, removed; the trail has the change.
+	llm := models.LLM{Name: "classifier", Vendor: models.OPENAI, DefaultModel: "gpt-6-luna", Active: true}
+	require.NoError(t, db.Create(&llm).Error)
+	trail.changes = nil
+	code, answer, _ = call(http.MethodPut, gin.H{"enabled": true, "retention_days": 1, "classifier_llm_id": llm.ID + 1000, "classifier_sample": 0.5})
+	assert.Equal(t, http.StatusBadRequest, code, answer)
+	assert.Contains(t, answer, "classifier_llm_id")
+	assert.Empty(t, trail.changes)
+	for _, step := range []struct {
+		body gin.H
+		want uint
+	}{
+		{gin.H{"enabled": true, "retention_days": 1, "classifier_llm_id": llm.ID, "classifier_sample": 0.5}, llm.ID},
+		{gin.H{"enabled": true, "retention_days": 1}, llm.ID},
+		{gin.H{"enabled": true, "retention_days": 1, "classifier_llm_id": 0}, 0},
+	} {
+		code, answer, got = call(http.MethodPut, step.body)
+		require.Equal(t, http.StatusOK, code, answer)
+		assert.Equal(t, step.want, got.ClassifierLLMID)
+		assert.Equal(t, 0.5, got.ClassifierSample)
+	}
+	require.NotEmpty(t, trail.changes)
+	first := trail.changes[0]
+	assert.Nil(t, first.Old.(*models.LedgerSettings).ClassifierLLMID)
+	require.NotNil(t, first.New.(*models.LedgerSettings).ClassifierLLMID)
+	assert.Equal(t, llm.ID, *first.New.(*models.LedgerSettings).ClassifierLLMID)
 }

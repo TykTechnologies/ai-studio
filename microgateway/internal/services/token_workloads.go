@@ -34,12 +34,12 @@ import (
 // AuthenticateCertificateAndToken.
 //
 // Every refusal of an SVID (an untrusted trust domain, a wrong
-// audience, an expired SVID, a bundle that could not be refreshed within
-// the JWKS max staleness, an unbound SPIFFE ID) is the contract's
+// audience, an expired SVID, an unbound SPIFFE ID) is the contract's
 // invalid_token (401); the reason goes to the log, the auth span and the
 // refusal metric only. A suspended or
 // revoked agent is agent_suspended. While the edge cannot read the lists it last
-// held, the answer is a retryable 503.
+// held, or the trust domain's bundle was never fetched or is older than the
+// JWKS max staleness, the answer is a retryable 503.
 
 // AuthenticateCertificate authenticates the workload whose X.509-SVID the
 // client proved it holds: chain is its certificate, leaf first, then any

@@ -493,7 +493,7 @@ func recordChatRecordMetrics(ctx context.Context, record *models.LLMChatRecord) 
 // guardrail judge's call has the agent type of the request it judged, but is
 // not the agent's own.
 func recordAgentTokenMetrics(ctx context.Context, record *models.LLMChatRecord) {
-	if record.InteractionType == models.GuardrailJudgeInteraction {
+	if record.InteractionType.OwnCall() {
 		return
 	}
 	for _, n := range [...]struct {
