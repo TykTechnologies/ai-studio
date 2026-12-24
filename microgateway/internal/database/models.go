@@ -160,6 +160,12 @@ type App struct {
 	// is archived (project_archived); other pinned Apps are not.
 	ManagedByProject bool `gorm:"not null;default:false" json:"managed_by_project"`
 
+	// ExpectedAgentTypes (a JSON list of ids; NULL: none) and
+	// AgentTypeMismatchAction are the project's rule for the agent types of
+	// its requests (projects.AgentTypeRule).
+	ExpectedAgentTypes      JSON   `gorm:"type:json" json:"expected_agent_types"`
+	AgentTypeMismatchAction string `gorm:"size:16;not null;default:''" json:"agent_type_mismatch_action"`
+
 	// Agent: the App is an agent (an App of kind agent on the control
 	// plane). Only the fact is stored, so that an edge restarted without its
 	// control plane refuses an agent whose registry entry it does not have,
@@ -669,8 +675,8 @@ type LLMBudgetBlock struct {
 // IdentityBudget is the budget of a signed-in user or an agent type as the
 // last budget sync gave it (Enterprise): its limit, its period, and why it
 // must be refused until PeriodEnd, if it must. Written only when one of these
-// changes, never for spend alone, so a restarted edge keeps enforcing until
-// the next sync.
+// changes, never for spend alone (BudgetSpend has that), so a restarted edge
+// keeps enforcing until the next sync.
 type IdentityBudget struct {
 	Scope       string  `gorm:"primaryKey;size:16"`
 	IdentityKey string  `gorm:"primaryKey;size:255"`
@@ -681,6 +687,22 @@ type IdentityBudget struct {
 	PeriodEnd   time.Time
 	Block       string `gorm:"size:255"`
 	UpdatedAt   time.Time
+}
+
+// BudgetSpend is the spend, in dollars, of an LLM's budget (Scope "llm", the
+// key its id) or of an IdentityBudget in one budget period, given in unix
+// seconds. The analytics writer stores it with its batches, so a restarted
+// edge counts on from it until the next sync. Each period has its own row: of
+// edges that share the database, one can be a sync behind and still write the
+// period before a budget reset.
+type BudgetSpend struct {
+	Scope       string  `gorm:"primaryKey;size:16"`
+	SpendKey    string  `gorm:"primaryKey;size:255"`
+	PeriodStart int64   `gorm:"primaryKey;autoIncrement:false"`
+	PeriodEnd   int64   `gorm:"primaryKey;autoIncrement:false"`
+	Spent       float64 `gorm:"not null"`
+	// UpdatedAt is when the spend was taken from memory.
+	UpdatedAt time.Time
 }
 
 // ModelRouter represents a model router configuration (Enterprise)

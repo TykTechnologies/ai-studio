@@ -51,19 +51,29 @@ var errNoProjectsHere = projects.ErrProjectNotApplicable.WithMessage(
 // checked the credential is active. A refusal comes back as a
 // *projects.Error; anything else is an error resolving it.
 func (cv *CredentialValidator) resolvePersonalKey(r *http.Request, cred *models.Credential) (*models.App, *http.Request, error) {
-	ps := projectsOf(cv.service)
-	if ps == nil {
-		// Gateways without projects have no personal keys.
-		return nil, r, projects.ErrProjectNotAllowed.WithMessage("personal keys are not supported on this gateway")
-	}
-	res, err := ps.ResolveRequest(r.Context(), cred, nil, projectHeader(r))
+	res, err := ResolvePersonalKey(r.Context(), projectsOf(cv.service), cred, projectHeader(r))
 	if err != nil {
 		return nil, r, err
 	}
-	if res == nil || res.App == nil {
-		return nil, r, projects.ErrProjectNotAllowed
-	}
 	return res.App, r.WithContext(withProjectResolved(r.Context(), res)), nil
+}
+
+// ResolvePersonalKey is resolvePersonalKey for the gateway service's projects
+// service ps (ProjectsSource) and code, an X-Tyk-Project value. The resolution
+// it returns has an App.
+func ResolvePersonalKey(ctx context.Context, ps projects.Service, cred *models.Credential, code string) (*projects.Resolution, error) {
+	if ps == nil {
+		// Gateways without projects have no personal keys.
+		return nil, projects.ErrProjectNotAllowed.WithMessage("personal keys are not supported on this gateway")
+	}
+	res, err := ps.ResolveRequest(ctx, cred, nil, code)
+	if err != nil {
+		return nil, err
+	}
+	if res == nil || res.App == nil {
+		return nil, projects.ErrProjectNotAllowed
+	}
+	return res, nil
 }
 
 // respondPersonalKeyError answers a personal key that could not be resolved:

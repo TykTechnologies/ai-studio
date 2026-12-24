@@ -812,3 +812,39 @@ func TestFind_DirectoryWithBrackets(t *testing.T) {
 	_, err = f.Token(t.Context(), cliflags.Target{Agent: "claude-code"}, 0)
 	require.NoError(t, err)
 }
+
+// A login keeps its ID while its tokens change, and the next one has another.
+func TestLogin_ID(t *testing.T) {
+	f := signedIn(t)
+	id := func() string {
+		t.Helper()
+		got, id, err := f.Login(cliflags.Target{Agent: f.target.Agent})
+		require.NoError(t, err)
+		assert.Equal(t, f.target, got, "the Studio of the only login")
+		return id
+	}
+	first := id()
+	assert.NotEmpty(t, first)
+	f.clock.add(51 * time.Minute)
+	require.Equal(t, "mcpat_secret-2", f.token(t))
+	assert.Equal(t, first, id())
+
+	signIn(t, f.Manager, f.target)
+	second := id()
+	assert.NotEqual(t, first, second)
+
+	// A login from before there were IDs gets one with its next refresh.
+	rec, err := f.find(f.target)
+	require.NoError(t, err)
+	rec.ID = ""
+	require.NoError(t, f.saveRecord(rec))
+	assert.Empty(t, id())
+	f.clock.add(51 * time.Minute)
+	f.token(t)
+	assert.NotEmpty(t, id())
+
+	_, err = f.Logout(t.Context(), f.target)
+	require.NoError(t, err)
+	_, _, err = f.Login(f.target)
+	require.ErrorIs(t, err, ErrNotLoggedIn)
+}

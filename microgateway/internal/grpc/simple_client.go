@@ -15,6 +15,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/config"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
+	aiconfig "github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/fipsinfo"
@@ -109,6 +110,9 @@ type SimpleEdgeClient struct {
 	// userProvisionSends holds a slot per provision request being sent
 	// (RequestUserProvision).
 	userProvisionSends chan struct{}
+	// denialReports counts the identity refusals reported on the current
+	// stream until the control plane is known to have them.
+	denialReports denialReports
 
 	// Build information
 	version   string
@@ -392,16 +396,21 @@ func (c *SimpleEdgeClient) registerWithControl() error {
 // every request to a resource that has any. Every edge also reports
 // identity_rate_limits_v1: it counts rate limits by signed-in user and by
 // agent type, and agent_identity_v1: it recognises coding agents and reports
-// their sessions. An Enterprise build also reports identity_budgets_v1: it
-// enforces budgets per signed-in user and per agent type.
+// their sessions, and expected_agent_types_v1: it applies the agent types a
+// project expects. An Enterprise build also reports identity_budgets_v1: it
+// enforces budgets per signed-in user and per agent type, and
+// context_ledger_v1: it sends the context ledger.
 func edgeCapabilities(cfg *config.Config) string {
 	caps := []string{models.EdgeCapabilityProjects, models.EdgeCapabilityIdentityRequirements, models.EdgeCapabilityIdentityRateLimits,
-		models.EdgeCapabilityAgentIdentity}
+		models.EdgeCapabilityAgentIdentity, models.EdgeCapabilityExpectedAgentTypes}
 	if services.IdentityBudgetsEnforced {
 		caps = append(caps, models.EdgeCapabilityIdentityBudgets)
 	}
 	if cfg != nil && services.FullCredentialSyncConfigured(cfg.HubSpoke) {
 		caps = append(caps, models.EdgeCapabilityPersonalKeys)
+	}
+	if aiconfig.IsEnterprise() {
+		caps = append(caps, models.EdgeCapabilityContextLedger)
 	}
 	return strings.Join(caps, ",")
 }
@@ -595,11 +604,20 @@ type UserLinksSink interface {
 	// ApplyUserLinksFrom holds the links of a table message (set false: a
 	// full table from a control plane that sends none). withEntitlements:
 	// the links carry has_member_app and the users'
-	// entitlements (TokenBindingTable.entitlements_set).
-	ApplyUserLinksFrom(set, withEntitlements bool, links []*pb.TokenUserLink) error
+	// entitlements (TokenBindingTable.entitlements_set). readAt: when the
+	// control plane began to read them (user_links_read_at), zero when it
+	// did not say.
+	ApplyUserLinksFrom(set, withEntitlements bool, links []*pb.TokenUserLink, readAt time.Time) error
 	// UserLinksHash is the hash of the links held, "" when none were sent.
 	UserLinksHash() string
+	// UserGroupsHash is the hash of the groups the links carry, "" when no
+	// links were sent.
+	UserGroupsHash() string
 }
+
+// ConfirmSink is a TokenBindingSink that keeps when the control plane last
+// said that what it holds is current (services.TokenBindingStore).
+type ConfirmSink interface{ Confirm() }
 
 // SetTokenBindings makes the edge keep sink's token binding table current:
 // it applies the tables and deltas the control plane sends, and asks for
@@ -635,13 +653,20 @@ func (c *SimpleEdgeClient) handleTokenBindings(msg *pb.TokenBindingTable) error 
 	// The token user links come whole when they changed, and in every full
 	// table; a delta without them leaves those held.
 	if us, ok := sink.(UserLinksSink); ok && (msg.UserLinksSet || msg.Full) {
-		if err := us.ApplyUserLinksFrom(msg.UserLinksSet, msg.EntitlementsSet, msg.UserLinks); err != nil {
+		var readAt time.Time
+		if msg.UserLinksReadAt != nil {
+			readAt = msg.UserLinksReadAt.AsTime()
+		}
+		if err := us.ApplyUserLinksFrom(msg.UserLinksSet, msg.EntitlementsSet, msg.UserLinks, readAt); err != nil {
 			log.Error().Err(err).Msg("Token user links from the control plane")
 		}
 	}
 	err := sink.Apply(msg)
 	if err == nil && msg.Full {
 		c.tokenBindingsReadyOnce.Do(func() { close(c.tokenBindingsReady) })
+	}
+	if cs, ok := sink.(ConfirmSink); ok && msg.Full && err == nil {
+		cs.Confirm()
 	}
 	switch {
 	case errors.Is(err, tokenbinding.ErrNeedFull):
@@ -788,6 +813,18 @@ func (c *SimpleEdgeClient) ProvisionTokenClient(ctx context.Context, req *pb.Pro
 	req.EdgeId = c.config.HubSpoke.EdgeID
 	req.EdgeNamespace = c.config.HubSpoke.EdgeNamespace
 	return client.ProvisionTokenClient(c.createAuthContext(ctx), req)
+}
+
+// SyncTokenUser has the control plane give a token's user the groups of the
+// token (TAS-84 znqr.312). ctx bounds the call.
+func (c *SimpleEdgeClient) SyncTokenUser(ctx context.Context, req *pb.SyncTokenUserRequest) (*pb.SyncTokenUserResponse, error) {
+	_, client := c.connection()
+	if client == nil {
+		return nil, fmt.Errorf("not connected to control instance")
+	}
+	req.EdgeId = c.config.HubSpoke.EdgeID
+	req.EdgeNamespace = c.config.HubSpoke.EdgeNamespace
+	return client.SyncTokenUser(c.createAuthContext(ctx), req)
 }
 
 // maxHeldReloads bounds the pushes held while no reload handler is set.
@@ -1081,6 +1118,7 @@ func (c *SimpleEdgeClient) handleIncomingMessages() {
 		if c.streamCancel != nil {
 			c.streamCancel()
 		}
+		c.denialReports.streamEnded()
 
 		// Start reconnection process if not already stopping
 		if !c.stopping() {
@@ -1270,6 +1308,7 @@ func (c *SimpleEdgeClient) handleConfigurationChange(change *pb.ConfigurationCha
 
 // handleHeartbeatResponse processes heartbeat responses
 func (c *SimpleEdgeClient) handleHeartbeatResponse(resp *pb.HeartbeatResponse) error {
+	c.denialReports.heartbeatAnswered()
 	log.Debug().
 		Bool("acknowledged", resp.Acknowledged).
 		Str("message", resp.Message).
@@ -1309,8 +1348,9 @@ func (c *SimpleEdgeClient) handleHeartbeatResponse(resp *pb.HeartbeatResponse) e
 		}
 		// And the token user links (TAS-84 znqr.27).
 		linksDiffer := false
-		if us, ok := sink.(UserLinksSink); ok && resp.UserLinksHash != "" && resp.UserLinksHash != us.UserLinksHash() {
-			linksDiffer = true
+		if us, ok := sink.(UserLinksSink); ok {
+			linksDiffer = (resp.UserLinksHash != "" && resp.UserLinksHash != us.UserLinksHash()) ||
+				(resp.UserGroupsHash != "" && resp.UserGroupsHash != us.UserGroupsHash())
 		}
 		// And the SPIFFE bindings (TAS-84 znqr.401).
 		spiffeDiffers := false
@@ -1324,6 +1364,8 @@ func (c *SimpleEdgeClient) handleHeartbeatResponse(resp *pb.HeartbeatResponse) e
 			if err := c.requestTokenBindings(sink.Hash()); err != nil {
 				log.Warn().Err(err).Msg("Failed to ask for the token binding table; asking again at the next heartbeat")
 			}
+		} else if cs, ok := sink.(ConfirmSink); ok && resp.TokenBindingHash != "" {
+			cs.Confirm()
 		}
 	}
 
@@ -1560,7 +1602,9 @@ func (c *SimpleEdgeClient) sendHeartbeatMessage() {
 		}
 	}
 
+	c.denialReports.heartbeatSent()
 	if err := c.send(heartbeat); err != nil {
+		c.denialReports.heartbeatNotSent()
 		if len(matched) > 0 {
 			matches.Requeue(matched)
 		}

@@ -105,8 +105,8 @@ func TestSuspendedAgentAppsReachUnlicensedNamespaces(t *testing.T) {
 	require.False(t, server.namespaceLicensed("team-b"))
 
 	want := []uint32{uint32(agent.ID)}
-	assert.Equal(t, tokenbinding.Table{}.Hash(), server.tokenBindingHash("team-b"), "unlicensed: still the empty table")
-	assert.Equal(t, tokenbinding.AgentStatusHash(want), server.agentStatusHash("team-b"), "unlicensed: the real list's hash")
+	assert.Equal(t, tokenbinding.Table{}.Hash(), server.heartbeatTokenState("team-b").hash, "unlicensed: still the empty table")
+	assert.Equal(t, tokenbinding.AgentStatusHash(want), server.heartbeatTokenState("team-b").agentHash, "unlicensed: the real list's hash")
 
 	unlicensed := newFakeEdgeStream()
 	server.edgeMutex.Lock()

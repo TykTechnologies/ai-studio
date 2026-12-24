@@ -108,6 +108,7 @@ func TestAgentAppsBeforeAPush(t *testing.T) {
 	// stored snapshot (which lists no agents) is applied again, and the
 	// store is opened again.
 	push(models.AgentStatusActive, "")
+	edge.store.Close() // which Apps are agents is stored in the background
 	services.ForgetAgents()
 	snapshot := proto.Clone(edge.snapshot).(*pb.ConfigurationSnapshot)
 	snapshot.Version = "restarted" // a process applies a snapshot once

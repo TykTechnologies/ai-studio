@@ -51,8 +51,19 @@ type AppGovernanceFlag struct {
 // SetAppGovernanceState changes an App's active state and governance flags
 // for a governance plugin. active nil leaves the state alone; a flag with an
 // empty value is cleared. It returns the App and what changed (for the audit
-// trail): {"is_active": {old, new}, "flag:<name>": {old, new}}.
+// trail): {"is_active": {old, new}, "flag:<name>": {old, new}}. A flag only
+// Studio writes is refused (ErrReservedGovernanceFlag), and nothing is
+// written.
 func (s *Service) SetAppGovernanceState(appID uint, active *bool, flags map[string]string, reason, setBy string) (*models.App, map[string]interface{}, error) {
+	if _, ok := flags[PortalAgentRegisteredFlag]; ok {
+		return nil, nil, ErrReservedGovernanceFlag
+	}
+	return s.setAppGovernanceState(appID, active, flags, reason, setBy)
+}
+
+// setAppGovernanceState is SetAppGovernanceState for Studio's own flags too.
+func (s *Service) setAppGovernanceState(appID uint, active *bool, flags map[string]string, reason, setBy string) (*models.App, map[string]interface{}, error) {
+	flags = clearPortalAgentRegistered(flags)
 	diff := map[string]interface{}{}
 	if len(flags) > 0 {
 		err := s.DB.Transaction(func(tx *gorm.DB) error {

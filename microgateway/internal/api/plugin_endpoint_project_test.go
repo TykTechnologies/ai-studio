@@ -128,6 +128,8 @@ func TestPluginEndpoint_ArchivedProjectMemberAppRefused(t *testing.T) {
 
 			rr, pm = serve(p, archivedMember, &edgeAppProjects{db: db, ps: src.ps, readErr: errors.New("database is locked")})
 			assert.Equal(t, http.StatusServiceUnavailable, rr.Code, rr.Body.String())
+			assert.NotEmpty(t, rr.Header().Get("Retry-After"), "as on the LLM routes")
+			assert.Equal(t, "credential_check_unavailable", refusalText(rr.Body.Bytes()))
 			assert.Nil(t, pm.got, "fails closed")
 		})
 	}

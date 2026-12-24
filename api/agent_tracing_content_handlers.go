@@ -130,7 +130,7 @@ func agentAccessMeta(c *gin.Context) agenttracing.AccessMeta {
 	}
 	if u, ok := c.Get("user"); ok {
 		if user, ok := u.(*models.User); ok && user != nil {
-			m.UserEmail, m.UserName = user.Email, user.Name
+			m.UserEmail, m.UserName, m.ActorType = user.Email, user.Name, user.AuditActorType()
 		}
 	}
 	return m

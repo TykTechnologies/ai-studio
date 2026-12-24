@@ -10,6 +10,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	pb "github.com/TykTechnologies/midsommar/v2/proto/ai_studio_management"
+	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/rs/zerolog/log"
 	"google.golang.org/grpc/codes"
@@ -56,6 +57,9 @@ func (s *AIStudioManagementServer) SetAppGovernanceState(ctx context.Context, re
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, status.Errorf(codes.NotFound, "app %d not found", req.GetAppId())
+		}
+		if errors.Is(err, services.ErrReservedGovernanceFlag) {
+			return nil, status.Error(codes.InvalidArgument, err.Error())
 		}
 		return nil, status.Errorf(codes.Internal, "failed to update app: %v", err)
 	}

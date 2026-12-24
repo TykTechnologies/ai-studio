@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
@@ -37,6 +39,11 @@ type TokenBindingStore struct {
 	version uint64
 	// users is the token user links (token_user_links.go), under mu.
 	users userLinks
+	// usersSeq counts the changes of users. usersListSeq is the count at the
+	// last whole list, and userSeq at each later ReplaceUser of a user: what
+	// an answer that was asked for before is older than. All under mu.
+	usersSeq, usersListSeq uint64
+	userSeq                map[uint]uint64
 	// agentApps is the bound Apps that are agents, as the last table said
 	// (TokenBindingTable.agent_apps, whole on every message, which
 	// replaces it). resolvedAgents is the agent Apps of clients the control
@@ -56,6 +63,12 @@ type TokenBindingStore struct {
 	stored       tokenbinding.Table
 	storedAgents map[uint32]bool
 	storedUsers  *userLinks
+
+	// maxAge and confirmed: token_bindings_age.go. confirmedSaved is used
+	// only by storeConfirmed, whose calls lists makes one at a time.
+	maxAge         time.Duration
+	confirmed      atomic.Int64
+	confirmedSaved time.Time
 }
 
 // NewTokenBindingStore loads the stored table.
@@ -84,7 +97,11 @@ func NewNamespaceTokenBindingStore(db *gorm.DB, namespace string) (*TokenBinding
 	noteKnownAgents(true, known...)
 	lists := newHubLists(db, namespace)
 	restoreAgents(lists)
-	return &TokenBindingStore{db: db, table: t, hash: t.Hash(), users: users, agentApps: agents, spiffe: loadSPIFFEBindings(lists), lists: lists, stored: t, storedAgents: agents, storedUsers: &users}, nil
+	s := &TokenBindingStore{db: db, table: t, hash: t.Hash(), users: users, agentApps: agents, spiffe: loadSPIFFEBindings(lists), lists: lists, stored: t, storedAgents: agents, storedUsers: &users}
+	if err := s.loadConfirmed(); err != nil {
+		return nil, err
+	}
+	return s, nil
 }
 
 // Close stops the store's background writes, after a last one of what is
@@ -156,7 +173,8 @@ func (s *TokenBindingStore) Lookup(issuerID uint32, tenantID, clientID string) (
 // tokenbinding.ErrNeedFull: the delta is for another table; the caller asks
 // for the full table, and the table held is kept. A table that cannot be
 // stored is used anyway (a revocation must not wait for disk space), and
-// stored as soon as it can be.
+// stored as soon as it can be. Any other error means that the message was
+// refused.
 func (s *TokenBindingStore) Apply(msg *pb.TokenBindingTable) error {
 	s.applyMu.Lock()
 	defer s.applyMu.Unlock()
@@ -219,7 +237,7 @@ func (s *TokenBindingStore) storeTable(ctx context.Context) error {
 	// Apply replaces both and changes neither.
 	table, agents := s.table, s.agentApps
 	s.mu.RUnlock()
-	change := changeOf(s.stored, table,
+	change := changeOf(s.stored, table, nil,
 		func(k tokenbinding.Key, b tokenbinding.Binding) database.TokenBinding {
 			return bindingRow(k, b, s.storedAgents)
 		},
@@ -272,8 +290,9 @@ type tableChange[K comparable, R comparable] struct {
 	kept    int // rows that stay as they are
 }
 
-// changeOf compares the rows a stored table and the one held have.
-func changeOf[K comparable, V any, R comparable](stored, next map[K]V, was, is func(K, V) R) tableChange[K, R] {
+// changeOf compares the rows a stored table and the one held have. same, if
+// not nil, tells without the rows that they are equal.
+func changeOf[K comparable, V any, R comparable](stored, next map[K]V, same func(was, is V) bool, was, is func(K, V) R) tableChange[K, R] {
 	var c tableChange[K, R]
 	for k := range stored {
 		if _, ok := next[k]; !ok {
@@ -281,8 +300,13 @@ func changeOf[K comparable, V any, R comparable](stored, next map[K]V, was, is f
 		}
 	}
 	for k, v := range next {
+		w, ok := stored[k]
+		if ok && same != nil && same(w, v) {
+			c.kept++
+			continue
+		}
 		row := is(k, v)
-		if w, ok := stored[k]; ok && was(k, w) == row {
+		if ok && was(k, w) == row {
 			c.kept++
 			continue
 		}

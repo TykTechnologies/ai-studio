@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 )
 
@@ -29,10 +30,35 @@ type head struct {
 	meta         []contextledger.Hash
 	staticSet    contextledger.Hash
 	staticCallID uuid.UUID // the call with the rows of the static blocks
+	settings     contextledger.Hash
+
+	vendor, model string
+	// The tokens of the call's blocks: of its messages 0 to i, of the static
+	// blocks without the client_meta ones, and of those. They add up to its input.
+	messageTokens            []int64
+	staticTokens, metaTokens int64
+	output                   []outputBlock
+}
+
+// outputBlock is a block of a response, to know it when it comes back as input.
+type outputBlock struct {
+	fingerprint contextledger.Hash
+	share
+	optional bool // it need not come back: reasoning, or tokens without a block
 }
 
 func (h *head) size() int64 {
-	return int64(unsafe.Sizeof(*h)) + int64(cap(h.chain)+cap(h.meta))*int64(unsafe.Sizeof(contextledger.Hash{}))
+	return int64(unsafe.Sizeof(*h)) + int64(len(h.vendor)+len(h.model)) +
+		int64(cap(h.chain)+cap(h.meta))*int64(unsafe.Sizeof(contextledger.Hash{})) +
+		int64(cap(h.messageTokens))*8 + int64(cap(h.output))*int64(unsafe.Sizeof(outputBlock{}))
+}
+
+// keptTokens is what the first n messages of the call take.
+func (h *head) keptTokens(n int) int64 {
+	if n == 0 {
+		return 0
+	}
+	return h.messageTokens[n-1]
 }
 
 // state holds the last calls of the threads used last, within a number of
@@ -128,4 +154,54 @@ func shared(a, b []contextledger.Hash) int {
 		}
 	}
 	return lo
+}
+
+// base is what a request has in common with earlier calls of its thread: the
+// blocks that get no row again.
+type base struct {
+	parent *head // the call it continues, nil for none
+	kept   int   // how many of the parent's messages it starts with
+	meta   bool  // it has the parent's client_meta blocks
+	static *head // a call with the same static blocks, nil for none
+}
+
+// origin finds the base of a call. Another model counts tokens in another way,
+// so only calls to the same one are a base.
+func origin(call *models.LedgerCall, heads []*head, sent *digests) (b base) {
+	var same []*head
+	for _, h := range heads {
+		if h.vendor == call.Vendor && h.model == call.Model {
+			same = append(same, h)
+		}
+	}
+	if b.parent, b.kept = parentOf(same, sent.chain); b.parent == nil {
+		return b
+	}
+	b.meta = slices.Equal(b.parent.meta, sent.meta)
+	// The parent first: with its own static blocks its tokens add up exactly.
+	for _, h := range append([]*head{b.parent}, same...) {
+		if h.staticSet == sent.staticSet {
+			b.static = h
+			break
+		}
+	}
+	return b
+}
+
+// tokens is what the blocks of the base take.
+func (b base) tokens() (n int64) {
+	if b.static != nil {
+		n = b.static.staticTokens
+	}
+	if b.parent != nil {
+		if n += b.parent.keptTokens(b.kept); b.meta {
+			n += b.parent.metaTokens
+		}
+	}
+	return n
+}
+
+// whole reports whether the request has nothing besides its base.
+func (b base) whole(sent *digests) bool {
+	return b.static != nil && b.kept == len(sent.chain) && (b.meta || len(sent.meta) == 0)
 }

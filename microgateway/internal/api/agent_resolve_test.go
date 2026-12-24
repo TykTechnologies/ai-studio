@@ -13,6 +13,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
 )
@@ -101,13 +102,6 @@ func TestResolveAgentHook(t *testing.T) {
 		assert.Equal(t, authidentity.ErrAgentSuspended, ie.Code)
 		assert.Empty(t, id.AgentID)
 	})
-	t.Run("custom endpoints refuse a suspended agent App", func(t *testing.T) {
-		ie := agentAppRefusal(reg, 22)
-		require.NotNil(t, ie)
-		assert.Equal(t, 403, ie.Status())
-		assert.Nil(t, agentAppRefusal(reg, 21))
-		assert.Nil(t, agentAppRefusal(reg, 5))
-	})
 }
 
 // zcgh: the AgentApp hook says which Apps the agent registry holds,
@@ -129,6 +123,18 @@ func TestAgentAppHook(t *testing.T) {
 func TestCreateAuthHooks_SetsAgentApp(t *testing.T) {
 	hooks := CreateAuthHooks(&services.ServiceContainer{}, nil)
 	require.NotNil(t, hooks.AgentApp)
+}
+
+// The gateway's auth hooks report refusals to the container's
+// IdentityDenied (TAS-119): without it edges report none.
+func TestCreateAuthHooks_ReportsIdentityDenials(t *testing.T) {
+	var got []identityaudit.Denial
+	hooks := CreateAuthHooks(&services.ServiceContainer{IdentityDenied: func(d identityaudit.Denial) { got = append(got, d) }}, nil)
+	require.NotNil(t, hooks.IdentityDenied)
+	hooks.IdentityDenied(identityaudit.Denial{AppID: 7})
+	assert.Equal(t, []identityaudit.Denial{{AppID: 7}}, got)
+
+	assert.Nil(t, CreateAuthHooks(&services.ServiceContainer{}, nil).IdentityDenied, "without a reporter there is nothing to call")
 }
 
 // znqr.39: the OAuthClientAgent hook names the Agent App an oauth_client
@@ -190,6 +196,12 @@ func TestPluginEndpoint_SuspendedAgentAppRefusedWithoutItsRow(t *testing.T) {
 	assert.Contains(t, rr.Body.String(), authidentity.ErrAgentSuspended)
 	assert.Nil(t, pm.got, "the plugin is not called")
 
+	// Without its row an active agent App is not served either.
+	rr, pm = serve(7302)
+	assert.Equal(t, http.StatusServiceUnavailable, rr.Code)
+	assert.Nil(t, pm.got, "the plugin is not called")
+	dropCachedApps(t, 7302)
+	endpointAppCache.set(7302, &pb.App{Id: 7302, IsActive: true})
 	rr, pm = serve(7302)
 	assert.Equal(t, http.StatusOK, rr.Code, rr.Body.String())
 	assert.NotNil(t, pm.got, "an active agent App is served")

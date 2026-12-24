@@ -348,6 +348,10 @@ definitions:
     type: object
   api.AgentPolicyInput:
     properties:
+      confirmed_agent_types:
+        items:
+          type: string
+        type: array
       pack_id:
         type: string
       pack_version:
@@ -357,6 +361,13 @@ definitions:
     required:
     - pack_id
     - pack_version
+    type: object
+  api.AgentSetupsBody:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/services.AgentSetup'
+        type: array
     type: object
   api.AgentStatusResponse:
     properties:
@@ -1793,6 +1804,180 @@ definitions:
     properties:
       name:
         type: string
+    type: object
+  api.CodingSession:
+    properties:
+      agent_type:
+        description: |-
+          AgentType is the id the catalog lists the agent type under, "" when it
+          is not known: any client can name a session.
+        type: string
+      agent_type_version:
+        type: string
+      app_id:
+        type: integer
+      app_name:
+        type: string
+      id:
+        type: integer
+      last_call_at:
+        type: string
+      parent_id:
+        description: ParentID is the session that started this one, as a sub-agent.
+        type: integer
+      project_id:
+        type: integer
+      project_name:
+        type: string
+      session_id:
+        description: |-
+          SessionID is the id the client sent, which can be any text. Only with
+          permission to read the proxy logs, which show it too.
+        type: string
+      started_at:
+        description: |-
+          StartedAt and LastCallAt are the first and the latest call. Nothing says
+          that a session is over. LastCallAt is null for a session known only as
+          another one's parent.
+        type: string
+      turns:
+        description: |-
+          Turns is how many user prompts the session's own calls name, null when
+          the harness names none.
+        type: integer
+      usage:
+        description: |-
+          Usage has one entry per currency. It includes the sessions this one
+          started, which are listed too: do not add up the list.
+        items:
+          $ref: '#/definitions/api.CodingSessionUsage'
+        type: array
+      user_id:
+        description: |-
+          UserID is null when no Studio user is known. Such a session is not one
+          person's: callers of an App who send the same session id share it.
+        type: integer
+      user_name:
+        type: string
+    type: object
+  api.CodingSessionCall:
+    properties:
+      agent_type:
+        description: as the call gave it
+        type: string
+      agent_type_mismatch:
+        description: |-
+          AgentTypeMismatch is "unexpected" or "unknown" for a call whose project
+          expects other agent types, else "". AgentTypeSource says how sure the
+          agent type is.
+        type: string
+      agent_type_source:
+        type: string
+      agent_type_version:
+        type: string
+      agent_version_flag:
+        type: string
+      cache_read_tokens:
+        type: integer
+      cache_write_tokens:
+        type: integer
+      coding_session_id:
+        description: |-
+          CodingSessionID is the session that made the call: the one asked for, or
+          one it started.
+        type: integer
+      cost:
+        type: number
+      currency:
+        type: string
+      duration_ms:
+        description: null when not measured
+        type: integer
+      id:
+        type: integer
+      llm_id:
+        type: integer
+      model:
+        type: string
+      prompt_tokens:
+        type: integer
+      reasoning_tokens:
+        type: integer
+      request_class:
+        type: string
+      request_id:
+        description: |-
+          RequestID finds the call in the proxy logs. Only with permission to read
+          those.
+        type: string
+      response_tokens:
+        type: integer
+      time:
+        type: string
+      tool_calls:
+        type: integer
+      total_tokens:
+        type: integer
+      turn_id:
+        type: string
+      vendor:
+        type: string
+    type: object
+  api.CodingSessionCallList:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/api.CodingSessionCall'
+        type: array
+      meta:
+        $ref: '#/definitions/api.CodingSessionPageMeta'
+    type: object
+  api.CodingSessionList:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/api.CodingSession'
+        type: array
+      meta:
+        $ref: '#/definitions/api.CodingSessionPageMeta'
+    type: object
+  api.CodingSessionPageMeta:
+    properties:
+      page:
+        type: integer
+      page_size:
+        type: integer
+      total_count:
+        type: integer
+    type: object
+  api.CodingSessionResponse:
+    properties:
+      data:
+        $ref: '#/definitions/api.CodingSession'
+    type: object
+  api.CodingSessionUsage:
+    properties:
+      cache_read_tokens:
+        type: integer
+      cache_write_tokens:
+        type: integer
+      calls:
+        type: integer
+      cost:
+        type: number
+      currency:
+        type: string
+      prompt_tokens:
+        type: integer
+      reasoning_tokens:
+        description: |-
+          ReasoningTokens is part of ResponseTokens, for the calls whose vendor
+          reported it.
+        type: integer
+      response_tokens:
+        type: integer
+      total_tokens:
+        type: integer
     type: object
   api.ConsentDetailsResponse:
     properties:
@@ -3454,6 +3639,73 @@ definitions:
       type:
         type: string
     type: object
+  api.LedgerSettings:
+    properties:
+      classifier_llm_id:
+        description: |-
+          ClassifierLLMID is the LLM that is asked for the category of blocks the
+          rules leave open, 0 for none.
+        type: integer
+      classifier_sample:
+        description: ClassifierSample is the share of those blocks it is asked about.
+        type: number
+      database:
+        description: Database is "postgres" or "sqlite".
+        type: string
+      enabled:
+        type: boolean
+      max_retention_days:
+        description: MaxRetentionDays is the longest retention this database allows.
+        type: integer
+      retention_days:
+        type: integer
+      taxonomy_version_id:
+        description: |-
+          TaxonomyVersionID is the taxonomy version new calls are classified by,
+          0 for the starter taxonomy's current one.
+        type: integer
+      updated_at:
+        description: UpdatedAt is when they were last saved, null for never.
+        type: string
+    type: object
+  api.LedgerSettingsInput:
+    properties:
+      classifier_llm_id:
+        description: |-
+          ClassifierLLMID is the LLM that is asked for the category of blocks the
+          rules leave open, 0 for none. It must be active, have no namespace, and
+          have a decision model as its default model. It gets content only from
+          calls to LLMs whose privacy score is not higher than its own; an LLM
+          without a score counts as 0, the least sensitive. Without it the setting
+          stays as it is.
+        type: integer
+      classifier_sample:
+        description: |-
+          ClassifierSample is the share of those blocks it is asked about, above 0
+          and up to 1. Without it the setting stays as it is.
+        type: number
+      enabled:
+        type: boolean
+      retention_days:
+        description: |-
+          RetentionDays is how long the raw ledger is kept, from 1 to
+          max_retention_days.
+        type: integer
+      taxonomy_version_id:
+        description: |-
+          TaxonomyVersionID is the id of the published taxonomy version new calls
+          are classified by, 0 for the starter taxonomy's current one. Without it
+          the setting stays as it is.
+        type: integer
+    required:
+    - enabled
+    - retention_days
+    type: object
+  api.LedgerSettingsResponse:
+    properties:
+      data:
+        $ref: '#/definitions/api.LedgerSettings'
+    type: object
   api.LoginInput:
     description: Login input model
     properties:
@@ -4081,6 +4333,10 @@ definitions:
         items:
           $ref: '#/definitions/services.OlderProjectEdge'
         type: array
+      without_agent_types:
+        items:
+          $ref: '#/definitions/services.OlderProjectEdge'
+        type: array
       without_personal_keys:
         items:
           $ref: '#/definitions/services.OlderProjectEdge'
@@ -4307,15 +4563,107 @@ definitions:
     properties:
       agent_type:
         type: string
+      confirmed_agent_types:
+        items:
+          type: string
+        type: array
       pack_id:
         type: string
       project_id:
         type: integer
     type: object
+  api.PolicyAssignmentResponse:
+    properties:
+      agent_type:
+        description: AgentType "" is every agent type of the project.
+        type: string
+      checksum:
+        type: string
+      created_at:
+        type: string
+      id:
+        type: integer
+      invalid:
+        description: |-
+          Invalid is set in lists when PackID names no published pack
+          (SetCurrentPolicyVersions). Not stored.
+        type: boolean
+      note:
+        description: |-
+          Note says which agent types get nothing from the pack, if it is
+          assigned to a whole project.
+        type: string
+      pack_id:
+        type: string
+      pack_version:
+        type: string
+      project_id:
+        description: ProjectID nil is the Studio-wide assignment for the agent type.
+        type: integer
+      updated_at:
+        type: string
+    type: object
+  api.PolicyConfirmationResponse:
+    properties:
+      errors:
+        items:
+          properties:
+            detail:
+              type: string
+            title:
+              type: string
+          type: object
+        type: array
+      needs_confirmation:
+        items:
+          $ref: '#/definitions/services.AgentPolicyReport'
+        type: array
+    type: object
   api.PolicyDocumentInput:
     properties:
       policy:
         type: object
+    type: object
+  api.PolicyHelperResponse:
+    properties:
+      pack_id:
+        type: string
+      pack_version:
+        type: string
+      settings:
+        type: object
+      warnings:
+        items:
+          $ref: '#/definitions/emit.Warning'
+        type: array
+    type: object
+  api.PolicyMDMPackInput:
+    properties:
+      agent_type:
+        description: AgentType is an id in the agent type catalog, such as "claude_code".
+        type: string
+      confirmed_agent_types:
+        items:
+          type: string
+        type: array
+      delivery:
+        description: |-
+          Delivery is "machine" for settings that are complete on the machine, or
+          "served" for what the machine needs where Studio serves the rest. By
+          default it is how the agent type gets an assigned policy.
+        enum:
+        - machine
+        - served
+        type: string
+      platform:
+        enum:
+        - macos
+        - windows
+        - linux
+        type: string
+      project_id:
+        description: ProjectID is the project that the settings are for.
+        type: integer
     type: object
   api.PolicyPackCreateInput:
     properties:
@@ -4335,7 +4683,19 @@ definitions:
     type: object
   api.PolicyPackVersionResponse:
     properties:
+      agents:
+        description: |-
+          Agents is what becomes of the policy in the agent types that the pack
+          is assigned to. Only publishing and rolling back answer with it.
+        items:
+          $ref: '#/definitions/services.AgentPolicyReport'
+        type: array
       checksum:
+        type: string
+      note:
+        description: |-
+          Note says which agent types get nothing from the pack, if it is
+          assigned to a whole project. It comes with Agents.
         type: string
       pack_id:
         type: string
@@ -4348,8 +4708,41 @@ definitions:
       version:
         type: string
     type: object
+  api.PolicyPreviewInput:
+    properties:
+      agent_types:
+        description: AgentTypes are the ones to show, by default all with settings.
+        items:
+          type: string
+        type: array
+      delivery:
+        description: |-
+          Delivery is "machine", "served" or "user", by default how each agent
+          type gets a policy that is assigned to it.
+        type: string
+      policy:
+        type: object
+      project_id:
+        description: ProjectID is the project that the settings are for.
+        type: integer
+      version:
+        type: string
+    type: object
+  api.PolicyPublishInput:
+    properties:
+      confirmed_agent_types:
+        items:
+          type: string
+        type: array
+      policy:
+        type: object
+    type: object
   api.PolicyRollbackInput:
     properties:
+      confirmed_agent_types:
+        items:
+          type: string
+        type: array
       version:
         type: string
     type: object
@@ -4710,6 +5103,9 @@ definitions:
     type: object
   api.ProjectAttributes:
     properties:
+      agent_type_mismatch_action:
+        description: models.ProjectAgentTypeFlag or ProjectAgentTypeRefuse
+        type: string
       budget_code:
         type: string
       budget_period:
@@ -4727,6 +5123,11 @@ definitions:
         type: string
       enforcement:
         type: string
+      expected_agent_types:
+        description: ExpectedAgentTypes replaces the list; an empty one expects nothing.
+        items:
+          type: string
+        type: array
       external_id:
         description: 'Caller-defined stable identifier: lowercase letters, digits,
           ''.'', ''_'', ''/'' and ''-'', 1-253 characters. Fixed once set.'
@@ -5496,7 +5897,9 @@ definitions:
       bundle_source:
         description: |-
           BundleSource is static (StaticBundle) or https_web
-          (BundleEndpointURL, CABundle). https_spiffe is not supported yet.
+          (BundleEndpointURL, CABundle). https_spiffe is not
+          supported: use https_web with the CA of the endpoint's own
+          certificate, or a static bundle.
         enum:
         - static
         - https_web
@@ -5513,7 +5916,7 @@ definitions:
       static_bundle:
         description: |-
           StaticBundle is the SPIFFE bundle (JWKS JSON) with at least one
-          jwt-svid key. Public keys only: a bundle with a private or symmetric
+          jwt-svid key or x509-svid CA. Public keys only: a bundle with a private or symmetric
           key is refused, whichever the source.
         type: string
       trust_domain:
@@ -5538,7 +5941,9 @@ definitions:
       bundle_source:
         description: |-
           BundleSource is static (StaticBundle) or https_web
-          (BundleEndpointURL, CABundle). https_spiffe is not supported yet.
+          (BundleEndpointURL, CABundle). https_spiffe is not
+          supported: use https_web with the CA of the endpoint's own
+          certificate, or a static bundle.
         enum:
         - static
         - https_web
@@ -5559,7 +5964,7 @@ definitions:
       static_bundle:
         description: |-
           StaticBundle is the SPIFFE bundle (JWKS JSON) with at least one
-          jwt-svid key. Public keys only: a bundle with a private or symmetric
+          jwt-svid key or x509-svid CA. Public keys only: a bundle with a private or symmetric
           key is refused, whichever the source.
         type: string
       trust_domain:
@@ -5914,13 +6319,14 @@ definitions:
         type: string
       contributors:
         description: |-
-          Contributors are the top 3 by excess. For a caller without a global
+          Contributors are the top 3 by excess, then the largest project and the
+          largest agent type (with their id). For a caller without a global
           read of Apps, an LLM, Team or org anomaly (traffic from several
           Workspaces) leaves out the identifying ones (dimensions app, user,
-          on_behalf_of and acting_agent); contributors_redacted is then true if
-          any were left out.
+          on_behalf_of, acting_agent and project); contributors_redacted is then
+          true if any were left out.
         items:
-          $ref: '#/definitions/models.SpendAnomalyContributor'
+          $ref: '#/definitions/models.SpendAnomalyStoredContributor'
         type: array
       contributors_redacted:
         type: boolean
@@ -6260,6 +6666,133 @@ definitions:
       type:
         type: string
     type: object
+  api.Taxonomy:
+    properties:
+      builtin:
+        description: 'Builtin taxonomies are Studio''s: they can be forked, not changed.'
+        type: boolean
+      current_version_id:
+        description: CurrentVersionID is the version published last, null before the
+          first.
+        type: integer
+      description:
+        type: string
+      forked_from_version_id:
+        type: integer
+      id:
+        type: integer
+      name:
+        type: string
+      slug:
+        type: string
+      versions:
+        description: Versions are the newest first; the draft, if there is one, comes
+          first.
+        items:
+          $ref: '#/definitions/api.TaxonomyVersionInfo'
+        type: array
+    type: object
+  api.TaxonomyCategoryInput:
+    properties:
+      description:
+        type: string
+      key:
+        description: |-
+          Key is the category's stable name. The same key is the same category in
+          every taxonomy.
+        type: string
+      name:
+        type: string
+      parent:
+        description: Parent is the key of the category it is part of, "" for none.
+        type: string
+    type: object
+  api.TaxonomyDraftInput:
+    properties:
+      categories:
+        description: Categories replace the draft's, in this order.
+        items:
+          $ref: '#/definitions/api.TaxonomyCategoryInput'
+        type: array
+      updated_at:
+        description: UpdatedAt is the draft's updated_at when it was read.
+        type: string
+    required:
+    - categories
+    - updated_at
+    type: object
+  api.TaxonomyForkInput:
+    properties:
+      description:
+        type: string
+      from_version_id:
+        type: integer
+      name:
+        type: string
+      slug:
+        description: Slug can't be changed later.
+        type: string
+    required:
+    - from_version_id
+    - name
+    - slug
+    type: object
+  api.TaxonomyListResponse:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/api.Taxonomy'
+        type: array
+    type: object
+  api.TaxonomyPublishInput:
+    properties:
+      updated_at:
+        description: UpdatedAt is the draft's updated_at when it was read.
+        type: string
+    required:
+    - updated_at
+    type: object
+  api.TaxonomyVersionDetail:
+    properties:
+      categories:
+        items:
+          $ref: '#/definitions/ledger.TaxonomyCategory'
+        type: array
+      id:
+        type: integer
+      published_at:
+        description: PublishedAt is null for the draft.
+        type: string
+      published_by:
+        description: PublishedBy is a user id, null for Studio's own.
+        type: integer
+      updated_at:
+        description: UpdatedAt is what a change of the draft has to give back.
+        type: string
+      version:
+        type: integer
+    type: object
+  api.TaxonomyVersionInfo:
+    properties:
+      id:
+        type: integer
+      published_at:
+        description: PublishedAt is null for the draft.
+        type: string
+      published_by:
+        description: PublishedBy is a user id, null for Studio's own.
+        type: integer
+      updated_at:
+        description: UpdatedAt is what a change of the draft has to give back.
+        type: string
+      version:
+        type: integer
+    type: object
+  api.TaxonomyVersionResponse:
+    properties:
+      data:
+        $ref: '#/definitions/api.TaxonomyVersionDetail'
+    type: object
   api.TeamBudgetSettingsBody:
     properties:
       enabled:
@@ -6452,7 +6985,8 @@ definitions:
         description: |-
           GroupsClaim names the claim (dot path) listing the user's groups at
           the identity provider. Set, the user's Studio groups (teams) follow
-          it on every request, as at SSO login (TokenUserGroups): each value
+          it on every request, as at SSO login (TokenUserGroups; UserTokenGroups
+          keeps an older token from undoing a newer one): each value
           in GroupMapping gives its group; with none matched the user gets
           DefaultGroupID, if set; every user keeps the Default group. Empty,
           the user's groups are left to Studio's administration.
@@ -7447,6 +7981,13 @@ definitions:
         description: an ASCII letter A-Z
         type: boolean
     type: object
+  authidentity.PriorActor:
+    properties:
+      id:
+        type: string
+      iss:
+        type: string
+    type: object
   authz.Action:
     enum:
     - read
@@ -7943,6 +8484,62 @@ definitions:
         description: filter_block, model_access, budget_exceeded, auth_failure
         type: string
     type: object
+  contextledger.CategoryID:
+    enum:
+    - 1000
+    - 0
+    - 1
+    - 2
+    - 3
+    - 4
+    - 5
+    - 6
+    - 20
+    - 21
+    - 22
+    - 23
+    - 40
+    - 41
+    - 42
+    - 43
+    - 44
+    - 45
+    - 46
+    - 47
+    - 60
+    - 61
+    - 62
+    - 90
+    - 91
+    - 92
+    type: integer
+    x-enum-varnames:
+    - FirstCustomCategory
+    - CategoryNone
+    - CategorySystemPrompt
+    - CategoryInstructions
+    - CategorySkills
+    - CategoryToolDefs
+    - CategoryMCPToolDefs
+    - CategoryClientMeta
+    - CategoryUserInput
+    - CategoryAttachment
+    - CategoryHarnessContext
+    - CategoryCompaction
+    - CategoryToolResult
+    - CategoryFileRead
+    - CategoryFileEdit
+    - CategorySearch
+    - CategoryShell
+    - CategoryWeb
+    - CategoryMCPResult
+    - CategorySubagent
+    - CategoryToolCall
+    - CategoryAnswer
+    - CategoryReasoning
+    - CategoryUnclassified
+    - CategoryPrivacy
+    - CategoryNotAttempted
   delegation.Kind:
     enum:
     - llm
@@ -7974,6 +8571,131 @@ definitions:
       reason:
         type: string
     type: object
+  emit.Change:
+    properties:
+      file:
+        type: string
+      kind:
+        $ref: '#/definitions/emit.ChangeKind'
+      list:
+        allOf:
+        - $ref: '#/definitions/emit.ListMerge'
+        description: |-
+          List says how the agent reads the list that Old and New are entries of.
+          It is empty when they are the setting itself.
+      new: {}
+      old:
+        description: |-
+          Old and New are decoded JSON. For Reordered, they are the rules that
+          both have, in their order.
+      path:
+        description: Path are the keys that lead to the setting.
+        items:
+          type: string
+        type: array
+      position:
+        description: |-
+          Position is where New is among the rules of a LastWins list, from 1.
+          The rules after it can overrule it.
+        type: integer
+    type: object
+  emit.ChangeKind:
+    enum:
+    - added
+    - removed
+    - changed
+    - reordered
+    type: string
+    x-enum-varnames:
+    - Added
+    - Removed
+    - Changed
+    - Reordered
+  emit.Delivery:
+    enum:
+    - machine
+    - served
+    - user
+    type: string
+    x-enum-varnames:
+    - Machine
+    - Served
+    - User
+  emit.File:
+    properties:
+      content:
+        type: string
+      name:
+        type: string
+      unchecked:
+        description: |-
+          Unchecked says why Content was not checked against a vendor schema, or
+          which parts of the schema were not. It is "" after a full check.
+        type: string
+      uncovered:
+        description: |-
+          Uncovered are the settings in Content that the vendor's schema does
+          not cover. They passed our own check only.
+        items:
+          type: string
+        type: array
+    type: object
+  emit.ListMerge:
+    enum:
+    - ordered
+    - union
+    - last_wins
+    type: string
+    x-enum-varnames:
+    - Ordered
+    - Union
+    - LastWins
+  emit.Range:
+    properties:
+      max:
+        type: string
+      min:
+        type: string
+    type: object
+  emit.Warning:
+    properties:
+      code:
+        $ref: '#/definitions/emit.WarningCode'
+      field:
+        description: Field is empty when the whole policy is concerned.
+        type: string
+      message:
+        type: string
+      versions:
+        allOf:
+        - $ref: '#/definitions/emit.Range'
+        description: Versions are the ones concerned, zero for all that were asked
+          for.
+    type: object
+  emit.WarningCode:
+    enum:
+    - unsupported
+    - ignored
+    - unsupported_version
+    - not_lockable
+    - always_locked
+    - partial
+    - not_written
+    - not_enforced
+    - requires
+    - recommended
+    type: string
+    x-enum-varnames:
+    - WarnUnsupported
+    - WarnIgnored
+    - WarnUnsupportedVersion
+    - WarnNotLockable
+    - WarnAlwaysLocked
+    - WarnPartial
+    - WarnNotWritten
+    - WarnNotEnforced
+    - WarnRequires
+    - WarnRecommended
   entitlements.Feature:
     properties:
       enabled:
@@ -8394,6 +9116,25 @@ definitions:
           endpoint for a self-hosted Guard).
         type: boolean
     type: object
+  ledger.TaxonomyCategory:
+    properties:
+      description:
+        type: string
+      id:
+        allOf:
+        - $ref: '#/definitions/contextledger.CategoryID'
+        description: |-
+          ID is the category's number in the ledger. It is the same in every
+          taxonomy that has the key.
+      key:
+        description: Key is the category's stable name.
+        type: string
+      name:
+        type: string
+      parent:
+        description: Parent is the key of the category it is part of, "" for none.
+        type: string
+    type: object
   mcpintrospect.Tool:
     properties:
       description:
@@ -8542,6 +9283,20 @@ definitions:
       action:
         description: What happened
         type: string
+      actor_type:
+        description: |-
+          ActorType is what the actor is: AuditActorUser,
+          AuditActorServiceAccount or AuditActorAgent; empty where no actor is
+          known (failed logins, system records) and on rows from before it.
+        type: string
+      actor_verification:
+        description: |-
+          ActorVerification and SubjectVerification are how the actor and
+          OnBehalfOf were established: "verified", "asserted" (named by an agent
+          allowed to), "declared" (the caller's word, unchecked: not a fact) or
+          "none" (the record names no such identity). Empty where it was not
+          recorded, as on rows from before the columns.
+        type: string
       auth_method:
         description: |-
           AuthMethod is how the actor authenticated: "session" (browser
@@ -8565,6 +9320,12 @@ definitions:
         type: string
       method:
         type: string
+      on_behalf_of:
+        description: |-
+          OnBehalfOf is the subject an agent acted for, by the id its identity
+          provider gave it. Never a token or a claim set. Both columns are
+          indexed outside AutoMigrate (ConcurrentIndexes).
+        type: string
       req_id:
         type: string
       request_dump:
@@ -8583,6 +9344,8 @@ definitions:
         type: string
       status:
         type: integer
+      subject_verification:
+        type: string
       timestamp:
         type: string
       url:
@@ -8786,6 +9549,13 @@ definitions:
         type: string
       on_behalf_of_issuer:
         type: string
+      prior_actors:
+        description: |-
+          PriorActors are the actors before acting_agent in a delegation chain,
+          most recent first. Information only: no policy reads them.
+        items:
+          $ref: '#/definitions/authidentity.PriorActor'
+        type: array
       session_id:
         type: string
       subject_verification:
@@ -9573,17 +10343,6 @@ definitions:
       pct_used:
         type: number
     type: object
-  models.SpendAnomalyContributor:
-    properties:
-      actual:
-        type: number
-      dimension:
-        type: string
-      expected:
-        type: number
-      value:
-        type: string
-    type: object
   models.SpendAnomalyFloorOverride:
     properties:
       daily:
@@ -9598,6 +10357,22 @@ definitions:
       name:
         type: string
       type:
+        type: string
+    type: object
+  models.SpendAnomalyStoredContributor:
+    properties:
+      actual:
+        type: number
+      dimension:
+        type: string
+      expected:
+        type: number
+      id:
+        description: |-
+          ID is the project's or the agent type's id; the other dimensions have
+          none.
+        type: string
+      value:
         type: string
     type: object
   models.TeamCostRow:
@@ -9902,6 +10677,11 @@ definitions:
           type: string
         type: array
       name:
+        type: string
+      notice:
+        description: |-
+          Notice is set on the answer to an edit whose effects on the Apps' keys
+          are still being worked out.
         type: string
       partitions:
         $ref: '#/definitions/models.TykPolicyPartitions'
@@ -11268,6 +12048,135 @@ definitions:
       slug:
         type: string
     type: object
+  services.AgentPolicyPreview:
+    properties:
+      agent_type:
+        type: string
+      assigned:
+        description: |-
+          Assigned: the pack is assigned to this agent type somewhere, so
+          publishing the policy puts it in force there.
+        type: boolean
+      changes:
+        description: |-
+          Changes are the differences from the current version. One that is
+          refused, or a missing current version, counts as no settings at all.
+        items:
+          $ref: '#/definitions/emit.Change'
+        type: array
+      delivery:
+        $ref: '#/definitions/emit.Delivery'
+      files:
+        items:
+          $ref: '#/definitions/emit.File'
+        type: array
+      needs_confirmation:
+        description: |-
+          NeedsConfirmation: where the pack is assigned to this agent type, the
+          policy is only put in force if the admin confirms it, because of
+          NotEnforced, or because the policy has locks and this agent type gets no
+          settings from it.
+        type: boolean
+      not_enforced:
+        description: |-
+          NotEnforced are those of Warnings about something that a locked section
+          forbids: the agent can still do it (not_enforced), or the user can
+          loosen it (not_lockable).
+        items:
+          $ref: '#/definitions/emit.Warning'
+        type: array
+      refused:
+        description: |-
+          Refused is why this agent type gets no settings. If Studio serves it its
+          settings and the reason is in the policy, not in Studio's own URL, the
+          policy cannot be put in force for it.
+        type: string
+      warnings:
+        description: Warnings are the differences between the policy and what the
+          agent does.
+        items:
+          $ref: '#/definitions/emit.Warning'
+        type: array
+    type: object
+  services.AgentPolicyReport:
+    properties:
+      agent_type:
+        type: string
+      delivery:
+        $ref: '#/definitions/emit.Delivery'
+      needs_confirmation:
+        description: |-
+          NeedsConfirmation: where the pack is assigned to this agent type, the
+          policy is only put in force if the admin confirms it, because of
+          NotEnforced, or because the policy has locks and this agent type gets no
+          settings from it.
+        type: boolean
+      not_enforced:
+        description: |-
+          NotEnforced are those of Warnings about something that a locked section
+          forbids: the agent can still do it (not_enforced), or the user can
+          loosen it (not_lockable).
+        items:
+          $ref: '#/definitions/emit.Warning'
+        type: array
+      refused:
+        description: |-
+          Refused is why this agent type gets no settings. If Studio serves it its
+          settings and the reason is in the policy, not in Studio's own URL, the
+          policy cannot be put in force for it.
+        type: string
+      warnings:
+        description: Warnings are the differences between the policy and what the
+          agent does.
+        items:
+          $ref: '#/definitions/emit.Warning'
+        type: array
+    type: object
+  services.AgentSetup:
+    properties:
+      agent_type:
+        type: string
+      files:
+        items:
+          $ref: '#/definitions/services.SetupFile'
+        type: array
+      key_env:
+        description: |-
+          KeyEnv is the environment variable that the user sets to their own key,
+          "" if the agent signs in instead.
+        type: string
+      name:
+        type: string
+      notice:
+        description: Notice says what the setup does not do. Always show it.
+        type: string
+      policy:
+        allOf:
+        - $ref: '#/definitions/services.SetupPolicy'
+        description: Policy is nil if none is assigned.
+      provider_id:
+        description: |-
+          ProviderID is the one Files are for. Without it, and with several
+          Providers, the user has to pick one first.
+        type: integer
+      providers:
+        description: |-
+          Providers are those the user can choose from. It is empty if the
+          policy sets the gateway's address.
+        items:
+          $ref: '#/definitions/services.SetupProvider'
+        type: array
+      sign_in_command:
+        description: SignInCommand signs the agent in, "" if the agent does that itself.
+        type: string
+      unavailable:
+        description: Unavailable is why there are no files, "" if there are.
+        type: string
+      warnings:
+        items:
+          $ref: '#/definitions/emit.Warning'
+        type: array
+    type: object
   services.AgentTool:
     properties:
       id:
@@ -11632,6 +12541,53 @@ definitions:
         items:
           type: string
         type: array
+    type: object
+  services.PolicyPreview:
+    properties:
+      agents:
+        items:
+          $ref: '#/definitions/services.AgentPolicyPreview'
+        type: array
+      checksum:
+        type: string
+      current_version:
+        type: string
+      note:
+        description: Note is WholeProjectNote, if the pack is assigned that way.
+        type: string
+      version:
+        description: |-
+          Version is the one that is shown, "" for a draft, and CurrentVersion the
+          one it is compared with, "" for none.
+        type: string
+    type: object
+  services.SetupFile:
+    properties:
+      content:
+        type: string
+      path:
+        type: string
+    type: object
+  services.SetupPolicy:
+    properties:
+      locked:
+        description: Locked are the sections that users must not change.
+        items:
+          type: string
+        type: array
+      pack_id:
+        type: string
+      pack_version:
+        type: string
+    type: object
+  services.SetupProvider:
+    properties:
+      base_url:
+        type: string
+      id:
+        type: integer
+      name:
+        type: string
     type: object
   services.UpgradeDiff:
     properties:
@@ -14114,6 +15070,162 @@ paths:
       summary: Get chat records per user
       tags:
       - Analytics
+  /analytics/coding-sessions:
+    get:
+      consumes:
+      - application/json
+      description: Sessions of coding agents whose first call was in the period, latest
+        first, with their usage. The usage of a session includes the sessions it started,
+        which are listed too, so the list must not be added up. A session without
+        a known Studio user has user_id null and is not one person's. Every client
+        that sends a session id has sessions here; agent_type is empty for one that
+        is not a known coding agent. session_id is only there with permission to read
+        the proxy logs.
+      parameters:
+      - description: Start date (YYYY-MM-DD)
+        in: query
+        name: start_date
+        required: true
+        type: string
+      - description: End date (YYYY-MM-DD)
+        in: query
+        name: end_date
+        required: true
+        type: string
+      - description: Only this agent type of the catalog
+        in: query
+        name: agent_type_id
+        type: string
+      - description: Only this App
+        in: query
+        name: app_id
+        type: integer
+      - description: Only this Studio user; 0 for sessions without a known user
+        in: query
+        name: user_id
+        type: integer
+      - description: Only this project
+        in: query
+        name: project_id
+        type: integer
+      - description: Only the sessions with this id, as the client sent it; needs
+          permission to read the proxy logs
+        in: query
+        name: session_id
+        type: string
+      - description: Page number (default 1)
+        in: query
+        name: page
+        type: integer
+      - description: Sessions per page (default 25, at most 100)
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.CodingSessionList'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List coding-agent sessions
+      tags:
+      - Analytics
+  /analytics/coding-sessions/{id}:
+    get:
+      consumes:
+      - application/json
+      description: One session with its usage, which includes the sessions it started.
+        session_id is only there with permission to read the proxy logs.
+      parameters:
+      - description: Session ID (id, not session_id)
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.CodingSessionResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a coding-agent session
+      tags:
+      - Analytics
+  /analytics/coding-sessions/{id}/calls:
+    get:
+      consumes:
+      - application/json
+      description: The calls of the session and of the sessions it started, oldest
+        first, without their content. request_id, which finds a call in the proxy
+        logs, is only there with permission to read those.
+      parameters:
+      - description: Session ID (id, not session_id)
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Page number (default 1)
+        in: query
+        name: page
+        type: integer
+      - description: Calls per page (default 25, at most 100)
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.CodingSessionCallList'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List the calls of a coding-agent session
+      tags:
+      - Analytics
   /analytics/cost-analysis:
     get:
       consumes:
@@ -14201,10 +15313,11 @@ paths:
       description: 'Spend and tokens for a period grouped by one identity dimension
         (identity contract section 9): agent_id (the agent App), user_id (the Studio
         user the request''s subject resolved to, or the owner of a personal key or
-        OAuth token; not the App owner) or agent_type_id. key is null for records
-        without the dimension, including records written before identity fields were
-        stored. Edge traffic is included. Guardrail judge calls are left out: they
-        are the judge LLM''s spend.'
+        OAuth token; not the App owner), agent_type_id, or catalog_agent_type (the
+        agent type as the catalog lists it: acme-bot, as a client may declare it,
+        counts as acme_bot). key is null for records without the dimension, including
+        records written before identity fields were stored. Edge traffic is included.
+        Guardrail judge calls are left out: they are the judge LLM''s spend.'
       parameters:
       - description: Start date (YYYY-MM-DD)
         in: query
@@ -14216,7 +15329,7 @@ paths:
         name: end_date
         required: true
         type: string
-      - description: agent_id, user_id or agent_type_id
+      - description: agent_id, user_id, agent_type_id or catalog_agent_type
         in: query
         name: group_by
         required: true
@@ -14229,7 +15342,8 @@ paths:
         in: query
         name: user_id
         type: integer
-      - description: Only this agent type
+      - description: Only this agent type, with the declared ids the catalog lists
+          as it
         in: query
         name: agent_type_id
         type: string
@@ -14847,6 +15961,19 @@ paths:
         in: query
         name: search
         type: string
+      - description: Only this agent type of the catalog
+        in: query
+        name: agent_type_id
+        type: string
+      - description: 'Only agent types from this source: registry, token, declared
+          or detected'
+        in: query
+        name: agent_type_source
+        type: string
+      - description: Only the session with this id of the harness
+        in: query
+        name: session_id
+        type: string
       produces:
       - application/json
       responses:
@@ -14905,6 +16032,19 @@ paths:
       - description: time (newest first, default) or latency (slowest first)
         in: query
         name: sort
+        type: string
+      - description: Only this agent type of the catalog
+        in: query
+        name: agent_type_id
+        type: string
+      - description: 'Only agent types from this source: registry, token, declared
+          or detected'
+        in: query
+        name: agent_type_source
+        type: string
+      - description: Only the session with this id of the harness
+        in: query
+        name: session_id
         type: string
       produces:
       - application/json
@@ -17251,6 +18391,14 @@ paths:
       - description: Request ID
         in: query
         name: req_id
+        type: string
+      - description: 'Kind of actor: user, service_account or agent'
+        in: query
+        name: actor_type
+        type: string
+      - description: 'Subject an agent acted for: the whole value, ignoring case'
+        in: query
+        name: on_behalf_of
         type: string
       - description: Free text over action, URL, user, resource name, IP, request
           ID
@@ -20481,6 +21629,54 @@ paths:
       summary: One of my projects
       tags:
       - portal
+  /common/projects/{id}/agent-setup:
+    get:
+      description: 'The caller''s own settings files for Claude Code and Codex, and
+        the command that signs the agent in. They follow the policy assigned to the
+        project; without one, they only send the agent to the project''s model provider
+        and name the project. If several providers fit, the files come once provider_id
+        names one. An agent that cannot be set up has the reason in unavailable. The
+        files hold no key. The setup is not enforced: show each notice to the user.
+        Someone else''s project answers 404, a suspended membership or an archived
+        project 403. Enterprise.'
+      parameters:
+      - description: Project ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: The model provider to use, one of providers
+        in: query
+        name: provider_id
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.AgentSetupsBody'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Set up coding agents for one of my projects
+      tags:
+      - portal
   /common/projects/{id}/key:
     get:
       description: The key of the caller's membership, shown again as App keys are.
@@ -20650,8 +21846,8 @@ paths:
     get:
       description: Anomalies of the Apps the caller owns or that belong to a Team
         they own, and of the Teams they own (Enterprise with a valid license), newest
-        opened first. Same filters as the admin list. 404 while SPEND_ANOMALIES_ENABLED
-        is off.
+        opened first. Takes the filters of the admin list except project_id and agent_type_id.
+        404 while SPEND_ANOMALIES_ENABLED is off.
       parameters:
       - description: app or team
         in: query
@@ -25345,12 +26541,16 @@ paths:
     get:
       description: 'Every budget of a signed-in user (across all Apps and projects)
         or an agent type, with its spend this period (Enterprise). Microgateways enforce
-        them; Studio''s embedded gateway does not, but its spend counts. Studio chat
-        is neither counted nor refused. They count requests with a verified user or
-        agent type: a personal key counts for its owner, an App key names no user.
-        An agent''s own budget is its App''s. User budgets need users:read, agent
-        type budgets agent-types:read; a caller with one of them gets those budgets
-        only.'
+        them, Studio''s embedded gateway does not. A user''s budget counts requests
+        with a verified user, also those through Studio''s embedded gateway: a personal
+        key counts for its owner, an App key names no user. An agent type''s budget
+        is not a limit on everything a tool spends: it counts requests through hub-managed
+        Microgateways from registered agents of that type and from coding agents signed
+        in to AI Studio, not those with a personal key or the key of an App that is
+        not an agent, and none through Studio''s embedded gateway. Studio chat is
+        neither counted nor refused. An agent''s own budget is its App''s. User budgets
+        need users:read, agent type budgets agent-types:read; a caller with one of
+        them gets those budgets only.'
       produces:
       - application/json
       responses:
@@ -25414,10 +26614,11 @@ paths:
     put:
       consumes:
       - application/json
-      description: Creates or replaces the budget (Enterprise). Microgateways apply
-        it, and lift a block it no longer justifies, with the next budget sync. A
-        user's budget needs users:write, and a full administrator when the user is
-        one; an agent type's needs agent-types:write.
+      description: Creates or replaces the budget (Enterprise). An agent type's budget
+        limits signed-in and registered agents only, see GET /identity-budgets. Microgateways
+        apply it, and lift a block it no longer justifies, with the next budget sync.
+        A user's budget needs users:write, and a full administrator when the user
+        is one; an agent type's needs agent-types:write.
       parameters:
       - description: user or agent_type
         in: path
@@ -25525,6 +26726,74 @@ paths:
       summary: Ingest Tyk Gateway analytics records
       tags:
       - TykMCP
+  /ledger-settings:
+    get:
+      description: Whether Microgateways record the context ledger, and how many days
+        its raw rows are kept. Off, with the default retention, until saved. Full
+        administrators only (Enterprise).
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.LedgerSettingsResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get the context ledger's settings
+      tags:
+      - ledger
+    put:
+      consumes:
+      - application/json
+      description: 'Edges get the change with their next configuration push. Switching
+        the ledger off keeps the raw rows until the retention removes them. A shorter
+        retention removes the older rows within minutes. The longest retention is
+        30 days, and 3 on SQLite. taxonomy_version_id is optional and takes a published
+        version; it applies to new calls only, and stored calls keep the version they
+        were classified with. classifier_llm_id and classifier_sample are optional
+        too: Microgateways send the text of blocks the rules leave open to that LLM,
+        only from calls to LLMs whose privacy score is not higher than its own. Full
+        administrators only (Enterprise).'
+      parameters:
+      - description: Settings
+        in: body
+        name: settings
+        required: true
+        schema:
+          $ref: '#/definitions/api.LedgerSettingsInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.LedgerSettingsResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Replace the context ledger's settings
+      tags:
+      - ledger
   /license:
     get:
       description: The licence's SKUs, expiry, features, and each limit with its usage,
@@ -30589,7 +31858,9 @@ paths:
         in a project, replacing the pack assigned there. The most specific assignment
         applies: agent type in the project, then the project, then the agent type
         Studio-wide. It follows the pack''s current version. A policy that the agent
-        type cannot use is refused (400).'
+        type cannot use is refused (400). If an agent type there does not enforce
+        all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types
+        names the agent type.'
       parameters:
       - description: Assignment
         in: body
@@ -30604,7 +31875,7 @@ paths:
           description: OK
           schema:
             additionalProperties:
-              $ref: '#/definitions/models.AgentPolicyAssignment'
+              $ref: '#/definitions/api.PolicyAssignmentResponse'
             type: object
         "400":
           description: Bad Request
@@ -30617,7 +31888,7 @@ paths:
         "409":
           description: Conflict
           schema:
-            $ref: '#/definitions/api.ErrorResponse'
+            $ref: '#/definitions/api.PolicyConfirmationResponse'
       security:
       - BearerAuth: []
       summary: Assign a policy pack
@@ -30789,12 +32060,65 @@ paths:
       summary: Update a policy pack
       tags:
       - policy-packs
+  /policy-packs/{id}/preview:
+    post:
+      consumes:
+      - application/json
+      description: Shows a draft, a published version, or the current version as the
+        settings of each agent type, with what the agent does differently, and the
+        changes from the current version as the agent reads them. An agent type with
+        needs_confirmation has to be in confirmed_agent_types to assign the policy
+        to it, and to publish the policy or roll back to it if the pack is assigned
+        to it; this is set for every agent type shown, assigned or not. One with refused
+        gets no settings; if Studio serves them and the reason is in the policy, the
+        policy cannot be published while the pack is assigned to it. project_id needs
+        read access to that project. Nothing is stored.
+      parameters:
+      - description: Pack ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: What to show
+        in: body
+        name: input
+        required: true
+        schema:
+          $ref: '#/definitions/api.PolicyPreviewInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/services.PolicyPreview'
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Preview a policy
+      tags:
+      - policy-packs
   /policy-packs/{id}/rollback:
     post:
       consumes:
       - application/json
       description: Makes an existing version current again, wherever the pack is assigned.
-        A policy that an agent type there cannot use is refused (400).
+        A policy that an agent type there cannot use is refused (400). If an agent
+        type there does not enforce all that the policy locks, the answer is a 409
+        that says what, until confirmed_agent_types names the agent type.
       parameters:
       - description: Pack ID
         in: path
@@ -30828,6 +32152,10 @@ paths:
           description: Not Found
           schema:
             $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.PolicyConfirmationResponse'
       security:
       - BearerAuth: []
       summary: Roll back a policy pack
@@ -30867,8 +32195,10 @@ paths:
       - application/json
       description: Stores the policy as the next version and makes it current, which
         also applies it wherever the pack is assigned. A policy that an agent type
-        there cannot use is refused (400). A version never changes. Policies that
-        lock settings need the Enterprise Edition (402).
+        there cannot use is refused (400). If an agent type there does not enforce
+        all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types
+        names the agent type. A version never changes. Policies that lock settings
+        need the Enterprise Edition (402).
       parameters:
       - description: Pack ID
         in: path
@@ -30880,7 +32210,7 @@ paths:
         name: input
         required: true
         schema:
-          $ref: '#/definitions/api.PolicyDocumentInput'
+          $ref: '#/definitions/api.PolicyPublishInput'
       produces:
       - application/json
       responses:
@@ -30902,6 +32232,10 @@ paths:
           description: Not Found
           schema:
             $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.PolicyConfirmationResponse'
       security:
       - BearerAuth: []
       summary: Publish a version of a policy pack
@@ -30936,6 +32270,66 @@ paths:
       security:
       - BearerAuth: []
       summary: Get a version of a policy pack
+      tags:
+      - policy-packs
+  /policy-packs/{id}/versions/{version}/mdm-pack:
+    post:
+      consumes:
+      - application/json
+      description: 'A zip archive with what puts the version in force on the machines
+        of one platform: a configuration profile for macOS, registry and Group Policy
+        files for Windows, or root-owned files with an install script for Linux. Every
+        file carries the pack''s id, version and checksum, or has them next to it.
+        If the agent type does not enforce all that the policy locks, the answer is
+        a 409 that says what, until confirmed_agent_types names the agent type. project_id
+        needs read access to that project. Enterprise Edition (402).'
+      parameters:
+      - description: Pack ID
+        in: path
+        name: id
+        required: true
+        type: string
+      - description: Version
+        in: path
+        name: version
+        required: true
+        type: string
+      - description: Agent type, platform and project
+        in: body
+        name: input
+        required: true
+        schema:
+          $ref: '#/definitions/api.PolicyMDMPackInput'
+      produces:
+      - application/zip
+      responses:
+        "200":
+          description: OK
+          schema:
+            type: file
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.PolicyConfirmationResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Download a version of a policy pack for managed machines
       tags:
       - policy-packs
   /policy-packs/validate:
@@ -31090,8 +32484,9 @@ paths:
         They refuse personal project keys and X-Tyk-Project resolution until upgraded.
         without_personal_keys lists the edges that did report projects_v1 but not
         personal_keys_v1: they run without full credential sync (EDGE_CREDENTIAL_SYNC=full)
-        and refuse personal keys with 403 personal_keys_unavailable. Both are empty
-        when no App is charged to a project.'
+        and refuse personal keys with 403 personal_keys_unavailable. without_agent_types
+        lists the edges without expected_agent_types_v1: they neither flag nor refuse
+        a request for its agent type. All are empty when no App is charged to a project.'
       produces:
       - application/json
       responses:
@@ -33519,7 +34914,9 @@ paths:
         agent type's own assignment applies first, then the project's assignment for
         every agent type (PUT /policy-assignments), then the Studio-wide one. pack_version
         must be the pack's current version, which the assignment follows from then
-        on; tokens issued afterwards carry it.
+        on; tokens issued afterwards carry it. If the agent type does not enforce
+        all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types
+        names the agent type.
       parameters:
       - description: Agent type
         in: path
@@ -33556,7 +34953,7 @@ paths:
         "409":
           description: Conflict
           schema:
-            $ref: '#/definitions/api.ErrorResponse'
+            $ref: '#/definitions/api.PolicyConfirmationResponse'
       security:
       - BearerAuth: []
       summary: Assign a policy pack to an agent type
@@ -33567,11 +34964,15 @@ paths:
       description: 'Anomalies the caller may see, newest opened first: App anomalies
         in the Workspaces where the caller reads Apps, LLM anomalies with LLM read,
         and Team and org anomalies with a global read of Apps. Without a global read
-        of Apps, an LLM anomaly''s contributors leave out dimensions app, user, on_behalf_of
-        and acting_agent (other Workspaces'' traffic) and contributors_redacted is
-        true when any were left out. Team anomalies (and scope_type=team) only in
-        Enterprise with a valid license. from and to select anomalies whose window
-        overlaps [from, to). Amounts are in currency units for cost. 404 while SPEND_ANOMALIES_ENABLED
+        of Apps, an LLM anomaly''s contributors leave out dimensions app, user, on_behalf_of,
+        acting_agent and project (other Workspaces'' traffic) and contributors_redacted
+        is true when any were left out. Team anomalies (and scope_type=team) only
+        in Enterprise with a valid license. from and to select anomalies whose window
+        overlaps [from, to). project_id and agent_type_id select anomalies with that
+        project or agent type among their contributors, which anomalies from before
+        those dimensions do not have; project_id also selects the anomalies of Apps
+        that are in the project now, so older ones match too and a moved App counts
+        under its new project. Amounts are in currency units for cost. 404 while SPEND_ANOMALIES_ENABLED
         is off.'
       parameters:
       - description: app, team, llm or org
@@ -33582,6 +34983,15 @@ paths:
         in: query
         name: scope_id
         type: integer
+      - description: Only anomalies this project contributed to, and those of its
+          Apps
+        in: query
+        name: project_id
+        type: integer
+      - description: Only anomalies this agent type of the catalog contributed to
+        in: query
+        name: agent_type_id
+        type: string
       - description: hourly, daily, early_signal or new_spender
         in: query
         name: type
@@ -34736,6 +36146,300 @@ paths:
       summary: Search tags by name
       tags:
       - tags
+  /taxonomies:
+    get:
+      description: The built-in ones first, each with its versions, newest first.
+        Full administrators only (Enterprise).
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.TaxonomyListResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List the context ledger's taxonomies
+      tags:
+      - ledger
+    post:
+      consumes:
+      - application/json
+      description: Makes a new taxonomy with a draft that has the categories of a
+        published version. Full administrators only (Enterprise).
+      parameters:
+      - description: The version to start from, and the new taxonomy
+        in: body
+        name: taxonomy
+        required: true
+        schema:
+          $ref: '#/definitions/api.TaxonomyForkInput'
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            additionalProperties:
+              $ref: '#/definitions/api.Taxonomy'
+            type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Fork a taxonomy
+      tags:
+      - ledger
+  /taxonomies/{id}/draft:
+    delete:
+      description: A taxonomy that was never published is removed with its draft.
+        updated_at is the draft's when it was read; 409 when it was changed since.
+        Full administrators only (Enterprise).
+      parameters:
+      - description: Taxonomy ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: The draft's updated_at
+        in: query
+        name: updated_at
+        required: true
+        type: string
+      responses:
+        "204":
+          description: No Content
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Discard the draft of a taxonomy
+      tags:
+      - ledger
+    post:
+      description: The draft has the categories of the current version. 409 when there
+        is a draft already, or for a built-in taxonomy, which can only be forked.
+        Full administrators only (Enterprise).
+      parameters:
+      - description: Taxonomy ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "201":
+          description: Created
+          schema:
+            $ref: '#/definitions/api.TaxonomyVersionResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Start a draft of a taxonomy
+      tags:
+      - ledger
+    put:
+      consumes:
+      - application/json
+      description: Replaces the draft's categories, in the order given. updated_at
+        is the draft's when it was read; 409 when it was changed since. Full administrators
+        only (Enterprise).
+      parameters:
+      - description: Taxonomy ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Categories
+        in: body
+        name: draft
+        required: true
+        schema:
+          $ref: '#/definitions/api.TaxonomyDraftInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.TaxonomyVersionResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Save the draft of a taxonomy
+      tags:
+      - ledger
+  /taxonomies/{id}/publish:
+    post:
+      consumes:
+      - application/json
+      description: The draft becomes the taxonomy's current version, which can't be
+        changed afterwards. It needs every category of the starter taxonomy. Calls
+        are classified by it once /ledger-settings names it as taxonomy_version_id.
+        updated_at is the draft's when it was read; 409 when it was changed since.
+        Full administrators only (Enterprise).
+      parameters:
+      - description: Taxonomy ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: The draft as it was read
+        in: body
+        name: draft
+        required: true
+        schema:
+          $ref: '#/definitions/api.TaxonomyPublishInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.TaxonomyVersionResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "409":
+          description: Conflict
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Publish the draft of a taxonomy
+      tags:
+      - ledger
+  /taxonomies/{id}/versions/{version}:
+    get:
+      description: A published version or the draft, with its categories. Full administrators
+        only (Enterprise).
+      parameters:
+      - description: Taxonomy ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Version number
+        in: path
+        name: version
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.TaxonomyVersionResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get a version of a taxonomy
+      tags:
+      - ledger
   /team-budgets/settings:
     get:
       description: Whether team budgets allocate and enforce (Enterprise)
@@ -35167,10 +36871,11 @@ paths:
       consumes:
       - application/json
       description: 'The bundle is static (a SPIFFE bundle with at least one jwt-svid
-        key) or fetched by each edge from an https bundle endpoint (https_web), refreshed
-        and kept when unreachable as issuers'' JWKS are (the JWKS cache TTL and max
-        staleness settings). https_spiffe is refused (400): it comes with X.509-SVID
-        support. Full administrators.'
+        key or x509-svid CA) or fetched by each edge from an https bundle endpoint
+        (https_web), refreshed and kept when unreachable as issuers'' JWKS are (the
+        JWKS cache TTL and max staleness settings). https_spiffe is refused (400):
+        use https_web, with the CA of the endpoint''s own certificate in ca_bundle
+        if it is a private one, or a static bundle. Full administrators.'
       parameters:
       - description: Trust domain
         in: body
@@ -39622,6 +41327,47 @@ paths:
       summary: Sign-in client authorization server metadata
       tags:
       - oauth
+  /x/{agentType}/codex/config/bundle:
+    get:
+      description: The settings of the policy pack in force for the project and agent
+        type of the sign-in token (Enterprise). The bundle is empty when none is assigned.
+      parameters:
+      - description: codex
+        in: path
+        name: agentType
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            additionalProperties: true
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "429":
+          description: Too Many Requests
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+      summary: Configuration bundle for Codex
+      tags:
+      - oauth
   /x/{agentType}/managed/settings:
     get:
       description: The settings of the policy pack in force for the project and agent
@@ -39668,6 +41414,108 @@ paths:
           schema:
             $ref: '#/definitions/api.OAuthErrorResponse'
       summary: Managed settings for Claude Code
+      tags:
+      - oauth
+  /x/{agentType}/policy:
+    get:
+      description: The settings of the policy pack in force for the project of the
+        sign-in token, as the machine's own settings (Enterprise). For tyk-ai policy.
+        204 when none is assigned.
+      parameters:
+      - description: claude-code
+        in: path
+        name: agentType
+        required: true
+        type: string
+      - description: ETag of the copy the caller has
+        in: header
+        name: If-None-Match
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.PolicyHelperResponse'
+        "204":
+          description: No policy is assigned
+        "304":
+          description: The caller has the current policy
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "429":
+          description: Too Many Requests
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+      summary: Policy for Claude Code's policy helper
+      tags:
+      - oauth
+  /x/{agentType}/setup:
+    get:
+      description: The settings files for the user, project and agent type of the
+        sign-in token, as GET /common/projects/{id}/agent-setup returns them (Enterprise).
+        For tyk-ai setup. A sign-in without a project is refused.
+      parameters:
+      - description: claude-code or codex
+        in: path
+        name: agentType
+        required: true
+        type: string
+      - description: The model provider to use, one of providers
+        in: query
+        name: provider_id
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/services.AgentSetup'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "429":
+          description: Too Many Requests
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+      summary: Set up the signed-in coding agent
       tags:
       - oauth
 securityDefinitions:

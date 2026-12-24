@@ -2,7 +2,9 @@ package proxy
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -31,7 +33,7 @@ func ledgerRows(t *testing.T, h *failoverHarness) func() []*ledgercapture.Entry 
 		ledgercapture.Options{Workers: 1})
 	key, err := contextledger.NewKey(1, []byte(strings.Repeat("k", contextledger.KeySize)))
 	require.NoError(t, err)
-	r.SetKey(key, 3)
+	r.SetKey(key, 3, nil)
 	ledgercapture.Install(r)
 	t.Cleanup(func() { ledgercapture.Install(nil); _ = r.Close(context.Background()) })
 	return func() []*ledgercapture.Entry {
@@ -125,15 +127,20 @@ func TestLedger_NativeCalls(t *testing.T) {
 	}
 }
 
-// Tokens the gateway estimated, a failed call, another API and a call without
-// a session leave no row.
+// Tokens the gateway estimated, a negative or huge count, a failed call, another API
+// and a call without a session leave no row.
 func TestLedger_NoRow(t *testing.T) {
 	noUsage := func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, "data: {\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Once upon a time\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
 	}
+	counts := func(input, output int) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(w, `{"id":"m","type":"message","role":"assistant","model":"claude-x","content":[{"type":"text","text":"hello"}],"usage":{"input_tokens":%d,"cache_read_input_tokens":40,"output_tokens":%d}}`, input, output)
+		}
+	}
 	session := []string{"X-Tyk-Session-Id", "mine"}
-	const bridged = `{"model":"claude-x","messages":[{"role":"user","content":"hi"}]}`
 	for name, tc := range map[string]struct {
 		serve      http.HandlerFunc
 		vendor     models.Vendor
@@ -144,8 +151,11 @@ func TestLedger_NoRow(t *testing.T) {
 		"no session":      {serveClaude("hello"), models.ANTHROPIC, "/llm/call/primary/v1/messages", ledgerBody, nil, 200},
 		"vendor error":    {serveStatus(500), models.ANTHROPIC, "/llm/call/primary/v1/messages", ledgerBody, claudeCodeHeaders, 500},
 		"estimated usage": {noUsage, models.OPENAI, "/llm/stream/primary/v1/chat/completions", failoverStreamBody, session, 200},
-		"bridge":          {serveClaude("hello"), models.ANTHROPIC, "/ai/primary/v1/chat/completions", bridged, session, 200},
-		"bridge, stream":  {serveClaude("hello"), models.ANTHROPIC, "/ai/primary/v1/chat/completions", `{"stream":true,` + bridged[1:], session, 200},
+		"negative input":  {counts(-6, 5), models.ANTHROPIC, "/llm/call/primary/v1/messages", ledgerBody, claudeCodeHeaders, 200},
+		"huge input":      {counts(math.MaxInt64, 5), models.ANTHROPIC, "/llm/call/primary/v1/messages", ledgerBody, claudeCodeHeaders, 200},
+		"huge sum":        {counts(math.MaxInt32, 5), models.ANTHROPIC, "/llm/call/primary/v1/messages", ledgerBody, claudeCodeHeaders, 200},
+		"huge output":     {counts(6, math.MaxInt32+1), models.ANTHROPIC, "/llm/call/primary/v1/messages", ledgerBody, claudeCodeHeaders, 200},
+		"negative output": {counts(6, -5), models.ANTHROPIC, "/llm/call/primary/v1/messages", ledgerBody, claudeCodeHeaders, 200},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newFailoverHarness(t, tc.serve, serveOpenAIText("never"), func(primary, _ *models.LLM) {
@@ -257,16 +267,20 @@ func (masker) Classify(_ context.Context, in guardrails.Input) (guardrails.Verdi
 
 var registerMask sync.Once
 
-// The rows hold what went to the vendor; the call keeps the digests of what the
-// caller sent.
-func TestLedger_FilteredRequest(t *testing.T) {
+func maskFilter() *models.Filter {
 	registerMask.Do(func() {
 		guardrails.RegisterSpec(guardrails.Spec{Name: "test_mask", DisplayName: "mask", OpenDetectors: true, Redacts: true})
 		guardrails.RegisterFactory("test_mask", func(guardrails.Config) (guardrails.Provider, error) { return masker{}, nil })
 	})
-	mask := &models.Filter{Name: "mask", Kind: models.FilterKindGuardrail, Config: models.JSONMap{
+	return &models.Filter{Name: "mask", Kind: models.FilterKindGuardrail, Config: models.JSONMap{
 		"provider": "test_mask", "detectors": []any{map[string]any{"name": "mask"}}, "on_detect": "redact",
 	}}
+}
+
+// The rows hold what went to the vendor; the call keeps the digests of what the
+// caller sent.
+func TestLedger_FilteredRequest(t *testing.T) {
+	mask := maskFilter()
 	for name, tc := range map[string]struct{ path, body string }{
 		"buffered": {"/llm/call/primary/v1/messages", ledgerBody},
 		"streamed": {"/llm/stream/primary/v1/messages", ledgerStreamBody},
@@ -333,7 +347,7 @@ func TestLedger_StuckSink(t *testing.T) {
 	r := ledgercapture.New(func(*ledgercapture.Entry) bool { <-release; return true }, ledgercapture.Options{Workers: 1})
 	key, err := contextledger.NewKey(1, []byte(strings.Repeat("k", contextledger.KeySize)))
 	require.NoError(t, err)
-	r.SetKey(key, 0)
+	r.SetKey(key, 0, nil)
 	ledgercapture.Install(r)
 	t.Cleanup(func() { ledgercapture.Install(nil); _ = r.Close(context.Background()) })
 	defer close(release)
@@ -351,7 +365,7 @@ func BenchmarkKeepReceivedBody(b *testing.B) {
 	rec := ledgercapture.New(func(*ledgercapture.Entry) bool { return true }, ledgercapture.Options{Workers: 1})
 	key, err := contextledger.NewKey(1, []byte(strings.Repeat("k", contextledger.KeySize)))
 	require.NoError(b, err)
-	rec.SetKey(key, 0)
+	rec.SetKey(key, 0, nil)
 	ledgercapture.Install(rec)
 	b.Cleanup(func() { ledgercapture.Install(nil); _ = rec.Close(context.Background()) })
 	before := []byte(strings.Repeat("x", 740<<10))

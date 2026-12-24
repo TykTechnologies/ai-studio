@@ -93,7 +93,8 @@ type AnalyticsData struct {
 	TraceSpanID            string    `json:"trace_span_id,omitempty"` // agent tracing gateway span id (16 hex); empty while tracing is off
 	// InteractionType is where the usage came from: "" or "proxy" for App
 	// traffic, "guardrail_judge" for a guardrail's call to its judge LLM
-	// (recorded with no App).
+	// and "context_classifier" for the context ledger's to its classifier LLM
+	// (both recorded with no App).
 	InteractionType string `json:"interaction_type,omitempty"`
 
 	// Model class ("" generative, "decision") and, for a decision call, the

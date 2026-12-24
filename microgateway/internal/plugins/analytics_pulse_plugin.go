@@ -121,6 +121,10 @@ type AnalyticsPulsePlugin struct {
 	// unless the Enterprise microgateway enabled capture.
 	capture atomic.Pointer[captureOutbox]
 
+	// ledger is the context ledger's outbox (context_ledger_outbox.go); nil
+	// until EnableLedger.
+	ledger atomic.Pointer[ledgerOutbox]
+
 	// oversizedDropped counts records dropped because one alone was larger
 	// than a pulse may be.
 	oversizedDropped atomic.Uint64
@@ -1585,6 +1589,7 @@ func (p *AnalyticsPulsePlugin) Stop() error {
 	}
 	p.sendPulse()
 	p.stopCapture()
+	p.stopLedger()
 
 	// The backlog is in memory: what a control plane did not take by now
 	// is lost with the process.
@@ -1636,10 +1641,11 @@ func (p *AnalyticsPulsePlugin) GetStats() map[string]interface{} {
 }
 
 // pulseInteractionType is the interaction type an analytics event carries to
-// the hub: a guardrail's judge call keeps its own type (charged to the judge
-// LLM, not an App); everything else on an edge is proxy traffic.
+// the hub: the gateway's own calls (a guardrail's judge, the ledger's
+// classifier) keep their type (charged to their LLM, not an App); everything
+// else on an edge is proxy traffic.
 func pulseInteractionType(t string) string {
-	if t == string(models.GuardrailJudgeInteraction) {
+	if models.InteractionType(t).OwnCall() {
 		return t
 	}
 	return "proxy"

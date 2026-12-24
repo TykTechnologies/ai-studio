@@ -37,6 +37,9 @@ describe("isConfigSave", () => {
     expect(isConfigSave("post", "/catalogues/1/llms")).toBe(true);
     expect(isConfigSave("delete", "/tools/7")).toBe(true);
     expect(isConfigSave("patch", "/plugins/9")).toBe(true);
+    expect(isConfigSave("post", "/agent-types")).toBe(true);
+    expect(isConfigSave("put", "/agent-types/my-agent")).toBe(true);
+    expect(isConfigSave("delete", "/agent-types/my-agent")).toBe(true);
   });
 
   it("uses the same resource list as the sync-status refresh", () => {

@@ -89,6 +89,7 @@ import SpendAnomalies from "./pages/SpendAnomalies";
 import AnomalyLinkRedirect from "./components/spend-anomalies/AnomalyLinkRedirect";
 import TokenAuthenticationSettings from "./pages/TokenAuthenticationSettings";
 import SignInClientsSettings from "./pages/SignInClientsSettings";
+import ContextLedgerSettings from "./pages/ContextLedgerSettings";
 import License from "./pages/License";
 import RequireOwner from "./components/rbac/RequireOwner";
 
@@ -105,6 +106,11 @@ import SemanticRouterForm from "./components/semantic-routers/SemanticRouterForm
 import ComplianceOverview from "./pages/ComplianceOverview";
 import AuditTrail from "./pages/AuditTrail";
 import AgentSessions from "./pages/AgentSessions";
+import CodingSessions from "./pages/CodingSessions";
+import CodingSessionDetail from "./pages/CodingSessionDetail";
+import AgentTypes from "./pages/AgentTypes";
+import AgentPolicies from "./pages/AgentPolicies";
+import AgentPolicyDetail from "./pages/AgentPolicyDetail";
 import AgentSessionDetail from "./pages/AgentSessionDetail";
 import Webhooks from "./pages/Webhooks";
 import WebhookDeliveries from "./pages/WebhookDeliveries";
@@ -251,6 +257,12 @@ const mainAdminRoutes = [
 
   { path: "compliance", element: <ComplianceOverview />, permission: P.COMPLIANCE_READ },
   { path: "audit", element: <AuditTrail />, permission: P.AUDIT_READ },
+  // Sessions of coding agents (TAS-83), in both editions.
+  { path: "coding-sessions", element: <CodingSessions />, permission: P.ANALYTICS_READ },
+  { path: "coding-sessions/:id", element: <CodingSessionDetail />, permission: P.ANALYTICS_READ },
+  { path: "agent-types", element: <AgentTypes />, permission: P.AGENT_TYPES_READ },
+  { path: "agent-policies", element: <AgentPolicies />, permission: P.POLICY_PACKS_READ },
+  { path: "agent-policies/:id", element: <AgentPolicyDetail />, permission: P.POLICY_PACKS_READ },
   // Agent Call Tracing (Enterprise). Always registered: a CE deep link shows the badge.
   { path: "agent-sessions", element: <AgentSessions />, permission: P.TRACES_READ },
   { path: "agent-sessions/:sessionId", element: <AgentSessionDetail />, permission: P.TRACES_READ },
@@ -298,6 +310,8 @@ const tokenAuthRoutes = [
   { path: "token-authentication", element: <TokenAuthenticationSettings />, permission: FULL_ADMIN },
   // Coding agent sign-in clients (znqr.32), also Enterprise and full administrators.
   { path: "sign-in-clients", element: <SignInClientsSettings />, permission: FULL_ADMIN },
+  // The context ledger (TAS-103), also Enterprise and full administrators.
+  { path: "context-ledger", element: <ContextLedgerSettings />, permission: FULL_ADMIN },
 ];
 
 // Group routes that will be conditionally rendered based on features.feature_groups (ENT only)

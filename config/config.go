@@ -285,6 +285,13 @@ type AppConf struct {
 	// should include it.
 	BasePath string
 
+	// MDMSigningCertPath and MDMSigningKeyPath are the PEM files that sign
+	// macOS configuration profiles of policy packs (MDM_SIGNING_CERT_PATH with
+	// the certificate and its chain, MDM_SIGNING_KEY_PATH). Without them the
+	// profiles are not signed. Enterprise Edition.
+	MDMSigningCertPath string
+	MDMSigningKeyPath  string
+
 	// SecretKey encrypts secrets at rest (TYK_AI_SECRET_KEY).
 	SecretKey string
 	// MicrogatewayEncryptionKey is the 32-character key edges decrypt the
@@ -1073,6 +1080,9 @@ func loadFrom(fromEnv bool, getenv func(string) string) *AppConf {
 			cfgLog.Warn().Msgf("Warning: Invalid DEFAULT_APP_BUDGET value: %s", defaultBudgetStr)
 		}
 	}
+
+	conf.MDMSigningCertPath = getenv("MDM_SIGNING_CERT_PATH")
+	conf.MDMSigningKeyPath = getenv("MDM_SIGNING_KEY_PATH")
 
 	conf.SecretKey = getenv("TYK_AI_SECRET_KEY")
 	// Agent tracing keys fall back to the secrets key (D4).

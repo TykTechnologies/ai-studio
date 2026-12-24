@@ -376,9 +376,9 @@ func nativeSQL(db *gorm.DB) string {
 // the proxy log latency join (TAS-135 LP11), judge records
 // are left out and the latest of the rest by id is taken: never the judge's
 // model, the same answer every time, and a few index rows per lookup.
-const logModelSQL = "COALESCE(NULLIF((SELECT c.name FROM llm_chat_records c WHERE proxy_logs.request_id <> '' " +
+var logModelSQL = "COALESCE(NULLIF((SELECT c.name FROM llm_chat_records c WHERE proxy_logs.request_id <> '' " +
 	"AND c.request_id = proxy_logs.request_id AND c.llm_id = proxy_logs.llm_id AND c.deleted_at IS NULL " +
-	"AND (c.interaction_type IS NULL OR c.interaction_type <> '" + string(models.GuardrailJudgeInteraction) + "') " +
+	"AND " + models.NotOwnCallSQL("c.") + " " +
 	"ORDER BY c.id DESC LIMIT 1), ''), " +
 	"NULLIF(proxy_logs.requested_model, ''), NULLIF(proxy_logs.route_target_model, ''), '')"
 

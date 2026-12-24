@@ -606,7 +606,7 @@ func TestUserLinksFromAHubBeforeDelegation(t *testing.T) {
 	old := tokenUserLink("alice", edgeUser, 1)
 	old.HasMemberApp, old.Entitlements = false, nil // as that hub sends it
 	legacy := []*pb.TokenUserLink{old}
-	require.NoError(t, store.ApplyUserLinksFrom(true, false, legacy))
+	require.NoError(t, store.ApplyUserLinksFrom(true, false, legacy, time.Time{}))
 	assert.Equal(t, tokenbinding.LegacyUserLinksHash(legacy), store.UserLinksHash(), "the hub's own hash: no full table at every heartbeat")
 
 	adapter := &GatewayServiceAdapter{}
@@ -634,8 +634,7 @@ func TestUserLinksFromAHubBeforeDelegation(t *testing.T) {
 
 	current := tokenUserLink("alice", edgeUser, 1)
 	current.Entitlements = &pb.UserEntitlements{LlmIds: []uint32{3}}
-	require.NoError(t, reloaded.ApplyUserLinksFrom(true, true, []*pb.TokenUserLink{current}))
-	assert.True(t, reloaded.EntitlementsKnown(), "a current hub's links")
+	require.NoError(t, reloaded.ApplyUserLinksFrom(true, true, []*pb.TokenUserLink{current}, time.Time{}))
 	adapter.SetUserEntitlements(reloaded)
 	e, err := adapter.UserEntitlements(context.Background(), edgeUser)
 	require.NoError(t, err)
@@ -650,7 +649,7 @@ func TestEdgeGateway_TokenUsersFromAHubBeforeDelegation(t *testing.T) {
 	legacy := tokenUserLink("alice", edgeUser, 1)
 	legacy.HasMemberApp, legacy.Entitlements = false, nil // as that hub sends it
 	g := tokenUsersGateway(t, func(store *TokenBindingStore) {
-		require.NoError(t, store.ApplyUserLinksFrom(true, false, []*pb.TokenUserLink{legacy}))
+		require.NoError(t, store.ApplyUserLinksFrom(true, false, []*pb.TokenUserLink{legacy}, time.Time{}))
 	})
 
 	status, _, _ := g.call("user:alice:cli-x", "")
@@ -664,7 +663,7 @@ func TestEdgeGateway_TokenUsersFromAHubBeforeDelegation(t *testing.T) {
 	// A current hub's links: both are narrowed, here to nothing.
 	current := tokenUserLink("alice", edgeUser, 1)
 	current.Entitlements = &pb.UserEntitlements{}
-	require.NoError(t, g.store.ApplyUserLinksFrom(true, true, []*pb.TokenUserLink{current}))
+	require.NoError(t, g.store.ApplyUserLinksFrom(true, true, []*pb.TokenUserLink{current}, time.Time{}))
 	status, errCode, _ := g.call("user:alice:cli-x", "")
 	assert.Equal(t, http.StatusForbidden, status)
 	assert.Equal(t, authidentity.ErrSubjectNotEntitled, errCode)

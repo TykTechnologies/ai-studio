@@ -82,3 +82,16 @@ var StarterCategories = []Category{
 	{CategoryPrivacy, "unclassified.privacy", "Unclassified (privacy)", "Content not sent to the classifier because its privacy score is higher than the classifier's.", CategoryUnclassified},
 	{CategoryNotAttempted, "unclassified.not_attempted", "Unclassified (not attempted)", "Content not sent to the classifier because it was busy, unavailable or sampling.", CategoryUnclassified},
 }
+
+// Unplaced are the starter categories of content that nothing placed:
+// CategoryUnclassified and those below it.
+var Unplaced = func() (out []Category) {
+	unplaced := map[CategoryID]bool{CategoryUnclassified: true}
+	for _, c := range StarterCategories { // a parent comes before those below it
+		if unplaced[c.ID] || unplaced[c.Parent] {
+			unplaced[c.ID] = true
+			out = append(out, c)
+		}
+	}
+	return out
+}()

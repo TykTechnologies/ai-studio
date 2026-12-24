@@ -143,47 +143,18 @@ func TestIdentityBuilders(t *testing.T) {
 		assert.Equal(t, authidentity.VerificationDeclared, empty.Subject.Verification)
 	})
 
-	t.Run("native token: verified subject, actor and client", func(t *testing.T) {
+	// The names the validator read outside the context are not an identity.
+	t.Run("native token: no context, no subject and no actor", func(t *testing.T) {
 		res := TokenAuthResult{ClientID: "c1", Subject: "alice", Actor: "bot"}
 		id := tokenIdentity(9, res, TokenAuthClaims(res))
-		assert.Equal(t, authidentity.CredentialJWT, id.CredentialType)
-		assert.True(t, id.Subject.Verified())
-		assert.True(t, id.Actor.Verified())
-		assert.Equal(t, "c1", id.Client.ID)
-		assert.Equal(t, authidentity.AssuranceDelegated, id.Assurance())
-		assert.Equal(t, 1, id.DelegationDepth())
-
-		clientOnly := tokenIdentity(9, TokenAuthResult{ClientID: "c1"}, nil)
-		assert.Nil(t, clientOnly.Subject)
-		assert.Equal(t, authidentity.AssuranceJWT, clientOnly.Assurance())
+		assert.Equal(t, authidentity.IdentityContext{AppID: 9, CredentialType: authidentity.CredentialJWT}, id.IdentityContext)
+		assert.Empty(t, id.OnBehalfOf())
+		assert.Empty(t, id.ActingAgent())
+		assert.Equal(t, authidentity.AssuranceJWT, id.Assurance())
 	})
 
-	// R4 subject_mode auto: a client-credentials token's sub is the client
-	// (Okta, Auth0: sub == client_id, or the azp the validator read as the
-	// actor). It is not a human: no subject, the client acts, assurance jwt.
-	t.Run("native token: client credentials have no human subject", func(t *testing.T) {
-		for name, res := range map[string]TokenAuthResult{
-			"sub is the client id": {ClientID: "0oa-svc", Subject: "0oa-svc", Actor: "0oa-svc"},
-			"sub is the azp":       {ClientID: "c1", Subject: "svc-app", Actor: "svc-app"},
-			"no sub":               {ClientID: "c1", Actor: "c1"},
-		} {
-			t.Run(name, func(t *testing.T) {
-				id := tokenIdentity(9, res, nil)
-				assert.Nil(t, id.Subject)
-				require.NotNil(t, id.Actor)
-				assert.Equal(t, res.ClientID, id.Actor.ID)
-				assert.True(t, id.Actor.Verified())
-				assert.Equal(t, res.ClientID, id.Client.ID)
-				assert.Empty(t, id.OnBehalfOf())
-				assert.Equal(t, authidentity.AssuranceJWT, id.Assurance())
-				assert.Equal(t, authidentity.DelegationAsSelf, id.DelegationMode())
-			})
-		}
-	})
-
-	// The adapter's context, when the validator builds one, is used as is;
-	// only the App and the credential type are the proxy's. The fallback
-	// above is for validators that build none (removed in znqr.83).
+	// The adapter's context is used as is; only the App and the credential
+	// type are the proxy's.
 	t.Run("native token: the adapter's context wins", func(t *testing.T) {
 		ctx := &authidentity.IdentityContext{
 			Subject:     &authidentity.Principal{Issuer: "https://idp", ID: "alice", Verification: authidentity.VerificationVerified},
@@ -202,22 +173,11 @@ func TestIdentityBuilders(t *testing.T) {
 		assert.Equal(t, 2, id.DelegationDepth())
 		assert.Equal(t, uint(77), ctx.AppID, "the validator's context is not modified")
 	})
-
-	t.Run("native token: a human token without act has no actor", func(t *testing.T) {
-		id := tokenIdentity(9, TokenAuthResult{ClientID: "c1", Subject: "alice", Actor: "c1"}, nil)
-		require.NotNil(t, id.Subject)
-		assert.Equal(t, "alice", id.Subject.ID)
-		assert.True(t, id.Subject.Verified())
-		assert.Nil(t, id.Actor)
-		assert.Equal(t, "c1", id.ActingAgent())
-		assert.Equal(t, 0, id.DelegationDepth())
-		assert.Equal(t, authidentity.AssuranceDelegated, id.Assurance())
-	})
 }
 
-// A JWT-SVID keeps its credential type, so its actor stays attested (R10);
+// An SVID keeps its credential type, so its actor stays attested (R10);
 // any other context a validator builds is a JWT credential.
-func TestTokenIdentity_JWTSVIDIsAttested(t *testing.T) {
+func TestTokenIdentity_SVIDIsAttested(t *testing.T) {
 	const spiffeID = "spiffe://example.org/bot"
 	svid := &authidentity.IdentityContext{
 		CredentialType: authidentity.CredentialSVIDJWT,
@@ -230,9 +190,14 @@ func TestTokenIdentity_JWTSVIDIsAttested(t *testing.T) {
 	assert.Equal(t, spiffeID, id.Actor.ID)
 	assert.Nil(t, id.Subject)
 
+	cert := &authidentity.IdentityContext{CredentialType: authidentity.CredentialSVIDX509, Actor: svid.Actor}
+	id = tokenIdentity(9, TokenAuthResult{Actor: spiffeID, Identity: cert}, nil)
+	assert.Equal(t, authidentity.CredentialSVIDX509, id.CredentialType)
+	assert.Equal(t, authidentity.AssuranceAttested, id.Assurance())
+
 	mtls := &authidentity.IdentityContext{CredentialType: authidentity.CredentialMTLS, Actor: svid.Actor}
 	id = tokenIdentity(9, TokenAuthResult{Identity: mtls}, nil)
-	assert.Equal(t, authidentity.CredentialJWT, id.CredentialType, "only a JWT-SVID raises a token above jwt")
+	assert.Equal(t, authidentity.CredentialJWT, id.CredentialType, "only an SVID raises a token above jwt")
 }
 
 // The /ai/ loopback hands the whole identity context to the inner hop; the

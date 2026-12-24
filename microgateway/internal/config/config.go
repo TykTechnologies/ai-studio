@@ -127,6 +127,20 @@ type ServerConfig struct {
 	TLSEnabled      bool          `env:"TLS_ENABLED" envDefault:"false"`
 	TLSCertPath     string        `env:"TLS_CERT_PATH"`
 	TLSKeyPath      string        `env:"TLS_KEY_PATH"`
+	// SPIFFEX509Enabled has the TLS listener ask for a client certificate and
+	// accept a workload's X.509-SVID on endpoints with token authentication on
+	// (Enterprise, TAS-84 znqr.65). Clients without one are served as before.
+	SPIFFEX509Enabled bool `env:"SPIFFE_X509_ENABLED" envDefault:"false"`
+	// SPIFFEX509Header names the request header in which a load balancer that
+	// ends the clients' mTLS connections passes the client certificate
+	// (Enterprise, TAS-84 znqr.65); empty: none is read. It works with or
+	// without the gateway's own TLS listener, and is read only from the peers
+	// in SPIFFEX509TrustedProxies (addresses and CIDR ranges), which must set
+	// or remove it on every request.
+	SPIFFEX509Header         string   `env:"SPIFFE_X509_HEADER"`
+	SPIFFEX509HeaderFormat   string   `env:"SPIFFE_X509_HEADER_FORMAT" envDefault:"pem"` // pem (URL-encoded) or rfc9440
+	SPIFFEX509TrustedProxies []string `env:"SPIFFE_X509_TRUSTED_PROXIES" envSeparator:","`
+
 	ReadTimeout     time.Duration `env:"READ_TIMEOUT" envDefault:"300s"`
 	WriteTimeout    time.Duration `env:"WRITE_TIMEOUT" envDefault:"300s"`
 	IdleTimeout     time.Duration `env:"IDLE_TIMEOUT" envDefault:"120s"`
@@ -261,7 +275,9 @@ type HubSpokeConfig struct {
 	CredentialSync string `env:"EDGE_CREDENTIAL_SYNC" envDefault:"on_demand"`
 	// CredentialSyncMaxAge is how long the synced list is trusted after
 	// the last successful sync; past it the edge behaves as on_demand
-	// until a sync succeeds. 0 means no limit.
+	// until a sync succeeds. It is also how long the token binding table is
+	// used after the control plane last confirmed it, on every edge; past it
+	// identity provider tokens get a retryable 503. 0 means no limit.
 	CredentialSyncMaxAge time.Duration `env:"EDGE_CREDENTIAL_SYNC_MAX_AGE" envDefault:"24h"`
 	EdgeID            string        `env:"EDGE_ID" envDefault:""`
 	EdgeNamespace     string        `env:"EDGE_NAMESPACE" envDefault:""`
@@ -365,6 +381,18 @@ func (h HubSpokeConfig) validateEndpoints() error {
 		return fmt.Errorf("EDGE_CREDENTIAL_SYNC_MAX_AGE must not be negative (0 means no limit): %s", h.CredentialSyncMaxAge)
 	}
 	return nil
+}
+
+// credentialSyncMaxAgeWarning is what to log at start about a
+// CredentialSyncMaxAge too short for the heartbeat interval, "" when it is
+// not: each heartbeat confirms the token binding table, so a limit below two
+// intervals passes with the control plane up.
+func (h HubSpokeConfig) credentialSyncMaxAgeWarning() string {
+	if h.CredentialSyncMaxAge <= 0 || h.CredentialSyncMaxAge >= 2*h.HeartbeatInterval {
+		return ""
+	}
+	return fmt.Sprintf("EDGE_CREDENTIAL_SYNC_MAX_AGE (%s) is less than twice EDGE_HEARTBEAT_INTERVAL (%s): valid identity provider tokens and SPIFFE IDs can get a 503 between heartbeats while the control plane is up; raise the limit or shorten the interval",
+		h.CredentialSyncMaxAge, h.HeartbeatInterval)
 }
 
 // IsTLSVerificationDisabled reports whether the hub-spoke client will use TLS
@@ -522,6 +550,11 @@ func Load(envFile string) (*Config, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid configuration: %w", err)
 	}
+	if cfg.IsEdge() {
+		if w := cfg.HubSpoke.credentialSyncMaxAgeWarning(); w != "" {
+			log.Warn().Msg(w)
+		}
+	}
 	if !cfg.Plugins.SourcePolicy.AllowsAll() {
 		log.Info().Str("allowed_sources", cfg.Plugins.SourcePolicy.String()).Msg("Plugin sources limited by PLUGINS_ALLOWED_SOURCES")
 	}
@@ -549,6 +582,17 @@ func (c *Config) Validate() error {
 		if c.Server.TLSCertPath == "" || c.Server.TLSKeyPath == "" {
 			return fmt.Errorf("TLS enabled but cert/key paths not provided")
 		}
+	}
+	if c.Server.SPIFFEX509Enabled {
+		if !c.IsEdge() {
+			return fmt.Errorf("SPIFFE_X509_ENABLED=true needs a Microgateway managed by AI Studio (GATEWAY_MODE=edge): the SPIFFE trust domains and agents come from the control plane")
+		}
+		if !c.Server.TLSEnabled {
+			return fmt.Errorf("SPIFFE_X509_ENABLED=true needs TLS_ENABLED=true: the client certificate comes with the TLS handshake")
+		}
+	}
+	if err := c.validateSPIFFEX509Header(); err != nil {
+		return err
 	}
 
 	// Validate cache configuration

@@ -250,6 +250,11 @@ func TestStarterCategories(t *testing.T) {
 		}
 		keys[c.Key], byID[c.ID] = true, c
 	}
+	var unplaced []CategoryID
+	for _, c := range Unplaced {
+		unplaced = append(unplaced, c.ID)
+	}
+	assert.Equal(t, []CategoryID{CategoryUnclassified, CategoryPrivacy, CategoryNotAttempted}, unplaced)
 }
 
 // A caller chooses the body, so what reading it allocates must not grow

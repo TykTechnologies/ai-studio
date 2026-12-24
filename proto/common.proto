@@ -203,6 +203,12 @@ message AppConfig {
   // from the first request. Unset in the snapshot, whose agent_apps lists
   // them. An older control plane never sets it.
   AgentAppConfig agent = 32;
+
+  // The agent types (CatalogAgentType.ID) the App's project expects its LLM
+  // requests to come from, and what happens to a request of another type
+  // ("flag" or "refuse"). Both empty when the project expects none.
+  repeated string expected_agent_types = 34;
+  string agent_type_mismatch_action = 35;
 }
 
 // TokenConfig represents an API token configuration
@@ -632,6 +638,31 @@ message ContextLedgerConfig {
   uint32 taxonomy_version_id = 4; // stamped on every call
   // Categories of known static blocks, sorted by fingerprint, bounded.
   repeated KnownFingerprintConfig known_fingerprints = 5;
+  // The decision model for blocks the rules and known_fingerprints leave open.
+  // Absent: none is asked. Edges released before it ignore it.
+  LedgerClassifierConfig classifier = 6;
+}
+
+// LedgerClassifierConfig is the decision model an edge asks for the category of
+// a block, and what it may ask about.
+message LedgerClassifierConfig {
+  uint32 llm_id = 1;          // in the snapshot's llms
+  string model = 2;
+  double sample = 3;          // share of the blocks it is asked about, above 0, up to 1
+  // The LLMs whose calls' content it may read, by the privacy scores; sorted.
+  // Content of any other call is not sent to it.
+  repeated uint32 readable_llm_ids = 4;
+  // The categories of taxonomy_version_id it can choose from, in their order.
+  repeated LedgerCategoryConfig categories = 5;
+}
+
+// LedgerCategoryConfig is a category as a taxonomy version describes it.
+message LedgerCategoryConfig {
+  uint32 id = 1;
+  string key = 2;
+  string name = 3;
+  string description = 4;
+  uint32 parent_id = 5;       // 0 for none
 }
 
 // KnownFingerprintConfig is the category of a block many sessions share.
@@ -696,6 +727,16 @@ message TokenIssuerConfig {
   // which the hub validates itself). Set only while it is on, so an issuer
   // without it keeps its checksum.
   bool jit_provisioning = 17;
+  // The groups of the issuer's users follow its tokens' groups claim
+  // (identity contract R12, TAS-84 znqr.312): the claim, the Studio group of
+  // each value, and the group of a user with no mapped value (0: none). An
+  // edge compares a token's groups with the ones its user was last given
+  // (TokenUserLink.groups) and has the hub apply newer ones (SyncTokenUser).
+  // Set only with a groups claim, so an issuer without one keeps its
+  // checksum.
+  string groups_claim = 18;
+  map<string, uint32> group_mapping = 19;
+  uint32 default_group_id = 20;
 }
 
 // TokenAuthSettingsConfig is the validation and provisioning settings

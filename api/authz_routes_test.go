@@ -108,6 +108,11 @@ func TestAuthzRoutes_RegistryLookup(t *testing.T) {
 	assert.Equal(t, authz.AnyAdmin, get("GET", "/api/v1/plugins/sidebar-menu").perm)
 	assert.Equal(t, authz.Write("tools"), get("GET", "/api/v1/tools/import/tyk/connections").perm, "importing creates a tool")
 	assert.Equal(t, authz.Read("marketplace"), get("GET", "/api/v1/admin/marketplaces").perm)
+	// The figures of a coding session, and the content of its calls.
+	assert.Equal(t, authz.Read("analytics"), get("GET", "/api/v1/analytics/coding-sessions").perm)
+	assert.Equal(t, authz.Read("analytics"), get("GET", "/api/v1/analytics/coding-sessions/:id").perm)
+	assert.Equal(t, authz.Read("analytics"), get("GET", "/api/v1/analytics/coding-sessions/:id/calls").perm)
+	assert.Equal(t, authz.Read("proxy-logs"), get("GET", "/api/v1/analytics/proxy-logs-for-app").perm)
 	assert.Equal(t, authz.Write("marketplace"), get("POST", "/api/v1/admin/marketplaces/validate").perm, "validate makes Studio fetch a URL")
 	assert.Equal(t, authz.Write("sso-profiles"), get("POST", "/api/v1/sso-profiles").perm)
 

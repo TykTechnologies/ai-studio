@@ -4,6 +4,7 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -57,4 +58,41 @@ func TestPolicyPackAPI_RefusesWhatAnAgentCannotUse(t *testing.T) {
 	var versions int64
 	require.NoError(t, db.Model(&models.PolicyPackVersion{}).Where("pack_id = ?", "eng").Count(&versions).Error)
 	assert.EqualValues(t, 2, versions)
+}
+
+// What an agent type does not enforce is a 409 that says what, on every route
+// that would put the policy in force, until the admin confirms the type.
+func TestPolicyPackAPI_ConfirmsWhatAnAgentDoesNotEnforce(t *testing.T) {
+	f := setupLifecycleAPI(t)
+	db := f.api.service.DB
+	require.NoError(t, models.EnsureAgentTypes(db))
+	require.NoError(t, models.EnsureSignInClients(db))
+	call := func(method, path string, body map[string]any, ok int) {
+		t.Helper()
+		w := apitest.PerformAuthRequest(f.router, method, "/api/v1"+path, body, f.admin.APIKey)
+		require.Equal(t, http.StatusConflict, w.Code, "%s %s: %s", method, path, w.Body.String())
+		var out PolicyConfirmationResponse
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+		require.Len(t, out.Errors, 1)
+		assert.Contains(t, out.Errors[0].Detail, "opencode")
+		require.Len(t, out.NeedsConfirmation, 1)
+		assert.Equal(t, "opencode", out.NeedsConfirmation[0].AgentType)
+		require.NotEmpty(t, out.NeedsConfirmation[0].NotEnforced)
+		assert.EqualValues(t, "sandbox.mode", out.NeedsConfirmation[0].NotEnforced[0].Field)
+		body["confirmed_agent_types"] = []string{"opencode"}
+		w = apitest.PerformAuthRequest(f.router, method, "/api/v1"+path, body, f.admin.APIKey)
+		require.Equal(t, ok, w.Code, "%s %s: %s", method, path, w.Body.String())
+	}
+	sandbox := policyDoc(`{"schema_version":1,"sandbox":{"mode":"workspace_write","enforcement":"lock"}}`)
+	for _, step := range []struct {
+		path string
+		body any
+	}{{"/policy-packs", map[string]any{"id": "eng", "name": "Engineering"}}, {"/policy-packs/eng/versions", sandbox}} {
+		w := apitest.PerformAuthRequest(f.router, "POST", "/api/v1"+step.path, step.body, f.admin.APIKey)
+		require.Equal(t, http.StatusCreated, w.Code, "assigned nowhere: %s", w.Body.String())
+	}
+	call("PUT", "/policy-assignments", map[string]any{"agent_type": "opencode", "pack_id": "eng"}, http.StatusOK)
+	call("PUT", "/sign-in-clients/opencode/policies", map[string]any{"pack_id": "eng", "pack_version": "1"}, http.StatusOK)
+	call("POST", "/policy-packs/eng/versions", sandbox, http.StatusCreated)
+	call("POST", "/policy-packs/eng/rollback", map[string]any{"version": "1"}, http.StatusOK)
 }

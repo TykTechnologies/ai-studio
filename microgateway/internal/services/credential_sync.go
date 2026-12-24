@@ -845,6 +845,9 @@ func storeApps(tx *gorm.DB, apps []*pb.AppConfig) error {
 			"project_archived":  app.ProjectArchived,
 
 			"managed_by_project": app.ManagedByProject,
+
+			"expected_agent_types":       database.JSONList(app.ExpectedAgentTypes),
+			"agent_type_mismatch_action": app.AgentTypeMismatchAction,
 		}
 		if app.BudgetStartDate != "" {
 			if start, err := time.Parse(time.RFC3339, app.BudgetStartDate); err == nil {
@@ -868,7 +871,8 @@ func storeApps(tx *gorm.DB, apps []*pb.AppConfig) error {
 			Columns: []clause.Column{{Name: "id"}},
 			DoUpdates: clause.AssignmentColumns([]string{"updated_at", "deleted_at", "name", "description", "owner_email",
 				"user_id", "is_active", "monthly_budget", "budget_start_date", "budget_period", "rate_limit_rpm", "namespace", "metadata",
-				"project_id", "project_code", "project_archived", "managed_by_project"}),
+				"project_id", "project_code", "project_archived", "managed_by_project",
+				"expected_agent_types", "agent_type_mismatch_action"}),
 		}).Create(rows[i:min(i+appBatch, len(rows))]).Error; err != nil {
 			return fmt.Errorf("store apps: %w", err)
 		}

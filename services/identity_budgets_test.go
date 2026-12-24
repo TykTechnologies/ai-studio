@@ -51,10 +51,12 @@ func checkIdentityBudgetList(t *testing.T, db *gorm.DB) {
 	add(1, "asserted", "token", 5000, "USD", now)
 	add(1, "verified", "registry", 70000, "USD", now.AddDate(0, -2, 0)) // an earlier period
 
-	judge := models.LLMChatRecord{LLMID: 1, Cost: 50000, TimeStamp: now, InteractionType: models.GuardrailJudgeInteraction}
-	judge.IdentityUserID, judge.SubjectVerification = &alice.ID, "verified"
-	judge.AgentTypeID, judge.AgentTypeSource = "team/reviewer", "registry"
-	require.NoError(t, db.Create(&judge).Error) // counts towards the judge LLM only
+	for _, own := range []models.InteractionType{models.GuardrailJudgeInteraction, models.ContextClassifierInteraction} {
+		call := models.LLMChatRecord{LLMID: 1, Cost: 50000, TimeStamp: now, InteractionType: own}
+		call.IdentityUserID, call.SubjectVerification = &alice.ID, "verified"
+		call.AgentTypeID, call.AgentTypeSource = "team/reviewer", "registry"
+		require.NoError(t, db.Create(&call).Error) // counts towards the called LLM only
+	}
 
 	list := func() map[string]IdentityBudgetView {
 		views, err := svc.ListIdentityBudgets(ctx)

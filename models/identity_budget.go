@@ -84,10 +84,10 @@ func DeleteUserIdentityBudget(db *gorm.DB, userID uint) error {
 // BudgetIdentity is who a record counts towards in identity budgets: the
 // verified Studio user (0: none) and the verified agent type ("": none). An
 // App key names no user, and an asserted or declared subject or agent type
-// never counts. Nor does a guardrail's judge call, which has the identity of
-// the request it judged but counts towards the judge LLM only.
+// never counts. Nor does one of the gateway's own calls: a guardrail's judge call
+// has the identity of the request it judged but counts towards the judge LLM only.
 func (r *LLMChatRecord) BudgetIdentity() (userID uint, agentType string) {
-	if r.InteractionType == GuardrailJudgeInteraction {
+	if r.InteractionType.OwnCall() {
 		return 0, ""
 	}
 	if r.IdentityUserID != nil && r.SubjectVerification == string(authidentity.VerificationVerified) {
@@ -106,10 +106,10 @@ func (r *LLMChatRecord) BudgetIdentity() (userID uint, agentType string) {
 // the predicate of the scope's index (ChatRecordIdentityUserIndex,
 // ChatRecordAgentTypeIndex).
 func IdentityBudgetRecords(scope string) (column, where string) {
-	const notJudge = " AND (interaction_type IS NULL OR interaction_type <> '" + string(GuardrailJudgeInteraction) + "')"
+	notOwn := " AND " + NotOwnCallSQL("")
 	if scope == IdentityBudgetAgentType {
 		return "agent_type_id", "agent_type_id <> '' AND agent_type_source IN ('" +
-			string(authidentity.AgentTypeRegistry) + "', '" + string(authidentity.AgentTypeToken) + "')" + notJudge
+			string(authidentity.AgentTypeRegistry) + "', '" + string(authidentity.AgentTypeToken) + "')" + notOwn
 	}
-	return "identity_user_id", "identity_user_id IS NOT NULL AND subject_verification = '" + string(authidentity.VerificationVerified) + "'" + notJudge
+	return "identity_user_id", "identity_user_id IS NOT NULL AND subject_verification = '" + string(authidentity.VerificationVerified) + "'" + notOwn
 }

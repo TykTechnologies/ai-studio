@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
@@ -37,8 +38,10 @@ type DatabaseHandler struct {
 	// agentTypes keeps the agent type catalog up to date from the records,
 	// nil without WithAgentTypeCatalog.
 	agentTypes *agentTypes
-	ctx        context.Context
-	cancel     context.CancelFunc
+	// ledgerRollups is set by WithLedgerRollups.
+	ledgerRollups bool
+	ctx           context.Context
+	cancel        context.CancelFunc
 	// workerDone is closed when the worker has returned.
 	workerDone chan struct{}
 	// recordsDone is closed when the analytics writer has returned: no more
@@ -102,6 +105,13 @@ type Option func(*DatabaseHandler)
 // the agent_types table, which Studio's migrations make and Migrate does not.
 func WithAgentTypeCatalog() Option {
 	return func(h *DatabaseHandler) { h.agentTypes = newAgentTypes(h.db) }
+}
+
+// WithLedgerRollups requests the context ledger's rollups of what is stored, in
+// Enterprise Edition while the ledger is on. It needs the ledger's tables, which
+// Studio's migrations make and Migrate does not.
+func WithLedgerRollups() Option {
+	return func(h *DatabaseHandler) { h.ledgerRollups = config.IsEnterprise() }
 }
 
 // NewDatabaseHandler creates a new database analytics handler. The tables it
@@ -251,7 +261,7 @@ func (h *DatabaseHandler) startWorker() {
 			h.teams.stamp(record)
 			h.agentTypes.flag(record)
 			err := h.createRecordWithRetry(func() error {
-				return h.db.Create(record).Error
+				return h.storeChatRecords([]*models.LLMChatRecord{record})
 			})
 			if err != nil {
 				logger.Log.Warn().
@@ -298,7 +308,7 @@ func (h *DatabaseHandler) startWorker() {
 			h.agentTypes.flag(records...)
 			startTime := time.Now()
 			err := h.createRecordWithRetry(func() error {
-				return h.db.CreateInBatches(records, 100).Error
+				return h.storeChatRecords(records)
 			})
 			processingTime := time.Since(startTime)
 

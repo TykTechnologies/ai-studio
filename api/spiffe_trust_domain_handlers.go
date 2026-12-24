@@ -22,10 +22,12 @@ type SPIFFETrustDomainInput struct {
 	// Audiences: a JWT-SVID's aud must include one of them; at least one.
 	Audiences []string `json:"audiences"`
 	// BundleSource is static (StaticBundle) or https_web
-	// (BundleEndpointURL, CABundle). https_spiffe is not supported yet.
+	// (BundleEndpointURL, CABundle). https_spiffe is not
+	// supported: use https_web with the CA of the endpoint's own
+	// certificate, or a static bundle.
 	BundleSource string `json:"bundle_source" enums:"static,https_web"`
 	// StaticBundle is the SPIFFE bundle (JWKS JSON) with at least one
-	// jwt-svid key. Public keys only: a bundle with a private or symmetric
+	// jwt-svid key or x509-svid CA. Public keys only: a bundle with a private or symmetric
 	// key is refused, whichever the source.
 	StaticBundle string `json:"static_bundle"`
 	// BundleEndpointURL is the trust domain's https SPIFFE bundle
@@ -129,7 +131,7 @@ func (a *API) getSPIFFETrustDomain(c *gin.Context) {
 }
 
 // @Summary Create a SPIFFE trust domain
-// @Description The bundle is static (a SPIFFE bundle with at least one jwt-svid key) or fetched by each edge from an https bundle endpoint (https_web), refreshed and kept when unreachable as issuers' JWKS are (the JWKS cache TTL and max staleness settings). https_spiffe is refused (400): it comes with X.509-SVID support. Full administrators.
+// @Description The bundle is static (a SPIFFE bundle with at least one jwt-svid key or x509-svid CA) or fetched by each edge from an https bundle endpoint (https_web), refreshed and kept when unreachable as issuers' JWKS are (the JWKS cache TTL and max staleness settings). https_spiffe is refused (400): use https_web, with the CA of the endpoint's own certificate in ca_bundle if it is a private one, or a static bundle. Full administrators.
 // @Tags token-auth
 // @Accept json
 // @Produce json

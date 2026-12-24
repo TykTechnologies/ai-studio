@@ -36,10 +36,16 @@ import (
 // of its rows count. The next first call of the thread is covered again. As
 // rollups are recomputed, so is the call when the missing rows still arrive.
 //
-// A guardrail judge's call (GuardrailJudgeInteraction) is not one of the
-// agent's calls, although its chat record has the user, agent type and session
-// id of the request it judged. It never gets a ledger row, and counts neither
-// in Calls nor in CoveredCalls, in any rollup.
+// A session is computed from its first 10,000 calls at most, and fewer when they
+// have very many blocks. Later calls are not covered and belong to its last turn.
+//
+// A call the gateway makes for itself (InteractionType.OwnCall) is not one of
+// the agent's calls, although a guardrail judge's chat record has the user,
+// agent type and session id of the request it judged. It never gets a ledger
+// row, and counts neither in Calls nor in CoveredCalls, in any rollup.
+//
+// The daily rollup counts the calls with a session id or an agent type. Other
+// API traffic can have no ledger row, so it is not in the figure either.
 //
 // A call can arrive when the partition of its day is gone, or was never made
 // because the ledger was just turned on. The hub leaves out that call's rows
@@ -70,24 +76,29 @@ import (
 // What a call's context was made of is known only while every raw row of its
 // session exists, and sessions can last longer than the retention. So before a
 // partition is dropped, on day D (UTC), the pre-drop hook of whichever raw
-// table comes first does this, in one transaction, for every session that has
-// rows in it and no RawExpiredOn yet:
+// table comes first does this for every session that has rows in it and no
+// RawExpiredOn yet, in one transaction for each:
 //
-//  1. It computes the session, its turns, and the days of its App and user a
-//     last time, from the calls before D only. Days that are already final are
-//     left as they are: another session's rows of that day may be gone.
+//  1. It computes the session, its turns and its share of its days a last time,
+//     from the raw rows of the calls before D only. A session without calls on D
+//     whose rollups are up to date is left as it is.
 //  2. It sets the session's RawExpiredOn to D.
 //
-// Only then does the partition go. A session that has a RawExpiredOn is left
-// alone, so when the drop fails and runs again on a later day, the first D
-// stays. From then on
+// Only then does the partition go. A session that could not be computed for
+// three days keeps the rollups it has, or gets one without a breakdown, and its
+// RawExpiredOn without step 1, so that it does not keep the partition. A session
+// that has a RawExpiredOn is left alone, so when the drop fails and runs again on
+// a later day, the first D stays. From then on the breakdown, CoveredCalls and
+// amounts of the session and its turns are final, and so is its share of each
+// day. Its calls on D and later, and any that arrive later, count in Calls only,
+// in every rollup.
 //
-//   - the breakdown, CoveredCalls and amounts of the session and its turns
-//     are final. Its calls on D and later count in Calls only, in every rollup;
-//   - day X of an App and user is final when one of their sessions with calls on
-//     X has a RawExpiredOn after X. A call of X that arrives later changes
-//     nothing in it. Days of other Apps are not affected, also for UserID 0,
-//     which stands for the unresolved users of every App.
+// A day of an App and user is the sum of its sessions' shares
+// (LedgerSessionDay), so a final session does not keep the others from being
+// computed again. The day itself is final once its shares are gone, some days
+// after its raw rows (LedgerSettings.SessionDaysFrom). A call of it that arrives
+// later changes nothing in it. Other Apps are not affected, also for UserID 0,
+// which stands for the unresolved users of every App.
 //
 // RawExpiredOn is a whole day, and step 1 stops before it, so that the session
 // and the day D agree on which calls are covered: also when the retention is
@@ -218,13 +229,11 @@ func (LedgerBlock) TableName() string { return "ledger_blocks" }
 // message block and thread, and one per static block, of covered calls.
 func SessionLedgerBlocks(db *gorm.DB, appID, userID uint, sessionID string) ([]LedgerBlock, error) {
 	var calls []LedgerCall
-	err := db.Select("call_id", "thread_id", "fp_version", "key_id", "parent_call_id", "static_call_id").
+	err := db.Select("call_id", "called_at", "thread_id", "fp_version", "key_id", "parent_call_id", "static_call_id").
 		Where("app_id = ? AND user_id = ? AND session_id = ?", appID, userID, sessionID).Find(&calls).Error
 	if err != nil {
 		return nil, err
 	}
-	covered := coveredLedgerCalls(calls)
-
 	var rows []LedgerBlock
 	err = db.Raw(`SELECT b.* FROM ledger_calls c JOIN ledger_blocks b ON b.call_id = c.call_id AND b.called_at = c.called_at
 		WHERE c.app_id = ? AND c.user_id = ? AND c.session_id = ? AND b.part IN (?, ?)
@@ -233,6 +242,18 @@ func SessionLedgerBlocks(db *gorm.DB, appID, userID uint, sessionID string) ([]L
 	if err != nil {
 		return nil, err
 	}
+	counted := CountedLedgerBlocks(CoveredLedgerCalls(calls), rows)
+	out := make([]LedgerBlock, len(counted))
+	for i, row := range counted {
+		out[i] = *row
+	}
+	return out, nil
+}
+
+// CountedLedgerBlocks returns the rows that count in Blocks and Bytes, of a
+// session's rows in the order they were sent. covered is CoveredLedgerCalls of
+// all its calls.
+func CountedLedgerBlocks(covered map[string]*LedgerCall, rows []LedgerBlock) (out []*LedgerBlock) {
 	type content struct {
 		fpVersion int16
 		keyID     int32
@@ -241,10 +262,10 @@ func SessionLedgerBlocks(db *gorm.DB, appID, userID uint, sessionID string) ([]L
 		hash      string
 	}
 	seen := map[content]bool{}
-	var out []LedgerBlock
-	for _, row := range rows {
+	for i := range rows {
+		row := &rows[i]
 		call := covered[string(row.CallID)]
-		if call == nil {
+		if call == nil || row.Part == contextledger.PartOutput || !row.CalledAt.Equal(call.CalledAt) {
 			continue
 		}
 		c := content{call.FPVersion, call.KeyID, row.Part, "", string(row.Fingerprint)}
@@ -256,16 +277,27 @@ func SessionLedgerBlocks(db *gorm.DB, appID, userID uint, sessionID string) ([]L
 			out = append(out, row)
 		}
 	}
-	return out, nil
+	return out
 }
 
-// coveredLedgerCalls returns, by CallID, the calls of a session that build
-// only on calls that are covered too.
-func coveredLedgerCalls(calls []LedgerCall) map[string]*LedgerCall {
-	needs, dependents := make(map[*LedgerCall]int, len(calls)), map[string][]*LedgerCall{}
-	var next []*LedgerCall
+// CoveredLedgerCalls returns, by CallID, the calls of a session that build
+// only on calls that are covered too. Of several rows with one CallID the first
+// is the call. As a call is covered after the ones it needs, going from parent
+// to parent always ends.
+func CoveredLedgerCalls(calls []LedgerCall) map[string]*LedgerCall {
+	byID := make(map[string]*LedgerCall, len(calls))
 	for i := range calls {
 		c := &calls[i]
+		if len(c.CallID) == 0 { // "" in ParentCallID is no call
+			continue
+		}
+		if have := byID[string(c.CallID)]; have == nil || c.CalledAt.Before(have.CalledAt) {
+			byID[string(c.CallID)] = c
+		}
+	}
+	needs, dependents := make(map[*LedgerCall]int, len(byID)), map[string][]*LedgerCall{}
+	var next []*LedgerCall
+	for _, c := range byID {
 		need := func(id []byte) {
 			needs[c]++
 			dependents[string(id)] = append(dependents[string(id)], c)
@@ -317,7 +349,7 @@ type LedgerFingerprint struct {
 	Kind        contextledger.Kind `gorm:"type:smallint;not null"`
 	Name        string             `gorm:"type:varchar(255);not null;default:''"`
 	Bytes       int                `gorm:"type:integer;not null"`
-	Sessions    int64              `gorm:"not null"` // sessions it was seen in
+	Sessions    int64              `gorm:"not null"` // the most sessions it was seen in within 24 hours
 	FirstSeenAt time.Time          `gorm:"not null"`
 	LastSeenAt  time.Time          `gorm:"not null;index"`
 }
@@ -326,7 +358,7 @@ type LedgerFingerprint struct {
 func (LedgerFingerprint) TableName() string { return "ledger_fingerprints" }
 
 // LedgerFingerprintCategory is the category of a dictionary entry in one
-// taxonomy version. Edges receive these pairs with their configuration.
+// taxonomy version. The hub sends edges no pairs yet.
 type LedgerFingerprintCategory struct {
 	FingerprintID     uint                     `gorm:"primaryKey;autoIncrement:false"`
 	TaxonomyVersionID uint                     `gorm:"primaryKey;autoIncrement:false"`
@@ -387,8 +419,10 @@ type LedgerTotals struct {
 }
 
 // LedgerTurnRollup is one turn of a session. TurnID is the harness's id of
-// the user prompt, or one the roller makes when it names none. It is final
-// when its session is (LedgerSessionRollup.RawExpiredOn).
+// the user prompt, or one the roller makes when it names none. A call that
+// names no turn belongs to the one before it, and those before the first turn
+// belong to that one. The rollup is final when its session is
+// (LedgerSessionRollup.RawExpiredOn).
 type LedgerTurnRollup struct {
 	ID        uint      `gorm:"primaryKey"`
 	AppID     uint      `gorm:"not null;uniqueIndex:idx_ledger_turn_rollups_turn,priority:1"`
@@ -398,6 +432,9 @@ type LedgerTurnRollup struct {
 	StartedAt time.Time `gorm:"not null;index"`
 	EndedAt   time.Time `gorm:"not null"`
 	LedgerTotals
+	// TaxonomyVersionID is that of the last covered call, 0 for none. Earlier
+	// calls can have been classified by another version; a category id means
+	// the same in all.
 	TaxonomyVersionID uint `gorm:"not null"`
 	UpdatedAt         time.Time
 }
@@ -426,7 +463,7 @@ type LedgerSessionRollup struct {
 	// breakdown is final once it is set.
 	RawExpiredOn *time.Time `gorm:"type:date"`
 	LedgerTotals
-	TaxonomyVersionID uint `gorm:"not null"`
+	TaxonomyVersionID uint `gorm:"not null"` // as in LedgerTurnRollup
 	UpdatedAt         time.Time
 }
 
@@ -436,6 +473,10 @@ func (LedgerSessionRollup) TableName() string { return "ledger_session_rollups" 
 // LedgerDailyRollup is the usage of a category by one user of an App on a UTC
 // day. A day is recomputed as a whole for an App and user, and its old rows
 // deleted, until it is final (see above).
+//
+// Tool names come from the clients. A day has rows for the LedgerToolLimit that
+// cost most; the others are added up as LedgerOtherTools. So has the usage of a
+// session or a turn.
 //
 // The rows with contextledger.CategoryNone hold the calls: Calls and
 // CoveredCalls, with no tool and no amounts. In all other rows those two are 0,
@@ -462,6 +503,33 @@ type LedgerDailyRollup struct {
 // TableName pins the table name.
 func (LedgerDailyRollup) TableName() string { return "ledger_daily_rollups" }
 
+// LedgerSessionDay is a session's share of a daily rollup, or, with SessionID
+// "", that of the App and user's calls without a session. A day is the sum of
+// its shares, so a session can be computed without the others of its days. It
+// is internal: no API reads it. Shares go some days after the raw rows, and from
+// then on their days are never written again (LedgerSettings.SessionDaysFrom).
+type LedgerSessionDay struct {
+	AppID      uint                     `gorm:"primaryKey;autoIncrement:false"`
+	UserID     uint                     `gorm:"primaryKey;autoIncrement:false"`
+	Day        time.Time                `gorm:"primaryKey;type:date;index:idx_ledger_session_days_day"`
+	SessionID  string                   `gorm:"primaryKey;type:varchar(255)"`
+	ProjectID  uint                     `gorm:"primaryKey;autoIncrement:false"`
+	TeamID     uint                     `gorm:"primaryKey;autoIncrement:false"`
+	AgentType  string                   `gorm:"primaryKey;type:varchar(64)"`
+	LLMID      uint                     `gorm:"primaryKey;autoIncrement:false"`
+	Model      string                   `gorm:"primaryKey;type:varchar(255)"`
+	CategoryID contextledger.CategoryID `gorm:"primaryKey;autoIncrement:false;type:smallint"`
+	Tool       string                   `gorm:"primaryKey;type:varchar(255)"`
+	Currency   string                   `gorm:"primaryKey;type:varchar(8)"`
+
+	Calls        int64 `gorm:"not null;default:0"`
+	CoveredCalls int64 `gorm:"not null;default:0"`
+	LedgerAmounts
+}
+
+// TableName pins the table name.
+func (LedgerSessionDay) TableName() string { return "ledger_session_days" }
+
 // LedgerSettings are the ledger's settings, one row with id 1; without it
 // the ledger is off.
 type LedgerSettings struct {
@@ -476,6 +544,9 @@ type LedgerSettings struct {
 	// asked about, 0 to 1.
 	ClassifierLLMID  *uint
 	ClassifierSample float64 `gorm:"not null"`
+	// SessionDaysFrom is the first day LedgerSessionDay still has all rows of.
+	// Daily rollups before it are never written again. NULL until some went.
+	SessionDaysFrom *time.Time `gorm:"type:date"`
 	// Archive is the configuration of the archive sink, "" for none.
 	// Credentials in it are secret references, never values.
 	Archive   string `gorm:"type:text;not null;default:''"`
@@ -645,6 +716,7 @@ func ledgerModels() []any {
 	return []any{
 		&LedgerKey{}, &LedgerFingerprint{}, &LedgerFingerprintCategory{},
 		&LedgerTurnRollup{}, &LedgerSessionRollup{}, &LedgerDailyRollup{},
+		&LedgerRollRequest{}, &LedgerSessionDay{},
 		&LedgerSettings{}, &LedgerCategory{}, &Taxonomy{}, &TaxonomyVersion{}, &TaxonomyCategory{},
 		&LedgerInsight{}, &WhatIfResult{},
 	}
@@ -683,7 +755,8 @@ func migrateLedger(db *gorm.DB) error {
 // EnsureStarterTaxonomy seeds the starter coding taxonomy, published, and the
 // ids of its categories. It runs on every start under the migration lock. Ids
 // that are missing are added, but a version is never changed once it exists: a
-// later set of starter categories needs a version of its own.
+// later set of starter categories needs a version of its own, and its keys can
+// be taken: by a category an administrator added, which keeps key and id.
 func EnsureStarterTaxonomy(db *gorm.DB) error {
 	now := time.Now().UTC()
 	err := db.Transaction(func(tx *gorm.DB) error {

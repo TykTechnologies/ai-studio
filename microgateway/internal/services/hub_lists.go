@@ -87,7 +87,8 @@ type hubLists struct {
 	// want is the latest list of each kind, stored the hash of the row.
 	want     map[string]wantedList
 	stored   map[string]string
-	tables   []*hubTable // in the order of their first store
+	tables   []*hubTable           // in the order of their first store
+	last     func(context.Context) // whenStored
 	retrying bool
 	wake     chan struct{} // ends the wait between background writes
 	retryMin time.Duration
@@ -170,6 +171,19 @@ func (l *hubLists) store(name string, write func(context.Context) error) {
 	l.startLocked(true)
 }
 
+// whenStored has write run once in the background, after what is not stored
+// yet. If some of that cannot be stored then, or something newer has come,
+// write is dropped, as is one that another call replaces.
+func (l *hubLists) whenStored(write func(context.Context)) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.last = write
+	if !l.retrying {
+		l.retrying = true
+		go l.write()
+	}
+}
+
 // startLocked has what is not stored written; changed: there is something
 // newer than what a write that failed was about, so it is tried at once.
 func (l *hubLists) startLocked(changed bool) {
@@ -202,7 +216,8 @@ func (l *hubLists) note(kind string, msg proto.Message) (bool, error) {
 	return changed, nil
 }
 
-// flush writes the lists whose row is not the latest, then the tables. Writes
+// flush writes the lists whose row is not the latest, then the tables, and
+// when all of it is stored what whenStored was given. Writes
 // are one at a time and each takes the latest list, so an older one never
 // replaces it. A table's write ends with tables or after tableTimeout.
 func (l *hubLists) flush(tables context.Context, tableTimeout time.Duration) error {
@@ -232,7 +247,20 @@ func (l *hubLists) flush(tables context.Context, tableTimeout time.Duration) err
 		l.stored[row.Kind] = row.Hash
 		l.mu.Unlock()
 	}
-	return errors.Join(failed, l.flushTables(tables, tableTimeout))
+	failed = errors.Join(failed, l.flushTables(tables, tableTimeout))
+	l.mu.Lock()
+	last := l.last
+	l.last = nil
+	if !l.settledLocked() {
+		last = nil
+	}
+	l.mu.Unlock()
+	if last != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), hubListWriteTimeout)
+		defer cancel()
+		last(ctx)
+	}
+	return failed
 }
 
 // flushTables writes the tables with something new. Under writeMu.
@@ -298,13 +326,14 @@ func (l *hubLists) write() {
 func (l *hubLists) settled(err error) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if err != nil || !l.settledLocked() {
+	if err != nil || l.last != nil || !l.settledLocked() {
 		return false
 	}
 	l.retrying = false
 	return true
 }
 
+// settledLocked reports whether the database has the latest lists and tables.
 func (l *hubLists) settledLocked() bool {
 	for kind, w := range l.want {
 		if l.stored[kind] != w.hash {

@@ -303,10 +303,14 @@ type pulseRecorder struct {
 	logs, records, events, calls int
 }
 
-func (r *pulseRecorder) RecordChatRecord(context.Context, *models.LLMChatRecord)     {}
+func (r *pulseRecorder) RecordChatRecord(ctx context.Context, rec *models.LLMChatRecord) {
+	r.RecordChatRecordsBatch(ctx, []*models.LLMChatRecord{rec})
+}
 func (r *pulseRecorder) RecordChatLogEntry(context.Context, *models.LLMChatLogEntry) {}
-func (r *pulseRecorder) RecordProxyLog(context.Context, *models.ProxyLog)            {}
-func (r *pulseRecorder) SetAsGlobalHandler()                                         {}
+func (r *pulseRecorder) RecordProxyLog(ctx context.Context, l *models.ProxyLog) {
+	r.RecordProxyLogsBatch(ctx, []*models.ProxyLog{l})
+}
+func (r *pulseRecorder) SetAsGlobalHandler() {}
 func (r *pulseRecorder) RecordToolCall(context.Context, string, time.Time, int, uint) {
 	r.mu.Lock()
 	r.calls++

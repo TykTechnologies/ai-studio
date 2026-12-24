@@ -480,7 +480,7 @@ func (t *TykConnection) IsUsable() bool {
 
 // tokenHint returns the last four characters of a token, or "".
 func tokenHint(v string) string {
-	if len(v) < 8 {
+	if len(v) < 8 || v == secrets.RefusedCredential { // the marker of a value that did not decrypt
 		return ""
 	}
 	return v[len(v)-4:]
