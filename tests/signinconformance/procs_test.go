@@ -49,7 +49,7 @@ func TestMain(m *testing.M) {
 		_, _ = io.Copy(io.Discard, os.Stdin) // ends with the test binary
 		stopOwned(func(v string) bool { return v == o })
 		_ = os.RemoveAll(os.Getenv(rootVar))
-		removeNetworks(o)
+		removeNetworks(func(v string) bool { return v == o })
 		return
 	}
 	if err := startReaper(); err != nil {
@@ -60,6 +60,7 @@ func TestMain(m *testing.M) {
 	if n := stopOwned(ownerGone); n > 0 {
 		fmt.Printf("signinconformance: stopped %d processes an earlier run left behind\n", n)
 	}
+	removeNetworks(ownerGone)
 	os.Exit(m.Run())
 }
 
@@ -85,11 +86,16 @@ func startReaper() error {
 	return cmd.Start()
 }
 
-// removeNetworks removes a run's Docker networks, which carry its owner as a
-// label. A network goes only after its containers.
-func removeNetworks(owner string) {
-	out, _ := exec.Command("docker", "network", "ls", "-q", "--filter", "label="+ownerVar+"="+owner).Output()
-	for _, id := range strings.Fields(string(out)) {
+// removeNetworks removes the Docker networks whose owner, which they carry as
+// a label, matches. A network goes only after its containers.
+func removeNetworks(match func(owner string) bool) {
+	out, _ := exec.Command("docker", "network", "ls", "--filter", "label="+ownerVar,
+		"--format", `{{.ID}} {{.Label "`+ownerVar+`"}}`).Output()
+	for _, line := range strings.Split(string(out), "\n") {
+		id, owner, _ := strings.Cut(line, " ")
+		if owner == "" || !match(owner) {
+			continue
+		}
 		for range 20 {
 			if exec.Command("docker", "network", "rm", id).Run() == nil {
 				break

@@ -349,12 +349,20 @@ func (s *stack) edgeHolds(t *testing.T, token string) bool {
 // query reads a database file of one of the processes.
 func query(t *testing.T, file string, out any, stmt string, args ...any) {
 	t.Helper()
+	require.NoError(t, tryQuery(file, out, stmt, args...))
+}
+
+func tryQuery(file string, out any, stmt string, args ...any) error {
 	db, err := gorm.Open(sqlite.Open("file:"+file+"?mode=ro"), &gorm.Config{})
-	require.NoError(t, err)
+	if err != nil {
+		return err
+	}
 	sqlDB, err := db.DB()
-	require.NoError(t, err)
+	if err != nil {
+		return err
+	}
 	defer sqlDB.Close()
-	require.NoError(t, db.Raw(stmt, args...).Scan(out).Error)
+	return db.Raw(stmt, args...).Scan(out).Error
 }
 
 // session is a browser session at the front.

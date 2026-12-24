@@ -109,9 +109,20 @@ func testPolicy(t *testing.T, agent string, public bool, version, address *strin
 	published := time.Now()
 	want := s.wantSettings(t, pack, v2, agentType)
 	c.expireSettings()
-	require.Eventually(t, func() bool {
-		return strings.Contains(c.ask(runPrompt+"hostname"), c.denied) && s.recordedLast(t).ManagedPolicyVersion == v2
-	}, tokenTTL+3*time.Minute, 15*time.Second, "version %s is not in force", v2)
+	waitFor(t, "version "+v2+" in force", tokenTTL+3*time.Minute, 15*time.Second, func() error {
+		out, err := c.try(runPrompt + "hostname")
+		if err != nil {
+			return fmt.Errorf("%w: %s", err, out)
+		}
+		if !strings.Contains(out, c.denied) {
+			return fmt.Errorf("the command is not denied: %s", out)
+		}
+		got, err := s.recordedLast()
+		if err == nil && got.ManagedPolicyVersion != v2 {
+			err = fmt.Errorf("the last call is recorded with version %q", got.ManagedPolicyVersion)
+		}
+		return err
+	})
 	require.JSONEq(t, want, s.servedSettings(t))
 	s.recorded(t, agentType, pack, v2)
 	t.Logf("version %s in force and recorded %s after it was published", v2, time.Since(published).Round(time.Second))
@@ -142,6 +153,27 @@ func testPolicy(t *testing.T, agent string, public bool, version, address *strin
 	assert.Empty(t, s.vendor.refused())
 }
 
+// waitFor tries until there is no error, at most for limit. An error only means
+// not yet: an agent can stop while it renews its token, and a database can be
+// locked. The last one is in the failure.
+func waitFor(t *testing.T, what string, limit, every time.Duration, try func() error) {
+	t.Helper()
+	deadline := time.Now().Add(limit)
+	for {
+		err := try()
+		if err == nil {
+			return
+		}
+		if time.Now().Add(every).After(deadline) {
+			require.NoError(t, err, "no %s within %s; the last try", what, limit)
+		}
+		time.Sleep(every)
+	}
+}
+
+// quick is for requests that need no more than a moment.
+var quick = &http.Client{Timeout: 30 * time.Second}
+
 // report writes a line to the test's output and, for a CI job's summary, to the
 // file SIGNIN_REPORT.
 func report(t *testing.T, format string, args ...any) {
@@ -165,11 +197,14 @@ func policyImage(t *testing.T, agent string) string {
 	t.Helper()
 	name, npm := "claude", "@anthropic-ai/claude-code"
 	if agent == "codex" {
+		if image := os.Getenv("SIGNIN_CODEX_IMAGE"); image != "" {
+			return image
+		}
 		name, npm = "codex", "@openai/codex"
 	}
 	version := os.Getenv("SIGNIN_" + strings.ToUpper(name) + "_VERSION")
 	if version == "" {
-		res, err := http.Get("https://registry.npmjs.org/" + npm + "/latest")
+		res, err := quick.Get("https://registry.npmjs.org/" + npm + "/latest")
 		require.NoError(t, err)
 		defer res.Body.Close()
 		require.Equal(t, http.StatusOK, res.StatusCode)
@@ -286,7 +321,7 @@ func (s *stack) settingsStatus(t *testing.T, token string) int {
 	req, err := http.NewRequest(http.MethodGet, address, nil)
 	require.NoError(t, err)
 	req.Header.Set("Authorization", "Bearer "+token)
-	res, err := http.DefaultClient.Do(req)
+	res, err := quick.Do(req)
 	require.NoError(t, err)
 	res.Body.Close()
 	return res.StatusCode
@@ -300,21 +335,22 @@ type record struct {
 	ManagedPolicyVerification, ManagedPolicyChecksum string
 }
 
-func (s *stack) recordedLast(t *testing.T) record {
-	t.Helper()
-	var out record
-	query(t, s.studioD, &out, `SELECT * FROM llm_chat_records ORDER BY id DESC LIMIT 1`)
-	return out
+func (s *stack) recordedLast() (out record, err error) {
+	err = tryQuery(s.studioD, &out, `SELECT * FROM llm_chat_records ORDER BY id DESC LIMIT 1`)
+	return out, err
 }
 
 // recorded waits until the last call is recorded with the policy.
 func (s *stack) recorded(t *testing.T, agentType, pack, version string) {
 	t.Helper()
 	var got record
-	require.Eventually(t, func() bool {
-		got = s.recordedLast(t)
-		return got.ManagedPolicyVersion == version
-	}, 30*time.Second, 500*time.Millisecond, "no call with version %s", version)
+	waitFor(t, "call recorded with version "+version, 30*time.Second, 500*time.Millisecond, func() (err error) {
+		got, err = s.recordedLast()
+		if err == nil && got.ManagedPolicyVersion != version {
+			err = fmt.Errorf("the last call is recorded with version %q", got.ManagedPolicyVersion)
+		}
+		return err
+	})
 	got.ManagedPolicyChecksum = ""
 	require.Equal(t, record{UserID: s.userID, AppID: s.appID, AgentTypeID: agentType, AgentTypeSource: "token",
 		ManagedPolicyID: pack, ManagedPolicyVersion: version, ManagedPolicyVerification: "verified"}, got)
