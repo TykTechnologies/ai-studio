@@ -52,3 +52,42 @@ func CacheWrite1hPromptTokens(r ITokenResponse) int {
 	}
 	return min(max(tr.GetCacheWrite1hPromptTokens(), 0), max(r.GetCacheWritePromptTokens(), 0))
 }
+
+// IReasoningResponse is a token response whose vendor says how much of the
+// completion was reasoning. GetReasoningTokens is part of GetResponseTokens,
+// never on top of it; nil when the vendor did not say.
+type IReasoningResponse interface {
+	ITokenResponse
+	GetReasoningTokens() *int
+}
+
+// ReasoningTokens returns a response's reasoning tokens, between 0 and its
+// response tokens, or nil when the vendor did not report them.
+func ReasoningTokens(r ITokenResponse) *int {
+	rr, ok := r.(IReasoningResponse)
+	if !ok {
+		return nil
+	}
+	n := rr.GetReasoningTokens()
+	if n == nil {
+		return nil
+	}
+	v := min(max(*n, 0), max(r.GetResponseTokens(), 0))
+	return &v
+}
+
+// IPartialUsageResponse is a token response that knows which of its counts
+// the vendor's answer did not hold in a readable form.
+type IPartialUsageResponse interface {
+	ITokenResponse
+	MissingUsage() (prompt, completion bool)
+}
+
+// MissingUsage returns which counts of a response could not be read; none for
+// a response that does not say.
+func MissingUsage(r ITokenResponse) (prompt, completion bool) {
+	if pr, ok := r.(IPartialUsageResponse); ok {
+		return pr.MissingUsage()
+	}
+	return false, false
+}

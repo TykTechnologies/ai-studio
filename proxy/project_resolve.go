@@ -51,19 +51,29 @@ var errNoProjectsHere = projects.ErrProjectNotApplicable.WithMessage(
 // checked the credential is active. A refusal comes back as a
 // *projects.Error; anything else is an error resolving it.
 func (cv *CredentialValidator) resolvePersonalKey(r *http.Request, cred *models.Credential) (*models.App, *http.Request, error) {
-	ps := projectsOf(cv.service)
-	if ps == nil {
-		// Gateways without projects have no personal keys.
-		return nil, r, projects.ErrProjectNotAllowed.WithMessage("personal keys are not supported on this gateway")
-	}
-	res, err := ps.ResolveRequest(r.Context(), cred, nil, projectHeader(r))
+	res, err := ResolvePersonalKey(r.Context(), projectsOf(cv.service), cred, projectHeader(r))
 	if err != nil {
 		return nil, r, err
 	}
-	if res == nil || res.App == nil {
-		return nil, r, projects.ErrProjectNotAllowed
-	}
 	return res.App, r.WithContext(withProjectResolved(r.Context(), res)), nil
+}
+
+// ResolvePersonalKey is resolvePersonalKey for the gateway service's projects
+// service ps (ProjectsSource) and code, an X-Tyk-Project value. The resolution
+// it returns has an App.
+func ResolvePersonalKey(ctx context.Context, ps projects.Service, cred *models.Credential, code string) (*projects.Resolution, error) {
+	if ps == nil {
+		// Gateways without projects have no personal keys.
+		return nil, projects.ErrProjectNotAllowed.WithMessage("personal keys are not supported on this gateway")
+	}
+	res, err := ps.ResolveRequest(ctx, cred, nil, code)
+	if err != nil {
+		return nil, err
+	}
+	if res == nil || res.App == nil {
+		return nil, projects.ErrProjectNotAllowed
+	}
+	return res, nil
 }
 
 // respondPersonalKeyError answers a personal key that could not be resolved:
@@ -75,6 +85,23 @@ func (cv *CredentialValidator) respondPersonalKeyError(w http.ResponseWriter, r 
 		return
 	}
 	respondCredentialCheckUnavailable(w, err)
+}
+
+// ResolveAppProject applies the projects service's rules to an
+// authenticated App, as every gateway route does: a member App of an
+// archived project is refused (projects.ErrProjectArchived), and code, an
+// X-Tyk-Project value, must name the App's own project. ps is the gateway
+// service's projects service (ProjectsSource). With none there is no
+// project to resolve; a code is then refused. A refusal is a
+// *projects.Error; any other error means the rules could not be applied.
+func ResolveAppProject(ctx context.Context, ps projects.Service, app *models.App, code string) (*projects.Resolution, error) {
+	if ps == nil {
+		if code != "" {
+			return nil, errNoProjectsHere
+		}
+		return nil, nil
+	}
+	return ps.ResolveRequest(ctx, nil, app, code)
 }
 
 // resolveProject applies X-Tyk-Project to an authenticated request (DESIGN
@@ -92,14 +119,10 @@ func (cv *CredentialValidator) resolveProject(w http.ResponseWriter, r *http.Req
 	if !ok {
 		code := projectHeader(r)
 		ps := projectsOf(cv.service)
-		if ps == nil {
-			if code != "" {
-				cv.refuseProject(w, r, errNoProjectsHere)
-				return r, true
-			}
+		if code == "" && ps == nil {
 			return r, false
 		}
-		res, err := ps.ResolveRequest(r.Context(), nil, app, code)
+		res, err := ResolveAppProject(r.Context(), ps, app, code)
 		if err != nil {
 			var pe *projects.Error
 			if errors.As(err, &pe) {

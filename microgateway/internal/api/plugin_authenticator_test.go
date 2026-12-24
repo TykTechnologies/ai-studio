@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/microgateway/plugins"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/gatewayplugin/interfaces"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
 	"github.com/stretchr/testify/assert"
@@ -106,6 +107,25 @@ func TestPluginAuthenticator_FirstAcceptWins(t *testing.T) {
 	assert.Equal(t, "docs", pm.gotReq.Request.Context.Metadata["endpoint_slug"])
 }
 
+// A plugin's typed subject and actor reach the result as the plugin sent
+// them; the proxy decides what they count as (pluginIdentity).
+func TestPluginAuthenticator_TypedSubjectAndActor(t *testing.T) {
+	subject := &authidentity.Principal{Issuer: "https://idp", ID: "alice", Verification: authidentity.VerificationVerified}
+	actor := &authidentity.Principal{ID: "bot", Verification: authidentity.VerificationDeclared}
+	pm := &fakeAuthPluginManager{
+		attached: map[string]int{"datasource": 1},
+		loaded:   map[string][]*plugins.LoadedPlugin{"datasource": {{ID: 1, Name: "idp"}}},
+		answers: map[uint]func(*interfaces.AuthRequest) (*interfaces.AuthResponse, error){1: func(*interfaces.AuthRequest) (*interfaces.AuthResponse, error) {
+			return &interfaces.AuthResponse{Authenticated: true, AppID: "7", Subject: subject, Actor: actor}, nil
+		}},
+	}
+	res, err := newPluginAuthenticator(nil, pm, nil).authenticate(authRequest(), docsTarget, "tok", proxy.CredTypeBearer)
+	require.NoError(t, err)
+	assert.Equal(t, proxy.AuthAccepted, res.Outcome)
+	assert.Equal(t, subject, res.SubjectPrincipal)
+	assert.Equal(t, actor, res.Actor)
+}
+
 func TestPluginAuthenticator_AllRefuse(t *testing.T) {
 	pm := &fakeAuthPluginManager{
 		attached: map[string]int{"datasource": 2},
@@ -166,4 +186,32 @@ func TestPluginAuthenticator_RequestKind(t *testing.T) {
 			assert.Equal(t, want, pm.gotCtx.RequestKind)
 		})
 	}
+}
+
+// erroringAuthPlugins is a plugin manager whose lookup fails.
+type erroringAuthPlugins struct{ fakeAuthPluginManager }
+
+func (*erroringAuthPlugins) GetAuthPlugins(string, uint) (int, []*plugins.LoadedPlugin, error) {
+	return 0, nil, errors.New("plugin registry down")
+}
+
+// attached (AuthHooks.AuthPluginsAttached, znqr.33) counts the plugins
+// attached to the endpoint, loaded or not, under the endpoint type the
+// plugin manager files LLM plugins under; a lookup error is returned.
+func TestPluginAuthenticator_Attached(t *testing.T) {
+	llmTarget := proxy.AuthTarget{Kind: proxy.AuthTargetLLM, ID: 5, Slug: "gpt"}
+
+	none := &fakeAuthPluginManager{}
+	got, err := newPluginAuthenticator(nil, none, nil).attached(llmTarget)
+	require.NoError(t, err)
+	assert.False(t, got, "no plugins")
+	assert.Equal(t, plugins.AuthEndpointLLM, none.gotType)
+
+	unloaded := &fakeAuthPluginManager{attached: map[string]int{plugins.AuthEndpointLLM: 1}}
+	got, err = newPluginAuthenticator(nil, unloaded, nil).attached(llmTarget)
+	require.NoError(t, err)
+	assert.True(t, got, "an attached plugin counts even when it could not be loaded")
+
+	_, err = newPluginAuthenticator(nil, &erroringAuthPlugins{}, nil).attached(llmTarget)
+	assert.Error(t, err)
 }

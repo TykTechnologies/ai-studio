@@ -19,8 +19,10 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/pkg/corsutil"
+	"github.com/TykTechnologies/midsommar/v2/pkg/oauthcimd"
 	"github.com/TykTechnologies/midsommar/v2/pkg/oauthredirect"
 	"github.com/TykTechnologies/midsommar/v2/pkg/oauthscope"
+	tokenauthpkg "github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/services/edge_management"
@@ -685,19 +687,43 @@ func (a *API) handleRegisterOAuthClient(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_client_metadata", ErrorDescription: "Unsupported token_endpoint_auth_method. Supported methods: client_secret_post, client_secret_basic, none"})
 		return
 	}
-	grantTypes := input.GrantTypes
-	if len(grantTypes) == 0 {
-		grantTypes = models.OAuthGrantTypesDefault
+	requested := input.GrantTypes
+	if len(requested) == 0 {
+		requested = models.OAuthGrantTypesDefault
 	}
-	for _, g := range grantTypes {
-		if !slices.Contains(models.OAuthGrantTypesDefault, g) {
-			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_client_metadata", ErrorDescription: "Unsupported grant type " + strconv.Quote(g) + ". Supported grant types: authorization_code, refresh_token"})
-			return
+	// A client may ask for every grant type the metadata advertises, as VS
+	// Code does. It is registered with those open to it, and the answer names
+	// them (RFC 7591 section 3.2.1).
+	//
+	// The device grant is not offered here: it is for clients Studio
+	// provisions (znqr.32), not for self-registered ones, whose name is
+	// whatever they chose (device-code phishing, znqr.100). The ID-JAG
+	// (jwt-bearer) grant is, in the Enterprise Edition, to confidential
+	// clients: registering it grants nothing by itself, since the token
+	// endpoint issues ID-JAG tokens only to a client an administrator (or
+	// its owner) has bound to an Agent (znqr.39).
+	registrable := models.OAuthGrantTypesDefault
+	if a.idjagValidator() != nil {
+		registrable = append(slices.Clone(registrable), tokenauthpkg.JWTBearerGrantType)
+	}
+	var grantTypes []string
+	for _, g := range requested {
+		if slices.Contains(registrable, g) && !slices.Contains(grantTypes, g) {
+			grantTypes = append(grantTypes, g)
 		}
 	}
-	if !slices.Contains(grantTypes, "authorization_code") {
-		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_client_metadata", ErrorDescription: "grant_types must include authorization_code: it is how a client gets its first tokens"})
+	codeClient := slices.Contains(grantTypes, "authorization_code")
+	idjagClient := slices.Contains(grantTypes, tokenauthpkg.JWTBearerGrantType)
+	if !codeClient && !idjagClient {
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_client_metadata", ErrorDescription: "grant_types must include a grant type a client gets its first tokens with. Supported grant types: " + strings.Join(registrable, ", ")})
 		return
+	}
+	if idjagClient && tokenAuthMethod == "none" {
+		if !codeClient {
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_client_metadata", ErrorDescription: "the jwt-bearer grant needs a confidential client: use client_secret_basic or client_secret_post"})
+			return
+		}
+		grantTypes = slices.DeleteFunc(grantTypes, func(g string) bool { return g == tokenauthpkg.JWTBearerGrantType })
 	}
 
 	oauthClientService := services.NewOAuthClientService(a.config.DB)
@@ -750,9 +776,9 @@ func (a *API) handleRegisterOAuthClient(c *gin.Context) {
 // @Param state query string false "Opaque value to be returned to client"
 // @Param code_challenge query string true "PKCE Code Challenge (S256)"
 // @Param code_challenge_method query string true "PKCE Code Challenge Method (must be 'S256')"
-// @Success 302 "Redirects to client's redirect_uri with code and state or to consent page"
+// @Success 302 "Redirects to client's redirect_uri with code and state, to the consent page, or a signed-out browser to the login page"
 // @Failure 400 {object} ErrorResponse "Invalid request parameters"
-// @Failure 401 "User not authenticated (redirects to login)"
+// @Failure 401 "User not authenticated, and the caller does not accept HTML"
 // @Failure 404 {object} ErrorResponse "Client not found"
 // @Router /oauth/authorize [get]
 func (a *API) handleOAuthAuthorize(c *gin.Context) {
@@ -802,6 +828,7 @@ func (a *API) handleOAuthAuthorize(c *gin.Context) {
 	// anything, so a token could be minted carrying any string a client cared to
 	// send. Reject what this platform does not issue, and default an omitted scope
 	// to mcp so clients that leave the parameter out still get a usable token.
+	requestedScope := scope
 	if scope == "" {
 		scope = oauthscope.Default
 	} else if bad := oauthscope.Unsupported(scope); len(bad) > 0 {
@@ -812,14 +839,34 @@ func (a *API) handleOAuthAuthorize(c *gin.Context) {
 		return
 	}
 
-	oauthClientService := services.NewOAuthClientService(a.config.DB)
-	client, err := oauthClientService.GetClient(clientID)
-	if err != nil {
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			log.Printf("Error fetching client %s: %v", clientID, err)
-		}
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "error_description": "Invalid client_id or server error."})
+	userCtx, exists := c.Get("user")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "access_denied", "error_description": "User not authenticated"})
 		return
+	}
+	currentUser, ok := userCtx.(*models.User)
+	if !ok || currentUser == nil {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "server_error", "error_description": "Invalid user session type"})
+		return
+	}
+
+	oauthClientService := services.NewOAuthClientService(a.config.DB)
+	var client *models.OAuthClient
+	if oauthcimd.IsClientIDURL(clientID) {
+		// A client_id URL names a Client ID Metadata Document.
+		if client = a.resolveCIMDClient(c, oauthClientService, clientID, currentUser); client == nil {
+			return
+		}
+	} else {
+		var err error
+		client, err = oauthClientService.GetClient(clientID)
+		if err != nil {
+			if !errors.Is(err, gorm.ErrRecordNotFound) {
+				log.Printf("Error fetching client %s: %v", clientID, err)
+			}
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "error_description": "Invalid client_id or server error."})
+			return
+		}
 	}
 
 	validRedirect, err := oauthClientService.ValidateRedirectURI(client, redirectURI)
@@ -842,15 +889,16 @@ func (a *API) handleOAuthAuthorize(c *gin.Context) {
 		})
 		return
 	}
-
-	userCtx, exists := c.Get("user")
-	if !exists {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "access_denied", "error_description": "User not authenticated"})
+	// Sign-in clients are Enterprise, at the root as under /x/.
+	if client.IsSignInClient() && !deviceGrantAvailable() {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "unauthorized_client", "error_description": "Coding agent sign-in needs the Enterprise Edition."})
 		return
 	}
-	currentUser, ok := userCtx.(*models.User)
-	if !ok || currentUser == nil {
-		c.JSON(http.StatusUnauthorized, gin.H{"error": "server_error", "error_description": "Invalid user session type"})
+	// A sign-in client is issued its own scope (llm) and nothing else; no
+	// other client is issued llm.
+	scope, scopeErr := clientScope(client, requestedScope)
+	if scopeErr != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_scope", "error_description": scopeErr})
 		return
 	}
 
@@ -1001,6 +1049,15 @@ func (a *API) handleGetConsentDetails(c *gin.Context) {
 		// covers a tool's REST endpoint as well, so a REST-only tool is named
 		// too, while a chat-only tool (unreachable either way) is not.
 		for _, app := range apps {
+			if clientDetails.IsSignInClient() {
+				// A coding agent's sign-in (llm scope) reaches the App's
+				// LLMs, not its tools: any active App of the user's own
+				// will do, as for the device sign-in.
+				if models.ApprovalOffersApp(&app, true) {
+					availableApps = append(availableApps, AppWithTools{ID: app.ID, Name: app.Name, Description: app.Description, Tools: []string{}})
+				}
+				continue
+			}
 			toolNames := make([]string, 0, len(app.Tools))
 			mcpReachable := false
 			for i := range app.Tools {
@@ -1021,7 +1078,9 @@ func (a *API) handleGetConsentDetails(c *gin.Context) {
 		}
 	}
 
-	if len(availableApps) == 0 {
+	if len(availableApps) == 0 && clientDetails.IsSignInClient() {
+		noAppsMessage = "No active apps found. Please create an app in the developer portal before signing in."
+	} else if len(availableApps) == 0 {
 		noAppsMessage = "No approved apps with MCP-enabled tools found. Please create an app in the developer portal and add a tool with MCP access to it before using OAuth access."
 	}
 
@@ -1043,10 +1102,21 @@ func (a *API) handleGetConsentDetails(c *gin.Context) {
 		Scopes:          scopesList,
 		AvailableApps:   availableApps,
 		NoAppsMessage:   noAppsMessage,
+		ClientHost:      cimdClientHost(clientDetails.ClientID),
 		RedirectURI:     pendingRequest.RedirectURI,
 		RedirectHost:    redirectHost,
 		RedirectKind:    string(redirectKind),
 		RedirectWarning: redirectKind != oauthredirect.KindHTTPS,
+	}
+	if clientDetails.IsSignInClient() {
+		projects, err := models.SignInProjectsOfUser(a.config.DB, currentUser.ID)
+		if err != nil {
+			jsonError(c, http.StatusInternalServerError, "Server Error", "Could not list your projects.")
+			return
+		}
+		def, err := models.DefaultSignInProject(clientDetails, projects)
+		resp.AgentType, resp.Projects, resp.DefaultProjectID = clientDetails.AgentType, projects, def
+		resp.ProjectRequired = errors.Is(err, models.ErrSignInProjectRequired)
 	}
 	c.JSON(http.StatusOK, resp)
 }
@@ -1068,6 +1138,17 @@ type ConsentDetailsResponse struct {
 	// loopback or custom-scheme redirect is received by whichever local
 	// program listens on it.
 	RedirectWarning bool `json:"redirect_warning"`
+	// AgentType is set for a coding agent's sign-in client (znqr.32), and
+	// with it the projects the sign-in can be bound to, as on the device
+	// sign-in page (DeviceDetailsResponse).
+	AgentType        string                 `json:"agent_type,omitempty"`
+	Projects         []models.SignInProject `json:"projects,omitempty"`
+	DefaultProjectID *uint                  `json:"default_project_id,omitempty"`
+	ProjectRequired  bool                   `json:"project_required,omitempty"`
+	// ClientHost is set for a client identified by a metadata document
+	// URL: the host serving it, which is what vouches for the client (its
+	// name is whatever the document says).
+	ClientHost string `json:"client_host,omitempty"`
 }
 
 type AppWithTools struct {
@@ -1081,6 +1162,9 @@ type SubmitConsentInput struct {
 	AuthRequestID string `json:"auth_req_id" form:"auth_req_id" binding:"required"`
 	Decision      string `json:"decision" form:"decision" binding:"required"`
 	SelectedAppID uint   `json:"selected_app_id" form:"selected_app_id"`
+	// ProjectID binds a coding agent's sign-in to one of the user's
+	// projects; omitted, the default project (ConsentDetailsResponse).
+	ProjectID *uint `json:"project_id,omitempty" form:"project_id"`
 }
 
 // handleSubmitConsent handles the user's consent decision.
@@ -1173,6 +1257,52 @@ func (a *API) handleSubmitConsent(c *gin.Context) {
 	qParams := finalRedirectURL.Query()
 
 	if input.Decision == "approved" {
+		consentClient, err := services.NewOAuthClientService(a.config.DB).GetClient(pendingRequest.ClientID)
+		if err != nil {
+			log.Printf("Error fetching client %s for consent: %v", pendingRequest.ClientID, err)
+			qParams.Set("error", "server_error")
+			qParams.Set("error_description", "Could not retrieve client details.")
+			finalRedirectURL.RawQuery = qParams.Encode()
+			c.Redirect(http.StatusFound, finalRedirectURL.String())
+			return
+		}
+		// The client's list may have changed since the authorization began: a
+		// code never goes to a URI that is no longer on it.
+		if ok, err := services.NewOAuthClientService(a.config.DB).ValidateRedirectURI(consentClient, pendingRequest.RedirectURI); err != nil || !ok {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid_request", "error_description": "redirect_uri is no longer valid for this client"})
+			return
+		}
+		signIn := consentClient.IsSignInClient()
+
+		// A coding agent's sign-in is bound to a project: the one chosen,
+		// else the default (znqr.32). With a project, its App is the
+		// user's member App there; a different App chosen is refused,
+		// never swapped (znqr.171).
+		var projectID *uint
+		if signIn {
+			projectID, err = models.ResolveSignInProject(a.config.DB, consentClient, currentUser.ID, input.ProjectID)
+			if err == nil {
+				input.SelectedAppID, err = models.SignInApp(a.config.DB, currentUser.ID, projectID, input.SelectedAppID)
+			}
+			if err != nil {
+				if !errors.Is(err, models.ErrSignInProjectRequired) && !errors.Is(err, models.ErrSignInProjectNotMember) && !isSignInAppError(err) {
+					log.Printf("Error resolving the sign-in project for req %s: %v", input.AuthRequestID, err)
+					err = errors.New("could not resolve the project")
+				}
+				qParams.Set("error", "invalid_request")
+				qParams.Set("error_description", err.Error())
+				finalRedirectURL.RawQuery = qParams.Encode()
+				c.Redirect(http.StatusFound, finalRedirectURL.String())
+				return
+			}
+		} else if input.ProjectID != nil {
+			qParams.Set("error", "invalid_request")
+			qParams.Set("error_description", "project_id is only for the sign-in of a coding agent.")
+			finalRedirectURL.RawQuery = qParams.Encode()
+			c.Redirect(http.StatusFound, finalRedirectURL.String())
+			return
+		}
+
 		// Always validate selected app for OAuth flows
 		if input.SelectedAppID == 0 {
 			qParams.Set("error", "invalid_request")
@@ -1193,7 +1323,7 @@ func (a *API) handleSubmitConsent(c *gin.Context) {
 			return
 		}
 
-		if appModel.UserID != currentUser.ID {
+		if !appModel.OwnedBy(currentUser.ID) {
 			log.Printf("User %d trying to use app %d owned by user %d", currentUser.ID, input.SelectedAppID, appModel.UserID)
 			qParams.Set("error", "access_denied")
 			qParams.Set("error_description", "You don't have permission to use this app.")
@@ -1202,15 +1332,20 @@ func (a *API) handleSubmitConsent(c *gin.Context) {
 			return
 		}
 
-		if !appModel.Credential.Active {
+		// The token endpoint checks the same App rules when the code is
+		// redeemed: refuse here what it would refuse there.
+		if status, oe := a.checkOAuthGrantApp(&input.SelectedAppID, currentUser.ID, pendingRequest.ClientID); oe != nil {
 			qParams.Set("error", "invalid_request")
-			qParams.Set("error_description", "Selected app has inactive credentials.")
+			if status >= http.StatusInternalServerError {
+				qParams.Set("error", "server_error")
+			}
+			qParams.Set("error_description", oe.ErrorDescription)
 			finalRedirectURL.RawQuery = qParams.Encode()
 			c.Redirect(http.StatusFound, finalRedirectURL.String())
 			return
 		}
 
-		if len(appModel.Tools) == 0 {
+		if len(appModel.Tools) == 0 && !signIn {
 			qParams.Set("error", "invalid_request")
 			qParams.Set("error_description", "Selected app has no tools.")
 			finalRedirectURL.RawQuery = qParams.Encode()
@@ -1230,6 +1365,7 @@ func (a *API) handleSubmitConsent(c *gin.Context) {
 			CodeChallenge:       pendingRequest.CodeChallenge,
 			CodeChallengeMethod: pendingRequest.CodeChallengeMethod,
 			AppID:               appID,
+			ProjectID:           projectID,
 		}
 		_, codeValue, codeErr := authCodeService.CreateAuthCode(createArgs)
 		if codeErr != nil {
@@ -1284,34 +1420,32 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 	codeVerifier := c.PostForm("code_verifier")
 	refreshToken := c.PostForm("refresh_token")
 
-	if grantType != "authorization_code" && grantType != "refresh_token" {
+	deviceCode := c.PostForm("device_code")
+	assertion := c.PostForm("assertion")
+
+	deviceGrant := grantType == services.DeviceCodeGrantType && deviceGrantAvailable()
+	idjagGrant := grantType == tokenauthpkg.JWTBearerGrantType && a.idjagValidator() != nil
+	if grantType != "authorization_code" && grantType != "refresh_token" && !deviceGrant && !idjagGrant {
 		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "unsupported_grant_type", ErrorDescription: "grant_type must be 'authorization_code' or 'refresh_token'"})
 		return
 	}
 
-	// client_secret_basic (RFC 6749 section 2.3.1): the client ID and secret,
-	// each form-urlencoded, in an Authorization: Basic header. A client uses
-	// one authentication method per request.
-	authMethod := "none"
-	if basicID, basicSecret, ok, err := clientSecretBasic(c.Request); err != nil {
-		invalidClient(c, "Malformed Basic client credentials.")
+	clientID, clientSecret, authMethod, ok := oauthClientCredentials(c, clientID, clientSecret)
+	if !ok {
 		return
-	} else if ok {
-		if clientSecret != "" {
-			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Use either client_secret_basic or client_secret_post, not both."})
-			return
-		}
-		if clientID != "" && clientID != basicID {
-			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "client_id does not match the Basic client credentials."})
-			return
-		}
-		clientID, clientSecret = basicID, basicSecret
-		authMethod = "client_secret_basic"
-	} else if clientSecret != "" {
-		authMethod = "client_secret_post"
 	}
 
-	if grantType == "refresh_token" {
+	if idjagGrant {
+		if assertion == "" || clientID == "" {
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Missing required parameters: assertion, client authentication"})
+			return
+		}
+	} else if deviceGrant {
+		if deviceCode == "" || clientID == "" {
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Missing required parameters: device_code, client_id"})
+			return
+		}
+	} else if grantType == "refresh_token" {
 		if refreshToken == "" || clientID == "" {
 			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Missing required parameters: refresh_token, client_id"})
 			return
@@ -1329,64 +1463,22 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 	}
 
 	// Access tokens live OAUTH_ACCESS_TOKEN_TTL and refresh tokens
-	// OAUTH_REFRESH_TOKEN_TTL. Unset (a configuration not built by
+	// OAUTH_REFRESH_TOKEN_TTL; a coding tool's sign-in can be renewed for
+	// OAUTH_SIGN_IN_MAX_LIFETIME. Unset (a configuration not built by
 	// config.Load) issues nothing rather than tokens that never expire or
 	// are born expired.
 	appConf := config.Get("")
-	if appConf.OAuthAccessTokenTTL <= 0 || appConf.OAuthRefreshTokenTTL <= 0 {
+	if appConf.OAuthAccessTokenTTL <= 0 || appConf.OAuthRefreshTokenTTL <= 0 || appConf.OAuthSignInMaxLifetime <= 0 {
 		log.Printf("Token endpoint: OAuth token lifetimes are not configured")
 		c.JSON(http.StatusInternalServerError, OAuthErrorResponse{Error: "server_error", ErrorDescription: "Token issuance is not configured."})
 		return
 	}
 	tokens := services.NewOAuthTokenService(a.config.DB, appConf.OAuthAccessTokenTTL, appConf.OAuthRefreshTokenTTL).
-		WithEvents(a.service.EventBus)
+		WithSignInLifetime(appConf.OAuthSignInMaxLifetime).WithEvents(a.service.EventBus)
 
-	oauthClientService := services.NewOAuthClientService(a.config.DB)
-	client, err := oauthClientService.GetClient(clientID)
-	if err != nil {
-		log.Printf("Token endpoint: Client not found %s: %v", clientID, err)
-		invalidClient(c, "Client authentication failed.")
+	client, ok := a.authenticateOAuthClient(c, "Token endpoint", clientID, clientSecret, authMethod)
+	if !ok {
 		return
-	}
-
-	// A public client (registered with none) never authenticates with a
-	// secret, and a confidential one always does, by either secret method:
-	// clients such as the MCP TypeScript SDK send Basic whatever they
-	// registered, because the metadata lists client_secret_basic
-	// (midsommar-clean-vhgj.184). One registered before 2.4 has no method
-	// stored and keeps the earlier behavior.
-	if client.TokenEndpointAuthMethod != "" && (authMethod == "none") != (client.TokenEndpointAuthMethod == "none") {
-		log.Printf("Token endpoint: client %s authenticated with %s, registered %s", clientID, authMethod, client.TokenEndpointAuthMethod)
-		invalidClient(c, "Client authentication failed (the client must use its registered token_endpoint_auth_method).")
-		return
-	}
-
-	// Check if this is a public client (no client secret required)
-	if oauthClientService.IsPublicClient(client) {
-		// Public client - no client secret required, but we still rely on PKCE
-		if clientSecret != "" {
-			log.Printf("Token endpoint: Public client %s provided unexpected client secret", clientID)
-			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Public clients should not provide client_secret."})
-			return
-		}
-	} else {
-		// Confidential client - client secret is required
-		if clientSecret == "" {
-			log.Printf("Token endpoint: Client secret not provided by client %s", clientID)
-			invalidClient(c, "Client authentication failed (missing secret).")
-			return
-		}
-		validSecret, err_validate := oauthClientService.ValidateClientSecret(client, clientSecret)
-		if err_validate != nil {
-			log.Printf("Token endpoint: Error validating client secret for %s: %v", clientID, err_validate)
-			invalidClient(c, "Client authentication failed.")
-			return
-		}
-		if !validSecret {
-			log.Printf("Token endpoint: Invalid client secret for %s", clientID)
-			invalidClient(c, "Client authentication failed (invalid secret).")
-			return
-		}
 	}
 
 	// RFC 6749 section 5.2: a grant the client did not register.
@@ -1395,8 +1487,15 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 		return
 	}
 
-	if grantType == "refresh_token" {
+	switch grantType {
+	case "refresh_token":
 		a.refreshOAuthToken(c, tokens, clientID, refreshToken)
+		return
+	case services.DeviceCodeGrantType:
+		a.redeemDeviceCode(c, tokens, clientID, deviceCode)
+		return
+	case tokenauthpkg.JWTBearerGrantType:
+		a.redeemIDJAG(c, tokens, client, authMethod, assertion)
 		return
 	}
 
@@ -1406,7 +1505,7 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 		// Never log the code itself: it is a bearer credential until used.
 		log.Printf("Token endpoint: authorization code lookup for client %s failed: %v", clientID, err_auth_code)
 		// A code presented again after it was redeemed revokes what it issued.
-		a.revokeReusedAuthCode(tokens, code, clientID)
+		a.revokeReusedAuthCode(c, tokens, code, clientID)
 		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "Invalid or expired authorization code."})
 		return
 	}
@@ -1459,9 +1558,12 @@ func (a *API) handleOAuthToken(c *gin.Context) {
 	// one marks it used and gets tokens; the others get invalid_grant and
 	// revoke what it issued (the code has been presented twice).
 	issued, err := tokens.RedeemAuthCode(code, storedAuthCode)
+	if llmScopeRefused(c, err, clientID) {
+		return
+	}
 	if errors.Is(err, services.ErrAuthCodeNotRedeemable) {
 		log.Printf("Token endpoint: auth code for client %s was already redeemed or expired", clientID)
-		a.revokeReusedAuthCode(tokens, code, clientID)
+		a.revokeReusedAuthCode(c, tokens, code, clientID)
 		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "Invalid or expired authorization code."})
 		return
 	}
@@ -1509,14 +1611,30 @@ func (a *API) refreshOAuthToken(c *gin.Context, tokens *services.OAuthTokenServi
 	}
 
 	issued, err := tokens.Refresh(refreshToken, rt)
+	if llmScopeRefused(c, err, clientID) {
+		return
+	}
 	switch {
 	case errors.Is(err, services.ErrRefreshTokenReused):
-		log.Printf("Token endpoint: reused refresh token presented by client %s; token family %s revoked", clientID, rt.FamilyID)
+		// Audited once: a token of a family that was revoked before, by the
+		// first reuse or a sign-out, is only logged.
+		if !errors.Is(err, services.ErrRefreshTokenRevoked) {
+			a.reportTokenReuse(c, services.ReusedRefreshToken, clientID, rt)
+		} else {
+			log.Printf("Token endpoint: refresh token of token family %s, revoked before, presented by client %s", rt.FamilyID, clientID)
+		}
 		c.JSON(http.StatusBadRequest, invalid)
+		return
+	case errors.Is(err, services.ErrSignInEnded):
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "This sign-in has reached its maximum lifetime. Sign in again."})
 		return
 	case errors.Is(err, services.ErrRefreshTokenInvalid):
 		log.Printf("Token endpoint: expired refresh token presented by client %s", clientID)
 		c.JSON(http.StatusBadRequest, invalid)
+		return
+	case errors.Is(err, services.ErrRefreshProjectMembershipEnded):
+		log.Printf("Token endpoint: refresh token of client %s is bound to a project user %d is no longer a member of; token family %s revoked", clientID, rt.UserID, rt.FamilyID)
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "You are no longer a member of the project this sign-in is bound to. Sign in again."})
 		return
 	case err != nil:
 		log.Printf("Token endpoint: refresh for client %s failed: %v", clientID, err)
@@ -1524,6 +1642,18 @@ func (a *API) refreshOAuthToken(c *gin.Context, tokens *services.OAuthTokenServi
 		return
 	}
 	writeIssuedTokens(c, issued)
+}
+
+// llmScopeRefused answers invalid_scope, and reports true, when a grant
+// was refused the llm scope (services.CheckLLMScope: only a sign-in
+// client's token may hold it).
+func llmScopeRefused(c *gin.Context, err error, clientID string) bool {
+	if !errors.Is(err, services.ErrLLMScopeNotSignIn) {
+		return false
+	}
+	log.Printf("Token endpoint: client %s is not a sign-in client and was refused the llm scope", clientID)
+	c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_scope", ErrorDescription: "Scope llm is issued only to the sign-in clients of coding agents."})
+	return true
 }
 
 // checkOAuthGrantApp checks the App a grant is bound to: it must be set,
@@ -1543,7 +1673,7 @@ func (a *API) checkOAuthGrantApp(appID *uint, userID uint, clientID string) (int
 		log.Printf("Token endpoint: Failed to fetch app %d: %v", *appID, err)
 		return http.StatusInternalServerError, &OAuthErrorResponse{Error: "server_error", ErrorDescription: "Failed to retrieve the selected app."}
 	}
-	if appModel.UserID != userID {
+	if !appModel.OwnedBy(userID) {
 		log.Printf("Token endpoint: App %d ownership mismatch for user %d", *appID, userID)
 		return http.StatusBadRequest, &OAuthErrorResponse{Error: "invalid_grant", ErrorDescription: "App ownership mismatch."}
 	}
@@ -1561,15 +1691,30 @@ func (a *API) checkOAuthGrantApp(appID *uint, userID uint, clientID string) (int
 // revokeReusedAuthCode revokes the token family of a code presented again
 // after it was redeemed. A failure is logged: the request is refused
 // either way.
-func (a *API) revokeReusedAuthCode(tokens *services.OAuthTokenService, code, clientID string) {
-	revoked, err := tokens.RevokeReusedAuthCode(code)
+func (a *API) revokeReusedAuthCode(c *gin.Context, tokens *services.OAuthTokenService, code, clientID string) {
+	rt, revoked, err := tokens.RevokeReusedAuthCode(code)
 	if err != nil {
 		log.Printf("Token endpoint: revoking the tokens of a reused auth code (client %s) failed: %v", clientID, err)
 		return
 	}
-	if len(revoked) > 0 {
-		log.Printf("Token endpoint: reused auth code presented by client %s; %d access token(s) of its family revoked", clientID, len(revoked))
+	switch {
+	case revoked:
+		a.reportTokenReuse(c, services.ReusedAuthCode, clientID, rt)
+	case rt != nil:
+		log.Printf("Token endpoint: used authorization code of token family %s, revoked before, presented by client %s", rt.FamilyID, clientID)
 	}
+}
+
+// reportTokenReuse logs, and records in the audit trail, that a used
+// refresh token or authorization code came back and its token family was
+// revoked: another party may hold a copy. rt is a token of the family. The
+// credential itself is never written anywhere.
+func (a *API) reportTokenReuse(c *gin.Context, what, presentedBy string, rt *models.RefreshToken) {
+	log.Printf("Token endpoint: used %s presented again by client %s from %s; token family %s of user %d (client %s, agent type %q) revoked",
+		what, presentedBy, c.ClientIP(), rt.FamilyID, rt.UserID, rt.ClientID, rt.AgentType)
+	a.service.AuditTokenReuse(c.Request.Context(), services.TokenReuse{
+		What: what, PresentedBy: presentedBy, IP: c.ClientIP(), UserAgent: c.Request.UserAgent(),
+		Path: c.Request.URL.Path, Route: c.FullPath(), Token: rt})
 }
 
 // writeIssuedTokens sends the token response. It never carries the App's
@@ -1590,6 +1735,135 @@ func writeIssuedTokens(c *gin.Context, issued *services.IssuedTokens) {
 // endpoint: 401 invalid_client, with a WWW-Authenticate challenge for the
 // Basic scheme when the client authenticated with an Authorization: Basic
 // header, as RFC 6749 section 5.2 requires.
+// oauthClientCredentials reads the client's credentials: clientID and
+// clientSecret as posted, or client_secret_basic (RFC 6749 section 2.3.1:
+// the ID and secret, each form-urlencoded, in an Authorization: Basic
+// header). A client uses one authentication method per request. It answers
+// the request and reports false for credentials that do not parse or mix
+// methods.
+//
+// A client_assertion (RFC 7523 section 2.2, private_key_jwt) is returned in
+// place of the secret, with authMethod private_key_jwt; without a
+// client_id, the client is the assertion's (unverified) sub, which
+// authenticateOAuthClient then verifies against that client's own keys.
+func oauthClientCredentials(c *gin.Context, clientID, clientSecret string) (string, string, string, bool) {
+	authMethod := "none"
+	if assertionType, assertion := c.PostForm("client_assertion_type"), c.PostForm("client_assertion"); assertionType != "" || assertion != "" {
+		if assertionType != oauthcimd.ClientAssertionType || assertion == "" {
+			invalidClient(c, "client_assertion_type must be "+oauthcimd.ClientAssertionType+", with a client_assertion.")
+			return "", "", "", false
+		}
+		if len(assertion) > oauthcimd.MaxAssertionLength {
+			invalidClient(c, "Client authentication failed (the client assertion is too long).")
+			return "", "", "", false
+		}
+		if clientSecret != "" || strings.HasPrefix(strings.ToLower(c.GetHeader("Authorization")), "basic ") {
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Use one client authentication method: a client assertion or a client secret, not both."})
+			return "", "", "", false
+		}
+		if clientID == "" {
+			sub, ok := oauthcimd.UnverifiedSubject(assertion)
+			if !ok {
+				invalidClient(c, "Client authentication failed (malformed client assertion).")
+				return "", "", "", false
+			}
+			clientID = sub
+		}
+		return clientID, assertion, oauthcimd.AuthMethodPrivateKeyJWT, true
+	}
+	if basicID, basicSecret, ok, err := clientSecretBasic(c.Request); err != nil {
+		invalidClient(c, "Malformed Basic client credentials.")
+		return "", "", "", false
+	} else if ok {
+		if clientSecret != "" {
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Use either client_secret_basic or client_secret_post, not both."})
+			return "", "", "", false
+		}
+		if clientID != "" && clientID != basicID {
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "client_id does not match the Basic client credentials."})
+			return "", "", "", false
+		}
+		clientID, clientSecret = basicID, basicSecret
+		authMethod = "client_secret_basic"
+	} else if clientSecret != "" {
+		authMethod = "client_secret_post"
+	}
+	return clientID, clientSecret, authMethod, true
+}
+
+// authenticateOAuthClient authenticates a client at the token and device
+// authorization endpoints (where names the endpoint in the log). It answers
+// the request and reports false when the client is unknown or fails.
+func (a *API) authenticateOAuthClient(c *gin.Context, where, clientID, clientSecret, authMethod string) (*models.OAuthClient, bool) {
+	oauthClientService := services.NewOAuthClientService(a.config.DB)
+	client, err := oauthClientService.GetClient(clientID)
+	if err != nil {
+		log.Printf("%s: Client not found %s: %v", where, clientID, err)
+		invalidClient(c, "Client authentication failed.")
+		return nil, false
+	}
+
+	// A private_key_jwt client authenticates with an assertion and nothing
+	// else, and only it may send one. It has no secret, so the public
+	// client path below must never see it. Code older than this check
+	// lets one through with empty Basic credentials, which is why its
+	// schema change raises the minimum reader (models/schema_version.go).
+	pkJWT := authMethod == oauthcimd.AuthMethodPrivateKeyJWT
+	if pkJWT != (client.TokenEndpointAuthMethod == oauthcimd.AuthMethodPrivateKeyJWT) {
+		log.Printf(where+": client %s authenticated with %s, registered %s", clientID, authMethod, client.TokenEndpointAuthMethod)
+		invalidClient(c, "Client authentication failed (the client must use its registered token_endpoint_auth_method).")
+		return nil, false
+	}
+	if pkJWT {
+		if !a.verifyClientAssertion(c, where, client, clientSecret) {
+			return nil, false
+		}
+		return client, true
+	}
+
+	// A public client (registered with none) never authenticates with a
+	// secret, and a confidential one always does, by either secret method:
+	// clients such as the MCP TypeScript SDK send Basic whatever they
+	// registered, because the metadata lists client_secret_basic
+	// (midsommar-clean-vhgj.184). One registered before 2.4 has no method
+	// stored and keeps the earlier behavior.
+	if client.TokenEndpointAuthMethod != "" && (authMethod == "none") != (client.TokenEndpointAuthMethod == "none") {
+		log.Printf(where+": client %s authenticated with %s, registered %s", clientID, authMethod, client.TokenEndpointAuthMethod)
+		invalidClient(c, "Client authentication failed (the client must use its registered token_endpoint_auth_method).")
+		return nil, false
+	}
+
+	// Check if this is a public client (no client secret required)
+	if oauthClientService.IsPublicClient(client) {
+		// Public client - no client secret required, but we still rely on PKCE
+		if clientSecret != "" {
+			log.Printf(where+": Public client %s provided unexpected client secret", clientID)
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_request", ErrorDescription: "Public clients should not provide client_secret."})
+			return nil, false
+		}
+	} else {
+		// Confidential client - client secret is required
+		if clientSecret == "" {
+			log.Printf(where+": Client secret not provided by client %s", clientID)
+			invalidClient(c, "Client authentication failed (missing secret).")
+			return nil, false
+		}
+		validSecret, err_validate := oauthClientService.ValidateClientSecret(client, clientSecret)
+		if err_validate != nil {
+			log.Printf(where+": Error validating client secret for %s: %v", clientID, err_validate)
+			invalidClient(c, "Client authentication failed.")
+			return nil, false
+		}
+		if !validSecret {
+			log.Printf(where+": Invalid client secret for %s", clientID)
+			invalidClient(c, "Client authentication failed (invalid secret).")
+			return nil, false
+		}
+	}
+
+	return client, true
+}
+
 func invalidClient(c *gin.Context, description string) {
 	if strings.HasPrefix(strings.ToLower(c.GetHeader("Authorization")), "basic ") {
 		c.Header("WWW-Authenticate", `Basic realm="oauth", charset="UTF-8"`)
@@ -1649,6 +1923,7 @@ type OAuthServerMetadata struct {
 	CodeChallengeMethodsSupported         []string `json:"code_challenge_methods_supported,omitempty"`
 	IntrospectionEndpoint                 string   `json:"introspection_endpoint,omitempty"`
 	RevocationEndpoint                    string   `json:"revocation_endpoint,omitempty"`
+	RevocationEndpointAuthMethods         []string `json:"revocation_endpoint_auth_methods_supported,omitempty"`
 	DeviceAuthorizationEndpoint           string   `json:"device_authorization_endpoint,omitempty"`
 	PushedAuthorizationRequestEndpoint    string   `json:"pushed_authorization_request_endpoint,omitempty"`
 	RequirePushedAuthorizationRequests    bool     `json:"require_pushed_authorization_requests,omitempty"`
@@ -1660,6 +1935,13 @@ type OAuthServerMetadata struct {
 	OpPolicyURI                           string   `json:"op_policy_uri,omitempty"`
 	OpTosURI                              string   `json:"op_tos_uri,omitempty"`
 	JwksURI                               string   `json:"jwks_uri,omitempty"`
+	// ClientIDMetadataDocumentSupported says an https client_id names a
+	// Client ID Metadata Document (MCP authorization 2026-07-28).
+	ClientIDMetadataDocumentSupported bool `json:"client_id_metadata_document_supported,omitempty"`
+	// The JWS algorithms a private_key_jwt client assertion may use at the
+	// token and revocation endpoints (RFC 8414); set with private_key_jwt.
+	TokenEndpointAuthSigningAlgValuesSupported      []string `json:"token_endpoint_auth_signing_alg_values_supported,omitempty"`
+	RevocationEndpointAuthSigningAlgValuesSupported []string `json:"revocation_endpoint_auth_signing_alg_values_supported,omitempty"`
 }
 
 // @Summary OAuth Authorization Server Metadata
@@ -1698,11 +1980,30 @@ func (a *API) handleOAuthMetadata(c *gin.Context) {
 		AuthorizationEndpoint:             resolve("/oauth/authorize"),
 		TokenEndpoint:                     resolve("/oauth/token"),
 		RegistrationEndpoint:              resolve("/oauth/register_client"),
-		ScopesSupported:                   oauthscope.Supported,
+		ScopesSupported:                   oauthscope.Advertised,
 		ResponseTypesSupported:            []string{"code"},
 		GrantTypesSupported:               []string{"authorization_code", "refresh_token"},
 		TokenEndpointAuthMethodsSupported: []string{"client_secret_post", "client_secret_basic", "none"},
 		CodeChallengeMethodsSupported:     []string{"S256"},
+		ClientIDMetadataDocumentSupported: true,
+		RevocationEndpoint:                resolve("/oauth/revoke"),
+		RevocationEndpointAuthMethods:     []string{"client_secret_post", "client_secret_basic", "none"},
+	}
+	// private_key_jwt (metadata document clients) needs the Enterprise
+	// verifier; the token and revocation endpoints both accept it.
+	if v := oauthcimd.ClientAssertionVerifierOf(); v != nil {
+		algs := v.SigningAlgorithms()
+		metadata.TokenEndpointAuthMethodsSupported = append(metadata.TokenEndpointAuthMethodsSupported, oauthcimd.AuthMethodPrivateKeyJWT)
+		metadata.RevocationEndpointAuthMethods = append(metadata.RevocationEndpointAuthMethods, oauthcimd.AuthMethodPrivateKeyJWT)
+		metadata.TokenEndpointAuthSigningAlgValuesSupported = algs
+		metadata.RevocationEndpointAuthSigningAlgValuesSupported = algs
+	}
+	if deviceGrantAvailable() {
+		metadata.DeviceAuthorizationEndpoint = resolve("/oauth/device_authorization")
+		metadata.GrantTypesSupported = append(metadata.GrantTypesSupported, services.DeviceCodeGrantType)
+	}
+	if a.idjagValidator() != nil {
+		metadata.GrantTypesSupported = append(metadata.GrantTypesSupported, tokenauthpkg.JWTBearerGrantType)
 	}
 	c.JSON(http.StatusOK, metadata)
 }

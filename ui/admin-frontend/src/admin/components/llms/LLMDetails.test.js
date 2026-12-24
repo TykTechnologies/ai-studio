@@ -277,7 +277,8 @@ describe("LLMDetails proxy log bodies", () => {
       if (url === "/analytics/total-cost-per-vendor-and-model") return Promise.resolve({ data: [] });
       return Promise.resolve({ data: { data: [] } });
     });
-    renderWith(["llms:read"]);
+    // Proxy logs are fetched only with proxy-logs:read (the API refuses others).
+    renderWith(["llms:read", "proxy-logs:read"]);
     const notStored = await screen.findByTestId("body-not-stored");
     expect(notStored).toHaveTextContent("Not stored");
     expect(notStored.getAttribute("title")).toMatch(/ANALYTICS_STORE_REQUESTS/);

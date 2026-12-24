@@ -15,6 +15,7 @@ Projects are an Enterprise feature. In Community Edition the tables exist but st
 | **Member** | A user who accepted an invite. Status `active`, `suspended` (credential off) or `removed` (left or removed; the member App is deactivated and kept for history). |
 | **Member App** | The App created when a member joins: `apps.project_id` set, `apps.managed_by_project = true`, owned by the member, in the project's Workspace, named "<project name>: <user name>", holding a copy of the project's assets. Its spend is the member's spend in the project. |
 | **Pinned ordinary App** | A user-built App that an administrator pinned to a project (`apps.project_id`) for charging only. Its assets stay its own. |
+| **Agent member** | An agent that is a member: `project_members.kind = 'agent'`, no user, its App of kind `agent` owned by the project. See [AgentIdentity.md](AgentIdentity.md). |
 | **Personal key** | A user-level gateway credential (`credentials.kind = 'personal'`). Each request resolves it to one of the user's member Apps. It is never the management "My API key", which does not open the gateway. |
 | **Project Lead / Project Coordinator** | Fixed per-project roles held through `project_roles` (section 9). |
 
@@ -46,15 +47,15 @@ Projects are separate from Teams (`models.Group`). Teams keep their meaning (acc
 
 ## 3. Data model
 
-All Studio schema changes are in **SchemaVersion 56** (additive; `MinReaderSchemaVersion` stayed 42; later releases raised both for other features). Older code ignores the new columns: a record it writes carries no project, an App it saves keeps its project (it never names the columns), and a personal key (a credential with no App) authenticates nothing there.
+The first release is **SchemaVersion 56** (additive; `MinReaderSchemaVersion` stayed 42). Later: 77 agent members (raises the minimum reader), 78 token mappings that name a project, 80 expected agent types. Older code ignores the new columns: a record it writes carries no project, an App it saves keeps its project (it never names the columns), and a personal key (a credential with no App) authenticates nothing there.
 
 **New tables** (`models/project.go`):
 
 | Table | Columns and rules |
 |---|---|
-| `projects` | `gorm.Model`; `workspace_id` (stamped and kept on update like every Workspace object); `external_id`, `managed_by` (`ExternalRef`); `name`; `budget_code` (trimmed, size 64); `code_key` (lower-cased code, unique among live rows: `idx_projects_code_key`); `description`; `status` (`active`, `archived`); `monthly_budget` (nil: no ceiling, 0: refuse, > 0: the ceiling per period); `budget_period` (`""` monthly, `monthly`, `weekly`, `daily`); `budget_start_date`; `enforcement` (`alert_only` default, `hard_block`); `default_member_allocation` (nil: no allocation of its own). |
+| `projects` | `gorm.Model`; `workspace_id` (stamped and kept on update like every Workspace object); `external_id`, `managed_by` (`ExternalRef`); `name`; `budget_code` (trimmed, size 64); `code_key` (lower-cased code, unique among live rows: `idx_projects_code_key`); `description`; `status` (`active`, `archived`); `monthly_budget` (nil: no ceiling, 0: refuse, > 0: the ceiling per period); `budget_period` (`""` monthly, `monthly`, `weekly`, `daily`); `budget_start_date`; `enforcement` (`alert_only` default, `hard_block`); `default_member_allocation` (nil: no allocation of its own); `expected_agent_types` (JSON list of catalog ids; empty expects nothing) and `agent_type_mismatch_action` (`flag` default, `refuse`). |
 | `project_assets` | `project_id`, `asset_type` (`llm`, `tool`, `datasource`, `mcp_server`, `model_router`, `semantic_router`, `plugin_resource`), `asset_id` (numeric id as a string; `<plugin_id>:<slug>:<instance>` for plugin resources). Unique per project, type and id. |
-| `project_members` | `project_id`, `user_id` (unique pair), `status` (`active`, `suspended`, `removed`), `allocation` (nil follows the default), `app_id` (the member App), `joined_at`, `removed_at`, `invited_by`. A removed member keeps the row and the App; rejoining reuses both. |
+| `project_members` | `project_id`, `kind` (`user`, `agent`), `user_id` (0 for an agent; unique per project for users, as `app_id` is for agents), `status` (`active`, `suspended`, `removed`; `pending` for an agent that waits for approval), `allocation` (nil follows the default), `app_id` (the member App), `joined_at`, `removed_at`, `invited_by`. A removed member keeps the row and the App; rejoining reuses both. |
 | `project_invites` | `project_id`, `user_id` (nullable), `email` (lower-cased, trimmed), `status` (`pending`, `accepted`, `declined`, `revoked`, `expired`), `allocation` (becomes the member's override on accepting), `invited_by`, `expires_at` (default 14 days), `accepted_at`, `token_hash` (email link; never returned). At most one pending invite per project and user, and per project and email (partial unique indexes). |
 | `project_roles` | `project_id`, `user_id` (unique pair: one role per user per project), `role` (`lead`, `coordinator`), `assigned_by`. |
 | `project_settings` | One row: `personal_keys_enabled`, `require_project` (both default false; a missing row means the defaults). |
@@ -72,7 +73,7 @@ All Studio schema changes are in **SchemaVersion 56** (additive; `MinReaderSchem
 | `native_resources.project_id` | The creating request's project, so usage accounted later (async batches) is charged to it. |
 | `chat_history_records.project_id` | The project a chat session's spend is charged to. |
 
-**Edges** (microgateway, own schema goldens in `microgateway/internal/database/`): credentials gain `user_id`, `kind` and `default_project_id`; Apps gain `project_id` and `project_code`. The sync proto (`proto/config_sync.proto`) adds the same fields additively to `SyncedCredential` and the App config. Zero values leave the config checksum of Apps without a project unchanged. The analytics pulse does not change (the hub derives the project from the record's App), nor does budget sync (ceilings reach edges as App blocks).
+**Edges** (microgateway, own schema goldens in `microgateway/internal/database/`): credentials gain `user_id`, `kind` and `default_project_id`; Apps gain `project_id`, `project_code`, `project_archived`, `expected_agent_types` and `agent_type_mismatch_action`. The sync proto (`proto/config_sync.proto`) adds the same fields additively to `SyncedCredential` and the App config. Zero values leave the config checksum of Apps without a project unchanged. The analytics pulse does not change (the hub derives the project from the record's App), nor does budget sync (ceilings reach edges as App blocks).
 
 ## 4. Lifecycles
 
@@ -109,6 +110,25 @@ All Studio schema changes are in **SchemaVersion 56** (additive; `MinReaderSchem
 - The response carries `X-Tyk-Project: <code>` with the resolved budget code when there is one.
 - Refusals use the error envelope of each API shape (OpenAI, Anthropic, bridges) with the codes above and a message naming the code. The codes and statuses are in `services/projects/errors.go`.
 - **Stamping**: the analytics team stamper also sets `project_id` and `budget_code` from the App's project (same one-minute cache). Member Apps never change project. A re-pinned ordinary App moves only spend recorded after the change, give or take that cache window. Edge records are stamped the same way at the hub. Async native batches take the project from `native_resources`. Chat records take the session's project (D14).
+
+### Expected agent types (TAS-107)
+
+A project can list the agent types its LLM requests should come from. `AgentTypeRule.Check` (`services/projects/agent_types.go`) decides, and `checkAgentType` (`proxy/project_agent_type.go`) applies it as the last step of authentication:
+
+| The request's agent type | `agent_type_mismatch` on the chat record | With action `refuse` |
+|---|---|---|
+| On the list | none | served |
+| None | `unknown` | served |
+| Another one, declared or detected | `unexpected` | served |
+| Another one, verified (`token` or `registry`) | `unexpected` | 403 `agent_type_not_expected` |
+
+- **LLM requests through hub-managed Microgateways only.** Studio's embedded gateway carries no rule. Tool, data source, discovery and plugin endpoint requests are not checked.
+- The agent's version never counts. A declared type also matches by its catalog id (`claude-code` is `claude_code`).
+- The rule is checked once per request. The inner hop of the `/ai/` loopback, and each LLM it tries, goes by the outer hop's decision.
+- A refusal comes before the vendor is called, in the client's error format. It leaves one blocked proxy log (`policy_violation`) and no usage.
+- Usage recorded later, for async batches and background responses, has no flag. The request that creates them is checked.
+- **Writing** needs `projects` write; a Lead can't set it. New types must be in the agent type catalog (400 otherwise); stored ones stay valid when their type leaves it.
+- **Edges** get the rule with the App config, so a change needs a push. Edges without the capability `expected_agent_types_v1` ignore it; `GET /projects/:id/older-edges` lists them in `without_agent_types`. An edge that can't read its stored list logs a warning with the App id, and expects nothing.
 
 ## 6. Enforcement
 
@@ -160,7 +180,7 @@ All Studio schema changes are in **SchemaVersion 56** (additive; `MinReaderSchem
 
 **Portal** (Projects section, D15): a **Projects** nav item with a badge for pending invites; **Invites** (project, budget code, invited by, assets, allocation, expiry; Join or Decline); **My projects** (name, budget code, my spend against my allocation this period, status); a **project page** with the key (copy, rotate, last used), a quick-start snippet (base URL, key, the project's LLM slugs, OpenAI and Anthropic SDK examples), what you can use, my usage (never other members' spend) and Leave. The page never says "App" or "credential". A **personal key panel** appears only when the user is eligible: key, default project, header example with SDK default headers. The Apps list excludes member Apps. Chat has a per-session project selector in the chat header.
 
-**Admin**: a Workspace-scoped **Projects** page with the governance overview on top and the list below; a create wizard; project detail tabs **Overview** (governance), **Members**, **Invites**, **Assets** (impact preview and pending-push link), **Budget**, **Activity** (audit filtered to the project) and **Settings**. Assets and allocation controls are editable for Leads and read-only for Coordinators. The App form has a "Charge to project" pin field on ordinary Apps (administrators only); member Apps show a read-only "Managed by project X" banner. The user page has a Projects tab. **Settings > Projects** holds `personal_keys_enabled` and `require_project`.
+**Admin**: a Workspace-scoped **Projects** page with the governance overview on top and the list below; a create wizard; project detail tabs **Overview** (governance), **Members**, **Invites**, **Assets** (impact preview and pending-push link), **Budget**, **Activity** (audit filtered to the project) and **Settings** (with the expected agent types). Assets and allocation controls are editable for Leads and read-only for Coordinators. The App form has a "Charge to project" pin field on ordinary Apps (administrators only); member Apps show a read-only "Managed by project X" banner. The user page has a Projects tab. **Settings > Projects** holds `personal_keys_enabled` and `require_project`.
 
 ## 11. Governance
 
@@ -186,6 +206,30 @@ Projects do not change team attribution. An App is still stamped with one team w
 - A member App gets its team from its owner, as any App does. Team budgets and project ceilings both apply to it, independently: whichever refuses first refuses the request.
 - Moving an App to another team, or re-pinning an ordinary App, does not move its past spend.
 
+### One project per coding agent (TAS-107)
+
+Coding agents have no budget object of their own in a project. To give one a budget code, a ceiling and per-person allocations, create a project for it, such as "Claude Code", and list its agent type as expected. Nothing in the code knows this pattern; it follows from the rules above:
+
+- **The credential decides the project, not the agent.** The ceiling holds for whatever client uses the project's keys. The expected agent types find the others, and stop them if their type is verified.
+- **A person has one member App per project,** so an allocation limits one person in one agent. All their member Apps keep the owner's team, so the team budget still covers the agents together.
+- **The project dimension is used up.** A request has at most one project, so spend charged to "Claude Code" can't also be charged to a customer's project.
+
+An identity budget for the agent type (`models.IdentityBudgetAgentType`) avoids the last point: it covers the type across all projects. But it has no budget code, members or reports, and it is no substitute for traffic with keys:
+
+- **It counts and refuses verified types only** (`BudgetIdentity`): from a sign-in token (`token`) or a registered agent (`registry`). A coding agent with a personal key or a person's App key has a detected type, so it neither counts nor is refused.
+- **Hub-managed Microgateways only.** Studio's embedded gateway takes no sign-in tokens and doesn't resolve agents (`AuthHooks.ResolveAgent` is unset), so no type is verified there and its requests don't count.
+- **A user's budget is different:** a personal key and a member App's key name their verified user, on the embedded gateway too. That spend counts, but only Microgateways refuse.
+
+| Limit on | Object | Counts | Refuses in |
+|---|---|---|---|
+| An agent with its own budget code | project ceiling | every request of the project's Apps, and chat | both gateways |
+| A person in a project | allocation (member App budget) | that App's requests | both gateways |
+| A team | team budget | every App of the team, and its members' chat | both gateways |
+| A verified agent type, over all projects | identity budget, `agent_type` | sign-in tokens and registered agents, through Microgateways | Microgateways |
+| A verified user, over all projects | identity budget, `user` | requests of the verified user, not chat | Microgateways |
+
+They are independent: the first one that refuses, refuses the request. Chat is never refused (D14).
+
 ## 13. API
 
 Admin (Enterprise; Community Edition answers 402):
@@ -197,20 +241,21 @@ Admin (Enterprise; Community Edition answers 402):
 | `PUT/GET /api/v1/projects/by-external-id/:eid` | Operator/Terraform apply and read (no DELETE by external ID) |
 | `GET/PUT /api/v1/projects/:id/assets`, `POST /api/v1/projects/:id/assets/impact`, `GET /api/v1/projects/:id/pending-push` | Asset set, preview, pending push |
 | `GET /api/v1/projects/:id/members`, `PATCH/DELETE /api/v1/projects/:id/members/:user_id` | Members (`status`, `allocation`, `use_default`) |
+| `GET/POST /api/v1/projects/:id/members/agents`, `PATCH/DELETE /api/v1/projects/:id/members/agents/:app_id` | Agent members |
 | `GET/POST /api/v1/projects/:id/invites`, `POST /api/v1/project-invites/:id/resend`, `DELETE /api/v1/project-invites/:id` | Invites |
 | `GET /api/v1/projects/:id/budget`, `POST /api/v1/projects/:id/budget/reset` | Budget report and reset. The ceiling, period, enforcement and default allocation are set with `PATCH /api/v1/projects/:id` (a Lead may send only the default allocation fields) |
-| `GET /api/v1/projects/:id/older-edges`, `GET /api/v1/project-settings/older-edges` | Edges serving the project's (or any project's) Apps that refuse personal keys: `data` (no `projects_v1`) and `without_personal_keys` (`projects_v1` without `personal_keys_v1`) |
+| `GET /api/v1/projects/:id/older-edges`, `GET /api/v1/project-settings/older-edges` | Edges serving the project's (or any project's) Apps that refuse personal keys: `data` (no `projects_v1`) and `without_personal_keys` (`projects_v1` without `personal_keys_v1`). `without_agent_types` lists those that ignore the expected agent types |
 | `GET/PUT /api/v1/projects/:id/roles` | Leads and Coordinators |
 | `GET/PUT /api/v1/project-settings` | `personal_keys_enabled`, `require_project` |
 | `GET /api/v1/analytics/projects/overview`, `/analytics/projects/:id/overview`, `/analytics/projects/:id/members/:user_id`, `/analytics/users/:id/projects`, `/analytics/projects/export/chargeback`, `/analytics/projects/export/records` | Governance and exports |
 
 App create and update accept `project_id` (pin; administrators only). App responses carry `project_id`, `budget_code` and `managed_by_project`.
 
-Portal: `GET /common/project-invites`, `POST /common/project-invites/:id/accept`, `/decline`, `GET /common/projects`, `GET /common/projects/:id`, `POST /common/projects/:id/leave`, `GET /common/projects/:id/key`, `POST /common/projects/:id/key/rotate`, `GET /common/projects/:id/usage`, `GET/POST/DELETE /common/personal-key`, `POST /common/personal-key/rotate`, `PUT /common/personal-key/default-project`. Chat session create and update accept `project_id`; `GET/PUT /common/chat-sessions/:session_id/project` read and set it.
+Portal: `GET /common/project-invites`, `POST /common/project-invites/:id/accept`, `/decline`, `GET /common/projects`, `GET /common/projects/:id`, `POST /common/projects/:id/leave`, `GET /common/projects/:id/key`, `POST /common/projects/:id/key/rotate`, `GET /common/projects/:id/usage`, `GET /common/projects/:id/agent-setup`, `GET/POST/DELETE /common/personal-key`, `POST /common/personal-key/rotate`, `PUT /common/personal-key/default-project`. Chat session create and update accept `project_id`; `GET/PUT /common/chat-sessions/:session_id/project` read and set it.
 
 The generated API reference (`make swagger`) is authoritative for request and response shapes.
 
-**Errors** (`services/projects/errors.go`): request refusals `project_mismatch` (403), `project_not_applicable` (403), `project_not_allowed` (403), `project_archived` (403), `membership_suspended` (403), `project_required` (400), `personal_keys_unavailable` (403: a personal key on an edge without full credential sync), `managed_by_project` (409), `enterprise_required` (402; 400 for the header in Community Edition). Management errors map validation to 400, not found to 404, a duplicate budget code, a state conflict or a closed invite (declined, revoked or expired: "the invite is no longer open") to 409, and forbidden to 403; creating a personal key when not eligible is refused.
+**Errors** (`services/projects/errors.go`): request refusals `project_mismatch` (403), `project_not_applicable` (403), `project_not_allowed` (403), `project_archived` (403), `membership_suspended` (403), `project_required` (400), `personal_keys_unavailable` (403: a personal key on an edge without full credential sync), `user_tokens_unavailable` (403: the same for a token that acts as its user), `agent_type_not_expected` (403), `managed_by_project` (409), `enterprise_required` (402; 400 for the header in Community Edition). Management errors map validation to 400, not found to 404, a duplicate budget code, a state conflict or a closed invite (declined, revoked or expired: "the invite is no longer open") to 409, and forbidden to 403; creating a personal key when not eligible is refused.
 
 **Events**: `system.project.created`, `system.project.updated`, `system.project.deleted`, `budget.project.threshold`, `budget.project.member_threshold`, `budget.project.over_allocated`, `system.project_settings.changed`.
 
@@ -236,6 +281,8 @@ The generated API reference (`make swagger`) is authoritative for request and re
 | `models/schema_version.go` | Version 56 entry |
 | `services/projects/interface.go` | `Service`, request/response types, `HeaderProject`, event topics |
 | `services/projects/errors.go` | Error codes, statuses and sentinels |
+| `services/projects/agent_types.go`, `proxy/project_agent_type.go`, `grpc/snapshot_projects.go` | Expected agent types: the rule, its check and the snapshot |
+| `services/projects/agent_members.go` | Agent members and pending agents |
 | `services/projects/community.go` | Community Edition stub |
 | `services/projects/factory.go` | Enterprise factory registration, `Deps` |
 | `services/service.go` | `Service.Projects`, `ProjectsService()` (built in `InitBudgets`) |
@@ -250,8 +297,8 @@ The generated API reference (`make swagger`) is authoritative for request and re
 
 ## 16. Out of scope (follow-ups)
 
-- TAS-64: project and budget code as a root-cause contributor dimension; project as an anomaly scope (event schema v2); a shared scope-to-owners resolver.
-- Joining projects by IdP role (TAS-51 template mappings).
+- Project as a spend anomaly scope (event schema v2); a shared scope-to-owners resolver. A project is already a [contributor and a filter](SpendAnomalies.md#contributors).
+- Joining users to projects by IdP role.
 - Open projects (request to join, with approval).
 - Enforcing project ceilings in chat.
 

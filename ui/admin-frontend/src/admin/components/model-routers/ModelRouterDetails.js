@@ -36,6 +36,7 @@ import { usePermissions } from "../../context/PermissionsContext";
 import NotFound from "../../pages/NotFound";
 import { P } from "../../rbac/permissions";
 import { routerModelStrings } from "./routerModels";
+import RouterTargetPerformance from "../performance/RouterTargetPerformance";
 
 const ModelRouterDetails = () => {
   const isEnterprise = useIsEnterprise();
@@ -416,6 +417,13 @@ const ModelRouterDetails = () => {
             </Section>
 
           </Grid>
+
+          {/* Target performance (TAS-135): Enterprise, like the router. */}
+          {isEnterprise && (
+            <Grid item xs={12}>
+              <RouterTargetPerformance routerId={id} />
+            </Grid>
+          )}
         </Grid>
       </ContentBox>
 

@@ -4,13 +4,16 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/TykTechnologies/midsommar/v2/helpers"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	bedrockVendor "github.com/TykTechnologies/midsommar/v2/vendors/bedrock"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/bedrockruntime"
@@ -204,6 +207,7 @@ func (p *Proxy) handleBedrockAnthropicMessages(w http.ResponseWriter, r *http.Re
 	w.WriteHeader(http.StatusOK)
 	w.Write(respBody)
 	p.captureOuterCallAs(r, requestFilterFormatAnthropic, a, 1, http.StatusOK, reqBody, respBody)
+	recordBridgedLedgerCall(r, contextledger.FormatAnthropic, relay, reqBody, respBody)
 }
 
 // handleBedrockAnthropicMessagesStream handles a streaming /v1/messages request, translating
@@ -214,6 +218,17 @@ func (p *Proxy) handleBedrockAnthropicMessagesStream(w http.ResponseWriter, r *h
 		respondWithAnthropicError(w, http.StatusInternalServerError, "api_error", "streaming not supported")
 		return
 	}
+	// As on /ai/ (handleChatCompletionStream): the caller landmarks on the
+	// Anthropic events written here, the provider's in the inner hop.
+	timing := streamTimingOn(r.Context(), time.Now())
+	timing.markStreaming()
+	defer timing.releaseLoopback()
+	r = r.WithContext(withStreamTiming(r.Context(), timing))
+	w, tee := teeForLedger(w, r)
+	w = newCallerMarkWriter(w, timing, "text/event-stream", requestFilterFormatAnthropic)
+	// The caller's metrics are this hop's to record; the inner hop records
+	// the provider's.
+	defer observeCallerMetrics(r.Context(), string(a.conf.Vendor), a.model, timing)
 
 	relay := &loopbackRelay{}
 	output, err := p.newBedrockLoopbackClient(r, a).ConverseStream(bedrockLoopbackContext(r.Context(), r, relay), &bedrockruntime.ConverseStreamInput{
@@ -268,6 +283,9 @@ func (p *Proxy) handleBedrockAnthropicMessagesStream(w http.ResponseWriter, r *h
 		writeAnthropicSSEError(w, flusher, "invalid_request_error", "Response blocked by filter: "+msg)
 		return
 	}
+	if streamErr == nil && relay.streamBroke() {
+		streamErr = io.ErrUnexpectedEOF
+	}
 	if streamErr != nil {
 		// The stream broke: end it with an error event, never with the
 		// message_stop that would read as a complete answer.
@@ -277,6 +295,7 @@ func (p *Proxy) handleBedrockAnthropicMessagesStream(w http.ResponseWriter, r *h
 	}
 
 	st.finish()
+	recordBridgedLedgerCall(r, contextledger.FormatAnthropic, relay, reqBody, tee.written())
 	if agenttrace.From(r.Context()) != nil {
 		p.captureOuterCallAs(r, requestFilterFormatAnthropic, a, 1, http.StatusOK, reqBody, st.answer())
 	}

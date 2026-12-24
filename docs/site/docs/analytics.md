@@ -54,7 +54,7 @@ The analytics subsystem in the Microgateway also supports plugins, offering mult
     *   Service tier, when the vendor billed the usage at a tier other than list price (for example `batch` for Anthropic Message Batches, `priority` or `flex`)
     *   Latency (ms)
     *   Success/Error Status
-*   **Guardrail second opinions:** a guardrail's call to its [judge LLM](./guardrails.md#second-opinion-llm-judge) is recorded with interaction type `guardrail_judge`, against the judge LLM and with no app. It counts toward the judge LLM's budget and analytics, never toward the budget of the app whose request was judged.
+*   **Guardrail second opinions:** a guardrail's call to its [judge LLM](./guardrails.md#second-opinion-llm-judge) is recorded with interaction type `guardrail_judge`, against the judge LLM and with no app. It counts toward the judge LLM's budget and analytics, never toward the budget of the app whose request was judged. The [usage report per agent, user or agent type](./agent-identity.md#identity-in-analytics) leaves it out.
 *   **Per Tool Call (if applicable):**
     *   Timestamp
     *   Tool ID
@@ -79,6 +79,8 @@ Administrators typically access analytics data via dashboards within the Tyk AI 
 ### Usage by agent, user and agent type
 
 Records also store who each request was for and which agent made it. `GET /api/v1/analytics/identity-usage` reports spend and tokens per agent, user or agent type. See [Identity in analytics](./agent-identity.md#identity-in-analytics).
+
+The cost of coding agents, per agent type and per session, is under **Coding agents → Coding sessions**. See [Coding Agents](./coding-agents.md#coding-sessions).
 
 ### LLM performance
 

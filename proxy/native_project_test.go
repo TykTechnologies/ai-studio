@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/http"
 	"testing"
-	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
@@ -43,11 +42,8 @@ func TestNativeBatch_ChargedToCreatingProject(t *testing.T) {
 	resp, body := h.do(h.keyA, http.MethodGet, resultsPath(id), "")
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(body))
 
-	var recs []models.LLMChatRecord
-	require.Eventually(t, func() bool {
-		recs = h.chatRecords(h.appA)
-		return len(recs) == 1
-	}, 5*time.Second, 50*time.Millisecond)
+	recs := h.chatRecords(h.appA)
+	require.Len(t, recs, 1)
 	require.NotNil(t, recs[0].ProjectID)
 	assert.Equal(t, p1.ID, *recs[0].ProjectID, "charged to the creating request's project")
 	assert.Equal(t, "NB-1", recs[0].BudgetCode)

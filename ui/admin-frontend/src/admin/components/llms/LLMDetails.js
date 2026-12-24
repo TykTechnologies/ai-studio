@@ -4,7 +4,7 @@ import UsedBySection from "../common/UsedBySection";
 import PrivacyLevelChip from "../common/privacy/PrivacyLevelChip";
 import BodyNotStored from "../common/BodyNotStored";
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
-import { useParams, useNavigate, useSearchParams } from "react-router-dom";
+import { useParams, useNavigate, useSearchParams, useLocation } from "react-router-dom";
 import { useDebounce } from "use-debounce";
 import apiClient from "../../utils/apiClient";
 import SearchInput from "../common/SearchInput";
@@ -40,8 +40,11 @@ import { rateLimitModelOptions } from "./rate-limits/rateLimitRules";
 import FiberManualRecordIcon from "@mui/icons-material/FiberManualRecord";
 import DownloadIcon from "@mui/icons-material/Download";
 import ExportProxyLogsModal from "../common/ExportProxyLogsModal";
+import AgentCaption from "../coding-agents/AgentCaption";
+import ProxyLogAgentFilters, { useProxyLogAgentFilters } from "../coding-agents/ProxyLogAgentFilters";
 import { useEdition } from "../../context/EditionContext";
 import Can from "../rbac/Can";
+import { usePermissions } from "../../context/PermissionsContext";
 import { P } from "../../rbac/permissions";
 import {
   Chart as ChartJS,
@@ -90,6 +93,40 @@ import {
   modelDetailPath,
 } from "../../utils/modelUsage";
 import { ManagedBadge, ManagedLock, ExternalIdField, useManagedDetail } from "../common/ExternallyManaged";
+import PerformanceSection, { llmPerformanceParams } from "../performance/PerformanceSection";
+import usePercentile from "../performance/usePercentile";
+import { MetricValue } from "../performance/PerformanceParts";
+import { METRICS, PERFORMANCE_ANCHOR, formatLatency, formatRate } from "../performance/performanceFormat";
+
+// PROXY_LOGS_ANCHOR is the id of the Proxy Logs section ("View slowest
+// requests" scrolls to it).
+const PROXY_LOGS_ANCHOR = "proxy-logs";
+
+export const PROXY_LOG_LATENCY_TOOLTIP =
+  "End-to-end latency of the attempt's chat record, and TTFT for streamed requests. " +
+  "\u201c\u2013\u201d means no latency was measured: the attempt has no chat record (a failed failover attempt or a refusal), " +
+  "or its record has no timing. It is not zero, and it sorts last.";
+
+// ProxyLogLatency is a proxy log row's latency: end-to-end, with TTFT
+// below for a stream; "–" without a measured latency (never a zero).
+export const ProxyLogLatency = ({ attributes }) => {
+  const latency = attributes?.latency_ms;
+  if (latency === null || latency === undefined) {
+    return (
+      <Tooltip title="No measured latency: no chat record for this attempt (a failed failover attempt or a refusal), or a record without a timing">
+        <span>–</span>
+      </Tooltip>
+    );
+  }
+  return (
+    <>
+      {formatLatency(latency)}
+      {attributes.ttft_ms !== null && attributes.ttft_ms !== undefined && (
+        <div style={{ fontSize: "0.85em", color: "gray" }}>TTFT {formatLatency(attributes.ttft_ms)}</div>
+      )}
+    </>
+  );
+};
 
 // Column types drive sort behaviour for the "Models in use" table.
 const MODEL_COLUMN_TYPES = {
@@ -100,6 +137,33 @@ const MODEL_COLUMN_TYPES = {
   totalCost: "number",
   promptTokens: "number",
   responseTokens: "number",
+  // Performance at the selected percentile (null sorts last).
+  ttft: "metric",
+  outputSpeed: "metric",
+  endToEnd: "metric",
+  errorRate: "metric",
+};
+
+// withModelPerformance adds each model's performance (GET
+// /llms/:id/performance/models) to its "Models in use" row: the {value, n}
+// metrics and their values for sorting.
+export const withModelPerformance = (rows, perfModels) => {
+  const byModel = {};
+  (perfModels || []).forEach((m) => {
+    byModel[m.model || ""] = m;
+  });
+  return (rows || []).map((row) => {
+    const p = byModel[row.model];
+    const m = p?.metrics || {};
+    return {
+      ...row,
+      perf: p || null,
+      ttft: m.ttft?.value ?? null,
+      outputSpeed: m.output_speed?.value ?? null,
+      endToEnd: m.end_to_end?.value ?? null,
+      errorRate: p?.error_rate ?? null,
+    };
+  });
 };
 
 const ExpandableMessage = ({ message, isCode = false }) => {
@@ -168,6 +232,15 @@ const LLMDetails = () => {
   const [budgetUsageData, setBudgetUsageData] = useState(null);
   const [vendorModelCostData, setVendorModelCostData] = useState([]);
   const [modelSort, setModelSort] = useState({ field: "lastUsed", direction: "desc" });
+  const [percentile, setPercentile] = usePercentile();
+  const { can, canIn } = usePermissions();
+  // The latency column, its sort and "View slowest requests" (TAS-135) are
+  // for users who can read proxy logs; the API refuses the rest.
+  const canReadProxyLogs = can(P.PROXY_LOGS_READ);
+  // Proxy Logs order: "time" (newest first) or "latency" (slowest first).
+  const [proxyLogSort, setProxyLogSort] = useState("time");
+  const [modelPerformance, setModelPerformance] = useState([]);
+  const [modelPerformanceError, setModelPerformanceError] = useState(false);
   const [proxyLogs, setProxyLogs] = useState([]);
   // id -> name for the LLMs referenced by the failover waterfall, so the
   // detail view can name a fallback instead of printing its numeric id.
@@ -189,6 +262,7 @@ const LLMDetails = () => {
   );
   const [proxyLogSearchTerm, setProxyLogSearchTerm] = useState("");
   const [debouncedProxyLogSearch] = useDebounce(proxyLogSearchTerm, 500);
+  const { filters: agentFilters, setFilters: setAgentFilters, params: agentParams } = useProxyLogAgentFilters();
   const isFirstSearchRender = useRef(true);
   const { id } = useParams();
   const navigate = useNavigate();
@@ -212,6 +286,8 @@ const LLMDetails = () => {
 
   // Define fetchProxyLogs before the useEffect that uses it
   const fetchProxyLogs = useCallback(async () => {
+    // Without proxy-logs:read the API answers 403: don't ask.
+    if (!canReadProxyLogs) return;
     try {
       const params = {
         start_date: startDate,
@@ -219,12 +295,14 @@ const LLMDetails = () => {
         llm_id: id,
         page,
         page_size: pageSize,
+        ...agentParams,
       };
 
       // Only include search param if 2+ characters entered
       if (debouncedProxyLogSearch && debouncedProxyLogSearch.length >= 2) {
         params.search = debouncedProxyLogSearch;
       }
+      if (proxyLogSort === "latency") params.sort = "latency";
 
       const response = await apiClient.get(`/analytics/proxy-logs-for-llm`, { params });
       setProxyLogs(response.data.data);
@@ -235,7 +313,7 @@ const LLMDetails = () => {
     } catch (error) {
       console.error("Error fetching proxy logs", error);
     }
-  }, [startDate, endDate, id, page, pageSize, debouncedProxyLogSearch, updatePaginationData]);
+  }, [startDate, endDate, id, page, pageSize, debouncedProxyLogSearch, agentParams, proxyLogSort, updatePaginationData, canReadProxyLogs]);
 
   useEffect(() => {
     fetchLLMDetails();
@@ -264,14 +342,14 @@ const LLMDetails = () => {
     }
   }, [llm, fetchProxyLogs]);
 
-  // Reset to page 1 when proxy log search term changes (but not on initial render)
+  // Reset to page 1 when the proxy log search or filters change (but not on initial render)
   useEffect(() => {
     if (isFirstSearchRender.current) {
       isFirstSearchRender.current = false;
       return;
     }
     handlePageChange(1);
-  }, [debouncedProxyLogSearch, handlePageChange]);
+  }, [debouncedProxyLogSearch, agentParams, handlePageChange]);
 
   const fetchVendorModelCost = async () => {
     try {
@@ -286,6 +364,52 @@ const LLMDetails = () => {
     } catch (error) {
       console.error("Error fetching vendor model cost data", error);
     }
+  };
+
+  // Per-model performance for the "Models in use" columns; follows the
+  // range and the percentile selector.
+  useEffect(() => {
+    if (!llm) return undefined;
+    let live = true;
+    apiClient
+      .get(`/llms/${id}/performance/models`, { params: llmPerformanceParams({ startDate, endDate, percentile }) })
+      .then((r) => {
+        if (!live) return;
+        setModelPerformance(r.data?.data?.models || []);
+        setModelPerformanceError(false);
+      })
+      .catch(() => {
+        if (!live) return;
+        setModelPerformance([]);
+        setModelPerformanceError(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, [llm, id, startDate, endDate, percentile]);
+
+  // /admin/llms/:id#performance (the Dashboard's Model performance panel,
+  // router targets) opens the page on its Performance section once the
+  // provider has loaded.
+  const { hash } = useLocation();
+  const hasLLM = Boolean(llm);
+  useEffect(() => {
+    if (!hasLLM || hash !== `#${PERFORMANCE_ANCHOR}`) return;
+    document.getElementById(PERFORMANCE_ANCHOR)?.scrollIntoView?.({ block: "start" });
+  }, [hasLLM, hash]);
+
+  // "View slowest requests" (Performance section): Proxy Logs on the
+  // section's range, slowest first, from the first page.
+  const viewSlowestRequests = ({ startDate: from, endDate: to }) => {
+    if (from) setStartDate(from);
+    if (to) setEndDate(to);
+    setProxyLogSort("latency");
+    handlePageChange(1);
+    document.getElementById(PROXY_LOGS_ANCHOR)?.scrollIntoView?.({ block: "start" });
+  };
+  const toggleProxyLogSort = () => {
+    setProxyLogSort((s) => (s === "latency" ? "time" : "latency"));
+    handlePageChange(1);
   };
 
   const toggleTableExpansion = () => {
@@ -411,23 +535,25 @@ const LLMDetails = () => {
   const costChartData = useMemo(() => buildCostChartData(vendorUsageData), [vendorUsageData]);
 
   const sortedModelRows = useMemo(
-    () => sortUsageRows(vendorModelCostData, modelSort, MODEL_COLUMN_TYPES),
-    [vendorModelCostData, modelSort],
+    () => sortUsageRows(withModelPerformance(vendorModelCostData, modelPerformance), modelSort, MODEL_COLUMN_TYPES),
+    [vendorModelCostData, modelPerformance, modelSort],
   );
 
   const handleModelSort = (field) => {
     setModelSort((current) => nextSortConfig(current, field, MODEL_COLUMN_TYPES));
   };
 
-  const modelSortLabel = (field, label, align = "left") => (
+  const modelSortLabel = (field, label, align = "left", tooltip) => (
     <StyledTableHeaderCell align={align} sortDirection={modelSort.field === field ? modelSort.direction : false}>
-      <TableSortLabel
-        active={modelSort.field === field}
-        direction={modelSort.field === field ? modelSort.direction : "desc"}
-        onClick={() => handleModelSort(field)}
-      >
-        {label}
-      </TableSortLabel>
+      <Tooltip title={tooltip || ""} disableHoverListener={!tooltip}>
+        <TableSortLabel
+          active={modelSort.field === field}
+          direction={modelSort.field === field ? modelSort.direction : "desc"}
+          onClick={() => handleModelSort(field)}
+        >
+          {label}
+        </TableSortLabel>
+      </Tooltip>
     </StyledTableHeaderCell>
   );
 
@@ -515,6 +641,26 @@ const LLMDetails = () => {
         </Section>
 
         <Section
+          id={PERFORMANCE_ANCHOR}
+          // Clear of the sticky page header when opened on the anchor.
+          sx={{ scrollMarginTop: "calc(var(--studio-header-height, 64px) + 96px)" }}
+          title="Performance"
+          description="Latency, output speed and errors of this provider's requests in the selected period."
+        >
+          <PerformanceSection
+            llmId={id}
+            startDate={startDate}
+            endDate={endDate}
+            onStartDateChange={setStartDate}
+            onEndDateChange={setEndDate}
+            percentile={percentile}
+            onPercentileChange={setPercentile}
+            configPath={canIn(llm.attributes.workspace_id, P.LLMS_WRITE) ? `/admin/llms/edit/${id}` : undefined}
+            onViewSlowest={canReadProxyLogs ? viewSlowestRequests : undefined}
+          />
+        </Section>
+
+        <Section
           title="Models in use"
           description="Every model this provider served in the selected period. Click a model to see which apps are calling it."
           actions={
@@ -529,6 +675,11 @@ const LLMDetails = () => {
         >
           {vendorModelCostData.length > 0 ? (
             <>
+              {modelPerformanceError && (
+                <Typography variant="caption" color="error" display="block" mb={1} data-testid="models-performance-error">
+                  The performance columns could not be loaded.
+                </Typography>
+              )}
               <TableContainer sx={{ overflowX: "auto" }}>
                 <Table size="small" data-testid="models-in-use-table">
                   <TableHead>
@@ -540,6 +691,10 @@ const LLMDetails = () => {
                       {modelSortLabel("totalCost", "Total cost", "right")}
                       {modelSortLabel("promptTokens", "Request tokens", "right")}
                       {modelSortLabel("responseTokens", "Response tokens", "right")}
+                      {modelSortLabel("ttft", `${METRICS.ttft.short} (p${percentile})`, "right", METRICS.ttft.tooltip)}
+                      {modelSortLabel("outputSpeed", `${METRICS.output_speed.short} (p${percentile})`, "right", METRICS.output_speed.tooltip)}
+                      {modelSortLabel("endToEnd", `${METRICS.end_to_end.short} (p${percentile})`, "right", METRICS.end_to_end.tooltip)}
+                      {modelSortLabel("errorRate", METRICS.error_rate.label, "right", METRICS.error_rate.tooltip)}
                     </TableRow>
                   </TableHead>
                   <TableBody>
@@ -595,6 +750,18 @@ const LLMDetails = () => {
                               </div>
                             </StyledTableCell>
                             <StyledTableCell align="right">{formatTokens(row.responseTokens)}</StyledTableCell>
+                            <StyledTableCell align="right" data-testid="model-ttft">
+                              {row.perf ? <MetricValue metric={row.perf.metrics?.ttft} kind="latency" compact /> : "–"}
+                            </StyledTableCell>
+                            <StyledTableCell align="right" data-testid="model-output-speed">
+                              {row.perf ? <MetricValue metric={row.perf.metrics?.output_speed} kind="speed" compact /> : "–"}
+                            </StyledTableCell>
+                            <StyledTableCell align="right" data-testid="model-end-to-end">
+                              {row.perf ? <MetricValue metric={row.perf.metrics?.end_to_end} kind="latency" compact /> : "–"}
+                            </StyledTableCell>
+                            <StyledTableCell align="right" data-testid="model-error-rate">
+                              {formatRate(row.errorRate)}
+                            </StyledTableCell>
                           </StyledTableRow>
                         );
                       })}
@@ -972,6 +1139,8 @@ const LLMDetails = () => {
         />
 
         <Section
+          id={PROXY_LOGS_ANCHOR}
+          sx={{ scrollMarginTop: "calc(var(--studio-header-height, 64px) + 96px)" }}
           title="Proxy Logs"
           actions={
             isEnterprise && (
@@ -998,6 +1167,7 @@ const LLMDetails = () => {
               placeholder="Search request or response..."
             />
           </Box>
+          {canReadProxyLogs && <ProxyLogAgentFilters filters={agentFilters} onChange={setAgentFilters} />}
           <TableContainer sx={{ maxWidth: "100%", overflowX: "auto" }}>
             <Table sx={{ tableLayout: "fixed", width: "100%" }}>
               <TableHead>
@@ -1014,10 +1184,27 @@ const LLMDetails = () => {
                   <StyledTableHeaderCell sx={{ verticalAlign: "top", width: "12%" }}>
                     Failover
                   </StyledTableHeaderCell>
-                  <StyledTableHeaderCell sx={{ verticalAlign: "top", width: "26.5%" }}>
+                  {canReadProxyLogs && (
+                    <StyledTableHeaderCell
+                      sx={{ verticalAlign: "top", width: "10%" }}
+                      sortDirection={proxyLogSort === "latency" ? "desc" : false}
+                    >
+                      <Tooltip title={PROXY_LOG_LATENCY_TOOLTIP}>
+                        <TableSortLabel
+                          active={proxyLogSort === "latency"}
+                          direction="desc"
+                          onClick={toggleProxyLogSort}
+                          data-testid="proxy-log-latency-sort"
+                        >
+                          Latency
+                        </TableSortLabel>
+                      </Tooltip>
+                    </StyledTableHeaderCell>
+                  )}
+                  <StyledTableHeaderCell sx={{ verticalAlign: "top", width: canReadProxyLogs ? "21.5%" : "26.5%" }}>
                     Request
                   </StyledTableHeaderCell>
-                  <StyledTableHeaderCell sx={{ verticalAlign: "top", width: "26.5%" }}>
+                  <StyledTableHeaderCell sx={{ verticalAlign: "top", width: canReadProxyLogs ? "21.5%" : "26.5%" }}>
                     Response
                   </StyledTableHeaderCell>
                 </TableRow>
@@ -1025,7 +1212,7 @@ const LLMDetails = () => {
             <TableBody>
               {proxyLogs?.length === 0 && debouncedProxyLogSearch ? (
                 <TableRow>
-                  <StyledTableCell colSpan={6} align="center">
+                  <StyledTableCell colSpan={canReadProxyLogs ? 7 : 6} align="center">
                     No proxy logs found matching "{debouncedProxyLogSearch}"
                   </StyledTableCell>
                 </TableRow>
@@ -1036,6 +1223,7 @@ const LLMDetails = () => {
                       {new Date(log.attributes.time_stamp).toLocaleString()}
                       <OnBehalfOfCaption attributes={log.attributes} />
                         <RequestIdCaption attributes={log.attributes} />
+                        <AgentCaption attributes={log.attributes} />
                     </StyledTableCell>
                     <StyledTableCell sx={{ verticalAlign: "top" }}>
                       {log.attributes.vendor}
@@ -1046,6 +1234,11 @@ const LLMDetails = () => {
                     <StyledTableCell sx={{ verticalAlign: "top" }}>
                       <FailoverCell attributes={log.attributes} />
                     </StyledTableCell>
+                    {canReadProxyLogs && (
+                      <StyledTableCell sx={{ verticalAlign: "top" }} data-testid="proxy-log-latency">
+                        <ProxyLogLatency attributes={log.attributes} />
+                      </StyledTableCell>
+                    )}
                     <StyledTableCell sx={{ verticalAlign: "top", overflow: "hidden" }}>
                       <Box sx={{ overflow: "auto", maxHeight: 200 }}>
                         <pre style={{ margin: 0, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
@@ -1109,6 +1302,7 @@ const LLMDetails = () => {
         initialStartDate={startDate}
         initialEndDate={endDate}
         initialSearch={debouncedProxyLogSearch}
+        agentFiltersActive={Object.keys(agentParams).length > 0}
       />
     </>
   );

@@ -356,6 +356,8 @@ already holds. What it can no longer do is store what is new.
 the next cleanup removes old analytics rows (the gateway's own copy; AI
 Studio keeps what the pulse sent). Nothing needs restarting: the next push,
 heartbeat and budget sync store again, and the condition clears by itself.
+For the analytics rows it can take until the next request the gateway
+records, so an idle gateway may still report a full database for a while.
 For sizing, the rule is about 400 bytes per request times the request rate
 times the retention; see the Helm guide's "Sizing the edge's volume".
 

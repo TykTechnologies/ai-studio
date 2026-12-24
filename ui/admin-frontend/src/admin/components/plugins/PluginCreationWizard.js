@@ -301,7 +301,7 @@ const PluginCreationWizard = () => {
 
       setSnackbar({
         open: true,
-        message: 'Plugin and agent created successfully!',
+        message: 'Plugin and managed agent created successfully!',
         severity: 'success',
       });
 

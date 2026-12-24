@@ -517,6 +517,9 @@ func TestOAuthTokenRejectedForForeignApp(t *testing.T) {
 		f.handler.ServeHTTP(rr, mcpListRequest(t, slug, token))
 		require.Equal(t, http.StatusUnauthorized, rr.Code,
 			"a token bound to another user's app must be refused for %s", slug)
+		// Not a sign-in token: its App refusal keeps its own answer (zcgh
+		// gives sign-in tokens the unknown-token one).
+		require.Contains(t, rr.Body.String(), `"message":"invalid credential"`)
 	}
 }
 

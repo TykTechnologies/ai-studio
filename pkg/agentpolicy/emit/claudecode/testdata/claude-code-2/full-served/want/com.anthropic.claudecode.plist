@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>allowManagedHooksOnly</key>
+  <true/>
+  <key>allowedProviders</key>
+  <array>
+    <string>gateway</string>
+  </array>
+  <key>env</key>
+  <dict>
+    <key>ANTHROPIC_CUSTOM_HEADERS</key>
+    <string>X-Tyk-Project: ACME&#xA;X-Tyk-Agent-Type: claude_code</string>
+    <key>NODE_TLS_REJECT_UNAUTHORIZED</key>
+    <string>1</string>
+  </dict>
+  <key>forceLoginGatewayUrl</key>
+  <string>https://studio.corp.internal/x/claude-code</string>
+  <key>forceLoginMethod</key>
+  <string>gateway</string>
+  <key>hooks</key>
+  <dict>
+    <key>PreToolUse</key>
+    <array>
+      <dict>
+        <key>hooks</key>
+        <array>
+          <dict>
+            <key>command</key>
+            <string>tyk-ai hook</string>
+            <key>timeout</key>
+            <integer>10</integer>
+            <key>type</key>
+            <string>command</string>
+          </dict>
+        </array>
+      </dict>
+      <dict>
+        <key>hooks</key>
+        <array>
+          <dict>
+            <key>command</key>
+            <string>audit</string>
+            <key>type</key>
+            <string>command</string>
+          </dict>
+        </array>
+      </dict>
+    </array>
+    <key>SessionStart</key>
+    <array>
+      <dict>
+        <key>hooks</key>
+        <array>
+          <dict>
+            <key>command</key>
+            <string>tyk-ai hook</string>
+            <key>type</key>
+            <string>command</string>
+          </dict>
+        </array>
+      </dict>
+    </array>
+  </dict>
+</dict>
+</plist>

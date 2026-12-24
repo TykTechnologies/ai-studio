@@ -53,6 +53,11 @@ import {
   formatTokens,
   formatCost,
 } from "../../utils/modelUsage";
+import PerformanceSection from "../performance/PerformanceSection";
+import ModelComparison from "../performance/ModelComparison";
+import usePercentile from "../performance/usePercentile";
+import { usePermissions } from "../../context/PermissionsContext";
+import { P } from "../../rbac/permissions";
 
 ChartJS.register(
   CategoryScale,
@@ -115,6 +120,8 @@ const LLMModelDetails = () => {
   const [sort, setSort] = useState({ field: "lastUsed", direction: "desc" });
   const [startDate, setStartDate] = useState(defaultStart);
   const [endDate, setEndDate] = useState(defaultEnd);
+  const [percentile, setPercentile] = usePercentile();
+  const { canIn } = usePermissions();
 
   useEffect(() => {
     let cancelled = false;
@@ -252,6 +259,34 @@ const LLMModelDetails = () => {
             updateMode="immediate"
           />
         </Box>
+
+        <SectionTitle>Performance</SectionTitle>
+        <Typography variant="body2" color="text.secondary" mb={2}>
+          Latency, output speed and errors of {model} through this provider in the selected period.
+        </Typography>
+        <PerformanceSection
+          llmId={id}
+          model={model}
+          startDate={startDate}
+          endDate={endDate}
+          onStartDateChange={setStartDate}
+          onEndDateChange={setEndDate}
+          percentile={percentile}
+          onPercentileChange={setPercentile}
+          configPath={canIn(llm.attributes.workspace_id, P.LLMS_WRITE) ? `/admin/llms/edit/${id}` : undefined}
+        />
+
+        <SectionTitle>Same model, other providers</SectionTitle>
+        <Typography variant="body2" color="text.secondary" mb={2}>
+          Every provider that served {model} in the selected period, at p{percentile}.
+        </Typography>
+        <ModelComparison
+          model={model}
+          currentLlmId={id}
+          startDate={startDate}
+          endDate={endDate}
+          percentile={percentile}
+        />
 
         <StyledPaper elevation={3} style={{ padding: "20px", marginTop: "20px", marginBottom: "20px" }}>
           <Box display="flex" justifyContent="space-between" alignItems="flex-start" flexWrap="wrap" gap={1} mb={1}>

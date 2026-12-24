@@ -6,7 +6,7 @@ import LinkIcon from "@mui/icons-material/Link";
 import { useSessionDetail } from "./SessionDetailContext";
 import CorrelationQualityBar from "./CorrelationQualityBar";
 import SessionUser from "./SessionUser";
-import { formatCost, formatDuration, formatTokens, shortId } from "./sessionFilters";
+import { formatCost, formatDuration, formatTokens, sessionAppLabel, shortId } from "./sessionFilters";
 import agentTracingService from "../../services/agentTracingService";
 import { copyToClipboard } from "../../utils/clipboardUtils";
 
@@ -119,10 +119,23 @@ export const SessionHeader = ({ onNotify }) => {
         </Button>
       </Stack>
       <Stack direction="row" spacing={4} sx={{ mt: 1.5 }} flexWrap="wrap" useFlexGap>
-        <Fact label="App">{s.app_name || `App ${s.app_id}`}</Fact>
+        <Fact label="App">{sessionAppLabel(s)}</Fact>
         <Fact label="User">
           <SessionUser session={s} masked={!viewer.can_read_content} />
         </Fact>
+        {s.on_behalf_of && (
+          <Fact label="On behalf of">
+            <span data-testid="session-on-behalf-of">
+              {s.on_behalf_of}
+              {!viewer.can_read_content && " (pseudonym)"}
+            </span>
+          </Fact>
+        )}
+        {s.acting_agent && (
+          <Fact label="Acting agent">
+            <span data-testid="session-acting-agent">{s.acting_agent}</span>
+          </Fact>
+        )}
         <Fact label="Started">{new Date(s.started_at).toLocaleString()}</Fact>
         <Fact label="Duration">{formatDuration(s.duration_ms)}</Fact>
         <Fact label="Tokens">{formatTokens((s.totals?.input_tokens || 0) + (s.totals?.output_tokens || 0))}</Fact>

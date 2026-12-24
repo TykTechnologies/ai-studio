@@ -1,9 +1,12 @@
 package proxy
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"sync"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
@@ -115,9 +118,7 @@ func ExecuteBufferedResponseFilters(
 // is not in shadow mode has fail_mode closed; otherwise the caller goes on
 // as before. Script filters have no fail mode and are not consulted.
 func unreadableResponse(llm *models.LLM, r *http.Request, statusCode int, extractErr error) (bool, string) {
-	// A body that parsed but has no text (tool calls only) is not
-	// unreadable, and an upstream error answer is not screened as a reply.
-	if errors.Is(extractErr, switches.ErrNoResponseText) || statusCode < 200 || statusCode > 299 {
+	if !isUnreadable(statusCode, extractErr) {
 		return false, ""
 	}
 	for _, f := range llm.Filters {
@@ -131,16 +132,39 @@ func unreadableResponse(llm *models.LLM, r *http.Request, statusCode int, extrac
 	return false, ""
 }
 
-// guardrailResponseFailure applies response guardrail f's fail mode when it
-// could not evaluate a response (E-M3): it records the guardrail error
-// metric and a guardrail.error event, and reports a block, with the message
-// to send, when f has fail_mode closed (the default) and is not in shadow
-// mode. A config that cannot be parsed fails closed unless it says open.
-func guardrailResponseFailure(llm *models.LLM, r *http.Request, f *models.Filter, errClass, what string, cause error) (bool, string) {
-	provider, _ := f.Config["provider"].(string)
-	failMode := guardrails.FailClosed
+// releaseBeforeBlock returns the bytes to send of a read in which a tool call
+// is blocked: the events before the call. When one of them could not be read,
+// the guardrails apply their fail mode, as to a read without a blocked call,
+// and nothing is sent when one fails closed.
+func releaseBeforeBlock(llm *models.LLM, text *streamText, release []byte, statusCode int, r *http.Request) []byte {
+	if err := text.unreadableNow(); err != nil {
+		if blocked, _ := unreadableResponse(llm, r, statusCode, err); blocked {
+			return nil
+		}
+	}
+	text.sent = text.passed
+	return text.release(release)
+}
+
+// isUnreadable reports whether extractErr leaves an answer the response
+// guardrails had to read unread. A body that parsed but has no text (tool
+// calls only) is not unreadable, and an upstream error answer is not screened
+// as a reply.
+func isUnreadable(statusCode int, extractErr error) bool {
+	return extractErr != nil && !errors.Is(extractErr, switches.ErrNoResponseText) && screenedStatus(statusCode)
+}
+
+// screenedStatus reports whether an answer with this status is a reply, which
+// the guardrails read, and not an upstream's error answer.
+func screenedStatus(statusCode int) bool { return statusCode >= 200 && statusCode <= 299 }
+
+// responseFailMode reads response guardrail f's fail mode: whether a response
+// it could not evaluate is blocked (block) and with which message.
+func responseFailMode(f *models.Filter) (provider, failMode, blockMsg string, block bool) {
+	provider, _ = f.Config["provider"].(string)
+	failMode = guardrails.FailClosed
 	shadow, _ := f.Config["shadow"].(bool)
-	blockMsg := guardrails.DefaultResponseBlockMsg
+	blockMsg = guardrails.DefaultResponseBlockMsg
 	if cfg, err := guardrails.ParseConfig(f.Config); err == nil {
 		if cfg, err = guardrails.Normalize(cfg, true); err == nil {
 			provider, failMode, shadow = cfg.Provider, cfg.FailMode, cfg.Shadow
@@ -152,7 +176,40 @@ func guardrailResponseFailure(llm *models.LLM, r *http.Request, f *models.Filter
 	if m, _ := f.Config["fail_mode"].(string); m == guardrails.FailOpen {
 		failMode = guardrails.FailOpen
 	}
-	block := failMode == guardrails.FailClosed && !shadow
+	return provider, failMode, blockMsg, failMode == guardrails.FailClosed && !shadow
+}
+
+// responseGuardrailFailsClosed reports whether unreadableResponse blocks an
+// answer it is given with extractErr.
+func responseGuardrailFailsClosed(llm *models.LLM, statusCode int, extractErr error) bool {
+	if !isUnreadable(statusCode, extractErr) {
+		return false
+	}
+	for _, f := range llm.Filters {
+		if f.ResponseFilter && f.IsGuardrail() {
+			if _, _, _, block := responseFailMode(f); block {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// contextAppID is the App a request was authenticated as, 0 when unknown.
+func contextAppID(r *http.Request) uint {
+	if app, ok := r.Context().Value("app").(*models.App); ok && app != nil {
+		return app.ID
+	}
+	return 0
+}
+
+// guardrailResponseFailure applies response guardrail f's fail mode when it
+// could not evaluate a response (E-M3): it records the guardrail error
+// metric and a guardrail.error event, and reports a block, with the message
+// to send, when f has fail_mode closed (the default) and is not in shadow
+// mode. A config that cannot be parsed fails closed unless it says open.
+func guardrailResponseFailure(llm *models.LLM, r *http.Request, f *models.Filter, errClass, what string, cause error) (bool, string) {
+	provider, failMode, blockMsg, block := responseFailMode(f)
 	metrics.RecordGuardrailError(r.Context(), provider, failMode)
 	out := &scripting.ScriptOutput{Block: block, ComplianceEvents: []scripting.ComplianceEventOutput{{
 		EventType:   "guardrail.error",
@@ -160,10 +217,10 @@ func guardrailResponseFailure(llm *models.LLM, r *http.Request, f *models.Filter
 		Description: fmt.Sprintf("guardrail %q (%s) could not evaluate: %s: %v; fail mode %s", f.Name, provider, what, cause, failMode),
 		Metadata: map[string]interface{}{
 			"provider": provider, "fail_mode": failMode, "error_class": errClass, "blocked": block,
-			scripting.FilterIDKey: f.ID,
+			scripting.FilterIDKey: f.ID, "request_id": filterRequestID(r),
 		},
 	}}}
-	scripting.RecordComplianceEvents(r.Context(), out, f.Name, "proxy_response", 0, 0, llm.ID, string(llm.Vendor), "")
+	scripting.RecordComplianceEvents(r.Context(), out, f.Name, "proxy_response", contextAppID(r), 0, llm.ID, string(llm.Vendor), "")
 	recordFilterOutcome(r.Context(), f, out)
 	if !block {
 		return false, ""
@@ -263,6 +320,135 @@ func hasResponseFilterList(llm *models.LLM) bool {
 	return false
 }
 
+// ExecuteLeftResponseFilters is ExecuteFinalResponseFilters for a client that
+// is gone in the middle of the answer, or whose stream the upstream broke off.
+// Script filters see all that arrived; the guardrails check what the client
+// was sent (checkRest). A script filter that cannot run is recorded.
+func ExecuteLeftResponseFilters(
+	llm *models.LLM,
+	service services.ServiceInterface,
+	statusCode int,
+	chunkIndex int,
+	text *streamText,
+	r *http.Request,
+) (blocked bool, blockMessage string, err error) {
+	r, cancel := withLastCheckLimit(r)
+	defer cancel()
+	blocked, blockMessage, err = ExecuteFinalResponseFilters(filtersOf(llm, false), service, statusCode, chunkIndex, text.String(), nil, r)
+	restBlocked, msg := checkRest(llm, service, statusCode, chunkIndex, text.sentText(), r)
+	if !restBlocked || blocked {
+		return blocked, blockMessage, err
+	}
+	if err != nil {
+		log.Error().Ctx(reqLogCtx(r)).Err(err).Msg("response filter execution error")
+	}
+	return true, msg, nil
+}
+
+// checkRest is the last check of a stream that was cut short: each guardrail
+// checks sent, the text the client was sent, if some of it went out since the
+// guardrail's last check. A guardrail reads a stream at intervals, and what
+// went out in between must not go unchecked, however the stream ends.
+func checkRest(llm *models.LLM, service services.ServiceInterface, statusCode, chunkIndex int, sent string, r *http.Request) (blocked bool, blockMessage string) {
+	llm = filtersOf(llm, true)
+	if sent == "" || !hasResponseFilterList(llm) {
+		return false, ""
+	}
+	r, cancel := withLastCheckLimit(r)
+	defer cancel()
+	r = r.WithContext(context.WithValue(r.Context(), restOnlyKey{}, true))
+	// Guardrails have a fail mode, and give no error.
+	blocked, blockMessage, _ = runResponseFilters(llm, service, "", statusCode, true, true, chunkIndex, sent, r, nil)
+	return blocked, blockMessage
+}
+
+// filtersOf is llm with its guardrails, or its script filters, only.
+func filtersOf(llm *models.LLM, guardrail bool) *models.LLM {
+	some := *llm
+	some.Filters = nil
+	for _, f := range llm.Filters {
+		if f.IsGuardrail() == guardrail {
+			some.Filters = append(some.Filters, f)
+		}
+	}
+	return &some
+}
+
+type (
+	streamChecksKey   struct{}
+	restOnlyKey       struct{}
+	lastCheckLimitKey struct{}
+)
+
+// withLastCheckLimit is r with responseCheckGrace, or what is left of it
+// (graceLeft), whatever became of the request. Applied again, it does not add
+// to the time.
+func withLastCheckLimit(r *http.Request) (*http.Request, context.CancelFunc) {
+	if r.Context().Value(lastCheckLimitKey{}) != nil {
+		return r, func() {}
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), graceLeft(r, responseCheckGrace))
+	return r.WithContext(context.WithValue(ctx, lastCheckLimitKey{}, true)), cancel
+}
+
+// streamChecks is what the checks of one stream share.
+type streamChecks struct {
+	checked scripting.StreamChecks
+	// graceEnds is set when the request has ended, to the end of the grace.
+	graceOnce sync.Once
+	graceEnds time.Time
+}
+
+// withStreamChecks is r for a stream's response filters: the guardrails keep on
+// it how much of the text each has checked (scripting.ScriptInput.Checked).
+func withStreamChecks(r *http.Request) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), streamChecksKey{}, &streamChecks{}))
+}
+
+// graceLeft is what is left of grace, which begins when the request ends and
+// is one for all checks of a stream: the one that runs when the client hangs
+// up and the last one after it.
+func graceLeft(r *http.Request, grace time.Duration) time.Duration {
+	c, _ := r.Context().Value(streamChecksKey{}).(*streamChecks)
+	if c == nil || r.Context().Err() == nil {
+		return grace
+	}
+	c.graceOnce.Do(func() { c.graceEnds = time.Now().Add(grace) })
+	return time.Until(c.graceEnds)
+}
+
+// outOfTime reports that the request ended because its time was up, not
+// because the client hung up. On the loopback hop the outer attempt's deadline
+// arrives as a hang-up too.
+func outOfTime(r *http.Request) bool {
+	return !errors.Is(r.Context().Err(), context.Canceled) || IsInternalHop(r) && outerDeadlinePassed(r)
+}
+
+// responseCheckGrace is how long the checks of a response go on once the
+// client has hung up.
+const responseCheckGrace = 30 * time.Second
+
+// responseCheckContext is the context a response is checked in. A client may
+// hang up as soon as it has the last event of a stream, while the last check
+// still runs: canceled with the request, the check would be recorded as failed,
+// a clean answer as blocked, and what it would have found not at all. So a
+// check that has begun is finished, within grace of the hang-up. The last check
+// of a stream (last) is of text that is out, so it also gets grace when the
+// request is out of time.
+func responseCheckContext(r *http.Request, grace time.Duration, last bool) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
+	stop := context.AfterFunc(r.Context(), func() {
+		left := graceLeft(r, grace)
+		if !last && outOfTime(r) {
+			cancel()
+			return
+		}
+		timer := time.AfterFunc(left, cancel)
+		context.AfterFunc(ctx, func() { timer.Stop() })
+	})
+	return ctx, func() { stop(); cancel() }
+}
+
 func runResponseFilters(
 	llm *models.LLM,
 	service services.ServiceInterface,
@@ -275,6 +461,11 @@ func runResponseFilters(
 	r *http.Request,
 	buffered *BufferedResponse,
 ) (blocked bool, blockMessage string, err error) {
+	defer streamTimingFrom(r.Context()).endResponseFilters(time.Now())
+	last := isChunk && isFinal && r.Context().Value(lastCheckLimitKey{}) == nil
+	ctx, cancel := responseCheckContext(r, responseCheckGrace, last)
+	defer cancel()
+	r = r.WithContext(ctx)
 	// Get model name from request context
 	modelName := ""
 	if modelFromCtx := r.Context().Value("model_name"); modelFromCtx != nil {
@@ -321,6 +512,10 @@ func runResponseFilters(
 		Ctx:           r.Context(),
 		RecordEvents:  scripting.EventRecorder("proxy_response", uint(appID), 0, llm.ID, string(llm.Vendor), modelName),
 	}
+	if c, _ := r.Context().Value(streamChecksKey{}).(*streamChecks); c != nil {
+		scriptInput.Checked = &c.checked
+	}
+	scriptInput.RestOnly, _ = r.Context().Value(restOnlyKey{}).(bool)
 	if buffered != nil {
 		scriptInput.ResponseBody = string(buffered.Body)
 		scriptInput.ResponseFormat = buffered.Format
@@ -346,8 +541,13 @@ func runResponseFilters(
 			// A guardrail applies its own fail mode and does not return an
 			// error on a response; should one do so, its fail mode still
 			// decides (E-M3) rather than the script-filter fail-open below.
-			if blocked, msg := guardrailResponseFailure(llm, r, filter, "evaluation", "filter error", err); blocked {
-				return true, msg, nil
+			if failed, msg := guardrailResponseFailure(llm, r, filter, "evaluation", "filter error", err); failed {
+				if !blocked {
+					blocked, blockMessage = true, msg
+				}
+				if !scriptInput.RestOnly {
+					break
+				}
 			}
 			continue
 		}
@@ -355,6 +555,14 @@ func runResponseFilters(
 			log.Error().Ctx(reqLogCtx(r)).
 				Fields([]any{"filter_name", filter.Name, "error", err}).
 				Msg("response filter execution error")
+			if r.Context().Value(lastCheckLimitKey{}) != nil { // the last check of a stream cut short
+				scripting.RecordComplianceEvents(r.Context(), &scripting.ScriptOutput{ComplianceEvents: []scripting.ComplianceEventOutput{{
+					EventType:   "filter.error",
+					Severity:    "warning",
+					Description: fmt.Sprintf("response filter %q could not run; the rest of the answer was not checked", filter.Name),
+					Metadata:    map[string]interface{}{"rest_not_checked": true, "request_id": filterRequestID(r), scripting.FilterIDKey: filter.ID},
+				}}}, filter.Name, "proxy_response", uint(appID), 0, llm.ID, string(llm.Vendor), modelName)
+			}
 			// On error, allow response through (fail open for safety)
 			return false, "", fmt.Errorf("filter '%s' error: %w", filter.Name, err)
 		}
@@ -373,7 +581,13 @@ func runResponseFilters(
 			log.Info().Ctx(reqLogCtx(r)).
 				Fields([]any{"filter_name", filter.Name, "block_message", msg, "is_chunk", isChunk, "is_final", isFinal}).
 				Msg("response blocked by filter")
-			return true, msg, nil
+			if !blocked {
+				blocked, blockMessage = true, msg
+			}
+			if !scriptInput.RestOnly {
+				break
+			}
+			continue // the text is out: each guardrail checks it
 		}
 
 		// Note: Response filters are block-only, payload modifications are ignored
@@ -384,6 +598,5 @@ func runResponseFilters(
 		}
 	}
 
-	// All filters passed
-	return false, "", nil
+	return blocked, blockMessage, nil
 }

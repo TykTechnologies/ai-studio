@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
+	tokenauthpkg "github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -24,6 +26,11 @@ var tokenAuthRoutes = []struct{ method, path string }{
 	{"PUT", "/api/v1/token-auth/issuers/1"},
 	{"DELETE", "/api/v1/token-auth/issuers/1"},
 	{"POST", "/api/v1/token-auth/issuers/1/test"},
+	{"GET", "/api/v1/token-auth/trust-domains"},
+	{"POST", "/api/v1/token-auth/trust-domains"},
+	{"GET", "/api/v1/token-auth/trust-domains/1"},
+	{"PUT", "/api/v1/token-auth/trust-domains/1"},
+	{"DELETE", "/api/v1/token-auth/trust-domains/1"},
 	{"GET", "/api/v1/token-auth/settings"},
 	{"PUT", "/api/v1/token-auth/settings"},
 	{"GET", "/api/v1/token-auth/template-mappings"},
@@ -47,6 +54,9 @@ var tokenAuthRoutes = []struct{ method, path string }{
 	{"DELETE", "/api/v1/apps/1/token-binding"},
 	{"POST", "/api/v1/apps/1/token-binding/approve"},
 	{"POST", "/api/v1/apps/1/token-binding/reject"},
+	{"GET", "/api/v1/users/1/external-identities"},
+	{"POST", "/api/v1/users/1/external-identities"},
+	{"DELETE", "/api/v1/users/1/external-identities/1"},
 }
 
 func TestTokenAuthCommunity_EveryRouteAnswers402(t *testing.T) {
@@ -76,4 +86,25 @@ func TestTokenAuthCommunity_NonAdminIsForbiddenFirst(t *testing.T) {
 		w := apitest.PerformAuthRequest(api.router, "GET", p, nil, member.APIKey)
 		assert.Equal(t, http.StatusForbidden, w.Code, p)
 	}
+}
+
+// An entra issuer is never read with the generic rules in the Community
+// Edition (znqr.23): the issuer routes refuse it with 402, so it cannot be
+// saved, and no token validator is registered, so no token of any issuer
+// has its identity derived (an endpoint with token auth answers 503,
+// proxy.TokenAuthUnavailable).
+func TestTokenAuthCommunity_EntraIssuerRefused(t *testing.T) {
+	api, admin, _ := setupAuthzAPI(t)
+	w := apitest.PerformAuthRequest(api.router, "POST", "/api/v1/token-auth/issuers", map[string]any{
+		"name": "Entra", "slug": "entra", "issuer_url": "https://login.microsoftonline.com/t/v2.0",
+		"audience": "api://ai", "adapter": tokenauthpkg.AdapterEntra, "enabled": true,
+	}, admin.APIKey)
+	require.Equal(t, http.StatusPaymentRequired, w.Code, w.Body.String())
+	assert.Equal(t, authz.CodeEnterpriseRequired, decodeErrorCode(t, w.Body.Bytes()))
+	var n int64
+	require.NoError(t, api.service.DB.Model(&models.TokenIssuer{}).Count(&n).Error)
+	assert.Zero(t, n, "nothing was saved")
+
+	assert.False(t, tokenauthpkg.Available(), "no token validator: no identity is derived from any token")
+	assert.Nil(t, tokenauthpkg.New())
 }

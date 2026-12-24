@@ -82,9 +82,6 @@ func TestNativeResults_DownloadAccountingRetriesStoreErrors(t *testing.T) {
 			got, err := h.service.NativeResourceStore().GetByOwner(context.Background(), h.llm.ID, h.appA.ID, row.ResourceType, "msgbatch_A1")
 			require.NoError(t, err)
 			assert.Equal(t, tc.state, got.AccountingState)
-			if tc.records > 0 {
-				require.Eventually(t, func() bool { return len(h.chatRecords(h.appA)) == tc.records }, 5*time.Second, 20*time.Millisecond)
-			}
 			assert.Len(t, h.chatRecords(h.appA), tc.records)
 		})
 	}

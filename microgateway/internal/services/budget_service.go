@@ -45,6 +45,9 @@ type DatabaseBudgetService struct {
 	// means the shared edge sets the budget sync fills (ap6).
 	llmBlocks *BudgetBlocks
 	llmSpend  *LLMBudgetSpend
+	// identity is the user and agent type budgets; nil means the shared
+	// edge set the budget sync fills.
+	identity *IdentityBudgets
 	// now is the clock budget periods are computed at; nil is time.Now.
 	now func() time.Time
 }
@@ -70,6 +73,7 @@ type budgetApp struct {
 	monthlyBudget   float64
 	budgetPeriod    string
 	budgetStartDate *time.Time
+	projectMember   bool // its budget is the member's allocation in a project
 }
 
 // llmBudget is the part of an LLM's config its own budget needs: the limit
@@ -103,6 +107,36 @@ func (s *DatabaseBudgetService) llmBudgetSpend() *LLMBudgetSpend {
 		return s.llmSpend
 	}
 	return edgeLLMBudgetSpend
+}
+
+// spendSources implements spendStorer.
+func (s *DatabaseBudgetService) spendSources() []spendSource {
+	return []spendSource{s.llmBudgetSpend(), s.identityBudgets()}
+}
+
+// IdentityBudgetsEnforced: this build enforces budgets per signed-in user
+// and per agent type (models.EdgeCapabilityIdentityBudgets).
+const IdentityBudgetsEnforced = true
+
+var _ identityBudgetService = (*DatabaseBudgetService)(nil)
+
+func (s *DatabaseBudgetService) identityBudgets() *IdentityBudgets {
+	if s.identity != nil {
+		return s.identity
+	}
+	return edgeIdentityBudgets
+}
+
+// CheckIdentityBudget refuses a request of a verified user (0: none) and
+// agent type ("": none) when the budget of either is spent.
+func (s *DatabaseBudgetService) CheckIdentityBudget(userID uint, agentType string) error {
+	return s.identityBudgets().Check(userID, agentType)
+}
+
+// RecordIdentityUsage adds a request's cost, in dollars, to the budgets of
+// its verified user and agent type.
+func (s *DatabaseBudgetService) RecordIdentityUsage(userID uint, agentType string, dollars float64) {
+	s.identityBudgets().Record(userID, agentType, dollars)
 }
 
 // llmBudgetConfig returns an LLM's budget and period from its config.
@@ -212,10 +246,10 @@ func (s *DatabaseBudgetService) budgetApp(appID uint) (budgetApp, error) {
 			monthlyBudget:   app.MonthlyBudget,
 			budgetPeriod:    app.BudgetPeriod,
 			budgetStartDate: app.BudgetStartDate,
+			projectMember:   app.MemberKey(),
 		}, nil
 	})
 }
-
 
 // CheckBudget validates if the request is within budget limits
 func (s *DatabaseBudgetService) CheckBudget(appID uint, llmID *uint, estimatedCost float64) error {
@@ -289,8 +323,12 @@ func (s *DatabaseBudgetService) CheckBudgetStatus(appID uint, llmID *uint, estim
 
 	// Check if request would exceed budget
 	if currentCost+estimatedCost > monthlyBudget {
-		return currentCost, monthlyBudget, fmt.Errorf("budget exceeded: current=%s, estimated=%s, limit=%s",
-			formatBudgetAmount(currentCost), formatBudgetAmount(estimatedCost), formatBudgetAmount(monthlyBudget))
+		which := "" // other Apps keep the text clients have always seen
+		if app.projectMember {
+			which = "project allocation exceeded: "
+		}
+		return currentCost, monthlyBudget, fmt.Errorf("budget exceeded: %scurrent=%s, estimated=%s, limit=%s",
+			which, formatBudgetAmount(currentCost), formatBudgetAmount(estimatedCost), formatBudgetAmount(monthlyBudget))
 	}
 	// Within the App's budget; the LLM's own budget still applies.
 	if spent, limit, err := s.checkLLMBudget(llmID, estimatedCost); err != nil {

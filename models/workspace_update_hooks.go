@@ -38,6 +38,9 @@ func (w *WebhookTarget) BeforeUpdate(tx *gorm.DB) error  { return wsstamp.KeepOn
 // for the insert (stampOnCreate). LLM's is in llm_resource_signing.go. The
 // models embedding ExternalRef also validate it (stampRefOnCreate).
 func (a *App) BeforeCreate(tx *gorm.DB) error {
+	if err := a.normalizeKind(); err != nil {
+		return err
+	}
 	return stampRefOnCreate(tx, &a.WorkspaceID, a.ExternalRef)
 }
 func (t *Tool) BeforeCreate(tx *gorm.DB) error {

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -52,6 +53,9 @@ func TestProvisionTokenClient_BoundClients(t *testing.T) {
 	live := tokenClientApp(t, db, "live", "", models.TokenBindingApproved)
 	tokenClientApp(t, db, "pending", "", models.TokenBindingPending)
 	tokenClientApp(t, db, "elsewhere", "eu", models.TokenBindingApproved)
+	tokenClientApp(t, db, "rejected", "", models.TokenBindingRejected)
+	off := tokenClientApp(t, db, "switched off", "", models.TokenBindingApproved)
+	require.NoError(t, off.DeactivateCredential(db))
 	ctx := edgeCtx("default")
 
 	resp, err := server.ProvisionTokenClient(ctx, provisionRequest("live"))
@@ -67,7 +71,7 @@ func TestProvisionTokenClient_BoundClients(t *testing.T) {
 	assert.Zero(t, resp.AppId, "the App's ID stays on the hub")
 	assert.Nil(t, resp.App)
 
-	for _, client := range []string{"elsewhere", "unbound", ""} {
+	for _, client := range []string{"elsewhere", "rejected", "switched off", "unbound", ""} {
 		resp, err = server.ProvisionTokenClient(ctx, provisionRequest(client, "support"))
 		require.NoError(t, err)
 		assert.Equal(t, pb.ProvisionTokenClientResponse_REFUSED, resp.Status, client)
@@ -75,7 +79,19 @@ func TestProvisionTokenClient_BoundClients(t *testing.T) {
 	}
 	var n int64
 	require.NoError(t, db.Model(&models.App{}).Count(&n).Error)
-	assert.EqualValues(t, 3, n, "nothing is provisioned without a provisioner")
+	assert.EqualValues(t, 5, n, "nothing is provisioned without a provisioner")
+}
+
+// A rejected binding is refused by the binding lookup itself, not taken
+// for approved and left to a later liveness check.
+func TestBoundTokenClient_RejectedIsRefused(t *testing.T) {
+	_, db := setupTestServer(t, nil)
+	app := tokenClientApp(t, db, "rejected", "", models.TokenBindingRejected)
+	res, err := boundTokenClient(db, tokenbinding.Key{IssuerID: 1, TenantID: "t", ClientID: "rejected"})
+	require.NoError(t, err)
+	assert.Equal(t, tokenauth.ProvisionRefused, res.Status)
+	assert.Equal(t, app.ID, res.AppID)
+	assert.Contains(t, res.Reason, "rejected")
 }
 
 // With a provisioner, a client the hub cannot answer for from its binding
@@ -178,4 +194,34 @@ func TestProvisionTokenClient_PendingIsNamespaced(t *testing.T) {
 	resp = ask("team-a")
 	assert.Equal(t, pb.ProvisionTokenClientResponse_PENDING, resp.Status)
 	assert.Zero(t, resp.AppId)
+}
+
+// TAS-84 znqr.25: the binding says its App is an agent, on the binding
+// stream (agent_apps, whole with every table) and in a READY answer, so an
+// edge narrows the agent's tokens acting for a user without waiting for
+// the snapshot that lists the agent.
+func TestBoundAgentAppsTravelWithTheBindings(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+	t.Cleanup(server.Stop)
+	bindingIssuer(t, db)
+	agent := &models.App{Name: "agent", IsActive: true, Kind: models.AppKindAgent}
+	require.NoError(t, db.Create(agent).Error)
+	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: agent.ID, IssuerID: 1, TenantID: "t", ClientID: "agent-cli", ApprovalStatus: models.TokenBindingApproved}).Error)
+	unbound := &models.App{Name: "unbound agent", IsActive: true, Kind: models.AppKindAgent}
+	require.NoError(t, db.Create(unbound).Error)
+	plain := tokenClientApp(t, db, "plain-cli", "", models.TokenBindingApproved)
+
+	state, err := server.readTokenState(models.DefaultNamespace)
+	require.NoError(t, err)
+	assert.Equal(t, []uint32{uint32(agent.ID)}, state.agentApps, "the bound agents only")
+
+	ctx := edgeCtx("default")
+	resp, err := server.ProvisionTokenClient(ctx, provisionRequest("agent-cli"))
+	require.NoError(t, err)
+	require.Equal(t, pb.ProvisionTokenClientResponse_READY, resp.Status)
+	assert.True(t, resp.Agent)
+	resp, err = server.ProvisionTokenClient(ctx, provisionRequest("plain-cli"))
+	require.NoError(t, err)
+	assert.Equal(t, uint32(plain.ID), resp.AppId)
+	assert.False(t, resp.Agent)
 }

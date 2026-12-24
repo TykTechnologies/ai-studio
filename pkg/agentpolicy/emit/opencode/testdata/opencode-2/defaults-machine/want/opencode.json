@@ -1,0 +1,141 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "identities": {
+    "tyk": {
+      "client_id": "opencode",
+      "issuer": "https://studio.example.com/x/opencode",
+      "name": "Tyk AI Studio",
+      "scope": "llm",
+      "type": "oidc"
+    }
+  },
+  "mcp": {
+    "servers": {
+      "files": {
+        "command": [
+          "/usr/local/bin/files-mcp",
+          "--root",
+          "/srv"
+        ],
+        "type": "local"
+      },
+      "jira": {
+        "type": "remote",
+        "url": "https://jira.example.com/mcp"
+      }
+    }
+  },
+  "model": "tyk/gpt-6-sol",
+  "permissions": [
+    {
+      "action": "shell",
+      "effect": "allow",
+      "resource": "make *"
+    },
+    {
+      "action": "shell",
+      "effect": "ask",
+      "resource": "git push *"
+    },
+    {
+      "action": "shell",
+      "effect": "deny",
+      "resource": "rm -rf *"
+    },
+    {
+      "action": "read",
+      "effect": "deny",
+      "resource": ".env"
+    },
+    {
+      "action": "read",
+      "effect": "deny",
+      "resource": "*/.env"
+    },
+    {
+      "action": "read",
+      "effect": "deny",
+      "resource": "~/.ssh/*"
+    },
+    {
+      "action": "read",
+      "effect": "deny",
+      "resource": "~/.ssh"
+    },
+    {
+      "action": "edit",
+      "effect": "deny",
+      "resource": "/etc/*"
+    },
+    {
+      "action": "edit",
+      "effect": "deny",
+      "resource": "/etc"
+    },
+    {
+      "action": "jira_delete_*",
+      "effect": "deny",
+      "resource": "*"
+    }
+  ],
+  "policies": [
+    {
+      "action": "mcp.use",
+      "effect": "deny",
+      "resource": "*"
+    },
+    {
+      "action": "mcp.use",
+      "effect": "allow",
+      "resource": "wiki"
+    },
+    {
+      "action": "mcp.use",
+      "effect": "allow",
+      "resource": "jira"
+    },
+    {
+      "action": "mcp.use",
+      "effect": "allow",
+      "resource": "files"
+    },
+    {
+      "action": "mcp.use",
+      "effect": "deny",
+      "resource": "bad"
+    }
+  ],
+  "providers": {
+    "tyk": {
+      "headers": {
+        "X-Tyk-Agent-Type": "opencode",
+        "X-Tyk-Project": "ACME"
+      },
+      "identity": "tyk",
+      "models": {
+        "gpt-6-sol": {}
+      },
+      "name": "Tyk AI Studio",
+      "package": "@opencode/ai/providers/openai-compatible/responses",
+      "settings": {
+        "baseURL": "https://gw.example.com/llm/v1",
+        "transport": "http"
+      }
+    },
+    "tyk-anthropic": {
+      "headers": {
+        "X-Tyk-Agent-Type": "opencode",
+        "X-Tyk-Project": "ACME"
+      },
+      "identity": "tyk",
+      "models": {
+        "claude-opus-5-6": {}
+      },
+      "name": "Tyk AI Studio (Anthropic)",
+      "package": "@opencode/ai/providers/anthropic-compatible",
+      "settings": {
+        "baseURL": "https://gw.example.com/a/v1"
+      }
+    }
+  }
+}

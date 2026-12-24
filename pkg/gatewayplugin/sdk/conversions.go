@@ -2,6 +2,7 @@
 package sdk
 
 import (
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity/authidentitypb"
 	"github.com/TykTechnologies/midsommar/v2/pkg/gatewayplugin/interfaces"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 )
@@ -27,6 +28,7 @@ func convertPBPluginContext(ctx *pb.PluginContext) *interfaces.PluginContext {
 		UserID:       uint(ctx.UserId),
 		Metadata:     metadata,
 		TraceContext: ctx.TraceContext,
+		Identity:     authidentitypb.FromProto(ctx.Identity),
 	}
 }
 
@@ -104,6 +106,7 @@ func convertPluginContext(ctx *interfaces.PluginContext) *pb.PluginContext {
 		UserId:       uint32(ctx.UserID),
 		Metadata:     metadata,
 		TraceContext: ctx.TraceContext,
+		Identity:     authidentitypb.ToProto(ctx.Identity),
 	}
 }
 
@@ -133,6 +136,8 @@ func convertInterfaceAuthResponse(resp *interfaces.AuthResponse) *pb.AuthRespons
 		AppId:        resp.AppID,
 		Claims:       resp.Claims,
 		ErrorMessage: resp.ErrorMessage,
+		Subject:      authidentitypb.PrincipalToProto(resp.Subject),
+		Actor:        authidentitypb.PrincipalToProto(resp.Actor),
 	}
 }
 

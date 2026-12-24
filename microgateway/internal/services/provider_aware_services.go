@@ -152,6 +152,12 @@ func (s *ProviderAwareManagementService) GetApp(id uint) (*database.App, error) 
 	return s.provider.GetApp(id)
 }
 
+func (s *ProviderAwareManagementService) GetAppGrants(id uint) (*database.App, error) {
+	// The provider's App has no plugin resources: an empty list would read as
+	// "holds none".
+	return nil, fmt.Errorf("app grants are not available from the configuration provider")
+}
+
 func (s *ProviderAwareManagementService) ListApps(page, limit int, isActive bool) ([]database.App, int64, error) {
 	apps, err := s.provider.ListApps("", isActive)
 	if err != nil {

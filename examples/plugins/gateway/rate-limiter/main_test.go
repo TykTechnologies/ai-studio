@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/plugin_sdk"
@@ -109,5 +110,21 @@ func TestTokenRulesAreRefused(t *testing.T) {
 	err := p.Initialize(plugin_sdk.Context{}, map[string]string{"config": `{"rules":[{"name":"tpm","enabled":true,"limit_type":"tokens","limit_value":5,"window_seconds":60,"dimensions":["global"],"counter_group":"t"}]}`})
 	if err == nil {
 		t.Error("a token rule must be refused")
+	}
+}
+
+// Rules this example cannot enforce are refused, not loaded and skipped.
+func TestInitializeRefusesRulesItDoesNotEnforce(t *testing.T) {
+	for what, fields := range map[string]string{
+		"token rules":            `"limit_type":"tokens","window_seconds":60,"dimensions":["app_id"]`,
+		"identity_user_id rules": `"limit_type":"concurrent","dimensions":["app_id","identity_user_id"]`,
+		"agent_type rules":       `"limit_type":"concurrent","match":{"agent_type":"codex"}`,
+	} {
+		p := &RateLimiterPlugin{}
+		err := p.Initialize(plugin_sdk.Context{}, map[string]string{
+			"config": `{"rules":[{"name":"r","enabled":true,"limit_value":1,"counter_group":"r",` + fields + `}]}`})
+		if err == nil || !strings.Contains(err.Error(), what+" are not part of this example") {
+			t.Errorf("%s: %v", what, err)
+		}
 	}
 }

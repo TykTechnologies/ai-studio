@@ -2,7 +2,7 @@ enabled: true
 
 image:
   repository: tykio/tyk-microgateway    # Enterprise: tykio/tyk-microgateway-ent
-  tag: v2.3.1
+  tag: v2.3.2
   pullPolicy: IfNotPresent
 
 replicaCount: 1
@@ -170,7 +170,9 @@ config:
   # that survives the restart: see kind and persistence above.
   credentialSync: ""
   # How long a synced credential list is trusted without a successful sync
-  # (EDGE_CREDENTIAL_SYNC_MAX_AGE). Empty: 24h. "0": no limit.
+  # (EDGE_CREDENTIAL_SYNC_MAX_AGE), and, also with "on_demand", how long
+  # identity provider tokens are accepted with no contact with a control
+  # plane. Empty: 24h. "0": no limit.
   credentialSyncMaxAge: ""
   # edgeId is no longer set here: each pod derives EDGE_ID from its own name via
   # the downward API, because a single shared value made every replica register

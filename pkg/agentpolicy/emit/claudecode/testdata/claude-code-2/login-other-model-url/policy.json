@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "gateway": {
+    "enforcement": "lock",
+    "base_urls": {
+      "anthropic": "https://edge.corp.internal/llm/anthropic"
+    }
+  },
+  "credential": {
+    "enforcement": "lock",
+    "mode": "gateway_login"
+  }
+}

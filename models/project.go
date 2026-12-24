@@ -29,6 +29,12 @@ const (
 	ProjectEnforcementHardBlock = TeamBudgetHardBlock
 )
 
+// What a project does with a request whose agent type it does not expect.
+const (
+	ProjectAgentTypeFlag   = "flag"   // allow it, and flag its chat record
+	ProjectAgentTypeRefuse = "refuse" // refuse it if its type is verified, else flag it
+)
+
 // Project is one billable project: a budget code with its asset set,
 // budget ceiling and default member allocation. It belongs to one
 // Workspace (stamped like every other Workspace object, and kept out of
@@ -69,6 +75,15 @@ type Project struct {
 	// DefaultMemberAllocation is the monthly budget of a member App whose
 	// member has no override; nil is no limit of its own.
 	DefaultMemberAllocation *float64 `json:"default_member_allocation"`
+
+	// ExpectedAgentTypes are the agent types (CatalogAgentType.ID) the
+	// project's requests should come from; empty expects nothing.
+	// AgentTypeMismatchAction is what happens to a request of another type.
+	// Only a verified type (authidentity.AgentType.Verified: from a token or
+	// the registry) is ever refused; a declared, detected or missing one is
+	// flagged whatever the action.
+	ExpectedAgentTypes      []string `json:"expected_agent_types" gorm:"type:text;serializer:json"`
+	AgentTypeMismatchAction string   `json:"agent_type_mismatch_action" gorm:"size:16;not null;default:'flag'"`
 }
 
 // TableName pins the table name.
@@ -235,19 +250,33 @@ type ProjectAsset struct {
 func (ProjectAsset) TableName() string { return "project_assets" }
 
 // Project membership statuses. A removed member keeps the row (and their
-// member App, deactivated) for history; rejoining reuses both.
+// member App, deactivated) for history; rejoining reuses both. A pending
+// member is an auto-provisioned agent awaiting approval (TAS-51,
+// znqr.15): its App's key is off and its token binding pending until an
+// approver accepts it.
 const (
 	ProjectMemberActive    = "active"
 	ProjectMemberSuspended = "suspended"
 	ProjectMemberRemoved   = "removed"
+	ProjectMemberPending   = "pending"
 )
 
-// ProjectMember is a user's membership of a project: one row per project
-// and user, whatever its status.
+// Project member kinds (D1 option D): a user, or an agent, whose member
+// App is an App of kind agent.
+const (
+	ProjectMemberKindUser  = "user"
+	ProjectMemberKindAgent = "agent"
+)
+
+// ProjectMember is a membership of a project: a user's (one row per
+// project and user, whatever its status) or an agent's (one row per
+// project and agent App; UserID is 0, there is no user). The unique
+// indexes are partial, by kind (ensureProjectIndexes).
 type ProjectMember struct {
 	ID        uint   `json:"id" gorm:"primaryKey"`
-	ProjectID uint   `json:"project_id" gorm:"not null;uniqueIndex:idx_project_members_unique,priority:1"`
-	UserID    uint   `json:"user_id" gorm:"not null;uniqueIndex:idx_project_members_unique,priority:2;index"`
+	ProjectID uint   `json:"project_id" gorm:"not null;index"`
+	Kind      string `json:"kind" gorm:"size:16;not null;default:'user'"`
+	UserID    uint   `json:"user_id" gorm:"not null;index"`
 	Status    string `json:"status" gorm:"size:16;not null;default:'active'"`
 	// Allocation overrides the project's DefaultMemberAllocation for this
 	// member; nil follows the default.
@@ -263,6 +292,14 @@ type ProjectMember struct {
 
 // TableName pins the table name.
 func (ProjectMember) TableName() string { return "project_members" }
+
+// BeforeCreate makes a membership without a kind a user's.
+func (m *ProjectMember) BeforeCreate(*gorm.DB) error {
+	if m.Kind == "" {
+		m.Kind = ProjectMemberKindUser
+	}
+	return nil
+}
 
 // Project invite statuses.
 const (
@@ -329,15 +366,39 @@ type ProjectRole struct {
 // TableName pins the table name.
 func (ProjectRole) TableName() string { return "project_roles" }
 
+// ProjectRoleInForce keeps the project_roles rows that are in force: the
+// one rule for whether a held project role counts (y6b9). A suspended or
+// removed membership of the project voids the user's role on it,
+// everywhere a role is read for authorization or as a role holder. A role
+// held with no membership row is a valid assignment and keeps working:
+// suspension and removal are states of a membership row, so they only
+// apply where one exists. The query must name the project_roles table.
+func ProjectRoleInForce(db *gorm.DB) *gorm.DB {
+	// The kind is inlined, not bound, so a cached generic plan can use the
+	// partial unique index on (project_id, user_id) WHERE kind = 'user'.
+	return db.Where(
+		"(NOT EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = project_roles.project_id AND pm.user_id = project_roles.user_id AND pm.kind = '"+ProjectMemberKindUser+"')"+
+			" OR EXISTS (SELECT 1 FROM project_members pm WHERE pm.project_id = project_roles.project_id AND pm.user_id = project_roles.user_id AND pm.kind = '"+ProjectMemberKindUser+"' AND pm.status = ?))",
+		ProjectMemberActive)
+}
+
+// MembershipKeepsRole is ProjectRoleInForce for a role whose user's
+// membership row of the project is at hand, with status: only an active
+// membership keeps the role.
+func MembershipKeepsRole(status string) bool {
+	return status == ProjectMemberActive
+}
+
 // ProjectRoleUserIDs lists the users holding any of roles on a project (both
-// Leads and Coordinators when roles is empty), by user id.
+// Leads and Coordinators when roles is empty), by user id. Only roles in
+// force count (ProjectRoleInForce).
 func ProjectRoleUserIDs(db *gorm.DB, projectID uint, roles ...string) ([]uint, error) {
-	q := db.Model(&ProjectRole{}).Where("project_id = ?", projectID)
+	q := db.Model(&ProjectRole{}).Where("project_roles.project_id = ?", projectID).Scopes(ProjectRoleInForce)
 	if len(roles) > 0 {
-		q = q.Where("role IN ?", roles)
+		q = q.Where("project_roles.role IN ?", roles)
 	}
 	var ids []uint
-	if err := q.Order("user_id").Pluck("user_id", &ids).Error; err != nil {
+	if err := q.Order("project_roles.user_id").Pluck("project_roles.user_id", &ids).Error; err != nil {
 		return nil, fmt.Errorf("list project %d role holders: %w", projectID, err)
 	}
 	return ids, nil
@@ -356,7 +417,8 @@ type UserProjectRole struct {
 // ProjectRolesOfUser lists the project roles a user holds on live (not
 // deleted) projects, by project name. A disabled user holds none: the role
 // ends the moment the account is disabled, on every replica, whatever a
-// session cache still says.
+// session cache still says. Only roles in force count: a suspended or
+// removed membership voids the role (ProjectRoleInForce).
 func ProjectRolesOfUser(db *gorm.DB, userID uint) ([]UserProjectRole, error) {
 	var rows []UserProjectRole
 	err := db.Table("project_roles").
@@ -364,6 +426,7 @@ func ProjectRolesOfUser(db *gorm.DB, userID uint) ([]UserProjectRole, error) {
 		Joins("JOIN projects ON projects.id = project_roles.project_id AND projects.deleted_at IS NULL").
 		Joins("JOIN users ON users.id = project_roles.user_id AND users.deleted_at IS NULL AND users.disabled = ?", false).
 		Where("project_roles.user_id = ?", userID).
+		Scopes(ProjectRoleInForce).
 		Order("projects.name ASC, project_roles.project_id ASC").
 		Scan(&rows).Error
 	if err != nil {
@@ -424,6 +487,17 @@ const (
 	CredentialSuspendedMembership        = "membership_suspended"
 	CredentialSuspendedMembershipRemoved = "membership_removed"
 	CredentialSuspendedProjectArchived   = "project_archived"
+	// CredentialSuspendedAgent: the agent App is suspended or revoked
+	// (services.SetAgentStatus); reactivating it switches the key back on.
+	CredentialSuspendedAgent = "agent_suspended"
+	// CredentialSuspendedPendingApproval: an auto-provisioned agent member
+	// awaits approval (znqr.15); approving it switches the key on.
+	CredentialSuspendedPendingApproval = "pending_approval"
+	// CredentialSuspendedApproving: an approval of such a member has
+	// claimed it and is switching its key on. One left behind longer than
+	// the approval lease (a crash) may be claimed again, to finish it, or
+	// rejected.
+	CredentialSuspendedApproving = "approving"
 )
 
 // ErrManagedByProject refuses a change to a member App outside its
@@ -433,7 +507,7 @@ var ErrManagedByProject = errors.New("this App is managed by its project: change
 
 // appProjectColumns are written only by an explicit statement selecting
 // them (SetAppProject, or the member App's insert).
-var appProjectColumns = []string{"project_id", "managed_by_project"}
+var appProjectColumns = []string{"project_id", "managed_by_project", "kind", "owner_type"}
 
 // ErrImplicitProjectChange is returned for an App update that names
 // project_id or managed_by_project in its values without selecting them.
@@ -450,7 +524,7 @@ func keepProjectOnUpdate(tx *gorm.DB) error {
 	for _, s := range tx.Statement.Selects {
 		selected[s] = true
 	}
-	fields := map[string]string{"project_id": "ProjectID", "managed_by_project": "ManagedByProject"}
+	fields := map[string]string{"project_id": "ProjectID", "managed_by_project": "ManagedByProject", "kind": "Kind", "owner_type": "OwnerType"}
 	for _, col := range appProjectColumns {
 		if selected[col] || selected[fields[col]] {
 			continue
@@ -473,11 +547,14 @@ func keepProjectOnUpdate(tx *gorm.DB) error {
 // (managed_by_project) never changes project: ErrManagedByProject.
 func SetAppProject(tx *gorm.DB, appID uint, projectID *uint) error {
 	var app App
-	if err := tx.Select("id", "managed_by_project").First(&app, appID).Error; err != nil {
+	if err := tx.Select("id", "managed_by_project", "owner_type").First(&app, appID).Error; err != nil {
 		return err
 	}
 	if app.ManagedByProject {
 		return ErrManagedByProject
+	}
+	if app.OwnerType == AppOwnerProject {
+		return ErrProjectOwnedAgent
 	}
 	return tx.Model(&App{}).Where("id = ?", appID).Select("project_id").
 		Updates(map[string]interface{}{"project_id": projectID}).Error
@@ -501,7 +578,7 @@ func KeepProjectID(original, modified any) {
 		o.Type() != m.Type() || o.Elem().Kind() != reflect.Struct {
 		return
 	}
-	for _, name := range []string{"ProjectID", "ManagedByProject"} {
+	for _, name := range []string{"ProjectID", "ManagedByProject", "Kind", "OwnerType"} {
 		of, mf := o.Elem().FieldByName(name), m.Elem().FieldByName(name)
 		if !of.IsValid() || !mf.CanSet() || of.Type() != mf.Type() {
 			continue
@@ -511,8 +588,8 @@ func KeepProjectID(original, modified any) {
 }
 
 // ensureProjectIndexes creates the partial unique indexes of the project
-// tables (InitModels; IF NOT EXISTS, so every start). Postgres and SQLite
-// take the same statements.
+// tables, and drops the ones they replaced (InitModels; IF [NOT] EXISTS,
+// so every start). Postgres and SQLite take the same statements.
 func ensureProjectIndexes(db *gorm.DB) error {
 	stmts := []struct{ name, sql string }{
 		// Budget codes are unique among live projects without regard to case.
@@ -520,6 +597,14 @@ func ensureProjectIndexes(db *gorm.DB) error {
 		// One pending invite per project and user, and per project and email.
 		{"idx_project_invites_pending_user", "CREATE UNIQUE INDEX IF NOT EXISTS idx_project_invites_pending_user ON project_invites (project_id, user_id) WHERE status = 'pending' AND user_id IS NOT NULL"},
 		{"idx_project_invites_pending_email", "CREATE UNIQUE INDEX IF NOT EXISTS idx_project_invites_pending_email ON project_invites (project_id, email) WHERE status = 'pending' AND email <> ''"},
+		// One membership per project and user, and per project and agent
+		// App. They replace the unique index on (project_id, user_id) of
+		// schema 76 and earlier, which agent members (user_id 0) break:
+		// created first, so memberships are never without a unique index
+		// if a start stops between the statements.
+		{"idx_project_members_user", "CREATE UNIQUE INDEX IF NOT EXISTS idx_project_members_user ON project_members (project_id, user_id) WHERE kind = 'user'"},
+		{"idx_project_members_agent", "CREATE UNIQUE INDEX IF NOT EXISTS idx_project_members_agent ON project_members (project_id, app_id) WHERE kind = 'agent'"},
+		{"idx_project_members_unique", "DROP INDEX IF EXISTS idx_project_members_unique"},
 		// One live personal key per user.
 		{"idx_credentials_personal_user", "CREATE UNIQUE INDEX IF NOT EXISTS idx_credentials_personal_user ON credentials (user_id) WHERE kind = 'personal' AND deleted_at IS NULL"},
 	}
@@ -539,4 +624,20 @@ func keepAppOnUpdate(tx *gorm.DB) error {
 		return err
 	}
 	return keepOnUpdate(tx)
+}
+
+// ProjectNames maps each of ids that exists to its project's name.
+func ProjectNames(db *gorm.DB, ids []uint) (map[uint]string, error) {
+	out := map[uint]string{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var rows []Project
+	if err := db.Select("id", "name").Where("id IN ?", ids).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, p := range rows {
+		out[p.ID] = p.Name
+	}
+	return out, nil
 }

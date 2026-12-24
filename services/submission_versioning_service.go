@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -662,5 +663,8 @@ func (s *Service) RollbackResource(resourceType string, resourceID uint, version
 	version.RolledBackBy = &adminID
 	s.DB.Save(version)
 
+	if resourceType == models.SubmissionResourceTypeTool {
+		s.ToolUpdated(context.Background(), resourceID, adminID)
+	}
 	return nil
 }

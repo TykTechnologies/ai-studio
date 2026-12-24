@@ -15,55 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// EdgeResponse represents an edge instance in API responses
-// CE: Namespace field is always "default"
-type EdgeResponse struct {
-	Type       string `json:"type"`
-	ID         string `json:"id"`
-	Attributes struct {
-		EdgeID        string                 `json:"edge_id"`
-		Namespace     string                 `json:"namespace"` // Always "default" in CE
-		Version       string                 `json:"version"`
-		BuildHash     string                 `json:"build_hash"`
-		Metadata      map[string]interface{} `json:"metadata"`
-		LastHeartbeat *time.Time             `json:"last_heartbeat"`
-		Status        string                 `json:"status"`
-		SessionID     string                 `json:"session_id"`
-		// Sync status fields for configuration sync tracking
-		SyncStatus     string     `json:"sync_status"`
-		LoadedChecksum string     `json:"loaded_checksum"`
-		LoadedVersion  string     `json:"loaded_version"`
-		LastSyncAck    *time.Time `json:"last_sync_ack"`
-		CreatedAt      time.Time  `json:"created_at"`
-		UpdatedAt      time.Time  `json:"updated_at"`
-		EdgeOwner
-		EdgeFIPS
-	} `json:"attributes"`
-}
-
-// EdgeListResponse represents a list of edges
-type EdgeListResponse struct {
-	Data []EdgeResponse `json:"data"`
-	Meta struct {
-		TotalCount int64 `json:"total_count"`
-		TotalPages int   `json:"total_pages"`
-		PageSize   int   `json:"page_size"`
-		PageNumber int   `json:"page_number"`
-	} `json:"meta"`
-}
-
-// @Summary List edge instances
-// @Description Get a list of registered edge instances (Community Edition - all in "default" namespace)
-// @Tags edges
-// @Accept json
-// @Produce json
-// @Param status query string false "Filter by status (registered, connected, disconnected, unhealthy)"
-// @Param page query int false "Page number" default(1)
-// @Param limit query int false "Items per page" default(20)
-// @Success 200 {object} EdgeListResponse
-// @Failure 500 {object} ErrorResponse
-// @Router /edges [get]
-// @Security BearerAuth
+// Swagger: the Enterprise handler documents /edges [get].
 func (a *API) listEdges(c *gin.Context) {
 	// CE: Ignore namespace query param (all edges are in "default")
 	status := c.Query("status")
@@ -115,17 +67,7 @@ func (a *API) listEdges(c *gin.Context) {
 	c.JSON(http.StatusOK, response)
 }
 
-// @Summary Get edge instance by ID
-// @Description Get details of a specific edge instance
-// @Tags edges
-// @Accept json
-// @Produce json
-// @Param edge_id path string true "Edge ID"
-// @Success 200 {object} object{data=EdgeResponse}
-// @Failure 404 {object} ErrorResponse
-// @Failure 500 {object} ErrorResponse
-// @Router /edges/{edge_id} [get]
-// @Security BearerAuth
+// Swagger: the Enterprise handler documents /edges/{edge_id} [get].
 func (a *API) getEdge(c *gin.Context) {
 	edgeID := c.Param("edge_id")
 
@@ -152,21 +94,7 @@ func (a *API) getEdge(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": response[0]})
 }
 
-// @Summary Reload edge configuration
-// @Description Trigger a configuration reload for a specific edge instance
-// @Tags edges
-// @Accept json
-// @Produce json
-// @Param edge_id path string true "Edge ID"
-// @Success 202 {object} map[string]interface{}
-// @Failure 404 {object} ErrorResponse
-// @Failure 503 {object} ErrorResponse
-// @Failure 500 {object} ErrorResponse
-// @Param body body PushPreconditionInput false "Optional push precondition (Enterprise Workspaces): refuse the push while changes from outside this Workspace are pending"
-// @Failure 409 {object} PushStainedBody "push_stained (only_workspace_id), or no edges to push to"
-// @Failure 422 {object} ErrorResponse "only_workspace_id names no Workspace"
-// @Router /edges/{edge_id}/reload [post]
-// @Security BearerAuth
+// Swagger: the Enterprise handler documents /edges/{edge_id}/reload [post].
 func (a *API) triggerEdgeReload(c *gin.Context) {
 	edgeID := c.Param("edge_id")
 
@@ -185,17 +113,7 @@ func (a *API) triggerEdgeReload(c *gin.Context) {
 	pushAccepted(c, res)
 }
 
-// @Summary Delete edge instance
-// @Description Delete a specific edge instance
-// @Tags edges
-// @Accept json
-// @Produce json
-// @Param edge_id path string true "Edge ID"
-// @Success 200 {object} map[string]interface{}
-// @Failure 404 {object} ErrorResponse
-// @Failure 500 {object} ErrorResponse
-// @Router /edges/{edge_id} [delete]
-// @Security BearerAuth
+// Swagger: the Enterprise handler documents /edges/{edge_id} [delete].
 func (a *API) deleteEdge(c *gin.Context) {
 	edgeID := c.Param("edge_id")
 
@@ -221,30 +139,12 @@ func (a *API) deleteEdge(c *gin.Context) {
 	})
 }
 
-// @Summary List reload operations
-// @Description Get a list of reload operations and their status
-// @Tags edges
-// @Accept json
-// @Produce json
-// @Success 200 {object} map[string]interface{}
-// @Router /edges/reload-operations [get]
-// @Security BearerAuth
+// Swagger: the Enterprise handler documents /edges/reload-operations [get].
 func (a *API) listReloadOperations(c *gin.Context) {
 	a.listPushes(c)
 }
 
-// @Summary Reload all edge gateways
-// @Description Trigger a configuration reload for all edge gateways (CE: works for single "default" namespace). 409 when there is no edge to push to.
-// @Tags edges
-// @Accept json
-// @Produce json
-// @Success 202 {object} map[string]interface{}
-// @Failure 500 {object} ErrorResponse
-// @Param body body PushPreconditionInput false "Optional push precondition (Enterprise Workspaces): refuse the push while changes from outside this Workspace are pending"
-// @Failure 409 {object} PushStainedBody "push_stained (only_workspace_id), or no edges to push to"
-// @Failure 422 {object} ErrorResponse "only_workspace_id names no Workspace"
-// @Router /edges/reload-all [post]
-// @Security BearerAuth
+// Swagger: the Enterprise handler documents /edges/reload-all [post].
 func (a *API) reloadAllEdges(c *gin.Context) {
 	// CE: every edge is in the "default" namespace.
 	res, ok := a.push(c, func(only ...uint) (*pushes.Result, error) {
@@ -284,6 +184,7 @@ func serializeEdge(edge *models.EdgeInstance) EdgeResponse {
 			UpdatedAt      time.Time              `json:"updated_at"`
 			EdgeOwner
 			EdgeFIPS
+			EdgeLicence
 		}{
 			EdgeID:         edge.EdgeID,
 			Namespace:      namespace,
@@ -331,6 +232,7 @@ func serializeEdgeWithHealth(edge *services.EdgeInstanceWithHealth) EdgeResponse
 			UpdatedAt      time.Time              `json:"updated_at"`
 			EdgeOwner
 			EdgeFIPS
+			EdgeLicence
 		}{
 			EdgeID:         edge.EdgeInstance.EdgeID,
 			Namespace:      namespace,

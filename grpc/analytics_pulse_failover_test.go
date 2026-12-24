@@ -40,7 +40,7 @@ func TestSendAnalyticsPulse_FailoverMarkerPersisted(t *testing.T) {
 	resp, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
 	require.NoError(t, err)
 	require.True(t, resp.Success)
-	time.Sleep(200 * time.Millisecond) // async analytics
+	waitStored[models.ProxyLog](t, db, 2)
 
 	var logs []models.ProxyLog
 	require.NoError(t, db.Order("time_stamp asc").Find(&logs).Error)
@@ -77,7 +77,7 @@ func TestSendAnalyticsPulse_FailoverAttemptWithoutFromID(t *testing.T) {
 	resp, err := server.SendAnalyticsPulse(requestCtx("test"), pulse)
 	require.NoError(t, err)
 	require.True(t, resp.Success)
-	time.Sleep(200 * time.Millisecond) // async analytics
+	waitStored[models.ProxyLog](t, db, 1)
 
 	var logs []models.ProxyLog
 	require.NoError(t, db.Find(&logs).Error)
@@ -103,6 +103,7 @@ func pulseReplicas(t *testing.T, db *gorm.DB) (a, b *ControlServer) {
 	var err error
 	b, err = NewControlServer(&Config{GRPCPort: 8081, GRPCHost: "localhost", AuthToken: "test-token", NodeID: "replica-b"}, db)
 	require.NoError(t, err)
+	t.Cleanup(b.Stop)
 	t.Cleanup(analytics.ResetHandler)
 	return a, b
 }
@@ -303,10 +304,14 @@ type pulseRecorder struct {
 	logs, records, events, calls int
 }
 
-func (r *pulseRecorder) RecordChatRecord(context.Context, *models.LLMChatRecord)     {}
+func (r *pulseRecorder) RecordChatRecord(ctx context.Context, rec *models.LLMChatRecord) {
+	r.RecordChatRecordsBatch(ctx, []*models.LLMChatRecord{rec})
+}
 func (r *pulseRecorder) RecordChatLogEntry(context.Context, *models.LLMChatLogEntry) {}
-func (r *pulseRecorder) RecordProxyLog(context.Context, *models.ProxyLog)            {}
-func (r *pulseRecorder) SetAsGlobalHandler()                                         {}
+func (r *pulseRecorder) RecordProxyLog(ctx context.Context, l *models.ProxyLog) {
+	r.RecordProxyLogsBatch(ctx, []*models.ProxyLog{l})
+}
+func (r *pulseRecorder) SetAsGlobalHandler() {}
 func (r *pulseRecorder) RecordToolCall(context.Context, string, time.Time, int, uint) {
 	r.mu.Lock()
 	r.calls++

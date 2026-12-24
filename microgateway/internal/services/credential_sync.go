@@ -413,16 +413,20 @@ const (
 
 // KickForChange is the edge's answer to a credential.changed event for
 // hash: a sync, so the change arrives with the credential's ID, but only
-// when the list holds hash. A key the list does not hold is another
-// namespace's, or one created since the last sync; neither needs a sync
-// now (a new key's first use asks the control plane, and the heartbeat's
-// sync brings it), so one key change does not make every edge call the
+// when the list holds hash, or cannot be read. A key the list does not hold
+// is another namespace's, or one created since the last sync; neither needs
+// a sync now (a new key's first use asks the control plane, and the
+// heartbeat's sync brings it), so one key change does not make every edge call the
 // hub. The sync is spaced (a random delay, and a least interval between
 // event-driven syncs on this edge); heartbeat syncs are not. Reports
 // whether a sync was asked for.
 func (s *CredentialSync) KickForChange(hash string) bool {
-	_, found, err := s.Lookup(hash)
-	if err != nil || !found {
+	switch _, found, err := s.Lookup(hash); {
+	case err != nil:
+		// The list may hold a key that was just revoked: sync rather than
+		// serve it until the next heartbeat.
+		log.Warn().Err(err).Msg("credential.changed: the synced list could not be read; syncing in case it holds the key")
+	case !found:
 		return false
 	}
 	if !s.eventPending.CompareAndSwap(false, true) {
@@ -755,14 +759,26 @@ func pruneFingerprints(db *gorm.DB, keep map[uint32]struct{}) error {
 // appFingerprint is a hash of the App as the control plane sent it: its
 // deterministic protobuf encoding, so every field counts, a field added to
 // the message later included.
+//
+// appStoreFormat counts too: an older version of this gateway fingerprinted
+// fields it did not store, and the App must be stored again with them.
 func appFingerprint(app *pb.AppConfig) (string, error) {
 	b, err := proto.MarshalOptions{Deterministic: true}.Marshal(app)
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(b)
+	sum := sha256.Sum256(append([]byte(appStoreFormat), b...))
 	return hex.EncodeToString(sum[:]), nil
 }
+
+// appStoreFormat names the columns storeApps writes. Change it whenever one
+// is added.
+const appStoreFormat = "apps+kind\n"
+
+// keepUnknownKind stores the kind the control plane sent. An older one sends
+// none, which leaves the stored kind as it is.
+var keepUnknownKind = clause.Assignment{Column: clause.Column{Name: "kind"},
+	Value: gorm.Expr("CASE WHEN excluded.kind = '' THEN apps.kind ELSE excluded.kind END")}
 
 // storeApps upserts the Apps of a page, and their LLM grants, in tx, as
 // pull-on-miss stores an App (the same columns), with is_active written
@@ -779,6 +795,7 @@ func storeApps(tx *gorm.DB, apps []*pb.AppConfig) error {
 	if len(apps) == 0 {
 		return nil
 	}
+	noteSentAgents(apps...)
 	prints := make(map[uint32]string, len(apps))
 	ids := make([]uint32, 0, len(apps))
 	for _, app := range apps {
@@ -840,6 +857,10 @@ func storeApps(tx *gorm.DB, apps []*pb.AppConfig) error {
 			"project_archived":  app.ProjectArchived,
 
 			"managed_by_project": app.ManagedByProject,
+			"kind":               app.Kind,
+
+			"expected_agent_types":       database.JSONList(app.ExpectedAgentTypes),
+			"agent_type_mismatch_action": app.AgentTypeMismatchAction,
 		}
 		if app.BudgetStartDate != "" {
 			if start, err := time.Parse(time.RFC3339, app.BudgetStartDate); err == nil {
@@ -856,14 +877,15 @@ func storeApps(tx *gorm.DB, apps []*pb.AppConfig) error {
 		fps = append(fps, database.SyncedAppFingerprint{AppID: uint(app.Id), Fingerprint: prints[app.Id], AppUpdatedAt: now})
 	}
 	if len(changed) == 0 {
-		return nil
+		return storeAgentFlagsOf(tx, apps)
 	}
 	for i := 0; i < len(rows); i += appBatch {
 		if err := tx.Table("apps").Clauses(clause.OnConflict{
 			Columns: []clause.Column{{Name: "id"}},
-			DoUpdates: clause.AssignmentColumns([]string{"updated_at", "deleted_at", "name", "description", "owner_email",
+			DoUpdates: append(clause.AssignmentColumns([]string{"updated_at", "deleted_at", "name", "description", "owner_email",
 				"user_id", "is_active", "monthly_budget", "budget_start_date", "budget_period", "rate_limit_rpm", "namespace", "metadata",
-				"project_id", "project_code", "project_archived", "managed_by_project"}),
+				"project_id", "project_code", "project_archived", "managed_by_project",
+				"expected_agent_types", "agent_type_mismatch_action"}), keepUnknownKind),
 		}).Create(rows[i:min(i+appBatch, len(rows))]).Error; err != nil {
 			return fmt.Errorf("store apps: %w", err)
 		}
@@ -878,10 +900,29 @@ func storeApps(tx *gorm.DB, apps []*pb.AppConfig) error {
 			return fmt.Errorf("store app_llms: %w", err)
 		}
 	}
+	if err := storeAgentFlagsOf(tx, apps); err != nil {
+		return err
+	}
 	return tx.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "app_id"}},
 		DoUpdates: clause.AssignmentColumns([]string{"fingerprint", "app_updated_at"}),
 	}).CreateInBatches(fps, credentialBatch).Error
+}
+
+// storeAgentFlagsOf marks the stored Apps the control plane says are agents,
+// unchanged Apps included (only a flag that differs is written): an edge
+// that had no such column stored the App, and its fingerprint, without it.
+func storeAgentFlagsOf(tx *gorm.DB, apps []*pb.AppConfig) error {
+	var agents []uint32
+	for _, app := range apps {
+		if app.Agent != nil {
+			agents = append(agents, app.Id)
+		}
+	}
+	if err := setAgentAppFlags(tx, agents, true); err != nil {
+		return fmt.Errorf("store which apps are agents: %w", err)
+	}
+	return nil
 }
 
 // appBatch is how many Apps one statement of storeApps carries (16 columns

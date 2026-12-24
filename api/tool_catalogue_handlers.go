@@ -1120,7 +1120,8 @@ func (a *API) getToolUserApps(c *gin.Context) {
 	var userApps []models.App
 	err = a.config.DB.Table("apps").
 		Joins("JOIN app_tools ON app_tools.app_id = apps.id").
-		Where("apps.user_id = ? AND app_tools.tool_id = ?", currentUser.ID, uint(idUint)).
+		Scopes(models.UserOwnedApps(currentUser.ID)).
+		Where("app_tools.tool_id = ?", uint(idUint)).
 		Preload("Credential").
 		Find(&userApps).Error
 

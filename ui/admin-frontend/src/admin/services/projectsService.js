@@ -84,15 +84,21 @@ export const previewProjectAssets = (id, assets) =>
   call(async () => (await apiClient.post(`/projects/${id}/assets/impact`, { data: toAssetInput(assets) })).data.data);
 
 /**
- * Edges serving the project's Apps that refuse personal project keys:
- * { older, withoutPersonalKeys }, each [{ edge_id, namespace, version,
- * status }]. older have not reported projects_v1 (released before it);
- * withoutPersonalKeys report projects_v1 but run without full credential sync.
+ * Edges serving the project's Apps that lack support for a part of projects:
+ * { older, withoutPersonalKeys, withoutAgentTypes }, each [{ edge_id,
+ * namespace, version, status }]. older have not reported projects_v1 (released
+ * before it); withoutPersonalKeys report projects_v1 but run without full
+ * credential sync; both refuse personal project keys. withoutAgentTypes ignore
+ * the project's expected agent types.
  */
 export const getProjectOlderEdges = (id) =>
   call(async () => {
     const body = (await apiClient.get(`/projects/${id}/older-edges`)).data || {};
-    return { older: body.data || [], withoutPersonalKeys: body.without_personal_keys || [] };
+    return {
+      older: body.data || [],
+      withoutPersonalKeys: body.without_personal_keys || [],
+      withoutAgentTypes: body.without_agent_types || [],
+    };
   });
 
 /** The project's Apps waiting for a push: { workspace_id, apps, namespaces }. */
@@ -156,6 +162,32 @@ export const removeProjectMember = (id, userId) =>
   call(async () => apiClient.delete(`/projects/${id}/members/${userId}`));
 
 /**
+ * The project's agent members (Enterprise): each an agent App the project
+ * owns, with its name, agent type, agent status, allocation and status
+ * (active, suspended, pending approval or removed), oldest first.
+ */
+export const listProjectAgentMembers = (id) =>
+  call(async () => (await apiClient.get(`/projects/${id}/members/agents`)).data.data || []);
+
+/**
+ * Adds an agent member: { name, agent_type, min_assurance, allocation }.
+ * The project's assets and allocation (or the one given) become its App's.
+ */
+export const addProjectAgentMember = (id, agent) =>
+  call(async () => (await apiClient.post(`/projects/${id}/members/agents`, { data: agent })).data.data);
+
+/**
+ * Changes an agent member: { status: 'active' | 'suspended' }, { allocation }
+ * or { use_default: true }.
+ */
+export const updateProjectAgentMember = (id, appId, change) =>
+  call(async () => (await apiClient.patch(`/projects/${id}/members/agents/${appId}`, { data: change })).data.data);
+
+/** Removes an agent member and revokes its agent App (final). */
+export const removeProjectAgentMember = (id, appId) =>
+  call(async () => apiClient.delete(`/projects/${id}/members/agents/${appId}`));
+
+/**
  * The budget report of the current period (projects.BudgetReport): the
  * ceiling, period bounds, spend (by currency), allocations, the flags
  * over_budget, blocking and over_allocated, and one row per member.
@@ -212,6 +244,10 @@ const projectsService = {
   listProjectMembers,
   updateProjectMember,
   removeProjectMember,
+  listProjectAgentMembers,
+  addProjectAgentMember,
+  updateProjectAgentMember,
+  removeProjectAgentMember,
   getProjectBudget,
   resetProjectBudget,
   getMyProjectRoles,

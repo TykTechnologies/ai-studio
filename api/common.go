@@ -166,19 +166,9 @@ func (a *API) getDataCatalogueDatasources(c *gin.Context) {
 	c.JSON(http.StatusOK, response)
 }
 
-// getCommonToolCatalogueTools godoc
-// @Summary Get tools in a tool catalogue
-// @Description Get the list of tools in a tool catalogue by catalogue ID, excluding sensitive information
-// @Tags common
-// @Accept json
-// @Produce json
-// @Param id path int true "Tool Catalogue ID"
-// @Success 200 {array} ToolResponse
-// @Failure 400 {object} ErrorResponse
-// @Failure 403 {object} ErrorResponse
-// @Failure 404 {object} ErrorResponse
-// @Failure 500 {object} ErrorResponse
-// @Router /common/tool-catalogues/{id}/tools [get]
+// getCommonToolCatalogueTools returns a tool catalogue's tools without sensitive
+// information. No route uses it: getToolCatalogueToolsSecure serves and documents
+// /common/tool-catalogues/{id}/tools [get].
 func (a *API) getCommonToolCatalogueTools(c *gin.Context) {
 	user, exists := c.Get("user")
 	if !exists {
@@ -679,6 +669,7 @@ func (a *API) getUserAccessibleLLMs(c *gin.Context) {
 // @Param page_size query int false "Page size"
 // @Param all query bool false "Fetch all records"
 // @Success 200 {object} AppListResponse
+// @Failure 400 {object} ErrorResponse
 // @Failure 401 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
 // @Router /common/apps [get]
@@ -697,6 +688,10 @@ func (a *API) getUserApps(c *gin.Context) {
 	sort := c.Query("sort")
 
 	apps, totalCount, totalPages, err := a.service.ListAppsByUserID(currentUser.ID, pageSize, pageNumber, all, sort, models.ExcludeMemberApps)
+	if errors.Is(err, models.ErrInvalidAppSort) {
+		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{Errors: []struct {
 			Title  string `json:"title"`
@@ -730,28 +725,16 @@ func (a *API) getUserApps(c *gin.Context) {
 	})
 }
 
-// getUserAppDetails godoc
-// @Summary Get details of a specific app for the authenticated user
-// @Description Get the details of a specific app, including its credential, for the authenticated user
-// @Tags common
-// @Accept json
-// @Produce json
-// @Param id path int true "App ID"
-// @Success 200 {object} AppDetailResponse
-// @Failure 400 {object} ErrorResponse
-// @Failure 401 {object} ErrorResponse
-// @Failure 403 {object} ErrorResponse
-// @Failure 404 {object} ErrorResponse
-// @Failure 500 {object} ErrorResponse
-// @Router /common/apps/{id} [get]
-func (a *API) getUserAppDetails(c *gin.Context) {
+// ownApp returns the App that the route names. It writes the answer and
+// returns false if there is none, or it is not the caller's.
+func (a *API) ownApp(c *gin.Context) (*models.App, bool) {
 	user, exists := c.Get("user")
 	if !exists {
 		c.JSON(http.StatusUnauthorized, ErrorResponse{Errors: []struct {
 			Title  string `json:"title"`
 			Detail string `json:"detail"`
 		}{{Title: "Unauthorized", Detail: "User not found in context"}}})
-		return
+		return nil, false
 	}
 	currentUser := user.(*models.User)
 
@@ -761,7 +744,7 @@ func (a *API) getUserAppDetails(c *gin.Context) {
 			Title  string `json:"title"`
 			Detail string `json:"detail"`
 		}{{Title: "Bad Request", Detail: "Invalid app ID"}}})
-		return
+		return nil, false
 	}
 
 	app, err := a.service.GetAppByID(uint(appID))
@@ -777,15 +760,37 @@ func (a *API) getUserAppDetails(c *gin.Context) {
 				Detail string `json:"detail"`
 			}{{Title: "Internal Server Error", Detail: err.Error()}}})
 		}
-		return
+		return nil, false
 	}
 
 	// Check if the current user owns the app
-	if app.UserID != currentUser.ID {
+	if !app.OwnedBy(currentUser.ID) {
 		c.JSON(http.StatusForbidden, ErrorResponse{Errors: []struct {
 			Title  string `json:"title"`
 			Detail string `json:"detail"`
 		}{{Title: "Forbidden", Detail: "You don't have permission to access this app"}}})
+		return nil, false
+	}
+	return app, true
+}
+
+// getUserAppDetails godoc
+// @Summary Get details of a specific app for the authenticated user
+// @Description Get the details of a specific app, including its credential, for the authenticated user
+// @Tags common
+// @Accept json
+// @Produce json
+// @Param id path int true "App ID"
+// @Success 200 {object} AppDetailResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 401 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Failure 500 {object} ErrorResponse
+// @Router /common/apps/{id} [get]
+func (a *API) getUserAppDetails(c *gin.Context) {
+	app, ok := a.ownApp(c)
+	if !ok {
 		return
 	}
 
@@ -930,7 +935,7 @@ func (a *API) deleteUserApp(c *gin.Context) {
 	}
 
 	// Check if the current user owns the app
-	if app.UserID != currentUser.ID {
+	if !app.OwnedBy(currentUser.ID) {
 		c.JSON(http.StatusForbidden, ErrorResponse{Errors: []struct {
 			Title  string `json:"title"`
 			Detail string `json:"detail"`
@@ -965,20 +970,19 @@ type SuccessResponse struct {
 	Message string `json:"message"`
 }
 
-// listChatHistoryRecords godoc
-// @Summary List chat history records
-// @Description List chat history records for a given user
+// listChatHistoryRecordsForMe godoc
+// @Summary List my chat history records
+// @Description List the signed-in user's chat history records
 // @Tags chat-history
 // @Accept json
 // @Produce json
-// @Param user_id query int true "User ID"
 // @Param page query int false "Page number"
 // @Param page_size query int false "Page size"
 // @Param all query bool false "Retrieve all records"
 // @Success 200 {object} ChatHistoryRecordListResponse
 // @Failure 400 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
-// @Router /chat-history-records [get]
+// @Router /common/history [get]
 func (a *API) listChatHistoryRecordsForMe(c *gin.Context) {
 	user, ok := c.Get("user")
 	if !ok {
@@ -1397,7 +1401,7 @@ func (a *API) getUserAppUsage(c *gin.Context) {
 		return
 	}
 
-	if app.UserID != currentUser.ID {
+	if !app.OwnedBy(currentUser.ID) {
 		c.JSON(http.StatusForbidden, ErrorResponse{Errors: []struct {
 			Title  string `json:"title"`
 			Detail string `json:"detail"`
@@ -1475,7 +1479,7 @@ func (a *API) getUserAppInteractions(c *gin.Context) {
 		return
 	}
 
-	if app.UserID != currentUser.ID {
+	if !app.OwnedBy(currentUser.ID) {
 		c.JSON(http.StatusForbidden, ErrorResponse{Errors: []struct {
 			Title  string `json:"title"`
 			Detail string `json:"detail"`

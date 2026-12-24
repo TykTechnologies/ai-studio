@@ -11,6 +11,18 @@ type GenericResponse struct {
 	// CacheWrite1hPromptTokens is how many of CacheWritePromptTokens were
 	// written with the 1 hour cache TTL (models.ICacheTTLResponse).
 	CacheWrite1hPromptTokens int
+	// ReasoningTokens is how many of CompletionTokens were reasoning, nil
+	// when the vendor did not say (models.IReasoningResponse).
+	ReasoningTokens *int
+	// PromptMissing and CompletionMissing say that the vendor's count could
+	// not be read, so a zero is not its own (models.IPartialUsageResponse).
+	PromptMissing     bool
+	CompletionMissing bool
+}
+
+// MissingUsage reports which counts could not be read.
+func (o *GenericResponse) MissingUsage() (prompt, completion bool) {
+	return o.PromptMissing, o.CompletionMissing
 }
 
 func (o *GenericResponse) GetPromptTokens() int {
@@ -43,4 +55,8 @@ func (o *GenericResponse) GetCacheReadPromptTokens() int {
 
 func (o *GenericResponse) GetCacheWrite1hPromptTokens() int {
 	return o.CacheWrite1hPromptTokens
+}
+
+func (o *GenericResponse) GetReasoningTokens() *int {
+	return o.ReasoningTokens
 }

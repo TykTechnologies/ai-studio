@@ -37,6 +37,11 @@ type ComplianceEvent struct {
 	RequestID *string `json:"request_id,omitempty" gorm:"size:64"`
 }
 
+// ComplianceToolRefsKey is the metadata key of a guardrail event with the tool
+// calls whose call or result was flagged, as the context ledger refers to them
+// (LedgerBlock.ToolRef, in hex): it links the event to a tool call of a session.
+const ComplianceToolRefsKey = "tool_refs"
+
 // BeforeCreate fills Action and RequestID from the metadata, on every path
 // that writes an event (Studio's filters and an edge's pulse alike).
 func (e *ComplianceEvent) BeforeCreate(*gorm.DB) error {

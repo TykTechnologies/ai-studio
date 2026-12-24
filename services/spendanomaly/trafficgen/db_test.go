@@ -83,7 +83,7 @@ func TestWriteDBSameSeedSameRows_Postgres(t *testing.T) {
 		_, err := trafficgen.WriteDB(ctx, db, small(t, "multi_currency", 42), 97)
 		require.NoError(t, err)
 		other := freshDB(t, e)
-		_, err = trafficgen.WriteDB(ctx, other, small(t, "multi_currency", 42), 500)
+		_, err = trafficgen.WriteDB(ctx, other, small(t, "multi_currency", 42), 200)
 		require.NoError(t, err)
 
 		a, b := dump(t, db), dump(t, other)

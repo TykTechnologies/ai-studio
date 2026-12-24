@@ -28,12 +28,16 @@ Dimensions, usable to split counters and, except `global`, in match conditions:
 |---|---|
 | `app_id` | The App making the request. |
 | `user_id` | The App's owner (**User (App owner)** in the form). |
+| `identity_user_id` | The verified AI Studio user the request is made for (**Signed-in user**): from a sign-in token, a personal key, a project member's key, or a token that resolves to a user. Other App keys name no user. |
+| `agent_type` | The verified agent type (**Agent type**): from a registered [agent](./agent-identity.md#agents) or a sign-in token. A type the client only declares in a header, or that AI Studio [detects](./coding-agents.md#which-agent-type-wins), doesn't count. |
 | `api_key` | The App credential used: its id when known, else a hash of the credential in the `Authorization` header (the text after `Bearer`). A match condition on `api_key` takes that id or the SHA-256 hex of the credential, never the key itself. |
 | `global` | One counter for every request the rule covers. |
 | `llm_slug` | The LLM. Rules live on one LLM, so splitting by it changes nothing; the form offers it only on rules that already have it (imported from the plugin). |
 | `model` | The model the caller asked for. |
 
-A rule needs at least one dimension or one match condition. A rule whose dimension a request does not have (no App, say) is skipped for that request.
+A rule needs at least one dimension or one match condition. A rule whose dimension a request does not have (no App, or no signed-in user) is skipped for that request.
+
+**Older Microgateways skip rules that use `identity_user_id` or `agent_type`**, so upgrade them before you rely on such a rule. The rate limits drawer warns while one is connected. To limit a single agent, use its App (`app_id`).
 
 The rule form warns, without blocking, about a rule that can never apply (a match on `llm_slug` for another LLM, or a match on `model` for a model not in a non-empty Models list), and about counting per requested model on an LLM with no allowed models when Models is empty: callers can then name any model, and each name gets its own counter.
 

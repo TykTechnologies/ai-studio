@@ -3,10 +3,11 @@ package containers
 import (
 	"context"
 	"fmt"
+	"net/netip"
 	"time"
 
-	"github.com/docker/docker/api/types/container"
-	"github.com/docker/go-connections/nat"
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
@@ -76,13 +77,11 @@ func NewRedisClusterContainer(ctx context.Context, cfg *RedisClusterConfig) (*Re
 		),
 		// Use fixed port mappings so cluster addresses match host addresses
 		HostConfigModifier: func(hc *container.HostConfig) {
-			hc.PortBindings = nat.PortMap{
-				"7000/tcp": []nat.PortBinding{{HostIP: "127.0.0.1", HostPort: "7000"}},
-				"7001/tcp": []nat.PortBinding{{HostIP: "127.0.0.1", HostPort: "7001"}},
-				"7002/tcp": []nat.PortBinding{{HostIP: "127.0.0.1", HostPort: "7002"}},
-				"7003/tcp": []nat.PortBinding{{HostIP: "127.0.0.1", HostPort: "7003"}},
-				"7004/tcp": []nat.PortBinding{{HostIP: "127.0.0.1", HostPort: "7004"}},
-				"7005/tcp": []nat.PortBinding{{HostIP: "127.0.0.1", HostPort: "7005"}},
+			loopback := netip.MustParseAddr("127.0.0.1")
+			hc.PortBindings = network.PortMap{}
+			for i := 7000; i <= 7005; i++ {
+				port := network.MustParsePort(fmt.Sprintf("%d/tcp", i))
+				hc.PortBindings[port] = []network.PortBinding{{HostIP: loopback, HostPort: port.Port()}}
 			}
 		},
 	}
@@ -105,7 +104,7 @@ func NewRedisClusterContainer(ctx context.Context, cfg *RedisClusterConfig) (*Re
 	var ports []string
 	var addrs []string
 	for i := 7000; i <= 7005; i++ {
-		port, err := container.MappedPort(ctx, nat.Port(fmt.Sprintf("%d/tcp", i)))
+		port, err := container.MappedPort(ctx, fmt.Sprintf("%d/tcp", i))
 		if err != nil {
 			_ = container.Terminate(ctx)
 			return nil, fmt.Errorf("failed to get mapped port %d: %w", i, err)

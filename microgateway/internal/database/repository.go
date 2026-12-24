@@ -114,6 +114,15 @@ func (r *Repository) GetApp(id uint) (*App, error) {
 	return &app, nil
 }
 
+// GetAppGrants reads only an App's ID, IsActive and PluginResourcesJSON.
+func (r *Repository) GetAppGrants(id uint) (*App, error) {
+	var app App
+	if err := r.db.Select("id", "is_active", "plugin_resources_json").First(&app, id).Error; err != nil {
+		return nil, err
+	}
+	return &app, nil
+}
+
 // ListApps retrieves apps with pagination
 func (r *Repository) ListApps(page, limit int, isActive bool) ([]App, int64, error) {
 	var apps []App

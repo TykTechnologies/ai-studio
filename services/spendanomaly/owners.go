@@ -33,15 +33,16 @@ func ScopeOwners(ctx context.Context, db *gorm.DB, scope Key) ([]uint, error) {
 	switch scope.Type {
 	case ScopeApp:
 		var app models.App
-		err := db.Select("id", "user_id", "team_id").Take(&app, scope.ID).Error
+		err := db.Select("id", "user_id", "owner_type", "team_id").Take(&app, scope.ID).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
 		}
 		if err != nil {
 			return nil, fmt.Errorf("load App %d: %w", scope.ID, err)
 		}
-		if app.UserID != 0 {
-			ids = append(ids, app.UserID)
+		// Not the creator of an App its project owns (OwnerUserID).
+		if owner := app.OwnerUserID(); owner != 0 {
+			ids = append(ids, owner)
 		}
 		if app.TeamID != nil {
 			team = *app.TeamID
@@ -85,9 +86,9 @@ func Owned(ctx context.Context, db *gorm.DB, userID uint) (OwnedScopes, error) {
 		Pluck("group_owners.group_id", &out.Teams).Error; err != nil {
 		return out, fmt.Errorf("load the Teams user %d owns: %w", userID, err)
 	}
-	q := db.Model(&models.App{}).Where("user_id = ?", userID)
+	q := db.Model(&models.App{}).Scopes(models.UserOwnedApps(userID))
 	if len(out.Teams) > 0 {
-		q = db.Model(&models.App{}).Where("user_id = ? OR team_id IN ?", userID, out.Teams)
+		q = db.Model(&models.App{}).Where("(apps.user_id = ? AND apps.owner_type <> ?) OR apps.team_id IN ?", userID, models.AppOwnerProject, out.Teams)
 	}
 	if err := q.Order("id").Pluck("id", &out.Apps).Error; err != nil {
 		return out, fmt.Errorf("load the Apps user %d owns: %w", userID, err)

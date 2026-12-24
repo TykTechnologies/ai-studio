@@ -51,9 +51,11 @@ const controlContactInfo = "control-contact-v1"
 // its own, and must not make it look as if no time had passed.
 const controlContactSkew = 5 * time.Minute
 
-func controlContactTag(key []byte, at time.Time) uint64 {
+// controlContactTag authenticates at in the row of topic, one of the edge's
+// last contact with a control plane (tokenBindingsTopic is another).
+func controlContactTag(key []byte, topic string, at time.Time) uint64 {
 	mac := hmac.New(sha256.New, key)
-	mac.Write([]byte(controlContactTopic))
+	mac.Write([]byte(topic))
 	mac.Write([]byte{0})
 	mac.Write([]byte(strconv.FormatInt(at.UTC().Unix(), 10)))
 	// 63 bits: database drivers refuse an unsigned value with the top bit
@@ -108,7 +110,7 @@ func RecordControlContact(db *gorm.DB, now time.Time) error {
 	row := &database.SyncState{
 		Topic:          controlContactTopic,
 		LastSyncAt:     now,
-		SequenceNumber: controlContactTag(sealer.contactKey, now),
+		SequenceNumber: controlContactTag(sealer.contactKey, controlContactTopic, now),
 	}
 	err := db.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "topic"}},
@@ -145,7 +147,7 @@ func lastControlContact(db *gorm.DB, key []byte) (at time.Time, ok bool, err err
 	if row.LastSyncAt.IsZero() {
 		return time.Time{}, false, nil
 	}
-	if row.SequenceNumber != controlContactTag(key, row.LastSyncAt) {
+	if row.SequenceNumber != controlContactTag(key, controlContactTopic, row.LastSyncAt) {
 		log.Warn().Time("recorded", row.LastSyncAt).
 			Msg("The recorded time of this edge's last contact with a control plane is not authentic (it was changed in the database, or written under another ENCRYPTION_KEY): ignoring it")
 		return time.Time{}, false, nil
@@ -242,8 +244,9 @@ func LoadLastKnownGood(db *gorm.DB, encryptionKey, namespace string, maxAge time
 
 // restoringSnapshots holds, per database, the fingerprint of the stored
 // snapshot the edge is starting from. Applying that snapshot again puts the
-// tables and the in-memory configuration back; the stored row already holds
-// it and is left as it is, with the time it was first applied.
+// tables and the in-memory configuration back, but for what also changes
+// between snapshots (EdgeSyncService.apply); the stored row already holds it
+// and is left as it is, with the time it was first applied.
 var restoringSnapshots sync.Map // dbKey -> [sha256.Size]byte
 
 // KeepStoredSnapshot tells the sync services on db that lkg is about to be
@@ -253,4 +256,11 @@ func KeepStoredSnapshot(db *gorm.DB, lkg *LastKnownGood) {
 	if fp, ok := snapshotFingerprint(lkg.Snapshot); ok {
 		restoringSnapshots.Store(dbKey(db), fp)
 	}
+}
+
+// restoresStored reports whether the snapshot with fingerprint is the stored
+// one the edge is starting from. Only the first snapshot applied can be.
+func (s *EdgeSyncService) restoresStored(fingerprint [sha256.Size]byte) bool {
+	fp, ok := restoringSnapshots.LoadAndDelete(dbKey(s.db))
+	return ok && fp.([sha256.Size]byte) == fingerprint
 }

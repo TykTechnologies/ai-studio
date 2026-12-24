@@ -162,7 +162,7 @@ func TestE2E_TokenCacheMissJoinsTheRequestTrace(t *testing.T) {
 // returns its base URL.
 func startEdgeGateway(t *testing.T, id string, fwd *forwarder) string {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), id+".db")+"?_busy_timeout=5000"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), id+".db")+edgeDBOptions), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
 	require.NoError(t, database.Migrate(db))
 	t.Cleanup(func() { _ = database.Close(db) })

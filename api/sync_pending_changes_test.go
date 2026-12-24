@@ -24,6 +24,8 @@ type pendingChangesResponse struct {
 func TestSyncPendingChanges_RouteAndReloadAll(t *testing.T) {
 	f := setupLifecycleAPI(t)
 	db := f.auth.Config.DB
+	// Only what the test writes: not the seeded sign-in clients.
+	require.NoError(t, db.Unscoped().Where("agent_type <> ''").Delete(&models.OAuthClient{}).Error)
 
 	edge := &models.EdgeInstance{EdgeID: "edge-dev", Namespace: "default", Status: models.EdgeStatusConnected}
 	require.NoError(t, db.Create(edge).Error)

@@ -62,7 +62,7 @@ microgateway:
   enabled: true
   image:
     repository: tykio/tyk-microgateway
-    tag: v2.3.1
+    tag: v2.3.2
   service:
     type: NodePort
     port: 8080
@@ -74,16 +74,3 @@ microgateway:
     edgeAuthToken: "your-grpc-auth-token"
     encryptionKey: "your-encryption-key"
     tykAiLicense: "your-license"
-
-# Optional services
-reranker:
-  enabled: true
-  image:
-    repository: tykio/reranker_cpu
-    tag: latest
-
-transformer-server:
-  enabled: true
-  image:
-    repository: tykio/transformer_server_cpu
-    tag: latest

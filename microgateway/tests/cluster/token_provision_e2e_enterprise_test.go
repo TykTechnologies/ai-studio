@@ -20,6 +20,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/netguard"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
@@ -146,11 +147,19 @@ func TestE2E_TokenAutoProvisioning(t *testing.T) {
 		_, err = authenticate(idp.tokenWith(t, "rejected-client", "admin"))
 		assert.Error(t, err)
 
-		// No mapping matches: refused, nothing created.
+		// No mapping matches: refused, nothing created. Every token here has
+		// the verified user subject "svc", which has no user on the edge;
+		// the cases above still take the TAS-51 path (served, pending,
+		// rejected), because the hub is asked first and R12 applies only
+		// when it does not provision the client either. Here it does not,
+		// so the refusal is subject_not_provisioned (contract R12, znqr.27),
+		// not unknown_client.
 		var before, after int64
 		require.NoError(t, a.db.Model(&models.App{}).Count(&before).Error)
 		_, err = authenticate(idp.tokenWith(t, "stranger", "nothing"))
-		assert.Equal(t, tokenauth.ReasonUnknownClient, tokenauth.ReasonOf(err))
+		var idErr *authidentity.Error
+		require.ErrorAs(t, err, &idErr)
+		assert.Equal(t, authidentity.ErrSubjectNotProvisioned, idErr.Code)
 		require.NoError(t, a.db.Model(&models.App{}).Count(&after).Error)
 		assert.Equal(t, before, after)
 	})

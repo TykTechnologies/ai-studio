@@ -34,7 +34,7 @@ AI Studio records who is behind every authenticated gateway request: the **agent
 Each subject and actor has a **verification**:
 
 - `verified`: it comes from a validated token, from a key that belongs to the user, or from an auth plugin that checked a credential.
-- `asserted`: an agent that is allowed to name a user named it. No credential produces this value yet.
+- `asserted`: an agent that is [allowed to name its user](#let-an-agent-name-the-user-it-acts-for) named it. Nothing checked the name.
 - `declared`: the client or an auth plugin said so, and nothing checked it. It is recorded, and never used to decide access.
 - `none`: there is none.
 
@@ -73,11 +73,46 @@ An App's kind and owner cannot change after it is created.
 
 ### Edit an agent
 
-**Edit agent** on the agent's page changes its agent type and minimum assurance. You can also change them on its App's form, with everything else an App has. In the API, `PATCH /api/v1/apps/{id}` changes only the fields you send.
+**Edit agent** on the agent's page changes its agent type and minimum assurance. A full administrator can also set [which users it may name](#let-an-agent-name-the-user-it-acts-for). You can also change the type and minimum assurance on its App's form, with everything else an App has. In the API, `PATCH /api/v1/apps/{id}` changes only the fields you send.
 
 You cannot edit a revoked agent on its page.
 
-A project's member agent keeps the agent type and minimum assurance it was added with. To change them, remove the agent from the project and add a new one. Removing it revokes it for good. Its allocation and status are changed in the project.
+A project's member agent keeps the agent type and minimum assurance it was added with. To change them, remove the agent from the project and add a new one. Removing it revokes it for good. Its allocation and status are changed in the project. Only the users it may name are set on the agent itself.
+
+An agent's name, type and minimum assurance reach connected Microgateways as soon as they change, without a configuration push. A Microgateway that knows an App is an agent but doesn't have its details yet answers 503 `credential_check_unavailable` with `Retry-After`.
+
+### Let an agent name the user it acts for
+
+An agent that calls with its own key or a service token can say who it is working for in the `X-Tyk-User-Id` header. By default nobody is believed: the name is recorded as `declared`. A full administrator can allow an agent to name its users, under **Agents > the agent > Edit agent**:
+
+| Field | API field | Meaning |
+|---|---|---|
+| May name the user it acts for | `may_assert_subject` | Off by default. |
+| Users it may name | `assert_subject_pattern` | Exact values or `*@domain`, separated by commas. **Empty means anyone.** |
+
+- Upper and lower case of the letters A to Z are the same.
+- `*@example.com` matches `alice@example.com`, but not a subdomain such as `alice@eu.example.com`.
+- Nobody else can change these fields, not even the agent's owner or someone with `apps` write. For a project's member agent they are set in the same way.
+- The change reaches connected Microgateways within a second or two, without a configuration push.
+
+A name the agent may give becomes the request's subject, with verification `asserted`. It is still only the agent's word:
+
+- It never replaces a verified subject, such as the user of a token.
+- It never raises the assurance level.
+- It is never matched to an AI Studio user. The agent gets none of that person's access, budget or rate limits, and is not narrowed to them either.
+- An LLM or data source whose [subject requirement](#identity-requirements-enterprise) is `verified_or_asserted` accepts it. One that needs `verified` does not.
+- It counts as the end user you [tell the vendor](#tell-the-vendor-who-the-end-user-is) about.
+
+**Any other name** comes from a caller that may not give one, or is one the agent may not use, or the header is invalid or sent twice. `GATEWAY_ON_BEHALF_OF_HINT` on the Microgateway decides what happens:
+
+| Value | Effect |
+|---|---|
+| `ignore` (default) | The request is served without it. If the request has no subject of its own, a valid name shows in analytics and traces as `on_behalf_of` with verification `declared`. |
+| `reject` | The request is refused with 403 `on_behalf_of_not_permitted`, also when its token or key already names a verified user. |
+
+Set it on every Microgateway: it is not a setting in AI Studio. A Microgateway does not start with any other value. In the Enterprise Edition the [audit trail](./audit-trail.md#on-behalf-of-hints) records ignored and refused names.
+
+These rules apply on Microgateways, including [custom plugin endpoints](./plugins-custom-endpoints.md) that require authentication. On AI Studio's own gateway the header only sets the end user of [agent traces](./agent-tracing.md#recommended-headers), as it still does everywhere.
 
 ### Before you set an agent's minimum assurance
 
@@ -100,9 +135,9 @@ A binding says which credential is this agent. An identity can be bound to one A
 | `entra_agent` | A Microsoft Entra agent identity's object ID | Admins | Enterprise |
 | `cimd`, `spiffe` | An OAuth client metadata URL, or a SPIFFE ID | Admins | Enterprise |
 
-An agent's own key works without a `key` binding: a request made with it is always that agent's.
+An agent's own key works without a `key` binding: a request made with it is always that agent's. The agent is the verified actor, and no user is named.
 
-> `cimd` and `spiffe` bindings can be stored, but the gateways do not accept those credentials yet.
+For `spiffe` bindings, see [Workload Identity with SPIFFE](./workload-identity.md). A `cimd` binding names an MCP client by its [client metadata URL](./mcp-oauth.md#client-metadata-urls). It says which agent the client is. It does not give the client access: the user still approves an App on the consent page.
 
 When a token names both an actor and a client, and they are bound to different agents, the actor's agent is used. A token whose *user* is bound as an agent is refused with `invalid_token`.
 
@@ -114,7 +149,15 @@ When a token names both an actor and a client, and they are bound to different a
 | **Reactivate** | Calls are accepted again. A key that someone had switched off by hand stays off. |
 | **Revoke** | As suspend, for good. Create a new agent to replace it. |
 
-Connected Microgateways get a change of status within a second or two, without a configuration push. These actions need `apps` publish. For an agent in a project, suspend or remove the member instead.
+Deactivating an agent's App or its key, or disabling the person who owns the App, stops the agent's tokens in the same way, including those it presents with a SPIFFE ID.
+
+Connected Microgateways get a change of status within a second or two, without a configuration push. A Microgateway keeps the last list of agents and suspended agents it was sent, encrypted in its database. One that [starts without a control plane](./edge-gateways.md#starting-without-a-control-plane) goes on refusing a suspended or revoked agent and enforcing a raised minimum assurance. If it cannot read the stored lists, it answers requests by agents with a retryable 503 until AI Studio sends them again. Ordinary Apps are not affected.
+
+**Upgrade Microgateways while they can reach AI Studio.** One that is upgraded without a connection knows only the agents in its last stored configuration until AI Studio answers.
+
+These actions need `apps` publish. For an agent in a project, suspend or remove the member instead.
+
+The confirmation lists the MCP servers the agent can reach that AI Studio [does not govern](./tyk-mcp-integration.md#who-governs-access). Revoke the agent's access to those where it is managed.
 
 ## Assurance levels
 
@@ -125,9 +168,9 @@ Every authenticated request gets one level, from weakest to strongest:
 | `key` | A shared secret: an App key, a personal key, or a credential an auth plugin accepted. |
 | `jwt` | A token from a trusted issuer that identifies the client, but no person. |
 | `delegated` | A token that proves both a person and the client or agent acting for them. |
-| `attested` | A workload identity, such as SPIFFE. No credential the gateways accept reaches this level yet. |
+| `attested` | A workload identity: a [SPIFFE SVID](./workload-identity.md). |
 
-A personal key names its owner as a verified subject, but its level is still `key`.
+A personal key names its owner as a verified subject, and a project member's key names the member, so both meet a `require_subject` of `verified`. Their level is still `key`. Any other App's key names no user.
 
 ## Identity requirements (Enterprise)
 
@@ -136,7 +179,7 @@ You can set what the identity behind a gateway request must meet to reach an **L
 | Field | API field | Meaning |
 |---|---|---|
 | Minimum assurance | `min_assurance` | The lowest level accepted: `key`, `jwt`, `delegated` or `attested`. |
-| Subject | `require_subject` | `verified`, or `verified_or_asserted`. Empty: none is needed. |
+| Subject | `require_subject` | `verified`, or `verified_or_asserted`, which also accepts a user [named by an agent that may do so](#let-an-agent-name-the-user-it-acts-for). Empty: none is needed. |
 | Maximum delegation depth | `max_delegation_depth` | How many agents may be in the chain. 0 is no limit. |
 | Required authentication context | `required_acr` | Space-separated `acr` values, any one accepted, for example to require multi-factor sign-in. |
 
@@ -145,7 +188,7 @@ In the API these are the `identity_requirements` object. Leave it out to keep th
 Before you set them:
 
 - **They cover gateway requests only.** Chats in AI Studio, and plugins that query a data source through the plugin SDK, are not checked.
-- **Do not set `attested` yet.** It refuses every request.
+- **`attested` lets only workloads in** that prove a [SPIFFE identity](./workload-identity.md) to a Microgateway. It refuses everybody else.
 - **Upgrade Microgateways first.** An older one ignores requirements, so saving is refused with 409 while one that would receive the resource is connected. The answer lists them.
 - **Behind a router**, the requirements of the LLM that the router picks apply.
 - **A Community Edition gateway** cannot check requirements, so it refuses every request to a resource that has any.
@@ -164,7 +207,7 @@ With a Model Router the user does not hold, the router picks only from the LLMs 
 
 **Preview it.** On the agent's page, choose a user under **Effective permissions**. The same data is at `GET /api/v1/apps/{id}/effective-permissions?user_id={id}` and needs `users` read as well as `apps` read. MCP servers are listed for information only: their Tyk proxy enforces its own keys.
 
-**Where it applies.** Hub-managed Microgateways, for tokens from your identity provider and for tokens AI Studio's OAuth server issued for an identity assertion (ID-JAG). App keys, personal keys, sign-in tokens and tokens a user consented to are not narrowed. AI Studio's embedded gateway does not accept tokens from your identity provider.
+**Where it applies.** Hub-managed Microgateways, for tokens from your identity provider and for tokens AI Studio's OAuth server issued for an identity assertion ([ID-JAG](./mcp-oauth.md#tokens-from-your-identity-provider-id-jag-enterprise)). App keys, personal keys, sign-in tokens and tokens a user consented to are not narrowed. AI Studio's embedded gateway does not accept tokens from your identity provider.
 
 **When access changes.** Changes to a user's groups or catalogs reach connected Microgateways within a few seconds. If a user's access cannot be read, the request gets a 503. It is never let through.
 
@@ -172,7 +215,7 @@ A token for a user that AI Studio does not know is refused with `subject_not_pro
 
 ## Sign-in tokens from coding tools (Enterprise)
 
-A coding tool such as Claude Code or Codex can sign its user in to AI Studio and call models with the token it gets, instead of a stored key. Such a request is recorded with:
+A coding tool such as Claude Code or Codex can sign its user in to AI Studio and call models with the token it gets, instead of a stored key. To set it up, see [Sign In from Coding Tools](./coding-agent-sign-in.md). Such a request is recorded with:
 
 - the **user** as a verified subject, and the tool's sign-in client as the client, so its assurance level is `delegated`;
 - the **agent type** the sign-in client is for, such as `claude_code`, as verified (`agent_type_source` is `token`);
@@ -192,7 +235,7 @@ Sign-in tokens are not narrowed to the user's catalogs. The App's grants decide 
 
 ## Error codes
 
-The client gets the code only. The gateway log has the reason, on a warning with the code in its `code` field. The exception is AI Studio's embedded gateway, which logs no such warning for `agent_suspended`.
+The client gets the code only. The gateway log has the reason, on a warning with the code in its `code` field. In the Enterprise Edition, the audit trail also records `insufficient_identity_assurance`, `delegation_depth_exceeded` and `on_behalf_of_not_permitted`: see [Refused gateway requests](./audit-trail.md#refused-gateway-requests). AI Studio's embedded gateway logs no such warning for `agent_suspended`.
 
 | HTTP | Code | Meaning |
 |---|---|---|
@@ -201,9 +244,10 @@ The client gets the code only. The gateway log has the reason, on a warning with
 | 403 | `insufficient_identity_assurance` | The assurance level is below the minimum. |
 | 403 | `subject_required` | The resource needs a request that names a person. |
 | 403 | `delegation_depth_exceeded` | Too many agents in the chain. |
-| 403 | `agent_suspended` | The agent is suspended or revoked. AI Studio's embedded gateway usually answers 401 instead, because the agent's key is switched off. |
+| 403 | `on_behalf_of_not_permitted` | `X-Tyk-User-Id` names a user the caller [may not name](#let-an-agent-name-the-user-it-acts-for), and the Microgateway is set to reject that. |
+| 403 | `agent_suspended` | The agent is suspended or revoked, or its App, key or owner is switched off. AI Studio's embedded gateway usually answers 401 instead, because the agent's key is switched off. |
 | 403 | `subject_not_entitled` | The user may not reach this resource. |
-| 403 | `subject_not_provisioned` | No AI Studio user is linked to the token's subject. |
+| 403 | `subject_not_provisioned` | No AI Studio user is linked to the token's subject, or the user is disabled. |
 
 ## Headers a client can send
 
@@ -215,7 +259,11 @@ These describe the client. They are always `declared`, never decide access, and 
 | `X-Tyk-Policy` | The policy pack the client was set up with: `policy-id@version;checksum`. The version and checksum are optional. |
 | `X-Tyk-Session-Id` | The client's session, also used by [Agent Call Tracing](./agent-tracing.md#recommended-headers). |
 
+`X-Tyk-User-Id` has [rules of its own](#let-an-agent-name-the-user-it-acts-for).
+
 When a declared agent type differs from the agent's own, the agent's own is kept and the trace is marked `tyk.identity.agent_type.conflict`.
+
+Coding agents such as Claude Code and Codex are recognised without these headers. Their own session ID is used instead of `X-Tyk-Session-Id`. See [Coding Agents](./coding-agents.md).
 
 ## Identity in analytics
 
@@ -234,8 +282,10 @@ Proxy logs, chat records and tool call records store the identity of each reques
 
 - `user_id` in this object is the AI Studio user the request was for. The log's own `user_id` is still the App's owner. The two differ when an agent acts for someone else.
 - `acting_agent` is the actor or, when there is none, the OAuth client.
+- `prior_actors` is present when `delegation_depth` is above 1. It lists the agents before `acting_agent` in the chain, most recent first, for example `[{"iss": "https://idp.example.com", "id": "orchestrator"}]`. It holds at most 16 entries. It is for information only: no rule reads it.
 - `agent_id` is recorded by Microgateways. AI Studio's embedded gateway leaves it empty.
-- `agent_type_source` is `registry`, `token`, `declared` or `detected`. Only `registry` and `token` are verified.
+- `agent_type_source` is `registry`, `token`, `declared` or `detected`. Only `registry` and `token` are verified. See [Which agent type wins](./coding-agents.md#which-agent-type-wins).
+- `agent_type_version` is the version the client reports, when it reports one.
 - Records from before the upgrade have no `identity` object.
 
 **Usage per agent, user or agent type:**
@@ -245,6 +295,8 @@ GET /api/v1/analytics/identity-usage?start_date=2026-12-01&end_date=2026-12-31&g
 ```
 
 `group_by` is `agent_id`, `user_id` or `agent_type_id`. You can filter by `agent_id`, `user_id`, `agent_type_id`, `agent_type_source` and `app_id`. A client can declare any agent type, so filter by `agent_type_source`: `registry` counts the types set on your agents, `token` those of sign-in tokens. The report needs `analytics` read.
+
+The report leaves out a guardrail's calls to its [judge LLM](./guardrails.md#second-opinion-llm-judge). They are the judge LLM's spend, not the spend of the user or agent whose request was judged. Their records keep the identity, so you can still see whose request it was.
 
 ## Identity in traces
 
@@ -256,11 +308,14 @@ The gateway's request span carries `tyk.identity.*` attributes, such as `tyk.ide
 
 OpenAI and Anthropic accept an end-user ID so that they can act on one abusive user instead of your whole account. Turn on **Send a hashed end-user ID to the vendor** on the LLM (`vendor_end_user_id` in the API). It is off by default.
 
-The gateway then sets `safety_identifier` (OpenAI chat completions and responses) or `metadata.user_id` (Anthropic messages) to a keyed hash of the subject, or else of the actor or client. It replaces any value the client sent, and removes it when the request names no one, as with a shared App key. AI Studio and its Microgateways send the same value for the same person. The values change if you rotate `MICROGATEWAY_ENCRYPTION_KEY`.
+The gateway then sets `safety_identifier` (OpenAI chat completions and responses) or `metadata.user_id` (Anthropic messages) to a keyed hash of the subject, or else of the actor or client. It replaces any value the client sent, and removes it when the request names no one, as with the key of an App that is neither a project member's nor an agent. AI Studio and its Microgateways send the same value for the same person. The values change if you rotate `MICROGATEWAY_ENCRYPTION_KEY`.
 
 ## See also
 
+- [Coding Agents](./coding-agents.md): recognised agents, coding sessions and agent types
 - [Token Authentication](./token-authentication.md)
+- [Audit Trail](./audit-trail.md)
+- [Workload Identity with SPIFFE](./workload-identity.md)
 - [Agent Call Tracing](./agent-tracing.md)
 - [Projects for Administrators](./projects-admin.md)
 - [Plugin SDK: request identity](./plugins-sdk.md#request-identity)

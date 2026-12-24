@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -522,7 +523,9 @@ func (c *testCluster) readOnlyReplicaDB(replica string) *gorm.DB {
 	require.NoError(c.t, err)
 	q := u.Query()
 	q.Set("options", "-c default_transaction_read_only=on")
-	u.RawQuery = q.Encode()
+	// Encode writes the space as '+', which pgx no longer reads as a space
+	// in options (the server then sees "+default_transaction_read_only").
+	u.RawQuery = strings.ReplaceAll(q.Encode(), "+", "%20")
 	db, err := gorm.Open(postgres.Open(u.String()), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(c.t, err)
 	c.t.Cleanup(func() {

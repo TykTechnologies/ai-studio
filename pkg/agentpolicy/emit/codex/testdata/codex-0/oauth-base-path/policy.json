@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "gateway": {
+    "enforcement": "lock",
+    "base_urls": {
+      "anthropic": "https://gw.example.com/a",
+      "openai_responses": "https://gw.example.com/llm/v1"
+    }
+  },
+  "credential": {
+    "enforcement": "lock",
+    "mode": "oauth"
+  }
+}

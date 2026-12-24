@@ -36,9 +36,9 @@ const maxPairingIDs = 5
 //   - Bedrock Converse: toolUse.toolUseId and toolResult.toolUseId.
 //   - OpenAI Responses: the call_id of each *_call item that has one
 //     (function_call, custom_tool_call, computer_call, local_shell_call...)
-//     and of each *_call_output item. With previous_response_id the calls
-//     may live in the stored response, so an output without a call in the
-//     body is not an error there.
+//     and of each *_call_output or tool_search_output item. With
+//     previous_response_id the calls may live in the stored response, so an
+//     output without a call in the body is not an error there.
 //
 // Other formats are ErrUnsupportedFormat; a body that is not JSON, or not an
 // object, is ErrUnrecognisedBody, and a repeated key ErrDuplicateKey.
@@ -171,7 +171,7 @@ func (x *extraction) responsesPairs(root *node, p *pairing) {
 		typ, id := x.str(item.get("type")), x.str(item.get("call_id"))
 		switch {
 		case id == "":
-		case strings.HasSuffix(typ, "_call_output"):
+		case strings.HasSuffix(typ, "_call_output"), typ == responsesToolSearchOutput:
 			results[id]++
 		case strings.HasSuffix(typ, "_call"):
 			p.call(id)

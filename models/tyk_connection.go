@@ -249,7 +249,27 @@ const (
 	// connection share one Redis: a key written through one node must be
 	// readable through another, or keys Studio mints would work on one node only.
 	TykCapClusterSharedRedis = "cluster_shared_redis"
+
+	// Tyk 5.17 MCP features. Each is "ok" only when the Dashboard's MCP
+	// schema (or, on a Tyk Gateway connection, every node's version) offers
+	// it and no known Gateway node is older than 5.17; the UI hides the
+	// settings of a feature that is not "ok".
+	//
+	// TykCapTokenExchangeActor: token exchange with an actor token
+	// (tokenExchange.providers[].actorToken).
+	TykCapTokenExchangeActor = "token_exchange_actor"
+	// TykCapMCPAggregator: MCP aggregator proxies (x-tyk-mcp-aggregator).
+	TykCapMCPAggregator = "mcp_aggregator"
+	// TykCapRemoteToolOverrides: per-tool name, description and annotation
+	// overrides on remote MCP proxies (x-tyk-mcp-server source.toolName).
+	TykCapRemoteToolOverrides = "remote_tool_overrides"
+	// TykCapMCP20260728: MCP protocol 2026-07-28 definitions.
+	TykCapMCP20260728 = "mcp_2026_07_28"
 )
+
+// TykMCP517Capabilities are the capabilities a Tyk 5.17 Dashboard and
+// Gateway add, in display order.
+var TykMCP517Capabilities = []string{TykCapTokenExchangeActor, TykCapMCPAggregator, TykCapRemoteToolOverrides, TykCapMCP20260728}
 
 // TykCapability is one probed capability.
 type TykCapability struct {
@@ -460,7 +480,7 @@ func (t *TykConnection) IsUsable() bool {
 
 // tokenHint returns the last four characters of a token, or "".
 func tokenHint(v string) string {
-	if len(v) < 8 {
+	if len(v) < 8 || v == secrets.RefusedCredential { // the marker of a value that did not decrypt
 		return ""
 	}
 	return v[len(v)-4:]

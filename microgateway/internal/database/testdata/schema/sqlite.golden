@@ -10,6 +10,13 @@ TABLE access_tokens
   column `app_id` integer
   column `scope` varchar(255)
   column `expires_at` datetime NOT NULL
+  column `grant_type` varchar(32) NOT NULL DEFAULT ""
+  column `identity` text NOT NULL DEFAULT ""
+  column `sign_in_agent_type` varchar(64) NOT NULL DEFAULT ""
+  column `sign_in_project_id` integer NOT NULL DEFAULT 0
+  column `sign_in_policy_id` varchar(255) NOT NULL DEFAULT ""
+  column `sign_in_policy_version` varchar(64) NOT NULL DEFAULT ""
+  column `sign_in_policy_checksum` varchar(128) NOT NULL DEFAULT ""
   index CREATE INDEX `idx_access_tokens_app_id` ON `access_tokens`(`app_id`)
   index CREATE INDEX `idx_access_tokens_deleted_at` ON `access_tokens`(`deleted_at`)
   index CREATE UNIQUE INDEX `idx_access_tokens_token_hash` ON `access_tokens`(`token_hash`)
@@ -54,6 +61,25 @@ TABLE analytics_events
   column `shadow_route` text
   column `on_behalf_of` text
   column `acting_agent` text
+  column `on_behalf_of_issuer` text
+  column `subject_verification` text
+  column `acting_agent_issuer` text
+  column `client_id` text
+  column `agent_id` integer
+  column `identity_user_id` integer
+  column `delegation_mode` text
+  column `assurance` text
+  column `credential_type` text
+  column `delegation_depth` integer
+  column `agent_type_id` text
+  column `agent_type_version` text
+  column `agent_type_source` text
+  column `managed_policy_id` text
+  column `managed_policy_version` text
+  column `managed_policy_verification` text
+  column `session_id` text
+  column `identity_contract_version` text
+  column `prior_actors` text
   column `failover_from_llm_id` integer
   column `failover_attempt` integer DEFAULT 0
   column `request_kind` text DEFAULT ""
@@ -158,6 +184,10 @@ TABLE apps
   column `project_code` text NOT NULL DEFAULT ""
   column `project_archived` numeric NOT NULL DEFAULT false
   column `managed_by_project` numeric NOT NULL DEFAULT false
+  column `expected_agent_types` JSON
+  column `agent_type_mismatch_action` text NOT NULL DEFAULT ""
+  column `agent` numeric NOT NULL DEFAULT false
+  column `kind` text NOT NULL DEFAULT ""
   index CREATE INDEX `idx_app_namespace` ON `apps`(`namespace`)
   index CREATE INDEX `idx_apps_deleted_at` ON `apps`(`deleted_at`)
   index CREATE INDEX `idx_apps_is_active` ON `apps`(`is_active`)
@@ -168,6 +198,15 @@ TABLE budget_blocks
   column `reason` text
   column `updated_at` datetime
   constraint PRIMARY KEY (`app_id`)
+TABLE budget_spends
+  column `scope` text
+  column `spend_key` text
+  column `period_start` integer
+  column `period_end` integer
+  column `spent` real NOT NULL
+  column `updated_at` datetime
+  constraint PRIMARY KEY (`scope`,`spend_key`,`period_start`,`period_end`)
+  autoindex origin=pk unique=1 (scope, spend_key, period_start, period_end)
 TABLE budget_usage
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `app_id` integer NOT NULL
@@ -236,6 +275,10 @@ TABLE datasources
   column `namespace` text DEFAULT ""
   column `governed_metadata` JSON
   column `tracing_content_mode_max` text
+  column `min_assurance` text NOT NULL DEFAULT ""
+  column `require_subject` text NOT NULL DEFAULT ""
+  column `max_delegation_depth` integer NOT NULL DEFAULT 0
+  column `required_acr` text NOT NULL DEFAULT ""
   column `allow_internal_host` numeric NOT NULL DEFAULT false
   column `embed_allow_internal_host` numeric NOT NULL DEFAULT false
   index CREATE INDEX `idx_datasources_deleted_at` ON `datasources`(`deleted_at`)
@@ -288,6 +331,26 @@ TABLE filters
   column `namespace` text DEFAULT ""
   index CREATE INDEX `idx_filter_namespace` ON `filters`(`namespace`)
   index CREATE INDEX `idx_filters_deleted_at` ON `filters`(`deleted_at`)
+TABLE hub_lists
+  column `kind` text
+  column `hash` text
+  column `namespace` text
+  column `stored_at` datetime
+  column `data` blob
+  constraint PRIMARY KEY (`kind`)
+  autoindex origin=pk unique=1 (kind)
+TABLE identity_budgets
+  column `scope` text
+  column `identity_key` text
+  column `limit_amount` real NOT NULL
+  column `period` text
+  column `start_date` datetime
+  column `period_start` datetime
+  column `period_end` datetime
+  column `block` text
+  column `updated_at` datetime
+  constraint PRIMARY KEY (`scope`,`identity_key`)
+  autoindex origin=pk unique=1 (scope, identity_key)
 TABLE llm_budget_blocks
   column `llm_id` integer
   column `reason` text
@@ -348,6 +411,11 @@ TABLE llms
   column `selectable_models` JSON
   column `tracing_content_mode_max` text
   column `tracing_propagation_opt_out` numeric NOT NULL DEFAULT false
+  column `vendor_end_user_id` numeric NOT NULL DEFAULT false
+  column `min_assurance` text NOT NULL DEFAULT ""
+  column `require_subject` text NOT NULL DEFAULT ""
+  column `max_delegation_depth` integer NOT NULL DEFAULT 0
+  column `required_acr` text NOT NULL DEFAULT ""
   column `rate_limit_rules` JSON
   column `allow_internal_host` numeric NOT NULL DEFAULT false
   index CREATE INDEX `idx_llm_active` ON `llms`(`is_active`)
@@ -418,6 +486,7 @@ TABLE native_resources
   column `user_id` integer
   column `on_behalf_of` text
   column `acting_agent` text
+  column `identity` text
   column `project_id` integer
   column `resource_type` text NOT NULL
   column `vendor_resource_id` text NOT NULL
@@ -548,8 +617,25 @@ TABLE token_bindings
   column `tenant_id` text
   column `client_id` text
   column `app_id` integer NOT NULL
+  column `agent` numeric NOT NULL DEFAULT false
+  column `app_off` numeric NOT NULL DEFAULT false
   constraint PRIMARY KEY (`issuer_id`,`tenant_id`,`client_id`)
   autoindex origin=pk unique=1 (issuer_id, tenant_id, client_id)
+  index CREATE INDEX `idx_token_bindings_app_id` ON `token_bindings`(`app_id`)
+TABLE token_user_links
+  column `issuer_id` integer
+  column `subject` text
+  column `issuer_key` text NOT NULL DEFAULT ""
+  column `user_id` integer NOT NULL
+  column `default_project_id` integer NOT NULL DEFAULT 0
+  column `has_member_app` numeric NOT NULL DEFAULT false
+  column `entitlements` text NOT NULL DEFAULT ""
+  column `entitlements_set` numeric NOT NULL DEFAULT false
+  column `groups` text NOT NULL DEFAULT ""
+  column `disabled` numeric NOT NULL DEFAULT false
+  constraint PRIMARY KEY (`issuer_id`,`subject`)
+  autoindex origin=pk unique=1 (issuer_id, subject)
+  index CREATE INDEX `idx_token_user_links_user_id` ON `token_user_links`(`user_id`)
 TABLE tool_filters
   column `tool_id` integer
   column `filter_id` integer

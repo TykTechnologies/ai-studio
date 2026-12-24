@@ -56,6 +56,52 @@ service ConfigurationSyncService {
   // edge sends the token's SHA-256, never the token. An older control plane
   // answers Unimplemented.
   rpc ValidateAccessToken(AccessTokenValidationRequest) returns (AccessTokenValidationResponse);
+
+  // SyncTokenUser gives a linked user the groups of a token whose groups
+  // claim differs from the groups the user was last given (TAS-84 znqr.312),
+  // and answers with the user's links, which carry the entitlements that
+  // follow. The edge waits for it before it serves the token. The control
+  // plane validates the token itself. An error means that it could not
+  // decide: the edge answers a retryable 503. An older control plane answers
+  // Unimplemented, and the user's groups stay as they are.
+  rpc SyncTokenUser(SyncTokenUserRequest) returns (SyncTokenUserResponse);
+}
+
+// SyncTokenUserRequest carries a token the edge validated. The control
+// plane takes nothing else about the user from the edge.
+message SyncTokenUserRequest {
+  string edge_id = 1;
+  string edge_namespace = 2;
+  uint32 issuer_id = 3;
+  string token = 4;
+  // The edge has served the token, as its groups are the ones the user has,
+  // and no request waits. With the groups of the user's record the control
+  // plane only notes how new the token is, so that an older one no longer
+  // changes them. The answer has no user_links: a change comes with the next
+  // TokenBindingTable. RESOURCE_EXHAUSTED: ask again later.
+  bool report = 5;
+}
+
+// SyncTokenUserResponse says what the edge does with the token.
+message SyncTokenUserResponse {
+  enum Status {
+    STATUS_UNSPECIFIED = 0;
+    // The user's groups are up to date: serve the token with user_links.
+    SYNCED = 1;
+    // The subject has no user that this edge may serve.
+    REFUSED = 2;
+    // The control plane does not accept the token (invalid_token).
+    INVALID_TOKEN = 3;
+  }
+  Status status = 1;
+  string reason = 2;  // for the edge's log
+  // SYNCED: every link of the user, as in TokenBindingTable.user_links; they
+  // replace those the edge holds for the user. Empty: the issuer no longer
+  // decides its users' groups, and the edge keeps what it holds.
+  repeated TokenUserLink user_links = 3;
+  // With user_links: the database's clock once they were read
+  // (TokenBindingTable.user_links_read_at).
+  google.protobuf.Timestamp read_at = 4;
 }
 
 // ProvisionTokenClientRequest names a client whose token validated on the
@@ -81,6 +127,7 @@ message ProvisionTokenClientResponse {
   uint32 app_id = 2;
   AppConfig app = 3;
   string reason = 4;  // for the edge's log
+  bool agent = 5;     // READY: app is an agent App (TAS-84 znqr.25)
 }
 
 // EdgeRegistrationRequest is sent when an edge instance connects
@@ -185,15 +232,48 @@ message HeartbeatResponse {
   // The hash of the token binding table for the edge's namespace (TAS-51).
   // An edge holding another asks for the full table.
   string token_binding_hash = 7;
+  // The hash of the namespace's suspended agent Apps
+  // (TokenBindingTable.suspended_agent_apps, tokenbinding.AgentStatusHash;
+  // TAS-124). An edge holding another asks for the full table. Empty from
+  // an older control plane.
+  string agent_status_hash = 8;
+  // The hash of the namespace's token user links
+  // (TokenBindingTable.user_links, tokenbinding.UserLinksHash; TAS-84
+  // znqr.27). An edge holding another asks for the full table. Empty from
+  // an older control plane.
+  string user_links_hash = 9;
+  // The hash of the namespace's agent Apps (TokenBindingTable.agents,
+  // tokenbinding.AgentsHash). An edge holding another asks for the full
+  // table. Empty from an older control plane.
+  string agents_hash = 10;
+  // The hash of the groups the linked users were last given by a token
+  // (TokenUserLink.groups, tokenbinding.UserGroupsHash; TAS-84 znqr.312),
+  // apart from user_links_hash, which edges that predate it compare. An
+  // edge holding others asks for the full table. Empty from an older
+  // control plane.
+  string user_groups_hash = 11;
+  // The hash of the namespace's live SPIFFE bindings
+  // (TokenBindingTable.spiffe_bindings, tokenbinding.SPIFFEBindingsHash;
+  // TAS-84 znqr.401). An edge holding others asks for the full table. Empty
+  // when they could not be read.
+  string spiffe_bindings_hash = 12;
 }
 
 // TokenBinding maps an issuer's client to the App it authenticates as
-// (TAS-51). Only live bindings are sent.
+// (TAS-51). Only approved bindings of an enabled issuer are sent.
 message TokenBinding {
   uint32 issuer_id = 1;
   string tenant_id = 2;
   string client_id = 3;
   uint32 app_id = 4;  // 0 in TokenBindingTable.removed
+  // app_off: the App is not served: it, its credential or its owner is
+  // switched off, or it is a suspended or revoked agent. Its client's
+  // tokens are refused; left out, the client would look unbound, and its
+  // tokens be served as the user's or the actor's own (TAS-84 znqr.428).
+  // Every release with a token binding table has this field and
+  // TokenUserLink.disabled (the table is new in 2.4), so no released edge
+  // reads an entry without knowing the mark.
+  bool app_off = 5;
 }
 
 // TokenBindingTable is the token binding table of an edge's namespace, or a
@@ -206,6 +286,133 @@ message TokenBindingTable {
   repeated TokenBinding removed = 3;    // delta only: keys no longer bound
   string base_hash = 4;                 // delta only
   string hash = 5;
+  // The agent Apps of the namespace that are suspended or revoked, or
+  // switched off like TokenBinding.app_off, the
+  // whole list on every full table and delta (TAS-124): an edge refuses
+  // them with agent_suspended within a push, before the next snapshot
+  // brings their status. Not part of hash (agent_status_hash on the
+  // heartbeat covers it), so older edges ignore it.
+  repeated uint32 suspended_agent_apps = 6;
+  // agent_status_set: suspended_agent_apps was filled (an older control
+  // plane leaves it false, and the edge keeps the snapshot's statuses).
+  bool agent_status_set = 7;
+  // The token user links of the namespace (identity contract R12, TAS-84
+  // znqr.27): which Studio user each verified token subject is, with the
+  // user's entitlements (znqr.25). Whole on every full table, and on a delta when they changed
+  // since the table this replica last sent the edge (user_links_set);
+  // absent from a delta otherwise, and the edge keeps what it holds. Not
+  // part of hash (user_links_hash on the heartbeat covers it), so older
+  // edges ignore it.
+  repeated TokenUserLink user_links = 8;
+  bool user_links_set = 9;
+  // The bound Apps that are agents (TAS-84 znqr.25), the whole list on
+  // every full table and delta (agent_apps_set): an edge narrows an agent
+  // App's token acting for a user from the binding itself, never waiting
+  // for the snapshot that lists the agent. An App's kind never changes,
+  // so the list changes only with the bindings: hash, which changes with
+  // them, covers it.
+  repeated uint32 agent_apps = 10;
+  bool agent_apps_set = 11;
+  // entitlements_set: the user_links carry has_member_app and the users'
+  // entitlements (TAS-84 znqr.25). A control plane that predates them
+  // leaves it false; the edge then treats every link as having a member
+  // App (that control plane sent only such users) and refuses both a
+  // token acting as its user and an agent acting for a user with 503, as
+  // it cannot check the user's entitlements (fail closed).
+  bool entitlements_set = 12;
+  // Every agent App the namespace may serve, whatever its status, with its
+  // approved identity bindings: what the snapshot's agent_apps lists,
+  // without waiting for a push of the configuration. Whole on every full
+  // table, and on a delta when it changed since the table this replica last
+  // sent the edge (agents_set); absent from a delta otherwise, and the edge
+  // keeps what it holds. An edge uses it before the entries of an older
+  // snapshot, App by App (read_at). Not part of hash (agents_hash on the heartbeat covers it), so
+  // older edges ignore it and go by the snapshot and
+  // suspended_agent_apps.
+  repeated AgentAppConfig agents = 13;
+  bool agents_set = 14;
+  // read_at: the database's clock when the control plane had read what this
+  // message carries. A snapshot whose read began later
+  // (ConfigurationSnapshot.read_at) is the newer, and an edge uses its
+  // agents first: without an event of a change the control plane sends what
+  // it read up to 25 s ago. Unset when the clock could not be read, and by
+  // older control planes: agents are then used first.
+  google.protobuf.Timestamp read_at = 15;
+  // The live SPIFFE bindings of the namespace (TAS-84 znqr.401): which
+  // workload (JWT-SVID) authenticates as which agent App. Whole on every full
+  // table, also when there are none, and on a delta when they changed since
+  // the table this replica last sent the edge; unset on a delta otherwise. An
+  // edge accepts a JWT-SVID only while its SPIFFE ID is listed with the
+  // agent App it is bound to, whatever the snapshot says. Not part of hash
+  // (spiffe_bindings_hash on the heartbeat covers it).
+  SPIFFEBindings spiffe_bindings = 16;
+  // With user_links: the database's clock before the control plane read the
+  // first of them, up to 50 s ago (TAS-84 znqr.312). When it is not later
+  // than SyncTokenUserResponse.read_at of the edge's last answer about a
+  // user, the list may be from before that answer: the edge keeps what it
+  // holds of the user. Unset with no links, and by older control planes: the
+  // edge then uses the whole list.
+  google.protobuf.Timestamp user_links_read_at = 17;
+}
+
+// SPIFFEBindings is a list of SPIFFE bindings, which may be empty.
+message SPIFFEBindings {
+  repeated SPIFFEBinding bindings = 1;
+}
+
+// SPIFFEBinding maps a workload's SPIFFE ID to the agent App it
+// authenticates as. Only live bindings are sent.
+message SPIFFEBinding {
+  string spiffe_id = 1;
+  uint32 app_id = 2;
+}
+
+// TokenUserLink is a verified token subject linked to a Studio user
+// (models.UserExternalIdentity): the subject id the issuer's adapter yields
+// (sub, or oid for Entra) under the issuer, and the key the issuer had
+// when it was linked (models.TokenIssuer.LinkKey). An edge resolves a
+// subject only through a link whose key is the one of the issuer it
+// verified the token against.
+message TokenUserLink {
+  uint32 issuer_id = 1;
+  string issuer_key = 2;
+  string subject = 3;
+  uint32 user_id = 4;
+  uint32 default_project_id = 5;  // the user's default project; 0: none
+  // has_member_app: the user has a project member App the namespace may
+  // serve, so a token acting as its user (R12) can be served; without
+  // one, the link serves only agents acting for the user (TAS-84 znqr.25).
+  bool has_member_app = 6;
+  // The user's entitlements (contract section 5, TAS-84 znqr.25), which
+  // narrow what an agent acting for the user, or the user's own token,
+  // may reach. Absent: entitled to nothing.
+  UserEntitlements entitlements = 7;
+  // The groups a token last gave the user. Absent: no token has.
+  TokenUserGroups groups = 8;
+  // disabled: the user is disabled, so a token with this verified subject
+  // is refused, whichever App or agent carries it (TAS-84 znqr.427). Such a
+  // link has no entitlements, default project or member App.
+  bool disabled = 9;
+}
+
+// TokenUserGroups is the last token a user's groups followed
+// (models.UserTokenGroups, TAS-84 znqr.312): a token whose groups claim maps
+// to other groups, or of another issuer, changes them unless it is older.
+message TokenUserGroups {
+  uint32 issuer_id = 1;  // 0: another sign-in (SSO) has set the groups since
+  repeated uint32 group_ids = 2;  // what the claim mapped to, sorted
+  int64 issued_at = 3;  // the token's iat, Unix seconds
+}
+
+// UserEntitlements is what a user's groups entitle the user to, through
+// their catalogues (pkg/delegation.Entitlements). Sorted ids.
+message UserEntitlements {
+  bool unrestricted = 1;  // no group filtering: entitled to everything
+  repeated uint32 llm_ids = 2;
+  repeated uint32 datasource_ids = 3;
+  repeated uint32 tool_ids = 4;
+  repeated uint32 model_router_ids = 5;
+  repeated uint32 semantic_router_ids = 6;
 }
 
 // TokenBindingTableRequest asks for the full token binding table.
@@ -260,7 +467,7 @@ message TokenValidationRequest {
 
 message TokenValidationResponse {
   bool valid = 1;           // Whether token is valid
-  uint32 app_id = 2;        // App ID if valid (0 if invalid)
+  uint32 app_id = 2;        // App ID if valid; also the App of an agent_suspended refusal (0 otherwise)
   string app_name = 3;      // App name for logging
   repeated string scopes = 4; // Token scopes if valid
   string error_message = 5; // Error message if invalid
@@ -342,6 +549,14 @@ message AnalyticsPulse {
   // edges that predate it, whose pulses are stored as before, and on
   // capture-only pulses, whose events carry their own idempotency keys.
   string boot_id = 17;
+
+  // Context ledger (Enterprise, TAS-103): what the context of each covered
+  // call was made of, without content. Sent by edges with the
+  // context_ledger_v1 capability, once the hub has given them a key
+  // (ContextLedgerConfig), always in a pulse with a boot_id: that is what
+  // keeps a pulse sent again from being stored twice. Hubs that predate the
+  // field skip it as an unknown field.
+  repeated LedgerCallProto ledger_calls = 18;
 }
 
 // AnalyticsPulseResponse acknowledges receipt of analytics pulse
@@ -474,6 +689,184 @@ message AnalyticsEvent {
   // The kind of violation the refusal named (filter_block, budget_exceeded,
   // model_access, ...); empty when it named none.
   string block_type = 54;
+  // The request's identity context (identity contract section 3); unset
+  // when nothing authenticated the request, and from older edges.
+  // on_behalf_of and acting_agent stay populated alongside.
+  IdentityContextProto identity = 55;
+
+  // Performance analytics (TAS-135), the llm_chat_records columns of the
+  // same names: whether the response was streamed to the caller, and the
+  // request's landmarks and gateway phase times in ms. Each is unset when
+  // it was not measured, and from older edges: the hub stores NULL.
+  optional bool streaming = 56;
+  optional int64 ttft_ms = 57;
+  optional int64 first_answer_ms = 58;
+  optional int64 provider_ttft_ms = 59;
+  optional int64 provider_ms = 60;
+  optional int64 generation_ms = 61;
+  optional int64 overhead_auth_ms = 62;
+  optional int64 overhead_filters_ms = 63;
+  optional int64 overhead_translate_ms = 64;
+  optional int64 overhead_response_ms = 65;
+  // The proxy_logs columns of the attempt (TAS-135): the model this attempt
+  // asked its LLM for, after any router mapping (proxy_logs.requested_model;
+  // requested_model above is the chat record's, the caller's model);
+  // whether the gateway itself refused the request; and the hub id of the
+  // router it was addressed to. Unset when unknown, and from older edges.
+  optional string attempt_requested_model = 66;
+  optional bool gateway_refused = 67;
+  optional uint32 router_id = 68;
+
+  // Where the call sits in a coding agent's session (TAS-99), the
+  // llm_chat_records columns of the same names. The agent type, its version
+  // and source, the managed policy and the session id are in identity. Sent
+  // by edges with the agent_identity_v1 capability; each is empty or unset
+  // when unknown, and from older edges.
+  string turn_id = 69;
+  string parent_session_id = 70;
+  string request_class = 71;        // main | subagent | compaction | auxiliary
+  string autonomy = 72;             // interactive | supervised | autonomous | unknown
+  optional uint32 reasoning_tokens = 73; // the part of response_tokens spent on reasoning
+  string agent_type_mismatch = 74;  // unexpected (not a type the project expects) | unknown (no agent type)
+  // Where the session id in identity came from: inferred (the agent's own
+  // headers) | asserted (X-Tyk-Session-Id). Empty from older edges, which
+  // only ever took it from X-Tyk-Session-Id.
+  string session_binding = 75;
+  // The client of a call no agent type is known for, as it names itself in
+  // its User-Agent: "product" or "product/version" and never more of the
+  // header. At most 64 lowercase letters, digits, '-', '_' and '.', and a
+  // version. The hub lists it as a discovered agent type; it is not the
+  // record's agent type. Empty otherwise, and from older edges.
+  string agent_client = 76;
+}
+
+// LedgerCallProto is one call in the context ledger, the ledger_calls columns
+// of the same names (models.LedgerCall, which documents them). Hashes are 16
+// bytes; the optional ones are unset where the column is NULL. Numbers in
+// place of names (delta, kind, role, part, source, category) are those of
+// pkg/contextledger; the hub refuses a call with one it does not know.
+message LedgerCallProto {
+  bytes call_id = 1;                            // UUIDv7
+  google.protobuf.Timestamp called_at = 2;
+  string request_id = 3;                        // AnalyticsEvent.gateway_request_id
+  uint32 app_id = 4;
+  uint32 user_id = 5;                           // the resolved user, 0 = none
+  string session_id = 6;
+  string thread_id = 7;
+  string turn_id = 8;
+  uint32 llm_id = 9;
+  string vendor = 10;
+  string model = 11;
+  string wire_format = 12;
+
+  uint32 fp_version = 13;
+  uint32 key_id = 14;
+  uint32 taxonomy_version_id = 15;
+
+  uint32 delta = 16;
+  optional bytes parent_call_id = 17;
+  uint32 kept_blocks = 18;
+  bytes static_call_id = 19;
+  uint32 static_blocks = 20;
+  uint32 message_blocks = 21;
+
+  bytes static_set = 22;
+  bytes static_digest = 23;
+  optional bytes static_digest_received = 24;   // unset: the gateway changed nothing
+  bytes chain_hash = 25;
+  optional bytes chain_hash_received = 26;      // unset: the gateway changed nothing
+  bytes settings_digest = 27;
+  optional bytes settings_digest_received = 28; // unset: the gateway changed nothing
+  optional bytes prompt_cache_key = 29;         // unset: no key in the request sent
+  optional bytes prompt_cache_key_received = 30; // unset: no key in the request received
+  repeated CacheMarkerProto cache_markers = 31;
+
+  uint64 uncached_tokens = 32;
+  uint64 cache_read_tokens = 33;
+  uint64 cache_write_tokens = 34;
+  uint64 cache_write_1h_tokens = 35;
+  uint64 output_tokens = 36;
+  optional uint64 reasoning_tokens = 37;
+
+  repeated LedgerBlockProto blocks = 38;
+}
+
+// CacheMarkerProto is a prompt cache breakpoint (contextledger.CacheMarker).
+message CacheMarkerProto {
+  string part = 1;        // request | static | messages
+  uint32 block = 2;
+  uint32 ttl_seconds = 3; // 0 = none given
+}
+
+// LedgerBlockProto is one block of a call, the ledger_blocks columns of the
+// same names (models.LedgerBlock).
+message LedgerBlockProto {
+  uint32 part = 1;
+  uint32 ordinal = 2;
+  uint32 kind = 3;
+  uint32 role = 4;
+  string name = 5;
+  bytes fingerprint = 6;
+  optional bytes tool_ref = 7;
+  uint32 bytes = 8;
+  uint32 tokens = 9;
+  bool apportioned = 10;
+  uint32 category_id = 11;
+  uint32 source = 12;
+  optional uint32 classifier_llm_id = 13;
+  optional float confidence = 14;
+  optional bytes chain_hash = 15; // of the messages up to this one; input blocks only
+}
+
+// IdentityContextProto is the identity context of an authenticated request
+// (identity contract v1, section 3), as an edge reports it. The derived
+// values (delegation_depth, delegation_mode, assurance, subject_asserted)
+// are sent for readers of the wire, and the hub recomputes them from the
+// inputs. It never carries a token, key, assertion or raw jti.
+message IdentityContextProto {
+  string contract_version = 1;
+  IdentityPrincipalProto subject = 2;
+  IdentityPrincipalProto actor = 3;
+  repeated IdentityPrincipalProto prior_actors = 4; // most recent first
+  uint32 delegation_depth = 5;
+  string delegation_mode = 6;     // on_behalf_of | as_self
+  string client_id = 7;
+  string agent_id = 8;
+  IdentityAgentTypeProto agent_type = 9;
+  IdentityManagedPolicyProto managed_policy = 10;
+  uint64 user_id = 11;
+  uint64 app_id = 12;
+  string credential_type = 13;    // api_key | app_secret | jwt | oauth_opaque | session | svid_jwt | svid_x509 | mtls
+  string assurance = 14;          // key | jwt | delegated | attested
+  bool sender_constrained = 15;
+  bool subject_asserted = 16;
+  string token_jti_hash = 17;     // hmac-sha256:<hex>, never the raw jti
+  string session_id = 18;
+  bool agent_type_conflict = 19;     // a declared agent type differed from the verified one
+  bool managed_policy_conflict = 20; // a declared policy differed from the token's binding, in what both have
+}
+
+message IdentityPrincipalProto {
+  string iss = 1;
+  string id = 2;
+  string verification = 3;        // verified | asserted | declared | none
+  string acr = 4;
+  repeated string amr = 5;
+  string parent = 6;              // actor only: the IdP's agent-blueprint id
+  string agent_user_id = 7;       // actor only: the Entra agent user's oid (logging only)
+}
+
+message IdentityAgentTypeProto {
+  string id = 1;
+  string version = 2;
+  string source = 3;              // registry | token | declared | detected
+}
+
+message IdentityManagedPolicyProto {
+  string id = 1;
+  string version = 2;
+  string checksum = 3;
+  string verification = 4;
 }
 
 // Budget usage event for pulse batching
@@ -590,6 +983,7 @@ message CaptureIdentityProto {
   string end_user_id = 5;
   string on_behalf_of = 6;
   string acting_agent = 7;
+  IdentityContextProto context = 8; // the identity context; unset from older edges
 }
 
 message CaptureResourceProto {
@@ -790,4 +1184,8 @@ message AccessTokenValidationResponse {
   AccessTokenConfig token = 4;
   AppConfig app = 5;
   OAuthClientConfig client = 6;
+  // Set when the refusal is about the token, its App or its user: an edge
+  // that holds the token deletes it. Any other refusal (the namespace has no
+  // license) says nothing about the token.
+  bool token_refused = 7;
 }

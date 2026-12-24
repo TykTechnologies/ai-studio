@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -208,6 +209,7 @@ func enterAuthPhase(w http.ResponseWriter, r *http.Request) (http.ResponseWriter
 // gives the handler the writer and current span it had before auth, so the
 // later phases are siblings of auth.
 func leaveAuthPhase(w http.ResponseWriter, r *http.Request) (http.ResponseWriter, *http.Request) {
+	streamTimingFrom(r.Context()).endAuth(time.Now())
 	ph, _ := r.Context().Value(authPhaseKey{}).(*authPhase)
 	if ph == nil || ph.left {
 		return w, r

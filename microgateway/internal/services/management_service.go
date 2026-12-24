@@ -301,6 +301,12 @@ func (s *ManagementService) GetApp(id uint) (*database.App, error) {
 	return app, nil
 }
 
+// GetAppGrants reads only an App's ID, IsActive and PluginResourcesJSON, in one
+// query: the plugin endpoints read the acting agent's App on every request.
+func (s *ManagementService) GetAppGrants(id uint) (*database.App, error) {
+	return s.repo.GetAppGrants(id)
+}
+
 // ListApps retrieves apps with pagination
 func (s *ManagementService) ListApps(page, limit int, isActive bool) ([]database.App, int64, error) {
 	apps, total, err := s.repo.ListApps(page, limit, isActive)

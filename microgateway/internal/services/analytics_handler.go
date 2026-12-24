@@ -136,6 +136,7 @@ func (h *MicrogatewaAnalyticsHandler) processChatRecordsBatchSync(records []*mod
 			TimeStamp:              record.TimeStamp,
 			CreatedAt:              record.TimeStamp,
 		}
+		applyRecordIdentity(event, record)
 		events[i] = event
 	}
 
@@ -176,6 +177,10 @@ func (h *MicrogatewaAnalyticsHandler) processProxyLogsBatchSync(logs []*models.P
 
 			// NO PARSED DATA - batch ProxyLogs don't have corresponding ChatRecords
 			// If this is from pulse reception, the control server will have the full data
+
+			OnBehalfOf:        proxyLog.OnBehalfOf,
+			ActingAgent:       proxyLog.ActingAgent,
+			AnalyticsIdentity: proxyLog.AnalyticsIdentity,
 		}
 
 		// Add request/response bodies if configured
@@ -292,6 +297,7 @@ func (h *MicrogatewaAnalyticsHandler) RecordExchange(ctx context.Context, proxyL
 				ShadowRoute:         event.ShadowRoute,
 				OnBehalfOf:          event.OnBehalfOf,
 				ActingAgent:         event.ActingAgent,
+				Identity:            proxyLog.Identity,
 				TraceSpanID:         proxyLog.TraceSpanID,
 				RequestKind:         string(record.RequestKind),
 				DecisionQuestions:   record.DecisionQuestions,
@@ -303,6 +309,9 @@ func (h *MicrogatewaAnalyticsHandler) RecordExchange(ctx context.Context, proxyL
 				BlockType:           proxyLog.BlockType,
 				RequestedModel:      record.RequestedModel,
 				PriceMultiplier:     record.PriceMultiplier,
+				Performance:         performanceOf(proxyLog, record),
+				AgentCall:           agentCallOf(record),
+				ReasoningTokens:     record.ReasoningTokens,
 			}
 			if err := h.pluginManager.ExecuteDataCollectionPlugins("analytics", analyticsData); err != nil {
 				log.Error().Err(err).Msg("Failed to execute analytics plugins for exchange")
@@ -338,12 +347,14 @@ func (h *MicrogatewaAnalyticsHandler) RecordExchange(ctx context.Context, proxyL
 			ShadowRoute:         event.ShadowRoute,
 			OnBehalfOf:          event.OnBehalfOf,
 			ActingAgent:         event.ActingAgent,
+			Identity:            proxyLog.Identity,
 			RequestKind:         string(proxyLog.RequestKind),
 			GatewayRequestID:    proxyLog.RequestID,
 			ClientRequestID:     proxyLog.ClientRequestID,
 			NoUsage:             true,
 			Blocked:             proxyLog.Blocked,
 			BlockType:           proxyLog.BlockType,
+			Performance:         performanceOf(proxyLog, nil),
 		}
 		if err := h.pluginManager.ExecuteDataCollectionPlugins("analytics", analyticsData); err != nil {
 			log.Error().Err(err).Msg("Failed to execute analytics plugins for a request with no usage")
@@ -369,34 +380,7 @@ func (h *MicrogatewaAnalyticsHandler) RecordChatRecord(_ context.Context, record
 
 	// Execute analytics data collection plugins
 	if h.pluginManager != nil {
-		analyticsData := &interfaces.AnalyticsData{
-			LLMID:                  record.LLMID,
-			ModelName:              record.Name,
-			Vendor:                 record.Vendor,
-			PromptTokens:           record.PromptTokens,
-			ResponseTokens:         record.ResponseTokens,
-			TotalTokens:            record.TotalTokens,
-			CacheWritePromptTokens: record.CacheWritePromptTokens,
-			CacheReadPromptTokens:  record.CacheReadPromptTokens,
-			CacheWrite1hPromptTokens: record.CacheWrite1hPromptTokens,
-			Cost:                   record.Cost,
-			Currency:               record.Currency,
-			AppID:                  record.AppID,
-			UserID:                 record.UserID,
-			Timestamp:              record.TimeStamp,
-			ToolCalls:              record.ToolCalls,
-			Choices:                record.Choices,
-			TotalTimeMS:            record.TotalTimeMS,
-			RequestID:              requestID,
-			StatusCode:             200, // Standalone chat interactions are successful by definition
-			RequestKind:            string(record.RequestKind),
-			DecisionQuestions:      record.DecisionQuestions,
-			DecisionRefusals:       record.DecisionRefusals,
-			ServiceTier:            record.ServiceTier,
-			RequestedModel:         record.RequestedModel,
-			PriceMultiplier:        record.PriceMultiplier,
-			InteractionType:        string(record.InteractionType),
-		}
+		analyticsData := standaloneAnalyticsData(record, requestID)
 
 		// Execute analytics plugins
 		if err := h.pluginManager.ExecuteDataCollectionPlugins("analytics", analyticsData); err != nil {
@@ -429,6 +413,35 @@ func (h *MicrogatewaAnalyticsHandler) RecordChatRecord(_ context.Context, record
 
 	// Record budget usage for standalone events if budget service is available and cost > 0
 	h.recordBudgetUsage(record)
+}
+
+// performanceOf is what the proxy recorded about a request for performance
+// analytics (TAS-135): the timings of its chat record and the attempt
+// markers of its proxy log (either may be nil). Nil when it recorded none,
+// so the pulse leaves every field unset and the hub stores NULL.
+func performanceOf(proxyLog *models.ProxyLog, record *models.LLMChatRecord) *interfaces.RequestPerformance {
+	p := &interfaces.RequestPerformance{}
+	if record != nil {
+		p.Streaming = record.Streaming
+		p.TTFTMS = record.TTFTMS
+		p.FirstAnswerMS = record.FirstAnswerMS
+		p.ProviderTTFTMS = record.ProviderTTFTMS
+		p.ProviderMS = record.ProviderMS
+		p.GenerationMS = record.GenerationMS
+		p.OverheadAuthMS = record.OverheadAuthMS
+		p.OverheadFiltersMS = record.OverheadFiltersMS
+		p.OverheadTranslateMS = record.OverheadTranslateMS
+		p.OverheadResponseMS = record.OverheadResponseMS
+	}
+	if proxyLog != nil {
+		p.AttemptRequestedModel = proxyLog.RequestedModel
+		p.GatewayRefused = proxyLog.GatewayRefused
+		p.RouterID = proxyLog.RouterID
+	}
+	if *p == (interfaces.RequestPerformance{}) {
+		return nil
+	}
+	return p
 }
 
 // eventFromProxyLog builds the analytics row for a proxied request from its
@@ -478,11 +491,69 @@ func (h *MicrogatewaAnalyticsHandler) eventFromProxyLog(proxyLog *models.ProxyLo
 	event.ShadowRoute = proxyLog.ShadowRoute
 	event.OnBehalfOf = proxyLog.OnBehalfOf
 	event.ActingAgent = proxyLog.ActingAgent
+	event.AnalyticsIdentity = proxyLog.AnalyticsIdentity
 	event.RequestKind = string(proxyLog.RequestKind)
 	event.ServiceTier = proxyLog.ServiceTier
 	event.GatewayRequestID = proxyLog.RequestID
 	event.ClientRequestID = proxyLog.ClientRequestID
 	return event
+}
+
+// standaloneAnalyticsData is what the data collection plugins (the hub
+// pulse among them) get for a chat record recorded without a proxy log.
+func standaloneAnalyticsData(record *models.LLMChatRecord, requestID string) *interfaces.AnalyticsData {
+	return &interfaces.AnalyticsData{
+		LLMID:                  record.LLMID,
+		ModelName:              record.Name,
+		Vendor:                 record.Vendor,
+		PromptTokens:           record.PromptTokens,
+		ResponseTokens:         record.ResponseTokens,
+		TotalTokens:            record.TotalTokens,
+		CacheWritePromptTokens: record.CacheWritePromptTokens,
+		CacheReadPromptTokens:  record.CacheReadPromptTokens,
+		CacheWrite1hPromptTokens: record.CacheWrite1hPromptTokens,
+		Cost:                   record.Cost,
+		Currency:               record.Currency,
+		AppID:                  record.AppID,
+		UserID:                 record.UserID,
+		Timestamp:              record.TimeStamp,
+		ToolCalls:              record.ToolCalls,
+		Choices:                record.Choices,
+		TotalTimeMS:            record.TotalTimeMS,
+		RequestID:              requestID,
+		StatusCode:             200, // Standalone chat interactions are successful by definition
+		RequestKind:            string(record.RequestKind),
+		DecisionQuestions:      record.DecisionQuestions,
+		DecisionRefusals:       record.DecisionRefusals,
+		ServiceTier:            record.ServiceTier,
+		RequestedModel:         record.RequestedModel,
+		PriceMultiplier:        record.PriceMultiplier,
+		InteractionType:        string(record.InteractionType),
+		Performance:            performanceOf(nil, record),
+		ReasoningTokens:        record.ReasoningTokens,
+		// The request's identity (a guardrail judge's call carries the
+		// judged request's), as RecordExchange forwards it.
+		OnBehalfOf:  record.OnBehalfOf,
+		ActingAgent: record.ActingAgent,
+		Identity:    record.Identity,
+	}
+}
+
+// agentCallOf is the coding-agent part of a chat record; nil when it has none.
+func agentCallOf(record *models.LLMChatRecord) *interfaces.AgentCall {
+	c := interfaces.AgentCall{
+		TurnID:            record.TurnID,
+		ParentSessionID:   record.ParentSessionID,
+		RequestClass:      string(record.RequestClass),
+		Autonomy:          string(record.Autonomy),
+		AgentTypeMismatch: string(record.AgentTypeMismatch),
+		SessionBinding:    string(record.SessionBinding),
+		Client:            record.Client,
+	}
+	if c == (interfaces.AgentCall{}) {
+		return nil
+	}
+	return &c
 }
 
 // applyChatRecord fills the row's parsed usage from the chat record. The chat
@@ -515,12 +586,34 @@ func applyChatRecord(event *database.AnalyticsEvent, record *models.LLMChatRecor
 	if record.TotalTimeMS > 0 {
 		event.TotalTimeMS = record.TotalTimeMS
 	}
+	applyRecordIdentity(event, record)
 }
 
-// recordBudgetUsage records a priced request against its App's budget.
+// applyRecordIdentity copies the chat record's identity (contract section 9)
+// onto the row, keeping what the proxy log already put there when the record
+// carries none. A standalone chat record has no proxy log, so its identity
+// is only on the record.
+func applyRecordIdentity(event *database.AnalyticsEvent, record *models.LLMChatRecord) {
+	if record.OnBehalfOf != "" {
+		event.OnBehalfOf = record.OnBehalfOf
+	}
+	if record.ActingAgent != "" {
+		event.ActingAgent = record.ActingAgent
+	}
+	if record.AnalyticsIdentity.Recorded() {
+		event.AnalyticsIdentity = record.AnalyticsIdentity
+	}
+}
+
+// recordBudgetUsage records a priced request against its App's budget, and
+// those of its verified user and agent type.
 func (h *MicrogatewaAnalyticsHandler) recordBudgetUsage(record *models.LLMChatRecord) {
 	if h.budgetService == nil || record.Cost <= 0 {
 		return
+	}
+	if s, ok := h.budgetService.(identityBudgetService); ok {
+		userID, agentType := record.BudgetIdentity()
+		s.RecordIdentityUsage(userID, agentType, record.Cost/10000.0)
 	}
 	if err := h.budgetService.RecordUsage(
 		record.AppID,

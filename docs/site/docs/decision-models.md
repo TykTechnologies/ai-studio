@@ -96,6 +96,8 @@ Every decision call is recorded with its token usage and cost, plus how many que
 GET /api/v1/analytics/decisions?start_date=2026-10-01&end_date=2026-10-08[&llm_id=3][&app_id=7]
 ```
 
+The [context ledger's classifier model](./context-ledger-taxonomies.md) (Enterprise) is a decision model that Microgateways ask by themselves. Its calls count in the budget and usage of its provider, but under no App or user.
+
 Decision spend is also included in the Dashboard's cost totals. Edge gateways report decision traffic to Studio in their analytics pulse.
 
 The metric `aistudio_decision_questions_total{vendor, model, outcome}` counts questions by outcome (`answered`, `refused`). See [Observability](./observability.md).

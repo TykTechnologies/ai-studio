@@ -81,6 +81,7 @@ const open = (route, { base = '', search = '', hash = '' } = {}) => {
     hash,
     href: `http://localhost${base}${route}${search}${hash}`,
     assign: jest.fn(),
+    replace: jest.fn(),
   };
   return render(
     <MemoryRouter initialEntries={[`${route}${search}${hash}`]}>
@@ -127,6 +128,16 @@ describe('standalone (Studio signs users in)', () => {
     signedInAdmin();
     open('/login', { search: '?next=%2Fportal%2Fapps' });
     expect(await screen.findByText('portal')).toBeInTheDocument();
+  });
+
+  test('a signed-in user opening /login?next= for the authorization page loads it from the server', async () => {
+    window.__TYK_AI_STUDIO__ = { basePath: '/ai-studio' };
+    signedInAdmin();
+    open('/login', { base: '/ai-studio', search: '?next=%2Fx%2Fcodex%2Foauth%2Fauthorize%3Fstate%3Da%252Bb' });
+    await waitFor(() =>
+      expect(window.location.replace).toHaveBeenCalledWith('/ai-studio/x/codex/oauth/authorize?state=a%2Bb'),
+    );
+    expect(window.location.replace).toHaveBeenCalledTimes(1);
   });
 
   test('a user whose only roles are Workspace-scoped reaches the admin console (.57)', async () => {

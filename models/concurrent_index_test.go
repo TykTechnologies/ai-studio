@@ -4,7 +4,6 @@ import (
 	"context"
 	"net/url"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -87,10 +86,15 @@ func TestProxyLogWindowIndex_CountsUseIt(t *testing.T) {
 	db := pgtest.OpenPostgres(t, 4)
 	require.NoError(t, db.AutoMigrate(models.AnalyticsModels()...))
 	require.NoError(t, models.EnsureConcurrentIndexes(context.Background(), db))
-	require.NoError(t, db.Exec(`INSERT INTO proxy_logs (created_at, updated_at, time_stamp, response_code)
-		SELECT now(), now(), now() - (g % 4800) * interval '1 hour', (ARRAY[200, 200, 200, 401, 500, 503])[1 + g % 6]
-		FROM generate_series(1, 20000) g`).Error)
-	require.NoError(t, db.Exec("VACUUM ANALYZE proxy_logs").Error)
+	// Drop the other indexes, but not the primary key's. Which one is
+	// cheapest depends on how many pages VACUUM could mark all-visible, and any
+	// other session with an old snapshot, such as autovacuum's, keeps it from
+	// that.
+	var others []string
+	require.NoError(t, db.Raw(`SELECT indexname FROM pg_indexes WHERE schemaname = current_schema()
+		AND tablename = 'proxy_logs' AND indexname NOT IN (?, 'proxy_logs_pkey')`, models.ProxyLogWindowIndex).Scan(&others).Error)
+	require.NotEmpty(t, others)
+	require.NoError(t, db.Exec("DROP INDEX "+strings.Join(others, ", ")).Error)
 
 	from, to := time.Now().Add(-30*24*time.Hour), time.Now()
 	queries := map[string]*gorm.DB{
@@ -101,9 +105,9 @@ func TestProxyLogWindowIndex_CountsUseIt(t *testing.T) {
 	for name, q := range queries {
 		stmt := q.Session(&gorm.Session{DryRun: true}).Select("COUNT(*)").Find(&[]int64{}).Statement
 		require.Contains(t, stmt.SQL.String(), "deleted_at", "gorm adds the soft-delete filter")
-		// The planner's choice on this small table is not the point (it
-		// can prefer a sequential scan when the window holds most rows):
-		// with table scans off, the index must answer the count alone.
+		// The planner's choice is not the point (on a small table it can
+		// prefer a sequential scan): with table scans off and the other
+		// indexes gone, the index must answer the count alone.
 		var plan []string
 		require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
 			if err := tx.Exec("SET LOCAL enable_seqscan = off").Error; err != nil {
@@ -137,31 +141,16 @@ func TestProxyLogWindowIndex_RebuildsAnInvalidIndex(t *testing.T) {
 	assertWindowIndex(t, db)
 }
 
-// holdBuild opens a transaction that has written to proxy_logs, on a
-// connection of its own: a concurrent index build then waits for it (in
-// its "waiting for writers" phase) until release commits it. It keeps the
-// build in progress for as long as a test needs, whatever the machine's
-// speed.
-func holdBuild(t *testing.T, db *gorm.DB) (release func()) {
-	t.Helper()
-	tx := db.Begin()
-	require.NoError(t, tx.Error)
-	require.NoError(t, tx.Exec(`INSERT INTO proxy_logs (created_at, updated_at, time_stamp, response_code)
-		VALUES (now(), now(), now(), 200)`).Error)
-	var once sync.Once
-	release = func() { once.Do(func() { require.NoError(t, tx.Commit().Error) }) }
-	t.Cleanup(release)
-	return release
-}
-
-// waitBuilding waits until a CREATE INDEX on proxy_logs is in progress.
-func waitBuilding(t *testing.T, db *gorm.DB) {
+// waitBuildListed waits until Postgres lists a CREATE INDEX on proxy_logs, in
+// any phase, or with listed false, until it lists none. A query that fails
+// says neither.
+func waitBuildListed(t *testing.T, db *gorm.DB, listed bool) {
 	t.Helper()
 	require.Eventually(t, func() bool {
 		var n int
-		db.Raw(`SELECT COUNT(*) FROM pg_stat_progress_create_index WHERE relid = to_regclass('proxy_logs')`).Scan(&n)
-		return n > 0
-	}, 30*time.Second, 10*time.Millisecond, "the build started")
+		err := db.Raw(`SELECT COUNT(*) FROM pg_stat_progress_create_index WHERE relid = to_regclass('proxy_logs')`).Scan(&n).Error
+		return err == nil && (n > 0) == listed
+	}, 30*time.Second, 10*time.Millisecond, "an index build on proxy_logs is listed: %t", listed)
 }
 
 func seedProxyLogs(t *testing.T, db *gorm.DB) {
@@ -176,11 +165,11 @@ func TestProxyLogWindowIndex_BuildDoesNotBlockWrites(t *testing.T) {
 	db := pgtest.OpenPostgres(t, 6)
 	require.NoError(t, db.AutoMigrate(models.AnalyticsModels()...))
 	seedProxyLogs(t, db)
-	release := holdBuild(t, db)
+	release := pgtest.HoldIndexBuild(t, db)
 
 	buildDone := make(chan error, 1)
 	go func() { buildDone <- models.EnsureConcurrentIndexes(context.Background(), db) }()
-	waitBuilding(t, db)
+	pgtest.WaitIndexBuildHeld(t, db)
 
 	// A write goes through while the build runs.
 	insertCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -205,24 +194,50 @@ func TestProxyLogWindowIndex_CancelledBuild(t *testing.T) {
 	db := pgtest.OpenPostgres(t, 6)
 	require.NoError(t, db.AutoMigrate(models.AnalyticsModels()...))
 	seedProxyLogs(t, db)
-	release := holdBuild(t, db)
+	release := pgtest.HoldIndexBuild(t, db)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- models.EnsureConcurrentIndexes(ctx, db) }()
-	waitBuilding(t, db)
+	pgtest.WaitIndexBuildHeld(t, db)
 	cancel()
 	require.NoError(t, <-done)
 	release()
 
-	require.Eventually(t, func() bool {
-		var n int
-		db.Raw(`SELECT COUNT(*) FROM pg_stat_progress_create_index WHERE relid = to_regclass('proxy_logs')`).Scan(&n)
-		return n == 0
-	}, 10*time.Second, 10*time.Millisecond, "the cancelled build has gone")
+	waitBuildListed(t, db, false) // the cancelled build has gone
 	def, valid := windowIndexDef(t, db)
 	require.NotEmpty(t, def, "the cancelled build left its index behind")
 	require.False(t, valid, "INVALID")
+
+	require.NoError(t, models.EnsureConcurrentIndexes(context.Background(), db))
+	assertWindowIndex(t, db)
+}
+
+// Cancelled so early that the index is not in the catalog yet, the build
+// leaves nothing behind. That is not an error either, and the next start
+// builds the index.
+func TestProxyLogWindowIndex_CancelledBeforeTheIndexExists(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 6)
+	require.NoError(t, db.AutoMigrate(models.AnalyticsModels()...))
+	seedProxyLogs(t, db)
+	// Another transaction has taken the index's name and not committed: the
+	// build is listed, but waits before it can add the index.
+	tx := db.Begin()
+	require.NoError(t, tx.Error)
+	t.Cleanup(func() { tx.Rollback() })
+	require.NoError(t, tx.Exec("CREATE SEQUENCE "+models.ProxyLogWindowIndex).Error)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- models.EnsureConcurrentIndexes(ctx, db) }()
+	waitBuildListed(t, db, true)
+	cancel()
+	require.NoError(t, <-done)
+	waitBuildListed(t, db, false) // the cancelled build has gone
+	require.NoError(t, tx.Rollback().Error)
+	def, _ := windowIndexDef(t, db)
+	require.Empty(t, def, "nothing is left behind")
 
 	require.NoError(t, models.EnsureConcurrentIndexes(context.Background(), db))
 	assertWindowIndex(t, db)
@@ -258,10 +273,10 @@ func TestProxyLogWindowIndex_IgnoresStatementTimeout(t *testing.T) {
 	require.Equal(t, "100ms", timeout)
 
 	// The build waits a second for a writer: ten times the timeout.
-	release := holdBuild(t, db)
+	release := pgtest.HoldIndexBuild(t, db)
 	done := make(chan error, 1)
 	go func() { done <- models.EnsureConcurrentIndexes(context.Background(), limited) }()
-	waitBuilding(t, db)
+	pgtest.WaitIndexBuildHeld(t, db)
 	time.Sleep(time.Second)
 	release()
 	require.NoError(t, <-done)

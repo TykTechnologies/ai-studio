@@ -50,6 +50,8 @@ func mcpServerCatalogItem(srv *models.MCPServer) CatalogItem {
 		Brokerable:          &brokerable,
 		OAuth:               auth.PRM,
 	}}
+	gov := models.MCPGovernanceMode(srv)
+	item.Attributes.Governance = &gov
 	if item.Attributes.EndpointURLs == nil {
 		item.Attributes.EndpointURLs = map[string]string{}
 	}
@@ -109,6 +111,9 @@ type AppMCPServerOutput struct {
 	AuthMode     string `json:"auth_mode"`
 	EndpointURL  string `json:"endpoint_url"`
 	Brokerable   bool   `json:"brokerable"`
+	// Governance says who governs access to the server (studio, idp or
+	// external), from models.MCPGovernanceMode.
+	Governance models.MCPGovernance `json:"governance"`
 }
 
 func appMCPServerOutputs(servers []models.MCPServer) ([]uint, []AppMCPServerOutput) {
@@ -116,7 +121,7 @@ func appMCPServerOutputs(servers []models.MCPServer) ([]uint, []AppMCPServerOutp
 	out := make([]AppMCPServerOutput, 0, len(servers))
 	for _, s := range servers {
 		ids = append(ids, s.ID)
-		out = append(out, AppMCPServerOutput{ID: s.ID, Name: s.Name, Slug: s.Slug, ConnectionID: s.ConnectionID, AuthMode: s.AuthMode, EndpointURL: s.EndpointURL, Brokerable: s.Brokerable})
+		out = append(out, AppMCPServerOutput{ID: s.ID, Name: s.Name, Slug: s.Slug, ConnectionID: s.ConnectionID, AuthMode: s.AuthMode, EndpointURL: s.EndpointURL, Brokerable: s.Brokerable, Governance: models.MCPGovernanceMode(&s)})
 	}
 	return ids, out
 }
@@ -140,7 +145,7 @@ func (a *API) getUserAppMCP(c *gin.Context) {
 		return
 	}
 	app, err := a.service.GetAppByID(uint(id))
-	if err != nil || (app.UserID != user.ID && !user.IsAdmin) {
+	if err != nil || (!app.OwnedBy(user.ID) && !user.IsAdmin) {
 		simpleError(c, http.StatusNotFound, "Not Found", "App not found")
 		return
 	}

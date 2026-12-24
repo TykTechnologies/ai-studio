@@ -39,6 +39,12 @@
           "permission": "groups:read"
         },
         {
+          "id": "identity-budgets",
+          "text": "Identity budgets",
+          "path": "/admin/identity-budgets",
+          "permission": "users:read"
+        },
+        {
           "id": "roles",
           "text": "Roles",
           "path": "/admin/roles",
@@ -95,6 +101,43 @@
       "path": "/admin/agent-sessions",
       "icon": "account-tree",
       "permission": "traces:read"
+    },
+    {
+      "id": "coding-agents",
+      "text": "Coding agents",
+      "icon": "terminal",
+      "items": [
+        {
+          "id": "coding-sessions",
+          "text": "Coding sessions",
+          "path": "/admin/coding-sessions",
+          "permission": "analytics:read"
+        },
+        {
+          "id": "agent-types",
+          "text": "Agent types",
+          "path": "/admin/agent-types",
+          "permission": "agent-types:read"
+        },
+        {
+          "id": "agent-policies",
+          "text": "Agent policies",
+          "path": "/admin/agent-policies",
+          "permission": "policy-packs:read"
+        },
+        {
+          "id": "policy-status",
+          "text": "Policy status",
+          "path": "/admin/policy-status",
+          "permission": "policy-packs:read"
+        },
+        {
+          "id": "context-cost",
+          "text": "Context cost",
+          "path": "/admin/context-cost",
+          "permission": "analytics:read"
+        }
+      ]
     },
     {
       "id": "llm-management",
@@ -174,6 +217,12 @@
           "id": "portal-apps",
           "text": "Apps",
           "path": "/admin/apps",
+          "permission": "apps:read"
+        },
+        {
+          "id": "agent-identities",
+          "text": "Agents",
+          "path": "/admin/agent-identities",
           "permission": "apps:read"
         },
         {
@@ -288,6 +337,18 @@
           "permission": "*"
         },
         {
+          "id": "sign-in-clients",
+          "text": "Coding agent sign-in",
+          "path": "/admin/sign-in-clients",
+          "permission": "*"
+        },
+        {
+          "id": "context-ledger",
+          "text": "Context ledger",
+          "path": "/admin/context-ledger",
+          "permission": "*"
+        },
+        {
           "id": "project-settings",
           "text": "Projects",
           "path": "/admin/project-settings"
@@ -312,7 +373,7 @@
         },
         {
           "id": "agents",
-          "text": "Agents",
+          "text": "Managed Agents",
           "path": "/admin/agents",
           "permission": "agents:read"
         },
@@ -390,7 +451,7 @@
     },
     {
       "id": "agents",
-      "text": "Agents",
+      "text": "Managed Agents",
       "icon": "microchip-ai",
       "items": [
         {
@@ -413,6 +474,12 @@
       "text": "Apps",
       "path": "/portal/apps",
       "icon": "grid-2-plus"
+    },
+    {
+      "id": "my-agents",
+      "text": "Agents",
+      "path": "/portal/agents",
+      "icon": "shield-keyhole"
     },
     {
       "id": "projects",

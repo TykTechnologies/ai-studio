@@ -126,3 +126,64 @@ func TestProjectSettingsChangeMarksEdgesPending(t *testing.T) {
 	require.NoError(t, status.GetByNamespace(db, models.DefaultNamespace))
 	assert.NotEqual(t, before, status.ExpectedChecksum)
 }
+
+// An App carries the agent types its project expects, in the snapshot and
+// wherever one App is sent. Without the setting its encoding is as before.
+func TestSetAppProject_AgentTypes(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+	pid := uint(7)
+	app := &models.App{Name: "pinned", IsActive: true, ProjectID: &pid}
+	require.NoError(t, db.Create(app).Error)
+	p := projects.AppProject{ProjectID: pid, BudgetCode: "ENG-1"}
+	src := &fakeProjects{apps: map[uint]projects.AppProject{app.ID: p}}
+	server.SetProjects(src)
+	encoded := func() []byte {
+		b, err := proto.MarshalOptions{Deterministic: true}.Marshal(server.convertAppToProto(app))
+		require.NoError(t, err)
+		return b
+	}
+	before := encoded()
+	p.AgentTypes.Action = models.ProjectAgentTypeFlag // every project has an action
+	src.apps[app.ID] = p
+	assert.Equal(t, before, encoded(), "no list: nothing is sent")
+
+	p.AgentTypes = projects.AgentTypeRule{Expected: []string{"claude_code", "codex"}, Action: models.ProjectAgentTypeRefuse}
+	src.apps[app.ID] = p
+	snap, err := server.getConfigurationSnapshot("")
+	require.NoError(t, err)
+	require.Len(t, snap.Apps, 1)
+	assert.Equal(t, []string{"claude_code", "codex"}, snap.Apps[0].ExpectedAgentTypes)
+	assert.Equal(t, "refuse", snap.Apps[0].AgentTypeMismatchAction)
+}
+
+// The snapshot and a single App (pull on miss, credential sync) carry the
+// App's kind, with or without a projects service.
+func TestAppConfig_CarriesTheKind(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+	pid := uint(7)
+	apps := map[string]*models.App{
+		models.AppKindApp:           {Name: "plain", IsActive: true},
+		models.AppKindProjectMember: {Name: "member", IsActive: true, UserID: 118, ProjectID: &pid, ManagedByProject: true},
+		models.AppKindAgent:         {Name: "bot", IsActive: true, Kind: models.AppKindAgent, AgentStatus: models.AgentStatusActive},
+	}
+	for kind, app := range apps {
+		require.NoError(t, db.Create(app).Error)
+		require.Equal(t, kind, app.Kind)
+	}
+	check := func(t *testing.T) {
+		t.Helper()
+		snap, err := server.getConfigurationSnapshot("")
+		require.NoError(t, err)
+		sent := map[uint32]string{}
+		for _, a := range snap.Apps {
+			sent[a.Id] = a.Kind
+		}
+		for kind, app := range apps {
+			assert.Equal(t, kind, sent[uint32(app.ID)], "snapshot")
+			assert.Equal(t, kind, server.convertAppToProto(app).Kind, "single App")
+		}
+	}
+	t.Run("without a projects service", check)
+	server.SetProjects(&fakeProjects{apps: map[uint]projects.AppProject{apps[models.AppKindProjectMember].ID: {ProjectID: pid, BudgetCode: "ENG-1"}}})
+	t.Run("with one", check)
+}

@@ -1,8 +1,8 @@
 # Coding Agent Policies
 
-One neutral policy document for coding agents, compiled into each agent's own settings. **Jira:** TAS-100 (policies and compiler), TAS-102 (served settings). **User docs:** `docs/site/docs/coding-agent-policies.md`.
+One neutral policy document for Claude Code and Codex, compiled into each agent's own settings. **Jira:** TAS-100 (policies and compiler), TAS-101 (setup in the Portal), TAS-102 (served settings). **User docs:** `docs/site/docs/coding-agent-policies.md`, `docs/site/docs/coding-agent-setup.md`.
 
-> **In review**, not on main yet: the emitters, the emitter framework (#1740) and the served settings.
+How agents are recognised, and the agent type catalog: [CodingAgents.md](CodingAgents.md).
 
 ## Parts
 
@@ -12,9 +12,14 @@ One neutral policy document for coding agents, compiled into each agent's own se
 | Permission rule grammar | `pkg/agentpolicy/permission` |
 | Packs, versions, assignments | `models`, `services/policy_pack_service.go`, `api/policy_pack_handlers.go` |
 | Which pack applies | `models.ResolveAgentPolicy` |
-| Emitter framework, and one emitter per agent (**in review**) | `pkg/agentpolicy/emit`, `emit/claudecode`, `emit/codex`, `emit/opencode` |
-| The agents' own published schemas, pinned (**in review**) | `pkg/agentpolicy/vendorschema` |
-| Settings endpoints under `/x/{agent-type}` (**in review**) | `services/managed_settings_service.go`, `api/managed_settings_handlers.go` |
+| Emitter framework, and one emitter per agent | `pkg/agentpolicy/emit`, `emit/claudecode`, `emit/codex` |
+| Preview, and the confirmation of what an agent does not enforce | `services/policy_preview.go` |
+| Files for managed machines (Enterprise) | `services/policy_mdm_pack.go`, `services/mdmpack`, `enterprise/features/mdm_packs` |
+| Setup in the Portal, for a project (Enterprise) or an App (Community) | `services/agent_setup.go`, `api/project_agent_setup_handlers.go`, `api/app_agent_setup_handlers.go` |
+| `tyk-ai setup` and the policy helper | `cmd/tyk-ai` |
+| Admin pages | `ui/admin-frontend/src/admin/pages/AgentPolic*.js`, `components/agent-policies` |
+| The agents' own published schemas, pinned | `pkg/agentpolicy/vendorschema` |
+| Settings endpoints under `/x/{agent-type}` | `services/managed_settings_service.go`, `api/managed_settings_handlers.go` |
 
 ## Rules
 
@@ -22,9 +27,11 @@ One neutral policy document for coding agents, compiled into each agent's own se
 2. **One pack applies.** Agent type in the project, then the project, then the agent type everywhere. Packs are never merged.
 3. **An assigned pack that cannot be read is an error, never "no policy".** `ResolveAgentPolicy` does not fall back to a less specific assignment.
 4. **Locks are Enterprise.** `ValidatePolicy` refuses them in the Community Edition with a `PolicyLockError` (402).
-5. **"Locked" never claims more than the agent enforces.** Each emitter has a capability matrix per delivery (machine, served, user). What an agent cannot do is left out with a warning.
+5. **"Locked" never claims more than the agent enforces.** Each emitter has a capability matrix per delivery (machine, served, user). What an agent cannot do is left out with a warning. If a locked rule is not enforced, publishing, rolling back, assigning and downloading answer 409 until the agent type is in `confirmed_agent_types`.
+6. **The setup in the Portal never holds a key.** It names the environment variable for it. It says that it is not enforced.
+7. **An MCP entry with a name and a URL or command needs both to match.** Only `mcp.allow` takes such entries. Codex checks both, Claude Code only the URL or command, with a warning. The Codex emitter has its own expression for allowed URL patterns (`allowExpression`), which is stricter than `emit.MatchServers`.
 
-## Deliveries (in review)
+## Deliveries
 
 | Delivery | Result |
 |---|---|
@@ -32,7 +39,7 @@ One neutral policy document for coding agents, compiled into each agent's own se
 | `served` | What AI Studio answers with, plus a machine file for what served settings cannot carry |
 | `user` | A file in the user's own configuration: defaults only |
 
-## Served settings (in review)
+## Served settings
 
 The agent's sign-in token decides the project and agent type. The status codes matter, because each client reads them differently:
 
@@ -44,12 +51,23 @@ The agent's sign-in token decides the project and agent type. The status codes m
 | Unchanged | 304, by `ETag` | Not used: Codex sends no `If-None-Match` |
 
 - Never answer Claude Code with 404 while a policy may be in force: it would drop the policy it has.
-- Claude Code asks at every start and about once an hour. Codex keeps a copy for one hour and does not ask before it expires.
+- Claude Code asks at every start and about once an hour, and an open session applies what it gets. If its token has expired at that moment, an idle session can miss a check.
+- Codex keeps a copy for one hour, and a new session does not ask while there is a valid one. An open session fetches the bundle every 15 minutes and renews the copy, but keeps the rules it started with. For open sessions of both agents, only a changed deny rule was tested.
 - The assignment is looked up for the token's project on every request. The compiled version is cached in memory by agent type, pack, version, checksum, and the Studio and sign-in URLs, because a version never changes. What an agent does not follow is logged once, when a version is first served.
 - The pinned certificate check (`NODE_TLS_REJECT_UNAUTHORIZED`) is only in the machine file. In served settings it makes Claude Code ask the user to approve them before an interactive session starts.
 - Every sign-in URL in a managed file carries `BASE_PATH`. Codex does not find the OAuth metadata under a base path, so its file always names the OAuth URLs.
 
+## Policy status
+
+`policy_clients` (schema 90, `models/policy_client.go`) has one row per sign-in, keyed by the token family: the policy its last token was issued with, the one it was last served, how (`managed_settings`, `policy_helper` or `config_bundle`) and when. `GET /api/v1/policy-clients` compares that with what is assigned now (`services/policy_client_service.go`). It needs `policy-packs:read` and `users:read`.
+
+- It is for the administrator's view only. Nothing decides access, or the policy recorded with a request, by it. A failed write fails no sign-in and no fetch.
+- A fetch that changes nothing is written at most every 5 minutes.
+- A client counts as behind when it got a token an hour or more after its first one with a policy that it still has not been served, and the longer of an hour and the token's lifetime, plus 15 minutes, has passed since that first one.
+- `reported_etag` is what the client says it has. It is only shown; the state does not depend on it.
+- A row goes with its sign-in and with its user.
+
 ## Tests
 
 - **Golden files** per emitter and client version in `testdata/`, checked against the agents' published schemas where there is one.
-- The client behavior above comes from runs of the real clients: Claude Code 2.1.355, and Codex 0.173.0 and 0.179.0, on Linux.
+- The client behavior above comes from runs of the real clients: Claude Code 2.1.355 and 2.1.358, and Codex 0.173.0, 0.179.0 and 0.180.0, on Linux.

@@ -50,7 +50,7 @@ microgateway:
   enabled: true
   image:
     repository: tykio/tyk-microgateway
-    tag: v2.3.1
+    tag: v2.3.2
   ingress:
     enabled: true
     certificateEnabled: false
@@ -67,10 +67,3 @@ microgateway:
     edgeAuthToken: "your-grpc-auth-token"
     encryptionKey: "your-encryption-key"
     tykAiLicense: "your-license"
-
-# Optional services (disabled by default)
-reranker:
-  enabled: false
-
-transformer-server:
-  enabled: false

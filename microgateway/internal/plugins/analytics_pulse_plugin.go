@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -13,6 +14,8 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity/authidentitypb"
 	"github.com/TykTechnologies/midsommar/v2/pkg/gatewayplugin/interfaces"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/google/uuid"
@@ -97,8 +100,11 @@ type AnalyticsPulsePlugin struct {
 	// flush and Stop all replace or stop it.
 	timerMu         sync.Mutex
 	pulseTimer      *time.Timer
-	// flushQueued is set while a buffer-full flush is waiting to run, so a
-	// full buffer starts one flush rather than one per record added.
+	// flushQueued is set while a buffer-full flush waits or runs, so a full
+	// buffer starts one flush rather than one per record added. The flush
+	// clears it under bufferMutex, once it has seen that no full buffer is
+	// left: a record that finds it set is either seen there or starts a flush
+	// of its own.
 	flushQueued atomic.Bool
 	sequenceNumber  uint64
 	lastPulseTime   time.Time
@@ -114,6 +120,10 @@ type AnalyticsPulsePlugin struct {
 	// capture is the agent tracing outbox (agent_trace_capture.go); nil
 	// unless the Enterprise microgateway enabled capture.
 	capture atomic.Pointer[captureOutbox]
+
+	// ledger is the context ledger's outbox (context_ledger_outbox.go); nil
+	// until EnableLedger.
+	ledger atomic.Pointer[ledgerOutbox]
 
 	// oversizedDropped counts records dropped because one alone was larger
 	// than a pulse may be.
@@ -166,6 +176,31 @@ type AnalyticsMetadata struct {
 	// as the gateway classified them (nil Blocked: unknown).
 	Blocked   *bool
 	BlockType string
+	// Identity is the request's identity context (nil: none).
+	Identity *authidentity.IdentityContext
+	// Performance is the request's performance analytics record (nil:
+	// none recorded).
+	Performance *interfaces.RequestPerformance
+	// AgentCall and ReasoningTokens: nil when unknown.
+	AgentCall       *interfaces.AgentCall
+	ReasoningTokens *int
+}
+
+// setAgentCall puts the coding-agent part of a call on its pulse event.
+func setAgentCall(e *pb.AnalyticsEvent, m AnalyticsMetadata) {
+	if n := m.ReasoningTokens; n != nil {
+		v := uint32(max(*n, 0))
+		e.ReasoningTokens = &v
+	}
+	if c := m.AgentCall; c != nil {
+		e.TurnId = c.TurnID
+		e.ParentSessionId = c.ParentSessionID
+		e.RequestClass = c.RequestClass
+		e.Autonomy = c.Autonomy
+		e.AgentTypeMismatch = c.AgentTypeMismatch
+		e.SessionBinding = c.SessionBinding
+		e.AgentClient = c.Client
+	}
 }
 
 // Buffer structures for batching data
@@ -481,6 +516,10 @@ func (p *AnalyticsPulsePlugin) HandleAnalytics(ctx context.Context, req *interfa
 
 		RequestedModel:  req.RequestedModel,
 		PriceMultiplier: req.PriceMultiplier,
+		Identity:        req.Identity,
+		Performance:     req.Performance,
+		AgentCall:       req.AgentCall,
+		ReasoningTokens: req.ReasoningTokens,
 	}
 
 	p.analyticsBuffer = append(p.analyticsBuffer, event)
@@ -628,13 +667,24 @@ func (p *AnalyticsPulsePlugin) stopTimer() {
 
 // flushFullBuffer sends a pulse for a full buffer. A pulse already in flight
 // is waited for, not skipped: the records that filled the buffer arrived after
-// it took its snapshot.
+// it took its snapshot. Records that fill the buffer again as the pulse ends
+// find flushQueued set, so they are sent here too. After a failed pulse they
+// wait for the timer or the next record, as the backoff wants it.
 func (p *AnalyticsPulsePlugin) flushFullBuffer() {
-	defer p.flushQueued.Store(false)
-	for p.sending.Load() && !p.stopping() {
-		time.Sleep(10 * time.Millisecond)
+	for again := true; again; {
+		for p.sending.Load() && !p.stopping() {
+			time.Sleep(10 * time.Millisecond)
+		}
+		p.sendPulseNow()
+
+		p.bufferMutex.Lock()
+		n := p.totalBufferedLocked()
+		again = n > 0 && n >= p.config.MaxBufferSize && p.lastError == nil && !p.spillModeLocked() && !p.stopping()
+		if !again {
+			p.flushQueued.Store(false)
+		}
+		p.bufferMutex.Unlock()
 	}
-	p.sendPulseNow()
 }
 
 // pulseSnapshot is one pulse's worth of buffered data, taken out of the
@@ -1380,6 +1430,7 @@ func (p *AnalyticsPulsePlugin) buildPulseMessage(
 			BlockType:         eventMetadata.BlockType,
 			RequestedModel:    eventMetadata.RequestedModel,
 			PriceMultiplier:   eventMetadata.PriceMultiplier,
+			Identity:          authidentitypb.ToProto(eventMetadata.Identity),
 			UserId:                  uint32(event.UserID),
 			Endpoint:                event.Endpoint,
 			Method:                  event.Method,
@@ -1413,6 +1464,8 @@ func (p *AnalyticsPulsePlugin) buildPulseMessage(
 			RequestBody:             requestBody,
 			ResponseBody:            responseBody,
 		})
+		setPerformance(analyticsEvents[len(analyticsEvents)-1], eventMetadata.Performance)
+		setAgentCall(analyticsEvents[len(analyticsEvents)-1], eventMetadata)
 	}
 
 	// Convert budget events
@@ -1536,6 +1589,7 @@ func (p *AnalyticsPulsePlugin) Stop() error {
 	}
 	p.sendPulse()
 	p.stopCapture()
+	p.stopLedger()
 
 	// The backlog is in memory: what a control plane did not take by now
 	// is lost with the process.
@@ -1587,11 +1641,37 @@ func (p *AnalyticsPulsePlugin) GetStats() map[string]interface{} {
 }
 
 // pulseInteractionType is the interaction type an analytics event carries to
-// the hub: a guardrail's judge call keeps its own type (charged to the judge
-// LLM, not an App); everything else on an edge is proxy traffic.
+// the hub: the gateway's own calls (a guardrail's judge, the ledger's
+// classifier) keep their type (charged to their LLM, not an App); everything
+// else on an edge is proxy traffic.
 func pulseInteractionType(t string) string {
-	if t == string(models.GuardrailJudgeInteraction) {
+	if models.InteractionType(t).OwnCall() {
 		return t
 	}
 	return "proxy"
+}
+
+// setPerformance copies a request's performance analytics record (TAS-135)
+// onto its pulse event. A field the gateway did not record stays unset, so
+// the hub stores NULL for it.
+func setPerformance(e *pb.AnalyticsEvent, perf *interfaces.RequestPerformance) {
+	if perf == nil {
+		return
+	}
+	e.Streaming = perf.Streaming
+	e.TtftMs = perf.TTFTMS
+	e.FirstAnswerMs = perf.FirstAnswerMS
+	e.ProviderTtftMs = perf.ProviderTTFTMS
+	e.ProviderMs = perf.ProviderMS
+	e.GenerationMs = perf.GenerationMS
+	e.OverheadAuthMs = perf.OverheadAuthMS
+	e.OverheadFiltersMs = perf.OverheadFiltersMS
+	e.OverheadTranslateMs = perf.OverheadTranslateMS
+	e.OverheadResponseMs = perf.OverheadResponseMS
+	e.AttemptRequestedModel = perf.AttemptRequestedModel
+	e.GatewayRefused = perf.GatewayRefused
+	if perf.RouterID != nil && *perf.RouterID <= math.MaxUint32 {
+		id := uint32(*perf.RouterID)
+		e.RouterId = &id
+	}
 }

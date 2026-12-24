@@ -306,7 +306,7 @@ const AgentDetail = () => {
   if (!agent) {
     return (
       <ContentBox>
-        <Alert severity="error">Agent not found</Alert>
+        <Alert severity="error">Managed agent not found</Alert>
       </ContentBox>
     );
   }
@@ -630,8 +630,8 @@ const AgentDetail = () => {
 
       <ConfirmationDialog
         open={deleteDialogOpen}
-        title="Delete Agent"
-        message={`Are you sure you want to delete the agent "${agent.name}"? This action cannot be undone.`}
+        title="Delete Managed Agent"
+        message={`Are you sure you want to delete the managed agent "${agent.name}"? This action cannot be undone.`}
         onConfirm={handleDelete}
         onCancel={() => setDeleteDialogOpen(false)}
       />

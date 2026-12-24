@@ -1,0 +1,151 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>allowedMcpServers</key>
+  <array>
+    <dict>
+      <key>serverUrl</key>
+      <string>https://mcp.example.com/*</string>
+    </dict>
+    <dict>
+      <key>serverCommand</key>
+      <array>
+        <string>npx</string>
+        <string>-y</string>
+        <string>server-files</string>
+      </array>
+    </dict>
+  </array>
+  <key>availableModels</key>
+  <array>
+    <string>claude-opus-5-6</string>
+    <string>claude-haiku-5-5</string>
+  </array>
+  <key>availableModelsMatch</key>
+  <string>exact</string>
+  <key>deniedMcpServers</key>
+  <array>
+    <dict>
+      <key>serverName</key>
+      <string>bad</string>
+    </dict>
+  </array>
+  <key>deniedModels</key>
+  <array>
+    <string>claude-opus-5-5</string>
+  </array>
+  <key>enforceAvailableModels</key>
+  <true/>
+  <key>env</key>
+  <dict>
+    <key>ANTHROPIC_CUSTOM_HEADERS</key>
+    <string>X-Tyk-Project: ACME&#xA;X-Tyk-Agent-Type: claude_code</string>
+    <key>CLAUDE_CODE_GATEWAY_HINT_HEADERS</key>
+    <string>1</string>
+  </dict>
+  <key>forceLoginGatewayUrl</key>
+  <string>https://studio.corp.internal/x/claude-code</string>
+  <key>forceLoginMethod</key>
+  <string>gateway</string>
+  <key>hooks</key>
+  <dict>
+    <key>PreToolUse</key>
+    <array>
+      <dict>
+        <key>hooks</key>
+        <array>
+          <dict>
+            <key>command</key>
+            <string>tyk-ai hook</string>
+            <key>timeout</key>
+            <integer>10</integer>
+            <key>type</key>
+            <string>command</string>
+          </dict>
+        </array>
+      </dict>
+      <dict>
+        <key>hooks</key>
+        <array>
+          <dict>
+            <key>command</key>
+            <string>audit</string>
+            <key>type</key>
+            <string>command</string>
+          </dict>
+        </array>
+      </dict>
+    </array>
+    <key>SessionStart</key>
+    <array>
+      <dict>
+        <key>hooks</key>
+        <array>
+          <dict>
+            <key>command</key>
+            <string>tyk-ai hook</string>
+            <key>type</key>
+            <string>command</string>
+          </dict>
+        </array>
+      </dict>
+    </array>
+  </dict>
+  <key>managedMcpServers</key>
+  <dict>
+    <key>search</key>
+    <dict>
+      <key>type</key>
+      <string>http</string>
+      <key>url</key>
+      <string>https://search.example.com/mcp</string>
+    </dict>
+  </dict>
+  <key>model</key>
+  <string>claude-opus-5-6</string>
+  <key>permissions</key>
+  <dict>
+    <key>allow</key>
+    <array>
+      <string>Bash(npm run *)</string>
+      <string>PowerShell(npm run *)</string>
+      <string>Read(docs/**)</string>
+      <string>mcp__search__*</string>
+    </array>
+    <key>ask</key>
+    <array>
+      <string>Bash(git push *)</string>
+      <string>PowerShell(git push *)</string>
+    </array>
+    <key>deny</key>
+    <array>
+      <string>Read(**/.env)</string>
+      <string>Edit(~/.ssh/**)</string>
+      <string>Read(//etc/shadow)</string>
+      <string>Bash(curl *)</string>
+      <string>PowerShell(curl *)</string>
+    </array>
+  </dict>
+  <key>requiredMaximumVersion</key>
+  <string>2.9.0</string>
+  <key>requiredMinimumVersion</key>
+  <string>2.1.295</string>
+  <key>sandbox</key>
+  <dict>
+    <key>enabled</key>
+    <true/>
+    <key>network</key>
+    <dict>
+      <key>allowedDomains</key>
+      <array>
+        <string>*.npmjs.org</string>
+      </array>
+      <key>deniedDomains</key>
+      <array>
+        <string>evil.example.com</string>
+      </array>
+    </dict>
+  </dict>
+</dict>
+</plist>

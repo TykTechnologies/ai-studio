@@ -279,3 +279,41 @@ func TestBudgetSyncService_LLMBlocksNameThePeriod(t *testing.T) {
 		4: "LLM monthly budget exceeded (budget is 0)",
 	}, p.LLMBlocks)
 }
+
+// A project member's App with a budget of 0 is refused by its allocation,
+// named with its period; any other App, and any other reason, keeps the
+// source's text.
+func TestBudgetSyncService_BlocksNameTheProjectAllocation(t *testing.T) {
+	db := setupBudgetSyncTestDB(t)
+	bus := eventbridge.NewBus()
+	got := make(chan BudgetSyncPayload, 1)
+	bus.Subscribe(BudgetSyncTopic, func(event eventbridge.Event) {
+		var p BudgetSyncPayload
+		require.NoError(t, json.Unmarshal(event.Payload, &p))
+		got <- p
+	})
+	zero, some := 0.0, 10.0
+	apps := []models.App{
+		{Name: "member", ManagedByProject: true, MonthlyBudget: &zero},
+		{Name: "weekly member", ManagedByProject: true, MonthlyBudget: &zero, BudgetPeriod: "weekly"},
+		{Name: "other", MonthlyBudget: &zero, BudgetPeriod: "weekly"},
+		{Name: "member of a spent project", ManagedByProject: true, MonthlyBudget: &some},
+		{Name: "served member", ManagedByProject: true, MonthlyBudget: &some},
+	}
+	for i := range apps {
+		require.NoError(t, db.Create(&apps[i]).Error)
+	}
+	svc := NewBudgetSyncService(db, bus)
+	svc.SetEdgeBudgetSource(&fakeEdgeBudget{blocks: map[uint]string{
+		apps[0].ID: "app monthly budget is 0", apps[1].ID: "app weekly budget is 0", apps[2].ID: "app weekly budget is 0",
+		apps[3].ID: "project monthly budget exceeded"}})
+	svc.aggregateAndPublish()
+	select {
+	case p := <-got:
+		assert.Equal(t, map[uint32]string{
+			uint32(apps[0].ID): "monthly project allocation is 0", uint32(apps[1].ID): "weekly project allocation is 0",
+			uint32(apps[2].ID): "app weekly budget is 0", uint32(apps[3].ID): "project monthly budget exceeded"}, p.Blocks)
+	case <-time.After(time.Second):
+		t.Fatal("no budget sync published")
+	}
+}

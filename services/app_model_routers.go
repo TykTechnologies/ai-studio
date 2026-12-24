@@ -64,6 +64,9 @@ type appOptions struct {
 	// memberProjectID makes a new App the member App of that project
 	// (asMemberApp).
 	memberProjectID *uint
+	// agent makes a new App an agent, or changes an agent's fields
+	// (WithAgent).
+	agent *AgentSpec
 }
 
 // WithAppExternalRef sets a new App's external_id and managed_by (POST,

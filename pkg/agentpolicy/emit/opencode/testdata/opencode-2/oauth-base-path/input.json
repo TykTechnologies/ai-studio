@@ -1,0 +1,12 @@
+{
+  "agent_type": "opencode",
+  "agent_slug": "opencode",
+  "studio_url": "https://ai.example.com/studio",
+  "sign_in_url": "https://ai.example.com/studio/x/opencode",
+  "project": "ACME",
+  "versions": {
+    "min": "2.6.0",
+    "max": "3.0.0"
+  },
+  "delivery": "machine"
+}

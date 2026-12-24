@@ -55,6 +55,11 @@ type AppConf struct {
 	// refresh issues a new one with a fresh TTL (OAUTH_REFRESH_TOKEN_TTL,
 	// default 720h).
 	OAuthRefreshTokenTTL time.Duration `json:"-"`
+	// OAuthSignInMaxLifetime is how long a sign-in from a coding tool can be
+	// renewed, counted from the sign-in itself; then the user signs in again
+	// (OAUTH_SIGN_IN_MAX_LIFETIME, default 720h). It does not apply to other
+	// MCP OAuth clients.
+	OAuthSignInMaxLifetime time.Duration `json:"-"`
 	// AllowInternalUpstreams is LLM_UPSTREAM_BLOCK_INTERNAL=false: outbound
 	// connections to internal addresses (LLM upstreams, guardrail providers,
 	// filter HTTP calls) are allowed. The zero value blocks them; studio.New
@@ -210,6 +215,9 @@ type AppConf struct {
 	// Spend anomaly detection (TAS-64)
 	SpendAnomalies SpendAnomaliesConfig
 
+	// LLM performance analytics (TAS-135)
+	Performance PerformanceConfig
+
 	// Marketplace Configuration
 	MarketplaceEnabled      bool
 	MarketplaceIndexURL     string
@@ -276,6 +284,13 @@ type AppConf struct {
 	// such as "/ai-studio" (BASE_PATH); empty serves it at the root. SiteURL
 	// should include it.
 	BasePath string
+
+	// MDMSigningCertPath and MDMSigningKeyPath are the PEM files that sign
+	// macOS configuration profiles of policy packs (MDM_SIGNING_CERT_PATH with
+	// the certificate and its chain, MDM_SIGNING_KEY_PATH). Without them the
+	// profiles are not signed. Enterprise Edition.
+	MDMSigningCertPath string
+	MDMSigningKeyPath  string
 
 	// SecretKey encrypts secrets at rest (TYK_AI_SECRET_KEY).
 	SecretKey string
@@ -959,6 +974,7 @@ func loadFrom(fromEnv bool, getenv func(string) string) *AppConf {
 	// refuses to start rather than falling back to the default.
 	conf.OAuthAccessTokenTTL = parseSecurityTTL(getenv, &conf.ConfigErrors, "OAUTH_ACCESS_TOKEN_TTL", time.Hour)
 	conf.OAuthRefreshTokenTTL = parseSecurityTTL(getenv, &conf.ConfigErrors, "OAUTH_REFRESH_TOKEN_TTL", 720*time.Hour)
+	conf.OAuthSignInMaxLifetime = parseSecurityTTL(getenv, &conf.ConfigErrors, "OAUTH_SIGN_IN_MAX_LIFETIME", 720*time.Hour)
 
 	// Internal-address blocking for outbound calls (pkg/netguard), on unless
 	// LLM_UPSTREAM_BLOCK_INTERNAL=false. A security setting, so an invalid
@@ -984,6 +1000,7 @@ func loadFrom(fromEnv bool, getenv func(string) string) *AppConf {
 	conf.TykMCP = getTykMCPConfig(getenv)
 	conf.AgentTracing = getAgentTracingConfig(getenv)
 	conf.SpendAnomalies = getSpendAnomaliesConfig(getenv)
+	conf.Performance = getPerformanceConfig(getenv)
 
 	// Marketplace configuration
 	conf.MarketplaceEnabled = true // Enabled by default
@@ -1063,6 +1080,9 @@ func loadFrom(fromEnv bool, getenv func(string) string) *AppConf {
 			cfgLog.Warn().Msgf("Warning: Invalid DEFAULT_APP_BUDGET value: %s", defaultBudgetStr)
 		}
 	}
+
+	conf.MDMSigningCertPath = getenv("MDM_SIGNING_CERT_PATH")
+	conf.MDMSigningKeyPath = getenv("MDM_SIGNING_KEY_PATH")
 
 	conf.SecretKey = getenv("TYK_AI_SECRET_KEY")
 	// Agent tracing keys fall back to the secrets key (D4).

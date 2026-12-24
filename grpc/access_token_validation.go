@@ -34,7 +34,7 @@ import (
 func (s *ControlServer) ValidateAccessToken(ctx context.Context, req *pb.AccessTokenValidationRequest) (*pb.AccessTokenValidationResponse, error) {
 	notFound := &pb.AccessTokenValidationResponse{NotFound: true, ErrorMessage: "invalid or expired access token"}
 	refused := func(msg string) (*pb.AccessTokenValidationResponse, error) {
-		return &pb.AccessTokenValidationResponse{ErrorMessage: msg}, nil
+		return &pb.AccessTokenValidationResponse{ErrorMessage: msg, TokenRefused: true}, nil
 	}
 	log := logger.Log.With().Str("edge_id", req.EdgeId).Logger()
 
@@ -48,8 +48,10 @@ func (s *ControlServer) ValidateAccessToken(ctx context.Context, req *pb.AccessT
 	if err != nil {
 		return nil, err
 	}
+	// Not token_refused: that says nothing about the token, and also stands
+	// for a license that could not be read.
 	if !s.namespaceLicensed(namespace) {
-		return refused(unlicensedNamespaceMessage(namespace))
+		return &pb.AccessTokenValidationResponse{ErrorMessage: unlicensedNamespaceMessage(namespace)}, nil
 	}
 
 	var token models.AccessToken
@@ -85,8 +87,11 @@ func (s *ControlServer) ValidateAccessToken(ctx context.Context, req *pb.AccessT
 	if !app.IsActive {
 		return refused(services.AppInactiveMessage)
 	}
-	if app.UserID != token.UserID {
-		return refused("the access token's app is not owned by its user")
+	if msg, err := accessTokenAppRefusal(s.db.WithContext(ctx), &token, &app); err != nil {
+		log.Error().Err(err).Uint("token_id", token.ID).Msg("Agent binding lookup for an access token failed")
+		return nil, status.Error(codes.Internal, "access token validation failed")
+	} else if msg != "" {
+		return refused(msg)
 	}
 
 	var user models.User
@@ -126,6 +131,9 @@ func (s *ControlServer) ValidateAccessToken(ctx context.Context, req *pb.AccessT
 			ExpiresAt: timestamppb.New(token.ExpiresAt),
 			CreatedAt: timestamppb.New(token.CreatedAt),
 			UpdatedAt: timestamppb.New(token.UpdatedAt),
+			Grant:     token.Grant,
+			Identity:  token.Identity,
+			SignIn:    signInBindingPB(token.SignInBinding, policyChecksums(s.db.WithContext(ctx), token.SignInBinding)),
 		},
 		App: s.convertAppToProto(&app),
 		Client: &pb.OAuthClientConfig{
@@ -140,4 +148,59 @@ func (s *ControlServer) ValidateAccessToken(ctx context.Context, req *pb.AccessT
 			UpdatedAt:        timestamppb.New(client.UpdatedAt),
 		},
 	}, nil
+}
+
+// accessTokenAppRefusal says why token may not be used as app, or "". A
+// consented token (authorization code, refresh, device grant) is valid for
+// an App its user owns. An ID-JAG token is valid for the Agent App its
+// client is bound to, while the binding holds and the agent is active
+// (contract R5); its user is the subject, not the App's owner. A token of
+// a grant this hub does not know is refused.
+func accessTokenAppRefusal(db *gorm.DB, token *models.AccessToken, app *models.App) (string, error) {
+	switch token.Grant {
+	case "":
+		if !app.OwnedBy(token.UserID) {
+			return "the access token's app is not owned by its user", nil
+		}
+		// The edge's credential validator applies the same (znqr.171).
+		return models.SignInAppRefusal(token, app), nil
+	case models.AccessTokenGrantIDJAG:
+		agent, err := models.OAuthClientAgentApp(db, token.ClientID)
+		if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && agent.ID != app.ID) {
+			return "the access token's client is no longer bound to its Agent", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if !app.AgentUsable() {
+			return "the access token's Agent is suspended or revoked", nil
+		}
+		return "", nil
+	}
+	return "the access token's grant is not supported", nil
+}
+
+// signInBindingPB is a sign-in token's binding as sent to edges (TAS-84
+// znqr.33, R13); nil for a token no sign-in client was issued, which edges
+// then refuse on LLM routes. checksums are policyChecksums of it.
+func signInBindingPB(b models.SignInBinding, checksums map[[2]string]string) *pb.SignInBinding {
+	if !b.IsSet() {
+		return nil
+	}
+	out := &pb.SignInBinding{AgentType: b.AgentType, PolicyId: b.PolicyID, PolicyVersion: b.PolicyVersion,
+		PolicyChecksum: checksums[[2]string{b.PolicyID, b.PolicyVersion}]}
+	if b.ProjectID != nil {
+		out.ProjectId = uint32(*b.ProjectID)
+	}
+	return out
+}
+
+// policyChecksums is models.PolicyChecksums for edges. The checksum is
+// information only, so tokens go out without one when it cannot be read.
+func policyChecksums(db *gorm.DB, bindings ...models.SignInBinding) map[[2]string]string {
+	out, err := models.PolicyChecksums(db, bindings...)
+	if err != nil {
+		logger.Log.Warn().Err(err).Msg("The checksums of sign-in tokens' policies could not be read; edges record the policies without them")
+	}
+	return out
 }

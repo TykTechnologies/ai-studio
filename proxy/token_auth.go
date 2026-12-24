@@ -9,6 +9,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/rs/zerolog/log"
 	"go.opentelemetry.io/otel/attribute"
@@ -48,11 +49,31 @@ type TokenAuthResult struct {
 	ClientID   string
 	Subject    string // -> on_behalf_of
 	Actor      string // -> acting_agent
+	// Identity is the token's identity context, built by the issuer's
+	// adapter (tokenauth.Result.Identity). An identity refusal of a token
+	// that validated carries it too.
+	Identity *authidentity.IdentityContext
+	// UserID is set for a token that acts as its user (TAS-84 znqr.27,
+	// identity contract R12): AppID is then the user's project member App,
+	// and Project the project the request resolved to (X-Tyk-Project or
+	// the user's default), as for the user's personal key.
+	UserID  uint
+	Project *projects.Resolution
+	// ForUserID is set for a token whose client or actor is bound to an agent App
+	// and whose verified subject resolved to a user (TAS-84 znqr.25): the
+	// agent acts for that user. AppID stays the App the token resolved to
+	// (the agent's, or its client's), which is charged; access is narrowed to the user's entitlements.
+	ForUserID uint
 
 	// Reason is a tokenauth.Reason* for a refusal, for the log, the auth
 	// span and the refusal metric; never sent to the caller.
 	Reason tokenauth.Reason
-	// Err is the detail behind a refusal or unavailability, for the log.
+	// Err is the detail behind a refusal or unavailability, for the log. A
+	// refusal whose Err is an *authidentity.Error is answered with its code
+	// (403 agent_suspended, subject_not_provisioned) instead of a 401, and
+	// one whose Err is a *projects.Error (a token acting as its user) with
+	// the project refusal; services.ErrCredentialCheckUnavailable is a
+	// retryable 503.
 	Err error
 }
 
@@ -113,6 +134,61 @@ func (cv *CredentialValidator) tokenAuth(w http.ResponseWriter, r *http.Request,
 		return true
 	case TokenAuthAccepted:
 	default:
+		switch refusal := ClassifyRefusal(res.Err); refusal.Kind {
+		case RefusalProject:
+			// Of a token acting as its user (X-Tyk-Project names a project
+			// the user is not an active member of, no default project,
+			// personal access off).
+			tokenAuthSpan(r, res.IssuerSlug, "")
+			cv.refuseProject(w, r, refusal.Project)
+			return true
+		case RefusalCheckUnavailable:
+			// The gateway cannot tell right now whether the user's
+			// membership is active (its credential list is not current), or
+			// has no usable keys of the token's issuer: retryable, not a
+			// refusal. The latter has a reason, and counts by it.
+			tokenAuthSpan(r, res.IssuerSlug, res.Reason)
+			if res.Reason != "" {
+				metrics.RecordTokenAuthRefusal(r.Context(), string(res.Reason), res.IssuerSlug)
+			}
+			respondCredentialCheckUnavailable(w, res.Err)
+			return true
+		case RefusalAppInactive:
+			tokenAuthSpan(r, res.IssuerSlug, "")
+			respondWithError(w, http.StatusForbidden, services.AppInactiveMessage, nil, true)
+			return true
+		case RefusalIdentity:
+			// A client bound to a suspended or revoked agent App (TAS-84
+			// znqr.135), a subject with no user (subject_not_provisioned):
+			// answered with its code.
+			ie := refusal.Identity
+			tokenAuthSpan(r, res.IssuerSlug, res.Reason)
+			// A refused JWT-SVID has a token refusal's reason too.
+			if res.Reason != "" {
+				metrics.RecordTokenAuthRefusal(r.Context(), string(res.Reason), res.IssuerSlug)
+			}
+			// The client and the App it is bound to, when the gateway
+			// knows them, so an admin can tell whose tokens are refused;
+			// never the token.
+			ev := log.Warn().Ctx(r.Context()).Str("code", ie.Code).Str("reason", ie.Detail).Str("issuer", res.IssuerSlug)
+			if res.ClientID != "" {
+				ev = ev.Str("client_id", res.ClientID)
+			}
+			if res.AppID != 0 {
+				ev = ev.Uint("app_id", res.AppID)
+			}
+			ev.Msg("identity refusal")
+			// Who the token verified as, for the span and the trace. The
+			// App may be known from the binding only.
+			if res.Identity != nil {
+				r = r.WithContext(WithAuthIdentity(r.Context(), tokenIdentity(res.AppID, res, nil)))
+			}
+			if ie.AppID == 0 && res.AppID != 0 {
+				ie = ie.ForApp(res.AppID)
+			}
+			cv.refuseIdentity(w, r, ie, nil)
+			return true
+		}
 		cv.refuseToken(w, r, target, res.IssuerSlug, res.Reason, res.Err)
 		return true
 	}
@@ -136,20 +212,40 @@ func (cv *CredentialValidator) tokenAuth(w http.ResponseWriter, r *http.Request,
 	claims := TokenAuthClaims(res)
 	tokenAuthSpan(r, res.IssuerSlug, "")
 	log.Debug().Ctx(r.Context()).Uint("app_id", app.ID).Str("issuer", res.IssuerSlug).Str("client_id", res.ClientID).
-		Msg("Token auth: authenticated")
-	cv.completeAuth(w, r, next, app, &AuthIdentity{
-		AppID:   app.ID,
-		Method:  AuthMethodToken,
-		Subject: res.Subject,
-		Claims:  claims,
-	})
+		Uint("user_id", res.UserID).Msg("Token auth: authenticated")
+	id := tokenIdentity(app.ID, res, claims)
+	if res.UserID != 0 {
+		// The user's own access: the request is the user's, charged to the
+		// project it resolved to (resolveProject keeps it).
+		id.UserID = res.UserID
+		project := &projects.Resolution{App: app}
+		if res.Project != nil {
+			project.ProjectID, project.BudgetCode = res.Project.ProjectID, res.Project.BudgetCode
+		}
+		r = r.WithContext(withProjectResolved(r.Context(), project))
+	}
+	// A token acting as its user, or an agent's token acting for one, is
+	// narrowed to the user's entitlements (contract section 5).
+	switch {
+	case res.UserID != 0:
+		id.Delegated = true
+	case res.ForUserID != 0:
+		id.UserID = res.ForUserID
+		id.Delegated = true
+	}
+	cv.completeAuth(w, r, next, app, id)
 	return true
 }
 
 // refuseToken answers a refused token: a 401 with no detail
-// (RecordTokenAuthRefusal).
+// (RecordTokenAuthRefusal). A JWT gets invalid_token, whatever it was refused
+// for (contract section 5).
 func (cv *CredentialValidator) refuseToken(w http.ResponseWriter, r *http.Request, target AuthTarget, issuer string, reason tokenauth.Reason, err error) {
 	RecordTokenAuthRefusal(r, target, issuer, reason, err)
+	if tokenauth.LooksLikeJWT(r.Header.Get("Authorization")) {
+		respondIdentityError(w, r, authidentity.NewError(authidentity.ErrInvalidToken, string(reason)))
+		return
+	}
 	respondWithError(w, http.StatusUnauthorized, "invalid credential", nil, true)
 }
 
@@ -189,7 +285,8 @@ func tokenAuthSpan(r *http.Request, issuer string, reason tokenauth.Reason) {
 
 // tokenAuthUnsupported is token auth on a gateway that does not run it
 // (Studio's embedded gateway): an endpoint with token auth on is refused
-// with a 503, never served with app keys. It reports whether it answered.
+// with a 503, never served with app keys. When the endpoints with token auth
+// on cannot be read, every endpoint is. It reports whether it answered.
 func (cv *CredentialValidator) tokenAuthUnsupported(w http.ResponseWriter, r *http.Request) bool {
 	endpoints, ok := cv.service.(services.TokenAuthEndpoints)
 	if !ok {
@@ -206,8 +303,11 @@ func (cv *CredentialValidator) tokenAuthUnsupported(w http.ResponseWriter, r *ht
 	if err == nil && !set[models.EndpointKey(target.Kind, target.ID)] {
 		return false
 	}
-	log.Warn().Ctx(r.Context()).Err(err).Str("target_kind", target.Kind).Str("target_slug", target.Slug).
-		Msg("Token auth is on for this endpoint; only Microgateways run it, so this gateway refuses the request")
+	msg := "Token auth is on for this endpoint; only Microgateways run it, so this gateway refuses the request"
+	if err != nil {
+		msg = "The token auth settings could not be read, so whether this endpoint uses token auth is unknown; refusing the request"
+	}
+	log.Warn().Ctx(r.Context()).Err(err).Str("target_kind", target.Kind).Str("target_slug", target.Slug).Msg(msg)
 	respondWithError(w, http.StatusServiceUnavailable, TokenAuthUnavailableMessage, nil, false)
 	return true
 }

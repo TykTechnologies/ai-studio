@@ -339,6 +339,7 @@ build-enterprise: build-prod-ent
 #   make package                    Build all packages (auto-detect edition)
 #   make package-studio             Build AI Studio packages only
 #   make package-microgateway       Build Microgateway packages only
+#   make package-tyk-ai             Build the tyk-ai archives (Linux, macOS, Windows)
 #   make package-ce                 Build CE packages for both components
 #   make package-ent                Build ENT packages for both components
 # ============================================================================
@@ -414,6 +415,15 @@ package-microgateway:
 	$(call run_goreleaser,ci/goreleaser/goreleaser-microgateway.yml,$(BUILD_TAGS))
 	@echo "✅ Microgateway packages:"
 	@ls -la dist/tyk-microgateway*.deb dist/tyk-microgateway*.rpm 2>/dev/null
+
+# Build tyk-ai, the sign-in helper for coding agents, for Linux, macOS and
+# Windows. Both editions ship the same one. A local build is not signed.
+.PHONY: package-tyk-ai
+package-tyk-ai:
+	@echo "📦 Building tyk-ai archives..."
+	$(call run_goreleaser,ci/goreleaser/goreleaser-tyk-ai.yml,)
+	@echo "✅ tyk-ai archives:"
+	@ls -la dist/tyk-ai/*.tar.gz dist/tyk-ai/*.zip dist/tyk-ai/tyk-ai_checksums.txt
 
 # CE variants
 # GoReleaser uses --clean which wipes dist/ each run. For combined builds,
@@ -496,6 +506,7 @@ package-help:
 	@echo "  make package                    Build all packages (auto-detect edition)"
 	@echo "  make package-studio             Build AI Studio packages"
 	@echo "  make package-microgateway       Build Microgateway packages"
+	@echo "  make package-tyk-ai             Build the tyk-ai archives (Linux, macOS, Windows)"
 	@echo "  make package-ce                 Build all CE packages"
 	@echo "  make package-ent                Build all ENT packages"
 	@echo "  make package-studio-ce          Build AI Studio CE packages"
@@ -659,6 +670,10 @@ logging-guard: ## Check the control-plane packages log only through the logger p
 .PHONY: langchaingo-verify
 langchaingo-verify: ## Check nothing builds with upstream github.com/tmc/langchaingo (use third_party/langchaingo)
 	@scripts/langchaingo-verify.sh
+
+.PHONY: agent-schemas-drift
+agent-schemas-drift: ## Compare the pinned settings schemas of coding agents with upstream (needs the network; UPDATE=1 replaces the copies)
+	@scripts/agent-schemas-drift.sh $(if $(UPDATE),--update)
 
 .PHONY: changelog-draft
 changelog-draft: ## Combine the changelog fragments in changes/ into a release-notes draft on stdout (see changes/README.md)
@@ -888,6 +903,17 @@ test-vendors: ## Run live vendor conformance tests (needs test-secrets/vendors.e
 		go test -tags vendorlive -v -count=1 \
 		-timeout $(VENDOR_TEST_TIMEOUT) ./tests/vendorconformance/...
 
+.PHONY: test-vendors-cache
+test-vendors-cache: ## Live check that prompt caches hit through the gateway as they do directly (needs test-secrets/vendors.env)
+	@if [ ! -f "$${VENDOR_TESTS_ENV_FILE:-test-secrets/vendors.env}" ]; then \
+		echo "test-secrets/vendors.env not found."; \
+		echo "  cp test-secrets/vendors.env.example test-secrets/vendors.env"; \
+		exit 1; \
+	fi
+	cd microgateway && VENDOR_TESTS_VENDORS="$(VENDORS)" \
+		go test -tags vendorlive -v -count=1 -timeout $(VENDOR_TEST_TIMEOUT) \
+		-run TestPromptCacheLive ./tests/vendorconformance/
+
 .PHONY: test-vendors-preflight
 test-vendors-ratelimit: ## Live token-rule checks of the built-in rate limiter on every vendor and endpoint (TAS-50; needs test-secrets/vendors.env)
 	cd microgateway && go test -tags vendorlive -v -count=1 -timeout 40m \
@@ -897,6 +923,52 @@ test-vendors-preflight: ## Verify vendor credentials and model IDs without spend
 	cd microgateway && VENDOR_TESTS_VENDORS="$(VENDORS)" \
 		go test -tags vendorlive -v -count=1 \
 		-timeout 5m -run 'TestPreflight' ./tests/vendorconformance/...
+
+# Release-gate check of coding-agent sign-in (tests/signinconformance/doc.go):
+# a real Claude Code and Codex against an Enterprise Studio and Microgateway
+# built from this checkout. Needs tmux, claude, docker (Codex runs in containers)
+# and TYK_AI_LICENSE in the environment or dev/.env.secrets.
+# SIGNIN_VENDOR=anthropic or openai also reads test-secrets/vendors.env and
+# spends money. SIGNIN_RUN selects tests, such as SIGNIN_RUN=TestCodex. Takes
+# about 45 minutes, mostly waiting for tokens to expire.
+
+# The license and vendor key come from the environment or the gitignored files.
+define SIGNIN_ENV
+set -a; \
+if [ -z "$$TYK_AI_LICENSE" ] && [ -f dev/.env.secrets ]; then . ./dev/.env.secrets; fi; \
+if [ -n "$$SIGNIN_VENDOR" ] && [ -f test-secrets/vendors.env ]; then . ./test-secrets/vendors.env; fi; \
+set +a;
+endef
+
+.PHONY: test-signin-conformance
+test-signin-conformance: ## Sign a real Claude Code and Codex in to a local Studio and Microgateway (Enterprise; needs tmux, claude and docker)
+	@$(SIGNIN_ENV) missing=; \
+	case "$$SIGNIN_RUN" in TestPolicy*|TestCodex*) set -- tmux docker;; *) set -- tmux docker "$${CLAUDE_BIN:-claude}";; esac; \
+	for tool in "$$@"; do command -v "$$tool" >/dev/null || missing="$$missing\n  $$tool: not found on the PATH"; done; \
+	[ -n "$$TYK_AI_LICENSE" ] || missing="$$missing\n  TYK_AI_LICENSE: not set (environment or dev/.env.secrets)"; \
+	[ -f enterprise/go.mod ] || missing="$$missing\n  enterprise submodule: run make init-enterprise"; \
+	case "$$SIGNIN_VENDOR" in \
+	"") set --;; \
+	anthropic) set -- "VT_ANTHROPIC_API_KEY:$$VT_ANTHROPIC_API_KEY" "VT_ANTHROPIC_MODEL_LATEST:$$VT_ANTHROPIC_MODEL_LATEST";; \
+	openai) set -- "VT_OPENAI_API_KEY:$$VT_OPENAI_API_KEY" "VT_OPENAI_MODEL_LATEST:$$VT_OPENAI_MODEL_LATEST";; \
+	*) set --; missing="$$missing\n  SIGNIN_VENDOR: anthropic or openai, not $$SIGNIN_VENDOR";; \
+	esac; \
+	for v in "$$@"; do \
+			[ -n "$${v#*:}" ] || missing="$$missing\n  $${v%%:*}: not set (environment or test-secrets/vendors.env)"; done; \
+	if [ -n "$$missing" ]; then printf "test-signin-conformance did not run; missing:$$missing\n" >&2; exit 1; fi
+	@mkdir -p bin docs/site/dist && { [ -e docs/site/dist/index.html ] || touch docs/site/dist/index.html; }
+	GOWORK=$(CURDIR)/enterprise.work CGO_ENABLED=1 go build -tags "enterprise studio_noui" -o bin/signin-studio .
+	cd microgateway && CGO_ENABLED=1 go build -tags enterprise -o ../bin/signin-gateway ./cmd/microgateway
+	CGO_ENABLED=0 go build -o bin/tyk-ai ./cmd/tyk-ai
+	@$(SIGNIN_ENV) export SIGNIN_STUDIO_BIN=$(CURDIR)/bin/signin-studio SIGNIN_GATEWAY_BIN=$(CURDIR)/bin/signin-gateway SIGNIN_TYK_AI_BIN=$(CURDIR)/bin/tyk-ai; \
+	go test -tags signinlive -v -count=1 -timeout 90m -run "$${SIGNIN_RUN:-.}" ./tests/signinconformance
+
+# The part of it that checks the policies of coding agents, with the current
+# releases of Claude Code and Codex in containers and always a mock vendor.
+# SIGNIN_REPORT names a file for the result as a Markdown table.
+.PHONY: test-policy-conformance
+test-policy-conformance: ## Check that the current Claude Code and Codex get and obey a policy (Enterprise; needs tmux and docker)
+	@SIGNIN_VENDOR= SIGNIN_RUN=TestPolicy SIGNIN_COMMIT="$$(git rev-parse HEAD)" $(MAKE) test-signin-conformance
 
 .PHONY: test-vendors-update-golden
 test-vendors-update-golden: ## Refresh golden envelope snapshots
@@ -1237,13 +1309,17 @@ BENCH_ENV_FILE     ?= dev/.env.secrets
 BENCH_VENDORS_DIR  ?= $(CURDIR)/test-secrets
 # PC_PLUGIN_DIR (a directory holding a Linux prompt-compressor binary, see
 # bench-plugin-compressor) mounts the plugin for the S8 compressor scenarios.
+# BENCH_REPLICAS=2 adds a second Studio replica and a second edge, which the
+# coding-session scenarios need; set it for every target on that stack.
 BENCH_COMPOSE       = GWBENCH_GIT_SHA=$$(git rev-parse HEAD) \
 	GWBENCH_GIT_DIRTY=$$(test -n "$$(git status --porcelain --untracked-files=no)" && echo true || echo false) \
 	VENDORS_ENV_DIR=$(BENCH_VENDORS_DIR) \
 	$(if $(PC_PLUGIN_DIR),PC_PLUGIN_DIR=$(abspath $(PC_PLUGIN_DIR))) \
 	docker compose --env-file $(BENCH_ENV_FILE) -f $(BENCH_DIR)/compose/docker-compose.yml \
-	$(if $(PC_PLUGIN_DIR),-f $(BENCH_DIR)/compose/prompt-compressor.yaml)
+	$(if $(PC_PLUGIN_DIR),-f $(BENCH_DIR)/compose/prompt-compressor.yaml) \
+	$(if $(filter 2,$(BENCH_REPLICAS)),-f $(BENCH_DIR)/compose/two-replicas.yaml)
 BENCH_RUN           = $(BENCH_COMPOSE) run --rm gwbench
+BENCH_SEED          = $(BENCH_RUN) seed$(if $(filter 2,$(BENCH_REPLICAS)), -min-edges 2)
 BENCH_SCENARIOS     = /bench/$(BENCH_DIR)/scenarios
 
 bench-up: ## Build and start the benchmark stack (Studio + edge + mock)
@@ -1256,10 +1332,10 @@ bench-down: ## Stop the benchmark stack and delete its data
 	$(BENCH_COMPOSE) --profile tools down -v
 
 bench-seed: ## Configure Studio + edge for benchmarking (mock LLMs only)
-	$(BENCH_RUN) seed
+	$(BENCH_SEED)
 
 bench-seed-vendors: ## Configure Studio + edge including real OpenAI/Anthropic LLMs
-	$(BENCH_RUN) seed -vendors
+	$(BENCH_SEED) -vendors
 
 bench-smoke: ## Quick end-to-end run of S0, S1 and S4 (not publishable)
 	$(BENCH_RUN) run -quick $(BENCH_SCENARIOS)/s0-aa-calibration.yaml $(BENCH_SCENARIOS)/s1-overhead-floor.yaml $(BENCH_SCENARIOS)/s4-capacity-ramp.yaml
@@ -1279,13 +1355,21 @@ bench-spike: ## S6 burst (size with BENCH_RATE_SCALE=<S4 sustained rps / 200>)
 bench-soak: ## S7 one-hour soak (size with BENCH_RATE_SCALE=<S4 sustained rps / 200>)
 	$(BENCH_RUN) run -rate-scale $(or $(BENCH_RATE_SCALE),1) $(BENCH_SCENARIOS)/s7-soak.yaml
 
+bench-coding: ## S9 full-size coding sessions, for the edges (BENCH_REPLICAS=2)
+	@test "$(BENCH_REPLICAS)" = 2 || { echo "set BENCH_REPLICAS=2 for bench-up, bench-seed and $@"; exit 1; }
+	$(BENCH_RUN) run -rate-scale $(or $(BENCH_RATE_SCALE),1) $(BENCH_SCENARIOS)/s9-coding-sessions.yaml
+
+bench-coding-ingest: ## S9b coding sessions at peak rate, for the hub (BENCH_REPLICAS=2; BENCH_RATE_SCALE=2 for headroom)
+	@test "$(BENCH_REPLICAS)" = 2 || { echo "set BENCH_REPLICAS=2 for bench-up, bench-seed and $@"; exit 1; }
+	$(BENCH_RUN) run -rate-scale $(or $(BENCH_RATE_SCALE),1) $(BENCH_SCENARIOS)/s9b-coding-ingest.yaml
+
 bench-plugin-compressor: ## Build the Prompt Compressor for the bench stack into PC_PLUGIN_DIR (default .state/plugins)
 	cd community/plugins/prompt-compressor && GOOS=linux GOARCH=$$(go env GOARCH) CGO_ENABLED=0 GOWORK=off \
 		go build -o $(abspath $(or $(PC_PLUGIN_DIR),$(BENCH_DIR)/.state/plugins))/prompt-compressor .
 
 bench-compressor: ## S8 + S8b Prompt Compressor overhead (run bench-up and this with PC_PLUGIN_DIR set)
 	@test -n "$(PC_PLUGIN_DIR)" || { echo "set PC_PLUGIN_DIR (see make bench-plugin-compressor) for bench-up and bench-compressor"; exit 1; }
-	$(BENCH_RUN) seed -compressor file:///opt/microgateway/plugins/prompt-compressor
+	$(BENCH_SEED) -compressor file:///opt/microgateway/plugins/prompt-compressor
 	$(BENCH_RUN) run $(BENCH_SCENARIOS)/s8-prompt-compressor.yaml $(BENCH_SCENARIOS)/s8b-prompt-compressor-large.yaml
 
 bench-build-gateway: ## Build an edge image from another checkout: make bench-build-gateway SRC=<path> TAG=<tag>
@@ -1294,15 +1378,15 @@ bench-build-gateway: ## Build an edge image from another checkout: make bench-bu
 
 bench-swap: ## Run the edge from another image and re-seed: make bench-swap TAG=<tag>
 	@test -n "$(TAG)" || { echo "usage: make bench-swap TAG=<tag> (an image gwbench-microgateway:<tag>)"; exit 1; }
-	GATEWAY_IMAGE=gwbench-microgateway:$(TAG) $(BENCH_COMPOSE) up -d --no-build --force-recreate --wait gateway
-	$(BENCH_RUN) seed
+	GATEWAY_IMAGE=gwbench-microgateway:$(TAG) $(BENCH_COMPOSE) up -d --no-build --force-recreate --wait gateway $(if $(filter 2,$(BENCH_REPLICAS)),gateway-2)
+	$(BENCH_SEED)
 
 bench-report: ## Regenerate reports: make bench-report RUN=<results dir name>
 	$(BENCH_RUN) report /bench/$(BENCH_DIR)/results/$(RUN)
 
 .PHONY: bench-up bench-down bench-seed bench-seed-vendors bench-smoke bench-overhead bench-real \
 	bench-stress bench-spike bench-soak bench-report bench-unit bench-build-gateway bench-swap \
-	bench-plugin-compressor bench-compressor
+	bench-plugin-compressor bench-compressor bench-coding bench-coding-ingest
 
 bench-unit: ## Unit tests for the benchmark tooling and Server-Timing
 	go test ./benchmarks/... ./pkg/testinfra/mockllm/ ./metrics/
@@ -1762,13 +1846,6 @@ stop-test-env:
 	docker compose --env-file .env -f tests/compose.yml down
 	echo "Removing the copy of the postgres test data"
 	rm -rf /tests/postgres_temp
-
-# Build extras only (transformer and reranker)
-build-docker-extras:
-	cd extra/transformer_server && \
-	docker buildx build --platform linux/amd64,linux/arm64 -t tykio/transformer_server_cpu:latest --push -f dockerfile.cpu .
-	cd extra/reranker && \
-	docker buildx build --platform linux/amd64,linux/arm64 -t tykio/reranker_cpu:latest --push -f dockerfile.cpu .
 
 # ============================================================================
 # Enterprise Submodule Management

@@ -107,6 +107,11 @@ func TestStatsEndBoundIsExclusive(t *testing.T) {
 			require.NoError(t, err)
 			return float64(n)
 		},
+		"GetProxyLogsWithLatencyForLLM": func(db *gorm.DB, s, e time.Time) float64 {
+			_, n, err := GetProxyLogsWithLatencyForLLM(db, s, e, 1, 1, 10, "", ProxyLogSortLatency)
+			require.NoError(t, err)
+			return float64(n)
+		},
 		"GetDecisionUsage": func(db *gorm.DB, s, e time.Time) float64 {
 			u, err := GetDecisionUsage(db, s, e, &id, nil)
 			require.NoError(t, err)

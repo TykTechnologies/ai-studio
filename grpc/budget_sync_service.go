@@ -79,6 +79,13 @@ type BudgetSyncPayload struct {
 	LLMBlocks   map[uint32]string        `json:"llm_blocks,omitempty"`
 	LLMIncluded bool                     `json:"llm_included,omitempty"`
 
+	// IdentityBudgets is every budget per signed-in user and per agent type
+	// (Enterprise, TAS-121) with its spend. With IdentityIncluded it is the
+	// complete set: edges drop the budgets, and the blocks, it leaves out.
+	// Edges before this field ignore it and do not enforce these budgets.
+	IdentityBudgets  []budget.IdentityBudgetData `json:"identity_budgets,omitempty"`
+	IdentityIncluded bool                        `json:"identity_included,omitempty"`
+
 	// SpendRecalculated is set on the first sync after a price
 	// recalculation rewrote stored costs. AppBudgets then names every App
 	// (unspent ones too), and edges take its figures, and LLMBudgets', as
@@ -113,6 +120,8 @@ type BudgetSyncService struct {
 	published atomic.Pointer[map[uint]appPeriodUsage]
 	// llmUsage keeps each budgeted LLM's spend for its budget period.
 	llmUsage *budgetUsageTracker
+	// identity keeps the spend of users and agent types with a budget.
+	identity identitySpend
 	// lastUsage is each App's usage at the previous sync; Apps whose usage
 	// moved are analysed for alerts. Only the sync goroutine touches it.
 	lastUsage map[uint32]float64
@@ -262,6 +271,17 @@ func calculateBudgetPeriod(kind budget.PeriodKind, budgetStartDate *time.Time, n
 	return budget.SyncPeriod(kind, budgetStartDate, now)
 }
 
+// appBudgetScope names an App's budget in a refusal by its period, as Studio
+// names it (monthly when unset); a project member App's is the member's
+// allocation in the project.
+func appBudgetScope(app models.App) string {
+	period := string(budget.PeriodKind(app.BudgetPeriod).Effective())
+	if app.Kind == models.AppKindProjectMember {
+		return period + " project allocation"
+	}
+	return "app " + period + " budget"
+}
+
 // aggregateAndPublish queries the database for budget usage
 // and publishes the aggregated values to all edges.
 func (s *BudgetSyncService) aggregateAndPublish() {
@@ -276,7 +296,7 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 
 	// Get all apps with their budget period and budget_start_date
 	var apps []models.App
-	if err := s.db.Select("id", "budget_start_date", "budget_period", "monthly_budget").Find(&apps).Error; err != nil {
+	if err := s.db.Select("id", "budget_start_date", "budget_period", "monthly_budget", "kind").Find(&apps).Error; err != nil {
 		logger.Log.Error().Err(err).Msg("Failed to fetch apps for budget sync")
 		return
 	}
@@ -287,6 +307,7 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 	if recalculated {
 		s.usage = newBudgetUsageTracker()
 		s.llmUsage = newLLMBudgetUsageTracker()
+		s.identity = identitySpend{}
 	}
 
 	// Build per-app budget data with custom periods
@@ -299,6 +320,9 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 	spend, err := s.usage.usage(s.db, apps, now)
 	if err != nil {
 		logger.Log.Error().Err(err).Msg("Failed to query budget usage")
+		if recalculated {
+			s.recalculated.Store(true) // tell edges at the next cycle
+		}
 		return
 	}
 	s.published.Store(&spend)
@@ -337,7 +361,8 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 	var blocks map[uint32]string
 	var llmBudgets map[uint32]AppBudgetData
 	var llmBlocks map[uint32]string
-	blocksIncluded, llmIncluded := false, false
+	var identityBudgets []budget.IdentityBudgetData
+	blocksIncluded, llmIncluded, identityIncluded := false, false, false
 	src, _ := s.budgetSource.Load().(EdgeBudgetSource)
 	if src != nil {
 		found, err := src.EdgeBlocks()
@@ -348,6 +373,13 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 			logger.Log.Error().Err(llmErr).Msg("Failed to compute LLM budget usage; keeping edges' last LLM set")
 		} else {
 			llmIncluded = true
+		}
+		// The same for identity budgets.
+		var identityErr error
+		if identityBudgets, identityErr = s.identityBudgets(now); identityErr != nil {
+			logger.Log.Error().Err(identityErr).Msg("Failed to compute user and agent type budgets; keeping edges' last set")
+		} else {
+			identityIncluded = true
 		}
 		if err != nil {
 			logger.Log.Error().Err(err).Msg("Failed to compute budget blocks; keeping edges' last set")
@@ -360,12 +392,15 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 			// An App budget whose period mixes currencies cannot be
 			// enforced; edges refuse it, as Studio does.
 			for _, app := range apps {
+				// A project member's key counts towards the member's own
+				// budget too, so a refusal calls the App's budget what it
+				// is: the member's allocation in the project.
+				if _, ok := blocks[uint32(app.ID)]; ok && app.Kind == models.AppKindProjectMember && app.MonthlyBudget != nil && *app.MonthlyBudget <= 0 {
+					blocks[uint32(app.ID)] = appBudgetScope(app) + " is 0"
+				}
 				if bc := spend[app.ID].byCurrency; budget.MixedCurrency(bc) && app.MonthlyBudget != nil && *app.MonthlyBudget > 0 {
 					if _, ok := blocks[uint32(app.ID)]; !ok {
-						// Named by the App's period, as Studio names it;
-						// monthly (and unset) keeps the text it had.
-						scope := "app " + string(budget.PeriodKind(app.BudgetPeriod).Effective()) + " budget"
-						blocks[uint32(app.ID)] = budget.MixedCurrencyError(scope, bc).Error()
+						blocks[uint32(app.ID)] = budget.MixedCurrencyError(appBudgetScope(app), bc).Error()
 					}
 				}
 			}
@@ -400,7 +435,7 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 	}
 
 	// Skip publishing if there is nothing to sync
-	if len(appBudgets) == 0 && !blocksIncluded && !llmIncluded && !recalculated {
+	if len(appBudgets) == 0 && !blocksIncluded && !llmIncluded && !identityIncluded && !recalculated {
 		logger.Log.Debug().Msg("No budget usage data to sync")
 		return
 	}
@@ -422,6 +457,8 @@ func (s *BudgetSyncService) aggregateAndPublish() {
 		LLMBudgets:        llmBudgets,
 		LLMBlocks:         llmBlocks,
 		LLMIncluded:       llmIncluded,
+		IdentityBudgets:   identityBudgets,
+		IdentityIncluded:  identityIncluded,
 		AppUsages:         appUsages,           // Legacy field
 		AppBudgets:        appBudgets,          // New per-app periods
 		PeriodStart:       calendarPeriodStart, // Legacy field

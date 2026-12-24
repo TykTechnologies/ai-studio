@@ -134,6 +134,64 @@ describe("RateLimitsDrawer", () => {
     });
   });
 
+  describe("limits by the caller's identity", () => {
+    const byUser = { ...stored[0], id: 5, name: "Per signed-in user", dimensions: ["identity_user_id"] };
+    const withEdges = (rules, answer) => {
+      const res = ruleSet(rules);
+      Object.assign(
+        res.data.data,
+        answer || {
+          some_edges_without_identity_limits: true,
+          edges_without_identity_limits: [{ edge_id: "edge-old", namespace: "", version: "v2.3.1", status: "connected" }],
+        },
+      );
+      return res;
+    };
+
+    it.each([
+      ["some, not named (no edges:read)", true, /^Some connected Microgateways are too old/],
+      ["not known", null, /^Could not check whether every connected Microgateway/],
+      ["none", false, null],
+    ])("warns without names: %s", async (_, some, text) => {
+      apiClient.get.mockResolvedValue(withEdges([byUser], { some_edges_without_identity_limits: some }));
+      renderDrawer();
+      await screen.findByText("Per signed-in user");
+      if (text) await screen.findByText(text);
+      expect(screen.queryAllByText(/skip those rules/)).toHaveLength(text ? 1 : 0);
+    });
+
+    it("names the Microgateways that skip an enabled rule", async () => {
+      apiClient.get.mockResolvedValue(withEdges([byUser]));
+      renderDrawer();
+      expect(await screen.findByText(/skip those rules: edge-old/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("checkbox", { name: "Enable Per signed-in user" }));
+      expect(screen.queryByText(/skip those rules/)).not.toBeInTheDocument();
+    });
+
+    it("warns for a match condition, and not for other rules", async () => {
+      apiClient.get.mockResolvedValue(withEdges(stored));
+      const { unmount } = renderDrawer();
+      await screen.findByText("Per app");
+      expect(screen.queryByText(/skip those rules/)).not.toBeInTheDocument();
+      unmount();
+      apiClient.get.mockResolvedValue(withEdges([{ ...stored[0], match: { agent_type: "codex" } }]));
+      renderDrawer();
+      expect(await screen.findByText(/skip those rules: edge-old/)).toBeInTheDocument();
+    });
+
+    it("says in the form which requests the rule does not cover", async () => {
+      renderDrawer();
+      await screen.findByText("Per app");
+      fireEvent.click(screen.getByRole("button", { name: "Add rate limit" }));
+      const dialog = await screen.findByRole("dialog", { name: "Add rate limit" });
+      expect(within(dialog).queryByText(/applies only/, { selector: ".MuiAlert-message" })).not.toBeInTheDocument();
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: "Agent type" }));
+      expect(within(dialog).getByText(/only where the agent type is verified/)).toBeInTheDocument();
+      fireEvent.click(within(dialog).getByRole("checkbox", { name: "Signed-in user" }));
+      expect(within(dialog).getByText(/a project member.s key.*Requests with another App key are not limited/)).toBeInTheDocument();
+    });
+  });
+
   it("has no window field for a concurrent limit", async () => {
     render(
       <ThemeProvider theme={testTheme}>

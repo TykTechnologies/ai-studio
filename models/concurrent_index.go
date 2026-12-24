@@ -41,7 +41,48 @@ var ConcurrentIndexes = []ConcurrentIndex{
 	{Name: ComplianceEventActionIndex, On: "ON compliance_events (action, time_stamp) WHERE deleted_at IS NULL"},
 	// A request's compliance events, by the id its proxy log row carries.
 	{Name: ComplianceEventRequestIDIndex, On: "ON compliance_events (request_id) WHERE deleted_at IS NULL"},
+	// Spend by agent App and by resolved user (the identity usage report,
+	// contract section 9); only rows that have one.
+	{Name: ChatRecordAgentIndex, On: "ON llm_chat_records (agent_id, time_stamp) WHERE agent_id IS NOT NULL"},
+	{Name: ChatRecordIdentityUserIndex, On: "ON llm_chat_records (identity_user_id, time_stamp) WHERE identity_user_id IS NOT NULL"},
+	// The calls of a session, in order; only rows that have one. A query
+	// must repeat the condition (session_id = ? AND session_id <> ''): with
+	// the parameter alone, SQLite and a generic Postgres plan cannot use it.
+	// It must also filter by App and user (app_id, identity_user_id): a
+	// session id is the client's own and can repeat between callers, so
+	// alone it can return another caller's calls.
+	{Name: ChatRecordSessionIndex, On: "ON llm_chat_records (session_id, time_stamp) WHERE session_id <> ''"},
+	// Spend by agent type (IdentityBudget).
+	{Name: ChatRecordAgentTypeIndex, On: "ON llm_chat_records (agent_type_id, time_stamp) WHERE agent_type_id <> ''"},
+	// The audit trail by kind of actor and by subject (TAS-119). The subject
+	// is stored as sent and looked up ignoring case, so its index is on
+	// lower(on_behalf_of), and a query must compare that expression:
+	// LOWER(on_behalf_of) = LOWER(?).
+	{Name: AuditActorTypeIndex, On: "ON audit_records (actor_type, timestamp)"},
+	{Name: AuditOnBehalfOfIndex, On: "ON audit_records (lower(on_behalf_of), timestamp)"},
+	// The agent trace calls of a declared end user, for an erasure; only rows
+	// that have one, so a query must repeat the condition (end_user <> '').
+	{Name: AgentTraceSpanEndUserIndex, On: "ON agent_trace_spans (end_user, app_id) WHERE end_user <> ''"},
 }
+
+// AuditActorTypeIndex and AuditOnBehalfOfIndex index the actor_type and
+// on_behalf_of columns of audit_records (AuditRecord).
+const (
+	AuditActorTypeIndex  = "idx_audit_actor_type_time"
+	AuditOnBehalfOfIndex = "idx_audit_on_behalf_of_lower_time"
+)
+
+// The ChatRecord indexes are on the identity columns of llm_chat_records
+// (AnalyticsIdentity).
+const (
+	ChatRecordAgentIndex        = "idx_llm_chat_records_agent_time"
+	ChatRecordIdentityUserIndex = "idx_llm_chat_records_identity_user_time"
+	ChatRecordSessionIndex      = "idx_llm_chat_records_session_time"
+	ChatRecordAgentTypeIndex    = "idx_llm_chat_records_agent_type_time"
+)
+
+// AgentTraceSpanEndUserIndex is on the end_user column of agent_trace_spans.
+const AgentTraceSpanEndUserIndex = "idx_agent_trace_spans_end_user"
 
 // ComplianceEventActionIndex and ComplianceEventRequestIDIndex index the
 // action and request_id columns of compliance_events (ComplianceEvent).

@@ -15,6 +15,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/pwhash"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 )
 
 type UserDTO struct {
@@ -58,9 +59,9 @@ type UserDTO struct {
 // subtractive, so adding a narrower team grants access on top rather than
 // narrowing anything. Restricting what someone can see is done by changing
 // what Default grants, not by moving them out of it.
-func (s *Service) applyDefaultGroup(groups []uint) ([]uint, error) {
+func (s *Service) applyDefaultGroup(db *gorm.DB, groups []uint) ([]uint, error) {
 	// Get or create default group by name (safe for any DB state)
-	defaultGroup, err := models.GetOrCreateDefaultGroup(s.DB)
+	defaultGroup, err := models.GetOrCreateDefaultGroup(db)
 	if err != nil {
 		return groups, err
 	}
@@ -157,7 +158,7 @@ func (s *Service) CreateUser(dto UserDTO) (*models.User, error) {
 			return nil, err
 		}
 		var err error
-		if groups, err = s.applyDefaultGroup(dto.Groups); err != nil {
+		if groups, err = s.applyDefaultGroup(s.DB, dto.Groups); err != nil {
 			return nil, err
 		}
 	}
@@ -327,8 +328,10 @@ func (s *Service) SetUserDisabled(actorID, id uint, disabled bool) (*models.User
 		if !disabled {
 			return nil
 		}
+		// Only the Apps the user owns: an App its project owns keeps its
+		// key when the user who created it is disabled.
 		var userApps []models.App
-		if err := tx.Where("user_id = ?", id).Find(&userApps).Error; err != nil {
+		if err := tx.Scopes(models.UserOwnedApps(id)).Find(&userApps).Error; err != nil {
 			return fmt.Errorf("failed to find user's apps: %w", err)
 		}
 		for _, app := range userApps {
@@ -555,10 +558,20 @@ func (s *Service) DeleteUser(user *models.User) error {
 	if tx.Error != nil {
 		return tx.Error
 	}
+	// The account's row first, so that a member key switched on meanwhile
+	// waits for the outcome (refuseMemberKeyWithoutAccount).
+	if tx.Dialector.Name() == "postgres" {
+		var locked []models.User
+		if err := tx.Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).Select("id").Where("id = ?", user.ID).Find(&locked).Error; err != nil {
+			tx.Rollback()
+			return fmt.Errorf("failed to lock the user: %w", err)
+		}
+	}
 
-	// Get all apps owned by this user and deactivate their credentials
+	// Get all apps owned by this user and deactivate their credentials. An
+	// App its project owns is not orphaned by its creator's deletion.
 	var userApps []models.App
-	if err := tx.Where("user_id = ?", user.ID).Find(&userApps).Error; err != nil {
+	if err := tx.Scopes(models.UserOwnedApps(user.ID)).Find(&userApps).Error; err != nil {
 		tx.Rollback()
 		return fmt.Errorf("failed to find user's apps: %w", err)
 	}
@@ -603,6 +616,29 @@ func (s *Service) DeleteUser(user *models.User) error {
 	// Role bindings go with the user (table exists in both editions).
 	if err := tx.Where("subject_type = ? AND subject_id = ?", models.RoleBindingSubjectUser, user.ID).
 		Delete(&models.RoleBinding{}).Error; err != nil {
+		tx.Rollback()
+		return err
+	}
+
+	// So do the token subjects linked to the user (contract R12): a
+	// subject never resolves to a deleted user.
+	if err := models.DeleteUserTokenGroups(tx, user.ID); err != nil {
+		tx.Rollback()
+		return err
+	}
+	if err := models.DeleteUserExternalIdentities(tx, user.ID); err != nil {
+		tx.Rollback()
+		return err
+	}
+
+	// And the user's own budget (TAS-121).
+	if err := models.DeleteUserIdentityBudget(tx, user.ID); err != nil {
+		tx.Rollback()
+		return err
+	}
+
+	// And what is known of the policies of the user's coding agents.
+	if err := models.DeleteUserPolicyClients(tx, user.ID); err != nil {
 		tx.Rollback()
 		return err
 	}
@@ -991,7 +1027,12 @@ func (s *Service) syncAdminBinding(user *models.User, wantAdmin bool) error {
 // (entitlements.GuardUserChange), for changes to users, team memberships
 // and role bindings.
 func (s *Service) inUserChange(fn func(tx *gorm.DB) error) error {
-	return s.DB.Transaction(func(tx *gorm.DB) error {
+	return s.inUserChangeOn(s.DB, fn)
+}
+
+// inUserChangeOn is inUserChange on db (with a context, for one).
+func (s *Service) inUserChangeOn(db *gorm.DB, fn func(tx *gorm.DB) error) error {
+	return db.Transaction(func(tx *gorm.DB) error {
 		return s.EntitlementsService().GuardUserChange(tx, fn)
 	})
 }

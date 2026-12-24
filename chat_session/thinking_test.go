@@ -181,7 +181,7 @@ func TestThinking_ReplayedInToolLoopAndLaterTurns(t *testing.T) {
 			cs.chatRef.LLMSettings.ModelName = "claude-sonnet-5-5"
 			driver, err := anthropic.New(anthropic.WithToken("k"), anthropic.WithBaseURL(srv.URL+"/v1"), anthropic.WithModel("claude-sonnet-5-5"))
 			require.NoError(t, err)
-			cs.caller = driver
+			cs.setCaller(driver)
 
 			require.NoError(t, cs.chatHistory.AddUserMessage(context.Background(), "Send the data."))
 			history, err := cs.getMessages()
@@ -349,7 +349,7 @@ func TestThinking_TitleMaxTokens(t *testing.T) {
 		cs.chatRef.LLMSettings.ModelName = model
 		driver, err := anthropic.New(anthropic.WithToken("k"), anthropic.WithBaseURL(srv.URL+"/v1"), anthropic.WithModel(model))
 		require.NoError(t, err)
-		cs.caller = driver
+		cs.setCaller(driver)
 		title, err := cs.generateChatTitle("What is 2+2?")
 		require.NoError(t, err, model)
 		assert.NotEmpty(t, title, model)

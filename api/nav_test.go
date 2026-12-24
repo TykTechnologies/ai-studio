@@ -52,7 +52,7 @@ func allowAll(NavItem) bool { return true }
 func TestAdminNavGroupOrder(t *testing.T) {
 	nav := filterNav(adminNav(navInputs{features: features(allFeatures()), enterprise: true}), allowAll)
 	assert.Equal(t, []string{
-		"Overview", "Analytics", "Spend anomalies", "Access", "Catalogs", "Agent sessions", "Model management",
+		"Overview", "Analytics", "Spend anomalies", "Access", "Catalogs", "Agent sessions", "Coding agents", "Model management",
 		"Context management", "Portal administration", "Community", "Governance",
 		"Settings", "Chat administration", "Plugins",
 	}, labels(nav))
@@ -162,6 +162,11 @@ func TestFilterNavByPermission(t *testing.T) {
 	require.NotNil(t, find(ent, "token-authentication"))
 	assert.Equal(t, "/admin/token-authentication", find(ent, "token-authentication").Path)
 	assert.Nil(t, find(full, "token-authentication"), "Community Edition")
+	require.NotNil(t, find(ent, "sign-in-clients"))
+	assert.Equal(t, "/admin/sign-in-clients", find(ent, "sign-in-clients").Path)
+	assert.Nil(t, find(full, "sign-in-clients"), "Community Edition")
+	require.NotNil(t, find(ent, "context-ledger"))
+	assert.Nil(t, find(full, "context-ledger"), "Community Edition")
 	assert.Nil(t, find(filterNav(adminNav(navInputs{features: features(allFeatures()), enterprise: true}), func(it NavItem) bool {
 		return it.Permission == "llms:read"
 	}), "token-authentication"))
@@ -172,12 +177,28 @@ func TestFilterNavByPermission(t *testing.T) {
 	assert.Empty(t, nav)
 }
 
+// The policy status names users, so it needs their read right besides the one
+// for policy packs, as its API does, and it is an Enterprise page.
+func TestAdminNavPolicyStatus(t *testing.T) {
+	only := func(perm string) func(NavItem) bool {
+		return func(it NavItem) bool { return it.Permission == perm }
+	}
+	shown := func(in navInputs, allow func(NavItem) bool) bool {
+		in.features = features(allFeatures())
+		return find(filterNav(adminNav(in), allow), "policy-status") != nil
+	}
+	assert.True(t, shown(navInputs{enterprise: true, readsUsers: true}, only("policy-packs:read")))
+	assert.False(t, shown(navInputs{enterprise: true}, only("policy-packs:read")), "without users:read")
+	assert.False(t, shown(navInputs{enterprise: true, readsUsers: true}, only("users:read")), "without policy-packs:read")
+	assert.False(t, shown(navInputs{readsUsers: true}, only("policy-packs:read")), "Community Edition")
+}
+
 // The menus with every feature on are kept as a golden file in the
 // frontend, where a Jest test checks each path against the console's routes.
 // UPDATE_NAV_GOLDEN=1 rewrites it.
 func TestNavGolden(t *testing.T) {
 	golden := map[string][]NavItem{
-		"admin": filterNav(adminNav(navInputs{features: features(allFeatures()), enterprise: true, identityProviders: true, isOwner: true, projectSettings: true}), allowAll),
+		"admin": filterNav(adminNav(navInputs{features: features(allFeatures()), enterprise: true, identityProviders: true, isOwner: true, projectSettings: true, readsUsers: true}), allowAll),
 		"portal": portalNav(portalNavInputs{
 			features:      features(allFeatures()),
 			resourceTypes: []navResourceType{{PluginID: 7, Slug: "datasets", Name: "Datasets"}},
@@ -214,7 +235,7 @@ func TestPortalNav(t *testing.T) {
 		resourceTypes: []navResourceType{{PluginID: 5, Slug: "my set", Name: "Sets"}},
 		plugins:       plugins,
 	})
-	assert.Equal(t, []string{"Overview", "Apps", "Browse", "Community", "One page", "Two pages"}, labels(nav))
+	assert.Equal(t, []string{"Overview", "Apps", "Agents", "Browse", "Community", "One page", "Two pages"}, labels(nav))
 	assert.Equal(t, []string{"All assets", "Model providers", "Data sources", "Tools", "Sets"}, labels(find(nav, "browse").Items),
 		"routers and MCP servers only with their features")
 	assert.Equal(t, "/portal/catalog/resources/5/my%20set", find(nav, "browse-resource-5-my set").Path)
@@ -228,7 +249,7 @@ func TestPortalNav(t *testing.T) {
 
 	// Projects (Enterprise) follows Apps when projects are enabled.
 	withProjects := portalNav(portalNavInputs{features: features(map[string]bool{"feature_portal": true}), projects: true})
-	assert.Equal(t, []string{"Overview", "Apps", "Projects", "Browse", "Community"}, labels(withProjects))
+	assert.Equal(t, []string{"Overview", "Apps", "Agents", "Projects", "Browse", "Community"}, labels(withProjects))
 	assert.Equal(t, "/portal/projects", find(withProjects, "projects").Path)
 }
 
@@ -240,7 +261,7 @@ func TestChatNav(t *testing.T) {
 		history: []models.ChatHistoryRecord{{ID: 8, ChatID: 1, SessionID: "a b&c", Name: "Earlier"}},
 		agents:  []models.AgentConfig{{ID: 2, Name: "Zed"}, {ID: 1, Name: "Ada"}},
 	})
-	assert.Equal(t, []string{"Overview", "Chats", "Past Conversations", "Agents"}, labels(nav))
+	assert.Equal(t, []string{"Overview", "Chats", "Past Conversations", "Managed Agents"}, labels(nav))
 	assert.Equal(t, "/chat/1", find(nav, "chat-1").Path)
 	assert.Equal(t, "/chat/1?continue_id=a+b%26c", find(nav, "history-8").Path)
 	assert.Equal(t, []string{"Earlier", "View all conversations"}, labels(find(nav, "past-conversations").Items))

@@ -73,6 +73,11 @@ const mockGets = (srv = server, mode = "full") => {
   });
 };
 
+const mockGetsWithPolicies = (policies) => {
+  const base = apiClient.get.getMockImplementation();
+  apiClient.get.mockImplementation((path) => (path === "/tyk-connections/1/policies" ? Promise.resolve({ data: policies }) : base(path)));
+};
+
 describe("MCPServerDetail registration controls", () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -135,6 +140,27 @@ describe("MCPServerDetail registration controls", () => {
     fireEvent.click(screen.getByTestId("save-catalogues"));
     await waitFor(() => expect(apiClient.put).toHaveBeenCalledWith("/mcp-servers/7/catalogues", { tool_catalogue_ids: [2, 3] }));
     expect(await screen.findByText("Catalogs saved")).toBeInTheDocument();
+  });
+
+  it("shows an OAuth 2.1 proxy's token validation and its bound policy", async () => {
+    mockGets({
+      ...server,
+      auth_mode: "oauth21",
+      auth_details: {
+        token_validation: { issuers: ["https://idp.example.com"], audiences: ["https://gw.example.com/w/mcp"], signing_method: "rsa", default_policies: ["pol-9"] },
+      },
+    });
+    mockGetsWithPolicies([{ tyk_policy_id: "pol-9", name: "AI Studio OAuth 2.1 access: Weather" }]);
+    renderDetail();
+    expect(await screen.findByTestId("token-validation")).toHaveTextContent(
+      "RSA JWTs from https://idp.example.com · audience https://gw.example.com/w/mcp · policy AI Studio OAuth 2.1 access: Weather (pol-9)"
+    );
+  });
+
+  it("warns when an OAuth 2.1 proxy has no token validation", async () => {
+    mockGets({ ...server, auth_mode: "oauth21", auth_details: {} });
+    renderDetail();
+    expect(await screen.findByTestId("token-validation")).toHaveTextContent("Tyk refuses every token");
   });
 
   it("creates and pins a consumption policy through the creator", async () => {

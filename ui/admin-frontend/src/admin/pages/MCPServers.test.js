@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { ThemeProvider } from "@mui/material/styles";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -34,6 +34,7 @@ const server = {
   kind: "remote",
   listen_path: "/weather/",
   auth_mode: "auth_token",
+  governance: { mode: "studio" },
   gateway_tags: { enabled: true, tags: ["edge-eu"] },
   dashboard_state: "active",
   origin: "dashboard",
@@ -88,6 +89,23 @@ describe("MCPServers", () => {
 
     fireEvent.click(screen.getByTestId("server-row-7"));
     expect(await screen.findByText("detail page")).toBeInTheDocument();
+  });
+
+  // znqr.46: each row says who governs access; keyless reads as outside
+  // AI Studio, never as governed.
+  it("shows who governs access to each server", async () => {
+    mockGets([
+      server,
+      { ...server, id: 8, name: "Tickets", auth_mode: "oauth21", brokerable: false, governance: { mode: "idp", issuers: ["https://login.example.com"] } },
+      { ...server, id: 6, name: "Open", auth_mode: "keyless", brokerable: false, governance: { mode: "external" } },
+    ]);
+    renderList();
+    expect(await screen.findByText("Tickets")).toBeInTheDocument();
+    expect(within(screen.getByTestId("server-row-7")).getByTestId("governance-studio")).toHaveTextContent("Access managed by AI Studio");
+    expect(within(screen.getByTestId("server-row-8")).getByTestId("governance-idp")).toHaveTextContent("Access managed by your identity provider");
+    const open = within(screen.getByTestId("server-row-6"));
+    expect(open.getByTestId("governance-external")).toHaveTextContent("Access managed outside AI Studio");
+    expect(open.queryByTestId("governance-studio")).not.toBeInTheDocument();
   });
 
   it("sends the search term as q and the filters as query params", async () => {

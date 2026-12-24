@@ -6,11 +6,13 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
+	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/secrets"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"golang.org/x/net/http/httpguts"
@@ -58,6 +60,11 @@ type TokenIssuer struct {
 	ClientIDClaim    string `json:"client_id_claim" gorm:"size:255;not null"`
 	SubjectClaim     string `json:"subject_claim" gorm:"size:255;not null"`
 	PermissionsClaim string `json:"permissions_claim" gorm:"size:255;not null"`
+	// Adapter is how the issuer's tokens map to the identity context
+	// (tokenauth.Adapters); SubjectMode whether a token without an act
+	// claim names a human (tokenauth.SubjectModes, contract rule R4).
+	Adapter     string `json:"adapter" gorm:"size:16;not null;default:'generic'"`
+	SubjectMode string `json:"subject_mode" gorm:"size:16;not null;default:'auto'"`
 	// AdditionalClaims must match exactly; names may be dot paths.
 	AdditionalClaims map[string]string `json:"additional_claims" gorm:"serializer:json"`
 
@@ -70,13 +77,95 @@ type TokenIssuer struct {
 	CABundle string `json:"ca_bundle" gorm:"type:text"`
 
 	Enabled bool `json:"enabled" gorm:"not null"`
+
+	// AcceptIDJAG trusts the issuer's ID-JAGs at Studio's OAuth server
+	// (the jwt-bearer grant, contract rule R5): an ID-JAG it signed for
+	// Studio gets an access token for its subject's Studio user, acting
+	// through the requesting client's Agent. Off by default; Enterprise.
+	AcceptIDJAG bool `json:"accept_id_jag" gorm:"not null;default:false"`
+
+	// User resolution (contract R12). A verified subject of this issuer is
+	// the Studio user linked to it in user_external_identities (its subject
+	// id: sub, or oid for Entra; never the email or the client id).
+	// JITProvisioning creates a user for a subject that has none on its
+	// first request; off, such a subject is refused
+	// (subject_not_provisioned). EmailClaim and NameClaim name the claims a
+	// new user's email and name come from (email and name when empty);
+	// the email is for display only.
+	JITProvisioning bool   `json:"jit_provisioning" gorm:"not null;default:false"`
+	EmailClaim      string `json:"email_claim" gorm:"size:255;not null;default:''"`
+	NameClaim       string `json:"name_claim" gorm:"size:255;not null;default:''"`
+	// GroupsClaim names the claim (dot path) listing the user's groups at
+	// the identity provider. Set, the user's Studio groups (teams) follow
+	// it on every request, as at SSO login (TokenUserGroups; UserTokenGroups
+	// keeps an older token from undoing a newer one): each value
+	// in GroupMapping gives its group; with none matched the user gets
+	// DefaultGroupID, if set; every user keeps the Default group. Empty,
+	// the user's groups are left to Studio's administration.
+	GroupsClaim    string          `json:"groups_claim" gorm:"size:255;not null;default:''"`
+	GroupMapping   map[string]uint `json:"group_mapping" gorm:"serializer:json"`
+	DefaultGroupID *uint           `json:"default_group_id"`
+
+	// UserLinksDropped is how many user links the last update of this
+	// value dropped (AfterUpdate), for the caller's audit record. Not
+	// stored.
+	UserLinksDropped int64 `json:"-" gorm:"-"`
+	// linkFieldsBefore holds the stored issuer URL, subject claim and
+	// adapter between BeforeUpdate and AfterUpdate.
+	linkFieldsBefore *[3]string
+}
+
+// Claim name defaults of a new user's email and name (TokenIssuer
+// EmailClaim, NameClaim).
+const (
+	DefaultTokenEmailClaim = "email"
+	DefaultTokenNameClaim  = "name"
+)
+
+// ManagesGroups reports whether the issuer's tokens decide its users'
+// groups (a groups claim is set).
+func (i *TokenIssuer) ManagesGroups() bool { return strings.TrimSpace(i.GroupsClaim) != "" }
+
+// TokenUserGroups maps the values of a token's groups claim to Studio
+// group ids, as SSO login maps a profile's group field: each value found
+// in GroupMapping gives its group; when none is found, DefaultGroupID (if
+// set). The caller adds the Default group every user keeps. The result is
+// sorted, without repeats; nil when the issuer does not manage groups.
+func (i *TokenIssuer) TokenUserGroups(values []string) []uint {
+	if !i.ManagesGroups() {
+		return nil
+	}
+	var fallback uint
+	if i.DefaultGroupID != nil {
+		fallback = *i.DefaultGroupID
+	}
+	return tokenauth.MapGroups(values, i.GroupMapping, fallback)
+}
+
+// TokenUserGroupIDs lists every group id the issuer's group settings name
+// (mapping and default), for the existence and grant checks of a write.
+func (i *TokenIssuer) TokenUserGroupIDs() []uint {
+	var ids []uint
+	for _, id := range i.GroupMapping {
+		ids = append(ids, id)
+	}
+	if i.DefaultGroupID != nil {
+		ids = append(ids, *i.DefaultGroupID)
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids)
 }
 
 // TableName is the table's name.
 func (TokenIssuer) TableName() string { return "token_issuers" }
 
-// ApplyDefaults fills empty claim names with their defaults.
+// ApplyDefaults fills empty claim names with their defaults, trims the
+// groups claim and clears a default group of 0.
 func (i *TokenIssuer) ApplyDefaults() {
+	i.GroupsClaim = strings.TrimSpace(i.GroupsClaim)
+	if i.DefaultGroupID != nil && *i.DefaultGroupID == 0 {
+		i.DefaultGroupID = nil
+	}
 	for _, f := range []struct {
 		v   *string
 		def string
@@ -85,6 +174,10 @@ func (i *TokenIssuer) ApplyDefaults() {
 		{&i.ClientIDClaim, DefaultTokenClientIDClaim},
 		{&i.SubjectClaim, DefaultTokenSubjectClaim},
 		{&i.PermissionsClaim, DefaultTokenPermissionsClaim},
+		{&i.Adapter, tokenauth.AdapterGeneric},
+		{&i.SubjectMode, tokenauth.SubjectModeAuto},
+		{&i.EmailClaim, DefaultTokenEmailClaim},
+		{&i.NameClaim, DefaultTokenNameClaim},
 	} {
 		if strings.TrimSpace(*f.v) == "" {
 			*f.v = f.def
@@ -97,7 +190,8 @@ var tokenIssuerSlugRE = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 // Validate checks the issuer as written (after ApplyDefaults): name, slug
 // and issuer URL are required, and an audience unless AllowAnyAudience; literal URLs are https (a reference is
 // checked once resolved, ValidateTokenIssuerURL); claim names are not
-// blank; header names are valid HTTP field names, each given once.
+// blank; the adapter and subject mode are known; header names are valid
+// HTTP field names, each given once.
 func (i *TokenIssuer) Validate() error {
 	if strings.TrimSpace(i.Name) == "" {
 		return errors.New("name is required")
@@ -127,10 +221,19 @@ func (i *TokenIssuer) Validate() error {
 			return fmt.Errorf("%s must not be blank", name)
 		}
 	}
+	if !slices.Contains(tokenauth.Adapters, i.Adapter) {
+		return fmt.Errorf("adapter %q is not supported; use one of: %s", i.Adapter, strings.Join(tokenauth.Adapters, ", "))
+	}
+	if !slices.Contains(tokenauth.SubjectModes, i.SubjectMode) {
+		return fmt.Errorf("subject mode %q is not supported; use one of: %s", i.SubjectMode, strings.Join(tokenauth.SubjectModes, ", "))
+	}
 	for k := range i.AdditionalClaims {
 		if strings.TrimSpace(k) == "" {
 			return errors.New("additional claim names must not be blank")
 		}
+	}
+	if err := i.validateUserResolution(); err != nil {
+		return err
 	}
 	seen := make(map[string]bool, len(i.RequestHeaders))
 	for k := range i.RequestHeaders {
@@ -142,6 +245,30 @@ func (i *TokenIssuer) Validate() error {
 			return fmt.Errorf("request header %q is given twice (names are case-insensitive)", canon)
 		}
 		seen[canon] = true
+	}
+	return nil
+}
+
+// validateUserResolution checks the user resolution settings as written:
+// claim names not blank, and a group mapping or default group only with a
+// groups claim, mapping values and ids set. (That the groups exist is
+// checked by the API, which reads them.)
+func (i *TokenIssuer) validateUserResolution() error {
+	for name, v := range map[string]string{"email claim": i.EmailClaim, "name claim": i.NameClaim} {
+		if strings.TrimSpace(v) == "" {
+			return fmt.Errorf("%s must not be blank", name)
+		}
+	}
+	if !i.ManagesGroups() && (len(i.GroupMapping) > 0 || i.DefaultGroupID != nil) {
+		return errors.New("a group mapping or default group needs a groups claim")
+	}
+	for v, id := range i.GroupMapping {
+		if strings.TrimSpace(v) == "" || v != strings.TrimSpace(v) {
+			return fmt.Errorf("group mapping value %q must not be blank or start or end with spaces", v)
+		}
+		if id == 0 {
+			return fmt.Errorf("group mapping value %q names no group", v)
+		}
 	}
 	return nil
 }
@@ -198,10 +325,74 @@ func (i *TokenIssuer) AfterSave(tx *gorm.DB) error {
 	return syncSecretReferences(tx, SecretRefObjectTokenIssuer, fresh.ID, fresh.Name, tokenIssuerSecretValues(&fresh))
 }
 
-// AfterDelete drops the issuer's secret references.
+// BeforeUpdate notes the stored issuer URL, subject claim and adapter, so
+// AfterUpdate sees whether the update changed what the issuer's subject
+// ids mean.
+func (i *TokenIssuer) BeforeUpdate(tx *gorm.DB) error {
+	i.UserLinksDropped, i.linkFieldsBefore = 0, nil
+	if i.ID == 0 {
+		return nil
+	}
+	f, err := issuerLinkFields(tx, i.ID)
+	if err != nil {
+		return err
+	}
+	i.linkFieldsBefore = f
+	return nil
+}
+
+// AfterUpdate drops the user links of the issuer's subjects, in the
+// update's transaction, when the update changed the issuer URL (the
+// literal or the $SECRET/ reference as written), the subject claim or the
+// adapter: a subject id then names someone else, so an old link would hand
+// that person the linked user. UserLinksDropped says how many went. A
+// referenced value that changes behind an unchanged reference is caught at
+// lookup instead (UserExternalIdentity.MatchesLinkKey).
+func (i *TokenIssuer) AfterUpdate(tx *gorm.DB) error {
+	before := i.linkFieldsBefore
+	i.linkFieldsBefore = nil
+	if before == nil {
+		return nil
+	}
+	after, err := issuerLinkFields(tx, i.ID)
+	if err != nil || after == nil || *after == *before {
+		return err
+	}
+	n, err := dropIssuerExternalIdentities(tx.Session(&gorm.Session{NewDB: true}), i.ID)
+	if err != nil {
+		return err
+	}
+	i.UserLinksDropped = n
+	if n > 0 {
+		logger.Warnf("Token issuer %d: its issuer URL, subject claim or adapter changed; dropped %d user link(s) of its subjects", i.ID, n)
+	}
+	return nil
+}
+
+// issuerLinkFields reads an issuer's stored issuer URL, subject claim and
+// adapter (nil when there is no such row).
+func issuerLinkFields(tx *gorm.DB, id uint) (*[3]string, error) {
+	var stored TokenIssuer
+	err := tx.Session(&gorm.Session{NewDB: true}).
+		Select("id", "issuer_url", "subject_claim", "adapter").
+		Take(&stored, id).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &[3]string{stored.IssuerURL, stored.SubjectClaim, stored.Adapter}, nil
+}
+
+// AfterDelete drops the issuer's secret references and the user links of
+// its subjects (an issuer created later never inherits them).
 func (i *TokenIssuer) AfterDelete(tx *gorm.DB) error {
 	if i.ID == 0 {
 		return nil
+	}
+	if err := DeleteIssuerExternalIdentities(tx, i.ID); err != nil {
+		return err
 	}
 	return clearSecretReferences(tx, SecretRefObjectTokenIssuer, i.ID)
 }
@@ -343,8 +534,13 @@ type TokenAuthTemplateMapping struct {
 	TemplateAppID uint   `json:"template_app_id" gorm:"not null;index"`
 	Description   string `json:"description" gorm:"type:text"`
 	// RequireApproval overrides TokenAuthSettings.RequireApproval for Apps
-	// provisioned through this mapping; nil follows it.
+	// provisioned through this mapping; nil follows it. A project mapping
+	// is always stored true (its clients always await approval).
 	RequireApproval *bool `json:"require_approval"`
+	// ProjectID, when set, makes an unknown client matching this mapping
+	// join that project as an agent member awaiting approval (Enterprise,
+	// znqr.15) instead of getting an App cloned from the template.
+	ProjectID *uint `json:"project_id,omitempty" gorm:"index"`
 }
 
 // TableName is the table's name.
@@ -361,23 +557,40 @@ func ListTokenAuthTemplateMappings(db *gorm.DB) ([]TokenAuthTemplateMapping, err
 const (
 	TokenBindingApproved = "approved"
 	TokenBindingPending  = "pending"
+	TokenBindingRejected = "rejected"
 )
 
-// AppTokenBinding maps an issuer's client (tenant and client id claims) to
-// an App. The unique index lets a client belong to one App only, and an
-// App has at most one binding. Deleted with its App (App.Delete).
+// AppTokenBinding is one identity binding of an App: something a caller
+// presents that resolves to the App. Kind says what (AppBindingKinds); an
+// issuer's client (tenant and client id claims) is the original kind,
+// token_client. An App may hold several bindings, but at most one
+// token_client binding (idx_app_token_bindings_one_client); the unique
+// index on kind, issuer, tenant and value lets a binding resolve to one App
+// only. Deleted with its App (App.Delete).
 type AppTokenBinding struct {
 	ID        uint      `json:"id" gorm:"primaryKey"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 
-	AppID    uint   `json:"app_id" gorm:"not null;uniqueIndex"`
-	IssuerID uint   `json:"issuer_id" gorm:"not null;uniqueIndex:idx_app_token_bindings_client,priority:1"`
-	TenantID string `json:"tenant_id" gorm:"size:255;not null;default:'';uniqueIndex:idx_app_token_bindings_client,priority:2"`
-	ClientID string `json:"client_id" gorm:"size:255;not null;uniqueIndex:idx_app_token_bindings_client,priority:3"`
+	AppID    uint   `json:"app_id" gorm:"not null;index:idx_app_token_bindings_app"`
+	Kind     string `json:"kind" gorm:"size:32;not null;default:'token_client';uniqueIndex:idx_app_token_bindings_kind_value,priority:1"`
+	IssuerID uint   `json:"issuer_id" gorm:"not null;default:0;uniqueIndex:idx_app_token_bindings_kind_value,priority:2"`
+	TenantID string `json:"tenant_id" gorm:"size:255;not null;default:'';uniqueIndex:idx_app_token_bindings_kind_value,priority:3"`
+	// ClientID is the bound value: the client id of a token_client, the
+	// subject of a token_subject, the agent object id of an entra_agent,
+	// the credential id of a key, the OAuth client id of an oauth_client,
+	// the client metadata URL of a cimd, the SPIFFE ID of a spiffe.
+	ClientID string `json:"client_id" gorm:"size:255;not null;uniqueIndex:idx_app_token_bindings_kind_value,priority:4"`
 
-	// ApprovalStatus is approved or pending (an auto-provisioned App
-	// waiting for an approver).
+	// A pending spiffe binding is approved only by
+	// services.ApproveSPIFFEBindings, which needs an administrator: never
+	// set it approved elsewhere. (Apart from the field's comment, which is
+	// API documentation.)
+
+	// ApprovalStatus is approved, pending (an auto-provisioned App
+	// waiting for an approver) or rejected (an auto-provisioned agent
+	// member an approver refused: its App is revoked and the binding kept,
+	// so the client is refused and not provisioned again).
 	ApprovalStatus string `json:"approval_status" gorm:"size:16;not null"`
 	// Provisioning record of an auto-provisioned App: the token's
 	// permissions and the template mappings it matched.
@@ -389,18 +602,23 @@ type AppTokenBinding struct {
 // TableName is the table's name.
 func (AppTokenBinding) TableName() string { return "app_token_bindings" }
 
-// GetAppTokenBinding loads an App's binding (gorm.ErrRecordNotFound when it
-// has none).
+// GetAppTokenBinding loads an App's token_client binding
+// (gorm.ErrRecordNotFound when it has none).
 func GetAppTokenBinding(db *gorm.DB, appID uint) (*AppTokenBinding, error) {
 	var b AppTokenBinding
-	if err := db.Where("app_id = ?", appID).First(&b).Error; err != nil {
+	if err := db.Where("app_id = ? AND kind = ?", appID, AppBindingTokenClient).First(&b).Error; err != nil {
 		return nil, err
 	}
 	return &b, nil
 }
 
-// DeleteAppTokenBinding deletes an App's binding, if any.
+// DeleteAppTokenBinding deletes an App's token_client binding, if any.
 func DeleteAppTokenBinding(db *gorm.DB, appID uint) error {
+	return db.Where("app_id = ? AND kind = ?", appID, AppBindingTokenClient).Delete(&AppTokenBinding{}).Error
+}
+
+// DeleteAppBindings deletes all of an App's identity bindings.
+func DeleteAppBindings(db *gorm.DB, appID uint) error {
 	return db.Where("app_id = ?", appID).Delete(&AppTokenBinding{}).Error
 }
 
@@ -420,7 +638,8 @@ type EndpointTokenAuth struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 
 	Enabled bool `json:"enabled" gorm:"not null"`
-	// IssuerIDs are the accepted issuers; empty accepts every enabled one.
+	// IssuerIDs are the accepted issuers; empty accepts every enabled one
+	// and every enabled SPIFFE trust domain.
 	IssuerIDs []uint `json:"issuer_ids" gorm:"serializer:json"`
 	// AllowAppKeys also accepts the App key credential; off, as on an
 	// endpoint with auth plugins, app keys are refused.

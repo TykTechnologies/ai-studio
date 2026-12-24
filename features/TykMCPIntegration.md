@@ -348,7 +348,7 @@ Update proposals reuse `is_update`; on approval Studio applies the diff via the 
 
 **Drift** (`desired ≠ applied`) arises when a bundle is re-pinned, the App gains/loses a server on this connection, or a pinned policy vanishes. Evaluated synchronously on those actions and on every sync:
 - **Narrowing**: removing policy ids, swapping a consumption policy, or swapping the *access* policy of a server the key already reaches (one atomic PUT so the key is never left without an ACL). Applied immediately via `GET /api/keys/{hash}?hashed=true` → replace Studio-owned ids, keep `external_policy_ids` → `PUT /api/keys/{hash}?hashed=true`; audit `drift_applied`; owner notified.
-- **Widening**: an access policy covering a `tyk_api_id` the key did not reach before. `drift=pending_widen`, admins notified; applied on `POST /mcp-credentials/:id/apply-drift` (`execute`) or immediately when the actor who caused it holds `mcp-credentials:execute`.
+- **Widening**: an access policy covering a `tyk_api_id` the key did not reach before. `drift=pending_widen`, admins notified; applied on `POST /mcp-credentials/:id/apply-drift` (`execute`) or immediately when the actor who caused it holds `mcp-credentials:execute`. Only the servers that reach a new proxy are held (`withoutNewProxies`): the rest of the change is written at once. If nothing else is left, the key is suspended (`no_access_policy`) and resumed after the approved rights are written. A server whose newly pinned access policy also reaches another proxy keeps its previous access policy, with the new plan.
 - **Vanished pinned policy**: dropped from the PUT body immediately; if the key would then hold no access policy, `is_inactive:true` (`suspended`, reason `no_access_policy`) rather than a key with no ACL.
 - **Expiry**: fixed at creation; only via rotate.
 
@@ -555,3 +555,58 @@ Run 7 (2026-09-17, after the UX round): **87 checks passed** with the driver swi
 
 What the run found and fixed (M8): Dashboard 5.14 persists dry runs (previews are now local; the probe writes nothing), the sync's re-probe reset learned capabilities (merge), soft-deleted servers blocked re-registration (partial unique indexes), connection deletes left servers and policies behind (cascade), an upstream URL pasted with its `/mcp` endpoint was proxied to `/mcp/mcp` (suffix removed with a warning), and `per_api`/MCP ACL field behaviour (§8.2, §8.3). Known Tyk timing: the Gateway loads a new proxy or policy within about ten seconds of the Dashboard change; a key update that references a policy created moments earlier fails until then and is retried on the next sync.
 
+
+## 20. Tyk 5.17 identity settings and governance (TAS-125)
+
+User documentation: `docs/site/docs/tyk-mcp-integration.md`. Per-agent Tyk keys are not built yet. This section overrides the older sections where they differ.
+
+**Capabilities.** `token_exchange_actor`, `mcp_aggregator`, `remote_tool_overrides`, `mcp_2026_07_28` (`models.TykMCP517Capabilities`), in the connection's capabilities JSON. A Dashboard is judged by markers in `GET /api/schemas/apidefs/mcp`; there is none for 2026-07-28, so the aggregator marker stands for it. A known gateway node or MDCB data plane older than 5.17 turns them to `no`; an unknown version to `unverified`. The UI offers a setting only for `ok` (`tykSupports`), and the service refuses it otherwise (`ErrCapabilityUnavailable`). `info.version` of proxies and aggregators is `2026-07-28` when supported, else `2025-11-25`.
+
+**Upstream identity** (schema 68, `mcp_servers.upstream_identity`). `models.MCPUpstreamIdentity`: `none`, `static_header` or `token_exchange`, parsed from the definition on sync and free of secrets. `RegisterInput.upstream_identity` renders it.
+- Token exchange goes on the proxy's `oauth21` scheme (`tokenExchange.providers[]`), so it needs OAuth 2.1 consumer authentication and a remote server.
+- Grants: `token-exchange` (RFC 8693) and `jwt-bearer` (RFC 7523 at the identity provider; not Tyk's upstream jwtBearer). Client authentication: `client_secret_basic`, `client_secret_post`, `private_key_jwt` (`certId`).
+- An actor token (source `client_credentials`, `header` or `static`; `requireMayAct`) turns impersonation into delegation. Tyk supports it with the `token-exchange` grant only.
+- `tool_overrides` become `x-tyk-mcp-server` primitives with `source.toolName`. They carry no `allow`: Tyk 5.17 refuses it on remote proxies.
+
+**OAuth 2.1 token validation.** `X-Tyk-OAuth2` publishes metadata and runs the exchange but does not validate the token, so AI Studio requires a JWT scheme (`jwtAuth`) with it.
+- Issuer, `jwks_uri` and algorithm family come from the authorization server's metadata, fetched under the URL policy. Refused: another issuer, no `jwks_uri`, HMAC keys, more than one family.
+- The audience is `token_audience`, else the protected resource, else the endpoint URL.
+- `defaultPolicies` holds `jwt_policy_id` (administrators only; never edited by AI Studio) or a policy AI Studio owns: tag `ai-studio-jwt`, `meta_data.studio_connection_id` and `studio_jwt_api_id`. Only a policy with all three marks is reused or deleted.
+- A push cannot change the OAuth 2.1 schemes (token exchange aside) or the security requirements (`checkPushedTokenValidation`); the live JWT scheme is written back.
+- `MCPAuthDetails.token_validation` is derived from the live definition.
+- Dashboard connections only.
+
+**Syncs that write.** On a full-mode Dashboard connection, a sync repairs proxies of origin `studio` or `submission`: missing `stripAuthorizationData` on key proxies (`restoreClientKeyStrip`) and missing token validation on OAuth 2.1 proxies (`restoreTokenValidation`). Proxies created on the Dashboard are never written. Both are audited; a failure is recorded on the sync run.
+
+**Pushes are read-modify-write.** The merge-patch from the definition last loaded to the edited one is applied to the live document. The live-hash conflict check still refuses a push over a changed proxy. `gateway_overrides` is a merge-patch of `x-tyk-api-gateway` at registration, limited to what the wizard does not own.
+
+**Masking.** Every `transformRequestHeaders.add` value is masked, whatever the header's name, and restored by header name on push. A name that occurs twice is refused. Rows stored before the change are masked by the next sync.
+
+**Aggregators** (schema 74, `mcp_aggregators`: one per App and connection). The proxy has the upstream `tyk://mcp-aggregator` and the listen path `/app-<id>-mcp/`, and is not catalogued by sync.
+- Members are the App's keyable servers on the connection (more than 50 is refused), with the key's tool allow-lists. An unreadable policy is an error, never "every tool".
+- The key gets it through a Studio-managed ACL policy (Dashboard) or inline rights (Gateway).
+- Tyk calls a member at its bare listen path. Studio strips `/mcp` from a remote server's upstream (`upstreamBase`), so a member that answers only at `/mcp` has no tools through the aggregator (midsommar-clean-znqr.444).
+- Additions wait for the next save. Removals are pushed before the key is granted the aggregator; if that fails, the key does not get it.
+- What a sync corrects, because it evaluates every live key: the members' tools, both ways, members the key no longer reaches, and the aggregator's limits and tool rules (its policy on a Dashboard, the key's entry on a Gateway), also when they were changed on the Tyk side or saved by an earlier build. The aggregator's definition and policy are Studio's own, so they are compared as a whole with what Studio wrote (`verifyDefinition`), one read per aggregator; the connection's template is read at most once a minute.
+- What a sync does not do: create a deleted aggregator proxy again (the key loses the aggregator until the next save), or add new servers.
+- A member's definition, its policies and the key's settings are written by others. `aggregator_leftout.go` lists the fields Studio understands (Tyk 5.17.0, `testdata/tyk-5.17-fields.txt`); any other field or value leaves the server out, with the reason. `mayComeBack` tells which reasons end by themselves with a sync.
+- Tyk applies nothing of the members' consumer policies to a call through an aggregator (its hop into a member runs with a fresh session), so `aggregator_access.go` states them on the aggregator: the strictest rate limit and quota (`strictestLimit`, a partial order) and the tool rules as `<alias>__(?:rule)`. On a Dashboard this is the aggregator's policy, on a Gateway the key's entry, whose fingerprint includes the limit. The policy states every allow-list: `upstreams[].tools` takes names only, and is pushed after the policy.
+- The rules come from every policy on the key (`desiredSet.onKey`), also from outside Studio (`external_policy_ids`), merged like Tyk's `mergeACLRules`, with the strictest limit. A plan has empty `access_rights`, so in Tyk it limits the whole key, and the last one in `apply_policies` wins (5.17, `internal/policy/apply.go`). `rulesOf` therefore counts every policy on the key for a server, also other servers' plans (`tighterLimit`), unless a policy that names the server's API sets the rate or quota. A policy Studio never cached, cannot parse, or that is `per_api` leaves every server out.
+- Tyk skips a member's own authentication on a call from an aggregator. `authLeftOut` therefore takes only servers whose definition has exactly one enabled scheme, a token or basic, and no client certificate or signature.
+- On a Gateway, blocked tools or per-tool limits added by hand to a server's entry are not noticed: Studio owns the entry and overwrites it at its next write.
+- **Order** (`evaluateOnce`): the aggregator is planned from what the key has in Tyk. If the key changes, the aggregator is first narrowed to what the key has and what it gets both allow (`narrowMembers`, `tighterLimit`), then the key is written, and a second pass sets the aggregator to exactly what the key allows. Only an active key widens it, and only if no other usable key of the App has other entitlements. Every save evaluates the key first and is refused if an active key cannot be written.
+- **Two runs at once** (`evaluatePasses`): a run that writes the aggregator saves the credential before its first write to Tyk and after its last. A lock version changed meanwhile makes it read key, definition and policy from Tyk and start again. There is no lock: while runs overlap, the aggregator can briefly allow more than the key.
+- The aggregator is switched off before the key loses it: no member left, a plan that fails, no recorded members, or a Gateway limit that cannot be worked out. The members stay recorded with the tool list `[""]`, so they are back once the key has them.
+- A policy that is gone from Tyk reaches nothing (`policyReach`), so its replacement waits for an administrator. A key with nothing else is switched off meanwhile.
+- **Policy edits** (`UpdatePolicy`): the request waits up to 30 s for the check of the keys that have the policy; the check goes on in the background for up to 5 minutes, and the answer carries `notice`. Keys there was no time for are marked for the next sync, which checks every live key anyway.
+- A member with no tool in common with the old key keeps its place with the tool list `[""]` and is left out of the live definition until the key has changed. If that is every member, the aggregator is switched off meanwhile.
+- An owner's save leaves out a server that waits for approval (`limitToKey`), and its policies do not count for other servers either. The aggregator is on a key only if the key has every server in it.
+- When an allow-list changes, names stay if the other list's pattern matches them. A name with a dot is a pattern to Tyk. Two different patterns are not intersected: the server has no tool until the key has changed.
+- The stated shared limit is read from what the key has, never from what it should have.
+- On a policy update, the Dashboard stores `access_rights_array` over `access_rights` when both are sent. `writeTo` drops the list.
+- One allowance per aggregator, apart from direct calls: Tyk sets `allowance_scope` per API.
+- A member whose limits or rules cannot be stated is left out, with the reason in `left_out`.
+- A failed write is tried again at every sync. If the aggregator could not be written, it is read back: the key keeps it if it allows no more than the key (`aggregatorIsWithin`), with the reason in the credential's `last_error`, and loses it otherwise. Then its definition is switched off first, which needs neither the template nor a key write; if that fails, too, the error stays and every sync tries again. `aggregatorKeyWarnings` puts a message in the aggregator's `warnings` on the App page; a failed key write also has its reason in `last_error`.
+- TT-20027: no forwarding of the caller's identity and no token exchange behind it.
+
+**Governance mode.** `models.MCPGovernanceMode` is the only place the rule is written: `external` if any scheme is, else `idp`, else `studio`; an unknown scheme, or none, is `external`. `governance` is on the admin server response, the App's `mcp_servers`, the portal catalog item and the App MCP summary. The UI warns for any mode that is not `studio`, a missing one included.

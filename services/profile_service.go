@@ -213,6 +213,9 @@ func (s *Service) ListProfiles(pageSize int, pageNumber int, all bool, sort stri
 	var profiles models.Profiles
 
 	totalCount, totalPages, err := profiles.GetAll(s.DB, pageSize, pageNumber, all, sort)
+	if errors.Is(err, models.ErrInvalidSort) {
+		return nil, 0, 0, helpers.NewBadRequestError(err.Error())
+	}
 	if err != nil {
 		slog.Error("Failed to list profiles", "error", err)
 		return nil, 0, 0, helpers.NewInternalServerError(fmt.Sprintf("error listing profiles: %v", err))

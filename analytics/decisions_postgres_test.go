@@ -68,7 +68,15 @@ func postgresSchemaDB(t *testing.T) *gorm.DB {
 	require.NoError(t, err)
 	schema := fmt.Sprintf("decisions_%d", time.Now().UnixNano())
 	require.NoError(t, admin.Exec("CREATE SCHEMA "+schema).Error)
-	t.Cleanup(func() { admin.Exec("DROP SCHEMA " + schema + " CASCADE") })
+	// Both pools are closed when the test ends: left open, each test's
+	// connections stay held for the whole package run, and with the other
+	// packages running in parallel the server runs out of connections.
+	t.Cleanup(func() {
+		admin.Exec("DROP SCHEMA " + schema + " CASCADE")
+		if sqlDB, err := admin.DB(); err == nil {
+			sqlDB.Close()
+		}
+	})
 
 	sep := "?"
 	if strings.Contains(dsn, "?") {
@@ -76,6 +84,11 @@ func postgresSchemaDB(t *testing.T) *gorm.DB {
 	}
 	db, err := gorm.Open(postgres.Open(dsn+sep+"search_path="+schema), &gorm.Config{})
 	require.NoError(t, err)
+	t.Cleanup(func() { // runs before the schema is dropped
+		if sqlDB, err := db.DB(); err == nil {
+			sqlDB.Close()
+		}
+	})
 	return db
 }
 

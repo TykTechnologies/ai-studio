@@ -185,7 +185,9 @@ for the host-facing API.
   the public proxy. Only the microgateway module (its own `go.mod`) imports
   the enterprise module directly.
 - `grpc.ControlServer.Serve(listener)` serves on a host-supplied listener;
-  `API.Shutdown` stops the audit writer even when the host served the router.
+  `API.Shutdown` does not stop the audit writer. A host that uses the API
+  directly calls `API.StopAuditTrail` last, after the gateway and the control
+  server; `Studio.Stop` does this.
 
 ## Base path (Phase 3)
 
@@ -214,7 +216,9 @@ and a warning is logged when it does not end with the base path.
   in v2.2.0, so a standalone Studio served from the root keeps root URLs;
   the issuer is still `AUTH_SERVER_URL` verbatim. RFC 8414 discovery for a pathed issuer
   happens at the host root (`/.well-known/oauth-authorization-server/<base>`);
-  `studio.OAuthMetadataHandler()` serves it there. The gateway's protected
+  `studio.OAuthMetadataHandler()` serves it there, and below that path the
+  metadata of the coding agents' sign-in clients (`<base>/x/<agent>`), so a
+  host mounts it with and without a trailing slash. The gateway's protected
   resource metadata is unchanged: the gateway keeps its own port.
 - The SPA fallback injects a `<base>` element and the frontend bootstrap
   into `index.html` (see Phase 5). `/auth/config` returns `basePath`.

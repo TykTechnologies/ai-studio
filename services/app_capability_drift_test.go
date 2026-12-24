@@ -7,7 +7,6 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -29,9 +28,7 @@ type driftFixture struct {
 // attaches a guardrail filter to its LLM.
 func newDriftFixture(t *testing.T, guarded bool) *driftFixture {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
-	require.NoError(t, studiodb.Migrate(db))
+	db := studiodb.Open(t)
 	svc := NewService(db)
 	svc.NotificationService = NewTestNotificationService(db)
 
@@ -58,7 +55,7 @@ func newDriftFixture(t *testing.T, guarded bool) *driftFixture {
 	require.NoError(t, app.Create(db))
 	require.NoError(t, db.Model(app).Association("LLMs").Append(llm))
 	require.NoError(t, db.Model(app).Association("Tools").Append(tool))
-	_, err = svc.SetAppGuardrailCapability(app.ID, "read_only", admin.ID)
+	_, err := svc.SetAppGuardrailCapability(app.ID, "read_only", admin.ID)
 	require.NoError(t, err)
 
 	return &driftFixture{svc: svc, db: db, app: app, llm: llm, tool: tool, tool2: tool2, ds: ds, admin: admin, writer: writer}

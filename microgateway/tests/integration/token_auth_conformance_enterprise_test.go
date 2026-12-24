@@ -45,7 +45,6 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
-	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
@@ -290,28 +289,6 @@ func (b *confLog) lines(msg string) []map[string]any {
 	return out
 }
 
-// confSink is the package's log writer: it writes to the current test's
-// log, or nowhere.
-type confSink struct {
-	mu sync.Mutex
-	to io.Writer
-}
-
-func (c *confSink) set(w io.Writer) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.to = w
-}
-
-func (c *confSink) Write(p []byte) (int, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.to == nil {
-		return len(p), nil
-	}
-	return c.to.Write(p)
-}
-
 // confSpanSink is the package's span processor: it forwards to the current
 // test's recorder, or nowhere.
 type confSpanSink struct {
@@ -347,8 +324,7 @@ func (c *confSpanSink) Shutdown(context.Context) error   { return nil }
 func (c *confSpanSink) ForceFlush(context.Context) error { return nil }
 
 var (
-	confSinksOnce sync.Once
-	confLogs      confSink
+	confSpansOnce sync.Once
 	confSpans     confSpanSink
 )
 
@@ -403,22 +379,21 @@ func newConfEdge(t *testing.T, capture bool) *confEdge {
 	t.Setenv(netguard.EnvAllowInternal, "true") // the IdPs and upstreams are on 127.0.0.1
 	e := &confEdge{logs: &confLog{}, resolver: &pendingResolver{}, idps: map[uint32]*confIDP{}}
 
-	// The gateway's log, in JSON, and its spans.
-	// The global logger and tracer provider are installed once and never
-	// written again: gateway goroutines (a stream's completion) may still
-	// log after a test's server has shut down. Each test points them at
-	// its own sinks.
-	confSinksOnce.Do(func() {
-		log.Logger = zerolog.New(&confLogs).With().Timestamp().Logger()
+	// The gateway's log, in JSON (testLogs), and its spans. The tracer
+	// provider is installed once and never written again, like the global
+	// logger: gateway goroutines (a stream's completion) may still use them
+	// after a test's server has shut down. Each test points them at its own
+	// sinks.
+	confSpansOnce.Do(func() {
 		otel.SetTracerProvider(sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(&confSpans)))
 	})
 	prevLevel := zerolog.GlobalLevel()
 	zerolog.SetGlobalLevel(zerolog.InfoLevel)
 	e.spans = tracetest.NewSpanRecorder()
-	confLogs.set(e.logs)
+	testLogs.set(e.logs)
 	confSpans.set(e.spans)
 	t.Cleanup(func() {
-		confLogs.set(nil)
+		testLogs.set(nil)
 		confSpans.set(nil)
 		zerolog.SetGlobalLevel(prevLevel)
 	})
@@ -545,6 +520,7 @@ func newConfEdge(t *testing.T, capture bool) *confEdge {
 
 	store, err := services.NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	bindings := []*pb.TokenBinding{{IssuerId: confIssuerMain, TenantId: "tenant-1", ClientId: "client-off", AppId: confInactiveApp}}
 	for _, id := range []uint32{confIssuerMain, confIssuerRotation, confIssuerOutage, confIssuerDown, confIssuerUnusable} {
 		bindings = append(bindings, &pb.TokenBinding{IssuerId: id, TenantId: "tenant-1", ClientId: "client-a", AppId: confAppID})
@@ -653,6 +629,15 @@ func (e *confEdge) refusalLogged(t *testing.T, before int, reason string) map[st
 	return line
 }
 
+// notChecked asserts the answer to a token whose issuer's keys were never
+// fetched or are too old.
+func (e *confEdge) notChecked(t *testing.T, status int, body []byte) {
+	t.Helper()
+	assert.Equal(t, http.StatusServiceUnavailable, status, "%s", body)
+	assert.Contains(t, string(body), `"code":"credential_check_unavailable"`)
+	assert.NotContains(t, string(body), "keys", "no detail beyond this")
+}
+
 // authSpan waits for an ended auth span with reason (after the spans
 // ended before the request) and returns its attributes.
 func (e *confEdge) authSpan(t *testing.T, before int, reason string) map[string]string {
@@ -691,7 +676,7 @@ func TestTokenAuthConformance(t *testing.T) {
 	valid := main.token(nil)
 	var tokens sentTokens // every token sent, none may be logged
 
-	t.Run("criterion 2: every refusal is a 401 with its reason logged", func(t *testing.T) {
+	t.Run("criterion 2: every refusal is a 401 with its reason logged, a 503 without the issuer's keys", func(t *testing.T) {
 		main.addEC("ec1") // a key the JWKS does not serve
 		tampered := valid[:len(valid)-6] + "AAAAAA"
 		cases := []struct {
@@ -707,7 +692,9 @@ func TestTokenAuthConformance(t *testing.T) {
 			{"expired beyond the 30 s leeway", "expired", "main", main.token(map[string]any{"exp": time.Now().Add(-45 * time.Second).Unix()})},
 			{"not yet valid", "not_yet_valid", "main", main.token(map[string]any{"nbf": time.Now().Add(time.Hour).Unix()})},
 			{"required claim differs", "claim_mismatch", "main", main.token(map[string]any{"env": "dev"})},
-			{"unbound client", "unknown_client", "main", main.token(map[string]any{"azp": "client-z"})},
+			// The subject is the client: no user subject (R12 answers a
+			// verified user subject with subject_not_provisioned instead).
+			{"unbound client", "unknown_client", "main", main.token(map[string]any{"azp": "client-z", "sub": "client-z"})},
 			{"awaiting approval", "pending_approval", "main", main.token(map[string]any{"azp": "client-pending", "permissions": []string{"support"}})},
 			{"inactive App", "app_inactive", "main", main.token(map[string]any{"azp": "client-off"})},
 			{"JWKS unreachable, nothing cached", "jwks_unavailable", "down", e.idps[confIssuerDown].token(nil)},
@@ -720,8 +707,18 @@ func TestTokenAuthConformance(t *testing.T) {
 				spans := len(e.spans.Ended())
 				upstream := e.backend.GetRequestCount()
 				status, body := e.chat(t, tc.token)
+				if tc.reason == "jwks_unavailable" { // not checked, so not refused
+					e.notChecked(t, status, body)
+					assert.Equal(t, upstream, e.backend.GetRequestCount(), "nothing went upstream")
+					assert.Equal(t, "token", e.authSpan(t, spans, tc.reason)["aistudio.auth.method"])
+					return
+				}
 				require.Equal(t, http.StatusUnauthorized, status, "%s", body)
-				assert.JSONEq(t, `{"status":401,"message":"invalid credential"}`, string(body), "no detail beyond this")
+				want := `{"status":401,"message":"invalid_token","error":"invalid_token"}`
+				if tc.reason == "missing_credential" || tc.reason == "malformed_token" { // not a JWT
+					want = `{"status":401,"message":"invalid credential"}`
+				}
+				assert.JSONEq(t, want, string(body), "no detail beyond this")
 				assert.Equal(t, upstream, e.backend.GetRequestCount(), "nothing went upstream")
 				line := e.refusalLogged(t, before, tc.reason)
 				if tc.issuer != "" {
@@ -891,13 +888,13 @@ func TestTokenAuthConformance(t *testing.T) {
 			require.Equal(t, http.StatusOK, status, "stale keys serve after the TTL")
 			assert.NotEmpty(t, e.logs.lines("token auth: JWKS refresh failed"), "the failed refresh is logged")
 			assert.NotEmpty(t, e.logs.lines("token auth: using a stale JWKS key, the JWKS could not be refreshed"), "each stale use is logged")
-			refused := len(e.logs.lines("Token auth refused the request"))
-			require.Eventually(t, func() bool { s, _ := e.chat(t, out.token(nil)); return s == http.StatusUnauthorized },
-				70*time.Second, 500*time.Millisecond, "refused once TTL + max staleness has passed")
+			spans := len(e.spans.Ended())
+			require.Eventually(t, func() bool { status, body = e.chat(t, out.token(nil)); return status != http.StatusOK },
+				70*time.Second, 500*time.Millisecond, "not served once TTL + max staleness has passed")
+			e.notChecked(t, status, body)
 			t.Logf("outage: cached keys served for %s after the last fetch (TTL 60 s + max stale 60 s)", time.Since(fetched).Round(time.Second))
 			assert.GreaterOrEqual(t, time.Since(fetched), 119*time.Second)
-			line := e.refusalLogged(t, refused, "jwks_unavailable")
-			assert.Equal(t, "outage", line["issuer"])
+			assert.Equal(t, "outage", e.authSpan(t, spans, "jwks_unavailable")["aistudio.auth.issuer"])
 
 			// Back up: discovery and the JWKS are retried on the refresh
 			// schedule (no sooner than 5 minutes after a failure); not waited

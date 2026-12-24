@@ -208,7 +208,7 @@ func (x *Extractor) compat(h http.Header, ua string, c *collector) {
 	// OpenCode sends X-Session-Id, the OpenRouter header (bead jyx.59):
 	// group it the same way but label it as OpenCode.
 	openRouterSource := "openrouter"
-	if harnessUA(ua, "opencode/") != "" {
+	if strings.HasPrefix(ua, "opencode/") {
 		openRouterSource = HarnessOpenCode
 	}
 	sessionHeader(FamilyOpenRouter, "X-Session-Id", openRouterSource)
@@ -469,4 +469,21 @@ func token(s string) bool {
 		}
 	}
 	return true
+}
+
+// UserIDHeader is the on-behalf-of hint (identity contract R9).
+const UserIDHeader = "X-Tyk-User-Id"
+
+// UserIDHint reads UserIDHeader as the tracer does: present reports whether
+// the request has one, and ok whether it is a single valid value.
+func UserIDHint(h http.Header) (value string, present, ok bool) {
+	vs := h.Values(UserIDHeader)
+	for _, v := range vs {
+		present = present || strings.TrimSpace(v) != ""
+	}
+	if !present || len(vs) != 1 {
+		return "", present, false
+	}
+	value, ok = boundedText(vs[0], maxUserID)
+	return value, true, ok
 }

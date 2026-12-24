@@ -2,7 +2,6 @@ package proxy
 
 import (
 	"bytes"
-	"io"
 	"log"
 	"net/http"
 	"testing"
@@ -52,8 +51,9 @@ func TestAnalyzeResponse_AnthropicAccountsEveryContentBlockType(t *testing.T) {
 
 			// Capture every logger at its most verbose level.
 			var logged bytes.Buffer
+			prevLog := log.Writer()
 			log.SetOutput(&logged)
-			defer log.SetOutput(io.Discard)
+			defer log.SetOutput(prevLog)
 			prevZlog, prevZlevel := zlog.Logger, zerolog.GlobalLevel()
 			zlog.Logger = zerolog.New(&logged)
 			zerolog.SetGlobalLevel(zerolog.TraceLevel)

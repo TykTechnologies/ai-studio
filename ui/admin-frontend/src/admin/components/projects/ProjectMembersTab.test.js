@@ -6,6 +6,7 @@ import adminTheme from '../../theme';
 import ProjectMembersTab from './ProjectMembersTab';
 import {
   getProjectBudget,
+  listProjectAgentMembers,
   listProjectMembers,
   removeProjectMember,
   updateProjectMember,
@@ -15,6 +16,7 @@ import { getProjectOverview } from '../../services/projectGovernanceService';
 jest.mock('../../services/projectsService', () => ({
   ...jest.requireActual('../../services/projectsService'),
   getProjectBudget: jest.fn(),
+  listProjectAgentMembers: jest.fn(),
   listProjectMembers: jest.fn(),
   removeProjectMember: jest.fn(),
   updateProjectMember: jest.fn(),
@@ -58,6 +60,7 @@ describe('ProjectMembersTab', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     listProjectMembers.mockResolvedValue(members);
+    listProjectAgentMembers.mockResolvedValue([]);
     getProjectBudget.mockResolvedValue({
       spent_by_currency: { USD: 12 },
       members: [{ user_id: 11, spent: 12.5 }],

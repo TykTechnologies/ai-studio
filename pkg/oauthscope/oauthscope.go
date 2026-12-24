@@ -23,11 +23,22 @@ const (
 	// requested, granted or checked, and honouring them would mean gating
 	// individual MCP methods.
 	MCP = "mcp"
+
+	// LLM grants access to the LLM routes of the gateway. Only a sign-in
+	// client (models.OAuthClient.IsSignInClient, znqr.32) is issued it; the
+	// embedded gateway refuses every OAuth token on an LLM route, and the
+	// Microgateway accepts one only with this scope (znqr.33).
+	LLM = "llm"
 )
 
 // Supported is what /.well-known/oauth-authorization-server advertises as
 // scopes_supported, and what an authorization request is validated against.
-var Supported = []string{OpenID, Profile, Email, MCP}
+var Supported = []string{OpenID, Profile, Email, MCP, LLM}
+
+// Advertised is what the root /.well-known/oauth-authorization-server lists
+// as scopes_supported: every scope but llm, which only the sign-in clients
+// under /x/{agent-type}/ are issued (and their own metadata lists).
+var Advertised = []string{OpenID, Profile, Email, MCP}
 
 // Resource is what the gateway's /.well-known/oauth-protected-resource
 // advertises: the scopes that actually gate access to a resource.

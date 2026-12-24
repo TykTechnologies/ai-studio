@@ -12,6 +12,8 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/config"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -985,5 +987,35 @@ func TestCredentialSync_KeyDeactivatedBySyncIsRefusedOnTheNextRequest(t *testing
 		require.Error(t, err, "refused on the next request")
 		assert.NotErrorIs(t, err, coresvc.ErrCredentialCheckUnavailable, "refused from the list, not for want of a control plane")
 		assert.Zero(t, e.control.calls, "without asking the control plane")
+	})
+}
+
+// A suspended or revoked agent App's key, on or off, is refused from the
+// list as the agent (403 agent_suspended, TAS-84 znqr.135) once the
+// registry has its status; an active agent's key is served.
+func TestCredentialSync_SuspendedAgentKeyRefusedAsTheAgent(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		t.Cleanup(func() { installAgentApps(nil, time.Time{}, time.Time{}) })
+		e := newSyncedEdge(t, db, 24*time.Hour)
+		e.hub.apps[1] = pbApp(1, "suspended-agent", false) // the hub sends it inactive
+		e.hub.apps[2] = pbApp(2, "active-agent", true)
+		now := time.Now()
+		e.hub.set(SyncedCredentialUpdate{CredentialID: 11, SecretHash: e.hash(keyA), AppID: 1, Active: true, UpdatedAt: now})
+		e.hub.set(SyncedCredentialUpdate{CredentialID: 12, SecretHash: e.hash(keyB), AppID: 1, Active: false, UpdatedAt: now})
+		e.hub.set(SyncedCredentialUpdate{CredentialID: 13, SecretHash: e.hash(keyC), AppID: 2, Active: true, UpdatedAt: now})
+		require.NoError(t, e.list.Sync(context.Background(), e.hub))
+		holdSnapshotAgents([]*pb.AgentAppConfig{{AppId: 1, Status: models.AgentStatusSuspended}, {AppId: 2, Status: models.AgentStatusActive}})
+
+		for _, key := range []string{keyA, keyB} {
+			_, err := e.h.ValidateAPIToken(key)
+			var ie *authidentity.Error
+			require.ErrorAs(t, err, &ie)
+			assert.Equal(t, authidentity.ErrAgentSuspended, ie.Code)
+			assert.EqualValues(t, 1, ie.AppID, "named for the agent trace")
+		}
+		res, err := e.h.ValidateAPIToken(keyC)
+		require.NoError(t, err)
+		assert.EqualValues(t, 2, res.AppID)
+		assert.Zero(t, e.control.calls)
 	})
 }

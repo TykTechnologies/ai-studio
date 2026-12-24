@@ -218,10 +218,14 @@ func (a *API) decodeLLMApply(c *gin.Context) (*models.LLM, bool) {
 		PriceMultipliers:         attrs.PriceMultipliers,
 		TracingContentModeMax:    attrs.TracingContentModeMax,
 		TracingPropagationOptOut: attrs.TracingPropagationOptOut,
+		VendorEndUserID:          attrs.VendorEndUserID,
 		AllowInternalHost:        attrs.AllowInternalHost != nil && *attrs.AllowInternalHost,
 	}
 	if attrs.Failover != nil {
 		desired.Failover = *attrs.Failover
+	}
+	if attrs.IdentityRequirements != nil {
+		desired.IdentityRequirements = models.NormalizeIdentityRequirements(*attrs.IdentityRequirements)
 	}
 	c.Set(llmApplyInputKey, &input)
 	c.Set(llmApplyDesiredKey, desired)
@@ -246,6 +250,11 @@ func (a *API) authorizeLLMExternalID(c *gin.Context, op externalIDOp, stored *mo
 		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "the request was not decoded")
 		return false
 	}
+	// identity_requirements absent keeps the stored ones (an older client
+	// must not drop a security requirement); {} clears them.
+	if input.Data.Attributes.IdentityRequirements == nil && stored != nil {
+		desired.IdentityRequirements = stored.IdentityRequirements
+	}
 	w := llmWrite{
 		Stored: stored, APIKey: desired.APIKey, APIEndpoint: desired.APIEndpoint, Metadata: desired.Metadata,
 		Vendor:                   desired.Vendor,
@@ -254,6 +263,8 @@ func (a *API) authorizeLLMExternalID(c *gin.Context, op externalIDOp, stored *mo
 		AllowInternalHost:        &desired.AllowInternalHost,
 		Active:                   desired.Active,
 		GovernedMetadata:         input.Data.Attributes.GovernedMetadata,
+		IdentityRequirements:     &desired.IdentityRequirements,
+		Namespace:                desired.Namespace,
 	}
 	if stored == nil {
 		ws, ok := a.checkLLMWrite(c, w)

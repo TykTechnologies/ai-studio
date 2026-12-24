@@ -15,4 +15,7 @@ import (
 	_ "github.com/TykTechnologies/ai-studio-enterprise/v2/features/edge_management"
 	// ... and Studio's services, the group access service.
 	_ "github.com/TykTechnologies/ai-studio-enterprise/v2/features/group_access"
+	// ... and the native token auth validator (TAS-51), as the enterprise
+	// microgateway main registers it.
+	_ "github.com/TykTechnologies/ai-studio-enterprise/v2/features/tokenauth/edge"
 )
