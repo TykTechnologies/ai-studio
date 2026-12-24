@@ -25,8 +25,8 @@ const (
 	rollInterval = 15 * time.Second
 	keepInterval = time.Minute // prices, the lag, and whether something is to be pruned
 	// rollWorkers sessions are computed at a time, so a long one does not hold up
-	// the others. SQLite has one writer.
-	rollWorkers = 4
+	// the others. See workersFor.
+	rollWorkers = 8
 	rollFetch   = 500
 	// A worker writes up to groupSize sessions of an App and user together, so
 	// their days are written once. It does not collect them for longer than
@@ -101,11 +101,7 @@ func StartRoller(db *gorm.DB, leader partition.Leader) (stop func()) {
 		}()
 	}
 	every("upkeep", keepInterval, r.keep)
-	workers := rollWorkers
-	if isSQLite(db) {
-		workers = 1
-	}
-	for range workers {
+	for range workersFor(db) {
 		every("rollups", rollInterval, r.work)
 	}
 	return func() {
@@ -118,6 +114,24 @@ func StartRoller(db *gorm.DB, leader partition.Leader) (stop func()) {
 		}()
 		waitFor(stopped, "the rollups")
 	}
+}
+
+// workersFor is how many sessions are computed at a time. SQLite has one writer.
+// Each worker takes a connection, and a pool with a limit
+// (DATABASE_MAX_OPEN_CONNS) has at least half of them left for the rest of
+// Studio.
+func workersFor(db *gorm.DB) int {
+	if isSQLite(db) {
+		return 1
+	}
+	pool, err := db.DB()
+	if err != nil {
+		return 1
+	}
+	if limit := pool.Stats().MaxOpenConnections; limit > 0 {
+		return max(min(rollWorkers, limit/2), 1)
+	}
+	return rollWorkers
 }
 
 // keep does what is due once in a while.

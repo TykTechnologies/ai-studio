@@ -917,6 +917,17 @@ func TestLoadPrices_Postgres(t *testing.T) {
 	})
 }
 
+func TestWorkersFor_Postgres(t *testing.T) {
+	assert.Equal(t, 1, workersFor(pgtest.OpenSQLite(t)))
+	db := pgtest.OpenPostgres(t, 4)
+	pool, err := db.DB()
+	require.NoError(t, err)
+	for limit, want := range map[int]int{0: rollWorkers, 1: 1, 5: 2, 10: 5, 2 * rollWorkers: rollWorkers, 100: rollWorkers} {
+		pool.SetMaxOpenConns(limit)
+		assert.Equal(t, want, workersFor(db), "limit %d", limit)
+	}
+}
+
 // The started roller does this by itself, in Enterprise Edition.
 func TestStartRoller_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
