@@ -1860,6 +1860,41 @@ definitions:
       user_name:
         type: string
     type: object
+  api.CodingSessionBreakdown:
+    properties:
+      calls:
+        type: integer
+      covered_calls:
+        description: |-
+          CoveredCalls are the calls the breakdown is of. The others cost something
+          too, but what their context was made of is not known.
+        type: integer
+      raw_expired_on:
+        description: |-
+          RawExpiredOn is the day (YYYY-MM-DD) since when the session's calls and tool
+          calls have no breakdown, null while they can. The session's own has not
+          changed since.
+        type: string
+      reasoning_tokens:
+        type: integer
+      turns:
+        type: integer
+      updated_at:
+        description: |-
+          UpdatedAt is when this was computed, a few minutes after a call. It is null
+          for a session without a breakdown.
+        type: string
+      usage:
+        description: Usage is by category, tool and currency.
+        items:
+          $ref: '#/definitions/api.LedgerUsageRow'
+        type: array
+    type: object
+  api.CodingSessionBreakdownResponse:
+    properties:
+      data:
+        $ref: '#/definitions/api.CodingSessionBreakdown'
+    type: object
   api.CodingSessionCall:
     properties:
       agent_type:
@@ -1923,6 +1958,29 @@ definitions:
       vendor:
         type: string
     type: object
+  api.CodingSessionCallBreakdown:
+    properties:
+      covered:
+        description: Covered is false for a call the ledger does not know.
+        type: boolean
+      raw_expired_on:
+        description: |-
+          RawExpiredOn is the day (YYYY-MM-DD) since when the session's calls have no
+          breakdown, null while they can. Covered is then false and says nothing.
+        type: string
+      reasoning_tokens:
+        type: integer
+      usage:
+        description: Usage is by category, tool and currency.
+        items:
+          $ref: '#/definitions/api.LedgerUsageRow'
+        type: array
+    type: object
+  api.CodingSessionCallBreakdownResponse:
+    properties:
+      data:
+        $ref: '#/definitions/api.CodingSessionCallBreakdown'
+    type: object
   api.CodingSessionCallList:
     properties:
       data:
@@ -1954,6 +2012,133 @@ definitions:
     properties:
       data:
         $ref: '#/definitions/api.CodingSession'
+    type: object
+  api.CodingSessionToolCall:
+    properties:
+      bytes:
+        description: |-
+          Bytes and Tokens are the size of the result. TokensEstimated says that
+          Tokens is a share of a total.
+        type: integer
+      call_id:
+        description: CallID is the call that first sent the result, null when it is
+          not known.
+        type: integer
+      carried_calls:
+        description: |-
+          CarriedCalls is how many later calls sent the result again, until a
+          compaction or the end of the session, and CarriedTokens what it came to in
+          them.
+        type: integer
+      carried_tokens:
+        type: integer
+      category:
+        type: string
+      category_id:
+        type: integer
+      category_name:
+        type: string
+      costs:
+        description: Costs has one entry per currency.
+        items:
+          $ref: '#/definitions/api.CodingSessionToolCallCost'
+        type: array
+      mcp_server:
+        description: MCPServer is the tool's server, "" for none.
+        type: string
+      sub_agent:
+        description: SubAgent is true for a sub-agent within the session.
+        type: boolean
+      time:
+        type: string
+      tokens:
+        type: integer
+      tokens_estimated:
+        type: boolean
+      tool:
+        description: Tool is "" when it is not known. The client chose the name.
+        type: string
+      turn_id:
+        type: string
+    type: object
+  api.CodingSessionToolCallCost:
+    properties:
+      carried_cost:
+        type: number
+      currency:
+        type: string
+      first_cost:
+        description: FirstCost is of the call that first sent it, CarriedCost of the
+          later ones.
+        type: number
+    type: object
+  api.CodingSessionToolCallList:
+    properties:
+      calls:
+        type: integer
+      covered_calls:
+        description: |-
+          CoveredCalls are the calls the breakdown is of. The others cost something
+          too, but what their context was made of is not known.
+        type: integer
+      data:
+        items:
+          $ref: '#/definitions/api.CodingSessionToolCall'
+        type: array
+      meta:
+        $ref: '#/definitions/api.CodingSessionPageMeta'
+      raw_expired_on:
+        description: |-
+          RawExpiredOn is the day (YYYY-MM-DD) since when the session's tool calls are
+          gone, null while they are there. The list is then empty.
+        type: string
+    type: object
+  api.CodingSessionTurn:
+    properties:
+      calls:
+        type: integer
+      covered_calls:
+        description: |-
+          CoveredCalls are the calls the breakdown is of. The others cost something
+          too, but what their context was made of is not known.
+        type: integer
+      ended_at:
+        type: string
+      reasoning_tokens:
+        type: integer
+      started_at:
+        type: string
+      turn_id:
+        description: |-
+          TurnID is the harness's id, or one that starts with "studio-" when it names
+          none.
+        type: string
+      usage:
+        description: Usage is by category and currency.
+        items:
+          $ref: '#/definitions/api.LedgerUsageRow'
+        type: array
+    type: object
+  api.CodingSessionTurnList:
+    properties:
+      calls:
+        type: integer
+      covered_calls:
+        description: |-
+          CoveredCalls are the calls the breakdown is of. The others cost something
+          too, but what their context was made of is not known.
+        type: integer
+      data:
+        items:
+          $ref: '#/definitions/api.CodingSessionTurn'
+        type: array
+      kept_from:
+        description: |-
+          KeptFrom is the first day (YYYY-MM-DD) whose turns are kept, when the
+          session started before it. Earlier turns are not in the list.
+        type: string
+      meta:
+        $ref: '#/definitions/api.CodingSessionPageMeta'
     type: object
   api.CodingSessionUsage:
     properties:
@@ -3705,6 +3890,51 @@ definitions:
     properties:
       data:
         $ref: '#/definitions/api.LedgerSettings'
+    type: object
+  api.LedgerUsageRow:
+    properties:
+      apportioned_tokens:
+        description: ApportionedTokens is the part of the tokens that is an estimate.
+        type: integer
+      blocks:
+        description: Blocks and Bytes are the content that came in, each counted once.
+        type: integer
+      bytes:
+        type: integer
+      cache_read_tokens:
+        type: integer
+      cache_write_tokens:
+        type: integer
+      carried_cost:
+        type: number
+      carried_tokens:
+        description: |-
+          CarriedTokens is the part of the input tokens, and CarriedCost of the cost,
+          in calls after the one that first sent the content.
+        type: integer
+      category:
+        description: Category is the category's stable name and CategoryName the one
+          to show.
+        type: string
+      category_id:
+        type: integer
+      category_name:
+        type: string
+      cost:
+        type: number
+      currency:
+        type: string
+      output_tokens:
+        type: integer
+      tool:
+        description: |-
+          Tool is the tool the content belongs to, or its MCP server, "" for none.
+          The client chose the name. "(other tools)" are all but the 200 that cost
+          most.
+        type: string
+      uncached_tokens:
+        description: The tokens and costs are of all calls that sent or produced it.
+        type: integer
     type: object
   api.LoginInput:
     description: Login input model
@@ -15180,6 +15410,47 @@ paths:
       summary: Get a coding-agent session
       tags:
       - Analytics
+  /analytics/coding-sessions/{id}/breakdown:
+    get:
+      description: 'Tokens and cost of the session by category of content, tool and
+        currency, from the context ledger (Enterprise). The sessions it started are
+        not included. Only covered_calls of the session''s calls are in the usage:
+        what the context of the others was made of is not known. Amounts of different
+        currencies must not be added up.'
+      parameters:
+      - description: Session ID (id, not session_id)
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.CodingSessionBreakdownResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get what a coding-agent session's context was made of
+      tags:
+      - Analytics
   /analytics/coding-sessions/{id}/calls:
     get:
       consumes:
@@ -15223,6 +15494,157 @@ paths:
       security:
       - BearerAuth: []
       summary: List the calls of a coding-agent session
+      tags:
+      - Analytics
+  /analytics/coding-sessions/{id}/calls/{call_id}/breakdown:
+    get:
+      description: 'Tokens and cost of one call by category of content and tool, from
+        the context ledger (Enterprise). The call is one that /analytics/coding-sessions/{id}/calls
+        lists. The details are kept for some days: after that, raw_expired_on is set
+        and usage is empty.'
+      parameters:
+      - description: Session ID (id, not session_id)
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Call ID
+        in: path
+        name: call_id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.CodingSessionCallBreakdownResponse'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "503":
+          description: 'Busy: try again after the seconds in Retry-After'
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Get what the context of a coding-agent call was made of
+      tags:
+      - Analytics
+  /analytics/coding-sessions/{id}/tool-calls:
+    get:
+      description: 'The tool results the model got in the session, those that cost
+        most first: size, cost in the call that first sent the result, and cost in
+        the later calls that sent it again, until a compaction or the end of the session.
+        From the context ledger (Enterprise). The details are kept for some days:
+        after that, raw_expired_on is set and the list is empty. The sessions it started
+        are not included. Amounts of different currencies must not be added up.'
+      parameters:
+      - description: Session ID (id, not session_id)
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Page number (default 1)
+        in: query
+        name: page
+        type: integer
+      - description: Tool calls per page (default 25, at most 100)
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.CodingSessionToolCallList'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "503":
+          description: 'Busy: try again after the seconds in Retry-After'
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List the tool calls of a coding-agent session
+      tags:
+      - Analytics
+  /analytics/coding-sessions/{id}/turns:
+    get:
+      description: The turns of the session, oldest first, each with its tokens and
+        cost by category of content and currency, from the context ledger (Enterprise).
+        Turns are kept for 90 days; kept_from is set when the session has older ones.
+        The sessions it started are not included.
+      parameters:
+      - description: Session ID (id, not session_id)
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Page number (default 1)
+        in: query
+        name: page
+        type: integer
+      - description: Turns per page (default 25, at most 100)
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.CodingSessionTurnList'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List the turns of a coding-agent session
       tags:
       - Analytics
   /analytics/cost-analysis:
