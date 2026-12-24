@@ -54,7 +54,7 @@ type AnalyticsWriter struct {
 	// spend are the budgets whose spend is stored with the batches.
 	spend []spendSource
 	// spendFailing are the spends the database refuses.
-	spendFailing spendFailures
+	spendFailing *spendFailures
 	// nextSpendCleanup is when the spend of ended periods is next deleted.
 	nextSpendCleanup time.Time
 	// retentionDays returns how many days of rows to keep; nil or <= 0
@@ -93,7 +93,7 @@ func NewAnalyticsWriter(db *gorm.DB, queueSize, batchSize int, interval time.Dur
 		interval:         interval,
 		stop:             make(chan struct{}),
 		done:             make(chan struct{}),
-		spendFailing:     spendFailures{},
+		spendFailing:     newSpendFailures(),
 		nextSpendCleanup: time.Now().Add(endedSpendEvery),
 	}
 }
@@ -188,7 +188,7 @@ func (w *AnalyticsWriter) run() {
 					drained = true
 				}
 			}
-			clear(w.spendFailing) // the last flush holds nothing back
+			w.spendFailing = newSpendFailures() // the last flush holds nothing back
 			w.flush(batch)
 			return
 		}

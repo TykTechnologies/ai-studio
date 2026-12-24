@@ -329,7 +329,9 @@ func TestLLMBudgetBlocks_LoadedAfterRestart(t *testing.T) {
 	llmBudgetSync(t, h, 1, BudgetSyncPayload{LLMBlocks: map[uint32]string{9: "LLM monthly budget exceeded"}})
 
 	restarted := &BudgetBlocks{blocks: map[uint]string{}}
-	require.NoError(t, loadLLMBudgetBlocks(svc.db, restarted))
+	stored, err := readLLMBudgetBlocks(svc.db)
+	require.NoError(t, err)
+	restarted.Replace(stored)
 	reason, blocked := restarted.Reason(9)
 	assert.True(t, blocked)
 	assert.Equal(t, "LLM monthly budget exceeded", reason)

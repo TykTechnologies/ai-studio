@@ -2,12 +2,19 @@ package services
 
 import (
 	"cmp"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"io"
+	"net"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
 	"github.com/rs/zerolog/log"
@@ -115,8 +122,19 @@ type spendRow struct {
 	recalculated time.Time
 }
 
-// id is the row's key in the table.
-func (r spendRow) id() [2]string { return [2]string{r.Scope, r.SpendKey} }
+// spendRowID is a row's key in the table.
+type spendRowID struct {
+	scope, key string
+	start, end int64
+}
+
+func (r spendRow) id() spendRowID {
+	return spendRowID{r.Scope, r.SpendKey, r.PeriodStart, r.PeriodEnd}
+}
+
+func (id spendRowID) compare(o spendRowID) int {
+	return cmp.Or(cmp.Compare(id.scope, o.scope), cmp.Compare(id.key, o.key), cmp.Compare(id.start, o.start), cmp.Compare(id.end, o.end))
+}
 
 func newSpendRow(scope, key string, start, end time.Time, spent float64, recalculated time.Time) spendRow {
 	return spendRow{BudgetSpend: database.BudgetSpend{Scope: scope, SpendKey: key, PeriodStart: start.Unix(), PeriodEnd: end.Unix(),
@@ -146,12 +164,23 @@ type budgetSpendFlush struct {
 
 // takeBudgetSpend takes the spend to store now: all that is unsaved, but for
 // the rows failing holds back.
-func takeBudgetSpend(sources []spendSource, failing spendFailures) *budgetSpendFlush {
+func takeBudgetSpend(sources []spendSource, failing *spendFailures) *budgetSpendFlush {
 	f := &budgetSpendFlush{sources: sources, rows: make([][]spendRow, len(sources)), held: make([][]spendRow, len(sources))}
 	now := time.Now()
+	if now.Before(failing.noTableUntil) {
+		return f // left marked
+	}
+	// A row that was refused is taken again every time, unless its period has
+	// ended: those that are not taken are forgotten.
+	was := failing.rows
+	failing.rows = make(map[spendRowID]spendFailure, len(was))
 	for i, s := range sources {
 		for _, r := range s.takeUnsaved() {
-			if now.Before(failing[r.id()].retryAt) {
+			failure, failed := was[r.id()]
+			if failed {
+				failing.rows[r.id()] = failure
+			}
+			if now.Before(failure.retryAt) {
 				f.held[i] = append(f.held[i], r)
 			} else {
 				f.rows[i] = append(f.rows[i], r)
@@ -171,12 +200,10 @@ func (f *budgetSpendFlush) empty() bool {
 }
 
 // written notes that every row was written.
-func (f *budgetSpendFlush) written(failing spendFailures) {
-	if len(failing) > 0 {
-		for _, rows := range f.rows {
-			for _, r := range rows {
-				delete(failing, r.id())
-			}
+func (f *budgetSpendFlush) written(failing *spendFailures) {
+	for _, rows := range f.rows {
+		for _, r := range rows {
+			delete(failing.rows, r.id())
 		}
 	}
 	clear(f.rows)
@@ -201,51 +228,88 @@ const spendRetryEvery = time.Minute
 // is left out of the flushes.
 type spendFailure struct{ since, retryAt time.Time }
 
-// spendFailures are the rows the database refuses, by spendRow.id.
-type spendFailures map[[2]string]spendFailure
+// spendFailures is what the database refuses to store.
+type spendFailures struct {
+	rows map[spendRowID]spendFailure
+	// noTableUntil is until when nothing is tried, as budget_spends is
+	// missing (a database that was not migrated): each try makes a flush
+	// write its rows one by one.
+	noTableUntil time.Time
+}
+
+func newSpendFailures() *spendFailures {
+	return &spendFailures{rows: map[spendRowID]spendFailure{}}
+}
 
 // writeEach writes every row in a transaction of its own, run by run, so one
 // the database refuses costs only itself, as BudgetLedger's writeEach. It
 // keeps the rows that were not written, for finish, and returns the last
 // error. A row refused for ledgerGiveUpAfter is then tried only every
 // spendRetryEvery, as each try makes a flush write its rows one by one; it
-// still counts here. When no row can be written, the database is the problem:
-// it stops after writerMaxRowFailures.
-func (f *budgetSpendFlush) writeEach(run func(func(tx *gorm.DB) error) error, failing spendFailures) error {
+// still counts here. When the database, not the row, is the problem, it stops:
+// at an error that says so, or after writerMaxRowFailures in a row.
+func (f *budgetSpendFlush) writeEach(run func(func(tx *gorm.DB) error) error, failing *spendFailures) error {
 	var last error
-	written, failed := 0, 0
+	inARow, stopped, givenUp := 0, false, 0
 	for i, rows := range f.rows {
 		var left []spendRow
-		for j, r := range rows {
-			if written == 0 && failed >= writerMaxRowFailures {
-				left = append(left, rows[j:]...)
-				break
+		for _, r := range rows {
+			if stopped {
+				left = append(left, r)
+				continue
 			}
 			err := run(func(tx *gorm.DB) error { return writeSpend(tx, []spendRow{r}) })
 			if err == nil {
-				written++
-				delete(failing, r.id())
+				inARow = 0
+				delete(failing.rows, r.id())
 				continue
 			}
-			failed++
 			last = err
-			now, was := time.Now(), failing[r.id()]
+			left = append(left, r)
+			if isMissingTable(err) {
+				failing.noTableUntil = time.Now().Add(spendRetryEvery)
+			}
+			if databaseRefusesAll(err) {
+				stopped = true
+				continue
+			}
+			inARow++
+			stopped = inARow >= writerMaxRowFailures
+			now, was := time.Now(), failing.rows[r.id()]
 			if was.since.IsZero() {
 				was.since = now
 			}
 			if now.Sub(was.since) >= ledgerGiveUpAfter {
 				if was.retryAt.IsZero() {
-					log.Error().Err(err).Str("scope", r.Scope).Str("key", r.SpendKey).
-						Msg("Budget spend: the database keeps refusing it; now trying once a minute. It still counts towards the budget")
+					givenUp++
 				}
 				was.retryAt = now.Add(spendRetryEvery)
 			}
-			failing[r.id()] = was
-			left = append(left, r)
+			failing.rows[r.id()] = was
 		}
 		f.rows[i] = left
 	}
+	if givenUp > 0 {
+		log.Error().Err(last).Int("budgets", givenUp).
+			Msg("Budget spend: the database keeps refusing it; now trying once a minute. It still counts towards the budgets")
+	}
 	return last
+}
+
+// databaseRefusesAll reports whether err is about the database, so that every
+// other row would fail, too: it is full, locked, or gone, or has no table.
+func databaseRefusesAll(err error) bool {
+	var network net.Error
+	return database.IsStorageFull(err) || isBusyError(err) || isMissingTable(err) ||
+		errors.Is(err, driver.ErrBadConn) || errors.Is(err, sql.ErrConnDone) || errors.As(err, &network) ||
+		errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || strings.Contains(err.Error(), "sql: database is closed")
+}
+
+// isMissingTable reports whether err is a table that does not exist, on SQLite
+// or Postgres (undefined_table).
+func isMissingTable(err error) bool {
+	msg := err.Error()
+	return strings.Contains(msg, "no such table") || strings.Contains(msg, "SQLSTATE 42P01")
 }
 
 // budgetSpendBatch bounds one multi-row INSERT (SQLite allows 999 variables;
@@ -260,9 +324,7 @@ func (f *budgetSpendFlush) write(tx *gorm.DB) error {
 // writeSpend stores rows inside tx, in the order of their keys, so that
 // gateways sharing a database do not wait for each other's rows in a circle.
 func writeSpend(tx *gorm.DB, rows []spendRow) error {
-	slices.SortFunc(rows, func(a, b spendRow) int {
-		return cmp.Or(cmp.Compare(a.Scope, b.Scope), cmp.Compare(a.SpendKey, b.SpendKey))
-	})
+	slices.SortFunc(rows, func(a, b spendRow) int { return a.id().compare(b.id()) })
 	for len(rows) > 0 {
 		// The next rows that are written the same way.
 		recalculated, batch := rows[0].recalculated, []database.BudgetSpend{}
@@ -337,19 +399,25 @@ func (s *LLMBudgetSpend) putBack(rows []spendRow) {
 	}
 }
 
-// configuredLLMPeriods returns the budget periods the config gives the
-// gateway's LLMs. Without rows to compare with, it reads nothing.
+// configuredLLMPeriods returns the budget periods the config gives the LLMs
+// that rows name.
 func configuredLLMPeriods(db *gorm.DB, rows []database.BudgetSpend) (map[uint]budgetPeriodConfig, error) {
-	if len(rows) == 0 {
-		return nil, nil
+	var ids []uint
+	for _, r := range rows {
+		if id, err := strconv.ParseUint(r.SpendKey, 10, 64); err == nil {
+			ids = append(ids, uint(id))
+		}
 	}
-	var llms []database.LLM
-	if err := db.Select("id", "budget_period", "budget_start_date").Find(&llms).Error; err != nil {
-		return nil, err
-	}
-	periods := make(map[uint]budgetPeriodConfig, len(llms))
-	for _, l := range llms {
-		periods[l.ID] = budgetPeriodConfig{kind: l.BudgetPeriod, start: l.BudgetStartDate}
+	slices.Sort(ids)
+	periods := make(map[uint]budgetPeriodConfig, len(ids))
+	for some := range slices.Chunk(slices.Compact(ids), budgetSpendBatch) {
+		var llms []database.LLM
+		if err := db.Select("id", "budget_period", "budget_start_date").Where("id IN ?", some).Find(&llms).Error; err != nil {
+			return nil, err
+		}
+		for _, l := range llms {
+			periods[l.ID] = budgetPeriodConfig{kind: l.BudgetPeriod, start: l.BudgetStartDate}
+		}
 	}
 	return periods, nil
 }
@@ -365,8 +433,12 @@ const (
 // monthly period begins at midnight local time, and the row can have the
 // control plane's, which may be in another time zone: so it is the period in
 // any time zone. Its start and its end are compared on their own, as daylight
-// saving time can begin in between.
+// saving time can begin in between. The other periods are in UTC.
 func isConfiguredPeriod(row database.BudgetSpend, p budgetPeriodConfig, now time.Time) bool {
+	if budget.PeriodKind(p.kind).Effective() != budget.PeriodMonthly {
+		start, end := calculateBudgetPeriod(p.kind, p.start, now)
+		return samePeriod(row, start, end)
+	}
 	var startOK, endOK bool
 	for offset := minUTCOffset; offset <= maxUTCOffset; offset += utcOffsetStep {
 		zone := time.FixedZone("", int(offset/time.Second))
@@ -380,9 +452,12 @@ func isConfiguredPeriod(row database.BudgetSpend, p budgetPeriodConfig, now time
 			start, end := calculateBudgetPeriod(p.kind, anchor, now.In(zone))
 			startOK = startOK || row.PeriodStart == start.Unix()
 			endOK = endOK || row.PeriodEnd == end.Unix()
+			if startOK && endOK {
+				return true
+			}
 		}
 	}
-	return startOK && endOK
+	return false
 }
 
 // newerSpend reports whether a, not b, is the spend to go on from, of two rows
@@ -409,14 +484,7 @@ func newerSpend(a, b database.BudgetSpend) bool {
 // plane's, and its next figure is for the same ones. One row counts of several
 // (newerSpend), never their sum.
 func (s *LLMBudgetSpend) restore(rows []database.BudgetSpend, configured map[uint]budgetPeriodConfig) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.unread = false
-	if s.synced {
-		return
-	}
-	first := !s.restored
-	s.restored = true
+	// Chosen before the lock, which requests wait for.
 	now := s.now()
 	best := make(map[uint]database.BudgetSpend, len(rows))
 	for _, r := range rows {
@@ -432,6 +500,15 @@ func (s *LLMBudgetSpend) restore(rows []database.BudgetSpend, configured map[uin
 			best[uint(id)] = r
 		}
 	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.unread = false
+	if s.synced {
+		return
+	}
+	first := !s.restored
+	s.restored = true
 	for id, r := range best {
 		e := &llmSpend{start: time.Unix(r.PeriodStart, 0), end: time.Unix(r.PeriodEnd, 0), spent: r.Spent}
 		if old := s.llms[id]; old != nil {
@@ -452,11 +529,13 @@ func (s *LLMBudgetSpend) restore(rows []database.BudgetSpend, configured map[uin
 	}
 }
 
-// notRead keeps the spend from being stored until it is restored or synced.
-func (s *LLMBudgetSpend) notRead() {
+// notRead keeps the spend from being stored until it is restored or synced. It
+// reports whether it still is to be restored: a sync's figures stand.
+func (s *LLMBudgetSpend) notRead() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.unread = !s.synced
+	return s.unread
 }
 
 // takeUnsaved implements spendSource.
@@ -466,6 +545,9 @@ func (b *IdentityBudgets) takeUnsaved() []spendRow {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.unread {
+		return nil
+	}
 	var rows []spendRow
 	for k, mark := range b.unsaved {
 		if e := b.entries[k]; e != nil {

@@ -4,6 +4,8 @@
 package services
 
 import (
+	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -26,6 +28,11 @@ type spendRestartTest struct {
 func newSpendRestartTest(t *testing.T, db *gorm.DB) *spendRestartTest {
 	x := &spendRestartTest{identityBudgetTest: newIdentityBudgetTest(t)}
 	x.svc.db, x.h.db = db, db
+	if db.Name() == "sqlite" { // each connection has a database of its own
+		pool, err := db.DB()
+		require.NoError(t, err)
+		pool.SetMaxOpenConns(1)
+	}
 	x.llm = &database.LLM{Name: "l", Slug: "l", Vendor: "openai", MonthlyBudget: 1, IsActive: true}
 	require.NoError(t, db.Create(x.llm).Error)
 	x.writer()
@@ -162,6 +169,7 @@ func TestBudgetSpend_Writes(t *testing.T) {
 	x.w.flush([]*database.AnalyticsEvent{event})
 	require.NoError(t, x.svc.db.Migrator().RenameTable("away", table))
 	assert.EqualValues(t, 1, x.w.Stats().Written, "the events do not wait for the spend")
+	x.w.spendFailing.noTableUntil = time.Time{} // a minute later
 	x.w.flush(nil)
 	assert.Equal(t, map[string]float64{"llm": 0.4, "user": 0.4}, stored())
 
@@ -193,25 +201,24 @@ func TestBudgetSpend_FailedLoadIsRetried(t *testing.T) {
 // recorded since the start: it would count twice once it is read.
 func TestBudgetSpend_NotStoredBeforeItIsRead(t *testing.T) {
 	x := newSpendRestartTest(t, setupEdgeSyncTestDB(t))
-	pool, err := x.svc.db.DB()
-	require.NoError(t, err)
-	pool.SetMaxOpenConns(1)
 	x.figures(0.2, false)
 	x.w.flush(nil)
-	table := &database.BudgetSpend{}
-	require.NoError(t, x.svc.db.Migrator().RenameTable(table, "away"))
+	var fail atomic.Bool
+	fail.Store(true)
+	require.NoError(t, x.svc.db.Callback().Query().Before("gorm:query").Register("test:fail", func(tx *gorm.DB) {
+		if fail.Load() && tx.Statement.Table == "budget_spends" {
+			_ = tx.AddError(errors.New("not now"))
+		}
+	}))
 	x.restart()
-	x.h.mu.Lock() // keeps the retry out until the flush is done
-	require.NoError(t, x.svc.db.Migrator().RenameTable("away", table))
-	x.svc.llmSpend.Record(x.llm.ID, budgetPeriodConfig{}, 0.4)
+	x.spend(0.4)
 	x.w.flush(nil)
-	x.h.mu.Unlock()
-	spent := func() float64 { return x.svc.llmSpend.Spent(x.llm.ID, budgetPeriodConfig{}) }
-	require.Eventually(t, func() bool { return spent() != 0.4 }, 5*time.Second, 5*time.Millisecond)
-	require.InDelta(t, 0.6, spent(), 1e-9)
+	fail.Store(false)
+	require.Eventually(t, func() bool { got := x.spent(); return got[0] != 0.4 && got[1] != 0.4 }, 5*time.Second, 5*time.Millisecond)
+	x.requireSpent(0.6, "read")
 	x.w.flush(nil)
 	x.restart()
-	require.InDelta(t, 0.6, spent(), 1e-9, "stored once it was read")
+	x.requireSpent(0.6, "stored once it was read")
 }
 
 // When the stored blocks and budgets could not be read at the start, a sync
@@ -298,13 +305,12 @@ func TestBudgetSpend_RetryKeepsSyncedFigures(t *testing.T) {
 	x.figures(0.2, false)
 	require.NoError(t, x.svc.db.Migrator().RenameTable("away", table))
 
-	x.h.mu.Lock()
 	err = x.h.loadLLMSpend(x.svc.db)
-	x.h.mu.Unlock()
 	require.NoError(t, err)
 	require.InDelta(t, 0.2, x.spent()[0], 1e-9, "a later try")
 	x.svc.llmSpend.restore(old, map[uint]budgetPeriodConfig{x.llm.ID: {}})
-	require.InDelta(t, 0.2, x.spent()[0], 1e-9, "a read under way")
+	x.svc.identity.restoreSpend([]database.BudgetSpend{newSpendRow(models.IdentityBudgetUser, "5", x.from, x.to, 0.6, time.Time{}).BudgetSpend})
+	x.requireSpent(0.2, "a read under way")
 }
 
 // The stored App blocks could not be read, and those a sync brought could not
@@ -314,25 +320,30 @@ func TestBudgetRestore_RetryKeepsSyncedBlocks(t *testing.T) {
 	pool, err := x.svc.db.DB()
 	require.NoError(t, err)
 	pool.SetMaxOpenConns(1)
-	x.sync(BudgetSyncPayload{Blocks: map[uint32]string{3: "old"}})
+	x.sync(BudgetSyncPayload{Blocks: map[uint32]string{3: "old"}, LLMBlocks: map[uint32]string{3: "old"}})
 	table := &database.BudgetBlock{}
 	require.NoError(t, x.svc.db.Migrator().RenameTable(table, "away"))
 	x.restart()
-	x.sync(BudgetSyncPayload{Blocks: map[uint32]string{4: "new"}})
+	old, err := readLLMBudgetBlocks(x.svc.db)
+	require.NoError(t, err)
+	x.sync(BudgetSyncPayload{Blocks: map[uint32]string{4: "new"}, LLMBlocks: map[uint32]string{4: "new"}})
 	require.NoError(t, x.svc.db.Migrator().RenameTable("away", table))
 	var stored []database.BudgetBlock
 	require.NoError(t, x.svc.db.Find(&stored).Error)
 	require.Len(t, stored, 1)
 	require.EqualValues(t, 3, stored[0].AppID, "the old set is what is stored")
 
-	x.h.mu.Lock()
 	err = x.h.loadAppBlocks(x.svc.db)
-	x.h.mu.Unlock()
 	require.NoError(t, err)
 	_, blocked := x.h.blocks.Reason(3)
 	assert.False(t, blocked, "the old block")
 	_, blocked = x.h.blocks.Reason(4)
 	assert.True(t, blocked, "the new block")
+
+	require.NoError(t, persistLLMBudgetBlocks(x.svc.db, old))
+	require.NoError(t, x.h.loadLLMBlocks(x.svc.db))
+	require.NoError(t, x.svc.CheckLLMBudget(3), "the old LLM block")
+	require.Error(t, x.svc.CheckLLMBudget(4), "the new LLM block")
 }
 
 // A budget's period changed and the gateway restarted before the next flush:
@@ -384,9 +395,7 @@ func TestBudgetSpend_LLMPeriodChanged(t *testing.T) {
 				x.svc.llmSpend.Record(x.llm.ID, period, 0.2)
 				if late {
 					require.NoError(t, x.svc.db.Migrator().RenameTable("away", table))
-					x.h.mu.Lock()
 					err = x.h.loadLLMSpend(x.svc.db)
-					x.h.mu.Unlock()
 					require.NoError(t, err)
 				}
 				require.InDelta(t, 0.2, spent(), 1e-9)
@@ -427,9 +436,7 @@ func TestBudgetSpend_ControlPlaneInAnotherTimeZone(t *testing.T) {
 			x.spend(0.2)
 			if late {
 				require.NoError(t, x.svc.db.Migrator().RenameTable("away", table))
-				x.h.mu.Lock()
 				err = x.h.loadLLMSpend(x.svc.db)
-				x.h.mu.Unlock()
 				require.NoError(t, err)
 			}
 			require.InDelta(t, 0.7, x.spent()[0], 1e-9)
@@ -532,4 +539,126 @@ func TestStartAnalyticsWriter_StoresBudgetSpend(t *testing.T) {
 	require.Len(t, own.AnalyticsWriter.spend, 2)
 	assert.Same(t, svc.llmSpend, own.AnalyticsWriter.spend[0])
 	assert.Same(t, svc.identity, own.AnalyticsWriter.spend[1])
+}
+
+// The stored spend cannot be read at the start (its table is missing, or the
+// reads fail for a while): the blocks and the limits hold from the first
+// request, and what is spent meanwhile counts on top of the stored spend once
+// that is read.
+func TestBudgetRestore_LimitsHoldWithoutTheSpend(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		x := newSpendRestartTest(t, db)
+		x.sync(BudgetSyncPayload{IdentityIncluded: true, LLMIncluded: true, BlocksIncluded: true,
+			Blocks: map[uint32]string{77: "team budget"}, LLMBlocks: map[uint32]string{88: "LLM budget"},
+			LLMBudgets: map[uint32]AppBudgetData{uint32(x.llm.ID): {Usage: 0.5, Limit: limitOf(1), PeriodStart: x.from, PeriodEnd: x.to}},
+			IdentityBudgets: []budget.IdentityBudgetData{
+				x.data(models.IdentityBudgetUser, "5", 1, 0.5, ""),
+				x.data(models.IdentityBudgetUser, "6", 0, 0, ""),
+				x.data(models.IdentityBudgetAgentType, "codex", 1, 0, "agent type budget exceeded")}})
+		x.w.flush(nil)
+		table := &database.BudgetSpend{}
+		require.NoError(t, db.Migrator().RenameTable(table, "away"))
+
+		x.restart()
+		require.Error(t, x.svc.CheckIdentityBudget(6, ""), "a limit of 0")
+		require.Error(t, x.svc.CheckIdentityBudget(0, "codex"), "a block")
+		require.Error(t, x.svc.CheckLLMBudget(88), "an LLM's block")
+		_, blocked := x.h.blocks.Reason(77)
+		require.True(t, blocked, "an App's block")
+		x.spend(0.3)
+		x.requireSpent(0.3, "before the stored spend is read")
+		x.w.flush(nil)
+		x.spend(0.3)
+		x.requireRefused(false, "0.6 of 1 is known")
+
+		require.NoError(t, db.Migrator().RenameTable("away", table))
+		require.Eventually(t, func() bool { return x.spent() == [2]float64{1.1, 1.1} }, 5*time.Second, 5*time.Millisecond, "%v", x.spent())
+		x.requireRefused(true, "0.5 stored and 0.6 since")
+		x.w.flush(nil)
+		x.restart()
+		x.requireSpent(1.1, "after another restart")
+	})
+}
+
+// While a read of the stored budgets hangs, a sync is applied, and stays when
+// the read ends; Stop does not wait for the read.
+func TestBudgetRestore_SlowReadHoldsNothingUp(t *testing.T) {
+	x := newSpendRestartTest(t, setupEdgeSyncTestDB(t))
+	x.sync(BudgetSyncPayload{IdentityIncluded: true, LLMIncluded: true, BlocksIncluded: true,
+		Blocks: map[uint32]string{77: "old"}, LLMBlocks: map[uint32]string{88: "old"},
+		IdentityBudgets: []budget.IdentityBudgetData{x.data(models.IdentityBudgetUser, "5", 0, 0, "")}})
+
+	// The first reads fail; the next ones give their rows only when released.
+	var failed atomic.Bool
+	reached, release := make(chan struct{}, 10), make(chan struct{})
+	reads := x.svc.db.Callback().Query()
+	require.NoError(t, reads.Before("gorm:query").Register("test:fail", func(tx *gorm.DB) {
+		if !failed.Load() {
+			_ = tx.AddError(errors.New("not now"))
+		}
+	}))
+	require.NoError(t, reads.After("gorm:query").Register("test:slow", func(tx *gorm.DB) {
+		if failed.Load() && tx.Statement.Table == "budget_blocks" {
+			reached <- struct{}{}
+			<-release
+		}
+	}))
+	x.restart()
+	failed.Store(true)
+	<-reached
+
+	synced := make(chan struct{})
+	go func() {
+		defer close(synced)
+		x.sync(BudgetSyncPayload{IdentityIncluded: true, Blocks: map[uint32]string{78: "new"}})
+	}()
+	select {
+	case <-synced:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a sync waits for the read")
+	}
+	start := time.Now()
+	x.h.Stop()
+	require.Less(t, time.Since(start), budgetStopWait+2*time.Second)
+	close(release)
+	<-x.h.restoreDone
+	_, old := x.h.blocks.Reason(77)
+	require.False(t, old, "read before the sync, applied after it")
+	_, now := x.h.blocks.Reason(78)
+	require.True(t, now)
+	require.NoError(t, x.svc.CheckIdentityBudget(5, ""), "gone with the sync")
+}
+
+// The blocks and limits do not wait for a read of the spend that hangs.
+func TestBudgetRestore_LimitsComeBeforeTheSpend(t *testing.T) {
+	x := newSpendRestartTest(t, setupEdgeSyncTestDB(t))
+	x.sync(BudgetSyncPayload{IdentityIncluded: true, Blocks: map[uint32]string{77: "b"}, LLMBlocks: map[uint32]string{88: "b"},
+		IdentityBudgets: []budget.IdentityBudgetData{x.data(models.IdentityBudgetUser, "5", 0, 0, "")}})
+	reached, release := make(chan struct{}, 10), make(chan struct{})
+	require.NoError(t, x.svc.db.Callback().Query().After("gorm:query").Register("test:slow", func(tx *gorm.DB) {
+		if tx.Statement.Table == "budget_spends" {
+			reached <- struct{}{}
+			<-release
+		}
+	}))
+	started := make(chan struct{})
+	go func() {
+		defer close(started)
+		x.restart()
+	}()
+	<-reached
+	require.Error(t, x.svc.CheckIdentityBudget(5, ""))
+	require.Error(t, x.svc.CheckLLMBudget(88))
+	_, blocked := x.h.blocks.Reason(77)
+	require.True(t, blocked)
+	// Nor is what is spent meanwhile stored: the stored spend is to come.
+	x.svc.identity.Record(5, "", 0.1)
+	w := NewAnalyticsWriter(x.svc.db, 0, 0, 0)
+	w.SetBudgetSpend(x.svc.identity)
+	w.flush(nil)
+	var n int64
+	require.NoError(t, x.svc.db.Raw("SELECT count(*) FROM budget_spends").Scan(&n).Error)
+	require.Zero(t, n)
+	close(release)
+	<-started
 }

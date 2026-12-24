@@ -62,18 +62,17 @@ func (b *BudgetBlocks) Reason(appID uint) (string, bool) {
 	return reason, ok
 }
 
-// loadBudgetBlocks fills the set from the persisted table.
-func loadBudgetBlocks(db *gorm.DB, into *BudgetBlocks) error {
+// readBudgetBlocks returns the persisted set.
+func readBudgetBlocks(db *gorm.DB) (map[uint]string, error) {
 	var rows []database.BudgetBlock
 	if err := db.Find(&rows).Error; err != nil {
-		return err
+		return nil, err
 	}
 	blocks := make(map[uint]string, len(rows))
 	for _, r := range rows {
 		blocks[r.AppID] = r.Reason
 	}
-	into.Replace(blocks)
-	return nil
+	return blocks, nil
 }
 
 // budgetBlockBatch bounds one multi-row INSERT (SQLite allows 999 variables;
@@ -99,18 +98,17 @@ func persistBudgetBlocks(db *gorm.DB, blocks map[uint]string) error {
 	})
 }
 
-// loadLLMBudgetBlocks fills the LLM set from the persisted table.
-func loadLLMBudgetBlocks(db *gorm.DB, into *BudgetBlocks) error {
+// readLLMBudgetBlocks returns the persisted LLM set.
+func readLLMBudgetBlocks(db *gorm.DB) (map[uint]string, error) {
 	var rows []database.LLMBudgetBlock
 	if err := db.Find(&rows).Error; err != nil {
-		return err
+		return nil, err
 	}
 	blocks := make(map[uint]string, len(rows))
 	for _, r := range rows {
 		blocks[r.LLMID] = r.Reason
 	}
-	into.Replace(blocks)
-	return nil
+	return blocks, nil
 }
 
 // persistLLMBudgetBlocks is persistBudgetBlocks for the LLM set.

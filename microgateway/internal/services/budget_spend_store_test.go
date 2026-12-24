@@ -1,9 +1,15 @@
 package services
 
 import (
+	"bytes"
+	"cmp"
 	"errors"
+	"fmt"
+	"io"
+	"net"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -12,6 +18,8 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -119,7 +127,7 @@ func TestBudgetSpend_TwoGateways(t *testing.T) {
 		}},
 		"a recalculation during a flush": {first, 0.3, func(a, _ *spendGateway, _ *time.Time) {
 			a.sync(first, 0.9, false)
-			f := takeBudgetSpend(a.w.spend, nil)
+			f := takeBudgetSpend(a.w.spend, newSpendFailures())
 			a.sync(first, 0.3, true)
 			require.NoError(a.t, a.w.db.Transaction(f.write))
 			clear(f.rows)
@@ -130,7 +138,7 @@ func TestBudgetSpend_TwoGateways(t *testing.T) {
 			a.sync(first, 0.9, false)
 			a.flush()
 			a.sync(first, 0.3, true)
-			f := takeBudgetSpend(a.w.spend, nil)
+			f := takeBudgetSpend(a.w.spend, newSpendFailures())
 			a.spend(0.1)
 			f.finish()
 			a.flush()
@@ -145,7 +153,7 @@ func TestBudgetSpend_TwoGateways(t *testing.T) {
 		}},
 		"a refused recalculated figure and a new period": {next, 0.5, func(a, b *spendGateway, now *time.Time) {
 			a.sync(first, 0.3, true)
-			f := takeBudgetSpend(a.w.spend, nil)
+			f := takeBudgetSpend(a.w.spend, newSpendFailures())
 			*now = next[0].Add(time.Minute)
 			a.sync(next, 0.1, false)
 			f.finish()
@@ -187,7 +195,8 @@ func TestBudgetSpend_TwoGateways(t *testing.T) {
 				}
 				// What a gateway that starts now takes.
 				g := newSpendGateway(t, db, &clock)
-				g.user.restore([]budget.IdentityBudgetData{{Scope: models.IdentityBudgetUser, Key: "5", Limit: 9, PeriodStart: tc.period[0], PeriodEnd: tc.period[1]}}, rows)
+				g.user.restore([]budget.IdentityBudgetData{{Scope: models.IdentityBudgetUser, Key: "5", Limit: 9, PeriodStart: tc.period[0], PeriodEnd: tc.period[1]}})
+				g.user.restoreSpend(rows)
 				assert.InDelta(t, tc.want, g.user.entries[identityBudgetKey{models.IdentityBudgetUser, "5"}].spent, 1e-9)
 			})
 		})
@@ -448,7 +457,8 @@ func TestIdentityBudgets_RecordDuringRestore(t *testing.T) {
 				}
 			})
 		}
-		b.restore(list, stored)
+		b.restore(list)
+		b.restoreSpend(stored)
 		wg.Wait()
 		require.Equal(t, 2+float64(recorded), b.entries[key].spent)
 	}
@@ -527,10 +537,11 @@ func TestBudgetSpend_RefusedRowCostsOnlyItself(t *testing.T) {
 		assert.Equal(t, []string{"1", "3"}, stored())
 		assert.Equal(t, spendMarks[uint]{2: {}}, s.unsaved, "tried again")
 
-		k := [2]string{budgetSpendLLM, "2"}
-		w.spendFailing[k] = spendFailure{since: time.Now().Add(-ledgerGiveUpAfter)}
+		start, end := calculateBudgetPeriod("", nil, time.Now())
+		k := spendRowID{budgetSpendLLM, "2", start.Unix(), end.Unix()}
+		w.spendFailing.rows[k] = spendFailure{since: time.Now().Add(-ledgerGiveUpAfter)}
 		w.flush(nil)
-		held := w.spendFailing[k].retryAt
+		held := w.spendFailing.rows[k].retryAt
 		assert.WithinDuration(t, time.Now().Add(spendRetryEvery), held, 10*time.Second)
 		assert.Equal(t, 1.0, s.Spent(2, budgetPeriodConfig{}), "it still counts")
 
@@ -540,19 +551,21 @@ func TestBudgetSpend_RefusedRowCostsOnlyItself(t *testing.T) {
 		w.flush(nil)
 		w.flush(nil)
 		assert.Equal(t, tried, tries)
-		assert.Equal(t, held, w.spendFailing[k].retryAt)
+		assert.Equal(t, held, w.spendFailing.rows[k].retryAt)
 		assert.Equal(t, spendMarks[uint]{2: {}}, s.unsaved, "not dropped")
 
 		// Its time has come: refused again, then stored, without more spend.
-		due := func() { w.spendFailing[k] = spendFailure{since: w.spendFailing[k].since, retryAt: time.Now()} }
+		due := func() {
+			w.spendFailing.rows[k] = spendFailure{since: w.spendFailing.rows[k].since, retryAt: time.Now()}
+		}
 		due()
 		w.flush(nil)
-		assert.True(t, w.spendFailing[k].retryAt.After(time.Now()), "held back again at once")
+		assert.True(t, w.spendFailing.rows[k].retryAt.After(time.Now()), "held back again at once")
 		refuse = false
 		due()
 		w.flush(nil)
 		assert.Equal(t, []string{"1", "2", "3"}, stored())
-		assert.Empty(t, w.spendFailing)
+		assert.Empty(t, w.spendFailing.rows)
 		assert.Empty(t, s.unsaved)
 	})
 }
@@ -564,7 +577,8 @@ func TestBudgetSpend_HeldRowIsWrittenAtShutdown(t *testing.T) {
 	w := NewAnalyticsWriter(db, 0, 0, time.Hour)
 	w.SetBudgetSpend(s)
 	s.Record(2, budgetPeriodConfig{}, 1)
-	w.spendFailing[[2]string{budgetSpendLLM, "2"}] = spendFailure{since: time.Now(), retryAt: time.Now().Add(time.Hour)}
+	start, end := calculateBudgetPeriod("", nil, time.Now())
+	w.spendFailing.rows[spendRowID{budgetSpendLLM, "2", start.Unix(), end.Unix()}] = spendFailure{since: time.Now(), retryAt: time.Now().Add(time.Hour)}
 	w.Start()
 	w.Stop()
 	var n int64
@@ -572,21 +586,145 @@ func TestBudgetSpend_HeldRowIsWrittenAtShutdown(t *testing.T) {
 	assert.EqualValues(t, 1, n)
 }
 
-// When the database takes no row at all, a flush stops after a few tries and
-// keeps everything for the next one.
-func TestBudgetSpend_NothingCanBeWritten(t *testing.T) {
-	db := setupEdgeSyncTestDB(t)
-	require.NoError(t, db.Migrator().DropTable(&database.BudgetSpend{}))
-	s := NewLLMBudgetSpend()
-	for id := uint(1); id <= 50; id++ {
-		s.Record(id, budgetPeriodConfig{}, 1)
+// A flush stops when the database, not a row, is the problem: at once if the
+// error says so, else after a few failures in a row, whatever was written
+// before. It keeps everything that was not written for the next one.
+func TestBudgetSpend_StopsWhenTheDatabaseFails(t *testing.T) {
+	refused := errors.New("refused")
+	always := func(err error) func(int) error { return func(int) error { return err } }
+	for name, tc := range map[string]struct {
+		fails          func(try int) error
+		tries, written int
+	}{
+		"every row":              {always(refused), writerMaxRowFailures, 0},
+		"after some rows":        {func(try int) error { return map[bool]error{true: refused}[try > 5] }, 5 + writerMaxRowFailures, 5},
+		"every second row":       {func(try int) error { return map[bool]error{true: refused}[try%2 == 0] }, 50, 25},
+		"full":                   {always(errors.New("database or disk is full")), 1, 0},
+		"full after some rows":   {func(try int) error { return map[bool]error{true: errors.New("SQLSTATE 53100")}[try > 5] }, 6, 5},
+		"locked":                 {always(errors.New("database is locked")), 1, 0},
+		"no connection":          {always(&net.OpError{Op: "dial", Err: refused}), 1, 0},
+		"a connection that ends": {always(fmt.Errorf("write: %w", io.ErrUnexpectedEOF)), 1, 0},
+		"closed":                 {always(errors.New("sql: database is closed")), 1, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var logs bytes.Buffer
+			old := log.Logger
+			log.Logger = zerolog.New(&logs)
+			t.Cleanup(func() { log.Logger = old })
+			s, failing := NewLLMBudgetSpend(), newSpendFailures()
+			for id := uint(1); id <= 50; id++ {
+				s.Record(id, budgetPeriodConfig{}, 1)
+			}
+			f := takeBudgetSpend([]spendSource{s}, failing)
+			require.Empty(t, s.unsaved)
+			tries := 0
+			err := f.writeEach(func(func(*gorm.DB) error) error { tries++; return tc.fails(tries) }, failing)
+			require.Error(t, err)
+			assert.Equal(t, tc.tries, tries)
+			f.finish()
+			assert.Len(t, s.unsaved, 50-tc.written)
+			assert.Empty(t, logs.String())
+		})
 	}
-	f := takeBudgetSpend([]spendSource{s}, nil)
-	require.Empty(t, s.unsaved)
-	tries := 0
-	err := f.writeEach(func(fn func(*gorm.DB) error) error { tries++; return db.Transaction(fn) }, spendFailures{})
-	require.Error(t, err)
-	assert.Equal(t, writerMaxRowFailures, tries)
-	f.finish()
-	assert.Len(t, s.unsaved, 50)
+}
+
+// Rows that are refused for long are reported once, together, without the keys
+// (a user's id), and then tried once a minute; the next period's row is not
+// held back with them.
+func TestBudgetSpend_RowsRefusedForLong(t *testing.T) {
+	var logs bytes.Buffer
+	old := log.Logger
+	log.Logger = zerolog.New(&logs)
+	t.Cleanup(func() { log.Logger = old })
+	now := time.Now()
+	b, failing := NewIdentityBudgets(), newSpendFailures()
+	b.now = func() time.Time { return now }
+	start, end := now.Add(-time.Hour), now.Add(time.Hour)
+	b.Sync([]budget.IdentityBudgetData{
+		{Scope: models.IdentityBudgetUser, Key: "987654", Limit: 9, Usage: 1, Period: budget.PeriodDaily, PeriodStart: start, PeriodEnd: end},
+		{Scope: models.IdentityBudgetUser, Key: "987655", Limit: 9, Usage: 1, Period: budget.PeriodDaily, PeriodStart: start, PeriodEnd: end},
+	}, false)
+	flush := func() (tries int) {
+		f := takeBudgetSpend([]spendSource{b}, failing)
+		_ = f.writeEach(func(func(*gorm.DB) error) error { tries++; return errors.New("refused") }, failing)
+		f.finish()
+		return tries
+	}
+	require.Equal(t, 2, flush())
+	require.Empty(t, logs.String())
+	for id, r := range failing.rows {
+		r.since = r.since.Add(-ledgerGiveUpAfter)
+		failing.rows[id] = r
+	}
+	require.Equal(t, 2, flush())
+	require.Equal(t, 1, strings.Count(logs.String(), "\n"), logs.String())
+	assert.Contains(t, logs.String(), `"budgets":2`)
+	assert.NotContains(t, logs.String(), "98765")
+	require.Zero(t, flush(), "held back")
+	require.Len(t, b.unsaved, 2)
+
+	now = now.Add(25 * time.Hour)
+	b.Record(987654, "", 1)
+	require.Equal(t, 1, flush(), "the next period")
+	require.NotContains(t, failing.rows, spendRowID{models.IdentityBudgetUser, "987654", start.Unix(), end.Unix()}, "forgotten")
+	require.Equal(t, 1, strings.Count(logs.String(), "\n"), logs.String())
+}
+
+// Without the table (a database that was not migrated) only one flush a minute
+// tries to store spend, so the others write their rows in one transaction.
+func TestBudgetSpend_NoTable(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		table := &database.BudgetSpend{}
+		require.NoError(t, db.Migrator().DropTable(table))
+		s := NewLLMBudgetSpend()
+		for id := uint(1); id <= 50; id++ {
+			s.Record(id, budgetPeriodConfig{}, 1)
+		}
+		w := NewAnalyticsWriter(db, 0, 0, 0)
+		w.SetBudgetSpend(s)
+		w.flush(nil)
+		require.Len(t, s.unsaved, 50)
+		require.True(t, takeBudgetSpend(w.spend, w.spendFailing).empty(), "nothing to try")
+		require.Len(t, s.unsaved, 50)
+
+		require.NoError(t, db.AutoMigrate(table))
+		w.spendFailing.noTableUntil = time.Now()
+		w.flush(nil)
+		require.Empty(t, s.unsaved)
+		var n int64
+		require.NoError(t, db.Model(table).Count(&n).Error)
+		require.EqualValues(t, 50, n)
+	})
+}
+
+// Rows of one budget in two periods are written in the same order by every
+// gateway.
+func TestSpendRowID_Order(t *testing.T) {
+	ids := []spendRowID{{"a", "1", 1, 2}, {"a", "1", 1, 3}, {"a", "1", 2, 1}, {"a", "2", 0, 0}, {"b", "1", 0, 0}}
+	for i, a := range ids {
+		for j, b := range ids {
+			assert.Equal(t, cmp.Compare(i, j), a.compare(b))
+		}
+	}
+}
+
+// Only the LLMs that the rows name are read, however many they are.
+func TestConfiguredLLMPeriods(t *testing.T) {
+	db := setupEdgeSyncTestDB(t)
+	n := budgetSpendBatch + 50
+	llms := make([]database.LLM, n+1)
+	for i := range llms {
+		llms[i] = database.LLM{Name: strconv.Itoa(i), Slug: strconv.Itoa(i), Vendor: "openai", BudgetPeriod: "daily"}
+	}
+	require.NoError(t, db.CreateInBatches(&llms, 50).Error)
+	var rows []database.BudgetSpend
+	for _, l := range llms[:n] {
+		r := newSpendRow(budgetSpendLLM, llmSpendKey(l.ID), time.Now(), time.Now(), 1, time.Time{}).BudgetSpend
+		rows = append(rows, r, r) // two periods
+	}
+	got, err := configuredLLMPeriods(db, rows)
+	require.NoError(t, err)
+	require.Len(t, got, n)
+	require.NotContains(t, got, llms[n].ID)
+	require.Equal(t, budgetPeriodConfig{kind: "daily"}, got[llms[0].ID])
 }

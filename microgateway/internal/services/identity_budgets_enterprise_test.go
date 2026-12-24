@@ -199,9 +199,7 @@ func TestIdentityBudgets_FailedLoadIsRetried(t *testing.T) {
 	h.syncIdentityBudgets(nil, false)
 	h.mu.Unlock()
 	require.NoError(t, x.svc.db.Migrator().RenameTable("away", table))
-	h.mu.Lock()
 	require.NoError(t, h.loadIdentityBudgets(h.db))
-	h.mu.Unlock()
 	require.NoError(t, h.identity.Check(5, ""), "the sync's set stays, though the stored one can be read again")
 }
 
