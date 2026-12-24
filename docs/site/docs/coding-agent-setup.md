@@ -1,0 +1,81 @@
+# Set Up a Coding Agent from the Portal
+
+The Portal has ready-made settings for Claude Code and Codex, so that they send their model requests through your company's gateway. If your administrator assigned a [policy](./coding-agent-policies.md), the settings follow it.
+
+| | Where | How the agent gets access |
+|---|---|---|
+| Enterprise | A project's page, **Set up a coding agent** | You sign in with `tyk-ai`, or use your project key if sign-in is off |
+| Community | An App's page, **Set up a coding agent** | The App's secret, in an environment variable |
+
+> **This setup is not enforced.** You can change these settings, and settings from elsewhere can override them. A repository's own settings override yours in Claude Code, including the address that your token and prompts are sent to. `claude -p` does not ask whether you trust a repository, so only run it in repositories that you trust. Where the settings have to hold, such as in CI, ask your administrator to [install them on the machine](./coding-agent-policies.md#how-settings-reach-a-machine).
+
+## Enterprise: with a project
+
+1. [Install `tyk-ai`](./tyk-ai-install.md).
+2. In the Portal, open the project and find **Set up a coding agent**. Choose the agent and, if there are several, the model provider.
+3. Copy the command and run it. For Claude Code it looks like this:
+
+   ```bash
+   tyk-ai setup claude-code --studio https://studio.example.com --project CHECKOUT
+   ```
+
+4. If it asks you to sign in, open the address it shows, [approve the sign-in](./coding-agent-sign-in.md#approve-a-sign-in) and choose the project.
+5. Start the agent.
+
+If the page shows no command, it shows the settings to add yourself, and what to do next.
+
+### What the setup command does
+
+`tyk-ai setup` adds the settings to your own file: `~/.claude/settings.json` for Claude Code, or `~/.codex/config.toml` for Codex. If you set `CLAUDE_CONFIG_DIR` or `CODEX_HOME`, it uses the file there.
+
+- Your other settings stay. The file as it was is kept next to it, with `.backup-` and the time in its name.
+- A file that it cannot read is not changed. Correct the file and run the command again.
+- It never writes a key or a token.
+- It warns you about a variable, such as `ANTHROPIC_API_KEY`, that the agent would use instead of your sign-in.
+
+Run it again to get newer settings, for example after your administrator changed the policy. It changes the settings for one project at a time: to change to another project, sign in again with `tyk-ai login` and choose that one.
+
+## Community: with an App
+
+The section is on the page of an active App whose secret is active.
+
+1. In the Portal, open the App and find **Set up a coding agent**. Choose the agent and, if there are several, the model provider.
+2. Save the settings in the file that the page names. If the file exists, add them to it.
+3. Start the agent with this variable set to the App's secret:
+
+   | Agent | Variable |
+   |---|---|
+   | Claude Code | `ANTHROPIC_AUTH_TOKEN` |
+   | Codex | `TYK_API_KEY` |
+
+The page and the settings never contain the secret. Keep it in your operating system's keychain or a password manager, never in a repository, a `.env` file or a shell startup file.
+
+There is no sign-in, so you don't need `tyk-ai`.
+
+## If there are no settings
+
+The page says why. The usual reasons:
+
+| Reason | What to do |
+|---|---|
+| No model provider that fits | Claude Code needs an Anthropic or Amazon Bedrock provider in the project or App, and Codex an OpenAI one |
+| The gateway's address is not configured | An administrator sets `PROXY_URL` |
+| The policy needs sign-in, which is turned off | An administrator turns on [sign-in for the agent](./coding-agent-sign-in.md), or changes the policy |
+| The policy locks the gateway, but has no address for this agent | An administrator adds the address to the policy |
+
+## For administrators
+
+- **`PROXY_URL` must be the address of a hub-managed Microgateway** if agents sign in. AI Studio's embedded gateway does not take sign-in tokens for model requests, and nothing detects a wrong address.
+- **Set `DOCS_URL_OVERRIDE`** to the public address of the documentation. The page links to [Install tyk-ai](./tyk-ai-install.md) there. The default address, `http://localhost` with the docs port, only works on the machine that runs AI Studio. With the docs server off and no override, the page shows no link.
+- **Without a policy,** the settings only set the gateway's address, how the agent gets access, and headers that name the agent and the project.
+- **Budgets for agent types** don't count or refuse the calls of an agent that uses an App's secret or a project key. They cover signed-in and registered agents at hub-managed Microgateways.
+
+## What was tested
+
+The commands and files from the Project page (Enterprise) and the App page (Community), with Claude Code and Codex on Linux, through a hub-managed Microgateway. For Windows, see [Install tyk-ai](./tyk-ai-install.md#what-was-tested). macOS has not been tested.
+
+## See also
+
+- [Coding Agent Policies](./coding-agent-policies.md)
+- [Sign In from Coding Tools](./coding-agent-sign-in.md): approve and end sign-ins
+- [Projects for Members](./projects-members.md) and [AI Portal](./ai-portal.md)

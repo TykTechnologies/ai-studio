@@ -32,6 +32,7 @@ An older version is still recognised, but AI Studio doesn't read its session hea
 | Interactive or unattended | Yes | Unattended only (`codex exec`) | No | No |
 
 - **OpenCode:** we checked the link between a sub-agent and the session that started it with 1.19.6 and 2.6.6.
+- **OpenCode 1 with Google models can retry without a visible limit.** If Google sends an error inside a stream that had already started, OpenCode 1.19.6 repeats the request at once: 41 requests in about 17 seconds in our test, until the test stopped it. The gateway is not the cause; it also happens without one. A stream that ends in unreadable data has the same effect with every model format. OpenCode 2 waits longer between retries in both cases. We ran each case once.
 - **Claude Code:** compaction and side requests have no turn, even with hint headers.
 - **Goose:** the cost of a sub-agent is not included in the session that started it. Goose numbers its sessions per installation and day, so one user with two installations and one App can have two sessions shown as one.
 - **Codex:** a sub-agent's calls carry the turn of the user's prompt that led to them.
@@ -200,5 +201,6 @@ A [rate limit rule](./rate-limiting.md) for an agent type counts **verified type
 
 - [Agent Identity](./agent-identity.md): registered agents, users and assurance
 - [Sign In from Coding Tools](./coding-agent-sign-in.md) (Enterprise)
+- [Set Up a Coding Agent from the Portal](./coding-agent-setup.md)
 - [Coding Agent Policies](./coding-agent-policies.md)
 - [Agent Call Tracing](./agent-tracing.md) (Enterprise): what happened inside a session

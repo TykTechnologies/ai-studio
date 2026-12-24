@@ -43,7 +43,7 @@ Users access the AI Portal through a web browser at the configured URL for their
 1.  **Authentication:** Users log in using their credentials (username/password, SSO, or other configured authentication methods).
 2.  **Overview:** Upon login, developers land on the Overview: their apps (status, budget, last access) and the assets they can build with, with a search box that opens Browse.
 3.  **Browse:** Users search and filter one catalog of everything their teams can use, open an asset's detail page, and start an app from it ("Build app", or "Get access" for a data source). The old per-catalog pages redirect into Browse filtered by that catalog.
-4.  **Apps:** Users create apps, wait for an administrator to approve the credential, and read the endpoint documentation on the app page.
+4.  **Apps:** Users create apps, wait for an administrator to approve the credential, and read the endpoint documentation on the app page. In the Community Edition, that page also has the [setup for Claude Code and Codex](./coding-agent-setup.md#community-with-an-app).
 5.  **Chat Selection:** Users can select from available Chat Experiences to start or continue conversations.
 6.  **Documentation Access:** Users can browse integrated documentation to learn about available capabilities.
 7.  **Profile Management:** Users can update their profile settings, preferences, and view usage statistics.

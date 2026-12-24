@@ -138,7 +138,7 @@ OpenCode signs in through the browser. The issuer is `https://<studio>/x/opencod
 
 If AI Studio runs under a base path, your reverse proxy must also forward OpenCode's discovery request. See [Serving under a path prefix](./configuration.md#serving-under-a-path-prefix).
 
-The gateway is a default in OpenCode, not a lock. See [Set up OpenCode](./coding-agent-policies.md#set-up-opencode).
+OpenCode's gateway setting can be overridden by user and project config.
 
 ## The tyk-ai helper
 
@@ -153,6 +153,7 @@ The gateway is a default in OpenCode, not a lock. See [Set up OpenCode](./coding
 | Command | What it does |
 |---|---|
 | `tyk-ai login --agent <tool> --studio <url>` | Signs in with a code. Add `--browser` to use a browser on this machine |
+| `tyk-ai setup claude-code` or `tyk-ai setup codex`, with `--studio <url>` | Signs in if needed, and [writes the settings](./coding-agent-setup.md#what-the-setup-command-does) for a project |
 | `tyk-ai token --agent <tool> --studio <url>` | Prints a valid token, and renews it when needed |
 | `tyk-ai logout --agent <tool> --studio <url>` | Ends the sign-in in AI Studio and deletes it here |
 
