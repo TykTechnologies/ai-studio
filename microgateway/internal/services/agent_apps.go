@@ -519,10 +519,6 @@ func agentAppFlagChanges(db *gorm.DB) (promoted, demoted []uint32, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	var others []uint32
-	if err := db.Unscoped().Model(&database.App{}).Where("agent <> ?", true).Pluck("id", &others).Error; err != nil {
-		return nil, nil, err
-	}
 	// Read after the flags: an App is noted before it is stored, so one
 	// stored meanwhile is not taken for one the list dropped.
 	agentState.mu.Lock()
@@ -543,10 +539,12 @@ func agentAppFlagChanges(db *gorm.DB) (promoted, demoted []uint32, err error) {
 			demoted = append(demoted, id)
 		}
 	}
-	for _, id := range others {
-		if known[id] {
-			promoted = append(promoted, id)
+	for some := range slices.Chunk(slices.Sorted(maps.Keys(known)), agentFlagBatch) {
+		var ids []uint32
+		if err := db.Unscoped().Model(&database.App{}).Where("id IN ? AND agent <> ?", some, true).Pluck("id", &ids).Error; err != nil {
+			return nil, nil, err
 		}
+		promoted = append(promoted, ids...)
 	}
 	return promoted, demoted, nil
 }

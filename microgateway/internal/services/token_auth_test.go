@@ -169,6 +169,7 @@ func openFileDB(t *testing.T, path string) *gorm.DB {
 	db, err := gorm.Open(sqlite.Open(path), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, database.Migrate(db))
+	require.NoError(t, database.EnsureConfigGenerationCallbacks(db)) // as Connect does
 	t.Cleanup(func() {
 		if sqlDB, err := db.DB(); err == nil {
 			_ = sqlDB.Close()
@@ -272,7 +273,7 @@ func TestTokenBindingStore_DeltaWritesItsRowsOnly(t *testing.T) {
 	assert.True(t, settledNow(store.lists))
 
 	// A delta that cannot be stored is used anyway, and tried again: then
-	// the whole table is stored.
+	// what changed since the last write is stored, with what came later.
 	var full atomic.Bool
 	var refused atomic.Int32
 	full.Store(true)
@@ -291,7 +292,7 @@ func TestTokenBindingStore_DeltaWritesItsRowsOnly(t *testing.T) {
 	require.NoError(t, store.Apply(tokenbinding.Delta(t3, t3.Hash(), t4)))
 	full.Store(false)
 	waitStored(t, store.lists)
-	assert.Equal(t, t4, stored(), "the whole table is stored after a failed write")
+	assert.Equal(t, t4, stored(), "stored after a failed write")
 }
 
 // A nil issuer in a snapshot is skipped, without a panic. (Visor on #1256)

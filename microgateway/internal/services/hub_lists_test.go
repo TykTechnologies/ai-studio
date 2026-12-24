@@ -432,6 +432,32 @@ func TestAgentFlagStoredDuringASnapshot(t *testing.T) {
 	assert.True(t, agentFlag(t, db, 10))
 }
 
+// The flags of a list from before a snapshot are written after the snapshot's
+// Apps were stored and before its agents are in use. They are the snapshot's
+// again once it is in use.
+func TestAgentFlagsAfterANewerSnapshot(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		resetAgents(t)
+		store := restartEdge(t, db)
+		read := time.Now()
+		list := agentsList()
+		list.ReadAt = timestamppb.New(read)
+		require.NoError(t, store.ApplyAgentLists(list))
+		s := exceptionSnapshot()
+		s.ReadAt = timestamppb.New(read.Add(time.Second))
+		s.Apps = append(s.Apps, pbApp(10, "agent", true))
+		s.AgentApps = []*pb.AgentAppConfig{agentCfg(10, models.AgentStatusActive, "")}
+		require.NoError(t, NewEdgeSyncService(db, "").SyncConfiguration(s))
+		waitStored(t, store.lists)
+		require.True(t, agentFlag(t, db, 10))
+
+		require.NoError(t, setAgentAppFlags(db, []uint32{10}, false)) // the list's
+		installAgentApps(s.AgentApps, readTime(s.ReadAt), time.Time{})
+		waitStored(t, store.lists)
+		assert.True(t, agentFlag(t, db, 10))
+	})
+}
+
 // An edge that is stopped while a list waits to be stored stores it first:
 // the next start has the suspension.
 func TestStoppedEdgeStoresTheLatestLists(t *testing.T) {
