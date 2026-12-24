@@ -429,6 +429,9 @@ func (s *Service) SetMemberAppActive(ctx context.Context, appID uint, active boo
 		}
 		s.auditAgentStatus(ctx, appID, previous, models.AgentStatusActive, 0, true)
 		s.agentStatusChanged(appID)
+		// The sync at the key switch still found a suspended agent, which
+		// gets no MCP access.
+		s.syncAppMCPGrants(appID)
 		return nil
 	}
 	// Suspending: the agent status first (fail closed: token-bound calls

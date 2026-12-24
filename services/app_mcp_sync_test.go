@@ -23,7 +23,7 @@ func (g *grantSyncs) SyncAppGrants(_ context.Context, appID uint) error {
 	if err := g.s.DB.Preload("Credential").First(&app, appID).Error; err != nil {
 		return err
 	}
-	g.usable = append(g.usable, app.IsActive && app.Credential.Active)
+	g.usable = append(g.usable, app.AgentUsable() && app.IsActive && app.Credential.Active)
 	return nil
 }
 
@@ -73,6 +73,57 @@ func TestAppAccessChanges_SyncTheMCPGrants(t *testing.T) {
 	syncs.usable = nil
 	require.NoError(t, s.DeleteUser(owner))
 	assert.Equal(t, []bool{false, false}, syncs.usable, "both of the owner's apps")
+}
+
+// The last sync of a change finds the App as the change leaves it. An agent
+// member's key goes on before its status, so its reactivation syncs twice.
+func TestMemberAppAccessChanges_SyncTheMCPGrants(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		app  func(t *testing.T) (*Service, *models.App)
+		want []bool
+	}{
+		"a person": {func(t *testing.T) (*Service, *models.App) {
+			s, app, _, _ := memberAppFixture(t)
+			return s, app
+		}, []bool{false, true}},
+		"an agent": {func(t *testing.T) (*Service, *models.App) {
+			s, _ := setupAppTest(t)
+			return s, agentMemberApp(t, s, "agent-lead@example.test", "FLT-MCP")
+		}, []bool{false, false, true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, app := tc.app(t)
+			syncs := &grantSyncs{s: s}
+			s.TykMCP = syncs
+			require.NoError(t, s.SetMemberAppActive(ctx, app.ID, false, models.CredentialSuspendedMembership))
+			require.NoError(t, s.SetMemberAppActive(ctx, app.ID, true, ""))
+			assert.Equal(t, tc.want, syncs.usable)
+		})
+	}
+
+	s, _ := setupAppTest(t)
+	app := agentMemberApp(t, s, "agent-lead@example.test", "FLT-MCP")
+	syncs := &grantSyncs{s: s}
+	s.TykMCP = syncs
+	require.NoError(t, s.RevokeMemberAgent(ctx, app.ID))
+	assert.Equal(t, []bool{false}, syncs.usable)
+}
+
+// An agent that is not a project member.
+func TestAgentStatusChanges_SyncTheMCPGrants(t *testing.T) {
+	s, db := setupAppTest(t)
+	owner := createTestAppUser(t, s, "owner@example.com", "Owner")
+	app := &models.App{Name: "A", UserID: owner.ID, Kind: models.AppKindAgent}
+	require.NoError(t, app.Create(db))
+	require.NoError(t, app.ActivateCredential(db))
+	syncs := &grantSyncs{s: s}
+	s.TykMCP = syncs
+	for _, status := range []string{models.AgentStatusSuspended, models.AgentStatusActive, models.AgentStatusRevoked} {
+		_, err := s.SetAgentStatus(app.ID, status, owner.ID)
+		require.NoError(t, err)
+	}
+	assert.Equal(t, []bool{false, true, false}, syncs.usable)
 }
 
 // tokensAtSync records, at each SyncAppGrants, the App's MCP OAuth tokens
