@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -174,6 +175,10 @@ func TestOnBehalfOfHint_BeforePostAuthPlugins(t *testing.T) {
 				assert.Equal(t, tc.subject, id.Subject.ID)
 				assert.Equal(t, tc.how, id.Subject.Verification)
 				assert.Zero(t, id.UserID, "never resolved to a user")
+				assert.Equal(t, tc.subject == "bob", id.SubjectFromHint)
+				if tc.how == authidentity.VerificationDeclared {
+					assert.Empty(t, vendorEndUserInput(id), "an ignored hint is not the vendor's end user")
+				}
 			}
 			cv := requirementsValidator()
 			cv.authHooks = &AuthHooks{OnBehalfOfHint: tc.mode,
@@ -279,6 +284,61 @@ func TestOnBehalfOfHint_KeepsTheAuthPluginsUser(t *testing.T) {
 			})))
 			assert.True(t, served, w.Body.String())
 			assert.Equal(t, 2, hooked, "on both hops")
+		})
+	}
+}
+
+// A tool request runs no post-auth plugin; its hint is dealt with all the
+// same.
+func TestOnBehalfOfHint_ToolRoute(t *testing.T) {
+	db, cancel := setupTest(t)
+	defer tearDownTest(db, cancel)
+	f := newOAuthACLFixture(t, db)
+	t.Cleanup(func() { f.proxy.credValidator.SetAuthHooks(nil) })
+	for _, tc := range []struct {
+		name    string
+		mode    authidentity.HintMode
+		may     bool
+		how     authidentity.Verification
+		refused bool
+	}{
+		{"not permitted, reject", authidentity.HintReject, false, "", true},
+		{"not permitted, ignore", authidentity.HintIgnore, false, authidentity.VerificationDeclared, false},
+		{"permitted", authidentity.HintReject, true, authidentity.VerificationAsserted, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var denied []identityaudit.Denial
+			f.proxy.credValidator.SetAuthHooks(&AuthHooks{OnBehalfOfHint: tc.mode,
+				IdentityDenied: func(d identityaudit.Denial) { denied = append(denied, d) },
+				ResolveAgent: func(_ *http.Request, id *AuthIdentity) error {
+					id.AgentID, id.AgentMayAssertSubject = strconv.FormatUint(uint64(id.AppID), 10), tc.may
+					return nil
+				}})
+			var got *AuthIdentity
+			r := mcpRequest(t, f.toolA.Slug, "", initializePayloadForTest())
+			r.Header.Set("Authorization", f.appA.Credential.Secret)
+			r.Header.Set("X-Tyk-User-Id", "bob")
+			w := httptest.NewRecorder()
+			f.proxy.credValidator.Middleware(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+				got = AuthIdentityFromContext(r.Context())
+			})).ServeHTTP(w, r)
+			if !tc.may {
+				require.Len(t, denied, 1)
+				assert.Equal(t, AuthTargetTool, denied[0].ResourceType)
+				assert.Equal(t, !tc.refused, denied[0].Ignored)
+			} else {
+				assert.Empty(t, denied)
+			}
+			if tc.refused {
+				assert.Nil(t, got)
+				assert.Equal(t, http.StatusForbidden, w.Code)
+				assert.Contains(t, w.Body.String(), authidentity.ErrOnBehalfOfNotPermitted)
+				return
+			}
+			require.NotNil(t, got, w.Body.String())
+			assert.Equal(t, "bob", got.OnBehalfOf())
+			assert.Equal(t, tc.how, got.Subject.Verification)
+			assert.Zero(t, got.UserID)
 		})
 	}
 }
