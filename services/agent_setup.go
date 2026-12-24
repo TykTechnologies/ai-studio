@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -104,6 +105,8 @@ type SetupPolicy struct {
 type AgentSetup struct {
 	AgentType string `json:"agent_type"`
 	Name      string `json:"name"`
+	// Project is the budget code of the project that the setup is for.
+	Project string `json:"project"`
 	// Unavailable is why there are no files, "" if there are.
 	Unavailable string `json:"unavailable,omitempty"`
 	// Providers are those the user can choose from. It is empty if the
@@ -115,6 +118,9 @@ type AgentSetup struct {
 	// Policy is nil if none is assigned.
 	Policy *SetupPolicy `json:"policy"`
 	Files  []SetupFile  `json:"files"`
+	// SetupCommand is the tyk-ai command that signs in and writes Files, "" if
+	// there is none.
+	SetupCommand string `json:"setup_command,omitempty"`
 	// SignInCommand signs the agent in, "" if the agent does that itself.
 	SignInCommand string `json:"sign_in_command,omitempty"`
 	// KeyEnv is the environment variable that the user sets to their own key,
@@ -153,7 +159,7 @@ func AgentSetups(db *gorm.DB, in AgentSetupInput) ([]AgentSetup, error) {
 
 func (a setupAgent) setup(db *gorm.DB, in AgentSetupInput, llms []models.LLM) (*AgentSetup, error) {
 	out := &AgentSetup{
-		AgentType: a.agentType, Name: a.agentType, Notice: a.notice,
+		AgentType: a.agentType, Name: a.agentType, Project: in.ProjectCode, Notice: a.notice,
 		Providers: []SetupProvider{}, Files: []SetupFile{}, Warnings: []emit.Warning{},
 	}
 	var names []string
@@ -255,7 +261,24 @@ func (a setupAgent) setup(db *gorm.DB, in AgentSetupInput, llms []models.LLM) (*
 		cmd[1] = "login"
 		out.SignInCommand = cmd.Shell()
 	}
+	if signIn {
+		out.SetupCommand = setupCommand(input, out)
+	}
 	return out, nil
+}
+
+// setupCommand is the tyk-ai setup command for s, or "" if Studio's address is
+// not one that tyk-ai takes.
+func setupCommand(in emit.Input, s *AgentSetup) string {
+	cmd, err := emit.TokenCommand(in)
+	if err != nil {
+		return ""
+	}
+	cmd = emit.Command{cmd[0], "setup", in.AgentSlug, "--studio", cmd[len(cmd)-1], "--project", in.Project}
+	if len(s.Providers) > 1 {
+		cmd = append(cmd, "--provider", strconv.FormatUint(uint64(s.ProviderID), 10))
+	}
+	return cmd.Shell()
 }
 
 // choose lists the providers for a, and picks the user's or the only one. It

@@ -131,6 +131,7 @@ func TestSignedInAgentSetup(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &s))
 	assert.Equal(t, models.AgentTypeClaudeCode, s.AgentType)
+	assert.Equal(t, "SEVEN", s.Project)
 	assert.Len(t, s.Providers, 2)
 	assert.Empty(t, s.Files, "none is chosen")
 	assert.Contains(t, s.Notice, "claude -p")

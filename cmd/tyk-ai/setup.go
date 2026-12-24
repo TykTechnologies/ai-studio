@@ -46,6 +46,8 @@ var harnesses = []harness{
 
 // setupAnswer is what Studio answers (services.AgentSetup).
 type setupAnswer struct {
+	// Project is the budget code of the project that the sign-in is for.
+	Project     string `json:"project"`
 	Unavailable string `json:"unavailable"`
 	Providers   []struct {
 		ID   uint   `json:"id"`
@@ -73,6 +75,7 @@ type setupAnswer struct {
 // settings file. It never writes a key.
 func runSetup(ctx context.Context, a *app, fs *flag.FlagSet, args []string) error {
 	f := cliflags.Register(fs)
+	project := fs.String("project", "", "the budget code of the project to set up; without it, the one that you signed in for")
 	provider := fs.String("provider", "", "the model provider to use, by name or ID, if the project has several")
 	browser := fs.Bool("browser", false, "sign in with a browser on this machine instead of a code")
 	fs.Usage = func() {
@@ -118,7 +121,7 @@ func runSetup(ctx context.Context, a *app, fs *flag.FlagSet, args []string) erro
 		return err
 	}
 
-	s, err := a.fetchSetup(ctx, t, *provider)
+	s, err := a.fetchSetup(ctx, t, *project, *provider)
 	if err != nil {
 		return err
 	}
@@ -134,6 +137,7 @@ func runSetup(ctx context.Context, a *app, fs *flag.FlagSet, args []string) erro
 		return err
 	}
 	say := func(format string, args ...any) { fmt.Fprintf(a.stderr, format+"\n", args...) }
+	say("Set up %s for the project %s.", h.agent, oneLine(s.Project))
 	switch {
 	case !written:
 		say("%s already has these settings.", path)
@@ -183,8 +187,9 @@ func setsEnv(path, name string) bool {
 	return v != nil && v != ""
 }
 
-// fetchSetup asks Studio for the setup, with the provider the user named.
-func (a *app) fetchSetup(ctx context.Context, t cliflags.Target, provider string) (*setupAnswer, error) {
+// fetchSetup asks Studio for the setup, with the provider the user named. It
+// is an error if the sign-in is not for project, unless that is "".
+func (a *app) fetchSetup(ctx context.Context, t cliflags.Target, project, provider string) (*setupAnswer, error) {
 	get := func(query string) (*setupAnswer, error) {
 		res, err := a.get(ctx, t, "/setup"+query, "", httpx.Timeout, httpx.Timeout)
 		if err != nil {
@@ -193,6 +198,10 @@ func (a *app) fetchSetup(ctx context.Context, t cliflags.Target, provider string
 		var s setupAnswer
 		if json.Unmarshal(res.body, &s) != nil || s.Notice == "" {
 			return nil, fmt.Errorf("%w: %d, but no setup; check the address of AI Studio", login.ErrUnexpected, res.status)
+		}
+		if project != "" && !strings.EqualFold(project, s.Project) { // as models.BudgetCodeKey
+			return nil, fmt.Errorf("nothing was changed: you are signed in for the project %s, not %s. Sign in again, choose %[2]s, and then repeat this command. To sign in, run: %[3]s",
+				oneLine(s.Project), oneLine(project), t.Command("login"))
 		}
 		return &s, nil
 	}
