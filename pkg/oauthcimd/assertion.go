@@ -30,9 +30,10 @@ const (
 var (
 	// ErrAssertion is wrapped by every refusal of a client assertion.
 	ErrAssertion = errors.New("invalid client assertion")
-	// ErrAssertionNotChecked is wrapped instead when there were no usable
-	// keys to check the assertion with (the jwks_uri could not be read):
-	// nothing says it is bad, so the client may try again.
+	// ErrAssertionNotChecked is wrapped instead when the assertion could not
+	// be checked with the client's current keys: the jwks_uri could not be
+	// read, or was read too recently to look for a new key. Nothing says the
+	// assertion is bad, so the client may try again.
 	ErrAssertionNotChecked = errors.New("client assertion could not be checked")
 )
 
@@ -65,7 +66,8 @@ type VerifiedAssertion struct {
 // URL policy and cached), with an RS, PS or ES 256 to 512 algorithm only,
 // and its claims: iss = sub = ClientID, aud only names Audiences, exp in the
 // future and at most MaxAssertionLifetime ahead, jti present. A refusal
-// wraps ErrAssertion, or ErrAssertionNotChecked without usable keys. Replay is the caller's: it holds the jti until
+// wraps ErrAssertion, or ErrAssertionNotChecked when the client's current
+// keys could not be checked. Replay is the caller's: it holds the jti until
 // ExpiresAt across replicas.
 //
 // The Enterprise Edition registers one (RegisterClientAssertionVerifier);

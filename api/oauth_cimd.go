@@ -119,7 +119,7 @@ func (a *API) verifyClientAssertion(c *gin.Context, where string, client *models
 	if err != nil {
 		log.Printf("%s: client assertion of %s refused: %v", where, client.ClientID, err)
 		if errors.Is(err, oauthcimd.ErrAssertionNotChecked) {
-			c.JSON(http.StatusServiceUnavailable, OAuthErrorResponse{Error: "temporarily_unavailable", ErrorDescription: "The client's keys could not be read; try again."})
+			c.JSON(http.StatusServiceUnavailable, OAuthErrorResponse{Error: "temporarily_unavailable", ErrorDescription: "The client's current keys could not be checked; try again."})
 			return false
 		}
 		invalidClient(c, "Client authentication failed (invalid client assertion).")
