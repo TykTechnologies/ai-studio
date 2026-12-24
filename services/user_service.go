@@ -114,7 +114,8 @@ func (s *Service) CreateUser(dto UserDTO) (*models.User, error) {
 
 // createUser is CreateUser for a user of the given auth source. with, when
 // not nil, runs in the transaction that creates the user, so that both are
-// stored or neither is.
+// stored or neither is. An error can also come from a step after that
+// transaction (the administrator's role binding): both are stored then.
 func (s *Service) createUser(dto UserDTO, authSource string, with func(tx *gorm.DB, user *models.User) error) (*models.User, error) {
 	if err := validAccountType(dto.AccountType); err != nil {
 		return nil, err

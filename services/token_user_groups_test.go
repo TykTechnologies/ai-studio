@@ -384,6 +384,12 @@ func TestTokenUserGroups_OtherReplicaCreatedTheUser(t *testing.T) {
 			res := resolve(t, f.svc, req)
 			require.True(t, raced)
 			assert.False(t, res.Created)
+			if name == "without iat" { // it cannot change the teams, as for any user who has some
+				assert.Equal(t, services.TokenUserTokenRefused, res.Status, res.Reason)
+			} else {
+				require.Equal(t, services.TokenUserResolved, res.Status, res.Reason)
+				assert.Equal(t, f.user.ID, res.User.ID)
+			}
 			assert.Equal(t, []string{"eng"}, f.stored())
 			assert.Equal(t, before, f.record())
 		})

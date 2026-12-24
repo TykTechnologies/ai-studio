@@ -258,7 +258,11 @@ func TestResolveTokenUserJITConcurrent(t *testing.T) {
 func TestResolveTokenUserJITInterrupted(t *testing.T) {
 	svc, issuer, trail := newTokenUserService(t, func(i *models.TokenIssuer) { i.JITProvisioning = true })
 	interrupted, down := false, false
+	var sources []string // of the users, as inserted: what events and plugins see
 	write := func(db *gorm.DB) {
+		if u, ok := db.Statement.Dest.(*models.User); ok && !down && u.ID == 0 {
+			sources = append(sources, u.AuthSource)
+		}
 		if !interrupted && db.Statement.Table == "user_external_identities" {
 			interrupted, down = true, true
 		}
@@ -284,6 +288,7 @@ func TestResolveTokenUserJITInterrupted(t *testing.T) {
 	require.Equal(t, services.TokenUserResolved, res.Status, res.Reason)
 	assert.True(t, res.Created)
 	assert.Equal(t, models.AuthSourceToken, res.User.AuthSource)
+	assert.Equal(t, []string{models.AuthSourceToken, models.AuthSourceToken}, sources, "not admin first")
 	assert.Len(t, trail.recs, 1)
 }
 
