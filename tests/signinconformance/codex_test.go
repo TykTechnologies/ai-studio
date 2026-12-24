@@ -165,12 +165,17 @@ func codexImage(t *testing.T) string {
 	if image := os.Getenv("SIGNIN_CODEX_IMAGE"); image != "" {
 		return image
 	}
-	version := env("SIGNIN_CODEX_VERSION", codexVersion)
-	image := "signin-codex:" + version
-	dockerfile, err := os.Open("codex.Dockerfile")
+	return buildImage(t, "codex", env("SIGNIN_CODEX_VERSION", codexVersion))
+}
+
+// buildImage builds an agent's Dockerfile with that version of it.
+func buildImage(t *testing.T, agent, version string) string {
+	t.Helper()
+	image := "signin-" + agent + ":" + version
+	dockerfile, err := os.Open(agent + ".Dockerfile")
 	require.NoError(t, err)
 	defer dockerfile.Close()
-	cmd := exec.Command("docker", "build", "-q", "--build-arg", "CODEX_VERSION="+version, "-t", image, "-")
+	cmd := exec.Command("docker", "build", "-q", "--build-arg", strings.ToUpper(agent)+"_VERSION="+version, "-t", image, "-")
 	cmd.Stdin = dockerfile
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err, "docker build: %s", out)

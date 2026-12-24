@@ -919,7 +919,7 @@ test-vendors-preflight: ## Verify vendor credentials and model IDs without spend
 # and TYK_AI_LICENSE in the environment or dev/.env.secrets.
 # SIGNIN_VENDOR=anthropic or openai also reads test-secrets/vendors.env and
 # spends money. SIGNIN_RUN selects tests, such as SIGNIN_RUN=TestCodex. Takes
-# about 30 minutes, mostly waiting for tokens to expire.
+# about 45 minutes, mostly waiting for tokens to expire.
 
 # The license and vendor key come from the environment or the gitignored files.
 define SIGNIN_ENV
@@ -932,7 +932,8 @@ endef
 .PHONY: test-signin-conformance
 test-signin-conformance: ## Sign a real Claude Code and Codex in to a local Studio and Microgateway (Enterprise; needs tmux, claude and docker)
 	@$(SIGNIN_ENV) missing=; \
-	for tool in tmux docker "$${CLAUDE_BIN:-claude}"; do command -v "$$tool" >/dev/null || missing="$$missing\n  $$tool: not found on the PATH"; done; \
+	case "$$SIGNIN_RUN" in TestPolicy*|TestCodex*) set -- tmux docker;; *) set -- tmux docker "$${CLAUDE_BIN:-claude}";; esac; \
+	for tool in "$$@"; do command -v "$$tool" >/dev/null || missing="$$missing\n  $$tool: not found on the PATH"; done; \
 	[ -n "$$TYK_AI_LICENSE" ] || missing="$$missing\n  TYK_AI_LICENSE: not set (environment or dev/.env.secrets)"; \
 	[ -f enterprise/go.mod ] || missing="$$missing\n  enterprise submodule: run make init-enterprise"; \
 	case "$$SIGNIN_VENDOR" in \
@@ -949,7 +950,14 @@ test-signin-conformance: ## Sign a real Claude Code and Codex in to a local Stud
 	cd microgateway && CGO_ENABLED=1 go build -tags enterprise -o ../bin/signin-gateway ./cmd/microgateway
 	CGO_ENABLED=0 go build -o bin/tyk-ai ./cmd/tyk-ai
 	@$(SIGNIN_ENV) export SIGNIN_STUDIO_BIN=$(CURDIR)/bin/signin-studio SIGNIN_GATEWAY_BIN=$(CURDIR)/bin/signin-gateway SIGNIN_TYK_AI_BIN=$(CURDIR)/bin/tyk-ai; \
-	go test -tags signinlive -v -count=1 -timeout 60m -run "$${SIGNIN_RUN:-.}" ./tests/signinconformance
+	go test -tags signinlive -v -count=1 -timeout 90m -run "$${SIGNIN_RUN:-.}" ./tests/signinconformance
+
+# The part of it that checks the policies of coding agents, with the current
+# releases of Claude Code and Codex in containers and always a mock vendor.
+# SIGNIN_REPORT names a file for the result as a Markdown table.
+.PHONY: test-policy-conformance
+test-policy-conformance: ## Check that the current Claude Code and Codex get and obey a policy (Enterprise; needs tmux and docker)
+	@SIGNIN_VENDOR= SIGNIN_RUN=TestPolicy SIGNIN_COMMIT="$$(git rev-parse HEAD)" $(MAKE) test-signin-conformance
 
 .PHONY: test-vendors-update-golden
 test-vendors-update-golden: ## Refresh golden envelope snapshots

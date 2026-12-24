@@ -49,6 +49,7 @@ func TestMain(m *testing.M) {
 		_, _ = io.Copy(io.Discard, os.Stdin) // ends with the test binary
 		stopOwned(func(v string) bool { return v == o })
 		_ = os.RemoveAll(os.Getenv(rootVar))
+		removeNetworks(o)
 		return
 	}
 	if err := startReaper(); err != nil {
@@ -76,12 +77,26 @@ func startReaper() error {
 		return err
 	}
 	cmd := exec.Command(self)
-	cmd.Env = []string{reaperVar + "=" + owner, rootVar + "=" + tmpRoot}
+	cmd.Env = []string{reaperVar + "=" + owner, rootVar + "=" + tmpRoot, "PATH=" + os.Getenv("PATH")}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // Ctrl-C does not reach it
 	if reaperPipe, err = cmd.StdinPipe(); err != nil {
 		return err
 	}
 	return cmd.Start()
+}
+
+// removeNetworks removes a run's Docker networks, which carry its owner as a
+// label. A network goes only after its containers.
+func removeNetworks(owner string) {
+	out, _ := exec.Command("docker", "network", "ls", "-q", "--filter", "label="+ownerVar+"="+owner).Output()
+	for _, id := range strings.Fields(string(out)) {
+		for range 20 {
+			if exec.Command("docker", "network", "rm", id).Run() == nil {
+				break
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+	}
 }
 
 // ownerEnv marks a process as this run's.
