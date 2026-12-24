@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
@@ -958,18 +959,24 @@ func respondTokenBindingApprovalError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, services.ErrTokenBindingNotPending):
 		jsonError(c, http.StatusConflict, "Conflict", err.Error())
+	case errors.Is(err, services.ErrAgentSuspended):
+		// Suspended while it awaited approval: it still awaits it.
+		jsonError(c, http.StatusConflict, "Conflict", "This agent is suspended. Resume it, then approve it.")
+	case errors.Is(err, models.ErrAgentRevoked):
+		jsonError(c, http.StatusConflict, "Conflict", "This agent is revoked, so it cannot be approved. Reject it instead.")
 	case writeProjectErrorIfKnown(c, err):
 		// A projects service error (a project agent's approval), answered
 		// as the projects API answers it.
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		jsonError(c, http.StatusNotFound, "Not Found", "Not found")
 	default:
+		logger.Errorf("token binding approval: %v", err)
 		jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Could not process the approval")
 	}
 }
 
 // @Summary Approve an App awaiting approval for its token client
-// @Description Accepts an App auto-provisioned for a token client while approval was required: the App and its key are activated and the binding approved, so the client authenticates within the binding push. Activating the App also approves it. 409 when the App is not awaiting approval. Needs the publish permission on apps, as activating an App does. Enterprise.
+// @Description Accepts an App auto-provisioned for a token client while approval was required: the App and its key are activated and the binding approved, so the client authenticates within the binding push. Activating the App also approves it. 409 when the App is not awaiting approval, or is an agent that was suspended or revoked meanwhile. Needs the publish permission on apps, as activating an App does. Enterprise.
 // @Tags apps
 // @Produce json
 // @Param id path int true "App ID"

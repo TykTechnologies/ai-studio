@@ -862,7 +862,7 @@ func (a *API) getUserAppDetails(c *gin.Context) {
 			}(),
 			Credential: CredentialDetail{
 				KeyID:  credential.KeyID,
-				Secret: credential.Secret,
+				Secret: portalAppSecret(app, credential),
 				Active: credential.Active,
 			},
 			MonthlyBudget:   app.MonthlyBudget,

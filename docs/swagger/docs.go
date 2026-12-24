@@ -5253,7 +5253,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Activate the credential associated with an app. 409 for a revoked agent App (revoked is final).",
+                "description": "Activate the credential associated with an app. 409 for an agent App that is suspended (resume the agent instead) or revoked (final).",
                 "consumes": [
                     "application/json"
                 ],
@@ -6358,7 +6358,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). Revoked is final (409 afterwards). After a suspend or revoke, warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 400 for an App that is not an agent.",
+                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). An agent suspended here, its owner's suspension included, can be resumed only here: the portal's resume answers 409. Revoked is final (409 afterwards). After a suspend or revoke, warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 400 for an App that is not an agent.",
                 "produces": [
                     "application/json"
                 ],
@@ -6456,7 +6456,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). Revoked is final (409 afterwards). After a suspend or revoke, warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 400 for an App that is not an agent.",
+                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). An agent suspended here, its owner's suspension included, can be resumed only here: the portal's resume answers 409. Revoked is final (409 afterwards). After a suspend or revoke, warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 400 for an App that is not an agent.",
                 "produces": [
                     "application/json"
                 ],
@@ -6508,7 +6508,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). Revoked is final (409 afterwards). After a suspend or revoke, warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 400 for an App that is not an agent.",
+                "description": "Sets an agent App's status (active, suspended, revoked). Suspend and revoke switch the App's key off (suspended_reason agent_suspended) and take its token client off the edges; reactivate switches the key back on only if the suspension switched it off (a key deactivated by hand stays off). An agent suspended here, its owner's suspension included, can be resumed only here: the portal's resume answers 409. Revoked is final (409 afterwards). After a suspend or revoke, warnings names the agent's Tyk keys that Tyk has not confirmed to be off. 400 for an App that is not an agent.",
                 "produces": [
                     "application/json"
                 ],
@@ -6693,7 +6693,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Accepts an App auto-provisioned for a token client while approval was required: the App and its key are activated and the binding approved, so the client authenticates within the binding push. Activating the App also approves it. 409 when the App is not awaiting approval. Needs the publish permission on apps, as activating an App does. Enterprise.",
+                "description": "Accepts an App auto-provisioned for a token client while approval was required: the App and its key are activated and the binding approved, so the client authenticates within the binding push. Activating the App also approves it. 409 when the App is not awaiting approval, or is an agent that was suspended or revoked meanwhile. Needs the publish permission on apps, as activating an App does. Enterprise.",
                 "produces": [
                     "application/json"
                 ],
@@ -9558,6 +9558,79 @@ const docTemplate = `{
                         }
                     }
                 }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Registers an agent the caller owns (no project_id) or, in Enterprise, an agent member of a project the caller leads (project_id; a Project Lead in force, else 403). Its identity is a generated key (identity.kind key: the key is in this response once and never returned again) or, in Enterprise, an identity provider client (idp_client: issuer_id, tenant_id, client_id; 409 when the client is bound to any App). min_assurance needs Enterprise token authentication (402), and is 409, listing them in edges, while a connected Microgateway cannot enforce it. The agent serves nothing until an administrator approves it: a key agent's key is switched on, an identity provider client is approved in the token approvals. Not available yet (400): a SPIFFE ID, and a key for a project's agent. A standalone agent has no LLMs, tools or datasources until an administrator grants them; a project's agent has the project's.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "Register an agent",
+                "parameters": [
+                    {
+                        "description": "Agent",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/services.PortalAgentRegistration"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.PortalAgentRegisteredBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
             }
         },
         "/common/agent-identities/{id}": {
@@ -9605,6 +9678,196 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/common/agent-identities/{id}/resume": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Reactivates a suspended agent the caller owns, or one in a project the caller leads; a key an administrator switched off, or one never approved, stays off. 403 for an agent the caller only sees; 404 for one they do not; 409 for an agent an administrator suspended (suspended_by_admin: only an administrator resumes it), a revoked one, and an agent member awaiting approval.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "Resume one of my agents",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Agent App ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.PortalAgentBody"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/common/agent-identities/{id}/suspend": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Suspends an agent the caller owns, or one in a project the caller leads: its status becomes suspended and its key stops working. An agent member is suspended through its membership. 403 for an agent the caller only sees; 404 for one they do not; 409 for a revoked agent, and for an agent member awaiting approval.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "Suspend one of my agents",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Agent App ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.PortalAgentBody"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/common/agent-identity-issuers": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The enabled token issuers an agent can be registered with (identity.kind idp_client): id and name only. Empty in Community Edition.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "Identity providers for registering an agent",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.PortalAgentIssuersBody"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/common/agent-identity-projects": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The active projects where the caller is a Project Lead in force, the same rule POST /common/agent-identities applies (a Lead by role without a membership row included): id and name only. Empty without projects (Community Edition).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "Projects I can register an agent in",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.PortalAgentProjectsBody"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -13644,7 +13907,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Update an existing credential's information. 409 when active is true for a revoked agent App's key (revoked is final).",
+                "description": "Update an existing credential's information. 409 when active is true for the key of an agent App that is suspended (resume the agent instead) or revoked (final).",
                 "consumes": [
                     "application/json"
                 ],
@@ -13708,7 +13971,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Activate a credential by its ID. 409 for a revoked agent App's key (revoked is final).",
+                "description": "Activate a credential by its ID. 409 for the key of an agent App that is suspended (resume the agent instead) or revoked (final).",
                 "consumes": [
                     "application/json"
                 ],
@@ -49604,6 +49867,10 @@ const docTemplate = `{
                 "agent_type": {
                     "type": "string"
                 },
+                "awaiting_approval": {
+                    "description": "AwaitingApproval: the agent serves nothing until an administrator\napproves it (models.AgentsAwaitingApproval).",
+                    "type": "boolean"
+                },
                 "bindings": {
                     "description": "Bindings are the identities that resolve to the agent (detail only).",
                     "type": "array",
@@ -49656,6 +49923,10 @@ const docTemplate = `{
                     "description": "SuspendIn says where the agent is suspended (detail only): studio, or\nidp when all it reaches is MCP servers whose access an identity\nprovider alone governs, so that suspending it in AI Studio would stop\nnothing. It is studio when that cannot be told.",
                     "type": "string"
                 },
+                "suspended_by_admin": {
+                    "description": "SuspendedByAdmin: an administrator suspended the agent, so only an\nadministrator resumes it.",
+                    "type": "boolean"
+                },
                 "usage": {
                     "description": "Usage is spend this period against the agent's allocation (its\nbudget) and 30-day LLM requests, from its analytics records.",
                     "allOf": [
@@ -49671,6 +49942,84 @@ const docTemplate = `{
             "properties": {
                 "data": {
                     "$ref": "#/definitions/api.PortalAgent"
+                },
+                "spend_tracked": {
+                    "type": "boolean"
+                }
+            }
+        },
+        "api.PortalAgentIssuer": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.PortalAgentIssuersBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.PortalAgentIssuer"
+                    }
+                }
+            }
+        },
+        "api.PortalAgentKey": {
+            "type": "object",
+            "properties": {
+                "key_id": {
+                    "type": "string"
+                },
+                "secret": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.PortalAgentProject": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.PortalAgentProjectsBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.PortalAgentProject"
+                    }
+                }
+            }
+        },
+        "api.PortalAgentRegisteredBody": {
+            "type": "object",
+            "properties": {
+                "awaiting_approval": {
+                    "description": "AwaitingApproval: the agent serves nothing until an administrator\napproves it.",
+                    "type": "boolean"
+                },
+                "data": {
+                    "$ref": "#/definitions/api.PortalAgent"
+                },
+                "key": {
+                    "description": "Key is the generated key of an agent registered with one: shown\nonce, here; nothing returns it again.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.PortalAgentKey"
+                        }
+                    ]
                 },
                 "spend_tracked": {
                     "type": "boolean"
@@ -60376,6 +60725,53 @@ const docTemplate = `{
                 },
                 "version": {
                     "type": "string"
+                }
+            }
+        },
+        "services.PortalAgentIdentity": {
+            "type": "object",
+            "properties": {
+                "client_id": {
+                    "type": "string"
+                },
+                "issuer_id": {
+                    "description": "IssuerID, TenantID and ClientID name an IdP client (idp_client).",
+                    "type": "integer"
+                },
+                "kind": {
+                    "description": "Kind is key, idp_client or spiffe.",
+                    "type": "string"
+                },
+                "spiffe_id": {
+                    "description": "SPIFFEID is a workload's SPIFFE ID (spiffe).",
+                    "type": "string"
+                },
+                "tenant_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "services.PortalAgentRegistration": {
+            "type": "object",
+            "properties": {
+                "agent_type": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "identity": {
+                    "$ref": "#/definitions/services.PortalAgentIdentity"
+                },
+                "min_assurance": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "description": "ProjectID makes the agent a member of that project, which the caller\nleads (the API checks it); nil registers a standalone agent the\ncaller owns.",
+                    "type": "integer"
                 }
             }
         },

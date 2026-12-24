@@ -54,33 +54,65 @@ func (s *Service) GetCredentialBySecret(secret string) (*models.Credential, erro
 // one transaction, with the row locked on PostgreSQL, so the old key the
 // event names is the one this write replaced.
 //
+// credential.Active is the switch the caller wants, set by hand; the reason
+// a key is off is the stored one's. A caller that has nothing to say about
+// the switch rotates the secret instead (rotateCredential), and one that
+// only switches uses ActivateCredential or DeactivateCredential.
+//
 // A member App's key follows its membership and is rotated by its member:
-// refused (projects.ErrManagedByProject) here. A revoked agent's key is
-// not switched on (models.ErrAgentRevoked); switching a suspended agent's
-// key on by hand clears its agent_suspended reason.
+// refused (projects.ErrManagedByProject) here. The key of an agent that is
+// not active is not switched on (ErrAgentSuspended, models.ErrAgentRevoked).
 func (s *Service) UpdateCredential(credential *models.Credential) error {
 	if err := s.refuseMemberCredential(credential.ID); err != nil {
 		return err
 	}
-	if credential.Active {
-		if err := s.refuseRevokedAgentKey(credential.ID); err != nil {
-			return err
+	return s.saveCredential(credential, func(app *models.App, stored *models.Credential) error {
+		if credential.Active {
+			if err := refuseInactiveAgentKey(app); err != nil {
+				return err
+			}
 		}
-		if credential.SuspendedReason == models.CredentialSuspendedAgent {
-			credential.SuspendedReason = ""
+		if credential.Active != stored.Active {
+			credential.SuspendedReason = switchedByHand(stored, credential.Active).reason
+		} else {
+			credential.SuspendedReason = stored.SuspendedReason
 		}
-	}
-	return s.updateCredential(credential)
+		return nil
+	})
 }
 
-func (s *Service) updateCredential(credential *models.Credential) error {
+// rotateCredential saves a credential with a new secret and leaves its
+// switch as it is stored: the key may have been switched off since the
+// caller read it.
+func (s *Service) rotateCredential(credential *models.Credential) error {
+	return s.saveCredential(credential, func(_ *models.App, stored *models.Credential) error {
+		credential.Active, credential.SuspendedReason = stored.Active, stored.SuspendedReason
+		return nil
+	})
+}
+
+// saveCredential saves the whole row, with the App's row and then the
+// credential's locked, as every change of a key takes them. reconcile sets
+// the switch and its reason from the stored row, so a save never undoes a
+// change made since the caller read the credential.
+func (s *Service) saveCredential(credential *models.Credential, reconcile func(app *models.App, stored *models.Credential) error) error {
 	var replaced *eventbridge.CredentialChanged
 	rotated := false
 	err := s.DB.Transaction(func(tx *gorm.DB) error {
-		old := &models.Credential{}
-		if err := lockCredential(tx).First(old, credential.ID).Error; err == nil && old.Secret != credential.Secret {
+		app, err := lockCredentialApp(tx, credential.ID)
+		if err != nil {
+			return err
+		}
+		stored := &models.Credential{}
+		if err := lockCredential(tx).First(stored, credential.ID).Error; err != nil {
+			return err
+		}
+		if err := reconcile(app, stored); err != nil {
+			return err
+		}
+		if stored.Secret != credential.Secret {
 			rotated = true
-			if change, ok := credentialChange(old); ok {
+			if change, ok := credentialChange(stored); ok {
 				replaced = &change
 			}
 		}
@@ -135,46 +167,48 @@ func (s *Service) deleteCredential(id uint) error {
 }
 
 // ActivateCredential activates a credential (not a member App's: its key
-// follows its membership; nor a revoked agent's, models.ErrAgentRevoked).
-// Switched on by hand, a suspended agent's key loses its agent_suspended
-// reason.
+// follows its membership; nor an agent's that is not active:
+// ErrAgentSuspended, models.ErrAgentRevoked).
 func (s *Service) ActivateCredential(id uint) error {
 	if err := s.refuseMemberCredential(id); err != nil {
 		return err
 	}
-	if err := s.refuseRevokedAgentKey(id); err != nil {
+	if err := s.switchCredential(id, true); err != nil {
+		return err
+	}
+	s.syncMCPGrantsOfCredential(id)
+	return nil
+}
+
+// switchCredential switches a key on or off by hand, with its App's row
+// locked.
+func (s *Service) switchCredential(id uint, active bool) error {
+	err := s.DB.Transaction(func(tx *gorm.DB) error {
+		app, err := lockCredentialApp(tx, id)
+		if err != nil {
+			return err
+		}
+		if active {
+			if err := refuseInactiveAgentKey(app); err != nil {
+				return err
+			}
+		}
+		var key models.Credential
+		if err := lockCredential(tx).Select("id", "suspended_reason").First(&key, id).Error; err != nil {
+			return err
+		}
+		next := switchedByHand(&key, active)
+		return tx.Model(&models.Credential{}).Where("id = ?", id).
+			Updates(map[string]interface{}{"active": next.active, "suspended_reason": next.reason}).Error
+	})
+	if err != nil {
 		return err
 	}
 	credential, err := s.GetCredentialByID(id)
 	if err != nil {
 		return err
 	}
-	if credential.SuspendedReason == models.CredentialSuspendedAgent {
-		credential.SuspendedReason = ""
-	}
-	if err := credential.Activate(s.DB); err != nil {
-		return err
-	}
-	defer s.syncMCPGrantsOfCredential(id)
 	s.credentialChanged(credential)
-	return nil
-}
-
-// refuseRevokedAgentKey refuses switching on the key of a revoked agent
-// App (models.ErrAgentRevoked, 409): revoked is final. Every path that
-// switches a credential on goes through it: ActivateCredential,
-// UpdateCredential and activateApp (the App routes, reactivation, the
-// project host and token-client approval).
-func (s *Service) refuseRevokedAgentKey(credentialID uint) error {
-	var n int64
-	if err := s.DB.Model(&models.App{}).
-		Where("credential_id = ? AND kind = ? AND agent_status = ?", credentialID, models.AppKindAgent, models.AgentStatusRevoked).
-		Count(&n).Error; err != nil {
-		return err
-	}
-	if n > 0 {
-		return models.ErrAgentRevoked
-	}
 	return nil
 }
 
@@ -184,16 +218,28 @@ func (s *Service) DeactivateCredential(id uint) error {
 	if err := s.refuseMemberCredential(id); err != nil {
 		return err
 	}
-	credential, err := s.GetCredentialByID(id)
-	if err != nil {
+	if err := s.switchCredential(id, false); err != nil {
 		return err
 	}
-	if err := credential.Deactivate(s.DB); err != nil {
+	defer s.syncMCPGrantsOfCredential(id)
+	return s.revokeCredentialOAuthGrants(id)
+}
+
+// CompleteCredentialOff repeats what follows switching a key off, for one
+// that is off already: the edges are told and its MCP OAuth tokens end, in
+// case the switch-off stopped after its commit. The reason it is off stays,
+// and a key switched on in the meantime is left alone.
+func (s *Service) CompleteCredentialOff(id uint) error {
+	if err := s.refuseMemberCredential(id); err != nil {
+		return err
+	}
+	credential, err := s.GetCredentialByID(id)
+	if err != nil || credential.Active {
 		return err
 	}
 	defer s.syncMCPGrantsOfCredential(id)
 	s.credentialChanged(credential)
-	return s.revokeCredentialOAuthGrants(credential.ID)
+	return s.revokeCredentialOAuthGrants(id)
 }
 
 // GetAllCredentials retrieves all credentials

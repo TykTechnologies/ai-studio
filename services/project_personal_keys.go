@@ -71,7 +71,7 @@ func (s *Service) RotatePersonalCredential(_ context.Context, credentialID uint)
 		return nil, err
 	}
 	cred.Secret = fresh.Secret
-	if err := s.updateCredential(cred); err != nil {
+	if err := s.rotateCredential(cred); err != nil {
 		return nil, err
 	}
 	return s.GetCredentialByID(cred.ID)

@@ -2,12 +2,12 @@ package api
 
 import (
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/analytics"
-	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
@@ -33,6 +33,12 @@ type PortalAgent struct {
 	// KeyActive is whether the agent's key is switched on (App.IsActive),
 	// apart from its status.
 	KeyActive bool `json:"key_active"`
+	// AwaitingApproval: the agent serves nothing until an administrator
+	// approves it (models.AgentsAwaitingApproval).
+	AwaitingApproval bool `json:"awaiting_approval"`
+	// SuspendedByAdmin: an administrator suspended the agent, so only an
+	// administrator resumes it.
+	SuspendedByAdmin bool `json:"suspended_by_admin"`
 	// OwnerType is user or project (ProjectID owns it). Mine is whether the
 	// caller owns it; a user-owned agent that is not theirs is another
 	// user's agent member of one of their projects, whose owner is not named.
@@ -187,6 +193,10 @@ func (a *API) portalAgentViews(c *gin.Context, user *models.User, apps []models.
 	if err != nil {
 		return nil, false, err
 	}
+	awaiting, err := models.AgentsAwaitingApproval(db, apps)
+	if err != nil {
+		return nil, false, err
+	}
 	// A project the caller's own agent is charged to may be one they are
 	// not in; its name is still theirs to see. Another user's agent names
 	// only the caller's own projects (projectIDs): any other project's id
@@ -211,35 +221,13 @@ func (a *API) portalAgentViews(c *gin.Context, user *models.User, apps []models.
 	out := make([]PortalAgent, 0, len(apps))
 	for i := range apps {
 		app := &apps[i]
-		v := PortalAgent{
-			ID:           app.ID,
-			Name:         app.Name,
-			Description:  app.Description,
-			AgentType:    app.AgentType,
-			AgentStatus:  app.AgentStatus,
-			MinAssurance: app.MinAssurance,
-			KeyActive:    app.IsActive,
-			OwnerType:    app.OwnerType,
-			CreatedAt:    app.CreatedAt,
-			Mine:         app.OwnedBy(user.ID),
-			CanManage:    app.OwnedBy(user.ID),
-		}
+		v := portalAgentBasics(user, app)
+		v.AwaitingApproval = awaiting[app.ID]
 		if app.ProjectID != nil && (app.OwnedBy(user.ID) || visible[*app.ProjectID]) {
 			v.ProjectID = app.ProjectID
 			v.ProjectName = names[*app.ProjectID]
 		}
-		// The projects the agent is in: the one that owns it, and those it
-		// is an agent member of. Their Leads manage it, while their
-		// membership is active (projectIDs).
-		in := memberOf[app.ID]
-		if app.OwnerType == models.AppOwnerProject && app.ProjectID != nil {
-			in = append(in, *app.ProjectID)
-		}
-		for _, pid := range in {
-			if visible[pid] && authz.ProjectRoleSatisfies(authz.ProjectRoleOf(c, pid), authz.ProjectLead) {
-				v.CanManage = true
-			}
-		}
+		v.CanManage = portalAgentManagedBy(c, user, app, memberOf[app.ID], visible)
 		if t, ok := lastSeen[app.ID]; ok {
 			t := t
 			v.LastSeenAt = &t
@@ -251,6 +239,39 @@ func (a *API) portalAgentViews(c *gin.Context, user *models.User, apps []models.
 		out = append(out, v)
 	}
 	return out, spendTracked, nil
+}
+
+// portalAgentBasics is what the App's own row says of an agent.
+func portalAgentBasics(user *models.User, app *models.App) PortalAgent {
+	return PortalAgent{
+		ID:               app.ID,
+		Name:             app.Name,
+		Description:      app.Description,
+		AgentType:        app.AgentType,
+		AgentStatus:      app.AgentStatus,
+		MinAssurance:     app.MinAssurance,
+		KeyActive:        app.IsActive,
+		SuspendedByAdmin: services.AgentUnderAdminHold(app),
+		OwnerType:        app.OwnerType,
+		CreatedAt:        app.CreatedAt,
+		Mine:             app.OwnedBy(user.ID),
+	}
+}
+
+// portalAgentManagedBy decides who manages an agent, for can_manage and for
+// suspend and resume alike. A project's agent member (ManagedByProject):
+// the Leads of that project. Any other agent: its owner, and the Leads of
+// the project that owns it and of those it is an agent member of
+// (memberOf). A Lead counts while their membership is active (visible).
+func portalAgentManagedBy(c *gin.Context, user *models.User, app *models.App, memberOf []uint, visible map[uint]bool) bool {
+	leads := func(pid uint) bool {
+		return visible[pid] && authz.ProjectRoleSatisfies(authz.ProjectRoleOf(c, pid), authz.ProjectLead)
+	}
+	if app.ManagedByProject {
+		return app.ProjectID != nil && leads(*app.ProjectID)
+	}
+	return app.OwnedBy(user.ID) || slices.ContainsFunc(memberOf, leads) ||
+		(app.OwnerType == models.AppOwnerProject && app.ProjectID != nil && leads(*app.ProjectID))
 }
 
 // @Summary My agents
@@ -340,27 +361,10 @@ func (a *API) getMyAgent(c *gin.Context) {
 		simpleError(c, http.StatusNotFound, "Not Found", "No such agent is visible to you")
 		return
 	}
-	app := apps[0]
-	views, spendTracked, err := a.portalAgentViews(c, user, apps, vis)
+	v, spendTracked, err := a.portalAgentDetail(c, user, apps[0], vis)
 	if err != nil {
-		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading the agent's usage failed")
+		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading the agent failed")
 		return
-	}
-	bs, err := models.ListAppBindings(a.service.DB, app.ID)
-	if err != nil {
-		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading the agent's bindings failed")
-		return
-	}
-	v := views[0]
-	v.Bindings = make([]AppBindingOutput, 0, len(bs))
-	for _, b := range bs {
-		v.Bindings = append(v.Bindings, bindingOutput(b))
-	}
-	v.SuspendIn = services.AgentSuspendInStudio
-	if access, err := services.AgentAccessOf(a.service.DB.WithContext(c.Request.Context()), app.ID); err != nil {
-		logger.Errorf("portal: reading what agent App %d can reach: %v", app.ID, err)
-	} else {
-		v.Access, v.SuspendIn = access, access.SuspendIn
 	}
 	c.JSON(http.StatusOK, PortalAgentBody{Data: v, SpendTracked: spendTracked})
 }

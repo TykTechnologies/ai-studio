@@ -123,6 +123,22 @@ func TestAgentStatusChanges_SyncTheMCPGrants(t *testing.T) {
 	assert.Equal(t, []bool{false, true, false}, syncs.usable)
 }
 
+// A suspension that failed half way can leave the key on. Reactivating the
+// agent then switches no key, but its grants may have been closed meanwhile.
+func TestAgentStatusChanges_ReactivationWithTheKeyOnSyncs(t *testing.T) {
+	s, db := setupAppTest(t)
+	owner := createTestAppUser(t, s, "owner@example.com", "Owner")
+	app := &models.App{Name: "A", UserID: owner.ID, Kind: models.AppKindAgent}
+	require.NoError(t, app.Create(db))
+	require.NoError(t, app.ActivateCredential(db))
+	require.NoError(t, models.SetAgentStatus(db, app.ID, models.AgentStatusSuspended))
+	syncs := &grantSyncs{s: s}
+	s.TykMCP = syncs
+	_, err := s.SetAgentStatus(app.ID, models.AgentStatusActive, owner.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []bool{true}, syncs.usable)
+}
+
 // tokensAtSync records, at each SyncAppGrants, the App's MCP OAuth tokens
 // and how long the call may take.
 type tokensAtSync struct {
