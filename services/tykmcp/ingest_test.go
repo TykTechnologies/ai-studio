@@ -80,11 +80,34 @@ func TestIngestToken(t *testing.T) {
 	assert.NotEqual(t, hash, hash2)
 }
 
-// The OAuth client and the aggregator, which attribution reads, decode from
-// the names Tyk Pump writes them under.
-func TestTykAnalyticsRecord_DecodesTokenClientAndAggregator(t *testing.T) {
-	var r TykAnalyticsRecord
-	require.NoError(t, json.Unmarshal([]byte(`{"oauth_id":"agent-12","mcp_stats":{"is_mcp":true,"aggregator_api_id":"agg-1"}}`), &r))
-	assert.Equal(t, "agent-12", r.OauthID)
-	assert.Equal(t, "agg-1", r.MCPStats.AggregatorAPIID)
+// The OAuth client and the aggregator, which attribution reads, as they come
+// from Tyk Gateway 5.17.0 and Tyk Pump 1.19.0 (its http pump), recorded in
+// December 2026: a token client calls an MCP proxy, then an aggregator of it.
+// Only values were changed: the raw request and response are emptied and the
+// client address and the upstream host replaced. The records of the Gateway's
+// own server/discover calls are left out.
+func TestTykAnalyticsRecord_LiveTokenClientAndAggregator(t *testing.T) {
+	raw, err := os.ReadFile("testdata/pump_records_live_oauth_aggregator.json")
+	require.NoError(t, err)
+	var recs []TykAnalyticsRecord
+	require.NoError(t, json.Unmarshal(raw, &recs))
+
+	type call struct{ api, aggregator, method, primitive string }
+	got := make([]call, len(recs))
+	for i, r := range recs {
+		assert.Equal(t, "agent-client-12", r.OauthID, "record %d", i)
+		assert.Equal(t, "agent-subject-1", r.Alias, "record %d: a token's alias is its subject", i)
+		got[i] = call{r.APIID, r.MCPStats.AggregatorAPIID, r.MCPStats.JSONRPCMethod, r.MCPStats.PrimitiveName}
+	}
+	assert.Equal(t, []call{
+		{"pumpmcp", "", "tools/list", ""},
+		{"pumpmcp", "", "tools/call", "echo"},
+		{"pumpmcp", "", "tools/call", "nope"},
+		{"pumpagg", "", "tools/list", ""},
+		// One call through the aggregator: the server's record, then the
+		// aggregator's own.
+		{"pumpmcp", "pumpagg", "tools/call", "echo"},
+		{"pumpagg", "", "tools/call", "weather__echo"},
+		{"pumpagg", "", "tools/call", "nope"},
+	}, got)
 }

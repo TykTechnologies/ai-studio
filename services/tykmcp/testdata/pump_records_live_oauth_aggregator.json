@@ -1,0 +1,569 @@
+[
+  {
+    "method": "POST",
+    "host": "mcp.example.com:4020",
+    "path": "/mcp",
+    "raw_path": "/mcp",
+    "content_length": 254,
+    "user_agent": "Python-urllib/3.12",
+    "day": 24,
+    "month": 12,
+    "year": 2026,
+    "hour": 14,
+    "response_code": 200,
+    "api_key": "e2324d4118ca03dd",
+    "timestamp": "2026-12-24T14:14:35.791932119Z",
+    "api_version": "Non Versioned",
+    "api_name": "Weather MCP",
+    "api_id": "pumpmcp",
+    "org_id": "pumporg",
+    "oauth_id": "agent-client-12",
+    "request_time": 7,
+    "raw_request": "",
+    "raw_response": "",
+    "ip_address": "203.0.113.9",
+    "geo": {
+      "country": {
+        "iso_code": ""
+      },
+      "city": {
+        "geoname_id": 0,
+        "names": null
+      },
+      "location": {
+        "latitude": 0,
+        "longitude": 0,
+        "time_zone": ""
+      }
+    },
+    "network": {
+      "open_connections": 0,
+      "closed_connections": 0,
+      "bytes_in": 0,
+      "bytes_out": 0
+    },
+    "latency": {
+      "total": 7,
+      "upstream": 1,
+      "gateway": 6
+    },
+    "tags": [
+      "pol-pol-pump",
+      "pol-tag",
+      "key-e2324d4118ca03dd",
+      "org-pumporg",
+      "api-pumpmcp"
+    ],
+    "alias": "agent-subject-1",
+    "track_path": false,
+    "expireAt": "2126-11-30T14:14:35.791940998Z",
+    "api_schema": "",
+    "original_path": "/weather/",
+    "listen_path": "/weather/",
+    "graphql_stats": {
+      "Variables": "",
+      "RootFields": null,
+      "Types": null,
+      "Errors": null,
+      "OperationType": 0,
+      "HasErrors": false,
+      "IsGraphQL": false
+    },
+    "mcp_stats": {
+      "jsonrpc_error_code": 0,
+      "is_mcp": true,
+      "jsonrpc_method": "tools/list",
+      "primitive_type": "",
+      "primitive_name": "",
+      "effective_protocol_version": "2026-07-28",
+      "declared_protocol_version": "2026-07-28",
+      "protocol_version_source": "header_body"
+    }
+  },
+  {
+    "method": "POST",
+    "host": "mcp.example.com:4020",
+    "path": "/mcp",
+    "raw_path": "/mcp",
+    "content_length": 302,
+    "user_agent": "Python-urllib/3.12",
+    "day": 24,
+    "month": 12,
+    "year": 2026,
+    "hour": 14,
+    "response_code": 200,
+    "api_key": "e2324d4118ca03dd",
+    "timestamp": "2026-12-24T14:14:35.842652678Z",
+    "api_version": "Non Versioned",
+    "api_name": "Weather MCP",
+    "api_id": "pumpmcp",
+    "org_id": "pumporg",
+    "oauth_id": "agent-client-12",
+    "request_time": 47,
+    "raw_request": "",
+    "raw_response": "",
+    "ip_address": "203.0.113.9",
+    "geo": {
+      "country": {
+        "iso_code": ""
+      },
+      "city": {
+        "geoname_id": 0,
+        "names": null
+      },
+      "location": {
+        "latitude": 0,
+        "longitude": 0,
+        "time_zone": ""
+      }
+    },
+    "network": {
+      "open_connections": 0,
+      "closed_connections": 0,
+      "bytes_in": 0,
+      "bytes_out": 0
+    },
+    "latency": {
+      "total": 47,
+      "upstream": 0,
+      "gateway": 47
+    },
+    "tags": [
+      "pol-pol-pump",
+      "pol-tag",
+      "key-e2324d4118ca03dd",
+      "org-pumporg",
+      "api-pumpmcp"
+    ],
+    "alias": "agent-subject-1",
+    "track_path": false,
+    "expireAt": "2126-11-30T14:14:35.842667265Z",
+    "api_schema": "",
+    "original_path": "/weather/",
+    "listen_path": "/weather/",
+    "graphql_stats": {
+      "Variables": "",
+      "RootFields": null,
+      "Types": null,
+      "Errors": null,
+      "OperationType": 0,
+      "HasErrors": false,
+      "IsGraphQL": false
+    },
+    "mcp_stats": {
+      "jsonrpc_error_code": 0,
+      "is_mcp": true,
+      "jsonrpc_method": "tools/call",
+      "primitive_type": "tool",
+      "primitive_name": "echo",
+      "effective_protocol_version": "2026-07-28",
+      "declared_protocol_version": "2026-07-28",
+      "protocol_version_source": "header_body"
+    }
+  },
+  {
+    "method": "POST",
+    "host": "mcp.example.com:4020",
+    "path": "/mcp",
+    "raw_path": "/mcp",
+    "content_length": 287,
+    "user_agent": "Python-urllib/3.12",
+    "day": 24,
+    "month": 12,
+    "year": 2026,
+    "hour": 14,
+    "response_code": 200,
+    "api_key": "e2324d4118ca03dd",
+    "timestamp": "2026-12-24T14:14:35.888678721Z",
+    "api_version": "Non Versioned",
+    "api_name": "Weather MCP",
+    "api_id": "pumpmcp",
+    "org_id": "pumporg",
+    "oauth_id": "agent-client-12",
+    "request_time": 44,
+    "raw_request": "",
+    "raw_response": "",
+    "ip_address": "203.0.113.9",
+    "geo": {
+      "country": {
+        "iso_code": ""
+      },
+      "city": {
+        "geoname_id": 0,
+        "names": null
+      },
+      "location": {
+        "latitude": 0,
+        "longitude": 0,
+        "time_zone": ""
+      }
+    },
+    "network": {
+      "open_connections": 0,
+      "closed_connections": 0,
+      "bytes_in": 0,
+      "bytes_out": 0
+    },
+    "latency": {
+      "total": 44,
+      "upstream": 0,
+      "gateway": 44
+    },
+    "tags": [
+      "pol-pol-pump",
+      "pol-tag",
+      "key-e2324d4118ca03dd",
+      "org-pumporg",
+      "api-pumpmcp"
+    ],
+    "alias": "agent-subject-1",
+    "track_path": false,
+    "expireAt": "2126-11-30T14:14:35.88869578Z",
+    "api_schema": "",
+    "original_path": "/weather/",
+    "listen_path": "/weather/",
+    "graphql_stats": {
+      "Variables": "",
+      "RootFields": null,
+      "Types": null,
+      "Errors": null,
+      "OperationType": 0,
+      "HasErrors": false,
+      "IsGraphQL": false
+    },
+    "mcp_stats": {
+      "jsonrpc_error_code": 0,
+      "is_mcp": true,
+      "jsonrpc_method": "tools/call",
+      "primitive_type": "tool",
+      "primitive_name": "nope",
+      "effective_protocol_version": "2026-07-28",
+      "declared_protocol_version": "2026-07-28",
+      "protocol_version_source": "header_body"
+    }
+  },
+  {
+    "method": "POST",
+    "host": "self",
+    "path": "/agent/mcp",
+    "raw_path": "/agent/mcp",
+    "content_length": 254,
+    "user_agent": "Python-urllib/3.12",
+    "day": 24,
+    "month": 12,
+    "year": 2026,
+    "hour": 14,
+    "response_code": 200,
+    "api_key": "e2324d4118ca03dd",
+    "timestamp": "2026-12-24T14:14:35.936907851Z",
+    "api_version": "Non Versioned",
+    "api_name": "Agent MCP aggregator",
+    "api_id": "pumpagg",
+    "org_id": "pumporg",
+    "oauth_id": "agent-client-12",
+    "request_time": 46,
+    "raw_request": "",
+    "raw_response": "",
+    "ip_address": "203.0.113.9",
+    "geo": {
+      "country": {
+        "iso_code": ""
+      },
+      "city": {
+        "geoname_id": 0,
+        "names": null
+      },
+      "location": {
+        "latitude": 0,
+        "longitude": 0,
+        "time_zone": ""
+      }
+    },
+    "network": {
+      "open_connections": 0,
+      "closed_connections": 0,
+      "bytes_in": 0,
+      "bytes_out": 0
+    },
+    "latency": {
+      "total": 46,
+      "upstream": 0,
+      "gateway": 46
+    },
+    "tags": [
+      "pol-pol-pump",
+      "pol-tag",
+      "key-e2324d4118ca03dd",
+      "org-pumporg",
+      "api-pumpagg"
+    ],
+    "alias": "agent-subject-1",
+    "track_path": false,
+    "expireAt": "2126-11-30T14:14:35.936922256Z",
+    "api_schema": "",
+    "original_path": "/agent/mcp",
+    "listen_path": "/agent/",
+    "graphql_stats": {
+      "Variables": "",
+      "RootFields": null,
+      "Types": null,
+      "Errors": null,
+      "OperationType": 0,
+      "HasErrors": false,
+      "IsGraphQL": false
+    },
+    "mcp_stats": {
+      "jsonrpc_error_code": 0,
+      "is_mcp": true,
+      "jsonrpc_method": "tools/list",
+      "primitive_type": "",
+      "primitive_name": "",
+      "effective_protocol_version": "2026-07-28",
+      "declared_protocol_version": "2026-07-28",
+      "protocol_version_source": "header_body"
+    }
+  },
+  {
+    "method": "POST",
+    "host": "mcp.example.com:4020",
+    "path": "/mcp",
+    "raw_path": "/mcp",
+    "content_length": 295,
+    "user_agent": "",
+    "day": 24,
+    "month": 12,
+    "year": 2026,
+    "hour": 14,
+    "response_code": 200,
+    "api_key": "e2324d4118ca03dd",
+    "timestamp": "2026-12-24T14:14:35.985687133Z",
+    "api_version": "Non Versioned",
+    "api_name": "Weather MCP",
+    "api_id": "pumpmcp",
+    "org_id": "pumporg",
+    "oauth_id": "agent-client-12",
+    "request_time": 41,
+    "raw_request": "",
+    "raw_response": "",
+    "ip_address": "203.0.113.9",
+    "geo": {
+      "country": {
+        "iso_code": ""
+      },
+      "city": {
+        "geoname_id": 0,
+        "names": null
+      },
+      "location": {
+        "latitude": 0,
+        "longitude": 0,
+        "time_zone": ""
+      }
+    },
+    "network": {
+      "open_connections": 0,
+      "closed_connections": 0,
+      "bytes_in": 0,
+      "bytes_out": 0
+    },
+    "latency": {
+      "total": 41,
+      "upstream": 0,
+      "gateway": 41
+    },
+    "tags": [
+      "mcp-aggregator-pumpagg",
+      "key-e2324d4118ca03dd",
+      "org-pumporg",
+      "api-pumpmcp"
+    ],
+    "alias": "agent-subject-1",
+    "track_path": false,
+    "expireAt": "2126-11-30T14:14:35.985707615Z",
+    "api_schema": "",
+    "original_path": "",
+    "listen_path": "/weather/",
+    "graphql_stats": {
+      "Variables": "",
+      "RootFields": null,
+      "Types": null,
+      "Errors": null,
+      "OperationType": 0,
+      "HasErrors": false,
+      "IsGraphQL": false
+    },
+    "mcp_stats": {
+      "jsonrpc_error_code": 0,
+      "is_mcp": true,
+      "jsonrpc_method": "tools/call",
+      "primitive_type": "tool",
+      "primitive_name": "echo",
+      "effective_protocol_version": "2026-07-28",
+      "declared_protocol_version": "2026-07-28",
+      "protocol_version_source": "header_body",
+      "aggregator_api_id": "pumpagg"
+    }
+  },
+  {
+    "method": "POST",
+    "host": "self",
+    "path": "/agent/mcp",
+    "raw_path": "/agent/mcp",
+    "content_length": 311,
+    "user_agent": "Python-urllib/3.12",
+    "day": 24,
+    "month": 12,
+    "year": 2026,
+    "hour": 14,
+    "response_code": 200,
+    "api_key": "e2324d4118ca03dd",
+    "timestamp": "2026-12-24T14:14:35.985868105Z",
+    "api_version": "Non Versioned",
+    "api_name": "Agent MCP aggregator",
+    "api_id": "pumpagg",
+    "org_id": "pumporg",
+    "oauth_id": "agent-client-12",
+    "request_time": 47,
+    "raw_request": "",
+    "raw_response": "",
+    "ip_address": "203.0.113.9",
+    "geo": {
+      "country": {
+        "iso_code": ""
+      },
+      "city": {
+        "geoname_id": 0,
+        "names": null
+      },
+      "location": {
+        "latitude": 0,
+        "longitude": 0,
+        "time_zone": ""
+      }
+    },
+    "network": {
+      "open_connections": 0,
+      "closed_connections": 0,
+      "bytes_in": 0,
+      "bytes_out": 0
+    },
+    "latency": {
+      "total": 47,
+      "upstream": 0,
+      "gateway": 47
+    },
+    "tags": [
+      "pol-pol-pump",
+      "pol-tag",
+      "key-e2324d4118ca03dd",
+      "org-pumporg",
+      "api-pumpagg"
+    ],
+    "alias": "agent-subject-1",
+    "track_path": false,
+    "expireAt": "2126-11-30T14:14:35.985878291Z",
+    "api_schema": "",
+    "original_path": "/agent/mcp",
+    "listen_path": "/agent/",
+    "graphql_stats": {
+      "Variables": "",
+      "RootFields": null,
+      "Types": null,
+      "Errors": null,
+      "OperationType": 0,
+      "HasErrors": false,
+      "IsGraphQL": false
+    },
+    "mcp_stats": {
+      "jsonrpc_error_code": 0,
+      "is_mcp": true,
+      "jsonrpc_method": "tools/call",
+      "primitive_type": "tool",
+      "primitive_name": "weather__echo",
+      "effective_protocol_version": "2026-07-28",
+      "declared_protocol_version": "2026-07-28",
+      "protocol_version_source": "header_body"
+    }
+  },
+  {
+    "method": "POST",
+    "host": "self",
+    "path": "/agent/mcp",
+    "raw_path": "/agent/mcp",
+    "content_length": 287,
+    "user_agent": "Python-urllib/3.12",
+    "day": 24,
+    "month": 12,
+    "year": 2026,
+    "hour": 14,
+    "response_code": 400,
+    "api_key": "e2324d4118ca03dd",
+    "timestamp": "2026-12-24T14:14:35.990911307Z",
+    "api_version": "Non Versioned",
+    "api_name": "Agent MCP aggregator",
+    "api_id": "pumpagg",
+    "org_id": "pumporg",
+    "oauth_id": "agent-client-12",
+    "request_time": 2,
+    "raw_request": "",
+    "raw_response": "",
+    "ip_address": "203.0.113.9",
+    "geo": {
+      "country": {
+        "iso_code": ""
+      },
+      "city": {
+        "geoname_id": 0,
+        "names": null
+      },
+      "location": {
+        "latitude": 0,
+        "longitude": 0,
+        "time_zone": ""
+      }
+    },
+    "network": {
+      "open_connections": 0,
+      "closed_connections": 0,
+      "bytes_in": 0,
+      "bytes_out": 0
+    },
+    "latency": {
+      "total": 2,
+      "upstream": 0,
+      "gateway": 2
+    },
+    "tags": [
+      "pol-pol-pump",
+      "pol-tag",
+      "key-e2324d4118ca03dd",
+      "org-pumporg",
+      "api-pumpagg"
+    ],
+    "alias": "agent-subject-1",
+    "track_path": false,
+    "expireAt": "2126-11-30T14:14:35.990922715Z",
+    "api_schema": "",
+    "original_path": "/agent/mcp",
+    "listen_path": "/agent/",
+    "graphql_stats": {
+      "Variables": "",
+      "RootFields": null,
+      "Types": null,
+      "Errors": null,
+      "OperationType": 0,
+      "HasErrors": false,
+      "IsGraphQL": false
+    },
+    "mcp_stats": {
+      "jsonrpc_error_code": -32602,
+      "is_mcp": true,
+      "jsonrpc_method": "tools/call",
+      "primitive_type": "tool",
+      "primitive_name": "nope",
+      "effective_protocol_version": "2026-07-28",
+      "declared_protocol_version": "2026-07-28",
+      "protocol_version_source": "header_body"
+    }
+  }
+]
