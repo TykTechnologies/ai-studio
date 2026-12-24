@@ -133,7 +133,7 @@ func TestSPIFFEBindingsOnTheTokenBindingStream(t *testing.T) {
 	assert.True(t, full.Full)
 	assert.NotNil(t, full.SpiffeBindings, "sent, and empty")
 	assert.Empty(t, list(full))
-	assert.Equal(t, tokenbinding.SPIFFEBindingsHash(nil), server.spiffeBindingsHash("default"))
+	assert.Equal(t, tokenbinding.SPIFFEBindingsHash(nil), server.heartbeatTokenState("default").spiffeHash)
 }
 
 // Without an agent bound to a SPIFFE ID nothing more is read.

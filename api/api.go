@@ -539,6 +539,7 @@ func (a *API) setupRoutes() error {
 		signIn.OPTIONS("/.well-known/oauth-authorization-server", a.handleSignInMetadata)
 		signIn.GET("/managed/settings", a.authThrottle.perIP(limitSettingsPerIP), a.handleManagedSettings)
 		signIn.GET("/policy", a.authThrottle.perIP(limitSettingsPerIP), a.handlePolicyHelper)
+		signIn.GET("/setup", a.authThrottle.perIP(limitSettingsPerIP), a.getSignedInAgentSetup)
 		signIn.GET("/codex/config/bundle", a.authThrottle.perIP(limitSettingsPerIP), a.handleCodexConfigBundle)
 		signIn.GET("/oauth/authorize", a.auth.AuthMiddleware(), refuseServiceAccount(), a.handleOAuthAuthorize)
 		signIn.OPTIONS("/oauth/authorize", a.handleOAuthAuthorize)

@@ -187,7 +187,7 @@ func (s *Service) linkOrCreateHostUser(id HostIdentity) (*models.User, error) {
 	ent := s.EntitlementsService()
 	showPortal := ent.CanGrant(s.DB, entitlements.Seat{Email: id.Email, Portal: true})
 	if !id.Admin {
-		groups = s.grantableHostGroups(0, id.Email, nil, groups)
+		groups = s.grantableHostGroups(s.DB, 0, id.Email, nil, groups)
 	}
 	user, err := s.CreateUser(UserDTO{
 		Email:         id.Email,
@@ -225,7 +225,7 @@ func (s *Service) syncHostUser(user *models.User, id HostIdentity) (bool, error)
 			return false, err
 		}
 		if !id.Admin {
-			groups = s.grantableHostGroups(user.ID, user.Email, user.ExtractGroupIDs(), groups)
+			groups = s.grantableHostGroups(s.DB, user.ID, user.Email, user.ExtractGroupIDs(), groups)
 		}
 	}
 	name := id.Name
@@ -299,11 +299,11 @@ func (s *Service) syncHostUser(user *models.User, id HostIdentity) (bool, error)
 // grantableHostGroups leaves out the teams the user would join over the
 // licensed admin seats (a team with roles bound to it gives admin access).
 // Teams the user already belongs to are kept.
-func (s *Service) grantableHostGroups(userID uint, email string, current, groups []uint) []uint {
+func (s *Service) grantableHostGroups(db *gorm.DB, userID uint, email string, current, groups []uint) []uint {
 	ent := s.EntitlementsService()
 	out := make([]uint, 0, len(groups))
 	for _, g := range groups {
-		if slices.Contains(current, g) || ent.CanGrant(s.DB, entitlements.Seat{UserID: userID, Email: email, GroupID: g}) {
+		if slices.Contains(current, g) || ent.CanGrant(db, entitlements.Seat{UserID: userID, Email: email, GroupID: g}) {
 			out = append(out, g)
 		}
 	}
@@ -330,7 +330,7 @@ func (s *Service) hostGroupIDs(names []string) ([]uint, error) {
 			}
 		}
 	}
-	ids, err := s.applyDefaultGroup(ids)
+	ids, err := s.applyDefaultGroup(s.DB, ids)
 	if err != nil {
 		return nil, err
 	}

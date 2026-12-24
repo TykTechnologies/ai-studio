@@ -16,7 +16,7 @@ func TestApplyDefaultGroup(t *testing.T) {
 	service := NewService(db)
 
 	t.Run("no teams specified joins Default", func(t *testing.T) {
-		groups, err := service.applyDefaultGroup(nil)
+		groups, err := service.applyDefaultGroup(service.DB, nil)
 		assert.NoError(t, err)
 		assert.Contains(t, groups, models.DefaultGroupID)
 	})
@@ -25,7 +25,7 @@ func TestApplyDefaultGroup(t *testing.T) {
 		group, err := service.CreateGroup("Support", []uint{}, []uint{}, []uint{}, []uint{})
 		assert.NoError(t, err)
 
-		groups, err := service.applyDefaultGroup([]uint{group.ID})
+		groups, err := service.applyDefaultGroup(service.DB, []uint{group.ID})
 		assert.NoError(t, err)
 		assert.Contains(t, groups, group.ID)
 		assert.Contains(t, groups, models.DefaultGroupID,
@@ -33,7 +33,7 @@ func TestApplyDefaultGroup(t *testing.T) {
 	})
 
 	t.Run("Default is not added twice", func(t *testing.T) {
-		groups, err := service.applyDefaultGroup([]uint{models.DefaultGroupID})
+		groups, err := service.applyDefaultGroup(service.DB, []uint{models.DefaultGroupID})
 		assert.NoError(t, err)
 		assert.Equal(t, []uint{models.DefaultGroupID}, groups)
 	})

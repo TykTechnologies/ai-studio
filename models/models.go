@@ -192,6 +192,7 @@ func InitModels(db *gorm.DB) error {
 		&EndpointTokenAuth{},
 		// Users of verified token subjects (contract R12)
 		&UserExternalIdentity{},
+		&UserTokenGroups{},
 		// Workspaces: the owner of every stamped object (workspace.go)
 		&Workspace{},
 		// Spend anomaly detection (TAS-64, spend_anomaly.go)

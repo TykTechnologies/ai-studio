@@ -450,6 +450,24 @@ func DiscardDraft(db *gorm.DB, taxonomyID uint, read time.Time) error {
 	})
 }
 
+// Choice is a category a classifier can choose.
+type Choice struct {
+	models.TaxonomyCategory
+	Key string
+}
+
+// Choices are the categories of a taxonomy version that a classifier can
+// choose, in their order: all but those of content nothing placed.
+func Choices(db *gorm.DB, version uint) ([]Choice, error) {
+	var all []Choice
+	if err := db.Table("taxonomy_categories AS c").Select("c.*, k.key AS key").
+		Joins("JOIN ledger_categories AS k ON k.id = c.category_id").
+		Where("c.taxonomy_version_id = ?", version).Order("c.position").Scan(&all).Error; err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(all, func(c Choice) bool { return outcome(c.Key) }), nil
+}
+
 // QuestionName is the name of the question Question returns.
 const QuestionName = "category"
 

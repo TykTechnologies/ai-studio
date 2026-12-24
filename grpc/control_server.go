@@ -239,6 +239,10 @@ type Config struct {
 	// the owner of every edge stream this server holds. Empty means
 	// "control", for a single replica.
 	NodeID string
+	// Headless: this server belongs to a headless control plane
+	// (studio.NewControlPlane), which has no Studio service to update users
+	// with. Edges are told so, instead of taking it for an older version.
+	Headless bool
 	// BudgetSyncInterval is how often budget usage is synced to edges.
 	// Zero means BUDGET_SYNC_INTERVAL, or 30s.
 	BudgetSyncInterval time.Duration
@@ -1089,6 +1093,7 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 					}
 
 					// Send heartbeat response with sync info
+					tokens := s.heartbeatTokenState(edgeConnection.Namespace)
 					response := &pb.ControlMessage{
 						Message: &pb.ControlMessage_HeartbeatResponse{
 							HeartbeatResponse: &pb.HeartbeatResponse{
@@ -1097,11 +1102,12 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 								ExpectedChecksum:   expectedChecksum,
 								IsInSync:           isInSync,
 								RequestFullSync:    requestFullSync,
-								TokenBindingHash:   s.tokenBindingHash(edgeConnection.Namespace),
-								AgentStatusHash:    s.agentStatusHash(edgeConnection.Namespace),
-								UserLinksHash:      s.userLinksHash(edgeConnection.Namespace),
-								AgentsHash:         s.agentsHash(edgeConnection.Namespace),
-								SpiffeBindingsHash: s.spiffeBindingsHash(edgeConnection.Namespace),
+								TokenBindingHash:   tokens.hash,
+								AgentStatusHash:    tokens.agentHash,
+								UserLinksHash:      tokens.linkHash,
+								AgentsHash:         tokens.agentCfgsHash,
+								SpiffeBindingsHash: tokens.spiffeHash,
+								UserGroupsHash:     tokens.groupsHash,
 							},
 						},
 					}
@@ -2439,7 +2445,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 	if snapshot.CustomAgentTypes, err = snapshotCustomAgentTypes(s.db); err != nil {
 		return nil, fmt.Errorf("failed to read custom agent types: %w", err)
 	}
-	if snapshot.ContextLedger, err = s.snapshotContextLedger(); err != nil {
+	if snapshot.ContextLedger, err = s.snapshotContextLedger(llms); err != nil {
 		return nil, fmt.Errorf("failed to read the context ledger's settings: %w", err)
 	}
 
@@ -4008,12 +4014,12 @@ func (s *ControlServer) governedMetadataJSON(objectType string, rec *models.Obje
 }
 
 // edgeInteractionType is the interaction type of a chat record ingested from
-// an edge: proxy, or guardrail_judge for a guardrail's judge call, which an
-// edge records with no App. Edge values are untrusted, so nothing else is
-// kept.
+// an edge: proxy, or the type of one of the edge's own calls (a guardrail's
+// judge, the ledger's classifier), which it records with no App. Edge values
+// are untrusted, so nothing else is kept.
 func edgeInteractionType(t string) models.InteractionType {
-	if t == string(models.GuardrailJudgeInteraction) {
-		return models.GuardrailJudgeInteraction
+	if own := models.InteractionType(t); own.OwnCall() {
+		return own
 	}
 	return models.ProxyInteraction
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/secrets"
 )
 
@@ -158,4 +159,73 @@ func TestSnapshot_ContextLedger(t *testing.T) {
 	assert.EqualValues(t, 2, keys(), "no new key in its place")
 	assert.Contains(t, logs.String(), "Context ledger: leaving it out of the snapshot")
 	hidden([]byte(logs.String()))
+}
+
+// The snapshot names the classifier with the LLMs whose calls it may read, and
+// leaves it out when it can't be used.
+func TestSnapshot_ContextLedgerClassifier(t *testing.T) {
+	if !config.IsEnterprise() {
+		t.Skip("the ledger is Enterprise only")
+	}
+	t.Setenv("TYK_AI_SECRET_KEY", "ledger-test-key")
+	server, db := setupTestServer(t, nil)
+	require.NoError(t, models.EnsureStarterTaxonomy(db))
+	add := func(name string, vendor models.Vendor, model string, privacy int) *models.LLM {
+		llm := &models.LLM{Name: name, Vendor: vendor, DefaultModel: model, PrivacyScore: privacy, Active: true}
+		require.NoError(t, db.Create(llm).Error)
+		return llm
+	}
+	classifier := add("classifier", models.OPENAI, "gpt-6-luna", 50)
+	lower, same := add("lower", models.ANTHROPIC, "claude", 10), add("same", models.ANTHROPIC, "claude", 50)
+	add("higher", models.ANTHROPIC, "claude", 51)
+	require.NoError(t, db.Create(&models.LedgerSettings{ID: 1, RetentionDays: 7, Enabled: true, ClassifierSample: 0.25}).Error)
+	set := func(column string, value any) {
+		require.NoError(t, db.Model(&models.LedgerSettings{ID: 1}).Update(column, value).Error)
+	}
+	snapshot := func() *pb.ConfigurationSnapshot {
+		t.Helper()
+		out, err := server.getConfigurationSnapshot("default")
+		require.NoError(t, err)
+		require.NotNil(t, out.ContextLedger, "the ledger goes out with and without a classifier")
+		return out
+	}
+
+	without := snapshot()
+	assert.Nil(t, without.ContextLedger.Classifier)
+	set("classifier_llm_id", classifier.ID)
+	with := snapshot()
+	assert.NotEqual(t, without.Checksum, with.Checksum, "choosing one marks edges pending")
+	got := with.ContextLedger.Classifier
+	require.NotNil(t, got)
+	assert.EqualValues(t, classifier.ID, got.LlmId)
+	assert.Equal(t, "gpt-6-luna", got.Model)
+	assert.Equal(t, 0.25, got.Sample)
+	assert.Equal(t, []uint32{uint32(classifier.ID), uint32(lower.ID), uint32(same.ID)}, got.ReadableLlmIds)
+
+	var stored int64
+	require.NoError(t, db.Model(&models.TaxonomyCategory{}).Where("taxonomy_version_id = ?", with.ContextLedger.TaxonomyVersionId).Count(&stored).Error)
+	require.NotEmpty(t, got.Categories)
+	assert.Less(t, len(got.Categories), int(stored), "without those of blocks nothing placed")
+	unplaced := map[uint32]bool{}
+	for _, c := range contextledger.Unplaced {
+		unplaced[uint32(c.ID)] = true
+	}
+	ids := map[uint32]bool{}
+	for _, c := range got.Categories {
+		ids[c.Id] = true
+		assert.NotEmpty(t, c.Name)
+		assert.False(t, unplaced[c.Id], c.Key)
+	}
+	for _, c := range got.Categories {
+		assert.True(t, c.ParentId == 0 || ids[c.ParentId], c.Key)
+	}
+
+	set("classifier_sample", 0.5)
+	assert.NotEqual(t, with.Checksum, snapshot().Checksum, "so does another share")
+	set("classifier_sample", 0)
+	assert.Nil(t, snapshot().ContextLedger.Classifier)
+	set("classifier_sample", 0.25)
+	assert.Equal(t, with.Checksum, snapshot().Checksum)
+	require.NoError(t, db.Model(classifier).Update("default_model", "gpt-4o").Error)
+	assert.Nil(t, snapshot().ContextLedger.Classifier, "no decision model any more")
 }

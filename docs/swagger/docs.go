@@ -18737,7 +18737,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Every budget of a signed-in user (across all Apps and projects) or an agent type, with its spend this period (Enterprise). Microgateways enforce them; Studio's embedded gateway does not, but its spend counts. Studio chat is neither counted nor refused. They count requests with a verified user or agent type: a personal key counts for its owner, an App key names no user. An agent's own budget is its App's. User budgets need users:read, agent type budgets agent-types:read; a caller with one of them gets those budgets only.",
+                "description": "Every budget of a signed-in user (across all Apps and projects) or an agent type, with its spend this period (Enterprise). Microgateways enforce them, Studio's embedded gateway does not. A user's budget counts requests with a verified user, also those through Studio's embedded gateway: a personal key counts for its owner, an App key names no user. An agent type's budget is not a limit on everything a tool spends: it counts requests through hub-managed Microgateways from registered agents of that type and from coding agents signed in to AI Studio, not those with a personal key or the key of an App that is not an agent, and none through Studio's embedded gateway. Studio chat is neither counted nor refused. An agent's own budget is its App's. User budgets need users:read, agent type budgets agent-types:read; a caller with one of them gets those budgets only.",
                 "produces": [
                     "application/json"
                 ],
@@ -18774,7 +18774,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Creates or replaces the budget (Enterprise). Microgateways apply it, and lift a block it no longer justifies, with the next budget sync. A user's budget needs users:write, and a full administrator when the user is one; an agent type's needs agent-types:write.",
+                "description": "Creates or replaces the budget (Enterprise). An agent type's budget limits signed-in and registered agents only, see GET /identity-budgets. Microgateways apply it, and lift a block it no longer justifies, with the next budget sync. A user's budget needs users:write, and a full administrator when the user is one; an agent type's needs agent-types:write.",
                 "consumes": [
                     "application/json"
                 ],
@@ -19029,7 +19029,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Edges get the change with their next configuration push. Switching the ledger off keeps the raw rows until the retention removes them. A shorter retention removes the older rows within minutes. The longest retention is 30 days, and 3 on SQLite. taxonomy_version_id is optional and takes a published version; it applies to new calls only, and stored calls keep the version they were classified with. Full administrators only (Enterprise).",
+                "description": "Edges get the change with their next configuration push. Switching the ledger off keeps the raw rows until the retention removes them. A shorter retention removes the older rows within minutes. The longest retention is 30 days, and 3 on SQLite. taxonomy_version_id is optional and takes a published version; it applies to new calls only, and stored calls keep the version they were classified with. classifier_llm_id and classifier_sample are optional too: Microgateways send the text of blocks the rules leave open to that LLM, only from calls to LLMs whose privacy score is not higher than its own. Full administrators only (Enterprise).",
                 "consumes": [
                     "application/json"
                 ],
@@ -41154,6 +41154,77 @@ const docTemplate = `{
                     }
                 }
             }
+        },
+        "/x/{agentType}/setup": {
+            "get": {
+                "description": "The settings files for the user, project and agent type of the sign-in token, as GET /common/projects/{id}/agent-setup returns them (Enterprise). For tyk-ai setup. A sign-in without a project is refused.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "oauth"
+                ],
+                "summary": "Set up the signed-in coding agent",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "claude-code or codex",
+                        "name": "agentType",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "The model provider to use, one of providers",
+                        "name": "provider_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/services.AgentSetup"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    }
+                }
+            }
         }
     },
     "definitions": {
@@ -46169,6 +46240,14 @@ const docTemplate = `{
         "api.LedgerSettings": {
             "type": "object",
             "properties": {
+                "classifier_llm_id": {
+                    "description": "ClassifierLLMID is the LLM that is asked for the category of blocks the\nrules leave open, 0 for none.",
+                    "type": "integer"
+                },
+                "classifier_sample": {
+                    "description": "ClassifierSample is the share of those blocks it is asked about.",
+                    "type": "number"
+                },
                 "database": {
                     "description": "Database is \"postgres\" or \"sqlite\".",
                     "type": "string"
@@ -46200,6 +46279,14 @@ const docTemplate = `{
                 "retention_days"
             ],
             "properties": {
+                "classifier_llm_id": {
+                    "description": "ClassifierLLMID is the LLM that is asked for the category of blocks the\nrules leave open, 0 for none. It must be active, have no namespace, and\nhave a decision model as its default model. It gets content only from\ncalls to LLMs whose privacy score is not higher than its own; an LLM\nwithout a score counts as 0, the least sensitive. Without it the setting\nstays as it is.",
+                    "type": "integer"
+                },
+                "classifier_sample": {
+                    "description": "ClassifierSample is the share of those blocks it is asked about, above 0\nand up to 1. Without it the setting stays as it is.",
+                    "type": "number"
+                },
                 "enabled": {
                     "type": "boolean"
                 },
@@ -50754,7 +50841,7 @@ const docTemplate = `{
                     }
                 },
                 "groups_claim": {
-                    "description": "GroupsClaim names the claim (dot path) listing the user's groups at\nthe identity provider. Set, the user's Studio groups (teams) follow\nit on every request, as at SSO login (TokenUserGroups): each value\nin GroupMapping gives its group; with none matched the user gets\nDefaultGroupID, if set; every user keeps the Default group. Empty,\nthe user's groups are left to Studio's administration.",
+                    "description": "GroupsClaim names the claim (dot path) listing the user's groups at\nthe identity provider. Set, the user's Studio groups (teams) follow\nit on every request, as at SSO login (TokenUserGroups; UserTokenGroups\nkeeps an older token from undoing a newer one): each value\nin GroupMapping gives its group; with none matched the user gets\nDefaultGroupID, if set; every user keeps the Default group. Empty,\nthe user's groups are left to Studio's administration.",
                     "type": "string"
                 },
                 "id": {

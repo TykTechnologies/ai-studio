@@ -185,7 +185,7 @@ func TestIdentityBudgets_FailedLoadIsRetried(t *testing.T) {
 	restart := func() *BudgetSyncHandler {
 		require.NoError(t, x.svc.db.Migrator().RenameTable(table, "away"))
 		h := &BudgetSyncHandler{db: x.svc.db, identity: NewIdentityBudgets()}
-		h.restoreIdentityBudgets(5 * time.Millisecond)
+		h.restoreBudgets(5 * time.Millisecond)
 		require.NoError(t, h.identity.Check(5, ""), "unreadable: not known yet")
 		return h
 	}
@@ -199,7 +199,7 @@ func TestIdentityBudgets_FailedLoadIsRetried(t *testing.T) {
 	h.syncIdentityBudgets(nil, false)
 	h.mu.Unlock()
 	require.NoError(t, x.svc.db.Migrator().RenameTable("away", table))
-	require.NoError(t, h.loadIdentityBudgets())
+	require.NoError(t, h.loadIdentityBudgets(h.db))
 	require.NoError(t, h.identity.Check(5, ""), "the sync's set stays, though the stored one can be read again")
 }
 

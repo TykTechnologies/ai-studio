@@ -151,6 +151,7 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 				logger.Log.Warn().Str("error", sanitizeError(why)).Int("calls", left).Msg("Edge analytics batch: context ledger calls refused by the database")
 			}
 			refused += left
+			h.requestLedgerRolls(tx, storedRecords(b.ChatRecords), b.LedgerCalls, now)
 			stored = true
 			return nil
 		})

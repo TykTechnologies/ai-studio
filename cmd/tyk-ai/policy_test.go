@@ -38,14 +38,17 @@ type policyFixture struct {
 	// slow is how long a new token takes.
 	slow     time.Duration
 	requests atomic.Int32 // for the policy
+	// setup answers for the setup, by query.
+	setup map[string]string
+	env   map[string]string
 }
 
 const (
-	policyOne = `{"pack_id":"p","pack_version":"1","settings":{"permissions":{"deny":["Bash(a <b> && c)"]}},"warnings":[{"code":"partial","field":"permissions.deny","message":"one\u001b[2J is left out"}]}`
+	policyOne = `{"pack_id":"p","pack_version":"1","settings":{"permissions":{"deny":["Bash(a <b> && c)"]}},"warnings":[{"code":"partial","field":"permissions.deny","message":"one\u001b[2J is left out"},{"code":"requires","field":"","message":"It is for newer versions."}]}`
 	outputOne = `{"managedSettings":{"permissions":{"deny":["Bash(a <b> && c)"]}}}` + "\n"
 )
 
-func answer(status int, etag, body string) http.HandlerFunc {
+func reply(status int, etag, body string) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
 		if etag != "" {
 			w.Header().Set("ETag", etag)
@@ -56,7 +59,7 @@ func answer(status int, etag, body string) http.HandlerFunc {
 }
 
 func newPolicyFixture(t *testing.T) *policyFixture {
-	f := &policyFixture{t: t, dir: userdir.Dir(filepath.Join(t.TempDir(), "tyk-ai")), now: time.Now(), ttl: 30 * 24 * 3600, serve: answer(200, `"one"`, policyOne)}
+	f := &policyFixture{t: t, dir: userdir.Dir(filepath.Join(t.TempDir(), "tyk-ai")), now: time.Now(), ttl: 30 * 24 * 3600, serve: reply(200, `"one"`, policyOne)}
 	tokens := 0
 	f.studio = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -66,6 +69,13 @@ func newPolicyFixture(t *testing.T) *policyFixture {
 			f.requests.Add(1)
 			assert.Equal(t, fmt.Sprintf("Bearer mcpat_%d", tokens), r.Header.Get("Authorization"))
 			f.serve(w, r)
+		case strings.HasSuffix(r.URL.Path, "/setup"):
+			body, ok := f.setup[r.URL.Path+"?"+r.URL.RawQuery]
+			if !ok {
+				w.WriteHeader(http.StatusForbidden)
+				body = `{"error":"project_required","error_description":"Choose a project."}`
+			}
+			_, _ = w.Write([]byte(body))
 		default:
 			if strings.HasSuffix(r.URL.Path, "/oauth/token") {
 				time.Sleep(f.slow)
@@ -81,7 +91,7 @@ func newPolicyFixture(t *testing.T) *policyFixture {
 
 func (f *policyFixture) app() (a *app, out, errOut *bytes.Buffer) {
 	out, errOut = &bytes.Buffer{}, &bytes.Buffer{}
-	return &app{stdout: out, stderr: errOut, getenv: func(string) string { return "" },
+	return &app{stdout: out, stderr: errOut, getenv: func(k string) string { return f.env[k] },
 		logins: &login.Manager{Dir: f.dir, HTTP: httpx.New(), Now: func() time.Time { return f.now },
 			Message: func(s string) { errOut.WriteString(s + "\n") }}}, out, errOut
 }
@@ -124,7 +134,7 @@ func TestPolicy(t *testing.T) {
 	f.down = false
 
 	errOut := f.prints(outputOne)
-	assert.Contains(t, errOut, "Warning: permissions.deny: one [2J is left out\n")
+	assert.Contains(t, errOut, "Warning: permissions.deny: one [2J is left out\nWarning: It is for newer versions.\n")
 	f.down = true
 	errOut = f.prints(outputOne)
 	assert.Contains(t, errOut, "unavailable")
@@ -132,7 +142,7 @@ func TestPolicy(t *testing.T) {
 	f.down = false
 
 	// Another policy replaces it, and an unchanged one is not sent again.
-	f.serve = answer(200, `"two"`, `{"settings":{"model":"two"}}`)
+	f.serve = reply(200, `"two"`, `{"settings":{"model":"two"}}`)
 	f.prints(`{"managedSettings":{"model":"two"}}` + "\n")
 	f.serve = func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, `"two"`, r.Header.Get("If-None-Match"))
@@ -141,13 +151,13 @@ func TestPolicy(t *testing.T) {
 	f.prints(`{"managedSettings":{"model":"two"}}` + "\n")
 
 	// No policy is no settings, and the old one does not come back.
-	f.serve = answer(204, "", "")
+	f.serve = reply(204, "", "")
 	f.prints("{}\n")
-	f.serve = answer(503, "", "")
+	f.serve = reply(503, "", "")
 	f.fails("there is no saved policy")
 
 	// A policy without settings still counts as one.
-	f.serve = answer(200, `"none"`, `{"settings":{}}`)
+	f.serve = reply(200, `"none"`, `{"settings":{}}`)
 	f.prints(`{"managedSettings":{}}` + "\n")
 }
 
@@ -159,19 +169,19 @@ func TestPolicy_Answers(t *testing.T) {
 		// keeps: the copy is still there afterwards.
 		keeps bool
 	}{
-		"500":             {answer(500, "", "x"), "", true},
-		"503":             {answer(503, "", `{"error":"temporarily_unavailable"}`), "", true},
-		"429":             {answer(429, "", ""), "", true},
+		"500":             {reply(500, "", "x"), "", true},
+		"503":             {reply(503, "", `{"error":"temporarily_unavailable"}`), "", true},
+		"429":             {reply(429, "", ""), "", true},
 		"cut off":         {func(w http.ResponseWriter, _ *http.Request) { panic(http.ErrAbortHandler) }, "", true},
-		"token refused":   {answer(401, "", `{"error":"invalid_token"}`), "Run: tyk-ai login --agent claude-code --studio", false},
-		"another 401":     {answer(401, "", "proxy login"), "unexpected answer", true},
-		"redirect":        {answer(302, "", ""), "check the address", true},
-		"wrong address":   {answer(404, "", "<html>"), "check the address", true},
-		"a page":          {answer(200, "", "<html>"), "no policy", true},
-		"other JSON":      {answer(200, "", `{"status":"ok"}`), "no policy", true},
-		"settings a list": {answer(200, "", `{"settings":[]}`), "no policy", true},
-		"not servable":    {answer(422, "", `{"error":"policy_not_servable","error_description":"Ask your administrator."}`), "Ask your administrator.", true},
-		"too large":       {answer(200, "", `{"settings":{"x":"`+strings.Repeat("x", policyMaxOutput)+`"}}`), "too large", true},
+		"token refused":   {reply(401, "", `{"error":"invalid_token"}`), "Run: tyk-ai login --agent claude-code --studio", false},
+		"another 401":     {reply(401, "", "proxy login"), "unexpected answer", true},
+		"redirect":        {reply(302, "", ""), "check the address", true},
+		"wrong address":   {reply(404, "", "<html>"), "check the address", true},
+		"a page":          {reply(200, "", "<html>"), "no policy", true},
+		"other JSON":      {reply(200, "", `{"status":"ok"}`), "no policy", true},
+		"settings a list": {reply(200, "", `{"settings":[]}`), "no policy", true},
+		"not servable":    {reply(422, "", `{"error":"policy_not_servable","error_description":"Ask your administrator."}`), "Ask your administrator.", true},
+		"too large":       {reply(200, "", `{"settings":{"x":"`+strings.Repeat("x", policyMaxOutput)+`"}}`), "too large", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newPolicyFixture(t)
@@ -207,7 +217,7 @@ func TestPolicy_CopyOfAnotherLogin(t *testing.T) {
 	}
 	f.fails("there is no saved policy for this sign-in")
 
-	f.serve = answer(200, `"one"`, policyOne)
+	f.serve = reply(200, `"one"`, policyOne)
 	f.prints(outputOne)
 	code, _, errOut := f.run("logout", "--agent", "claude-code")
 	require.Equal(t, 0, code, errOut)
@@ -215,7 +225,7 @@ func TestPolicy_CopyOfAnotherLogin(t *testing.T) {
 	f.fails("not signed in")
 	f.down = false
 	f.signIn()
-	f.serve = answer(503, "", "")
+	f.serve = reply(503, "", "")
 	f.fails("there is no saved policy for this sign-in")
 }
 
@@ -224,7 +234,7 @@ func TestPolicy_CopyAge(t *testing.T) {
 	f.signIn()
 	start := f.now
 	f.prints(outputOne)
-	f.serve = answer(503, "", "")
+	f.serve = reply(503, "", "")
 	f.now = start.Add(policyMaxAge)
 	f.prints(outputOne)
 	f.now = start.Add(policyMaxAge + time.Second)
@@ -234,9 +244,9 @@ func TestPolicy_CopyAge(t *testing.T) {
 
 	// An unchanged answer renews it.
 	f.now = start.Add(6 * 24 * time.Hour)
-	f.serve = answer(304, "", "")
+	f.serve = reply(304, "", "")
 	f.prints(outputOne)
-	f.serve = answer(503, "", "")
+	f.serve = reply(503, "", "")
 	f.now = f.now.Add(policyMaxAge)
 	f.prints(outputOne)
 
@@ -265,7 +275,7 @@ func TestPolicy_SlowRefresh(t *testing.T) {
 	f.ttl = 3600 // the copy still counts when the token has expired
 	f.signIn()
 	f.prints(outputOne)
-	f.serve = answer(200, `"two"`, `{"settings":{"model":"two"}}`)
+	f.serve = reply(200, `"two"`, `{"settings":{"model":"two"}}`)
 	f.now = f.now.Add(time.Duration(f.ttl) * time.Second)
 	f.slow = policyTimeout + 500*time.Millisecond
 	errOut := f.prints(`{"managedSettings":{"model":"two"}}` + "\n")

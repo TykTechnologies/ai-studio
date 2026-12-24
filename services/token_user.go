@@ -22,9 +22,9 @@ import (
 // (models.UserExternalIdentity), created on its first request when the
 // issuer has just-in-time provisioning on. The issuer's groups claim, when
 // set, decides the user's groups on every resolution, so a changed mapping
-// applies on the next request. Edges reach it through the hub; token
-// authentication itself is Enterprise, so in Community Edition nothing
-// calls it and its API routes answer 402.
+// applies on the next request; the newest token's groups count. Edges reach
+// it through the hub; token authentication itself is Enterprise, so in
+// Community Edition nothing calls it and its API routes answer 402.
 
 // TokenUserRequest names a verified subject: the issuer and the subject id
 // its adapter yields (sub, or oid for Entra). Email, Name and Groups are
@@ -36,6 +36,14 @@ type TokenUserRequest struct {
 	Email    string
 	Name     string
 	Groups   []string
+	// KeepGroups: the token says nothing about the user's groups
+	// (tokenauth.TokenGroups.Keep); IssuedAt is its iat in Unix seconds, 0
+	// when it has none.
+	KeepGroups bool
+	IssuedAt   int64
+	// LinkedOnly resolves only a subject that has a user: no user is created
+	// for another one, whatever the issuer's just-in-time provisioning says.
+	LinkedOnly bool
 }
 
 // TokenUserStatus is what ResolveTokenUser decided.
@@ -51,6 +59,9 @@ const (
 	// TokenUserRefused: the subject's user may not use Studio (disabled, a
 	// service account), or the issuer is unknown or disabled.
 	TokenUserRefused
+	// TokenUserTokenRefused: the token would change the user's groups, but
+	// does not say when it was issued (contract error invalid_token).
+	TokenUserTokenRefused
 )
 
 // TokenUserResult is the outcome of ResolveTokenUser. Reason says why a
@@ -71,15 +82,24 @@ var ErrExternalIdentityTaken = errors.New("the subject is already linked to anot
 // replica; across replicas the unique index on issuer and subject decides.
 var tokenUserLocks sync.Map
 
-func tokenUserLock(issuerID uint, subject string) *sync.Mutex {
-	m, _ := tokenUserLocks.LoadOrStore(strconv.FormatUint(uint64(issuerID), 10)+"\x00"+subject, &sync.Mutex{})
-	return m.(*sync.Mutex)
+// lockTokenUser takes the lock of a subject and returns what releases it, or
+// ctx's error when ctx ends first.
+func lockTokenUser(ctx context.Context, issuerID uint, subject string) (unlock func(), err error) {
+	l, _ := tokenUserLocks.LoadOrStore(strconv.FormatUint(uint64(issuerID), 10)+"\x00"+subject, make(chan struct{}, 1))
+	lock := l.(chan struct{})
+	select {
+	case lock <- struct{}{}:
+		return func() { <-lock }, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // ResolveTokenUser returns the Studio user of a verified subject. A linked
 // user is returned with its groups brought in line with the issuer's groups
-// claim (when the issuer manages groups). An unlinked subject is refused as
-// not provisioned unless the issuer has just-in-time provisioning on; then
+// claim (when the issuer manages groups; syncTokenUserGroups). An unlinked
+// subject is refused as not provisioned unless the issuer has just-in-time
+// provisioning on; then
 // a user is created from the email and name claims and linked, and an
 // audit record is written. A new user needs an email that no user holds:
 // an existing account is never taken over by email, an administrator links
@@ -89,8 +109,12 @@ func (s *Service) ResolveTokenUser(ctx context.Context, req TokenUserRequest) (*
 	if req.Subject == "" {
 		return &TokenUserResult{Status: TokenUserNotProvisioned, Reason: "the token names no subject"}, nil
 	}
+	// Everything but provisioning ends with ctx: a caller holds a slot
+	// meanwhile. A new user is created and linked whatever happens to ctx, as
+	// one without its link would block the email for good.
+	db := s.DB.WithContext(ctx)
 	var issuer models.TokenIssuer
-	if err := s.DB.First(&issuer, req.IssuerID).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+	if err := db.First(&issuer, req.IssuerID).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 		return &TokenUserResult{Status: TokenUserRefused, Reason: "unknown issuer"}, nil
 	} else if err != nil {
 		return nil, err
@@ -99,11 +123,13 @@ func (s *Service) ResolveTokenUser(ctx context.Context, req TokenUserRequest) (*
 		return &TokenUserResult{Status: TokenUserRefused, Reason: fmt.Sprintf("issuer %q is disabled", issuer.Slug)}, nil
 	}
 
-	lock := tokenUserLock(issuer.ID, req.Subject)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock, err := lockTokenUser(ctx, issuer.ID, req.Subject)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 
-	user, stale, err := s.linkedTokenUser(&issuer, req.Subject)
+	user, stale, err := s.linkedTokenUser(db, &issuer, req.Subject)
 	if err != nil {
 		return nil, err
 	}
@@ -116,6 +142,9 @@ func (s *Service) ResolveTokenUser(ctx context.Context, req TokenUserRequest) (*
 	}
 	created := false
 	if user == nil {
+		if req.LinkedOnly {
+			return &TokenUserResult{Status: TokenUserNotProvisioned, Reason: fmt.Sprintf("no user is linked to the subject of issuer %q", issuer.Slug)}, nil
+		}
 		if !issuer.JITProvisioning {
 			return &TokenUserResult{Status: TokenUserNotProvisioned, Reason: fmt.Sprintf("no user is linked to the subject of issuer %q and just-in-time provisioning is off", issuer.Slug)}, nil
 		}
@@ -134,8 +163,12 @@ func (s *Service) ResolveTokenUser(ctx context.Context, req TokenUserRequest) (*
 	case user.IsServiceAccount():
 		return &TokenUserResult{Status: TokenUserRefused, Reason: "the subject is linked to a service account"}, nil
 	}
-	if err := s.syncTokenUserGroups(user, &issuer, req.Groups); err != nil {
+	refusal, err := s.syncTokenUserGroups(db, user, &issuer, req, created)
+	if err != nil {
 		return nil, err
+	}
+	if refusal != "" {
+		return &TokenUserResult{Status: TokenUserTokenRefused, Reason: refusal}, nil
 	}
 	return &TokenUserResult{Status: TokenUserResolved, User: user, Created: created}, nil
 }
@@ -144,8 +177,8 @@ func (s *Service) ResolveTokenUser(ctx context.Context, req TokenUserRequest) (*
 // groups; nil when there is none. stale reports a link made under another
 // key of the issuer (models.UserExternalIdentity.MatchesLinkKey): it
 // resolves to no user, and its user is not returned.
-func (s *Service) linkedTokenUser(issuer *models.TokenIssuer, subject string) (user *models.User, stale bool, err error) {
-	link, err := models.FindExternalIdentity(s.DB, issuer.ID, subject)
+func (s *Service) linkedTokenUser(db *gorm.DB, issuer *models.TokenIssuer, subject string) (user *models.User, stale bool, err error) {
+	link, err := models.FindExternalIdentity(db, issuer.ID, subject)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, false, nil
 	}
@@ -156,11 +189,11 @@ func (s *Service) linkedTokenUser(issuer *models.TokenIssuer, subject string) (u
 		return nil, true, nil
 	}
 	var u models.User
-	err = s.DB.Preload("Groups").First(&u, link.UserID).Error
+	err = db.Preload("Groups").First(&u, link.UserID).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		// The user is gone but its link was left (a delete outside
 		// DeleteUser): drop it, so the subject is unlinked.
-		if err := s.DB.Delete(link).Error; err != nil {
+		if err := db.Delete(link).Error; err != nil {
 			return nil, false, err
 		}
 		return nil, false, nil
@@ -228,7 +261,7 @@ func (s *Service) provisionTokenUser(ctx context.Context, issuer *models.TokenIs
 		if derr := s.discardTokenUser(user); derr != nil {
 			logger.Errorf("Token user provisioning: could not remove user %d after a lost race: %v", user.ID, derr)
 		}
-		existing, stale, lerr := s.linkedTokenUser(issuer, req.Subject)
+		existing, stale, lerr := s.linkedTokenUser(s.DB, issuer, req.Subject)
 		if lerr != nil || existing == nil || stale {
 			return nil, "", fmt.Errorf("provision token user: %w", err)
 		}
@@ -319,42 +352,138 @@ func (s *Service) AuditIssuerUserLinksDropped(ctx context.Context, issuer *model
 	}
 }
 
-// syncTokenUserGroups sets the user's groups from the token's groups claim
-// when the issuer manages groups (models.TokenIssuer.TokenUserGroups, plus
-// the Default group), as SSO login does. Groups that no longer exist are
-// skipped, and so are teams the user would join over the licensed admin
-// seats. Nothing is written when the groups are unchanged.
-func (s *Service) syncTokenUserGroups(user *models.User, issuer *models.TokenIssuer, values []string) error {
-	if !issuer.ManagesGroups() {
-		return nil
+// syncTokenUserGroups brings the user's groups in line with the token's
+// groups claim when the issuer manages groups (models.TokenIssuer.TokenUserGroups,
+// plus the Default group), as SSO login does. Groups that no longer exist
+// are skipped, and so are teams the user would join over the licensed admin
+// seats.
+//
+// Tokens of one user carry different groups: one issued before the
+// identity provider changed them is still valid after. The newest token's
+// groups count (models.UserTokenGroups); an older one changes nothing. So a
+// token that would change the groups must say when it was issued: without
+// an iat, or with one in the future, it is refused, with the reason
+// returned. A user the token just created has no groups to protect.
+func (s *Service) syncTokenUserGroups(db *gorm.DB, user *models.User, issuer *models.TokenIssuer, req TokenUserRequest, created bool) (refusal string, err error) {
+	if !issuer.ManagesGroups() || (req.KeepGroups && !created) {
+		return "", nil
 	}
-	want := issuer.TokenUserGroups(values)
+	for range 3 {
+		refusal, err = s.applyTokenUserGroups(db, user, issuer, req, created)
+		if !errors.Is(err, errTokenGroupsMoved) {
+			return refusal, err
+		}
+		if err := db.Preload("Groups").First(user, user.ID).Error; err != nil {
+			return "", err
+		}
+	}
+	return "", err
+}
+
+// errTokenGroupsMoved: another token was applied to the user since the record
+// was read, so what was decided by it does not count.
+var errTokenGroupsMoved = errors.New("the user's token groups changed meanwhile")
+
+// applyTokenUserGroups is one try of syncTokenUserGroups.
+func (s *Service) applyTokenUserGroups(db *gorm.DB, user *models.User, issuer *models.TokenIssuer, req TokenUserRequest, created bool) (refusal string, err error) {
+	mapped := issuer.TokenUserGroups(req.Groups)
+	rec, err := models.FindUserTokenGroups(db, user.ID)
+	if err != nil {
+		return "", err
+	}
+	want, err := s.tokenUserGroupIDs(db, user, mapped)
+	if err != nil {
+		return "", err
+	}
+	inLine := models.SameIDs(user.ExtractGroupIDs(), want)
+	same := rec.Same(issuer.ID, mapped)
+	at := min(req.IssuedAt, time.Now().Unix())
+	if inLine && same {
+		// Nothing changes but how new a token with these groups is. Edges
+		// are not told: they learn it when they next ask.
+		if at <= rec.IssuedAt {
+			return "", nil
+		}
+		if advanced, err := models.AdvanceUserTokenGroups(db, rec, at); err != nil {
+			return "", err
+		} else if !advanced {
+			return "", errTokenGroupsMoved
+		}
+		return "", nil
+	}
+	next := models.UserTokenGroups{UserID: user.ID, IssuerID: issuer.ID, Groups: mapped, IssuedAt: req.IssuedAt}
+	switch settings, err := models.GetTokenAuthSettings(db); {
+	case err != nil:
+		return "", err
+	case same:
+		next.IssuedAt = max(rec.IssuedAt, at)
+	case created && req.KeepGroups:
+		// The token says nothing about the groups: the next that does
+		// decides them, whenever it was issued.
+		next.IssuedAt = 0
+	case req.IssuedAt == 0 || req.IssuedAt > time.Now().Unix()+int64(settings.TokenLeewaySeconds):
+		if !created && !inLine {
+			if req.IssuedAt == 0 {
+				return "the token's groups differ from the user's and it has no iat claim", nil
+			}
+			return "the token's groups differ from the user's and its iat is in the future", nil
+		}
+		if rec != nil {
+			return "", nil // the groups are the token's already
+		}
+		next.IssuedAt = at
+	case rec != nil && req.IssuedAt < rec.IssuedAt:
+		return "", nil
+	}
+
+	recorded, changed := false, false
+	if err := s.inUserChangeOn(db, func(tx *gorm.DB) error {
+		// First: it locks the user's record until the transaction ends, so
+		// of two tokens the newer one's groups are written last.
+		var err error
+		if recorded, err = models.RecordUserTokenGroups(tx, next); err != nil || !recorded {
+			return err
+		}
+		var current []uint
+		if err := tx.Table("user_groups").Where("user_id = ?", user.ID).Pluck("group_id", &current).Error; err != nil {
+			return err
+		}
+		if models.SameIDs(current, want) {
+			return nil
+		}
+		changed = true
+		ids := make([]string, len(want))
+		for i, id := range want {
+			ids[i] = strconv.FormatUint(uint64(id), 10)
+		}
+		return user.SetGroupMemberships(tx, ids...)
+	}); err != nil {
+		return "", fmt.Errorf("update token user groups: %w", err)
+	}
+	if recorded && (changed || !same) {
+		// Edges compare a token's groups with the record.
+		s.emitTokenUserLinksChanged(user.ID)
+	}
+	return "", db.Preload("Groups").First(user, user.ID).Error
+}
+
+// tokenUserGroupIDs is the groups a user gets for mapped (what a token's
+// groups claim maps to): those that exist and the licensed seats allow, and
+// the Default group.
+func (s *Service) tokenUserGroupIDs(db *gorm.DB, user *models.User, mapped []uint) ([]uint, error) {
+	want := mapped
 	if len(want) > 0 {
 		var existing []uint
-		if err := s.DB.Model(&models.Group{}).Where("id IN ?", want).Pluck("id", &existing).Error; err != nil {
-			return err
+		if err := db.Model(&models.Group{}).Where("id IN ?", want).Pluck("id", &existing).Error; err != nil {
+			return nil, err
 		}
 		want = existing
 	}
-	want, err := s.applyDefaultGroup(want)
+	want, err := s.applyDefaultGroup(db, want)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	current := user.ExtractGroupIDs()
-	want = s.grantableHostGroups(user.ID, user.Email, current, want)
-	if models.SameIDs(current, want) {
-		return nil
-	}
-	ids := make([]string, len(want))
-	for i, id := range want {
-		ids[i] = strconv.FormatUint(uint64(id), 10)
-	}
-	if err := s.EntitlementsService().GuardUserChange(s.DB, func(tx *gorm.DB) error {
-		return user.UpdateGroupMemberships(tx, ids...)
-	}); err != nil {
-		return fmt.Errorf("update token user groups: %w", err)
-	}
-	return s.DB.Preload("Groups").First(user, user.ID).Error
+	return s.grantableHostGroups(db, user.ID, user.Email, user.ExtractGroupIDs(), want), nil
 }
 
 // ListUserExternalIdentities lists the token subjects linked to a user.
@@ -392,9 +521,11 @@ func (s *Service) LinkUserExternalIdentity(userID, issuerID uint, subject string
 	if key == "" {
 		return nil, helpers.NewBadRequestError("the issuer URL does not resolve")
 	}
-	lock := tokenUserLock(issuerID, subject)
-	lock.Lock()
-	defer lock.Unlock()
+	unlock, err := lockTokenUser(context.Background(), issuerID, subject)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	if _, err := models.FindExternalIdentity(s.DB, issuerID, subject); err == nil {
 		return nil, ErrExternalIdentityTaken
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {

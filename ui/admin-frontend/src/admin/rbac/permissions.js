@@ -123,6 +123,12 @@ export const P = Object.freeze({
   // Governance
   AUDIT_READ: p('audit', 'read'),
   COMPLIANCE_READ: p('compliance', 'read'),
+  // Policies of coding agents (TAS-100), in both editions. Assigning one
+  // takes a full administrator.
+  POLICY_PACKS_READ: p('policy-packs', 'read'),
+  POLICY_PACKS_WRITE: p('policy-packs', 'write'),
+  POLICY_PACKS_DELETE: p('policy-packs', 'delete'),
+  POLICY_PACKS_PUBLISH: p('policy-packs', 'publish'),
   METADATA_READ: p('metadata', 'read'),
   METADATA_WRITE: p('metadata', 'write'),
   METADATA_DELETE: p('metadata', 'delete'),
