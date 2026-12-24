@@ -62,12 +62,12 @@ A certificate is public. If the load balancer lets a header through that the cli
 
 - **Name only the load balancers in `SPIFFE_X509_TRUSTED_PROXIES`.** Anyone who can connect from a trusted address can claim any certificate they have a copy of.
 - **Remove or overwrite both headers**: the one with the certificate, and with `rfc9440` also the one with `-Chain`.
-- Run the [forged header test](#test-with-a-forged-header) before you let clients in.
+- Don't let clients in before the [forged header test](#test-with-a-forged-header) has passed. The one exception is in step 3 below.
 :::
 
 1. Configure the load balancer: see [nginx](#nginx), [Envoy](#envoy) and [AWS Application Load Balancer](#aws-application-load-balancer).
 2. Set the header, and the addresses to trust, on the Microgateway.
-3. Run the [forged header test](#test-with-a-forged-header). This step is required, except behind an AWS Application Load Balancer that is set up as described below. We recommend it there too.
+3. Run the [forged header test](#test-with-a-forged-header). This step is required, except behind an AWS Application Load Balancer that is set up exactly as [described below](#aws-application-load-balancer). We recommend it there too.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -148,6 +148,10 @@ Tested in December 2026 with X.509-SVIDs from SPIRE, in both mutual TLS modes, w
 
 `passthrough` is easier to run, because there is no trust store to keep up to date. With `verify`, a workload whose CA is missing from the trust store cannot connect. SPIRE's own CA changes [about every 20 hours by default](#the-trust-domain-s-bundle).
 
+::: warning Forward to the Microgateway from HTTPS listeners only
+A plain HTTP listener on the same load balancer may only redirect. We tested forged headers on HTTPS listeners only. If any other listener forwards to the Microgateway, the [forged header test](#test-with-a-forged-header) is required, on that listener too.
+:::
+
 **1. Create the listener**, here with `passthrough`:
 
 ```bash
@@ -159,7 +163,7 @@ aws elbv2 create-listener --load-balancer-arn "$ALB_ARN" \
   --mutual-authentication Mode=passthrough
 ```
 
-For `verify`, create a trust store from SPIRE's CA certificates (`spire-server bundle show -format pem`) in an S3 bucket, and use it in the listener's last option. AWS accepts no blank lines in that file:
+For `verify`, create a trust store from SPIRE's CA certificates (`spire-server bundle show -format pem`) in an S3 bucket, and use it in the listener's last option. We tested with a file that held only the CA certificates that were still valid, so leave out expired ones:
 
 ```bash
 aws elbv2 create-trust-store --name spire \
@@ -169,6 +173,8 @@ aws elbv2 create-trust-store --name spire \
 # In create-listener:
 #   --mutual-authentication "Mode=verify,TrustStoreArn=$TRUST_STORE_ARN,IgnoreClientCertificateExpiry=false"
 ```
+
+When SPIRE's CA changes, upload the new file and run `aws elbv2 modify-trust-store` with `--trust-store-arn` and the same two bucket options.
 
 **2. Drop invalid header names.** This setting is off by default:
 
@@ -195,7 +201,13 @@ SPIFFE_X509_TRUSTED_PROXIES=10.0.1.0/26,10.0.1.64/26   # the load balancer's sub
 
 **5. Run the [forged header test](#test-with-a-forged-header)** on your own setup. We recommend it, also after every change.
 
-Not tested: certificate revocation lists, a change of the CA in a trust store that is in use, and CloudFront or a Network Load Balancer in front of the Application Load Balancer.
+Not tested:
+
+- plain HTTP listeners;
+- certificate revocation lists;
+- a change of the CA in a trust store that is in use;
+- CloudFront or a Network Load Balancer in front of the Application Load Balancer;
+- the subnets as trusted addresses: in our test, the Microgateway trusted the single address of a recording proxy behind the load balancer.
 
 ### Test with a forged header
 
