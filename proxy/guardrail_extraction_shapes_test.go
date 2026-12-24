@@ -187,6 +187,8 @@ func TestStreamingGuardrail_UnreadableAppliesFailMode(t *testing.T) {
 				load()
 				require.Len(t, errs, 1, "one guardrail.error per stream")
 				assert.Contains(t, errs[0].Metadata, `"error_class":"unreadable_response"`)
+				assert.NotZero(t, errs[0].AppID)
+				assert.Contains(t, errs[0].Metadata, `"request_id":"`)
 				if mode == "open" {
 					assert.Equal(t, "warning", errs[0].Severity)
 					assert.NotContains(t, string(got), blockMarker)
@@ -295,6 +297,8 @@ func TestResponseGuardrail_WholeBodyWithNoTextAppliesFailMode(t *testing.T) {
 				load()
 				require.Len(t, errs, 1, "one guardrail.error")
 				assert.Contains(t, errs[0].Metadata, `"error_class":"unreadable_response"`)
+				assert.NotZero(t, errs[0].AppID)
+				assert.Contains(t, errs[0].Metadata, `"request_id":"`)
 				if mode == "open" {
 					assert.Equal(t, "warning", errs[0].Severity)
 				} else {

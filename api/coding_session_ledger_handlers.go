@@ -10,6 +10,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	"github.com/TykTechnologies/midsommar/v2/services/ledger"
 )
@@ -151,6 +152,10 @@ type CodingSessionToolCall struct {
 	CarriedTokens int64 `json:"carried_tokens"`
 	// Costs has one entry per currency.
 	Costs []CodingSessionToolCallCost `json:"costs"`
+	// ScreeningHits is how many of the session's screening hits are of this tool
+	// call, of its last 5,000 compliance events. It is null without the permission
+	// to read them.
+	ScreeningHits *int `json:"screening_hits"`
 }
 
 // CodingSessionToolCallCost is what a tool result cost in one currency.
@@ -168,6 +173,53 @@ type CodingSessionToolCallList struct {
 	LedgerCoverage
 	// RawExpiredOn is the day (YYYY-MM-DD) since when the session's tool calls are
 	// gone, null while they are there. The list is then empty.
+	RawExpiredOn *string `json:"raw_expired_on"`
+}
+
+// CodingSessionScreeningHit is something a filter or guardrail flagged in a
+// session. It is flagged again in each later request that has it: that is one
+// hit.
+type CodingSessionScreeningHit struct {
+	Filter string `json:"filter"`
+	// EventType is that of the compliance events, for a guardrail "guardrail."
+	// and the detector.
+	EventType string `json:"event_type"`
+	Severity  string `json:"severity"`
+	// Action is what the filter did, such as block, redact or quarantine.
+	Action string `json:"action"`
+	// Requests is how many of the session's requests it was flagged in.
+	Requests int64     `json:"requests"`
+	FirstAt  time.Time `json:"first_at"`
+	LastAt   time.Time `json:"last_at"`
+	// EventID is the last of its compliance events (/compliance/events/{id}).
+	EventID uint `json:"event_id"`
+	// Tool is the tool whose call or result was flagged, "" for anything else or
+	// when it is not known.
+	Tool string `json:"tool"`
+	// ToolCall is that tool call as /tool-calls lists it. It is null when the
+	// result never reached the model, or its details are gone.
+	ToolCall *CodingSessionHitToolCall `json:"tool_call"`
+}
+
+// CodingSessionHitToolCall is the tool call a hit is of. The fields are those of
+// CodingSessionToolCall.
+type CodingSessionHitToolCall struct {
+	CallID    *uint     `json:"call_id"`
+	Time      time.Time `json:"time"`
+	TurnID    string    `json:"turn_id"`
+	SubAgent  bool      `json:"sub_agent"`
+	MCPServer string    `json:"mcp_server"`
+}
+
+// CodingSessionScreeningHitList is a page of screening hits.
+type CodingSessionScreeningHitList struct {
+	Data []CodingSessionScreeningHit `json:"data"`
+	Meta CodingSessionPageMeta       `json:"meta"`
+	// Truncated is true when the session has so many compliance events that the
+	// oldest are left out.
+	Truncated bool `json:"truncated"`
+	// RawExpiredOn is the day (YYYY-MM-DD) since when the tool call of a hit
+	// cannot be told, null while it can.
 	RawExpiredOn *string `json:"raw_expired_on"`
 }
 
@@ -377,12 +429,16 @@ func (a *API) listCodingSessionToolCalls(c *gin.Context) {
 	if !ok {
 		return
 	}
-	_, key, ok := a.ledgerSession(c)
+	unit, key, ok := a.ledgerSession(c)
 	if !ok {
 		return
 	}
+	var hitsFrom time.Time
+	if authz.Can(c, authz.Read("compliance")) {
+		hitsFrom = unit.StartedAt
+	}
 	ctx, db := c.Request.Context(), a.service.DB
-	found, err := ledger.ReadToolResults(ctx, db, key, (page-1)*size, size)
+	found, err := ledger.ReadToolResults(ctx, db, key, hitsFrom, (page-1)*size, size)
 	if err != nil {
 		ledgerReadError(c, err)
 		return
@@ -402,8 +458,62 @@ func (a *API) listCodingSessionToolCalls(c *gin.Context) {
 		if t.CallID != 0 {
 			row.CallID = &found.Page[i].CallID
 		}
+		if !hitsFrom.IsZero() {
+			row.ScreeningHits = &found.Page[i].Hits
+		}
 		for _, cost := range t.Costs {
 			row.Costs = append(row.Costs, CodingSessionToolCallCost{cost.Currency, float64(cost.First) / ledgerNanos, float64(cost.Carried) / ledgerNanos})
+		}
+		out.Data = append(out.Data, row)
+	}
+	c.JSON(http.StatusOK, out)
+}
+
+// @Summary List what filters and guardrails flagged in a coding-agent session
+// @Description The session's compliance events, the last ones first, with those of the same finding put together: an agent sends its whole conversation with every call, so a finding comes again with each one. Blocked requests are included. A script filter's events are there only if the script writes the request_id to their metadata. A guardrail's hit names the tool call whose result was flagged, from the context ledger (Enterprise). It never has the text. Needs the permission to read compliance events as well. The sessions it started are not included.
+// @Tags Analytics
+// @Produce json
+// @Param id path int true "Session ID (id, not session_id)"
+// @Param page query int false "Page number (default 1)"
+// @Param page_size query int false "Hits per page (default 25, at most 100)"
+// @Success 200 {object} CodingSessionScreeningHitList
+// @Failure 400 {object} models.ErrorResponse
+// @Failure 402 {object} models.ErrorResponse
+// @Failure 403 {object} models.ErrorResponse
+// @Failure 404 {object} models.ErrorResponse
+// @Failure 500 {object} models.ErrorResponse
+// @Failure 503 {object} models.ErrorResponse "Busy: try again after the seconds in Retry-After"
+// @Router /analytics/coding-sessions/{id}/screening-hits [get]
+// @Security BearerAuth
+func (a *API) listCodingSessionScreeningHits(c *gin.Context) {
+	page, size, ok := codingSessionPage(c)
+	if !ok {
+		return
+	}
+	if p := authz.Read("compliance"); !authz.Can(c, p) {
+		c.JSON(http.StatusForbidden, authz.Denied(p))
+		return
+	}
+	unit, key, ok := a.ledgerSession(c)
+	if !ok {
+		return
+	}
+	found, err := ledger.ReadHits(c.Request.Context(), a.service.DB, key, unit.StartedAt)
+	if err != nil {
+		ledgerReadError(c, err)
+		return
+	}
+	total := len(found.Hits)
+	out := CodingSessionScreeningHitList{Data: []CodingSessionScreeningHit{}, Meta: CodingSessionPageMeta{TotalCount: int64(total), Page: page, PageSize: size},
+		Truncated: found.Truncated, RawExpiredOn: dateOrNull(found.RawExpiredOn)}
+	for _, h := range found.Hits[min((page-1)*size, total):min(page*size, total)] {
+		row := CodingSessionScreeningHit{Filter: h.Filter, EventType: h.EventType, Severity: h.Severity, Action: h.Action, Requests: h.Requests,
+			FirstAt: h.FirstAt, LastAt: h.LastAt, EventID: h.EventID, Tool: h.Tool}
+		if r := h.Result; r != nil {
+			row.ToolCall = &CodingSessionHitToolCall{Time: r.At, TurnID: r.TurnID, SubAgent: r.SubAgent, MCPServer: r.Server}
+			if r.CallID != 0 {
+				row.ToolCall.CallID = &r.CallID
+			}
 		}
 		out.Data = append(out.Data, row)
 	}

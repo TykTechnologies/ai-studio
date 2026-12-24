@@ -1481,6 +1481,7 @@ func (a *API) setupRoutes() error {
 	v1.GET("/analytics/coding-sessions/:id/turns", authz.Read("analytics"), a.listCodingSessionTurns)
 	v1.GET("/analytics/coding-sessions/:id/calls/:call_id/breakdown", authz.Read("analytics"), a.getCodingSessionCallBreakdown)
 	v1.GET("/analytics/coding-sessions/:id/tool-calls", authz.Read("analytics"), a.listCodingSessionToolCalls)
+	v1.GET("/analytics/coding-sessions/:id/screening-hits", authz.Read("analytics"), a.listCodingSessionScreeningHits)
 	v1.GET("/analytics/ledger", authz.Read("analytics"), a.getLedgerTotals)
 	// MCP traffic proxied by Tyk Gateways (ingested from Tyk Pump).
 	v1.GET("/analytics/mcp/overview", authz.Read("analytics"), a.getMCPAnalyticsOverview)

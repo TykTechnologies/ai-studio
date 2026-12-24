@@ -1,7 +1,9 @@
 package proxy
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -9,6 +11,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 	"github.com/TykTechnologies/midsommar/v2/scripting"
 )
 
@@ -30,7 +33,7 @@ func TestUnscannedHeldCalls_EventCarriesFilterID(t *testing.T) {
 	llm := &models.LLM{Filters: []*models.Filter{f}}
 	llm.ID = 3
 
-	blocked, _, err := unscannedHeldCalls(llm, []*heldCall{{id: "c1", name: "run"}}, "size", httptest.NewRequest("POST", "/", nil))
+	blocked, _, err := unscannedHeldCalls(llm, []*heldCall{{id: "c1", name: "run"}}, "size", appRequest(7, "req-7"))
 	if err != nil || !blocked {
 		t.Fatalf("blocked=%v err=%v", blocked, err)
 	}
@@ -50,4 +53,15 @@ func TestUnscannedHeldCalls_EventCarriesFilterID(t *testing.T) {
 	if m[scripting.FilterIDKey] != float64(58) {
 		t.Errorf("filter_id = %v", m[scripting.FilterIDKey])
 	}
+	if events[0].AppID != 7 || m["request_id"] != "req-7" {
+		t.Errorf("app %d, request %v", events[0].AppID, m["request_id"])
+	}
+}
+
+// appRequest is a request of an App, with the gateway's id.
+func appRequest(app uint, id string) *http.Request {
+	a := &models.App{}
+	a.ID = app
+	r := httptest.NewRequest("POST", "/", nil)
+	return r.WithContext(context.WithValue(requestid.WithID(r.Context(), id, ""), "app", a))
 }
