@@ -112,6 +112,25 @@ Neither profile has a `tid` claim, so the default tenant claim (`tid`) refuses e
 
 Auth0 tokens carry no tenant claim, so the issuer serves as the tenant: bind the client with **Tenant ID** = the issuer exactly as it appears in the token's `iss`, including the trailing slash, and **Client ID** = the Machine to Machine application's client ID.
 
+### Keycloak
+
+Keycloak's access tokens have no `tid` claim, so the default tenant claim (`tid`) refuses every token with 401 `invalid_token`. The caller does not see the reason; the Microgateway's log does: `claim_mismatch` (`tenant claim "tid" missing`). Set the tenant claim to `iss`.
+
+| Field | Value |
+|---|---|
+| Issuer URL | `https://<host>/realms/<realm>`, exactly as in the token's `iss` |
+| JWKS URI | `https://<host>/realms/<realm>/protocol/openid-connect/certs` |
+| Audience | The value your **Audience** mapper adds. Keycloak does not put your API in `aud` by default, so add that mapper to the client. |
+| Tenant claim | `iss` |
+| Client ID claim | `azp` (the default) |
+| Subject claim | `sub` (the default) |
+| Subject mode | **Automatic** (the default), or **Never a person** if the realm issues tokens to service clients only. See below for service clients bound to an agent. |
+| Groups claim | `groups`, if people should get their teams from Keycloak. The client needs a **Group Membership** mapper with that claim name. With **Full group path** off the values are plain names (`eng`), otherwise paths (`/eng`). Use the same form in **Group mapping**. |
+
+**Service clients bound to an [agent](./agent-identity.md#agents).** The `sub` of a client credentials token is the ID of a service account user, not the client ID, so **Automatic** takes the client for a person and its tokens get 403 `subject_not_provisioned`. **Never a person** avoids that, but it also refuses people's own tokens from this issuer. If the realm has both people and agents, keep **Automatic** and give the agent's client a **Hardcoded claim** mapper in Keycloak that sets `sub` to its client ID. Service clients bound to any other App work in every mode.
+
+The issuer serves as the tenant: to bind a client, use **Tenant ID** = the issuer exactly as it appears in the token's `iss`, and **Client ID** = the Keycloak client's client ID.
+
 ## Who a token names
 
 After a token is validated, the issuer's **identity adapter** decides who it is about: a person (the subject), an agent (the actor), or both.
@@ -193,6 +212,7 @@ No user is created when the token has no email, or when a user with that email e
 - A token without the groups claim gives the Default team, as at SSO sign-in. Two kinds of token leave the teams as they are: one where the identity provider left the groups out because there are too many (Microsoft Entra ID), and one that names an [agent](./agent-identity.md) acting for the person.
 - If AI Studio cannot be reached or cannot update the teams, a token that would change them gets 503 `credential_check_unavailable` with `Retry-After`. Tokens with unchanged groups go on working.
 - Teams you change by hand stay until the person's token has other groups.
+- After you change **Group mapping** or **Default team**, push the configuration to the Microgateways. Until then, tokens already in use can keep the old teams.
 
 After a Microgateway has served a person's newer token, it reports it to AI Studio in the background, so that an older token used elsewhere does not bring back a team that was removed. Requests do not wait for this. If 10,000 people get new tokens at the same time, a Microgateway needs up to about 17 minutes to report them (calculated, not measured).
 
