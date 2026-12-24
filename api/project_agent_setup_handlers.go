@@ -16,7 +16,7 @@ import (
 )
 
 // AgentSetupsBody is how coding agents are set up for one of the caller's
-// projects.
+// projects or Apps.
 type AgentSetupsBody struct {
 	Data []services.AgentSetup `json:"data"`
 }
