@@ -15,19 +15,34 @@ import (
 type LedgerInsight struct {
 	ID uint `json:"id"`
 	// Rule is resent_tool_result (a large tool result that many later calls sent
-	// again) or tool_call_loop (the same tool call with the same result, again and
-	// again in one turn). RuleVersion changes with what the rule finds.
+	// again), tool_call_loop (the same tool call with the same result, again and
+	// again in one turn), cache_miss (calls that did not read what the call before
+	// had left in the vendor's prompt cache), mcp_tool_definitions (an MCP server
+	// whose tool definitions are large, or were never used) or
+	// top_model_small_turns (turns with one short question and answer, by a model
+	// of which the vendor has a much cheaper one). RuleVersion changes with what the
+	// rule finds.
 	Rule        string `json:"rule"`
 	RuleVersion int    `json:"rule_version"`
 	// Calls is how many calls it is about, and CallIDs the first 20 of them.
 	Calls   int64  `json:"calls"`
 	CallIDs []uint `json:"call_ids"`
-	// Details are more figures, by rule: tool (the client chose the name) for both,
-	// result_tokens for resent_tool_result, turn_id and sub_agent for
-	// tool_call_loop.
+	// Details are more figures, by rule:
+	//   - resent_tool_result: tool (the client chose the name), result_tokens
+	//   - tool_call_loop: tool, turn_id, sub_agent
+	//   - cache_miss: cause (prefix_changed, other_model, expired, or
+	//     probably_expired when the vendor names no lifetime), caused_by (harness or
+	//     gateway for prefix_changed, else ""), changed (which of tools_or_system,
+	//     settings, prompt_cache_key and messages)
+	//   - mcp_tool_definitions: server, tools, unused_tools, and the most that the
+	//     definitions took of one call, definition_tokens and unused_tokens
+	//   - top_model_small_turns: model, tokens, cost and currency of those turns
 	Details map[string]any `json:"details"`
 	// WastedTokens and WastedCost are estimates: what the result came to in the
-	// later calls, or what the calls took that asked for the same again.
+	// later calls, what the calls took that asked for the same again, the tokens that
+	// were not read from the cache and what they cost above a read, or what the
+	// definitions of unused tools took. They are 0 and null for
+	// top_model_small_turns: whether the cheaper model answers as well is not known.
 	WastedTokens int64 `json:"wasted_tokens"`
 	// WastedCost is null when there is none in one currency.
 	WastedCost  *float64  `json:"wasted_cost"`
@@ -102,7 +117,7 @@ func ledgerInsight(i models.LedgerInsight) LedgerInsight {
 }
 
 // @Summary List the insights on a coding-agent session
-// @Description What fixed rules found in the session, those that waste most first, from the context ledger (Enterprise): large tool results that many later calls sent again, and tool calls repeated in a turn with the same result. The waste is an estimate, and different rules can find the same tokens. Only covered_calls of the session's calls were looked at. The sessions it started are not included.
+// @Description What fixed rules found in the session, those that waste most first, from the context ledger (Enterprise): large tool results that many later calls sent again, tool calls repeated in a turn with the same result, prompt cache misses, large or unused definitions of MCP tools, and small turns by an expensive model. The waste is an estimate, and different rules can find the same tokens. Only covered_calls of the session's calls were looked at. The sessions it started are not included.
 // @Tags Analytics
 // @Produce json
 // @Param id path int true "Session ID (id, not session_id)"
@@ -142,7 +157,7 @@ func (a *API) listCodingSessionInsights(c *gin.Context) {
 // @Produce json
 // @Param start_date query string true "Start date (YYYY-MM-DD)"
 // @Param end_date query string true "End date (YYYY-MM-DD)"
-// @Param rule query string false "Only this rule: resent_tool_result or tool_call_loop"
+// @Param rule query string false "Only this rule: resent_tool_result, tool_call_loop, cache_miss, mcp_tool_definitions or top_model_small_turns"
 // @Param agent_type_id query string false "Only this agent type of the catalog"
 // @Param app_id query int false "Only this App"
 // @Param project_id query int false "Only this project; 0 for sessions without one"

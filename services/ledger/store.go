@@ -289,9 +289,28 @@ func sessionDaysFrom(db *gorm.DB) (time.Time, error) {
 
 // loadPrices returns the list prices of today.
 func loadPrices(ctx context.Context, db *gorm.DB) (listPrice, error) {
+	p, err := loadPriceList(ctx, db)
+	return p.of, err
+}
+
+type priceList struct {
+	of   listPrice
+	rows []models.ModelPrice
+}
+
+// cheaper reports whether the vendor has a model that costs at most a third, for
+// input and for output. Only one with both prices generates text.
+func (l *priceList) cheaper(than models.ModelPrice) bool {
+	return slices.ContainsFunc(l.rows, func(p models.ModelPrice) bool {
+		return p.Vendor == than.Vendor && cmp.Or(p.Currency, "USD") == cmp.Or(than.Currency, "USD") &&
+			p.CPIT > 0 && p.CPT > 0 && 3*p.CPIT <= than.CPIT && 3*p.CPT <= than.CPT
+	})
+}
+
+func loadPriceList(ctx context.Context, db *gorm.DB) (priceList, error) {
 	var rows []models.ModelPrice
 	if err := db.WithContext(ctx).Find(&rows).Error; err != nil {
-		return nil, err
+		return priceList{}, err
 	}
 	type key struct{ vendor, model string }
 	prices := make(map[key]models.ModelPrice, len(rows))
@@ -302,12 +321,12 @@ func loadPrices(ctx context.Context, db *gorm.DB) (listPrice, error) {
 	}
 	// As the gateway prices a call: by the name the vendor reported, else by the
 	// one the caller asked for.
-	return func(r *models.LLMChatRecord) models.ModelPrice {
+	return priceList{rows: rows, of: func(r *models.LLMChatRecord) models.ModelPrice {
 		if p, ok := prices[key{r.Vendor, r.Name}]; ok {
 			return p
 		}
 		return prices[key{r.Vendor, r.RequestedModel}]
-	}, nil
+	}}, nil
 }
 
 // requestAll requests the rollups of every session whose days can still change.

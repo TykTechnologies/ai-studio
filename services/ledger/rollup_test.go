@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -48,7 +49,9 @@ type gateway struct {
 	id, model, system, meta, thread, turn string
 	tools                                 []obj
 	class                                 models.RequestClass
-	read, write                           int64 // of the next call's input
+	marker, settings                      obj                 // cache_control, and members of the body
+	received                              func(string) string // what the caller had sent of a body
+	read, write                           int64               // of the next call's input
 	reasoning                             *int64
 	cost                                  float64
 	currency                              string
@@ -88,12 +91,20 @@ func (g *gateway) call(messages ...obj) uint {
 	g.t.Helper()
 	sent, answer := messages[:len(messages)-1], messages[len(messages)-1]
 	system := []obj{{"type": "text", "text": g.system}}
+	if g.marker != nil {
+		system[0]["cache_control"] = g.marker
+	}
 	if g.meta != "" {
 		system = slices.Insert(system, 0, obj{"type": "text", "text": "x-anthropic-billing-header: " + g.meta})
 	}
-	body, err := json.Marshal(obj{"system": system, "messages": sent,
-		"tools": g.tools})
+	content := obj{"system": system, "messages": sent, "tools": g.tools}
+	maps.Copy(content, g.settings)
+	body, err := json.Marshal(content)
 	require.NoError(g.t, err)
+	var received []byte
+	if g.received != nil {
+		received = []byte(g.received(string(body)))
+	}
 	req, err := contextledger.ReadRequest(contextledger.FormatAnthropic, body)
 	require.NoError(g.t, err)
 	raw, err := json.Marshal(answer)
@@ -124,7 +135,7 @@ func (g *gateway) call(messages ...obj) uint {
 		Row: models.LedgerCall{CalledAt: g.at.Add(-time.Second), RequestID: r.RequestID, AppID: 1, UserID: user, SessionID: g.id, ThreadID: g.thread,
 			LLMID: 3, Vendor: r.Vendor, Model: r.Name, WireFormat: contextledger.FormatAnthropic,
 			UncachedTokens: int64(r.PromptTokens), CacheReadTokens: read, CacheWriteTokens: write, OutputTokens: out, ReasoningTokens: g.reasoning},
-		Request: body, Response: func() ([]contextledger.Block, error) { return output, nil }, ResponseBytes: len(raw),
+		Request: body, Received: received, Response: func() ([]contextledger.Block, error) { return output, nil }, ResponseBytes: len(raw),
 	})
 	select {
 	case e := <-g.entries:
