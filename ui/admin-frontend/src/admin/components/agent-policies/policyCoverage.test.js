@@ -1,0 +1,44 @@
+import { applicablePolicy, removalEffects } from "./policyCoverage";
+
+const row = (id, agent_type, project_id, pack_id = `p${id}`) => ({ id, agent_type, project_id, pack_id });
+const typeInProject = row(1, "codex", 7);
+const wholeProject = row(2, "", 7);
+const studioWide = row(3, "codex", null);
+const names = {
+  catalog: [{ id: "codex", name: "Codex" }, { id: "claude_code", name: "Claude Code" }],
+  projectName: (id) => (id === 7 ? "Checkout" : `#${id}`),
+  policyName: (id) => id.toUpperCase(),
+};
+
+// The order of applicablePolicy in models/sign_in_client.go.
+it("takes the agent type in the project, then the project, then the agent type Studio-wide", () => {
+  const all = [studioWide, wholeProject, typeInProject, row(4, "claude_code", null), row(5, "codex", 8)];
+  expect(applicablePolicy(all, "codex", 7)).toBe(typeInProject);
+  expect(applicablePolicy([studioWide, wholeProject], "codex", 7)).toBe(wholeProject);
+  expect(applicablePolicy([studioWide, row(4, "", 8)], "codex", 7)).toBe(studioWide);
+  expect(applicablePolicy([wholeProject], "codex", null)).toBeNull();
+  expect(applicablePolicy([typeInProject], "codex", null)).toBeNull();
+});
+
+it.each([
+  ["the project's policy", typeInProject, [typeInProject, wholeProject, studioWide],
+    [`Codex then gets "P2" in project Checkout, the project's policy for all agent types.`]],
+  ["the Studio-wide policy", typeInProject, [typeInProject, studioWide, row(4, "", 8)],
+    [`Codex then gets "P3" in project Checkout, its Studio-wide policy.`]],
+  ["nothing in the project", typeInProject, [typeInProject, row(4, "claude_code", null)],
+    ["Signed-in Codex clients then run without a managed policy in project Checkout."]],
+  ["a policy without a version", typeInProject, [typeInProject, { ...studioWide, invalid: true }],
+    ["Signed-in Codex clients then run without a managed policy in project Checkout."]],
+  ["nothing Studio-wide", studioWide, [typeInProject, wholeProject, studioWide],
+    ["Signed-in Codex clients then run without a managed policy in all projects that have no policy of their own."]],
+  ["nothing for a whole project", wholeProject, [wholeProject, row(4, "", 8)],
+    ["Signed-in clients of all agent types then run without a managed policy in project Checkout."]],
+  ["something for some of a project", wholeProject, [wholeProject, typeInProject, studioWide, row(4, "claude_code", null)],
+    [
+      "Codex keeps its own policy in project Checkout.",
+      `Claude Code then gets "P4" in project Checkout, its Studio-wide policy.`,
+      "Signed-in clients of all other agent types then run without a managed policy in project Checkout.",
+    ]],
+])("says what is left: %s", (_, removed, all, want) => {
+  expect(removalEffects(removed, all, names)).toEqual(want);
+});

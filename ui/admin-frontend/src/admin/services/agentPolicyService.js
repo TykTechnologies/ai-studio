@@ -28,4 +28,10 @@ export const agentPolicyService = {
     data(await apiClient.post(`${base(id)}/rollback`, { version, confirmed_agent_types: confirmed })),
   // Of one policy, or of all.
   assignments: async (id) => data(await apiClient.get("/policy-assignments", { params: { pack_id: id } })) || [],
+  // The agent types that a published version can be assigned to.
+  agentTypes: async (id, version) =>
+    data(await apiClient.post(`${base(id)}/preview`, { version })).agents.map((a) => a.agent_type),
+  // Both take a full administrator.
+  assign: async (input) => data(await apiClient.put("/policy-assignments", input)),
+  unassign: (assignmentId) => apiClient.delete(`/policy-assignments/${assignmentId}`),
 };
