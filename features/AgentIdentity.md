@@ -67,6 +67,8 @@ Admin UI: `/admin/agent-identities`. Portal: `/portal/agents`.
 
 **Order after authentication** (`CredentialValidator.Middleware`): identity sources, project, agent resolution, identity requirements, delegation.
 
+**Plugin endpoints** (`/plugins/{slug}/...`, `microgateway/internal/api/router.go`) use the same checks (`proxy.ResolveRequestAgent`, `proxy.CheckAgent`), in the same order. A personal key continues as the user's member App. A token that acts as or for a user is refused with `subject_not_entitled`, since entitlements name no plugin endpoints. When the acting agent's App is another than the authenticated one, the plugin gets only the plugin resource instances both hold; the management API still shows the authenticated App's own. A check that can't run is answered with 503.
+
 **Sign-in tokens** (R13): an OAuth token with scope `llm` and a `SignInBinding` (agent type, project, policy pack). The policy pack is resolved each time a token is issued, a refresh included. The binding travels in `AccessTokenConfig.sign_in`, in the snapshot and in `ValidateAccessToken`, and is stored in the edge's `access_tokens.sign_in_*` columns.
 
 - `proxy.Config.SignInTokensOnLLMRoutes`, set only by the Microgateway, serves them on `/llm/`, `/ai/`, `/anthropic/` and the unified `/v1`, including its model list. Without a binding, a token with scope `llm` is refused.
@@ -108,7 +110,7 @@ Effective access is the App's grants intersected with the user's group entitleme
 - **Spans** (`pkg/authidentity/identityspan`): the section 8 attributes on the hop span and on exported agent-trace spans. `decision` and `deny_reason` record the outcome. The generated table in `agent-tracing.md` lists them.
 - **`user.id`** follows `AGENT_TRACING_EXPORT_USER_ID_MODE`. Edges get the hub's mode and derived pseudonym key in the snapshot (Enterprise), encrypted, and hold the key in memory only. Without a key they send no `user.id`.
 - **Analytics** (`models/analytics_identity.go`): the section 9 columns on `proxy_logs`, `llm_chat_records` and `tool_call_records`, all nullable. The contract's `user_id` is stored as **`identity_user_id`**, because the existing `user_id` column is the App's owner. API responses use the contract's names (`IdentityExport`).
-- **Report:** `GET /analytics/identity-usage`, grouped by `agent_id`, `user_id` or `agent_type_id`, at most 1,000 rows. Partial indexes on `llm_chat_records` for agent and user are built without blocking writes on Postgres (`models/concurrent_index.go`).
+- **Report:** `GET /analytics/identity-usage`, grouped by `agent_id`, `user_id` or `agent_type_id`, at most 1,000 rows. Guardrail judge calls (`models.GuardrailJudgeInteraction`) are left out: their records have the judged request's identity, but are the judge LLM's spend. A null `interaction_type` counts as an ordinary call. Partial indexes on `llm_chat_records` for agent and user are built without blocking writes on Postgres (`models/concurrent_index.go`).
 - **Inferred trace sessions** are keyed by credential and, when there is one, the subject, so one session never mixes users.
 - **Vendor end-user field** (`proxy/vendor_end_user.go`, `llms.vendor_end_user_id`, off by default): an HMAC of the subject, else the actor, else the client, under a key derived from `MICROGATEWAY_ENCRYPTION_KEY` (`ENCRYPTION_KEY` on an edge). OpenAI `safety_identifier`, Anthropic `metadata.user_id`.
 

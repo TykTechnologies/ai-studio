@@ -108,13 +108,22 @@ When running multiple Microgateways in a hub-and-spoke architecture, budget trac
 
 4. **Blocks:** the same pulse lists the Apps every gateway must refuse regardless of its local numbers: Apps with a budget of $0, and Apps whose [team](#team-budgets-enterprise) has spent a blocking team budget. Gateways keep this list across restarts.
 
-5. **LLM budgets (Enterprise):** the pulse also carries the total spend of every LLM with a budget, in that LLM's own budget period, and the LLMs every gateway must refuse: those with a budget of $0 and those whose budget is spent. A gateway refuses a request to an LLM whose budget is spent (spend at or over the budget) (by AI Studio's figure, or by its own spend since that figure if higher) with the same 403 as an App budget refusal, for example `Budget limit exceeded: LLM monthly budget exceeded: current=0.010992, estimated=0.00, limit=0.0005`. A change to an LLM's budget in AI Studio (raised, lowered, set to $0 or removed) reaches the gateways with the next pulse, without a configuration push. Gateways keep the list of refused LLMs across restarts; a restarted gateway re-learns the spend of LLMs still under budget at the next pulse (30 seconds by default). LLM budgets on gateways are Enterprise only, as on AI Studio; Community Edition is unchanged. AI Studio and the gateways must both be on 2.3: an older AI Studio sends no LLM budgets, and the gateway then enforces only what it has learned before. Before its first pulse, a gateway uses the LLM's budget period from its configuration.
+5. **LLM budgets (Enterprise):** the pulse also carries the total spend of every LLM with a budget, in that LLM's own budget period, and the LLMs every gateway must refuse: those with a budget of $0 and those whose budget is spent. A gateway refuses a request to an LLM whose budget is spent (spend at or over the budget) (by AI Studio's figure, or by its own spend since that figure if higher) with the same 403 as an App budget refusal, for example `Budget limit exceeded: LLM monthly budget exceeded: current=0.010992, estimated=0.00, limit=0.0005`. A change to an LLM's budget in AI Studio (raised, lowered, set to $0 or removed) reaches the gateways with the next pulse, without a configuration push. Gateways keep the list of refused LLMs across restarts. From 2.4 a restarted gateway also counts on from the spend it has stored (see [After a gateway restart](#after-a-gateway-restart)); a 2.3 gateway re-learns the spend of LLMs still under budget at the next pulse (30 seconds by default). LLM budgets on gateways are Enterprise only, as on AI Studio; Community Edition is unchanged. AI Studio and the gateways must both be on 2.3: an older AI Studio sends no LLM budgets, and the gateway then enforces only what it has learned before. Before its first pulse, a gateway uses the LLM's budget period from its configuration.
 
 6. **Alerts:** each pulse also has AI Studio check the Apps whose spend moved at the gateways against their App, LLM and team budgets, so the 80% and 100% alerts fire for gateway traffic too.
 
 This provides **eventually-accurate** budget control. There may be a slight overrun window under very high concurrent load across multiple gateways, but the system converges quickly and prevents sustained overspending.
 
 > **Note:** Budget *enforcement* (blocking requests at the limit) is an Enterprise Edition feature. In Community Edition, budgets are tracked and visible in dashboards but requests are not blocked.
+
+### After a gateway restart
+
+From 2.4 a Microgateway stores the spend of LLM budgets, and of the [budgets per user and per agent type](#budgets-per-user-and-per-agent-type-enterprise), in its own database, as it already does for Apps. After a restart it counts on from there, also while AI Studio can't be reached. This needs a database that survives the restart.
+
+*   **What can be missing:** when the process is killed, the spend since its last write is lost. Writes follow each other within a fraction of a second while there is traffic. A normal shutdown writes everything.
+*   **When the stored spend can't be read at the start:** the blocks and limits the gateway has stored still hold, and it counts from zero until the read works or the next budget pulse arrives. It tries again every 5 seconds. If the stored blocks and limits can't be read either, they aren't enforced until they can be read or the next pulse arrives.
+*   **When the database refuses to store the spend:** the spend still counts, and the gateway keeps trying to store it.
+*   **Gateways that share a database** each count on from the highest spend any of them has stored for the period.
 
 ## Team Budgets (Enterprise)
 
