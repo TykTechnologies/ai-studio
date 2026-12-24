@@ -55,26 +55,29 @@ func (f *Flags) Target() (Target, error) {
 // NormalizeStudio returns the one spelling of a Studio base URL: lower-case
 // scheme and host, no default port, no trailing slash. It accepts https, and
 // http for a loopback address only.
-func NormalizeStudio(raw string) (string, error) {
+func NormalizeStudio(raw string) (string, error) { return StudioFrom("--studio", raw) }
+
+// StudioFrom is NormalizeStudio for a value that errors call name.
+func StudioFrom(name, raw string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil {
-		return "", errors.New("--studio is not a URL")
+		return "", errors.New(name + " is not a URL")
 	}
 	scheme, host, port := strings.ToLower(u.Scheme), strings.ToLower(u.Hostname()), u.Port()
 	switch {
 	case host == "" || u.Opaque != "" || (scheme != "https" && scheme != "http"):
-		return "", errors.New("--studio must be a full URL, such as https://studio.example.com")
+		return "", errors.New(name + " must be a full URL, such as https://studio.example.com")
 	case u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "":
-		return "", errors.New("--studio must be a base URL only: no user, query or fragment")
+		return "", errors.New(name + " must be a base URL only: no user, query or fragment")
 	case scheme == "http" && !IsLoopback(host):
-		return "", errors.New("--studio must use https; http is accepted for a loopback address only")
+		return "", errors.New(name + " must use https; http is accepted for a loopback address only")
 	}
 	if (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
 		port = ""
 	}
 	base := strings.TrimRight(path.Clean("/"+u.EscapedPath()), "/")
 	if base == "/x" || strings.HasPrefix(base, "/x/") || strings.Contains(base, "/x/") {
-		return "", errors.New("--studio is the base URL of AI Studio, without /x/{agent}")
+		return "", errors.New(name + " is the base URL of AI Studio, without /x/{agent}")
 	}
 	if port != "" {
 		host = net.JoinHostPort(host, port)

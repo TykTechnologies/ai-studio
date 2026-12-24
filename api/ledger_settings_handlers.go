@@ -25,6 +25,16 @@ type LedgerSettingsInput struct {
 	// are classified by, 0 for the starter taxonomy's current one. Without it
 	// the setting stays as it is.
 	TaxonomyVersionID *uint `json:"taxonomy_version_id"`
+	// ClassifierLLMID is the LLM that is asked for the category of blocks the
+	// rules leave open, 0 for none. It must be active, have no namespace, and
+	// have a decision model as its default model. It gets content only from
+	// calls to LLMs whose privacy score is not higher than its own; an LLM
+	// without a score counts as 0, the least sensitive. Without it the setting
+	// stays as it is.
+	ClassifierLLMID *uint `json:"classifier_llm_id"`
+	// ClassifierSample is the share of those blocks it is asked about, above 0
+	// and up to 1. Without it the setting stays as it is.
+	ClassifierSample *float64 `json:"classifier_sample"`
 }
 
 // LedgerSettings are the context ledger's settings in effect.
@@ -36,6 +46,11 @@ type LedgerSettings struct {
 	// TaxonomyVersionID is the taxonomy version new calls are classified by,
 	// 0 for the starter taxonomy's current one.
 	TaxonomyVersionID uint `json:"taxonomy_version_id"`
+	// ClassifierLLMID is the LLM that is asked for the category of blocks the
+	// rules leave open, 0 for none.
+	ClassifierLLMID uint `json:"classifier_llm_id"`
+	// ClassifierSample is the share of those blocks it is asked about.
+	ClassifierSample float64 `json:"classifier_sample"`
 	// Database is "postgres" or "sqlite".
 	Database string `json:"database"`
 	// UpdatedAt is when they were last saved, null for never.
@@ -50,7 +65,10 @@ type LedgerSettingsResponse struct {
 func (a *API) writeLedgerSettings(c *gin.Context, s models.LedgerSettings) {
 	out := LedgerSettings{Enabled: s.Enabled, RetentionDays: s.RetentionDays,
 		MaxRetentionDays: ledger.MaxRetentionDays(a.service.DB), Database: a.service.DB.Dialector.Name(),
-		TaxonomyVersionID: s.TaxonomyVersionID}
+		TaxonomyVersionID: s.TaxonomyVersionID, ClassifierSample: s.ClassifierSample}
+	if s.ClassifierLLMID != nil {
+		out.ClassifierLLMID = *s.ClassifierLLMID
+	}
 	if !s.UpdatedAt.IsZero() {
 		at := s.UpdatedAt.UTC()
 		out.UpdatedAt = &at
@@ -99,7 +117,7 @@ func (a *API) getLedgerSettings(c *gin.Context) {
 }
 
 // @Summary Replace the context ledger's settings
-// @Description Edges get the change with their next configuration push. Switching the ledger off keeps the raw rows until the retention removes them. A shorter retention removes the older rows within minutes. The longest retention is 30 days, and 3 on SQLite. taxonomy_version_id is optional and takes a published version; it applies to new calls only, and stored calls keep the version they were classified with. Full administrators only (Enterprise).
+// @Description Edges get the change with their next configuration push. Switching the ledger off keeps the raw rows until the retention removes them. A shorter retention removes the older rows within minutes. The longest retention is 30 days, and 3 on SQLite. taxonomy_version_id is optional and takes a published version; it applies to new calls only, and stored calls keep the version they were classified with. classifier_llm_id and classifier_sample are optional too: Microgateways send the text of blocks the rules leave open to that LLM, only from calls to LLMs whose privacy score is not higher than its own. Full administrators only (Enterprise).
 // @Tags ledger
 // @Accept json
 // @Produce json
@@ -119,7 +137,8 @@ func (a *API) updateLedgerSettings(c *gin.Context) {
 		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
 		return
 	}
-	before, after, err := ledger.Save(a.service.DB.WithContext(c.Request.Context()), *in.Enabled, *in.RetentionDays, in.TaxonomyVersionID)
+	before, after, err := ledger.Save(a.service.DB.WithContext(c.Request.Context()), *in.Enabled, *in.RetentionDays,
+		ledger.Optional{TaxonomyVersionID: in.TaxonomyVersionID, ClassifierLLMID: in.ClassifierLLMID, ClassifierSample: in.ClassifierSample})
 	if err != nil {
 		ledgerSettingsError(c, err)
 		return

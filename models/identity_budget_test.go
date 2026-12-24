@@ -26,7 +26,7 @@ func TestIdentityBudgetRecords_MatchBudgetIdentity_Postgres(t *testing.T) {
 			for _, verification := range []string{"", "declared", "asserted", "verified"} {
 				for _, agentType := range []string{"", "codex"} {
 					for _, source := range []string{"", "detected", "declared", "token", "registry"} {
-						for _, typ := range []models.InteractionType{"", models.ChatInteraction, models.ProxyInteraction, models.GuardrailJudgeInteraction} {
+						for _, typ := range []models.InteractionType{"", models.ChatInteraction, models.ProxyInteraction, models.GuardrailJudgeInteraction, models.ContextClassifierInteraction} {
 							r := models.LLMChatRecord{LLMID: 1, Cost: 1, TimeStamp: time.Now(), InteractionType: typ}
 							r.IdentityUserID, r.SubjectVerification = userID, verification
 							r.AgentTypeID, r.AgentTypeSource = agentType, source
@@ -42,7 +42,7 @@ func TestIdentityBudgetRecords_MatchBudgetIdentity_Postgres(t *testing.T) {
 								assert.Equal(t, want, n == 1, "%s: user %v %q, type %q %q, %q", scope, userID != nil, verification, agentType, source, typ)
 								if want {
 									counted++
-									assert.NotEqual(t, models.GuardrailJudgeInteraction, typ)
+									assert.False(t, typ.OwnCall(), typ)
 								}
 							}
 						}

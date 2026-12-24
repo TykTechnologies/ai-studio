@@ -108,7 +108,7 @@ func TestShutdown_SendsTheLedgerCallsStillRead(t *testing.T) {
 	require.True(t, pm.EnableContextLedger(ledger.On))
 	key, err := contextledger.NewKey(1, make([]byte, contextledger.KeySize))
 	require.NoError(t, err)
-	ledger.SetKey(key, 1)
+	ledger.SetKey(key, 1, nil)
 	capture.Install(ledger)
 	t.Cleanup(func() { capture.Install(nil) })
 

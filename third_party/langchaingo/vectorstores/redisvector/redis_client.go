@@ -25,6 +25,8 @@ type RedisClient interface {
 	AddDocsWithHash(ctx context.Context, prefix string, docs []schema.Document) ([]string, error)
 	// TODO AddDocsWithJSON
 	Search(ctx context.Context, search IndexVectorSearch) (int64, []schema.Document, error)
+	// Close closes the client's connections (Tyk).
+	Close()
 }
 
 type RueidisClient struct {
@@ -51,6 +53,10 @@ func newRueidisClient(url string, dialFn func(string, *net.Dialer, *tls.Config) 
 	}
 	return &RueidisClient{client}, err
 }
+
+// Close closes the client's connections (Tyk). It waits up to a second for
+// each one that does not answer.
+func (c RueidisClient) Close() { c.client.Close() }
 
 func (c RueidisClient) DropIndex(ctx context.Context, index string, deleteDocuments bool) error {
 	if deleteDocuments {

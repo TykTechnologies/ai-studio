@@ -2445,7 +2445,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 	if snapshot.CustomAgentTypes, err = snapshotCustomAgentTypes(s.db); err != nil {
 		return nil, fmt.Errorf("failed to read custom agent types: %w", err)
 	}
-	if snapshot.ContextLedger, err = s.snapshotContextLedger(); err != nil {
+	if snapshot.ContextLedger, err = s.snapshotContextLedger(llms); err != nil {
 		return nil, fmt.Errorf("failed to read the context ledger's settings: %w", err)
 	}
 
@@ -4014,12 +4014,12 @@ func (s *ControlServer) governedMetadataJSON(objectType string, rec *models.Obje
 }
 
 // edgeInteractionType is the interaction type of a chat record ingested from
-// an edge: proxy, or guardrail_judge for a guardrail's judge call, which an
-// edge records with no App. Edge values are untrusted, so nothing else is
-// kept.
+// an edge: proxy, or the type of one of the edge's own calls (a guardrail's
+// judge, the ledger's classifier), which it records with no App. Edge values
+// are untrusted, so nothing else is kept.
 func edgeInteractionType(t string) models.InteractionType {
-	if t == string(models.GuardrailJudgeInteraction) {
-		return models.GuardrailJudgeInteraction
+	if own := models.InteractionType(t); own.OwnCall() {
+		return own
 	}
 	return models.ProxyInteraction
 }

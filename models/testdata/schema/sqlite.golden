@@ -1260,6 +1260,46 @@ TABLE ledger_keys
   column `secret_encrypted` text NOT NULL
   column `created_at` datetime NOT NULL
   constraint PRIMARY KEY (`id`)
+TABLE ledger_roll_requests
+  column `app_id` integer
+  column `user_id` integer
+  column `session_id` varchar(255)
+  column `changes` integer NOT NULL
+  column `queued_at` datetime NOT NULL
+  column `due_at` datetime NOT NULL
+  column `since_day` date NOT NULL
+  constraint PRIMARY KEY (`app_id`,`user_id`,`session_id`)
+  autoindex origin=pk unique=1 (app_id, user_id, session_id)
+  index CREATE INDEX `idx_ledger_roll_requests_due_at` ON `ledger_roll_requests`(`due_at`)
+  index CREATE INDEX `idx_ledger_roll_requests_queued_at` ON `ledger_roll_requests`(`queued_at`)
+TABLE ledger_session_days
+  column `app_id` integer
+  column `user_id` integer
+  column `day` date
+  column `session_id` varchar(255)
+  column `project_id` integer
+  column `team_id` integer
+  column `agent_type` varchar(64)
+  column `llm_id` integer
+  column `model` varchar(255)
+  column `category_id` smallint
+  column `tool` varchar(255)
+  column `currency` varchar(8)
+  column `calls` integer NOT NULL DEFAULT 0
+  column `covered_calls` integer NOT NULL DEFAULT 0
+  column `blocks` integer NOT NULL DEFAULT 0
+  column `bytes` integer NOT NULL DEFAULT 0
+  column `uncached_tokens` integer NOT NULL DEFAULT 0
+  column `cache_read_tokens` integer NOT NULL DEFAULT 0
+  column `cache_write_tokens` integer NOT NULL DEFAULT 0
+  column `output_tokens` integer NOT NULL DEFAULT 0
+  column `carried_tokens` integer NOT NULL DEFAULT 0
+  column `apportioned_tokens` integer NOT NULL DEFAULT 0
+  column `cost_nanos` integer NOT NULL DEFAULT 0
+  column `carried_cost_nanos` integer NOT NULL DEFAULT 0
+  constraint PRIMARY KEY (`app_id`,`user_id`,`day`,`session_id`,`project_id`,`team_id`,`agent_type`,`llm_id`,`model`,`category_id`,`tool`,`currency`)
+  autoindex origin=pk unique=1 (app_id, user_id, day, session_id, project_id, team_id, agent_type, llm_id, model, category_id, tool, currency)
+  index CREATE INDEX `idx_ledger_session_days_day` ON `ledger_session_days`(`day`)
 TABLE ledger_session_rollups
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `app_id` integer NOT NULL
@@ -1304,6 +1344,7 @@ TABLE ledger_settings
   column `taxonomy_version_id` integer NOT NULL DEFAULT 0
   column `classifier_llm_id` integer
   column `classifier_sample` real NOT NULL
+  column `session_days_from` date
   column `archive` text NOT NULL DEFAULT ""
   column `created_at` datetime
   column `updated_at` datetime

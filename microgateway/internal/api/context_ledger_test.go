@@ -48,7 +48,7 @@ func TestAuthHooks_KeepTheReceivedBody(t *testing.T) {
 	r := capture.New(func(*capture.Entry) bool { return true }, capture.Options{Workers: 1})
 	key, err := contextledger.NewKey(1, []byte(strings.Repeat("k", contextledger.KeySize)))
 	require.NoError(t, err)
-	r.SetKey(key, 0)
+	r.SetKey(key, 0, nil)
 	capture.Install(r)
 	t.Cleanup(func() { capture.Install(nil); _ = r.Close(context.Background()) })
 

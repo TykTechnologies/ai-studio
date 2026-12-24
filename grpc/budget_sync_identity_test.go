@@ -135,9 +135,11 @@ func TestBudgetSyncService_IdentityBudgetsLeaveOutJudgeCalls(t *testing.T) {
 		request := identityRecord(1, 5, "verified", "codex", "token", cost, at)
 		request.InteractionType = models.ProxyInteraction
 		s.add(request)
-		judge := identityRecord(0, 5, "verified", "codex", "token", 90000, at)
-		judge.InteractionType = models.GuardrailJudgeInteraction
-		s.add(judge)
+		for _, own := range []models.InteractionType{models.GuardrailJudgeInteraction, models.ContextClassifierInteraction} {
+			call := identityRecord(0, 5, "verified", "codex", "token", 90000, at)
+			call.InteractionType = own
+			s.add(call)
+		}
 	}
 	add(2000)
 	want := 0.4

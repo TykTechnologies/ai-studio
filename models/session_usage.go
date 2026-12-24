@@ -38,11 +38,11 @@ const sessionTreeSQL = `WITH RECURSIVE tree(root_id, id, app_id, user_id, extern
 
 // sessionCallOnSQL joins the calls (r) of a session (t): a session id counts
 // only within its App and user. Its test for an empty id lets Postgres use the
-// partial index on session_id. sessionCallWhereSQL takes GuardrailJudgeInteraction.
-const (
+// partial index on session_id.
+var (
 	sessionCallOnSQL = `r.session_id = t.external_key AND r.session_id <> ''
 			AND r.app_id = t.app_id AND COALESCE(r.identity_user_id, 0) = t.user_id`
-	sessionCallWhereSQL = `r.deleted_at IS NULL AND (r.interaction_type IS NULL OR r.interaction_type <> ?)`
+	sessionCallWhereSQL = `r.deleted_at IS NULL AND ` + NotOwnCallSQL("r.")
 	sessionTreeCallsSQL = `FROM tree t JOIN llm_chat_records r ON ` + sessionCallOnSQL + `
 		WHERE ` + sessionCallWhereSQL
 )
@@ -54,7 +54,7 @@ const (
 // session_id misses them. A child listed next to its parent counts in both.
 //
 // It does not check who asks: the caller passes only sessions the user may
-// see. Guardrail judge calls are left out: they are not the agent's own.
+// see. The gateway's own calls are left out: they are not the agent's.
 func SessionUsages(db *gorm.DB, workUnitIDs []uint) ([]SessionUsage, error) {
 	out := []SessionUsage{}
 	if len(workUnitIDs) == 0 {
@@ -71,7 +71,7 @@ func SessionUsages(db *gorm.DB, workUnitIDs []uint) ([]SessionUsage, error) {
 			COALESCE(SUM(r.cost), 0) AS cost
 		`+sessionTreeCallsSQL+`
 		GROUP BY 1, 2
-		ORDER BY 1, 2`, workUnitIDs, GuardrailJudgeInteraction).Scan(&out).Error
+		ORDER BY 1, 2`, workUnitIDs).Scan(&out).Error
 	return out, err
 }
 
@@ -90,7 +90,7 @@ func SessionTurns(db *gorm.DB, workUnitIDs []uint) (map[uint]int64, error) {
 	err := db.Raw(`SELECT t.id AS id, COUNT(DISTINCT r.turn_id) AS turns
 		FROM work_units t JOIN llm_chat_records r ON `+sessionCallOnSQL+`
 		WHERE t.id IN ? AND t.type = 'session' AND r.turn_id <> '' AND `+sessionCallWhereSQL+`
-		GROUP BY t.id`, workUnitIDs, GuardrailJudgeInteraction).Scan(&rows).Error
+		GROUP BY t.id`, workUnitIDs).Scan(&rows).Error
 	for _, r := range rows {
 		out[r.ID] = r.Turns
 	}
@@ -135,7 +135,7 @@ type SessionCall struct {
 func SessionCalls(db *gorm.DB, workUnitID uint, offset, limit int) (calls []SessionCall, total int64, err error) {
 	ids := []uint{workUnitID}
 	calls = []SessionCall{}
-	err = db.Raw(sessionTreeSQL+` SELECT COUNT(*) `+sessionTreeCallsSQL, ids, GuardrailJudgeInteraction).Scan(&total).Error
+	err = db.Raw(sessionTreeSQL+` SELECT COUNT(*) `+sessionTreeCallsSQL, ids).Scan(&total).Error
 	if err != nil || total == 0 {
 		return calls, 0, err
 	}
@@ -151,6 +151,6 @@ func SessionCalls(db *gorm.DB, workUnitID uint, offset, limit int) (calls []Sess
 			COALESCE(r.agent_type_mismatch, '') AS agent_type_mismatch,
 			COALESCE(r.request_id, '') AS request_id
 		`+sessionTreeCallsSQL+`
-		ORDER BY r.time_stamp, r.id LIMIT ? OFFSET ?`, ids, GuardrailJudgeInteraction, limit, offset).Scan(&calls).Error
+		ORDER BY r.time_stamp, r.id LIMIT ? OFFSET ?`, ids, limit, offset).Scan(&calls).Error
 	return calls, total, err
 }

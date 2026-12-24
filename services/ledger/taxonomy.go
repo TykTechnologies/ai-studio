@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -330,12 +331,7 @@ func categoryIDs(tx *gorm.DB, categories []TaxonomyCategory) (map[string]context
 // outcome reports whether key is one of the categories of content nothing
 // placed. The edge sets them; they are not a choice of the classifier.
 func outcome(key string) bool {
-	for _, c := range contextledger.StarterCategories {
-		if c.Key == key {
-			return c.ID == contextledger.CategoryUnclassified || c.Parent == contextledger.CategoryUnclassified
-		}
-	}
-	return false
+	return slices.ContainsFunc(contextledger.Unplaced, func(c contextledger.Category) bool { return c.Key == key })
 }
 
 // checkCategories returns the categories with trimmed texts, or what is wrong
@@ -452,6 +448,24 @@ func DiscardDraft(db *gorm.DB, taxonomyID uint, read time.Time) error {
 		}
 		return tx.Delete(&t).Error
 	})
+}
+
+// Choice is a category a classifier can choose.
+type Choice struct {
+	models.TaxonomyCategory
+	Key string
+}
+
+// Choices are the categories of a taxonomy version that a classifier can
+// choose, in their order: all but those of content nothing placed.
+func Choices(db *gorm.DB, version uint) ([]Choice, error) {
+	var all []Choice
+	if err := db.Table("taxonomy_categories AS c").Select("c.*, k.key AS key").
+		Joins("JOIN ledger_categories AS k ON k.id = c.category_id").
+		Where("c.taxonomy_version_id = ?", version).Order("c.position").Scan(&all).Error; err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(all, func(c Choice) bool { return outcome(c.Key) }), nil
 }
 
 // QuestionName is the name of the question Question returns.

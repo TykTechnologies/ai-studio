@@ -60,16 +60,24 @@ func New(ctx context.Context, opts ...Option) (*Store, error) {
 
 	if !s.client.CheckIndexExists(ctx, s.indexName) {
 		if !s.createIndexIfNotExists {
+			_ = s.Close() // Tyk: the caller gets no store to close
 			return nil, ErrNotExistedIndex
 		} else if s.indexSchema != nil {
 			// create index with input schema
 			if err := s.client.CreateIndexIfNotExists(ctx, s.indexName, s.indexSchema); err != nil {
+				_ = s.Close() // Tyk
 				return nil, err
 			}
 		}
 	}
 
 	return s, nil
+}
+
+// Close closes the client's connections (Tyk).
+func (s *Store) Close() error {
+	s.client.Close()
+	return nil
 }
 
 // AddDocuments adds the text and metadata from the documents to the redis associated with 'Store'.

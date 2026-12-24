@@ -532,10 +532,12 @@ func TestSessionCalls_Postgres(t *testing.T) {
 		}
 		judge := turn(sessionCall(1, 2, "root", "", 2), "t9")
 		judge.InteractionType = models.GuardrailJudgeInteraction
+		classifier := turn(sessionCall(1, 2, "root", "", 3), "t8")
+		classifier.InteractionType = models.ContextClassifierInteraction
 		noCurrency := turn(sessionCall(1, 2, "root", "", 9), "t2")
 		noCurrency.Currency = ""
 		storeCalls(t, db, noCurrency, turn(sessionCall(1, 2, "root", "", 0), "t1"), turn(sessionCall(1, 2, "root", "", 1), "t1"),
-			turn(sessionCall(1, 2, "child", "root", 5), "c1"), judge,
+			turn(sessionCall(1, 2, "child", "root", 5), "c1"), judge, classifier,
 			sessionCall(1, 3, "root", "", 3), sessionCall(1, 0, "root", "", 4), sessionCall(8, 2, "root", "", 6))
 		// An older row has NULL where later columns are.
 		require.NoError(t, db.Exec("UPDATE llm_chat_records SET request_class = NULL, agent_version_flag = NULL, agent_type_mismatch = NULL, request_id = NULL").Error)
