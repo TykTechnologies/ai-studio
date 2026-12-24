@@ -2,10 +2,12 @@ import React, { useCallback, useMemo } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Alert, Button, Chip, MenuItem, Stack, TextField, Typography } from "@mui/material";
 import DataTable from "../components/common/DataTable";
+import EnterpriseFeatureBadge from "../components/common/EnterpriseFeatureBadge";
 import RequirePermission from "../components/rbac/RequirePermission";
 import { useAssignedProjects, useLoaded } from "../components/agent-policies/useAgentPolicies";
 import useAgentTypeCatalog from "../components/coding-agents/useAgentTypeCatalog";
 import { agentTypeName, apiError, formatTime } from "../components/coding-agents/format";
+import { useEdition } from "../context/EditionContext";
 import { policyClientService } from "../services/policyClientService";
 import { ContentBox, TitleBox } from "../styles/sharedStyles";
 import { P } from "../rbac/permissions";
@@ -39,6 +41,14 @@ const policyVersion = (ref) =>
   ) : (
     "None"
   );
+
+const Title = () => (
+  <TitleBox top="64px">
+    <Typography variant="headingXLarge" component="h1">
+      Policy status
+    </Typography>
+  </TitleBox>
+);
 
 const PolicyStatusList = () => {
   const catalog = useAgentTypeCatalog();
@@ -108,11 +118,7 @@ const PolicyStatusList = () => {
 
   return (
     <>
-      <TitleBox top="64px">
-        <Typography variant="headingXLarge" component="h1">
-          Policy status
-        </Typography>
-      </TitleBox>
+      <Title />
       <ContentBox>
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
           Which policy version Studio last served to each sign-in of Claude Code and Codex. It does not show what the
@@ -165,11 +171,28 @@ const PolicyStatusList = () => {
 
 // The policy version each coding agent was served (TAS-102, Enterprise). The
 // route needs policy-packs:read; the list names users, so its API needs
-// users:read too.
-const PolicyStatus = () => (
-  <RequirePermission permission={P.USERS_READ}>
-    <PolicyStatusList />
-  </RequirePermission>
-);
+// users:read too. The Community Edition shows the upgrade panel without asking
+// the API.
+const PolicyStatus = () => {
+  const { isEnterprise } = useEdition();
+  if (!isEnterprise) {
+    return (
+      <>
+        <Title />
+        <ContentBox>
+          <EnterpriseFeatureBadge
+            feature="Policy status"
+            description="See which policy version each sign-in of Claude Code and Codex was last served."
+          />
+        </ContentBox>
+      </>
+    );
+  }
+  return (
+    <RequirePermission permission={P.USERS_READ}>
+      <PolicyStatusList />
+    </RequirePermission>
+  );
+};
 
 export default PolicyStatus;

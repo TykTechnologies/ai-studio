@@ -100,6 +100,23 @@ describe("PolicyStatus", () => {
     expect(requests()).toEqual([]);
   });
 
+  it("shows the upgrade panel in the Community Edition and asks for nothing", async () => {
+    mockEnterprise = false;
+    renderAt();
+    expect(await screen.findByText("Learn More About Enterprise")).toBeInTheDocument();
+    expect(apiClient.get).not.toHaveBeenCalled();
+  });
+
+  it("reads the projects once, whatever the filters", async () => {
+    renderAt();
+    expect(await screen.findByText("Checkout")).toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "State" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Behind" }));
+    await waitFor(() => expect(requests()).toHaveLength(2));
+    expect(await screen.findByText("Checkout")).toBeInTheDocument();
+    expect(apiClient.get.mock.calls.filter(([url]) => url.startsWith("/projects"))).toHaveLength(1);
+  });
+
   it("shows an error, not an empty list, and loads again", async () => {
     const good = answer;
     answer = () => Promise.reject({ response: { status: 500, data: { errors: [{ detail: "It could not be read" }] } } });
