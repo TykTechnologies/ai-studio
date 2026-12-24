@@ -23,6 +23,18 @@ const taxonomies = [
   },
 ];
 
+const LUNA = { id: 7, name: "Luna", vendor: "openai", model: "gpt-6-luna", privacy_score: 50, blocks: 2000, cost: 0.5, currency: "USD" };
+const report = (over = {}) => ({
+  days: 7,
+  recorded_blocks: 9000,
+  llms: [LUNA],
+  unscored_llms: [],
+  usage: [],
+  privacy_blocks: 0,
+  not_attempted_blocks: 0,
+  ...over,
+});
+
 const settings = (over = {}) => ({
   enabled: true,
   retention_days: 7,
@@ -30,13 +42,14 @@ const settings = (over = {}) => ({
   database: "postgres",
   updated_at: null,
   taxonomy_version_id: 0,
+  classifier_llm_id: 0,
+  classifier_sample: 0,
   ...over,
 });
 
-const renderPage = async (stored) => {
-  apiClient.get.mockImplementation((url) =>
-    Promise.resolve({ data: { data: url === "/taxonomies" ? taxonomies : stored } }),
-  );
+const renderPage = async (stored, classifier = report()) => {
+  const answers = { "/taxonomies": taxonomies, "/ledger-settings": stored, "/ledger-classifier": classifier };
+  apiClient.get.mockImplementation((url) => Promise.resolve({ data: { data: answers[url] } }));
   // The API answers with what it stored.
   apiClient.put.mockImplementation((_, body) => Promise.resolve({ data: { data: { ...stored, ...body } } }));
   render(
@@ -102,6 +115,71 @@ describe("ContextLedgerSettings", () => {
       taxonomy_version_id: 2,
     });
     expect(screen.getByText(/Past sessions keep their version/)).toBeInTheDocument();
+  });
+
+  const chooseLuna = async () => {
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Model provider" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Luna (gpt-6-luna), privacy score 50" }));
+  };
+
+  test("a classifier is chosen with an estimate and what it gets", async () => {
+    await renderPage(settings(), report({ unscored_llms: ["Claude EU", "Old"] }));
+    expect(screen.queryByLabelText("Sample (%)")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("classifier-usage")).not.toBeInTheDocument();
+    await chooseLuna();
+    expect(screen.getByText(/including what developers write, is sent to this provider/)).toBeInTheDocument();
+    expect(screen.getByText(/may go to any classifier: Claude EU, Old\./)).toBeInTheDocument();
+    expect(screen.getByTestId("classifier-estimate")).toHaveTextContent(/^Estimate: at most about \$0\.50 for 7 days\. .* 2,000 blocks/);
+    fireEvent.change(screen.getByLabelText("Sample (%)"), { target: { value: "0" } });
+    expect(saveButton()).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Sample (%)"), { target: { value: "10" } });
+    expect(screen.getByTestId("classifier-estimate")).toHaveTextContent(/about \$0\.05 for 7 days\. .* 200 blocks/);
+    fireEvent.click(saveButton());
+    expect(await screen.findByText(/^Saved\. Edges get/)).toBeInTheDocument();
+    expect(apiClient.put).toHaveBeenCalledWith("/ledger-settings", {
+      enabled: true,
+      retention_days: 7,
+      classifier_llm_id: 7,
+      classifier_sample: 0.1,
+    });
+    expect(screen.getByTestId("classifier-usage")).toHaveTextContent("It was not called.");
+  });
+
+  test.each([
+    ["no traffic", { recorded_blocks: 0 }, /^No estimate: the context ledger recorded nothing/],
+    ["nothing to ask about", { llms: [{ ...LUNA, blocks: 0, cost: 0 }] }, /nothing in the last 7 days that this model would be asked about/],
+    ["no price", { llms: [{ ...LUNA, cost: null, currency: "" }] }, /^No estimate: gpt-6-luna has no model price\. There were at most 2,000 blocks/],
+  ])("with %s it says so instead of a cost of 0", async (_, over, text) => {
+    await renderPage(settings(), report(over));
+    await chooseLuna();
+    expect(screen.getByTestId("classifier-estimate")).toHaveTextContent(text);
+    expect(screen.getByTestId("classifier-estimate")).not.toHaveTextContent("$");
+  });
+
+  test("shows what the classifier did, and switches it off", async () => {
+    await renderPage(
+      settings({ classifier_llm_id: 7, classifier_sample: 0.07 }),
+      report({
+        usage: [{ currency: "EUR", calls: 1200, cost: 1.5 }, { currency: "USD", calls: 1, cost: 2 }],
+        privacy_blocks: 1,
+        not_attempted_blocks: 30,
+      }),
+    );
+    expect(screen.getByLabelText("Sample (%)")).toHaveValue(7);
+    expect(saveButton()).toBeDisabled();
+    const usage = await screen.findByTestId("classifier-usage");
+    expect(usage).toHaveTextContent("1,201 calls, estimated cost €1.50 + $2.00.");
+    expect(usage).toHaveTextContent("sampling: 30 blocks. As its privacy score is too low: 1 block.");
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Model provider" }));
+    fireEvent.click(await screen.findByRole("option", { name: "None" }));
+    fireEvent.click(saveButton());
+    await screen.findByText(/^Saved\. Edges get/);
+    expect(apiClient.put).toHaveBeenCalledWith("/ledger-settings", { enabled: true, retention_days: 7, classifier_llm_id: 0 });
+  });
+
+  test("names a classifier that cannot be used any more", async () => {
+    await renderPage(settings({ classifier_llm_id: 9, classifier_sample: 1 }));
+    expect(await screen.findByText("Provider 9, which cannot be used now")).toBeInTheDocument();
   });
 
   test("a shorter retention is saved only after the confirmation", async () => {

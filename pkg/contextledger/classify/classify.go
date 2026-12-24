@@ -234,6 +234,23 @@ func questions(categories []contextledger.Category) map[contextledger.CategoryID
 	return out
 }
 
+// Questions are what the model is asked about a block, by the category a rule
+// placed it in; 0 is the question about a block that was not placed.
+func Questions(categories []contextledger.Category) map[contextledger.CategoryID]decisions.Question {
+	out := map[contextledger.CategoryID]decisions.Question{}
+	for id, q := range questions(categories) {
+		if !slices.Contains(neverSent, id) {
+			out[id] = q.Question
+		}
+	}
+	return out
+}
+
+// neverSent are the starter categories of the blocks that question and textOf
+// leave out.
+var neverSent = []contextledger.CategoryID{contextledger.CategoryAttachment, contextledger.CategoryAnswer,
+	contextledger.CategoryReasoning, contextledger.CategoryToolCall, contextledger.CategoryClientMeta}
+
 func newQuestion(categories []contextledger.Category) *question {
 	q := &question{Question(categories), map[string]contextledger.CategoryID{}}
 	for _, c := range categories {

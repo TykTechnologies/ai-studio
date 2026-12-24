@@ -1232,6 +1232,7 @@ func (a *API) setupRoutes() error {
 	// Context ledger (Enterprise; CE answers 402).
 	v1.GET("/ledger-settings", authz.FullAdmin, a.getLedgerSettings)
 	v1.PUT("/ledger-settings", authz.FullAdmin, a.updateLedgerSettings)
+	v1.GET("/ledger-classifier", authz.FullAdmin, a.getLedgerClassifier)
 	v1.GET("/taxonomies", authz.FullAdmin, a.listTaxonomies)
 	v1.POST("/taxonomies", authz.FullAdmin, a.forkTaxonomy)
 	v1.PUT("/taxonomies/:id", authz.FullAdmin, a.updateTaxonomy)
