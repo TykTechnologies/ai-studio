@@ -131,6 +131,36 @@ The project's page, and Settings > Projects, warn about edge gateways serving pr
 
 Project keys of member Apps and pinned Apps work on both kinds: spend is still charged to the project, and the ceiling and allocations are still enforced there.
 
+## Expected agent types
+
+A project can say which [coding agents](./coding-agents.md) its model calls should come from. Open the project's **Settings** tab (this needs `projects` write; Leads and Coordinators can't change it):
+
+1. Under **Agent types**, choose one or more types, such as `claude_code`. If you can't read the agent type catalog, type the ID. With none listed, every type is accepted.
+2. Under **Calls of another type**, choose **Flag** or **Refuse when verified, else flag**.
+3. Choose **Save agent types**, then push the configuration to your Microgateways.
+
+What happens to a call:
+
+| Agent type of the call | Flag | Refuse when verified, else flag |
+|---|---|---|
+| On the list | Served | Served |
+| Another type, [verified](./coding-agents.md#which-agent-type-wins) by a sign-in token or the agent registry | Served and flagged | **Refused** (`403 agent_type_not_expected`) |
+| Another type that the client only declared, or that was detected | Served and flagged | Served and flagged |
+| None | Served and flagged | Served and flagged |
+
+A flagged call is marked **Not expected by the project** among the calls of its [coding session](./coding-agents.md#coding-sessions). A refused call never reaches the model provider and costs nothing. It is in the App's proxy logs as a blocked request.
+
+> **This does not stop someone who uses a project key in another tool.** With a key, the agent type comes from headers that any client can send, so such a call is only flagged. To have calls refused, have your users [sign in from their coding tools](./coding-agent-sign-in.md).
+
+Where it applies:
+
+- **Model calls through hub-managed Microgateways only.** Calls through AI Studio's own gateway, and calls to tools, data sources and plugin endpoints, are neither flagged nor refused.
+- **Older Microgateways ignore the setting.** The Settings tab lists those that serve the project's Apps.
+- **The version doesn't matter.** To flag versions, use [version rules](./coding-agents.md#version-rules).
+- **Batches and background responses:** the call that starts one is checked. The usage recorded for it later has no flag.
+
+In the API, the project has `expected_agent_types` (an empty list turns the check off) and `agent_type_mismatch_action` (`flag` or `refuse`).
+
 ## Pinning ordinary Apps
 
 An administrator can charge an ordinary App's spend to a project with **Charge to project** on the App form (this needs permission to publish Apps and `projects` read in the App's Workspace). The App keeps its own assets; only its spend moves. Re-pinning an App moves only the spend recorded after the change (give or take a minute of caching), never past spend.
@@ -161,6 +191,46 @@ Only administrators change the ceiling, period and enforcement, or reset the per
 **Alerts.** At 80% and 100% of the ceiling, administrators, Leads and Coordinators are told by email and in AI Studio, once per period for each ceiling amount (changing the amount can alert again), and a `budget.project.threshold` event is published. `budget.project.over_allocated` is published when a change first makes allocations exceed the ceiling. A member reaching 80% or 100% of their allocation gets the usual App budget alert, which also goes to the project's Leads and Coordinators, with a `budget.project.member_threshold` event. Events can be sent to [webhooks](./webhooks.md).
 
 Spend in more than one currency in the same period cannot be summed, so a ceiling set to **Block requests** then refuses, as team budgets do. **Alert only** never refuses a request.
+
+## A budget for each coding agent
+
+To limit what each coding agent may spend, and charge it to its own budget code, create **one project per agent**. For example:
+
+| | Claude Code | Codex |
+|---|---|---|
+| Budget code | `AGENT-CLAUDE` | `AGENT-CODEX` |
+| Assets | the Anthropic provider | the OpenAI provider |
+| Project budget | $5,000 a month, **Block requests** | $2,000 a month, **Block requests** |
+| Default member allocation | $200 | $100 |
+| Expected agent types | `claude_code` | `codex` |
+
+1. Create the projects and invite the same people to each.
+2. Set the [expected agent types](#expected-agent-types) and push the configuration.
+3. Have each person use the right project in each tool. They choose it when they [sign in](./coding-agent-sign-in.md), or use that project's key. For sign-in, you can set the project as the tool's **Default project** under **Settings > Coding agent sign-in**.
+
+What to know before you start:
+
+- **The project comes from the sign-in or the key, not from the agent.** Whoever uses the Claude Code project's key in another tool spends the Claude Code budget. The expected agent types show you those calls.
+- **A call is charged to one project.** Spend charged to "Claude Code" can't also be charged to a customer's project. If your projects already stand for customers or cost centers, use an identity budget instead (below).
+- **An allocation covers one person in one project.** With the example, a person can spend $200 with Claude Code and $100 with Codex.
+
+### Which limit to use
+
+| To limit | Use | Refuses calls through |
+|---|---|---|
+| A coding agent, with its own budget code, members and reports | A project for it, with **Block requests** | AI Studio's gateway and Microgateways |
+| One person in a project | Their allocation | AI Studio's gateway and Microgateways |
+| A team, over all its projects and coding agents | A [team budget](./budgeting.md#team-budgets-enterprise) that blocks requests | AI Studio's gateway and Microgateways |
+| A coding agent over all projects and Apps | An **identity budget** for the agent type | Microgateways |
+| One person over all projects and Apps | An **identity budget** for the user | Microgateways |
+
+You can combine them. They don't know of each other: the first one that is used up refuses the call.
+
+**Chat in AI Studio is never refused.** It counts towards project and team budgets, also when they block requests.
+
+**Team budget or project budget?** Every member's App belongs to one team and one project, so a call counts towards both. A team budget of $3,000 can stop a team while the Claude Code project still has money left, and the other way round.
+
+**Identity budgets** (the **Identity budgets** page, Enterprise) count only verified users and agent types, so not a person's calls with an App or project key. A [personal key](./projects-members.md#personal-key) counts for its owner. Calls through AI Studio's own gateway count towards them but are not refused.
 
 ## Rate limits
 

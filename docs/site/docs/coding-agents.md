@@ -91,7 +91,7 @@ The headers need Claude Code 2.1.273 or later, and the one that identifies the t
 - **Cost by agent type** adds up all calls in the period that have an agent type.
 - **Sessions** lists the sessions whose first call was in the period, latest first. You can filter by agent type, by session ID and by unknown user.
 
-Open a session for its totals and its calls: kind, turn, tool calls, tokens, cost and duration. A call from a version you don't accept is marked **Version too old** or **Version blocked**.
+Open a session for its totals and its calls: kind, turn, tool calls, tokens, cost and duration. A call from a version you don't accept is marked **Version too old** or **Version blocked**. One whose agent type its project doesn't expect is marked **Not expected by the project** ([Expected agent types](./projects-admin.md#expected-agent-types)).
 
 What you see depends on your permissions:
 
@@ -187,6 +187,10 @@ Set a **Minimum version**, or list exact **Blocked versions**, to flag calls of 
 
 - **Spans:** the gateway's request span carries the [agent's session, turn and sub-agent](./observability.md#coding-agents-on-spans).
 - **Metrics:** `aistudio_agent_tokens_total` counts tokens by agent type and kind of call. See [Governance metrics](./observability.md#governance-metrics).
+
+## Budgets
+
+To give a coding agent its own budget code and limit, create a [project for it](./projects-admin.md#a-budget-for-each-coding-agent) (Enterprise).
 
 ## Rate limits
 

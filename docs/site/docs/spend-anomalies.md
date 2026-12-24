@@ -158,6 +158,8 @@ When nothing rose, or it cannot be worked out, there is no driver.
 
 **Contributors** are the top 3 values that grew the most against their own usual level, across these dimensions: model, App, LLM, token type (prompt, response, cache read, cache write), user, on behalf of, acting agent, interaction type and service tier. An App anomaly does not list Apps, and an LLM anomaly does not list LLMs. Chat usage with no App shows as "Studio Chat". Dimensions with a single value (every request used the same model, say) explain nothing on their own, so they are listed only when there is room.
 
+After these come the **project** and the **agent type** that grew the most, if there are any. They are listed apart because each covers several of the values above. An App anomaly has no project. Agent types are those of the [catalog](./coding-agents.md#agent-types), whether verified or only recognised.
+
 In a mass event with more than 200 scopes flagged in the same window, the Apps with the smallest excess are recorded without contributors, to keep the check fast. Their contributor list is empty.
 
 ### Related scopes
@@ -178,7 +180,9 @@ A price recalculation rebuilds the totals the same way, since it changes past co
 
 ### Anomalies
 
-The list shows each anomaly's scope, type, window, actual and expected spend, deviation, severity and status, newest first. Filter it by status, severity, type, scope and a date range (UTC), and sort it by when it was opened or last updated, by its window, or by its excess. Filters, sort and the open anomaly are kept in the address, so a filtered view or an anomaly can be shared as a link.
+The list shows each anomaly's scope, type, window, actual and expected spend, deviation, severity and status, newest first. Filter it by status, severity, type, scope, project (Enterprise), agent type and a date range (UTC), and sort it by when it was opened or last updated, by its window, or by its excess. Filters, sort and the open anomaly are kept in the address, so a filtered view or an anomaly can be shared as a link.
+
+The **project** and **agent type** filters find the anomalies that show this project or agent type among their contributors. Anomalies from before this release don't have these. The project filter also finds the anomalies of the Apps that are in the project now. Without a global read of Apps, it finds only those.
 
 Select an anomaly to open its details:
 
@@ -261,7 +265,7 @@ The `spend-anomalies` permission covers anomalies, mutes and settings: **read** 
 
 A hidden anomaly answers as if it did not exist.
 
-An LLM anomaly sums traffic from every Workspace. For someone without a global read of Apps, its top contributors leave out the ones that name an App, a user or an agent (on behalf of, acting agent); the details then say that some contributors are hidden, and the API sets `contributors_redacted`. An App anomaly's contributors are its own traffic and are always shown, and so are those owners see in the Portal.
+An LLM anomaly sums traffic from every Workspace. For someone without a global read of Apps, its contributors leave out the ones that name an App, a user, an agent (on behalf of, acting agent) or a project; the details then say that some contributors are hidden, and the API sets `contributors_redacted`. An App anomaly's contributors are its own traffic and are always shown, and so are those owners see in the Portal.
 
 ### Owners
 
@@ -290,7 +294,7 @@ All routes are under `/api/v1` and answer 404 while `SPEND_ANOMALIES_ENABLED` is
 
 | Method and path | Permission | |
 |---|---|---|
-| `GET /spend-anomalies` | read | List. Filters: `scope_type`, `scope_id`, `type`, `severity`, `status`, `from` and `to` (RFC 3339; anomalies whose window overlaps them). `sort` by `opened_at` (default, newest first), `updated_at`, `window_start`, `excess` or `id`, `-` for descending. `page`, `page_size`. |
+| `GET /spend-anomalies` | read | List. Filters: `scope_type`, `scope_id`, `type`, `severity`, `status`, `from` and `to` (RFC 3339; anomalies whose window overlaps them), `project_id` and `agent_type_id` (see [Anomalies](#anomalies)). `sort` by `opened_at` (default, newest first), `updated_at`, `window_start`, `excess` or `id`, `-` for descending. `page`, `page_size`. |
 | `GET /spend-anomalies/{id}` | read | One anomaly with its hourly series (actual, expected and upper band) for its window ±48 hours, and links to its analytics and request logs. |
 | `PATCH /spend-anomalies/{id}` | write | Body `{"data": {"attributes": {"action": "acknowledge", "reason": "..."}}}`; `action` is `acknowledge`, `resolve` or `expected`. 409 when the anomaly's status does not allow it. |
 | `GET`, `PUT /spend-anomaly-settings` | read, write | The settings. A PUT replaces them: `enabled` is required, and any other field left out takes its default. |
