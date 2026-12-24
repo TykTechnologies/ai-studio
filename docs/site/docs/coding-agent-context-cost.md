@@ -43,6 +43,7 @@ Open **Coding agents → Coding sessions** and choose a session. The Enterprise 
 | **Share** | Part of all costs in the same currency |
 
 - **`~` marks numbers that are partly estimated.** A vendor reports tokens for a call, not for each part of its context. See [How exact the figures are](./context-ledger.md#how-exact-the-figures-are).
+- **Classified by** is only in the table of a single call. It says how the content got its category: by a rule, by the [classifier model](./context-ledger-taxonomies.md) with its confidence, or with an earlier answer of that model (**Reused answer**). It also names the taxonomy version.
 - **Compare covered calls with all calls.** A call the ledger doesn't cover is counted, but what its context was made of is not known. Its cost is missing from the tables, and the page says so. See [Coverage](./context-ledger.md#coverage).
 - **Don't add up currencies.** Each has its own row and its own shares.
 
@@ -160,7 +161,7 @@ All of these need `analytics` read. `{id}` is the session's `id` from [the list 
 |---|---|
 | `GET /api/v1/analytics/coding-sessions/{id}/breakdown` | A session by category and tool |
 | `GET /api/v1/analytics/coding-sessions/{id}/turns` | Its turns, by category |
-| `GET /api/v1/analytics/coding-sessions/{id}/calls/{call_id}/breakdown` | One call |
+| `GET /api/v1/analytics/coding-sessions/{id}/calls/{call_id}/breakdown` | One call. `classified_by` of a row has the source (`rule`, `model` or `cache` for a reused answer), the taxonomy version and the model's lowest and highest confidence |
 | `GET /api/v1/analytics/coding-sessions/{id}/tool-calls` | Its tool results |
 | `GET /api/v1/analytics/coding-sessions/{id}/screening-hits` | Its screening hits. Needs `compliance` read as well |
 | `GET /api/v1/analytics/coding-sessions/{id}/insights` | Its insights |

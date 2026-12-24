@@ -704,6 +704,20 @@ database:
 
 To keep the credentials out of values, put the whole URL in a Secret of your own and name it with `database.existingSecret` (key `DATABASE_URL`, or `database.existingSecretKey`). It is then passed to Studio from the Secret only, not through the ConfigMap.
 
+### Temporary Files
+
+The context ledger's archive writes temporary files to `/tmp`. The chart gives AI Studio an `emptyDir` there:
+
+```yaml
+tmp:
+  enabled: true
+  sizeLimit: 2Gi # empty by default: no limit
+```
+
+- **Kubernetes evicts a pod that writes more than `sizeLimit`,** so leave room.
+- **Your own volume:** if `extraVolumeMounts` has a mount at `/tmp`, the chart leaves out its own.
+- **`tmp.enabled: false`** leaves it out too.
+
 ### Several Studio replicas
 
 From 2.3 several AI Studio replicas can serve one PostgreSQL database (see [Several replicas](./reference-architecture.md#several-replicas-from-2-3)). Set `replicaCount` above 1. The chart then needs:
