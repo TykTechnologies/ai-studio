@@ -53,6 +53,7 @@ func hintGateway(t *testing.T) (*gorm.DB, *database.LLM, services.GatewayService
 		require.NoError(t, db.Create(&database.App{Model: gorm.Model{ID: id}, Name: "app", IsActive: true}).Error)
 		require.NoError(t, db.Create(&database.AppLLM{AppID: id, LLMID: llm.ID, IsActive: true}).Error)
 	}
+	require.NoError(t, db.Model(&database.App{}).Where("id = ?", app).Updates(map[string]any{"project_id": 51, "project_code": "PROJ-A"}).Error)
 	dropCachedApps(t, app, 7732, 7733)
 
 	repo := database.NewRepository(db)
@@ -68,7 +69,8 @@ func hintGateway(t *testing.T) (*gorm.DB, *database.LLM, services.GatewayService
 
 // The on-behalf-of hint on a custom endpoint and on an LLM route: the same
 // answer and audit record, and the plugin of either gets the same identity
-// (TAS-120, znqr.24).
+// (TAS-120, znqr.24). The hint comes before the project rules on both, as it does
+// before the post-auth plugins.
 func TestPluginEndpoint_OnBehalfOfHint(t *testing.T) {
 	db, llm, gateway, management, adapter, p := hintGateway(t)
 
@@ -116,10 +118,27 @@ func TestPluginEndpoint_OnBehalfOfHint(t *testing.T) {
 				Services: &services.ServiceContainer{DB: db, GatewayService: gateway, Management: management, IdentityDenied: identityDenied}}))
 
 			refused := tc.denied && tc.mode == reject
-			for route, h := range map[string]http.Handler{
+			routes := map[string]http.Handler{
 				"/llm/rest/mock/v1/chat/completions": cv.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })),
 				"/plugins/hint-ep/things":            router,
-			} {
+			}
+			for route, h := range routes {
+				req := httptest.NewRequest(http.MethodPost, route, strings.NewReader(`{"model":"gpt-4","messages":[]}`))
+				req.Header.Set("Authorization", testJWT)
+				req.Header.Set("X-Tyk-Project", "OTHER")
+				req.Header.Set("X-Tyk-User-Id", tc.hint)
+				rr := httptest.NewRecorder()
+				h.ServeHTTP(rr, req)
+				assert.Equal(t, http.StatusForbidden, rr.Code, route)
+				want := "project_mismatch"
+				if refused {
+					want = authidentity.ErrOnBehalfOfNotPermitted
+				}
+				assert.Equal(t, want, refusalText(rr.Body.Bytes()), route)
+				assert.Equal(t, tc.denied, len(denied) == 1, route)
+				denied = nil
+			}
+			for route, h := range routes {
 				req := httptest.NewRequest(http.MethodPost, route, strings.NewReader(`{"model":"gpt-4","messages":[]}`))
 				req.Header.Set("Authorization", testJWT)
 				req.Header.Set("X-Tyk-Session-Id", "s-1")

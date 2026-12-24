@@ -83,7 +83,7 @@ func TestOnBehalfOfHint_EndToEnd(t *testing.T) {
 				for name, tc := range map[string]struct{ credential, hint, subject string }{
 					"outside the pattern": {agentAppKey, n + "bob@evil.example", n + "bob@evil.example"},
 					"an ordinary App":     {tokenAuthAppKey, n + "eve@acme.com", n + "eve@acme.com"},
-					"a verified subject":  {idp.token(t, nil), n + "mallory@acme.com", "alice@example.test"},
+					"a verified subject":  {idp.token(t, map[string]any{"sub": n + "alice@example.test"}), n + "mallory@acme.com", n + "alice@example.test"},
 				} {
 					before := edge.backend.GetRequestCount()
 					status, body := send(path, tc.credential, tc.hint)
