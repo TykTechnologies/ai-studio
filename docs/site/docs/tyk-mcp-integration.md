@@ -373,10 +373,10 @@ A resumed key gets the access it should have now, not what it had before. If
 no access policy is left, or the new one waits for approval, the key stays off
 and comes back by itself once it has access.
 
-**If Tyk is slow or refuses.** When an App or its owner changes, AI Studio
-first ends the App's OAuth tokens and tells the Microgateways. It then waits
-for Tyk for up to 30 seconds. A user's Apps share that time; each project
-membership that ends has its own.
+**If Tyk is slow or refuses.** When you take an App's access away, its AI Studio
+key and OAuth tokens are off before AI Studio waits for Tyk. It waits for up to
+30 seconds: once for all of a user's own Apps, and once for each project
+membership when a user is disabled or deleted, or a project is archived.
 What is not done by then, or is refused, is tried again at every sync, and
 until that succeeds the key may still work. This is how you see it:
 
@@ -392,8 +392,9 @@ until that succeeds the key may still work. This is how you see it:
   try it again: the key stays active. Correct the cause and suspend it again.
 - **A connection** cannot be disabled while one of its keys cannot be switched
   off. Its other keys are suspended by then and stay so: resume them under MCP
-  credentials if you keep the connection active. A connection also cannot be deleted while a revoked key is not confirmed to be off,
-  unless you delete it with force. AI Studio then no longer looks at that key.
+  credentials if you keep the connection active. A connection also cannot be
+  deleted while a revoked key is not confirmed to be off, unless you delete it
+  with force. AI Studio then no longer looks at that key.
 - **App owners** see in the portal that a key may still work. Hosts, addresses
   and paths are shown to administrators only.
 
@@ -401,9 +402,9 @@ until that succeeds the key may still work. This is how you see it:
 metadata still has the `studio_credential_id` it wrote. Without it, the
 credential shows an error, and you have to delete the key in Tyk.
 
-**Keys AI Studio can no longer read.** Where Tyk does not hash keys, the
-stored key id cannot be decrypted after `TYK_AI_SECRET_KEY` was changed. Delete
-the key in Tyk, choose **Revoke** and confirm that you have deleted it. AI
+**Keys AI Studio can no longer read.** Where Tyk does not hash keys, the stored
+key id cannot be decrypted after `TYK_AI_SECRET_KEY` was changed. Delete the
+key in Tyk, choose **Revoke** and confirm that you have deleted it. AI
 Studio then closes the credential without asking Tyk and records that in the
 audit trail. In the API, send `{"key_deleted_in_tyk": true}` to
 `POST /api/v1/mcp-credentials/{id}/revoke`; for any other key this is refused
