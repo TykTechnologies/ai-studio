@@ -113,8 +113,8 @@ describe("MyAgentDetail", () => {
         suspend_in: "studio",
         access: access({
           models: [
-            { kind: "llm", id: 1, name: "Claude EU", slug: "claude-eu", models: ["claude-*", "claude-x"], any_model: false },
-            { kind: "llm", id: 2, name: "OpenAI", slug: "openai", models: ["gpt-x"], any_model: true },
+            { kind: "llm", id: 1, name: "Claude EU", slug: "claude-eu", models: ["claude-*"], default_model: "claude-x", any_model: false },
+            { kind: "llm", id: 2, name: "OpenAI", slug: "openai", models: [], default_model: "gpt-x", any_model: true },
             { kind: "model_router", id: 1, name: "Fast", slug: "fast", models: ["small"], any_model: false },
           ],
           tools: [{ id: 3, name: "Search", slug: "search", rest_access_enabled: true, mcp_access_enabled: true, operations: ["find", "get"] }],
@@ -131,7 +131,7 @@ describe("MyAgentDetail", () => {
     });
     renderAt();
     const rowText = async (section, name) => within(await screen.findByTestId(section)).findByRole("row", { name: new RegExp(`^${name}`) });
-    expect(await rowText("my-agent-models", "Claude EU")).toHaveTextContent("claude-*, claude-x");
+    expect(await rowText("my-agent-models", "Claude EU")).toHaveTextContent("claude-* (default claude-x)");
     expect(await rowText("my-agent-models", "OpenAI")).toHaveTextContent("Any model (default gpt-x)");
     expect(await rowText("my-agent-models", "Fast")).toHaveTextContent("Model Router");
     expect(await rowText("my-agent-tools", "Search")).toHaveTextContent("REST, MCP");
@@ -169,9 +169,12 @@ describe("MyAgentDetail", () => {
     expect(screen.getByText("No MCP servers.")).toBeInTheDocument();
     unmount();
 
-    answer({ data: agent(2, { suspend_in: "studio" }), spend_tracked: true });
+    answer({ data: agent(2, { suspend_in: "unknown" }), spend_tracked: true });
     renderAt();
     expect(await screen.findByTestId("my-agent-access-unknown")).toBeInTheDocument();
+    expect(screen.getByTestId("my-agent-suspend-unknown")).toHaveTextContent("not known whether suspending");
+    expect(screen.getByTestId("my-agent-suspend")).toBeInTheDocument();
+    expect(screen.queryByTestId("my-agent-suspend-at-provider")).not.toBeInTheDocument();
   });
 
   const IDP_SERVER = { id: 6, name: "Tickets", slug: "tickets", governance: IDP };
@@ -213,6 +216,33 @@ describe("MyAgentDetail", () => {
       expect(await screen.findByTestId("my-agent-mcp-servers")).toBeInTheDocument();
       expect(screen.queryByTestId("my-agent-not-stopped")).not.toBeInTheDocument();
     });
+  });
+
+  it("says next to Suspend which servers it would not stop, to who can suspend it", async () => {
+    const data = agent(2, { suspend_in: "studio", access: access({ mcp_servers: [STUDIO_SERVER, IDP_SERVER] }) });
+    answer({ data, spend_tracked: true });
+    const { unmount } = renderAt();
+    expect(await screen.findByTestId("my-agent-suspend")).toBeInTheDocument();
+    const notice = screen.getByTestId("my-agent-not-stopped");
+    expect(notice).toHaveTextContent("Suspending does not stop");
+    expect(notice).toHaveTextContent("Tickets");
+    expect(notice).not.toHaveTextContent("Weather");
+    expect(screen.queryByTestId("my-agent-suspend-unknown")).not.toBeInTheDocument();
+    unmount();
+
+    answer({ data: { ...data, can_manage: false }, spend_tracked: true });
+    renderAt();
+    expect(await screen.findByTestId("my-agent-mcp-servers")).toBeInTheDocument();
+    expect(screen.queryByTestId("my-agent-not-stopped")).not.toBeInTheDocument();
+  });
+
+  it("shows the agent's own key, which has no binding id", async () => {
+    answer({ data: agent(2, { bindings: [{ id: 0, kind: "key", value: "17", approval_status: "approved" }] }), spend_tracked: true });
+    renderAt();
+    const key = await screen.findByTestId("my-agent-binding-0");
+    expect(within(key).getByText("API key")).toBeInTheDocument();
+    expect(within(key).getByText("17")).toBeInTheDocument();
+    expect(screen.queryByTestId("my-agent-no-bindings")).not.toBeInTheDocument();
   });
 
   it("does not suggest that a revoked agent comes back", async () => {

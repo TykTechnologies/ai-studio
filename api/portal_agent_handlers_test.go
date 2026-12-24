@@ -412,7 +412,8 @@ func TestMyAgents_Detail(t *testing.T) {
 		require.Equal(t, http.StatusOK, code, raw)
 		assert.Equal(t, "Zeus", body.Data.ProjectName)
 		assert.True(t, body.Data.CanManage)
-		assert.Empty(t, body.Data.Bindings)
+		assert.Equal(t, []AppBindingOutput{{Kind: models.AppBindingKey, Value: strconv.FormatUint(uint64(f.alicePinned.CredentialID), 10),
+			ApprovalStatus: models.TokenBindingApproved}}, body.Data.Bindings, "its own key")
 		assert.Nil(t, body.Data.Usage.LastAccessAt, "no records")
 		assert.Nil(t, body.Data.LastSeenAt)
 	})
@@ -634,7 +635,7 @@ func TestMyAgents_Access(t *testing.T) {
 	grant(f.apolloAgent, "Tools", tool)
 	code, body, raw = f.get(t, f.alice, f.apolloAgent.ID)
 	require.Equal(t, http.StatusOK, code, raw)
-	assert.Equal(t, []services.AgentModelRoute{{Kind: services.AgentRouteLLM, ID: llm.ID, Name: "Claude EU", Slug: "claude-eu", Models: []string{"claude-*", "claude-x"}}}, body.Data.Access.Models)
+	assert.Equal(t, []services.AgentModelRoute{{Kind: services.AgentRouteLLM, ID: llm.ID, Name: "Claude EU", Slug: "claude-eu", Models: []string{"claude-*"}, DefaultModel: "claude-x"}}, body.Data.Access.Models)
 	assert.Equal(t, []services.AgentTool{{ID: tool.ID, Name: "Search", Slug: "search", RESTAccessEnabled: true, Operations: []string{"find", "get"}}}, body.Data.Access.Tools)
 	assert.Equal(t, services.AgentSuspendInStudio, body.Data.SuspendIn)
 	for _, secret := range []string{"vendor-secret", "tool-secret", "upstream.internal"} {
@@ -646,11 +647,58 @@ func TestMyAgents_Access(t *testing.T) {
 	assert.NotContains(t, raw, "suspend_in")
 	assert.NotContains(t, raw, "Claude EU")
 
-	// What it reaches cannot be read: the agent still shows, suspended in
-	// Studio as far as anybody can tell.
+	// What it reaches cannot be read: the agent still shows, and nobody can
+	// tell where it is suspended.
 	require.NoError(t, db.Migrator().DropTable(&models.AppPluginResource{}))
 	code, body, raw = f.get(t, f.alice, f.aliceAgent.ID)
 	require.Equal(t, http.StatusOK, code, raw)
 	assert.Nil(t, body.Data.Access)
-	assert.Equal(t, services.AgentSuspendInStudio, body.Data.SuspendIn)
+	assert.Equal(t, services.AgentSuspendInUnknown, body.Data.SuspendIn)
+}
+
+// The agent's own key is one of its identities while it is switched on,
+// without a stored binding: once, by its id only.
+func TestMyAgents_OwnKeyIsAnIdentity(t *testing.T) {
+	f := newMyAgentsFixture(t)
+	db := f.a.service.DB
+	app := &models.App{Name: "keyed", Kind: models.AppKindAgent, AgentStatus: models.AgentStatusActive, OwnerType: models.AppOwnerUser, UserID: f.alice.ID, IsActive: true}
+	cred, err := models.NewCredential()
+	require.NoError(t, err)
+	require.NoError(t, db.Create(cred).Error)
+	app.CredentialID = cred.ID
+	require.NoError(t, db.Create(app).Error)
+	bindings := func() ([]AppBindingOutput, string) {
+		t.Helper()
+		code, body, raw := f.get(t, f.alice, app.ID)
+		require.Equal(t, http.StatusOK, code, raw)
+		return body.Data.Bindings, raw
+	}
+	setOn := func(on bool) {
+		t.Helper()
+		require.NoError(t, db.Model(&models.Credential{}).Where("id = ?", cred.ID).UpdateColumn("active", on).Error)
+	}
+
+	setOn(false)
+	got, _ := bindings()
+	assert.Empty(t, got, "a key that is off identifies nothing")
+
+	setOn(true)
+	value := strconv.FormatUint(uint64(cred.ID), 10)
+	got, raw := bindings()
+	assert.Equal(t, []AppBindingOutput{{Kind: models.AppBindingKey, Value: value, ApprovalStatus: models.TokenBindingApproved}}, got)
+	assert.NotContains(t, raw, cred.Secret)
+
+	// With a stored binding for the same key it shows once, as that one;
+	// a binding of another kind with the same value is another identity.
+	stored := &models.AppTokenBinding{AppID: app.ID, Kind: models.AppBindingKey, ClientID: value}
+	require.NoError(t, models.CreateAppBinding(db, stored))
+	client := &models.AppTokenBinding{AppID: app.ID, Kind: models.AppBindingOAuthClient, ClientID: value}
+	require.NoError(t, models.CreateAppBinding(db, client))
+	got, _ = bindings()
+	require.Len(t, got, 2)
+	assert.Equal(t, []uint{stored.ID, client.ID}, []uint{got[0].ID, got[1].ID})
+	require.NoError(t, db.Unscoped().Delete(stored).Error)
+	got, _ = bindings()
+	require.Len(t, got, 2)
+	assert.Equal(t, []string{models.AppBindingKey, models.AppBindingOAuthClient}, []string{got[0].Kind, got[1].Kind})
 }

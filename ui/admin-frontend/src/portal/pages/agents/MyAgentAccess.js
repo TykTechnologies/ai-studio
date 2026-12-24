@@ -9,8 +9,8 @@ import AgentMCPGovernanceNotice, { Issuers } from "../../../admin/components/age
 const ROUTE_KIND_LABELS = { llm: "Model provider", model_router: "Model Router", semantic_router: "Semantic Router" };
 
 const modelsText = (route) => {
-  if (route.any_model) return route.models.length ? `Any model (default ${route.models[0]})` : "Any model";
-  return route.models.join(", ") || "—";
+  const names = route.any_model ? "Any model" : route.models.join(", ") || "—";
+  return route.default_model ? `${names} (default ${route.default_model})` : names;
 };
 
 const toolAccessText = (tool) =>

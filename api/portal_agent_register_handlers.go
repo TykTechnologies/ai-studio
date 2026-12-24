@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/helpers"
@@ -15,6 +16,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/services/tokenauth"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
 )
 
@@ -163,13 +165,36 @@ func (a *API) portalAgentDetail(c *gin.Context, user *models.User, app models.Ap
 	for _, b := range bs {
 		v.Bindings = append(v.Bindings, bindingOutput(b))
 	}
-	v.SuspendIn = services.AgentSuspendInStudio
+	if key, err := appKeyBinding(a.service.DB, &app, bs); err != nil {
+		return PortalAgent{}, false, err
+	} else if key != nil {
+		v.Bindings = append([]AppBindingOutput{*key}, v.Bindings...)
+	}
+	v.SuspendIn = services.AgentSuspendInUnknown
 	if access, err := services.AgentAccessOf(a.service.DB.WithContext(c.Request.Context()), app.ID); err != nil {
 		logger.Errorf("portal: reading what agent App %d can reach: %v", app.ID, err)
 	} else {
 		v.Access, v.SuspendIn = access, access.SuspendIn
 	}
 	return v, spendTracked, nil
+}
+
+// appKeyBinding is the App's own key as a binding (its credential id, never
+// the secret), while it is switched on: it identifies the App without a
+// stored binding. Nil when it is off, or when a key binding for it is among
+// the App's bindings already. It has no binding id.
+func appKeyBinding(db *gorm.DB, app *models.App, bindings []models.AppTokenBinding) (*AppBindingOutput, error) {
+	value := strconv.FormatUint(uint64(app.CredentialID), 10)
+	if app.CredentialID == 0 || slices.ContainsFunc(bindings, func(b models.AppTokenBinding) bool {
+		return b.Kind == models.AppBindingKey && b.ClientID == value
+	}) {
+		return nil, nil
+	}
+	var on int64
+	if err := db.Model(&models.Credential{}).Where("id = ? AND active = ?", app.CredentialID, true).Count(&on).Error; err != nil || on == 0 {
+		return nil, err
+	}
+	return &AppBindingOutput{Kind: models.AppBindingKey, Value: value, ApprovalStatus: models.TokenBindingApproved}, nil
 }
 
 // PortalAgentIssuer is an identity provider an agent can be registered

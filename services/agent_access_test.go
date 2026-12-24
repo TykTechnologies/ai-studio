@@ -41,6 +41,9 @@ func TestAgentAccess_SuspendIn(t *testing.T) {
 		"a tool": {func(a *models.App) {
 			a.MCPServers, a.Tools = []models.MCPServer{*idp()}, []models.Tool{{Name: "Tool", Active: true}}
 		}, AgentSuspendInStudio},
+		"a tool for chat only": {func(a *models.App) {
+			a.MCPServers, a.Tools = []models.MCPServer{*idp()}, []models.Tool{{Name: "Tool", Active: true, RESTAccessDisabled: true, MCPAccessDisabled: true}}
+		}, AgentSuspendInIdP},
 		"a datasource": {func(a *models.App) {
 			a.MCPServers, a.Datasources = []models.MCPServer{*idp()}, []models.Datasource{{Name: "Docs", Active: true}}
 		}, AgentSuspendInStudio},
@@ -64,10 +67,19 @@ func TestAgentAccess_SuspendIn(t *testing.T) {
 		db := setupTestDB(t)
 		app := &models.App{Name: "agent", Kind: models.AppKindAgent, MCPServers: []models.MCPServer{*idp()}}
 		require.NoError(t, db.Create(app).Error)
-		require.NoError(t, db.Create(&models.AppPluginResource{AppID: app.ID, PluginResourceTypeID: 1, InstanceID: "x"}).Error)
-		got, err := AgentAccessOf(db, app.ID)
-		require.NoError(t, err)
-		assert.Equal(t, AgentSuspendInStudio, got.SuspendIn)
+		// One no App credential opens gives the agent nothing.
+		informational := &models.PluginResourceType{PluginID: 1, Slug: "docs", Name: "Docs"}
+		opened := &models.PluginResourceType{PluginID: 1, Slug: "boxes", Name: "Boxes", AccessGrantedViaApp: true}
+		for _, tc := range []struct {
+			typ  *models.PluginResourceType
+			want string
+		}{{informational, AgentSuspendInIdP}, {opened, AgentSuspendInStudio}} {
+			require.NoError(t, db.Create(tc.typ).Error)
+			require.NoError(t, db.Create(&models.AppPluginResource{AppID: app.ID, PluginResourceTypeID: tc.typ.ID, InstanceID: "x"}).Error)
+			got, err := AgentAccessOf(db, app.ID)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got.SuspendIn, tc.typ.Slug)
+		}
 	})
 	t.Run("a tool for chat only is not reached", func(t *testing.T) {
 		db := setupTestDB(t)
@@ -112,17 +124,18 @@ func TestAgentAccess_SuspendIn(t *testing.T) {
 	})
 }
 
-// An LLM's default model is listed when a gateway accepts it: when there is
+// An LLM's default model is named when a gateway accepts it: when there is
 // no list of allowed models, or one that matches it.
 func TestAgentAccess_LLMModels(t *testing.T) {
 	for name, tc := range map[string]struct {
 		allowed []string
 		want    []string
+		def     string
 		anyM    bool
 	}{
-		"no list":          {nil, []string{"large-1"}, true},
-		"matches the list": {[]string{"^large-", "small"}, []string{"^large-", "small", "large-1"}, false},
-		"not in the list":  {[]string{"small"}, []string{"small"}, false},
+		"no list":          {nil, []string{}, "large-1", true},
+		"matches the list": {[]string{"^large-", "small"}, []string{"^large-", "small"}, "large-1", false},
+		"not in the list":  {[]string{"small"}, []string{"small"}, "", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			db := setupTestDB(t)
@@ -133,6 +146,7 @@ func TestAgentAccess_LLMModels(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, got.Models, 1)
 			assert.Equal(t, tc.want, got.Models[0].Models)
+			assert.Equal(t, tc.def, got.Models[0].DefaultModel)
 			assert.Equal(t, tc.anyM, got.Models[0].AnyModel)
 		})
 	}

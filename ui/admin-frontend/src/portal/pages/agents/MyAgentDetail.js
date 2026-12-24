@@ -96,6 +96,7 @@ const MyAgentDetail = () => {
   }
   const agent = body.data;
   const bindings = agent.bindings || [];
+  const canSuspend = agent.can_manage && !agent.awaiting_approval && agent.agent_status === "active" && agent.suspend_in !== "idp";
 
   // Suspend or resume (znqr.70): the owner, or the project's Lead; not
   // before an administrator has approved the agent. One that AI Studio cannot
@@ -121,7 +122,7 @@ const MyAgentDetail = () => {
         <AwaitingApprovalChip agent={agent} />
         <AdminSuspendedChip agent={agent} />
         {!agent.can_manage && <Chip size="small" label="Read-only" />}
-        {agent.can_manage && !agent.awaiting_approval && agent.agent_status === "active" && agent.suspend_in !== "idp" && (
+        {canSuspend && (
           <Button
             size="small"
             variant="outlined"
@@ -173,6 +174,12 @@ const MyAgentDetail = () => {
         )
       )}
       {!agent.key_active && agent.agent_status === "active" && <NotStopped agent={agent} action="key_off" />}
+      {canSuspend && agent.suspend_in === "unknown" && (
+        <Alert severity="warning" sx={{ mb: 2 }} data-testid="my-agent-suspend-unknown">
+          It is not known whether suspending this agent in AI Studio stops everything it can reach, because what it can reach could not be read.
+        </Alert>
+      )}
+      {canSuspend && agent.key_active && <NotStopped agent={agent} action="suspend" />}
       <SuspendAtProviderNotice agent={agent} />
       <Grid container spacing={2} sx={{ mb: 3 }}>
         <Field label="Owner" testId="my-agent-owner">
@@ -205,7 +212,7 @@ const MyAgentDetail = () => {
       </Typography>
       {bindings.length === 0 ? (
         <Typography variant="body2" data-testid="my-agent-no-bindings">
-          No identity is bound to this agent.
+          No API key is switched on for this agent, and no other identity is bound to it.
         </Typography>
       ) : (
         <Table size="small">
@@ -219,7 +226,7 @@ const MyAgentDetail = () => {
           </TableHead>
           <TableBody>
             {bindings.map((b) => (
-              <TableRow key={b.id} data-testid={`my-agent-binding-${b.id}`}>
+              <TableRow key={`${b.kind}-${b.id}`} data-testid={`my-agent-binding-${b.id}`}>
                 <TableCell>{BINDING_KIND_LABELS[b.kind] || b.kind}</TableCell>
                 <TableCell sx={{ wordBreak: "break-all" }}>{b.value}</TableCell>
                 <TableCell>{b.tenant_id || "—"}</TableCell>

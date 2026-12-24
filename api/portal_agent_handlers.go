@@ -60,6 +60,8 @@ type PortalAgent struct {
 	// budget) and 30-day LLM requests, from its analytics records.
 	Usage *AppUsageSummary `json:"usage"`
 	// Bindings are the identities that resolve to the agent (detail only).
+	// The agent's own key is one while it is switched on; it has id 0
+	// unless a key binding is stored for it.
 	Bindings []AppBindingOutput `json:"bindings,omitempty"`
 	// Access is what the agent can reach through the gateways (detail
 	// only; nil when it could not be read).
@@ -67,7 +69,7 @@ type PortalAgent struct {
 	// SuspendIn says where the agent is suspended (detail only): studio, or
 	// idp when all it reaches is MCP servers whose access an identity
 	// provider alone governs, so that suspending it in AI Studio would stop
-	// nothing. It is studio when that cannot be told.
+	// nothing. It is unknown when what it reaches could not be read.
 	SuspendIn string `json:"suspend_in,omitempty"`
 }
 
@@ -326,7 +328,7 @@ func (a *API) listMyAgents(c *gin.Context) {
 }
 
 // @Summary One of my agents
-// @Description An agent the caller can see (as GET /common/agent-identities lists them) with its identity bindings (identifiers only, never a secret) and what it can reach: the models, tools, datasources and MCP servers the gateways serve to its App, each MCP server with who governs access to it. suspend_in is idp when an identity provider alone governs everything it reaches, so suspending it in AI Studio would stop nothing. Any other App answers 404.
+// @Description An agent the caller can see (as GET /common/agent-identities lists them) with its identity bindings (identifiers only, never a secret) and what it can reach: the models, tools, datasources and MCP servers the gateways serve to its App, each MCP server with who governs access to it. suspend_in is idp when an identity provider alone governs everything it reaches, so suspending it in AI Studio would stop nothing, and unknown when what it reaches could not be read (access is then left out). Any other App answers 404.
 // @Tags portal
 // @Produce json
 // @Param id path int true "Agent App ID"
