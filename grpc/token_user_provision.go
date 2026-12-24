@@ -44,6 +44,8 @@ type tokenUserProvisioner struct {
 	// syncs bounds SyncTokenUser's requests, on which edges wait: apart
 	// from slots, which a slow identity provider may fill.
 	syncs chan struct{}
+	// reports bounds those on which none waits (SyncTokenUserRequest.report).
+	reports chan struct{}
 	// faults limits how often a fault of SyncTokenUser is logged.
 	faults warnlimit.Limiter
 	// running holds the subjects being provisioned, so the requests of
@@ -62,7 +64,7 @@ func (s *ControlServer) SetTokenUserResolver(users TokenUserResolver, tokens Tok
 		return
 	}
 	s.tokenUserProvision.Store(&tokenUserProvisioner{users: users, tokens: tokens, slots: make(chan struct{}, tokenUserProvisionsMax),
-		syncs: make(chan struct{}, tokenUserSyncsMax)})
+		syncs: make(chan struct{}, tokenUserSyncsMax), reports: make(chan struct{}, tokenUserReportsMax)})
 }
 
 // handleTokenUserProvisionFrame handles an edge's request to provision a

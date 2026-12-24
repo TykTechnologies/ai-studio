@@ -16,7 +16,7 @@ func TestGroupsOf(t *testing.T) {
 		id     *authidentity.IdentityContext
 		want   TokenGroups
 	}{
-		"groups":                   {map[string]any{"groups": []any{"eng"}, "iat": json.Number("1700000000")}, nil, TokenGroups{Values: []string{"eng"}, IssuedAt: 1700000000}},
+		"groups":                   {map[string]any{"groups": []any{"eng"}, "iat": json.Number("1700000000"), "exp": json.Number("1700003600")}, nil, TokenGroups{Values: []string{"eng"}, IssuedAt: 1700000000, ExpiresAt: 1700003600}},
 		"none":                     {map[string]any{"iat": 1700000000.5}, nil, TokenGroups{IssuedAt: 1700000000}},
 		"empty":                    {map[string]any{"groups": []any{}}, delegated, TokenGroups{Values: []string{}}},
 		"delegated":                {map[string]any{}, delegated, TokenGroups{Keep: true}},
