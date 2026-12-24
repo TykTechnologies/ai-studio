@@ -203,8 +203,9 @@ type IdentityContext struct {
 	// SessionID is the harness's session id; always declared.
 	SessionID string
 	// AgentTypeConflict and ManagedPolicyConflict: a declared value
-	// differed from the verified one, which won (ApplySources). Information
-	// only, never policy inputs.
+	// differed from the verified one, which won (ApplySources). A policy's
+	// version or checksum that one of the two lacks is no difference.
+	// Information only, never policy inputs.
 	AgentTypeConflict     bool
 	ManagedPolicyConflict bool
 

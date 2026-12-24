@@ -3,6 +3,7 @@ package services
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -87,6 +88,9 @@ type IssuedTokens struct {
 	RefreshToken string
 	ExpiresIn    time.Duration
 	Scope        string
+
+	// policyClient is set for an agent that gets its settings from Studio.
+	policyClient *models.PolicyClient
 }
 
 // tokenGrant is what a family's tokens are bound to.
@@ -130,6 +134,7 @@ func (s *OAuthTokenService) RedeemAuthCode(codeValue string, authCode *models.Au
 	if err != nil {
 		return nil, err
 	}
+	recordPolicyToken(s.db, issued.policyClient)
 	return issued, nil
 }
 
@@ -252,6 +257,7 @@ func (s *OAuthTokenService) Refresh(refreshValue string, rt *models.RefreshToken
 	if err != nil {
 		return nil, err
 	}
+	recordPolicyToken(s.db, issued.policyClient)
 	return issued, nil
 }
 
@@ -416,6 +422,11 @@ func (s *OAuthTokenService) revoke(where string, args ...interface{}) ([]string,
 		}
 	}
 	s.publishRevoked(live)
+	// The rows of revoked refresh tokens stay, so they name the sign-ins.
+	families := s.db.Model(&models.RefreshToken{}).Select("family_id").Where(where, args...)
+	if err := s.db.Where("family_id IN (?)", families).Delete(&models.PolicyClient{}).Error; err != nil {
+		logger.Log.Warn().Err(err).Msg("policy status: revoked sign-ins stay listed until they expire")
+	}
 	return hashes, refreshTokens, nil
 }
 
@@ -488,12 +499,20 @@ func (s *OAuthTokenService) issue(tx *gorm.DB, grant tokenGrant) (*IssuedTokens,
 	}).Error; err != nil {
 		return nil, err
 	}
-	return &IssuedTokens{
+	issued := &IssuedTokens{
 		AccessToken:  accessValue,
 		RefreshToken: refreshValue,
 		ExpiresIn:    accessTTL,
 		Scope:        grant.scope,
-	}, nil
+	}
+	if slices.Contains(managedAgentTypes, binding.AgentType) {
+		issued.policyClient = &models.PolicyClient{
+			FamilyID: grant.familyID, UserID: grant.userID, AgentType: binding.AgentType, ProjectID: binding.ProjectID,
+			AssignedPackID: binding.PolicyID, AssignedVersion: binding.PolicyVersion,
+			TokenIssuedAt: now, TokenTTLSeconds: int(accessTTL.Seconds()), ExpiresAt: expiresAt,
+		}
+	}
+	return issued, nil
 }
 
 // signInBinding is the binding of grant's tokens when its client is a

@@ -432,7 +432,10 @@ const (
 	//     o_auth_client_assertion_jtis (new table). The minimum reader moves
 	//     to 89: older code does not know private_key_jwt and would accept
 	//     such a client, which has no secret, without an assertion.
-	SchemaVersion          = 89
+	// 90: policy_clients (new table): the policy version each sign-in of a
+	//     coding agent was issued with and served (midsommar-clean-d5wx.33,
+	//     TAS-102). Additive; older code ignores it.
+	SchemaVersion          = 90
 	MinReaderSchemaVersion = 89
 )
 

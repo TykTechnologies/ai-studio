@@ -4537,7 +4537,7 @@ type IdentityContextProto struct {
 	TokenJtiHash          string                      `protobuf:"bytes,17,opt,name=token_jti_hash,json=tokenJtiHash,proto3" json:"token_jti_hash,omitempty"` // hmac-sha256:<hex>, never the raw jti
 	SessionId             string                      `protobuf:"bytes,18,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	AgentTypeConflict     bool                        `protobuf:"varint,19,opt,name=agent_type_conflict,json=agentTypeConflict,proto3" json:"agent_type_conflict,omitempty"`             // a declared agent type differed from the verified one
-	ManagedPolicyConflict bool                        `protobuf:"varint,20,opt,name=managed_policy_conflict,json=managedPolicyConflict,proto3" json:"managed_policy_conflict,omitempty"` // a declared policy differed from the token's binding
+	ManagedPolicyConflict bool                        `protobuf:"varint,20,opt,name=managed_policy_conflict,json=managedPolicyConflict,proto3" json:"managed_policy_conflict,omitempty"` // a declared policy differed from the token's binding, in what both have
 	unknownFields         protoimpl.UnknownFields
 	sizeCache             protoimpl.SizeCache
 }

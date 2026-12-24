@@ -79,6 +79,7 @@ func InitModels(db *gorm.DB) error {
 		&Dimension{},         // Open key/value attribution of records
 		&PolicyPack{},        // Managed policies
 		&PolicyPackVersion{}, // Their published versions (immutable)
+		&PolicyClient{},      // Which version each sign-in was served
 		// Hub-and-Spoke Models
 		&EdgeInstance{},       // Edge instance tracking
 		&EdgeToken{},          // Namespace-bound edge credentials (hash only)
