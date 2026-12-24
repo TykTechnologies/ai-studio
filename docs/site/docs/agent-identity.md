@@ -104,7 +104,7 @@ A binding says which credential is this agent. An identity can be bound to one A
 
 An agent's own key works without a `key` binding: a request made with it is always that agent's.
 
-> `cimd` and `spiffe` bindings can be stored, but the gateways do not accept those credentials yet.
+For `spiffe` bindings, see [Workload Identity with SPIFFE](./workload-identity.md). `cimd` bindings can be stored, but the gateways do not accept those credentials yet.
 
 When a token names both an actor and a client, and they are bound to different agents, the actor's agent is used. A token whose *user* is bound as an agent is refused with `invalid_token`.
 
@@ -116,7 +116,11 @@ When a token names both an actor and a client, and they are bound to different a
 | **Reactivate** | Calls are accepted again. A key that someone had switched off by hand stays off. |
 | **Revoke** | As suspend, for good. Create a new agent to replace it. |
 
+Deactivating an agent's App or its key, or disabling the person who owns the App, stops the agent's tokens in the same way, including those it presents with a SPIFFE ID.
+
 Connected Microgateways get a change of status within a second or two, without a configuration push. These actions need `apps` publish. For an agent in a project, suspend or remove the member instead.
+
+The confirmation lists the MCP servers the agent can reach that AI Studio [does not govern](./tyk-mcp-integration.md#who-governs-access). Revoke the agent's access to those where it is managed.
 
 ## Assurance levels
 
@@ -127,7 +131,7 @@ Every authenticated request gets one level, from weakest to strongest:
 | `key` | A shared secret: an App key, a personal key, or a credential an auth plugin accepted. |
 | `jwt` | A token from a trusted issuer that identifies the client, but no person. |
 | `delegated` | A token that proves both a person and the client or agent acting for them. |
-| `attested` | A workload identity, such as SPIFFE. No credential the gateways accept reaches this level yet. |
+| `attested` | A workload identity: a [SPIFFE SVID](./workload-identity.md). |
 
 A personal key names its owner as a verified subject, but its level is still `key`.
 
@@ -147,7 +151,7 @@ In the API these are the `identity_requirements` object. Leave it out to keep th
 Before you set them:
 
 - **They cover gateway requests only.** Chats in AI Studio, and plugins that query a data source through the plugin SDK, are not checked.
-- **Do not set `attested` yet.** It refuses every request.
+- **`attested` lets only workloads in** that prove a [SPIFFE identity](./workload-identity.md) to a Microgateway. It refuses everybody else.
 - **Upgrade Microgateways first.** An older one ignores requirements, so saving is refused with 409 while one that would receive the resource is connected. The answer lists them.
 - **Behind a router**, the requirements of the LLM that the router picks apply.
 - **A Community Edition gateway** cannot check requirements, so it refuses every request to a resource that has any.
@@ -166,7 +170,7 @@ With a Model Router the user does not hold, the router picks only from the LLMs 
 
 **Preview it.** On the agent's page, choose a user under **Effective permissions**. The same data is at `GET /api/v1/apps/{id}/effective-permissions?user_id={id}` and needs `users` read as well as `apps` read. MCP servers are listed for information only: their Tyk proxy enforces its own keys.
 
-**Where it applies.** Hub-managed Microgateways, for tokens from your identity provider and for tokens AI Studio's OAuth server issued for an identity assertion (ID-JAG). App keys, personal keys, sign-in tokens and tokens a user consented to are not narrowed. AI Studio's embedded gateway does not accept tokens from your identity provider.
+**Where it applies.** Hub-managed Microgateways, for tokens from your identity provider and for tokens AI Studio's OAuth server issued for an identity assertion ([ID-JAG](./mcp-oauth.md#tokens-from-your-identity-provider-id-jag-enterprise)). App keys, personal keys, sign-in tokens and tokens a user consented to are not narrowed. AI Studio's embedded gateway does not accept tokens from your identity provider.
 
 **When access changes.** Changes to a user's groups or catalogs reach connected Microgateways within a few seconds. If a user's access cannot be read, the request gets a 503. It is never let through.
 
@@ -174,7 +178,7 @@ A token for a user that AI Studio does not know is refused with `subject_not_pro
 
 ## Sign-in tokens from coding tools (Enterprise)
 
-A coding tool such as Claude Code or Codex can sign its user in to AI Studio and call models with the token it gets, instead of a stored key. Such a request is recorded with:
+A coding tool such as Claude Code or Codex can sign its user in to AI Studio and call models with the token it gets, instead of a stored key. To set it up, see [Sign In from Coding Tools](./coding-agent-sign-in.md). Such a request is recorded with:
 
 - the **user** as a verified subject, and the tool's sign-in client as the client, so its assurance level is `delegated`;
 - the **agent type** the sign-in client is for, such as `claude_code`, as verified (`agent_type_source` is `token`);
@@ -203,9 +207,9 @@ The client gets the code only. The gateway log has the reason, on a warning with
 | 403 | `insufficient_identity_assurance` | The assurance level is below the minimum. |
 | 403 | `subject_required` | The resource needs a request that names a person. |
 | 403 | `delegation_depth_exceeded` | Too many agents in the chain. |
-| 403 | `agent_suspended` | The agent is suspended or revoked. AI Studio's embedded gateway usually answers 401 instead, because the agent's key is switched off. |
+| 403 | `agent_suspended` | The agent is suspended or revoked, or its App, key or owner is switched off. AI Studio's embedded gateway usually answers 401 instead, because the agent's key is switched off. |
 | 403 | `subject_not_entitled` | The user may not reach this resource. |
-| 403 | `subject_not_provisioned` | No AI Studio user is linked to the token's subject. |
+| 403 | `subject_not_provisioned` | No AI Studio user is linked to the token's subject, or the user is disabled. |
 
 ## Headers a client can send
 
@@ -218,6 +222,8 @@ These describe the client. They are always `declared`, never decide access, and 
 | `X-Tyk-Session-Id` | The client's session, also used by [Agent Call Tracing](./agent-tracing.md#recommended-headers). |
 
 When a declared agent type differs from the agent's own, the agent's own is kept and the trace is marked `tyk.identity.agent_type.conflict`.
+
+Coding agents such as Claude Code and Codex are recognised without these headers. Their own session ID is used instead of `X-Tyk-Session-Id`. See [Coding Agents](./coding-agents.md).
 
 ## Identity in analytics
 
@@ -236,8 +242,10 @@ Proxy logs, chat records and tool call records store the identity of each reques
 
 - `user_id` in this object is the AI Studio user the request was for. The log's own `user_id` is still the App's owner. The two differ when an agent acts for someone else.
 - `acting_agent` is the actor or, when there is none, the OAuth client.
+- `prior_actors` is present when `delegation_depth` is above 1. It lists the agents before `acting_agent` in the chain, most recent first, for example `[{"iss": "https://idp.example.com", "id": "orchestrator"}]`. It holds at most 16 entries. It is for information only: no rule reads it.
 - `agent_id` is recorded by Microgateways. AI Studio's embedded gateway leaves it empty.
-- `agent_type_source` is `registry`, `token`, `declared` or `detected`. Only `registry` and `token` are verified.
+- `agent_type_source` is `registry`, `token`, `declared` or `detected`. Only `registry` and `token` are verified. See [Which agent type wins](./coding-agents.md#which-agent-type-wins).
+- `agent_type_version` is the version the client reports, when it reports one.
 - Records from before the upgrade have no `identity` object.
 
 **Usage per agent, user or agent type:**
@@ -264,7 +272,9 @@ The gateway then sets `safety_identifier` (OpenAI chat completions and responses
 
 ## See also
 
+- [Coding Agents](./coding-agents.md): recognised agents, coding sessions and agent types
 - [Token Authentication](./token-authentication.md)
+- [Workload Identity with SPIFFE](./workload-identity.md)
 - [Agent Call Tracing](./agent-tracing.md)
 - [Projects for Administrators](./projects-admin.md)
 - [Plugin SDK: request identity](./plugins-sdk.md#request-identity)

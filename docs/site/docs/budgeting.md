@@ -150,6 +150,30 @@ Edge gateways receive the list of Apps their team blocks with each budget pulse,
 
 A [project](./projects-admin.md) has its own budget: a **ceiling** on what all the project's Apps spend together in a period, which can alert only or block, and a **member allocation** that becomes each member App's budget. Allocations may add up to more than the ceiling, with a warning. Project ceilings and team budgets apply independently. See [Budgets and allocations](./projects-admin.md#budgets-and-allocations).
 
+## Budgets per User and per Agent Type (Enterprise)
+
+On the **Identity budgets** page, an administrator can limit what one signed-in user spends across all Apps and projects, and what the agents of one type spend. A budget is an amount per day, week or month; 0 refuses everything. Once it is spent, Microgateways refuse the requests with HTTP 403 until the next period.
+
+**An agent type's budget limits signed-in and registered agents. It is not a limit on everything a tool spends.** The type counts only when it is verified: from a [registered agent](./agent-identity.md#agents) or a [sign-in token](./coding-agent-sign-in.md).
+
+| Request | User's budget | Agent type's budget |
+|---|---|---|
+| A coding agent signed in to AI Studio, through a hub-managed Microgateway | Counts | Counts |
+| A registered agent with its own key, through a hub-managed Microgateway | Does not count: the key names no user | Counts |
+| A token from your identity provider, through a hub-managed Microgateway | Counts if it belongs to an AI Studio user, also when an agent acts for them | Counts if its client or agent is a registered agent |
+| A coding agent with a personal key | Counts for the key's owner | Does not count |
+| A coding agent with the key of a project, or of an App that is not an agent | Does not count | Does not count |
+| Through AI Studio's own gateway | Counts with a personal key, but is not refused | Does not count |
+| Chat in AI Studio | Does not count | Does not count |
+
+A request that does not count is not refused by that budget either.
+
+**To limit a coding agent that uses such a key,** set the budget of its App. A personal key and a project key spend their owner's [allocation in the project](#project-budgets-enterprise).
+
+As with other budgets, requests that run at the same time can pass the limit, and what other gateways spend counts only after the next [budget pulse](#distributed-budget-control-multi-gateway). Microgateways from before AI Studio 2.4 don't enforce these budgets. The page warns when one is connected. There are no alerts at 80% and 100%. If the spend of a period is in more than one currency, it cannot be compared with the budget, and requests are refused until the next period.
+
+You need `users` permissions for the budgets of users, and `agent-types` permissions for those of agent types. The API is `/api/v1/identity-budgets`.
+
 ## Integration with Other Systems
 
 *   **[Analytics & Monitoring](./analytics.md):** The Analytics system provides the cost data used to track spending against budgets. The current spent amount for a budget period is derived from aggregated analytics data.

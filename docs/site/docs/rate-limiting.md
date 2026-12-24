@@ -29,7 +29,7 @@ Dimensions, usable to split counters and, except `global`, in match conditions:
 | `app_id` | The App making the request. |
 | `user_id` | The App's owner (**User (App owner)** in the form). |
 | `identity_user_id` | The verified AI Studio user the request is made for (**Signed-in user**): from a sign-in token, a personal key, or a token that resolves to a user. A request with an App key names no user. |
-| `agent_type` | The verified agent type (**Agent type**): from a registered [agent](./agent-identity.md#agents) or a sign-in token. A type the client only declares in a header doesn't count. |
+| `agent_type` | The verified agent type (**Agent type**): from a registered [agent](./agent-identity.md#agents) or a sign-in token. A type the client only declares in a header, or that AI Studio [detects](./coding-agents.md#which-agent-type-wins), doesn't count. |
 | `api_key` | The App credential used: its id when known, else a hash of the credential in the `Authorization` header (the text after `Bearer`). A match condition on `api_key` takes that id or the SHA-256 hex of the credential, never the key itself. |
 | `global` | One counter for every request the rule covers. |
 | `llm_slug` | The LLM. Rules live on one LLM, so splitting by it changes nothing; the form offers it only on rules that already have it (imported from the plugin). |

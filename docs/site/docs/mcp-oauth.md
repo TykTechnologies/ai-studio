@@ -13,11 +13,13 @@ weight: 31
 
 MCP clients such as Claude Code, Cursor, VS Code and MCP Inspector can connect to a tool's MCP endpoint (`/tools/{slug}/mcp`, see [Tools](./tools.md#access-methods)) by signing the user in with OAuth instead of using a pasted App credential. AI Studio is the authorization server. The client finds it through `/.well-known/oauth-authorization-server`, registers itself, sends the user to a consent page and exchanges the code it gets back for a token.
 
+Coding tools can also sign in to call models. That is a separate sign-in: see [Sign In from Coding Tools](./coding-agent-sign-in.md).
+
 This page is for people who build or configure such clients, and for administrators who want to limit which clients can register.
 
 ## The flow
 
-1. **Discovery.** A request without a token gets `401` with `WWW-Authenticate: Bearer realm="MCPResources", resource_metadata="…"`, which names the [protected resource metadata](#resource-metadata-and-the-sse-endpoint). Its `authorization_servers` lists AI Studio's issuer, and the client reads the issuer's `/.well-known/oauth-authorization-server` (RFC 8414). The metadata advertises the `authorization_code` and `refresh_token` grants, the `mcp` scope, PKCE method `S256`, and the client authentication methods `client_secret_post`, `client_secret_basic` and `none`.
+1. **Discovery.** A request without a token gets `401` with `WWW-Authenticate: Bearer realm="MCPResources", resource_metadata="…"`, which names the [protected resource metadata](#resource-metadata-and-the-sse-endpoint). Its `authorization_servers` lists AI Studio's issuer, and the client reads the issuer's `/.well-known/oauth-authorization-server` (RFC 8414). The metadata advertises the `authorization_code` and `refresh_token` grants (in the Enterprise Edition also the grant for [ID-JAGs](#tokens-from-your-identity-provider-id-jag-enterprise)), the `mcp` scope, PKCE method `S256`, and the client authentication methods `client_secret_post`, `client_secret_basic` and `none`.
 2. **Registration.** The client registers through dynamic client registration (RFC 7591) at `/oauth/register_client`. Registration is open, as MCP clients expect, but the redirect URIs must pass the [redirect policy](#redirect-uris). A public client (`token_endpoint_auth_method: none`) gets no secret.
 3. **Authorization.** The client sends the user to `/oauth/authorize` with `response_type=code`, its `client_id`, a registered `redirect_uri`, and a [PKCE](#pkce) `code_challenge` with `code_challenge_method=S256`. The user signs in to AI Studio if they are not signed in already.
 4. **Consent.** The consent page shows the client's name, where the access will be sent (see [the consent page](#the-consent-page)), and the user's Apps that have at least one tool with MCP access. The user picks the App the client may use.
@@ -110,7 +112,7 @@ From 2.4 the token endpoint holds a client to what it registered:
 
 - **Public or confidential, as registered.** A client registered with `token_endpoint_auth_method: none` is public: it must not send a secret. A client registered with `client_secret_basic` or `client_secret_post` is confidential: it must authenticate with its secret, and may use either secret method, whichever of the two it registered. Some clients, such as the MCP TypeScript SDK, register one method and send the other. When registration names no method, AI Studio stores `client_secret_basic` (RFC 7591 section 2). A secret that is wrong or missing, or sent by a public client, gets `401 invalid_client`.
 - **The registered grant types only.** Registration stores `grant_types`. When the request names none, AI Studio stores `authorization_code` and `refresh_token`. A client that registered only `authorization_code` gets `400 unauthorized_client` when it tries to refresh.
-- **Registration checks both.** An unknown method or grant type, or `grant_types` without `authorization_code`, gets `400 invalid_client_metadata`. The registration response returns the stored values.
+- **Registration checks both.** An unknown method or grant type gets `400 invalid_client_metadata`. So does `grant_types` without `authorization_code`, unless it names the [ID-JAG grant](#tokens-from-your-identity-provider-id-jag-enterprise). The registration response returns the stored values.
 - **Basic failures are challenged.** When a client authenticated with an `Authorization: Basic` header and failed, the `401 invalid_client` answer carries `WWW-Authenticate: Basic realm="oauth"` (RFC 6749 section 5.2).
 
 Clients registered before 2.4 have no stored method or grant types, and keep working as before: either secret method, and both grants.
@@ -148,6 +150,7 @@ A refresh is refused with `invalid_grant` when:
 - it was issued to another client (the token is left as it was);
 - the user who consented has been disabled;
 - the App has been deactivated, its credential deactivated, or it no longer belongs to that user;
+- a [coding tool](./coding-agent-sign-in.md)'s sign-in is older than `OAUTH_SIGN_IN_MAX_LIFETIME` (30 days by default), or the user is no longer a member of the project it is for;
 - it was already used (see below).
 
 The user then has to sign in again.
@@ -158,6 +161,8 @@ A refresh token or an authorization code that is presented a second time may hav
 
 - **A used refresh token presented again** gets `invalid_grant` and revokes every refresh token and access token of its family, including those issued by the refresh that used it first (RFC 6819 section 5.2.2.3).
 - **A used authorization code presented again** gets `invalid_grant` and revokes the tokens it was exchanged for, and everything refreshed from them.
+
+In the Enterprise Edition, the audit trail records this once for each revoked sign-in, as **OAuth Token Reuse**, with the endpoint that was used.
 
 Revoked access tokens stop working at once, on AI Studio and on [edges](#edges). The client's user has to sign in again.
 
@@ -182,6 +187,58 @@ Set `AUTH_SERVER_URL` on each edge to AI Studio's issuer (its `SITE_URL`, or `AU
 - When AI Studio cannot be reached, or does not support the lookup, the edge refuses the token (fails closed) and does not remember the answer.
 
 When AI Studio revokes a token family, it sends the `oauth.tokens.revoked` event to the edges, and they delete those tokens at once. The event can only delete tokens on an edge, never add or extend one. An edge that misses it, for example because it was disconnected, drops the tokens at its next snapshot, or when they expire.
+
+## Tokens from your identity provider: ID-JAG (Enterprise)
+
+With an ID-JAG (Identity Assertion JWT Authorization Grant), an MCP client gets an AI Studio token without the consent page. The user signs in at your identity provider, which decides whether this client may act for them at AI Studio. If so, it issues a signed assertion, and the client exchanges that for a token. This follows the MCP Enterprise-Managed Authorization extension.
+
+The token belongs to an [agent](./agent-identity.md#agents), acting for the person the assertion names:
+
+- the agent's App, budget and limits apply;
+- it reaches only [what both the agent and the user may reach](./agent-identity.md#what-an-agent-may-reach-for-a-user);
+- the user is recorded as a verified subject.
+
+### Set it up
+
+1. **Trust the issuer.** Under **Settings > Token authentication > Issuers**, open the identity provider and turn on **Accept ID-JAGs at AI Studio's OAuth server**. It is off by default.
+2. **Register the client** at `/oauth/register_client` with the grant type `urn:ietf:params:oauth:grant-type:jwt-bearer`, alone or next to `authorization_code`. It must be a confidential client, and `redirect_uris` is required even if it uses only this grant. Registering alone gives it no access.
+3. **Bind the client to an agent.** On the agent's page, add an **OAuth client** [binding](./agent-identity.md#identity-bindings). A client that registered itself has no owner, so only an admin can bind it.
+4. **Make sure the person has an AI Studio user**, [linked by hand or created on first use](./token-authentication.md#linking-people-to-users). With **Create a user on first request** on, the user is created during the exchange.
+
+### Exchange the assertion
+
+```bash
+curl -X POST https://studio.example.com/oauth/token \
+  -u "$CLIENT_ID:$CLIENT_SECRET" \
+  -d grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer \
+  --data-urlencode "assertion=$ID_JAG"
+```
+
+The assertion must:
+
+- have the type (`typ`) `oauth-id-jag+jwt`, so an access or ID token is never accepted as one;
+- be signed by the issuer, and not be expired;
+- have AI Studio's issuer (`AUTH_SERVER_URL`) in `aud`;
+- carry any additional claims the issuer entry requires;
+- name the authenticated client in `client_id`, and the person in the issuer's subject claim.
+
+The answer is an access token without a refresh token. It is valid for `OAUTH_ACCESS_TOKEN_TTL`, and never longer than the assertion. For a new one, the client presents a new assertion. The scope is the assertion's, or `mcp` when it names none. The client can ask for less with `scope`, but not for more.
+
+| Answer | Why |
+|---|---|
+| `400 unauthorized_client` | The client is public, did not register the grant, is not bound to an agent, or the agent's App is inactive. |
+| `403 agent_suspended` | The agent is suspended or revoked. |
+| `400 invalid_grant` | The assertion is not valid here, was issued to another client, has expired, or its person has no active AI Studio user. The AI Studio log gives the reason. |
+| `400 invalid_scope` | More scope than the assertion grants, or a scope AI Studio does not issue for it. |
+| `503 temporarily_unavailable` | The assertion could not be checked, for example because the issuer's keys could not be fetched. Try again. |
+
+### Where the token works
+
+Hub-managed Microgateways accept it on the MCP endpoints of the agent's tools, for as long as the client stays bound to that agent. AI Studio's embedded gateway refuses it. Upgrade Microgateways first: an older one does not know these tokens and generally refuses them.
+
+## Client metadata URLs
+
+AI Studio's OAuth server does not support Client ID Metadata Documents (CIMD) yet, where a client uses the URL of its own metadata as `client_id`. Clients register instead. An agent can already store such a URL as a `cimd` [binding](./agent-identity.md#identity-bindings), but nothing accepts it as a credential.
 
 ## Upgrading to 2.4.0
 

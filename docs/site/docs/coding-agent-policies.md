@@ -252,13 +252,13 @@ This was tried with Codex 0.179.0. Claude Code under a base path has not been tr
 
 **In review** (#1729). Where the agent's own sign-in does not work, such as in CI, on a server without a keyring, or when AI Studio has no private address for Claude Code, use `tyk-ai` to sign in and get tokens. The settings then come from the machine file, not from AI Studio, so new sessions start during an AI Studio outage as long as the token is valid.
 
-1. Sign in once per machine and agent. A machine set up by device management has no sign-in yet:
+1. [Install `tyk-ai`](./tyk-ai-install.md) and sign in once per machine and agent. A machine set up by device management has no sign-in yet:
 
    ```bash
    tyk-ai login --agent claude-code --studio https://studio.example.com
    ```
 
-2. Name the helper in the machine file. For Claude Code:
+2. Name the helper in the machine file. On Linux and macOS the agent finds `tyk-ai` through the `PATH`, and in a file you write yourself you can also use [the full path](./tyk-ai-install.md#use-the-full-path-in-your-own-settings-file). Using `tyk-ai` from a coding agent has not been tested on Windows yet. For Claude Code:
 
    ```json
    {
@@ -339,6 +339,8 @@ When a policy asks for something an agent cannot do, that rule is left out and t
 
 ## See also
 
+- [Coding Agents](./coding-agents.md): which agents are recognised, their sessions and the agent type catalog
+- [Sign In from Coding Tools](./coding-agent-sign-in.md): set up, approve and end sign-ins
 - [Agent Identity](./agent-identity.md): how sign-in tokens appear in analytics, and what they reach
 - [Projects](./projects-admin.md)
 - [Configuration](./configuration.md): `BASE_PATH`

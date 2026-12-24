@@ -39,6 +39,7 @@ Add issuers under **Settings > Token authentication > Issuers** (full administra
 | Identity adapter | How this provider's tokens name the person and the agent: **Generic** or **Microsoft Entra ID**. See [Who a token names](#who-a-token-names). |
 | Subject mode | For the generic adapter: whether a token without an `act` claim names a person. **Automatic** (the default), **Always a person** or **Never a person**. |
 | Create a user on first request, Email claim, Name claim, Groups claim | How people are matched to AI Studio users. See [Linking people to users](#linking-people-to-users). |
+| Accept ID-JAGs at AI Studio's OAuth server | Lets an MCP client bound to an agent exchange this provider's assertion for an AI Studio token. Off by default. See [ID-JAG](./mcp-oauth.md#tokens-from-your-identity-provider-id-jag-enterprise). |
 | Additional claims | Claims that must be present with exactly this value. |
 | Request headers | Headers sent with the discovery and key requests, for example `Authorization` for a private JWKS endpoint. Each value is stored encrypted or taken from a stored secret. |
 | CA bundle (PEM) | Extra CA certificates for an identity provider with a private CA. |
@@ -144,10 +145,16 @@ What such a token may do depends on its client:
 | The token's client is | The request gets |
 |---|---|
 | Bound to an agent App | The agent's access, narrowed to what the user may reach. See [What an agent may reach for a user](./agent-identity.md#what-an-agent-may-reach-for-a-user). |
-| Bound to any other App | That App's access. The person is recorded only. |
+| Bound to any other App | That App's access. The person is recorded only, unless an agent acts for them. |
 | Not bound | The user's own access, in one of their projects. |
 
 In the first and last case the person must be [linked to an AI Studio user](#linking-people-to-users).
+
+When an [agent](./agent-identity.md#agents) acts for the person (the token's verified actor is an agent), the request also gets no more than the agent and the user may reach, and the person must be linked to a user, through any of these clients. For a client bound to any other App, that means only what the App, the agent and the user may all use.
+
+A person linked to a **disabled** user is refused in all three cases, with 403 `subject_not_provisioned`. Enabling the user ends that. Disabling a user also ended their project memberships, so add them to their projects again if they need their own access.
+
+A client whose App is switched off counts as bound: its tokens are refused, and do not fall back to the user's own access.
 
 ### Acting as the user
 
@@ -235,7 +242,13 @@ A waiting client is not asked about on every request: Microgateways remember a p
 
 ## Revocation
 
-A client stops being accepted when its App is deactivated or deleted, its App's key is deactivated, the App's owner is disabled or deleted, its binding is removed or changed, or its issuer is disabled or deleted. Connected Microgateways refuse it within about a second, as for App keys. A Microgateway that was disconnected catches up within one heartbeat (30 s) of reconnecting. Microgateways keep the last list of bound clients across restarts, so a revoked client stays refused from the first request after a restart.
+A client stops being accepted when its App is deactivated or deleted, its App's key is deactivated, the App's owner is disabled or deleted, its binding is removed or changed, or its issuer is disabled or deleted. Connected Microgateways refuse it within about a second, as for App keys. Disabling a user stops the tokens that name them just as fast, through every client. A suspension that arrives while a Microgateway stores a new configuration takes effect when that is done, which can take a few seconds with thousands of Apps. A Microgateway that was disconnected catches up within one heartbeat (30 s) of reconnecting. Microgateways keep the last list of bound clients across restarts, so a revoked client stays refused from the first request after a restart.
+
+A Microgateway that is cut off from AI Studio goes on accepting tokens from what it last received, for `EDGE_CREDENTIAL_SYNC_MAX_AGE` (24 hours by default, `0` for no limit). This applies with and without full credential sync. After that it answers 503 `credential_check_unavailable` with `Retry-After`, and accepts tokens again as soon as it is back in contact. It also answers 503 until then if its clock is set back by more than 5 minutes, unless the limit is `0`.
+
+A Microgateway that cannot reach AI Studio when it starts exits, unless `EDGE_START_FROM_LAST_KNOWN_GOOD=true` is set and it has a stored configuration it can use (see [Starting without a control plane](./edge-gateways.md#starting-without-a-control-plane)). If it does start, the time it was cut off before the restart counts towards the limit. After an upgrade from an earlier version it has nothing confirmed yet, so it answers these tokens with 503 until it is in contact, unless the limit is `0`. With a changed `ENCRYPTION_KEY` it cannot read the stored configuration, so it does not start until it can reach AI Studio.
+
+AI Studio confirms the list with every heartbeat. Set `EDGE_CREDENTIAL_SYNC_MAX_AGE` to at least twice `EDGE_HEARTBEAT_INTERVAL` (30 s by default). With a lower value a Microgateway can refuse valid tokens between two heartbeats while it is connected. The Microgateway logs a warning at start when the value is too low.
 
 ## FIPS
 
@@ -243,7 +256,7 @@ Tokens signed with RS256, RS384, RS512, PS256, PS384, PS512, ES256, ES384 or ES5
 
 ## Troubleshooting
 
-A token that is not valid gets a plain 401, with no detail for the caller. The Microgateway logs the reason in the `reason` field, never the token itself:
+A token that is not valid gets a plain 401, with no detail for the caller. A token that cannot be checked, because the Microgateway has no usable signing keys for its issuer, gets a 503 (`jwks_unavailable` below). The Microgateway logs the reason in the `reason` field, never the token itself:
 
 | Reason | Meaning |
 |---|---|
@@ -255,9 +268,9 @@ A token that is not valid gets a plain 401, with no detail for the caller. The M
 | `wrong_audience` | The token's `aud` does not contain the issuer's audience. |
 | `expired`, `not_yet_valid` | `exp` or `nbf`, after the clock leeway. |
 | `claim_mismatch` | An additional claim does not match, or the tenant or client ID claim is missing. |
-| `jwks_unavailable` | The keys could not be fetched and the cached ones are past their maximum stale time. |
+| `jwks_unavailable` | The keys were never fetched, or could not be fetched again and are past their maximum stale time. The answer is 503 `credential_check_unavailable` with `Retry-After`, not 401. The reason is on the span and in the metric; the log has a warning, not repeated for every request. |
 | `issuer_unusable` | The issuer's configuration could not be used on this Microgateway, for example a secret reference that does not resolve. |
-| `unknown_client` | The client is not bound to an App, and was not provisioned one. |
+| `unknown_client` | The client is not bound to an App, and was not provisioned one. Or its App, the App's key or the App's owner is switched off; the log line says which App. |
 | `pending_approval` | The client's App is waiting for approval. |
 | `app_inactive` | The client's App is inactive. |
 
@@ -267,20 +280,20 @@ A valid token that names a person, or an agent, can be refused with a code the c
 
 | HTTP | Code | What to do |
 |---|---|---|
-| 403 | `subject_not_provisioned` | Link the person to a user, or have them join a project. For a service client, set the subject mode to **Never a person**. |
+| 403 | `subject_not_provisioned` | Link the person to a user, enable the user if it is disabled, or have them join a project. For a service client, set the subject mode to **Never a person**. |
 | 403 | `subject_not_entitled` | The user may not reach this resource, so the agent acting for them may not either. |
-| 403 | `agent_suspended` | The agent is suspended or revoked. |
+| 403 | `agent_suspended` | The agent is suspended or revoked, or its App, key or owner is switched off. |
 | 403 | `project_not_allowed` | The user is not a member of the named project, or personal keys are switched off. |
 | 400 | `project_required` | Send `X-Tyk-Project`, or have the user choose a default project. |
 | 403 | `membership_suspended` | The user's membership in the project is suspended. |
 | 403 | `user_tokens_unavailable` | Set `EDGE_CREDENTIAL_SYNC=full` on the Microgateway. If it is set, the control plane does not offer credential sync. |
-| 503 | `credential_check_unavailable` | Retry after the time in `Retry-After`. The Microgateway's credential list has not synced yet, or is older than `EDGE_CREDENTIAL_SYNC_MAX_AGE`. |
+| 503 | `credential_check_unavailable` | Retry after the time in `Retry-After`. The Microgateway's credential list or client bindings have not synced yet, or AI Studio last confirmed them longer ago than `EDGE_CREDENTIAL_SYNC_MAX_AGE`. Or it has no usable signing keys for the token's issuer; check that it can reach the issuer. |
 
 [Agent Identity](./agent-identity.md#error-codes) lists the other identity codes.
 
 The `aistudio_token_auth_refusals_total` metric counts refusals by reason and issuer, and the request's auth span carries `aistudio.auth.method`, `aistudio.auth.issuer` and `aistudio.auth.reason` (see [Observability](./observability.md)). An accepted request is recorded with auth method `token` and the identity the token gave it: see [Identity in analytics](./agent-identity.md#identity-in-analytics).
 
-A 503 means token authentication cannot run: on AI Studio's embedded gateway, or when the Microgateway cannot read the client's App.
+A 503 without that code means token authentication cannot run: on AI Studio's embedded gateway, or when the Microgateway cannot read the client's App.
 
 ## API
 
