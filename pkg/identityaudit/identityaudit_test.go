@@ -190,6 +190,7 @@ func TestAudited(t *testing.T) {
 	for code, want := range map[string]bool{
 		authidentity.ErrInsufficientIdentityAssurance: true,
 		authidentity.ErrDelegationDepthExceeded:       true,
+		authidentity.ErrOnBehalfOfNotPermitted:        true,
 		authidentity.ErrSubjectRequired:               false,
 		authidentity.ErrInsufficientUserAuthn:         false,
 		authidentity.ErrInvalidToken:                  false,
@@ -232,4 +233,85 @@ func TestReporter_Close(t *testing.T) {
 	assert.EqualValues(t, 3, r.Dropped(), "nothing is delivered after Close")
 	r.Close()
 	assert.EqualValues(t, 3, r.Dropped(), "closing twice counts nothing twice")
+}
+
+// A full Reporter does not search for room, nor log, on every request.
+func TestReporter_FullSearchesOncePerSecond(t *testing.T) {
+	r, now := testReporter(&sink{})
+	r.max = 1
+	first := denial(7, 1, authidentity.ErrDelegationDepthExceeded)
+	_, ok := r.admit(&first)
+	require.True(t, ok)
+	for i := range uint(3) {
+		d := denial(7, 2+i, authidentity.ErrDelegationDepthExceeded)
+		_, ok := r.admit(&d)
+		assert.False(t, ok)
+	}
+	assert.Equal(t, *now, r.scanned)
+	assert.EqualValues(t, 3, r.Dropped())
+	*now = now.Add(evictEvery)
+	d := denial(7, 9, authidentity.ErrDelegationDepthExceeded)
+	_, ok = r.admit(&d)
+	assert.False(t, ok)
+	assert.Equal(t, *now, r.scanned)
+}
+
+// An ignored hint is reported once an hour, a rejected one once a minute,
+// each with the count of those held back, and ignored ones never use up the
+// room of refusals.
+func TestEdgeReporter(t *testing.T) {
+	s := &sink{}
+	r := NewEdgeReporter(0, s.send)
+	now := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	r.refused.now = func() time.Time { return now }
+	r.ignored.now = r.refused.now
+	ignored := denial(7, 1, authidentity.ErrOnBehalfOfNotPermitted)
+	ignored.Ignored = true
+	rejected := denial(7, 1, authidentity.ErrOnBehalfOfNotPermitted)
+
+	r.Report(ignored)
+	r.Report(rejected)
+	wait(t, s, 2)
+	now = now.Add(59 * time.Minute)
+	r.Report(ignored)
+	r.Report(rejected)
+	got := wait(t, s, 3)
+	assert.False(t, got[2].Ignored)
+	now = now.Add(time.Minute)
+	r.Report(ignored)
+	got = wait(t, s, 4)
+	assert.True(t, got[3].Ignored)
+	assert.Equal(t, 1, got[3].Suppressed)
+
+	r.ignored.max = 1
+	other := ignored
+	other.AppID = 8
+	r.Report(other)
+	assert.EqualValues(t, 1, r.ignored.Dropped())
+	rejected.AppID = 8
+	r.Report(rejected)
+	wait(t, s, 5)
+	r.Close()
+}
+
+// Many Apps with an ignored hint are reported over several minutes, and the
+// rest of their reports still come.
+func TestEdgeReporter_HintBurst(t *testing.T) {
+	r := NewEdgeReporter(0, (&sink{}).send).ignored
+	now := time.Date(2026, 12, 23, 10, 0, 0, 0, time.UTC)
+	r.now = func() time.Time { return now }
+	admitted := func() (n int) {
+		for app := range uint(HintsPerInterval + 5) {
+			d := denial(app+1, 1, authidentity.ErrOnBehalfOfNotPermitted)
+			d.Ignored = true
+			if _, ok := r.admit(&d); ok {
+				n++
+			}
+		}
+		return n
+	}
+	assert.Equal(t, HintsPerInterval, admitted())
+	assert.Zero(t, admitted())
+	now = now.Add(Interval)
+	assert.Equal(t, 5, admitted())
 }

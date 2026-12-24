@@ -278,6 +278,7 @@ func TestRecordIdentityDenial_EdgeReportsAreChecked(t *testing.T) {
 		"unknown resource":             {eu, func(d *identityaudit.Denial) { d.ResourceID = 9999 }},
 		"unknown kind of resource":     {eu, func(d *identityaudit.Denial) { d.ResourceType = "users" }},
 		"another namespace's resource": {&services.IdentityDenialEdge{Namespace: "us"}, func(*identityaudit.Denial) {}},
+		"ignored, but not a hint":      {eu, func(d *identityaudit.Denial) { d.Ignored = true }},
 		"a code that is not audited":   {eu, func(d *identityaudit.Denial) { d.Code = authidentity.ErrSubjectRequired }},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -334,4 +335,38 @@ func TestRecordIdentityDenial_GivesUpBeforeTheTrailStops(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Less(t, time.Since(start), identityaudit.CloseWait)
 	assert.Empty(t, trail.take())
+}
+
+// An on-behalf-of hint that was not permitted is recorded as rejected, or as
+// ignored with the request served (TAS-120, znqr.24).
+func TestRecordIdentityDenial_OnBehalfOfHint(t *testing.T) {
+	svc, trail := identityAuditService(t)
+	owner := newTokenUser(t, svc, "owner@example.com")
+	plain, err := svc.CreateApp("plain", "", owner.ID, nil, nil, nil, nil, nil, nil)
+	require.NoError(t, err)
+	trail.take()
+	d := identityaudit.Denial{Code: authidentity.ErrOnBehalfOfNotPermitted, Detail: "the caller may not assert a subject",
+		AppID: plain.ID, SubjectID: "bob@acme.com", SubjectVerification: authidentity.VerificationDeclared, Suppressed: 12}
+	edge := &services.IdentityDenialEdge{EdgeID: "edge-1"}
+	record := func() *models.AuditRecord {
+		t.Helper()
+		require.True(t, services.BoundEdgeDenial(&d))
+		require.NoError(t, svc.RecordIdentityDenial(context.Background(), d, edge))
+		recs := trail.take()
+		require.Len(t, recs, 1)
+		assert.Equal(t, []string{"bob@acme.com", "declared"}, []string{recs[0].OnBehalfOf, recs[0].SubjectVerification})
+		assert.Equal(t, "on_behalf_of_not_permitted: the caller may not assert a subject", recs[0].Error)
+		assert.EqualValues(t, 12, diffOf(t, recs[0])["suppressed_since_last_record"]["new"])
+		return recs[0]
+	}
+	rec := record()
+	assert.Equal(t, "On-behalf-of hint rejected", rec.Action)
+	assert.Equal(t, 403, rec.Status)
+	d.Ignored = true
+	rec = record()
+	assert.Equal(t, "On-behalf-of hint ignored", rec.Action)
+	assert.Equal(t, 200, rec.Status)
+
+	d.Code = authidentity.ErrDelegationDepthExceeded
+	assert.False(t, services.BoundEdgeDenial(&d), "only a hint can be ignored")
 }

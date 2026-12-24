@@ -105,7 +105,7 @@ type EdgeInstanceConnection struct {
 
 	// identityDenials records the refusals the edge reports
 	// (identity_denial.go).
-	identityDenials *identityaudit.Reporter
+	identityDenials *identityaudit.EdgeReporter
 	// denialIntake limits what the edge's reports cost before that.
 	denialIntake denialIntake
 }
@@ -2393,6 +2393,7 @@ func (s *ControlServer) checksummedSnapshot(namespace string) (*pb.Configuration
 			Metadata:            metadataJSON,
 			Namespace:           app.Namespace,
 			UserId:              uint32(app.OwnerUserID()), // Owner user ID: none for an App its project owns (models.App.OwnerUserID)
+			Kind:                app.Kind,
 			LlmIds:              llmIDs,
 			ToolIds:             toolIDs,
 			DatasourceIds:       datasourceIDs,
@@ -3985,6 +3986,7 @@ func (s *ControlServer) convertAppToProto(app *models.App) *pb.AppConfig {
 		Metadata:           metadataJSON,
 		Namespace:          app.Namespace,
 		UserId:             uint32(app.OwnerUserID()), // Owner user ID: none for an App its project owns (models.App.OwnerUserID)
+		Kind:               app.Kind,
 		LlmIds:             llmIDs,
 		ToolIds:            toolIDs,
 		DatasourceIds:      datasourceIDs,

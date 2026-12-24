@@ -129,6 +129,67 @@ type Call struct {
 	models.LedgerTotals // Calls is 1, CoveredCalls 1 or 0
 	RawExpiredOn        *time.Time
 	TaxonomyVersionID   uint
+	// Classified is how the content of a usage row got its category. Nothing is
+	// said of the categories for what was not classified.
+	Classified map[CategoryTool][]Classification
+}
+
+// CategoryTool is what a usage row of a call is of.
+type CategoryTool struct {
+	CategoryID contextledger.CategoryID
+	Tool       string
+}
+
+// Classification is a way in which content got its category. Content that an
+// earlier call sent keeps the category, and the taxonomy version, it got then.
+type Classification struct {
+	Source            contextledger.Source
+	TaxonomyVersionID uint
+	// The lowest and the highest confidence of a model, nil when it is not known.
+	MinConfidence, MaxConfidence *float32
+}
+
+// classified returns how the content of a call's usage rows was classified.
+func (l *ledger) classified(c *call, usage []models.LedgerUsage) map[CategoryTool][]Classification {
+	out := make(map[CategoryTool][]Classification, len(usage))
+	for _, u := range usage {
+		out[CategoryTool{u.CategoryID, u.Tool}] = nil
+	}
+	for _, b := range slices.Concat(l.blocksOf(c), c.output) {
+		switch b.CategoryID {
+		case contextledger.CategoryUnclassified, contextledger.CategoryPrivacy, contextledger.CategoryNotAttempted:
+			continue
+		}
+		row := CategoryTool{b.CategoryID, l.kinds[b.kind].tool}
+		if _, ok := out[row]; !ok {
+			row.Tool = models.LedgerOtherTools
+		}
+		ways, ok := out[row]
+		if !ok {
+			continue // it took no tokens and cost nothing
+		}
+		i := slices.IndexFunc(ways, func(w Classification) bool {
+			return w.Source == b.Source && w.TaxonomyVersionID == b.of.TaxonomyVersionID
+		})
+		if i < 0 {
+			i, ways = len(ways), append(ways, Classification{Source: b.Source, TaxonomyVersionID: b.of.TaxonomyVersionID})
+		}
+		if w := &ways[i]; b.Confidence != nil {
+			if w.MinConfidence == nil || *b.Confidence < *w.MinConfidence {
+				w.MinConfidence = b.Confidence
+			}
+			if w.MaxConfidence == nil || *b.Confidence > *w.MaxConfidence {
+				w.MaxConfidence = b.Confidence
+			}
+		}
+		out[row] = ways
+	}
+	for _, ways := range out {
+		slices.SortFunc(ways, func(a, b Classification) int {
+			return cmp.Or(cmp.Compare(a.Source, b.Source), cmp.Compare(a.TaxonomyVersionID, b.TaxonomyVersionID))
+		})
+	}
+	return out
 }
 
 // ReadCall returns the breakdown of a call, by the id of its chat record.
@@ -148,6 +209,7 @@ func readCall(ctx context.Context, db *gorm.DB, key models.SessionKey, id uint, 
 			var b breakdown
 			b.add(c, l.usage(c, r, l.price(r)))
 			out.LedgerTotals, out.TaxonomyVersionID = b.totals(), b.taxonomy
+			out.Classified = l.classified(c, out.Usage)
 		}
 	})
 	return out, err
@@ -372,6 +434,27 @@ func CategoryNames(ctx context.Context, db *gorm.DB, versionID uint) (map[contex
 			out[n.CategoryID] = CategoryName{out[n.CategoryID].Key, n.Name}
 			done[n.CategoryID] = n.TaxonomyVersionID == versionID
 		}
+	}
+	return out, err
+}
+
+// TaxonomyName is a taxonomy version as people know it.
+type TaxonomyName struct {
+	Name    string
+	Version int
+}
+
+// TaxonomyNames returns the names of taxonomy versions by id.
+func TaxonomyNames(ctx context.Context, db *gorm.DB, versionIDs []uint) (map[uint]TaxonomyName, error) {
+	var found []struct {
+		ID uint
+		TaxonomyName
+	}
+	err := db.WithContext(ctx).Table("taxonomy_versions AS v").Select("v.id, v.version, t.name").
+		Joins("JOIN taxonomies AS t ON t.id = v.taxonomy_id").Where("v.id IN ?", versionIDs).Scan(&found).Error
+	out := make(map[uint]TaxonomyName, len(found))
+	for _, f := range found {
+		out[f.ID] = f.TaxonomyName
 	}
 	return out, err
 }

@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -116,6 +117,76 @@ func TestToolResults(t *testing.T) {
 	require.GreaterOrEqual(t, i, 0)
 	assert.Zero(t, got[i].CallID)
 	assert.Equal(t, int64(2), got[i].CarriedCalls)
+}
+
+// A row says how all of its content was classified, also what an earlier call
+// sent, under the taxonomy version of then.
+func TestCallClassified(t *testing.T) {
+	g := newGateway(t)
+	ask, one, two := user("go"), toolCall("t1", "Read"), toolCall("t2", "Read")
+	g.call(ask, one)
+	g.call(ask, one, toolResult("t1", "file"), two)
+	g.taxonomy(2)
+	g.call(ask, one, toolResult("t1", "file"), two, toolResult("t2", "other"), toolResult("t3", "more"), assistant("done"))
+	const rule, cache, model = contextledger.SourceRule, contextledger.SourceCache, contextledger.SourceModel
+	read := CategoryTool{contextledger.CategoryFileRead, "Read"}
+	n := 0
+	for i := range g.rows.blocks {
+		b := &g.rows.blocks[i]
+		switch {
+		case b.Kind == contextledger.KindToolResult:
+			b.CategoryID, b.Name = read.CategoryID, read.Tool
+			b.Source, b.Confidence = model, new([]float32{0.5, 0.9, 0.6}[n])
+			n++
+		case b.Name == "mcp__jira__edit":
+			b.Source = cache
+		case b.Kind == contextledger.KindText && b.Part == contextledger.PartStatic:
+			b.CategoryID = contextledger.CategoryUnclassified
+		}
+	}
+	require.Equal(t, 3, n)
+	of := func(call int) map[CategoryTool][]Classification {
+		l := rawLedger(g.arrived())
+		c, r := l.of[l.records[call]], l.records[call]
+		var b breakdown
+		b.add(c, l.usage(c, r, l.price(r)))
+		usage := b.totals().Usage
+		got := l.classified(c, usage)
+		assert.Len(t, got, len(usage))
+		return got
+	}
+	got := of(1)
+	assert.Equal(t, []Classification{{model, 1, new(float32(0.5)), new(float32(0.5))}}, got[read])
+	assert.Equal(t, []Classification{{rule, 1, nil, nil}, {cache, 1, nil, nil}}, got[CategoryTool{contextledger.CategoryMCPToolDefs, "jira"}])
+	system, ok := got[CategoryTool{contextledger.CategoryUnclassified, ""}]
+	assert.True(t, ok)
+	assert.Empty(t, system)
+
+	got = of(2)
+	assert.Equal(t, []Classification{{model, 1, new(float32(0.5)), new(float32(0.5))}, {model, 2, new(float32(0.6)), new(float32(0.9))}}, got[read])
+	assert.Equal(t, []Classification{{rule, 2, nil, nil}}, got[CategoryTool{contextledger.CategoryAnswer, ""}])
+}
+
+// The tools that a row leaves out are in the one of the others.
+func TestCallClassified_OtherTools(t *testing.T) {
+	g := newGateway(t)
+	g.tools = nil
+	for i := range 250 {
+		g.tools = append(g.tools, obj{"name": fmt.Sprintf("tool%03d", i)})
+	}
+	g.call(user("go"), assistant("done"))
+	for i := range g.rows.blocks {
+		if b := &g.rows.blocks[i]; b.Kind == contextledger.KindToolDef && b.Ordinal%2 == 1 {
+			b.Source = contextledger.SourceCache
+		}
+	}
+	l := rawLedger(g.arrived())
+	c, r := l.of[l.records[0]], l.records[0]
+	var b breakdown
+	b.add(c, l.usage(c, r, l.price(r)))
+	got := l.classified(c, b.totals().Usage)
+	assert.Equal(t, []Classification{{contextledger.SourceRule, 1, nil, nil}, {contextledger.SourceCache, 1, nil, nil}},
+		got[CategoryTool{contextledger.CategoryToolDefs, models.LedgerOtherTools}])
 }
 
 func TestAttribution_Postgres(t *testing.T) {

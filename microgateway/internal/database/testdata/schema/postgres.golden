@@ -201,6 +201,7 @@ TABLE apps
   column expected_agent_types jsonb(jsonb) nullable=YES
   column agent_type_mismatch_action character varying(varchar) nullable=NO len=16 default=''::character varying
   column agent boolean(bool) nullable=NO default=false
+  column kind character varying(varchar) nullable=NO len=32 default=''::character varying
 TABLE budget_blocks
   constraint budget_blocks_pkey PRIMARY KEY (app_id)
   index CREATE UNIQUE INDEX budget_blocks_pkey ON budget_blocks USING btree (app_id)

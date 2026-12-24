@@ -187,6 +187,7 @@ TABLE apps
   column `expected_agent_types` JSON
   column `agent_type_mismatch_action` text NOT NULL DEFAULT ""
   column `agent` numeric NOT NULL DEFAULT false
+  column `kind` text NOT NULL DEFAULT ""
   index CREATE INDEX `idx_app_namespace` ON `apps`(`namespace`)
   index CREATE INDEX `idx_apps_deleted_at` ON `apps`(`deleted_at`)
   index CREATE INDEX `idx_apps_is_active` ON `apps`(`is_active`)

@@ -459,6 +459,8 @@ TABLE apps
   column agent_type character varying(varchar) nullable=NO len=64 default=''::character varying
   column agent_status character varying(varchar) nullable=NO len=16 default=''::character varying
   column min_assurance character varying(varchar) nullable=NO len=32 default=''::character varying
+  column may_assert_subject boolean(bool) nullable=NO default=false
+  column assert_subject_pattern character varying(varchar) nullable=NO len=1024 default=''::character varying
   column metadata text(text) nullable=YES
   column namespace text(text) nullable=YES default=''::text
   column tracing json(json) nullable=YES

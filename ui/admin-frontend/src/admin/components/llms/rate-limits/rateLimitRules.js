@@ -44,7 +44,7 @@ export const identityNotes = (rule) => {
   const notes = [];
   if (used.includes("identity_user_id")) {
     notes.push(
-      "Signed-in user: applies only to requests made for a verified Studio user (a sign-in token, a personal key, or a token that resolves to a user). Requests with an App key are not limited by this rule.",
+      "Signed-in user: applies only to requests made for a verified Studio user (a sign-in token, a personal key, a project member's key, or a token that resolves to a user). Requests with another App key are not limited by this rule.",
     );
   }
   if (used.includes("agent_type")) {

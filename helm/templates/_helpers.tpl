@@ -118,6 +118,23 @@ on them no hook is rendered (NOTES.txt says what that costs).
 {{- end }}
 
 {{/*
+"true" when the Studio pod gets the chart's /tmp: Kubernetes refuses two mounts
+at one path, so a mount there in extraVolumeMounts replaces it. An upgrade with
+--reuse-values has no tmp in its values, and gets it too.
+*/}}
+{{- define "midsommar.tmp" -}}
+{{- $own := false -}}
+{{- range .Values.extraVolumeMounts -}}
+{{- if eq (clean .mountPath) "/tmp" -}}
+{{- $own = true -}}
+{{- end -}}
+{{- end -}}
+{{- if and (ne (toString (.Values.tmp | default dict).enabled) "false") (not $own) -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/*
 The bundled edge (microgateway subchart) must reach this release's Studio
 and authenticate to it. Checked at render time:
 - With no control endpoint set, the subchart's default

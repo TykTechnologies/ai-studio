@@ -166,3 +166,21 @@ func TestEntitlementsPBCarriesNoMCPServers(t *testing.T) {
 	without := EntitlementsPB(&delegation.Entitlements{LLMs: []uint{1}})
 	assert.True(t, proto.Equal(without, with))
 }
+
+// Which subjects an agent may assert is part of the hash: an edge that
+// missed the change of it fetches the agents again.
+func TestAgentsHash_SubjectAssertion(t *testing.T) {
+	hash := func(may bool, pattern string) string {
+		return AgentsHash([]*pb.AgentAppConfig{{AppId: 1, Status: "active", MayAssertSubject: may, AssertSubjectPattern: pattern}})
+	}
+	base := hash(true, "*@acme.com")
+	if base != hash(true, "*@acme.com") {
+		t.Error("the same agents have the same hash")
+	}
+	if base == hash(false, "*@acme.com") {
+		t.Error("a permission taken away changes the hash")
+	}
+	if base == hash(true, "bob") || base == hash(true, "") {
+		t.Error("another pattern changes the hash")
+	}
+}

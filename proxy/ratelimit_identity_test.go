@@ -225,3 +225,88 @@ func TestRateLimit_IdentityUserFromAPersonalKey(t *testing.T) {
 	require.Equal(t, http.StatusTooManyRequests, resp.StatusCode, "%s", body)
 	assert.Equal(t, h.app.UserID, rl.calls()[2].req.IdentityUserID)
 }
+
+// A project member App's key is its member's (rule R7): it shares the
+// member's count with their personal key, two members of one project count
+// apart, and a shared App key or an agent's key counts towards no user.
+func TestRateLimit_IdentityUserFromAMemberKey(t *testing.T) {
+	t.Parallel()
+	const path = "/llm/rest/primary/v1/chat/completions"
+	type setup struct {
+		h                                 *failoverHarness
+		rl                                *testLimiter
+		alice, bob, agent, project, plain string
+		personal                          string
+		aliceID, bobID                    uint
+	}
+	newSetup := func(t *testing.T) setup {
+		h := newFailoverHarness(t, serveOpenAIText("answer"), serveOpenAIText("never"), noFailover)
+		svc := h.proxy.gatewayService.(*services.Service)
+		bob := &models.User{Email: "bob@example.test", Name: "Bob"}
+		require.NoError(t, h.db.Create(bob).Error)
+		s := newProjectSetup(t, h.db, svc, h.app.UserID)
+		// app is an App of kind, owned by user.
+		app := func(name, kind, ownerType string, user uint) *models.App {
+			a := cloneApp(t, h.db, svc, h.app, name)
+			set := map[string]any{"kind": kind, "owner_type": ownerType, "user_id": user}
+			if kind == models.AppKindAgent {
+				set["agent_status"] = models.AgentStatusActive
+			}
+			require.NoError(t, h.db.Model(&models.App{}).Where("id = ?", a.ID).UpdateColumns(set).Error)
+			return a
+		}
+		alice := app("alice", models.AppKindProjectMember, models.AppOwnerUser, h.app.UserID)
+		s.member(alice, "APL-A")
+		s.f.def = "APL-A"
+		rl := newTestLimiter(t, true, nil)
+		h.proxy.SetRateLimiter(rl)
+		return setup{h: h, rl: rl, personal: s.key, aliceID: h.app.UserID, bobID: bob.ID,
+			alice:   alice.Credential.Secret,
+			bob:     app("bob", models.AppKindProjectMember, models.AppOwnerUser, bob.ID).Credential.Secret,
+			agent:   app("agent", models.AppKindAgent, models.AppOwnerUser, h.app.UserID).Credential.Secret,
+			project: app("project", models.AppKindApp, models.AppOwnerProject, h.app.UserID).Credential.Secret,
+			plain:   app("plain", models.AppKindApp, models.AppOwnerUser, h.app.UserID).Credential.Secret,
+		}
+	}
+	send := func(t *testing.T, s setup, key string, want int, why string) {
+		t.Helper()
+		resp, body := s.h.post(path, failoverChatBody, "Authorization", "Bearer "+key)
+		require.Equal(t, want, resp.StatusCode, "%s: %s", why, body)
+	}
+
+	t.Run("with a limit per user", func(t *testing.T) {
+		t.Parallel()
+		s := newSetup(t)
+		rule := rlRule("per user", ratelimit.LimitRequests, 2)
+		rule.Dimensions = []string{ratelimit.DimIdentityUserID}
+		s.rl.set(s.h.primary.ID, rule)
+
+		send(t, s, s.alice, 200, "alice's member key")
+		send(t, s, s.personal, 200, "alice's personal key")
+		send(t, s, s.alice, 429, "both keys share alice's limit")
+		send(t, s, s.personal, 429, "both keys share alice's limit")
+		send(t, s, s.bob, 200, "bob has his own count")
+		for i := 0; i < 3; i++ {
+			send(t, s, s.agent, 200, "an agent's key counts towards no user")
+			send(t, s, s.project, 200, "nor does a project's App key")
+			send(t, s, s.plain, 200, "nor does a shared App key")
+		}
+		calls := s.rl.calls()
+		assert.Equal(t, s.aliceID, calls[0].req.IdentityUserID)
+		assert.Equal(t, s.aliceID, calls[1].req.IdentityUserID)
+		assert.Equal(t, s.bobID, calls[4].req.IdentityUserID)
+		assert.Zero(t, calls[5].req.IdentityUserID)
+	})
+
+	t.Run("without one", func(t *testing.T) {
+		t.Parallel()
+		s := newSetup(t)
+		rule := rlRule("per app", ratelimit.LimitRequests, 3)
+		rule.Dimensions = []string{ratelimit.DimAppID}
+		s.rl.set(s.h.primary.ID, rule)
+		for _, want := range []int{200, 200, 200, 429} {
+			send(t, s, s.alice, want, "only the App's own limit applies")
+		}
+		send(t, s, s.bob, 200, "another App")
+	})
+}

@@ -94,6 +94,37 @@ func TestResolveAgentHook(t *testing.T) {
 		assert.True(t, id.AgentTypeConflict)
 	})
 
+	// R7: the agent is the verified actor of its own key, and nobody its
+	// subject, whatever the App was stored as.
+	t.Run("the agent App's own key names the agent", func(t *testing.T) {
+		id := identity(proxy.AuthMethodAppKey, 21, func(id *proxy.AuthIdentity) {
+			id.CredentialType = authidentity.CredentialAppSecret
+			id.UserID, id.Subject = 7, verified("7")
+		})
+		require.NoError(t, hook(httptest.NewRequest("GET", "/", nil), id))
+		assert.Nil(t, id.Subject)
+		assert.Zero(t, id.UserID)
+		assert.Equal(t, verified("21"), id.Actor)
+	})
+	t.Run("a member App's key keeps its user", func(t *testing.T) {
+		id := identity(proxy.AuthMethodAppKey, 5, func(id *proxy.AuthIdentity) {
+			id.CredentialType = authidentity.CredentialAppSecret
+			id.UserID, id.Subject = 7, verified("7")
+		})
+		require.NoError(t, hook(httptest.NewRequest("GET", "/", nil), id))
+		assert.Equal(t, verified("7"), id.Subject)
+		assert.Nil(t, id.Actor)
+	})
+	t.Run("a bound token keeps its subject and actor", func(t *testing.T) {
+		id := identity(proxy.AuthMethodOAuth, 20, func(id *proxy.AuthIdentity) {
+			id.Subject, id.UserID = verified("7"), 7
+			id.Client = &authidentity.Client{ID: "mcp-client"}
+		})
+		require.NoError(t, hook(httptest.NewRequest("GET", "/", nil), id))
+		assert.Equal(t, verified("7"), id.Subject)
+		assert.Nil(t, id.Actor)
+	})
+
 	t.Run("a suspended agent App is refused", func(t *testing.T) {
 		id := identity(proxy.AuthMethodAppKey, 22, nil)
 		err := hook(httptest.NewRequest("GET", "/", nil), id)

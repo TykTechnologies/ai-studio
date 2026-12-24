@@ -32,6 +32,7 @@ export const groupUsage = (usage, byTool) => {
         category_name: u.category_name || u.category || `Category ${u.category_id}`,
         tool,
         currency: u.currency,
+        classified_by: u.classified_by, // of a call, whose usage has one row per group
         ...Object.fromEntries(SUMMED.map((f) => [f, 0])),
       });
     }
@@ -76,6 +77,28 @@ export const totalsRows = (data) => {
 };
 
 export const ESTIMATED_TEXT = "~ marks numbers that are partly estimated: the vendor counts tokens for a call, not for each part of its context.";
+
+const taxonomyOf = (c) => `${c.taxonomy_name || "taxonomy"}, version ${c.taxonomy_version}`;
+
+/** The one taxonomy version that all rows of a call were classified by, or null. */
+export const commonTaxonomy = (rows) => {
+  const all = new Set(rows.flatMap((r) => (r.classified_by || []).map(taxonomyOf)));
+  return all.size === 1 ? [...all][0] : null;
+};
+
+const confidence = ({ min_confidence: min, max_confidence: max }) => {
+  if (min === null || max === null) return "";
+  const [from, to] = [min, max].map((v) => Math.round(v * 100));
+  return ` (${from === to ? from : `${from}–${to}`}% confidence)`;
+};
+
+const SOURCES = { rule: () => "Rule", cache: () => "Reused answer", model: (c) => `Model${confidence(c)}` };
+
+/** How a row of a call got its category, with the taxonomy version unless all rows have the same. */
+export const classifiedText = (row, withTaxonomy) =>
+  (row.classified_by || [])
+    .map((c) => `${(SOURCES[c.source] || (() => "Not known"))(c)}${withTaxonomy ? ` – ${taxonomyOf(c)}` : ""}`)
+    .join("; ") || "–";
 
 const n = (value) => Number(value).toLocaleString();
 

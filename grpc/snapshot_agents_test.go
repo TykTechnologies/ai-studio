@@ -33,7 +33,8 @@ func TestSnapshot_AgentApps(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, without, withEmpty, "an empty section leaves the checksum as before agents existed")
 
-	agent := &models.App{Name: "bot", IsActive: true, Kind: models.AppKindAgent, AgentType: "support", MinAssurance: "jwt"}
+	agent := &models.App{Name: "bot", IsActive: true, Kind: models.AppKindAgent, AgentType: "support", MinAssurance: "jwt",
+		MayAssertSubject: true, AssertSubjectPattern: "*@acme.com"}
 	require.NoError(t, agent.Create(db))
 	// Inactive Apps are not in the snapshot, agents included.
 	other := &models.App{Name: "off", Kind: models.AppKindAgent}
@@ -51,6 +52,14 @@ func TestSnapshot_AgentApps(t *testing.T) {
 	assert.Equal(t, "bot", got.Name, "the App name, for tyk.identity.agent.name")
 	assert.Equal(t, models.AgentStatusActive, got.Status)
 	assert.Equal(t, "jwt", got.MinAssurance)
+	assert.True(t, got.MayAssertSubject)
+	assert.Equal(t, "*@acme.com", got.AssertSubjectPattern)
+	// The token binding stream reads the Apps itself.
+	streamed, err := namespaceAgentApps(db, "default")
+	require.NoError(t, err)
+	require.NotEmpty(t, streamed)
+	assert.True(t, streamed[0].MayAssertSubject)
+	assert.Equal(t, "*@acme.com", streamed[0].AssertSubjectPattern)
 	require.Len(t, got.Bindings, 2, "a pending binding stays on the hub")
 	assert.Equal(t, &pb.AgentBindingConfig{Kind: models.AppBindingSPIFFE, Value: "spiffe://example.org/bot"}, got.Bindings[0])
 	assert.Equal(t, &pb.AgentBindingConfig{Kind: models.AppBindingTokenClient, IssuerId: 1, TenantId: "t1", Value: "c1"}, got.Bindings[1])

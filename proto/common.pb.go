@@ -944,6 +944,12 @@ type AppConfig struct {
 	// from the first request. Unset in the snapshot, whose agent_apps lists
 	// them. An older control plane never sets it.
 	Agent *AgentAppConfig `protobuf:"bytes,32,opt,name=agent,proto3" json:"agent,omitempty"`
+	// The App's kind on the control plane: app, project_member or agent
+	// (models.AppKind*). A project member App's own key is its user's (rule
+	// R7 of the identity contract), so only project_member makes user_id a
+	// verified subject. An older control plane leaves it empty: unknown, no
+	// subject.
+	Kind string `protobuf:"bytes,33,opt,name=kind,proto3" json:"kind,omitempty"`
 	// The agent types (CatalogAgentType.ID) the App's project expects its LLM
 	// requests to come from, and what happens to a request of another type
 	// ("flag" or "refuse"). Both empty when the project expects none.
@@ -1205,6 +1211,13 @@ func (x *AppConfig) GetAgent() *AgentAppConfig {
 		return x.Agent
 	}
 	return nil
+}
+
+func (x *AppConfig) GetKind() string {
+	if x != nil {
+		return x.Kind
+	}
+	return ""
 }
 
 func (x *AppConfig) GetExpectedAgentTypes() []string {
@@ -3957,11 +3970,17 @@ type AgentAppConfig struct {
 	Status    string                 `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`                        // active | suspended | revoked
 	// key | jwt | delegated | attested ("" = none): the agent's own
 	// minimum assurance, enforced on its requests (midsommar-clean-znqr.37).
-	MinAssurance  string                `protobuf:"bytes,4,opt,name=min_assurance,json=minAssurance,proto3" json:"min_assurance,omitempty"`
-	Bindings      []*AgentBindingConfig `protobuf:"bytes,5,rep,name=bindings,proto3" json:"bindings,omitempty"`
-	Name          string                `protobuf:"bytes,6,opt,name=name,proto3" json:"name,omitempty"` // the App's name (tyk.identity.agent.name)
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	MinAssurance string                `protobuf:"bytes,4,opt,name=min_assurance,json=minAssurance,proto3" json:"min_assurance,omitempty"`
+	Bindings     []*AgentBindingConfig `protobuf:"bytes,5,rep,name=bindings,proto3" json:"bindings,omitempty"`
+	Name         string                `protobuf:"bytes,6,opt,name=name,proto3" json:"name,omitempty"` // the App's name (tyk.identity.agent.name)
+	// Whether the agent may name the subject it acts for in X-Tyk-User-Id
+	// (identity contract R9), and which: comma-separated exact values and
+	// *@domain entries, "" for any. An edge released before them does not
+	// take a subject from the header.
+	MayAssertSubject     bool   `protobuf:"varint,7,opt,name=may_assert_subject,json=mayAssertSubject,proto3" json:"may_assert_subject,omitempty"`
+	AssertSubjectPattern string `protobuf:"bytes,8,opt,name=assert_subject_pattern,json=assertSubjectPattern,proto3" json:"assert_subject_pattern,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *AgentAppConfig) Reset() {
@@ -4032,6 +4051,20 @@ func (x *AgentAppConfig) GetBindings() []*AgentBindingConfig {
 func (x *AgentAppConfig) GetName() string {
 	if x != nil {
 		return x.Name
+	}
+	return ""
+}
+
+func (x *AgentAppConfig) GetMayAssertSubject() bool {
+	if x != nil {
+		return x.MayAssertSubject
+	}
+	return false
+}
+
+func (x *AgentAppConfig) GetAssertSubjectPattern() string {
+	if x != nil {
+		return x.AssertSubjectPattern
 	}
 	return ""
 }
@@ -5458,7 +5491,7 @@ const file_proto_common_proto_rawDesc = "" +
 	"\abackend\x18\x02 \x01(\tR\abackend\x12.\n" +
 	"\x13redis_url_encrypted\x18\x03 \x01(\tR\x11redisUrlEncrypted\x128\n" +
 	"\x18redis_password_encrypted\x18\x04 \x01(\tR\x16redisPasswordEncrypted\x12\x1b\n" +
-	"\tfail_open\x18\x05 \x01(\bR\bfailOpen\"\xcb\n" +
+	"\tfail_open\x18\x05 \x01(\bR\bfailOpen\"\xdf\n" +
 	"\n" +
 	"\tAppConfig\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x12\n" +
@@ -5498,7 +5531,8 @@ const file_proto_common_proto_rawDesc = "" +
 	"\fproject_code\x18\x1d \x01(\tR\vprojectCode\x12)\n" +
 	"\x10project_archived\x18\x1e \x01(\bR\x0fprojectArchived\x12,\n" +
 	"\x12managed_by_project\x18\x1f \x01(\bR\x10managedByProject\x122\n" +
-	"\x05agent\x18  \x01(\v2\x1c.microgateway.AgentAppConfigR\x05agent\x120\n" +
+	"\x05agent\x18  \x01(\v2\x1c.microgateway.AgentAppConfigR\x05agent\x12\x12\n" +
+	"\x04kind\x18! \x01(\tR\x04kind\x120\n" +
 	"\x14expected_agent_types\x18\" \x03(\tR\x12expectedAgentTypes\x12;\n" +
 	"\x1aagent_type_mismatch_action\x18# \x01(\tR\x17agentTypeMismatchAction\"\xe8\x02\n" +
 	"\vTokenConfig\x12\x0e\n" +
@@ -5812,7 +5846,7 @@ const file_proto_common_proto_rawDesc = "" +
 	"\x16KnownFingerprintConfig\x12 \n" +
 	"\vfingerprint\x18\x01 \x01(\fR\vfingerprint\x12\x1f\n" +
 	"\vcategory_id\x18\x02 \x01(\rR\n" +
-	"categoryId\"\xd5\x01\n" +
+	"categoryId\"\xb9\x02\n" +
 	"\x0eAgentAppConfig\x12\x15\n" +
 	"\x06app_id\x18\x01 \x01(\rR\x05appId\x12\x1d\n" +
 	"\n" +
@@ -5820,7 +5854,9 @@ const file_proto_common_proto_rawDesc = "" +
 	"\x06status\x18\x03 \x01(\tR\x06status\x12#\n" +
 	"\rmin_assurance\x18\x04 \x01(\tR\fminAssurance\x12<\n" +
 	"\bbindings\x18\x05 \x03(\v2 .microgateway.AgentBindingConfigR\bbindings\x12\x12\n" +
-	"\x04name\x18\x06 \x01(\tR\x04name\"x\n" +
+	"\x04name\x18\x06 \x01(\tR\x04name\x12,\n" +
+	"\x12may_assert_subject\x18\a \x01(\bR\x10mayAssertSubject\x124\n" +
+	"\x16assert_subject_pattern\x18\b \x01(\tR\x14assertSubjectPattern\"x\n" +
 	"\x12AgentBindingConfig\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x1b\n" +
 	"\tissuer_id\x18\x02 \x01(\rR\bissuerId\x12\x1b\n" +

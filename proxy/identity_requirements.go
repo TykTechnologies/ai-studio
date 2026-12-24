@@ -36,7 +36,7 @@ func (cv *CredentialValidator) enforceIdentityRequirements(w http.ResponseWriter
 		ev = ev.Uint("app_id", id.AppID)
 	}
 	ev.Msg("identity requirements refused the request")
-	cv.reportIdentityDenial(r, id, ie)
+	cv.reportIdentityDenial(r, id, ie, false)
 	cv.refuseIdentity(w, r, ie, nil)
 	return true
 }
@@ -60,8 +60,9 @@ func checkRequirements(id *AuthIdentity, target ...authidentity.Requirements) *a
 
 // reportIdentityDenial tells AuthHooks.IdentityDenied of a refusal the audit
 // trail records (identityaudit.Audited). A path that names no resource this
-// gateway has is reported without one: the caller chose it.
-func (cv *CredentialValidator) reportIdentityDenial(r *http.Request, id *AuthIdentity, ie *authidentity.Error) {
+// gateway has is reported without one: the caller chose it. ignored says the
+// request is served all the same (identityaudit.Denial.Ignored).
+func (cv *CredentialValidator) reportIdentityDenial(r *http.Request, id *AuthIdentity, ie *authidentity.Error, ignored bool) {
 	if cv.authHooks == nil || cv.authHooks.IdentityDenied == nil || !identityaudit.Audited(ie.Code) {
 		return
 	}
@@ -70,6 +71,7 @@ func (cv *CredentialValidator) reportIdentityDenial(r *http.Request, id *AuthIde
 		c = &id.IdentityContext
 	}
 	d := identityaudit.New(r.Context(), ie, c)
+	d.Ignored = ignored
 	if t, ok := cv.authTarget(r); ok {
 		d.ResourceType, d.ResourceID = t.Kind, t.ID
 	}

@@ -705,3 +705,37 @@ func TestToolRef(t *testing.T) {
 	assert.Equal(t, hex.EncodeToString(ref[:]), r.ToolRef("t1"))
 	assert.Empty(t, r.ToolRef(""))
 }
+
+// Claude Code gives the same command another description each time.
+func TestRecord_BashDescription(t *testing.T) {
+	e := newEdge(t, Options{})
+	r := say(system, "Run check.sh until it succeeds.")
+	e.record(callOf(body(t, r)))
+	var calls, results []Block
+	for i := 1; i <= 3; i++ {
+		id := fmt.Sprint("toolu_", i)
+		r.Messages = append(r.Messages,
+			map[string]any{"role": "assistant", "content": []map[string]any{{"type": "tool_use", "id": id, "name": "Bash",
+				"input": map[string]any{"command": "./check.sh", "description": fmt.Sprintf("Run check.sh (attempt %d of many)", 9+i)}}}},
+			map[string]any{"role": "user", "content": []map[string]any{{"type": "tool_result", "tool_use_id": id, "content": "not yet"}}})
+		en := e.record(callOf(body(t, r)))
+		assert.Equal(t, contextledger.DeltaAppend, en.Call.Delta)
+		for _, b := range en.Blocks {
+			switch b.Kind {
+			case contextledger.KindToolCall:
+				calls = append(calls, b)
+			case contextledger.KindToolResult:
+				results = append(results, b)
+			}
+		}
+	}
+	require.Len(t, calls, 3)
+	require.Len(t, results, 3)
+	for i, b := range calls {
+		assert.Equal(t, calls[0].Fingerprint, b.Fingerprint)
+		assert.NotEqual(t, calls[(i+1)%3].ToolRef, b.ToolRef)
+		assert.Contains(t, b.Content.Body, "attempt", "the body stays whole")
+		assert.Equal(t, len(b.Content.Body), b.Bytes)
+		assert.Equal(t, results[0].Fingerprint, results[i].Fingerprint)
+	}
+}

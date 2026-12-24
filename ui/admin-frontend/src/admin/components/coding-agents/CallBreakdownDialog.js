@@ -2,8 +2,8 @@ import React, { useCallback, useMemo } from "react";
 import { Alert, Button, CircularProgress, Dialog, DialogActions, DialogContent, DialogTitle, Typography } from "@mui/material";
 import { useLoaded } from "../agent-policies/useAgentPolicies";
 import { codingSessionService } from "../../services/codingSessionService";
-import { ESTIMATED_TEXT, groupUsage } from "./ledgerUsage";
-import UsageTable from "./UsageTable";
+import { ESTIMATED_TEXT, classifiedText, commonTaxonomy, groupUsage } from "./ledgerUsage";
+import UsageTable, { CATEGORY_AND_TOOL } from "./UsageTable";
 import { apiError, formatTime } from "./format";
 
 const NONE = [];
@@ -13,6 +13,8 @@ const Content = ({ sessionId, call }) => {
   const { data, error, reload } = useLoaded(load);
   const usage = data?.usage || NONE;
   const rows = useMemo(() => groupUsage(usage, true), [usage]);
+  const taxonomy = commonTaxonomy(rows);
+  const classified = { field: "classified_by", headerName: "Classified by", renderCell: (r) => classifiedText(r, !taxonomy) };
 
   if (error) {
     return (
@@ -46,7 +48,12 @@ const Content = ({ sessionId, call }) => {
         “Sent again” is the cost of content that an earlier call already had.{" "}
         {rows.some((r) => r.apportioned_tokens > 0) && ESTIMATED_TEXT}
       </Typography>
-      <UsageTable rows={rows} byTool ariaLabel="Context of the call" />
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+        {taxonomy && `Taxonomy: ${taxonomy}. `}
+        {rows.some((r) => r.classified_by?.some((c) => c.source === "cache")) &&
+          "“Reused answer” is an earlier answer of the classifier model about the same content."}
+      </Typography>
+      <UsageTable rows={rows} first={[...CATEGORY_AND_TOOL, classified]} ariaLabel="Context of the call" />
     </>
   );
 };

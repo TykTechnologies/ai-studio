@@ -77,8 +77,8 @@ func TestCodingSessionLedger(t *testing.T) {
 	require.NoError(t, f.db.Create(&call).Error)
 	require.NoError(t, f.db.Create(&[]models.LedgerBlock{
 		{CallID: id, CalledAt: call.CalledAt, Part: contextledger.PartInput, Kind: contextledger.KindToolResult, Name: "mcp__jira__search", Fingerprint: id, ChainHash: id, ToolRef: id[:8],
-			Bytes: 100, Tokens: 30, CategoryID: contextledger.CategoryMCPResult},
-		{CallID: id, CalledAt: call.CalledAt, Part: contextledger.PartOutput, Kind: contextledger.KindText, Fingerprint: id, Bytes: 20, Tokens: 10, CategoryID: contextledger.CategoryAnswer},
+			Bytes: 100, Tokens: 30, CategoryID: contextledger.CategoryMCPResult, Source: contextledger.SourceModel, Confidence: new(float32(0.7))},
+		{CallID: id, CalledAt: call.CalledAt, Part: contextledger.PartOutput, Kind: contextledger.KindText, Fingerprint: id, Bytes: 20, Tokens: 10, CategoryID: contextledger.CategoryAnswer, Source: contextledger.SourceRule},
 	}).Error)
 
 	var one CodingSessionCallBreakdownResponse
@@ -90,6 +90,11 @@ func TestCodingSessionLedger(t *testing.T) {
 	assert.EqualValues(t, 30, result.UncachedTokens)
 	assert.InDelta(t, 0.1875, result.Cost, 1e-9, "30 of 30 + 5 times 10")
 	assert.InDelta(t, 0.3125, answer.Cost, 1e-9)
+	byRule := LedgerClassification{Source: "rule", TaxonomyVersionID: 1, TaxonomyName: "Coding", TaxonomyVersion: 1}
+	byModel := byRule
+	byModel.Source, byModel.MinConfidence, byModel.MaxConfidence = "model", new(float32(0.7)), new(float32(0.7))
+	assert.Equal(t, []LedgerClassification{byModel}, result.ClassifiedBy)
+	assert.Equal(t, []LedgerClassification{byRule}, answer.ClassifiedBy)
 
 	get(http.StatusOK, f.api.getCodingSessionCallBreakdown, main, records[0].ID, "", &one)
 	assert.False(t, one.Data.Covered)

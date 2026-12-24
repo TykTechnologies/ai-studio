@@ -24,6 +24,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
 	"github.com/TykTechnologies/midsommar/v2/pkg/aigateway"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity/authidentitypb"
 	"github.com/TykTechnologies/midsommar/v2/pkg/middleware"
 	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
@@ -186,6 +187,9 @@ type RouterConfig struct {
 	// native token auth on (the gateway's TokenAuth hook), before auth
 	// plugins and app tokens (TAS-51).
 	TokenAuth func(r *http.Request, target proxy.AuthTarget, authorization string) proxy.TokenAuthResult
+	// OnBehalfOfHint is what happens to an X-Tyk-User-Id that is not
+	// permitted (proxy.AuthHooks.OnBehalfOfHint), as on the other routes.
+	OnBehalfOfHint authidentity.HintMode
 	// Agents is the agent registry custom endpoints refuse suspended agent
 	// Apps from (TAS-84 znqr.12); nil is the snapshot's
 	// (services.InstalledAgents).
@@ -270,6 +274,15 @@ func endpointPersonalKey(ctx context.Context, src AppProjectSource, key *service
 	return proxy.AppKeyIdentity(res.App, cred), res, nil
 }
 
+// endpointAppKey is the identity of the App key a custom endpoint was called
+// with, as on the other routes: a project member's key names its user.
+func endpointAppKey(key *services.TokenValidationResult) *proxy.AuthIdentity {
+	if key.App == nil {
+		return proxy.AppKeyIdentity(&models.App{ID: key.AppID}, nil)
+	}
+	return proxy.AppKeyIdentity(services.KeyApp(key.App), nil)
+}
+
 // refuseEndpointCredential answers a custom endpoint's refused token, App key
 // or personal key that is more than an invalid credential, classified as on
 // the other routes (proxy.ClassifyRefusal). The client gets the code; the detail is for the log. It reports
@@ -317,17 +330,26 @@ func refuseEndpointCredential(c *gin.Context, config *RouterConfig, warnings *wa
 		c.Header("WWW-Authenticate", ch)
 	}
 	capture.RefuseIdentity(ie, res.Identity, config.tracingOff)
-	if config.Services != nil && config.Services.IdentityDenied != nil && identityaudit.Audited(ie.Code) {
-		d := identityaudit.New(c.Request.Context(), ie, res.Identity)
-		d.ResourceType, d.ResourceID = proxy.AuthTargetPlugin, pluginID
-		config.Services.IdentityDenied(d)
-	}
+	reportEndpointDenial(c, config, pluginID, ie, res.Identity, false)
 	// A refused JWT-SVID has a token refusal's reason too, and counts as one.
 	if res.Reason != "" {
 		metrics.RecordTokenAuthRefusal(c.Request.Context(), string(res.Reason), res.IssuerSlug)
 	}
 	c.JSON(ie.Status(), gin.H{"error": ie.Code})
 	return true
+}
+
+// reportEndpointDenial tells the audit trail of an identity refusal on a
+// custom endpoint, if it records it. ignored says the request is served all
+// the same (identityaudit.Denial.Ignored).
+func reportEndpointDenial(c *gin.Context, config *RouterConfig, pluginID uint, ie *authidentity.Error, id *authidentity.IdentityContext, ignored bool) {
+	if config.Services == nil || config.Services.IdentityDenied == nil || !identityaudit.Audited(ie.Code) {
+		return
+	}
+	d := identityaudit.New(c.Request.Context(), ie, id)
+	d.Ignored = ignored
+	d.ResourceType, d.ResourceID = proxy.AuthTargetPlugin, pluginID
+	config.Services.IdentityDenied(d)
 }
 
 // endpointProjectHeader replaces the client's X-Tyk-Project, however it is
@@ -816,7 +838,7 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 				case tokenResult.PersonalUserID != 0:
 					identity, project, err = endpointPersonalKey(c.Request.Context(), config.AppProjects, tokenResult, strings.TrimSpace(c.GetHeader(projects.HeaderProject)))
 				default:
-					identity = proxy.AppKeyIdentity(&models.App{ID: tokenResult.AppID}, nil)
+					identity = endpointAppKey(tokenResult)
 				}
 				if err != nil {
 					refused := proxy.TokenAuthResult{Err: err}
@@ -940,8 +962,8 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 
 			// From here on, the checks and the order of the LLM routes, where
 			// the App above is checked while the request authenticates:
-			// the request's Agent (TAS-84 znqr.12), its project, then what
-			// the Agent demands of the request.
+			// the request's Agent (TAS-84 znqr.12), its on-behalf-of hint,
+			// its project, then what the Agent demands of the request.
 			refuse := func(err error) {
 				var ie *authidentity.Error
 				if errors.As(err, &ie) {
@@ -972,6 +994,7 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 			// A suspended or revoked Agent, from the actor, the client or
 			// the App, is refused; an App key's whether or not its App
 			// could be read.
+			proxy.ApplyIdentitySources(c.Request, identity, services.InstalledAgentMatcher())
 			if err := proxy.ResolveRequestAgent(c.Request, identity, resolveAgent); err != nil {
 				refuse(err)
 				return
@@ -979,6 +1002,17 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 
 			if appUnreadable() {
 				return
+			}
+
+			// The on-behalf-of hint (contract R9, znqr.24). The plugin gets
+			// the header as it came: only its identity says what it is worth.
+			if d := proxy.ApplyOnBehalfOfHint(config.OnBehalfOfHint, c.Request.Header, identity); d != nil {
+				if !d.Ignored {
+					identity = d.Identity // for the records
+					refuse(d.Err)
+					return
+				}
+				reportEndpointDenial(c, config, route.PluginID, d.Err, &d.Identity.IdentityContext, true)
 			}
 
 			// The project rules of the other routes: a member App of an
@@ -1024,6 +1058,9 @@ func handlePluginEndpoint(config *RouterConfig) gin.HandlerFunc {
 				refuse(err)
 				return
 			}
+
+			// The identity these checks used, as post-auth plugins get it.
+			endpointReq.Context.Identity = authidentitypb.ToProto(identity.Context())
 		}
 
 		log.Debug().

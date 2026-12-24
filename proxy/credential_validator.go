@@ -466,6 +466,9 @@ func (cv *CredentialValidator) Middleware(next http.Handler) http.Handler {
 		if cv.resolveAgent(w, r) {
 			return
 		}
+		if r, refused = cv.applyOnBehalfOfHint(w, r); refused {
+			return
+		}
 		if cv.enforceIdentityRequirements(w, r) {
 			return
 		}
