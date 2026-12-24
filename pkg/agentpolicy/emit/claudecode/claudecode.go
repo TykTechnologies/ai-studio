@@ -248,6 +248,13 @@ func (c *compiler) gateway() error {
 		if cred != nil {
 			c.out.Partial(credField, fmt.Sprintf("Served settings need the gateway login, so it is used instead of %s.", mode))
 		}
+		if baseURL == "" && g != nil && c.Locks(g.Section) {
+			// tyk-ai policy gets the policy as the machine's settings, which
+			// are refused below.
+			c.out.Warn(emit.WarnRequires, "", "The policy locks the gateway, but has no Anthropic base URL. "+
+				"That works for served settings only: on a machine that gets its policy from tyk-ai-policy, Claude Code does not start. "+
+				"Add the URL, use the gateway login, or do not lock the gateway.")
+		}
 		mode = agentpolicy.CredentialGatewayLogin
 	}
 

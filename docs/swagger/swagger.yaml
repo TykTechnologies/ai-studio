@@ -4602,6 +4602,19 @@ definitions:
       policy:
         type: object
     type: object
+  api.PolicyHelperResponse:
+    properties:
+      pack_id:
+        type: string
+      pack_version:
+        type: string
+      settings:
+        type: object
+      warnings:
+        items:
+          $ref: '#/definitions/emit.Warning'
+        type: array
+    type: object
   api.PolicyMDMPackInput:
     properties:
       agent_type:
@@ -41370,6 +41383,59 @@ paths:
           schema:
             $ref: '#/definitions/api.OAuthErrorResponse'
       summary: Managed settings for Claude Code
+      tags:
+      - oauth
+  /x/{agentType}/policy:
+    get:
+      description: The settings of the policy pack in force for the project of the
+        sign-in token, as the machine's own settings (Enterprise). For tyk-ai policy.
+        204 when none is assigned.
+      parameters:
+      - description: claude-code
+        in: path
+        name: agentType
+        required: true
+        type: string
+      - description: ETag of the copy the caller has
+        in: header
+        name: If-None-Match
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.PolicyHelperResponse'
+        "204":
+          description: No policy is assigned
+        "304":
+          description: The caller has the current policy
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "422":
+          description: Unprocessable Entity
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+        "429":
+          description: Too Many Requests
+          schema:
+            $ref: '#/definitions/api.ErrorResponse'
+        "503":
+          description: Service Unavailable
+          schema:
+            $ref: '#/definitions/api.OAuthErrorResponse'
+      summary: Policy for Claude Code's policy helper
       tags:
       - oauth
 securityDefinitions:
