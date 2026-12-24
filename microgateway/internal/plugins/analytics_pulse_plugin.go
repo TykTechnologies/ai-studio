@@ -1641,10 +1641,11 @@ func (p *AnalyticsPulsePlugin) GetStats() map[string]interface{} {
 }
 
 // pulseInteractionType is the interaction type an analytics event carries to
-// the hub: a guardrail's judge call keeps its own type (charged to the judge
-// LLM, not an App); everything else on an edge is proxy traffic.
+// the hub: the gateway's own calls (a guardrail's judge, the ledger's
+// classifier) keep their type (charged to their LLM, not an App); everything
+// else on an edge is proxy traffic.
 func pulseInteractionType(t string) string {
-	if t == string(models.GuardrailJudgeInteraction) {
+	if models.InteractionType(t).OwnCall() {
 		return t
 	}
 	return "proxy"

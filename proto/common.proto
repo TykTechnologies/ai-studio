@@ -638,6 +638,31 @@ message ContextLedgerConfig {
   uint32 taxonomy_version_id = 4; // stamped on every call
   // Categories of known static blocks, sorted by fingerprint, bounded.
   repeated KnownFingerprintConfig known_fingerprints = 5;
+  // The decision model for blocks the rules and known_fingerprints leave open.
+  // Absent: none is asked. Edges released before it ignore it.
+  LedgerClassifierConfig classifier = 6;
+}
+
+// LedgerClassifierConfig is the decision model an edge asks for the category of
+// a block, and what it may ask about.
+message LedgerClassifierConfig {
+  uint32 llm_id = 1;          // in the snapshot's llms
+  string model = 2;
+  double sample = 3;          // share of the blocks it is asked about, above 0, up to 1
+  // The LLMs whose calls' content it may read, by the privacy scores; sorted.
+  // Content of any other call is not sent to it.
+  repeated uint32 readable_llm_ids = 4;
+  // The categories of taxonomy_version_id it can choose from, in their order.
+  repeated LedgerCategoryConfig categories = 5;
+}
+
+// LedgerCategoryConfig is a category as a taxonomy version describes it.
+message LedgerCategoryConfig {
+  uint32 id = 1;
+  string key = 2;
+  string name = 3;
+  string description = 4;
+  uint32 parent_id = 5;       // 0 for none
 }
 
 // KnownFingerprintConfig is the category of a block many sessions share.

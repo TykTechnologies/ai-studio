@@ -439,10 +439,11 @@ func (ds *DataSession) buildPineconeMetadataFilter(filter map[string]string, fil
 // PGVector implementations
 func (ds *DataSession) deletePGVectorByMetadata(ctx context.Context, d *models.Datasource, filter map[string]string, filterMode string, dryRun bool) (int, error) {
 	// Connect to PostgreSQL
-	db, err := openPostgres(d)
+	db, closeDB, err := openPostgres(d)
 	if err != nil {
 		return 0, fmt.Errorf("failed to connect to postgres: %w", err)
 	}
+	defer closeDB()
 
 	tableName := d.DBName
 	if err := validatePGTableName(tableName); err != nil {
@@ -487,10 +488,11 @@ func (ds *DataSession) deletePGVectorByMetadata(ctx context.Context, d *models.D
 
 func (ds *DataSession) queryPGVectorByMetadata(ctx context.Context, d *models.Datasource, filter map[string]string, filterMode string, limit, offset int) ([]schema.Document, int, error) {
 	// Connect to PostgreSQL
-	db, err := openPostgres(d)
+	db, closeDB, err := openPostgres(d)
 	if err != nil {
 		return nil, 0, fmt.Errorf("failed to connect to postgres: %w", err)
 	}
+	defer closeDB()
 
 	tableName := d.DBName
 	if err := validatePGTableName(tableName); err != nil {
@@ -566,10 +568,11 @@ func (ds *DataSession) queryPGVectorByMetadata(ctx context.Context, d *models.Da
 
 func (ds *DataSession) listPGVectorTables(ctx context.Context, d *models.Datasource) ([]NamespaceInfo, error) {
 	// Connect to PostgreSQL
-	db, err := openPostgres(d)
+	db, closeDB, err := openPostgres(d)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to postgres: %w", err)
 	}
+	defer closeDB()
 
 	// Query for tables with the expected schema (id, content, embedding, metadata columns)
 	type TableInfo struct {
@@ -615,10 +618,11 @@ func (ds *DataSession) listPGVectorTables(ctx context.Context, d *models.Datasou
 
 func (ds *DataSession) deletePGVectorTable(ctx context.Context, d *models.Datasource, namespace string) error {
 	// Connect to PostgreSQL
-	db, err := openPostgres(d)
+	db, closeDB, err := openPostgres(d)
 	if err != nil {
 		return fmt.Errorf("failed to connect to postgres: %w", err)
 	}
+	defer closeDB()
 
 	if err := validatePGTableName(namespace); err != nil {
 		return err

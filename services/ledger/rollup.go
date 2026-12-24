@@ -39,7 +39,7 @@ type listPrice func(*models.LLMChatRecord) models.ModelPrice
 func roll(rows sessionRows, price listPrice) rollups {
 	records := make([]*models.LLMChatRecord, 0, len(rows.records))
 	for i := range rows.records {
-		if r := &rows.records[i]; r.InteractionType != models.GuardrailJudgeInteraction {
+		if r := &rows.records[i]; !r.InteractionType.OwnCall() {
 			records = append(records, r)
 		}
 	}

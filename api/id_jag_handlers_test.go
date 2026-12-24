@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"testing"
@@ -187,10 +188,15 @@ func TestHandleOAuthToken_IDJAGRefusals(t *testing.T) {
 	t.Run("the validator cannot check the assertion", func(t *testing.T) {
 		f := newIDJAGAPIFixture(t)
 		f.bind(t)
-		f.validator.err = errors.New("jwks fetch failed")
-		status, oe, body := f.token(f.grant(), nil)
-		require.Equal(t, http.StatusServiceUnavailable, status, body)
-		assert.Equal(t, "temporarily_unavailable", oe.Error)
+		for _, err := range []error{
+			errors.New("jwks fetch failed"),
+			&ta.RefusalError{Reason: ta.ReasonJWKSUnavailable, Err: fmt.Errorf("%w: no keys fetched yet", services.ErrCredentialCheckUnavailable)},
+		} {
+			f.validator.err = err
+			status, oe, body := f.token(f.grant(), nil)
+			require.Equal(t, http.StatusServiceUnavailable, status, body)
+			assert.Equal(t, "temporarily_unavailable", oe.Error)
+		}
 	})
 	t.Run("the ID-JAG was issued to another client", func(t *testing.T) {
 		f := newIDJAGAPIFixture(t)
