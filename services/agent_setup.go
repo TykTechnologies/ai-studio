@@ -104,6 +104,8 @@ type SetupPolicy struct {
 type AgentSetup struct {
 	AgentType string `json:"agent_type"`
 	Name      string `json:"name"`
+	// Project is the budget code of the project that the setup is for.
+	Project string `json:"project"`
 	// Unavailable is why there are no files, "" if there are.
 	Unavailable string `json:"unavailable,omitempty"`
 	// Providers are those the user can choose from. It is empty if the
@@ -153,7 +155,7 @@ func AgentSetups(db *gorm.DB, in AgentSetupInput) ([]AgentSetup, error) {
 
 func (a setupAgent) setup(db *gorm.DB, in AgentSetupInput, llms []models.LLM) (*AgentSetup, error) {
 	out := &AgentSetup{
-		AgentType: a.agentType, Name: a.agentType, Notice: a.notice,
+		AgentType: a.agentType, Name: a.agentType, Project: in.ProjectCode, Notice: a.notice,
 		Providers: []SetupProvider{}, Files: []SetupFile{}, Warnings: []emit.Warning{},
 	}
 	var names []string

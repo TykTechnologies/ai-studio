@@ -57894,6 +57894,10 @@ const docTemplate = `{
                         }
                     ]
                 },
+                "project": {
+                    "description": "Project is the budget code of the project that the setup is for.",
+                    "type": "string"
+                },
                 "provider_id": {
                     "description": "ProviderID is the one Files are for. Without it, and with several\nProviders, the user has to pick one first.",
                     "type": "integer"
