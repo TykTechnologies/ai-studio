@@ -15,8 +15,8 @@ import (
 )
 
 // fullablePostgresDB is an edge database on Postgres that can be made to
-// refuse new analytics and budget usage rows with disk_full, the error of a
-// full volume. Rows that exist can still be updated.
+// refuse new analytics, budget usage and budget spend rows with disk_full, the
+// error of a full volume. Rows that exist can still be updated.
 func fullablePostgresDB(t *testing.T) (db *gorm.DB, limit func(on bool)) {
 	t.Helper()
 	db = openPostgresSchema(t)
@@ -24,7 +24,7 @@ func fullablePostgresDB(t *testing.T) (db *gorm.DB, limit func(on bool)) {
 		$$ BEGIN RAISE EXCEPTION 'could not extend file' USING ERRCODE = 'disk_full'; END $$`).Error)
 	return db, func(on bool) {
 		t.Helper()
-		for _, table := range []string{"analytics_events", "budget_usage"} {
+		for _, table := range []string{"analytics_events", "budget_usage", "budget_spends"} {
 			require.NoError(t, db.Exec("DROP TRIGGER IF EXISTS refuse_row ON "+table).Error)
 			if on {
 				// AFTER: an insert that finds its row stored already adds none.

@@ -300,8 +300,9 @@ func (w *AnalyticsWriter) flush(events []*database.AnalyticsEvent) {
 }
 
 // noteFlush reports a flush's outcome to database.NoteWrite. Budget usage
-// mostly updates rows in place, which a full database can still allow: once
-// events were refused, only a flush that stores events shows there is room.
+// and spend mostly update rows in place, which a full database can still allow:
+// once events were refused, only a flush that stores events shows there is
+// room. Refused spend is part of every flush until it is stored.
 func (w *AnalyticsWriter) noteFlush(hasEvents bool, err error) {
 	switch {
 	case hasEvents && database.IsStorageFull(err):

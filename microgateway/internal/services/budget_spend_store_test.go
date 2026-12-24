@@ -628,6 +628,84 @@ func TestBudgetSpend_StopsWhenTheDatabaseFails(t *testing.T) {
 	}
 }
 
+// Spend that a full database refuses is tried again with every flush, however
+// long that lasts, and the condition stays until it is stored. Spend stored in
+// place does not end the condition of refused events.
+func TestBudgetSpend_DatabaseFull(t *testing.T) {
+	for name, open := range map[string]func(*testing.T) (*gorm.DB, func(bool)){"sqlite": sizeLimitedEdgeDB, "postgres": fullablePostgresDB} {
+		t.Run(name, func(t *testing.T) {
+			db, limit := open(t)
+			_ = database.NoteWrite(database.WriteAnalytics, nil)
+			t.Cleanup(func() { _ = database.NoteWrite(database.WriteAnalytics, nil) })
+			logs := &lockedBuffer{}
+			prev := log.Logger
+			log.Logger = zerolog.New(logs)
+			t.Cleanup(func() { log.Logger = prev })
+
+			app := &database.App{Name: "app", IsActive: true}
+			require.NoError(t, db.Create(app).Error)
+			s := NewLLMBudgetSpend()
+			w := NewAnalyticsWriter(db, 0, 0, 0) // not started: the test flushes
+			w.SetBudgetSpend(s)
+			const llms = 1000 // more new rows than the pages the table has hold
+			events := func(prefix string, n int) (batch []*database.AnalyticsEvent) {
+				for i := range n {
+					batch = append(batch, &database.AnalyticsEvent{RequestID: fmt.Sprintf("%s-%d", prefix, i), AppID: app.ID, TimeStamp: time.Now(), RequestBody: strings.Repeat("b", 5000)})
+				}
+				return batch
+			}
+			storedSpend := func() (first float64, rows int64) {
+				var row database.BudgetSpend
+				require.NoError(t, db.Where("spend_key = ?", "1").Take(&row).Error)
+				require.NoError(t, db.Model(&database.BudgetSpend{}).Count(&rows).Error)
+				return row.Spent, rows
+			}
+			check := func(full bool, began, ended int, step string) {
+				t.Helper()
+				_, _, failing := database.StorageStatus()
+				assert.Equal(t, full, slices.Contains(failing, database.WriteAnalytics), step)
+				assert.Equal(t, began, logs.count("The gateway's database has no room left"), "logged as begun: %s", step)
+				assert.Equal(t, ended, logs.count("The gateway's database has room again"), "logged as ended: %s", step)
+			}
+
+			s.Record(1, budgetPeriodConfig{}, 1)
+			w.flush(nil)
+			check(false, 0, 0, "there is room")
+
+			limit(true)
+			for id := uint(2); id <= llms; id++ {
+				s.Record(id, budgetPeriodConfig{}, 1)
+			}
+			for range 3 {
+				failures := database.StorageFullFailures()[database.WriteAnalytics]
+				w.flush(nil)
+				check(true, 1, 0, "new rows are refused")
+				assert.Equal(t, failures+1, database.StorageFullFailures()[database.WriteAnalytics], "tried again")
+				assert.NotEmpty(t, s.unsaved)
+				assert.Empty(t, w.spendFailing.rows, "not held back")
+			}
+			limit(false)
+			w.flush(nil)
+			check(false, 1, 1, "the refused spend is stored, without more spend")
+			assert.Empty(t, s.unsaved)
+			_, rows := storedSpend()
+			assert.EqualValues(t, llms, rows)
+
+			limit(true)
+			w.flush(events("refused", 20))
+			check(true, 2, 1, "events are refused")
+			s.Record(1, budgetPeriodConfig{}, 1)
+			w.flush(nil)
+			first, _ := storedSpend()
+			assert.Equal(t, 2.0, first)
+			check(true, 2, 1, "spend is stored in place")
+			limit(false)
+			w.flush(events("stored", 1))
+			check(false, 2, 2, "events are stored again")
+		})
+	}
+}
+
 // Rows that are refused for long are reported once, together, without the keys
 // (a user's id), and then tried once a minute; the next period's row is not
 // held back with them.
