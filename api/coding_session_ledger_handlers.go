@@ -188,6 +188,10 @@ func ledgerReadError(c *gin.Context, err error) {
 		jsonError(c, http.StatusServiceUnavailable, "Service Unavailable", "Other requests for call details are being answered. Try again in a few seconds.")
 		return
 	}
+	if c.Request.Context().Err() != nil {
+		c.Status(499) // the client has gone
+		return
+	}
 	logger.Errorf("%s %s: %v", c.Request.Method, c.FullPath(), err)
 	jsonError(c, http.StatusInternalServerError, "Internal Server Error", "Failed to read the context ledger")
 }
