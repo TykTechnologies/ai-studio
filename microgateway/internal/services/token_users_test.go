@@ -463,6 +463,15 @@ func TestEdgeGateway_TokenUsers(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, status)
 	assert.Equal(t, authidentity.ErrSubjectNotProvisioned, errCode)
 	assert.Nil(t, g.reached)
+
+	// A link without entitlements entitles its user to nothing.
+	nothing := tokenUserLink("alice", edgeUser, 1)
+	nothing.Entitlements = nil
+	require.NoError(t, g.store.ApplyUserLinks(true, []*pb.TokenUserLink{nothing}))
+	status, errCode, _ = call("user:alice:cli-x", "")
+	assert.Equal(t, http.StatusForbidden, status)
+	assert.Equal(t, authidentity.ErrSubjectNotEntitled, errCode)
+	assert.Nil(t, g.reached)
 }
 
 // TAS-84 znqr.313: an edge that cannot tell whether a user's membership is
