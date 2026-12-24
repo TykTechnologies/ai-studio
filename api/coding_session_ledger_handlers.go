@@ -29,16 +29,8 @@ type LedgerCoverage struct {
 	CoveredCalls int64 `json:"covered_calls"`
 }
 
-// LedgerUsageRow is what a kind of content took and cost, in one currency.
-type LedgerUsageRow struct {
-	CategoryID contextledger.CategoryID `json:"category_id" swaggertype:"integer"`
-	// Category is the category's stable name and CategoryName the one to show.
-	Category     string `json:"category"`
-	CategoryName string `json:"category_name"`
-	// Tool is the tool the content belongs to, or its MCP server, "" for none.
-	// The client chose the name. "(other tools)" are all but the 200 that cost
-	// most.
-	Tool     string `json:"tool"`
+// LedgerAmounts are what content took and cost, in one currency.
+type LedgerAmounts struct {
 	Currency string `json:"currency"`
 	// Blocks and Bytes are the content that came in, each counted once.
 	Blocks int64 `json:"blocks"`
@@ -55,6 +47,19 @@ type LedgerUsageRow struct {
 	ApportionedTokens int64   `json:"apportioned_tokens"`
 	Cost              float64 `json:"cost"`
 	CarriedCost       float64 `json:"carried_cost"`
+}
+
+// LedgerUsageRow is what a kind of content took and cost, in one currency.
+type LedgerUsageRow struct {
+	CategoryID contextledger.CategoryID `json:"category_id" swaggertype:"integer"`
+	// Category is the category's stable name and CategoryName the one to show.
+	Category     string `json:"category"`
+	CategoryName string `json:"category_name"`
+	// Tool is the tool the content belongs to, or its MCP server, "" for none.
+	// The client chose the name. "(other tools)" are all but the 200 that cost
+	// most.
+	Tool string `json:"tool"`
+	LedgerAmounts
 }
 
 // CodingSessionBreakdown is what the context of a session was made of. The
@@ -195,16 +200,20 @@ func dateOrNull(t *time.Time) *string {
 	return &day
 }
 
+func ledgerAmounts(currency string, a models.LedgerAmounts) LedgerAmounts {
+	return LedgerAmounts{
+		Currency: currency, Blocks: a.Blocks, Bytes: a.Bytes, UncachedTokens: a.UncachedTokens, CacheReadTokens: a.CacheReadTokens,
+		CacheWriteTokens: a.CacheWriteTokens, OutputTokens: a.OutputTokens, CarriedTokens: a.CarriedTokens,
+		ApportionedTokens: a.ApportionedTokens, Cost: float64(a.CostNanos) / ledgerNanos, CarriedCost: float64(a.CarriedCostNanos) / ledgerNanos,
+	}
+}
+
 func ledgerUsageRows(usage []models.LedgerUsage, byTool bool, names map[contextledger.CategoryID]ledger.CategoryName) []LedgerUsageRow {
 	out := []LedgerUsageRow{}
 	for _, u := range ledger.GroupUsage(usage, byTool) {
 		name := names[u.CategoryID]
-		out = append(out, LedgerUsageRow{
-			CategoryID: u.CategoryID, Category: name.Key, CategoryName: name.Name, Tool: u.Tool, Currency: u.Currency,
-			Blocks: u.Blocks, Bytes: u.Bytes, UncachedTokens: u.UncachedTokens, CacheReadTokens: u.CacheReadTokens,
-			CacheWriteTokens: u.CacheWriteTokens, OutputTokens: u.OutputTokens, CarriedTokens: u.CarriedTokens,
-			ApportionedTokens: u.ApportionedTokens, Cost: float64(u.CostNanos) / ledgerNanos, CarriedCost: float64(u.CarriedCostNanos) / ledgerNanos,
-		})
+		out = append(out, LedgerUsageRow{CategoryID: u.CategoryID, Category: name.Key, CategoryName: name.Name, Tool: u.Tool,
+			LedgerAmounts: ledgerAmounts(u.Currency, u.LedgerAmounts)})
 	}
 	return out
 }
