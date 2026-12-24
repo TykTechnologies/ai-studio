@@ -903,6 +903,12 @@ test-vendors: ## Run live vendor conformance tests (needs test-secrets/vendors.e
 		go test -tags vendorlive -v -count=1 \
 		-timeout $(VENDOR_TEST_TIMEOUT) ./tests/vendorconformance/...
 
+.PHONY: test-vendors-cache
+test-vendors-cache: ## Live check that prompt caches hit through the gateway as they do directly (needs test-secrets/vendors.env)
+	cd microgateway && VENDOR_TESTS_VENDORS="$(VENDORS)" \
+		go test -tags vendorlive -v -count=1 -timeout 20m \
+		-run TestPromptCacheLive ./tests/vendorconformance/
+
 .PHONY: test-vendors-preflight
 test-vendors-ratelimit: ## Live token-rule checks of the built-in rate limiter on every vendor and endpoint (TAS-50; needs test-secrets/vendors.env)
 	cd microgateway && go test -tags vendorlive -v -count=1 -timeout 40m \
