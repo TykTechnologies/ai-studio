@@ -661,7 +661,7 @@ func upsertByID(tx *gorm.DB, row interface{}, id uint, isActive bool) error {
 // 65,535), and a snapshot's lists have no limit: syncBatch bounds the rows of an
 // INSERT, syncIDs the IDs of a condition.
 const (
-	syncBatch = 200
+	syncBatch = 500
 	syncIDs   = 5000
 )
 
