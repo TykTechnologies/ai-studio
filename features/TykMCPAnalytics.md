@@ -110,11 +110,24 @@ returns `ErrEnterpriseFeature`. Enterprise: `enterprise/features/tykmcp/analytic
 - **App**: one credential query per batch on the connection: by
   `tyk_key_hash` (the Gateway's analytics `api_key` is the same hash when
   `hash_keys` is on), by the decrypted unhashed key id (Gateways with
-  `hash_keys` off report the raw key), else by the key alias
-  `<alias_prefix>app:<id>`, trusted only for an App that holds (or held) a
-  credential on this connection. A key match sets App and credential; an
-  alias match sets the App only; otherwise the call is stored unattributed.
-  The key is never copied into a row.
+  `hash_keys` off report the raw key), else by the token's client, else by the
+  key alias. A key match sets App and credential, the others the App only;
+  otherwise the call is stored unattributed. The key is never copied into a
+  row.
+  - **Client** (`analytics_client.go`): the record's `oauth_id` names no
+    issuer, so it counts only on a proxy that takes tokens of one issuer and
+    nothing else (`soleTokenIssuer`, `takesTokensOnly`) and sends no actor
+    token upstream, and never through an aggregator. The App is that of the
+    only approved `token_client` binding (`soleApp`): another approved or
+    pending one leaves the call without an App, and so does a rejected one in
+    another tenant. The App must have the server (`app_mcp_servers`) or have
+    had a grant when the call was made.
+  - **Alias** `<alias_prefix>app:<id>`: trusted only for an App that holds (or
+    held) a credential on this connection, and only on a proxy that takes
+    access keys and nothing else (`takesKeysOnly`). For a call through an
+    aggregator, the aggregator must be one Studio made on the connection.
+  - The proxies' definitions are read only for batches with calls that no key
+    hash names. A definition with a setting Studio does not know names nobody.
 - Every replica accepts batches; all state is in the shared database.
 
 ## 6. Statistics (core)
@@ -153,8 +166,10 @@ Ingest administration (under the Tyk connection):
 
 - At-least-once delivery: records carry no id, so a retried batch can be
   counted twice.
-- Per-App attribution needs key-backed (brokered) servers. OAuth, JWT, mTLS
-  and keyless servers get per-server statistics only.
+- Per-App attribution needs a Studio key, or a token whose client is bound to
+  an App (section 5). mTLS and keyless servers get per-server statistics only.
+- Tyk 5.17 writes the actor of a token exchange to its log and audit events,
+  not to the analytics record, so those calls stay unattributed.
 - The Gateway does not record a tool result's `isError`, the JSON-RPC id or
   the client name. JSON-RPC errors are detected in the first 64 KiB of the
   response only, and on Gateway 5.15.1 an upstream's JSON-RPC error (an

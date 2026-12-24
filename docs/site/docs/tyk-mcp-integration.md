@@ -858,13 +858,36 @@ while Vector is down is lost, because Pump has already drained Redis.
 
 ### Attribution
 
-A call is attributed to an App when its key is one AI Studio minted for the
-App on this connection (matched by the key hash the Gateway records, or the
-key itself on a Gateway with `hash_keys` off), or, failing that, when the key
-alias names an App holding a key on this connection. OAuth, JWT, mTLS and
-keyless servers are not brokered, so their calls are counted per server
-only. AI Studio stores no API keys, request or response bodies or client
-addresses.
+A call counts for an App, and so for an [agent](./agent-identity.md#agents),
+only when the record proves who called. AI Studio looks at, in this order:
+
+1. **The key.** It is one AI Studio minted for the App on this connection,
+   matched by the key hash the Gateway records, or by the key itself on a
+   Gateway with `hash_keys` off.
+2. **The token's client**, for calls with a token from your identity provider.
+   The OAuth client is [bound to an App](./token-authentication.md), and all of
+   this is true:
+   - the server accepts tokens of one issuer and no other credential;
+   - the binding is approved, and no other App has an approved or pending
+     binding for the same client ID and issuer;
+   - the App has the MCP server in AI Studio, or had access to it at the time
+     of the call.
+3. **The key alias.** It names an App that holds a key on this connection, and
+   the server accepts access keys only.
+
+Every other call is counted for its server only. That includes:
+
+- calls to servers that accept more than one kind of credential, when the key
+  is not one of AI Studio's;
+- calls with a token to a server that sends an actor token upstream: the agent
+  is then the actor, which Tyk does not write to its analytics;
+- calls with a token through an aggregator;
+- calls to servers with client certificates or without authentication.
+
+A call through an aggregator can be matched by key alias only when it is an
+App's own aggregator, made by AI Studio.
+
+AI Studio stores no API keys, request or response bodies or client addresses.
 
 Portal users see the MCP usage of their own Apps only. The admin views need
 the `read` action on `analytics`.
