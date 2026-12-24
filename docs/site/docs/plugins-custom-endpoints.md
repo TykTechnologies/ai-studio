@@ -303,6 +303,7 @@ From 2.4 an endpoint with `require_auth` applies the same identity rules as the 
 - **Tokens that act as or for a user** are refused with 403 `subject_not_entitled`, because a user's access doesn't include plugin endpoints. A service client's token is served as its App.
 - **Agents:** a suspended agent, or a request below the agent's minimum assurance, is refused.
 - **An agent that acts through another App's client:** the plugin gets the App the request authenticated as, with only the plugin resource instances that both that App and the agent hold. A plugin that looks the App up itself through the management API sees all of its resources, so use the ones in the request.
+- **`X-Tyk-User-Id`:** the rules for [agents that name their user](./agent-identity.md#let-an-agent-name-the-user-it-acts-for) apply. The plugin gets the header as it came, so read [`ctx.Identity`](./plugins-sdk.md#request-identity) instead.
 
 ### Access Control via App Metadata
 

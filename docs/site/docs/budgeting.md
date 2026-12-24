@@ -176,7 +176,7 @@ On the **Identity budgets** page, an administrator can limit what one signed-in 
 | Through AI Studio's own gateway | Counts with a personal key or a project member's key, but is not refused | Does not count |
 | Chat in AI Studio | Does not count | Does not count |
 
-A request that does not count is not refused by that budget either.
+A request that does not count is not refused by that budget either. A request counts towards a user's budget only if its analytics record names the verified user. A record without one is not assigned to a user later.
 
 **To limit a coding agent that uses such a key,** set the budget of its App. A personal key and a project key spend their owner's [allocation in the project](#project-budgets-enterprise), and count towards that user's own budget too. A Microgateway's refusal says which one is spent: `user monthly budget exceeded` (or weekly, or daily) for the user's budget, `project allocation exceeded` for the allocation.
 

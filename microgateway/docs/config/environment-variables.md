@@ -94,6 +94,11 @@ Complete reference for all microgateway environment variables organized by funct
 | `GATEWAY_ENABLE_ANALYTICS` | true | Enable analytics collection |
 | `GATEWAY_ENABLE_BUDGETS` | true | Enable budget enforcement |
 
+### Identity
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `GATEWAY_ON_BEHALF_OF_HINT` | ignore | What happens to an `X-Tyk-User-Id` header that names a user the caller may not name: `ignore` (served, the name recorded as declared) or `reject` (`403`, code `on_behalf_of_not_permitted`). Any other value stops the start. Set the same value on every Microgateway |
+
 ## Analytics Configuration
 
 ### Data Collection

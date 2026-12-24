@@ -333,7 +333,7 @@ The gateway works without any help, but a few headers let it group calls exactly
 | `X-Tyk-Agent-Name` | The agent making the call | 120 characters |
 | `X-Tyk-Agent-Path` | The agent's place in a hierarchy, such as `/planner/researcher` | Starts with `/`, up to 16 segments of 120 characters, 512 bytes |
 | `X-Tyk-Agent-Id` | A stable agent id | ASCII, 200 |
-| `X-Tyk-User-Id` | The end user the agent acts for | 200 characters |
+| `X-Tyk-User-Id` | The end user the agent acts for. A Microgateway can be set to refuse a name the caller [may not give](./agent-identity.md#let-an-agent-name-the-user-it-acts-for) | 200 characters |
 | `X-Tyk-Trace-Id`, `X-Tyk-Span-Id`, `X-Tyk-Parent-Span-Id` | Trace context when you cannot send `traceparent` | 32 and 16 lowercase hex |
 | `X-Tyk-Trace-Capture` | Ask for a content mode for this request | `off`, `metadata`, `hashed`, `redacted`, `full`, within the ceiling |
 

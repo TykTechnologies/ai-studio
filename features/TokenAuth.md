@@ -87,7 +87,7 @@ An issuer's adapter turns the claims of a validated token into the identity cont
 
 ## User resolution (`services/token_user.go`, `microgateway/internal/services/token_users.go`)
 
-A verified subject is the Studio user linked to it in `user_external_identities`, by issuer and subject ID. An asserted subject, or one that equals the client ID, is never a user, and the email never finds one.
+A verified subject is the Studio user linked to it in `user_external_identities`, by issuer and subject ID. An asserted subject (the on-behalf-of hint, [AgentIdentity.md](AgentIdentity.md)), or one that equals the client ID, is never a user, and the email never finds one.
 
 - **What a token gets:** a client bound to an agent App acts for the linked user, narrowed to that user's entitlements. A client bound to another App gets that App. An unbound client whose linked user has a project member App acts as the user, resolved like a personal key (`X-Tyk-Project`, else the default project). Any other unbound client goes to auto-provisioning, and is refused with `subject_not_provisioned` when it names a verified subject and gets no App.
 - **Acting as the user** needs personal keys on and a trusted credential list (`EDGE_CREDENTIAL_SYNC=full`): 403 `user_tokens_unavailable` without the list, 503 `credential_check_unavailable` when it is stale or has not synced.
