@@ -69,6 +69,24 @@ If you move from Enterprise to Community, a published policy with locks stays cu
 
 Treat these rules as guard rails, not as a barrier. A rule on a command compares text, so a script that runs the same command can get past it.
 
+### MCP servers
+
+`mcp` has three lists: `allow`, `deny` and `required`, the servers to set up for everyone.
+
+```json
+"mcp": {
+  "allow": [
+    {"name": "jira", "url": "https://mcp.example.com/jira/*"},
+    {"name": "files", "command": ["npx", "-y", "@example/files-mcp"]}
+  ],
+  "deny": [{"name": "claude.ai Slack"}]
+}
+```
+
+- **An allowed server** has a name, a URL or a command, or a name together with a URL or a command. With both, both must match, as far as the agent checks them: [Claude Code checks only the URL or the command](#claude-code). If the policy is for both agents, give the name and the URL or command: Codex allows a server only by its name.
+- **A denied server** has exactly one of the three. The name can be any text, also with spaces, such as `claude.ai Slack`.
+- **In a URL,** `*` stands for any characters. [Codex is stricter](#codex).
+
 ## Publish and assign a policy
 
 Open **Coding agents > Agent policies**.
@@ -367,6 +385,8 @@ When a policy asks for something an agent cannot do, that rule is left out and t
 - **Sandbox.** The user can still exclude single commands from a locked sandbox. With it on, Claude Code does not start on native Windows, and on Linux and WSL2 it needs `bubblewrap` and `socat`. On Ubuntu 24.04, `bubblewrap` also needs [its AppArmor profile](https://code.claude.com/docs/en/sandbox-troubleshooting#add-an-apparmor-profile-for-bubblewrap); without it, Claude Code does not start with a locked sandbox. The lock was tested on Linux only.
 - **Telemetry with the gateway sign-in.** Claude Code only takes the endpoint from the settings that AI Studio serves after the sign-in, so [assign the policy](#publish-and-assign-a-policy), also if you install all settings on the machine. Each developer is asked to approve the endpoint the first time and when it changes; a developer who declines cannot start a session, and is asked again at the next start. `claude -p` does not ask. If a policy with an endpoint was assigned before AI Studio served it, its developers are asked once after the update. The endpoint must use `https` and be on another host than the gateway, otherwise telemetry is left out with a warning. See [Anthropic's documentation](https://code.claude.com/docs/en/claude-apps-gateway-config#export-directly-to-your-collector).
 - **MCP servers by name.** Users choose the names, so any server can have an allowed name. Allow servers by URL or command.
+- **MCP servers by name and URL.** Claude Code checks only the URL, or the command, and not the name next to it. The preview says so.
+- **Denied MCP names with a space** were accepted by Claude Code 2.1.358. This was tested with a local server named `claude.ai Slack`, not with a real claude.ai connector.
 - **Allow rules that end in `:*`** make Claude Code print a notice at every start.
 - **Credential.** The gateway sign-in can be locked. A token helper cannot: a token in the user's own environment [replaces it](https://code.claude.com/docs/en/authentication#authentication-precedence).
 
@@ -375,6 +395,11 @@ When a policy asks for something an agent cannot do, that rule is left out and t
 - **Sandbox.** The user can still start Codex with extra folders, and approve single commands to run outside the sandbox. If the user turns on Codex's automatic review, that can approve them too. A locked sandbox without network rules has no network.
 - **An extra denied path.** A locked sandbox denies reading `~/.tyk-ai-sandbox-lock` if the policy denies no other path. The path need not exist. Don't remove this entry.
 - **Path rules with a wildcard.** With a rule such as `read:**/.env`, Codex on Linux searches the folder before the wildcard. It does not start if the user cannot read one of the subfolders.
+- **MCP servers need a name.** An allowed URL or command without a name is left out, so Codex blocks that server, unless the policy sets it up. An allowed name without a URL allows any remote server of that name, but no local command.
+- **One command, or several URLs, for each name.** An entry that doesn't fit is left out with a warning. A server that the policy sets up is allowed only as it is set up.
+- **URLs with a `*`.** Under a pattern with `*`, Codex refuses URLs that contain `%` or two dots in a row; use the exact URL for those. A `*` in the host stands only for a part of the host. A pattern without a path, such as `https://*.example.com`, allows only URLs without a path, so end it with `/*`.
+
+Names with a URL or a command were tested with Codex 0.180.0, against local stand-ins for the MCP servers.
 
 ## See also
 
