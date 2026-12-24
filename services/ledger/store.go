@@ -207,7 +207,8 @@ func writeSession(tx *gorm.DB, r *models.LedgerRollRequest, stored *models.Ledge
 		got.session.ID = stored.ID
 	}
 	got.session.UpdatedAt = now
-	if err := tx.Save(got.session).Error; err != nil {
+	// Save sets UpdatedAt itself. writeInsights knows the rollup by it.
+	if err := tx.Session(&gorm.Session{NowFunc: func() time.Time { return now }}).Save(got.session).Error; err != nil {
 		return err
 	}
 	if err := ofSession(tx, r).Delete(&models.LedgerTurnRollup{}).Error; err != nil {

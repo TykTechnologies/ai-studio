@@ -53,25 +53,14 @@ func (a *API) getLedgerTotals(c *gin.Context) {
 	if !ledgerSettingsEnterprise(c) {
 		return
 	}
-	var f ledger.TotalsFilter
-	var err error
-	if f.From, f.To, err = getDateRange(c); err != nil {
-		analyticsBadRequest(c, err.Error())
-		return
-	}
 	by := ledger.TotalsGroup(c.Query("group_by"))
 	if !by.Valid() {
 		analyticsBadRequest(c, "group_by must be agent_type, category or tool")
 		return
 	}
-	var ok bool
-	if f.AgentType, ok = agentTypeQuery(c); !ok {
+	f, ok := totalsFilter(c)
+	if !ok {
 		return
-	}
-	for name, id := range map[string]**uint{"app_id": &f.AppID, "project_id": &f.ProjectID, "team_id": &f.TeamID, "user_id": &f.UserID} {
-		if *id, ok = optionalUintQuery(c, name); !ok {
-			return
-		}
 	}
 	ctx, db := c.Request.Context(), a.service.DB
 	totals, err := ledger.ReadTotals(ctx, db, f, by)
@@ -102,4 +91,22 @@ func (a *API) getLedgerTotals(c *gin.Context) {
 		out.Data = append(out.Data, row)
 	}
 	c.JSON(http.StatusOK, out)
+}
+
+// totalsFilter reads the period and the filters of the query.
+func totalsFilter(c *gin.Context) (f ledger.TotalsFilter, ok bool) {
+	var err error
+	if f.From, f.To, err = getDateRange(c); err != nil {
+		analyticsBadRequest(c, err.Error())
+		return f, false
+	}
+	if f.AgentType, ok = agentTypeQuery(c); !ok {
+		return f, false
+	}
+	for name, id := range map[string]**uint{"app_id": &f.AppID, "project_id": &f.ProjectID, "team_id": &f.TeamID, "user_id": &f.UserID} {
+		if *id, ok = optionalUintQuery(c, name); !ok {
+			return f, false
+		}
+	}
+	return f, true
 }

@@ -368,7 +368,11 @@ func (r *roller) rollSession(ctx context.Context, req *models.LedgerRollRequest,
 		prices = &p
 		r.prices.Store(prices)
 	}
-	got = roll(rows, *prices)
+	if records := agentCalls(rows); len(records) > 0 {
+		l := sessionLedger{newLedger(rows, records), records, *prices}
+		got = l.roll()
+		got.insights, got.judged = judge(l, rules), true
+	}
 	if over && got.session != nil {
 		r.isOver(req)
 		err = addLater(db, req, rows.records, &got)
@@ -408,7 +412,8 @@ func (r *roller) write(ctx context.Context, sessions []rolled) error {
 	now := r.now().UTC().Truncate(time.Microsecond)
 	// Requests are locked in the order RequestLedgerRolls takes them.
 	slices.SortFunc(sessions, func(a, b rolled) int { return cmp.Compare(a.request.SessionID, b.request.SessionID) })
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	var judged []rolled
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockUser(tx, appID, userID); err != nil {
 			return err
 		}
@@ -437,6 +442,9 @@ func (r *roller) write(ctx context.Context, sessions []rolled) error {
 				if err := writeSession(tx, d.request, stored, d.rollups, now); err != nil {
 					return err
 				}
+				if d.judged {
+					judged = append(judged, d)
+				}
 			}
 			if err := writeShares(tx, d.request, d.days, d.from, changed); err != nil {
 				return err
@@ -449,6 +457,10 @@ func (r *roller) write(ctx context.Context, sessions []rolled) error {
 		}
 		return nil
 	})
+	if err == nil {
+		r.writeInsights(ctx, judged, now)
+	}
+	return err
 }
 
 func sameDay(a, b *time.Time) bool {
