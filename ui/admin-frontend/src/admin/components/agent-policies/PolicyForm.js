@@ -62,9 +62,12 @@ const Rows = ({ label, value = [], onChange, added, addLabel, children }) => (
 
 const KIND_LABELS = { name: "Name", url: "URL", command: "Command" };
 
+/** What an allowed server can have next to its name. */
+const WITH_NAME = ["url", "command"];
+
 /** Which MCP server is meant: its URL, its command, or its name. */
 const ServerValue = ({ server, kinds, onChange }) => {
-  const kind = serverKind(server, kinds);
+  const kind = serverKind(server, WITH_NAME) ?? "name";
   const { [kind]: value, ...rest } = server;
   return (
     <>
@@ -126,7 +129,20 @@ const INPUTS = {
   ),
   servers: ({ field, value, onChange }) => (
     <Rows label={field.label} value={value} onChange={onChange} added={{ name: "" }} addLabel="Add server">
-      {(server, change) => <ServerValue server={server} kinds={SERVER_KINDS} onChange={change} />}
+      {(server, change) => (
+        <>
+          <ServerValue server={server} kinds={SERVER_KINDS} onChange={change} />
+          {field.named && serverKind(server, WITH_NAME) && (
+            <TextField
+              size="small"
+              label="Only with this name (optional)"
+              value={server.name ?? ""}
+              onChange={(e) => change(setIn(server, ["name"], e.target.value || undefined))}
+              sx={{ minWidth: 240 }}
+            />
+          )}
+        </>
+      )}
     </Rows>
   ),
   required: ({ field, value, onChange }) => (

@@ -213,8 +213,42 @@ func TestLedgerWireMatchesColumns(t *testing.T) {
 		return out
 	}
 	// The hub knows the edge from the pulse, and a block's call from where it is.
-	assert.ElementsMatch(t, append(columns(&models.LedgerCall{}), "blocks"), append(fields(pb.LedgerCallProto{}), "edge_id"))
+	assert.ElementsMatch(t, append(columns(&models.LedgerCall{}), "blocks"), append(fields(pb.LedgerCallProto{}), "edge_id", "edge_namespace"))
 	assert.ElementsMatch(t, columns(&models.LedgerBlock{}), append(fields(pb.LedgerBlockProto{}), "call_id", "called_at"))
+}
+
+// A dictionary from before it had namespaces is made again, empty. One that has
+// them stays.
+func TestLedgerDictionaryGetsNamespaces_Postgres(t *testing.T) {
+	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		type before struct {
+			ID          uint   `gorm:"primaryKey"`
+			FPVersion   int16  `gorm:"not null;uniqueIndex:idx_ledger_fingerprints_hash,priority:1"`
+			KeyID       int32  `gorm:"not null;uniqueIndex:idx_ledger_fingerprints_hash,priority:2"`
+			Fingerprint []byte `gorm:"not null;uniqueIndex:idx_ledger_fingerprints_hash,priority:3"`
+		}
+		require.NoError(t, db.Migrator().DropTable(&models.LedgerFingerprint{}))
+		require.NoError(t, db.Table("ledger_fingerprints").AutoMigrate(&before{}))
+		require.NoError(t, db.Table("ledger_fingerprints").Create(&before{FPVersion: 1, KeyID: 1, Fingerprint: hash('f')}).Error)
+		require.NoError(t, db.Create(&models.LedgerFingerprintCategory{FingerprintID: 1, TaxonomyVersionID: 1, CategoryID: 4}).Error)
+		stored := func() (entries, categories int64) {
+			require.NoError(t, db.Model(&models.LedgerFingerprint{}).Count(&entries).Error)
+			require.NoError(t, db.Model(&models.LedgerFingerprintCategory{}).Count(&categories).Error)
+			return entries, categories
+		}
+		require.NoError(t, models.InitModels(db))
+		entries, categories := stored()
+		assert.Zero(t, entries+categories)
+		for _, namespace := range []string{models.DefaultNamespace, "a"} {
+			entry := models.LedgerFingerprint{Namespace: namespace, FPVersion: 1, KeyID: 1, Fingerprint: hash('f'), Kind: contextledger.KindText}
+			require.NoError(t, db.Create(&entry).Error)
+			entry.ID = 0
+			require.Error(t, db.Create(&entry).Error, "once per namespace")
+		}
+		require.NoError(t, models.InitModels(db))
+		entries, _ = stored()
+		assert.EqualValues(t, 2, entries)
+	})
 }
 
 // A sample of 0 (ask the decision model about nothing) is stored as 0.

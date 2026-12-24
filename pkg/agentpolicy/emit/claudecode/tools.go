@@ -88,7 +88,11 @@ func anyPath(list []agentpolicy.MCPMatch) []agentpolicy.MCPMatch {
 // about an entry that is left out.
 func (c *compiler) matches(f emit.Field, in []agentpolicy.MCPMatch, left func(emit.Field, string)) []settings {
 	out := []settings{}
+	named := false
 	for _, m := range in {
+		if m.Name != "" && (m.URL != "" || m.Command != nil) {
+			named, m.Name = true, "" // an entry has one key
+		}
 		switch {
 		case m.Name != "" && f == "mcp.allow" && !serverName.MatchString(m.Name):
 			// Denied names may have any character.
@@ -103,6 +107,9 @@ func (c *compiler) matches(f emit.Field, in []agentpolicy.MCPMatch, left func(em
 			out = append(out, settings{"serverCommand": m.Command})
 		}
 	}
+	if named {
+		c.out.Warn(emit.WarnNotEnforced, f, "Claude Code checks the URL or command of an allowed server, but not the name next to it. The user can add the server under another name, and rules for its tools by name do not apply then.")
+	}
 	return out
 }
 
@@ -111,7 +118,7 @@ func (c *compiler) matches(f emit.Field, in []agentpolicy.MCPMatch, left func(em
 func (c *compiler) warnNames(allow []agentpolicy.MCPMatch) {
 	var name, url, command bool
 	for _, m := range allow {
-		name = name || serverName.MatchString(m.Name)
+		name = name || m.URL == "" && m.Command == nil && serverName.MatchString(m.Name)
 		url = url || m.URL != ""
 		command = command || m.Command != nil
 	}

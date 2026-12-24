@@ -38,7 +38,12 @@ describe("policyDocument", () => {
     expect(fits(field("permissions", "deny"), { deny: ["read:a"] })).toBe(true);
     const allow = field("mcp", "allow");
     expect(fits(allow, { allow: [{ name: "a" }, { command: ["npx", "x"] }] })).toBe(true);
-    expect(fits(allow, { allow: [{ name: "a", url: "b" }] })).toBe(false);
+    expect(fits(allow, { allow: [{ name: "a", url: "b" }, { name: "a", command: ["b"] }] })).toBe(true);
+    expect(fits(allow, { allow: [{ url: "a", command: ["b"] }] })).toBe(false);
+    expect(fits(allow, { allow: [{ name: "a", url: "b", command: ["c"] }] })).toBe(false);
+    expect(fits(allow, { allow: [{ name: 1, url: "b" }] })).toBe(false);
+    expect(fits(field("mcp", "deny"), { deny: [{ name: "claude.ai Slack" }] })).toBe(true);
+    expect(fits(field("mcp", "deny"), { deny: [{ name: "a", url: "b" }] })).toBe(false);
     expect(fits(allow, { allow: [{ command: "npx" }] })).toBe(false);
     expect(fits(allow, { allow: [{}] })).toBe(false);
     const required = field("mcp", "required");

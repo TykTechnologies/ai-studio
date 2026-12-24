@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/xeipuuv/gojsonschema"
 
@@ -126,7 +127,8 @@ type MCP struct {
 	Required []MCPServer `json:"required,omitempty"`
 }
 
-// MCPMatch names an MCP server by exactly one of its fields.
+// MCPMatch names an MCP server by one of its fields. In MCP.Allow, a name can
+// also be together with a URL or a command, and then both have to match.
 type MCPMatch struct {
 	Name    string   `json:"name,omitempty"`
 	URL     string   `json:"url,omitempty"`
@@ -466,6 +468,9 @@ func (p *Policy) check() []string {
 		}
 		for i, s := range m.Deny {
 			checkURL(fmt.Sprintf("mcp.deny[%d].url", i), s.URL)
+			if strings.TrimSpace(s.Name) != s.Name || strings.ContainsFunc(s.Name, unicode.IsControl) {
+				bad("mcp.deny[%d].name: %q has a control character or space around it", i, s.Name)
+			}
 		}
 		names := map[string]bool{}
 		for i, s := range m.Required {
