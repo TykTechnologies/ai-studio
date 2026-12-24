@@ -105,6 +105,14 @@ func TestIdentityBuilders(t *testing.T) {
 			assert.Equal(t, "9", id.Actor.ID)
 		}
 
+		user := uint(118)
+		personal := appKeyIdentity(&models.App{ID: 9, Kind: models.AppKindAgent},
+			&models.Credential{ID: 1, Kind: models.CredentialKindPersonal, UserID: &user})
+		SetAgentKeyActor(personal)
+		assert.Equal(t, user, personal.UserID, "a personal key is its user's, on an agent's App too")
+		assert.True(t, personal.Subject.Verified())
+		assert.Nil(t, personal.Actor)
+
 		token, err := oauthIdentity(app, 118, "mcp-client", nil)
 		require.NoError(t, err)
 		SetAgentKeyActor(token)
