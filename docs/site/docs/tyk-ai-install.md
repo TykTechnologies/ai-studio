@@ -96,7 +96,15 @@ if ($path -notlike "*$dir*") {
 }
 ```
 
-Then open a new terminal. In a settings file, put quotes around the path, because it contains a space.
+Then open a new terminal.
+
+In a settings file, the path needs quotes because it contains a space, and in JSON also doubled backslashes. For Claude Code (not tried on Windows yet):
+
+```json
+{
+  "apiKeyHelper": "\"C:\\Program Files\\tyk-ai\\tyk-ai.exe\" token --agent claude-code --studio \"https://studio.example.com\""
+}
+```
 
 ## Warnings on macOS and Windows
 
