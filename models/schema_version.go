@@ -427,8 +427,13 @@ const (
 	//     older code ignores it and records nothing, so groups follow
 	//     whichever token was used last while it runs; after the upgrade
 	//     back, tokens newer than the record count again.
-	SchemaVersion          = 88
-	MinReaderSchemaVersion = 77
+	// 89: Client ID Metadata Document clients (midsommar-clean-znqr.40):
+	//     o_auth_clients jwks and jwks_uri (defaulted) and
+	//     o_auth_client_assertion_jtis (new table). The minimum reader moves
+	//     to 89: older code does not know private_key_jwt and would accept
+	//     such a client, which has no secret, without an assertion.
+	SchemaVersion          = 89
+	MinReaderSchemaVersion = 89
 )
 
 // studioSchemaRowID is the one row of studio_schema.

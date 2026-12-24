@@ -21,6 +21,11 @@ import (
 // this replica; more wait for as long as their edge does.
 const tokenUserSyncsMax = 32
 
+// tokenUserReportsMax bounds the reports (SyncTokenUserRequest.report)
+// handled at once on this replica, apart from the requests that wait; more
+// are refused, and their edge sends them again later.
+const tokenUserReportsMax = 8
+
 // tokenUserSyncTimeout bounds one request, whatever deadline the edge set.
 const tokenUserSyncTimeout = 10 * time.Second
 
@@ -94,11 +99,20 @@ func (s *ControlServer) SyncTokenUser(ctx context.Context, req *pb.SyncTokenUser
 
 	ctx, cancel := context.WithTimeout(ctx, tokenUserSyncTimeout)
 	defer cancel()
-	select {
-	case p.syncs <- struct{}{}:
-		defer func() { <-p.syncs }()
-	case <-ctx.Done():
-		return nil, status.Error(codes.Unavailable, "too many requests")
+	if req.Report {
+		select {
+		case p.reports <- struct{}{}:
+			defer func() { <-p.reports }()
+		default:
+			return nil, status.Error(codes.ResourceExhausted, "too many reports")
+		}
+	} else {
+		select {
+		case p.syncs <- struct{}{}:
+			defer func() { <-p.syncs }()
+		case <-ctx.Done():
+			return nil, status.Error(codes.Unavailable, "too many requests")
+		}
 	}
 
 	db := s.db.WithContext(ctx)
@@ -131,7 +145,7 @@ func (s *ControlServer) SyncTokenUser(ctx context.Context, req *pb.SyncTokenUser
 		return answer(pb.SyncTokenUserResponse_REFUSED, "the token has no verified user subject")
 	}
 	user := tokenUserRequest(&issuer, subject, res)
-	user.LinkedOnly = true
+	user.LinkedOnly, user.Served = true, req.Report
 	r, err := p.users.ResolveTokenUser(ctx, user)
 	if err != nil {
 		return unavailable(err, "the user's groups could not be updated")
@@ -142,6 +156,10 @@ func (s *ControlServer) SyncTokenUser(ctx context.Context, req *pb.SyncTokenUser
 		return answer(pb.SyncTokenUserResponse_INVALID_TOKEN, r.Reason)
 	default:
 		return answer(pb.SyncTokenUserResponse_REFUSED, r.Reason)
+	}
+
+	if req.Report {
+		return &pb.SyncTokenUserResponse{Status: pb.SyncTokenUserResponse_SYNCED}, nil
 	}
 
 	// Read afresh: the cached links are of before the change.

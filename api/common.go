@@ -725,28 +725,16 @@ func (a *API) getUserApps(c *gin.Context) {
 	})
 }
 
-// getUserAppDetails godoc
-// @Summary Get details of a specific app for the authenticated user
-// @Description Get the details of a specific app, including its credential, for the authenticated user
-// @Tags common
-// @Accept json
-// @Produce json
-// @Param id path int true "App ID"
-// @Success 200 {object} AppDetailResponse
-// @Failure 400 {object} ErrorResponse
-// @Failure 401 {object} ErrorResponse
-// @Failure 403 {object} ErrorResponse
-// @Failure 404 {object} ErrorResponse
-// @Failure 500 {object} ErrorResponse
-// @Router /common/apps/{id} [get]
-func (a *API) getUserAppDetails(c *gin.Context) {
+// ownApp returns the App that the route names. It writes the answer and
+// returns false if there is none, or it is not the caller's.
+func (a *API) ownApp(c *gin.Context) (*models.App, bool) {
 	user, exists := c.Get("user")
 	if !exists {
 		c.JSON(http.StatusUnauthorized, ErrorResponse{Errors: []struct {
 			Title  string `json:"title"`
 			Detail string `json:"detail"`
 		}{{Title: "Unauthorized", Detail: "User not found in context"}}})
-		return
+		return nil, false
 	}
 	currentUser := user.(*models.User)
 
@@ -756,7 +744,7 @@ func (a *API) getUserAppDetails(c *gin.Context) {
 			Title  string `json:"title"`
 			Detail string `json:"detail"`
 		}{{Title: "Bad Request", Detail: "Invalid app ID"}}})
-		return
+		return nil, false
 	}
 
 	app, err := a.service.GetAppByID(uint(appID))
@@ -772,7 +760,7 @@ func (a *API) getUserAppDetails(c *gin.Context) {
 				Detail string `json:"detail"`
 			}{{Title: "Internal Server Error", Detail: err.Error()}}})
 		}
-		return
+		return nil, false
 	}
 
 	// Check if the current user owns the app
@@ -781,6 +769,28 @@ func (a *API) getUserAppDetails(c *gin.Context) {
 			Title  string `json:"title"`
 			Detail string `json:"detail"`
 		}{{Title: "Forbidden", Detail: "You don't have permission to access this app"}}})
+		return nil, false
+	}
+	return app, true
+}
+
+// getUserAppDetails godoc
+// @Summary Get details of a specific app for the authenticated user
+// @Description Get the details of a specific app, including its credential, for the authenticated user
+// @Tags common
+// @Accept json
+// @Produce json
+// @Param id path int true "App ID"
+// @Success 200 {object} AppDetailResponse
+// @Failure 400 {object} ErrorResponse
+// @Failure 401 {object} ErrorResponse
+// @Failure 403 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Failure 500 {object} ErrorResponse
+// @Router /common/apps/{id} [get]
+func (a *API) getUserAppDetails(c *gin.Context) {
+	app, ok := a.ownApp(c)
+	if !ok {
 		return
 	}
 

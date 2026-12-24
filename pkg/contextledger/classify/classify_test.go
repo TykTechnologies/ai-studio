@@ -431,7 +431,9 @@ func TestHangingModel(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var now, most atomic.Int64
 		h := start(t, func(ctx context.Context, _ uint, _ *decisions.Request) (*decisions.Response, error) {
-			most.Store(max(most.Load(), now.Add(1)))
+			n := now.Add(1)
+			for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
+			}
 			defer now.Add(-1)
 			<-ctx.Done()
 			return nil, ctx.Err()

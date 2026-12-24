@@ -6,18 +6,33 @@ import { listAll } from "../../utils/listAll";
 import { agentPolicyService } from "../../services/agentPolicyService";
 
 /**
- * Names of the projects that assignments name. Without them, or without the
- * permission to read projects, their IDs show.
+ * All projects as { id, name }. The Community Edition has none: the server
+ * answers 402 there.
  */
-export const useAssignedProjects = (assignments) => {
+export const fetchProjects = async () => {
+  let res;
+  try {
+    res = await listAll(apiClient, "/projects");
+  } catch (err) {
+    if (err.response?.status === 402) return [];
+    throw err;
+  }
+  return (res.data?.data || []).map((p) => ({ id: Number(p.id), name: p.attributes?.name }));
+};
+
+/**
+ * All projects, once wanted and if the user may read them. Empty while they
+ * load and if they cannot be loaded.
+ */
+export const useProjects = (wanted) => {
   const [projects, setProjects] = useState([]);
   const { canAnywhere } = usePermissions();
-  const needed = canAnywhere(P.PROJECTS_READ) && assignments.some((a) => a.project_id);
+  const needed = canAnywhere(P.PROJECTS_READ) && wanted;
   useEffect(() => {
     if (!needed) return undefined;
     let current = true;
-    listAll(apiClient, "/projects")
-      .then((res) => current && setProjects((res.data?.data || []).map((p) => ({ id: Number(p.id), name: p.attributes?.name }))))
+    fetchProjects()
+      .then((all) => current && setProjects(all))
       .catch(() => {});
     return () => {
       current = false;
@@ -25,6 +40,12 @@ export const useAssignedProjects = (assignments) => {
   }, [needed]);
   return projects;
 };
+
+/**
+ * Names of the projects that assignments name. Without them, or without the
+ * permission to read projects, their IDs show.
+ */
+export const useAssignedProjects = (assignments) => useProjects(assignments.some((a) => a.project_id));
 
 /**
  * What fetch returns, with { data, error, reload }. An answer that a newer
