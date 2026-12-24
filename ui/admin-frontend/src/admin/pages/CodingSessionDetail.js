@@ -5,6 +5,7 @@ import DataTable from "../components/common/DataTable";
 import Section from "../components/common/Section";
 import CallBreakdownDialog from "../components/coding-agents/CallBreakdownDialog";
 import SessionBreakdown from "../components/coding-agents/SessionBreakdown";
+import SessionScreeningHits from "../components/coding-agents/SessionScreeningHits";
 import SessionToolCalls from "../components/coding-agents/SessionToolCalls";
 import SessionUserCell from "../components/coding-agents/SessionUserCell";
 import useAgentTypeCatalog from "../components/coding-agents/useAgentTypeCatalog";
@@ -36,7 +37,7 @@ const Fact = ({ label, children }) => (
   </Grid>
 );
 
-const TABS = { calls: "Calls", context: "Context cost", tools: "Tool calls" };
+const TABS = { calls: "Calls", context: "Context cost", tools: "Tool calls", hits: "Screening hits" };
 
 const HOUR = 60 * 60 * 1000;
 
@@ -59,6 +60,7 @@ const CodingSessionDetail = () => {
   const isEnterprise = useIsEnterprise();
   const [chosenTab, setTab] = useState("calls");
   const tab = isEnterprise ? chosenTab : "calls";
+  const tabs = Object.entries(TABS).filter(([value]) => value !== "hits" || can(P.COMPLIANCE_READ));
   const [openCall, setOpenCall] = useState(null);
   const catalog = useAgentTypeCatalog();
   const [session, setSession] = useState(null);
@@ -272,7 +274,7 @@ const CodingSessionDetail = () => {
         <Section title={isEnterprise ? undefined : "Calls"}>
           {isEnterprise && (
             <Tabs value={tab} onChange={(_, value) => setTab(value)} aria-label="Session views" sx={{ mb: 2 }}>
-              {Object.entries(TABS).map(([value, label]) => (
+              {tabs.map(([value, label]) => (
                 <Tab key={value} value={value} label={label} id={`session-tab-${value}`} aria-controls="session-panel" />
               ))}
             </Tabs>
@@ -280,6 +282,7 @@ const CodingSessionDetail = () => {
           <Box {...(isEnterprise && { role: "tabpanel", id: "session-panel", "aria-labelledby": `session-tab-${tab}` })}>
             {tab === "context" && <SessionBreakdown key={id} id={id} />}
             {tab === "tools" && <SessionToolCalls key={id} id={id} />}
+            {tab === "hits" && <SessionScreeningHits key={id} id={id} />}
             {tab === "calls" && (
               <>
                 {callsError && (
