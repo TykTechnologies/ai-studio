@@ -138,6 +138,26 @@ func TestTokenBindingStore_UserLinks(t *testing.T) {
 	assert.False(t, ok, "dropped from the store too")
 }
 
+// Each answer about a user is stored, not only the first.
+func TestTokenBindingStore_LaterAnswerAboutAUserIsStored(t *testing.T) {
+	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
+		store, err := NewTokenBindingStore(db)
+		require.NoError(t, err)
+		t.Cleanup(store.Close)
+		for _, disabled := range []bool{false, true, false} {
+			link := tokenUserLink("alice", 42, 1)
+			link.Disabled = disabled
+			require.NoError(t, store.ReplaceUser(store.UserLinksSeq(), []*pb.TokenUserLink{link}, time.Now()))
+			waitStored(t, store.lists)
+			restarted, err := NewTokenBindingStore(db)
+			require.NoError(t, err)
+			l, ok := restarted.LookupUser(7, "alice")
+			require.True(t, ok)
+			assert.Equal(t, disabled, l.Disabled)
+		}
+	})
+}
+
 // provisionRequests records the requests to provision users.
 type provisionRequests struct {
 	mu   sync.Mutex

@@ -111,6 +111,7 @@ func startTokenEdge(t *testing.T, id, path string, fwd *forwarder) *tokenEdge {
 	db, err := gorm.Open(sqlite.Open(path+"?_busy_timeout=5000"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
 	require.NoError(t, database.Migrate(db))
+	require.NoError(t, database.EnsureConfigGenerationCallbacks(db)) // as Connect does
 	store, err := services.NewTokenBindingStore(db)
 	require.NoError(t, err)
 	cfg := &config.Config{HubSpoke: config.HubSpokeConfig{

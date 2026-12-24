@@ -230,6 +230,26 @@ func TestTokenBindingStore_ConfirmationIsOfWhatIsStored(t *testing.T) {
 		e.store.confirmAt(at)
 		e.store.Close()
 		assert.Equal(t, at, stored())
+
+		// So does one whose write in progress is cancelled at the stop, as
+		// after hubTableFinishTimeout: the last write stores the change.
+		e.restart(t)
+		waitStored(t, e.store.lists)
+		stopped, end := make(chan struct{}), make(chan struct{})
+		held.Store(false)
+		hold.Store(&stopped)
+		failing.Store("token_user_links")
+		require.NoError(t, e.store.ApplyUserLinks(true, []*pb.TokenUserLink{tokenUserLink("at-the-stop", edgeUser, 1)}))
+		require.Eventually(t, held.Load, 10*time.Second, time.Millisecond)
+		at = at.Add(2 * time.Minute)
+		e.store.confirmAt(at)
+		go func() { e.store.Close(); close(end) }()
+		<-e.store.lists.stop.Done()
+		e.store.lists.cancelWrites()
+		close(stopped)
+		<-end
+		assert.Equal(t, at, stored(), "cancelled at the stop")
+		hold.Store(nil)
 	})
 }
 

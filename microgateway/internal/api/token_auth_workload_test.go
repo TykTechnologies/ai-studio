@@ -24,8 +24,6 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 // svidValidator accepts any credential as the JWT-SVID of id.
@@ -49,12 +47,7 @@ func TestPluginEndpoint_WorkloadIdentity(t *testing.T) {
 	tokenauth.Register(func() tokenauth.Validator { return svidValidator{bot} })
 	t.Cleanup(func() { tokenauth.Register(nil) })
 
-	db, err := gorm.Open(sqlite.Open(fmt.Sprintf("file:plugin_svid_%d?mode=memory&cache=shared", time.Now().UnixNano())), &gorm.Config{})
-	require.NoError(t, err)
-	sqlDB, err := db.DB()
-	require.NoError(t, err)
-	t.Cleanup(func() { sqlDB.Close() })
-	require.NoError(t, database.Migrate(db))
+	db := openEdgeDB(t)
 	created := timestamppb.New(time.Now().Add(-time.Hour))
 	sync := func(snap *pb.ConfigurationSnapshot) {
 		snap.Version, snap.SnapshotTime = fmt.Sprint(time.Now().UnixNano()), timestamppb.Now()

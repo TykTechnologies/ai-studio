@@ -68,6 +68,7 @@ func startAgentEdge(t *testing.T, id string, fwd *forwarder, full bool, maxAge, 
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), id+".db")+"?_busy_timeout=5000"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
 	require.NoError(t, database.Migrate(db))
+	require.NoError(t, database.EnsureConfigGenerationCallbacks(db)) // as Connect does
 	store, err := services.NewTokenBindingStore(db)
 	require.NoError(t, err)
 	if heartbeat < maxAge { // else the table is too old between two heartbeats

@@ -68,6 +68,7 @@ func startSPIFFEEdge(t *testing.T, addr string) *spiffeEdge {
 	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "edge.db")+"?_busy_timeout=5000"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
 	require.NoError(t, database.Migrate(db))
+	require.NoError(t, database.EnsureConfigGenerationCallbacks(db)) // as Connect does
 	require.NoError(t, services.PersistAppliedSnapshots(db, encryptionKey))
 	e := &spiffeEdge{db: db}
 	e.store, err = services.NewTokenBindingStore(db)

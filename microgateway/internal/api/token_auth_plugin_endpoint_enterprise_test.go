@@ -40,8 +40,6 @@ import (
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 
 	// The token validator, as the enterprise microgateway main registers it.
 	_ "github.com/TykTechnologies/ai-studio-enterprise/v2/features/tokenauth/edge"
@@ -97,12 +95,7 @@ func TestPluginEndpoint_TokenAuthRealTokens(t *testing.T) {
 		return "Bearer " + input + "." + b64(sig)
 	}
 
-	db, err := gorm.Open(sqlite.Open(fmt.Sprintf("file:plugin_token_%d?mode=memory&cache=shared", time.Now().UnixNano())), &gorm.Config{})
-	require.NoError(t, err)
-	sqlDB, err := db.DB()
-	require.NoError(t, err)
-	t.Cleanup(func() { sqlDB.Close() })
-	require.NoError(t, database.Migrate(db))
+	db := openEdgeDB(t)
 	created := timestamppb.New(time.Now().Add(-time.Hour))
 	issuer := &pb.TokenIssuerConfig{Id: 4, Slug: "idp", Name: "IdP", IssuerUrl: issuerURL, JwksUri: idp.URL + "/keys", Audience: audience,
 		CaBundle: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: idp.Certificate().Raw})), Enabled: true}

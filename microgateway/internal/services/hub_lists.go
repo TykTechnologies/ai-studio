@@ -173,7 +173,8 @@ func (l *hubLists) store(name string, write func(context.Context) error) {
 
 // whenStored has write run once in the background, after what is not stored
 // yet, and what comes until it runs. If some of that cannot be stored, write
-// is dropped, as is one that another call replaces.
+// is dropped, as is one that another call replaces; at the stop it is kept for
+// the last write (close).
 func (l *hubLists) whenStored(write func(context.Context)) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -251,7 +252,8 @@ func (l *hubLists) flush(tables context.Context, tableTimeout time.Duration) err
 	failed = errors.Join(failed, l.flushTables(tables, tableTimeout))
 	l.mu.Lock()
 	var last func(context.Context)
-	if settled := l.settledLocked(); settled || failed != nil {
+	// At the stop, what this write could not store the one of close does.
+	if settled := l.settledLocked(); settled || (failed != nil && l.stop.Err() == nil) {
 		if settled {
 			last = l.last
 		}
