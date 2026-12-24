@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/guardrails/templates"
@@ -146,13 +147,20 @@ func ListAppPromptTemplates(db *gorm.DB, appID uint, status string) ([]AppPrompt
 
 // ListApprovedPromptTemplatesForApps lists the approved template versions of
 // the apps, by app, name and version (the edge configuration snapshot).
+// appIDs are in ascending order.
 func ListApprovedPromptTemplatesForApps(db *gorm.DB, appIDs []uint) ([]AppPromptTemplate, error) {
 	var out []AppPromptTemplate
 	if len(appIDs) == 0 {
 		return out, nil
 	}
-	err := db.Where("app_id IN ? AND status = ?", appIDs, templates.StatusApproved).Order("app_id, name, version").Find(&out).Error
-	return out, err
+	for ids := range slices.Chunk(appIDs, IDsPerQuery) {
+		var rows []AppPromptTemplate
+		if err := db.Where("app_id IN ? AND status = ?", ids, templates.StatusApproved).Order("app_id, name, version").Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		out = append(out, rows...)
+	}
+	return out, nil
 }
 
 // TouchApprovedAppPromptTemplates records a match of each approved template

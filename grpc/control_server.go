@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -2273,28 +2274,35 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 	}
 
 	// Get Apps for namespace with relationships
-	var apps []models.App
+	var apps, appBatch []models.App
 	appQuery := snapshotApps(s.db.Preload("LLMs").Preload("Tools").Preload("Datasources").Preload("ModelRouters").Preload("SemanticRouters"), namespace)
 
-	if err := appQuery.Order("id ASC").Find(&apps).Error; err != nil {
+	// In batches, ordered by id: each Preload lists the IDs of its Apps.
+	if err := appQuery.FindInBatches(&appBatch, models.IDsPerQuery, func(*gorm.DB, int) error {
+		apps = append(apps, appBatch...)
+		return nil
+	}).Error; err != nil {
 		return nil, fmt.Errorf("failed to get Apps: %w", err)
 	}
 
 	// Batch-fetch all plugin resource associations for snapshot apps (avoids N+1)
-	var allAppPluginResources []models.AppPluginResource
-	if len(apps) > 0 {
-		appIDs := make([]uint, len(apps))
-		for i, a := range apps {
+	// and group them by app ID for O(1) lookup
+	pluginResourcesByApp := make(map[uint][]models.AppPluginResource)
+	for chunk := range slices.Chunk(apps, models.IDsPerQuery) {
+		appIDs := make([]uint, len(chunk))
+		for i, a := range chunk {
 			appIDs[i] = a.ID
 		}
-		s.db.Where("app_id IN ?", appIDs).
+		var resources []models.AppPluginResource
+		if err := s.db.Where("app_id IN ?", appIDs).
 			Preload("PluginResourceType").
-			Find(&allAppPluginResources)
-	}
-	// Group by app ID for O(1) lookup
-	pluginResourcesByApp := make(map[uint][]models.AppPluginResource)
-	for _, apr := range allAppPluginResources {
-		pluginResourcesByApp[apr.AppID] = append(pluginResourcesByApp[apr.AppID], apr)
+			Find(&resources).Error; err != nil {
+			// Apps would go out without their plugin resources.
+			return nil, fmt.Errorf("failed to read the Apps' plugin resources: %w", err)
+		}
+		for _, apr := range resources {
+			pluginResourcesByApp[apr.AppID] = append(pluginResourcesByApp[apr.AppID], apr)
+		}
 	}
 
 	// Convert Apps to protobuf with LLM associations
@@ -2902,7 +2910,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			Select("tool_id, app_id").
 			Where("tool_id IN ?", toolIDs).
 			Find(&appToolAssociations).Error; err != nil {
-			logger.Log.Warn().Err(err).Msg("Failed to query app_tools associations")
+			return nil, fmt.Errorf("failed to read the Apps' tools: %w", err)
 		}
 	}
 
@@ -2994,7 +3002,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			Select("datasource_id, app_id").
 			Where("datasource_id IN ?", dsIDs).
 			Find(&appDsAssociations).Error; err != nil {
-			logger.Log.Warn().Err(err).Msg("Failed to query app_datasources associations")
+			return nil, fmt.Errorf("failed to read the Apps' datasources: %w", err)
 		}
 	}
 
@@ -3142,6 +3150,11 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 	for i := range apps {
 		snapshotAppsByID[apps[i].ID] = &apps[i]
 	}
+	bindings := make([]models.SignInBinding, len(accessTokens))
+	for i := range accessTokens {
+		bindings[i] = accessTokens[i].SignInBinding
+	}
+	checksums := policyChecksums(s.db, bindings...)
 	for _, token := range accessTokens {
 		// A sign-in token the edge would refuse for its App (znqr.171) is
 		// not sent: the same check as ValidateAccessToken's
@@ -3187,7 +3200,7 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 			UpdatedAt:      timestamppb.New(token.UpdatedAt),
 			Grant:          token.Grant,
 			Identity:       token.Identity,
-			SignIn:         signInBindingPB(token.SignInBinding),
+			SignIn:         signInBindingPB(token.SignInBinding, checksums),
 		}
 		snapshot.AccessTokens = append(snapshot.AccessTokens, pbToken)
 	}

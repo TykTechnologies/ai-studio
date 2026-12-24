@@ -12,6 +12,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/classify"
 	"github.com/TykTechnologies/midsommar/v2/pkg/decisions"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/clause"
@@ -420,7 +421,7 @@ func checkPublish(categories []TaxonomyCategory) error {
 	if len(missing) > 0 {
 		return invalidTaxonomy("the edges' rules need these categories; they can be renamed, but not left out: %s", strings.Join(missing, ", "))
 	}
-	question := &decisions.Request{Model: "m", Input: []byte(`"x"`), Questions: []decisions.Question{Question(categories)}}
+	question := &decisions.Request{Model: "m", Input: []byte(`"x"`), Questions: []decisions.Question{question(categories)}}
 	for _, format := range []decisions.Format{decisions.FormatOpenAI, decisions.FormatSystemOne} {
 		if err := decisions.Validate(question, format); err != nil {
 			return invalidTaxonomy("%v", err)
@@ -468,31 +469,18 @@ func Choices(db *gorm.DB, version uint) ([]Choice, error) {
 	return slices.DeleteFunc(all, func(c Choice) bool { return outcome(c.Key) }), nil
 }
 
-// QuestionName is the name of the question Question returns.
-const QuestionName = "category"
-
-// Question is what a decision model is asked about a block of content: which
-// of the categories it is. The answer is a category's key.
-func Question(categories []TaxonomyCategory) decisions.Question {
-	q := decisions.Question{Type: decisions.TypeChoice, Name: QuestionName,
-		Instructions: "The input is one piece of the context a coding agent sent to a model. Choose the category that describes it best. " +
-			"When a category and a part of it both fit, choose the part."}
-	names := map[string]string{}
-	for _, c := range categories {
-		names[c.Key] = c.Name
+// question is what a decision model is asked about a block of content with these
+// categories. Those of content nothing placed are no choices.
+func question(categories []TaxonomyCategory) decisions.Question {
+	ids := map[string]contextledger.CategoryID{}
+	for i, c := range categories {
+		ids[c.Key] = contextledger.CategoryID(i + 1) // new ones have no number yet
 	}
+	var choices []contextledger.Category
 	for _, c := range categories {
-		if outcome(c.Key) {
-			continue
+		if !outcome(c.Key) {
+			choices = append(choices, contextledger.Category{ID: ids[c.Key], Key: c.Key, Name: c.Name, Description: c.Description, Parent: ids[c.Parent]})
 		}
-		text := c.Name
-		if c.Parent != "" {
-			text += " (part of " + names[c.Parent] + ")"
-		}
-		if c.Description != "" {
-			text += ": " + c.Description
-		}
-		q.Choices = append(q.Choices, decisions.Choice{Value: c.Key, Description: text})
 	}
-	return q
+	return classify.Question(choices)
 }

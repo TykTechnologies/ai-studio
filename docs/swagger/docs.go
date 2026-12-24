@@ -1730,6 +1730,64 @@ const docTemplate = `{
                 }
             }
         },
+        "/analytics/coding-sessions/{id}/breakdown": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Tokens and cost of the session by category of content, tool and currency, from the context ledger (Enterprise). The sessions it started are not included. Only covered_calls of the session's calls are in the usage: what the context of the others was made of is not known. Amounts of different currencies must not be added up.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "Get what a coding-agent session's context was made of",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Session ID (id, not session_id)",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.CodingSessionBreakdownResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/analytics/coding-sessions/{id}/calls": {
             "get": {
                 "security": [
@@ -1778,6 +1836,223 @@ const docTemplate = `{
                     },
                     "400": {
                         "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/analytics/coding-sessions/{id}/calls/{call_id}/breakdown": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Tokens and cost of one call by category of content and tool, from the context ledger (Enterprise). The call is one that /analytics/coding-sessions/{id}/calls lists. The details are kept for some days: after that, raw_expired_on is set and usage is empty.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "Get what the context of a coding-agent call was made of",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Session ID (id, not session_id)",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Call ID",
+                        "name": "call_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.CodingSessionCallBreakdownResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Busy: try again after the seconds in Retry-After",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/analytics/coding-sessions/{id}/tool-calls": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The tool results the model got in the session, those that cost most first: size, cost in the call that first sent the result, and cost in the later calls that sent it again, until a compaction or the end of the session. From the context ledger (Enterprise). The details are kept for some days: after that, raw_expired_on is set and the list is empty. The sessions it started are not included. Amounts of different currencies must not be added up.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "List the tool calls of a coding-agent session",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Session ID (id, not session_id)",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page number (default 1)",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Tool calls per page (default 25, at most 100)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.CodingSessionToolCallList"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Busy: try again after the seconds in Retry-After",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/analytics/coding-sessions/{id}/turns": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The turns of the session, oldest first, each with its tokens and cost by category of content and currency, from the context ledger (Enterprise). Turns are kept for 90 days; kept_from is set when the session has older ones. The sessions it started are not included.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "List the turns of a coding-agent session",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Session ID (id, not session_id)",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page number (default 1)",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Turns per page (default 25, at most 100)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.CodingSessionTurnList"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
                         "schema": {
                             "$ref": "#/definitions/models.ErrorResponse"
                         }
@@ -9230,6 +9505,76 @@ const docTemplate = `{
                         "description": "OK",
                         "schema": {
                             "$ref": "#/definitions/api.SuccessResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/common/apps/{id}/agent-setup": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The caller's own settings files for Claude Code and Codex, for use with the App's key. They follow the policy assigned for the whole Studio; without one, they only send the agent to the App's model provider. If several providers fit, the files come once provider_id names one. An agent that cannot be set up has the reason in unavailable. Neither the files nor the answer hold the key: key_env names the environment variable for it. The setup is not enforced: show each notice to the user. Community Edition only: the Enterprise Edition answers 404 and has GET /common/projects/{id}/agent-setup.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "common"
+                ],
+                "summary": "Set up coding agents with one of my Apps",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "App ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "The model provider to use, one of providers",
+                        "name": "provider_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.AgentSetupsBody"
                         }
                     },
                     "400": {
@@ -43795,6 +44140,47 @@ const docTemplate = `{
                 }
             }
         },
+        "api.CodingSessionBreakdown": {
+            "type": "object",
+            "properties": {
+                "calls": {
+                    "type": "integer"
+                },
+                "covered_calls": {
+                    "description": "CoveredCalls are the calls the breakdown is of. The others cost something\ntoo, but what their context was made of is not known.",
+                    "type": "integer"
+                },
+                "raw_expired_on": {
+                    "description": "RawExpiredOn is the day (YYYY-MM-DD) since when the session's calls and tool\ncalls have no breakdown, null while they can. The session's own has not\nchanged since.",
+                    "type": "string"
+                },
+                "reasoning_tokens": {
+                    "type": "integer"
+                },
+                "turns": {
+                    "type": "integer"
+                },
+                "updated_at": {
+                    "description": "UpdatedAt is when this was computed, a few minutes after a call. It is null\nfor a session without a breakdown.",
+                    "type": "string"
+                },
+                "usage": {
+                    "description": "Usage is by category, tool and currency.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.LedgerUsageRow"
+                    }
+                }
+            }
+        },
+        "api.CodingSessionBreakdownResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.CodingSessionBreakdown"
+                }
+            }
+        },
         "api.CodingSessionCall": {
             "type": "object",
             "properties": {
@@ -43877,6 +44263,37 @@ const docTemplate = `{
                 }
             }
         },
+        "api.CodingSessionCallBreakdown": {
+            "type": "object",
+            "properties": {
+                "covered": {
+                    "description": "Covered is false for a call the ledger does not know.",
+                    "type": "boolean"
+                },
+                "raw_expired_on": {
+                    "description": "RawExpiredOn is the day (YYYY-MM-DD) since when the session's calls have no\nbreakdown, null while they can. Covered is then false and says nothing.",
+                    "type": "string"
+                },
+                "reasoning_tokens": {
+                    "type": "integer"
+                },
+                "usage": {
+                    "description": "Usage is by category, tool and currency.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.LedgerUsageRow"
+                    }
+                }
+            }
+        },
+        "api.CodingSessionCallBreakdownResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.CodingSessionCallBreakdown"
+                }
+            }
+        },
         "api.CodingSessionCallList": {
             "type": "object",
             "properties": {
@@ -43924,6 +44341,163 @@ const docTemplate = `{
             "properties": {
                 "data": {
                     "$ref": "#/definitions/api.CodingSession"
+                }
+            }
+        },
+        "api.CodingSessionToolCall": {
+            "type": "object",
+            "properties": {
+                "bytes": {
+                    "description": "Bytes and Tokens are the size of the result. TokensEstimated says that\nTokens is a share of a total.",
+                    "type": "integer"
+                },
+                "call_id": {
+                    "description": "CallID is the call that first sent the result, null when it is not known.",
+                    "type": "integer"
+                },
+                "carried_calls": {
+                    "description": "CarriedCalls is how many later calls sent the result again, until a\ncompaction or the end of the session, and CarriedTokens what it came to in\nthem.",
+                    "type": "integer"
+                },
+                "carried_tokens": {
+                    "type": "integer"
+                },
+                "category": {
+                    "type": "string"
+                },
+                "category_id": {
+                    "type": "integer"
+                },
+                "category_name": {
+                    "type": "string"
+                },
+                "costs": {
+                    "description": "Costs has one entry per currency.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.CodingSessionToolCallCost"
+                    }
+                },
+                "mcp_server": {
+                    "description": "MCPServer is the tool's server, \"\" for none.",
+                    "type": "string"
+                },
+                "sub_agent": {
+                    "description": "SubAgent is true for a sub-agent within the session.",
+                    "type": "boolean"
+                },
+                "time": {
+                    "type": "string"
+                },
+                "tokens": {
+                    "type": "integer"
+                },
+                "tokens_estimated": {
+                    "type": "boolean"
+                },
+                "tool": {
+                    "description": "Tool is \"\" when it is not known. The client chose the name.",
+                    "type": "string"
+                },
+                "turn_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.CodingSessionToolCallCost": {
+            "type": "object",
+            "properties": {
+                "carried_cost": {
+                    "type": "number"
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "first_cost": {
+                    "description": "FirstCost is of the call that first sent it, CarriedCost of the later ones.",
+                    "type": "number"
+                }
+            }
+        },
+        "api.CodingSessionToolCallList": {
+            "type": "object",
+            "properties": {
+                "calls": {
+                    "type": "integer"
+                },
+                "covered_calls": {
+                    "description": "CoveredCalls are the calls the breakdown is of. The others cost something\ntoo, but what their context was made of is not known.",
+                    "type": "integer"
+                },
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.CodingSessionToolCall"
+                    }
+                },
+                "meta": {
+                    "$ref": "#/definitions/api.CodingSessionPageMeta"
+                },
+                "raw_expired_on": {
+                    "description": "RawExpiredOn is the day (YYYY-MM-DD) since when the session's tool calls are\ngone, null while they are there. The list is then empty.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.CodingSessionTurn": {
+            "type": "object",
+            "properties": {
+                "calls": {
+                    "type": "integer"
+                },
+                "covered_calls": {
+                    "description": "CoveredCalls are the calls the breakdown is of. The others cost something\ntoo, but what their context was made of is not known.",
+                    "type": "integer"
+                },
+                "ended_at": {
+                    "type": "string"
+                },
+                "reasoning_tokens": {
+                    "type": "integer"
+                },
+                "started_at": {
+                    "type": "string"
+                },
+                "turn_id": {
+                    "description": "TurnID is the harness's id, or one that starts with \"studio-\" when it names\nnone.",
+                    "type": "string"
+                },
+                "usage": {
+                    "description": "Usage is by category and currency.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.LedgerUsageRow"
+                    }
+                }
+            }
+        },
+        "api.CodingSessionTurnList": {
+            "type": "object",
+            "properties": {
+                "calls": {
+                    "type": "integer"
+                },
+                "covered_calls": {
+                    "description": "CoveredCalls are the calls the breakdown is of. The others cost something\ntoo, but what their context was made of is not known.",
+                    "type": "integer"
+                },
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.CodingSessionTurn"
+                    }
+                },
+                "kept_from": {
+                    "description": "KeptFrom is the first day (YYYY-MM-DD) whose turns are kept, when the\nsession started before it. Earlier turns are not in the list.",
+                    "type": "string"
+                },
+                "meta": {
+                    "$ref": "#/definitions/api.CodingSessionPageMeta"
                 }
             }
         },
@@ -43975,6 +44549,10 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/api.AppWithTools"
                     }
+                },
+                "client_host": {
+                    "description": "ClientHost is set for a client identified by a metadata document\nURL: the host serving it, which is what vouches for the client (its\nname is whatever the document says).",
+                    "type": "string"
                 },
                 "client_name": {
                     "type": "string"
@@ -46304,6 +46882,62 @@ const docTemplate = `{
                 }
             }
         },
+        "api.LedgerUsageRow": {
+            "type": "object",
+            "properties": {
+                "apportioned_tokens": {
+                    "description": "ApportionedTokens is the part of the tokens that is an estimate.",
+                    "type": "integer"
+                },
+                "blocks": {
+                    "description": "Blocks and Bytes are the content that came in, each counted once.",
+                    "type": "integer"
+                },
+                "bytes": {
+                    "type": "integer"
+                },
+                "cache_read_tokens": {
+                    "type": "integer"
+                },
+                "cache_write_tokens": {
+                    "type": "integer"
+                },
+                "carried_cost": {
+                    "type": "number"
+                },
+                "carried_tokens": {
+                    "description": "CarriedTokens is the part of the input tokens, and CarriedCost of the cost,\nin calls after the one that first sent the content.",
+                    "type": "integer"
+                },
+                "category": {
+                    "description": "Category is the category's stable name and CategoryName the one to show.",
+                    "type": "string"
+                },
+                "category_id": {
+                    "type": "integer"
+                },
+                "category_name": {
+                    "type": "string"
+                },
+                "cost": {
+                    "type": "number"
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "output_tokens": {
+                    "type": "integer"
+                },
+                "tool": {
+                    "description": "Tool is the tool the content belongs to, or its MCP server, \"\" for none.\nThe client chose the name. \"(other tools)\" are all but the 200 that cost\nmost.",
+                    "type": "string"
+                },
+                "uncached_tokens": {
+                    "description": "The tokens and costs are of all calls that sent or produced it.",
+                    "type": "integer"
+                }
+            }
+        },
         "api.LoginInput": {
             "description": "Login input model",
             "type": "object",
@@ -47111,6 +47745,10 @@ const docTemplate = `{
                 "authorization_endpoint": {
                     "type": "string"
                 },
+                "client_id_metadata_document_supported": {
+                    "description": "ClientIDMetadataDocumentSupported says an https client_id names a\nClient ID Metadata Document (MCP authorization 2026-07-28).",
+                    "type": "boolean"
+                },
                 "code_challenge_methods_supported": {
                     "type": "array",
                     "items": {
@@ -47171,6 +47809,12 @@ const docTemplate = `{
                         "type": "string"
                     }
                 },
+                "revocation_endpoint_auth_signing_alg_values_supported": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "scopes_supported": {
                     "type": "array",
                     "items": {
@@ -47187,6 +47831,13 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "token_endpoint_auth_methods_supported": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "token_endpoint_auth_signing_alg_values_supported": {
+                    "description": "The JWS algorithms a private_key_jwt client assertion may use at the\ntoken and revocation endpoints (RFC 8414); set with private_key_jwt.",
                     "type": "array",
                     "items": {
                         "type": "string"
@@ -57894,6 +58545,10 @@ const docTemplate = `{
                         }
                     ]
                 },
+                "project": {
+                    "description": "Project is the budget code of the project that the setup is for, \"\" for\nan App.",
+                    "type": "string"
+                },
                 "provider_id": {
                     "description": "ProviderID is the one Files are for. Without it, and with several\nProviders, the user has to pick one first.",
                     "type": "integer"
@@ -57904,6 +58559,10 @@ const docTemplate = `{
                     "items": {
                         "$ref": "#/definitions/services.SetupProvider"
                     }
+                },
+                "setup_command": {
+                    "description": "SetupCommand is the tyk-ai command that signs in and writes Files, \"\" if\nthere is none.",
+                    "type": "string"
                 },
                 "sign_in_command": {
                     "description": "SignInCommand signs the agent in, \"\" if the agent does that itself.",

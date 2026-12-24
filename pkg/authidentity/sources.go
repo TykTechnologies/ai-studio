@@ -183,8 +183,13 @@ func withSource(t *AgentType, src AgentTypeSource) *AgentType {
 	return &out
 }
 
+// samePolicy reports whether two policies are the same as far as both say: a
+// version or checksum that one of them leaves out is no difference, and neither
+// is "sha256:" before the checksum.
 func samePolicy(a, b *ManagedPolicy) bool {
-	return a.ID == b.ID && a.Version == b.Version && a.Checksum == b.Checksum
+	same := func(x, y string) bool { return x == "" || y == "" || x == y }
+	return a.ID == b.ID && same(a.Version, b.Version) &&
+		same(strings.TrimPrefix(a.Checksum, "sha256:"), strings.TrimPrefix(b.Checksum, "sha256:"))
 }
 
 // singleHeader is the header's value when it is sent once; a repeated

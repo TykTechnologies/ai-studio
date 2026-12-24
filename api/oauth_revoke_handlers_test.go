@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/TykTechnologies/midsommar/v2/config"
+	"github.com/TykTechnologies/midsommar/v2/pkg/oauthcimd"
 	"github.com/TykTechnologies/midsommar/v2/services"
 )
 
@@ -155,5 +156,9 @@ func TestOAuthRevoke_RequestChecks(t *testing.T) {
 	var md OAuthServerMetadata
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &md))
 	assert.True(t, strings.HasSuffix(md.RevocationEndpoint, "/oauth/revoke"), md.RevocationEndpoint)
-	assert.ElementsMatch(t, []string{"client_secret_post", "client_secret_basic", "none"}, md.RevocationEndpointAuthMethods)
+	methods := []string{"client_secret_post", "client_secret_basic", "none"}
+	if oauthcimd.ClientAssertionVerifierOf() != nil { // the Enterprise Edition
+		methods = append(methods, oauthcimd.AuthMethodPrivateKeyJWT)
+	}
+	assert.ElementsMatch(t, methods, md.RevocationEndpointAuthMethods)
 }

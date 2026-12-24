@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
@@ -65,10 +66,11 @@ var setupAgents = []setupAgent{
 
 // AgentSetupInput says for whom and where a setup is.
 type AgentSetupInput struct {
-	// ProjectID and ProjectCode (what X-Tyk-Project carries) are the project's.
+	// ProjectID and ProjectCode (what X-Tyk-Project carries) are the
+	// project's, and empty for the setup of an App.
 	ProjectID   uint
 	ProjectCode string
-	// ProviderIDs are the model providers that the project may use.
+	// ProviderIDs are the model providers that the project or the App may use.
 	ProviderIDs []uint
 	// ProviderID is the one the user picked, 0 for none.
 	ProviderID uint
@@ -76,6 +78,8 @@ type AgentSetupInput struct {
 	GatewayURL string
 	StudioURL  string
 	SignInURL  func(agentType string) string
+	// NoSignIn is for a Studio that offers no sign-in: the user sets a key.
+	NoSignIn bool
 }
 
 // SetupProvider is a model provider that an agent can be set up with.
@@ -99,11 +103,14 @@ type SetupPolicy struct {
 	Locked []string `json:"locked"`
 }
 
-// AgentSetup is how one coding agent is set up for a project, in the user's
-// own settings. It never holds a key.
+// AgentSetup is how one coding agent is set up for a project or an App, in the
+// user's own settings. It never holds a key.
 type AgentSetup struct {
 	AgentType string `json:"agent_type"`
 	Name      string `json:"name"`
+	// Project is the budget code of the project that the setup is for, "" for
+	// an App.
+	Project string `json:"project"`
 	// Unavailable is why there are no files, "" if there are.
 	Unavailable string `json:"unavailable,omitempty"`
 	// Providers are those the user can choose from. It is empty if the
@@ -115,6 +122,9 @@ type AgentSetup struct {
 	// Policy is nil if none is assigned.
 	Policy *SetupPolicy `json:"policy"`
 	Files  []SetupFile  `json:"files"`
+	// SetupCommand is the tyk-ai command that signs in and writes Files, "" if
+	// there is none.
+	SetupCommand string `json:"setup_command,omitempty"`
 	// SignInCommand signs the agent in, "" if the agent does that itself.
 	SignInCommand string `json:"sign_in_command,omitempty"`
 	// KeyEnv is the environment variable that the user sets to their own key,
@@ -153,7 +163,7 @@ func AgentSetups(db *gorm.DB, in AgentSetupInput) ([]AgentSetup, error) {
 
 func (a setupAgent) setup(db *gorm.DB, in AgentSetupInput, llms []models.LLM) (*AgentSetup, error) {
 	out := &AgentSetup{
-		AgentType: a.agentType, Name: a.agentType, Notice: a.notice,
+		AgentType: a.agentType, Name: a.agentType, Project: in.ProjectCode, Notice: a.notice,
 		Providers: []SetupProvider{}, Files: []SetupFile{}, Warnings: []emit.Warning{},
 	}
 	var names []string
@@ -170,7 +180,7 @@ func (a setupAgent) setup(db *gorm.DB, in AgentSetupInput, llms []models.LLM) (*
 	out.Policy = assigned
 
 	_, err = NewSignInClientService(db).Get(a.agentType)
-	signIn := err == nil
+	signIn := err == nil && !in.NoSignIn
 	if err != nil && !errors.Is(err, ErrSignInClientNotFound) {
 		return nil, err
 	}
@@ -255,7 +265,24 @@ func (a setupAgent) setup(db *gorm.DB, in AgentSetupInput, llms []models.LLM) (*
 		cmd[1] = "login"
 		out.SignInCommand = cmd.Shell()
 	}
+	if signIn {
+		out.SetupCommand = setupCommand(input, out)
+	}
 	return out, nil
+}
+
+// setupCommand is the tyk-ai setup command for s, or "" if Studio's address is
+// not one that tyk-ai takes.
+func setupCommand(in emit.Input, s *AgentSetup) string {
+	cmd, err := emit.TokenCommand(in)
+	if err != nil {
+		return ""
+	}
+	cmd = emit.Command{cmd[0], "setup", in.AgentSlug, "--studio", cmd[len(cmd)-1], "--project", in.Project}
+	if len(s.Providers) > 1 {
+		cmd = append(cmd, "--provider", strconv.FormatUint(uint64(s.ProviderID), 10))
+	}
+	return cmd.Shell()
 }
 
 // choose lists the providers for a, and picks the user's or the only one. It
@@ -272,7 +299,11 @@ func (a setupAgent) choose(out *AgentSetup, in AgentSetupInput, llms []models.LL
 	}
 	switch {
 	case len(out.Providers) == 0:
-		return fmt.Sprintf("%s needs a model provider with the %s format, and this project has none.", out.Name, a.formatName)
+		owner := "project"
+		if in.ProjectID == 0 {
+			owner = "App"
+		}
+		return fmt.Sprintf("%s needs a model provider with the %s format, and this %s has none.", out.Name, a.formatName, owner)
 	case len(out.Providers) == 1:
 		out.ProviderID = out.Providers[0].ID
 	case slices.ContainsFunc(out.Providers, func(p SetupProvider) bool { return p.ID == in.ProviderID }):
@@ -281,13 +312,18 @@ func (a setupAgent) choose(out *AgentSetup, in AgentSetupInput, llms []models.LL
 	return ""
 }
 
-// setupPolicy returns the policy in force for agentType in the project.
-// Without one it is the headers that name the project and the agent.
+// setupPolicy returns the policy in force for agentType in the project, or
+// Studio-wide if projectID is 0. Without one it is the headers that name the
+// project, if there is one, and the agent.
 func setupPolicy(db *gorm.DB, agentType string, projectID uint) (*agentpolicy.Policy, *SetupPolicy, error) {
-	a, err := models.ResolveAgentPolicy(db, agentType, &projectID)
+	var project *uint
+	if projectID != 0 {
+		project = &projectID
+	}
+	a, err := models.ResolveAgentPolicy(db, agentType, project)
 	if errors.Is(err, models.ErrAgentPolicyAssignmentNotFound) {
 		return &agentpolicy.Policy{SchemaVersion: 1, Headers: &agentpolicy.Headers{
-			Section: agentpolicy.Section{Enforcement: agentpolicy.Default}, Project: true, AgentType: true,
+			Section: agentpolicy.Section{Enforcement: agentpolicy.Default}, Project: project != nil, AgentType: true,
 		}}, nil, nil
 	}
 	if err != nil {

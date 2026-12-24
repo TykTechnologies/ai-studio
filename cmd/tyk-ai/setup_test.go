@@ -15,6 +15,7 @@ import (
 func setupBody(t *testing.T, over map[string]any) string {
 	t.Helper()
 	s := map[string]any{
+		"project":   "ALPHA",
 		"providers": []any{map[string]any{"id": 1, "name": "Main"}}, "provider_id": 1,
 		"files":    []any{map[string]any{"path": "~/.claude/settings.json", "content": `{"apiKeyHelper":"tyk-ai token","env":{"ANTHROPIC_BASE_URL":"https://gw/main"}}`}},
 		"notice":   "This setup is not enforced. Mind claude -p.",
@@ -132,6 +133,38 @@ func TestSetup(t *testing.T) {
 	assert.JSONEq(t, `{"model":"mine","env":{"ANTHROPIC_BASE_URL":"https://gw/other"}}`, read(t, path))
 }
 
+func TestSetup_Project(t *testing.T) {
+	const url = "/x/claude-code/setup?"
+	f, home := newSetupFixture(t)
+	path := filepath.Join(home, ".claude", "settings.json")
+	other := setupBody(t, map[string]any{"project": "BETA", "unavailable": "No provider fits.", "files": []any{}})
+
+	// The wrong one chosen during the sign-in that setup starts.
+	f.setup[url] = other
+	args := []string{"claude-code", "--studio", f.studio.URL, "--project", "alpha"}
+	code, _, errOut := f.run(append([]string{"setup"}, args...)...)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, errOut, "BCDF-GHJK")
+	assert.Contains(t, errOut, "signed in for the project BETA, not alpha")
+	assert.NotContains(t, errOut, "No provider fits")
+
+	// One from before.
+	f.setup[url] = setupBody(t, map[string]any{"project": "BETA"})
+	f.refuses("run: tyk-ai login --agent claude-code --studio \""+f.studio.URL+"\"\n", args...)
+	f.setup[url] = setupBody(t, map[string]any{"project": ""})
+	f.refuses("not alpha", args...)
+	assert.NoDirExists(t, filepath.Dir(path))
+
+	// Without --project, it is that of the sign-in.
+	f.setup[url] = setupBody(t, map[string]any{"project": "BETA"})
+	assert.Contains(t, f.sets(), "for the project BETA.\n")
+	require.NoError(t, os.Remove(path))
+
+	f.setup[url] = setupBody(t, nil)
+	assert.Contains(t, f.sets("--project", "alpha"), "for the project ALPHA.\n")
+	assert.FileExists(t, path)
+}
+
 func TestSetup_File(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("needs links and permissions")
@@ -219,7 +252,7 @@ func TestSetup_Refused(t *testing.T) {
 		assert.NoDirExists(t, filepath.Join(home, ".claude"), name)
 	}
 	delete(f.setup, url)
-	f.refuses("Choose a project.", "claude-code")
+	f.refuses("Choose a project. To sign in, run: tyk-ai login --agent claude-code", "claude-code")
 	f.refuses("name the agent", "opencode")
 	f.refuses("name the agent", "--studio", f.studio.URL)
 	f.refuses("unexpected argument", "claude-code", "codex")

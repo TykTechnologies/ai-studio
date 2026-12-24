@@ -427,13 +427,18 @@ const (
 	//     older code ignores it and records nothing, so groups follow
 	//     whichever token was used last while it runs; after the upgrade
 	//     back, tokens newer than the record count again.
-	// 90: agent_trace_spans.end_user (nullable; NULL on older rows, which are
+	// 89: Client ID Metadata Document clients (midsommar-clean-znqr.40):
+	//     o_auth_clients jwks and jwks_uri (defaulted) and
+	//     o_auth_client_assertion_jtis (new table). The minimum reader moves
+	//     to 89: older code does not know private_key_jwt and would accept
+	//     such a client, which has no secret, without an assertion.
+	// 91: agent_trace_spans.end_user (nullable; NULL on older rows, which are
 	//     not rewritten) and idx_agent_trace_spans_end_user (partial,
 	//     models.ConcurrentIndexes): an end-user erasure removes one person's
 	//     calls from a session of several (midsommar-clean-4p52). Additive.
 	//     Older code writes NULL there.
-	SchemaVersion          = 90
-	MinReaderSchemaVersion = 77
+	SchemaVersion          = 91
+	MinReaderSchemaVersion = 89
 )
 
 // studioSchemaRowID is the one row of studio_schema.

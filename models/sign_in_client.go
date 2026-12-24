@@ -115,6 +115,10 @@ type SignInBinding struct {
 	ProjectID     *uint  `json:"project_id,omitempty" gorm:"column:project_id"`
 	PolicyID      string `json:"policy_id,omitempty" gorm:"type:varchar(255);not null;default:''"`
 	PolicyVersion string `json:"policy_version,omitempty" gorm:"type:varchar(64);not null;default:''"`
+	// PolicyChecksum is that version's PolicyPackVersion.Checksum. It is not
+	// stored with the token: the hub adds it for edges (PolicyChecksums), and
+	// only a Microgateway sets it here.
+	PolicyChecksum string `json:"-" gorm:"-"`
 }
 
 // IsSet reports whether b binds a token: a sign-in client issued it. The

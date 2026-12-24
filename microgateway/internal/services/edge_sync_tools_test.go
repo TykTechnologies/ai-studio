@@ -711,10 +711,10 @@ func TestEdgeSyncService_SyncAccessTokenSignInBinding(t *testing.T) {
 	namespace := "test-ns"
 	config := createFullSnapshot(namespace)
 	require.NotEmpty(t, config.AccessTokens)
-	config.AccessTokens[0].SignIn = &pb.SignInBinding{AgentType: "codex", PolicyId: "eng", PolicyVersion: "2"}
+	config.AccessTokens[0].SignIn = &pb.SignInBinding{AgentType: "codex", PolicyId: "eng", PolicyVersion: "2", PolicyChecksum: "ab"}
 	require.NoError(t, NewEdgeSyncService(db, namespace).SyncConfiguration(config))
 
 	var token database.AccessTokenEdge
 	require.NoError(t, db.First(&token).Error)
-	assert.Equal(t, database.SignInBindingEdge{AgentType: "codex", PolicyID: "eng", PolicyVersion: "2"}, token.SignIn)
+	assert.Equal(t, database.SignInBindingEdge{AgentType: "codex", PolicyID: "eng", PolicyVersion: "2", PolicyChecksum: "ab"}, token.SignIn)
 }
