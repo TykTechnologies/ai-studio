@@ -195,6 +195,12 @@ func TestLedgerSettingsArchive(t *testing.T) {
 	code, answer, _ = put(archive)
 	assert.Equal(t, http.StatusOK, code, answer)
 
+	router = as()
+	archive["endpoint"] = "https://s3.example.com/"
+	code, answer, _ = put(archive)
+	assert.Equal(t, http.StatusOK, code, "the same store: %s", answer)
+	router = as(authz.Read("secrets"))
+
 	archive["secret_access_key"] = "a value"
 	code, answer, _ = put(archive)
 	assert.Equal(t, http.StatusBadRequest, code)

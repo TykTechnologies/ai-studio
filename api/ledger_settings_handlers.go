@@ -238,7 +238,7 @@ func (a *API) requireLedgerArchiveSecrets(c *gin.Context, in LedgerArchiveInput)
 		return false
 	}
 	// One that cannot be read has no keys to compare with.
-	if now, err := models.ParseLedgerArchive(s.Archive); err == nil && now != nil && now.Endpoint == in.Endpoint {
+	if now, err := models.ParseLedgerArchive(s.Archive); err == nil && now != nil && now.Endpoint == ledger.ArchiveEndpoint(in.Endpoint) {
 		old = keys(now.AccessKeyID, now.SecretAccessKey)
 	}
 	return a.requireSecretRefsIn(c, 0, old, keys(in.AccessKeyID, in.SecretAccessKey))

@@ -213,7 +213,7 @@ func (o Optional) archive(now models.LedgerSettings, set map[string]any) error {
 	}
 	to := *o.Archive
 	to.Prefix = strings.Trim(to.Prefix, "/")
-	to.Endpoint = strings.TrimRight(to.Endpoint, "/")
+	to.Endpoint = ArchiveEndpoint(to.Endpoint)
 	if err := checkArchive(to); err != nil {
 		return fmt.Errorf("%w: archive.%v", ErrInvalidSettings, err)
 	}
@@ -228,6 +228,9 @@ func (o Optional) archive(now models.LedgerSettings, set map[string]any) error {
 	set["archive"] = string(b)
 	return nil
 }
+
+// ArchiveEndpoint is an endpoint as it is stored.
+func ArchiveEndpoint(v string) string { return strings.TrimRight(v, "/") }
 
 func checkArchive(a models.LedgerArchive) error {
 	switch {
