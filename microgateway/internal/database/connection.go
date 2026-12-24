@@ -175,6 +175,7 @@ func autoMigrate(db *gorm.DB) error {
 		&BudgetBlock{},
 		&LLMBudgetBlock{},
 		&IdentityBudget{},
+		&BudgetSpend{},
 		// Model Router models (Enterprise)
 		&ModelRouter{},
 		&ModelPool{},

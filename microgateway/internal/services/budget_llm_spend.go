@@ -19,6 +19,14 @@ type LLMBudgetSpend struct {
 	// then the budgets it carried, for every budgeted LLM (nil: not sent).
 	synced bool
 	limits map[uint]*float64
+	// unsaved are the LLMs whose spend is to be stored (budget_spend_store.go).
+	unsaved spendMarks[uint]
+	// unread is set while the stored spend could not be read. Nothing is
+	// stored then: restore would add this gateway's spend to a figure that
+	// has it.
+	unread bool
+	// restored is set once the stored spend was taken.
+	restored bool
 }
 
 // llmSpend is one LLM's spend in dollars in the period [start, end].
@@ -33,7 +41,7 @@ var edgeLLMBudgetSpend = NewLLMBudgetSpend()
 
 // NewLLMBudgetSpend returns an empty set.
 func NewLLMBudgetSpend() *LLMBudgetSpend {
-	return &LLMBudgetSpend{llms: map[uint]*llmSpend{}, now: time.Now}
+	return &LLMBudgetSpend{llms: map[uint]*llmSpend{}, unsaved: spendMarks[uint]{}, now: time.Now}
 }
 
 // budgetPeriodConfig is an App's or LLM's budget period as its config gives
@@ -71,6 +79,7 @@ func (s *LLMBudgetSpend) Record(llmID uint, p budgetPeriodConfig, dollars float6
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.current(llmID, p, s.now()).spent += dollars
+	s.unsaved.add(llmID)
 }
 
 // Limit returns an LLM's monthly budget as the last sync gave it (0: none,
@@ -102,15 +111,17 @@ func (s *LLMBudgetSpend) Limit(llmID uint) (float64, bool) {
 func (s *LLMBudgetSpend) Sync(budgets map[uint32]AppBudgetData, recalculated bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.synced = true
+	s.synced, s.unread = true, false
 	s.limits = make(map[uint]*float64, len(budgets))
 	for id, b := range budgets {
 		s.limits[uint(id)] = b.Limit
 	}
+	at := recalculatedNow(recalculated)
 	if recalculated {
-		for id := range s.llms {
+		for id, e := range s.llms {
 			if _, named := s.limits[id]; !named {
-				delete(s.llms, id)
+				e.spent = 0
+				s.unsaved.addFigure(id, at, e.start.Unix(), e.end.Unix())
 			}
 		}
 	}
@@ -123,7 +134,11 @@ func (s *LLMBudgetSpend) Sync(budgets map[uint32]AppBudgetData, recalculated boo
 		if e == nil || recalculated || !e.start.Equal(b.PeriodStart) || !e.end.Equal(b.PeriodEnd) {
 			e = &llmSpend{start: b.PeriodStart, end: b.PeriodEnd}
 			s.llms[uint(id)] = e
+			s.unsaved.addFigure(uint(id), at, e.start.Unix(), e.end.Unix())
 		}
-		e.spent = max(e.spent, b.Usage)
+		if b.Usage > e.spent {
+			e.spent = b.Usage
+			s.unsaved.add(uint(id))
+		}
 	}
 }

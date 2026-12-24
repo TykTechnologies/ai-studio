@@ -2,6 +2,7 @@ package services
 
 import (
 	"errors"
+	"maps"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -11,7 +12,6 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
-	gormlogger "github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/logger"
 	"github.com/rs/zerolog/log"
 )
 
@@ -23,16 +23,19 @@ import (
 // dropped or counted twice. As for Apps, the count can be low by what others
 // spent until the control plane's figure has that and this gateway's spend.
 //
-// Until the first sync a gateway enforces the budgets it stored: a limit of
-// 0 and a spent budget are refused, and the others count from what it
-// records itself. A gateway that never had a sync has none and refuses
-// nothing.
+// Until the first sync a gateway enforces the budgets it stored, and counts on
+// from the spend it stored (budget_spend_store.go). A gateway that never had a
+// sync has none and refuses nothing.
 type IdentityBudgets struct {
 	// any is false without a budget: requests then take no lock.
 	any     atomic.Bool
 	mu      sync.Mutex
 	entries map[identityBudgetKey]*identityBudget
-	now     func() time.Time
+	// unsaved are the budgets whose spend is to be stored.
+	unsaved spendMarks[identityBudgetKey]
+	// synced, unread and restored are as LLMBudgetSpend's.
+	synced, unread, restored bool
+	now                      func() time.Time
 }
 
 type identityBudgetKey struct{ scope, key string }
@@ -63,7 +66,7 @@ var edgeIdentityBudgets = NewIdentityBudgets()
 
 // NewIdentityBudgets returns an empty set.
 func NewIdentityBudgets() *IdentityBudgets {
-	return &IdentityBudgets{entries: map[identityBudgetKey]*identityBudget{}, now: time.Now}
+	return &IdentityBudgets{entries: map[identityBudgetKey]*identityBudget{}, unsaved: spendMarks[identityBudgetKey]{}, now: time.Now}
 }
 
 // identityBudgetKeys are the budgets a request of the verified user and
@@ -134,6 +137,7 @@ func (b *IdentityBudgets) Record(userID uint, agentType string, dollars float64)
 	for _, k := range keys {
 		if e := b.current(k, now); e != nil {
 			e.spent += dollars
+			b.unsaved.add(k)
 		}
 	}
 }
@@ -147,9 +151,16 @@ func (b *IdentityBudgets) Record(userID uint, agentType string, dollars float64)
 func (b *IdentityBudgets) Sync(list []budget.IdentityBudgetData, recalculated bool) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.synced, b.unread = true, false
+	return b.sync(list, recalculated)
+}
+
+// sync is Sync with b.mu held.
+func (b *IdentityBudgets) sync(list []budget.IdentityBudgetData, recalculated bool) bool {
 	next := make(map[identityBudgetKey]*identityBudget, len(list))
 	changed := len(list) != len(b.entries)
 	now := b.now()
+	at := recalculatedNow(recalculated)
 	for _, d := range list {
 		k := identityBudgetKey{d.Scope, d.Key}
 		e := &identityBudget{limit: d.Limit, period: d.Period, anchor: d.StartDate, start: d.PeriodStart, end: d.PeriodEnd,
@@ -157,8 +168,13 @@ func (b *IdentityBudgets) Sync(list []budget.IdentityBudgetData, recalculated bo
 		ended := now.After(e.end)
 		e.roll(now)
 		old := b.entries[k]
-		if old != nil && old.start.Equal(e.start) && old.end.Equal(e.end) && (ended || !recalculated) {
+		kept := old != nil && old.start.Equal(e.start) && old.end.Equal(e.end) && (ended || !recalculated)
+		if kept {
 			e.spent = max(e.spent, old.spent)
+		}
+		if !kept || e.spent != old.spent {
+			// Of the period the figure is of, which may have ended.
+			b.unsaved.addFigure(k, at, d.PeriodStart.Unix(), d.PeriodEnd.Unix())
 		}
 		changed = changed || old == nil || !old.sameConfig(e)
 		next[k] = e
@@ -166,6 +182,49 @@ func (b *IdentityBudgets) Sync(list []budget.IdentityBudgetData, recalculated bo
 	b.entries = next
 	b.any.Store(len(next) > 0)
 	return changed
+}
+
+// restore takes the stored budgets, at a start: from then on they are enforced,
+// and requests count towards them. Spend that is here already stays, as do its
+// marks.
+func (b *IdentityBudgets) restore(list []budget.IdentityBudgetData) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	unsaved := maps.Clone(b.unsaved)
+	b.sync(list, false)
+	b.unsaved = unsaved // the stored budgets come without a figure
+}
+
+// restoreSpend adds the stored spend to what was recorded since the start.
+// After a sync the control plane's figures stand and it does nothing.
+func (b *IdentityBudgets) restoreSpend(rows []database.BudgetSpend) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.unread = false
+	if b.synced {
+		return
+	}
+	first := !b.restored
+	b.restored = true
+	for _, r := range rows {
+		e := b.entries[identityBudgetKey{r.Scope, r.SpendKey}]
+		switch {
+		case e == nil || !samePeriod(r, e.start, e.end):
+		case first:
+			e.spent += r.Spent
+		default:
+			// Restored before: the count here has what was stored.
+			e.spent = max(e.spent, r.Spent)
+		}
+	}
+}
+
+// notRead is LLMBudgetSpend.notRead for these budgets.
+func (b *IdentityBudgets) notRead() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.unread = !b.synced
+	return b.unread
 }
 
 // sameConfig reports whether e and o differ in nothing but spend.
@@ -212,46 +271,45 @@ func persistIdentityBudgets(db *gorm.DB, list []budget.IdentityBudgetData) error
 	})
 }
 
-// identityBudgetRetry is how often a failed read of the stored set is tried
-// again.
-const identityBudgetRetry = 5 * time.Second
-
-// restoreIdentityBudgets fills the set from the stored one. When that cannot
-// be read it tries again every interval in the background, until it can or a
-// sync has brought the set: with the control plane away, the budgets would
-// otherwise stay unenforced. Requests are served meanwhile.
-func (h *BudgetSyncHandler) restoreIdentityBudgets(every time.Duration) {
-	err := h.loadIdentityBudgets()
-	if err == nil {
-		return
-	}
-	log.Error().Err(err).Msg("Failed to load the stored user and agent type budgets: they are not enforced until they can be read or the control plane sends them")
-	go func() {
-		for err != nil {
-			time.Sleep(every)
-			err = h.loadIdentityBudgets()
-		}
-	}()
-}
-
-// loadIdentityBudgets fills the set from the stored one, unless a sync has
-// brought it.
-func (h *BudgetSyncHandler) loadIdentityBudgets() error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.identitySynced {
-		return nil
-	}
+// loadIdentityBudgets fills the set from the stored one, without its spend,
+// unless a sync has brought it, also while it was read.
+func (h *BudgetSyncHandler) loadIdentityBudgets(db *gorm.DB) error {
 	var rows []database.IdentityBudget
-	// The caller logs a failure once; gorm would log every try.
-	if err := h.db.Session(&gorm.Session{Logger: gormlogger.Discard}).Find(&rows).Error; err != nil {
-		return err
-	}
+	err := db.Find(&rows).Error
 	list := make([]budget.IdentityBudgetData, len(rows))
 	for i, r := range rows {
 		list[i] = budget.IdentityBudgetData{Scope: r.Scope, Key: r.IdentityKey, Limit: r.LimitAmount, Period: budget.PeriodKind(r.Period),
 			StartDate: r.StartDate, PeriodStart: r.PeriodStart, PeriodEnd: r.PeriodEnd, Block: r.Block}
 	}
-	h.identityBudgets().Sync(list, false)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.identitySynced {
+		return nil
+	}
+	if err == nil {
+		h.identityBudgets().restore(list)
+		h.identityUnsaved, h.identityRead = false, true
+	}
+	return err
+}
+
+// loadIdentitySpend adds the stored spend to the stored budgets, unless a sync
+// has brought the control plane's.
+func (h *BudgetSyncHandler) loadIdentitySpend(db *gorm.DB) error {
+	b := h.identityBudgets()
+	if !b.notRead() {
+		return nil
+	}
+	if !h.identityRead {
+		return errors.New("the user and agent type budgets have not been read, so neither has their spend")
+	}
+	rows, err := readBudgetSpend(db, b.now(), models.IdentityBudgetUser, models.IdentityBudgetAgentType)
+	if err != nil {
+		if !b.notRead() {
+			return nil // a sync came meanwhile
+		}
+		return err
+	}
+	b.restoreSpend(rows)
 	return nil
 }
