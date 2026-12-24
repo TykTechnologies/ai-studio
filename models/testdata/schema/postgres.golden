@@ -3748,10 +3748,12 @@ TABLE whatif_results
   column created_by bigint(int8) nullable=NO precision=64 scale=0
   column shared boolean(bool) nullable=NO
   column project_id bigint(int8) nullable=YES precision=64 scale=0
+  column status character varying(varchar) nullable=NO len=16 default='running'::character varying
+  column error text(text) nullable=NO default=''::text
+  column finished_at timestamp with time zone(timestamptz) nullable=YES
   column scope text(text) nullable=NO
   column levers text(text) nullable=NO
   column baseline text(text) nullable=NO
-  column projected text(text) nullable=NO
   column currency character varying(varchar) nullable=NO len=8 default=''::character varying
   column prices text(text) nullable=NO
   column created_at timestamp with time zone(timestamptz) nullable=YES
