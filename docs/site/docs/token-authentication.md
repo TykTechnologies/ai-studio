@@ -112,6 +112,22 @@ Neither profile has a `tid` claim, so the default tenant claim (`tid`) refuses e
 
 Auth0 tokens carry no tenant claim, so the issuer serves as the tenant: bind the client with **Tenant ID** = the issuer exactly as it appears in the token's `iss`, including the trailing slash, and **Client ID** = the Machine to Machine application's client ID.
 
+### Keycloak
+
+Keycloak's access tokens have no `tid` claim, so the default tenant claim (`tid`) refuses every token with 401 `invalid_token`. Only the Microgateway's log gives the reason: `claim_mismatch` (`tenant claim "tid" missing`). Set the tenant claim to `iss`.
+
+| Field | Value |
+|---|---|
+| Issuer URL | `https://<host>/realms/<realm>`, exactly as in the token's `iss` |
+| JWKS URI | `https://<host>/realms/<realm>/protocol/openid-connect/certs` |
+| Audience | The value your **Audience** mapper adds. Keycloak does not put your API in `aud` by default, so add that mapper to the client. |
+| Tenant claim | `iss` |
+| Client ID claim | `azp` (the default) |
+| Subject claim | `sub` (the default) |
+| Groups claim | `groups`, if people should get their teams from Keycloak. The client needs a **Group Membership** mapper with that claim name. With **Full group path** off the values are plain names (`eng`), otherwise paths (`/eng`). Use the same form in **Group mapping**. |
+
+The issuer serves as the tenant: to bind a client, use **Tenant ID** = the issuer exactly as it appears in the token's `iss`, and **Client ID** = the Keycloak client's client ID.
+
 ## Who a token names
 
 After a token is validated, the issuer's **identity adapter** decides who it is about: a person (the subject), an agent (the actor), or both.
