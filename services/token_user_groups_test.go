@@ -354,6 +354,48 @@ func TestTokenUserGroups_SSOLoginFirst(t *testing.T) {
 	assert.Equal(t, []string{"eng"}, teams)
 }
 
+// A user another replica just created is not this token's to set up: a
+// delegated or an older token leaves the teams a newer one gave.
+func TestTokenUserGroups_OtherReplicaCreatedTheUser(t *testing.T) {
+	for name, mod := range map[string]func(*services.TokenUserRequest){
+		"delegated":   func(r *services.TokenUserRequest) { r.KeepGroups = true },
+		"older":       func(r *services.TokenUserRequest) { r.Groups, r.IssuedAt = []string{"ops"}, r.IssuedAt-60 },
+		"without iat": func(r *services.TokenUserRequest) { r.Groups, r.IssuedAt = []string{"ops"}, 0 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTokenGroupsFixture(t)
+			f.issuer.JITProvisioning = true
+			require.NoError(t, f.svc.DB.Save(f.issuer).Error)
+			_, teams := f.use(0, nil, "eng")
+			require.Equal(t, []string{"eng"}, teams)
+			before := f.record()
+			require.NoError(t, f.svc.DB.Where("subject = ?", "00u-ivy").Delete(&models.UserExternalIdentity{}).Error)
+			raced := false
+			require.NoError(t, f.svc.DB.Callback().Query().After("gorm:query").Register("test:other_replica", func(tx *gorm.DB) {
+				if raced || tx.Statement.Table != "user_external_identities" {
+					return
+				}
+				raced = true
+				assert.NoError(t, f.svc.DB.Session(&gorm.Session{NewDB: true}).Create(&models.UserExternalIdentity{UserID: f.user.ID, IssuerID: f.issuer.ID,
+					Subject: "00u-ivy", Source: models.ExternalIdentityLinkedByJIT, IssuerKey: f.issuer.LinkKey()}).Error)
+			}))
+			req := services.TokenUserRequest{IssuerID: f.issuer.ID, Subject: "00u-ivy", Email: f.user.Email, IssuedAt: f.now}
+			mod(&req)
+			res := resolve(t, f.svc, req)
+			require.True(t, raced)
+			assert.False(t, res.Created)
+			if name == "without iat" { // it cannot change the teams, as for any user who has some
+				assert.Equal(t, services.TokenUserTokenRefused, res.Status, res.Reason)
+			} else {
+				require.Equal(t, services.TokenUserResolved, res.Status, res.Reason)
+				assert.Equal(t, f.user.ID, res.User.ID)
+			}
+			assert.Equal(t, []string{"eng"}, f.stored())
+			assert.Equal(t, before, f.record())
+		})
+	}
+}
+
 // The record and the groups are written together, also without a seat limit,
 // for which the entitlements service opens no transaction: a record without
 // its groups would tell edges that a removed team is gone.
