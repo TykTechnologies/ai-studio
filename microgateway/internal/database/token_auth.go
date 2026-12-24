@@ -57,7 +57,7 @@ type TokenUserLink struct {
 	// (models.TokenIssuer.LinkKey); the link resolves only while the
 	// installed issuer has the same key.
 	IssuerKey        string `gorm:"size:64;not null;default:''" json:"issuer_key"`
-	UserID           uint32 `gorm:"not null" json:"user_id"`
+	UserID           uint32 `gorm:"not null;index" json:"user_id"`
 	DefaultProjectID uint32 `gorm:"not null;default:0" json:"default_project_id"`
 	// HasMemberApp: the user has a project member App this edge may serve
 	// (TokenUserLink.has_member_app, TAS-84 znqr.25).
@@ -70,6 +70,9 @@ type TokenUserLink struct {
 	// entitlements (TokenBindingTable.entitlements_set). False: one that
 	// predates them, whose links are the users with a member App.
 	EntitlementsSet bool `gorm:"not null;default:false" json:"entitlements_set"`
+	// Groups is the last token the user's groups followed, as JSON
+	// (services.UserGroups, TAS-84 znqr.312); "" when none has.
+	Groups string `gorm:"type:text;not null;default:''" json:"groups"`
 	// Disabled: the user is disabled (TokenUserLink.disabled, znqr.427).
 	Disabled bool `gorm:"not null;default:false" json:"disabled"`
 }

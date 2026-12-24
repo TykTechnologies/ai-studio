@@ -3295,6 +3295,13 @@ TABLE user_notice_dismissals
   column `key` text NOT NULL
   column `dismissed_at` datetime NOT NULL
   index CREATE UNIQUE INDEX `idx_user_notice_dismissals_user_key` ON `user_notice_dismissals`(`user_id`,`key`)
+TABLE user_token_groups
+  column `user_id` integer
+  column `issuer_id` integer NOT NULL
+  column `groups` text NOT NULL
+  column `issued_at` integer NOT NULL
+  column `updated_at` datetime
+  constraint PRIMARY KEY (`user_id`)
 TABLE users
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime

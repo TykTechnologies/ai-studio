@@ -61,6 +61,9 @@ type ServiceContainer struct {
 	// control stream, never on the edge's event bus: the request carries
 	// the user's token, and gateway plugins subscribe to the bus.
 	UserProvision func(tokenauth.UserProvisionRequest)
+	// TokenUsers has the control plane give a user the groups of a token
+	// (TAS-84 znqr.312); nil off an edge.
+	TokenUsers TokenUserSyncer
 	// IdentityDenied reports a request refused by an identity requirement
 	// to the control plane's audit trail (pkg/identityaudit); nil off an
 	// edge.

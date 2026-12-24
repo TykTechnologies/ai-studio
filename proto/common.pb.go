@@ -4181,8 +4181,18 @@ type TokenIssuerConfig struct {
 	// which the hub validates itself). Set only while it is on, so an issuer
 	// without it keeps its checksum.
 	JitProvisioning bool `protobuf:"varint,17,opt,name=jit_provisioning,json=jitProvisioning,proto3" json:"jit_provisioning,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// The groups of the issuer's users follow its tokens' groups claim
+	// (identity contract R12, TAS-84 znqr.312): the claim, the Studio group of
+	// each value, and the group of a user with no mapped value (0: none). An
+	// edge compares a token's groups with the ones its user was last given
+	// (TokenUserLink.groups) and has the hub apply newer ones (SyncTokenUser).
+	// Set only with a groups claim, so an issuer without one keeps its
+	// checksum.
+	GroupsClaim    string            `protobuf:"bytes,18,opt,name=groups_claim,json=groupsClaim,proto3" json:"groups_claim,omitempty"`
+	GroupMapping   map[string]uint32 `protobuf:"bytes,19,rep,name=group_mapping,json=groupMapping,proto3" json:"group_mapping,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"varint,2,opt,name=value"`
+	DefaultGroupId uint32            `protobuf:"varint,20,opt,name=default_group_id,json=defaultGroupId,proto3" json:"default_group_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *TokenIssuerConfig) Reset() {
@@ -4332,6 +4342,27 @@ func (x *TokenIssuerConfig) GetJitProvisioning() bool {
 		return x.JitProvisioning
 	}
 	return false
+}
+
+func (x *TokenIssuerConfig) GetGroupsClaim() string {
+	if x != nil {
+		return x.GroupsClaim
+	}
+	return ""
+}
+
+func (x *TokenIssuerConfig) GetGroupMapping() map[string]uint32 {
+	if x != nil {
+		return x.GroupMapping
+	}
+	return nil
+}
+
+func (x *TokenIssuerConfig) GetDefaultGroupId() uint32 {
+	if x != nil {
+		return x.DefaultGroupId
+	}
+	return 0
 }
 
 // TokenAuthSettingsConfig is the validation and provisioning settings
@@ -5788,7 +5819,7 @@ const file_proto_common_proto_rawDesc = "" +
 	"\x05value\x18\x04 \x01(\tR\x05value\"t\n" +
 	"\x15ProjectSettingsConfig\x12'\n" +
 	"\x0frequire_project\x18\x01 \x01(\bR\x0erequireProject\x122\n" +
-	"\x15personal_keys_enabled\x18\x02 \x01(\bR\x13personalKeysEnabled\"\xcc\x06\n" +
+	"\x15personal_keys_enabled\x18\x02 \x01(\bR\x13personalKeysEnabled\"\xb2\b\n" +
 	"\x11TokenIssuerConfig\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\rR\x02id\x12\x12\n" +
 	"\x04slug\x18\x02 \x01(\tR\x04slug\x12\x12\n" +
@@ -5808,13 +5839,19 @@ const file_proto_common_proto_rawDesc = "" +
 	"\aenabled\x18\x0e \x01(\bR\aenabled\x12\x18\n" +
 	"\aadapter\x18\x0f \x01(\tR\aadapter\x12!\n" +
 	"\fsubject_mode\x18\x10 \x01(\tR\vsubjectMode\x12)\n" +
-	"\x10jit_provisioning\x18\x11 \x01(\bR\x0fjitProvisioning\x1aC\n" +
+	"\x10jit_provisioning\x18\x11 \x01(\bR\x0fjitProvisioning\x12!\n" +
+	"\fgroups_claim\x18\x12 \x01(\tR\vgroupsClaim\x12V\n" +
+	"\rgroup_mapping\x18\x13 \x03(\v21.microgateway.TokenIssuerConfig.GroupMappingEntryR\fgroupMapping\x12(\n" +
+	"\x10default_group_id\x18\x14 \x01(\rR\x0edefaultGroupId\x1aC\n" +
 	"\x15AdditionalClaimsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1aJ\n" +
 	"\x1cRequestHeadersEncryptedEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xd2\x02\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a?\n" +
+	"\x11GroupMappingEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\rR\x05value:\x028\x01\"\xd2\x02\n" +
 	"\x17TokenAuthSettingsConfig\x123\n" +
 	"\x16jwks_cache_ttl_seconds\x18\x01 \x01(\x05R\x13jwksCacheTtlSeconds\x123\n" +
 	"\x16jwks_max_stale_seconds\x18\x02 \x01(\x05R\x13jwksMaxStaleSeconds\x120\n" +
@@ -5943,7 +5980,7 @@ func file_proto_common_proto_rawDescGZIP() []byte {
 }
 
 var file_proto_common_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_proto_common_proto_msgTypes = make([]protoimpl.MessageInfo, 49)
+var file_proto_common_proto_msgTypes = make([]protoimpl.MessageInfo, 50)
 var file_proto_common_proto_goTypes = []any{
 	(ConfigurationChange_ChangeType)(0),  // 0: microgateway.ConfigurationChange.ChangeType
 	(ConfigurationChange_EntityType)(0),  // 1: microgateway.ConfigurationChange.EntityType
@@ -5996,60 +6033,61 @@ var file_proto_common_proto_goTypes = []any{
 	nil,                                  // 48: microgateway.PluginConfig.ConfigSecretsEncryptedEntry
 	nil,                                  // 49: microgateway.TokenIssuerConfig.AdditionalClaimsEntry
 	nil,                                  // 50: microgateway.TokenIssuerConfig.RequestHeadersEncryptedEntry
-	nil,                                  // 51: microgateway.HealthStatus.MetricsEntry
-	(*timestamppb.Timestamp)(nil),        // 52: google.protobuf.Timestamp
+	nil,                                  // 51: microgateway.TokenIssuerConfig.GroupMappingEntry
+	nil,                                  // 52: microgateway.HealthStatus.MetricsEntry
+	(*timestamppb.Timestamp)(nil),        // 53: google.protobuf.Timestamp
 }
 var file_proto_common_proto_depIdxs = []int32{
-	52, // 0: microgateway.LLMConfig.created_at:type_name -> google.protobuf.Timestamp
-	52, // 1: microgateway.LLMConfig.updated_at:type_name -> google.protobuf.Timestamp
-	52, // 2: microgateway.LLMConfig.resource_signing_prev_expires_at:type_name -> google.protobuf.Timestamp
+	53, // 0: microgateway.LLMConfig.created_at:type_name -> google.protobuf.Timestamp
+	53, // 1: microgateway.LLMConfig.updated_at:type_name -> google.protobuf.Timestamp
+	53, // 2: microgateway.LLMConfig.resource_signing_prev_expires_at:type_name -> google.protobuf.Timestamp
 	46, // 3: microgateway.LLMConfig.metadata_secrets_encrypted:type_name -> microgateway.LLMConfig.MetadataSecretsEncryptedEntry
 	5,  // 4: microgateway.LLMConfig.rate_limit_rules:type_name -> microgateway.RateLimitRule
 	34, // 5: microgateway.LLMConfig.token_auth:type_name -> microgateway.EndpointTokenAuthConfig
 	4,  // 6: microgateway.LLMConfig.identity_requirements:type_name -> microgateway.IdentityRequirements
 	47, // 7: microgateway.RateLimitRule.match:type_name -> microgateway.RateLimitRule.MatchEntry
-	52, // 8: microgateway.AppConfig.created_at:type_name -> google.protobuf.Timestamp
-	52, // 9: microgateway.AppConfig.updated_at:type_name -> google.protobuf.Timestamp
+	53, // 8: microgateway.AppConfig.created_at:type_name -> google.protobuf.Timestamp
+	53, // 9: microgateway.AppConfig.updated_at:type_name -> google.protobuf.Timestamp
 	44, // 10: microgateway.AppConfig.plugin_resources:type_name -> microgateway.PluginResourceAssociation
 	29, // 11: microgateway.AppConfig.agent:type_name -> microgateway.AgentAppConfig
-	52, // 12: microgateway.TokenConfig.created_at:type_name -> google.protobuf.Timestamp
-	52, // 13: microgateway.TokenConfig.updated_at:type_name -> google.protobuf.Timestamp
-	52, // 14: microgateway.ModelPriceConfig.created_at:type_name -> google.protobuf.Timestamp
-	52, // 15: microgateway.ModelPriceConfig.updated_at:type_name -> google.protobuf.Timestamp
-	52, // 16: microgateway.FilterConfig.created_at:type_name -> google.protobuf.Timestamp
-	52, // 17: microgateway.FilterConfig.updated_at:type_name -> google.protobuf.Timestamp
-	52, // 18: microgateway.PluginConfig.created_at:type_name -> google.protobuf.Timestamp
-	52, // 19: microgateway.PluginConfig.updated_at:type_name -> google.protobuf.Timestamp
+	53, // 12: microgateway.TokenConfig.created_at:type_name -> google.protobuf.Timestamp
+	53, // 13: microgateway.TokenConfig.updated_at:type_name -> google.protobuf.Timestamp
+	53, // 14: microgateway.ModelPriceConfig.created_at:type_name -> google.protobuf.Timestamp
+	53, // 15: microgateway.ModelPriceConfig.updated_at:type_name -> google.protobuf.Timestamp
+	53, // 16: microgateway.FilterConfig.created_at:type_name -> google.protobuf.Timestamp
+	53, // 17: microgateway.FilterConfig.updated_at:type_name -> google.protobuf.Timestamp
+	53, // 18: microgateway.PluginConfig.created_at:type_name -> google.protobuf.Timestamp
+	53, // 19: microgateway.PluginConfig.updated_at:type_name -> google.protobuf.Timestamp
 	48, // 20: microgateway.PluginConfig.config_secrets_encrypted:type_name -> microgateway.PluginConfig.ConfigSecretsEncryptedEntry
 	34, // 21: microgateway.PluginConfig.token_auth:type_name -> microgateway.EndpointTokenAuthConfig
 	14, // 22: microgateway.ModelRouterConfig.pools:type_name -> microgateway.ModelPoolConfig
-	52, // 23: microgateway.ModelRouterConfig.created_at:type_name -> google.protobuf.Timestamp
-	52, // 24: microgateway.ModelRouterConfig.updated_at:type_name -> google.protobuf.Timestamp
+	53, // 23: microgateway.ModelRouterConfig.created_at:type_name -> google.protobuf.Timestamp
+	53, // 24: microgateway.ModelRouterConfig.updated_at:type_name -> google.protobuf.Timestamp
 	34, // 25: microgateway.ModelRouterConfig.token_auth:type_name -> microgateway.EndpointTokenAuthConfig
-	52, // 26: microgateway.SemanticRouterConfig.created_at:type_name -> google.protobuf.Timestamp
-	52, // 27: microgateway.SemanticRouterConfig.updated_at:type_name -> google.protobuf.Timestamp
+	53, // 26: microgateway.SemanticRouterConfig.created_at:type_name -> google.protobuf.Timestamp
+	53, // 27: microgateway.SemanticRouterConfig.updated_at:type_name -> google.protobuf.Timestamp
 	34, // 28: microgateway.SemanticRouterConfig.token_auth:type_name -> microgateway.EndpointTokenAuthConfig
 	15, // 29: microgateway.ModelPoolConfig.vendors:type_name -> microgateway.PoolVendorConfig
 	16, // 30: microgateway.PoolVendorConfig.mappings:type_name -> microgateway.ModelMappingConfig
-	52, // 31: microgateway.ToolConfig.created_at:type_name -> google.protobuf.Timestamp
-	52, // 32: microgateway.ToolConfig.updated_at:type_name -> google.protobuf.Timestamp
+	53, // 31: microgateway.ToolConfig.created_at:type_name -> google.protobuf.Timestamp
+	53, // 32: microgateway.ToolConfig.updated_at:type_name -> google.protobuf.Timestamp
 	34, // 33: microgateway.ToolConfig.token_auth:type_name -> microgateway.EndpointTokenAuthConfig
-	52, // 34: microgateway.DatasourceConfig.created_at:type_name -> google.protobuf.Timestamp
-	52, // 35: microgateway.DatasourceConfig.updated_at:type_name -> google.protobuf.Timestamp
+	53, // 34: microgateway.DatasourceConfig.created_at:type_name -> google.protobuf.Timestamp
+	53, // 35: microgateway.DatasourceConfig.updated_at:type_name -> google.protobuf.Timestamp
 	34, // 36: microgateway.DatasourceConfig.token_auth:type_name -> microgateway.EndpointTokenAuthConfig
 	4,  // 37: microgateway.DatasourceConfig.identity_requirements:type_name -> microgateway.IdentityRequirements
-	52, // 38: microgateway.OAuthClientConfig.created_at:type_name -> google.protobuf.Timestamp
-	52, // 39: microgateway.OAuthClientConfig.updated_at:type_name -> google.protobuf.Timestamp
-	52, // 40: microgateway.AccessTokenConfig.expires_at:type_name -> google.protobuf.Timestamp
-	52, // 41: microgateway.AccessTokenConfig.created_at:type_name -> google.protobuf.Timestamp
-	52, // 42: microgateway.AccessTokenConfig.updated_at:type_name -> google.protobuf.Timestamp
+	53, // 38: microgateway.OAuthClientConfig.created_at:type_name -> google.protobuf.Timestamp
+	53, // 39: microgateway.OAuthClientConfig.updated_at:type_name -> google.protobuf.Timestamp
+	53, // 40: microgateway.AccessTokenConfig.expires_at:type_name -> google.protobuf.Timestamp
+	53, // 41: microgateway.AccessTokenConfig.created_at:type_name -> google.protobuf.Timestamp
+	53, // 42: microgateway.AccessTokenConfig.updated_at:type_name -> google.protobuf.Timestamp
 	21, // 43: microgateway.AccessTokenConfig.sign_in:type_name -> microgateway.SignInBinding
 	3,  // 44: microgateway.ConfigurationSnapshot.llms:type_name -> microgateway.LLMConfig
 	7,  // 45: microgateway.ConfigurationSnapshot.apps:type_name -> microgateway.AppConfig
 	9,  // 46: microgateway.ConfigurationSnapshot.model_prices:type_name -> microgateway.ModelPriceConfig
 	10, // 47: microgateway.ConfigurationSnapshot.filters:type_name -> microgateway.FilterConfig
 	11, // 48: microgateway.ConfigurationSnapshot.plugins:type_name -> microgateway.PluginConfig
-	52, // 49: microgateway.ConfigurationSnapshot.snapshot_time:type_name -> google.protobuf.Timestamp
+	53, // 49: microgateway.ConfigurationSnapshot.snapshot_time:type_name -> google.protobuf.Timestamp
 	12, // 50: microgateway.ConfigurationSnapshot.model_routers:type_name -> microgateway.ModelRouterConfig
 	17, // 51: microgateway.ConfigurationSnapshot.tools:type_name -> microgateway.ToolConfig
 	18, // 52: microgateway.ConfigurationSnapshot.datasources:type_name -> microgateway.DatasourceConfig
@@ -6068,7 +6106,7 @@ var file_proto_common_proto_depIdxs = []int32{
 	29, // 65: microgateway.ConfigurationSnapshot.agent_apps:type_name -> microgateway.AgentAppConfig
 	40, // 66: microgateway.ConfigurationSnapshot.span_user_id:type_name -> microgateway.SpanUserIDPolicy
 	24, // 67: microgateway.ConfigurationSnapshot.spiffe_trust_domains:type_name -> microgateway.SPIFFETrustDomainConfig
-	52, // 68: microgateway.ConfigurationSnapshot.read_at:type_name -> google.protobuf.Timestamp
+	53, // 68: microgateway.ConfigurationSnapshot.read_at:type_name -> google.protobuf.Timestamp
 	23, // 69: microgateway.ConfigurationSnapshot.custom_agent_types:type_name -> microgateway.CustomAgentTypeConfig
 	25, // 70: microgateway.ConfigurationSnapshot.context_ledger:type_name -> microgateway.ContextLedgerConfig
 	28, // 71: microgateway.ContextLedgerConfig.known_fingerprints:type_name -> microgateway.KnownFingerprintConfig
@@ -6077,19 +6115,20 @@ var file_proto_common_proto_depIdxs = []int32{
 	30, // 74: microgateway.AgentAppConfig.bindings:type_name -> microgateway.AgentBindingConfig
 	49, // 75: microgateway.TokenIssuerConfig.additional_claims:type_name -> microgateway.TokenIssuerConfig.AdditionalClaimsEntry
 	50, // 76: microgateway.TokenIssuerConfig.request_headers_encrypted:type_name -> microgateway.TokenIssuerConfig.RequestHeadersEncryptedEntry
-	38, // 77: microgateway.PromptTemplateConfig.parts:type_name -> microgateway.PromptTemplatePart
-	0,  // 78: microgateway.ConfigurationChange.change_type:type_name -> microgateway.ConfigurationChange.ChangeType
-	1,  // 79: microgateway.ConfigurationChange.entity_type:type_name -> microgateway.ConfigurationChange.EntityType
-	52, // 80: microgateway.ConfigurationChange.timestamp:type_name -> google.protobuf.Timestamp
-	2,  // 81: microgateway.HealthStatus.status:type_name -> microgateway.HealthStatus.Status
-	52, // 82: microgateway.HealthStatus.timestamp:type_name -> google.protobuf.Timestamp
-	51, // 83: microgateway.HealthStatus.metrics:type_name -> microgateway.HealthStatus.MetricsEntry
-	45, // 84: microgateway.PluginResourceAssociation.instances:type_name -> microgateway.ResourceInstanceSnapshot
-	85, // [85:85] is the sub-list for method output_type
-	85, // [85:85] is the sub-list for method input_type
-	85, // [85:85] is the sub-list for extension type_name
-	85, // [85:85] is the sub-list for extension extendee
-	0,  // [0:85] is the sub-list for field type_name
+	51, // 77: microgateway.TokenIssuerConfig.group_mapping:type_name -> microgateway.TokenIssuerConfig.GroupMappingEntry
+	38, // 78: microgateway.PromptTemplateConfig.parts:type_name -> microgateway.PromptTemplatePart
+	0,  // 79: microgateway.ConfigurationChange.change_type:type_name -> microgateway.ConfigurationChange.ChangeType
+	1,  // 80: microgateway.ConfigurationChange.entity_type:type_name -> microgateway.ConfigurationChange.EntityType
+	53, // 81: microgateway.ConfigurationChange.timestamp:type_name -> google.protobuf.Timestamp
+	2,  // 82: microgateway.HealthStatus.status:type_name -> microgateway.HealthStatus.Status
+	53, // 83: microgateway.HealthStatus.timestamp:type_name -> google.protobuf.Timestamp
+	52, // 84: microgateway.HealthStatus.metrics:type_name -> microgateway.HealthStatus.MetricsEntry
+	45, // 85: microgateway.PluginResourceAssociation.instances:type_name -> microgateway.ResourceInstanceSnapshot
+	86, // [86:86] is the sub-list for method output_type
+	86, // [86:86] is the sub-list for method input_type
+	86, // [86:86] is the sub-list for extension type_name
+	86, // [86:86] is the sub-list for extension extendee
+	0,  // [0:86] is the sub-list for field type_name
 }
 
 func init() { file_proto_common_proto_init() }
@@ -6103,7 +6142,7 @@ func file_proto_common_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_common_proto_rawDesc), len(file_proto_common_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   49,
+			NumMessages:   50,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

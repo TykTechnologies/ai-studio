@@ -247,7 +247,8 @@ func value(v any) blockBody {
 	return jsonBody(v)
 }
 
-func isText(v any) bool {
+// IsText reports whether a content element of this type is text.
+func IsText(v any) bool {
 	switch v {
 	case "text", "input_text", "output_text":
 		return true
@@ -263,7 +264,7 @@ func result(v any) (blockBody, []int) {
 		return value(v), nil
 	}
 	if len(elems) == 1 {
-		if e, ok := elems[0].(*object); ok && isText(e.get("type")) {
+		if e, ok := elems[0].(*object); ok && IsText(e.get("type")) {
 			return textBody(str(e, "text")), marks(e)
 		}
 	}
@@ -408,7 +409,7 @@ func (r *reader) element(role Role, e *object) {
 	}
 
 	switch {
-	case isText(typ):
+	case IsText(typ):
 		text, kind := str(e, "text"), KindText
 		if r.leading && r.format == FormatAnthropic && strings.HasPrefix(text, billingHeader) && !strings.Contains(text, "\n") {
 			kind = KindClientMeta

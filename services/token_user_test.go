@@ -31,7 +31,12 @@ func (r *tokenUserAudit) Record(_ context.Context, rec *models.AuditRecord) erro
 
 func newTokenUserService(t *testing.T, mod func(*models.TokenIssuer)) (*services.Service, *models.TokenIssuer, *tokenUserAudit) {
 	t.Helper()
-	svc := services.NewService(apitest.SetupTestDB(t))
+	return newTokenUserServiceOn(t, apitest.SetupTestDB(t), mod)
+}
+
+func newTokenUserServiceOn(t *testing.T, db *gorm.DB, mod func(*models.TokenIssuer)) (*services.Service, *models.TokenIssuer, *tokenUserAudit) {
+	t.Helper()
+	svc := services.NewService(db)
 	trail := &tokenUserAudit{}
 	svc.SetAuditService(trail)
 	issuer := &models.TokenIssuer{Name: "Okta", Slug: "okta", IssuerURL: "https://acme.okta.com", Audience: "api://ai", Enabled: true}
@@ -174,7 +179,7 @@ func TestResolveTokenUserGroupMappingAppliesOnNextRequest(t *testing.T) {
 	erin := newTokenUser(t, svc, "erin@example.com")
 	_, err := svc.LinkUserExternalIdentity(erin.ID, issuer.ID, "00u-erin")
 	require.NoError(t, err)
-	req := services.TokenUserRequest{IssuerID: issuer.ID, Subject: "00u-erin", Groups: []string{"idp-eng", "idp-other"}}
+	req := services.TokenUserRequest{IssuerID: issuer.ID, Subject: "00u-erin", Groups: []string{"idp-eng", "idp-other"}, IssuedAt: 1000}
 
 	// No groups claim: teams are Studio's to manage.
 	require.NoError(t, svc.DB.Model(&models.User{ID: erin.ID}).Association("Groups").Append(ops))
@@ -194,12 +199,12 @@ func TestResolveTokenUserGroupMappingAppliesOnNextRequest(t *testing.T) {
 
 	issuer.DefaultGroupID = &fallback.ID
 	require.NoError(t, svc.DB.Save(issuer).Error)
-	res = resolve(t, svc, services.TokenUserRequest{IssuerID: issuer.ID, Subject: "00u-erin", Groups: []string{"idp-unknown"}})
+	res = resolve(t, svc, services.TokenUserRequest{IssuerID: issuer.ID, Subject: "00u-erin", Groups: []string{"idp-unknown"}, IssuedAt: 1001})
 	assert.ElementsMatch(t, []string{models.DefaultGroupName, "Everyone else"}, groupNames(res.User), "nothing matched: the default team")
 
 	// A mapped team deleted since is skipped.
 	require.NoError(t, svc.DB.Delete(fallback).Error)
-	res = resolve(t, svc, services.TokenUserRequest{IssuerID: issuer.ID, Subject: "00u-erin"})
+	res = resolve(t, svc, services.TokenUserRequest{IssuerID: issuer.ID, Subject: "00u-erin", IssuedAt: 1002})
 	assert.ElementsMatch(t, []string{models.DefaultGroupName}, groupNames(res.User))
 
 	var stored models.User

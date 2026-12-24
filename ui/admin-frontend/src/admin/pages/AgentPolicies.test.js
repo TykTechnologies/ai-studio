@@ -14,13 +14,14 @@ jest.mock("../utils/apiClient", () => ({
   default: { get: jest.fn(), post: jest.fn(), put: jest.fn(), delete: jest.fn() },
 }));
 let mockGranted = () => true;
-jest.mock("../context/PermissionsContext", () => ({ usePermissions: () => ({ can: (p) => mockGranted(p) }) }));
+jest.mock("../context/PermissionsContext", () => ({ usePermissions: () => ({ can: (p) => mockGranted(p), canAnywhere: (p) => mockGranted(p) }) }));
 
 const eng = { id: "eng", name: "Engineering", description: "For all.", current_version: "2", updated_at: "2026-12-01T10:00:00Z" };
 const draft = { id: "draft", name: "Draft", description: "", current_version: "", updated_at: "2026-12-01T10:00:00Z" };
 const version = (n) => ({ pack_id: "eng", version: n, checksum: `sum-of-version-${n}`, published_by: 1, published_at: "2026-12-01T10:00:00Z" });
 const policyOf = (n) => ({ schema_version: 1, models: { default: `model-${n}` } });
 const answer = (data) => Promise.resolve({ data: { data } });
+const only = (list, packId) => (packId ? list.filter((a) => a.pack_id === packId) : list);
 let routes;
 
 const renderAt = (path) =>
@@ -58,8 +59,8 @@ beforeEach(() => {
     "/agent-types": [{ id: "claude_code", name: "Claude Code" }],
     "/projects": [{ id: "7", attributes: { name: "Checkout" } }],
   };
-  apiClient.get.mockImplementation((url) =>
-    routes[url] ? answer(routes[url]) : Promise.reject({ response: { status: 404, data: { errors: [{ detail: `no ${url}` }] } } }),
+  apiClient.get.mockImplementation((url, config) =>
+    routes[url] ? answer(only(routes[url], config?.params?.pack_id)) : Promise.reject({ response: { status: 404, data: { errors: [{ detail: `no ${url}` }] } } }),
   );
 });
 
@@ -72,6 +73,13 @@ describe("AgentPolicies", () => {
     expect(within(table).queryByText(/codex/)).not.toBeInTheDocument();
     expect(within(table).getByText("Not published")).toBeInTheDocument();
     expect(within(table).getByText("Nothing")).toBeInTheDocument();
+  });
+
+  it("does not ask for projects without the permission to read them", async () => {
+    mockGranted = (p) => p === "policy-packs:read";
+    renderAt("/admin/agent-policies");
+    expect(await screen.findByText("All agent types, project #7")).toBeInTheDocument();
+    expect(apiClient.get.mock.calls.map(([url]) => url)).not.toContain("/projects");
   });
 
   it("does not say that there are no policies if they could not be loaded", async () => {

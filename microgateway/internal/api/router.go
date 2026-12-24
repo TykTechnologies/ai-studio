@@ -288,7 +288,9 @@ func refuseEndpointCredential(c *gin.Context, config *RouterConfig, warnings *wa
 		c.JSON(pe.Status, gin.H{"error": string(pe.Code)})
 		return true
 	case proxy.RefusalCheckUnavailable:
-		if warnings.Allow(fmt.Sprintf("credential-check/%d", pluginID)) {
+		// A token user's groups that the control plane could not check are
+		// logged where they are asked for.
+		if !errors.Is(res.Err, coresvc.ErrTokenUserUnavailable) && warnings.Allow(fmt.Sprintf("credential-check/%d", pluginID)) {
 			log.Warn().Err(res.Err).Uint("plugin_id", pluginID).Msg("Credential could not be checked; answering 503 on the plugin endpoint")
 		}
 		// No usable keys of the token's issuer has a reason, and counts by it.

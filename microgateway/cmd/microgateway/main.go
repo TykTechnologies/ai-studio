@@ -26,6 +26,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/capture"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/classify"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/filterscript"
 	"github.com/TykTechnologies/midsommar/v2/pkg/fipsinfo"
@@ -202,6 +203,7 @@ func main() {
 		serviceContainer.TokenBindings = tokenBindings
 		if edgeClient != nil {
 			serviceContainer.TokenClients = edgeClient
+			serviceContainer.TokenUsers = edgeClient
 			serviceContainer.AccessTokens = edgeClient
 			// Users for verified token subjects are provisioned on the
 			// hub, which this edge asks on its control stream, never on
@@ -511,9 +513,14 @@ func main() {
 
 	// The context ledger (Enterprise) records once the hub has sent its key.
 	if pm := serviceContainer.PluginManager; cfg.IsEdge() && aiconfig.IsEnterprise() && pm != nil && pm.HasAnalyticsPulse() {
-		ledger := capture.New(pm.BufferLedgerEntry, capture.Options{})
-		pm.EnableContextLedger(ledger.On)
-		services.StartContextLedger(ledger)
+		if adapter, ok := srv.GatewayServices().(*services.GatewayServiceAdapter); ok {
+			classifier := classify.New(pm, services.LedgerAsker(adapter))
+			ledger := capture.New(classifier.Take, capture.Options{})
+			pm.EnableContextLedger(ledger.On)
+			services.StartContextLedger(ledger, classifier)
+		} else {
+			log.Error().Msg("Context ledger: the gateway's services do not support it; this edge records nothing")
+		}
 	}
 
 	// Now that server is created, set the gateway reloader on edge reload handler

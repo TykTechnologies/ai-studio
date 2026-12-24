@@ -10,6 +10,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/classify"
 	"github.com/TykTechnologies/midsommar/v2/pkg/decisions"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -262,8 +263,8 @@ func TestCategoryNumbersAtOnce_Postgres(t *testing.T) {
 func TestQuestion(t *testing.T) {
 	db := pgtest.OpenSQLite(t)
 	_, v := starter(t, db)
-	q := Question(append(v.Categories, TaxonomyCategory{Key: "legal", Name: "Legal"}, TaxonomyCategory{Key: "legal.nda", Name: "NDAs", Description: "Signed ones.", Parent: "legal"}))
-	assert.Equal(t, []string{decisions.TypeChoice, QuestionName}, []string{q.Type, q.Name})
+	q := question(append(v.Categories, TaxonomyCategory{Key: "legal", Name: "Legal"}, TaxonomyCategory{Key: "legal.nda", Name: "NDAs", Description: "Signed ones.", Parent: "legal"}))
+	assert.Equal(t, []string{decisions.TypeChoice, classify.QuestionName}, []string{q.Type, q.Name})
 	choices := map[string]string{}
 	for _, c := range q.Choices {
 		choices[c.Value] = c.Description

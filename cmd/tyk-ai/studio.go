@@ -90,8 +90,10 @@ func (a *app) get(ctx context.Context, t cliflags.Target, path, etag string, tok
 		return nil, unavailable(detail)
 	case res.StatusCode == http.StatusUnauthorized && refused.Error == "invalid_token":
 		return nil, fmt.Errorf("%w. Run: %s", errTokenRefused, t.Command("login"))
-	case why != "" && (refused.Error == "policy_not_servable" || refused.Error == "project_required"):
+	case why != "" && refused.Error == "policy_not_servable":
 		return nil, errors.New(why)
+	case why != "" && refused.Error == "project_required":
+		return nil, fmt.Errorf("%s To sign in, run: %s", why, t.Command("login"))
 	case why == "":
 		detail += "; check the address of AI Studio"
 	}

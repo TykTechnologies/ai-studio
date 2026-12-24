@@ -13,6 +13,7 @@ import {
 import { PrimaryButton } from "../../styles/sharedStyles";
 import { agentTypeName } from "../coding-agents/format";
 import useAgentTypeCatalog from "../coding-agents/useAgentTypeCatalog";
+import WarningList from "./WarningList";
 
 const ConfirmDialog = ({ reports, catalog, onConfirm, onCancel }) => {
   const [checked, setChecked] = useState([]);
@@ -29,15 +30,7 @@ const ConfirmDialog = ({ reports, catalog, onConfirm, onCancel }) => {
                 {name}
               </Typography>
               {r.refused && <Typography variant="body2">It gets no settings: {r.refused}</Typography>}
-              <ul>
-                {(r.not_enforced || []).map((w) => (
-                  <li key={`${w.field}-${w.message}`}>
-                    <Typography variant="body2">
-                      {w.field && <code>{w.field}</code>} {w.message}
-                    </Typography>
-                  </li>
-                ))}
-              </ul>
+              <WarningList warnings={r.not_enforced} />
               <FormControlLabel
                 control={<Checkbox checked={checked.includes(r.agent_type)} onChange={() => toggle(r.agent_type)} />}
                 label={`I accept this for ${name}`}
