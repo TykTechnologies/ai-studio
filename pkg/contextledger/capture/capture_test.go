@@ -42,7 +42,7 @@ func newEdge(t testing.TB, opts Options) *edge {
 		e.entries <- en
 		return !refuse
 	}, opts)
-	e.r.SetKey(testKey(t, 1), 7, nil)
+	e.r.SetKey(testKey(t, 1), 7)
 	t.Cleanup(func() { _ = e.r.Close(context.Background()) })
 	return e
 }
@@ -298,9 +298,9 @@ func TestRecord_Threads(t *testing.T) {
 	assert.Equal(t, contextledger.DeltaFirst, first(func(c *models.LedgerCall) { c.SessionID = "s2" }))
 	assert.Equal(t, contextledger.DeltaFirst, first(func(c *models.LedgerCall) { c.ThreadID = "agent-1" }))
 	assert.Equal(t, contextledger.DeltaAppend, first(func(*models.LedgerCall) {}))
-	e.r.SetKey(testKey(t, 1), 8, nil)
+	e.r.SetKey(testKey(t, 1), 8)
 	assert.Equal(t, contextledger.DeltaAppend, first(func(*models.LedgerCall) {}), "a snapshot brings the same key again")
-	e.r.SetKey(testKey(t, 2), 8, nil)
+	e.r.SetKey(testKey(t, 2), 8)
 	en := e.say("q1", "q2")
 	assert.Equal(t, contextledger.DeltaFirst, en.Call.Delta)
 	assert.EqualValues(t, 2, en.Call.KeyID)
@@ -332,10 +332,10 @@ func TestRecord_NoRows(t *testing.T) {
 	e.nothing(with(func(c *Call) { c.Response = func() ([]contextledger.Block, error) { panic("content") } }))
 	e.nothing(with(func(c *Call) { c.Request = body(t, say(system, strings.Repeat("x", 1000))) }))
 	e.nothing(with(func(c *Call) { c.ResponseBytes = 1000 }))
-	e.r.SetKey(nil, 0, nil)
+	e.r.SetKey(nil, 0)
 	assert.False(t, e.r.On())
 	e.nothing(good())
-	e.r.SetKey(testKey(t, 1), 7, nil)
+	e.r.SetKey(testKey(t, 1), 7)
 
 	// None of them is a parent. Neither is a call whose rows were dropped.
 	e.refuse = true
@@ -450,7 +450,7 @@ func TestRecord_QueueIsBounded(t *testing.T) {
 		recorded++
 		return true
 	}, Options{Workers: 1, QueueBytes: 10_000})
-	r.SetKey(testKey(t, 1), 1, nil)
+	r.SetKey(testKey(t, 1), 1)
 	b := body(t, say(system, strings.Repeat("x", 1000)))
 	start := time.Now()
 	for range 100 {
@@ -673,42 +673,6 @@ func session(tb testing.TB, n int) []byte {
 	return body(tb, req)
 }
 
-// The hub's dictionary places what the rules can't, and nothing else.
-func TestRecord_Known(t *testing.T) {
-	e := newEdge(t, Options{})
-	send := func(session string) *Entry {
-		req := say(system, "q")
-		content := req.Messages[0]["content"].([]map[string]any)
-		req.Messages[0]["content"] = append(content, map[string]any{"type": "new_kind", "x": 1}, map[string]any{"type": "new_kind", "x": 2})
-		c := callOf(body(t, req))
-		c.Row.SessionID = session
-		return e.record(c)
-	}
-	got := func(en *Entry) (out []string) {
-		for _, b := range en.Blocks {
-			out = append(out, fmt.Sprintf("%d by %d", b.CategoryID, b.Source))
-		}
-		return out
-	}
-	before := send("a")
-	want := []string{"1 by 1", "20 by 1", "90 by 1", "90 by 1", "61 by 1"} // system prompt, user input, two unknown, answer
-	require.Equal(t, want, got(before))
-
-	known := map[contextledger.Hash]contextledger.CategoryID{}
-	for i, b := range before.Blocks {
-		if i != 3 {
-			known[contextledger.Hash(b.Fingerprint)] = 1000
-		}
-	}
-	e.r.SetKey(testKey(t, 1), 8, known)
-	want[2] = "1000 by 2"
-	after := send("b")
-	assert.Equal(t, want, got(after))
-	assert.EqualValues(t, 8, after.Call.TaxonomyVersionID)
-	e.r.SetKey(testKey(t, 1), 9, nil)
-	assert.Equal(t, got(before), got(send("c")), "another version without it")
-}
-
 // BenchmarkBuild is the CPU time of a call on a worker, after its response.
 func BenchmarkBuild(b *testing.B) {
 	for _, kb := range []int{50, 200, 740, 2000} {
@@ -736,7 +700,7 @@ func TestToolRef(t *testing.T) {
 	defer func() { _ = r.Close(context.Background()) }()
 	assert.Empty(t, r.ToolRef("t1"), "off")
 	key := testKey(t, 1)
-	r.SetKey(key, 1, nil)
+	r.SetKey(key, 1)
 	ref := key.ToolRef("t1")
 	assert.Equal(t, hex.EncodeToString(ref[:]), r.ToolRef("t1"))
 	assert.Empty(t, r.ToolRef(""))

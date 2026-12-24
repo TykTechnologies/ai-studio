@@ -311,7 +311,7 @@ func TestLedgerOutbox_CountsWhatIsLost(t *testing.T) {
 	ledger := capture.New(p.BufferLedgerEntry, capture.Options{})
 	key, err := contextledger.NewKey(1, make([]byte, contextledger.KeySize))
 	require.NoError(t, err)
-	ledger.SetKey(key, 1, nil)
+	ledger.SetKey(key, 1)
 	ledger.Record(&capture.Call{
 		Row:      models.LedgerCall{SessionID: "s", WireFormat: contextledger.FormatAnthropic, CalledAt: time.Now(), UncachedTokens: 5},
 		Request:  []byte(`{"messages":[{"role":"user","content":"hi"}]}`),

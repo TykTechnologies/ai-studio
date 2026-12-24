@@ -57,6 +57,9 @@ func TestRoundTrip(t *testing.T) {
 	full := fullCall()
 	for _, v := range []any{*full.Call, *full.Blocks[0]} { // a new column must be added here, and to the message
 		for i, rv := 0, reflect.ValueOf(v); i < rv.NumField(); i++ {
+			if rv.Type().Field(i).Name == "EdgeNamespace" { // the hub's own
+				continue
+			}
 			require.False(t, rv.Field(i).IsZero(), "%T.%s", v, rv.Type().Field(i).Name)
 		}
 	}

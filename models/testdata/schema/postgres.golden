@@ -1215,6 +1215,7 @@ TABLE ledger_calls
   column called_at timestamp with time zone(timestamptz) nullable=NO
   column request_id character varying(varchar) nullable=NO len=64
   column edge_id character varying(varchar) nullable=NO len=255 default=''::character varying
+  column edge_namespace character varying(varchar) nullable=YES len=255
   column app_id bigint(int8) nullable=NO precision=64 scale=0
   column user_id bigint(int8) nullable=NO precision=64 scale=0
   column session_id character varying(varchar) nullable=NO len=255
@@ -1295,10 +1296,11 @@ TABLE ledger_fingerprint_categories
   column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE ledger_fingerprints
   constraint ledger_fingerprints_pkey PRIMARY KEY (id)
-  index CREATE UNIQUE INDEX idx_ledger_fingerprints_hash ON ledger_fingerprints USING btree (fp_version, key_id, fingerprint)
+  index CREATE UNIQUE INDEX idx_ledger_fingerprints_hash ON ledger_fingerprints USING btree (namespace, fp_version, key_id, fingerprint)
   index CREATE INDEX idx_ledger_fingerprints_last_seen_at ON ledger_fingerprints USING btree (last_seen_at)
   index CREATE UNIQUE INDEX ledger_fingerprints_pkey ON ledger_fingerprints USING btree (id)
   column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('ledger_fingerprints_id_seq'::regclass)
+  column namespace character varying(varchar) nullable=NO len=255
   column fp_version smallint(int2) nullable=NO precision=16 scale=0
   column key_id integer(int4) nullable=NO precision=32 scale=0
   column fingerprint bytea(bytea) nullable=NO

@@ -24,7 +24,8 @@ func ledgerClassifierConfig(c *pb.ContextLedgerConfig) *classify.Config {
 		return nil
 	}
 	out := &classify.Config{LLMID: uint(in.LlmId), Model: in.Model, Sample: in.Sample,
-		ReadableLLMs: make(map[uint]bool, len(in.ReadableLlmIds)), TaxonomyVersionID: uint(c.TaxonomyVersionId)}
+		ReadableLLMs: make(map[uint]bool, len(in.ReadableLlmIds)), TaxonomyVersionID: uint(c.TaxonomyVersionId),
+		Known: knownCategories(c.KnownFingerprints)}
 	for _, id := range in.ReadableLlmIds {
 		out.ReadableLLMs[uint(id)] = true
 	}

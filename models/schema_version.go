@@ -440,13 +440,19 @@ const (
 	//     models.ConcurrentIndexes): an end-user erasure removes one person's
 	//     calls from a session of several (midsommar-clean-4p52). Additive.
 	//     Older code writes NULL there.
-	// 93: (92 is taken by a change that merges first)
-	//     apps gains may_assert_subject and assert_subject_pattern
+	// 92: the context ledger's dictionary per namespace
+	//     (midsommar-clean-d5wx.56, TAS-103): ledger_calls.edge_namespace
+	//     (nullable) and ledger_fingerprints.namespace, first in its unique
+	//     index. ledger_fingerprints and ledger_fingerprint_categories are
+	//     dropped once and fill again from new calls. The minimum reader
+	//     moves to 92: the new column is NOT NULL without a default, so older
+	//     code can't write the dictionary.
+	// 93: apps gains may_assert_subject and assert_subject_pattern
 	//     (defaulted, additive; TAS-120, midsommar-clean-znqr.24): which
 	//     subjects an agent may name in X-Tyk-User-Id. Older code ignores
 	//     them, and its edges take no subject from the header.
 	SchemaVersion          = 93
-	MinReaderSchemaVersion = 89
+	MinReaderSchemaVersion = 92
 )
 
 // studioSchemaRowID is the one row of studio_schema.

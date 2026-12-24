@@ -24,10 +24,12 @@ func TestLedgerClassifierConfig(t *testing.T) {
 	assert.Nil(t, ledgerClassifierConfig(nil))
 	assert.Nil(t, ledgerClassifierConfig(&pb.ContextLedgerConfig{}))
 	assert.Equal(t, &classify.Config{LLMID: 5, Model: "m", Sample: 0.5, ReadableLLMs: map[uint]bool{1: true, 2: true}, TaxonomyVersionID: 7,
-		Categories: []contextledger.Category{{ID: 20, Key: "user_input", Name: "User input", Description: "d"}, {ID: 1000, Key: "specs", Name: "Specs", Parent: 20}}},
-		ledgerClassifierConfig(&pb.ContextLedgerConfig{TaxonomyVersionId: 7, Classifier: &pb.LedgerClassifierConfig{LlmId: 5, Model: "m", Sample: 0.5, ReadableLlmIds: []uint32{1, 2},
-			Categories: []*pb.LedgerCategoryConfig{{Id: 20, Key: "user_input", Name: "User input", Description: "d"}, {Id: 1000, Key: "specs", Name: "Specs", ParentId: 20},
-				{Id: 1 << 15, Key: "too_high"}, {Key: "none"}}}}))
+		Categories: []contextledger.Category{{ID: 20, Key: "user_input", Name: "User input", Description: "d"}, {ID: 1000, Key: "specs", Name: "Specs", Parent: 20}},
+		Known:      map[contextledger.Hash]contextledger.CategoryID{{1}: 1000}},
+		ledgerClassifierConfig(&pb.ContextLedgerConfig{TaxonomyVersionId: 7,
+			KnownFingerprints: []*pb.KnownFingerprintConfig{{Fingerprint: append([]byte{1}, make([]byte, 15)...), CategoryId: 1000}}, Classifier: &pb.LedgerClassifierConfig{LlmId: 5, Model: "m", Sample: 0.5, ReadableLlmIds: []uint32{1, 2},
+				Categories: []*pb.LedgerCategoryConfig{{Id: 20, Key: "user_input", Name: "User input", Description: "d"}, {Id: 1000, Key: "specs", Name: "Specs", ParentId: 20},
+					{Id: 1 << 15, Key: "too_high"}, {Key: "none"}}}}))
 }
 
 type classifierLLMs struct {
