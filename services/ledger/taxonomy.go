@@ -28,6 +28,8 @@ var (
 	ErrInvalidTaxonomy  = errors.New("invalid taxonomy")
 	ErrTaxonomyNotFound = errors.New("not found")
 	ErrTaxonomyConflict = errors.New("conflict")
+
+	errBuiltin = fmt.Errorf("%w: a built-in taxonomy cannot be changed, only forked", ErrTaxonomyConflict)
 )
 
 const (
@@ -156,14 +158,11 @@ func forUpdate(tx *gorm.DB) *gorm.DB {
 // Fork makes a new taxonomy whose draft has the categories of a published
 // version.
 func Fork(db *gorm.DB, fromVersionID uint, slug, name, description string) (out TaxonomyWithVersions, err error) {
-	name, description = strings.TrimSpace(name), strings.TrimSpace(description)
-	switch {
-	case len(slug) > 128 || !taxonomySlug.MatchString(slug):
+	if len(slug) > 128 || !taxonomySlug.MatchString(slug) {
 		return out, invalidTaxonomy("slug must be at most 128 lower-case letters, digits, and single dashes or underscores between them")
-	case name == "" || utf8.RuneCountInString(name) > maxTaxonomyName:
-		return out, invalidTaxonomy("name must have 1 to %d characters", maxTaxonomyName)
-	case utf8.RuneCountInString(description) > maxTaxonomyDescription:
-		return out, invalidTaxonomy("description must have at most %d characters", maxTaxonomyDescription)
+	}
+	if name, description, err = checkTexts(name, description); err != nil {
+		return out, err
 	}
 	err = db.Transaction(func(tx *gorm.DB) error {
 		from, err := readVersion(tx, tx.Where("id = ? AND published_at IS NOT NULL", fromVersionID))
@@ -185,6 +184,41 @@ func Fork(db *gorm.DB, fromVersionID uint, slug, name, description string) (out 
 		return tx.Where("taxonomy_id = ?", t.ID).Find(&out.Versions).Error
 	})
 	return out, err
+}
+
+// checkTexts returns the trimmed name and description of a taxonomy, or what is
+// wrong with them.
+func checkTexts(name, description string) (string, string, error) {
+	name, description = strings.TrimSpace(name), strings.TrimSpace(description)
+	switch {
+	case name == "" || utf8.RuneCountInString(name) > maxTaxonomyName:
+		return "", "", invalidTaxonomy("name must have 1 to %d characters", maxTaxonomyName)
+	case utf8.RuneCountInString(description) > maxTaxonomyDescription:
+		return "", "", invalidTaxonomy("description must have at most %d characters", maxTaxonomyDescription)
+	}
+	return name, description, nil
+}
+
+// Rename sets the name and description of a taxonomy. It returns the taxonomy
+// before and after.
+func Rename(db *gorm.DB, taxonomyID uint, name, description string) (before models.Taxonomy, after TaxonomyWithVersions, err error) {
+	if name, description, err = checkTexts(name, description); err != nil {
+		return before, after, err
+	}
+	err = db.Transaction(func(tx *gorm.DB) error {
+		if before, err = lockTaxonomy(tx, taxonomyID); err != nil {
+			return err
+		}
+		if before.Builtin {
+			return errBuiltin
+		}
+		after.Taxonomy = before
+		if err := tx.Model(&after.Taxonomy).Updates(map[string]any{"name": name, "description": description}).Error; err != nil {
+			return err
+		}
+		return tx.Where("taxonomy_id = ?", taxonomyID).Order("version DESC").Find(&after.Versions).Error
+	})
+	return before, after, err
 }
 
 // addDraft adds a draft with the categories of version from.
@@ -212,7 +246,7 @@ func StartDraft(db *gorm.DB, taxonomyID uint) (out TaxonomyVersion, err error) {
 			return err
 		}
 		if t.Builtin {
-			return fmt.Errorf("%w: a built-in taxonomy cannot be changed, only forked", ErrTaxonomyConflict)
+			return errBuiltin
 		}
 		var latest models.TaxonomyVersion
 		if err := tx.Where("taxonomy_id = ?", t.ID).Order("version DESC").First(&latest).Error; err != nil {
