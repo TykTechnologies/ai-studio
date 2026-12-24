@@ -139,23 +139,6 @@ type CacheMarker struct {
 	TTLSeconds int        `json:"ttl_seconds"`
 }
 
-// Classification is the category of a block and what decided it.
-type Classification struct {
-	Category          CategoryID
-	TaxonomyVersionID uint
-	Source            Source
-	// LLMID and Confidence (0 to 1) are set for SourceModel.
-	LLMID      uint
-	Confidence float32
-}
-
-// Classifier is a tier of classification after the structural rules (Rule):
-// the dictionary, or the classifier model. Tiers are asked in that order until
-// one answers. ok is false when this tier cannot place the block.
-type Classifier interface {
-	Classify(ctx context.Context, b Block, fp Hash) (c Classification, ok bool, err error)
-}
-
 // Partition is a daily partition of a raw ledger table: the rows with
 // From <= called_at < To.
 type Partition struct {
