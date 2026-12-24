@@ -57909,6 +57909,10 @@ const docTemplate = `{
                         "$ref": "#/definitions/services.SetupProvider"
                     }
                 },
+                "setup_command": {
+                    "description": "SetupCommand is the tyk-ai command that signs in and writes Files, \"\" if\nthere is none.",
+                    "type": "string"
+                },
                 "sign_in_command": {
                     "description": "SignInCommand signs the agent in, \"\" if the agent does that itself.",
                     "type": "string"

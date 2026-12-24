@@ -4,6 +4,7 @@ import "@testing-library/jest-dom";
 import { ThemeProvider } from "@mui/material/styles";
 import testTheme from "../../../admin/utils/testTheme";
 import AgentSetup from "./AgentSetup";
+import { config } from "../../../config";
 
 jest.mock("../../../admin/utils/pubClient", () => ({ __esModule: true, default: {} }));
 
@@ -15,6 +16,7 @@ const claude = (over = {}) => ({
   policy: null,
   files: [{ path: "~/.claude/settings.json", content: '{"env":{}}' }],
   sign_in_command: "tyk-ai login --agent claude-code",
+  setup_command: "tyk-ai setup claude-code --project ALPHA",
   notice: "This setup is not enforced. Mind claude -p.",
   warnings: [
     { code: "requires", field: "credential.mode", message: "Sign-in needs a Microgateway address." },
@@ -42,6 +44,11 @@ const renderSetup = (load) =>
   );
 
 describe("AgentSetup", () => {
+  afterEach(() => {
+    delete config.docsEnabled;
+    delete config.docsURL;
+  });
+
   it("shows the settings, the sign-in command and what is not enforced", async () => {
     renderSetup(jest.fn().mockResolvedValue([claude(), codex()]));
     expect(await screen.findByTestId("agent-setup-file")).toHaveTextContent('{"env":{}}');
@@ -52,6 +59,41 @@ describe("AgentSetup", () => {
     expect(screen.getByText("About these settings (1)")).toBeInTheDocument();
     expect(screen.queryByText(/password manager/)).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Model provider")).not.toBeInTheDocument();
+  });
+
+  it("shows the setup command first, and where to get tyk-ai", async () => {
+    Object.assign(config, { docsEnabled: true, docsURL: "https://docs.example/" });
+    renderSetup(jest.fn().mockResolvedValue([claude()]));
+    const command = await screen.findByTestId("agent-setup-command");
+    expect(command).toHaveTextContent("tyk-ai setup claude-code --project ALPHA");
+    expect(command.compareDocumentPosition(screen.getByTestId("agent-setup-file"))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
+    expect(screen.getByRole("link", { name: "Install tyk-ai" })).toHaveAttribute(
+      "href",
+      "https://docs.example/docs/tyk-ai-install"
+    );
+  });
+
+  it("shows only the files if there is no command, and no link without docs", async () => {
+    renderSetup(
+      jest.fn().mockResolvedValue([claude({ setup_command: undefined, sign_in_command: undefined, key_env: "KEY" })])
+    );
+    expect(await screen.findByText("1. Add these settings")).toBeInTheDocument();
+    expect(screen.getByText("2. Set your key")).toBeInTheDocument();
+    expect(screen.queryByTestId("agent-setup-needs")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("agent-setup-command")).not.toBeInTheDocument();
+  });
+
+  it("says that no policy is assigned", async () => {
+    renderSetup(jest.fn().mockResolvedValue([claude(), codex()]));
+    expect(await screen.findByTestId("agent-setup-policy")).toHaveTextContent(
+      "has not assigned a policy for Claude Code here. These are the defaults."
+    );
+    expect(screen.getByTestId("agent-setup-needs")).toHaveTextContent("needs the command tyk-ai");
+    expect(screen.queryByRole("link")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Codex" }));
+    expect(screen.queryByTestId("agent-setup-policy")).not.toBeInTheDocument();
   });
 
   it("says why an agent cannot be set up", async () => {
