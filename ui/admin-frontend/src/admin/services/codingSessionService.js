@@ -53,6 +53,21 @@ export const codingSessionService = {
     return response.data;
   },
 
+  // What fixed rules found in it, those that waste most first:
+  // { data, calls, covered_calls, updated_at }.
+  insights: async (id) => {
+    const response = await apiClient.get(`/analytics/coding-sessions/${encodeURIComponent(id)}/insights`);
+    return response.data;
+  },
+
+  // The same of all sessions, latest first: { data, meta, totals, calls,
+  // covered_calls }. params: those of ledgerTotals but group_by; rule, page,
+  // page_size.
+  allInsights: async (params) => {
+    const response = await apiClient.get("/analytics/insights", { params });
+    return response.data;
+  },
+
   // Tool results, those that cost most first:
   // { data, meta, calls, covered_calls, raw_expired_on }. 503 when busy.
   toolCalls: async (id, params) => {
