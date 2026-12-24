@@ -280,7 +280,11 @@ Changing any tracing setting needs `traces:write`. Without it the sections are r
 
 A session closes after its idle timeout, and a later call reopens it.
 
-**Who a call was for.** When the gateway authenticates a call with a token that names a subject and an actor (RFC 8693 `sub` and `act.sub`, set by an auth plugin or token authentication), the span records them as `on_behalf_of` (the user the call was for) and `acting_agent` (the agent that made it). The session keeps the first pair it sees, as it keeps the first end user. The session detail shows both next to the user, and the span drawer shows each span's own. `on_behalf_of` is personal data and is treated like the end user (see [Privacy and erasure](#privacy-and-erasure)); `acting_agent` is an agent id and is shown as stored.
+**Who a call was for.** The span records `on_behalf_of` (the user the call was for) and `acting_agent` (the agent that made it, or else the OAuth client) when the call's identity names them. They come from a token, an auth plugin, or a key: a personal key or a project member's key names its user, and an agent's key names the agent. On a Microgateway, `on_behalf_of` can also be the name in the `X-Tyk-User-Id` header, which nothing checked.
+
+**So don't take `on_behalf_of` as proven.** The span attribute `tyk.identity.subject.verification` says how it was established: only `verified` was checked, `asserted` is the word of an agent that [may name its user](./agent-identity.md#let-an-agent-name-the-user-it-acts-for), and `declared` is the word of the client or an auth plugin.
+
+The session keeps the first pair it sees, as it keeps the first end user. The session detail shows both next to the user, and the span drawer shows each span's own. `on_behalf_of` is personal data and is treated like the end user (see [Privacy and erasure](#privacy-and-erasure)); `acting_agent` is an agent id and is shown as stored.
 
 An agent that is never idle for that long (a bot working through a queue) would stay in one inferred session indefinitely. So an inferred session that reaches `AGENT_TRACING_SESSION_MAX_DURATION` (4 hours) or `AGENT_TRACING_SESSION_MAX_SPANS` (5,000 spans) closes at its next turn, and the following calls start a new inferred session. A turn is never split. The session detail links each part to the one before and after it (**Continued from** / **Continues in**). Declared sessions are never split: the client chose their id.
 

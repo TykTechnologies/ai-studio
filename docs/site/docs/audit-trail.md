@@ -95,7 +95,7 @@ Microgateways also report an `X-Tyk-User-Id` header that names a user the caller
 | **On-behalf-of hint ignored** | `200` | The name was ignored (`GATEWAY_ON_BEHALF_OF_HINT=ignore`). A later check may still have refused the request. | About once an hour |
 | **On-behalf-of hint rejected** | `403` | The request was refused (`reject`). | About once a minute |
 
-The rate is per agent (or App) and resource, on each Microgateway. The fields are those of a refused request, with the code `on_behalf_of_not_permitted`, and `suppressed_since_last_record` counts the ones in between. The name is in `on_behalf_of` as `declared`, unless the request has a subject of its own.
+The rate is per agent (or App) and resource, on each Microgateway. The fields are those of a refused request, with the code `on_behalf_of_not_permitted`, and `suppressed_since_last_record` counts the ones in between. The name is in `on_behalf_of` as `declared`, unless the request has a subject of its own. An invalid header, or one sent twice, is recorded without the name.
 
 A client that already sends the header for tracing therefore causes up to 24 records a day per App and resource on each Microgateway, and more after restarts.
 
