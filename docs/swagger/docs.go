@@ -19760,7 +19760,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Edges get a change of the switch, the taxonomy or the classifier with their next configuration push. Switching the ledger off keeps the raw rows until the retention removes them. A shorter retention removes the older rows a whole UTC day at a time, so a row can stay up to about a day longer. The longest retention is 30 days, and 3 on SQLite. taxonomy_version_id is optional and takes a published version; it applies to new calls only, and stored calls keep the version they were classified with. classifier_llm_id and classifier_sample are optional too: Microgateways send the text of blocks the rules leave open to that LLM, only from calls to LLMs whose privacy score is not higher than its own. Full administrators only (Enterprise).",
+                "description": "Edges get a change of the switch, the taxonomy or the classifier with their next configuration push. Switching the ledger off keeps the raw rows until the retention removes them. A shorter retention removes the older rows a whole UTC day at a time, so a row can stay up to about a day longer. The longest retention is 30 days, and 3 on SQLite. taxonomy_version_id is optional and takes a published version; it applies to new calls only, and stored calls keep the version they were classified with. classifier_llm_id and classifier_sample are optional too: Microgateways send the text of blocks the rules leave open to that LLM, only from calls to LLMs whose privacy score is not higher than its own. archive is optional: with one, the raw rows of a day are archived before they expire, and stay in the database for as long as that fails. Full administrators only (Enterprise).",
                 "consumes": [
                     "application/json"
                 ],
@@ -47562,6 +47562,72 @@ const docTemplate = `{
                 }
             }
         },
+        "api.LedgerArchive": {
+            "type": "object",
+            "properties": {
+                "access_key_id": {
+                    "description": "AccessKeyID and SecretAccessKey are secrets, as $SECRET/NAME.",
+                    "type": "string"
+                },
+                "bucket": {
+                    "type": "string"
+                },
+                "endpoint": {
+                    "description": "Endpoint is the URL of a store that is not AWS, such as\nhttps://s3.example.com.",
+                    "type": "string"
+                },
+                "id": {
+                    "description": "ID is a part of the path of every object, after the prefix.",
+                    "type": "string"
+                },
+                "path_style": {
+                    "description": "PathStyle puts the bucket in the path and not in the host name.",
+                    "type": "boolean"
+                },
+                "prefix": {
+                    "description": "Prefix comes before the path of every object.",
+                    "type": "string"
+                },
+                "region": {
+                    "description": "Region is required, also for stores that are not AWS.",
+                    "type": "string"
+                },
+                "secret_access_key": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.LedgerArchiveInput": {
+            "type": "object",
+            "properties": {
+                "access_key_id": {
+                    "description": "AccessKeyID and SecretAccessKey are secrets, as $SECRET/NAME.",
+                    "type": "string"
+                },
+                "bucket": {
+                    "type": "string"
+                },
+                "endpoint": {
+                    "description": "Endpoint is the URL of a store that is not AWS, such as\nhttps://s3.example.com.",
+                    "type": "string"
+                },
+                "path_style": {
+                    "description": "PathStyle puts the bucket in the path and not in the host name.",
+                    "type": "boolean"
+                },
+                "prefix": {
+                    "description": "Prefix comes before the path of every object.",
+                    "type": "string"
+                },
+                "region": {
+                    "description": "Region is required, also for stores that are not AWS.",
+                    "type": "string"
+                },
+                "secret_access_key": {
+                    "type": "string"
+                }
+            }
+        },
         "api.LedgerCallUsageRow": {
             "type": "object",
             "properties": {
@@ -47839,6 +47905,14 @@ const docTemplate = `{
         "api.LedgerSettings": {
             "type": "object",
             "properties": {
+                "archive": {
+                    "description": "Archive is where raw rows are archived before they expire, null for\nnowhere.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.LedgerArchive"
+                        }
+                    ]
+                },
                 "classifier_llm_id": {
                     "description": "ClassifierLLMID is the LLM that is asked for the category of blocks the\nrules leave open, 0 for none.",
                     "type": "integer"
@@ -47878,6 +47952,14 @@ const docTemplate = `{
                 "retention_days"
             ],
             "properties": {
+                "archive": {
+                    "description": "Archive is where the raw rows of a day are archived before they expire. An\nempty object switches it off: expired days are then removed without being\narchived. Without it the setting stays as it is.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.LedgerArchiveInput"
+                        }
+                    ]
+                },
                 "classifier_llm_id": {
                     "description": "ClassifierLLMID is the LLM that is asked for the category of blocks the\nrules leave open, 0 for none. It must be active, have no namespace, and\nhave a decision model as its default model. It gets content only from\ncalls to LLMs whose privacy score is not higher than its own; an LLM\nwithout a score counts as 0, the least sensitive. Without it the setting\nstays as it is.",
                     "type": "integer"
