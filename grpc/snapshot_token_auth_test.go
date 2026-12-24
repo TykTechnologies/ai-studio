@@ -575,8 +575,12 @@ func TestPushTokenBindingsSlowEdgeDelaysNoOther(t *testing.T) {
 	server.edgeMutex.Unlock()
 
 	first := server.pushTokenBindings()
-	require.Eventually(t, func() bool { return len(tokenBindingMessages(fast)) == 1 }, time.Second, 5*time.Millisecond,
+	require.Eventually(t, func() bool { return len(tokenBindingMessages(fast)) == 1 }, 10*time.Second, 5*time.Millisecond,
 		"the fast edge gets the push while the slow one blocks")
+	// Its sender may start later than the fast edge's. One that has not read
+	// the table yet would send the changes below with its first message.
+	require.Eventually(t, func() bool { return slow.sends.Load() == 1 }, 10*time.Second, 5*time.Millisecond,
+		"the push to the slow edge is in flight")
 
 	// Two more changes while the slow edge is still sending its first.
 	for i, client := range []string{"c2", "c3"} {
@@ -584,7 +588,10 @@ func TestPushTokenBindingsSlowEdgeDelaysNoOther(t *testing.T) {
 		require.NoError(t, db.Create(&models.AppTokenBinding{AppID: b.ID, IssuerID: 1, ClientID: client, ApprovalStatus: models.TokenBindingApproved}).Error)
 		server.tokenBindingTables.invalidate()
 		<-server.pushTokenBindings() // the slow edge is skipped, so this returns
-		require.Len(t, tokenBindingMessages(fast), i+2)
+		// The fast edge's previous sender may not have ended yet. It then
+		// sends this change, and the push did not wait for it.
+		require.Eventually(t, func() bool { return len(tokenBindingMessages(fast)) == i+2 }, 10*time.Second, 5*time.Millisecond,
+			"the fast edge gets change %d", i+1)
 	}
 	assert.EqualValues(t, 1, slow.sends.Load(), "one push in flight to the slow edge, none piled up")
 
