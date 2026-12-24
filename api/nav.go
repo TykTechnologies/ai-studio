@@ -140,6 +140,7 @@ func adminNav(in navInputs) []NavItem {
 	out = append(out, group("coding-agents", "Coding agents", "terminal", []NavItem{
 		page("coding-sessions", "Coding sessions", "/admin/coding-sessions", r("analytics")),
 		page("agent-types", "Agent types", "/admin/agent-types", r("agent-types")),
+		page("agent-policies", "Agent policies", "/admin/agent-policies", r("policy-packs")),
 	}))
 	mcpServers := page("mcp-servers", "MCP servers", "/admin/mcp-servers", r("mcp-servers"))
 	mcpServers.Exact = true

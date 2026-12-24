@@ -129,33 +129,12 @@ func TokenIdentity(res TokenAuthResult) *AuthIdentity {
 // tokenIdentity is the identity of a request native token auth accepted:
 // the context the issuer's adapter built from the validated token (contract
 // rules R2, R4), as a JWT credential (or an SVID, R10) of the App the
-// client or SPIFFE ID is bound to.
-//
-// Fallback, until the enterprise pin carries the adapters
-// (midsommar-clean-znqr.83): a validator that builds no context gets
-// subject_mode auto (R4) from the subject and actor it read. The subject is
-// a human only when it differs from both the client and that actor (act.sub,
-// else azp, else client_id, else the bound client); otherwise the token is
-// the client's own: no subject, the client is the actor, assurance jwt. A
-// human subject keeps an actor only when it differs from the client.
+// client or SPIFFE ID is bound to. Without a context it has no subject and
+// no actor.
 func tokenIdentity(appID uint, res TokenAuthResult, claims map[string]string) *AuthIdentity {
 	id := &AuthIdentity{Method: AuthMethodToken, Claims: claims}
 	if res.Identity != nil {
 		id.IdentityContext = *res.Identity
-	} else {
-		if res.ClientID != "" {
-			id.Client = &authidentity.Client{ID: res.ClientID}
-		}
-		human := res.Subject != "" && res.Subject != res.ClientID && res.Subject != res.Actor
-		switch {
-		case human:
-			id.Subject = &authidentity.Principal{ID: res.Subject, Verification: authidentity.VerificationVerified}
-			if res.Actor != "" && res.Actor != res.ClientID {
-				id.Actor = &authidentity.Principal{ID: res.Actor, Verification: authidentity.VerificationVerified}
-			}
-		case res.ClientID != "":
-			id.Actor = &authidentity.Principal{ID: res.ClientID, Verification: authidentity.VerificationVerified}
-		}
 	}
 	id.AppID = appID
 	// An SVID stays one: its actor is attested (R10).

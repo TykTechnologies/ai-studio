@@ -4,6 +4,7 @@
 //	logins/<key>.secret  its tokens, only when there is no keychain
 //	logins/<key>.lock    held by the process that changes it
 //	policies/<key>/      cached policies; not secret
+//	setups/<agent>-*     what tyk-ai setup added to a settings file; not secret
 //
 // Directories are 0700 and files 0600. On Windows, where modes mean little,
 // the directory is under %LocalAppData%, which other users cannot read and
@@ -49,13 +50,21 @@ func (d Dir) Logins() string { return filepath.Join(string(d), "logins") }
 // Policies is the directory of the cached policies for a Key.
 func (d Dir) Policies(key string) string { return filepath.Join(string(d), "policies", key) }
 
+// Setup is the file that says what was added to agent's settings file.
+func (d Dir) Setup(agent, settingsFile string) string {
+	return filepath.Join(string(d), "setups", Key(agent, settingsFile)+".json")
+}
+
 // MakeDir creates path and its parents, private to the user.
 func MakeDir(path string) error { return os.MkdirAll(path, 0o700) }
 
 // WriteFile replaces path with data, readable by the user only, so that a
 // reader or a crash sees the old content or the new, never a part. It creates
 // the directory.
-func WriteFile(path string, data []byte) (err error) {
+func WriteFile(path string, data []byte) error { return WriteFileMode(path, data, 0o600) }
+
+// WriteFileMode is WriteFile for a file with other permissions.
+func WriteFileMode(path string, data []byte, mode fs.FileMode) (err error) {
 	dir := filepath.Dir(path)
 	if err := MakeDir(dir); err != nil {
 		return err
@@ -72,6 +81,11 @@ func WriteFile(path string, data []byte) (err error) {
 	}()
 	if _, err = f.Write(data); err != nil {
 		return err
+	}
+	if mode != 0o600 {
+		if err = f.Chmod(mode); err != nil {
+			return err
+		}
 	}
 	if err = f.Sync(); err != nil {
 		return err
