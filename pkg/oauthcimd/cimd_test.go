@@ -254,6 +254,11 @@ func TestParse_PrivateKeyJWT(t *testing.T) {
 	assert.Equal(t, AuthMethodPrivateKeyJWT, doc.TokenEndpointAuthMethod)
 	assert.JSONEq(t, testJWKS, string(doc.JWKS))
 
+	doc, err = Parse(testID, pk(func(d map[string]any) { d["jwks_uri"], d["jwks"] = "https://app.example.com/jwks.json", nil }), openRedirects(t))
+	require.NoError(t, err)
+	assert.Empty(t, doc.JWKS, "null is no jwks")
+	assert.Equal(t, "https://app.example.com/jwks.json", doc.JWKSURI)
+
 	doc, err = Parse(testID, pk(func(d map[string]any) { d["jwks_uri"] = "https://app.example.com/jwks.json" }), openRedirects(t))
 	require.NoError(t, err)
 	assert.Equal(t, "https://app.example.com/jwks.json", doc.JWKSURI)

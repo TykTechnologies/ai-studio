@@ -158,8 +158,9 @@ func (a *API) readCIMDKeys(ctx context.Context, clientID string) (json.RawMessag
 	if err != nil {
 		return nil, err
 	}
-	if doc.JWKSURI != "" || string(doc.JWKS) == "null" {
-		return nil, nil
+	// Keys that cannot be compared count as unreadable too.
+	if _, _, err := oauthcimd.KeepPublishedKeys(doc.JWKS, doc.JWKS); err != nil {
+		return nil, err
 	}
 	return doc.JWKS, nil
 }

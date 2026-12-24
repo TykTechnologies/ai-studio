@@ -7,8 +7,16 @@ import (
 
 // keyMaterial are the members that make a public key (RFC 7638), for every
 // key type. A key whose other members changed, its kid for example, is still
-// the same key.
-var keyMaterial = []string{"kty", "crv", "x", "y", "n", "e"}
+// the same key. It is decoded like the verifier decodes keys, so both read
+// the same key from the same JSON.
+type keyMaterial struct {
+	Kty string `json:"kty"`
+	Crv string `json:"crv"`
+	X   string `json:"x"`
+	Y   string `json:"y"`
+	N   string `json:"n"`
+	E   string `json:"e"`
+}
 
 // KeepPublishedKeys returns the keys of stored, a JWK set, that published
 // still holds, as a JWK set, and how many it left out. It never adds a key:
@@ -23,7 +31,7 @@ func KeepPublishedKeys(stored, published json.RawMessage) (kept json.RawMessage,
 	if err != nil {
 		return nil, 0, err
 	}
-	still := map[string]bool{}
+	still := map[keyMaterial]bool{}
 	for _, k := range now {
 		id, err := materialOf(k)
 		if err != nil {
@@ -61,17 +69,10 @@ func keysOf(jwks json.RawMessage) ([]json.RawMessage, error) {
 	return set.Keys, nil
 }
 
-func materialOf(key json.RawMessage) (string, error) {
-	var members map[string]json.RawMessage
-	if err := json.Unmarshal(key, &members); err != nil {
-		return "", fmt.Errorf("%w: a key of the jwks is not an object", ErrInvalidDocument)
+func materialOf(key json.RawMessage) (keyMaterial, error) {
+	var m keyMaterial
+	if err := json.Unmarshal(key, &m); err != nil {
+		return m, fmt.Errorf("%w: a key of the jwks cannot be read", ErrInvalidDocument)
 	}
-	material := map[string]json.RawMessage{}
-	for _, m := range keyMaterial {
-		if v, ok := members[m]; ok {
-			material[m] = v
-		}
-	}
-	id, err := json.Marshal(material)
-	return string(id), err
+	return m, nil
 }

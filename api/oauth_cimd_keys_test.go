@@ -167,6 +167,7 @@ func TestCIMDInlineKeys_NoneLeft(t *testing.T) {
 	for name, keys := range map[string]map[string]any{
 		"public client now": nil,
 		"jwks_uri now":      {"jwks_uri": "https://agent.example.com/jwks.json"},
+		"jwks null now":     {"jwks_uri": "https://agent.example.com/jwks.json", "jwks": nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newKeysFixture(t)
@@ -183,8 +184,11 @@ func TestCIMDInlineKeys_NoneLeft(t *testing.T) {
 // count for cimdKeysGrace more, then nothing does until a read works.
 func TestCIMDInlineKeys_Unreadable(t *testing.T) {
 	for name, broken := range map[string]func(*cimdServer){
-		"down":         func(s *cimdServer) { s.fail = true },
-		"empty jwks":   func(s *cimdServer) { s.keys = inlineKeys() },
+		"down":       func(s *cimdServer) { s.fail = true },
+		"empty jwks": func(s *cimdServer) { s.keys = inlineKeys() },
+		"key unreadable": func(s *cimdServer) {
+			s.keys = map[string]any{"jwks": map[string]any{"keys": []map[string]any{{"kty": "EC", "x": 1}}}}
+		},
 		"other client": func(s *cimdServer) { s.keys = map[string]any{"client_id": "https://other.example.com/c"} },
 	} {
 		t.Run(name, func(t *testing.T) {

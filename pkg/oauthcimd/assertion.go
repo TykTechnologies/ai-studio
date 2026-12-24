@@ -131,7 +131,7 @@ func UnverifiedSubject(assertion string) (string, bool) {
 // exactly one of jwks and jwks_uri; an https jwks_uri; a jwks holding at
 // least one key and no private key material.
 func checkKeys(jwks json.RawMessage, jwksURI string) error {
-	hasJWKS := len(jwks) > 0 && string(jwks) != "null"
+	hasJWKS := len(jwks) > 0
 	switch {
 	case hasJWKS && jwksURI != "":
 		return fmt.Errorf("%w: a private_key_jwt document names jwks or jwks_uri, not both", ErrInvalidDocument)
