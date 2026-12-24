@@ -114,7 +114,7 @@ Auth0 tokens carry no tenant claim, so the issuer serves as the tenant: bind the
 
 ### Keycloak
 
-Keycloak's access tokens have no `tid` claim, so the default tenant claim (`tid`) refuses every token with 401 `invalid_token`. Only the Microgateway's log gives the reason: `claim_mismatch` (`tenant claim "tid" missing`). Set the tenant claim to `iss`.
+Keycloak's access tokens have no `tid` claim, so the default tenant claim (`tid`) refuses every token with 401 `invalid_token`. The caller does not see the reason; the Microgateway's log does: `claim_mismatch` (`tenant claim "tid" missing`). Set the tenant claim to `iss`.
 
 | Field | Value |
 |---|---|
@@ -124,7 +124,10 @@ Keycloak's access tokens have no `tid` claim, so the default tenant claim (`tid`
 | Tenant claim | `iss` |
 | Client ID claim | `azp` (the default) |
 | Subject claim | `sub` (the default) |
+| Subject mode | **Automatic** (the default) for people. **Never a person** for service clients (client credentials): their `sub` is the ID of a service account user, not the client ID, so **Automatic** takes it for a person. |
 | Groups claim | `groups`, if people should get their teams from Keycloak. The client needs a **Group Membership** mapper with that claim name. With **Full group path** off the values are plain names (`eng`), otherwise paths (`/eng`). Use the same form in **Group mapping**. |
+
+If one realm issues tokens for both people and service clients, add two issuers with the same issuer URL and different audiences, one with each subject mode.
 
 The issuer serves as the tenant: to bind a client, use **Tenant ID** = the issuer exactly as it appears in the token's `iss`, and **Client ID** = the Keycloak client's client ID.
 
