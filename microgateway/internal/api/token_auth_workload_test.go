@@ -66,6 +66,7 @@ func TestPluginEndpoint_WorkloadIdentity(t *testing.T) {
 	}).Error)
 	store, err := services.NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	store.ApplySPIFFEBindings(&pb.TokenBindingTable{SpiffeBindings: &pb.SPIFFEBindings{Bindings: []*pb.SPIFFEBinding{{SpiffeId: bot, AppId: 7401}}}})
 	hook := newTokenAuthHook(services.NewTokenAuthenticator(db, func(string) (string, error) { return "", errors.New("no headers") }, store))
 

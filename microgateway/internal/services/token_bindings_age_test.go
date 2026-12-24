@@ -179,6 +179,7 @@ func TestTokenBindingStore_ConfirmationIsOfWhatIsStored(t *testing.T) {
 			if w.table == "token_bindings" {
 				restarted, err := NewTokenBindingStore(db)
 				require.NoError(t, err)
+				t.Cleanup(restarted.Close)
 				assert.Equal(t, hash, restarted.Hash(), "an edge that starts now has the older table")
 				assert.Equal(t, before.UnixNano(), restarted.confirmed.Load(), "with the older time")
 				// The agent lists are stored by the store made last.
@@ -338,6 +339,7 @@ func TestTokenBindingStore_ConfirmationWithoutAKey(t *testing.T) {
 	for range 2 {
 		s, err := NewTokenBindingStore(db)
 		require.NoError(t, err)
+		t.Cleanup(s.Close)
 		require.Nil(t, s.lists.sealer)
 		s.SetMaxAge(time.Hour)
 		assert.ErrorIs(t, s.tooOld(now), coresvc.ErrCredentialCheckUnavailable)

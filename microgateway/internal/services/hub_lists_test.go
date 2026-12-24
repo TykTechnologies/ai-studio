@@ -1,16 +1,21 @@
 package services
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
+	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
@@ -869,4 +874,46 @@ func TestHeldRevokedAgentStaysRevoked(t *testing.T) {
 		assert.True(t, InstalledAgents().Agent(11).Usable(), "%s: a suspended one is resumed", when)
 		restartEdge(t, db)
 	}
+}
+
+// Nothing is written once Close has returned: the database is closed next. A
+// write in progress has ended by then, also one that fails and would be tried
+// again, and what comes later is used but not stored, which the log says.
+func TestClosedStoreWritesNothing(t *testing.T) {
+	resetAgents(t)
+	defer func(d time.Duration) { hubListRetryMin = d }(hubListRetryMin)
+	hubListRetryMin = time.Millisecond
+	db := setupEdgeSyncTestDB(t)
+	keepLists(t, db)
+	store := restartEdge(t, db)
+	var writes atomic.Int64
+	started := make(chan struct{}, 1000)
+	require.NoError(t, db.Callback().Create().Before("gorm:create").Register("test:slow", func(tx *gorm.DB) {
+		writes.Add(1)
+		started <- struct{}{}
+		time.Sleep(20 * time.Millisecond)
+		_ = tx.AddError(errors.New("no room"))
+	}))
+	require.NoError(t, store.ApplyAgentLists(suspendedList(7)))
+	require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{tokenUserLink("alice", 42, 1)}))
+	<-started
+	store.Close()
+	store.lists.mu.Lock()
+	assert.False(t, store.lists.retrying, "the background writer has ended")
+	store.lists.mu.Unlock()
+	atClose := writes.Load()
+
+	logs := &bytes.Buffer{} // nothing else logs now, or -race fails
+	prev := log.Logger
+	log.Logger = zerolog.New(logs)
+	t.Cleanup(func() { log.Logger = prev })
+	require.NoError(t, store.ApplyAgentLists(suspendedList(7, 8)))
+	require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{tokenUserLink("bob", 43, 1)}))
+	_, bob := store.LookupUser(7, "bob")
+	assert.True(t, bob, "used all the same")
+	store.lists.whenStored(func(context.Context) { t.Error("ran after the last write") })
+	store.Close()
+	time.Sleep(50 * time.Millisecond)
+	assert.Equal(t, atClose, writes.Load())
+	assert.GreaterOrEqual(t, strings.Count(logs.String(), "they came while the edge was stopping"), 3)
 }

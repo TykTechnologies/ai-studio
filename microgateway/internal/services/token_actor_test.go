@@ -48,6 +48,7 @@ func TestTokenAuthenticator_ActorOfAnUnboundClient(t *testing.T) {
 
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	clientKey := func(id string) tokenbinding.Key { return tokenbinding.Key{IssuerID: 7, TenantID: "t", ClientID: id} }
 	table := tokenbinding.Table{clientKey("bound-cli"): {AppID: 5}, clientKey("bot-client"): {AppID: botApp}}
 	require.NoError(t, store.Apply(tokenbinding.Full(table)))

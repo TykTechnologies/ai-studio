@@ -55,6 +55,7 @@ func TestTokenAuthenticator_AgentsActForUsers(t *testing.T) {
 
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	require.NoError(t, store.Apply(tokenbinding.Full(tokenbinding.Table{
 		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}: {AppID: 20},
 		{IssuerID: 7, TenantID: "t", ClientID: "app-cli"}:   {AppID: 21},
@@ -156,6 +157,7 @@ func TestAgentBindingBeforeSnapshot(t *testing.T) {
 	}
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	msg := tokenbinding.Full(tokenbinding.Table{
 		{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}: {AppID: 20},
 		{IssuerID: 7, TenantID: "t", ClientID: "app-cli"}:   {AppID: 21},
@@ -183,6 +185,7 @@ func TestAgentBindingBeforeSnapshot(t *testing.T) {
 	waitStored(t, store.lists)
 	reloaded, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(reloaded.Close)
 	check(reloaded, "after a restart")
 
 	// A delta keeps the flag on the rows it writes.
@@ -214,6 +217,7 @@ func TestAgentBindingBeforeSnapshot(t *testing.T) {
 	assert.True(t, row.Agent, "the rebound row is stored as the agent's")
 	restarted, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(restarted.Close)
 	got, err := NewTokenAuthenticator(db, tokenFakeDecrypt, restarted).AuthenticateRequest(context.Background(), "Bearer user:alice:app-cli", EndpointTokenAuthSetting{}, "")
 	require.NoError(t, err)
 	assert.EqualValues(t, 42, got.ForUserID, "after a restart the rebound client is narrowed")
@@ -263,6 +267,7 @@ func TestAgentBindingBeforeSnapshot(t *testing.T) {
 	// decides: an App it no longer lists is no longer an agent.
 	resolved, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(resolved.Close)
 	resolved.noteAgentApp(20)
 	resolved.noteAgentApp(30)
 	unlisted := tokenbinding.Delta(resolved.table, resolved.Hash(), resolved.table)
@@ -276,6 +281,7 @@ func mustReload(t *testing.T, db *gorm.DB) *TokenBindingStore {
 	t.Helper()
 	s, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(s.Close)
 	return s
 }
 
@@ -287,6 +293,7 @@ func TestEdgeUserEntitlementsFailClosed(t *testing.T) {
 	db := setupEdgeSyncTestDB(t)
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{
 		agentUserLink("alice", 42, &pb.UserEntitlements{LlmIds: []uint32{1}}),
 		agentUserLink("root", 43, &pb.UserEntitlements{Unrestricted: true}),
@@ -312,6 +319,7 @@ func TestEdgeUserEntitlementsFailClosed(t *testing.T) {
 	require.NoError(t, db.Model(&database.TokenUserLink{}).Where("user_id = ?", 42).Update("entitlements", "{not json").Error)
 	reloaded, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(reloaded.Close)
 	ents, ok := reloaded.EntitlementsOf(43)
 	require.True(t, ok)
 	assert.True(t, ents.Unrestricted)
@@ -351,6 +359,7 @@ func TestEdgeGateway_DelegationPolicy(t *testing.T) {
 	}
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	require.NoError(t, store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}: {AppID: 20}})))
 	entitle := func(slugs ...string) {
 		var ids []uint32
@@ -454,6 +463,7 @@ func TestAgentFlagsStoredOnChangeOnly(t *testing.T) {
 	}
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	full := tokenbinding.Full(table)
 	full.AgentAppsSet = true // none are agents yet
 	require.NoError(t, store.Apply(full))

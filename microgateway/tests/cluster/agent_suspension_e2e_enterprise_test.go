@@ -71,6 +71,7 @@ func startAgentEdge(t *testing.T, id string, fwd *forwarder, full bool, maxAge, 
 	require.NoError(t, database.EnsureConfigGenerationCallbacks(db)) // as Connect does
 	store, err := services.NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	if heartbeat < maxAge { // else the table is too old between two heartbeats
 		store.SetMaxAge(maxAge)
 	}

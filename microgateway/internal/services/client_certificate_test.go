@@ -71,6 +71,7 @@ func TestTokenAuthenticator_Certificates(t *testing.T) {
 	t.Cleanup(func() { tokenauth.Register(nil) })
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	a := NewTokenAuthenticator(db, tokenFakeDecrypt, store)
 	held := &database.App{Name: "bot", IsActive: true}
 	require.NoError(t, db.Create(held).Error)
@@ -252,6 +253,7 @@ func TestTokenAuthenticator_CertificateAndToken(t *testing.T) {
 	registry(models.AgentStatusActive)
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	require.NoError(t, store.Apply(tokenbinding.Full(tokenbinding.Table{
 		{IssuerID: 7, TenantID: "t", ClientID: "bot-cli"}:   {AppID: agent},
 		{IssuerID: 7, TenantID: "t", ClientID: "other-cli"}: {AppID: second},

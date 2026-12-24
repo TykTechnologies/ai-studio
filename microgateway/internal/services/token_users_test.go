@@ -110,6 +110,7 @@ func TestTokenBindingStore_UserLinks(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "edge.db")
 	store, err := NewTokenBindingStore(openFileDB(t, path))
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	assert.Empty(t, store.UserLinksHash(), "none sent yet")
 
 	links := []*pb.TokenUserLink{tokenUserLink("bob", 43, 0), tokenUserLink("alice", 42, 1)}
@@ -124,6 +125,7 @@ func TestTokenBindingStore_UserLinks(t *testing.T) {
 	waitStored(t, store.lists)
 	restarted, err := NewTokenBindingStore(openFileDB(t, path))
 	require.NoError(t, err)
+	t.Cleanup(restarted.Close)
 	assert.Equal(t, store.UserLinksHash(), restarted.UserLinksHash(), "stored and loaded")
 	_, ok = restarted.LookupUser(7, "bob")
 	assert.True(t, ok)
@@ -134,6 +136,7 @@ func TestTokenBindingStore_UserLinks(t *testing.T) {
 	waitStored(t, restarted.lists)
 	again, err := NewTokenBindingStore(openFileDB(t, path))
 	require.NoError(t, err)
+	t.Cleanup(again.Close)
 	_, ok = again.LookupUser(7, "alice")
 	assert.False(t, ok, "dropped from the store too")
 }
@@ -151,6 +154,7 @@ func TestTokenBindingStore_LaterAnswerAboutAUserIsStored(t *testing.T) {
 			waitStored(t, store.lists)
 			restarted, err := NewTokenBindingStore(db)
 			require.NoError(t, err)
+			t.Cleanup(restarted.Close)
 			l, ok := restarted.LookupUser(7, "alice")
 			require.True(t, ok)
 			assert.Equal(t, disabled, l.Disabled)
@@ -198,6 +202,7 @@ func TestTokenAuthenticator_TokenUsers(t *testing.T) {
 	t.Cleanup(func() { tokenauth.Register(nil) })
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	require.NoError(t, store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "bound-cli"}: {AppID: 5}, {IssuerID: 7, TenantID: "t", ClientID: "pending-cli"}: {AppID: 99}})))
 	require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{
 		tokenUserLink("alice", edgeUser, 1),
@@ -364,6 +369,7 @@ func tokenUsersGateway(t *testing.T, links func(*TokenBindingStore)) *tokenUsers
 	require.NoError(t, db.Create(&database.AppLLM{AppID: 20, LLMID: llm.ID, IsActive: true}).Error)
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	bindings := tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}: {AppID: 20}})
 	bindings.AgentApps, bindings.AgentAppsSet = []uint32{20}, true
 	require.NoError(t, store.Apply(bindings))
@@ -560,6 +566,7 @@ func TestTokenAuthenticator_TokenUsersDuringAnOutage(t *testing.T) {
 	t.Cleanup(func() { tokenauth.Register(nil) })
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	require.NoError(t, store.ApplyUserLinks(true, []*pb.TokenUserLink{tokenUserLink("alice", edgeUser, 1)}))
 	var hs config.HubSpokeConfig
 	require.NoError(t, env.Parse(&hs))
@@ -574,6 +581,7 @@ func TestTokenAuthenticator_TokenUsersDuringAnOutage(t *testing.T) {
 		require.NoError(t, err)
 		bindings, err := NewTokenBindingStore(db)
 		require.NoError(t, err)
+		t.Cleanup(bindings.Close)
 		a := NewTokenAuthenticator(db, tokenFakeDecrypt, bindings)
 		a.SetCredentialSync(list)
 		return a
@@ -620,6 +628,7 @@ func TestUserLinksFromAHubBeforeDelegation(t *testing.T) {
 	require.NoError(t, db.Create(agent).Error)
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	msg := tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "agent-cli"}: {AppID: 20}})
 	msg.AgentApps, msg.AgentAppsSet = []uint32{20}, true
 	require.NoError(t, store.Apply(msg))
@@ -650,6 +659,7 @@ func TestUserLinksFromAHubBeforeDelegation(t *testing.T) {
 	waitStored(t, store.lists)
 	reloaded, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(reloaded.Close)
 	check(reloaded, "after a restart")
 
 	current := tokenUserLink("alice", edgeUser, 1)

@@ -152,6 +152,7 @@ func TestEdge_ClientCertificates(t *testing.T) {
 		var err error
 		store, err = services.NewTokenBindingStore(d)
 		require.NoError(t, err)
+		t.Cleanup(store.Close)
 		c.TokenBindings = store
 		c.IdentityDenied = denied.add
 		bind(workloadID, nestedWorkloadID)

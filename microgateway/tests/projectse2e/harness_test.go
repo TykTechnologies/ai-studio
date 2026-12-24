@@ -198,6 +198,7 @@ func startHubEdge(t *testing.T, id, controlAddr string) *hubEdge {
 	client := edgegrpc.NewSimpleEdgeClient(cfg, "e2e", "e2e", "e2e")
 	tokenBindings, err := services.NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(tokenBindings.Close)
 	client.SetTokenBindings(tokenBindings)
 	client.RecordControlContactsIn(db)
 	_, err = client.StartWithLastKnownGood(db)

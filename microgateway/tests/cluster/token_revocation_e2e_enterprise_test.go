@@ -114,6 +114,7 @@ func startTokenEdge(t *testing.T, id, path string, fwd *forwarder) *tokenEdge {
 	require.NoError(t, database.EnsureConfigGenerationCallbacks(db)) // as Connect does
 	store, err := services.NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	cfg := &config.Config{HubSpoke: config.HubSpokeConfig{
 		Mode: "edge", ControlEndpoint: fwd.addr(), EdgeID: id,
 		// The production heartbeat: a revocation reaches the edges by the
