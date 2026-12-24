@@ -186,12 +186,25 @@ func TestPurgeAgentTraceSession_KeepsTheChain(t *testing.T) {
 			require.NoError(t, db.Where("id = ?", id).First(&s).Error)
 			return s.PreviousSessionID
 		}
-		_, err := PurgeAgentTraceSession(db, 8, "s2")
+		// A session of another App that names s2 is not s2's next one.
+		require.NoError(t, db.Create(&AgentTraceSession{ID: "other", AppID: 8, PreviousSessionID: "s2", Source: "inferred",
+			Status: "closed", StartedAt: now, LastActivityAt: now, ContentMode: "metadata", RetentionUntil: now.Add(time.Hour)}).Error)
+		// A purge that fails at its last step, the session row, leaves the chain.
+		fail := true
+		require.NoError(t, db.Callback().Delete().Before("gorm:delete").Register("test:fail", func(tx *gorm.DB) {
+			if fail && tx.Statement.Table == "agent_trace_sessions" {
+				_ = tx.AddError(assert.AnError)
+			}
+		}))
+		_, err := PurgeAgentTraceSession(db, 7, "s2")
+		require.ErrorIs(t, err, assert.AnError)
+		assert.Equal(t, "s2", previous("s3"))
+		fail = false
+		n, err := PurgeAgentTraceSession(db, 7, "s2")
 		require.NoError(t, err)
-		assert.Equal(t, "s2", previous("s3"), "another App's id changes nothing")
-		_, err = PurgeAgentTraceSession(db, 7, "s2")
-		require.NoError(t, err)
+		assert.EqualValues(t, 1, n, "the session row")
 		assert.Equal(t, "s1", previous("s3"))
+		assert.Equal(t, "s2", previous("other"))
 		// A database from a development build can have NULL there.
 		require.NoError(t, db.Exec("UPDATE agent_trace_sessions SET previous_session_id = NULL WHERE id = 's1'").Error)
 		_, err = PurgeAgentTraceSession(db, 7, "s1")

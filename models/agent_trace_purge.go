@@ -54,19 +54,6 @@ func PurgeAgentTraceSession(db *gorm.DB, appID uint, sessionID string) (int64, e
 	if err != nil {
 		return total, err
 	}
-	// The session that continues this one now continues the one before it:
-	// a later erasure follows the chain (previous_session_id).
-	var self []AgentTraceSession
-	if err := db.Select("id", "previous_session_id").Where("app_id = ? AND id = ?", appID, sessionID).
-		Find(&self).Error; err != nil {
-		return total, err
-	}
-	if len(self) > 0 {
-		if err := db.Model(&AgentTraceSession{}).Where("app_id = ? AND previous_session_id = ?", appID, sessionID).
-			Update("previous_session_id", self[0].PreviousSessionID).Error; err != nil {
-			return total, err
-		}
-	}
 	rest := []struct {
 		q     *gorm.DB
 		model any
@@ -78,14 +65,31 @@ func PurgeAgentTraceSession(db *gorm.DB, appID uint, sessionID string) (int64, e
 		{db.Where("session_id = ?", sessionID), &AgentTraceSessionAgent{}},
 		{db.Where("app_id = ? AND session_id = ?", appID, sessionID), &AgentTraceSpan{}},
 		{db.Where("app_id = ? AND session_id = ?", appID, sessionID), &AgentTraceTrace{}},
-		{db.Where("app_id = ? AND id = ?", appID, sessionID), &AgentTraceSession{}},
 	}
 	for _, s := range rest {
 		if err := del(s.q, s.model); err != nil {
 			return total, err
 		}
 	}
-	return total, nil
+	// The session that continues this one now continues the one before it: a
+	// later erasure follows the chain (previous_session_id). That changes
+	// together with the session row, so a purge that fails leaves the chain.
+	var self []AgentTraceSession
+	if err := db.Select("id", "previous_session_id").Where("app_id = ? AND id = ?", appID, sessionID).
+		Find(&self).Error; err != nil || len(self) == 0 {
+		return total, err
+	}
+	err = db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&AgentTraceSession{}).Where("app_id = ? AND previous_session_id = ?", appID, sessionID).
+			Update("previous_session_id", self[0].PreviousSessionID).Error; err != nil {
+			return err
+		}
+		return tx.Where("app_id = ? AND id = ?", appID, sessionID).Delete(&AgentTraceSession{}).Error
+	})
+	if err != nil {
+		return total, err
+	}
+	return total + 1, nil
 }
 
 // PurgeAgentTraceContent deletes the captured content of an App's spans: their
