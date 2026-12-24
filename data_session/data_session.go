@@ -111,10 +111,11 @@ func (ds *DataSession) searchSource(d *models.Datasource, query string, n int) (
 	}
 	defer switches.CloseClient(embedder)
 
-	store, err := ds.getStore(d, embedder)
+	store, err := openStore(ds, d, embedder)
 	if err != nil {
 		return nil, err
 	}
+	defer closeStore(store)
 
 	ctx, done := context.WithTimeout(context.Background(), 10*time.Second)
 	defer done()
@@ -171,10 +172,11 @@ func (ds *DataSession) SearchByVector(dsID uint, vector []float32, n int) ([]sch
 	}
 	defer switches.CloseClient(embedder)
 
-	store, err := ds.getStore(d, embedder)
+	store, err := openStore(ds, d, embedder)
 	if err != nil {
 		return nil, err
 	}
+	defer closeStore(store)
 
 	ctx, done := context.WithTimeout(context.Background(), 10*time.Second)
 	defer done()
@@ -307,10 +309,11 @@ func (ds *DataSession) StoreEmbedding(dsID uint, docs []schema.Document) error {
 		}
 		defer switches.CloseClient(embedder)
 
-		store, err := ds.getStore(d, embedder)
+		store, err := openStore(ds, d, embedder)
 		if err != nil {
 			return err
 		}
+		defer closeStore(store)
 
 		_, err = store.AddDocuments(context.Background(), docs, addDocumentsOptions(d)...)
 		if err != nil {
@@ -348,6 +351,11 @@ func (ds *DataSession) getEmbedder(d *models.Datasource) (*embeddings.EmbedderIm
 	return switches.GetEmbedder(spec)
 }
 
+// openStore is getStore; tests replace it.
+var openStore = (*DataSession).getStore
+
+// getStore builds the datasource's vector store. The caller closes it
+// (closeStore).
 func (ds *DataSession) getStore(d *models.Datasource, embedder *embeddings.EmbedderImpl) (vectorstores.VectorStore, error) {
 	var store vectorstores.VectorStore
 	var err error
@@ -455,10 +463,11 @@ func (ds *DataSession) StoreDocumentsWithVectors(dsID uint, contents []string, v
 	defer switches.CloseClient(embedder)
 
 	// Get the vector store
-	store, err := ds.getStore(d, embedder)
+	store, err := openStore(ds, d, embedder)
 	if err != nil {
 		return err
 	}
+	defer closeStore(store)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -511,6 +520,7 @@ func (ds *DataSession) storeToPinecone(ctx context.Context, store vectorstores.V
 	if err != nil {
 		return fmt.Errorf("failed to connect to pinecone index: %w", err)
 	}
+	defer idx.Close()
 
 	// Prepare vectors for upsert
 	pineconeVectors := make([]*pineconeSDK.Vector, len(contents))
@@ -565,10 +575,11 @@ func (ds *DataSession) storeToQdrant(ctx context.Context, store vectorstores.Vec
 func (ds *DataSession) storeToPGVector(ctx context.Context, store vectorstores.VectorStore, d *models.Datasource, contents []string, vectors [][]float32, metadatas []map[string]any) error {
 	// Get the underlying database connection from the pgvector store
 	// Since langchaingo doesn't expose it, we need to create our own connection
-	db, err := openPostgres(d)
+	db, closeDB, err := openPostgres(d)
 	if err != nil {
 		return fmt.Errorf("failed to connect to postgres: %w", err)
 	}
+	defer closeDB()
 
 	// Table name is the collection name
 	tableName := d.DBName
@@ -742,6 +753,7 @@ func (ds *DataSession) searchPineconeByVector(ctx context.Context, d *models.Dat
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to pinecone index: %w", err)
 	}
+	defer idx.Close()
 
 	// Query with vector
 	queryResp, err := idx.QueryByVectorValues(ctx, &pineconeSDK.QueryByVectorValuesRequest{
@@ -792,10 +804,11 @@ func (ds *DataSession) searchQdrantByVector(ctx context.Context, d *models.Datas
 
 func (ds *DataSession) searchPGVectorByVector(ctx context.Context, d *models.Datasource, vector []float32, topK int) ([]schema.Document, error) {
 	// Connect to PostgreSQL
-	db, err := openPostgres(d)
+	db, closeDB, err := openPostgres(d)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to postgres: %w", err)
 	}
+	defer closeDB()
 
 	tableName := d.DBName
 	pgVector := pgvectorDriver.NewVector(vector)
