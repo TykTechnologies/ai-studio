@@ -549,10 +549,13 @@ func TestRefusesWhatWouldNotLock(t *testing.T) {
 		locked := fmt.Sprintf(tc.sections, "lock")
 		_, err := compile(t, emit.Machine, locked)
 		assert.ErrorContains(t, err, tc.message, locked)
-		if _, err = compile(t, emit.Served, locked); tc.served {
+		if tc.served {
+			_, err = compile(t, emit.Served, locked)
 			assert.ErrorContains(t, err, tc.message, locked)
 		} else {
-			assert.NoError(t, err, locked)
+			// Served settings work, but a policy helper gets the machine's.
+			assert.Contains(t, mustCompile(t, emit.Served, locked).warnings[""], emit.WarnRequires, locked)
+			assert.NotContains(t, mustCompile(t, emit.Served, fmt.Sprintf(tc.sections, "default")).warnings[""], emit.WarnRequires, tc.sections)
 		}
 		r := mustCompile(t, emit.Machine, fmt.Sprintf(tc.sections, "default"))
 		for f, codes := range tc.warnings {
@@ -563,6 +566,8 @@ func TestRefusesWhatWouldNotLock(t *testing.T) {
 	// With the gateway login, the sign-in URL is the gateway's.
 	r := mustCompile(t, emit.Machine, `"gateway":{"enforcement":"lock","base_urls":{"openai":"https://gw/o"}},"credential":{"mode":"gateway_login"}`)
 	assert.Equal(t, []any{"gateway"}, r.files[ManagedFile]["allowedProviders"])
+	r = mustCompile(t, emit.Served, `"gateway":{"enforcement":"lock","base_urls":{"openai":"https://gw/o"}},"credential":{"mode":"gateway_login"}`)
+	assert.NotContains(t, r.warnings[""], emit.WarnRequires)
 	// What an allowlist blocks anyway need not be denied.
 	for f, sections := range map[emit.Field]string{
 		"models.deny": `"models":{"enforcement":"lock","allow":["m"],"deny":["best"]}`,

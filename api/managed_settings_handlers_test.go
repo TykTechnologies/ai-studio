@@ -1,9 +1,11 @@
 package api
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -434,7 +436,7 @@ func TestPolicyHelperEndpoint(t *testing.T) {
 	_, err := f.packs.Create("p", "P", "")
 	require.NoError(t, err)
 	_, err = f.packs.Publish("p", []byte(`{"schema_version":1,"gateway":{"base_urls":{"anthropic":"https://gw.example.com/llm/a"}},"credential":{"mode":"helper"},
-		"permissions":{"deny":["shell:word:x","shell:rm *"]},"headers":{"project":true}}`), f.user.ID)
+		"permissions":{"deny":["shell:word:x","shell:rm *","shell:a & <b> *"]},"headers":{"project":true}}`), f.user.ID)
 	require.NoError(t, err)
 	f.assign(t, nil, "p")
 
@@ -467,6 +469,13 @@ func TestPolicyHelperEndpoint(t *testing.T) {
 	assert.True(t, slices.ContainsFunc(got.Warnings, func(w struct{ Field, Message string }) bool {
 		return w.Field == "permissions.deny" && strings.Contains(w.Message, "word:x")
 	}), "%v", got.Warnings)
+
+	var log bytes.Buffer
+	before := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	t.Cleanup(func() { slog.SetDefault(before) })
+	assert.Contains(t, f.get(policyHelperPath, inside, "").Body.String(), "Bash(a & <b> *)", "without escapes for HTML")
+	assert.Contains(t, log.String(), "checksum="+strings.Trim(etag, `"`), "the log has the tag")
 
 	other, otherTag := get(outside)
 	assert.NotContains(t, other.Settings.Env["ANTHROPIC_CUSTOM_HEADERS"], "ALPHA-1", "another project's")

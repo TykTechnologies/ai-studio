@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -70,7 +71,7 @@ func (a *API) handleManagedSettings(c *gin.Context) {
 		managedSettingsFailed(c, models.AgentTypeClaudeCode, err)
 		return
 	}
-	r.logServed(settings)
+	r.logServed(settings, settings.Checksum)
 	etag := `"` + settings.Checksum + `"`
 	c.Header("ETag", etag)
 	if etagMatches(c.GetHeader("If-None-Match"), etag) {
@@ -120,7 +121,7 @@ func (a *API) handleCodexConfigBundle(c *gin.Context) {
 		managedSettingsFailed(c, models.AgentTypeCodex, err)
 		return
 	}
-	r.logServed(settings)
+	r.logServed(settings, settings.Checksum)
 	c.Data(http.StatusOK, gin.MIMEJSON, settings.Settings)
 }
 
@@ -173,20 +174,23 @@ func (a *API) handlePolicyHelper(c *gin.Context) {
 		policyUnavailable(c, models.AgentTypeClaudeCode, err)
 		return
 	}
-	body, err := json.Marshal(PolicyHelperResponse{PackID: settings.PackID, PackVersion: settings.PackVersion, Settings: settings.Settings, Warnings: settings.Warnings})
-	if err != nil {
+	var body bytes.Buffer
+	enc := json.NewEncoder(&body)
+	enc.SetEscapeHTML(false) // rules can have many of <, > and &
+	if err := enc.Encode(PolicyHelperResponse{PackID: settings.PackID, PackVersion: settings.PackVersion, Settings: settings.Settings, Warnings: settings.Warnings}); err != nil {
 		policyUnavailable(c, models.AgentTypeClaudeCode, err)
 		return
 	}
-	r.logServed(settings)
-	sum := sha256.Sum256(body)
-	etag := `"` + hex.EncodeToString(sum[:]) + `"`
+	sum := sha256.Sum256(body.Bytes())
+	checksum := "sha256:" + hex.EncodeToString(sum[:])
+	r.logServed(settings, checksum)
+	etag := `"` + checksum + `"`
 	c.Header("ETag", etag)
 	if etagMatches(c.GetHeader("If-None-Match"), etag) {
 		c.Status(http.StatusNotModified)
 		return
 	}
-	c.Data(http.StatusOK, gin.MIMEJSON, body)
+	c.Data(http.StatusOK, gin.MIMEJSON, body.Bytes())
 }
 
 // policyUnavailable is managedSettingsFailed for a caller that tries again.
@@ -245,15 +249,16 @@ func managedSettingsFailed(c *gin.Context, agentType string, err error) {
 	c.JSON(http.StatusInternalServerError, OAuthErrorResponse{Error: "server_error", ErrorDescription: "The policy could not be loaded."})
 }
 
-// logServed records what was served. The token has what was assigned when it
+// logServed records what was served, with the checksum that the client gets, if
+// any. The token has what was assigned when it
 // was issued, which can be older.
-func (r *managedSettingsRequest) logServed(s *services.ManagedSettings) {
+func (r *managedSettingsRequest) logServed(s *services.ManagedSettings, checksum string) {
 	projectID := uint(0)
 	if r.token.ProjectID != nil {
 		projectID = *r.token.ProjectID
 	}
 	slog.Info("managed settings served", "agent_type", r.token.AgentType, "pack_id", s.PackID, "pack_version", s.PackVersion,
-		"checksum", s.Checksum, "user_id", r.token.UserID, "project_id", projectID, "token_id", r.token.ID)
+		"checksum", checksum, "user_id", r.token.UserID, "project_id", projectID, "token_id", r.token.ID)
 }
 
 var errInvalidSignInToken = errors.New("not a valid sign-in token")

@@ -28,9 +28,12 @@ const (
 	// policyMaxAge is how long a copy of the policy counts after Studio last
 	// confirmed it.
 	policyMaxAge = 7 * 24 * time.Hour
-	// policyTimeout is the deadline while there is such a copy. Without one it
-	// is httpx.Timeout.
-	policyTimeout = 3 * time.Second
+	// With such a copy, getting a token and getting the policy may each take
+	// policyTimeout. Without one it is httpx.Timeout and policyLastTimeout. A
+	// refresh that was sent can take 15 seconds more, and all of it has to stay
+	// below the 30 seconds (timeoutMs) that the policy helper is given.
+	policyTimeout     = 3 * time.Second
+	policyLastTimeout = 4 * time.Second
 	// policyMaxOutput is the most Claude Code reads from a policy helper.
 	policyMaxOutput = 1 << 20
 
@@ -149,21 +152,17 @@ func (a *app) policy(ctx context.Context, t cliflags.Target) error {
 	}
 	path := filepath.Join(a.logins.Dir.Policies(userdir.Key(t.Agent, t.Studio)), "policy.json")
 	saved, noCopy := readPolicyCopy(path, id, a.logins.Now())
-	timeout := httpx.Timeout
-	if saved != nil {
-		timeout = policyTimeout
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
 	answer, etag, err := a.fetchPolicy(ctx, t, saved)
 	switch {
+	case err != nil && ctx.Err() != nil: // it says nothing about Studio
+		return errors.New("interrupted")
 	case errors.Is(err, login.ErrUnavailable):
 		if saved == nil {
 			return fmt.Errorf("%w; %w", err, noCopy)
 		}
 		a.logins.Message(fmt.Sprintf("Warning: %v. Using the policy of %s.", err, saved.Confirmed.Local().Format(time.DateTime)))
-		return a.printPolicy(&saved.Policy)
+		answer = &saved.Policy
+		id = "" // it is saved already
 	case errors.Is(err, errTokenRefused):
 		a.removePolicyCopy(path)
 		return err
@@ -171,9 +170,12 @@ func (a *app) policy(ctx context.Context, t cliflags.Target) error {
 		return err
 	case answer == nil:
 		a.removePolicyCopy(path)
-		return a.printPolicy(nil)
 	}
-	if id != "" {
+	out, err := policyOutput(answer)
+	if err != nil {
+		return err
+	}
+	if answer != nil && id != "" {
 		b, err := plainJSON(policyCopy{Login: id, Confirmed: a.logins.Now(), ETag: etag, Policy: *answer})
 		if err == nil {
 			err = userdir.WriteFile(path, b)
@@ -182,7 +184,13 @@ func (a *app) policy(ctx context.Context, t cliflags.Target) error {
 			a.logins.Message(fmt.Sprintf("Warning: the policy could not be saved for when AI Studio is unavailable: %v.", err))
 		}
 	}
-	return a.printPolicy(answer)
+	if answer != nil {
+		for _, w := range answer.Warnings {
+			a.logins.Message(strings.TrimSpace("Warning: " + oneLine(w.Field+": "+w.Message)))
+		}
+	}
+	_, err = a.stdout.Write(out)
+	return err
 }
 
 func (a *app) removePolicyCopy(path string) {
@@ -191,27 +199,20 @@ func (a *app) removePolicyCopy(path string) {
 	}
 }
 
-// printPolicy prints p, or for nil that there is no policy: the client then
-// takes its settings from elsewhere.
-func (a *app) printPolicy(p *policyAnswer) error {
+// policyOutput is what the client reads for p, or for nil that there is no
+// policy: it then takes its settings from elsewhere.
+func policyOutput(p *policyAnswer) ([]byte, error) {
 	var out struct {
 		ManagedSettings json.RawMessage `json:"managedSettings,omitempty"`
 	}
 	if p != nil {
 		out.ManagedSettings = p.Settings
-		for _, w := range p.Warnings {
-			a.logins.Message(strings.TrimSpace("Warning: " + oneLine(w.Field+": "+w.Message)))
-		}
 	}
 	b, err := plainJSON(out)
-	if err != nil {
-		return err
+	if err == nil && len(b) > policyMaxOutput {
+		err = errors.New("the policy is too large for Claude Code, which reads at most 1 MiB")
 	}
-	if len(b) > policyMaxOutput {
-		return errors.New("the policy is too large for Claude Code, which reads at most 1 MiB")
-	}
-	_, err = a.stdout.Write(b)
-	return err
+	return b, err
 }
 
 // plainJSON is json.Marshal without the escapes for HTML, which would make a
@@ -258,10 +259,19 @@ var errTokenRefused = errors.New("AI Studio does not accept the sign-in any more
 // that of saved when it has not changed. The error is login.ErrUnavailable
 // only when a copy may be used instead.
 func (a *app) fetchPolicy(ctx context.Context, t cliflags.Target, saved *policyCopy) (*policyAnswer, string, error) {
-	token, err := a.logins.Token(ctx, t, 0)
+	tokenTimeout, timeout := httpx.Timeout, policyLastTimeout
+	if saved != nil {
+		tokenTimeout, timeout = policyTimeout, policyTimeout
+	}
+	tokenCtx, cancel := context.WithTimeout(ctx, tokenTimeout)
+	defer cancel()
+	token, err := a.logins.Token(tokenCtx, t, 0)
 	if err != nil {
 		return nil, "", err
 	}
+	// The policy has its own time: a refresh can outlast that of the token.
+	ctx, cancel = context.WithTimeout(ctx, timeout)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.Studio+"/x/"+t.Agent+"/policy", nil)
 	if err != nil {
 		return nil, "", err
@@ -281,7 +291,7 @@ func (a *app) fetchPolicy(ctx context.Context, t cliflags.Target, saved *policyC
 		if errors.Is(err, context.DeadlineExceeded) {
 			err = errors.New("no answer in time")
 		}
-		return nil, "", unavailable(err.Error())
+		return nil, "", unavailable(oneLine(err.Error()))
 	}
 	defer res.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(res.Body, 2*policyMaxOutput))
@@ -293,7 +303,7 @@ func (a *app) fetchPolicy(ctx context.Context, t cliflags.Target, saved *policyC
 		Error       any    `json:"error"`
 		Description string `json:"error_description"`
 	}
-	detail := res.Status
+	detail := oneLine(res.Status)
 	if res.StatusCode >= 400 {
 		_ = json.Unmarshal(body, &refused)
 		if d := oneLine(refused.Description); d != "" {

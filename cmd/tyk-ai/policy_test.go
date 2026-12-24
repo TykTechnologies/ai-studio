@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -33,7 +34,9 @@ type policyFixture struct {
 	// serve answers for the policy; its default is policyOne.
 	serve http.HandlerFunc
 	// down makes Studio answer everything with a 502.
-	down     bool
+	down bool
+	// slow is how long a new token takes.
+	slow     time.Duration
 	requests atomic.Int32 // for the policy
 }
 
@@ -65,6 +68,7 @@ func newPolicyFixture(t *testing.T) *policyFixture {
 			f.serve(w, r)
 		default:
 			if strings.HasSuffix(r.URL.Path, "/oauth/token") {
+				time.Sleep(f.slow)
 				tokens++
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"device_code": "d", "user_code": "BCDF-GHJK", "verification_uri": "http://127.0.0.1/oauth/device", "interval": 1,
@@ -167,7 +171,7 @@ func TestPolicy_Answers(t *testing.T) {
 		"other JSON":      {answer(200, "", `{"status":"ok"}`), "no policy", true},
 		"settings a list": {answer(200, "", `{"settings":[]}`), "no policy", true},
 		"not servable":    {answer(422, "", `{"error":"policy_not_servable","error_description":"Ask your administrator."}`), "Ask your administrator.", true},
-		"too large":       {answer(200, "", `{"settings":{"x":"`+strings.Repeat("x", policyMaxOutput)+`"}}`), "too large", false},
+		"too large":       {answer(200, "", `{"settings":{"x":"`+strings.Repeat("x", policyMaxOutput)+`"}}`), "too large", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newPolicyFixture(t)
@@ -252,6 +256,55 @@ func TestPolicy_Hangs(t *testing.T) {
 	start := time.Now()
 	assert.Contains(t, f.prints(outputOne), "no answer in time")
 	assert.InDelta(t, policyTimeout.Seconds(), time.Since(start).Seconds(), 1.5)
+}
+
+// A refresh that takes longer than its caller waits is no reason to do without
+// the policy.
+func TestPolicy_SlowRefresh(t *testing.T) {
+	f := newPolicyFixture(t)
+	f.ttl = 3600 // the copy still counts when the token has expired
+	f.signIn()
+	f.prints(outputOne)
+	f.serve = answer(200, `"two"`, `{"settings":{"model":"two"}}`)
+	f.now = f.now.Add(time.Duration(f.ttl) * time.Second)
+	f.slow = policyTimeout + 500*time.Millisecond
+	errOut := f.prints(`{"managedSettings":{"model":"two"}}` + "\n")
+	assert.NotContains(t, errOut, "unavailable")
+}
+
+// Stopping the command is not Studio being unavailable.
+func TestPolicy_Interrupted(t *testing.T) {
+	f := newPolicyFixture(t)
+	f.signIn()
+	f.prints(outputOne)
+	ctx, cancel := context.WithCancel(t.Context())
+	f.serve = func(_ http.ResponseWriter, r *http.Request) {
+		cancel()
+		<-r.Context().Done()
+	}
+	a, out, errOut := f.app()
+	assert.Equal(t, 1, run(ctx, a, []string{"policy"}))
+	assert.Empty(t, out.String())
+	assert.Contains(t, errOut.String(), "interrupted")
+	assert.NotContains(t, errOut.String(), "Using the policy")
+}
+
+func TestPolicy_StatusLine(t *testing.T) {
+	f := newPolicyFixture(t)
+	f.signIn()
+	f.prints(outputOne)
+	for status, want := range map[string]int{"503": 0, "404": 1} {
+		f.serve = func(w http.ResponseWriter, _ *http.Request) {
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if assert.NoError(t, err) {
+				_, _ = conn.Write([]byte("HTTP/1.1 " + status + " a\x1b[2Jb\r\nContent-Length: 0\r\n\r\n"))
+				_ = conn.Close()
+			}
+		}
+		code, _, errOut := f.run("policy")
+		assert.Equal(t, want, code)
+		assert.Contains(t, errOut, status+" a [2Jb")
+	}
 }
 
 func TestPolicy_Usage(t *testing.T) {
