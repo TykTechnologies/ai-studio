@@ -26,9 +26,8 @@ func TestPortalAgentApps_UserZeroOwnsNothing(t *testing.T) {
 	assert.Zero(t, total)
 }
 
-// A key switched off is "awaiting approval" only when nothing else lets the
-// agent serve: a token of its approved client works whatever the key's
-// state (the gateways check the App, not its key).
+// An agent whose key is off for no recorded reason awaits an administrator,
+// with an approved client too: the gateways refuse its token as well.
 func TestAgentsAwaitingApproval(t *testing.T) {
 	db := setupTestDB(t)
 	agent := func(name, reason string, active bool, bindings ...AppTokenBinding) App {
@@ -51,7 +50,7 @@ func TestAgentsAwaitingApproval(t *testing.T) {
 	}{
 		{agent("key on", "", true), false},
 		{agent("key never switched on", "", false), true},
-		{agent("key off, client approved", "", false, client("c1", TokenBindingApproved)), false},
+		{agent("key off, client approved", "", false, client("c1", TokenBindingApproved)), true},
 		{agent("key off, client pending", "", false, client("c2", TokenBindingPending)), true},
 		{agent("key off, client rejected", "", false, client("c3", TokenBindingRejected)), true},
 		{agent("key off, only its own binding", "", false, AppTokenBinding{Kind: AppBindingKey, ClientID: "k4", ApprovalStatus: TokenBindingApproved}), true},
