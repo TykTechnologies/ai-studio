@@ -260,6 +260,7 @@ type rolled struct {
 	from time.Time // days before it were not computed
 	// expiredOn is the stored RawExpiredOn it was computed for.
 	expiredOn *time.Time
+	replaces  uint // the id of the session's rollup before, 0 for none
 }
 
 // roll computes and writes a group. The rows are read and computed outside of a
@@ -443,6 +444,9 @@ func (r *roller) write(ctx context.Context, sessions []rolled) error {
 					return err
 				}
 				if d.judged {
+					if stored != nil {
+						d.replaces = stored.ID
+					}
 					judged = append(judged, d)
 				}
 			}

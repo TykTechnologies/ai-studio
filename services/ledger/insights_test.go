@@ -269,7 +269,8 @@ func looping(h *hub, id string) *talk {
 func TestInsights_Postgres(t *testing.T) {
 	pgtest.ForEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
 		h := newHub(t, db)
-		h.put(conversation(h, "control").rows)
+		quiet := conversation(h, "control")
+		h.put(quiet.rows)
 		k := looping(h, "s")
 		h.put(k.rows)
 		h.work()
@@ -311,6 +312,15 @@ func TestInsights_Postgres(t *testing.T) {
 		}
 		assert.Equal(t, second[0].WastedTokens, got[n].WastedTokens)
 		assert.Equal(t, second[0].ID, got[n].ID)
+
+		// Also when it was the only one, on a session without any other.
+		control, _ := h.stored("control")
+		old.ID, old.ScopeID = 0, strconv.Itoa(int(control.ID))
+		require.NoError(t, db.Create(&old).Error)
+		require.Len(t, h.insights(), 3)
+		require.NoError(t, models.RequestLedgerRolls(db, []*models.LLMChatRecord{&quiet.rows.records[0]}, nil, h.at))
+		h.work()
+		assert.Len(t, h.insights(), 2)
 
 		// They stay when the raw rows go, and go with the session.
 		h.expire()

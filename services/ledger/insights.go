@@ -318,13 +318,29 @@ func loops(s *judged) (out []finding) {
 func (r *roller) writeInsights(ctx context.Context, sessions []rolled, now time.Time) {
 	for _, d := range sessions {
 		err := guarded(func() error {
-			return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return writeInsights(tx, d, now) })
+			db := r.db.WithContext(ctx)
+			if len(d.insights) == 0 { // most sessions
+				if some, err := hasInsights(db, d.replaces); err != nil || !some {
+					return err
+				}
+			}
+			return db.Transaction(func(tx *gorm.DB) error { return writeInsights(tx, d, now) })
 		})
 		if err != nil && ctx.Err() == nil {
 			metrics.RecordLedgerRuleFailure("all", "store")
 			logger.Errorf("Context ledger: insights of a session of App %d not updated: %v", d.request.AppID, err)
 		}
 	}
+}
+
+// hasInsights reports whether there are insights on a session.
+func hasInsights(db *gorm.DB, session uint) (bool, error) {
+	var found []int
+	if session == 0 {
+		return false, nil
+	}
+	err := insightsOn(db.Model(&models.LedgerInsight{}), session).Select("1").Limit(1).Scan(&found).Error
+	return len(found) > 0, err
 }
 
 func writeInsights(tx *gorm.DB, d rolled, now time.Time) error {
@@ -353,12 +369,12 @@ func writeInsights(tx *gorm.DB, d rolled, now time.Time) error {
 		}
 		ids = append(ids, row.ID)
 	}
-	return insightsOn(tx, stored).Where("id NOT IN ?", ids).Delete(&models.LedgerInsight{}).Error
+	return insightsOn(tx, stored.ID).Where("id NOT IN ?", ids).Delete(&models.LedgerInsight{}).Error
 }
 
 // insightsOn selects the insights on a session. The index starts with the rule
 // and its version.
-func insightsOn(db *gorm.DB, s *models.LedgerSessionRollup) *gorm.DB {
+func insightsOn(db *gorm.DB, session uint) *gorm.DB {
 	var names []string
 	var versions []int
 	for _, r := range rules {
@@ -367,7 +383,7 @@ func insightsOn(db *gorm.DB, s *models.LedgerSessionRollup) *gorm.DB {
 			versions = append(versions, v)
 		}
 	}
-	return db.Where("rule IN ? AND rule_version IN ? AND scope_type = ? AND scope_id = ?", names, versions, models.LedgerInsightSession, strconv.FormatUint(uint64(s.ID), 10))
+	return db.Where("rule IN ? AND rule_version IN ? AND scope_type = ? AND scope_id = ?", names, versions, models.LedgerInsightSession, strconv.FormatUint(uint64(session), 10))
 }
 
 // InsightFilter selects insights. AppID and the others are those of the session,
@@ -464,6 +480,6 @@ func ReadSessionInsights(ctx context.Context, db *gorm.DB, key models.SessionKey
 	if err != nil || stored == nil {
 		return nil, err
 	}
-	err = insightsOn(db, stored).Order("wasted_tokens DESC, id").Find(&out).Error
+	err = insightsOn(db, stored.ID).Order("wasted_tokens DESC, id").Find(&out).Error
 	return out, err
 }
