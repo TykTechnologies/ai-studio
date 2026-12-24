@@ -244,6 +244,12 @@ A waiting client is not asked about on every request: Microgateways remember a p
 
 A client stops being accepted when its App is deactivated or deleted, its App's key is deactivated, the App's owner is disabled or deleted, its binding is removed or changed, or its issuer is disabled or deleted. Connected Microgateways refuse it within about a second, as for App keys. Disabling a user stops the tokens that name them just as fast, through every client. A suspension that arrives while a Microgateway stores a new configuration takes effect when that is done, which can take a few seconds with thousands of Apps. A Microgateway that was disconnected catches up within one heartbeat (30 s) of reconnecting. Microgateways keep the last list of bound clients across restarts, so a revoked client stays refused from the first request after a restart.
 
+A Microgateway that is cut off from AI Studio goes on accepting tokens from what it last received, for `EDGE_CREDENTIAL_SYNC_MAX_AGE` (24 hours by default, `0` for no limit). This applies with and without full credential sync. After that it answers 503 `credential_check_unavailable` with `Retry-After`, and accepts tokens again as soon as it is back in contact. It also answers 503 until then if its clock is set back by more than 5 minutes, unless the limit is `0`.
+
+A Microgateway that cannot reach AI Studio when it starts exits, unless `EDGE_START_FROM_LAST_KNOWN_GOOD=true` is set and it has a stored configuration it can use (see [Starting without a control plane](./edge-gateways.md#starting-without-a-control-plane)). If it does start, the time it was cut off before the restart counts towards the limit. After an upgrade from an earlier version it has nothing confirmed yet, so it answers these tokens with 503 until it is in contact, unless the limit is `0`. With a changed `ENCRYPTION_KEY` it cannot read the stored configuration, so it does not start until it can reach AI Studio.
+
+AI Studio confirms the list with every heartbeat. Set `EDGE_CREDENTIAL_SYNC_MAX_AGE` to at least twice `EDGE_HEARTBEAT_INTERVAL` (30 s by default). With a lower value a Microgateway can refuse valid tokens between two heartbeats while it is connected. The Microgateway logs a warning at start when the value is too low.
+
 ## FIPS
 
 Tokens signed with RS256, RS384, RS512, PS256, PS384, PS512, ES256, ES384 or ES512 are accepted; HMAC (`HS256` and the like) and `none` are always refused. In a [FIPS build](./fips.md), RSA keys must be at least 2048 bits.
@@ -281,7 +287,7 @@ A valid token that names a person, or an agent, can be refused with a code the c
 | 400 | `project_required` | Send `X-Tyk-Project`, or have the user choose a default project. |
 | 403 | `membership_suspended` | The user's membership in the project is suspended. |
 | 403 | `user_tokens_unavailable` | Set `EDGE_CREDENTIAL_SYNC=full` on the Microgateway. If it is set, the control plane does not offer credential sync. |
-| 503 | `credential_check_unavailable` | Retry after the time in `Retry-After`. The Microgateway's credential list has not synced yet, or is older than `EDGE_CREDENTIAL_SYNC_MAX_AGE`. Or it has no usable signing keys for the token's issuer; check that it can reach the issuer. |
+| 503 | `credential_check_unavailable` | Retry after the time in `Retry-After`. The Microgateway's credential list or client bindings have not synced yet, or AI Studio last confirmed them longer ago than `EDGE_CREDENTIAL_SYNC_MAX_AGE`. Or it has no usable signing keys for the token's issuer; check that it can reach the issuer. |
 
 [Agent Identity](./agent-identity.md#error-codes) lists the other identity codes.
 
