@@ -676,11 +676,14 @@ type WhatIfScope struct {
 type WhatIfReason string
 
 const (
-	WhatIfNotAvailable  WhatIfReason = "not_available"  // this version cannot calculate it
-	WhatIfNeedsSessions WhatIfReason = "needs_sessions" // not for a period
-	WhatIfNoCalls       WhatIfReason = "no_calls"       // no covered call to calculate with
-	WhatIfRawExpired    WhatIfReason = "raw_expired"    // raw rows are gone
-	WhatIfTooManyTools  WhatIfReason = "too_many_tools" // LedgerOtherTools hides which were called
+	WhatIfNotAvailable  WhatIfReason = "not_available"     // this version cannot calculate it
+	WhatIfNeedsSessions WhatIfReason = "needs_sessions"    // not for a period
+	WhatIfNeedsPeriod   WhatIfReason = "needs_period"      // not for sessions
+	WhatIfNoCalls       WhatIfReason = "no_calls"          // no covered call to calculate with
+	WhatIfNoPrice       WhatIfReason = "no_price"          // the model has no list price, or not all that is needed
+	WhatIfNoLifetime    WhatIfReason = "no_cache_lifetime" // no call wrote to a cache whose lifetime can be chosen
+	WhatIfRawExpired    WhatIfReason = "raw_expired"       // raw rows are gone
+	WhatIfTooManyTools  WhatIfReason = "too_many_tools"    // LedgerOtherTools hides which were called
 	WhatIfSessionGone   WhatIfReason = "session_gone"
 	WhatIfCurrency      WhatIfReason = "currency" // priced in another one than the run, or in several
 )
@@ -695,17 +698,21 @@ type WhatIfLever struct {
 	// Skipped is why it was not applied, "" when it was. It has no figures then,
 	// which is not the same as no savings.
 	Skipped WhatIfReason `json:"skipped,omitempty"`
+	// QualityUnknown says that the answers would be another model's, and nothing
+	// here tells whether they would do.
+	QualityUnknown bool `json:"quality_unknown,omitempty"`
 	// Baseline is what Projected compares with. It can have fewer calls than the
 	// run's.
 	Baseline  *WhatIfTotals `json:"baseline,omitempty"`
 	Projected *WhatIfTotals `json:"projected,omitempty"`
-	// Items are the tools or servers that would save most, and ItemCount how many
-	// there are in all.
+	// Items are the tools or servers that would save most, or the days on which a
+	// budget was reached, and ItemCount how many there are in all.
 	Items     []WhatIfItem `json:"items,omitempty"`
 	ItemCount int          `json:"item_count,omitempty"`
 }
 
-// WhatIfItem is what a lever saves on one tool or MCP server.
+// WhatIfItem is what a lever saves on one tool or MCP server, or what was spent
+// over a budget from one day on.
 type WhatIfItem struct {
 	Name      string `json:"name"`
 	Blocks    int64  `json:"blocks"` // definitions or results
