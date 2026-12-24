@@ -34,7 +34,7 @@ sha256sum --check --ignore-missing tyk-ai_checksums.txt
 macOS:
 
 ```bash
-shasum -a 256 --check --ignore-missing tyk-ai_checksums.txt
+grep ' tyk-ai_darwin_arm64.tar.gz$' tyk-ai_checksums.txt | shasum -a 256 -c -
 ```
 
 Both print the file name and `OK`.
@@ -56,7 +56,7 @@ Install `tyk-ai` where only an administrator can change it:
 | Linux, macOS | `/opt/tyk-ai/tyk-ai` |
 | Windows | `C:\Program Files\tyk-ai\tyk-ai.exe` |
 
-**The agent must also find it by its name.** The settings files that AI Studio generates call plain `tyk-ai`, because one file serves all systems. So `tyk-ai` must be in the `PATH`, for the agent as well as in a terminal. The commands below do that, and none of their steps is optional.
+**The agent must also find it by its name.** The settings files that AI Studio generates call plain `tyk-ai`, because one file serves all systems. So `tyk-ai` must be in the `PATH`, for the agent as well as in a terminal. The steps below do that, and none of them is optional.
 
 The commands below are for Intel and AMD on Linux and Windows, and for Apple silicon on macOS. Change the file name for other machines. To update, run the same commands with the new file. If you use the [policy helper](#optional-claude-code-s-policy-helper), replace its copy too.
 
@@ -91,30 +91,28 @@ In PowerShell, opened with **Run as administrator**:
 
 ```powershell
 $dir = "C:\Program Files\tyk-ai"
+Unblock-File .\tyk-ai_windows_amd64.zip
 Expand-Archive .\tyk-ai_windows_amd64.zip -DestinationPath .\tyk-ai -Force
 New-Item -ItemType Directory -Force $dir | Out-Null
 Copy-Item .\tyk-ai\tyk-ai.exe $dir -Force
-
-# Add the folder to the PATH of the machine, if it is not there yet
-$path = [Environment]::GetEnvironmentVariable("Path", "Machine")
-if ($path -notlike "*$dir*") {
-  [Environment]::SetEnvironmentVariable("Path", "$path;$dir", "Machine")
-}
 ```
 
-Then restart open terminals and running agents. They only see the new `PATH` after that.
+Then add the folder to the `PATH` of the machine:
+
+1. Open the Start menu, search for **Edit the system environment variables** and open it.
+2. Select **Environment Variables**.
+3. Under **System variables**, not the user's variables, select **Path** and then **Edit**.
+4. Select **New**, enter `C:\Program Files\tyk-ai` and confirm all windows with **OK**.
+
+Restart open terminals and running agents. They only see the new `PATH` after that.
+
+These steps have not been tried on Windows.
 
 ### Use the full path in your own settings file
 
-If you write and deploy a settings file yourself, you can name the full path in it instead of `tyk-ai`. Then nobody can put another program of that name first in the `PATH`. You need one file for Linux and macOS and another one for Windows.
+If you write and deploy a settings file yourself, you can name the full path in it instead of `tyk-ai`. Then nobody can put another program of that name first in the `PATH`.
 
-On Windows, the path needs quotes because it contains a space, and in JSON also doubled backslashes. For Claude Code (not tried on Windows):
-
-```json
-{
-  "apiKeyHelper": "\"C:\\Program Files\\tyk-ai\\tyk-ai.exe\" token --agent claude-code --studio \"https://studio.example.com\""
-}
-```
+This is for Linux and macOS. **On Windows, use the plain name `tyk-ai`** and the `PATH` of the machine. The full path there contains a space, and we have not tested whether agents run it correctly.
 
 ### Optional: Claude Code's policy helper
 
@@ -163,7 +161,7 @@ As an administrator:
 Steps 1 and 2 on Linux:
 
 ```bash
-sudo install -o root -g root -m 0755 tyk-ai /opt/tyk-ai/tyk-ai-policy
+sudo install -o root -g root -m 0755 /opt/tyk-ai/tyk-ai /opt/tyk-ai/tyk-ai-policy
 echo '{"studio": "https://studio.example.com"}' | sudo tee /opt/tyk-ai/tyk-ai-policy.json
 sudo chmod 0644 /opt/tyk-ai/tyk-ai-policy.json
 ```
@@ -184,13 +182,9 @@ The macOS and Windows files are not signed yet, so the system may warn about the
   sudo xattr -d com.apple.quarantine /opt/tyk-ai/tyk-ai
   ```
 
-  If this answers `No such xattr`, the file had no mark.
+  If this answers `No such xattr`, the file had no mark. If you use the policy helper, do the same for `/opt/tyk-ai/tyk-ai-policy`.
 
-- **Windows** may show **Windows protected your PC**. Select **More info**, then **Run anyway**. Or remove the mark before you unpack the file:
-
-  ```powershell
-  Unblock-File .\tyk-ai_windows_amd64.zip
-  ```
+- **Windows** may show **Windows protected your PC**. The `Unblock-File` line in the [commands for Windows](#windows) removes the mark that causes this. If you left it out, select **More info**, then **Run anyway**.
 
 Your company's device management may not allow either of these. In that case, ask your administrator to allow or install `tyk-ai`.
 
