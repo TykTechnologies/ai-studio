@@ -263,7 +263,7 @@ federation {
 }
 ```
 
-> A Microgateway keeps a fetched bundle in memory only. If it restarts while the bundle endpoint is unreachable, it answers that trust domain's SVIDs with 503 until it can fetch the bundle. It tries again after 5 seconds, then at growing intervals of up to 5 minutes. A static bundle is not affected.
+> A Microgateway keeps a fetched bundle in memory only. If it restarts while the bundle endpoint is unreachable, it answers that trust domain's SVIDs with 503 until it can fetch the bundle. It tries again after 5 seconds, then at growing intervals of up to 5 minutes. It does the same when the bundle it holds has become too old. A static bundle is not affected.
 
 The `https_spiffe` profile is not supported. Use one of the two sources above.
 
