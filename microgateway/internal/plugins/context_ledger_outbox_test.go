@@ -21,6 +21,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/capture"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/classify"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 )
 
@@ -439,4 +440,64 @@ func TestLedgerOutbox_StopWithSlowHub(t *testing.T) {
 	sent := len(ledgerIDs(hub.pulses()))
 	assert.Positive(t, sent)
 	assert.Contains(t, logged.String(), fmt.Sprintf(`"ledger_calls":%d,"message":"Analytics pulse stopping`, batches*ledgerBatchCalls-sent))
+}
+
+// A call that waits for categories counts in the queue's size, goes out once it
+// is released, and has nothing of its content until then.
+func TestLedgerOutbox_Hold(t *testing.T) {
+	client := &fakeSyncClient{}
+	p, o := ledgerPlugin(client)
+	entry := ledgerEntry("1")
+	entry.Blocks = append(entry.Blocks, capture.Block{LedgerBlock: models.LedgerBlock{Name: "Bash", CategoryID: 92, Source: 1}})
+	release, ok := p.HoldLedgerEntry(entry)
+	require.True(t, ok)
+	again, ok := p.HoldLedgerEntry(ledgerEntry("2"))
+	require.True(t, ok)
+	waiting := o.bytes
+	assert.Positive(t, waiting)
+	p.flushLedger(context.Background(), o)
+	assert.Empty(t, client.pulses, "nothing to send yet")
+
+	confidence := float32(0.5)
+	release([]classify.Placement{{Block: 1, Category: 1000, Source: contextledger.SourceModel, LLMID: 5, Confidence: &confidence}})
+	assert.Less(t, o.bytes, waiting)
+	again(nil)
+	p.flushLedger(context.Background(), o)
+	assert.Equal(t, []string{"1", "2"}, ledgerIDs(client.pulses))
+	b := client.pulses[0].LedgerCalls[0].Blocks
+	assert.Equal(t, []any{"Bash", uint32(1000), uint32(3), uint32(5), float32(0.5)},
+		[]any{b[1].Name, b[1].CategoryId, b[1].Source, b[1].GetClassifierLlmId(), b[1].GetConfidence()})
+	assert.Zero(t, b[0].CategoryId, "the others keep theirs")
+	assert.Zero(t, o.bytes)
+	assert.Zero(t, o.held)
+
+	release, ok = p.HoldLedgerEntry(ledgerEntry("3"))
+	require.True(t, ok)
+	select {
+	case <-o.kick:
+	default:
+	}
+	o.mu.Lock()
+	o.bytes, o.held = o.bytes+ledgerBatchBytes, o.held+ledgerBatchBytes // as many calls held back
+	o.mu.Unlock()
+	require.True(t, p.BufferLedgerEntry(ledgerEntry("4")))
+	assert.Empty(t, o.kick, "what is held back makes no batch")
+	o.mu.Lock()
+	o.bytes, o.held = o.bytes-ledgerBatchBytes, o.held-ledgerBatchBytes
+	o.mu.Unlock()
+	release(nil)
+	p.flushLedger(context.Background(), o)
+	assert.Zero(t, o.bytes)
+
+	o.maxBytes = 200
+	held := 0
+	for ; held < 100; held++ {
+		if _, ok := p.HoldLedgerEntry(ledgerEntry("x")); !ok {
+			break
+		}
+	}
+	assert.Positive(t, held)
+	assert.Less(t, held, 100, "what waits is bounded with what is queued")
+	assert.False(t, p.BufferLedgerEntry(ledgerEntry("y")) && p.BufferLedgerEntry(ledgerEntry("y")))
+	assert.LessOrEqual(t, o.bytes, o.maxBytes)
 }

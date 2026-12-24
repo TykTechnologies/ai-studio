@@ -1,7 +1,9 @@
 package services
 
 import (
+	"context"
 	"encoding/base64"
+	"errors"
 	"math"
 	"sync"
 
@@ -9,6 +11,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/capture"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/classify"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 )
 
@@ -19,13 +22,36 @@ var (
 	// there. It is used only under contextLedgerMu, so that nothing older
 	// replaces it.
 	appliedContextLedger *pb.ContextLedgerConfig
+	// ledgerClassifier is behind the recorder; nil without one.
+	ledgerClassifier *classify.Classifier
 )
 
 // StartContextLedger makes r this edge's ledger recorder and gives it the key
-// the hub has sent, now or later.
-func StartContextLedger(r *capture.Recorder) {
+// the hub has sent, now or later. classifier is what r hands its calls to, nil
+// for none.
+func StartContextLedger(r *capture.Recorder, classifier *classify.Classifier) {
 	capture.Install(r)
-	refreshContextLedger()
+	contextLedgerMu.Lock()
+	defer contextLedgerMu.Unlock()
+	ledgerClassifier = classifier
+	applyContextLedger()
+}
+
+// CloseContextLedger stops recording and waits, until ctx is done, for the calls
+// that were handed over. Their rows are then queued for the hub.
+func CloseContextLedger(ctx context.Context) error {
+	r := capture.Installed()
+	if r == nil {
+		return nil
+	}
+	err := r.Close(ctx)
+	contextLedgerMu.Lock()
+	classifier := ledgerClassifier
+	contextLedgerMu.Unlock()
+	if classifier != nil {
+		err = errors.Join(err, classifier.Close(ctx))
+	}
+	return err
 }
 
 // installContextLedger applies the context ledger settings of an applied
@@ -48,6 +74,9 @@ func refreshContextLedger() {
 }
 
 func applyContextLedger() {
+	if ledgerClassifier != nil {
+		ledgerClassifier.SetConfig(ledgerClassifierConfig(appliedContextLedger))
+	}
 	if r := capture.Installed(); r != nil {
 		r.SetKey(contextLedgerKey(appliedContextLedger), uint(appliedContextLedger.GetTaxonomyVersionId()),
 			knownCategories(appliedContextLedger.GetKnownFingerprints()))
