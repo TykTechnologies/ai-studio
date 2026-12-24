@@ -867,18 +867,25 @@ only when the record proves who called. AI Studio looks at, in this order:
 2. **The token's client**, for calls with a token from your identity provider.
    The OAuth client is [bound to an App](./token-authentication.md), and all of
    this is true:
-   - the server accepts tokens of one issuer and no other credential;
-   - the binding is approved, and no other App has an approved or pending
-     binding for the same client ID and issuer;
-   - the App has the MCP server in AI Studio, or had access to it at the time
-     of the call.
-3. **The key alias**, for calls without an OAuth client. It names an App that holds a key on this connection, and
-   the server accepts access keys only.
+   - the server uses OAuth 2.1, validates tokens of exactly one issuer and
+     accepts no other credential;
+   - the binding is approved, no other App has an approved or pending binding
+     for the same client ID and issuer, and no other tenant has a rejected
+     one;
+   - the App already has the MCP server in AI Studio, or had access to it at
+     the time of the call. In practice, the server was added to the App while
+     it still accepted keys: a server that accepts tokens only
+     [cannot be attached to an App](#servers-without-keys).
+3. **The key alias**, for calls without an OAuth client. It names an App that
+   holds or has held a key on this connection, and the server accepts access
+   keys only.
 
 Every other call is counted for its server only. That includes:
 
 - calls to servers that accept more than one kind of credential, when the key
   is not one of AI Studio's;
+- calls with a token to a server that the App doesn't have in AI Studio;
+- calls with a token to a server that uses plain JWT instead of OAuth 2.1;
 - calls with a token to a server that sends an actor token upstream: the agent
   is then the actor, which Tyk does not write to its analytics;
 - calls with a token through an aggregator;

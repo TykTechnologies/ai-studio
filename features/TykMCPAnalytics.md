@@ -115,18 +115,24 @@ returns `ErrEnterpriseFeature`. Enterprise: `enterprise/features/tykmcp/analytic
   otherwise the call is stored unattributed. The key is never copied into a
   row.
   - **Client** (`analytics_client.go`): the record's `oauth_id` names no
-    issuer, so it counts only on a proxy that takes tokens of one issuer and
-    nothing else (`soleTokenIssuer`, `takesTokensOnly`) and sends no actor
-    token upstream, and never through an aggregator. The App is that of the
-    only approved `token_client` binding (`soleApp`): another approved or
-    pending one leaves the call without an App, and so does a rejected one in
-    another tenant. The App must have the server (`app_mcp_servers`) or have
-    had a grant when the call was made.
+    issuer, so it counts only on an OAuth 2.1 proxy that validates tokens of
+    exactly one issuer and takes nothing else (`soleTokenIssuer`,
+    `takesTokensOnly`; not a plain JWT proxy) and sends no actor token
+    upstream, and never through an aggregator. The App is that of the only
+    approved `token_client` binding (`soleApp`): another approved or pending
+    one leaves the call without an App, and so does a rejected one in another
+    tenant. The record names no tenant either: if one issuer URL serves
+    several tenants and only one tenant's client is bound, calls of the same
+    client ID from another tenant count for that App as well. The App must
+    have the server (`app_mcp_servers`) or have had a grant when the call was
+    made. `ValidateMCPServerBindings` refuses a server that is not brokerable,
+    so in practice this is an App that got the server while it still took
+    keys.
   - **Alias** `<alias_prefix>app:<id>`, for a record without an `oauth_id`:
-    trusted only for an App that holds (or
-    held) a credential on this connection, and only on a proxy that takes
-    access keys and nothing else (`takesKeysOnly`). For a call through an
-    aggregator, the aggregator must be one Studio made on the connection.
+    trusted only for an App that holds (or held) a credential on this
+    connection, and only on a proxy that takes access keys and nothing else
+    (`takesKeysOnly`). For a call through an aggregator, the aggregator must
+    be one Studio made on the connection.
   - The proxies' definitions are read only for batches with calls that no key
     hash names. A definition with a setting Studio does not know names nobody.
 - Every replica accepts batches; all state is in the shared database.
@@ -168,7 +174,11 @@ Ingest administration (under the Tyk connection):
 - At-least-once delivery: records carry no id, so a retried batch can be
   counted twice.
 - Per-App attribution needs a Studio key, or a token whose client is bound to
-  an App (section 5). mTLS and keyless servers get per-server statistics only.
+  an App that already has the OAuth 2.1 server (section 5). Studio does not
+  attach a server without keys to an App, so OAuth 2.1 servers get per-server
+  statistics only, except for Apps that got the server while it took keys.
+  JWT, external OAuth, mTLS and keyless servers always get per-server
+  statistics only.
 - Tyk 5.17 writes the actor of a token exchange to its log and audit events,
   not to the analytics record, so those calls stay unattributed.
 - The Gateway does not record a tool result's `isError`, the JSON-RPC id or
