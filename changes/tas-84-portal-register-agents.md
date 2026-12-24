@@ -11,7 +11,7 @@ On the portal **Agents** page, a user can now register an agent of their own (TA
 
 A standalone agent can reach no models, tools or data sources until an administrator grants them; approving it is not enough. SPIFFE IDs are not available yet. Until an agent is approved, the list and its page show it as **Awaiting approval**. Once it is approved, its owner, or a Lead of its project, can suspend and resume it.
 
-Switching off an agent's key stops only calls made with the key. An approved identity provider client keeps working. To stop an agent altogether, suspend it: that refuses its calls whichever identity they use.
+Switching off an agent's key stops only calls made with the key. An approved identity provider client keeps working. To stop an agent altogether, suspend it: that refuses its calls whichever identity they use. The key of a suspended agent cannot be switched on by hand (409): resume the agent instead.
 
 An owner cannot undo an administrator's suspension. When an administrator suspends a standalone agent, even one its owner already suspended, the portal says so, offers no **Resume**, and answers a resume request with 409. Only an administrator can reactivate it. On an agent its owner suspended, the admin agent page offers **Block resume** to do this. A project's agent follows its membership instead, so a Lead of the project can still resume it.
 
