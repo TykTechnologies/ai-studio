@@ -5,14 +5,11 @@ import apiClient from "../../utils/apiClient";
 import { listAll } from "../../utils/listAll";
 import { agentPolicyService } from "../../services/agentPolicyService";
 
-/**
- * Names of the projects that assignments name. Without them, or without the
- * permission to read projects, their IDs show.
- */
-export const useAssignedProjects = (assignments) => {
+/** All projects as { id, name }, once wanted and if the user may read them. */
+export const useProjects = (wanted) => {
   const [projects, setProjects] = useState([]);
   const { canAnywhere } = usePermissions();
-  const needed = canAnywhere(P.PROJECTS_READ) && assignments.some((a) => a.project_id);
+  const needed = canAnywhere(P.PROJECTS_READ) && wanted;
   useEffect(() => {
     if (!needed) return undefined;
     let current = true;
@@ -25,6 +22,12 @@ export const useAssignedProjects = (assignments) => {
   }, [needed]);
   return projects;
 };
+
+/**
+ * Names of the projects that assignments name. Without them, or without the
+ * permission to read projects, their IDs show.
+ */
+export const useAssignedProjects = (assignments) => useProjects(assignments.some((a) => a.project_id));
 
 /**
  * What fetch returns, with { data, error, reload }. An answer that a newer
