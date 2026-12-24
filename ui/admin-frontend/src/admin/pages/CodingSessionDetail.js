@@ -3,6 +3,7 @@ import { Link as RouterLink, useParams } from "react-router-dom";
 import { Alert, Box, CircularProgress, Grid, Link, Tab, Tabs, Typography } from "@mui/material";
 import DataTable from "../components/common/DataTable";
 import Section from "../components/common/Section";
+import CallBreakdownDialog from "../components/coding-agents/CallBreakdownDialog";
 import SessionBreakdown from "../components/coding-agents/SessionBreakdown";
 import SessionToolCalls from "../components/coding-agents/SessionToolCalls";
 import SessionUserCell from "../components/coding-agents/SessionUserCell";
@@ -58,6 +59,7 @@ const CodingSessionDetail = () => {
   const isEnterprise = useIsEnterprise();
   const [chosenTab, setTab] = useState("calls");
   const tab = isEnterprise ? chosenTab : "calls";
+  const [openCall, setOpenCall] = useState(null);
   const catalog = useAgentTypeCatalog();
   const [session, setSession] = useState(null);
   const [notFound, setNotFound] = useState(false);
@@ -75,6 +77,7 @@ const CodingSessionDetail = () => {
     setSession(null);
     setCalls({ data: [], total: 0 });
     setCallsError("");
+    setOpenCall(null);
     setNotFound(false);
     setError("");
     codingSessionService
@@ -184,7 +187,20 @@ const CodingSessionDetail = () => {
     { field: "turn_id", headerName: "Turn", sx: { wordBreak: "break-all" }, renderCell: (c) => c.turn_id || "–" },
     { field: "tool_calls", headerName: "Tool calls", align: "right", renderCell: (c) => c.tool_calls },
     { field: "total_tokens", headerName: "Tokens", align: "right", renderCell: (c) => formatTokens(c.total_tokens) },
-    { field: "cost", headerName: "Cost", align: "right", renderCell: (c) => formatMoney(c.cost, c.currency) },
+    {
+      field: "cost",
+      headerName: "Cost",
+      align: "right",
+      renderCell: (c) => {
+        const cost = formatMoney(c.cost, c.currency);
+        if (!isEnterprise) return cost;
+        return (
+          <Link component="button" type="button" title="Show the context cost of this call" onClick={() => setOpenCall(c)}>
+            {cost}
+          </Link>
+        );
+      },
+    },
     { field: "duration_ms", headerName: "Duration", align: "right", renderCell: (c) => (c.duration_ms > 0 ? formatDuration(c.duration_ms) : "–") },
   ];
   if (canOpenLogs) {
@@ -255,39 +271,42 @@ const CodingSessionDetail = () => {
         </Section>
         <Section title={isEnterprise ? undefined : "Calls"}>
           {isEnterprise && (
-            <Tabs value={tab} onChange={(_, value) => setTab(value)} sx={{ mb: 2 }}>
+            <Tabs value={tab} onChange={(_, value) => setTab(value)} aria-label="Session views" sx={{ mb: 2 }}>
               {Object.entries(TABS).map(([value, label]) => (
-                <Tab key={value} value={value} label={label} />
+                <Tab key={value} value={value} label={label} id={`session-tab-${value}`} aria-controls="session-panel" />
               ))}
             </Tabs>
           )}
-          {tab === "context" && <SessionBreakdown key={id} id={id} />}
-          {tab === "tools" && <SessionToolCalls key={id} id={id} />}
-          {tab === "calls" && (
-            <>
-              {callsError && (
-                <Alert severity="error" sx={{ mb: 2 }}>
-                  {callsError}
-                </Alert>
-              )}
-              <DataTable
-                ariaLabel="Calls"
-                columns={columns}
-                data={calls.data}
-                loading={loading}
-                emptyMessage="No calls are stored for this session"
-                pagination={{
-                  page,
-                  pageSize: size,
-                  totalPages: Math.ceil(calls.total / size),
-                  onPageChange: (_, p) => setPaging({ id, page: p, size }),
-                  onPageSizeChange: (e) => setPaging({ id, page: 1, size: e.target.value }),
-                }}
-              />
-            </>
-          )}
+          <Box {...(isEnterprise && { role: "tabpanel", id: "session-panel", "aria-labelledby": `session-tab-${tab}` })}>
+            {tab === "context" && <SessionBreakdown key={id} id={id} />}
+            {tab === "tools" && <SessionToolCalls key={id} id={id} />}
+            {tab === "calls" && (
+              <>
+                {callsError && (
+                  <Alert severity="error" sx={{ mb: 2 }}>
+                    {callsError}
+                  </Alert>
+                )}
+                <DataTable
+                  ariaLabel="Calls"
+                  columns={columns}
+                  data={calls.data}
+                  loading={loading}
+                  emptyMessage="No calls are stored for this session"
+                  pagination={{
+                    page,
+                    pageSize: size,
+                    totalPages: Math.ceil(calls.total / size),
+                    onPageChange: (_, p) => setPaging({ id, page: p, size }),
+                    onPageSizeChange: (e) => setPaging({ id, page: 1, size: e.target.value }),
+                  }}
+                />
+              </>
+            )}
+          </Box>
         </Section>
       </ContentBox>
+      {isEnterprise && openCall && <CallBreakdownDialog sessionId={id} call={openCall} onClose={() => setOpenCall(null)} />}
     </>
   );
 };
