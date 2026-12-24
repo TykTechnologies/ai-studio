@@ -3,6 +3,8 @@ package codex
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -295,6 +297,76 @@ func TestMCP(t *testing.T) {
 	// An entry without a name that a required server covers loses nothing.
 	r = mustCompile(t, emit.Machine, `"mcp":{"enforcement":"lock","allow":[{"url":"https://*.corp/mcp"}],"required":[{"name":"a","url":"https://a.corp/mcp"}]}`)
 	assert.Empty(t, r.warnings["mcp.allow"])
+}
+
+// An allowed name with a URL or a command is allowed at no other.
+func TestMCPNameWithURL(t *testing.T) {
+	url := func(v any) map[string]any { return map[string]any{"identity": map[string]any{"url": v}} }
+	regex := func(e string) map[string]any { return url(map[string]any{"match": "regex", "expression": e}) }
+	command := map[string]any{"identity": map[string]any{"command": map[string]any{"executable": "run", "args": []any{map[string]any{"match": "exact", "value": "a"}}}}}
+	const partial, open = emit.WarnPartial, emit.WarnNotEnforced
+	for _, tc := range []struct {
+		name, mcp string
+		want      map[string]any
+		allow     []emit.WarningCode
+		deny      []emit.WarningCode
+	}{
+		{"URL", `"allow":[{"name":"a","url":"https://a.corp/mcp"}]`, map[string]any{"a": url("https://a.corp/mcp")}, nil, nil},
+		{"pattern", `"allow":[{"name":"a","url":"https://a.corp/*"}]`, map[string]any{"a": regex(`^https://a\.corp/(?:\.?[^.%\\\x00-\x20])*\.?$`)}, nil, nil},
+		{"two URLs", `"allow":[{"name":"a","url":"https://a.corp/1"},{"name":"a","url":"https://a.corp/2"}]`, map[string]any{"a": regex(`^https://a\.corp/1$|^https://a\.corp/2$`)}, nil, nil},
+		{"command", `"allow":[{"name":"a","command":["run","a"]}]`, map[string]any{"a": command}, nil, nil},
+		{"command and URL", `"allow":[{"name":"a","command":["run","a"]},{"name":"a","url":"https://a.corp/mcp"}]`, map[string]any{"a": url("https://a.corp/mcp")}, []emit.WarningCode{partial}, nil},
+		{"two commands", `"allow":[{"name":"a","command":["run","a"]},{"name":"a","command":["b"]}]`, map[string]any{"a": command}, []emit.WarningCode{partial}, nil},
+		{"any URL too", `"allow":[{"name":"a","url":"https://a.corp/mcp"},{"name":"a"},{"name":"a","command":["b"]}]`, map[string]any{"a": regex(".*")}, []emit.WarningCode{open, partial}, nil},
+		{"set up", `"allow":[{"name":"a","url":"https://a.corp/*"}],"required":[{"name":"a","url":"https://a.corp/mcp"}]`, map[string]any{"a": url("https://a.corp/mcp")}, nil, nil},
+		{"set up at another URL", `"allow":[{"name":"a","url":"https://b.corp/*"}],"required":[{"name":"a","url":"https://a.corp/mcp"}]`, map[string]any{"a": url("https://a.corp/mcp")}, []emit.WarningCode{partial}, nil},
+		{"denied name", `"allow":[{"name":"a","url":"https://a.corp/mcp"}],"deny":[{"name":"a"}]`, map[string]any{}, nil, []emit.WarningCode{emit.WarnUnsupported}},
+		{"denied URL", `"allow":[{"name":"a","url":"https://a.corp/mcp"}],"deny":[{"url":"https://a.corp/*"}]`, map[string]any{}, nil, []emit.WarningCode{emit.WarnUnsupported}},
+		{"denied command", `"allow":[{"name":"a","command":["run","a"]}],"deny":[{"command":["run","a"]}]`, map[string]any{}, nil, []emit.WarningCode{emit.WarnUnsupported}},
+		{"other URL denied", `"allow":[{"name":"a","url":"https://a.corp/*"}],"deny":[{"url":"https://b.corp/*"}]`, map[string]any{"a": regex(`^https://a\.corp/(?:\.?[^.%\\\x00-\x20])*\.?$`)}, nil, []emit.WarningCode{emit.WarnUnsupported}},
+		{"part of the pattern denied", `"allow":[{"name":"a","url":"https://a.corp/*"}],"deny":[{"url":"https://a.corp/x"}]`, map[string]any{"a": regex(`^https://a\.corp/(?:\.?[^.%\\\x00-\x20])*\.?$`)}, nil, []emit.WarningCode{open}},
+	} {
+		r := mustCompile(t, emit.Machine, `"mcp":{"enforcement":"lock",`+tc.mcp+`}`)
+		assert.Equal(t, tc.want, r.files[RequirementsFile]["mcp_servers"], tc.name)
+		assert.ElementsMatch(t, tc.allow, r.warnings["mcp.allow"], "%s: %s", tc.name, r.messages)
+		assert.Subset(t, r.warnings["mcp.deny"], tc.deny, "%s: %s", tc.name, r.messages)
+		assert.Equal(t, slices.Contains(tc.deny, open), strings.Contains(r.messages, "can still add the URL"), tc.name)
+	}
+}
+
+// A * in the host stands for a part of the host, and in the path for a part of the path.
+func TestMCPURLPattern(t *testing.T) {
+	for _, tc := range []struct {
+		pattern      string
+		allowed, not []string
+	}{
+		{"https://*.a.corp/mcp", []string{"https://x.a.corp/mcp", "https://x.y.a.corp/mcp"},
+			[]string{"https://a.corp/mcp", "https://x.a.corp/other", "https://b.corp/x.a.corp/mcp", "https://b.corp/?x.a.corp/mcp", "https://b.corp?x.a.corp/mcp", "https://b.corp#x.a.corp/mcp", `https://b.corp\x.a.corp/mcp`, "http://x.a.corp/mcp"}},
+		{"https://a.*/mcp", []string{"https://a.corp/mcp", "https://a.corp:8443/mcp"},
+			[]string{"https://a.x@b.corp/mcp", "https://a.x:y@b.corp/mcp", "https://a.corp/x/mcp"}},
+		{"https://a.*", []string{"https://a.corp"}, []string{"https://a.x@b.corp", "https://a.x@b.corp/mcp"}},
+		{"https://*.a.corp/*/mcp", []string{"https://x.a.corp/1/2/mcp"}, []string{"https://b.corp/x.a.corp/1/mcp", "https://x.a.corp/mcp"}},
+		{"https://a.corp/team/*", []string{"https://a.corp/team/", "https://a.corp/team/x", "https://a.corp/team/v1.2/x-y/mcp", "https://a.corp/team/.x/mcp", "https://a.corp/team/x?y=1"},
+			[]string{"https://a.corp/mcp", "https://a.corp/team/../mcp", "https://a.corp/team/x/../../mcp", "https://a.corp/team/..", "https://a.corp/team/%2e%2e/mcp", "https://a.corp/team/.%2E/mcp", "https://a.corp/team/.\t./mcp", `https://a.corp/team/..\mcp`}},
+		{"https://a.corp/team/**", []string{"https://a.corp/team/x/mcp"}, []string{"https://a.corp/team/../mcp"}},
+		{"https://a.corp/team/.*", []string{"https://a.corp/team/.x/mcp", "https://a.corp/team/."}, []string{"https://a.corp/team/../mcp"}},
+		{"https://a.corp/team/*./mcp", []string{"https://a.corp/team/x./mcp"}, []string{"https://a.corp/team/../mcp"}},
+		{"https://a.corp/team/.*./mcp", []string{"https://a.corp/team/.x./mcp"}, []string{"https://a.corp/team/../mcp"}},
+		{"https://a.corp/*.*/mcp", []string{"https://a.corp/v1.2/mcp"}, []string{"https://a.corp/x/../mcp"}},
+		{"https://a.corp/*/mcp", []string{"https://a.corp/x/y/mcp"}, []string{"https://a.corp/x?/mcp", "https://a.corp/x#/mcp"}},
+	} {
+		r := mustCompile(t, emit.Machine, fmt.Sprintf(`"mcp":{"allow":[{"name":"a","url":%q}]}`, tc.pattern))
+		servers := r.files[RequirementsFile]["mcp_servers"].(map[string]any)
+		url := servers["a"].(map[string]any)["identity"].(map[string]any)["url"].(map[string]any)
+		require.Equal(t, "regex", url["match"])
+		re := regexp.MustCompile(url["expression"].(string))
+		for _, u := range tc.allowed {
+			assert.True(t, re.MatchString(u), "%s: %s", tc.pattern, u)
+		}
+		for _, u := range tc.not {
+			assert.False(t, re.MatchString(u), "%s: %s", tc.pattern, u)
+		}
+	}
 }
 
 // A locked list of allowed MCP servers turns plugins off. An empty one
