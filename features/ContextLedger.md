@@ -30,6 +30,8 @@ The contract is the comments in `models/ledger.go` (coverage, counting, when rol
 | Hub: settings, retention, rollups, dictionary, taxonomies, reads | `services/ledger` |
 | Tables | `models/ledger.go`, `ledger_roll.go`, `ledger_store.go`, `ledger_key.go` |
 | Partitions | `pkg/partition` |
+| Archive: setting, what happens when it fails | `services/ledger/archive.go`, `models/ledger_archive.go` |
+| Archive: Parquet files and the bucket | `enterprise/features/ledgerarchive` |
 | API | `api/ledger_settings_handlers.go`, `coding_session_ledger_handlers.go`, `ledger_totals_handlers.go` |
 | Settings page | `ui/admin-frontend/src/admin/pages/ContextLedgerSettings.js` |
 
@@ -91,6 +93,7 @@ Only hub-managed Enterprise Microgateways with the analytics pulse record. Studi
 | `retention_days` | 7 (3 on SQLite) | 1 to 30, 1 to 3 on SQLite. A larger stored value counts as the limit |
 | `taxonomy_version_id` | 0 | The published version edges classify by; 0 is the starter taxonomy's current one |
 | `classifier_llm_id`, `classifier_sample` | none | The classifier model, and the share of blocks it is asked about |
+| `archive` | none | The bucket for expiring raw rows |
 
 `GET` and `PUT /ledger-settings` need full administrator rights. A change is audited and marks edges as pending.
 
@@ -104,6 +107,21 @@ A call is stored with all its blocks or not at all, in the pulse's transaction. 
 - **SQLite:** the leading replica deletes expired days in batches of 1,000 rows, blocks first.
 - **While the ledger is off** both go on, so old rows expire and partitions are there when it is switched on.
 - **Before a day goes,** the sessions with rows in it are computed a last time and marked with `raw_expired_on`. The day's calls are read once per pass to list them, and there are passes until one finds none, as rows can still arrive. Sessions whose rollups are up to date are only marked. If that fails, the day stays and is tried again. A session that can't be computed for 3 days no longer holds the day back: it keeps the rollups it has (`aistudio_ledger_sessions_given_up_total`).
+
+### Archive
+
+Off by default, and only in the API. The Enterprise module registers the sink (`ledger.RegisterArchiveSink`); a build without it refuses the setting.
+
+- **Order:** archive, final rollups, removal of the rows. If the final step fails, the archive runs again and finds its finished day.
+- **It fails closed.** While it fails, the day's rows stay, its sessions stay open, and `ledger_session_days` isn't pruned. That includes a setting or secret that can't be read, and a build without the sink. Only switching the archive off (`"archive": {}`) lets a day go without one. That needs neither the bucket nor the secrets.
+- **Keys** are stored as `$SECRET/NAME`, never as values.
+- **Path:** `<prefix>/<archive id>/<day>/`. The ID is made when the archive is switched on.
+- **A day** is one Parquet file per hour and table, with the tables' columns, and `manifest.json`, written last. Only files it names count. All of them are checked by size and SHA-256 before rows are removed.
+- **A finished day is never changed.** Two replicas can archive the same day; the first manifest stays. A run that was cut off carries on with the files that are there.
+- **Late calls,** stored after their day was archived, are not in it. They are logged and counted in `aistudio_ledger_calls_unarchived_total`.
+- **The endpoint** follows the outbound URL policy of LLMs: an IP address is checked when the setting is saved, a host name when the archive connects.
+- **Tests against a real store:** `TestArchiveMinIO_Postgres` with `MINIO_TEST_ENDPOINT` set. CI skips it.
+- **Older code** without the archive ignores the setting and removes expired rows without archiving them.
 
 ### Rollups
 
@@ -162,6 +180,7 @@ Taxonomies, the classifier and its limits are in [ContextLedgerTaxonomies.md](Co
 | `aistudio_ledger_sessions_over_limit_total` | | Hub |
 | `aistudio_ledger_sessions_given_up_total` | | Hub |
 | `aistudio_ledger_rule_failures_total` | `rule`, `reason`: `error`, `slow`, `store` | Hub |
+| `aistudio_ledger_calls_unarchived_total` | | Hub |
 | `aistudio_partitions_created_total`, `aistudio_partitions_dropped_total` | `table` | Hub, PostgreSQL |
 | `aistudio_partition_failures_total` | `table`, `step`: `inspect`, `create`, `retention`, `pre_drop`, `drop` | Hub, PostgreSQL |
 

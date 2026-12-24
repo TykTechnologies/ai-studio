@@ -139,6 +139,63 @@ The detailed records are in two tables, `ledger_calls` and `ledger_blocks`, with
 - The database user of AI Studio needs the right to create and drop tables in its schema. It has it already if AI Studio creates its own tables.
 - AI Studio leaves partitions alone that you made yourself, and never drops them.
 
+## Archive the detailed records
+
+AI Studio can copy the detailed records to an S3 bucket before it removes them, as Parquet files. It is off by default. The archive holds what the database has: no prompts, answers or tool output, but it does say which user made a call.
+
+**While the archive fails, no detailed records are removed.** The database then keeps growing. AI Studio tries again every few minutes and sends the administrators one notification a day.
+
+### Set it up
+
+You need a bucket at AWS or in a store with the same API, such as MinIO, and an access key that may list, read and write objects in it. AI Studio never deletes anything there, so set the bucket's own rules for how long to keep the files. AWS roles are not supported.
+
+1. Store the two parts of the access key as [secrets](./secrets.md). If you use [Workspaces](./workspaces.md), they must be in the Default Workspace.
+2. Check that AI Studio can write to its [temporary folder](#temporary-folder).
+3. Add `archive` to the settings. There is no field for it on the settings page yet. The call is for full administrators, and `enabled` and `retention_days` are required:
+
+```
+PUT /api/v1/ledger-settings
+```
+
+```json
+{
+  "enabled": true,
+  "retention_days": 7,
+  "archive": {
+    "bucket": "example-ledger",
+    "prefix": "ai-studio",
+    "region": "eu-central-1",
+    "access_key_id": "$SECRET/LEDGER_ARCHIVE_KEY_ID",
+    "secret_access_key": "$SECRET/LEDGER_ARCHIVE_KEY"
+  }
+}
+```
+
+For a store other than AWS, also set `endpoint`, such as `https://s3.example.com`, and `path_style` to `true` if it expects the bucket in the path. `region` is always required. An endpoint on an internal address has to be allowed like that of an LLM, with `LLM_UPSTREAM_ALLOWED_INTERNAL_HOSTS`; see [Outbound network policy](./proxy.md#outbound-network-policy). An IP address is checked when you save, a host name when AI Studio connects.
+
+Saving does not test the bucket. The first files arrive when the next day expires: look for `Context ledger: archived` in AI Studio's log.
+
+### Temporary folder
+
+AI Studio writes each file to its temporary folder first (`/tmp`, or `TMPDIR`), one at a time. An hour with 590,000 calls and 2.95 million blocks took 100 MB in our test. Plan 1 GB.
+
+Our Helm chart mounts an `emptyDir` at `/tmp`. `tmp.sizeLimit` limits its size; Kubernetes evicts a pod that writes more.
+
+### What is in the bucket
+
+Each UTC day has a folder, `<prefix>/<archive id>/<day>/`, with a file per hour for calls and one for blocks, and a `manifest.json`. `GET /api/v1/ledger-settings` shows the archive ID.
+
+- **Read only the files that the manifest names.** Others can be left over from a run that was cut off.
+- **The columns are those of the tables** `ledger_calls` and `ledger_blocks`. Times are in UTC, and IDs and fingerprints are binary. The manifest has the key of each category ID.
+- **`partial: true` in a manifest** means that some of the day's records were gone before it was archived.
+- **Records that arrive after their day was archived are not added.** `aistudio_ledger_calls_unarchived_total` counts them.
+
+If you copy AI Studio's database to another installation, change the prefix or the bucket there, as the archive ID is copied too.
+
+### Switch it off
+
+Send `"archive": {}`, again with `enabled` and `retention_days`. This also works if the bucket or the secrets are gone. **Days that have expired by then are removed without an archive, and you can't get them back.** Switching it on again starts a new archive ID.
+
 ## Microgateways
 
 Recording happens after the response was sent, so no request waits for it. It still takes CPU and memory on the Microgateway.
@@ -197,7 +254,8 @@ The Microgateways and AI Studio export [metrics](./observability.md#context-ledg
 | `outcome="queue_full"` rises | Calls came faster than the Microgateway could read them | Give it more cores or add another |
 | `outcome="not_delivered"` rises | Recorded calls were given up before AI Studio had them | Look for `Context ledger rows` in the Microgateway's log |
 | `aistudio_ledger_rollup_lag_seconds` stays high | The figures are behind. A few minutes are normal | Check the CPU of the leading AI Studio and the load of the database |
-| `aistudio_partition_failures_total` rises | A partition could not be created or dropped. AI Studio tries again every 10 minutes | Look for the error in AI Studio's log |
+| `aistudio_ledger_calls_unarchived_total` rises | Calls arrived after their day was [archived](#archive-the-detailed-records) | Check how long Microgateways are cut off from AI Studio |
+| `aistudio_partition_failures_total` rises | A partition could not be created or dropped. AI Studio tries again every 10 minutes. With an archive, a failure of the archive counts too | Look for the error in AI Studio's log |
 
 ### Nothing is recorded
 
