@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -388,6 +389,35 @@ func TestReadTimesOfTokenUserLinks(t *testing.T) {
 		} else {
 			db = setupTestDB(t)
 		}
+		// Each read, with the time just before it, by this machine's clock,
+		// which is the test database's too. The callbacks are registered before
+		// the server starts: its background services query the same database.
+		type read struct {
+			table string
+			at    time.Time
+			own   bool // of the question that this test asks
+		}
+		type ownKey struct{}
+		var mu sync.Mutex
+		var seen []read
+		note := func(tx *gorm.DB) {
+			if tx.Statement.Table != "" {
+				mu.Lock()
+				defer mu.Unlock()
+				seen = append(seen, read{tx.Statement.Table, time.Now(), tx.Statement.Context.Value(ownKey{}) != nil})
+			}
+		}
+		require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:reads", note))
+		require.NoError(t, db.Callback().Row().Before("gorm:row").Register("test:rows", note))
+		// take is the reads since the last call.
+		take := func() []read {
+			mu.Lock()
+			defer mu.Unlock()
+			reads := seen
+			seen = nil
+			return reads
+		}
+		ofLinks := func(r read) bool { return r.table == (models.UserExternalIdentity{}).TableName() }
 		f := newSyncFixtureOn(t, tokenAuthServer(t, db), db)
 		send := func(ns string) (*pb.TokenBindingTable, error) {
 			stream := newFakeEdgeStream()
@@ -405,36 +435,20 @@ func TestReadTimesOfTokenUserLinks(t *testing.T) {
 			require.NotNil(t, msg.UserLinksReadAt)
 			return msg.UserLinksReadAt.AsTime()
 		}
-		// Each read, with the time just before it, by this machine's clock,
-		// which is the test database's too.
-		type read struct {
-			table string
-			at    time.Time
-		}
-		var reads []read
-		watching := false
-		note := func(tx *gorm.DB) {
-			if watching && tx.Statement.Table != "" {
-				reads = append(reads, read{tx.Statement.Table, time.Now()})
-			}
-		}
-		require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:reads", note))
-		require.NoError(t, db.Callback().Row().Before("gorm:row").Register("test:rows", note))
-		links := func() int {
-			return slices.IndexFunc(reads, func(r read) bool { return r.table == (models.UserExternalIdentity{}).TableName() })
-		}
-		watching = true
+		take()
 		one := list("default")
-		require.GreaterOrEqual(t, links(), 0)
-		assert.True(t, one.Before(reads[links()].at))
+		reads := take()
+		first := slices.IndexFunc(reads, ofLinks) // no background service reads them
+		require.GreaterOrEqual(t, first, 0)
+		assert.True(t, one.Before(reads[first].at))
 
-		reads = nil
-		resp, err := f.sync(tokenAt(time.Now().Unix(), "eng"))
+		resp, err := f.server.SyncTokenUser(context.WithValue(tokenCtx(f.server, ""), ownKey{}, true),
+			&pb.SyncTokenUserRequest{EdgeId: "e", IssuerId: uint32(f.issuer.ID), Token: tokenAt(time.Now().Unix(), "eng")})
 		require.NoError(t, err)
-		require.GreaterOrEqual(t, links(), 0)
+		reads = slices.DeleteFunc(take(), func(r read) bool { return !r.own })
+		require.True(t, slices.ContainsFunc(reads, ofLinks))
 		require.NotNil(t, resp.ReadAt)
 		assert.True(t, resp.ReadAt.AsTime().After(reads[len(reads)-1].at), "after the last row")
-		watching = false
 
 		// This replica has heard of no change: both what it cached and what it
 		// makes of that for another namespace are from before the answer.
