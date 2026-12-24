@@ -26,5 +26,10 @@
     "code": "requires",
     "field": "sandbox.mode",
     "message": "Claude Code then only starts where its sandbox works: not on native Windows, and on Linux and WSL2 only with bubblewrap and socat installed."
+  },
+  {
+    "code": "requires",
+    "field": "telemetry.endpoint",
+    "message": "Claude Code asks each developer to approve this endpoint when they first get it and when it changes. A session of a developer who declines ends."
   }
 ]

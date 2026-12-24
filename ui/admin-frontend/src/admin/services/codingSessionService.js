@@ -29,6 +29,30 @@ export const codingSessionService = {
     return response.data.data;
   },
 
+  // Its turns, oldest first, each with its usage by category:
+  // { data, meta, calls, covered_calls, kept_from }.
+  turns: async (id, params) => {
+    const response = await apiClient.get(`/analytics/coding-sessions/${encodeURIComponent(id)}/turns`, { params });
+    return response.data;
+  },
+
+  // Of any call that calls() lists: { covered, usage, raw_expired_on }.
+  // 503 when busy.
+  callBreakdown: async (id, callId) => {
+    const response = await apiClient.get(
+      `/analytics/coding-sessions/${encodeURIComponent(id)}/calls/${encodeURIComponent(callId)}/breakdown`,
+    );
+    return response.data.data;
+  },
+
+  // What filters and guardrails flagged in it, last ones first:
+  // { data, meta, truncated, raw_expired_on }. Needs compliance:read. 503 when
+  // busy.
+  screeningHits: async (id, params) => {
+    const response = await apiClient.get(`/analytics/coding-sessions/${encodeURIComponent(id)}/screening-hits`, { params });
+    return response.data;
+  },
+
   // Tool results, those that cost most first:
   // { data, meta, calls, covered_calls, raw_expired_on }. 503 when busy.
   toolCalls: async (id, params) => {

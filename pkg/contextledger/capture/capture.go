@@ -9,6 +9,7 @@ package capture
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"hash/maphash"
 	"slices"
@@ -66,7 +67,7 @@ type Options struct {
 	// QueueBytes bounds the bodies waiting to be read (64 MiB) and BodyBytes
 	// those of one call (16 MiB).
 	QueueBytes, BodyBytes int64
-	// StateBytes bounds what is remembered of the sessions' last calls (256 MiB).
+	// StateBytes bounds what is remembered of the sessions' last calls (128 MiB).
 	// A session that does not fit writes all its blocks again with its next call.
 	StateBytes int64
 }
@@ -113,7 +114,7 @@ func New(sink Sink, opts Options) *Recorder {
 	}
 	def(&opts.QueueBytes, 64<<20)
 	def(&opts.BodyBytes, 16<<20)
-	def(&opts.StateBytes, 256<<20)
+	def(&opts.StateBytes, 128<<20)
 	r := &Recorder{opts: opts, sink: sink, seed: maphash.MakeSeed()}
 	for range opts.Workers {
 		s := &shard{queue: make(chan *Call, queuedCalls), state: newState(opts.StateBytes / int64(opts.Workers))}
@@ -145,6 +146,20 @@ func (r *Recorder) SetKey(key *contextledger.Key, taxonomyVersionID uint, known 
 
 // On reports whether calls are recorded.
 func (r *Recorder) On() bool { return r != nil && r.config.Load() != nil }
+
+// ToolRef is the reference the rows have for a vendor's tool call id
+// (contextledger.Key.ToolRef), in hex. It is "" while the ledger is off.
+func (r *Recorder) ToolRef(id string) string {
+	if r == nil || id == "" {
+		return ""
+	}
+	cfg := r.config.Load()
+	if cfg == nil {
+		return ""
+	}
+	ref := cfg.key.ToolRef(id)
+	return hex.EncodeToString(ref[:])
+}
 
 // Record queues a call. It never blocks.
 func (r *Recorder) Record(c *Call) {

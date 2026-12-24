@@ -14,7 +14,7 @@ const UsageTable = ({ rows, byTool = false, ariaLabel = "Context by category" })
   const columns = [
     { field: "category_name", headerName: "Category" },
     ...(byTool ? [{ field: "tool", headerName: "Tool", sx: { wordBreak: "break-all" }, renderCell: (r) => r.tool || "–" }] : []),
-    { field: "bytes", headerName: "Content", align: "right", renderCell: (r) => formatBytes(r.bytes) },
+    { field: "bytes", headerName: "New content", align: "right", renderCell: (r) => (r.bytes ? formatBytes(r.bytes) : "–") },
     { field: "input_tokens", headerName: "Input tokens", align: "right", renderCell: (r) => tokens(r, "input_tokens") },
     { field: "cache_read_tokens", headerName: "From cache", align: "right", renderCell: (r) => tokens(r, "cache_read_tokens") },
     { field: "output_tokens", headerName: "Output tokens", align: "right", renderCell: (r) => tokens(r, "output_tokens") },

@@ -1926,6 +1926,88 @@ const docTemplate = `{
                 }
             }
         },
+        "/analytics/coding-sessions/{id}/screening-hits": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The session's compliance events, the last ones first, with those of the same finding put together: an agent sends its whole conversation with every call, so a finding comes again with each one. Blocked requests are included. A script filter's events are there only if the script writes the request_id to their metadata. A guardrail's hit names the tool call whose result was flagged, from the context ledger (Enterprise). It never has the text. Needs the permission to read compliance events as well. The sessions it started are not included.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "List what filters and guardrails flagged in a coding-agent session",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Session ID (id, not session_id)",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page number (default 1)",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Hits per page (default 25, at most 100)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.CodingSessionScreeningHitList"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Busy: try again after the seconds in Retry-After",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/analytics/coding-sessions/{id}/tool-calls": {
             "get": {
                 "security": [
@@ -19423,6 +19505,43 @@ const docTemplate = `{
                         "description": "Service Unavailable",
                         "schema": {
                             "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/ledger-classifier": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "For the last 7 UTC days, today included: the LLMs that can be the classifier, each with an estimate of what it would cost without sampling; the calls and cost of the one in the settings; and the blocks it did not get. The estimate is the price of the input of one call for each recorded block it would be asked about. cost is null without a model price. Full administrators only (Enterprise).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ledger"
+                ],
+                "summary": "Get what the context ledger's classifier costs and leaves out",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.LedgerClassifierResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
                         }
                     }
                 }
@@ -44600,6 +44719,26 @@ const docTemplate = `{
                 }
             }
         },
+        "api.CodingSessionHitToolCall": {
+            "type": "object",
+            "properties": {
+                "call_id": {
+                    "type": "integer"
+                },
+                "mcp_server": {
+                    "type": "string"
+                },
+                "sub_agent": {
+                    "type": "boolean"
+                },
+                "time": {
+                    "type": "string"
+                },
+                "turn_id": {
+                    "type": "string"
+                }
+            }
+        },
         "api.CodingSessionList": {
             "type": "object",
             "properties": {
@@ -44633,6 +44772,73 @@ const docTemplate = `{
             "properties": {
                 "data": {
                     "$ref": "#/definitions/api.CodingSession"
+                }
+            }
+        },
+        "api.CodingSessionScreeningHit": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "description": "Action is what the filter did, such as block, redact or quarantine.",
+                    "type": "string"
+                },
+                "event_id": {
+                    "description": "EventID is the last of its compliance events (/compliance/events/{id}).",
+                    "type": "integer"
+                },
+                "event_type": {
+                    "description": "EventType is that of the compliance events, for a guardrail \"guardrail.\"\nand the detector.",
+                    "type": "string"
+                },
+                "filter": {
+                    "type": "string"
+                },
+                "first_at": {
+                    "type": "string"
+                },
+                "last_at": {
+                    "type": "string"
+                },
+                "requests": {
+                    "description": "Requests is how many of the session's requests it was flagged in.",
+                    "type": "integer"
+                },
+                "severity": {
+                    "type": "string"
+                },
+                "tool": {
+                    "description": "Tool is the tool whose call or result was flagged, \"\" for anything else or\nwhen it is not known.",
+                    "type": "string"
+                },
+                "tool_call": {
+                    "description": "ToolCall is that tool call as /tool-calls lists it. It is null when the\nresult never reached the model, or its details are gone.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.CodingSessionHitToolCall"
+                        }
+                    ]
+                }
+            }
+        },
+        "api.CodingSessionScreeningHitList": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.CodingSessionScreeningHit"
+                    }
+                },
+                "meta": {
+                    "$ref": "#/definitions/api.CodingSessionPageMeta"
+                },
+                "raw_expired_on": {
+                    "description": "RawExpiredOn is the day (YYYY-MM-DD) since when the tool call of a hit\ncannot be told, null while it can.",
+                    "type": "string"
+                },
+                "truncated": {
+                    "description": "Truncated is true when the session has so many compliance events that the\noldest are left out.",
+                    "type": "boolean"
                 }
             }
         },
@@ -44673,6 +44879,10 @@ const docTemplate = `{
                 "mcp_server": {
                     "description": "MCPServer is the tool's server, \"\" for none.",
                     "type": "string"
+                },
+                "screening_hits": {
+                    "description": "ScreeningHits is how many of the session's screening hits are of this tool\ncall, of its last 5,000 compliance events. It is null without the permission\nto read them.",
+                    "type": "integer"
                 },
                 "sub_agent": {
                     "description": "SubAgent is true for a sub-agent within the session.",
@@ -47142,6 +47352,14 @@ const docTemplate = `{
                 "uncached_tokens": {
                     "description": "The tokens and costs are of all calls that sent or produced it.",
                     "type": "integer"
+                }
+            }
+        },
+        "api.LedgerClassifierResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/ledger.ClassifierReport"
                 }
             }
         },
@@ -54749,6 +54967,95 @@ const docTemplate = `{
                 "require_any_connection": {
                     "description": "RequireAnyConnection demands at least one connection field even though\nnone is individually required (Lakera: an API key for the SaaS or an\nendpoint for a self-hosted Guard).",
                     "type": "boolean"
+                }
+            }
+        },
+        "ledger.ClassifierLLM": {
+            "type": "object",
+            "properties": {
+                "blocks": {
+                    "description": "Blocks are the recorded blocks that it would be asked about without\nsampling, with the taxonomy version in the settings, and ClassifierCalls.\nOne it knows is not asked about again, so there are fewer calls.",
+                    "type": "integer"
+                },
+                "cost": {
+                    "description": "Cost is the estimated cost of the input of a call for each of them, null\nwithout a model price.",
+                    "type": "number"
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "privacy_score": {
+                    "type": "integer"
+                },
+                "vendor": {
+                    "type": "string"
+                }
+            }
+        },
+        "ledger.ClassifierReport": {
+            "type": "object",
+            "properties": {
+                "classifier_calls": {
+                    "description": "ClassifierCalls are the calls that classifiers got. The ledger has a\nblock that one placed in the category it chose, like one that a rule\nplaced there, so the calls are counted with the blocks of each LLM. A\nblock can be in both.",
+                    "type": "integer"
+                },
+                "days": {
+                    "type": "integer"
+                },
+                "llms": {
+                    "description": "LLMs are those that can be the classifier, by name.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ledger.ClassifierLLM"
+                    }
+                },
+                "not_attempted_blocks": {
+                    "type": "integer"
+                },
+                "privacy_blocks": {
+                    "description": "PrivacyBlocks were not sent as the classifier's privacy score is too\nlow, and NotAttemptedBlocks as it was busy, unavailable or sampling.\nNeither counts blocks that a rule had placed: they stay in the rule's\ncategory.",
+                    "type": "integer"
+                },
+                "recorded_blocks": {
+                    "description": "RecordedBlocks are all blocks in the ledger.",
+                    "type": "integer"
+                },
+                "unscored_llms": {
+                    "description": "UnscoredLLMs are the names of the active LLMs whose privacy score is 0,\nwhich is also what one without a score has: every classifier may get\ntheir content. Those in LLMs are left out.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "usage": {
+                    "description": "Usage is what the calls to the LLM in the settings cost, by currency.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ledger.ClassifierUsage"
+                    }
+                }
+            }
+        },
+        "ledger.ClassifierUsage": {
+            "type": "object",
+            "properties": {
+                "calls": {
+                    "type": "integer"
+                },
+                "cost": {
+                    "type": "number"
+                },
+                "currency": {
+                    "type": "string"
                 }
             }
         },

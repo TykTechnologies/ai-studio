@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -75,7 +76,7 @@ func TestCodingSessionLedger(t *testing.T) {
 		StaticSet: id, StaticDigest: id, ChainHash: id, SettingsDigest: id, TaxonomyVersionID: 1}
 	require.NoError(t, f.db.Create(&call).Error)
 	require.NoError(t, f.db.Create(&[]models.LedgerBlock{
-		{CallID: id, CalledAt: call.CalledAt, Part: contextledger.PartInput, Kind: contextledger.KindToolResult, Name: "mcp__jira__search", Fingerprint: id, ChainHash: id,
+		{CallID: id, CalledAt: call.CalledAt, Part: contextledger.PartInput, Kind: contextledger.KindToolResult, Name: "mcp__jira__search", Fingerprint: id, ChainHash: id, ToolRef: id[:8],
 			Bytes: 100, Tokens: 30, CategoryID: contextledger.CategoryMCPResult},
 		{CallID: id, CalledAt: call.CalledAt, Part: contextledger.PartOutput, Kind: contextledger.KindText, Fingerprint: id, Bytes: 20, Tokens: 10, CategoryID: contextledger.CategoryAnswer},
 	}).Error)
@@ -108,6 +109,52 @@ func TestCodingSessionLedger(t *testing.T) {
 	require.Len(t, tools.Data[0].Costs, 1)
 	assert.InDelta(t, 0.1875, tools.Data[0].Costs[0].FirstCost, 1e-9)
 	assert.Zero(t, tools.Data[0].Costs[0].CarriedCost)
+	assert.Nil(t, tools.Data[0].ScreeningHits, "needs another permission")
+
+	// What a guardrail flagged, for those who may read compliance events.
+	require.NoError(t, f.db.Create(&models.ComplianceEvent{AppID: app.ID, FilterName: "guard", EventType: "guardrail.injection", Severity: "warning", TimeStamp: at,
+		Metadata: `{"action":"quarantine","request_id":"req-1","tool_refs":["` + hex.EncodeToString(id[:8]) + `"],"segments":[{"excerpt":"SECRET"}]}`}).Error)
+	screening := authz.GlobalGrants(authz.NewSet(authz.Read("analytics"), authz.Read("compliance")))
+	for _, tt := range []struct {
+		grants  authz.Grants
+		handler gin.HandlerFunc
+		query   string
+		want    int
+		out     any
+	}{
+		{analyticsOnly, f.api.listCodingSessionScreeningHits, "", http.StatusForbidden, nil},
+		{screening, f.api.listCodingSessionScreeningHits, "page_size=0", http.StatusBadRequest, nil},
+		{screening, f.api.listCodingSessionScreeningHits, "", http.StatusOK, &CodingSessionScreeningHitList{}},
+		{screening, f.api.listCodingSessionScreeningHits, "page=2", http.StatusOK, &CodingSessionScreeningHitList{}},
+		{screening, f.api.listCodingSessionToolCalls, "", http.StatusOK, &CodingSessionToolCallList{}},
+	} {
+		c, w := f.ctx(&tt.grants, tt.query)
+		c.Params = gin.Params{{Key: "id", Value: main}}
+		tt.handler(c)
+		require.Equal(t, tt.want, w.Code, w.Body.String())
+		assert.NotContains(t, w.Body.String(), "SECRET")
+		if tt.out == nil {
+			continue
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), tt.out))
+		switch got := tt.out.(type) {
+		case *CodingSessionScreeningHitList:
+			assert.EqualValues(t, 1, got.Meta.TotalCount)
+			if tt.query != "" {
+				assert.Empty(t, got.Data)
+				continue
+			}
+			require.Len(t, got.Data, 1)
+			hit := got.Data[0]
+			assert.Equal(t, []string{"guard", "guardrail.injection", "warning", "quarantine", "mcp__jira__search"}, []string{hit.Filter, hit.EventType, hit.Severity, hit.Action, hit.Tool})
+			assert.EqualValues(t, 1, hit.Requests)
+			require.NotNil(t, hit.ToolCall)
+			assert.Equal(t, records[1].ID, *hit.ToolCall.CallID)
+			assert.Equal(t, "jira", hit.ToolCall.MCPServer)
+		case *CodingSessionToolCallList:
+			assert.Equal(t, 1, *got.Data[0].ScreeningHits)
+		}
+	}
 
 	// Its rollups, with the raw rows gone.
 	usage := []models.LedgerUsage{

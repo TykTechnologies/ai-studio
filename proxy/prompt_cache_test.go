@@ -33,6 +33,8 @@ import (
 //
 // A script filter that returns messages is the known exception: the body is built
 // again from the text (docs/site/docs/filters.md).
+//
+// `make test-vendors-cache` checks a few routes against the vendors themselves.
 
 // cachePrefix is what the vendor's cache goes by in a request body, piece by
 // piece in the order the vendor reads it.
