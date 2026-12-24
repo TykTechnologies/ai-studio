@@ -259,7 +259,7 @@ func (g *guardrailRunner) RunScript(input *ScriptInput, svc services.ServiceInte
 		if r := recover(); r != nil {
 			out, err = g.panicked(input, r), nil
 		}
-		g.stampFilterID(out)
+		g.stamp(out, requestIDOf(input))
 		if err != nil || checkFailed(out) {
 			g.noteFailed(input, out)
 		}
@@ -274,17 +274,23 @@ func (g *guardrailRunner) RunScript(input *ScriptInput, svc services.ServiceInte
 // the filter (for example to soften its verdict for one app).
 const FilterIDKey = "filter_id"
 
-// stampFilterID sets FilterIDKey on every compliance event in out. A filter
-// that was never saved (ID 0, the editor's test run) records no ID.
-func (g *guardrailRunner) stampFilterID(out *ScriptOutput) {
-	if out == nil || g.filter.ID == 0 {
+// stamp sets FilterIDKey and the request's id on every compliance event in out.
+// A filter that was never saved (ID 0, the editor's test run) records no
+// filter ID.
+func (g *guardrailRunner) stamp(out *ScriptOutput, requestID string) {
+	if out == nil {
 		return
 	}
 	for i := range out.ComplianceEvents {
 		if out.ComplianceEvents[i].Metadata == nil {
 			out.ComplianceEvents[i].Metadata = map[string]interface{}{}
 		}
-		out.ComplianceEvents[i].Metadata[FilterIDKey] = g.filter.ID
+		if g.filter.ID != 0 {
+			out.ComplianceEvents[i].Metadata[FilterIDKey] = g.filter.ID
+		}
+		if requestID != "" {
+			out.ComplianceEvents[i].Metadata["request_id"] = requestID
+		}
 	}
 }
 
@@ -323,10 +329,10 @@ func noteRestUnchecked(out *ScriptOutput) {
 }
 
 // recordEvents records out's compliance events through record (a shadow
-// filter's events, which do not travel back in the run's output), stamped with
-// the filter's ID like the events RunScript returns.
-func (g *guardrailRunner) recordEvents(record func(context.Context, string, *ScriptOutput), ctx context.Context, out *ScriptOutput) {
-	g.stampFilterID(out)
+// filter's events, which do not travel back in the run's output), stamped like
+// the events RunScript returns.
+func (g *guardrailRunner) recordEvents(record func(context.Context, string, *ScriptOutput), ctx context.Context, requestID string, out *ScriptOutput) {
+	g.stamp(out, requestID)
 	record(ctx, g.filter.Name, out)
 }
 
@@ -415,7 +421,7 @@ func (g *guardrailRunner) run(input *ScriptInput, svc services.ServiceInterface)
 			// A shadow filter never changes traffic, even when it cannot
 			// run: the failure is recorded and the traffic goes on.
 			g.noteFailed(input, failed)
-			g.recordEvents(input.RecordEvents, input.Ctx, &ScriptOutput{ComplianceEvents: failed.ComplianceEvents})
+			g.recordEvents(input.RecordEvents, input.Ctx, requestIDOf(input), &ScriptOutput{ComplianceEvents: failed.ComplianceEvents})
 			return passThrough(input), nil
 		}
 		return failed, nil
@@ -849,7 +855,7 @@ func unredactableEvent(filterName string, cfg guardrails.Config, segs []guardrai
 	if action == guardrails.ActionBlock {
 		instead, severity = "the request was blocked", "critical"
 	}
-	return ComplianceEventOutput{
+	return withToolRefs(segs, units, ComplianceEventOutput{
 		EventType:   "guardrail.unredactable",
 		Severity:    severity,
 		Description: fmt.Sprintf("guardrail %q (%s): a redaction could not be applied in place (%d); %s", filterName, cfg.Provider, len(units), instead),
@@ -860,7 +866,25 @@ func unredactableEvent(filterName string, cfg guardrails.Config, segs []guardrai
 			"roles":      sortedKeys(roles),
 			"tool_names": sortedKeys(tools),
 		},
+	})
+}
+
+// withToolRefs adds the tool calls that the segments units are of to an event's
+// metadata (models.ComplianceToolRefsKey).
+func withToolRefs(segs []guardrails.Segment, units []int, ev ComplianceEventOutput) ComplianceEventOutput {
+	ledger := capture.Installed()
+	var refs []string
+	seen := map[string]bool{}
+	for _, si := range units {
+		if ref := ledger.ToolRef(segs[si].ToolCallID); ref != "" && !seen[ref] {
+			seen[ref] = true
+			refs = append(refs, ref)
+		}
 	}
+	if n := len(refs); n > 0 {
+		ev.Metadata[models.ComplianceToolRefsKey] = refs[max(n-maxEvidenceToolRefs, 0):]
+	}
+	return ev
 }
 
 // flaggedSegments groups findings by the segment they flag. A finding that
@@ -1039,7 +1063,7 @@ func (g *guardrailRunner) unusable(input *ScriptInput, err error) *ScriptOutput 
 		},
 	}}
 	if shadow && input.RecordEvents != nil {
-		g.recordEvents(input.RecordEvents, input.Ctx, &ScriptOutput{ComplianceEvents: out.ComplianceEvents})
+		g.recordEvents(input.RecordEvents, input.Ctx, requestIDOf(input), &ScriptOutput{ComplianceEvents: out.ComplianceEvents})
 		return passThrough(input)
 	}
 	return out

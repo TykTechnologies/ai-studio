@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/llms"
 )
 
@@ -223,7 +224,7 @@ func TestGuardrailRunner_UnmappableRedactionNeverPasses(t *testing.T) {
 		cfg["scope"] = guardrails.ScopeAllMessages
 		cfg["fail_mode"] = guardrails.FailOpen
 		cfg["quarantine"] = map[string]any{"placeholder": "[gone: {{source}}]"}
-		out, err := NewFilterRunner(guardrailFilter("unmappable", false, cfg)).RunScript(&ScriptInput{RawInput: body, Format: "anthropic"}, nil)
+		out, err := NewFilterRunner(guardrailFilter("unmappable", false, cfg)).RunScript(&ScriptInput{RawInput: body, Format: "anthropic", Context: map[string]interface{}{"request_id": "req-1"}}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -250,6 +251,7 @@ func TestGuardrailRunner_UnmappableRedactionNeverPasses(t *testing.T) {
 	// beside it is redacted as usual.
 	body := `{"messages":[{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"read","input":{}}]},` +
 		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"a SECRET"},{"type":"text","text":"b"}]},{"type":"text","text":"my SECRET"}]}]}`
+	rec := ledgerRecorder(t)
 	out = run(body)
 	if out.Block {
 		t.Fatalf("a tool result that could not be redacted should be quarantined, not blocked: %+v", out.ComplianceEvents)
@@ -259,6 +261,9 @@ func TestGuardrailRunner_UnmappableRedactionNeverPasses(t *testing.T) {
 	last := out.ComplianceEvents[len(out.ComplianceEvents)-1]
 	if last.EventType != "guardrail.unredactable" || last.Metadata["action"] != guardrails.ActionQuarantine || !reflect.DeepEqual(last.Metadata["tool_names"], []string{"read"}) {
 		t.Errorf("unredactable event = %+v", last)
+	}
+	if last.Metadata["request_id"] != "req-1" || !reflect.DeepEqual(last.Metadata[models.ComplianceToolRefsKey], []string{rec.ToolRef("t1")}) {
+		t.Errorf("the event is not linked to the request and the tool call: %+v", last.Metadata)
 	}
 }
 

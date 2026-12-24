@@ -79,14 +79,16 @@ func readHits(ctx context.Context, db *gorm.DB, key models.SessionKey, start tim
 // The session started at start.
 func sessionEvents(db *gorm.DB, key models.SessionKey, start time.Time, limit int) (events []hitEvent, over bool, err error) {
 	// A blocked request has no chat record, only a log. proxy_logs has an index by
-	// App, response code and time. The day is for the first request, if it was
-	// blocked, and for SQLite, which compares times as text.
+	// App, response code and time, compliance_events one by App and time. The day
+	// is for the first request, if it was blocked, and for SQLite, which compares
+	// times as text. Request filters and response filters block with a 400.
+	since := start.AddDate(0, 0, -1)
 	blocked := db.Model(&models.ProxyLog{}).Select("request_id").
-		Where("app_id = ? AND response_code = 400 AND time_stamp >= ?", key.AppID, start.AddDate(0, 0, -1)).
+		Where("app_id = ? AND response_code = 400 AND time_stamp >= ?", key.AppID, since).
 		Where("session_id = ? AND COALESCE(identity_user_id, 0) = ?", key.SessionID, key.UserID)
 	var found []models.ComplianceEvent
 	err = db.Select("id", "filter_name", "event_type", "severity", "action", "request_id", "metadata", "time_stamp").
-		Where("app_id = ? AND request_id <> '' AND request_id IN (?)", key.AppID,
+		Where("app_id = ? AND time_stamp >= ? AND request_id <> '' AND request_id IN (?)", key.AppID, since,
 			db.Raw("? UNION ?", requestOf(key).Records(db).Select("request_id"), blocked)).
 		Order("time_stamp DESC, id DESC").Limit(limit + 1).Find(&found).Error
 	if err != nil {

@@ -58,6 +58,32 @@ func TestGuardrailEvidence_ToolRefs(t *testing.T) {
 	}
 }
 
+// What a guardrail could not scan refers to the tool calls too, by reason. Every
+// event has the request's id, also those of a guardrail that failed.
+func TestGuardrailEvidence_Unscanned(t *testing.T) {
+	rec := ledgerRecorder(t)
+	segs := []guardrails.Segment{{Role: guardrails.RoleUser}}
+	for i := range 3 {
+		segs = append(segs, guardrails.Segment{Role: guardrails.RoleTool, Kind: guardrails.KindToolResult, ToolCallID: fmt.Sprint("toolu_", i)})
+	}
+	events := unscannedEvents("f", guardrails.Config{Provider: "p"}, segs, scanResult{unscanned: map[int]string{0: "a", 1: "b", 2: "a", 3: "b"}}, guardrails.ActionQuarantine)
+	if len(events) != 2 {
+		t.Fatalf("%d events", len(events))
+	}
+	for i, want := range [][]string{{rec.ToolRef("toolu_1")}, {rec.ToolRef("toolu_0"), rec.ToolRef("toolu_2")}} {
+		if got, _ := events[i].Metadata[models.ComplianceToolRefsKey].([]string); !slices.Equal(got, want) {
+			t.Errorf("%v: refs = %v, want %v", events[i].Metadata["reason"], got, want)
+		}
+	}
+
+	p := &scanFake{fail: func(guardrails.Input) error { return &guardrails.StatusError{Status: 503} }}
+	f := scanFilter(t, p, map[string]any{"fail_mode": guardrails.FailClosed, "on_detect": guardrails.ActionBlock})
+	out := runRequest(t, f, chatBody(t, chatMsg{Role: "user", Content: "hi"}), map[string]interface{}{"app_id": int64(1), "request_id": "req-1"})
+	if !out.Block || len(out.ComplianceEvents) != 1 || out.ComplianceEvents[0].Metadata["request_id"] != "req-1" {
+		t.Errorf("block %v, events %+v", out.Block, out.ComplianceEvents)
+	}
+}
+
 // The guardrails and the ledger read a request each on their own. They must
 // agree on the id of a flagged result in every format. For Responses the proxy
 // reads it (TestResponsesToolIDsAreTheLedgers).

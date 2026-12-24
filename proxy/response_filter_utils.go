@@ -195,6 +195,14 @@ func responseGuardrailFailsClosed(llm *models.LLM, statusCode int, extractErr er
 	return false
 }
 
+// contextAppID is the App a request was authenticated as, 0 when unknown.
+func contextAppID(r *http.Request) uint {
+	if app, ok := r.Context().Value("app").(*models.App); ok && app != nil {
+		return app.ID
+	}
+	return 0
+}
+
 // guardrailResponseFailure applies response guardrail f's fail mode when it
 // could not evaluate a response (E-M3): it records the guardrail error
 // metric and a guardrail.error event, and reports a block, with the message
@@ -209,10 +217,10 @@ func guardrailResponseFailure(llm *models.LLM, r *http.Request, f *models.Filter
 		Description: fmt.Sprintf("guardrail %q (%s) could not evaluate: %s: %v; fail mode %s", f.Name, provider, what, cause, failMode),
 		Metadata: map[string]interface{}{
 			"provider": provider, "fail_mode": failMode, "error_class": errClass, "blocked": block,
-			scripting.FilterIDKey: f.ID,
+			scripting.FilterIDKey: f.ID, "request_id": filterRequestID(r),
 		},
 	}}}
-	scripting.RecordComplianceEvents(r.Context(), out, f.Name, "proxy_response", 0, 0, llm.ID, string(llm.Vendor), "")
+	scripting.RecordComplianceEvents(r.Context(), out, f.Name, "proxy_response", contextAppID(r), 0, llm.ID, string(llm.Vendor), "")
 	recordFilterOutcome(r.Context(), f, out)
 	if !block {
 		return false, ""
