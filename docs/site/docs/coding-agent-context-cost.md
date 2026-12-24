@@ -28,7 +28,7 @@ Open **Coding agents → Coding sessions** and choose a session. The Enterprise 
 | **Screening hits** | What filters and guardrails flagged in the session |
 | **Insights** | Where money was [probably wasted](#insights) in the session |
 
-These tabs leave out the sub-agent sessions that the session started. Open those separately. The **Totals** above the tabs include them, so the numbers can differ.
+**Calls** also lists the calls of the sub-agent sessions that the session started, with a link to each session. The other tabs leave them out, so open those sessions separately. The **Totals** above the tabs include them, so the numbers can differ.
 
 ### Read the tables
 
@@ -91,7 +91,7 @@ The **Screening hits** tab lists what [filters](./filters.md) and [guardrails](.
 **Coding agents → Context cost** shows a whole period, by agent type, category and tool. You can filter by agent type, project, team, App and user. You see only the filters whose lists you may read.
 
 - Days are UTC days.
-- The tools of an MCP server are one row. Of each session, the 200 tools that cost most are named. The rest is `(other tools)`.
+- The tools of an MCP server are one row. At most 200 tools are named, those that cost most. The rest is `(other tools)`. The same limit applies to each session and each day, so `(other tools)` can include a tool that is also named.
 - An agent type without a covered call has the cost **Not known**, not 0.
 - **There is no comparison of users.** You can filter by a user, but not group by users.
 
@@ -176,7 +176,7 @@ Both also filter by `agent_type_id`, `app_id`, `project_id`, `team_id` and `user
 
 The values of `rule` are `resent_tool_result`, `tool_call_loop`, `cache_miss`, `mcp_tool_definitions` and `top_model_small_turns`.
 
-- **`calls` and `covered_calls`** are in every answer about a session, a turn or a period.
+- **`calls` and `covered_calls`** are in every answer about a session, a turn or a period, except screening hits.
 - **503 with `Retry-After`:** the breakdown of a call, tool calls and screening hits are calculated when you ask, for two sessions at a time. Try again after some seconds.
 
 ## How long you can look back
