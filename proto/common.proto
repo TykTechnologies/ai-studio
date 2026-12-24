@@ -490,6 +490,7 @@ message SignInBinding {
   uint32 project_id = 2;       // the project chosen at approval; 0 = none
   string policy_id = 3;        // the policy pack assigned when it was issued; "" = none
   string policy_version = 4;
+  string policy_checksum = 5;  // of that version (PolicyPackVersion.Checksum); "" when not known
 }
 
 // ConfigurationSnapshot represents a complete configuration state

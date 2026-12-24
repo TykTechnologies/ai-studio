@@ -3069,13 +3069,14 @@ func (x *AccessTokenConfig) GetSignIn() *SignInBinding {
 
 // SignInBinding is models.SignInBinding: what a sign-in token is bound to.
 type SignInBinding struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	AgentType     string                 `protobuf:"bytes,1,opt,name=agent_type,json=agentType,proto3" json:"agent_type,omitempty"`  // the sign-in client's agent type, e.g. claude_code
-	ProjectId     uint32                 `protobuf:"varint,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"` // the project chosen at approval; 0 = none
-	PolicyId      string                 `protobuf:"bytes,3,opt,name=policy_id,json=policyId,proto3" json:"policy_id,omitempty"`     // the policy pack assigned when it was issued; "" = none
-	PolicyVersion string                 `protobuf:"bytes,4,opt,name=policy_version,json=policyVersion,proto3" json:"policy_version,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	AgentType      string                 `protobuf:"bytes,1,opt,name=agent_type,json=agentType,proto3" json:"agent_type,omitempty"`  // the sign-in client's agent type, e.g. claude_code
+	ProjectId      uint32                 `protobuf:"varint,2,opt,name=project_id,json=projectId,proto3" json:"project_id,omitempty"` // the project chosen at approval; 0 = none
+	PolicyId       string                 `protobuf:"bytes,3,opt,name=policy_id,json=policyId,proto3" json:"policy_id,omitempty"`     // the policy pack assigned when it was issued; "" = none
+	PolicyVersion  string                 `protobuf:"bytes,4,opt,name=policy_version,json=policyVersion,proto3" json:"policy_version,omitempty"`
+	PolicyChecksum string                 `protobuf:"bytes,5,opt,name=policy_checksum,json=policyChecksum,proto3" json:"policy_checksum,omitempty"` // of that version (PolicyPackVersion.Checksum); "" when not known
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *SignInBinding) Reset() {
@@ -3132,6 +3133,13 @@ func (x *SignInBinding) GetPolicyId() string {
 func (x *SignInBinding) GetPolicyVersion() string {
 	if x != nil {
 		return x.PolicyVersion
+	}
+	return ""
+}
+
+func (x *SignInBinding) GetPolicyChecksum() string {
+	if x != nil {
+		return x.PolicyChecksum
 	}
 	return ""
 }
@@ -5720,14 +5728,15 @@ const file_proto_common_proto_rawDesc = "" +
 	" \x01(\rR\x05appId\x12\x14\n" +
 	"\x05grant\x18\v \x01(\tR\x05grant\x12\x1a\n" +
 	"\bidentity\x18\f \x01(\tR\bidentity\x124\n" +
-	"\asign_in\x18\r \x01(\v2\x1b.microgateway.SignInBindingR\x06signIn\"\x91\x01\n" +
+	"\asign_in\x18\r \x01(\v2\x1b.microgateway.SignInBindingR\x06signIn\"\xba\x01\n" +
 	"\rSignInBinding\x12\x1d\n" +
 	"\n" +
 	"agent_type\x18\x01 \x01(\tR\tagentType\x12\x1d\n" +
 	"\n" +
 	"project_id\x18\x02 \x01(\rR\tprojectId\x12\x1b\n" +
 	"\tpolicy_id\x18\x03 \x01(\tR\bpolicyId\x12%\n" +
-	"\x0epolicy_version\x18\x04 \x01(\tR\rpolicyVersion\"\xa7\x10\n" +
+	"\x0epolicy_version\x18\x04 \x01(\tR\rpolicyVersion\x12'\n" +
+	"\x0fpolicy_checksum\x18\x05 \x01(\tR\x0epolicyChecksum\"\xa7\x10\n" +
 	"\x15ConfigurationSnapshot\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12+\n" +
 	"\x04llms\x18\x02 \x03(\v2\x17.microgateway.LLMConfigR\x04llms\x12+\n" +

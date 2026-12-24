@@ -24,6 +24,7 @@ export function redirectWarningText(kind) {
 function OAuthConsentPage() {
   const theme = useTheme();
   const [clientName, setClientName] = useState('');
+  const [clientHost, setClientHost] = useState('');
   const [scopes, setScopes] = useState([]);
   const [authRequestID, setAuthRequestID] = useState('');
   const [error, setError] = useState('');
@@ -53,6 +54,7 @@ function OAuthConsentPage() {
       })
       .then(response => {
         setClientName(response.data.client_name);
+        setClientHost(response.data.client_host || '');
         setScopes(response.data.scopes || []);
         setAvailableApps(response.data.available_apps || []);
         setNoAppsMessage(response.data.no_apps_message || '');
@@ -195,7 +197,14 @@ function OAuthConsentPage() {
       </Typography>
       
       <FormText sx={{ mt: 2, mb: 3, textAlign: 'center' }}>
-        The application <Box component="strong" sx={{ fontWeight: 'bold', color: theme.palette.text.primary }}>{clientName}</Box> is requesting permission to:
+        The application <Box component="strong" sx={{ fontWeight: 'bold', color: theme.palette.text.primary }}>{clientName}</Box>
+        {clientHost && (
+          <span data-testid="oauth-consent-client-host">
+            {' '}(described by{' '}
+            <Box component="strong" sx={{ fontWeight: 'bold', color: theme.palette.text.primary }}>{clientHost}</Box>)
+          </span>
+        )}
+        {' '}is requesting permission to:
       </FormText>
       <Box sx={{ backgroundColor: 'rgba(255, 255, 255, 0.1)', borderRadius: 2, p: 2, mb: 3 }}>
         <List dense sx={{ py: 0 }}>

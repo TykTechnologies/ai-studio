@@ -248,9 +248,8 @@ func withSignInBinding(ctx context.Context, b models.SignInBinding) context.Cont
 }
 
 // signInSources are the verified sources a sign-in token's binding gives:
-// its agent type, and the policy pack assigned when it was issued. The pack
-// reference carries no checksum until the pack catalog backs it
-// (midsommar-clean-z1yp).
+// its agent type, and the policy pack assigned when it was issued. It has
+// no checksum when the hub sent none.
 func signInSources(b models.SignInBinding) (*authidentity.AgentType, *authidentity.ManagedPolicy) {
 	var t *authidentity.AgentType
 	var p *authidentity.ManagedPolicy
@@ -258,7 +257,7 @@ func signInSources(b models.SignInBinding) (*authidentity.AgentType, *authidenti
 		t = &authidentity.AgentType{ID: b.AgentType}
 	}
 	if b.PolicyID != "" {
-		p = &authidentity.ManagedPolicy{ID: b.PolicyID, Version: b.PolicyVersion}
+		p = &authidentity.ManagedPolicy{ID: b.PolicyID, Version: b.PolicyVersion, Checksum: b.PolicyChecksum}
 	}
 	return t, p
 }

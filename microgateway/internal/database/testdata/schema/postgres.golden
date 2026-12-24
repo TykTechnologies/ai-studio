@@ -21,6 +21,7 @@ TABLE access_tokens
   column sign_in_project_id bigint(int8) nullable=NO precision=64 scale=0 default=0
   column sign_in_policy_id character varying(varchar) nullable=NO len=255 default=''::character varying
   column sign_in_policy_version character varying(varchar) nullable=NO len=64 default=''::character varying
+  column sign_in_policy_checksum character varying(varchar) nullable=NO len=128 default=''::character varying
 TABLE analytics_events
   constraint analytics_events_pkey PRIMARY KEY (id)
   constraint fk_analytics_events_credential FOREIGN KEY (credential_id) REFERENCES credentials(id)

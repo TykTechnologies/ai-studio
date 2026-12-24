@@ -115,6 +115,53 @@ func TestAgentSetupWithoutPolicy(t *testing.T) {
 	}
 }
 
+// An App has no project, and here no sign-in: the user brings the App's key.
+func TestAgentSetupForApp(t *testing.T) {
+	f := newSetupFixture(t)
+	f.assign(t, `{"schema_version":1,"models":{"default":"the-projects"}}`)
+	f.in.ProjectID, f.in.ProjectCode, f.in.NoSignIn = 0, "", true
+	claude, _ := f.setups(t)
+	assert.Contains(t, claude.Unavailable, "this App has none")
+
+	f.provider(t, "Claude", models.ANTHROPIC)
+	f.provider(t, "GPT", models.OPENAI)
+	claude, codex := f.setups(t)
+	for _, s := range []AgentSetup{claude, codex} {
+		require.Len(t, s.Files, 1, s.Unavailable)
+		assert.Nil(t, s.Policy, "a project's policy is not for Apps")
+		assert.NotContains(t, s.Files[0].Content, "X-Tyk-Project", "a gateway without projects refuses it")
+		assert.Contains(t, s.Files[0].Content, "X-Tyk-Agent-Type")
+		assert.NotContains(t, s.Files[0].Content, "tyk-ai")
+		assert.Empty(t, s.SignInCommand)
+		assert.Empty(t, s.SetupCommand)
+		assert.Empty(t, s.Project)
+		assert.NotContains(t, warningText(s), "long-lived")
+		assert.NotContains(t, warningText(s), "Microgateway")
+	}
+	assert.Equal(t, "ANTHROPIC_AUTH_TOKEN", claude.KeyEnv)
+	assert.Equal(t, "TYK_API_KEY", codex.KeyEnv)
+
+	// One for the whole Studio is followed, but not its project header.
+	_, err := f.packs.Create("all", "All", "")
+	require.NoError(t, err)
+	assign := func(policy string) {
+		_, err := f.packs.Publish("all", []byte(policy), 1)
+		require.NoError(t, err)
+		_, err = f.packs.Assign(models.AgentTypeClaudeCode, nil, "all")
+		require.NoError(t, err)
+	}
+	assign(`{"schema_version":1,"headers":{"project":true,"agent_type":true}}`)
+	claude, codex = f.setups(t)
+	require.NotNil(t, claude.Policy)
+	assert.Equal(t, "all", claude.Policy.PackID)
+	assert.Nil(t, codex.Policy)
+	require.Len(t, claude.Files, 1, claude.Unavailable)
+	assert.NotContains(t, claude.Files[0].Content, "X-Tyk-Project")
+	assign(`{"schema_version":1,"credential":{"mode":"helper"}}`)
+	claude, _ = f.setups(t)
+	assert.Contains(t, claude.Unavailable, "The policy needs sign-in")
+}
+
 func TestAgentSetupPicksProvider(t *testing.T) {
 	f := newSetupFixture(t)
 	f.provider(t, "A", models.ANTHROPIC)

@@ -2019,6 +2019,14 @@ TABLE notifications
   index CREATE INDEX `idx_notifications_deleted_at` ON `notifications`(`deleted_at`)
   index CREATE INDEX `idx_notifications_user_sent` ON `notifications`(`user_id`,`sent_at`)
   index CREATE UNIQUE INDEX `idx_notifications_notification_id` ON `notifications`(`notification_id`)
+TABLE o_auth_client_assertion_jtis
+  column `id` integer PRIMARY KEY AUTOINCREMENT
+  column `client_id` varchar(255) NOT NULL
+  column `jti` varchar(255) NOT NULL
+  column `expires_at` datetime NOT NULL
+  column `created_at` datetime
+  index CREATE INDEX `idx_o_auth_client_assertion_jtis_expires_at` ON `o_auth_client_assertion_jtis`(`expires_at`)
+  index CREATE UNIQUE INDEX `idx_oauth_assertion_jti` ON `o_auth_client_assertion_jtis`(`client_id`,`jti`)
 TABLE o_auth_clients
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime
@@ -2036,6 +2044,8 @@ TABLE o_auth_clients
   column `agent_type` varchar(64) NOT NULL DEFAULT ""
   column `token_ttl_seconds` integer NOT NULL DEFAULT 0
   column `default_project_id` integer
+  column `jwks` text NOT NULL DEFAULT ""
+  column `jwks_uri` varchar(2048) NOT NULL DEFAULT ""
   constraint CONSTRAINT `fk_o_auth_clients_user` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`)
   index CREATE INDEX `idx_o_auth_clients_deleted_at` ON `o_auth_clients`(`deleted_at`)
   index CREATE INDEX `idx_o_auth_clients_user_id` ON `o_auth_clients`(`user_id`)

@@ -70,6 +70,7 @@ func InitModels(db *gorm.DB) error {
 		&AccessToken{},
 		&RefreshToken{}, // Rotating MCP OAuth refresh tokens (hash only)
 		&PendingOAuthRequest{},
+		&OAuthClientAssertionJTI{},
 		&DeviceAuthorization{},   // RFC 8628 device grant (hashes only)
 		&AgentPolicyAssignment{}, // Policy packs of sign-in agent types (znqr.32)
 		// Coding-agent governance (TAS-83)

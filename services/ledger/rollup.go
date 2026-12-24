@@ -38,18 +38,10 @@ type listPrice func(*models.LLMChatRecord) models.ModelPrice
 // roll computes the rollups of a session. The rules are in models/ledger.go.
 // The same rows give the same result, in whatever order they are.
 func roll(rows sessionRows, price listPrice) rollups {
-	records := make([]*models.LLMChatRecord, 0, len(rows.records))
-	for i := range rows.records {
-		if r := &rows.records[i]; !r.InteractionType.OwnCall() {
-			records = append(records, r)
-		}
-	}
+	records := agentCalls(rows)
 	if len(records) == 0 {
 		return rollups{}
 	}
-	slices.SortFunc(records, func(a, b *models.LLMChatRecord) int {
-		return cmp.Or(a.TimeStamp.Compare(b.TimeStamp), cmp.Compare(a.ID, b.ID))
-	})
 	l := newLedger(rows, records)
 	turnIDs := l.turns(records)
 
@@ -99,6 +91,20 @@ func roll(rows sessionRows, price listPrice) rollups {
 	return out
 }
 
+// agentCalls are the records that count, in order.
+func agentCalls(rows sessionRows) []*models.LLMChatRecord {
+	records := make([]*models.LLMChatRecord, 0, len(rows.records))
+	for i := range rows.records {
+		if r := &rows.records[i]; !r.InteractionType.OwnCall() {
+			records = append(records, r)
+		}
+	}
+	slices.SortFunc(records, func(a, b *models.LLMChatRecord) int {
+		return cmp.Or(a.TimeStamp.Compare(b.TimeStamp), cmp.Compare(a.ID, b.ID))
+	})
+	return records
+}
+
 // moment is a time as both databases keep it.
 func moment(t time.Time) time.Time { return t.UTC().Truncate(time.Microsecond) }
 
@@ -144,6 +150,7 @@ type ledger struct {
 	context, static []*block
 	tokens          []int64
 	weights         []float64
+	costs           []int64
 	amounts         []models.LedgerAmounts // by block.kind
 }
 
@@ -167,6 +174,8 @@ type block struct {
 	*models.LedgerBlock
 	kind  int  // in ledger.kinds
 	first bool // the row that counts of its content (models.CountedLedgerBlocks)
+	// tool is the tool a result is of, "" when unknown and for other blocks.
+	tool string
 }
 
 // newLedger links the rows up. records are the ones that count, in order.
@@ -220,6 +229,9 @@ func newLedger(rows sessionRows, records []*models.LLMChatRecord) *ledger {
 			kinds[k], l.kinds = n, append(l.kinds, k)
 		}
 		b := &block{LedgerBlock: row, kind: n, first: first[row]}
+		if row.Kind == contextledger.KindToolResult {
+			b.tool = cmp.Or(row.Name, tools[ref])
+		}
 		switch {
 		case row.Part == contextledger.PartOutput:
 			c.output = append(c.output, b)
@@ -418,14 +430,16 @@ func metaOf(c *call) *call {
 	return c.metaFrom
 }
 
-// usage is what the call of a record spent on each kind of content.
-func (l *ledger) usage(c *call, r *models.LLMChatRecord, price models.ModelPrice) []models.LedgerUsage {
-	blocks := l.blocksOf(c)
+// divide divides the cost of a record's call and the vendor's token counts among
+// the blocks of its request. costs, in nano units, has those of the response's
+// blocks after them. All are valid until the next call.
+func (l *ledger) divide(c *call, r *models.LLMChatRecord, price models.ModelPrice) (blocks []*block, split []contextledger.CacheSplit, costs []int64) {
+	blocks = l.blocksOf(c)
 	l.tokens = l.tokens[:0]
 	for _, b := range blocks {
 		l.tokens = append(l.tokens, int64(b.Tokens))
 	}
-	split := contextledger.SplitCache(l.tokens, c.CacheReadTokens, c.CacheWriteTokens)
+	split = contextledger.SplitCache(l.tokens, c.CacheReadTokens, c.CacheWriteTokens)
 
 	// The price today divides what the call cost then.
 	weigh := func(p rates) (sum float64) {
@@ -445,27 +459,35 @@ func (l *ledger) usage(c *call, r *models.LLMChatRecord, price models.ModelPrice
 		sum = weigh(usualRates)
 	}
 	cost, given := nanos(r.Cost), int64(0)
-	share := func(i int) int64 {
+	l.costs = l.costs[:0]
+	for i, weight := range l.weights {
 		upTo := cost
 		if i < len(l.weights)-1 {
 			upTo = 0
 			if sum > 0 {
-				upTo = int64(math.Round(float64(cost) * (l.weights[i] / sum)))
+				upTo = int64(math.Round(float64(cost) * (weight / sum)))
 			}
 		}
-		part := upTo - given
+		l.costs = append(l.costs, upTo-given)
 		given = upTo
-		return part
 	}
+	return blocks, split, l.costs
+}
 
+// isFirst reports whether a call is the one that brought a block of it.
+func (b *block) isFirst(c *call) bool { return b.first && string(b.CallID) == string(c.CallID) }
+
+// usage is what the call of a record spent on each kind of content.
+func (l *ledger) usage(c *call, r *models.LLMChatRecord, price models.ModelPrice) []models.LedgerUsage {
+	blocks, split, costs := l.divide(c, r, price)
 	clear(l.amounts)
 	for i, b := range blocks {
-		a, s, cost := &l.amounts[b.kind], split[i], share(i)
+		a, s, cost := &l.amounts[b.kind], split[i], costs[i]
 		a.CacheReadTokens += s.Read
 		a.CacheWriteTokens += s.Write
 		a.UncachedTokens += s.Uncached
 		a.CostNanos += cost
-		if b.first && string(b.CallID) == string(c.CallID) {
+		if b.isFirst(c) {
 			a.Blocks++
 			a.Bytes += int64(b.Bytes)
 		} else {
@@ -479,7 +501,7 @@ func (l *ledger) usage(c *call, r *models.LLMChatRecord, price models.ModelPrice
 	for i, b := range c.output {
 		a := &l.amounts[b.kind]
 		a.OutputTokens += int64(b.Tokens)
-		a.CostNanos += share(len(blocks) + i)
+		a.CostNanos += costs[len(blocks)+i]
 		if b.Apportioned {
 			a.ApportionedTokens += int64(b.Tokens)
 		}
