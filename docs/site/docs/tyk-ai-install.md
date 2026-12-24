@@ -23,7 +23,7 @@ The names are the same in every release.
 
 ## Check the download
 
-Run this in the folder with both files.
+Run this in the folder with both files. Change the file name if you downloaded the one for another processor.
 
 Linux:
 
@@ -87,7 +87,7 @@ An agent started from the Dock may not have `/usr/local/bin` in its `PATH`. If i
 
 ### Windows
 
-In PowerShell, opened with **Run as administrator**:
+In PowerShell, opened with **Run as administrator**. First change to the folder with the download, because this window usually starts in another one:
 
 ```powershell
 $dir = "C:\Program Files\tyk-ai"
