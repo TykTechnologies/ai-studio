@@ -90,6 +90,8 @@ The recordings are in `testdata/agent_tracing/harness`. An older version is reco
 
 `proxy-logs-for-app` and `proxy-logs-for-llm` filter by `agent_type_id`, `agent_type_source` and `session_id`. The log export does not.
 
+What the context of a session was made of and cost, its tool calls, screening hits and insights are in [ContextCost.md](ContextCost.md) (Enterprise).
+
 ## Agent type catalog
 
 - **Status:** `builtin` (seeded at start, existing rows are never changed), `custom`, `discovered`. Writing to a discovered type makes it custom.

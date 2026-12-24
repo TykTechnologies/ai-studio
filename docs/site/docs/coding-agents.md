@@ -94,6 +94,8 @@ The headers need Claude Code 2.1.273 or later, and the one that identifies the t
 
 Open a session for its totals and its calls: kind, turn, tool calls, tokens, cost and duration. A call from a version you don't accept is marked **Version too old** or **Version blocked**. One whose agent type its project doesn't expect is marked **Not expected by the project** ([Expected agent types](./projects-admin.md#expected-agent-types)).
 
+In the Enterprise Edition, a session also shows [what its context cost, its tool calls and its screening hits](./coding-agent-context-cost.md).
+
 What you see depends on your permissions:
 
 | Permission | Adds |
@@ -203,4 +205,5 @@ A [rate limit rule](./rate-limiting.md) for an agent type counts **verified type
 - [Sign In from Coding Tools](./coding-agent-sign-in.md) (Enterprise)
 - [Set Up a Coding Agent from the Portal](./coding-agent-setup.md)
 - [Coding Agent Policies](./coding-agent-policies.md)
+- [Context Cost and Insights](./coding-agent-context-cost.md) (Enterprise): what the context of a session cost, and where money was probably wasted
 - [Agent Call Tracing](./agent-tracing.md) (Enterprise): what happened inside a session
