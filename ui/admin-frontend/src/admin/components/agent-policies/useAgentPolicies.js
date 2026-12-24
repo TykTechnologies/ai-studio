@@ -1,16 +1,22 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { usePermissions } from "../../context/PermissionsContext";
+import { P } from "../../rbac/permissions";
 import apiClient from "../../utils/apiClient";
+import { listAll } from "../../utils/listAll";
 import { agentPolicyService } from "../../services/agentPolicyService";
 
-/** Names of the projects that assignments name; without them, their IDs show. */
+/**
+ * Names of the projects that assignments name. Without them, or without the
+ * permission to read projects, their IDs show.
+ */
 export const useAssignedProjects = (assignments) => {
   const [projects, setProjects] = useState([]);
-  const needed = assignments.some((a) => a.project_id);
+  const { canAnywhere } = usePermissions();
+  const needed = canAnywhere(P.PROJECTS_READ) && assignments.some((a) => a.project_id);
   useEffect(() => {
     if (!needed) return undefined;
     let current = true;
-    apiClient
-      .get("/projects", { params: { page_size: 100 } })
+    listAll(apiClient, "/projects")
       .then((res) => current && setProjects((res.data?.data || []).map((p) => ({ id: Number(p.id), name: p.attributes?.name }))))
       .catch(() => {});
     return () => {
@@ -47,12 +53,12 @@ export const useLoaded = (fetch) => {
   return { ...state, reload };
 };
 
-/** A policy with its versions, newest first, and all assignments. */
+/** A policy with its versions, newest first, and its assignments. */
 export const fetchPolicy = async (id) => {
   const [policy, versions, assignments] = await Promise.all([
     agentPolicyService.get(id),
     agentPolicyService.versions(id),
-    agentPolicyService.assignments(),
+    agentPolicyService.assignments(id),
   ]);
   return { policy, versions, assignments };
 };
