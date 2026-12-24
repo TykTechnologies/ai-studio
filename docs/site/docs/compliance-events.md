@@ -35,6 +35,8 @@ A compliance event has the following shape (`ComplianceEventOutput` in the scrip
 - `severity` on the API query side is validated against the same whitelist; an invalid value is a 400.
 - All API queries use GORM parameterized queries, so SQL injection attempts in `event_type` or `severity` are treated as literal string matches and return empty results.
 
+To list a script's events on the [coding session](./coding-agent-context-cost.md#screening-hits) they belong to (Enterprise), copy `input.context.request_id` to `metadata` as `request_id`. Guardrails do this themselves.
+
 ### Server-side enrichment
 
 Scripts only declare the four fields above. The platform enriches each event at recording time with context from the filter execution site:

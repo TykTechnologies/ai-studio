@@ -272,6 +272,7 @@ make test-vendors-update-golden                     # refresh snapshots
 make test-vendors-drift                             # pre-flight + drift only, no assertions
 make test-vendors-filters                           # request filters on the Bedrock direct paths (see 7.10)
 make test-vendors-ratelimit                         # token rules of the built-in rate limiter, every vendor and endpoint (see 11)
+make test-vendors-cache                             # prompt caches hit through the gateway as they do directly (see 12)
 make test-guardrails                                # guardrail providers, direct and through the data plane (see 9)
 make test-guardrails-preflight                      # one benign probe per configured guardrail provider
 ```
@@ -734,6 +735,30 @@ streams to be counted (documented in `features/RateLimiting.md`). A model that
 refuses tools (OpenAI reasoning models on `/v1/chat/completions`) is retried
 with the vendor's previous model. Upstream throttling is waited out, as in the
 rest of the suite.
+
+## 12. Prompt caches (TAS-105)
+
+A gateway that changes the start of a prompt costs the client its cache, and
+the client only sees a higher bill. Two tests look for that:
+
+- **In CI, without credentials:** `proxy/prompt_cache_test.go` compares the
+  body the vendor gets with the one the client sent, and the start of one call
+  with that of the next, on the native routes and the bridges.
+- **On demand:** `prompt_cache_live_test.go` (`make test-vendors-cache`) lets
+  the vendor cache a prompt from a direct call and sends the next call of the
+  conversation through the gateway. It must read the same prompt from the
+  cache, less 128 tokens at most. This covers Anthropic, OpenAI Responses and
+  Google AI. For `previous_response_id` and the Anthropic bridge to Bedrock,
+  both calls go through the gateway.
+
+Each conversation has a prompt of its own, 9,000 to 11,000 tokens long, as
+another run would hit what the first one wrote. A case gets up to three
+conversations, because vendors miss their caches at times. It is skipped if
+the vendor does not cache the first call, or has no capacity. **Google AI has
+not passed or failed yet:** it answered 503 each time we ran the test.
+
+`TestPromptCacheLive_Check` needs no vendor: it feeds the comparison a gateway
+that sorts JSON keys and requires it to fail.
 
 ## 8. Related
 
