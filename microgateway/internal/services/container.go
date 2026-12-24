@@ -11,6 +11,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/config"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/microgateway/plugins"
+	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
 	"github.com/TykTechnologies/midsommar/v2/pkg/ociplugins"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/services/plugin_security"
@@ -60,6 +61,10 @@ type ServiceContainer struct {
 	// control stream, never on the edge's event bus: the request carries
 	// the user's token, and gateway plugins subscribe to the bus.
 	UserProvision func(tokenauth.UserProvisionRequest)
+	// IdentityDenied reports a request refused by an identity requirement
+	// to the control plane's audit trail (pkg/identityaudit); nil off an
+	// edge.
+	IdentityDenied func(identityaudit.Denial)
 	// AccessTokens asks the control plane about MCP OAuth access tokens
 	// minted after the edge's last snapshot (C-H1); nil off an edge.
 	AccessTokens AccessTokenResolver

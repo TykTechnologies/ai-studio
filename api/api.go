@@ -362,8 +362,8 @@ func (a *API) Run(addr string, certFile string, keyFile string) error {
 	return server.ListenAndServe()
 }
 
-// Shutdown gracefully shuts down the API server, if Run started one, and the
-// audit trail writer, which runs whether or not the router is served by Run.
+// Shutdown gracefully shuts down the API server, if Run started one. The
+// audit trail goes on: StopAuditTrail.
 func (a *API) Shutdown(ctx context.Context) error {
 	a.serverMu.Lock()
 	server := a.server
@@ -376,15 +376,22 @@ func (a *API) Shutdown(ctx context.Context) error {
 		}
 	}
 
-	if a.auditService != nil {
-		a.auditService.Stop()
-	}
 	if a.authThrottle != nil {
 		_ = a.authThrottle.store.Close()
 	}
 
 	logger.Info("API server stopped successfully")
 	return nil
+}
+
+// StopAuditTrail writes the audit records still queued and stops the writer,
+// which runs whether or not the router is served by Run. After Shutdown, and
+// after the gateway and the control server, whose identity refusals it
+// records too.
+func (a *API) StopAuditTrail() {
+	if a.auditService != nil {
+		a.auditService.Stop()
+	}
 }
 
 // getPaginationParams extracts pagination parameters from the request
@@ -527,6 +534,7 @@ func (a *API) setupRoutes() error {
 		signIn.GET("/.well-known/oauth-authorization-server", a.handleSignInMetadata)
 		signIn.OPTIONS("/.well-known/oauth-authorization-server", a.handleSignInMetadata)
 		signIn.GET("/managed/settings", a.authThrottle.perIP(limitSettingsPerIP), a.handleManagedSettings)
+		signIn.GET("/policy", a.authThrottle.perIP(limitSettingsPerIP), a.handlePolicyHelper)
 		signIn.GET("/codex/config/bundle", a.authThrottle.perIP(limitSettingsPerIP), a.handleCodexConfigBundle)
 		signIn.GET("/oauth/authorize", a.auth.AuthMiddleware(), refuseServiceAccount(), a.handleOAuthAuthorize)
 		signIn.OPTIONS("/oauth/authorize", a.handleOAuthAuthorize)

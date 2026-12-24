@@ -61,6 +61,8 @@ func CreateAuthHooks(serviceContainer *services.ServiceContainer, pluginManager 
 		AgentApp: newAgentAppHook(services.InstalledAgents),
 		// The custom agent types of the hub's catalog (TAS-83).
 		AgentMatcher: services.InstalledAgentMatcher,
+		// Identity refusals go to the control plane's audit trail (TAS-119).
+		IdentityDenied: serviceContainer.IdentityDenied,
 	}
 }
 

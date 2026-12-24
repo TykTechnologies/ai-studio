@@ -28,6 +28,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/cluster"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	coresvc "github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/pushes"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/postgres"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
@@ -125,6 +126,9 @@ func startReplica(t *testing.T, sdb studioDB, id string, configure ...func(*stud
 	t.Helper()
 	t.Setenv("MICROGATEWAY_ENCRYPTION_KEY", encryptionKey)
 	db := sdb.open(t)
+	// As studio.New does, before anything writes to db: a test's Service
+	// would otherwise register the callbacks while the replica runs.
+	require.NoError(t, coresvc.WatchEntitlementChanges(db))
 	node, err := cluster.StartNode(db, id, "e2e")
 	require.NoError(t, err)
 	cfg := &studiogrpc.Config{AuthToken: authToken, MaxConcurrentStreams: 100, NodeID: id}

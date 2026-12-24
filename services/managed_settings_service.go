@@ -27,8 +27,10 @@ type ManagedSettings struct {
 	// something, and for Codex the configuration bundle.
 	Settings json.RawMessage
 	// Checksum is "sha256:" and the hex SHA-256 of Settings, as Claude Code
-	// computes it. Codex has none.
+	// computes it. Only its served settings have one.
 	Checksum string
+	// Warnings say what the agent does not do as the policy says.
+	Warnings []emit.Warning
 }
 
 // ManagedSettingsService compiles the assigned policy packs for the
@@ -46,7 +48,11 @@ type ManagedSettingsService struct {
 // agent's settings. It is logged once per version.
 var ErrPolicyNotServable = errors.New("the policy cannot be served")
 
-type managedSettingsKey struct{ agentType, packID, version, checksum, studioURL, signInURL string }
+type managedSettingsKey struct {
+	agentType, packID, version, checksum, studioURL, signInURL string
+	delivery                                                   emit.Delivery
+	project                                                    string // only with emit.Machine, which can name it
+}
 
 // maxCompiledSettings bounds the cache, which starts over when it is full.
 const maxCompiledSettings = 256
@@ -65,20 +71,33 @@ func NewManagedSettingsService(db *gorm.DB) *ManagedSettingsService {
 // served: the client must not hear "no policy" then, because it would run
 // without one.
 func (s *ManagedSettingsService) ForClaudeCode(projectID *uint, studioURL, signInURL string) (*ManagedSettings, error) {
-	return s.forAgent(models.AgentTypeClaudeCode, projectID, studioURL, signInURL)
+	return s.forAgent(models.AgentTypeClaudeCode, emit.Served, projectID, studioURL, signInURL)
+}
+
+// ForClaudeCodeHelper is ForClaudeCode for a policy helper on the machine,
+// whose output counts as the machine's own settings file. So these can use a
+// token helper, which served settings cannot, and they may be empty.
+func (s *ManagedSettingsService) ForClaudeCodeHelper(projectID *uint, studioURL, signInURL string) (*ManagedSettings, error) {
+	return s.forAgent(models.AgentTypeClaudeCode, emit.Machine, projectID, studioURL, signInURL)
 }
 
 // ForCodex is ForClaudeCode for Codex.
 func (s *ManagedSettingsService) ForCodex(projectID *uint, studioURL, signInURL string) (*ManagedSettings, error) {
-	return s.forAgent(models.AgentTypeCodex, projectID, studioURL, signInURL)
+	return s.forAgent(models.AgentTypeCodex, emit.Served, projectID, studioURL, signInURL)
 }
 
-func (s *ManagedSettingsService) forAgent(agentType string, projectID *uint, studioURL, signInURL string) (*ManagedSettings, error) {
+func (s *ManagedSettingsService) forAgent(agentType string, delivery emit.Delivery, projectID *uint, studioURL, signInURL string) (*ManagedSettings, error) {
 	a, err := models.ResolveAgentPolicy(s.db, agentType, projectID)
 	if err != nil {
 		return nil, err
 	}
-	key := managedSettingsKey{agentType, a.PackID, a.PackVersion, a.Checksum, studioURL, signInURL}
+	key := managedSettingsKey{agentType: agentType, packID: a.PackID, version: a.PackVersion, checksum: a.Checksum,
+		studioURL: studioURL, signInURL: signInURL, delivery: delivery}
+	if delivery == emit.Machine && projectID != nil {
+		if key.project, err = projectCode(s.db, *projectID); err != nil {
+			return nil, err
+		}
+	}
 	s.mu.Lock()
 	out, failed := s.compiled[key], s.failed[key]
 	s.mu.Unlock()
@@ -98,7 +117,7 @@ func (s *ManagedSettingsService) forAgent(agentType string, projectID *uint, stu
 		}
 		err = fmt.Errorf("policy pack %q version %s: %w: %w", a.PackID, a.PackVersion, ErrPolicyNotServable, err)
 		slog.Error("managed settings: the policy in force cannot be served, so the agent may not start",
-			"agent_type", agentType, "pack_id", a.PackID, "pack_version", a.PackVersion, "error", err)
+			"agent_type", agentType, "delivery", delivery, "pack_id", a.PackID, "pack_version", a.PackVersion, "error", err)
 		if len(s.failed) >= maxCompiledSettings {
 			clear(s.failed)
 		}
@@ -119,7 +138,7 @@ func (s *ManagedSettingsService) forAgent(agentType string, projectID *uint, stu
 			msg = "managed settings: recommendation for a policy pack"
 		}
 		slog.Warn(msg,
-			"agent_type", agentType, "pack_id", a.PackID, "pack_version", a.PackVersion, "code", w.Code, "field", w.Field, "message", w.Message)
+			"agent_type", agentType, "delivery", delivery, "pack_id", a.PackID, "pack_version", a.PackVersion, "code", w.Code, "field", w.Field, "message", w.Message)
 	}
 	if len(s.compiled) >= maxCompiledSettings {
 		clear(s.compiled)
@@ -155,7 +174,7 @@ func checkServable(v *models.PolicyPackVersion, assignments []models.AgentPolicy
 		if len(where) == 0 {
 			continue
 		}
-		key := managedSettingsKey{agentType: t, packID: v.PackID, version: v.Version, studioURL: exampleStudio, signInURL: exampleSignIn(t)}
+		key := managedSettingsKey{agentType: t, delivery: emit.Served, packID: v.PackID, version: v.Version, studioURL: exampleStudio, signInURL: exampleSignIn(t)}
 		_, _, err := compileManagedSettings(key, v.Content)
 		if err == nil {
 			continue
@@ -196,23 +215,26 @@ func compileManagedSettings(key managedSettingsKey, content string) (*ManagedSet
 	if err != nil {
 		return nil, nil, err
 	}
-	// The project is left out: it only shows in the machine's file.
 	res, err := policyEmitters.Compile(emit.Input{
-		Policy: policy, AgentType: key.agentType, Delivery: emit.Served,
+		Policy: policy, AgentType: key.agentType, Delivery: key.delivery, Project: key.project,
 		AgentSlug: models.AgentTypeSlug(key.agentType),
 		StudioURL: key.studioURL, SignInURL: key.signInURL,
 	})
 	if err != nil {
 		return nil, nil, err
 	}
-	out := &ManagedSettings{PackID: key.packID, PackVersion: key.version}
+	out := &ManagedSettings{PackID: key.packID, PackVersion: key.version, Warnings: res.Warnings}
 	if key.agentType == models.AgentTypeCodex {
 		// The client shows id and name as the source of a setting.
 		out.Settings, err = codex.Bundle(key.packID+"@"+key.version, "Policy "+key.packID+", version "+key.version, res.Files)
 		return out, res.Warnings, err
 	}
+	file := claudecode.ServedFile
+	if key.delivery == emit.Machine {
+		file = claudecode.ManagedFile
+	}
 	for _, f := range res.Files {
-		if f.Name != claudecode.ServedFile {
+		if f.Name != file {
 			continue
 		}
 		content := []byte(f.Content)
@@ -220,10 +242,13 @@ func compileManagedSettings(key managedSettingsKey, content string) (*ManagedSet
 		if err := json.Unmarshal(content, &settings); err != nil {
 			return nil, nil, err
 		}
-		if len(settings) == 0 {
+		if len(settings) == 0 && key.delivery == emit.Served {
 			break
 		}
-		out.Settings, out.Checksum = content, settingsChecksum(content)
+		if key.delivery == emit.Served {
+			out.Checksum = settingsChecksum(content)
+		}
+		out.Settings = content
 		return out, res.Warnings, nil
 	}
 	// Settings without content are an error, never served.

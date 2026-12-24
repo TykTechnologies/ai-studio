@@ -275,7 +275,9 @@ type HubSpokeConfig struct {
 	CredentialSync string `env:"EDGE_CREDENTIAL_SYNC" envDefault:"on_demand"`
 	// CredentialSyncMaxAge is how long the synced list is trusted after
 	// the last successful sync; past it the edge behaves as on_demand
-	// until a sync succeeds. 0 means no limit.
+	// until a sync succeeds. It is also how long the token binding table is
+	// used after the control plane last confirmed it, on every edge; past it
+	// identity provider tokens get a retryable 503. 0 means no limit.
 	CredentialSyncMaxAge time.Duration `env:"EDGE_CREDENTIAL_SYNC_MAX_AGE" envDefault:"24h"`
 	EdgeID            string        `env:"EDGE_ID" envDefault:""`
 	EdgeNamespace     string        `env:"EDGE_NAMESPACE" envDefault:""`
@@ -379,6 +381,18 @@ func (h HubSpokeConfig) validateEndpoints() error {
 		return fmt.Errorf("EDGE_CREDENTIAL_SYNC_MAX_AGE must not be negative (0 means no limit): %s", h.CredentialSyncMaxAge)
 	}
 	return nil
+}
+
+// credentialSyncMaxAgeWarning is what to log at start about a
+// CredentialSyncMaxAge too short for the heartbeat interval, "" when it is
+// not: each heartbeat confirms the token binding table, so a limit below two
+// intervals passes with the control plane up.
+func (h HubSpokeConfig) credentialSyncMaxAgeWarning() string {
+	if h.CredentialSyncMaxAge <= 0 || h.CredentialSyncMaxAge >= 2*h.HeartbeatInterval {
+		return ""
+	}
+	return fmt.Sprintf("EDGE_CREDENTIAL_SYNC_MAX_AGE (%s) is less than twice EDGE_HEARTBEAT_INTERVAL (%s): valid identity provider tokens and SPIFFE IDs can get a 503 between heartbeats while the control plane is up; raise the limit or shorten the interval",
+		h.CredentialSyncMaxAge, h.HeartbeatInterval)
 }
 
 // IsTLSVerificationDisabled reports whether the hub-spoke client will use TLS
@@ -535,6 +549,11 @@ func Load(envFile string) (*Config, error) {
 	// Validate configuration
 	if err := cfg.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid configuration: %w", err)
+	}
+	if cfg.IsEdge() {
+		if w := cfg.HubSpoke.credentialSyncMaxAgeWarning(); w != "" {
+			log.Warn().Msg(w)
+		}
 	}
 	if !cfg.Plugins.SourcePolicy.AllowsAll() {
 		log.Info().Str("allowed_sources", cfg.Plugins.SourcePolicy.String()).Msg("Plugin sources limited by PLUGINS_ALLOWED_SOURCES")

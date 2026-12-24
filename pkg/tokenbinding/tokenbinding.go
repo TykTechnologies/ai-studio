@@ -117,6 +117,9 @@ func Delta(old Table, oldHash string, updated Table) *pb.TokenBindingTable {
 // result does not have its hash); the edge asks for the full table.
 var ErrNeedFull = errors.New("token binding delta does not apply; the full table is needed")
 
+// ErrNotStored: a table was accepted and is in use, but could not be stored.
+var ErrNotStored = errors.New("the token binding table is used but not stored")
+
 // Apply returns the table msg makes of current (whose hash is
 // currentHash); current is not changed. A full table replaces it. A delta
 // applies only onto the table it was made from, and only if the result

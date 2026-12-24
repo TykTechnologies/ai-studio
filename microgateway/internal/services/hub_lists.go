@@ -223,6 +223,16 @@ func (l *hubLists) settled(err error) bool {
 	return true
 }
 
+// allStored reports whether the rows have the latest lists.
+func (l *hubLists) allStored() bool {
+	if l == nil {
+		return true
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.settledLocked()
+}
+
 func (l *hubLists) settledLocked() bool {
 	for kind, w := range l.want {
 		if l.stored[kind] != w.hash {

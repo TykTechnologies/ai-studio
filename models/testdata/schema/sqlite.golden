@@ -465,6 +465,10 @@ TABLE audit_records
   column `user_name` text
   column `user_agent` text
   column `auth_method` text
+  column `actor_type` text
+  column `on_behalf_of` text
+  column `actor_verification` text
+  column `subject_verification` text
   column `action` text
   column `method` text
   column `url` text
@@ -489,6 +493,8 @@ TABLE audit_records
   index CREATE INDEX `idx_audit_ts` ON `audit_records`(`timestamp`)
   index CREATE INDEX `idx_audit_user_email` ON `audit_records`(`user_email`)
   index CREATE INDEX `idx_audit_user_id` ON `audit_records`(`user_id`)
+  index CREATE INDEX idx_audit_actor_type_time ON audit_records (actor_type, timestamp)
+  index CREATE INDEX idx_audit_on_behalf_of_lower_time ON audit_records (lower(on_behalf_of), timestamp)
 TABLE auth_codes
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime
@@ -1397,6 +1403,7 @@ TABLE llm_chat_records
   column `managed_policy_verification` text
   column `session_id` text
   column `identity_contract_version` text
+  column `prior_actors` text
   column `request_kind` text DEFAULT ""
   column `decision_questions` integer
   column `decision_refusals` integer
@@ -2428,6 +2435,7 @@ TABLE proxy_logs
   column `managed_policy_verification` text
   column `session_id` text
   column `identity_contract_version` text
+  column `prior_actors` text
   column `request_kind` text DEFAULT ""
   column `service_tier` text
   column `trace_span_id` text
@@ -2975,6 +2983,7 @@ TABLE tool_call_records
   column `managed_policy_verification` text
   column `session_id` text
   column `identity_contract_version` text
+  column `prior_actors` text
   index CREATE INDEX `idx_tool_call_records_deleted_at` ON `tool_call_records`(`deleted_at`)
 TABLE tool_catalogue_mcp_servers
   column `mcp_server_id` integer

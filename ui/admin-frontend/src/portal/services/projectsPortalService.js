@@ -29,6 +29,15 @@ export const getMyProject = async (projectId) => data(await pubClient.get(`/comm
 export const getMyProjectUsage = async (projectId) =>
   data(await pubClient.get(`/common/projects/${projectId}/usage`));
 
+// How coding agents are set up for the project (services.AgentSetup).
+// providerId is the model provider the user picked, if any.
+export const getAgentSetup = async (projectId, providerId) =>
+  data(
+    await pubClient.get(`/common/projects/${projectId}/agent-setup`, {
+      params: providerId ? { provider_id: providerId } : {},
+    })
+  ) || [];
+
 export const leaveProject = (projectId) => pubClient.post(`/common/projects/${projectId}/leave`);
 
 export const getProjectKey = async (projectId) => data(await pubClient.get(`/common/projects/${projectId}/key`));

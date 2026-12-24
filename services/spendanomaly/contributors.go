@@ -425,10 +425,10 @@ func ContributorSQL(db *gorm.DB) string {
 }
 
 // catalogAgentType is the catalog's id of a record's agent type, "" for none
-// and for one that is not in the catalog. A judge's call has the type of the
-// request it judged, but the agent did not make it.
+// and for one that is not in the catalog. The agent did not make the
+// gateway's own calls, though a judge's has the type of the request it judged.
 func (n scopeNames) catalogAgentType(id, source, interaction string) string {
-	if id == "" || interaction == string(models.GuardrailJudgeInteraction) {
+	if id == "" || models.InteractionType(interaction).OwnCall() {
 		return ""
 	}
 	declared := id

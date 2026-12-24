@@ -14,9 +14,10 @@ import (
 // room to spare. Wrap it with %w.
 var ErrBudgetCheckUnavailable = errors.New("budget check unavailable")
 
-// ErrCredentialCheckUnavailable marks a GetCredentialBySecret error that is
-// not a verdict on the credential: it could not be checked (the microgateway's
-// control plane was unreachable, or failed while looking it up). The gateway
+// ErrCredentialCheckUnavailable marks a GetCredentialBySecret or token auth
+// error that is not a verdict on the credential: it could not be checked (the
+// microgateway's control plane was unreachable, or failed while looking it up;
+// no usable keys of the token's issuer). The gateway
 // answers a retryable 503 rather than a 401 that tells the client its key is
 // wrong. Wrap it with %w.
 var ErrCredentialCheckUnavailable = errors.New("credential check unavailable")
