@@ -212,6 +212,7 @@ No user is created when the token has no email, or when a user with that email e
 - A token without the groups claim gives the Default team, as at SSO sign-in. Two kinds of token leave the teams as they are: one where the identity provider left the groups out because there are too many (Microsoft Entra ID), and one that names an [agent](./agent-identity.md) acting for the person.
 - If AI Studio cannot be reached or cannot update the teams, a token that would change them gets 503 `credential_check_unavailable` with `Retry-After`. Tokens with unchanged groups go on working.
 - Teams you change by hand stay until the person's token has other groups.
+- After you change **Group mapping** or **Default team**, push the configuration to the Microgateways. Until then, tokens already in use can keep the old teams.
 
 After a Microgateway has served a person's newer token, it reports it to AI Studio in the background, so that an older token used elsewhere does not bring back a team that was removed. Requests do not wait for this. If 10,000 people get new tokens at the same time, a Microgateway needs up to about 17 minutes to report them (calculated, not measured).
 
