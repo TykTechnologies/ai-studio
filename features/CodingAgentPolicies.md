@@ -29,6 +29,7 @@ How agents are recognised, and the agent type catalog: [CodingAgents.md](CodingA
 4. **Locks are Enterprise.** `ValidatePolicy` refuses them in the Community Edition with a `PolicyLockError` (402).
 5. **"Locked" never claims more than the agent enforces.** Each emitter has a capability matrix per delivery (machine, served, user). What an agent cannot do is left out with a warning. If a locked rule is not enforced, publishing, rolling back, assigning and downloading answer 409 until the agent type is in `confirmed_agent_types`.
 6. **The setup in the Portal never holds a key.** It names the environment variable for it. It says that it is not enforced.
+7. **An MCP entry with a name and a URL or command needs both to match.** Only `mcp.allow` takes such entries. Codex checks both, Claude Code only the URL or command, with a warning. The Codex emitter has its own expression for allowed URL patterns (`allowExpression`), which is stricter than `emit.MatchServers`.
 
 ## Deliveries
 
