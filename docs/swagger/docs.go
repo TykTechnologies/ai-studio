@@ -6448,6 +6448,18 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
+                        "description": "Kind of actor: user, service_account or agent",
+                        "name": "actor_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Subject an agent acted for: the whole value, ignoring case",
+                        "name": "on_behalf_of",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
                         "description": "Free text over action, URL, user, resource name, IP, request ID",
                         "name": "search",
                         "in": "query"
@@ -51987,6 +51999,17 @@ const docTemplate = `{
                 }
             }
         },
+        "authidentity.PriorActor": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "iss": {
+                    "type": "string"
+                }
+            }
+        },
         "authz.Action": {
             "type": "string",
             "enum": [
@@ -53698,6 +53721,14 @@ const docTemplate = `{
                     "description": "What happened",
                     "type": "string"
                 },
+                "actor_type": {
+                    "description": "ActorType is what the actor is: AuditActorUser,\nAuditActorServiceAccount or AuditActorAgent; empty where no actor is\nknown (failed logins, system records) and on rows from before it.",
+                    "type": "string"
+                },
+                "actor_verification": {
+                    "description": "ActorVerification and SubjectVerification are how the actor and\nOnBehalfOf were established: \"verified\", \"asserted\" (named by an agent\nallowed to), \"declared\" (the caller's word, unchecked: not a fact) or\n\"none\" (the record names no such identity). Empty where it was not\nrecorded, as on rows from before the columns.",
+                    "type": "string"
+                },
                 "auth_method": {
                     "description": "AuthMethod is how the actor authenticated: \"session\" (browser\ncookie) or \"api_key\" (user API key); empty for unauthenticated\nrequests such as failed logins.",
                     "type": "string"
@@ -53720,6 +53751,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "method": {
+                    "type": "string"
+                },
+                "on_behalf_of": {
+                    "description": "OnBehalfOf is the subject an agent acted for, by the id its identity\nprovider gave it. Never a token or a claim set. Both columns are\nindexed outside AutoMigrate (ConcurrentIndexes).",
                     "type": "string"
                 },
                 "req_id": {
@@ -53747,6 +53782,9 @@ const docTemplate = `{
                 },
                 "status": {
                     "type": "integer"
+                },
+                "subject_verification": {
+                    "type": "string"
                 },
                 "timestamp": {
                     "type": "string"
@@ -54015,6 +54053,13 @@ const docTemplate = `{
                 },
                 "on_behalf_of_issuer": {
                     "type": "string"
+                },
+                "prior_actors": {
+                    "description": "PriorActors are the actors before acting_agent in a delegation chain,\nmost recent first. Information only: no policy reads them.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/authidentity.PriorActor"
+                    }
                 },
                 "session_id": {
                     "type": "string"

@@ -110,6 +110,9 @@ type SimpleEdgeClient struct {
 	// userProvisionSends holds a slot per provision request being sent
 	// (RequestUserProvision).
 	userProvisionSends chan struct{}
+	// denialReports counts the identity refusals reported on the current
+	// stream until the control plane is known to have them.
+	denialReports denialReports
 
 	// Build information
 	version   string
@@ -1097,6 +1100,7 @@ func (c *SimpleEdgeClient) handleIncomingMessages() {
 		if c.streamCancel != nil {
 			c.streamCancel()
 		}
+		c.denialReports.streamEnded()
 
 		// Start reconnection process if not already stopping
 		if !c.stopping() {
@@ -1286,6 +1290,7 @@ func (c *SimpleEdgeClient) handleConfigurationChange(change *pb.ConfigurationCha
 
 // handleHeartbeatResponse processes heartbeat responses
 func (c *SimpleEdgeClient) handleHeartbeatResponse(resp *pb.HeartbeatResponse) error {
+	c.denialReports.heartbeatAnswered()
 	log.Debug().
 		Bool("acknowledged", resp.Acknowledged).
 		Str("message", resp.Message).
@@ -1578,7 +1583,9 @@ func (c *SimpleEdgeClient) sendHeartbeatMessage() {
 		}
 	}
 
+	c.denialReports.heartbeatSent()
 	if err := c.send(heartbeat); err != nil {
+		c.denialReports.heartbeatNotSent()
 		if len(matched) > 0 {
 			matches.Requeue(matched)
 		}

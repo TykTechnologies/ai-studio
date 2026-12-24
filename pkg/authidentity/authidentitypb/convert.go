@@ -14,9 +14,8 @@ import (
 
 // Bounds on what the hub keeps from an edge: edge values are untrusted.
 const (
-	maxString      = 255
-	maxPriorActors = 16
-	maxAMR         = 16
+	maxString = 255
+	maxAMR    = 16
 )
 
 // ToProto converts c for the wire, with its derived values; nil for nil.
@@ -84,7 +83,7 @@ func FromProto(p *pb.IdentityContextProto) *authidentity.IdentityContext {
 		ManagedPolicyConflict: p.ManagedPolicyConflict,
 	}
 	for i, a := range p.PriorActors {
-		if i == maxPriorActors {
+		if i == authidentity.MaxPriorActors {
 			break
 		}
 		if pa := principalFromProto(a, false); pa != nil {

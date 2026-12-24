@@ -7945,6 +7945,13 @@ definitions:
         description: an ASCII letter A-Z
         type: boolean
     type: object
+  authidentity.PriorActor:
+    properties:
+      id:
+        type: string
+      iss:
+        type: string
+    type: object
   authz.Action:
     enum:
     - read
@@ -9240,6 +9247,20 @@ definitions:
       action:
         description: What happened
         type: string
+      actor_type:
+        description: |-
+          ActorType is what the actor is: AuditActorUser,
+          AuditActorServiceAccount or AuditActorAgent; empty where no actor is
+          known (failed logins, system records) and on rows from before it.
+        type: string
+      actor_verification:
+        description: |-
+          ActorVerification and SubjectVerification are how the actor and
+          OnBehalfOf were established: "verified", "asserted" (named by an agent
+          allowed to), "declared" (the caller's word, unchecked: not a fact) or
+          "none" (the record names no such identity). Empty where it was not
+          recorded, as on rows from before the columns.
+        type: string
       auth_method:
         description: |-
           AuthMethod is how the actor authenticated: "session" (browser
@@ -9263,6 +9284,12 @@ definitions:
         type: string
       method:
         type: string
+      on_behalf_of:
+        description: |-
+          OnBehalfOf is the subject an agent acted for, by the id its identity
+          provider gave it. Never a token or a claim set. Both columns are
+          indexed outside AutoMigrate (ConcurrentIndexes).
+        type: string
       req_id:
         type: string
       request_dump:
@@ -9281,6 +9308,8 @@ definitions:
         type: string
       status:
         type: integer
+      subject_verification:
+        type: string
       timestamp:
         type: string
       url:
@@ -9484,6 +9513,13 @@ definitions:
         type: string
       on_behalf_of_issuer:
         type: string
+      prior_actors:
+        description: |-
+          PriorActors are the actors before acting_agent in a delegation chain,
+          most recent first. Information only: no policy reads them.
+        items:
+          $ref: '#/definitions/authidentity.PriorActor'
+        type: array
       session_id:
         type: string
       subject_verification:
@@ -18319,6 +18355,14 @@ paths:
       - description: Request ID
         in: query
         name: req_id
+        type: string
+      - description: 'Kind of actor: user, service_account or agent'
+        in: query
+        name: actor_type
+        type: string
+      - description: 'Subject an agent acted for: the whole value, ignoring case'
+        in: query
+        name: on_behalf_of
         type: string
       - description: Free text over action, URL, user, resource name, IP, request
           ID

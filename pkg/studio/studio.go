@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/go-mail/mail"
 	"github.com/rs/zerolog"
@@ -269,6 +270,9 @@ type Studio struct {
 	// stopNative stops the native resource reconciler (message batches
 	// nobody downloaded), which runs on the leader replica.
 	stopNative func()
+	// identityDenials audits the requests the embedded gateway refuses for
+	// an identity requirement.
+	identityDenials *identityaudit.Reporter
 
 	stopOnce sync.Once
 	stopErr  error
@@ -884,6 +888,12 @@ func New(opts Options) (_ *Studio, err error) {
 
 		VendorEndUserKey: conf.MicrogatewayEncryptionKey,
 	}, service.Budget)
+	// Requests the embedded gateway refuses for an identity requirement go to
+	// the audit trail (TAS-119).
+	s.identityDenials = identityaudit.NewReporter(identityaudit.Interval, func(d identityaudit.Denial) error {
+		return service.RecordIdentityDenial(context.Background(), d, nil)
+	})
+	s.proxy.SetAuthHooks(&proxy.AuthHooks{IdentityDenied: s.identityDenials.Report})
 	// Account native batches whose results nobody downloads. The ledger is
 	// shared by the replicas; only the leader polls the vendor.
 	s.stopNative = startNativeWorkers(s.proxy, backgroundCtx, s.leadership.IsLeader)
@@ -967,6 +977,9 @@ func (s *Studio) wireControlPlane(version string, tlsConfig *tls.Config) error {
 	if err := s.pushes.Start(context.Background()); err != nil {
 		return fmt.Errorf("studio: start edge push delivery: %w", err)
 	}
+
+	// Identity refusals edges report go to the audit trail (TAS-119).
+	control.SetIdentityDenialRecorder(service)
 
 	// Token clients an edge cannot resolve are auto-provisioned an App
 	// here (Enterprise, TAS-51).
@@ -1132,6 +1145,9 @@ func (s *Studio) stop(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("stop gateway: %w", err))
 		}
 	}
+	if s.identityDenials != nil {
+		s.identityDenials.Close()
+	}
 	if s.stopNative != nil {
 		// Before the cluster (the leader lease gates it) and the analytics
 		// recorder: what it accounted is analysed before the recorder stops.
@@ -1144,6 +1160,10 @@ func (s *Studio) stop(ctx context.Context) error {
 		// Streams close here; pushes sent on them and not yet answered go
 		// back to pending for the replica each edge reconnects to.
 		s.control.Stop()
+	}
+	if s.api != nil {
+		// After the gateway and the edges' streams, which write to it.
+		s.api.StopAuditTrail()
 	}
 	if s.pushes != nil {
 		s.pushes.Stop()
