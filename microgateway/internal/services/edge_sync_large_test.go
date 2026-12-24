@@ -68,7 +68,7 @@ func largeCounts(t *testing.T, db *gorm.DB) map[string]int64 {
 
 // Lists longer than a database takes in one statement are stored, and the next
 // push replaces them. A push that fails in a late batch changes nothing.
-func TestEdgeSync_LargeSnapshot(t *testing.T) {
+func TestEdgeSync_LargeSnapshot_Postgres(t *testing.T) {
 	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
 		s := persistingSync(t, db, "")
 		at := time.Now().Add(-time.Hour)
@@ -104,7 +104,7 @@ func TestEdgeSync_LargeSnapshot(t *testing.T) {
 
 // Statements that take one value per App or per grant target work with more of
 // them than a database takes in one statement.
-func TestEdgeSync_ManyIDs(t *testing.T) {
+func TestEdgeSync_ManyIDs_Postgres(t *testing.T) {
 	forEachEdgeDB(t, func(t *testing.T, db *gorm.DB) {
 		cutoff := time.Now().Add(-time.Hour)
 		apps := make([]database.App, 2*manyValues)
