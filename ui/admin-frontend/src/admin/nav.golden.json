@@ -124,6 +124,12 @@
           "text": "Agent policies",
           "path": "/admin/agent-policies",
           "permission": "policy-packs:read"
+        },
+        {
+          "id": "policy-status",
+          "text": "Policy status",
+          "path": "/admin/policy-status",
+          "permission": "policy-packs:read"
         }
       ]
     },

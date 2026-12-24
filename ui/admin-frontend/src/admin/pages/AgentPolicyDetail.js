@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { Alert, Box, Chip, CircularProgress, Tab, Tabs, Typography } from "@mui/material";
+import { Link as RouterLink, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Alert, Box, Chip, CircularProgress, Link, Tab, Tabs, Typography } from "@mui/material";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import ConfirmationDialog from "../components/common/ConfirmationDialog";
 import DataTable from "../components/common/DataTable";
@@ -193,6 +193,14 @@ const AgentPolicyDetail = () => {
         )}
         <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }} data-testid="policy-assigned">
           {places.length > 0 ? `Assigned to: ${places.join("; ")}.` : "Not assigned, so no agent gets it."}
+          {isEnterprise && can(P.USERS_READ) && (
+            <>
+              {" "}
+              <Link component={RouterLink} to={`/admin/policy-status?policy=${encodeURIComponent(id)}`}>
+                Policy status
+              </Link>
+            </>
+          )}
         </Typography>
         {error && (
           <Alert severity="error" sx={{ mb: 2 }}>

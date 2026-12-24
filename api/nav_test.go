@@ -177,12 +177,28 @@ func TestFilterNavByPermission(t *testing.T) {
 	assert.Empty(t, nav)
 }
 
+// The policy status names users, so it needs their read right besides the one
+// for policy packs, as its API does, and it is an Enterprise page.
+func TestAdminNavPolicyStatus(t *testing.T) {
+	only := func(perm string) func(NavItem) bool {
+		return func(it NavItem) bool { return it.Permission == perm }
+	}
+	shown := func(in navInputs, allow func(NavItem) bool) bool {
+		in.features = features(allFeatures())
+		return find(filterNav(adminNav(in), allow), "policy-status") != nil
+	}
+	assert.True(t, shown(navInputs{enterprise: true, readsUsers: true}, only("policy-packs:read")))
+	assert.False(t, shown(navInputs{enterprise: true}, only("policy-packs:read")), "without users:read")
+	assert.False(t, shown(navInputs{enterprise: true, readsUsers: true}, only("users:read")), "without policy-packs:read")
+	assert.False(t, shown(navInputs{readsUsers: true}, only("policy-packs:read")), "Community Edition")
+}
+
 // The menus with every feature on are kept as a golden file in the
 // frontend, where a Jest test checks each path against the console's routes.
 // UPDATE_NAV_GOLDEN=1 rewrites it.
 func TestNavGolden(t *testing.T) {
 	golden := map[string][]NavItem{
-		"admin": filterNav(adminNav(navInputs{features: features(allFeatures()), enterprise: true, identityProviders: true, isOwner: true, projectSettings: true}), allowAll),
+		"admin": filterNav(adminNav(navInputs{features: features(allFeatures()), enterprise: true, identityProviders: true, isOwner: true, projectSettings: true, readsUsers: true}), allowAll),
 		"portal": portalNav(portalNavInputs{
 			features:      features(allFeatures()),
 			resourceTypes: []navResourceType{{PluginID: 7, Slug: "datasets", Name: "Datasets"}},
