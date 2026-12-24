@@ -147,12 +147,12 @@ As an administrator:
    {
      "policyHelper": {
        "path": "/opt/tyk-ai/tyk-ai-policy",
-       "timeoutMs": 30000
+       "timeoutMs": 45000
      }
    }
    ```
 
-   Keep the 30 seconds. Claude Code waits 10 by default, and the helper can need longer when it renews a token. If the helper fails or takes too long, Claude Code does not start.
+   Keep the 45 seconds. Claude Code waits 10 by default, and the helper can need longer when it renews a token. If the helper fails or takes too long, Claude Code does not start.
 
 **Put everything you need in both places, the policy and the managed settings file:**
 
