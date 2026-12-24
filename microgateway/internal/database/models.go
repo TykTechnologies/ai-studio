@@ -160,6 +160,12 @@ type App struct {
 	// is archived (project_archived); other pinned Apps are not.
 	ManagedByProject bool `gorm:"not null;default:false" json:"managed_by_project"`
 
+	// ExpectedAgentTypes (a JSON list of ids; NULL: none) and
+	// AgentTypeMismatchAction are the project's rule for the agent types of
+	// its requests (projects.AgentTypeRule).
+	ExpectedAgentTypes      JSON   `gorm:"type:json" json:"expected_agent_types"`
+	AgentTypeMismatchAction string `gorm:"size:16;not null;default:''" json:"agent_type_mismatch_action"`
+
 	// Agent: the App is an agent (an App of kind agent on the control
 	// plane). Only the fact is stored, so that an edge restarted without its
 	// control plane refuses an agent whose registry entry it does not have,
@@ -664,6 +670,23 @@ type LLMBudgetBlock struct {
 	LLMID     uint   `gorm:"primaryKey;autoIncrement:false"`
 	Reason    string `gorm:"size:255"`
 	UpdatedAt time.Time
+}
+
+// IdentityBudget is the budget of a signed-in user or an agent type as the
+// last budget sync gave it (Enterprise): its limit, its period, and why it
+// must be refused until PeriodEnd, if it must. Written only when one of these
+// changes, never for spend alone, so a restarted edge keeps enforcing until
+// the next sync.
+type IdentityBudget struct {
+	Scope       string  `gorm:"primaryKey;size:16"`
+	IdentityKey string  `gorm:"primaryKey;size:255"`
+	LimitAmount float64 `gorm:"not null"`
+	Period      string  `gorm:"size:16"`
+	StartDate   *time.Time
+	PeriodStart time.Time
+	PeriodEnd   time.Time
+	Block       string `gorm:"size:255"`
+	UpdatedAt   time.Time
 }
 
 // ModelRouter represents a model router configuration (Enterprise)

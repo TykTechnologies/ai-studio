@@ -40,7 +40,7 @@ func newSpendAnomaly(t *testing.T, db *gorm.DB, scopeType string, scopeID uint, 
 		WindowStart: window, WindowEnd: window.Add(time.Hour), Status: models.SpendAnomalyStatusOpen,
 		Severity: "high", Confidence: "high", Expected: 10000, BandUpper: 20000, Floor: 10000, Actual: 50000,
 		DeviationPct: &dev, Excess: excess, Driver: "volume",
-		Contributors: []models.SpendAnomalyContributor{{Dimension: "model", Value: "gpt-4o", Expected: 10000, Actual: 50000}},
+		Contributors: []models.SpendAnomalyStoredContributor{{Dimension: "model", Value: "gpt-4o", Expected: 10000, Actual: 50000}},
 		OpenedAt:     window.Add(time.Hour + 5*time.Minute), LastEvaluatedAt: window.Add(time.Hour + 5*time.Minute),
 	}
 	require.NoError(t, db.Create(&a).Error)

@@ -121,6 +121,10 @@ type AnalyticsPulsePlugin struct {
 	// unless the Enterprise microgateway enabled capture.
 	capture atomic.Pointer[captureOutbox]
 
+	// ledger is the context ledger's outbox (context_ledger_outbox.go); nil
+	// until EnableLedger.
+	ledger atomic.Pointer[ledgerOutbox]
+
 	// oversizedDropped counts records dropped because one alone was larger
 	// than a pulse may be.
 	oversizedDropped atomic.Uint64
@@ -1585,6 +1589,7 @@ func (p *AnalyticsPulsePlugin) Stop() error {
 	}
 	p.sendPulse()
 	p.stopCapture()
+	p.stopLedger()
 
 	// The backlog is in memory: what a control plane did not take by now
 	// is lost with the process.

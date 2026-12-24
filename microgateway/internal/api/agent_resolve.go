@@ -6,7 +6,6 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 
 	"github.com/TykTechnologies/midsommar/v2/pkg/agentregistry"
-	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
 )
 
@@ -30,16 +29,6 @@ func newResolveAgentHook(registry func() *agentregistry.Registry, issuerID func(
 		agentregistry.Apply(id, agent, r.Header)
 		return nil
 	}
-}
-
-// agentAppRefusal is the refusal for a request authenticated as appID when
-// that is a suspended or revoked agent App (custom plugin endpoints, which
-// build no identity context), or nil.
-func agentAppRefusal(registry *agentregistry.Registry, appID uint) *authidentity.Error {
-	if a := registry.Agent(appID); a != nil && !a.Usable() {
-		return authidentity.NewError(authidentity.ErrAgentSuspended, agentregistry.ReasonAgentSuspended)
-	}
-	return nil
 }
 
 // newAgentAppHook is the gateway's AuthHooks.AgentApp (zcgh): whether the

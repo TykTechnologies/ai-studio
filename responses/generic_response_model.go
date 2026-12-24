@@ -14,6 +14,15 @@ type GenericResponse struct {
 	// ReasoningTokens is how many of CompletionTokens were reasoning, nil
 	// when the vendor did not say (models.IReasoningResponse).
 	ReasoningTokens *int
+	// PromptMissing and CompletionMissing say that the vendor's count could
+	// not be read, so a zero is not its own (models.IPartialUsageResponse).
+	PromptMissing     bool
+	CompletionMissing bool
+}
+
+// MissingUsage reports which counts could not be read.
+func (o *GenericResponse) MissingUsage() (prompt, completion bool) {
+	return o.PromptMissing, o.CompletionMissing
 }
 
 func (o *GenericResponse) GetPromptTokens() int {

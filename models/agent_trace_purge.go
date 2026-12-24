@@ -1,11 +1,9 @@
 package models
 
 import (
-	"crypto/sha256"
 	"encoding/hex"
-	"strings"
-	"unicode/utf8"
 
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -98,11 +96,6 @@ func AgentTraceSessionsOfEndUser(db *gorm.DB, scope AgentTraceAppScope, endUser 
 	return out, err
 }
 
-// maxTraceIdentity is the width of the on_behalf_of and acting_agent trace
-// columns. The assembler cuts every sized column to its size in bytes, so
-// this is a byte count too.
-const maxTraceIdentity = 255
-
 // BoundTraceIdentity is how an on-behalf-of subject or acting agent is stored
 // on agent trace sessions and spans. A token's subject has no length limit;
 // a value over the column width keeps its first bytes (on a UTF-8 boundary)
@@ -110,19 +103,4 @@ const maxTraceIdentity = 255
 // the kept prefix stay distinct, and an erasure for the full subject, cut
 // the same way, still matches. Invalid UTF-8 becomes U+FFFD and NUL bytes
 // are dropped first, as Postgres refuses both in text.
-func BoundTraceIdentity(s string) string {
-	s = strings.ToValidUTF8(s, "\uFFFD")
-	if strings.IndexByte(s, 0) >= 0 {
-		s = strings.ReplaceAll(s, "\x00", "")
-	}
-	if len(s) <= maxTraceIdentity {
-		return s
-	}
-	sum := sha256.Sum256([]byte(s))
-	suffix := "~" + hex.EncodeToString(sum[:8])
-	n := maxTraceIdentity - len(suffix)
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n] + suffix
-}
+func BoundTraceIdentity(s string) string { return authidentity.BoundID(s) }

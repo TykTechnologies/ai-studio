@@ -39,6 +39,7 @@ func SetupTestDB(t *testing.T) *gorm.DB {
 	sqlDB.SetMaxOpenConns(1)
 	sqlDB.SetMaxIdleConns(1)
 	sqlDB.SetConnMaxLifetime(0)
+	studiodb.CloseAfter(t, db)
 
 	// Studio's schema, copied from a template migrated once per test binary
 	// (models.InitModels on every test's database cost ~300 ms under -race).

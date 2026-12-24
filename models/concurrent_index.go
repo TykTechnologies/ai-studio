@@ -52,7 +52,22 @@ var ConcurrentIndexes = []ConcurrentIndex{
 	// session id is the client's own and can repeat between callers, so
 	// alone it can return another caller's calls.
 	{Name: ChatRecordSessionIndex, On: "ON llm_chat_records (session_id, time_stamp) WHERE session_id <> ''"},
+	// Spend by agent type (IdentityBudget).
+	{Name: ChatRecordAgentTypeIndex, On: "ON llm_chat_records (agent_type_id, time_stamp) WHERE agent_type_id <> ''"},
+	// The audit trail by kind of actor and by subject (TAS-119). The subject
+	// is stored as sent and looked up ignoring case, so its index is on
+	// lower(on_behalf_of), and a query must compare that expression:
+	// LOWER(on_behalf_of) = LOWER(?).
+	{Name: AuditActorTypeIndex, On: "ON audit_records (actor_type, timestamp)"},
+	{Name: AuditOnBehalfOfIndex, On: "ON audit_records (lower(on_behalf_of), timestamp)"},
 }
+
+// AuditActorTypeIndex and AuditOnBehalfOfIndex index the actor_type and
+// on_behalf_of columns of audit_records (AuditRecord).
+const (
+	AuditActorTypeIndex  = "idx_audit_actor_type_time"
+	AuditOnBehalfOfIndex = "idx_audit_on_behalf_of_lower_time"
+)
 
 // The ChatRecord indexes are on the identity columns of llm_chat_records
 // (AnalyticsIdentity).
@@ -60,6 +75,7 @@ const (
 	ChatRecordAgentIndex        = "idx_llm_chat_records_agent_time"
 	ChatRecordIdentityUserIndex = "idx_llm_chat_records_identity_user_time"
 	ChatRecordSessionIndex      = "idx_llm_chat_records_session_time"
+	ChatRecordAgentTypeIndex    = "idx_llm_chat_records_agent_type_time"
 )
 
 // ComplianceEventActionIndex and ComplianceEventRequestIDIndex index the

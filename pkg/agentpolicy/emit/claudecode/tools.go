@@ -21,6 +21,8 @@ func (c *compiler) mcp() {
 	}
 	if c.Locks(m.Section) && m.Allow == nil && m.Deny == nil && m.Required == nil {
 		c.NothingSet("mcp")
+	} else if c.Locks(m.Section) {
+		c.guarded = true
 	}
 	left := c.out.Unenforced
 	if m.Allow != nil {
@@ -38,8 +40,12 @@ func (c *compiler) mcp() {
 	if m.Deny != nil {
 		denied := c.matches("mcp.deny", m.Deny, left)
 		c.main["deniedMcpServers"] = denied
+		c.listed = c.listed || c.Managed() && len(denied) > 0
 		if len(denied) > 0 || len(m.Deny) == 0 {
 			c.Wrote("mcp.deny", m.Enforcement)
+		}
+		if m.Allow == nil && slices.ContainsFunc(m.Deny, func(d agentpolicy.MCPMatch) bool { return d.Name != "" }) {
+			c.out.Warn(emit.WarnNotEnforced, "mcp.deny", "The user can still add a server that is denied by its name under another name. To prevent that, deny its URL or command, or list the allowed servers.")
 		}
 	}
 	if m.Required != nil && c.Managed() {
@@ -112,16 +118,16 @@ func (c *compiler) warnNames(allow []agentpolicy.MCPMatch) {
 	if !name {
 		return
 	}
-	msg := "The user can give any server an allowed name. Allow servers by URL or command instead."
+	code, msg := emit.WarnNotEnforced, "The user can give any server an allowed name. Allow servers by URL or command instead."
 	switch {
 	case url && command:
-		msg = "Claude Code ignores the names, because the list also has URLs and commands."
+		code, msg = emit.WarnPartial, "Claude Code ignores the names, because the list also has URLs and commands."
 	case url:
 		msg = "Claude Code ignores the names for remote servers, because the list also has URLs, and the user can give any local server an allowed name."
 	case command:
 		msg = "Claude Code ignores the names for local servers, because the list also has commands, and the user can give any remote server an allowed name."
 	}
-	c.out.Partial("mcp.allow", msg)
+	c.out.Warn(code, "mcp.allow", msg)
 }
 
 func (c *compiler) permissions() {
@@ -172,10 +178,12 @@ func (c *compiler) permissions() {
 		}
 		if c.Managed() && !c.Locks(p.Section) && l.name != "allow" && rules != nil {
 			c.out.Warn(emit.WarnAlwaysLocked, field, "The policy lets the user change this, but no rule of the user's can lift these.")
+			c.listed = true
 		}
 	}
 	if c.Locks(p.Section) {
 		c.main["allowManagedPermissionRulesOnly"] = true
+		c.guarded = true
 		// That mode skips the ask rules.
 		perms["disableBypassPermissionsMode"] = "disable"
 		if !set {

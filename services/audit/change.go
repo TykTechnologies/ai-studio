@@ -11,7 +11,11 @@ type Change struct {
 	ID string
 	// Old and New are the object's row before and after, pointers to its
 	// model. Nil is none: Old of a new object, New of one that was removed.
+	// With both nil the record has the object that the route names.
 	Old, New any
+	// Confirmed are the agent types that the request confirmed
+	// (confirmed_agent_types), for a policy that they do not fully keep to.
+	Confirmed []string
 }
 
 const changeKey = "audit_change"

@@ -686,7 +686,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "integer",
-                        "description": "App the span belongs to (ids are unique per App)",
+                        "description": "App the span belongs to (ids are unique per App); 0 for a call refused before it had one",
                         "name": "app_id",
                         "in": "query",
                         "required": true
@@ -808,7 +808,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "integer",
-                        "description": "App the trace belongs to (ids are unique per App)",
+                        "description": "App the trace belongs to (ids are unique per App); 0 for a call refused before it had one",
                         "name": "app_id",
                         "in": "query",
                         "required": true
@@ -1571,6 +1571,232 @@ const docTemplate = `{
                 }
             }
         },
+        "/analytics/coding-sessions": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Sessions of coding agents whose first call was in the period, latest first, with their usage. The usage of a session includes the sessions it started, which are listed too, so the list must not be added up. A session without a known Studio user has user_id null and is not one person's. Every client that sends a session id has sessions here; agent_type is empty for one that is not a known coding agent. session_id is only there with permission to read the proxy logs.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "List coding-agent sessions",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Start date (YYYY-MM-DD)",
+                        "name": "start_date",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "End date (YYYY-MM-DD)",
+                        "name": "end_date",
+                        "in": "query",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only this agent type of the catalog",
+                        "name": "agent_type_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Only this App",
+                        "name": "app_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Only this Studio user; 0 for sessions without a known user",
+                        "name": "user_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Only this project",
+                        "name": "project_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only the sessions with this id, as the client sent it; needs permission to read the proxy logs",
+                        "name": "session_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page number (default 1)",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Sessions per page (default 25, at most 100)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.CodingSessionList"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/analytics/coding-sessions/{id}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "One session with its usage, which includes the sessions it started. session_id is only there with permission to read the proxy logs.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "Get a coding-agent session",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Session ID (id, not session_id)",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.CodingSessionResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/analytics/coding-sessions/{id}/calls": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The calls of the session and of the sessions it started, oldest first, without their content. request_id, which finds a call in the proxy logs, is only there with permission to read those.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "List the calls of a coding-agent session",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Session ID (id, not session_id)",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page number (default 1)",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Calls per page (default 25, at most 100)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.CodingSessionCallList"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/analytics/cost-analysis": {
             "get": {
                 "description": "Get the total cost per day for a given time period",
@@ -1697,7 +1923,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Spend and tokens for a period grouped by one identity dimension (identity contract section 9): agent_id (the agent App), user_id (the Studio user the request's subject resolved to, or the owner of a personal key or OAuth token; not the App owner) or agent_type_id. key is null for records without the dimension, including records written before identity fields were stored. Edge traffic is included. Guardrail judge calls are left out: they are the judge LLM's spend.",
+                "description": "Spend and tokens for a period grouped by one identity dimension (identity contract section 9): agent_id (the agent App), user_id (the Studio user the request's subject resolved to, or the owner of a personal key or OAuth token; not the App owner), agent_type_id, or catalog_agent_type (the agent type as the catalog lists it: acme-bot, as a client may declare it, counts as acme_bot). key is null for records without the dimension, including records written before identity fields were stored. Edge traffic is included. Guardrail judge calls are left out: they are the judge LLM's spend.",
                 "consumes": [
                     "application/json"
                 ],
@@ -1725,7 +1951,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "agent_id, user_id or agent_type_id",
+                        "description": "agent_id, user_id, agent_type_id or catalog_agent_type",
                         "name": "group_by",
                         "in": "query",
                         "required": true
@@ -1744,7 +1970,7 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
-                        "description": "Only this agent type",
+                        "description": "Only this agent type, with the declared ids the catalog lists as it",
                         "name": "agent_type_id",
                         "in": "query"
                     },
@@ -2620,6 +2846,24 @@ const docTemplate = `{
                         "description": "Search term for request/response body",
                         "name": "search",
                         "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only this agent type of the catalog",
+                        "name": "agent_type_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only agent types from this source: registry, token, declared or detected",
+                        "name": "agent_type_source",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only the session with this id of the harness",
+                        "name": "session_id",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -2701,6 +2945,24 @@ const docTemplate = `{
                         "type": "string",
                         "description": "time (newest first, default) or latency (slowest first)",
                         "name": "sort",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only this agent type of the catalog",
+                        "name": "agent_type_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only agent types from this source: registry, token, declared or detected",
+                        "name": "agent_type_source",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only the session with this id of the harness",
+                        "name": "session_id",
                         "in": "query"
                     }
                 ],
@@ -6182,6 +6444,18 @@ const docTemplate = `{
                         "type": "string",
                         "description": "Request ID",
                         "name": "req_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Kind of actor: user, service_account or agent",
+                        "name": "actor_type",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Subject an agent acted for: the whole value, ignoring case",
+                        "name": "on_behalf_of",
                         "in": "query"
                     },
                     {
@@ -10998,6 +11272,70 @@ const docTemplate = `{
                 }
             }
         },
+        "/common/projects/{id}/agent-setup": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The caller's own settings files for Claude Code and Codex, and the command that signs the agent in. They follow the policy assigned to the project; without one, they only send the agent to the project's model provider and name the project. If several providers fit, the files come once provider_id names one. An agent that cannot be set up has the reason in unavailable. The files hold no key. The setup is not enforced: show each notice to the user. Someone else's project answers 404, a suspended membership or an archived project 403. Enterprise.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "portal"
+                ],
+                "summary": "Set up coding agents for one of my projects",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Project ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "The model provider to use, one of providers",
+                        "name": "provider_id",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.AgentSetupsBody"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/common/projects/{id}/key": {
             "get": {
                 "security": [
@@ -11249,7 +11587,7 @@ const docTemplate = `{
         },
         "/common/spend-anomalies": {
             "get": {
-                "description": "Anomalies of the Apps the caller owns or that belong to a Team they own, and of the Teams they own (Enterprise with a valid license), newest opened first. Same filters as the admin list. 404 while SPEND_ANOMALIES_ENABLED is off.",
+                "description": "Anomalies of the Apps the caller owns or that belong to a Team they own, and of the Teams they own (Enterprise with a valid license), newest opened first. Takes the filters of the admin list except project_id and agent_type_id. 404 while SPEND_ANOMALIES_ENABLED is off.",
                 "produces": [
                     "application/json"
                 ],
@@ -18392,6 +18730,177 @@ const docTemplate = `{
                 }
             }
         },
+        "/identity-budgets": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Every budget of a signed-in user (across all Apps and projects) or an agent type, with its spend this period (Enterprise). Microgateways enforce them; Studio's embedded gateway does not, but its spend counts. Studio chat is neither counted nor refused. They count requests with a verified user or agent type: a personal key counts for its owner, an App key names no user. An agent's own budget is its App's. User budgets need users:read, agent type budgets agent-types:read; a caller with one of them gets those budgets only.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "identity-budgets"
+                ],
+                "summary": "List budgets per user and per agent type",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.IdentityBudgetsResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/identity-budgets/{scope}/{key}": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Creates or replaces the budget (Enterprise). Microgateways apply it, and lift a block it no longer justifies, with the next budget sync. A user's budget needs users:write, and a full administrator when the user is one; an agent type's needs agent-types:write.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "identity-budgets"
+                ],
+                "summary": "Set the budget of a user or agent type",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "user or agent_type",
+                        "name": "scope",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "User id or agent type id",
+                        "name": "key",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Budget",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.IdentityBudgetBody"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/services.IdentityBudgetView"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Microgateways stop applying it, and lift its block, with the next budget sync (Enterprise). A user's budget needs users:write, and a full administrator when the user is one; an agent type's needs agent-types:write.",
+                "tags": [
+                    "identity-budgets"
+                ],
+                "summary": "Remove the budget of a user or agent type",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "user or agent_type",
+                        "name": "scope",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "User id or agent type id",
+                        "name": "key",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/ingest/tyk-analytics": {
             "post": {
                 "description": "Machine-to-machine endpoint for Tyk Pump (the http pump, or the stdout pump through a log shipper). The body is a JSON array of Tyk AnalyticsRecord, optionally gzip-encoded (Content-Encoding: gzip). Only MCP records are kept. Authenticated with the connection's ingest token (Authorization: Bearer). A bad or revoked token gets 401 so the pump drops the batch. Enterprise Edition; 404 in Community Edition.",
@@ -18473,6 +18982,98 @@ const docTemplate = `{
                         "description": "Service Unavailable",
                         "schema": {
                             "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/ledger-settings": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Whether Microgateways record the context ledger, and how many days its raw rows are kept. Off, with the default retention, until saved. Full administrators only (Enterprise).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ledger"
+                ],
+                "summary": "Get the context ledger's settings",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.LedgerSettingsResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Edges get the change with their next configuration push. Switching the ledger off keeps the raw rows until the retention removes them. A shorter retention removes the older rows within minutes. The longest retention is 30 days, and 3 on SQLite. taxonomy_version_id is optional and takes a published version; it applies to new calls only, and stored calls keep the version they were classified with. Full administrators only (Enterprise).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ledger"
+                ],
+                "summary": "Replace the context ledger's settings",
+                "parameters": [
+                    {
+                        "description": "Settings",
+                        "name": "settings",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.LedgerSettingsInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.LedgerSettingsResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
                         }
                     }
                 }
@@ -26124,7 +26725,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "To an agent type Studio-wide, to a project, or to an agent type in a project, replacing the pack assigned there. The most specific assignment applies: agent type in the project, then the project, then the agent type Studio-wide. It follows the pack's current version.",
+                "description": "To an agent type Studio-wide, to a project, or to an agent type in a project, replacing the pack assigned there. The most specific assignment applies: agent type in the project, then the project, then the agent type Studio-wide. It follows the pack's current version. A policy that the agent type cannot use is refused (400). If an agent type there does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type.",
                 "consumes": [
                     "application/json"
                 ],
@@ -26152,7 +26753,7 @@ const docTemplate = `{
                         "schema": {
                             "type": "object",
                             "additionalProperties": {
-                                "$ref": "#/definitions/models.AgentPolicyAssignment"
+                                "$ref": "#/definitions/api.PolicyAssignmentResponse"
                             }
                         }
                     },
@@ -26171,7 +26772,7 @@ const docTemplate = `{
                     "409": {
                         "description": "Conflict",
                         "schema": {
-                            "$ref": "#/definitions/api.ErrorResponse"
+                            "$ref": "#/definitions/api.PolicyConfirmationResponse"
                         }
                     }
                 }
@@ -26301,7 +26902,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Checks a policy document as publishing it would, and returns its canonical form and checksum. Nothing is stored.",
+                "description": "Checks the policy document alone, and returns its canonical form and checksum. Whether the agent types that a pack is assigned to can use it is checked when it is published or assigned. Nothing is stored.",
                 "consumes": [
                     "application/json"
                 ],
@@ -26487,6 +27088,73 @@ const docTemplate = `{
                 }
             }
         },
+        "/policy-packs/{id}/preview": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Shows a draft, a published version, or the current version as the settings of each agent type, with what the agent does differently, and the changes from the current version as the agent reads them. An agent type with needs_confirmation has to be in confirmed_agent_types to assign the policy to it, and to publish the policy or roll back to it if the pack is assigned to it; this is set for every agent type shown, assigned or not. One with refused gets no settings; if Studio serves them and the reason is in the policy, the policy cannot be published while the pack is assigned to it. project_id needs read access to that project. Nothing is stored.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "policy-packs"
+                ],
+                "summary": "Preview a policy",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Pack ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "What to show",
+                        "name": "input",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.PolicyPreviewInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/services.PolicyPreview"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/policy-packs/{id}/rollback": {
             "post": {
                 "security": [
@@ -26494,7 +27162,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Makes an existing version current again, wherever the pack is assigned.",
+                "description": "Makes an existing version current again, wherever the pack is assigned. A policy that an agent type there cannot use is refused (400). If an agent type there does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type.",
                 "consumes": [
                     "application/json"
                 ],
@@ -26533,6 +27201,12 @@ const docTemplate = `{
                             }
                         }
                     },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
                     "402": {
                         "description": "Payment Required",
                         "schema": {
@@ -26543,6 +27217,12 @@ const docTemplate = `{
                         "description": "Not Found",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.PolicyConfirmationResponse"
                         }
                     }
                 }
@@ -26599,7 +27279,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Stores the policy as the next version and makes it current, which also applies it wherever the pack is assigned. A version never changes. Policies that lock settings need the Enterprise Edition (402).",
+                "description": "Stores the policy as the next version and makes it current, which also applies it wherever the pack is assigned. A policy that an agent type there cannot use is refused (400). If an agent type there does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type. A version never changes. Policies that lock settings need the Enterprise Edition (402).",
                 "consumes": [
                     "application/json"
                 ],
@@ -26624,7 +27304,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/api.PolicyDocumentInput"
+                            "$ref": "#/definitions/api.PolicyPublishInput"
                         }
                     }
                 ],
@@ -26654,6 +27334,12 @@ const docTemplate = `{
                         "description": "Not Found",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.PolicyConfirmationResponse"
                         }
                     }
                 }
@@ -26701,6 +27387,89 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/policy-packs/{id}/versions/{version}/mdm-pack": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "A zip archive with what puts the version in force on the machines of one platform: a configuration profile for macOS, registry and Group Policy files for Windows, or root-owned files with an install script for Linux. Every file carries the pack's id, version and checksum, or has them next to it. If the agent type does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type. project_id needs read access to that project. Enterprise Edition (402).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/zip"
+                ],
+                "tags": [
+                    "policy-packs"
+                ],
+                "summary": "Download a version of a policy pack for managed machines",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Pack ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Version",
+                        "name": "version",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Agent type, platform and project",
+                        "name": "input",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.PolicyMDMPackInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "file"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.PolicyConfirmationResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
                         "schema": {
                             "$ref": "#/definitions/api.ErrorResponse"
                         }
@@ -26886,7 +27655,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Edges (other than disconnected ones) in a namespace that serves an App charged to any project, which did not report the projects_v1 capability. They refuse personal project keys and X-Tyk-Project resolution until upgraded. without_personal_keys lists the edges that did report projects_v1 but not personal_keys_v1: they run without full credential sync (EDGE_CREDENTIAL_SYNC=full) and refuse personal keys with 403 personal_keys_unavailable. Both are empty when no App is charged to a project.",
+                "description": "Edges (other than disconnected ones) in a namespace that serves an App charged to any project, which did not report the projects_v1 capability. They refuse personal project keys and X-Tyk-Project resolution until upgraded. without_personal_keys lists the edges that did report projects_v1 but not personal_keys_v1: they run without full credential sync (EDGE_CREDENTIAL_SYNC=full) and refuse personal keys with 403 personal_keys_unavailable. without_agent_types lists the edges without expected_agent_types_v1: they neither flag nor refuse a request for its agent type. All are empty when no App is charged to a project.",
                 "produces": [
                     "application/json"
                 ],
@@ -30492,7 +31261,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Studio-wide (no project_id) or for one project. In a project, the agent type's own assignment applies first, then the project's assignment for every agent type (PUT /policy-assignments), then the Studio-wide one. pack_version must be the pack's current version, which the assignment follows from then on; tokens issued afterwards carry it.",
+                "description": "Studio-wide (no project_id) or for one project. In a project, the agent type's own assignment applies first, then the project's assignment for every agent type (PUT /policy-assignments), then the Studio-wide one. pack_version must be the pack's current version, which the assignment follows from then on; tokens issued afterwards carry it. If the agent type does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type.",
                 "consumes": [
                     "application/json"
                 ],
@@ -30552,7 +31321,7 @@ const docTemplate = `{
                     "409": {
                         "description": "Conflict",
                         "schema": {
-                            "$ref": "#/definitions/api.ErrorResponse"
+                            "$ref": "#/definitions/api.PolicyConfirmationResponse"
                         }
                     }
                 }
@@ -30603,7 +31372,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "Anomalies the caller may see, newest opened first: App anomalies in the Workspaces where the caller reads Apps, LLM anomalies with LLM read, and Team and org anomalies with a global read of Apps. Without a global read of Apps, an LLM anomaly's contributors leave out dimensions app, user, on_behalf_of and acting_agent (other Workspaces' traffic) and contributors_redacted is true when any were left out. Team anomalies (and scope_type=team) only in Enterprise with a valid license. from and to select anomalies whose window overlaps [from, to). Amounts are in currency units for cost. 404 while SPEND_ANOMALIES_ENABLED is off.",
+                "description": "Anomalies the caller may see, newest opened first: App anomalies in the Workspaces where the caller reads Apps, LLM anomalies with LLM read, and Team and org anomalies with a global read of Apps. Without a global read of Apps, an LLM anomaly's contributors leave out dimensions app, user, on_behalf_of, acting_agent and project (other Workspaces' traffic) and contributors_redacted is true when any were left out. Team anomalies (and scope_type=team) only in Enterprise with a valid license. from and to select anomalies whose window overlaps [from, to). project_id and agent_type_id select anomalies with that project or agent type among their contributors, which anomalies from before those dimensions do not have; project_id also selects the anomalies of Apps that are in the project now, so older ones match too and a moved App counts under its new project. Amounts are in currency units for cost. 404 while SPEND_ANOMALIES_ENABLED is off.",
                 "produces": [
                     "application/json"
                 ],
@@ -30622,6 +31391,18 @@ const docTemplate = `{
                         "type": "integer",
                         "description": "Scope id",
                         "name": "scope_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Only anomalies this project contributed to, and those of its Apps",
+                        "name": "project_id",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Only anomalies this agent type of the catalog contributed to",
+                        "name": "agent_type_id",
                         "in": "query"
                     },
                     {
@@ -32355,6 +33136,443 @@ const docTemplate = `{
                 }
             }
         },
+        "/taxonomies": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The built-in ones first, each with its versions, newest first. Full administrators only (Enterprise).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ledger"
+                ],
+                "summary": "List the context ledger's taxonomies",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.TaxonomyListResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Makes a new taxonomy with a draft that has the categories of a published version. Full administrators only (Enterprise).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ledger"
+                ],
+                "summary": "Fork a taxonomy",
+                "parameters": [
+                    {
+                        "description": "The version to start from, and the new taxonomy",
+                        "name": "taxonomy",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.TaxonomyForkInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": {
+                                "$ref": "#/definitions/api.Taxonomy"
+                            }
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/taxonomies/{id}/draft": {
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Replaces the draft's categories, in the order given. updated_at is the draft's when it was read; 409 when it was changed since. Full administrators only (Enterprise).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ledger"
+                ],
+                "summary": "Save the draft of a taxonomy",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Taxonomy ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Categories",
+                        "name": "draft",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.TaxonomyDraftInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.TaxonomyVersionResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The draft has the categories of the current version. 409 when there is a draft already, or for a built-in taxonomy, which can only be forked. Full administrators only (Enterprise).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ledger"
+                ],
+                "summary": "Start a draft of a taxonomy",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Taxonomy ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "201": {
+                        "description": "Created",
+                        "schema": {
+                            "$ref": "#/definitions/api.TaxonomyVersionResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "A taxonomy that was never published is removed with its draft. updated_at is the draft's when it was read; 409 when it was changed since. Full administrators only (Enterprise).",
+                "tags": [
+                    "ledger"
+                ],
+                "summary": "Discard the draft of a taxonomy",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Taxonomy ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "The draft's updated_at",
+                        "name": "updated_at",
+                        "in": "query",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "No Content"
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/taxonomies/{id}/publish": {
+            "post": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The draft becomes the taxonomy's current version, which can't be changed afterwards. It needs every category of the starter taxonomy. Calls are classified by it once /ledger-settings names it as taxonomy_version_id. updated_at is the draft's when it was read; 409 when it was changed since. Full administrators only (Enterprise).",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ledger"
+                ],
+                "summary": "Publish the draft of a taxonomy",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Taxonomy ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "The draft as it was read",
+                        "name": "draft",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/api.TaxonomyPublishInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.TaxonomyVersionResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/taxonomies/{id}/versions/{version}": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "A published version or the draft, with its categories. Full administrators only (Enterprise).",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "ledger"
+                ],
+                "summary": "Get a version of a taxonomy",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Taxonomy ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Version number",
+                        "name": "version",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.TaxonomyVersionResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/team-budgets/settings": {
             "get": {
                 "security": [
@@ -33003,7 +34221,7 @@ const docTemplate = `{
                         "BearerAuth": []
                     }
                 ],
-                "description": "The bundle is static (a SPIFFE bundle with at least one jwt-svid key) or fetched by each edge from an https bundle endpoint (https_web), refreshed and kept when unreachable as issuers' JWKS are (the JWKS cache TTL and max staleness settings). https_spiffe is refused (400): it comes with X.509-SVID support. Full administrators.",
+                "description": "The bundle is static (a SPIFFE bundle with at least one jwt-svid key or x509-svid CA) or fetched by each edge from an https bundle endpoint (https_web), refreshed and kept when unreachable as issuers' JWKS are (the JWKS cache TTL and max staleness settings). https_spiffe is refused (400): use https_web, with the CA of the endpoint's own certificate in ca_bundle if it is a private one, or a static bundle. Full administrators.",
                 "consumes": [
                     "application/json"
                 ],
@@ -39728,6 +40946,214 @@ const docTemplate = `{
                     }
                 }
             }
+        },
+        "/x/{agentType}/codex/config/bundle": {
+            "get": {
+                "description": "The settings of the policy pack in force for the project and agent type of the sign-in token (Enterprise). The bundle is empty when none is assigned.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "oauth"
+                ],
+                "summary": "Configuration bundle for Codex",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "codex",
+                        "name": "agentType",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "type": "object",
+                            "additionalProperties": true
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/x/{agentType}/managed/settings": {
+            "get": {
+                "description": "The settings of the policy pack in force for the project and agent type of the sign-in token (Enterprise). 204 when none is assigned.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "oauth"
+                ],
+                "summary": "Managed settings for Claude Code",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "claude-code",
+                        "name": "agentType",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "ETag of the settings the client has",
+                        "name": "If-None-Match",
+                        "in": "header"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.ManagedSettingsResponse"
+                        }
+                    },
+                    "204": {
+                        "description": "No policy is assigned"
+                    },
+                    "304": {
+                        "description": "The client has the current settings"
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
+        "/x/{agentType}/policy": {
+            "get": {
+                "description": "The settings of the policy pack in force for the project of the sign-in token, as the machine's own settings (Enterprise). For tyk-ai policy. 204 when none is assigned.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "oauth"
+                ],
+                "summary": "Policy for Claude Code's policy helper",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "claude-code",
+                        "name": "agentType",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "ETag of the copy the caller has",
+                        "name": "If-None-Match",
+                        "in": "header"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.PolicyHelperResponse"
+                        }
+                    },
+                    "204": {
+                        "description": "No policy is assigned"
+                    },
+                    "304": {
+                        "description": "The caller has the current policy"
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Unprocessable Entity",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/api.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/api.OAuthErrorResponse"
+                        }
+                    }
+                }
+            }
         }
     },
     "definitions": {
@@ -40262,6 +41688,12 @@ const docTemplate = `{
                 "pack_version"
             ],
             "properties": {
+                "confirmed_agent_types": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "pack_id": {
                     "type": "string"
                 },
@@ -40270,6 +41702,17 @@ const docTemplate = `{
                 },
                 "project_id": {
                     "type": "integer"
+                }
+            }
+        },
+        "api.AgentSetupsBody": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.AgentSetup"
+                    }
                 }
             }
         },
@@ -42221,6 +43664,231 @@ const docTemplate = `{
                 }
             }
         },
+        "api.CodingSession": {
+            "type": "object",
+            "properties": {
+                "agent_type": {
+                    "description": "AgentType is the id the catalog lists the agent type under, \"\" when it\nis not known: any client can name a session.",
+                    "type": "string"
+                },
+                "agent_type_version": {
+                    "type": "string"
+                },
+                "app_id": {
+                    "type": "integer"
+                },
+                "app_name": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "last_call_at": {
+                    "type": "string"
+                },
+                "parent_id": {
+                    "description": "ParentID is the session that started this one, as a sub-agent.",
+                    "type": "integer"
+                },
+                "project_id": {
+                    "type": "integer"
+                },
+                "project_name": {
+                    "type": "string"
+                },
+                "session_id": {
+                    "description": "SessionID is the id the client sent, which can be any text. Only with\npermission to read the proxy logs, which show it too.",
+                    "type": "string"
+                },
+                "started_at": {
+                    "description": "StartedAt and LastCallAt are the first and the latest call. Nothing says\nthat a session is over. LastCallAt is null for a session known only as\nanother one's parent.",
+                    "type": "string"
+                },
+                "turns": {
+                    "description": "Turns is how many user prompts the session's own calls name, null when\nthe harness names none.",
+                    "type": "integer"
+                },
+                "usage": {
+                    "description": "Usage has one entry per currency. It includes the sessions this one\nstarted, which are listed too: do not add up the list.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.CodingSessionUsage"
+                    }
+                },
+                "user_id": {
+                    "description": "UserID is null when no Studio user is known. Such a session is not one\nperson's: callers of an App who send the same session id share it.",
+                    "type": "integer"
+                },
+                "user_name": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.CodingSessionCall": {
+            "type": "object",
+            "properties": {
+                "agent_type": {
+                    "description": "as the call gave it",
+                    "type": "string"
+                },
+                "agent_type_mismatch": {
+                    "description": "AgentTypeMismatch is \"unexpected\" or \"unknown\" for a call whose project\nexpects other agent types, else \"\". AgentTypeSource says how sure the\nagent type is.",
+                    "type": "string"
+                },
+                "agent_type_source": {
+                    "type": "string"
+                },
+                "agent_type_version": {
+                    "type": "string"
+                },
+                "agent_version_flag": {
+                    "type": "string"
+                },
+                "cache_read_tokens": {
+                    "type": "integer"
+                },
+                "cache_write_tokens": {
+                    "type": "integer"
+                },
+                "coding_session_id": {
+                    "description": "CodingSessionID is the session that made the call: the one asked for, or\none it started.",
+                    "type": "integer"
+                },
+                "cost": {
+                    "type": "number"
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "duration_ms": {
+                    "description": "null when not measured",
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "llm_id": {
+                    "type": "integer"
+                },
+                "model": {
+                    "type": "string"
+                },
+                "prompt_tokens": {
+                    "type": "integer"
+                },
+                "reasoning_tokens": {
+                    "type": "integer"
+                },
+                "request_class": {
+                    "type": "string"
+                },
+                "request_id": {
+                    "description": "RequestID finds the call in the proxy logs. Only with permission to read\nthose.",
+                    "type": "string"
+                },
+                "response_tokens": {
+                    "type": "integer"
+                },
+                "time": {
+                    "type": "string"
+                },
+                "tool_calls": {
+                    "type": "integer"
+                },
+                "total_tokens": {
+                    "type": "integer"
+                },
+                "turn_id": {
+                    "type": "string"
+                },
+                "vendor": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.CodingSessionCallList": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.CodingSessionCall"
+                    }
+                },
+                "meta": {
+                    "$ref": "#/definitions/api.CodingSessionPageMeta"
+                }
+            }
+        },
+        "api.CodingSessionList": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.CodingSession"
+                    }
+                },
+                "meta": {
+                    "$ref": "#/definitions/api.CodingSessionPageMeta"
+                }
+            }
+        },
+        "api.CodingSessionPageMeta": {
+            "type": "object",
+            "properties": {
+                "page": {
+                    "type": "integer"
+                },
+                "page_size": {
+                    "type": "integer"
+                },
+                "total_count": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.CodingSessionResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.CodingSession"
+                }
+            }
+        },
+        "api.CodingSessionUsage": {
+            "type": "object",
+            "properties": {
+                "cache_read_tokens": {
+                    "type": "integer"
+                },
+                "cache_write_tokens": {
+                    "type": "integer"
+                },
+                "calls": {
+                    "type": "integer"
+                },
+                "cost": {
+                    "type": "number"
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "prompt_tokens": {
+                    "type": "integer"
+                },
+                "reasoning_tokens": {
+                    "description": "ReasoningTokens is part of ResponseTokens, for the calls whose vendor\nreported it.",
+                    "type": "integer"
+                },
+                "response_tokens": {
+                    "type": "integer"
+                },
+                "total_tokens": {
+                    "type": "integer"
+                }
+            }
+        },
         "api.ConsentDetailsResponse": {
             "type": "object",
             "properties": {
@@ -42989,6 +44657,9 @@ const docTemplate = `{
                         "last_sync_ack": {
                             "type": "string"
                         },
+                        "license_state": {
+                            "type": "string"
+                        },
                         "loaded_checksum": {
                             "type": "string"
                         },
@@ -43000,7 +44671,6 @@ const docTemplate = `{
                             "additionalProperties": true
                         },
                         "namespace": {
-                            "description": "Always \"default\" in CE",
                             "type": "string"
                         },
                         "owner_label": {
@@ -44029,6 +45699,50 @@ const docTemplate = `{
                 }
             }
         },
+        "api.IdentityBudgetBody": {
+            "type": "object",
+            "required": [
+                "amount"
+            ],
+            "properties": {
+                "amount": {
+                    "description": "Amount is the budget per period, 0 or more; 0 allows nothing.",
+                    "type": "number"
+                },
+                "budget_period": {
+                    "description": "BudgetPeriod is monthly (the default), weekly or daily.",
+                    "type": "string"
+                },
+                "budget_start_date": {
+                    "description": "BudgetStartDate anchors the period; null is the calendar one.",
+                    "type": "string",
+                    "x-nullable": true
+                }
+            }
+        },
+        "api.IdentityBudgetsResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.IdentityBudgetView"
+                    }
+                },
+                "edges_without_identity_budgets": {
+                    "description": "EdgesWithoutIdentityBudgets lists those Microgateways, only for\ncallers who may list Microgateways (edges:read, as GET /edges).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.OlderProjectEdge"
+                    }
+                },
+                "some_edges_without_identity_budgets": {
+                    "description": "SomeEdgesWithoutIdentityBudgets says that a connected Microgateway\ndoes not enforce these budgets, because it predates them or is a\nCommunity Edition build; null when it could not be checked.",
+                    "type": "boolean",
+                    "x-nullable": true
+                }
+            }
+        },
         "api.IdentityRequirementsEdgesError": {
             "type": "object",
             "properties": {
@@ -44452,6 +46166,61 @@ const docTemplate = `{
                 }
             }
         },
+        "api.LedgerSettings": {
+            "type": "object",
+            "properties": {
+                "database": {
+                    "description": "Database is \"postgres\" or \"sqlite\".",
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "max_retention_days": {
+                    "description": "MaxRetentionDays is the longest retention this database allows.",
+                    "type": "integer"
+                },
+                "retention_days": {
+                    "type": "integer"
+                },
+                "taxonomy_version_id": {
+                    "description": "TaxonomyVersionID is the taxonomy version new calls are classified by,\n0 for the starter taxonomy's current one.",
+                    "type": "integer"
+                },
+                "updated_at": {
+                    "description": "UpdatedAt is when they were last saved, null for never.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.LedgerSettingsInput": {
+            "type": "object",
+            "required": [
+                "enabled",
+                "retention_days"
+            ],
+            "properties": {
+                "enabled": {
+                    "type": "boolean"
+                },
+                "retention_days": {
+                    "description": "RetentionDays is how long the raw ledger is kept, from 1 to\nmax_retention_days.",
+                    "type": "integer"
+                },
+                "taxonomy_version_id": {
+                    "description": "TaxonomyVersionID is the id of the published taxonomy version new calls\nare classified by, 0 for the starter taxonomy's current one. Without it\nthe setting stays as it is.",
+                    "type": "integer"
+                }
+            }
+        },
+        "api.LedgerSettingsResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.LedgerSettings"
+                }
+            }
+        },
         "api.LoginInput": {
             "description": "Login input model",
             "type": "object",
@@ -44606,6 +46375,20 @@ const docTemplate = `{
                 },
                 "meta": {
                     "$ref": "#/definitions/api.MCPPageMeta"
+                }
+            }
+        },
+        "api.ManagedSettingsResponse": {
+            "type": "object",
+            "properties": {
+                "checksum": {
+                    "type": "string"
+                },
+                "settings": {
+                    "type": "object"
+                },
+                "uuid": {
+                    "type": "string"
                 }
             }
         },
@@ -45372,6 +47155,12 @@ const docTemplate = `{
                         "$ref": "#/definitions/services.OlderProjectEdge"
                     }
                 },
+                "without_agent_types": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.OlderProjectEdge"
+                    }
+                },
                 "without_personal_keys": {
                     "type": "array",
                     "items": {
@@ -45705,6 +47494,12 @@ const docTemplate = `{
                 "agent_type": {
                     "type": "string"
                 },
+                "confirmed_agent_types": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "pack_id": {
                     "type": "string"
                 },
@@ -45713,11 +47508,130 @@ const docTemplate = `{
                 }
             }
         },
+        "api.PolicyAssignmentResponse": {
+            "type": "object",
+            "properties": {
+                "agent_type": {
+                    "description": "AgentType \"\" is every agent type of the project.",
+                    "type": "string"
+                },
+                "checksum": {
+                    "type": "string"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "invalid": {
+                    "description": "Invalid is set in lists when PackID names no published pack\n(SetCurrentPolicyVersions). Not stored.",
+                    "type": "boolean"
+                },
+                "note": {
+                    "description": "Note says which agent types get nothing from the pack, if it is\nassigned to a whole project.",
+                    "type": "string"
+                },
+                "pack_id": {
+                    "type": "string"
+                },
+                "pack_version": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "description": "ProjectID nil is the Studio-wide assignment for the agent type.",
+                    "type": "integer"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.PolicyConfirmationResponse": {
+            "type": "object",
+            "properties": {
+                "errors": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "detail": {
+                                "type": "string"
+                            },
+                            "title": {
+                                "type": "string"
+                            }
+                        }
+                    }
+                },
+                "needs_confirmation": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.AgentPolicyReport"
+                    }
+                }
+            }
+        },
         "api.PolicyDocumentInput": {
             "type": "object",
             "properties": {
                 "policy": {
                     "type": "object"
+                }
+            }
+        },
+        "api.PolicyHelperResponse": {
+            "type": "object",
+            "properties": {
+                "pack_id": {
+                    "type": "string"
+                },
+                "pack_version": {
+                    "type": "string"
+                },
+                "settings": {
+                    "type": "object"
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/emit.Warning"
+                    }
+                }
+            }
+        },
+        "api.PolicyMDMPackInput": {
+            "type": "object",
+            "properties": {
+                "agent_type": {
+                    "description": "AgentType is an id in the agent type catalog, such as \"claude_code\".",
+                    "type": "string"
+                },
+                "confirmed_agent_types": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "delivery": {
+                    "description": "Delivery is \"machine\" for settings that are complete on the machine, or\n\"served\" for what the machine needs where Studio serves the rest. By\ndefault it is how the agent type gets an assigned policy.",
+                    "type": "string",
+                    "enum": [
+                        "machine",
+                        "served"
+                    ]
+                },
+                "platform": {
+                    "type": "string",
+                    "enum": [
+                        "macos",
+                        "windows",
+                        "linux"
+                    ]
+                },
+                "project_id": {
+                    "description": "ProjectID is the project that the settings are for.",
+                    "type": "integer"
                 }
             }
         },
@@ -45749,7 +47663,18 @@ const docTemplate = `{
         "api.PolicyPackVersionResponse": {
             "type": "object",
             "properties": {
+                "agents": {
+                    "description": "Agents is what becomes of the policy in the agent types that the pack\nis assigned to. Only publishing and rolling back answer with it.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.AgentPolicyReport"
+                    }
+                },
                 "checksum": {
+                    "type": "string"
+                },
+                "note": {
+                    "description": "Note says which agent types get nothing from the pack, if it is\nassigned to a whole project. It comes with Agents.",
                     "type": "string"
                 },
                 "pack_id": {
@@ -45769,9 +47694,55 @@ const docTemplate = `{
                 }
             }
         },
+        "api.PolicyPreviewInput": {
+            "type": "object",
+            "properties": {
+                "agent_types": {
+                    "description": "AgentTypes are the ones to show, by default all with settings.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "delivery": {
+                    "description": "Delivery is \"machine\", \"served\" or \"user\", by default how each agent\ntype gets a policy that is assigned to it.",
+                    "type": "string"
+                },
+                "policy": {
+                    "type": "object"
+                },
+                "project_id": {
+                    "description": "ProjectID is the project that the settings are for.",
+                    "type": "integer"
+                },
+                "version": {
+                    "type": "string"
+                }
+            }
+        },
+        "api.PolicyPublishInput": {
+            "type": "object",
+            "properties": {
+                "confirmed_agent_types": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "policy": {
+                    "type": "object"
+                }
+            }
+        },
         "api.PolicyRollbackInput": {
             "type": "object",
             "properties": {
+                "confirmed_agent_types": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "version": {
                     "type": "string"
                 }
@@ -46267,6 +48238,10 @@ const docTemplate = `{
         "api.ProjectAttributes": {
             "type": "object",
             "properties": {
+                "agent_type_mismatch_action": {
+                    "description": "models.ProjectAgentTypeFlag or ProjectAgentTypeRefuse",
+                    "type": "string"
+                },
                 "budget_code": {
                     "type": "string"
                 },
@@ -46291,6 +48266,13 @@ const docTemplate = `{
                 },
                 "enforcement": {
                     "type": "string"
+                },
+                "expected_agent_types": {
+                    "description": "ExpectedAgentTypes replaces the list; an empty one expects nothing.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
                 },
                 "external_id": {
                     "description": "Caller-defined stable identifier: lowercase letters, digits, '.', '_', '/' and '-', 1-253 characters. Fixed once set.",
@@ -47348,7 +49330,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "bundle_source": {
-                    "description": "BundleSource is static (StaticBundle) or https_web\n(BundleEndpointURL, CABundle). https_spiffe is not supported yet.",
+                    "description": "BundleSource is static (StaticBundle) or https_web\n(BundleEndpointURL, CABundle). https_spiffe is not\nsupported: use https_web with the CA of the endpoint's own\ncertificate, or a static bundle.",
                     "type": "string",
                     "enum": [
                         "static",
@@ -47366,7 +49348,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "static_bundle": {
-                    "description": "StaticBundle is the SPIFFE bundle (JWKS JSON) with at least one\njwt-svid key. Public keys only: a bundle with a private or symmetric\nkey is refused, whichever the source.",
+                    "description": "StaticBundle is the SPIFFE bundle (JWKS JSON) with at least one\njwt-svid key or x509-svid CA. Public keys only: a bundle with a private or symmetric\nkey is refused, whichever the source.",
                     "type": "string"
                 },
                 "trust_domain": {
@@ -47390,7 +49372,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "bundle_source": {
-                    "description": "BundleSource is static (StaticBundle) or https_web\n(BundleEndpointURL, CABundle). https_spiffe is not supported yet.",
+                    "description": "BundleSource is static (StaticBundle) or https_web\n(BundleEndpointURL, CABundle). https_spiffe is not\nsupported: use https_web with the CA of the endpoint's own\ncertificate, or a static bundle.",
                     "type": "string",
                     "enum": [
                         "static",
@@ -47414,7 +49396,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "static_bundle": {
-                    "description": "StaticBundle is the SPIFFE bundle (JWKS JSON) with at least one\njwt-svid key. Public keys only: a bundle with a private or symmetric\nkey is refused, whichever the source.",
+                    "description": "StaticBundle is the SPIFFE bundle (JWKS JSON) with at least one\njwt-svid key or x509-svid CA. Public keys only: a bundle with a private or symmetric\nkey is refused, whichever the source.",
                     "type": "string"
                 },
                 "trust_domain": {
@@ -47910,10 +49892,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "contributors": {
-                    "description": "Contributors are the top 3 by excess. For a caller without a global\nread of Apps, an LLM, Team or org anomaly (traffic from several\nWorkspaces) leaves out the identifying ones (dimensions app, user,\non_behalf_of and acting_agent); contributors_redacted is then true if\nany were left out.",
+                    "description": "Contributors are the top 3 by excess, then the largest project and the\nlargest agent type (with their id). For a caller without a global\nread of Apps, an LLM, Team or org anomaly (traffic from several\nWorkspaces) leaves out the identifying ones (dimensions app, user,\non_behalf_of, acting_agent and project); contributors_redacted is then\ntrue if any were left out.",
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/models.SpendAnomalyContributor"
+                        "$ref": "#/definitions/models.SpendAnomalyStoredContributor"
                     }
                 },
                 "contributors_redacted": {
@@ -48395,6 +50377,186 @@ const docTemplate = `{
                 },
                 "type": {
                     "type": "string"
+                }
+            }
+        },
+        "api.Taxonomy": {
+            "type": "object",
+            "properties": {
+                "builtin": {
+                    "description": "Builtin taxonomies are Studio's: they can be forked, not changed.",
+                    "type": "boolean"
+                },
+                "current_version_id": {
+                    "description": "CurrentVersionID is the version published last, null before the first.",
+                    "type": "integer"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "forked_from_version_id": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "slug": {
+                    "type": "string"
+                },
+                "versions": {
+                    "description": "Versions are the newest first; the draft, if there is one, comes first.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.TaxonomyVersionInfo"
+                    }
+                }
+            }
+        },
+        "api.TaxonomyCategoryInput": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "key": {
+                    "description": "Key is the category's stable name. The same key is the same category in\nevery taxonomy.",
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "parent": {
+                    "description": "Parent is the key of the category it is part of, \"\" for none.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.TaxonomyDraftInput": {
+            "type": "object",
+            "required": [
+                "categories",
+                "updated_at"
+            ],
+            "properties": {
+                "categories": {
+                    "description": "Categories replace the draft's, in this order.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.TaxonomyCategoryInput"
+                    }
+                },
+                "updated_at": {
+                    "description": "UpdatedAt is the draft's updated_at when it was read.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.TaxonomyForkInput": {
+            "type": "object",
+            "required": [
+                "from_version_id",
+                "name",
+                "slug"
+            ],
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "from_version_id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "slug": {
+                    "description": "Slug can't be changed later.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.TaxonomyListResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.Taxonomy"
+                    }
+                }
+            }
+        },
+        "api.TaxonomyPublishInput": {
+            "type": "object",
+            "required": [
+                "updated_at"
+            ],
+            "properties": {
+                "updated_at": {
+                    "description": "UpdatedAt is the draft's updated_at when it was read.",
+                    "type": "string"
+                }
+            }
+        },
+        "api.TaxonomyVersionDetail": {
+            "type": "object",
+            "properties": {
+                "categories": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/ledger.TaxonomyCategory"
+                    }
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "published_at": {
+                    "description": "PublishedAt is null for the draft.",
+                    "type": "string"
+                },
+                "published_by": {
+                    "description": "PublishedBy is a user id, null for Studio's own.",
+                    "type": "integer"
+                },
+                "updated_at": {
+                    "description": "UpdatedAt is what a change of the draft has to give back.",
+                    "type": "string"
+                },
+                "version": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.TaxonomyVersionInfo": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "integer"
+                },
+                "published_at": {
+                    "description": "PublishedAt is null for the draft.",
+                    "type": "string"
+                },
+                "published_by": {
+                    "description": "PublishedBy is a user id, null for Studio's own.",
+                    "type": "integer"
+                },
+                "updated_at": {
+                    "description": "UpdatedAt is what a change of the draft has to give back.",
+                    "type": "string"
+                },
+                "version": {
+                    "type": "integer"
+                }
+            }
+        },
+        "api.TaxonomyVersionResponse": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "$ref": "#/definitions/api.TaxonomyVersionDetail"
                 }
             }
         },
@@ -49955,6 +52117,17 @@ const docTemplate = `{
                 }
             }
         },
+        "authidentity.PriorActor": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "iss": {
+                    "type": "string"
+                }
+            }
+        },
         "authz.Action": {
             "type": "string",
             "enum": [
@@ -50626,6 +52799,65 @@ const docTemplate = `{
                 }
             }
         },
+        "contextledger.CategoryID": {
+            "type": "integer",
+            "enum": [
+                1000,
+                0,
+                1,
+                2,
+                3,
+                4,
+                5,
+                6,
+                20,
+                21,
+                22,
+                23,
+                40,
+                41,
+                42,
+                43,
+                44,
+                45,
+                46,
+                47,
+                60,
+                61,
+                62,
+                90,
+                91,
+                92
+            ],
+            "x-enum-varnames": [
+                "FirstCustomCategory",
+                "CategoryNone",
+                "CategorySystemPrompt",
+                "CategoryInstructions",
+                "CategorySkills",
+                "CategoryToolDefs",
+                "CategoryMCPToolDefs",
+                "CategoryClientMeta",
+                "CategoryUserInput",
+                "CategoryAttachment",
+                "CategoryHarnessContext",
+                "CategoryCompaction",
+                "CategoryToolResult",
+                "CategoryFileRead",
+                "CategoryFileEdit",
+                "CategorySearch",
+                "CategoryShell",
+                "CategoryWeb",
+                "CategoryMCPResult",
+                "CategorySubagent",
+                "CategoryToolCall",
+                "CategoryAnswer",
+                "CategoryReasoning",
+                "CategoryUnclassified",
+                "CategoryPrivacy",
+                "CategoryNotAttempted"
+            ]
+        },
         "delegation.Kind": {
             "type": "string",
             "enum": [
@@ -50667,6 +52899,164 @@ const docTemplate = `{
                     "type": "string"
                 }
             }
+        },
+        "emit.Change": {
+            "type": "object",
+            "properties": {
+                "file": {
+                    "type": "string"
+                },
+                "kind": {
+                    "$ref": "#/definitions/emit.ChangeKind"
+                },
+                "list": {
+                    "description": "List says how the agent reads the list that Old and New are entries of.\nIt is empty when they are the setting itself.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/emit.ListMerge"
+                        }
+                    ]
+                },
+                "new": {},
+                "old": {
+                    "description": "Old and New are decoded JSON. For Reordered, they are the rules that\nboth have, in their order."
+                },
+                "path": {
+                    "description": "Path are the keys that lead to the setting.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "position": {
+                    "description": "Position is where New is among the rules of a LastWins list, from 1.\nThe rules after it can overrule it.",
+                    "type": "integer"
+                }
+            }
+        },
+        "emit.ChangeKind": {
+            "type": "string",
+            "enum": [
+                "added",
+                "removed",
+                "changed",
+                "reordered"
+            ],
+            "x-enum-varnames": [
+                "Added",
+                "Removed",
+                "Changed",
+                "Reordered"
+            ]
+        },
+        "emit.Delivery": {
+            "type": "string",
+            "enum": [
+                "machine",
+                "served",
+                "user"
+            ],
+            "x-enum-varnames": [
+                "Machine",
+                "Served",
+                "User"
+            ]
+        },
+        "emit.File": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "unchecked": {
+                    "description": "Unchecked says why Content was not checked against a vendor schema, or\nwhich parts of the schema were not. It is \"\" after a full check.",
+                    "type": "string"
+                },
+                "uncovered": {
+                    "description": "Uncovered are the settings in Content that the vendor's schema does\nnot cover. They passed our own check only.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                }
+            }
+        },
+        "emit.ListMerge": {
+            "type": "string",
+            "enum": [
+                "ordered",
+                "union",
+                "last_wins"
+            ],
+            "x-enum-varnames": [
+                "Ordered",
+                "Union",
+                "LastWins"
+            ]
+        },
+        "emit.Range": {
+            "type": "object",
+            "properties": {
+                "max": {
+                    "type": "string"
+                },
+                "min": {
+                    "type": "string"
+                }
+            }
+        },
+        "emit.Warning": {
+            "type": "object",
+            "properties": {
+                "code": {
+                    "$ref": "#/definitions/emit.WarningCode"
+                },
+                "field": {
+                    "description": "Field is empty when the whole policy is concerned.",
+                    "type": "string"
+                },
+                "message": {
+                    "type": "string"
+                },
+                "versions": {
+                    "description": "Versions are the ones concerned, zero for all that were asked for.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/emit.Range"
+                        }
+                    ]
+                }
+            }
+        },
+        "emit.WarningCode": {
+            "type": "string",
+            "enum": [
+                "unsupported",
+                "ignored",
+                "unsupported_version",
+                "not_lockable",
+                "always_locked",
+                "partial",
+                "not_written",
+                "not_enforced",
+                "requires",
+                "recommended"
+            ],
+            "x-enum-varnames": [
+                "WarnUnsupported",
+                "WarnIgnored",
+                "WarnUnsupportedVersion",
+                "WarnNotLockable",
+                "WarnAlwaysLocked",
+                "WarnPartial",
+                "WarnNotWritten",
+                "WarnNotEnforced",
+                "WarnRequires",
+                "WarnRecommended"
+            ]
         },
         "entitlements.Feature": {
             "type": "object",
@@ -51236,6 +53626,33 @@ const docTemplate = `{
                 }
             }
         },
+        "ledger.TaxonomyCategory": {
+            "type": "object",
+            "properties": {
+                "description": {
+                    "type": "string"
+                },
+                "id": {
+                    "description": "ID is the category's number in the ledger. It is the same in every\ntaxonomy that has the key.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/contextledger.CategoryID"
+                        }
+                    ]
+                },
+                "key": {
+                    "description": "Key is the category's stable name.",
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "parent": {
+                    "description": "Parent is the key of the category it is part of, \"\" for none.",
+                    "type": "string"
+                }
+            }
+        },
         "mcpintrospect.Tool": {
             "type": "object",
             "properties": {
@@ -51422,6 +53839,14 @@ const docTemplate = `{
                     "description": "What happened",
                     "type": "string"
                 },
+                "actor_type": {
+                    "description": "ActorType is what the actor is: AuditActorUser,\nAuditActorServiceAccount or AuditActorAgent; empty where no actor is\nknown (failed logins, system records) and on rows from before it.",
+                    "type": "string"
+                },
+                "actor_verification": {
+                    "description": "ActorVerification and SubjectVerification are how the actor and\nOnBehalfOf were established: \"verified\", \"asserted\" (named by an agent\nallowed to), \"declared\" (the caller's word, unchecked: not a fact) or\n\"none\" (the record names no such identity). Empty where it was not\nrecorded, as on rows from before the columns.",
+                    "type": "string"
+                },
                 "auth_method": {
                     "description": "AuthMethod is how the actor authenticated: \"session\" (browser\ncookie) or \"api_key\" (user API key); empty for unauthenticated\nrequests such as failed logins.",
                     "type": "string"
@@ -51444,6 +53869,10 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "method": {
+                    "type": "string"
+                },
+                "on_behalf_of": {
+                    "description": "OnBehalfOf is the subject an agent acted for, by the id its identity\nprovider gave it. Never a token or a claim set. Both columns are\nindexed outside AutoMigrate (ConcurrentIndexes).",
                     "type": "string"
                 },
                 "req_id": {
@@ -51471,6 +53900,9 @@ const docTemplate = `{
                 },
                 "status": {
                     "type": "integer"
+                },
+                "subject_verification": {
+                    "type": "string"
                 },
                 "timestamp": {
                     "type": "string"
@@ -51594,7 +54026,7 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "request_count": {
-                    "description": "RequestCount is about how many model calls were seen. It is written\nevery few seconds and not at shutdown, so it is approximate; usage\nreports read the chat records.",
+                    "description": "RequestCount is about how many model calls were seen. It is written\nevery few seconds, and what a Studio saw last can be lost when it ends,\nso it is approximate; usage reports read the chat records.",
                     "type": "integer"
                 },
                 "status": {
@@ -51739,6 +54171,13 @@ const docTemplate = `{
                 },
                 "on_behalf_of_issuer": {
                     "type": "string"
+                },
+                "prior_actors": {
+                    "description": "PriorActors are the actors before acting_agent in a delegation chain,\nmost recent first. Information only: no policy reads them.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/authidentity.PriorActor"
+                    }
                 },
                 "session_id": {
                     "type": "string"
@@ -52872,23 +55311,6 @@ const docTemplate = `{
                 }
             }
         },
-        "models.SpendAnomalyContributor": {
-            "type": "object",
-            "properties": {
-                "actual": {
-                    "type": "number"
-                },
-                "dimension": {
-                    "type": "string"
-                },
-                "expected": {
-                    "type": "number"
-                },
-                "value": {
-                    "type": "string"
-                }
-            }
-        },
         "models.SpendAnomalyFloorOverride": {
             "type": "object",
             "properties": {
@@ -52910,6 +55332,27 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "type": {
+                    "type": "string"
+                }
+            }
+        },
+        "models.SpendAnomalyStoredContributor": {
+            "type": "object",
+            "properties": {
+                "actual": {
+                    "type": "number"
+                },
+                "dimension": {
+                    "type": "string"
+                },
+                "expected": {
+                    "type": "number"
+                },
+                "id": {
+                    "description": "ID is the project's or the agent type's id; the other dimensions have\nnone.",
+                    "type": "string"
+                },
+                "value": {
                     "type": "string"
                 }
             }
@@ -53354,6 +55797,10 @@ const docTemplate = `{
                     }
                 },
                 "name": {
+                    "type": "string"
+                },
+                "notice": {
+                    "description": "Notice is set on the answer to an edit whose effects on the Apps' keys\nare still being worked out.",
                     "type": "string"
                 },
                 "partitions": {
@@ -55267,6 +57714,147 @@ const docTemplate = `{
                 }
             }
         },
+        "services.AgentPolicyPreview": {
+            "type": "object",
+            "properties": {
+                "agent_type": {
+                    "type": "string"
+                },
+                "assigned": {
+                    "description": "Assigned: the pack is assigned to this agent type somewhere, so\npublishing the policy puts it in force there.",
+                    "type": "boolean"
+                },
+                "changes": {
+                    "description": "Changes are the differences from the current version. One that is\nrefused, or a missing current version, counts as no settings at all.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/emit.Change"
+                    }
+                },
+                "delivery": {
+                    "$ref": "#/definitions/emit.Delivery"
+                },
+                "files": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/emit.File"
+                    }
+                },
+                "needs_confirmation": {
+                    "description": "NeedsConfirmation: where the pack is assigned to this agent type, the\npolicy is only put in force if the admin confirms it, because of\nNotEnforced, or because the policy has locks and this agent type gets no\nsettings from it.",
+                    "type": "boolean"
+                },
+                "not_enforced": {
+                    "description": "NotEnforced are those of Warnings about something that a locked section\nforbids: the agent can still do it (not_enforced), or the user can\nloosen it (not_lockable).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/emit.Warning"
+                    }
+                },
+                "refused": {
+                    "description": "Refused is why this agent type gets no settings. If Studio serves it its\nsettings and the reason is in the policy, not in Studio's own URL, the\npolicy cannot be put in force for it.",
+                    "type": "string"
+                },
+                "warnings": {
+                    "description": "Warnings are the differences between the policy and what the agent does.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/emit.Warning"
+                    }
+                }
+            }
+        },
+        "services.AgentPolicyReport": {
+            "type": "object",
+            "properties": {
+                "agent_type": {
+                    "type": "string"
+                },
+                "delivery": {
+                    "$ref": "#/definitions/emit.Delivery"
+                },
+                "needs_confirmation": {
+                    "description": "NeedsConfirmation: where the pack is assigned to this agent type, the\npolicy is only put in force if the admin confirms it, because of\nNotEnforced, or because the policy has locks and this agent type gets no\nsettings from it.",
+                    "type": "boolean"
+                },
+                "not_enforced": {
+                    "description": "NotEnforced are those of Warnings about something that a locked section\nforbids: the agent can still do it (not_enforced), or the user can\nloosen it (not_lockable).",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/emit.Warning"
+                    }
+                },
+                "refused": {
+                    "description": "Refused is why this agent type gets no settings. If Studio serves it its\nsettings and the reason is in the policy, not in Studio's own URL, the\npolicy cannot be put in force for it.",
+                    "type": "string"
+                },
+                "warnings": {
+                    "description": "Warnings are the differences between the policy and what the agent does.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/emit.Warning"
+                    }
+                }
+            }
+        },
+        "services.AgentSetup": {
+            "type": "object",
+            "properties": {
+                "agent_type": {
+                    "type": "string"
+                },
+                "files": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.SetupFile"
+                    }
+                },
+                "key_env": {
+                    "description": "KeyEnv is the environment variable that the user sets to their own key,\n\"\" if the agent signs in instead.",
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "notice": {
+                    "description": "Notice says what the setup does not do. Always show it.",
+                    "type": "string"
+                },
+                "policy": {
+                    "description": "Policy is nil if none is assigned.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/services.SetupPolicy"
+                        }
+                    ]
+                },
+                "provider_id": {
+                    "description": "ProviderID is the one Files are for. Without it, and with several\nProviders, the user has to pick one first.",
+                    "type": "integer"
+                },
+                "providers": {
+                    "description": "Providers are those the user can choose from. It is empty if the\npolicy sets the gateway's address.",
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.SetupProvider"
+                    }
+                },
+                "sign_in_command": {
+                    "description": "SignInCommand signs the agent in, \"\" if the agent does that itself.",
+                    "type": "string"
+                },
+                "unavailable": {
+                    "description": "Unavailable is why there are no files, \"\" if there are.",
+                    "type": "string"
+                },
+                "warnings": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/emit.Warning"
+                    }
+                }
+            }
+        },
         "services.AgentTool": {
             "type": "object",
             "properties": {
@@ -55455,6 +58043,63 @@ const docTemplate = `{
                 },
                 "user_id": {
                     "type": "integer"
+                }
+            }
+        },
+        "services.IdentityBudgetView": {
+            "type": "object",
+            "properties": {
+                "amount": {
+                    "description": "Amount is the budget per period; 0 allows nothing.",
+                    "type": "number"
+                },
+                "blocked": {
+                    "description": "Blocked says that Microgateways refuse its requests: the budget is 0,\nspent, or its spend mixes currencies.",
+                    "type": "boolean"
+                },
+                "budget_period": {
+                    "description": "BudgetPeriod is monthly, weekly or daily.",
+                    "type": "string"
+                },
+                "budget_start_date": {
+                    "type": "string",
+                    "x-nullable": true
+                },
+                "currency": {
+                    "type": "string"
+                },
+                "current_usage": {
+                    "description": "CurrentUsage is the spend this period, in Currency. It is 0 when the\nperiod mixes currencies: MixedCurrencySpend then has the spend of each.",
+                    "type": "number"
+                },
+                "key": {
+                    "description": "Key is the user id or the agent type id.",
+                    "type": "string"
+                },
+                "mixed_currency_spend": {
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "number"
+                    }
+                },
+                "name": {
+                    "description": "Name is the user's name (or email) or the agent type's name; empty\nwhen Studio has none for the key.",
+                    "type": "string"
+                },
+                "percentage": {
+                    "type": "number",
+                    "x-nullable": true
+                },
+                "period_end": {
+                    "description": "PeriodEnd is the start of the next period.",
+                    "type": "string"
+                },
+                "period_start": {
+                    "type": "string"
+                },
+                "scope": {
+                    "description": "Scope is user or agent_type.",
+                    "type": "string"
                 }
             }
         },
@@ -55690,6 +58335,74 @@ const docTemplate = `{
                     "items": {
                         "type": "string"
                     }
+                }
+            }
+        },
+        "services.PolicyPreview": {
+            "type": "object",
+            "properties": {
+                "agents": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/services.AgentPolicyPreview"
+                    }
+                },
+                "checksum": {
+                    "type": "string"
+                },
+                "current_version": {
+                    "type": "string"
+                },
+                "note": {
+                    "description": "Note is WholeProjectNote, if the pack is assigned that way.",
+                    "type": "string"
+                },
+                "version": {
+                    "description": "Version is the one that is shown, \"\" for a draft, and CurrentVersion the\none it is compared with, \"\" for none.",
+                    "type": "string"
+                }
+            }
+        },
+        "services.SetupFile": {
+            "type": "object",
+            "properties": {
+                "content": {
+                    "type": "string"
+                },
+                "path": {
+                    "type": "string"
+                }
+            }
+        },
+        "services.SetupPolicy": {
+            "type": "object",
+            "properties": {
+                "locked": {
+                    "description": "Locked are the sections that users must not change.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "pack_id": {
+                    "type": "string"
+                },
+                "pack_version": {
+                    "type": "string"
+                }
+            }
+        },
+        "services.SetupProvider": {
+            "type": "object",
+            "properties": {
+                "base_url": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
                 }
             }
         },

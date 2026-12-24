@@ -26,6 +26,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity/authidentitypb"
 	"github.com/TykTechnologies/midsommar/v2/pkg/config"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 	"github.com/TykTechnologies/midsommar/v2/pkg/safe"
 	"github.com/TykTechnologies/midsommar/v2/pkg/snapshotguard"
@@ -100,6 +101,12 @@ type EdgeInstanceConnection struct {
 
 	// tokenBindings is the token binding table last sent (token_bindings.go).
 	tokenBindings edgeTokenBindings
+
+	// identityDenials records the refusals the edge reports
+	// (identity_denial.go).
+	identityDenials *identityaudit.Reporter
+	// denialIntake limits what the edge's reports cost before that.
+	denialIntake denialIntake
 }
 
 // ControlServer implements the ConfigurationSyncService for AI Studio control instances
@@ -172,9 +179,9 @@ type ControlServer struct {
 	// the edges reconnect (to another replica) and pushes in flight on
 	// them are requeued at once.
 	stopping     chan struct{}
-	// receivers counts the receive loops of the edge streams, which can
-	// outlive their handlers. Stop waits for them.
-	receivers sync.WaitGroup
+	// receivers counts the receive loops and event bridges of the edge
+	// streams, which can outlive their handlers. Stop waits for them.
+	receivers    sync.WaitGroup
 	stoppingOnce sync.Once
 
 	// pushes delivers configuration pushes to the edges whose streams this
@@ -196,6 +203,9 @@ type ControlServer struct {
 	// tokenUserProvision provisions the users edges ask for for verified
 	// token subjects (TAS-84 znqr.27); nil drops their requests.
 	tokenUserProvision atomic.Pointer[tokenUserProvisioner]
+	// identityDenialRecorder audits the refusals edges report
+	// (SetIdentityDenialRecorder).
+	identityDenialRecorder atomic.Pointer[IdentityDenialRecorder]
 
 	// Budget sync service for multi-edge budget synchronization
 	budgetSyncService *BudgetSyncService
@@ -557,7 +567,7 @@ func (s *ControlServer) Stop() {
 			server.GracefulStop()
 			// The handlers have returned, which ends their streams, but a
 			// receive loop may still be handling a message and have to clean
-			// up after it.
+			// up after it, and a bridge may still be publishing an event.
 			s.receivers.Wait()
 		}()
 		select {
@@ -801,10 +811,12 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 		return ""
 	}
 
-	// ended is set when this handler is about to clean up. The receive
-	// goroutine can still be handling a message then: when it ends after
-	// that, it cleans up (again) itself, so that nothing it did late, such as
-	// claiming the stream, stays.
+	// Who cleans up: this handler sets ended, then reads registered and
+	// releases that connection. The receive goroutine sets registered, and
+	// reads ended after every message. A message it was still handling when
+	// ended was set may have registered the edge, or claimed the stream, too
+	// late for the handler: then the goroutine releases it (again) itself.
+	// Whichever of the two writes last sees what the other wrote.
 	var ended atomic.Bool
 
 	// Handle incoming messages from edge. A panic handling one ends this
@@ -818,10 +830,20 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 	s.receivers.Add(1)
 	go func() {
 		defer s.receivers.Done()
+		defer func() {
+			// Only this loop reports refusals. It waits for those being
+			// recorded, which Stop does through receivers, but the cleanup
+			// of the stream (recvDone) does not.
+			if c := registered.Load(); c != nil {
+				c.denialIntake.logHeld(c.EdgeID)
+				c.identityDenials.Close()
+			}
+		}()
 		defer close(recvDone)
+		handling := false // a message, possibly since before ended was set
 		defer func() {
 			defer safe.Recover("edge stream end")
-			if c := registered.Load(); c != nil && ended.Load() {
+			if c := registered.Load(); c != nil && handling && ended.Load() {
 				s.endEdgeStream(c)
 			}
 		}()
@@ -829,11 +851,16 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 		var edgeID string
 		var edgeConnection *EdgeInstanceConnection
 		for {
+			if handling && ended.Load() {
+				return
+			}
+			handling = false
 			msg, err := stream.Recv()
 			if err != nil {
 				logger.Log.Debug().Err(err).Str("edge_id", edgeID).Msg("Edge stream receive error")
 				break
 			}
+			handling = true
 
 			switch m := msg.Message.(type) {
 			case *pb.EdgeMessage_Registration:
@@ -901,6 +928,12 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 						IsControl: true,
 					}, s.eventBus, streamAdapter)
 					bridge.Start(bridgeCtx)
+					s.receivers.Add(1)
+					go func() {
+						defer s.receivers.Done()
+						<-bridgeCtx.Done() // endEdgeStream
+						bridge.Wait(stopGracePeriod)
+					}()
 
 					// Every stream gets a session of its own: writes that end
 					// it are conditional on it (see models.ReleaseEdgeStream).
@@ -920,6 +953,8 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 						eventBridge:   bridge,
 						bridgeCtx:     bridgeCtx,
 						bridgeCancel:  bridgeCancel,
+
+						identityDenials: s.edgeIdentityDenials(edgeID, normalizedNamespace),
 					}
 					s.edgeConnections[edgeID] = edgeConnection
 					registered.Store(edgeConnection)
@@ -931,7 +966,7 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 						logger.Log.Warn().Str("edge_id", edgeID).Msg("Edge opened a stream without being registered; it cannot receive pushes until it registers")
 					}
 					if ended.Load() {
-						return // the claim is released above
+						return // the deferred endEdgeStream releases the claim
 					}
 
 					logger.Log.Debug().Str("edge_id", edgeID).Str("stream_session", streamSession).Msg("Event bridge started for edge connection")
@@ -1057,15 +1092,16 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 					response := &pb.ControlMessage{
 						Message: &pb.ControlMessage_HeartbeatResponse{
 							HeartbeatResponse: &pb.HeartbeatResponse{
-								Acknowledged:     true,
-								Message:          "Heartbeat received by AI Studio",
-								ExpectedChecksum: expectedChecksum,
-								IsInSync:         isInSync,
-								RequestFullSync:  requestFullSync,
-								TokenBindingHash: s.tokenBindingHash(edgeConnection.Namespace),
-								AgentStatusHash:  s.agentStatusHash(edgeConnection.Namespace),
-								UserLinksHash:    s.userLinksHash(edgeConnection.Namespace),
-								AgentsHash:       s.agentsHash(edgeConnection.Namespace),
+								Acknowledged:       true,
+								Message:            "Heartbeat received by AI Studio",
+								ExpectedChecksum:   expectedChecksum,
+								IsInSync:           isInSync,
+								RequestFullSync:    requestFullSync,
+								TokenBindingHash:   s.tokenBindingHash(edgeConnection.Namespace),
+								AgentStatusHash:    s.agentStatusHash(edgeConnection.Namespace),
+								UserLinksHash:      s.userLinksHash(edgeConnection.Namespace),
+								AgentsHash:         s.agentsHash(edgeConnection.Namespace),
+								SpiffeBindingsHash: s.spiffeBindingsHash(edgeConnection.Namespace),
 							},
 						},
 					}
@@ -1133,9 +1169,13 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 					// A request to provision a user carries a bearer token:
 					// it is handled here and never reaches the event bus
 					// (its plugins, webhooks and the other replicas).
-					if m.Event.Topic == tokenauth.UserProvisionTopic {
+					switch m.Event.Topic {
+					case tokenauth.UserProvisionTopic:
 						s.handleTokenUserProvisionFrame(edgeID, edgeConnection.Namespace, m.Event.Payload)
-					} else {
+					case eventbridge.IdentityDenialTopic:
+						// For the audit trail only, as this connection's edge.
+						s.handleIdentityDenialFrame(edgeConnection, m.Event.Payload)
+					default:
 						// Enqueue the event for the bridge to process
 						edgeConnection.streamAdapter.EnqueueProtoEvent(m.Event)
 					}
@@ -1180,8 +1220,9 @@ func (s *ControlServer) SubscribeToChanges(stream pb.ConfigurationSyncService_Su
 	return streamErr
 }
 
-// endEdgeStream releases everything a registered stream holds. It can run
-// twice for one connection, also at the same time.
+// endEdgeStream releases everything a registered stream holds. It runs twice
+// for one connection, possibly at the same time, when the stream was ended while
+// the receive loop handled a message (see ended in SubscribeToChanges).
 func (s *ControlServer) endEdgeStream(conn *EdgeInstanceConnection) {
 	edgeID := conn.EdgeID
 	// Stop event bridge for this connection
@@ -1207,7 +1248,7 @@ func (s *ControlServer) endEdgeStream(conn *EdgeInstanceConnection) {
 	if changed, err := models.ReleaseEdgeStream(s.db, edgeID, conn.SessionID); err != nil {
 		logger.Log.Warn().Err(err).Str("edge_id", edgeID).Msg("Failed to record the end of the edge's stream")
 	} else if !changed {
-		logger.Log.Debug().Str("edge_id", edgeID).Msg("Edge already on a newer stream; its state is left as is")
+		logger.Log.Debug().Str("edge_id", edgeID).Msg("Edge already on a newer stream, or released before; its state is left as is")
 	}
 
 	// Pushes sent on this stream and not yet answered are retried on
@@ -1325,9 +1366,11 @@ func (s *ControlServer) ValidateToken(ctx context.Context, req *pb.TokenValidati
 				logger.Log.Error().Err(aerr).Str("token_prefix", tokenPrefix).Msg("AI Studio control server: agent key lookup database error during token validation")
 				return nil, status.Error(codes.Internal, "token validation failed")
 			}
-			if suspended {
+			if suspended != 0 {
 				logger.Log.Debug().Str("token_prefix", tokenPrefix).Msg("AI Studio control server: key of a suspended or revoked agent App")
-				return &pb.TokenValidationResponse{Valid: false, ErrorMessage: AgentSuspendedMessage}, nil
+				// The App only tells the edge whose refusal it is (its log
+				// and agent trace): Valid is false.
+				return &pb.TokenValidationResponse{Valid: false, ErrorMessage: AgentSuspendedMessage, AppId: uint32(suspended)}, nil
 			}
 			logger.Log.Info().
 				Str("token_prefix", tokenPrefix).
@@ -1385,7 +1428,7 @@ func (s *ControlServer) ValidateToken(ctx context.Context, req *pb.TokenValidati
 		// A suspended or revoked agent App whose key is still on (switched
 		// on by hand): refused as the agent, before "app is inactive".
 		logger.Log.Debug().Str("token_prefix", tokenPrefix).Uint("app_id", app.ID).Msg("AI Studio control server: key of a suspended or revoked agent App")
-		return &pb.TokenValidationResponse{Valid: false, ErrorMessage: AgentSuspendedMessage}, nil
+		return &pb.TokenValidationResponse{Valid: false, ErrorMessage: AgentSuspendedMessage, AppId: uint32(app.ID)}, nil
 	}
 	if !app.IsActive {
 		// Said in so many words: the edge answers 403 "app is inactive" for
@@ -1549,7 +1592,7 @@ func (s *ControlServer) SendAnalyticsPulse(ctx context.Context, req *pb.Analytic
 				UserID:                 uint(event.UserId),      // User ID synced from edge (via config sync)
 				ChatID:                 "",                      // Not applicable for proxy
 				Choices:                1,                       // Default
-				ToolCalls:              0,                       // Default for proxy
+				ToolCalls:              int(event.ToolCalls),
 				OnBehalfOf:             proxyLogs[i].OnBehalfOf,
 				ActingAgent:            proxyLogs[i].ActingAgent,
 				AnalyticsIdentity:      proxyLogs[i].AnalyticsIdentity,
@@ -1712,6 +1755,11 @@ func (s *ControlServer) SendAnalyticsPulse(ctx context.Context, req *pb.Analytic
 			Msg("Proxy summary from edge - processed")
 		processedRecords++
 	}
+
+	if records.ledgerCalls, err = s.ledgerCallsOf(ctx, req); err != nil {
+		return nil, err
+	}
+	processedRecords += uint64(len(records.ledgerCalls))
 
 	// Store what was built above. A batch this hub (any replica) has stored
 	// before is acknowledged without being stored again: the edge sent it
@@ -2390,6 +2438,9 @@ func (s *ControlServer) getConfigurationSnapshot(namespace string) (*pb.Configur
 	snapshot.ProjectSettings = s.snapshotProjectSettings()
 	if snapshot.CustomAgentTypes, err = snapshotCustomAgentTypes(s.db); err != nil {
 		return nil, fmt.Errorf("failed to read custom agent types: %w", err)
+	}
+	if snapshot.ContextLedger, err = s.snapshotContextLedger(); err != nil {
+		return nil, fmt.Errorf("failed to read the context ledger's settings: %w", err)
 	}
 
 	// Get Filters for namespace
@@ -3629,6 +3680,10 @@ const (
 	// the snapshot while one is on (snapshot_projects.go).
 	topicProjectSettingsChanged = "system.project_settings.changed"
 
+	// Context ledger settings: the ledger is in the snapshot while it is on
+	// (snapshot_context_ledger.go).
+	topicLedgerSettingsChanged = services.TopicLedgerSettingsChanged
+
 	// Agent types: how the custom ones are recognised is in the snapshot
 	// (snapshot_agent_types.go).
 	topicAgentTypesChanged = services.TopicAgentTypesChanged
@@ -3721,6 +3776,7 @@ func (s *ControlServer) subscribeToConfigChanges() {
 		topicRateLimitSettingsChanged,
 		topicTokenAuthChanged,
 		topicProjectSettingsChanged,
+		topicLedgerSettingsChanged,
 		topicAgentTypesChanged,
 	}
 
@@ -3755,6 +3811,7 @@ func (s *ControlServer) subscribeToConfigChanges() {
 // checksums for all namespaces and marking affected edges as pending.
 func (s *ControlServer) onConfigurationChanged(topic string, event eventbridge.Event) {
 	s.configCoalesce.recomputes.Add(1)
+	defer s.configCoalesce.finished.Add(1)
 	logger.Log.Info().
 		Str("topic", topic).
 		Str("event_id", event.ID).

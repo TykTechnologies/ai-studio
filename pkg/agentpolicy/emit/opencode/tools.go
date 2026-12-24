@@ -60,7 +60,7 @@ func (c *compiler) mcp() {
 				// On the machine, the policy's own definition wins.
 				if c.in.Delivery != emit.Machine || !slices.Contains(names, a.Name) {
 					open = true
-					c.out.Partial(allowField, fmt.Sprintf("The server %s is allowed with any URL or command: OpenCode only checks its name.", a.Name))
+					c.out.Warn(emit.WarnNotEnforced, allowField, fmt.Sprintf("The server %s is allowed with any URL or command: OpenCode only checks its name.", a.Name))
 				}
 			case !slices.ContainsFunc(m.Required, emit.MatchServers([]agentpolicy.MCPMatch{a})):
 				c.out.Partial(allowField, fmt.Sprintf("%s is left out, so OpenCode blocks it: OpenCode allows a server only by its name, and this entry has none.", describe(a)))
@@ -87,7 +87,7 @@ func (c *compiler) mcp() {
 	if byName {
 		c.wrote(denyField, m.Enforcement)
 		if m.Allow == nil {
-			c.out.Partial(denyField, "The user can add a denied server under another name. To prevent that, list the allowed servers.")
+			c.out.Warn(emit.WarnNotEnforced, denyField, "The user can still add a denied server under another name. To prevent that, list the allowed servers.")
 		}
 	}
 }
@@ -118,7 +118,8 @@ func (c *compiler) permissions() error {
 	if err != nil {
 		return err
 	}
-	servers, partly := c.servers(parsed)
+	allow, ask, deny := parsed[0], parsed[1], parsed[2]
+	servers, partly := c.servers(allow, ask, deny)
 	var rules []settings
 	// In OpenCode the last rule that matches wins.
 	for _, l := range []struct {
@@ -127,9 +128,9 @@ func (c *compiler) permissions() error {
 		policy string // the action that is denied to lock the rule
 		rules  []permission.Rule
 	}{
-		{"permissions.allow", "allow", "", parsed[0]},
-		{"permissions.ask", "ask", "experimental.tool.auto", parsed[1]},
-		{denyField, "deny", "tool.use", parsed[2]},
+		{"permissions.allow", "allow", "", allow},
+		{"permissions.ask", "ask", "experimental.tool.auto", ask},
+		{denyField, "deny", "tool.use", deny},
 	} {
 		asPolicy := locked && l.policy != ""
 		written, commands, files, anchored, tools := false, false, false, false, false
@@ -215,7 +216,7 @@ func parse(lists ...[]string) ([][]permission.Rule, error) {
 // servers are the MCP servers in the policy, but for denied ones. partly are
 // those without the ones that have every tool allowed: an allow rule that
 // matches too much grants nothing more there.
-func (c *compiler) servers(rules [][]permission.Rule) (all, partly servers) {
+func (c *compiler) servers(allow []permission.Rule, others ...[]permission.Rule) (all, partly servers) {
 	names, whole := map[string]bool{}, map[string]bool{}
 	if m := c.policy.MCP; m != nil {
 		for _, a := range m.Allow {
@@ -225,12 +226,15 @@ func (c *compiler) servers(rules [][]permission.Rule) (all, partly servers) {
 			names[s.Name] = true
 		}
 	}
-	for i, list := range rules {
+	for _, r := range allow {
+		names[r.Server] = true
+		if r.Tool == "*" {
+			whole[r.Server] = true
+		}
+	}
+	for _, list := range others {
 		for _, r := range list {
 			names[r.Server] = true
-			if i == 0 && r.Tool == "*" {
-				whole[r.Server] = true
-			}
 		}
 	}
 	delete(names, "")

@@ -50,7 +50,7 @@ microgateway:
   enabled: true
   image:
     repository: tykio/tyk-microgateway
-    tag: v2.3.1
+    tag: v2.3.2
   ingress:
     enabled: true
     certificateEnabled: false

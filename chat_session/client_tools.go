@@ -261,11 +261,12 @@ func (cs *ChatSession) callModelAfterTools() bool {
 	cs.streamFilterBlocked = false
 	cs.resetStreamed()
 
-	caller, err := cs.currentCaller()
+	caller, release, err := cs.useCaller()
 	if err != nil {
 		cs.sendError(err)
 		return false
 	}
+	defer release()
 	resp, err := caller.GenerateContent(cs.runCtx(), history, currentOpts...)
 	if err != nil {
 		cs.sendError(fmt.Errorf("error getting LLM response after tool call: %v", err))

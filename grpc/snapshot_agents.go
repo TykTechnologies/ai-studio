@@ -78,15 +78,42 @@ func agentAppConfig(app *models.App) *pb.AgentAppConfig {
 // snapshotAgentApps gives it for the Apps of the snapshot, for the token
 // binding stream (TokenBindingTable.agents): the edges have it within a
 // push of the table, not at the next push of the configuration. It has the
-// inactive ones too, which a snapshot leaves out (edgeAgentStatus).
+// inactive ones too, which a snapshot leaves out (edgeAgentStatus), and one
+// whose credential or owner is switched off is sent suspended (appServed,
+// znqr.428): not in the snapshot, whose checksum neither of them changes.
 func namespaceAgentApps(db *gorm.DB, namespace string) ([]*pb.AgentAppConfig, error) {
-	var apps []models.App
-	if err := db.Select("id", "name", "kind", "is_active", "agent_type", "agent_status", "min_assurance").
-		Where("kind = ? AND (namespace = '' OR namespace = ?)", models.AppKindAgent, namespace).
-		Order("id").Find(&apps).Error; err != nil {
+	var rows []struct {
+		models.App
+		OwnerDisabled *bool
+	}
+	if err := joinAppOwner(db.Model(&models.App{})).
+		Select("apps.id", "apps.name", "apps.kind", "apps.is_active", "apps.credential_id", "apps.agent_type", "apps.agent_status", "apps.min_assurance",
+			"users.disabled AS owner_disabled").
+		Where("apps.kind = ? AND (apps.namespace = '' OR apps.namespace = ?)", models.AppKindAgent, namespace).
+		Order("apps.id").Scan(&rows).Error; err != nil {
 		return nil, err
 	}
-	return snapshotAgentApps(db, apps)
+	apps, states := make([]models.App, len(rows)), make([]appState, len(rows))
+	byID := make(map[uint32]appState, len(rows))
+	for i, r := range rows {
+		apps[i] = r.App
+		states[i] = appState{AppID: r.ID, Kind: r.Kind, AgentStatus: r.AgentStatus, IsActive: r.IsActive, CredentialID: r.CredentialID, OwnerDisabled: r.OwnerDisabled}
+		byID[uint32(r.ID)] = states[i]
+	}
+	out, err := snapshotAgentApps(db, apps)
+	if err != nil || len(out) == 0 {
+		return nil, err
+	}
+	served, err := appServed(db, states)
+	if err != nil {
+		return nil, err
+	}
+	for _, a := range out {
+		if a.Status == models.AgentStatusActive && !served(byID[a.AppId]) {
+			a.Status = models.AgentStatusSuspended
+		}
+	}
+	return out, nil
 }
 
 // AgentSuspendedMessage is ValidateToken's ErrorMessage for a key whose App
@@ -99,27 +126,31 @@ const AgentSuspendedMessage = authidentity.ErrAgentSuspended
 // secret, so the secret itself matched) is the key of a suspended or
 // revoked agent App that edgeNamespace's edges serve. Only the key's own
 // match counts: an App of another namespace is answered as an unknown key.
-func (s *ControlServer) suspendedAgentKey(hash, edgeNamespace string) (bool, error) {
+// It returns that App's id, 0 when it is not such a key.
+func (s *ControlServer) suspendedAgentKey(hash, edgeNamespace string) (uint, error) {
 	// Two reads, no join: a credential is only read through its hooks
 	// (models TestCredentialIsOnlyReadThroughItsHooks). The secret column
 	// is not read, so nothing is decrypted to answer (as in ValidateToken).
 	var cred models.Credential
 	err := s.db.Omit("secret").Where("secret_hash = ?", hash).First(&cred).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return false, nil
+		return 0, nil
 	}
 	if err != nil {
-		return false, err
+		return 0, err
 	}
 	var app models.App
 	err = s.db.Select("id", "namespace").
 		Where("credential_id = ? AND kind = ? AND agent_status <> ?", cred.ID, models.AppKindAgent, models.AgentStatusActive).
 		First(&app).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return false, nil
+		return 0, nil
 	}
 	if err != nil {
-		return false, err
+		return 0, err
 	}
-	return s.shouldIncludeAppInResponse(app.Namespace, edgeNamespace), nil
+	if !s.shouldIncludeAppInResponse(app.Namespace, edgeNamespace) {
+		return 0, nil
+	}
+	return app.ID, nil
 }

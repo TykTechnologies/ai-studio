@@ -1,11 +1,14 @@
 package grpc
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
@@ -144,4 +147,76 @@ func TestBoundAgentAppsChangeIsPushed(t *testing.T) {
 	assert.Equal(t, first.Hash, delta.Hash, "the table is unchanged")
 	assert.True(t, delta.AgentAppsSet)
 	assert.Equal(t, []uint32{uint32(app.ID)}, delta.AgentApps)
+}
+
+// TAS-84 znqr.428: an agent App whose credential or owner is switched off is
+// listed as suspended on the binding stream, so its SPIFFE ID and its other
+// identities are refused as its key is, and is served again when it is
+// switched back on. The creator of an App its project owns does not count.
+func TestSwitchedOffAgentAppsAreListedAsSuspended(t *testing.T) {
+	db := setupTestDB(t)
+	server := tokenAuthServer(t, db)
+	t.Cleanup(server.Stop)
+	owner := &models.User{Email: "owner@example.test", Name: "Owner"}
+	require.NoError(t, db.Create(owner).Error)
+	agent := func(name string) *models.App {
+		a := &models.App{Name: name, IsActive: true, Kind: models.AppKindAgent, AgentStatus: models.AgentStatusActive, UserID: owner.ID}
+		require.NoError(t, a.Create(db))
+		require.NoError(t, a.ActivateCredential(db))
+		return a
+	}
+	bot, projectBot := agent("bot"), agent("project-bot")
+	require.NoError(t, db.Model(projectBot).UpdateColumn("owner_type", models.AppOwnerProject).Error)
+	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: bot.ID, Kind: models.AppBindingSPIFFE, ClientID: "spiffe://example.test/bot", ApprovalStatus: models.TokenBindingApproved}).Error)
+
+	suspended := func() []uint32 {
+		t.Helper()
+		server.tokenBindingsChanged()
+		e, err := server.readTokenState(models.DefaultNamespace)
+		require.NoError(t, err)
+		require.Len(t, e.agentCfgs, 2)
+		for _, c := range e.agentCfgs {
+			assert.Equal(t, c.Status != models.AgentStatusActive, len(e.agents) > 0 && e.agents[0] == c.AppId, "the registry and the list agree")
+		}
+		require.Len(t, e.agentCfgs[0].Bindings, 1, "its identities stay, so the edge refuses it by them")
+		return e.agents
+	}
+	off := []uint32{uint32(bot.ID)}
+	assert.Empty(t, suspended())
+
+	require.NoError(t, bot.DeactivateCredential(db))
+	assert.Equal(t, off, suspended(), "credential off")
+	require.NoError(t, bot.ActivateCredential(db))
+	assert.Empty(t, suspended(), "credential on again")
+
+	require.NoError(t, models.SetDisabled(db, owner.ID, true))
+	assert.Equal(t, off, suspended(), "owner disabled; the project's App keeps running")
+	require.NoError(t, models.SetDisabled(db, owner.ID, false))
+	assert.Empty(t, suspended(), "owner enabled again")
+}
+
+// A large customer's links fit a message: 10,000 users, a third of them
+// disabled, each with a long subject.
+func TestTokenUserLinksSizeWithDisabledUsers(t *testing.T) {
+	const users = 10000
+	size := func(disabled int) int {
+		links := make([]*pb.TokenUserLink, 0, users)
+		for i := range users {
+			l := &pb.TokenUserLink{IssuerId: 1, IssuerKey: "https://login.microsoftonline.com/00000000-0000-0000-0000-000000000000/v2.0|sub|entra",
+				Subject: fmt.Sprintf("%064d", i), UserId: uint32(i + 1)}
+			if i < disabled {
+				l.Disabled = true
+			} else {
+				l.DefaultProjectId, l.HasMemberApp = 100000, true
+				l.Entitlements = &pb.UserEntitlements{Unrestricted: true}
+			}
+			links = append(links, l)
+		}
+		return proto.Size(&pb.TokenBindingTable{Full: true, UserLinksSet: true, UserLinks: links})
+	}
+	none, third, all := size(0), size(users/3), size(users)
+	t.Logf("%d users: %d bytes with none disabled, %d with a third, %d with all", users, none, third, all)
+	assert.LessOrEqual(t, third, none, "a disabled user's link is no larger than an enabled one's")
+	assert.LessOrEqual(t, all, third)
+	assert.Less(t, none, defaultMaxMessageSize/4, "with room for the table and the agents")
 }

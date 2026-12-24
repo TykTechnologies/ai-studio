@@ -3,38 +3,65 @@ package services
 import (
 	"context"
 	"errors"
+	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// waitForTokenAuthReaders returns once n goroutines wait in
+// EndpointsWithTokenAuth for the read in progress. A test's read calls it, so
+// that the read cannot end before every request it is meant to serve has
+// arrived, however late the scheduler starts them.
+func waitForTokenAuthReaders(t *testing.T, n int) {
+	buf := make([]byte, 1<<20)
+	waiting := 0
+	for deadline := time.Now().Add(time.Minute); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		size := runtime.Stack(buf, true)
+		if size == len(buf) {
+			buf = make([]byte, 2*len(buf))
+			continue
+		}
+		waiting = 0
+		for _, g := range strings.Split(string(buf[:size]), "\n\n") {
+			if strings.Contains(g, "sync.(*Mutex).Lock") && strings.Contains(g, ".EndpointsWithTokenAuth(") {
+				waiting++
+			}
+		}
+		if waiting >= n {
+			return
+		}
+	}
+	t.Errorf("%d of %d requests wait for the read", waiting, n)
+}
 
 // The embedded gateway's endpoints with token auth: a request cancelled
 // while it reads still gets, and leaves, the set for the others; concurrent
 // requests that find the copy stale read the database once between them.
 // (Visor on #1272; .55)
 func TestEndpointsWithTokenAuth_SharedRead(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
-	require.NoError(t, studiodb.Migrate(db))
+	db := studiodb.Open(t)
 	require.NoError(t, models.SaveEndpointTokenAuth(db, &models.EndpointTokenAuth{ObjectType: models.EndpointTypeLLM, ObjectID: 7, Enabled: true}))
 	require.NoError(t, models.SaveEndpointTokenAuth(db, &models.EndpointTokenAuth{ObjectType: models.EndpointTypeTool, ObjectID: 8}))
 	svc := NewService(db)
 
-	var reads int
+	var reads, waiters int
 	var mu sync.Mutex
 	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:endpoint_token_auth_reads", func(tx *gorm.DB) {
 		if tx.Statement.Table == "endpoint_token_auths" {
 			mu.Lock()
 			reads++
+			n := waiters
+			waiters = 0 // only the first read waits
 			mu.Unlock()
-			time.Sleep(50 * time.Millisecond) // the others arrive while it reads
+			waitForTokenAuthReaders(t, n)
 		}
 	}))
 
@@ -47,7 +74,7 @@ func TestEndpointsWithTokenAuth_SharedRead(t *testing.T) {
 	// Stale: the copy is past its TTL.
 	svc.tokenAuthEndpoints.cur.Store(&embeddedTokenAuthSet{at: time.Now().Add(-time.Hour), set: map[string]bool{}})
 	mu.Lock()
-	reads = 0
+	reads, waiters = 0, 19
 	mu.Unlock()
 	start := make(chan struct{})
 	var wg sync.WaitGroup
@@ -73,9 +100,7 @@ func TestEndpointsWithTokenAuth_SharedRead(t *testing.T) {
 // neither drops the other's copy. (Visor on #1272)
 func TestEndpointsWithTokenAuth_PerService(t *testing.T) {
 	open := func(llmID uint) (*Service, *int) {
-		db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-		require.NoError(t, err)
-		require.NoError(t, studiodb.Migrate(db))
+		db := studiodb.Open(t)
 		require.NoError(t, models.SaveEndpointTokenAuth(db, &models.EndpointTokenAuth{ObjectType: models.EndpointTypeLLM, ObjectID: llmID, Enabled: true}))
 		reads := new(int)
 		require.NoError(t, db.Callback().Query().Before("gorm:query").Register("test:endpoint_token_auth_reads", func(tx *gorm.DB) {
@@ -114,9 +139,7 @@ func TestEndpointsWithTokenAuth_NoDatabase(t *testing.T) {
 // closed together instead of each reading again in turn (a lock convoy);
 // a later request reads again. (Visor on #1272)
 func TestEndpointsWithTokenAuth_FailedReadShared(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
-	require.NoError(t, studiodb.Migrate(db))
+	db := studiodb.Open(t)
 	svc := NewService(db)
 
 	var mu sync.Mutex
@@ -127,9 +150,11 @@ func TestEndpointsWithTokenAuth_FailedReadShared(t *testing.T) {
 		}
 		mu.Lock()
 		reads++
-		fail := failing
+		first, fail := reads == 1, failing
 		mu.Unlock()
-		time.Sleep(50 * time.Millisecond) // the others queue meanwhile
+		if first {
+			waitForTokenAuthReaders(t, 19)
+		}
 		if fail {
 			_ = tx.AddError(errors.New("database is unavailable"))
 		}
@@ -153,7 +178,7 @@ func TestEndpointsWithTokenAuth_FailedReadShared(t *testing.T) {
 	failing = false
 	mu.Unlock()
 
-	_, err = svc.EndpointsWithTokenAuth(context.Background())
+	_, err := svc.EndpointsWithTokenAuth(context.Background())
 	require.NoError(t, err, "a later request reads again")
 	mu.Lock()
 	defer mu.Unlock()

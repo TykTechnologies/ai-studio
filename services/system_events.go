@@ -42,6 +42,10 @@ const (
 	// personal_keys_enabled) were saved. They travel in the edge snapshot,
 	// so edges become pending. Payload object: nil; object_id is 0.
 	TopicProjectSettingsChanged = "system.project_settings.changed"
+	// TopicLedgerSettingsChanged: the context ledger's settings were saved.
+	// Whether it is on travels in the edge snapshot, so edges become
+	// pending. Payload object: nil; object_id is 0.
+	TopicLedgerSettingsChanged = "system.ledger_settings.changed"
 	// TopicAgentTypesChanged: a custom agent type was created, changed or
 	// deleted. How they are recognised travels in the edge snapshot, so
 	// edges become pending. Payload object: {"id": id}; object_id is 0.
@@ -345,6 +349,12 @@ func (e *SystemEventEmitter) EmitRateLimitSettingsChanged(namespace string) {
 // are saved.
 func (e *SystemEventEmitter) EmitProjectSettingsChanged(userID uint) {
 	e.EmitObjectEvent(TopicProjectSettingsChanged, "project_settings", "changed", 0, userID, nil)
+}
+
+// EmitLedgerSettingsChanged emits an event when the context ledger's settings
+// are saved.
+func (e *SystemEventEmitter) EmitLedgerSettingsChanged(userID uint) {
+	e.EmitObjectEvent(TopicLedgerSettingsChanged, "ledger_settings", "changed", 0, userID, nil)
 }
 
 // EmitAgentTypesChanged emits an event when a custom agent type changes.

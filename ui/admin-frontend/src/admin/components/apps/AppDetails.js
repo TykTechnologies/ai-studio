@@ -73,6 +73,8 @@ import ContentCopyIcon from "@mui/icons-material/ContentCopy";
 import IconButton from "@mui/material/IconButton";
 import DownloadIcon from "@mui/icons-material/Download";
 import ExportProxyLogsModal from "../common/ExportProxyLogsModal";
+import AgentCaption from "../coding-agents/AgentCaption";
+import ProxyLogAgentFilters, { useProxyLogAgentFilters } from "../coding-agents/ProxyLogAgentFilters";
 import { useEdition } from "../../context/EditionContext";
 import { getAppStatus } from "../../../utils/appStatus";
 import Can from "../rbac/Can";
@@ -167,7 +169,7 @@ const AppDetails = () => {
   const [exportModalOpen, setExportModalOpen] = useState(false);
   // ?log_search= opens the logs on one request (the Compliance page links a
   // guardrail event's request id here); ?logs_from=&logs_to= on a spend
-  // anomaly's window.
+  // anomaly's window. Both together open the logs on a request of those days.
   const [searchParams] = useSearchParams();
   const [logWindow] = useState(() => logWindowFromSearchParams(searchParams));
   const [startDate, setStartDate] = useState(
@@ -182,6 +184,7 @@ const AppDetails = () => {
   );
   const [proxyLogSearchTerm, setProxyLogSearchTerm] = useState(() => searchParams.get("log_search") || "");
   const [debouncedProxyLogSearch] = useDebounce(proxyLogSearchTerm, 500);
+  const { filters: agentFilters, setFilters: setAgentFilters, params: agentParams } = useProxyLogAgentFilters();
   const isFirstSearchRender = useRef(true);
   const { id } = useParams();
   const navigate = useNavigate();
@@ -216,6 +219,7 @@ const AppDetails = () => {
         app_id: id,
         page,
         page_size: pageSize,
+        ...agentParams,
       };
 
       // Only include search param if 2+ characters entered
@@ -232,7 +236,7 @@ const AppDetails = () => {
     } catch (error) {
       console.error("Error fetching proxy logs", error);
     }
-  }, [startDate, endDate, id, page, pageSize, debouncedProxyLogSearch, updatePaginationData, canReadProxyLogs]);
+  }, [startDate, endDate, id, page, pageSize, debouncedProxyLogSearch, agentParams, updatePaginationData, canReadProxyLogs]);
 
   const fetchAppDetails = useCallback(async () => {
     setLoading(true);
@@ -365,14 +369,14 @@ const AppDetails = () => {
     fetchProxyLogs();
   }, [fetchProxyLogs]);
 
-  // Reset to page 1 when proxy log search term changes (but not on initial render)
+  // Reset to page 1 when the proxy log search or filters change (but not on initial render)
   useEffect(() => {
     if (isFirstSearchRender.current) {
       isFirstSearchRender.current = false;
       return;
     }
     handlePageChange(1);
-  }, [debouncedProxyLogSearch, handlePageChange]);
+  }, [debouncedProxyLogSearch, agentParams, handlePageChange]);
 
 
   const handleCloseSnackbar = (event, reason) => {
@@ -1087,7 +1091,7 @@ const AppDetails = () => {
             )
           }
         >
-          {logWindow && (
+          {logWindow && !searchParams.get("log_search") && (
             <Alert severity="info" sx={{ mb: 2 }}>
               {formatLogWindow(logWindow)}
             </Alert>
@@ -1099,6 +1103,7 @@ const AppDetails = () => {
               placeholder="Search request, response or request ID..."
             />
           </Box>
+          <ProxyLogAgentFilters filters={agentFilters} onChange={setAgentFilters} />
           <TableContainer sx={{ maxWidth: "100%", overflowX: "auto" }}>
             <Table sx={{ tableLayout: "fixed", width: "100%" }}>
               <TableHead>
@@ -1137,6 +1142,7 @@ const AppDetails = () => {
                         {new Date(log.attributes.time_stamp).toLocaleString()}
                         <OnBehalfOfCaption attributes={log.attributes} />
                         <RequestIdCaption attributes={log.attributes} />
+                        <AgentCaption attributes={log.attributes} />
                       </StyledTableCell>
                       <StyledTableCell sx={{ verticalAlign: "top" }}>
                         {log.attributes.vendor}
@@ -1219,6 +1225,7 @@ const AppDetails = () => {
         initialStartDate={startDate}
         initialEndDate={endDate}
         initialSearch={debouncedProxyLogSearch}
+        agentFiltersActive={Object.keys(agentParams).length > 0}
       />
 
       <ConfirmationDialog

@@ -132,6 +132,7 @@ func (e Emitter) Emit(in emit.Input, out *emit.Output) error {
 	c.clientVersion()
 	c.telemetry()
 	c.sandbox()
+	c.mods()
 	if err := c.headers(); err != nil {
 		return err
 	}
@@ -153,8 +154,26 @@ func (e Emitter) Emit(in emit.Input, out *emit.Output) error {
 	return nil
 }
 
+// lists: Claude Code joins the lists of all its settings files, and any entry
+// that matches counts.
+var lists = map[string]emit.ListMerge{
+	"allowedMcpServers":              emit.Union,
+	"allowedProviders":               emit.Union,
+	"availableModels":                emit.Union,
+	"deniedMcpServers":               emit.Union,
+	"deniedModels":                   emit.Union,
+	"gatewayInternalNetworks":        emit.Union,
+	"hooks.*":                        emit.Union,
+	"permissions.allow":              emit.Union,
+	"permissions.ask":                emit.Union,
+	"permissions.deny":               emit.Union,
+	"sandbox.network.allowedDomains": emit.Union,
+	"sandbox.network.deniedDomains":  emit.Union,
+	"managedMcpServers.*.args":       emit.Ordered,
+}
+
 func add(out *emit.Output, name string, format emit.Format, s settings) {
-	d := emit.Document{Name: name, Format: format, Settings: s, Schema: vendorschema.ClaudeCode}
+	d := emit.Document{Name: name, Format: format, Settings: s, Schema: vendorschema.ClaudeCode, Lists: lists}
 	for _, u := range uncovered {
 		if s.has(u.Setting) {
 			d.Uncovered = append(d.Uncovered, u)
@@ -204,6 +223,10 @@ type compiler struct {
 	// main takes what any source may carry; machine what must be on the
 	// machine. They are the same object unless the delivery is Served.
 	main, machine settings
+	// guarded: MCP servers, permissions or the sandbox are locked, which blocks
+	// the user's mods. listed: without a lock, the policy sets something there
+	// that the user cannot lift.
+	guarded, listed bool
 	// toGateway: the settings send the model requests to the gateway.
 	toGateway     bool
 	customHeaders []string
@@ -224,6 +247,13 @@ func (c *compiler) gateway() error {
 		// The client only asks for served settings once signed in this way.
 		if cred != nil {
 			c.out.Partial(credField, fmt.Sprintf("Served settings need the gateway login, so it is used instead of %s.", mode))
+		}
+		if baseURL == "" && g != nil && c.Locks(g.Section) {
+			// tyk-ai policy gets the policy as the machine's settings, which
+			// are refused below.
+			c.out.Warn(emit.WarnRequires, "", "The policy locks the gateway, but has no Anthropic base URL. "+
+				"That works for served settings only: on a machine that gets its policy from tyk-ai-policy, Claude Code does not start. "+
+				"Add the URL, use the gateway login, or do not lock the gateway.")
 		}
 		mode = agentpolicy.CredentialGatewayLogin
 	}
@@ -495,6 +525,22 @@ func (c *compiler) hooks() {
 	}
 }
 
+// mods keeps out the mods that the user installs, where MCP servers,
+// permissions or the sandbox are locked. A mod is a plugin that runs code in
+// Claude Code, outside its sandbox.
+//
+// https://code.claude.com/docs/en/plugins/mods/admin.md
+func (c *compiler) mods() {
+	h := c.policy.Hooks
+	switch {
+	case c.guarded:
+		c.main["pluginConfigs"] = settings{"cc-plugin-sec-default@builtin": settings{"options": settings{"allowManagedModsOnly": true}}}
+		c.out.Warn(emit.WarnRequires, "", "Locked MCP servers, permissions or a locked sandbox block every Claude Code mod that does not come from managed settings, also one that your organization turned on at claude.ai. Other plugins still work.")
+	case c.listed && (h == nil || !c.Locks(h.Section)): // locked hooks block them too
+		c.out.Warn(emit.WarnRequires, "", "The user cannot lift the denied MCP servers, the deny and ask rules, or the sandbox, but can still install Claude Code mods. A mod can add tools, is not sandboxed, and what it does itself can skip these rules. To block such mods, lock the MCP, permissions or sandbox section.")
+	}
+}
+
 // telemetry writes to the machine: the client asks the user to approve an
 // endpoint in served settings, and takes the telemetry variables from one
 // source only.
@@ -550,6 +596,8 @@ func (c *compiler) sandbox() {
 		c.out.Partial(mode, "There is nothing to write: off is Claude Code's default.")
 	}
 	if on {
+		c.guarded = c.guarded || c.Locks(s.Section)
+		c.listed = c.listed || c.Managed() && !c.Locks(s.Section)
 		box := c.main.object("sandbox")
 		box["enabled"] = true
 		if c.Locks(s.Section) {
@@ -570,7 +618,7 @@ func (c *compiler) sandbox() {
 			c.out.Warn(emit.WarnAlwaysLocked, mode, "The policy lets the user change this, but the user cannot turn off a sandbox that managed settings turn on.")
 		}
 		if s.Mode == agentpolicy.SandboxReadOnly {
-			c.out.Partial(mode, "Claude Code has no read-only sandbox: commands may still write to the workspace.")
+			c.out.Warn(emit.WarnNotEnforced, mode, "Claude Code has no read-only sandbox: commands may still write to the workspace.")
 		}
 	}
 
@@ -587,7 +635,7 @@ func (c *compiler) sandbox() {
 			continue
 		}
 		if !on {
-			c.out.Partial(l.field, "Network rules only concern sandboxed commands, and the sandbox is off.")
+			c.out.Warn(emit.WarnNotEnforced, l.field, "Network rules only concern sandboxed commands, and the sandbox is off.")
 			continue
 		}
 		network := c.main.object("sandbox").object("network")

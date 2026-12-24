@@ -687,10 +687,14 @@ func (a *API) handleRegisterOAuthClient(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_client_metadata", ErrorDescription: "Unsupported token_endpoint_auth_method. Supported methods: client_secret_post, client_secret_basic, none"})
 		return
 	}
-	grantTypes := input.GrantTypes
-	if len(grantTypes) == 0 {
-		grantTypes = models.OAuthGrantTypesDefault
+	requested := input.GrantTypes
+	if len(requested) == 0 {
+		requested = models.OAuthGrantTypesDefault
 	}
+	// A client may ask for every grant type the metadata advertises, as VS
+	// Code does. It is registered with those open to it, and the answer names
+	// them (RFC 7591 section 3.2.1).
+	//
 	// The device grant is not offered here: it is for clients Studio
 	// provisions (znqr.32), not for self-registered ones, whose name is
 	// whatever they chose (device-code phishing, znqr.100). The ID-JAG
@@ -702,20 +706,24 @@ func (a *API) handleRegisterOAuthClient(c *gin.Context) {
 	if a.idjagValidator() != nil {
 		registrable = append(slices.Clone(registrable), tokenauthpkg.JWTBearerGrantType)
 	}
-	for _, g := range grantTypes {
-		if !slices.Contains(registrable, g) {
-			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_client_metadata", ErrorDescription: "Unsupported grant type " + strconv.Quote(g) + ". Supported grant types: " + strings.Join(registrable, ", ")})
-			return
+	var grantTypes []string
+	for _, g := range requested {
+		if slices.Contains(registrable, g) && !slices.Contains(grantTypes, g) {
+			grantTypes = append(grantTypes, g)
 		}
 	}
+	codeClient := slices.Contains(grantTypes, "authorization_code")
 	idjagClient := slices.Contains(grantTypes, tokenauthpkg.JWTBearerGrantType)
-	if !slices.Contains(grantTypes, "authorization_code") && !idjagClient {
-		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_client_metadata", ErrorDescription: "grant_types must include authorization_code (or the jwt-bearer grant): it is how a client gets its first tokens"})
+	if !codeClient && !idjagClient {
+		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_client_metadata", ErrorDescription: "grant_types must include a grant type a client gets its first tokens with. Supported grant types: " + strings.Join(registrable, ", ")})
 		return
 	}
 	if idjagClient && tokenAuthMethod == "none" {
-		c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_client_metadata", ErrorDescription: "the jwt-bearer grant needs a confidential client: use client_secret_basic or client_secret_post"})
-		return
+		if !codeClient {
+			c.JSON(http.StatusBadRequest, OAuthErrorResponse{Error: "invalid_client_metadata", ErrorDescription: "the jwt-bearer grant needs a confidential client: use client_secret_basic or client_secret_post"})
+			return
+		}
+		grantTypes = slices.DeleteFunc(grantTypes, func(g string) bool { return g == tokenauthpkg.JWTBearerGrantType })
 	}
 
 	oauthClientService := services.NewOAuthClientService(a.config.DB)

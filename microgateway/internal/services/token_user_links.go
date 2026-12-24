@@ -34,13 +34,16 @@ type UserLink struct {
 	// HasMemberApp: the user has a project member App this edge may
 	// serve, so a token can act as the user (R12).
 	HasMemberApp bool
+	// Disabled: the user is disabled, so the subject's tokens are refused.
+	Disabled bool
 }
 
 // userLinks is the links held, and their hash ("" when none were ever
 // sent: an edge that has not heard from a control plane that sends them).
 type userLinks struct {
 	links map[userLinkKey]UserLink
-	// entitlements is each linked user's entitlements.
+	// entitlements is each linked user's entitlements, none for a disabled
+	// user.
 	entitlements map[uint]*delegation.Entitlements
 	hash         string
 	// legacy: the control plane sent no entitlements
@@ -62,7 +65,7 @@ func loadUserLinks(db *gorm.DB) (userLinks, error) {
 	legacy := false
 	for _, r := range rows {
 		pbs = append(pbs, &pb.TokenUserLink{IssuerId: r.IssuerID, IssuerKey: r.IssuerKey, Subject: r.Subject, UserId: r.UserID, DefaultProjectId: r.DefaultProjectID,
-			HasMemberApp: r.HasMemberApp, Entitlements: decodeEntitlements(r.Entitlements)})
+			HasMemberApp: r.HasMemberApp, Disabled: r.Disabled, Entitlements: decodeEntitlements(r.Entitlements)})
 		if !r.EntitlementsSet {
 			legacy = true
 		}
@@ -101,7 +104,10 @@ func newUserLinks(links []*pb.TokenUserLink, legacy bool) userLinks {
 	ents := make(map[uint]*delegation.Entitlements, len(links))
 	for _, l := range links {
 		m[userLinkKey{l.IssuerId, l.Subject}] = UserLink{IssuerKey: l.IssuerKey, UserID: uint(l.UserId), DefaultProjectID: uint(l.DefaultProjectId),
-			HasMemberApp: l.HasMemberApp || legacy}
+			HasMemberApp: l.HasMemberApp || legacy, Disabled: l.Disabled}
+		if l.Disabled {
+			continue
+		}
 		if _, ok := ents[uint(l.UserId)]; !ok && !legacy {
 			ents[uint(l.UserId)] = tokenbinding.Entitlements(l.Entitlements)
 		}
@@ -149,10 +155,11 @@ func (s *TokenBindingStore) ApplyUserLinksFrom(set, withEntitlements bool, links
 				encoded[l.UserID] = e
 			}
 			rows = append(rows, database.TokenUserLink{IssuerID: k.issuerID, Subject: k.subject, IssuerKey: l.IssuerKey, UserID: uint32(l.UserID), DefaultProjectID: uint32(l.DefaultProjectID),
-				HasMemberApp: l.HasMemberApp, Entitlements: e, EntitlementsSet: !next.legacy})
+				HasMemberApp: l.HasMemberApp, Disabled: l.Disabled, Entitlements: e, EntitlementsSet: !next.legacy})
 		}
 		return tx.CreateInBatches(rows, 100).Error
 	})
+	s.linksUnstored = err != nil
 	if err = database.NoteWrite(database.WriteConfiguration, err); err != nil {
 		return fmt.Errorf("store the token user links (they are used, but a restart before the next change loads the previous ones): %w", err)
 	}

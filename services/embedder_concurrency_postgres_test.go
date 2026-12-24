@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -47,21 +46,16 @@ func setupIsolatedPostgresService(t *testing.T) *Service {
 	return NewService(db)
 }
 
-// runConcurrently starts n calls at once and returns their errors.
-func runConcurrently(n int, f func(i int) error) []error {
-	start := make(chan struct{})
-	errs := make([]error, n)
-	var wg sync.WaitGroup
-	for i := 0; i < n; i++ {
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			<-start
-			errs[i] = f(i)
-		}(i)
-	}
-	close(start)
-	wg.Wait()
+// runConcurrently starts n calls at once and returns their errors. Calls that
+// hold every connection of the pool while each waits for one more would wait
+// forever, so it fails the test after a while.
+func runConcurrently(t *testing.T, n int, f func(i int) error) []error {
+	t.Helper()
+	var errs []error
+	_ = pgtest.Within(t, 2*time.Minute, fmt.Sprintf("%d calls at once", n), func() error {
+		errs = pgtest.Concurrently(n, f)
+		return nil
+	})
 	return errs
 }
 
@@ -70,7 +64,7 @@ func runConcurrently(n int, f func(i int) error) []error {
 // and none of them fails.
 func TestEmbedderFindOrCreate_ConcurrentIdentical_Postgres(t *testing.T) {
 	s := setupIsolatedPostgresService(t)
-	errs := runConcurrently(40, func(i int) error {
+	errs := runConcurrently(t, 40, func(i int) error {
 		_, err := s.CreateDatasource(fmt.Sprintf("DS%02d", i), "", "", "", "", 10, 1, nil, "", "pgvector", "", "db",
 			legacy("openai", "https://api.openai.com/v1", "sk", "text-embedding-3-small"), true)
 		return err
@@ -87,7 +81,7 @@ func TestEmbedderFindOrCreate_ConcurrentIdentical_Postgres(t *testing.T) {
 // created, with distinct names, even when they race for the same name.
 func TestEmbedderFindOrCreate_ConcurrentSameName_Postgres(t *testing.T) {
 	s := setupIsolatedPostgresService(t)
-	errs := runConcurrently(12, func(i int) error {
+	errs := runConcurrently(t, 12, func(i int) error {
 		_, err := s.CreateDatasource(fmt.Sprintf("DS%02d", i), "", "", "", "", 10, 1, nil, "", "pgvector", "", "db",
 			legacy("openai", "https://x", fmt.Sprintf("sk-%d", i), "m"), true)
 		return err
@@ -105,7 +99,7 @@ func TestFindOrCreateLinkedEmbedder_Concurrent_Postgres(t *testing.T) {
 	s := setupIsolatedPostgresService(t)
 	llm := &models.LLM{Name: "OpenAI", Vendor: models.OPENAI, Active: true}
 	require.NoError(t, s.DB.Create(llm).Error)
-	errs := runConcurrently(20, func(int) error {
+	errs := runConcurrently(t, 20, func(int) error {
 		_, err := s.FindOrCreateLinkedEmbedder(llm.ID, "text-embedding-3-small", 1)
 		return err
 	})

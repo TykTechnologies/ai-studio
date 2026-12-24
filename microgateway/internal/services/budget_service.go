@@ -45,6 +45,9 @@ type DatabaseBudgetService struct {
 	// means the shared edge sets the budget sync fills (ap6).
 	llmBlocks *BudgetBlocks
 	llmSpend  *LLMBudgetSpend
+	// identity is the user and agent type budgets; nil means the shared
+	// edge set the budget sync fills.
+	identity *IdentityBudgets
 	// now is the clock budget periods are computed at; nil is time.Now.
 	now func() time.Time
 }
@@ -103,6 +106,31 @@ func (s *DatabaseBudgetService) llmBudgetSpend() *LLMBudgetSpend {
 		return s.llmSpend
 	}
 	return edgeLLMBudgetSpend
+}
+
+// IdentityBudgetsEnforced: this build enforces budgets per signed-in user
+// and per agent type (models.EdgeCapabilityIdentityBudgets).
+const IdentityBudgetsEnforced = true
+
+var _ identityBudgetService = (*DatabaseBudgetService)(nil)
+
+func (s *DatabaseBudgetService) identityBudgets() *IdentityBudgets {
+	if s.identity != nil {
+		return s.identity
+	}
+	return edgeIdentityBudgets
+}
+
+// CheckIdentityBudget refuses a request of a verified user (0: none) and
+// agent type ("": none) when the budget of either is spent.
+func (s *DatabaseBudgetService) CheckIdentityBudget(userID uint, agentType string) error {
+	return s.identityBudgets().Check(userID, agentType)
+}
+
+// RecordIdentityUsage adds a request's cost, in dollars, to the budgets of
+// its verified user and agent type.
+func (s *DatabaseBudgetService) RecordIdentityUsage(userID uint, agentType string, dollars float64) {
+	s.identityBudgets().Record(userID, agentType, dollars)
 }
 
 // llmBudgetConfig returns an LLM's budget and period from its config.

@@ -8,8 +8,6 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
 	pb "github.com/TykTechnologies/midsommar/v2/proto/ai_studio_management"
 	"github.com/TykTechnologies/midsommar/v2/services"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -17,9 +15,7 @@ import (
 // Plugins see the gateway's slug for an LLM and whether it has request
 // filters (not which ones), from ListLLMs and GetLLM alike.
 func TestLLMInfoCarriesSlugAndRequestFilterPresence(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
-	require.NoError(t, studiodb.Migrate(db))
+	db := studiodb.Open(t)
 	service := services.NewService(db)
 	ctx := context.Background()
 
@@ -76,9 +72,7 @@ func TestLLMHasRequestFilters(t *testing.T) {
 // Plugins see whether Studio keeps an LLM's request bodies: not when the
 // LLM is set not to log them (eac.66).
 func TestLLMInfoStoresRequestBodies(t *testing.T) {
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
-	require.NoError(t, studiodb.Migrate(db))
+	db := studiodb.Open(t)
 	server := NewLLMManagementServer(services.NewService(db))
 
 	for name, dontLog := range map[string]bool{"Logged": false, "Not Logged": true} {

@@ -230,7 +230,8 @@ func TestBundle(t *testing.T) {
 	assert.Equal(t, empty, string(b), "no policy assigned")
 	b, err = Bundle("eng@1", "Engineering", mustCompile(t, emit.Served, "").raw)
 	require.NoError(t, err)
-	assert.Equal(t, empty, string(b), "an empty policy, without the machine's file")
+	assert.JSONEq(t, `{"config_toml":{"enterprise_managed":[{"id":"eng@1","name":"Engineering","contents":"# This policy has no settings to serve.\n"}]},
+		"requirements_toml":{"enterprise_managed":[]}}`, string(b), "a policy, although it serves nothing")
 
 	b, err = Bundle("eng@1", "Engineering", mustCompile(t, emit.Served, `"models":{"default":"m"},"telemetry":{"enforcement":"lock","enabled":false}`).raw)
 	require.NoError(t, err)
@@ -294,6 +295,39 @@ func TestMCP(t *testing.T) {
 	// An entry without a name that a required server covers loses nothing.
 	r = mustCompile(t, emit.Machine, `"mcp":{"enforcement":"lock","allow":[{"url":"https://*.corp/mcp"}],"required":[{"name":"a","url":"https://a.corp/mcp"}]}`)
 	assert.Empty(t, r.warnings["mcp.allow"])
+}
+
+// A locked list of allowed MCP servers turns plugins off. An empty one
+// already blocks their servers.
+func TestPlugins(t *testing.T) {
+	const blocked, open = "blocks every Codex plugin", "can still install Codex plugins"
+	const hooks = `,"hooks":{"commands":[{"event":"stop","command":"a"}]}`
+	for sections, message := range map[string]string{
+		`"mcp":{"enforcement":"lock","allow":[{"name":"a"}]}`:             blocked,
+		`"mcp":{"enforcement":"lock","allow":[]}`:                         "",
+		`"mcp":{"enforcement":"lock","allow":[{"url":"https://a/*"}]}`:    "", // no entry is written
+		`"mcp":{"enforcement":"lock","deny":[{"name":"a"}]}`:              "", // Codex cannot deny one
+		`"mcp":{"allow":[{"name":"a"}]}`:                                  open,
+		`"mcp":{"allow":[]}`:                                              "",
+		`"permissions":{"enforcement":"lock","ask":["shell:git push *"]}`: "",
+	} {
+		for d, file := range map[emit.Delivery]string{emit.Machine: RequirementsFile, emit.Served: ServedRequirementsFile, emit.User: ConfigFile} {
+			r := mustCompile(t, d, sections+hooks)
+			want := message
+			if d == emit.User {
+				want = ""
+			}
+			for _, m := range []string{blocked, open} {
+				assert.Equal(t, m == want, strings.Contains(r.messages, m), "%s %s: %s", d, sections, m)
+			}
+			features, _ := r.files[file]["features"].(map[string]any)
+			if want == blocked {
+				assert.Equal(t, false, features["plugins"], "%s %s", d, sections)
+			} else {
+				assert.NotContains(t, features, "plugins", "%s %s", d, sections)
+			}
+		}
+	}
 }
 
 func TestPermissions(t *testing.T) {
@@ -410,11 +444,11 @@ func TestSandbox(t *testing.T) {
 	assert.Equal(t, map[string]any{"enabled": true, "domains": map[string]any{"*": "allow"}}, access)
 	got, _, _ = network("workspace_write", `"allow":["a.test"],"deny":["a.test"]`)
 	assert.Equal(t, map[string]any{"a.test": "deny"}, got.(map[string]any)["domains"])
-	for _, mode := range []string{"read_only", "off"} {
+	for mode, code := range map[string]emit.WarningCode{"read_only": emit.WarnNotWritten, "off": emit.WarnNotEnforced} {
 		got, _, r = network(mode, `"allow":["a.test"],"deny":["b.test"]`)
 		assert.Nil(t, got)
-		assert.Equal(t, []emit.WarningCode{emit.WarnNotWritten}, r.warnings["sandbox.network.allow"])
-		assert.Equal(t, []emit.WarningCode{emit.WarnNotWritten}, r.warnings["sandbox.network.deny"])
+		assert.Equal(t, []emit.WarningCode{code}, r.warnings["sandbox.network.allow"])
+		assert.Equal(t, []emit.WarningCode{code}, r.warnings["sandbox.network.deny"])
 	}
 }
 

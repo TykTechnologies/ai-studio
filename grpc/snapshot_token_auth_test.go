@@ -285,8 +285,9 @@ func testTokenBindingTableOnTheStream(t *testing.T, server *ControlServer, db *g
 	euTable, err := liveTokenBindings(db, "eu")
 	require.NoError(t, err)
 	assert.Equal(t, tokenbinding.Table{
-		{IssuerID: 1, TenantID: "t", ClientID: "global-client"}: uint32(global.ID),
-		{IssuerID: 1, TenantID: "t", ClientID: "eu-client"}:     uint32(eu.ID),
+		{IssuerID: 1, TenantID: "t", ClientID: "global-client"}:   {AppID: uint32(global.ID)},
+		{IssuerID: 1, TenantID: "t", ClientID: "eu-client"}:       {AppID: uint32(eu.ID)},
+		{IssuerID: 1, TenantID: "t", ClientID: "inactive-client"}: {AppID: uint32(inactive.ID), Off: true},
 	}, euTable)
 
 	stream, stop := connect(t, server, "edge-1", "default")
@@ -296,8 +297,9 @@ func testTokenBindingTableOnTheStream(t *testing.T, server *ControlServer, db *g
 	assert.True(t, first.Full)
 	table := tokenbinding.FromProto(first.Bindings)
 	assert.Equal(t, tokenbinding.Table{
-		{IssuerID: 1, TenantID: "t", ClientID: "global-client"}: uint32(global.ID),
-	}, table, "approved bindings of active Apps of the edge's namespace only")
+		{IssuerID: 1, TenantID: "t", ClientID: "global-client"}:   {AppID: uint32(global.ID)},
+		{IssuerID: 1, TenantID: "t", ClientID: "inactive-client"}: {AppID: uint32(inactive.ID), Off: true},
+	}, table, "approved bindings of the edge's namespace only, an inactive App's marked off")
 	assert.Equal(t, table.Hash(), first.Hash)
 
 	// A heartbeat announces the hash.
@@ -479,7 +481,7 @@ func TestTokenBindingHashIsCachedUntilAChange(t *testing.T) {
 	ev, err := eventbridge.NewEvent(topicTokenBindingsChanged, "control", eventbridge.DirLocal, map[string]any{})
 	require.NoError(t, err)
 	server.eventBus.Publish(ev)
-	want := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: uint32(a.ID)}.Hash()
+	want := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: {AppID: uint32(a.ID)}}.Hash()
 	require.Eventually(t, func() bool { return server.tokenBindingHash("default") == want }, 5*time.Second, 10*time.Millisecond)
 
 	// A change while the table is read: what was read is not cached over
@@ -507,7 +509,7 @@ func TestTokenBindingsWithheldFromUnlicensedNamespaces(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, admitted)
 
-	want := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: uint32(a.ID)}
+	want := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: {AppID: uint32(a.ID)}}
 	assert.Equal(t, want.Hash(), server.tokenBindingHash("team-a"))
 	assert.Equal(t, tokenbinding.Table{}.Hash(), server.tokenBindingHash("team-b"), "unlicensed: the empty table's hash")
 

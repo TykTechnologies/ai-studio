@@ -81,8 +81,10 @@ func TestCommands(t *testing.T) {
 		assert.Equal(t, 1, code, args)
 		assert.Empty(t, out)
 	}
-	code, out, _ = tyk("version")
-	assert.Equal(t, 0, code)
-	assert.Equal(t, "dev\n", out)
+	for _, arg := range []string{"version", "--version", "-version"} {
+		code, out, _ = tyk(arg)
+		assert.Equal(t, 0, code, arg)
+		assert.Equal(t, "dev\n", out, arg)
+	}
 	require.Equal(t, 0, func() int { c, _, _ := tyk("token", "-h"); return c }())
 }

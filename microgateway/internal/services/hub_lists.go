@@ -42,6 +42,8 @@ const (
 	// hubListSentAgents is the agent Apps sent on request
 	// (AppConfig.agent) that the agents list does not have yet.
 	hubListSentAgents = "sent_agents"
+	// hubListSPIFFEBindings is TokenBindingTable.spiffe_bindings.
+	hubListSPIFFEBindings = "spiffe_bindings"
 )
 
 const (
@@ -219,6 +221,16 @@ func (l *hubLists) settled(err error) bool {
 	}
 	l.retrying = false
 	return true
+}
+
+// allStored reports whether the rows have the latest lists.
+func (l *hubLists) allStored() bool {
+	if l == nil {
+		return true
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.settledLocked()
 }
 
 func (l *hubLists) settledLocked() bool {

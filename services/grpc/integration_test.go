@@ -5,22 +5,20 @@ import (
 	"testing"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/studiodb"
 	pb "github.com/TykTechnologies/midsommar/v2/proto/ai_studio_management"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
-	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
 func TestCompleteServiceScopeWorkflow(t *testing.T) {
 	// Setup test database with all required models
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
+	db := studiodb.OpenEmpty(t)
 
-	err = db.AutoMigrate(&models.Plugin{}, &models.LLM{}, &models.App{})
+	err := db.AutoMigrate(&models.Plugin{}, &models.LLM{}, &models.App{})
 	require.NoError(t, err)
 
 	t.Run("plugin service access authorization lifecycle", func(t *testing.T) {
@@ -71,10 +69,9 @@ func TestCompleteServiceScopeWorkflow(t *testing.T) {
 
 func TestGRPCServiceIntegration(t *testing.T) {
 	// Setup test database
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
+	db := studiodb.OpenEmpty(t)
 
-	err = db.AutoMigrate(&models.Plugin{}, &models.LLM{}, &models.App{})
+	err := db.AutoMigrate(&models.Plugin{}, &models.LLM{}, &models.App{})
 	require.NoError(t, err)
 
 	// Create test service and server
@@ -143,10 +140,9 @@ func TestGRPCServiceIntegration(t *testing.T) {
 
 func TestEnhancedFilteringIntegration(t *testing.T) {
 	// Setup test database with all required models
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
-	require.NoError(t, err)
+	db := studiodb.OpenEmpty(t)
 
-	err = db.AutoMigrate(&models.Plugin{}, &models.LLM{}, &models.App{}, &models.Filter{}, &models.Datasource{})
+	err := db.AutoMigrate(&models.Plugin{}, &models.LLM{}, &models.App{}, &models.Filter{}, &models.Datasource{})
 	require.NoError(t, err)
 
 	// Create services

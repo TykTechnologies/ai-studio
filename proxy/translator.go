@@ -10,8 +10,9 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/helpers"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
-	"github.com/TykTechnologies/midsommar/v2/pkg/ratelimit"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
+	"github.com/TykTechnologies/midsommar/v2/pkg/ratelimit"
 	"github.com/TykTechnologies/midsommar/v2/switches"
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/llms"
 	"github.com/google/uuid"
@@ -122,6 +123,8 @@ func (p *Proxy) runDriverAttempt(ctx context.Context, r *http.Request, a llmAtte
 	if err != nil {
 		return nil, fmt.Errorf("%w: failed to create LLM client: %w", errDriverSetup, err)
 	}
+	// The attempt's own client: a stream has ended when GenerateContent returns.
+	defer switches.CloseClient(llm)
 
 	attemptReq := *req // shallow copy: only Model differs per rung
 	attemptReq.Model = a.model
@@ -438,6 +441,9 @@ func (p *Proxy) serveBufferedChat(w http.ResponseWriter, r *http.Request, conf *
 	w.WriteHeader(http.StatusOK)
 	w.Write(respBody)
 	p.captureOuterCall(r, served, tried, http.StatusOK, reqBody, respBody)
+	if render == nil { // a legacy text completion is none of the ledger's formats
+		recordBridgedLedgerCall(r, contextledger.FormatOpenAI, relay, reqBody, respBody)
+	}
 }
 
 // extractTokenUsageFromContentResponse extracts token usage from langchaingo ContentResponse.
@@ -517,6 +523,7 @@ func (p *Proxy) handleChatCompletionStream(
 	timing.markStreaming()
 	defer timing.releaseLoopback()
 	r = r.WithContext(withStreamTiming(r.Context(), timing))
+	w, tee := teeForLedger(w, r)
 	w = newCallerMarkWriter(w, timing, "text/event-stream", requestFilterFormatOpenAI)
 
 	// Set SSE headers before any writes. Nothing is committed until the first
@@ -625,8 +632,9 @@ func (p *Proxy) handleChatCompletionStream(
 		if a.conf.Vendor == models.BEDROCK {
 			// A Bedrock rung pumps its own stream: once it opens, the response
 			// is committed to it and it writes everything through [DONE].
-			opened, answer, fail := p.bedrockStreamAttempt(w, flusher, r, a, req, completionID, created)
+			opened, whole, answer, fail := p.bedrockStreamAttempt(w, flusher, r, a, req, completionID, created)
 			if opened {
+				recordBridgedLedgerCall(r, contextledger.FormatOpenAI, whole, reqBody, tee.written())
 				if answer != nil {
 					p.captureOuterCall(r, a, tried, http.StatusOK, reqBody, answer)
 				}
@@ -734,6 +742,7 @@ func (p *Proxy) handleChatCompletionStream(
 		Int("frames", framesSent).
 		Msg("streamed chat completion")
 
+	recordBridgedLedgerCall(r, contextledger.FormatOpenAI, relay, reqBody, tee.written())
 	if agenttrace.From(r.Context()) != nil {
 		// The stream was relayed as it came; the capture reads the answer
 		// the driver assembled, in the non-streamed shape.

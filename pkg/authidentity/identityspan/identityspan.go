@@ -32,9 +32,11 @@ const (
 	AttrAgentTypeID               = "tyk.identity.agent_type.id"
 	AttrAgentTypeVersion          = "tyk.identity.agent_type.version"
 	AttrAgentTypeSource           = "tyk.identity.agent_type.source"
+	AttrAgentTypeConflict         = "tyk.identity.agent_type.conflict"
 	AttrManagedPolicyID           = "tyk.identity.managed_policy.id"
 	AttrManagedPolicyVersion      = "tyk.identity.managed_policy.version"
 	AttrManagedPolicyVerification = "tyk.identity.managed_policy.verification"
+	AttrManagedPolicyConflict     = "tyk.identity.managed_policy.conflict"
 	AttrDelegationMode            = "tyk.identity.delegation_mode"
 	AttrIdentityUserID            = "tyk.identity.user.id"
 	AttrSubjectIssuer             = "tyk.identity.subject.issuer"
@@ -45,6 +47,7 @@ const (
 	AttrAssurance                 = "tyk.identity.assurance"
 	AttrCredentialType            = "tyk.identity.credential_type"
 	AttrDelegationDepth           = "tyk.identity.delegation.depth"
+	AttrPriorActors               = "tyk.identity.prior_actors"
 	AttrDecision                  = "tyk.identity.decision"
 	AttrDenyReason                = "tyk.identity.deny_reason"
 	DecisionAllow                 = "allow"
@@ -115,7 +118,8 @@ func UserID(subject string) (string, bool) {
 // fixed order of names. user.id is not among them: it follows the user-id
 // policy of whoever exports the span (UserID for live spans).
 // tyk.identity.delegation.depth is a decimal integer (KeyValue makes it an
-// int). The agent-trace export stores them with the span; live spans use
+// int); a conflict flag, present only when a declared value differed from
+// the verified one, is "true" (a bool). The agent-trace export stores them with the span; live spans use
 // Attributes.
 func Fields(c *authidentity.IdentityContext, agentName string) [][2]string {
 	if c == nil {
@@ -144,6 +148,12 @@ func Fields(c *authidentity.IdentityContext, agentName string) [][2]string {
 		add(AttrManagedPolicyVersion, p.Version)
 		add(AttrManagedPolicyVerification, string(p.Verification))
 	}
+	if c.AgentTypeConflict {
+		add(AttrAgentTypeConflict, "true")
+	}
+	if c.ManagedPolicyConflict {
+		add(AttrManagedPolicyConflict, "true")
+	}
 	add(AttrDelegationMode, string(c.DelegationMode()))
 	if c.UserID != 0 {
 		add(AttrIdentityUserID, strconv.FormatUint(uint64(c.UserID), 10))
@@ -167,6 +177,8 @@ func Fields(c *authidentity.IdentityContext, agentName string) [][2]string {
 	add(AttrAssurance, string(c.Assurance()))
 	add(AttrCredentialType, string(c.CredentialType))
 	add(AttrDelegationDepth, strconv.Itoa(c.DelegationDepth()))
+	// One string, the JSON the analytics rows hold.
+	add(AttrPriorActors, c.PriorActorsJSON())
 	return out
 }
 
@@ -188,9 +200,13 @@ func Attributes(id *authidentity.Identity, agentName string) []attribute.KeyValu
 }
 
 // KeyValue is the attribute for a section 8 field: an int for
-// tyk.identity.delegation.depth, a string otherwise.
+// tyk.identity.delegation.depth, a bool for the conflict flags, a string
+// otherwise.
 func KeyValue(name, value string) attribute.KeyValue {
-	if name == AttrDelegationDepth {
+	switch name {
+	case AttrAgentTypeConflict, AttrManagedPolicyConflict:
+		return attribute.Bool(name, value == "true")
+	case AttrDelegationDepth:
 		if n, err := strconv.Atoi(value); err == nil {
 			return attribute.Int(name, n)
 		}

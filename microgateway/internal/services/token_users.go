@@ -113,32 +113,40 @@ func installedIssuer(id uint) *pb.TokenIssuerConfig {
 	return nil
 }
 
+// tokenUser is a validated token's verified user subject ("" when it has
+// none) and the Studio user it is linked to.
+type tokenUser struct {
+	subject string
+	link    UserLink
+	linked  bool
+}
+
 // tokenUser is the user a validated token's subject is linked to, under
-// the key of the issuer this edge verified it against; ok false when it
+// the key of the issuer this edge verified it against; not linked when it
 // has none (no verified subject, no link, or a link made under another
 // key of the issuer).
-func (a *TokenAuthenticator) tokenUser(res *tokenauth.Result) (subject string, link UserLink, ok bool) {
+func (a *TokenAuthenticator) tokenUser(res *tokenauth.Result) tokenUser {
 	if res == nil {
-		return "", UserLink{}, false
+		return tokenUser{}
 	}
-	subject, ok = tokenauth.UserSubject(res.Identity, res.ClientID)
+	subject, ok := tokenauth.UserSubject(res.Identity, res.ClientID)
 	if !ok || a.bindings == nil {
-		return subject, UserLink{}, false
+		return tokenUser{subject: subject}
 	}
-	link, ok = a.bindings.LookupUser(uint32(res.IssuerID), subject)
+	link, ok := a.bindings.LookupUser(uint32(res.IssuerID), subject)
 	if !ok {
-		return subject, UserLink{}, false
+		return tokenUser{subject: subject}
 	}
 	is := installedIssuer(res.IssuerID)
 	if is == nil {
-		return subject, UserLink{}, false
+		return tokenUser{subject: subject}
 	}
 	key := models.TokenIssuerLinkKey(is.IssuerUrl, is.SubjectClaim, is.Adapter)
 	if key == "" || key != link.IssuerKey {
 		log.Debug().Uint("issuer_id", res.IssuerID).Msg("Token auth: the subject's link was made under another key of its issuer; not a user here")
-		return subject, UserLink{}, false
+		return tokenUser{subject: subject}
 	}
-	return subject, link, true
+	return tokenUser{subject: subject, link: link, linked: true}
 }
 
 // SetCredentialSync gives the authenticator the edge's synced credential
@@ -205,20 +213,34 @@ func (a *TokenAuthenticator) authenticateUser(ctx context.Context, res *tokenaut
 	}, nil
 }
 
-// BoundRefusal is a refusal of a token whose client (or actor) is bound to
-// an App, with the client and the App, for the gateway's log: an admin can
-// tell which client's tokens are refused (a service-only issuer in subject_mode
+// BoundRefusal is an identity refusal of a token that validated, with its
+// client and identity and the App its client (or actor) is bound to (AppID 0:
+// none), for the gateway's log and agent trace: an admin can tell
+// which client's tokens are refused (a service-only issuer in subject_mode
 // auto, whose app tokens name a sub other than the client, is refused as
 // an unlinked user). Err is the refusal (an *authidentity.Error).
 type BoundRefusal struct {
 	ClientID   string
 	AppID      uint
 	IssuerSlug string
+	Identity   *authidentity.IdentityContext
 	Err        error
+}
+
+// refusedToken is the BoundRefusal of res's token for err.
+func refusedToken(res *tokenauth.Result, appID uint, err error) *BoundRefusal {
+	return &BoundRefusal{ClientID: res.ClientID, AppID: appID, IssuerSlug: res.IssuerSlug, Identity: res.Identity, Err: err}
 }
 
 func (e *BoundRefusal) Error() string { return e.Err.Error() }
 func (e *BoundRefusal) Unwrap() error { return e.Err }
+
+// userDisabled is the refusal of a token whose verified subject is linked to
+// a disabled user: the answer for a subject with no user, and the hub is not
+// asked to provision one. appID is the App its client is bound to, if any.
+func userDisabled(res *tokenauth.Result, appID uint32) error {
+	return refusedToken(res, uint(appID), authidentity.NewError(authidentity.ErrSubjectNotProvisioned, "the user linked to the subject is disabled"))
+}
 
 // notProvisioned is the refusal of a verified subject this edge has no user
 // for. When its issuer has just-in-time provisioning on, the hub is asked
@@ -275,33 +297,51 @@ func (a *TokenAuthenticator) agentApp(appID uint32) bool {
 	return InstalledAgents().IsAgent(uint(appID))
 }
 
-// actorApp is the agent App that the verified actor of an unbound client's
-// token is bound to (contract section 2, TAS-84 znqr.308), 0 when there is
-// none. A suspended or revoked agent is refused; one whose App this edge
-// does not hold is a retryable 503, never the user's own access, and so is
-// any verified actor while the edge cannot read the agents it last held.
-func (a *TokenAuthenticator) actorApp(res *tokenauth.Result) (uint32, error) {
+// actingAgent is the agent App that the token's verified actor is bound to,
+// 0 when there is none. A suspended or revoked agent is refused, and so is an
+// actor that is a client whose App is switched off. While the edge cannot
+// read the agents it last held, any verified actor is a retryable 503.
+//
+// So is one that the binding table has as an agent before the registry does:
+// the proxy limits the request to the acting agent's grants by the registry,
+// and would not limit it at all. clientApp is the App the token's own client
+// is bound to, if any, whose access the request has anyway.
+func (a *TokenAuthenticator) actingAgent(res *tokenauth.Result, clientApp uint32) (uint32, error) {
 	registry := InstalledAgents()
 	agent, kind := registry.ActorAgent(agentregistry.Request{Identity: res.Identity, IssuerID: res.IssuerID, TenantID: res.TenantID})
 	if agent != nil && !agent.Usable() {
-		return 0, agentSuspended(agent.AppID)
+		return 0, refusedToken(res, agent.AppID, agentSuspended(agent.AppID))
 	}
 	if registry.Unchecked() && res.Identity != nil && res.Identity.Actor.Verified() {
 		return 0, fmt.Errorf("the token's actor may be an agent, and the agents this gateway last held cannot be read: %w", coresvc.ErrCredentialCheckUnavailable)
 	}
-	var appID uint32
 	if agent != nil && kind != models.AppBindingTokenClient {
-		appID = uint32(agent.AppID)
-	} else if res.Identity != nil && res.Identity.Actor.Verified() {
+		return uint32(agent.AppID), nil
+	}
+	if res.Identity != nil && res.Identity.Actor.Verified() {
 		// An actor that is a client: the binding table decides, as for the
 		// token's own client. It changes before the registry does.
-		id, ok := a.bindings.Lookup(uint32(res.IssuerID), res.TenantID, res.Identity.Actor.ID)
-		if ok && a.agentApp(id) {
-			appID = id
+		b, ok := a.bindings.Lookup(uint32(res.IssuerID), res.TenantID, res.Identity.Actor.ID)
+		if b.Off {
+			return 0, a.clientAppOff(res, b.AppID)
+		}
+		if ok && a.agentApp(b.AppID) {
+			if b.AppID != clientApp && (agent == nil || uint32(agent.AppID) != b.AppID) {
+				return 0, fmt.Errorf("the acting agent %d is not in this gateway's agent list yet: %w", b.AppID, coresvc.ErrCredentialCheckUnavailable)
+			}
+			return b.AppID, nil
 		}
 	}
-	if appID == 0 {
-		return 0, nil
+	return 0, nil
+}
+
+// actorApp is the agent App that a token of an unbound client runs as: its
+// actingAgent (contract section 2, TAS-84 znqr.308). One whose App this edge
+// does not hold is a retryable 503, never the user's own access.
+func (a *TokenAuthenticator) actorApp(res *tokenauth.Result) (uint32, error) {
+	appID, err := a.actingAgent(res, 0)
+	if err != nil || appID == 0 {
+		return 0, err
 	}
 	held, err := a.hasApp(appID)
 	if err != nil {
@@ -313,28 +353,33 @@ func (a *TokenAuthenticator) actorApp(res *tokenauth.Result) (uint32, error) {
 	return appID, nil
 }
 
-// bound serves a token whose client, or whose actor, is bound to appID. When
-// that App is an agent and the token's verified subject is a user (not the
-// client itself), the agent acts for the user (TAS-84 znqr.25, contract section
-// 5): the subject must be linked to a user on this edge, or the token is
-// refused with subject_not_provisioned (and the hub asked to provision the
-// user, as for a token acting as its user); once linked, the request is
-// the agent App's, narrowed to the user's entitlements. A token with no
-// verified user subject (the agent's own, or one whose subject is only
-// asserted, R12) is the agent App's own access.
-func (a *TokenAuthenticator) bound(res *tokenauth.Result, appID uint32, credential string) (*TokenAuthentication, error) {
+// bound serves a token whose client, or whose actor, is bound to appID, as
+// that App. An agent acts for the token's verified subject (not the client
+// itself) when that App is an agent or the token's verified actor is one
+// (TAS-84 znqr.25, znqr.431, contract section 5). The subject must then be
+// linked to a user on this edge, or the token is refused with
+// subject_not_provisioned (and the hub asked to provision the user, as for a
+// token acting as its user); once linked, the request is narrowed to the
+// user's entitlements, and by the proxy to the acting agent's grants.
+// Otherwise it is the App's own access: a token with no verified user
+// subject (the agent's own, or one whose subject is only asserted, R12), or
+// one through an ordinary App's client with no agent acting, whose person is
+// recorded only.
+func (a *TokenAuthenticator) bound(res *tokenauth.Result, appID uint32, user tokenUser, credential string) (*TokenAuthentication, error) {
 	auth := &TokenAuthentication{AppID: uint(appID), Result: res}
-	if !a.agentApp(appID) {
+	var acting uint32
+	if user.subject != "" || res.Identity != nil && res.Identity.Actor.Verified() && res.Identity.Actor.ID != res.ClientID {
+		var err error
+		if acting, err = a.actingAgent(res, appID); err != nil {
+			return nil, err
+		}
+	}
+	if user.subject == "" || acting == 0 && !a.agentApp(appID) {
 		return auth, nil
 	}
-	subject, link, ok := a.tokenUser(res)
-	if subject == "" {
-		return auth, nil
+	if !user.linked {
+		return nil, refusedToken(res, uint(appID), a.notProvisioned(res, user.subject, credential))
 	}
-	if !ok {
-		return nil, &BoundRefusal{ClientID: res.ClientID, AppID: uint(appID), IssuerSlug: res.IssuerSlug,
-			Err: a.notProvisioned(res, subject, credential)}
-	}
-	auth.ForUserID = link.UserID
+	auth.ForUserID = user.link.UserID
 	return auth, nil
 }

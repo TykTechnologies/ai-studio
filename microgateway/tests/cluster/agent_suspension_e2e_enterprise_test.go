@@ -70,6 +70,9 @@ func startAgentEdge(t *testing.T, id string, fwd *forwarder, full bool, maxAge, 
 	require.NoError(t, database.Migrate(db))
 	store, err := services.NewTokenBindingStore(db)
 	require.NoError(t, err)
+	if heartbeat < maxAge { // else the table is too old between two heartbeats
+		store.SetMaxAge(maxAge)
+	}
 	hs := config.HubSpokeConfig{
 		Mode: "edge", EdgeID: id, ControlEndpoints: []string{fwd.addr()},
 		ReconnectInterval: 100 * time.Millisecond, HeartbeatInterval: heartbeat,
@@ -324,7 +327,7 @@ func TestE2E_AgentStatusMissedPushRecoversByHeartbeat(t *testing.T) {
 
 		// The fail-open direction: the agent is suspended, and the edge
 		// then holds the lists from before, as if it missed that push. The registry is
-		// checked, not a credential: the token's binding leaves the table
+		// checked, not a credential: the token's binding is marked off
 		// with the suspension, and the hub evicts and refuses the key, so
 		// those stay refused without the list.
 		usable := func() bool {

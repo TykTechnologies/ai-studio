@@ -109,6 +109,9 @@ func parseAuditQuery(c *gin.Context) (audit.Query, error) {
 	q.IP = strings.TrimSpace(c.Query("ip"))
 	q.RequestID = strings.TrimSpace(c.Query("req_id"))
 	q.AuthMethod = strings.TrimSpace(c.Query("auth_method"))
+	q.ActorType = strings.TrimSpace(c.Query("actor_type"))
+	// Records hold a long subject cut (BoundTraceIdentity): so is the filter.
+	q.OnBehalfOf = models.BoundTraceIdentity(strings.TrimSpace(c.Query("on_behalf_of")))
 	q.Search = strings.TrimSpace(c.Query("search"))
 
 	for _, field := range []struct {
@@ -118,7 +121,8 @@ func parseAuditQuery(c *gin.Context) (audit.Query, error) {
 	}{
 		{"user", &q.UserEmail, 255}, {"action", &q.Action, 128}, {"resource_type", &q.ResourceType, 64},
 		{"resource_id", &q.ResourceID, 255}, {"method", &q.Method, 16}, {"ip", &q.IP, 64},
-		{"req_id", &q.RequestID, 64}, {"auth_method", &q.AuthMethod, 16}, {"search", &q.Search, 255},
+		{"req_id", &q.RequestID, 64}, {"auth_method", &q.AuthMethod, 16}, {"actor_type", &q.ActorType, 16},
+		{"search", &q.Search, 255},
 	} {
 		if len(*field.val) > field.max {
 			return q, fmt.Errorf("%s is too long", field.name)
@@ -194,6 +198,8 @@ func (a *API) getAuditStatus(c *gin.Context) {
 // @Param status_class query string false "2xx, 3xx, 4xx or 5xx"
 // @Param ip query string false "Client IP"
 // @Param req_id query string false "Request ID"
+// @Param actor_type query string false "Kind of actor: user, service_account or agent"
+// @Param on_behalf_of query string false "Subject an agent acted for: the whole value, ignoring case"
 // @Param search query string false "Free text over action, URL, user, resource name, IP, request ID"
 // @Param page query int false "Page (1-based)"
 // @Param page_size query int false "Page size (max 500)"

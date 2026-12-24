@@ -80,6 +80,17 @@ func setupTrafficTestSeeded(t *testing.T, gwCfg config.GatewayConfig, seed func(
 // configuration open to change.
 func setupTrafficTestConfigured(t *testing.T, configure func(cfg *config.Config), seed func(db *gorm.DB, llm *mgwdb.LLM, app *mgwdb.App)) (string, *mockllm.MockLLMBackend) {
 	t.Helper()
+	return setupTrafficTestContainer(t, configure, func(_ *services.ServiceContainer, db *gorm.DB, llm *mgwdb.LLM, app *mgwdb.App) {
+		if seed != nil {
+			seed(db, llm, app)
+		}
+	})
+}
+
+// setupTrafficTestContainer is setupTrafficTestConfigured for a seed that
+// also sets up the gateway's services.
+func setupTrafficTestContainer(t *testing.T, configure func(cfg *config.Config), seed func(c *services.ServiceContainer, db *gorm.DB, llm *mgwdb.LLM, app *mgwdb.App)) (string, *mockllm.MockLLMBackend) {
+	t.Helper()
 
 	db := openTestDB(t)
 	require.NoError(t, mgwdb.Migrate(db))
@@ -158,9 +169,7 @@ func setupTrafficTestConfigured(t *testing.T, configure func(cfg *config.Config)
 		AppID:    app.ID,
 		IsActive: true,
 	}).Error)
-	if seed != nil {
-		seed(db, llm, app)
-	}
+	seed(serviceContainer, db, llm, app)
 
 	srv, err := server.New(cfg, serviceContainer, "test", "test", "test")
 	require.NoError(t, err)

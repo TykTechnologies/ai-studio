@@ -78,6 +78,7 @@ import AgentList from "./pages/AgentList";
 import AgentDetail from "./components/agents/AgentDetail";
 import AgentIdentities from "./pages/AgentIdentities";
 import AgentIdentityDetail from "./pages/AgentIdentityDetail";
+import IdentityBudgets from "./pages/IdentityBudgets";
 import AgentForm from "./components/agents/AgentForm";
 
 import Marketplace from "./components/marketplace/Marketplace";
@@ -88,6 +89,7 @@ import SpendAnomalies from "./pages/SpendAnomalies";
 import AnomalyLinkRedirect from "./components/spend-anomalies/AnomalyLinkRedirect";
 import TokenAuthenticationSettings from "./pages/TokenAuthenticationSettings";
 import SignInClientsSettings from "./pages/SignInClientsSettings";
+import ContextLedgerSettings from "./pages/ContextLedgerSettings";
 import License from "./pages/License";
 import RequireOwner from "./components/rbac/RequireOwner";
 
@@ -104,6 +106,9 @@ import SemanticRouterForm from "./components/semantic-routers/SemanticRouterForm
 import ComplianceOverview from "./pages/ComplianceOverview";
 import AuditTrail from "./pages/AuditTrail";
 import AgentSessions from "./pages/AgentSessions";
+import CodingSessions from "./pages/CodingSessions";
+import CodingSessionDetail from "./pages/CodingSessionDetail";
+import AgentTypes from "./pages/AgentTypes";
 import AgentSessionDetail from "./pages/AgentSessionDetail";
 import Webhooks from "./pages/Webhooks";
 import WebhookDeliveries from "./pages/WebhookDeliveries";
@@ -165,6 +170,7 @@ const mainAdminRoutes = [
   { path: "users/:id/chat-log/:sessionId", element: <UserMessageLog />, permission: P.CHAT_HISTORY_READ },
   { path: "users/edit/:id", element: <UserForm />, permission: P.USERS_WRITE },
   { path: "users/new", element: <UserForm />, permission: P.USERS_WRITE },
+  { path: "identity-budgets", element: <IdentityBudgets />, permission: [P.USERS_READ, P.AGENT_TYPES_READ] },
 
   { path: "llms", element: <LLMList />, permission: P.LLMS_READ },
   { path: "llms/:id", element: <LLMDetails />, permission: P.LLMS_READ },
@@ -249,6 +255,10 @@ const mainAdminRoutes = [
 
   { path: "compliance", element: <ComplianceOverview />, permission: P.COMPLIANCE_READ },
   { path: "audit", element: <AuditTrail />, permission: P.AUDIT_READ },
+  // Sessions of coding agents (TAS-83), in both editions.
+  { path: "coding-sessions", element: <CodingSessions />, permission: P.ANALYTICS_READ },
+  { path: "coding-sessions/:id", element: <CodingSessionDetail />, permission: P.ANALYTICS_READ },
+  { path: "agent-types", element: <AgentTypes />, permission: P.AGENT_TYPES_READ },
   // Agent Call Tracing (Enterprise). Always registered: a CE deep link shows the badge.
   { path: "agent-sessions", element: <AgentSessions />, permission: P.TRACES_READ },
   { path: "agent-sessions/:sessionId", element: <AgentSessionDetail />, permission: P.TRACES_READ },
@@ -296,6 +306,8 @@ const tokenAuthRoutes = [
   { path: "token-authentication", element: <TokenAuthenticationSettings />, permission: FULL_ADMIN },
   // Coding agent sign-in clients (znqr.32), also Enterprise and full administrators.
   { path: "sign-in-clients", element: <SignInClientsSettings />, permission: FULL_ADMIN },
+  // The context ledger (TAS-103), also Enterprise and full administrators.
+  { path: "context-ledger", element: <ContextLedgerSettings />, permission: FULL_ADMIN },
 ];
 
 // Group routes that will be conditionally rendered based on features.feature_groups (ENT only)

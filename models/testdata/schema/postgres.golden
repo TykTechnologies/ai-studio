@@ -481,9 +481,11 @@ TABLE audit_records
   constraint audit_records_pkey PRIMARY KEY (id)
   index CREATE UNIQUE INDEX audit_records_pkey ON audit_records USING btree (id)
   index CREATE INDEX idx_audit_action ON audit_records USING btree (action)
+  index CREATE INDEX idx_audit_actor_type_time ON audit_records USING btree (actor_type, "timestamp")
   index CREATE INDEX idx_audit_auth_method ON audit_records USING btree (auth_method)
   index CREATE INDEX idx_audit_ip ON audit_records USING btree (ip)
   index CREATE INDEX idx_audit_method ON audit_records USING btree (method)
+  index CREATE INDEX idx_audit_on_behalf_of_lower_time ON audit_records USING btree (lower((on_behalf_of)::text), "timestamp")
   index CREATE INDEX idx_audit_req_id ON audit_records USING btree (request_id)
   index CREATE INDEX idx_audit_resource ON audit_records USING btree (resource_type, resource_id)
   index CREATE INDEX idx_audit_route ON audit_records USING btree (route)
@@ -500,6 +502,10 @@ TABLE audit_records
   column user_name character varying(varchar) nullable=YES len=255
   column user_agent character varying(varchar) nullable=YES len=512
   column auth_method character varying(varchar) nullable=YES len=16
+  column actor_type character varying(varchar) nullable=YES len=16
+  column on_behalf_of character varying(varchar) nullable=YES len=255
+  column actor_verification character varying(varchar) nullable=YES len=16
+  column subject_verification character varying(varchar) nullable=YES len=16
   column action character varying(varchar) nullable=YES len=128
   column method character varying(varchar) nullable=YES len=16
   column url character varying(varchar) nullable=YES len=2048
@@ -1133,6 +1139,18 @@ TABLE guardrail_exceptions
   column last_hit_at timestamp with time zone(timestamptz) nullable=YES
   column hit_count bigint(int8) nullable=NO precision=64 scale=0 default=0
   column source_event bigint(int8) nullable=YES precision=64 scale=0
+TABLE identity_budgets
+  constraint identity_budgets_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX identity_budgets_pkey ON identity_budgets USING btree (id)
+  index CREATE UNIQUE INDEX idx_identity_budgets_scope_key ON identity_budgets USING btree (scope, identity_key)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('identity_budgets_id_seq'::regclass)
+  column scope character varying(varchar) nullable=NO len=16
+  column identity_key character varying(varchar) nullable=NO len=255
+  column amount numeric(numeric) nullable=NO
+  column budget_period character varying(varchar) nullable=NO len=16 default=''::character varying
+  column budget_start_date timestamp with time zone(timestamptz) nullable=YES
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE installed_plugin_versions
   constraint fk_installed_plugin_versions_plugin FOREIGN KEY (plugin_id) REFERENCES plugins(id)
   constraint installed_plugin_versions_pkey PRIMARY KEY (id)
@@ -1160,6 +1178,246 @@ TABLE kv_pairs
   column store_key text(text) nullable=NO
   column org_id text(text) nullable=YES
   column store_value bytea(bytea) nullable=YES
+TABLE ledger_blocks
+  partition by RANGE (called_at)
+  constraint ledger_blocks_pkey PRIMARY KEY (call_id, part, ordinal, called_at)
+  index CREATE INDEX idx_ledger_blocks_called_at ON ONLY ledger_blocks USING brin (called_at)
+  index CREATE UNIQUE INDEX ledger_blocks_pkey ON ONLY ledger_blocks USING btree (call_id, part, ordinal, called_at)
+  column call_id bytea(bytea) nullable=NO
+  column part smallint(int2) nullable=NO precision=16 scale=0
+  column ordinal integer(int4) nullable=NO precision=32 scale=0
+  column called_at timestamp with time zone(timestamptz) nullable=NO
+  column kind smallint(int2) nullable=NO precision=16 scale=0
+  column role smallint(int2) nullable=NO precision=16 scale=0
+  column name character varying(varchar) nullable=NO len=255 default=''::character varying
+  column fingerprint bytea(bytea) nullable=NO
+  column chain_hash bytea(bytea) nullable=YES
+  column tool_ref bytea(bytea) nullable=YES
+  column bytes integer(int4) nullable=NO precision=32 scale=0
+  column tokens integer(int4) nullable=NO precision=32 scale=0
+  column apportioned boolean(bool) nullable=NO
+  column category_id smallint(int2) nullable=NO precision=16 scale=0
+  column source smallint(int2) nullable=NO precision=16 scale=0
+  column classifier_llm_id bigint(int8) nullable=YES precision=64 scale=0
+  column confidence real(float4) nullable=YES precision=24
+TABLE ledger_calls
+  partition by RANGE (called_at)
+  constraint ledger_calls_pkey PRIMARY KEY (call_id, called_at)
+  index CREATE INDEX idx_ledger_calls_called_at ON ONLY ledger_calls USING brin (called_at)
+  index CREATE INDEX idx_ledger_calls_request_id ON ONLY ledger_calls USING btree (request_id)
+  index CREATE INDEX idx_ledger_calls_session ON ONLY ledger_calls USING btree (app_id, user_id, session_id, called_at)
+  index CREATE UNIQUE INDEX ledger_calls_pkey ON ONLY ledger_calls USING btree (call_id, called_at)
+  column call_id bytea(bytea) nullable=NO
+  column called_at timestamp with time zone(timestamptz) nullable=NO
+  column request_id character varying(varchar) nullable=NO len=64
+  column edge_id character varying(varchar) nullable=NO len=255 default=''::character varying
+  column app_id bigint(int8) nullable=NO precision=64 scale=0
+  column user_id bigint(int8) nullable=NO precision=64 scale=0
+  column session_id character varying(varchar) nullable=NO len=255
+  column thread_id character varying(varchar) nullable=NO len=255 default=''::character varying
+  column turn_id character varying(varchar) nullable=NO len=255 default=''::character varying
+  column llm_id bigint(int8) nullable=NO precision=64 scale=0
+  column vendor character varying(varchar) nullable=NO len=64
+  column model character varying(varchar) nullable=NO len=255
+  column wire_format character varying(varchar) nullable=NO len=32
+  column fp_version smallint(int2) nullable=NO precision=16 scale=0
+  column key_id integer(int4) nullable=NO precision=32 scale=0
+  column taxonomy_version_id bigint(int8) nullable=NO precision=64 scale=0
+  column delta smallint(int2) nullable=NO precision=16 scale=0
+  column parent_call_id bytea(bytea) nullable=YES
+  column kept_blocks integer(int4) nullable=NO precision=32 scale=0
+  column static_call_id bytea(bytea) nullable=NO
+  column static_blocks integer(int4) nullable=NO precision=32 scale=0
+  column message_blocks integer(int4) nullable=NO precision=32 scale=0
+  column static_set bytea(bytea) nullable=NO
+  column static_digest bytea(bytea) nullable=NO
+  column static_digest_received bytea(bytea) nullable=YES
+  column chain_hash bytea(bytea) nullable=NO
+  column chain_hash_received bytea(bytea) nullable=YES
+  column settings_digest bytea(bytea) nullable=NO
+  column settings_digest_received bytea(bytea) nullable=YES
+  column prompt_cache_key bytea(bytea) nullable=YES
+  column prompt_cache_key_received bytea(bytea) nullable=YES
+  column cache_markers text(text) nullable=YES
+  column uncached_tokens bigint(int8) nullable=NO precision=64 scale=0
+  column cache_read_tokens bigint(int8) nullable=NO precision=64 scale=0
+  column cache_write_tokens bigint(int8) nullable=NO precision=64 scale=0
+  column cache_write_1h_tokens bigint(int8) nullable=NO precision=64 scale=0
+  column output_tokens bigint(int8) nullable=NO precision=64 scale=0
+  column reasoning_tokens bigint(int8) nullable=YES precision=64 scale=0
+TABLE ledger_categories
+  constraint ledger_categories_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX idx_ledger_categories_key ON ledger_categories USING btree (key)
+  index CREATE UNIQUE INDEX ledger_categories_pkey ON ledger_categories USING btree (id)
+  column id smallint(int2) nullable=NO precision=16 scale=0
+  column key character varying(varchar) nullable=NO len=128
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+TABLE ledger_daily_rollups
+  constraint ledger_daily_rollups_pkey PRIMARY KEY (day, user_id, app_id, project_id, team_id, agent_type, llm_id, model, category_id, tool, currency)
+  index CREATE UNIQUE INDEX ledger_daily_rollups_pkey ON ledger_daily_rollups USING btree (day, user_id, app_id, project_id, team_id, agent_type, llm_id, model, category_id, tool, currency)
+  column day date(date) nullable=NO
+  column user_id bigint(int8) nullable=NO precision=64 scale=0
+  column app_id bigint(int8) nullable=NO precision=64 scale=0
+  column project_id bigint(int8) nullable=NO precision=64 scale=0
+  column team_id bigint(int8) nullable=NO precision=64 scale=0
+  column agent_type character varying(varchar) nullable=NO len=64
+  column llm_id bigint(int8) nullable=NO precision=64 scale=0
+  column model character varying(varchar) nullable=NO len=255
+  column category_id smallint(int2) nullable=NO precision=16 scale=0
+  column tool character varying(varchar) nullable=NO len=255
+  column currency character varying(varchar) nullable=NO len=8
+  column calls bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column covered_calls bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column blocks bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column bytes bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column uncached_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column cache_read_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column cache_write_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column output_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column carried_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column apportioned_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column cost_nanos bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column carried_cost_nanos bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
+TABLE ledger_fingerprint_categories
+  constraint ledger_fingerprint_categories_pkey PRIMARY KEY (fingerprint_id, taxonomy_version_id)
+  index CREATE UNIQUE INDEX ledger_fingerprint_categories_pkey ON ledger_fingerprint_categories USING btree (fingerprint_id, taxonomy_version_id)
+  column fingerprint_id bigint(int8) nullable=NO precision=64 scale=0
+  column taxonomy_version_id bigint(int8) nullable=NO precision=64 scale=0
+  column category_id smallint(int2) nullable=NO precision=16 scale=0
+  column source smallint(int2) nullable=NO precision=16 scale=0
+  column classifier_llm_id bigint(int8) nullable=YES precision=64 scale=0
+  column confidence real(float4) nullable=YES precision=24
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
+TABLE ledger_fingerprints
+  constraint ledger_fingerprints_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX idx_ledger_fingerprints_hash ON ledger_fingerprints USING btree (fp_version, key_id, fingerprint)
+  index CREATE INDEX idx_ledger_fingerprints_last_seen_at ON ledger_fingerprints USING btree (last_seen_at)
+  index CREATE UNIQUE INDEX ledger_fingerprints_pkey ON ledger_fingerprints USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('ledger_fingerprints_id_seq'::regclass)
+  column fp_version smallint(int2) nullable=NO precision=16 scale=0
+  column key_id integer(int4) nullable=NO precision=32 scale=0
+  column fingerprint bytea(bytea) nullable=NO
+  column kind smallint(int2) nullable=NO precision=16 scale=0
+  column name character varying(varchar) nullable=NO len=255 default=''::character varying
+  column bytes integer(int4) nullable=NO precision=32 scale=0
+  column sessions bigint(int8) nullable=NO precision=64 scale=0
+  column first_seen_at timestamp with time zone(timestamptz) nullable=NO
+  column last_seen_at timestamp with time zone(timestamptz) nullable=NO
+TABLE ledger_insights
+  constraint ledger_insights_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX idx_ledger_insights_finding ON ledger_insights USING btree (rule, rule_version, scope_type, scope_id, dedupe_key)
+  index CREATE INDEX idx_ledger_insights_last_call_at ON ledger_insights USING btree (last_call_at)
+  index CREATE INDEX idx_ledger_insights_project ON ledger_insights USING btree (project_id, last_call_at)
+  index CREATE INDEX idx_ledger_insights_user ON ledger_insights USING btree (user_id, last_call_at)
+  index CREATE UNIQUE INDEX ledger_insights_pkey ON ledger_insights USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('ledger_insights_id_seq'::regclass)
+  column rule character varying(varchar) nullable=NO len=64
+  column rule_version bigint(int8) nullable=NO precision=64 scale=0
+  column scope_type character varying(varchar) nullable=NO len=16
+  column scope_id character varying(varchar) nullable=NO len=64
+  column dedupe_key character varying(varchar) nullable=NO len=64
+  column app_id bigint(int8) nullable=YES precision=64 scale=0
+  column user_id bigint(int8) nullable=YES precision=64 scale=0
+  column project_id bigint(int8) nullable=YES precision=64 scale=0
+  column agent_type character varying(varchar) nullable=NO len=64 default=''::character varying
+  column evidence_call_ids text(text) nullable=YES
+  column details text(text) nullable=YES
+  column wasted_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column wasted_cost_nanos bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column currency character varying(varchar) nullable=NO len=8 default=''::character varying
+  column first_call_at timestamp with time zone(timestamptz) nullable=NO
+  column last_call_at timestamp with time zone(timestamptz) nullable=NO
+  column dismissed_at timestamp with time zone(timestamptz) nullable=YES
+  column dismissed_by bigint(int8) nullable=YES precision=64 scale=0
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
+TABLE ledger_keys
+  constraint ledger_keys_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX ledger_keys_pkey ON ledger_keys USING btree (id)
+  column id integer(int4) nullable=NO precision=32 scale=0
+  column secret_encrypted text(text) nullable=NO
+  column created_at timestamp with time zone(timestamptz) nullable=NO
+TABLE ledger_session_rollups
+  constraint ledger_session_rollups_pkey PRIMARY KEY (id)
+  index CREATE INDEX idx_ledger_session_rollups_agent_type ON ledger_session_rollups USING btree (agent_type, started_at)
+  index CREATE INDEX idx_ledger_session_rollups_project ON ledger_session_rollups USING btree (project_id, started_at)
+  index CREATE UNIQUE INDEX idx_ledger_session_rollups_session ON ledger_session_rollups USING btree (app_id, user_id, session_id)
+  index CREATE INDEX idx_ledger_session_rollups_started ON ledger_session_rollups USING btree (started_at)
+  index CREATE INDEX idx_ledger_session_rollups_team ON ledger_session_rollups USING btree (team_id, started_at)
+  index CREATE INDEX idx_ledger_session_rollups_user ON ledger_session_rollups USING btree (user_id, started_at)
+  index CREATE INDEX idx_ledger_session_rollups_work_unit_id ON ledger_session_rollups USING btree (work_unit_id)
+  index CREATE UNIQUE INDEX ledger_session_rollups_pkey ON ledger_session_rollups USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('ledger_session_rollups_id_seq'::regclass)
+  column app_id bigint(int8) nullable=NO precision=64 scale=0
+  column user_id bigint(int8) nullable=NO precision=64 scale=0
+  column session_id character varying(varchar) nullable=NO len=255
+  column work_unit_id bigint(int8) nullable=YES precision=64 scale=0
+  column agent_type character varying(varchar) nullable=NO len=64 default=''::character varying
+  column project_id bigint(int8) nullable=YES precision=64 scale=0
+  column team_id bigint(int8) nullable=YES precision=64 scale=0
+  column started_at timestamp with time zone(timestamptz) nullable=NO
+  column ended_at timestamp with time zone(timestamptz) nullable=NO
+  column turns bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column raw_expired_on date(date) nullable=YES
+  column calls bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column covered_calls bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column blocks bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column bytes bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column uncached_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column cache_read_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column cache_write_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column output_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column carried_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column apportioned_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column cost_nanos bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column carried_cost_nanos bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column reasoning_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column currency character varying(varchar) nullable=NO len=8 default=''::character varying
+  column usage text(text) nullable=YES
+  column taxonomy_version_id bigint(int8) nullable=NO precision=64 scale=0
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
+TABLE ledger_settings
+  constraint ledger_settings_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX ledger_settings_pkey ON ledger_settings USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0
+  column enabled boolean(bool) nullable=NO
+  column retention_days bigint(int8) nullable=NO precision=64 scale=0 default=7
+  column taxonomy_version_id bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column classifier_llm_id bigint(int8) nullable=YES precision=64 scale=0
+  column classifier_sample numeric(numeric) nullable=NO
+  column archive text(text) nullable=NO default=''::text
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
+TABLE ledger_turn_rollups
+  constraint ledger_turn_rollups_pkey PRIMARY KEY (id)
+  index CREATE INDEX idx_ledger_turn_rollups_started_at ON ledger_turn_rollups USING btree (started_at)
+  index CREATE UNIQUE INDEX idx_ledger_turn_rollups_turn ON ledger_turn_rollups USING btree (app_id, user_id, session_id, turn_id)
+  index CREATE UNIQUE INDEX ledger_turn_rollups_pkey ON ledger_turn_rollups USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('ledger_turn_rollups_id_seq'::regclass)
+  column app_id bigint(int8) nullable=NO precision=64 scale=0
+  column user_id bigint(int8) nullable=NO precision=64 scale=0
+  column session_id character varying(varchar) nullable=NO len=255
+  column turn_id character varying(varchar) nullable=NO len=255
+  column started_at timestamp with time zone(timestamptz) nullable=NO
+  column ended_at timestamp with time zone(timestamptz) nullable=NO
+  column calls bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column covered_calls bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column blocks bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column bytes bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column uncached_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column cache_read_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column cache_write_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column output_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column carried_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column apportioned_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column cost_nanos bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column carried_cost_nanos bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column reasoning_tokens bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column currency character varying(varchar) nullable=NO len=8 default=''::character varying
+  column usage text(text) nullable=YES
+  column taxonomy_version_id bigint(int8) nullable=NO precision=64 scale=0
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE licensed_namespaces
   constraint licensed_namespaces_pkey PRIMARY KEY (id)
   index CREATE UNIQUE INDEX idx_licensed_namespaces_namespace ON licensed_namespaces USING btree (namespace)
@@ -1188,6 +1446,7 @@ TABLE llm_chat_log_entries
 TABLE llm_chat_records
   constraint llm_chat_records_pkey PRIMARY KEY (id)
   index CREATE INDEX idx_llm_chat_records_agent_time ON llm_chat_records USING btree (agent_id, time_stamp) WHERE (agent_id IS NOT NULL)
+  index CREATE INDEX idx_llm_chat_records_agent_type_time ON llm_chat_records USING btree (agent_type_id, time_stamp) WHERE ((agent_type_id)::text <> ''::text)
   index CREATE INDEX idx_llm_chat_records_app_time ON llm_chat_records USING btree (app_id, time_stamp)
   index CREATE INDEX idx_llm_chat_records_deleted_at ON llm_chat_records USING btree (deleted_at)
   index CREATE INDEX idx_llm_chat_records_identity_user_time ON llm_chat_records USING btree (identity_user_id, time_stamp) WHERE (identity_user_id IS NOT NULL)
@@ -1246,6 +1505,7 @@ TABLE llm_chat_records
   column managed_policy_verification character varying(varchar) nullable=YES len=16
   column session_id character varying(varchar) nullable=YES len=255
   column identity_contract_version character varying(varchar) nullable=YES len=8
+  column prior_actors text(text) nullable=YES
   column request_kind character varying(varchar) nullable=YES len=16 default=''::character varying
   column decision_questions bigint(int8) nullable=YES precision=64 scale=0
   column decision_refusals bigint(int8) nullable=YES precision=64 scale=0
@@ -1814,6 +2074,7 @@ TABLE native_resources
   column user_id bigint(int8) nullable=YES precision=64 scale=0
   column on_behalf_of character varying(varchar) nullable=YES len=255
   column acting_agent character varying(varchar) nullable=YES len=255
+  column identity text(text) nullable=YES
   column project_id bigint(int8) nullable=YES precision=64 scale=0
   column resource_type character varying(varchar) nullable=NO len=128
   column vendor_resource_id character varying(varchar) nullable=NO len=255
@@ -2376,6 +2637,7 @@ TABLE proxy_logs
   column managed_policy_verification character varying(varchar) nullable=YES len=16
   column session_id character varying(varchar) nullable=YES len=255
   column identity_contract_version character varying(varchar) nullable=YES len=8
+  column prior_actors text(text) nullable=YES
   column request_kind character varying(varchar) nullable=YES len=16 default=''::character varying
   column service_tier character varying(varchar) nullable=YES len=32
   column trace_span_id character varying(varchar) nullable=YES len=16
@@ -2813,6 +3075,39 @@ TABLE tags
   column updated_at timestamp with time zone(timestamptz) nullable=YES
   column deleted_at timestamp with time zone(timestamptz) nullable=YES
   column name text(text) nullable=YES
+TABLE taxonomies
+  constraint taxonomies_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX idx_taxonomies_slug ON taxonomies USING btree (slug)
+  index CREATE UNIQUE INDEX taxonomies_pkey ON taxonomies USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('taxonomies_id_seq'::regclass)
+  column slug character varying(varchar) nullable=NO len=128
+  column name character varying(varchar) nullable=NO len=255
+  column description text(text) nullable=NO default=''::text
+  column builtin boolean(bool) nullable=NO
+  column forked_from_version_id bigint(int8) nullable=YES precision=64 scale=0
+  column current_version_id bigint(int8) nullable=YES precision=64 scale=0
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
+TABLE taxonomy_categories
+  constraint taxonomy_categories_pkey PRIMARY KEY (taxonomy_version_id, category_id)
+  index CREATE UNIQUE INDEX taxonomy_categories_pkey ON taxonomy_categories USING btree (taxonomy_version_id, category_id)
+  column taxonomy_version_id bigint(int8) nullable=NO precision=64 scale=0
+  column category_id smallint(int2) nullable=NO precision=16 scale=0
+  column parent_id smallint(int2) nullable=YES precision=16 scale=0
+  column name character varying(varchar) nullable=NO len=255
+  column description text(text) nullable=NO default=''::text
+  column position bigint(int8) nullable=NO precision=64 scale=0
+TABLE taxonomy_versions
+  constraint taxonomy_versions_pkey PRIMARY KEY (id)
+  index CREATE UNIQUE INDEX idx_taxonomy_versions_version ON taxonomy_versions USING btree (taxonomy_id, version)
+  index CREATE UNIQUE INDEX taxonomy_versions_pkey ON taxonomy_versions USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('taxonomy_versions_id_seq'::regclass)
+  column taxonomy_id bigint(int8) nullable=NO precision=64 scale=0
+  column version bigint(int8) nullable=NO precision=64 scale=0
+  column published_at timestamp with time zone(timestamptz) nullable=YES
+  column published_by bigint(int8) nullable=YES precision=64 scale=0
+  column created_at timestamp with time zone(timestamptz) nullable=YES
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE team_app_quotas
   constraint team_app_quotas_pkey PRIMARY KEY (id)
   index CREATE UNIQUE INDEX idx_team_app_quotas_group_id ON team_app_quotas USING btree (group_id)
@@ -2934,6 +3229,7 @@ TABLE tool_call_records
   column managed_policy_verification character varying(varchar) nullable=YES len=16
   column session_id character varying(varchar) nullable=YES len=255
   column identity_contract_version character varying(varchar) nullable=YES len=8
+  column prior_actors text(text) nullable=YES
 TABLE tool_catalogue_mcp_servers
   constraint fk_tool_catalogue_mcp_servers_mcp_server FOREIGN KEY (mcp_server_id) REFERENCES mcp_servers(id)
   constraint fk_tool_catalogue_mcp_servers_tool_catalogue FOREIGN KEY (tool_catalogue_id) REFERENCES tool_catalogues(id)
@@ -3366,6 +3662,24 @@ TABLE webhook_targets
   column lock_version bigint(int8) nullable=NO precision=64 scale=0 default=0
   column created_at timestamp with time zone(timestamptz) nullable=YES
   column updated_at timestamp with time zone(timestamptz) nullable=YES
+TABLE whatif_results
+  constraint whatif_results_pkey PRIMARY KEY (id)
+  index CREATE INDEX idx_whatif_results_created_at ON whatif_results USING btree (created_at)
+  index CREATE INDEX idx_whatif_results_created_by ON whatif_results USING btree (created_by)
+  index CREATE INDEX idx_whatif_results_project_id ON whatif_results USING btree (project_id)
+  index CREATE UNIQUE INDEX whatif_results_pkey ON whatif_results USING btree (id)
+  column id bigint(int8) nullable=NO precision=64 scale=0 default=nextval('whatif_results_id_seq'::regclass)
+  column name character varying(varchar) nullable=NO len=255
+  column created_by bigint(int8) nullable=NO precision=64 scale=0
+  column shared boolean(bool) nullable=NO
+  column project_id bigint(int8) nullable=YES precision=64 scale=0
+  column scope text(text) nullable=NO
+  column levers text(text) nullable=NO
+  column baseline text(text) nullable=NO
+  column projected text(text) nullable=NO
+  column currency character varying(varchar) nullable=NO len=8 default=''::character varying
+  column prices text(text) nullable=NO
+  column created_at timestamp with time zone(timestamptz) nullable=YES
 TABLE work_units
   constraint work_units_pkey PRIMARY KEY (id)
   index CREATE INDEX idx_work_units_agent_type_started ON work_units USING btree (agent_type, started_at)

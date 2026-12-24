@@ -397,13 +397,33 @@ const (
 	// 83: agent type catalog (TAS-83, midsommar-clean-d5wx.17): agent_types
 	//     last_seen_version and request_count (defaulted); an index on
 	//     agent_policy_assignments.pack_id. Additive.
-	// 89: Client ID Metadata Document clients (midsommar-clean-znqr.40):
+	// 84: the context ledger (Enterprise, TAS-103 to TAS-106; new tables,
+	//     additive): ledger_calls and ledger_blocks (partitioned by day on
+	//     Postgres), ledger_keys, ledger_fingerprints,
+	//     ledger_fingerprint_categories, ledger_turn_rollups,
+	//     ledger_session_rollups, ledger_daily_rollups, ledger_settings,
+	//     ledger_categories, taxonomies, taxonomy_versions, taxonomy_categories,
+	//     ledger_insights and whatif_results (midsommar-clean-d5wx.35).
+	// 85: identity_budgets (new table): budgets per signed-in user and per
+	//     agent type (midsommar-clean-znqr.28, TAS-121), and
+	//     idx_llm_chat_records_agent_type_time (partial,
+	//     models.ConcurrentIndexes); native_resources.identity (nullable
+	//     text). Additive. Older code ignores them and sends
+	//     edges no identity budgets: edges keep the last ones synced.
+	// 86: audit_records gains actor_type, on_behalf_of and how each was
+	//     established (actor_verification, subject_verification) (nullable;
+	//     TAS-119, midsommar-clean-znqr.18), with idx_audit_actor_type_time
+	//     and idx_audit_on_behalf_of_lower_time (models.ConcurrentIndexes);
+	//     proxy_logs, llm_chat_records and tool_call_records gain
+	//     prior_actors (nullable, no default; znqr.310). Additive: older
+	//     code ignores them.
+	// 87: Client ID Metadata Document clients (midsommar-clean-znqr.40):
 	//     o_auth_clients jwks and jwks_uri (defaulted) and
 	//     o_auth_client_assertion_jtis (new table). The minimum reader moves
-	//     to 89: older code does not know private_key_jwt and would accept
+	//     to 87: older code does not know private_key_jwt and would accept
 	//     such a client, which has no secret, without an assertion.
-	SchemaVersion          = 89
-	MinReaderSchemaVersion = 89
+	SchemaVersion          = 87
+	MinReaderSchemaVersion = 87
 )
 
 // studioSchemaRowID is the one row of studio_schema.

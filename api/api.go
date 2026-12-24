@@ -92,6 +92,9 @@ type API struct {
 	perfReader     *performance.Reader
 	// dbReadyGrace is DATABASE_READY_GRACE (see SetDatabaseReadyGrace).
 	dbReadyGrace time.Duration
+	// managedSettings serves policies to Claude Code (managedSettingsService).
+	managedSettingsOnce sync.Once
+	managedSettings     *services.ManagedSettingsService
 	// frontend holds the built admin UI, rooted at its build directory.
 	frontend fs.FS
 	// basePath is the path prefix the API and UI are served under ("" for
@@ -363,8 +366,8 @@ func (a *API) Run(addr string, certFile string, keyFile string) error {
 	return server.ListenAndServe()
 }
 
-// Shutdown gracefully shuts down the API server, if Run started one, and the
-// audit trail writer, which runs whether or not the router is served by Run.
+// Shutdown gracefully shuts down the API server, if Run started one. The
+// audit trail goes on: StopAuditTrail.
 func (a *API) Shutdown(ctx context.Context) error {
 	a.serverMu.Lock()
 	server := a.server
@@ -377,15 +380,22 @@ func (a *API) Shutdown(ctx context.Context) error {
 		}
 	}
 
-	if a.auditService != nil {
-		a.auditService.Stop()
-	}
 	if a.authThrottle != nil {
 		_ = a.authThrottle.store.Close()
 	}
 
 	logger.Info("API server stopped successfully")
 	return nil
+}
+
+// StopAuditTrail writes the audit records still queued and stops the writer,
+// which runs whether or not the router is served by Run. After Shutdown, and
+// after the gateway and the control server, whose identity refusals it
+// records too.
+func (a *API) StopAuditTrail() {
+	if a.auditService != nil {
+		a.auditService.Stop()
+	}
 }
 
 // getPaginationParams extracts pagination parameters from the request
@@ -527,6 +537,9 @@ func (a *API) setupRoutes() error {
 	{
 		signIn.GET("/.well-known/oauth-authorization-server", a.handleSignInMetadata)
 		signIn.OPTIONS("/.well-known/oauth-authorization-server", a.handleSignInMetadata)
+		signIn.GET("/managed/settings", a.authThrottle.perIP(limitSettingsPerIP), a.handleManagedSettings)
+		signIn.GET("/policy", a.authThrottle.perIP(limitSettingsPerIP), a.handlePolicyHelper)
+		signIn.GET("/codex/config/bundle", a.authThrottle.perIP(limitSettingsPerIP), a.handleCodexConfigBundle)
 		signIn.GET("/oauth/authorize", a.auth.AuthMiddleware(), refuseServiceAccount(), a.handleOAuthAuthorize)
 		signIn.OPTIONS("/oauth/authorize", a.handleOAuthAuthorize)
 		signIn.POST("/oauth/device_authorization", a.authThrottle.perIP(limitOAuthPerIP), a.handleDeviceAuthorization)
@@ -582,8 +595,7 @@ func (a *API) setupRoutes() error {
 		}
 
 		// A sign-in client's path that no route serves is a 404: the coding
-		// agent asks for optional endpoints there (Claude Code's
-		// managed/settings) and refuses to run on a page.
+		// agent that asks for it cannot read a page.
 		if p := c.Request.URL.Path; p == models.SignInPathPrefix || strings.HasPrefix(p, models.SignInPathPrefix+"/") {
 			c.JSON(http.StatusNotFound, OAuthErrorResponse{Error: "not_found"})
 			return
@@ -678,6 +690,7 @@ func (a *API) setupRoutes() error {
 	authed.GET("/projects/:id/key", a.getMyProjectKey)
 	authed.POST("/projects/:id/key/rotate", a.rotateMyProjectKey)
 	authed.GET("/projects/:id/usage", a.getMyProjectUsage)
+	authed.GET("/projects/:id/agent-setup", a.getMyProjectAgentSetup)
 	// ... and their personal key (never the management API key).
 	authed.GET("/personal-key", a.getMyPersonalKey)
 	authed.POST("/personal-key", a.createMyPersonalKey)
@@ -820,6 +833,7 @@ func (a *API) setupRoutes() error {
 	v1.GET("/team-budgets/settings", authz.Read("groups"), a.getTeamBudgetSettings)
 	v1.PUT("/team-budgets/settings", authz.Write("groups"), a.setTeamBudgetSettings)
 	v1.PUT("/users/:id/budget-team", authz.Write("users"), a.setUserBudgetTeam)
+	a.registerIdentityBudgetRoutes(v1)
 	// Projects (Enterprise; CE answers 402)
 	a.registerProjectRoutes(v1)
 	// Licence (Owner only; the handlers check; CE answers 402)
@@ -1209,6 +1223,17 @@ func (a *API) setupRoutes() error {
 	v1.PUT("/rate-limit-settings/:namespace", authz.FullAdmin, a.upsertRateLimitSettings)
 	v1.DELETE("/rate-limit-settings/:namespace", authz.FullAdmin, a.deleteRateLimitSettings)
 
+	// Context ledger (Enterprise; CE answers 402).
+	v1.GET("/ledger-settings", authz.FullAdmin, a.getLedgerSettings)
+	v1.PUT("/ledger-settings", authz.FullAdmin, a.updateLedgerSettings)
+	v1.GET("/taxonomies", authz.FullAdmin, a.listTaxonomies)
+	v1.POST("/taxonomies", authz.FullAdmin, a.forkTaxonomy)
+	v1.GET("/taxonomies/:id/versions/:version", authz.FullAdmin, a.getTaxonomyVersion)
+	v1.POST("/taxonomies/:id/draft", authz.FullAdmin, a.startTaxonomyDraft)
+	v1.PUT("/taxonomies/:id/draft", authz.FullAdmin, a.saveTaxonomyDraft)
+	v1.DELETE("/taxonomies/:id/draft", authz.FullAdmin, a.discardTaxonomyDraft)
+	v1.POST("/taxonomies/:id/publish", authz.FullAdmin, a.publishTaxonomyDraft)
+
 	// Spend anomaly detection settings and mutes (TAS-64): 404 while
 	// SPEND_ANOMALIES_ENABLED is off.
 	spend := v1.Group("", a.requireSpendAnomaliesEnabled())
@@ -1250,10 +1275,13 @@ func (a *API) setupRoutes() error {
 	v1.GET("/policy-packs/:id", authz.Read("policy-packs"), a.getPolicyPack)
 	v1.PUT("/policy-packs/:id", authz.Write("policy-packs"), a.updatePolicyPack)
 	v1.DELETE("/policy-packs/:id", authz.Delete("policy-packs"), a.deletePolicyPack)
+	v1.POST("/policy-packs/:id/preview", authz.Read("policy-packs"), a.previewPolicyPack)
 	v1.GET("/policy-packs/:id/versions", authz.Read("policy-packs"), a.listPolicyPackVersions)
 	v1.GET("/policy-packs/:id/versions/:version", authz.Read("policy-packs"), a.getPolicyPackVersion)
 	v1.POST("/policy-packs/:id/versions", authz.Publish("policy-packs"), a.publishPolicyPackVersion)
 	v1.POST("/policy-packs/:id/rollback", authz.Publish("policy-packs"), a.rollbackPolicyPack)
+	// A pack puts the policy in force on the machines that get it.
+	v1.POST("/policy-packs/:id/versions/:version/mdm-pack", authz.Publish("policy-packs"), a.downloadPolicyMDMPack)
 	v1.GET("/policy-assignments", authz.Read("policy-packs"), a.listPolicyAssignments)
 	v1.GET("/agent-types", authz.Read("agent-types"), a.listAgentTypes)
 	v1.POST("/agent-types", authz.Write("agent-types"), a.createAgentType)
@@ -1436,6 +1464,9 @@ func (a *API) setupRoutes() error {
 	v1.GET("/analytics/decisions", authz.Read("analytics"), a.getDecisionUsage)
 	v1.GET("/analytics/service-tier-usage", authz.Read("analytics"), a.getServiceTierUsage)
 	v1.GET("/analytics/identity-usage", authz.Read("analytics"), a.getIdentityUsage)
+	v1.GET("/analytics/coding-sessions", authz.Read("analytics"), a.listCodingSessions)
+	v1.GET("/analytics/coding-sessions/:id", authz.Read("analytics"), a.getCodingSession)
+	v1.GET("/analytics/coding-sessions/:id/calls", authz.Read("analytics"), a.listCodingSessionCalls)
 	// MCP traffic proxied by Tyk Gateways (ingested from Tyk Pump).
 	v1.GET("/analytics/mcp/overview", authz.Read("analytics"), a.getMCPAnalyticsOverview)
 	v1.GET("/analytics/mcp/servers/:id/summary", authz.Read("analytics"), a.getMCPServerSummary)

@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync/atomic"
@@ -11,6 +12,7 @@ import (
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
+	"github.com/rs/zerolog/log"
 )
 
 // installedProjectSettings is the projects settings of the snapshot last
@@ -56,11 +58,22 @@ func (e *EdgeProjects) PersonalKeysEnabled() bool {
 // ProjectForApp is the App's project as synced.
 func (e *EdgeProjects) ProjectForApp(appID uint) (projects.AppProject, bool) {
 	var a database.App
-	if err := e.db.Unscoped().Select("id", "project_id", "project_code", "project_archived").
+	if err := e.db.Unscoped().Select("id", "project_id", "project_code", "project_archived", "expected_agent_types", "agent_type_mismatch_action").
 		Where("id = ?", appID).Limit(1).Find(&a).Error; err != nil || a.ProjectID == 0 {
 		return projects.AppProject{}, false
 	}
-	return projects.AppProject{ProjectID: a.ProjectID, BudgetCode: a.ProjectCode, Archived: a.ProjectArchived}, true
+	return projects.AppProject{ProjectID: a.ProjectID, BudgetCode: a.ProjectCode, Archived: a.ProjectArchived, AgentTypes: agentTypeRule(&a)}, true
+}
+
+// agentTypeRule is the project's rule for agent types as synced with the App.
+func agentTypeRule(a *database.App) projects.AgentTypeRule {
+	rule := projects.AgentTypeRule{Action: a.AgentTypeMismatchAction}
+	if len(a.ExpectedAgentTypes) > 0 {
+		if err := json.Unmarshal(a.ExpectedAgentTypes, &rule.Expected); err != nil {
+			log.Warn().Err(err).Uint("app_id", a.ID).Msg("The stored list of expected agent types of the App's project cannot be read")
+		}
+	}
+	return rule
 }
 
 // ResolveRequest applies the hub's rules (enterprise projects service) to
@@ -90,7 +103,7 @@ func (e *EdgeProjects) ResolveRequest(ctx context.Context, cred *models.Credenti
 		return nil, projects.ErrProjectMismatch.WithMessage(fmt.Sprintf(
 			"this App is charged to project %q, not %s", p.BudgetCode, quoteCode(code)))
 	}
-	return &projects.Resolution{ProjectID: p.ProjectID, BudgetCode: p.BudgetCode, App: app}, nil
+	return &projects.Resolution{ProjectID: p.ProjectID, BudgetCode: p.BudgetCode, App: app, AgentTypes: p.AgentTypes}, nil
 }
 
 // memberApp reports whether the synced App is a project's member App. A
@@ -138,7 +151,7 @@ func (e *EdgeProjects) resolvePersonal(ctx context.Context, cred *models.Credent
 		}
 		return nil, err
 	}
-	return &projects.Resolution{ProjectID: a.ProjectID, BudgetCode: a.ProjectCode, App: app}, nil
+	return &projects.Resolution{ProjectID: a.ProjectID, BudgetCode: a.ProjectCode, App: app, AgentTypes: agentTypeRule(a)}, nil
 }
 
 func memberNotAllowed(code string) error {

@@ -286,15 +286,9 @@ func (a *GatewayServiceAdapter) tryRegularTokenValidation(ctx context.Context, s
 		if err == nil && tokenResult.PersonalUserID != 0 {
 			// A personal project key: the gateway resolves it to one of the
 			// user's project Apps (EdgeProjects), never by credential id.
-			uid := tokenResult.PersonalUserID
-			return &models.Credential{
-				ID:     tokenResult.TokenID,
-				KeyID:  tokenResult.TokenName,
-				Secret: secret,
-				Active: true,
-				Kind:   models.CredentialKindPersonal,
-				UserID: &uid,
-			}, nil
+			cred := tokenResult.PersonalCredential()
+			cred.Secret = secret
+			return cred, nil
 		}
 		if err == nil {
 			// On-demand token validation succeeded

@@ -198,7 +198,7 @@ func (s *Service) pendingAgentMember(app *models.App) (projects.PendingAgentMemb
 // claim has lapsed. If clearing the awaiting-approval flag fails, that is
 // reported and approving again clears it (finishProjectAgentApproval).
 func (s *Service) approvePendingAgentMember(pm projects.PendingAgentMembers, appID, userID uint) (*models.App, error) {
-	if err := pm.ApprovePendingAgentMember(context.Background(), appID); err != nil {
+	if err := pm.ApprovePendingAgentMember(projects.WithApprover(context.Background(), userID), appID); err != nil {
 		return nil, fmt.Errorf("approving the agent member of App %d: %w", appID, err)
 	}
 	_, _, err := s.SetAppGovernanceState(appID, nil, map[string]string{TokenClientPendingApprovalFlag: ""}, "Approved", tokenClientFlagSetter)

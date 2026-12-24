@@ -52,7 +52,7 @@ func allowAll(NavItem) bool { return true }
 func TestAdminNavGroupOrder(t *testing.T) {
 	nav := filterNav(adminNav(navInputs{features: features(allFeatures()), enterprise: true}), allowAll)
 	assert.Equal(t, []string{
-		"Overview", "Analytics", "Spend anomalies", "Access", "Catalogs", "Agent sessions", "Model management",
+		"Overview", "Analytics", "Spend anomalies", "Access", "Catalogs", "Agent sessions", "Coding agents", "Model management",
 		"Context management", "Portal administration", "Community", "Governance",
 		"Settings", "Chat administration", "Plugins",
 	}, labels(nav))
@@ -165,6 +165,8 @@ func TestFilterNavByPermission(t *testing.T) {
 	require.NotNil(t, find(ent, "sign-in-clients"))
 	assert.Equal(t, "/admin/sign-in-clients", find(ent, "sign-in-clients").Path)
 	assert.Nil(t, find(full, "sign-in-clients"), "Community Edition")
+	require.NotNil(t, find(ent, "context-ledger"))
+	assert.Nil(t, find(full, "context-ledger"), "Community Edition")
 	assert.Nil(t, find(filterNav(adminNav(navInputs{features: features(allFeatures()), enterprise: true}), func(it NavItem) bool {
 		return it.Permission == "llms:read"
 	}), "token-authentication"))

@@ -384,7 +384,7 @@ func slowResponseGuardrail() *models.Filter {
 	})
 	return &models.Filter{Name: "slow", Kind: models.FilterKindGuardrail, ResponseFilter: true, Config: models.JSONMap{
 		"provider": "test_slow", "detectors": []any{map[string]any{"name": "x"}}, "on_detect": "block",
-		"stream": map[string]any{"evaluate_every_chars": 1},
+		"stream": map[string]any{"evaluate_every_chars": 1}, "timeout_ms": noTimeoutMs,
 	}}
 }
 
