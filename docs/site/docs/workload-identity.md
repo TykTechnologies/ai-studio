@@ -62,12 +62,12 @@ A certificate is public. If the load balancer lets a header through that the cli
 
 - **Name only the load balancers in `SPIFFE_X509_TRUSTED_PROXIES`.** Anyone who can connect from a trusted address can claim any certificate they have a copy of.
 - **Remove or overwrite both headers**: the one with the certificate, and with `rfc9440` also the one with `-Chain`.
-- Don't let clients in before the [forged header test](#test-with-a-forged-header) has passed. The one exception is in step 3 below.
+- Don't let clients in before the [forged header test](#test-with-a-forged-header) has passed.
 :::
 
 1. Configure the load balancer: see [nginx](#nginx), [Envoy](#envoy) and [AWS Application Load Balancer](#aws-application-load-balancer).
 2. Set the header, and the addresses to trust, on the Microgateway.
-3. Run the [forged header test](#test-with-a-forged-header). This step is required, except behind an AWS Application Load Balancer that is set up exactly as [described below](#aws-application-load-balancer). We recommend it there too.
+3. Run the [forged header test](#test-with-a-forged-header). This step is required.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -149,7 +149,7 @@ Tested in December 2026 with X.509-SVIDs from SPIRE, in both mutual TLS modes, w
 `passthrough` is easier to run, because there is no trust store to keep up to date. With `verify`, a workload whose CA is missing from the trust store cannot connect. SPIRE's own CA changes [about every 20 hours by default](#the-trust-domain-s-bundle).
 
 ::: warning Forward to the Microgateway from HTTPS listeners only
-A plain HTTP listener on the same load balancer may only redirect. We tested forged headers on HTTPS listeners only. If any other listener forwards to the Microgateway, the [forged header test](#test-with-a-forged-header) is required, on that listener too.
+A plain HTTP listener must never forward to the Microgateway. It may only redirect to HTTPS.
 :::
 
 **1. Create the listener**, here with `passthrough`:
@@ -192,18 +192,17 @@ aws ec2 authorize-security-group-ingress --group-id "$GATEWAY_SG" --ip-permissio
   "[{\"IpProtocol\":\"tcp\",\"FromPort\":8080,\"ToPort\":8080,\"UserIdGroupPairs\":[{\"GroupId\":\"$ALB_SG\"}]}]"
 ```
 
-**4. Set the Microgateway's variables.** Trust only the load balancer's subnets:
+**4. Set the Microgateway's variables.** Trust only the load balancer's subnets. If you can, use subnets that hold only the load balancer: anything else in them that can reach the Microgateway could claim any certificate, which is why step 3 is required.
 
 ```bash
 SPIFFE_X509_HEADER=X-Amzn-Mtls-Clientcert   # with verify: X-Amzn-Mtls-Clientcert-Leaf
 SPIFFE_X509_TRUSTED_PROXIES=10.0.1.0/26,10.0.1.64/26   # the load balancer's subnets
 ```
 
-**5. Run the [forged header test](#test-with-a-forged-header)** on your own setup. We recommend it, also after every change.
+**5. Run the [forged header test](#test-with-a-forged-header)** on your own setup before you let clients in, and again after every change.
 
 Not tested:
 
-- plain HTTP listeners;
 - certificate revocation lists;
 - a change of the CA in a trust store that is in use;
 - CloudFront or a Network Load Balancer in front of the Application Load Balancer;
