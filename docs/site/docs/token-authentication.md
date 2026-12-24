@@ -185,6 +185,21 @@ No user is created when the token has no email, or when a user with that email e
 
 **Teams.** Set a **Groups claim** to give users their teams from the identity provider. **Group mapping** turns claim values into teams. If no value maps, the user gets the **Default team**, when one is set. Everybody keeps the built-in Default group.
 
+**When teams change.** With a groups claim, a person's teams follow their tokens:
+
+- On the first request with a token that has other groups, the Microgateway asks AI Studio to update the teams, and then serves the request with the new access. A token with the same groups is served without asking.
+- The newest token counts. A token that was issued earlier, and is still valid, is served with the teams the person has now.
+- A token that would change the teams needs an `iat` claim (when it was issued). Without one, or with one in the future, it is refused with 401.
+- A token without the groups claim gives the Default team, as at SSO sign-in. Two kinds of token leave the teams as they are: one where the identity provider left the groups out because there are too many (Microsoft Entra ID), and one that names an [agent](./agent-identity.md) acting for the person.
+- If AI Studio cannot be reached or cannot update the teams, a token that would change them gets 503 `credential_check_unavailable` with `Retry-After`. Tokens with unchanged groups go on working.
+- Teams you change by hand stay until the person's token has other groups.
+
+After a Microgateway has served a person's newer token, it reports it to AI Studio in the background, so that an older token used elsewhere does not bring back a team that was removed. Requests do not wait for this. If 10,000 people get new tokens at the same time, a Microgateway needs up to about 17 minutes to report them (calculated, not measured).
+
+**Upgrade every Microgateway to 2.4 before you rely on this.** An older Microgateway serves the newer token and reports nothing, so a token from before the removal can still bring the team back.
+
+A removed team can also come back if the person's newer tokens never reached AI Studio: they were not used at a Microgateway, or they expired, or the Microgateway restarted, before the report. The same applies if the newer tokens say nothing about groups, because they do not show that a team was removed. The person's next newer token with groups corrects it, and so does their next SSO sign-in. Short token lifetimes at the identity provider make this less likely. Keep the clocks of the Microgateways, AI Studio and the identity provider in sync: a token whose issue time is more than a minute ahead of the Microgateway's clock is not reported at that use.
+
 **What drops links.** Changing an issuer's URL, subject claim or adapter deletes all its links, because the same ID could then mean somebody else. The audit trail records how many. Deleting the issuer deletes them too.
 
 **Links are global.** Every Microgateway gets the links of all users, whatever its namespace. The access that comes with a link is limited to global resources and those of the Microgateway's own namespace.
@@ -287,7 +302,7 @@ A valid token that names a person, or an agent, can be refused with a code the c
 | 400 | `project_required` | Send `X-Tyk-Project`, or have the user choose a default project. |
 | 403 | `membership_suspended` | The user's membership in the project is suspended. |
 | 403 | `user_tokens_unavailable` | Set `EDGE_CREDENTIAL_SYNC=full` on the Microgateway. If it is set, the control plane does not offer credential sync. |
-| 503 | `credential_check_unavailable` | Retry after the time in `Retry-After`. The Microgateway's credential list or client bindings have not synced yet, or AI Studio last confirmed them longer ago than `EDGE_CREDENTIAL_SYNC_MAX_AGE`. Or it has no usable signing keys for the token's issuer; check that it can reach the issuer. |
+| 503 | `credential_check_unavailable` | Retry after the time in `Retry-After`. The Microgateway's credential list or client bindings have not synced yet, or AI Studio last confirmed them longer ago than `EDGE_CREDENTIAL_SYNC_MAX_AGE`. Or it has no usable signing keys for the token's issuer; check that it can reach the issuer. Or the person's [teams](#linking-people-to-users) could not be updated; the Microgateway's log says why. |
 
 [Agent Identity](./agent-identity.md#error-codes) lists the other identity codes.
 
