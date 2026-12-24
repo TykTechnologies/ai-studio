@@ -7,7 +7,7 @@ The Portal has ready-made settings for Claude Code and Codex, so that they send 
 | Enterprise | A project's page, **Set up a coding agent** | You sign in with `tyk-ai`, or use your project key if sign-in is off |
 | Community | An App's page, **Set up a coding agent** | The App's secret, in an environment variable |
 
-> **This setup is not enforced.** You can change these settings, and settings from elsewhere can override them. A repository's own settings override yours in Claude Code, including the address that your token and prompts are sent to. `claude -p` does not ask whether you trust a repository, so only run it in repositories that you trust. Where the settings have to hold, such as in CI, ask your administrator to [install them on the machine](./coding-agent-policies.md#how-settings-reach-a-machine).
+> **This setup is not enforced.** You can change these settings, and settings from elsewhere can override them. In Claude Code, a repository's own settings [override yours](https://code.claude.com/docs/en/settings#settings-precedence), including the address that your token and prompts are sent to. `claude -p` [does not ask](https://code.claude.com/docs/en/security) whether you trust a repository, so only run it in repositories that you trust. Where the settings have to hold, such as in CI, ask your administrator to [install them on the machine](./coding-agent-policies.md#how-settings-reach-a-machine).
 
 ## Enterprise: with a project
 
@@ -60,7 +60,7 @@ The page says why. The usual reasons:
 |---|---|
 | No model provider that fits | Claude Code needs an Anthropic or Amazon Bedrock provider in the project or App, and Codex an OpenAI one |
 | The gateway's address is not configured | An administrator sets `PROXY_URL` |
-| The policy needs sign-in, which is turned off | An administrator turns on [sign-in for the agent](./coding-agent-sign-in.md), or changes the policy |
+| The policy needs sign-in, which is turned off | An administrator turns on [sign-in for the agent](./coding-agent-sign-in.md) (Enterprise), or changes the policy |
 | The policy locks the gateway, but has no address for this agent | An administrator adds the address to the policy |
 
 ## For administrators
