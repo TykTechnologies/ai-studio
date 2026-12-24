@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Link as RouterLink, useParams } from "react-router-dom";
+import { Link as RouterLink, useParams, useSearchParams } from "react-router-dom";
 import { Alert, Box, CircularProgress, Grid, Link, Tab, Tabs, Typography } from "@mui/material";
 import DataTable from "../components/common/DataTable";
 import Section from "../components/common/Section";
 import CallBreakdownDialog from "../components/coding-agents/CallBreakdownDialog";
 import SessionBreakdown from "../components/coding-agents/SessionBreakdown";
+import SessionInsights from "../components/coding-agents/SessionInsights";
 import SessionScreeningHits from "../components/coding-agents/SessionScreeningHits";
 import SessionToolCalls from "../components/coding-agents/SessionToolCalls";
 import SessionUserCell from "../components/coding-agents/SessionUserCell";
@@ -37,7 +38,7 @@ const Fact = ({ label, children }) => (
   </Grid>
 );
 
-const TABS = { calls: "Calls", context: "Context cost", tools: "Tool calls", hits: "Screening hits" };
+const TABS = { calls: "Calls", context: "Context cost", tools: "Tool calls", hits: "Screening hits", insights: "Insights" };
 
 const HOUR = 60 * 60 * 1000;
 
@@ -61,7 +62,10 @@ const CodingSessionDetail = () => {
   const [chosenTab, setTab] = useState("calls");
   const tab = isEnterprise ? chosenTab : "calls";
   const tabs = Object.entries(TABS).filter(([value]) => value !== "hits" || can(P.COMPLIANCE_READ));
-  const [openCall, setOpenCall] = useState(null);
+  // ?call=<id> opens a call, so that insights can link to it.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const callParam = searchParams.get("call");
+  const openCallId = isEnterprise && /^\d+$/.test(callParam || "") ? Number(callParam) : null;
   const catalog = useAgentTypeCatalog();
   const [session, setSession] = useState(null);
   const [notFound, setNotFound] = useState(false);
@@ -79,7 +83,6 @@ const CodingSessionDetail = () => {
     setSession(null);
     setCalls({ data: [], total: 0 });
     setCallsError("");
-    setOpenCall(null);
     setNotFound(false);
     setError("");
     codingSessionService
@@ -197,7 +200,7 @@ const CodingSessionDetail = () => {
         const cost = formatMoney(c.cost, c.currency);
         if (!isEnterprise) return cost;
         return (
-          <Link component="button" type="button" title="Show the context cost of this call" onClick={() => setOpenCall(c)}>
+          <Link component="button" type="button" title="Show the context cost of this call" onClick={() => setSearchParams({ call: c.id })}>
             {cost}
           </Link>
         );
@@ -283,6 +286,7 @@ const CodingSessionDetail = () => {
             {tab === "context" && <SessionBreakdown key={id} id={id} />}
             {tab === "tools" && <SessionToolCalls key={id} id={id} />}
             {tab === "hits" && <SessionScreeningHits key={id} id={id} />}
+            {tab === "insights" && <SessionInsights key={id} id={id} />}
             {tab === "calls" && (
               <>
                 {callsError && (
@@ -309,7 +313,14 @@ const CodingSessionDetail = () => {
           </Box>
         </Section>
       </ContentBox>
-      {isEnterprise && openCall && <CallBreakdownDialog sessionId={id} call={openCall} onClose={() => setOpenCall(null)} />}
+      {openCallId && (
+        <CallBreakdownDialog
+          key={openCallId}
+          sessionId={id}
+          call={calls.data.find((c) => c.id === openCallId) || { id: openCallId }}
+          onClose={() => setSearchParams({}, { replace: true })}
+        />
+      )}
     </>
   );
 };

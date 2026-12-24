@@ -29,6 +29,26 @@ const amounts = (over = {}) => ({
   carried_cost: 2,
   ...over,
 });
+const insight = (over = {}) => ({
+  id: 1,
+  rule: "tool_call_loop",
+  rule_version: 1,
+  calls: 4,
+  call_ids: [8, 9],
+  details: { tool: "Bash" },
+  wasted_tokens: 700,
+  wasted_cost: 0.5,
+  currency: "USD",
+  first_call_at: "2026-12-02T10:00:00Z",
+  last_call_at: "2026-12-02T10:04:00Z",
+  coding_session_id: 5,
+  session: { calls: 12, covered_calls: 11 },
+  app_id: 1,
+  project_id: null,
+  agent_type_id: "claude_code",
+  ...over,
+});
+let insights;
 let answers;
 let lists;
 const totals = (data, over = {}) => ({ calls: 10, covered_calls: 10, data, ...over });
@@ -66,10 +86,12 @@ beforeEach(() => {
       { key: "", name: "", usage: [amounts({ cost: 1 })] },
     ]),
   };
+  insights = { data: [], meta: { total_count: 0 }, totals: [], calls: 10, covered_calls: 10 };
   lists = { "/projects": [], "/groups": [], "/apps": [], "/users": [] };
   apiClient.get.mockReset();
   apiClient.get.mockImplementation((url, config) => {
     if (url === "/analytics/ledger") return Promise.resolve({ data: answers[config.params.group_by] });
+    if (url === "/analytics/insights") return Promise.resolve({ data: insights });
     if (lists[url]) return Promise.resolve({ data: { data: lists[url] } });
     return Promise.reject(new Error(`unexpected ${url}`));
   });
@@ -126,6 +148,15 @@ it("shows the first tools until all are wanted", async () => {
   expect(screen.getAllByText(/^t\d+$/)).toHaveLength(25);
 });
 
+it("counts a tool with several currencies once", async () => {
+  const usage = [amounts(), amounts({ currency: "EUR" })];
+  answers.tool = totals(Array.from({ length: 21 }, (_, i) => ({ key: `t${i}`, name: `t${i}`, usage })));
+  show();
+  expect(await screen.findAllByText(/^t\d+$/)).toHaveLength(40);
+  fireEvent.click(screen.getByText("Show all 21"));
+  expect(screen.getAllByText(/^t\d+$/)).toHaveLength(42);
+});
+
 it("filters by agent type from the table", async () => {
   show("?project=4");
   lists["/projects/4"] = { id: 4, attributes: { name: "Alpha" } };
@@ -159,6 +190,46 @@ it("offers only the filters whose lists the user may read", async () => {
   show();
   expect(await screen.findByLabelText("App")).toBeInTheDocument();
   ["Project", "Team", "User"].forEach((label) => expect(screen.queryByLabelText(label)).not.toBeInTheDocument());
+});
+
+describe("insights", () => {
+  beforeEach(() => {
+    insights = {
+      ...insights,
+      data: [insight(), insight({ id: 2, coding_session_id: null, call_ids: [3], calls: 1, agent_type_id: "" })],
+      meta: { total_count: 12 },
+      totals: [
+        { rule: "tool_call_loop", currency: "USD", insights: 11, wasted_tokens: 7000, wasted_cost: 5 },
+        { rule: "tool_call_loop", currency: "", insights: 1, wasted_tokens: 10, wasted_cost: 0 },
+      ],
+    };
+  });
+
+  it("shows the totals by rule and currency, and each with its session and calls", async () => {
+    show("?start=2026-12-01&end=2026-12-07&type=claude_code");
+    expect(await rowsOf("Insights by rule")).toEqual([
+      ["Tool call loop", "11", "~7,000", "~$5.00"],
+      ["Tool call loop", "1", "~10", "Not known"],
+    ]);
+    const rows = await rowsOf("Insights");
+    expect(rows[0].slice(0, 4)).toEqual(["Tool call loopVersion 1", "Claude Code11 of 12 calls covered", "Tool: Bash", "8, 9The first 2 of 4 calls"]);
+    expect(rows[1][1]).toBe("Unknown11 of 12 calls covered");
+    expect(screen.getByRole("link", { name: "9" })).toHaveAttribute("href", "/admin/coding-sessions/5?call=9");
+    expect(screen.queryByRole("link", { name: "3" })).not.toBeInTheDocument();
+    expect(requests("/analytics/insights")).toEqual([
+      { start_date: "2026-12-01", end_date: "2026-12-07", agent_type_id: "claude_code", page: 1, page_size: 10 },
+    ]);
+  });
+
+  it("shows one rule only, and pages", async () => {
+    show();
+    fireEvent.click(await screen.findByRole("button", { name: "Go to next page" }));
+    await waitFor(() => expect(requests("/analytics/insights").pop()).toMatchObject({ page: 2 }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Tool call loop" })[0]);
+    await waitFor(() => expect(requests("/analytics/insights").pop()).toMatchObject({ rule: "tool_call_loop", page: 1 }));
+    fireEvent.click(screen.getByRole("button", { name: "Show every rule" }));
+    await waitFor(() => expect(requests("/analytics/insights").pop()).not.toHaveProperty("rule"));
+  });
 });
 
 it("shows what the server says", async () => {
