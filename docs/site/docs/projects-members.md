@@ -274,7 +274,7 @@ A temporary failure to look up the project answers 503. Retry it.
 ## Budgets
 
 - **Your allocation** is the most you may spend in a project per budget period (monthly, weekly or daily, as the project's). When it is spent, your requests in that project are refused with 403 ([`budget_exceeded`](#budget-refusals)) until the next period. Your other projects are not affected.
-- **Your own budget**, if your administrator has set one for you, covers what you spend with all your project keys and your personal key. Edge gateways refuse your requests once it is spent. See [Budgets per User and per Agent Type](./budgeting.md#budgets-per-user-and-per-agent-type-enterprise).
+- **Your own budget**, if your administrator has set one for you, covers what you spend with all your project keys, your personal key and the coding tools you are signed in to. Edge gateways refuse your requests once it is spent. See [Budgets per User and per Agent Type](./budgeting.md#budgets-per-user-and-per-agent-type-enterprise).
 - **The project's budget** covers everyone's spend in the project, including chat. When the administrator has set the project to block, every member's requests are refused once it is spent, whatever is left of their own allocation. The project page shows how much of it has been used, as a percentage.
 
 Your Leads and Coordinators are alerted as you approach your allocation.
