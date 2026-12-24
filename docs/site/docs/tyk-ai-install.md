@@ -83,6 +83,8 @@ sudo ln -sf /opt/tyk-ai/tyk-ai /usr/local/bin/tyk-ai
 
 The link must belong to root, and so should the folder `/usr/local/bin`. Check with `ls -ld /usr/local/bin`. On Intel Macs with Homebrew the folder often belongs to a user, and that user can then replace the link with another program.
 
+An agent started from the Dock may not have `/usr/local/bin` in its `PATH`. If it does not find `tyk-ai`, start it from a terminal to check.
+
 ### Windows
 
 In PowerShell, opened with **Run as administrator**:
@@ -118,7 +120,11 @@ On Windows, the path needs quotes because it contains a space, and in JSON also 
 
 > **In review** (#1894). This works only with a `tyk-ai` that contains that change.
 
-Claude Code can run a [policy helper](https://code.claude.com/docs/en/settings-reference#policyhelper) at each start, which gets it the settings of the user's policy. `tyk-ai` does this when it runs under the name `tyk-ai-policy`. As an administrator:
+Claude Code can run a [policy helper](https://code.claude.com/docs/en/settings-reference#policyhelper) at each start, which gets it the settings of the user's policy. `tyk-ai` does this when it runs under the name `tyk-ai-policy`.
+
+**This is an alternative to signing in to AI Studio from Claude Code itself.** With that sign-in, AI Studio serves the settings. They take precedence, and the helper does not run.
+
+As an administrator:
 
 1. Put a second copy of the same program in the same folder:
 
@@ -148,7 +154,12 @@ Claude Code can run a [policy helper](https://code.claude.com/docs/en/settings-r
 
    Keep the 30 seconds. Claude Code waits 10 by default, and the helper can need longer when it renews a token. If the helper fails or takes too long, Claude Code does not start.
 
-On Linux:
+**Put everything you need in both places, the policy and the managed settings file:**
+
+- **With a policy assigned,** Claude Code uses the policy and ignores the rest of the file, apart from [a few keys](https://code.claude.com/docs/en/settings-reference#policyhelper). Proxy and certificate settings or locks that are only in the file are then lost without a message.
+- **With no policy assigned,** the other settings in the file apply. Keep the locks there too.
+
+Steps 1 and 2 on Linux:
 
 ```bash
 sudo install -o root -g root -m 0755 tyk-ai /opt/tyk-ai/tyk-ai-policy
@@ -156,7 +167,7 @@ echo '{"studio": "https://studio.example.com"}' | sudo tee /opt/tyk-ai/tyk-ai-po
 sudo chmod 0644 /opt/tyk-ai/tyk-ai-policy.json
 ```
 
-The user must be signed in with `tyk-ai login --agent claude-code`, see [Sign in for the first time](#sign-in-for-the-first-time).
+The user must be signed in with `tyk-ai login --agent claude-code` and the same address as in `tyk-ai-policy.json`. See [Sign in for the first time](#sign-in-for-the-first-time).
 
 **When you update `tyk-ai`, replace both copies.**
 
