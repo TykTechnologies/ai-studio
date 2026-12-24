@@ -1990,6 +1990,19 @@ definitions:
       meta:
         $ref: '#/definitions/api.CodingSessionPageMeta'
     type: object
+  api.CodingSessionHitToolCall:
+    properties:
+      call_id:
+        type: integer
+      mcp_server:
+        type: string
+      sub_agent:
+        type: boolean
+      time:
+        type: string
+      turn_id:
+        type: string
+    type: object
   api.CodingSessionList:
     properties:
       data:
@@ -2012,6 +2025,62 @@ definitions:
     properties:
       data:
         $ref: '#/definitions/api.CodingSession'
+    type: object
+  api.CodingSessionScreeningHit:
+    properties:
+      action:
+        description: Action is what the filter did, such as block, redact or quarantine.
+        type: string
+      event_id:
+        description: EventID is the last of its compliance events (/compliance/events/{id}).
+        type: integer
+      event_type:
+        description: |-
+          EventType is that of the compliance events, for a guardrail "guardrail."
+          and the detector.
+        type: string
+      filter:
+        type: string
+      first_at:
+        type: string
+      last_at:
+        type: string
+      requests:
+        description: Requests is how many of the session's requests it was flagged
+          in.
+        type: integer
+      severity:
+        type: string
+      tool:
+        description: |-
+          Tool is the tool whose call or result was flagged, "" for anything else or
+          when it is not known.
+        type: string
+      tool_call:
+        allOf:
+        - $ref: '#/definitions/api.CodingSessionHitToolCall'
+        description: |-
+          ToolCall is that tool call as /tool-calls lists it. It is null when the
+          result never reached the model, or its details are gone.
+    type: object
+  api.CodingSessionScreeningHitList:
+    properties:
+      data:
+        items:
+          $ref: '#/definitions/api.CodingSessionScreeningHit'
+        type: array
+      meta:
+        $ref: '#/definitions/api.CodingSessionPageMeta'
+      raw_expired_on:
+        description: |-
+          RawExpiredOn is the day (YYYY-MM-DD) since when the tool call of a hit
+          cannot be told, null while it can.
+        type: string
+      truncated:
+        description: |-
+          Truncated is true when the session has so many compliance events that the
+          oldest are left out.
+        type: boolean
     type: object
   api.CodingSessionToolCall:
     properties:
@@ -2046,6 +2115,11 @@ definitions:
       mcp_server:
         description: MCPServer is the tool's server, "" for none.
         type: string
+      screening_hits:
+        description: |-
+          ScreeningHits is how many of the session's screening hits are of this tool
+          call. It is null without the permission to read compliance events.
+        type: integer
       sub_agent:
         description: SubAgent is true for a sub-agent within the session.
         type: boolean
@@ -15656,6 +15730,64 @@ paths:
       security:
       - BearerAuth: []
       summary: Get what the context of a coding-agent call was made of
+      tags:
+      - Analytics
+  /analytics/coding-sessions/{id}/screening-hits:
+    get:
+      description: 'The session''s compliance events, the last ones first, with those
+        of the same finding put together: an agent sends its whole conversation with
+        every call, so a finding comes again with each one. Blocked requests are included.
+        A guardrail''s hit names the tool call whose result was flagged, from the
+        context ledger (Enterprise). It never has the text. Needs the permission to
+        read compliance events as well. The sessions it started are not included.'
+      parameters:
+      - description: Session ID (id, not session_id)
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: Page number (default 1)
+        in: query
+        name: page
+        type: integer
+      - description: Hits per page (default 25, at most 100)
+        in: query
+        name: page_size
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.CodingSessionScreeningHitList'
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "402":
+          description: Payment Required
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+        "503":
+          description: 'Busy: try again after the seconds in Retry-After'
+          schema:
+            $ref: '#/definitions/models.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: List what filters and guardrails flagged in a coding-agent session
       tags:
       - Analytics
   /analytics/coding-sessions/{id}/tool-calls:

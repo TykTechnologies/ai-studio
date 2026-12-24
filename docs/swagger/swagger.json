@@ -1920,6 +1920,88 @@
                 }
             }
         },
+        "/analytics/coding-sessions/{id}/screening-hits": {
+            "get": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "The session's compliance events, the last ones first, with those of the same finding put together: an agent sends its whole conversation with every call, so a finding comes again with each one. Blocked requests are included. A guardrail's hit names the tool call whose result was flagged, from the context ledger (Enterprise). It never has the text. Needs the permission to read compliance events as well. The sessions it started are not included.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "Analytics"
+                ],
+                "summary": "List what filters and guardrails flagged in a coding-agent session",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Session ID (id, not session_id)",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Page number (default 1)",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "Hits per page (default 25, at most 100)",
+                        "name": "page_size",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.CodingSessionScreeningHitList"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "402": {
+                        "description": "Payment Required",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    },
+                    "503": {
+                        "description": "Busy: try again after the seconds in Retry-After",
+                        "schema": {
+                            "$ref": "#/definitions/models.ErrorResponse"
+                        }
+                    }
+                }
+            }
+        },
         "/analytics/coding-sessions/{id}/tool-calls": {
             "get": {
                 "security": [
@@ -44398,6 +44480,26 @@
                 }
             }
         },
+        "api.CodingSessionHitToolCall": {
+            "type": "object",
+            "properties": {
+                "call_id": {
+                    "type": "integer"
+                },
+                "mcp_server": {
+                    "type": "string"
+                },
+                "sub_agent": {
+                    "type": "boolean"
+                },
+                "time": {
+                    "type": "string"
+                },
+                "turn_id": {
+                    "type": "string"
+                }
+            }
+        },
         "api.CodingSessionList": {
             "type": "object",
             "properties": {
@@ -44431,6 +44533,73 @@
             "properties": {
                 "data": {
                     "$ref": "#/definitions/api.CodingSession"
+                }
+            }
+        },
+        "api.CodingSessionScreeningHit": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "description": "Action is what the filter did, such as block, redact or quarantine.",
+                    "type": "string"
+                },
+                "event_id": {
+                    "description": "EventID is the last of its compliance events (/compliance/events/{id}).",
+                    "type": "integer"
+                },
+                "event_type": {
+                    "description": "EventType is that of the compliance events, for a guardrail \"guardrail.\"\nand the detector.",
+                    "type": "string"
+                },
+                "filter": {
+                    "type": "string"
+                },
+                "first_at": {
+                    "type": "string"
+                },
+                "last_at": {
+                    "type": "string"
+                },
+                "requests": {
+                    "description": "Requests is how many of the session's requests it was flagged in.",
+                    "type": "integer"
+                },
+                "severity": {
+                    "type": "string"
+                },
+                "tool": {
+                    "description": "Tool is the tool whose call or result was flagged, \"\" for anything else or\nwhen it is not known.",
+                    "type": "string"
+                },
+                "tool_call": {
+                    "description": "ToolCall is that tool call as /tool-calls lists it. It is null when the\nresult never reached the model, or its details are gone.",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/api.CodingSessionHitToolCall"
+                        }
+                    ]
+                }
+            }
+        },
+        "api.CodingSessionScreeningHitList": {
+            "type": "object",
+            "properties": {
+                "data": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/api.CodingSessionScreeningHit"
+                    }
+                },
+                "meta": {
+                    "$ref": "#/definitions/api.CodingSessionPageMeta"
+                },
+                "raw_expired_on": {
+                    "description": "RawExpiredOn is the day (YYYY-MM-DD) since when the tool call of a hit\ncannot be told, null while it can.",
+                    "type": "string"
+                },
+                "truncated": {
+                    "description": "Truncated is true when the session has so many compliance events that the\noldest are left out.",
+                    "type": "boolean"
                 }
             }
         },
@@ -44471,6 +44640,10 @@
                 "mcp_server": {
                     "description": "MCPServer is the tool's server, \"\" for none.",
                     "type": "string"
+                },
+                "screening_hits": {
+                    "description": "ScreeningHits is how many of the session's screening hits are of this tool\ncall. It is null without the permission to read compliance events.",
+                    "type": "integer"
                 },
                 "sub_agent": {
                     "description": "SubAgent is true for a sub-agent within the session.",

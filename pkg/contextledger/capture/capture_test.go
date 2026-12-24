@@ -2,6 +2,7 @@ package capture
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"hash/maphash"
@@ -671,4 +672,18 @@ func BenchmarkBuild(b *testing.B) {
 			}
 		})
 	}
+}
+
+// A compliance event refers to a tool call as its row does.
+func TestToolRef(t *testing.T) {
+	var none *Recorder
+	assert.Empty(t, none.ToolRef("t1"))
+	r := New(func(*Entry) bool { return true }, Options{Workers: 1})
+	defer func() { _ = r.Close(context.Background()) }()
+	assert.Empty(t, r.ToolRef("t1"), "off")
+	key := testKey(t, 1)
+	r.SetKey(key, 1, nil)
+	ref := key.ToolRef("t1")
+	assert.Equal(t, hex.EncodeToString(ref[:]), r.ToolRef("t1"))
+	assert.Empty(t, r.ToolRef(""))
 }

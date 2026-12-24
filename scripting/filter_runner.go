@@ -17,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/guardrails/segments"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/capture"
 	"github.com/TykTechnologies/midsommar/v2/pkg/lrucache"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 	"github.com/TykTechnologies/midsommar/v2/pkg/safe"
@@ -1662,6 +1663,10 @@ type evidenceContext struct {
 // still says how many findings there were.
 const maxEvidenceSegments = 5
 
+// maxEvidenceToolRefs bounds the tool calls an event refers to. An agent sends a
+// flagged result again with every call, after the older ones, so the last are kept.
+const maxEvidenceToolRefs = 100
+
 // excerptChars is the excerpt length the filter's events may carry: 0 unless
 // evidence.excerpt is on, the LLM logs bodies, and a masker is registered.
 func excerptChars(cfg guardrails.Config, input *ScriptInput) int {
@@ -1760,6 +1765,7 @@ func complianceEvents(filterName string, cfg guardrails.Config, findings []guard
 		action   string
 		refs     []map[string]any
 		seen     map[string]bool
+		toolRefs []string
 		// wheres name where the findings were, for the description: a text
 		// segment by its role, any other by its kind (o4a.3: a tool
 		// definition reaches the provider as system text, but is not the
@@ -1775,6 +1781,7 @@ func complianceEvents(filterName string, cfg guardrails.Config, findings []guard
 	}
 	groups := map[string]*group{}
 	order := []string{}
+	ledger := capture.Installed()
 	for _, f := range findings {
 		// The request's outcome where the finding names no segment, else
 		// the action applied to the segment it flagged.
@@ -1844,6 +1851,10 @@ func complianceEvents(filterName string, cfg guardrails.Config, findings []guard
 			if name := safeLabel(seg.ToolName); name != "" {
 				g.tools[name] = true
 			}
+			if ref := ledger.ToolRef(seg.ToolCallID); ref != "" && !g.seen["ref "+ref] {
+				g.seen["ref "+ref] = true
+				g.toolRefs = append(g.toolRefs, ref)
+			}
 		}
 		if actionRank[a] > actionRank[g.action] {
 			g.action = a
@@ -1891,6 +1902,9 @@ func complianceEvents(filterName string, cfg guardrails.Config, findings []guard
 		}
 		if len(g.refs) > 0 {
 			metadata["segments"] = g.refs
+		}
+		if n := len(g.toolRefs); n > 0 {
+			metadata[models.ComplianceToolRefsKey] = g.toolRefs[max(n-maxEvidenceToolRefs, 0):]
 		}
 		where := sortedKeys(g.wheres)
 		if len(where) == 0 {

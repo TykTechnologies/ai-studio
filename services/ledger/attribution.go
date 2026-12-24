@@ -172,6 +172,13 @@ type ToolResult struct {
 	// the end of the session, and CarriedTokens what it came to in them.
 	CarriedCalls, CarriedTokens int64
 	Costs                       []ToolResultCost // by currency
+	// Hits is how many hits are of it (Hit), if they were asked for.
+	Hits int
+
+	// Of toolResultsOf: ref is LedgerBlock.ToolRef, thread the sub-agent it
+	// belongs to and requests those that sent it, of the ones asked for.
+	ref, thread string
+	requests    []toolFlag
 }
 
 // ToolResultCost is what a result cost in the call that first sent it and in
@@ -201,14 +208,26 @@ type ToolResults struct {
 }
 
 // ReadToolResults returns a page of the tool results of a session, those that
-// cost most first.
-func ReadToolResults(ctx context.Context, db *gorm.DB, key models.SessionKey, offset, limit int) (ToolResults, error) {
-	return readToolResults(ctx, db, key, offset, limit, sizeLimit{maxCalls, maxBlocks})
+// cost most first. Their hits are counted from start, when the session started,
+// and are not when that is zero.
+func ReadToolResults(ctx context.Context, db *gorm.DB, key models.SessionKey, start time.Time, offset, limit int) (ToolResults, error) {
+	return readToolResults(ctx, db, key, start, offset, limit, sizeLimit{maxCalls, maxBlocks})
 }
 
-func readToolResults(ctx context.Context, db *gorm.DB, key models.SessionKey, offset, limit int, size sizeLimit) (out ToolResults, err error) {
+func readToolResults(ctx context.Context, db *gorm.DB, key models.SessionKey, start time.Time, offset, limit int, size sizeLimit) (out ToolResults, err error) {
+	var events []hitEvent
+	if !start.IsZero() {
+		if events, _, err = sessionEvents(db.WithContext(ctx), key, start, maxHitEvents); err != nil {
+			return out, err
+		}
+	}
 	out.RawExpiredOn, err = readRaw(ctx, db, key, size, func(l sessionLedger) {
-		all := l.toolResults()
+		all := l.toolResultsOf(flagsOf(events))
+		for _, h := range hitsOf(events, all) {
+			if h.Result != nil {
+				h.Result.Hits++
+			}
+		}
 		out.Total, out.CoveredCalls = len(all), int64(len(l.of))
 		// A copy, so that the others can go.
 		out.Page = slices.Clone(all[min(offset, out.Total):min(offset+limit, out.Total)])
@@ -229,7 +248,10 @@ func readToolResults(ctx context.Context, db *gorm.DB, key models.SessionKey, of
 	return out, requestOf(key).Records(db.WithContext(ctx)).Count(&out.Calls).Error
 }
 
-func (l sessionLedger) toolResults() []ToolResult {
+func (l sessionLedger) toolResults() []ToolResult { return l.toolResultsOf(nil) }
+
+// toolResultsOf notes which of the flags are of a result.
+func (l sessionLedger) toolResultsOf(flags map[toolFlag]bool) []ToolResult {
 	type content struct {
 		fpVersion    int16
 		keyID        int32
@@ -256,9 +278,12 @@ func (l sessionLedger) toolResults() []ToolResult {
 				at[k] = j
 				out = append(out, ToolResult{At: by.CalledAt.UTC(), TurnID: turns[n], SubAgent: by.ThreadID != "",
 					Tool: b.tool, Server: contextledger.MCPServer(b.tool), CategoryID: b.CategoryID,
-					Bytes: int64(b.Bytes), Tokens: int64(b.Tokens), Apportioned: b.Apportioned})
+					Bytes: int64(b.Bytes), Tokens: int64(b.Tokens), Apportioned: b.Apportioned, ref: string(b.ToolRef), thread: by.ThreadID})
 			}
 			t := &out[j]
+			if f := (toolFlag{r.RequestID, t.ref}); flags[f] {
+				t.requests = append(t.requests, f)
+			}
 			currency := currencyOf(r)
 			p := slices.IndexFunc(t.Costs, func(c ToolResultCost) bool { return c.Currency == currency })
 			if p < 0 {

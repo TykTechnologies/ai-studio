@@ -9,6 +9,7 @@ package capture
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"hash/maphash"
 	"slices"
@@ -145,6 +146,20 @@ func (r *Recorder) SetKey(key *contextledger.Key, taxonomyVersionID uint, known 
 
 // On reports whether calls are recorded.
 func (r *Recorder) On() bool { return r != nil && r.config.Load() != nil }
+
+// ToolRef is the reference the rows have for a vendor's tool call id
+// (contextledger.Key.ToolRef), in hex. It is "" while the ledger is off.
+func (r *Recorder) ToolRef(id string) string {
+	if r == nil || id == "" {
+		return ""
+	}
+	cfg := r.config.Load()
+	if cfg == nil {
+		return ""
+	}
+	ref := cfg.key.ToolRef(id)
+	return hex.EncodeToString(ref[:])
+}
 
 // Record queues a call. It never blocks.
 func (r *Recorder) Record(c *Call) {
