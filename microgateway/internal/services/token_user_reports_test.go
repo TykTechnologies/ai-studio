@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	"github.com/rs/zerolog"
@@ -418,4 +419,63 @@ func TestReportToken_ClientGone(t *testing.T) {
 	f.answers(t, f.token(100, "ops"), nil)
 	f.goOn <- struct{}{}
 	f.idle(t)
+}
+
+// reportHub fails the requests that wait, and holds each report until taken.
+type reportHub struct{ reports chan *pb.SyncTokenUserRequest }
+
+func (h reportHub) SyncTokenUser(_ context.Context, req *pb.SyncTokenUserRequest) (*pb.SyncTokenUserResponse, error) {
+	if !req.Report {
+		return nil, status.Error(codes.Unavailable, "no connection")
+	}
+	h.reports <- req
+	return &pb.SyncTokenUserResponse{Status: pb.SyncTokenUserResponse_SYNCED}, nil
+}
+
+// With a workload's certificate beside it, a token is reported for its own
+// user and issuer: the workload is the request's actor, and an agent of its
+// own. So is one that was answered 503.
+func TestReportToken_WithACertificate(t *testing.T) {
+	const bot, agent = "spiffe://example.org/bot", 5
+	f := newGroupsFixture(t)
+	tokenauth.Register(func() tokenauth.Validator { return certGroupsValidator{} })
+	f.a = NewTokenAuthenticator(f.a.db, tokenFakeDecrypt, f.store)
+	hub := reportHub{reports: make(chan *pb.SyncTokenUserRequest)}
+	f.a.SetTokenUserSyncer(hub)
+	q := &f.a.userSyncs.reports
+	q.wait = func(time.Duration) {}
+	t.Cleanup(func() { installAgentApps(nil, time.Time{}, time.Time{}) })
+	installAgentApps([]*pb.AgentAppConfig{{AppId: agent, Status: models.AgentStatusActive, Bindings: []*pb.AgentBindingConfig{
+		{Kind: models.AppBindingSPIFFE, Value: bot},
+	}}}, time.Time{}, time.Time{})
+	holdSPIFFE(t, f.store, &pb.SPIFFEBinding{SpiffeId: bot, AppId: agent})
+	f.hold(t, linkWithGroups(100, groupEng))
+	auth := func(token string) error {
+		_, err := f.a.AuthenticateCertificateAndToken(context.Background(), certFor(t, bot), "Bearer "+token, EndpointTokenAuthSetting{})
+		return err
+	}
+	check := func(want string) {
+		t.Helper()
+		req := <-hub.reports
+		assert.Equal(t, want, req.Token)
+		assert.EqualValues(t, 7, req.IssuerId, "the token's issuer")
+	}
+
+	require.NoError(t, auth("alice|web|200|eng"))
+	f.a.userSyncs.seenMu.RLock()
+	assert.EqualValues(t, 200, f.a.userSyncs.seen[edgeUser].reported)
+	assert.Len(t, f.a.userSyncs.seen, 1)
+	f.a.userSyncs.seenMu.RUnlock()
+	require.Eventually(t, func() bool { // the first is being sent
+		q.mu.Lock()
+		defer q.mu.Unlock()
+		return len(q.byUser) == 0
+	}, 10*time.Second, time.Millisecond)
+	require.ErrorIs(t, auth("alice|web|300|ops"), ErrTokenUserUnavailable)
+	q.mu.Lock()
+	assert.Len(t, q.byUser, 1)
+	assert.Contains(t, q.byUser, uint(edgeUser))
+	q.mu.Unlock()
+	check("alice|web|200|eng")
+	check("alice|web|300|ops")
 }
