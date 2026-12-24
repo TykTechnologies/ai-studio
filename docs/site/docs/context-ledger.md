@@ -155,6 +155,7 @@ We ran a load test with 6,000 generated sessions on two Microgateways with 4 cor
 - **Memory: plan 1 GiB for a Microgateway with up to 200 calls per second and 2 GiB at 400.** The ledger keeps up to 256 MiB of its own: 128 MiB to remember sessions, 64 MiB for calls waiting to be read and 64 MiB for records waiting for AI Studio. Go needs about as much again for memory it has not yet freed.
   - 128 MiB hold about 10,000 conversations of 480 messages and tool results each. A sub-agent counts as one of its own. If there are more, the ones that were quiet the longest are forgotten, and their next call is recorded in full.
   - These are estimates: with all three full, we measured peaks of 790 MiB at 200 calls per second and 885 MiB at 400. The test ran the ledger's own code; a block of memory stood in for the rest of the Microgateway.
+  - In an hour at 200 calls per second, two real Microgateways with a limit of 1 GiB each used 588 MiB at most, without the page cache. Neither was restarted.
 - **Many sessions that start at once are the hardest case.** When 24,000 sessions started within minutes, 31% of the calls were left out of the ledger. Usage and budgets were not affected.
 - **Several replicas:** a replica that has not seen a session's earlier calls records its whole context again. The figures stay right, but it takes more space. If your load balancer can keep a session on one replica, use that.
 
@@ -170,9 +171,12 @@ One AI Studio replica, the leader, turns the detailed records into the figures f
 
 - **It calculates up to eight sessions at a time,** each over one database connection. If you set `DATABASE_MAX_OPEN_CONNS`, it takes at most half of them.
 - **It calculated 86 to 92 sessions per second** in our test, with 36 calls in each session. The database had made-up sessions and nothing else to do, so expect less in production. Each session took about 0.02 seconds of CPU in AI Studio and 0.03 in the database.
+- **Under load, the figures were up to 9.5 minutes behind.** We sent 400 calls per second for an hour, in 24,159 generated sessions, through two Microgateways to two AI Studio replicas. All 1,444,294 calls, warm-up included, were recorded and stored. AI Studio calculated 43 sessions per second at first and 28 later, when the sessions had become longer. It had caught up 7 minutes after the load ended.
+- **Watch the database's CPU first.** In that test, PostgreSQL used 2.7 to 4 of its 4 cores. We think that this was the limit, but have not tried more cores.
+- **We recommend running PostgreSQL and AI Studio on other machines than the Microgateways.** This is a recommendation, not something we measured. In that test, the Microgateways, AI Studio, PostgreSQL and the load generator shared one machine. The slowest requests (p99) took longer once AI Studio started to calculate sessions, also those that went through no Microgateway. So don't use that test to estimate latency.
 - **If more sessions are active than it can calculate in three minutes, the figures fall further behind,** by about the number of active sessions divided by the sessions per second. They catch up when it gets quieter. Nothing is lost.
 - **Very long sessions need memory:** about 100 MB for one with 10,000 calls or 100,000 blocks, while it is calculated. Up to eight can be calculated at once.
-- **Raise the memory limit if you use our Helm chart.** Its default for AI Studio is 512 MiB (`midsommar.resources.limits.memory`), which is too low for several very long sessions at once.
+- **Raise the memory limit if you use our Helm chart.** Its default for AI Studio is 512 MiB (`midsommar.resources.limits.memory`), which is too low for several very long sessions at once. In the test above, with at most 250 calls in a session, AI Studio needed 283 MiB at most.
 
 ## AI Studio on SQLite
 
