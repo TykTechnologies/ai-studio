@@ -171,7 +171,7 @@ This applies to a new version, another assignment and a removed one:
 | Claude Code | Has the change | Checks about once an hour, and applies the change without a restart |
 | Codex | Has the change, unless its copy of the settings is still valid. A copy is valid for one hour | Fetches the settings every 15 minutes, but keeps the rules it started with |
 
-- **Codex: restart open sessions** to apply a change. A new session uses the copy that an open one last fetched.
+- **Codex: restart open sessions to apply a change, but not at once.** A new session uses the copy on the machine. That can be up to an hour old, or 15 minutes if a session is open. An hour after you publish, a restart applies the change on every machine.
 - **Claude Code: an idle session can take longer.** If its token has expired when it checks, it gets the change at a later check. In our test, that took about two hours.
 
 Open sessions were tested with a changed deny rule, in Claude Code 2.1.358 and Codex 0.180.0. Other settings may behave differently, so restart the session if you need to be sure.
@@ -196,7 +196,7 @@ The page shows what AI Studio served, not what a client enforces. For example, a
 Agents that get their settings from AI Studio depend on it. Run several AI Studio replicas. Microgateways do not serve settings.
 
 - **Claude Code:** a new session does not start, whether or not it has a copy of its settings. An open session keeps its policy and works until its token expires. It can recover by itself once AI Studio is back; otherwise the user runs `/login`.
-- **Codex:** a new session starts as long as its copy of the settings is valid. Without one it does not start. An open session keeps its policy and works until its token expires.
+- **Codex:** a new session starts as long as its copy of the settings is valid. Without one it does not start. An open session kept working in our test. Its token can't be renewed without AI Studio, and the Microgateway refuses it once it has expired.
 
 If AI Studio cannot translate or load the assigned policy, agents see the same as in an outage, on purpose: an agent must not run ungoverned because of a mistake.
 
