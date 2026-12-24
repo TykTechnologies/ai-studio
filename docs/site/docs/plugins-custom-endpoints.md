@@ -590,7 +590,7 @@ Custom endpoint routes are managed automatically across all plugin lifecycle eve
 | Plugin returns error via gRPC | 502 Bad Gateway |
 | gRPC timeout (60s unary / configurable stream) | 504 Gateway Timeout |
 | Auth required but missing/invalid | 401 Unauthorized |
-| App inactive (401 for an identity provider token), or an identity rule refuses the request | 403 Forbidden |
+| App inactive (401 for an identity provider token), or an identity or project rule refuses the request | 403 Forbidden, for some [codes](./token-authentication.md#identity-and-project-refusals) 400 or 401 |
 | The credential, its App or its project can't be checked now | 503 Service Unavailable |
 | Streaming error after headers sent | Connection closed, error logged |
 

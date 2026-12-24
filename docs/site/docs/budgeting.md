@@ -121,7 +121,7 @@ This provides **eventually-accurate** budget control. There may be a slight over
 From 2.4 a Microgateway stores the spend of LLM budgets, and of the [budgets per user and per agent type](#budgets-per-user-and-per-agent-type-enterprise), in its own database, as it already does for Apps. After a restart it counts on from there, also while AI Studio can't be reached. This needs a database that survives the restart.
 
 *   **What can be missing:** when the process is killed, the spend since its last write is lost. Writes follow each other within a fraction of a second while there is traffic. A normal shutdown writes everything.
-*   **When the stored spend can't be read at the start:** the blocks and limits the gateway has stored still hold, and it counts from zero until the read works or the next budget pulse arrives. It tries again every 5 seconds. Stored limits and blocks that can't be read themselves are not enforced until then.
+*   **When the stored spend can't be read at the start:** the blocks and limits the gateway has stored still hold, and it counts from zero until the read works or the next budget pulse arrives. It tries again every 5 seconds. If the stored blocks and limits can't be read either, they aren't enforced until they can be read or the next pulse arrives.
 *   **When the database refuses to store the spend:** the spend still counts, and the gateway keeps trying to store it.
 *   **Gateways that share a database** each count on from the highest spend any of them has stored for the period.
 
