@@ -21,7 +21,8 @@ import (
 const pkClientID = "https://agent.example.com/client.json"
 
 // fakeVerifier stands in for the Enterprise verifier: it accepts the
-// assertion "good-<jti>" and records what it was asked.
+// assertion "good-<jti>", has no keys for "no-keys", and records what it
+// was asked.
 type fakeVerifier struct {
 	got   oauthcimd.ClientAssertion
 	exp   time.Duration
@@ -33,6 +34,9 @@ func (v *fakeVerifier) SigningAlgorithms() []string { return []string{"ES256", "
 
 func (v *fakeVerifier) Verify(_ context.Context, a oauthcimd.ClientAssertion) (*oauthcimd.VerifiedAssertion, error) {
 	v.got = a
+	if a.Assertion == "no-keys" {
+		return nil, oauthcimd.ErrAssertionNotChecked
+	}
 	if len(a.Assertion) < 5 || a.Assertion[:5] != "good-" {
 		return nil, oauthcimd.ErrAssertion
 	}
@@ -146,6 +150,11 @@ func TestOAuthToken_PrivateKeyJWTAssertion(t *testing.T) {
 		status, oe, body := f.token(refreshForm(assertionForm(pkClientID, "forged")), nil)
 		require.Equal(t, http.StatusUnauthorized, status, body)
 		require.Equal(t, "invalid_client", oe.Error)
+	})
+	t.Run("not checked", func(t *testing.T) {
+		status, oe, body := f.token(refreshForm(assertionForm(pkClientID, "no-keys")), nil)
+		require.Equal(t, http.StatusServiceUnavailable, status, body)
+		require.Equal(t, "temporarily_unavailable", oe.Error)
 	})
 	t.Run("lifetime beyond the cap", func(t *testing.T) {
 		v.exp = time.Hour

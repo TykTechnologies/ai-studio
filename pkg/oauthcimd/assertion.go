@@ -27,8 +27,14 @@ const (
 	maxJWKSURILength = 2048
 )
 
-// ErrAssertion is wrapped by every refusal of a client assertion.
-var ErrAssertion = errors.New("invalid client assertion")
+var (
+	// ErrAssertion is wrapped by every refusal of a client assertion.
+	ErrAssertion = errors.New("invalid client assertion")
+	// ErrAssertionNotChecked is wrapped instead when there were no usable
+	// keys to check the assertion with (the jwks_uri could not be read):
+	// nothing says it is bad, so the client may try again.
+	ErrAssertionNotChecked = errors.New("client assertion could not be checked")
+)
 
 // ClientAssertion is a private_key_jwt client assertion (RFC 7523 section
 // 2.2) from a document client, with the keys its document published:
@@ -59,7 +65,7 @@ type VerifiedAssertion struct {
 // URL policy and cached), with an RS, PS or ES 256 to 512 algorithm only,
 // and its claims: iss = sub = ClientID, aud only names Audiences, exp in the
 // future and at most MaxAssertionLifetime ahead, jti present. A refusal
-// wraps ErrAssertion. Replay is the caller's: it holds the jti until
+// wraps ErrAssertion, or ErrAssertionNotChecked without usable keys. Replay is the caller's: it holds the jti until
 // ExpiresAt across replicas.
 //
 // The Enterprise Edition registers one (RegisterClientAssertionVerifier);
