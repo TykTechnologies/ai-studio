@@ -67,6 +67,8 @@ Admin UI: `/admin/agent-identities`. Portal: `/portal/agents`.
 
 **Order after authentication** (`CredentialValidator.Middleware`): identity sources, project, agent resolution, identity requirements, delegation.
 
+**Plugin endpoints** (`/plugins/{slug}/...`, `microgateway/internal/api/router.go`) use the same checks (`proxy.ResolveRequestAgent`, `proxy.CheckAgent`), in the same order. A personal key continues as the user's member App. A token that acts as or for a user is refused with `subject_not_entitled`, since entitlements name no plugin endpoints. When the acting agent's App is another than the authenticated one, the plugin gets only the plugin resource instances both hold; the management API still shows the authenticated App's own. A check that can't run is answered with 503.
+
 **Sign-in tokens** (R13): an OAuth token with scope `llm` and a `SignInBinding` (agent type, project, policy pack). The policy pack is resolved each time a token is issued, a refresh included. The binding travels in `AccessTokenConfig.sign_in`, in the snapshot and in `ValidateAccessToken`, and is stored in the edge's `access_tokens.sign_in_*` columns.
 
 - `proxy.Config.SignInTokensOnLLMRoutes`, set only by the Microgateway, serves them on `/llm/`, `/ai/`, `/anthropic/` and the unified `/v1`, including its model list. Without a binding, a token with scope `llm` is refused.
