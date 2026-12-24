@@ -162,6 +162,21 @@ describe("AgentPolicyEditor form", () => {
     });
   });
 
+  it("edits an allowed MCP server that has a name and a URL", async () => {
+    policies[1] = { schema_version: 1, mcp: { allow: [{ name: "a", url: "https://a" }, { name: "b" }] } };
+    await renderEditor();
+    const allowed = within(section("mcp").getByRole("group", { name: "Allowed servers" }));
+    expect(allowed.getByLabelText("URL")).toHaveValue("https://a");
+    const names = () => allowed.getAllByLabelText(/^Only with this name/);
+    expect(names()).toHaveLength(1);
+    fireEvent.change(names()[0], { target: { value: "" } });
+    fireEvent.change(allowed.getAllByLabelText("By")[1], { target: { value: "command" } });
+    fireEvent.change(allowed.getByLabelText("Command"), { target: { value: "run" } });
+    fireEvent.change(names()[1], { target: { value: "c" } });
+    openJSON();
+    expect(JSON.parse(json().value).mcp).toEqual({ allow: [{ url: "https://a" }, { command: ["run"], name: "c" }] });
+  });
+
   it("offers no locks in the Community Edition, and shows what AI Studio says", async () => {
     mockEnterprise = false;
     preview = () => refuse(402, "Locks need Enterprise.");

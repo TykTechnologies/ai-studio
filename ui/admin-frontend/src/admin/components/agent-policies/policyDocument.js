@@ -66,7 +66,7 @@ const hasOnly = (v, keys) => isObject(v) && Object.keys(v).every((k) => keys.inc
 export const SERVER_KINDS = ["name", "url", "command"];
 const isServerValue = (v, kind) => (kind === "command" ? isLines(v.command) : isLine(v[kind]));
 
-/** The key of an MCP server that says which one it is. */
+/** The key of an MCP server that says which one it is: the first of kinds. */
 export const serverKind = (server, kinds) => kinds.find((k) => server[k] !== undefined);
 
 // Whether a field of the form can show a value. If not, the value can only be
@@ -76,9 +76,14 @@ const FITS = {
   lines: isLines,
   switch: (v) => typeof v === "boolean",
   select: (v, field) => field.options.some(([option]) => option === v),
-  servers: (v) =>
+  servers: (v, field) =>
     Array.isArray(v) &&
-    v.every((s) => hasOnly(s, SERVER_KINDS) && Object.keys(s).length === 1 && isServerValue(s, Object.keys(s)[0])),
+    v.every((s) => {
+      if (!hasOnly(s, SERVER_KINDS)) return false;
+      const { name, ...rest } = s;
+      const pair = field.named && name !== undefined && Object.keys(rest).length === 1;
+      return pair ? isLine(name) && isServerValue(s, Object.keys(rest)[0]) : Object.keys(s).length === 1 && isServerValue(s, Object.keys(s)[0]);
+    }),
   required: (v) =>
     Array.isArray(v) &&
     v.every(
@@ -164,7 +169,7 @@ export const SECTIONS = [
     title: "MCP servers",
     start: {},
     fields: [
-      { path: ["allow"], kind: "servers", label: "Allowed servers", only: "Users may only add the servers listed here" },
+      { path: ["allow"], kind: "servers", named: true, label: "Allowed servers", only: "Users may only add the servers listed here" },
       { path: ["deny"], kind: "servers", label: "Denied servers" },
       { path: ["required"], kind: "required", label: "Servers set up for every user" },
     ],

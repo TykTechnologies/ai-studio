@@ -29,7 +29,8 @@ var sections = map[string][]string{
 	},
 	"mcp": {
 		``, `"allow":[]`, `"allow":[{"name":"a"}]`, `"allow":[{"name":"a.b"}]`, `"allow":[{"url":"https://a.example.com/*"}]`, `"allow":[{"command":["a"]}]`,
-		`"deny":[]`, `"deny":[{"name":"a"}]`, `"deny":[{"url":"https://a.example.com/${B}"}]`, `"deny":[{"command":["a"]}]`,
+		`"allow":[{"name":"a","url":"https://a.example.com/*"}]`, `"allow":[{"name":"a","command":["b"]}]`,
+		`"deny":[]`, `"deny":[{"name":"a"}]`, `"deny":[{"name":"claude.ai Slack"}]`, `"deny":[{"url":"https://a.example.com/${B}"}]`, `"deny":[{"command":["a"]}]`,
 		`"required":[]`, `"required":[{"name":"a","url":"https://a.example.com/mcp"}]`, `"required":[{"name":"a","command":["b"]}]`,
 		`"required":[{"name":"a","url":"https://a.example.com/mcp"}],"deny":[{"name":"a"}]`,
 		`"required":[{"name":"a","url":"https://a.example.com/mcp"}],"deny":[{"url":"https://a.example.com/*"}]`,

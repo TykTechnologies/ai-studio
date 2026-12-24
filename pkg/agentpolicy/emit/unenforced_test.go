@@ -50,11 +50,12 @@ func TestLockedEntries(t *testing.T) {
 		}},
 		{"permissions.ask", notCodex, []string{"read:**/.env", "write:**", "write:.github/workflows/**", "write:package.json", "mcp:github/create_*"}},
 		{"permissions.ask", outcome{enforced, warned, refused}, []string{"read:~/**", "mcp:*/*"}},
-		{"mcp.deny", outcome{warned, warned, warned}, []string{`"deny":[{"name":"evil"}]`}},
+		{"mcp.deny", outcome{warned, warned, warned}, []string{`"deny":[{"name":"evil"}]`, `"deny":[{"name":"claude.ai Slack"}]`}},
 		// Every other server is blocked.
 		{"mcp.deny", all, []string{
 			`"allow":[],"deny":[{"url":"https://evil.example.com/*"}]`,
 			`"allow":[{"name":"wiki"}],"deny":[{"name":"evil"}]`,
+			`"allow":[{"name":"wiki"}],"deny":[{"name":"claude.ai Slack"}]`,
 		}},
 		{"mcp.deny", outcome{refused, all.codex, all.openCode}, []string{`"allow":[{"url":"https://a.example.com/*"}],"deny":[{"url":"https://evil.example.com/${HOME}"}]`}},
 		{"mcp.deny", outcome{enforced, warned, warned}, []string{
