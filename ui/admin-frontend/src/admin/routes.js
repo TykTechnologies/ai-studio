@@ -111,6 +111,7 @@ import CodingSessionDetail from "./pages/CodingSessionDetail";
 import AgentTypes from "./pages/AgentTypes";
 import AgentPolicies from "./pages/AgentPolicies";
 import AgentPolicyDetail from "./pages/AgentPolicyDetail";
+import AgentPolicyEditor from "./pages/AgentPolicyEditor";
 import AgentSessionDetail from "./pages/AgentSessionDetail";
 import Webhooks from "./pages/Webhooks";
 import WebhookDeliveries from "./pages/WebhookDeliveries";
@@ -263,6 +264,7 @@ const mainAdminRoutes = [
   { path: "agent-types", element: <AgentTypes />, permission: P.AGENT_TYPES_READ },
   { path: "agent-policies", element: <AgentPolicies />, permission: P.POLICY_PACKS_READ },
   { path: "agent-policies/:id", element: <AgentPolicyDetail />, permission: P.POLICY_PACKS_READ },
+  { path: "agent-policies/:id/edit", element: <AgentPolicyEditor />, permission: P.POLICY_PACKS_PUBLISH },
   // Agent Call Tracing (Enterprise). Always registered: a CE deep link shows the badge.
   { path: "agent-sessions", element: <AgentSessions />, permission: P.TRACES_READ },
   { path: "agent-sessions/:sessionId", element: <AgentSessionDetail />, permission: P.TRACES_READ },

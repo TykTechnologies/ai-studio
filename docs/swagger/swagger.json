@@ -57888,6 +57888,10 @@
                         }
                     ]
                 },
+                "project": {
+                    "description": "Project is the budget code of the project that the setup is for.",
+                    "type": "string"
+                },
                 "provider_id": {
                     "description": "ProviderID is the one Files are for. Without it, and with several\nProviders, the user has to pick one first.",
                     "type": "integer"
@@ -57898,6 +57902,10 @@
                     "items": {
                         "$ref": "#/definitions/services.SetupProvider"
                     }
+                },
+                "setup_command": {
+                    "description": "SetupCommand is the tyk-ai command that signs in and writes Files, \"\" if\nthere is none.",
+                    "type": "string"
                 },
                 "sign_in_command": {
                     "description": "SignInCommand signs the agent in, \"\" if the agent does that itself.",

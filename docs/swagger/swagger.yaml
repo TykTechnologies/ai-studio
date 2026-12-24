@@ -12154,6 +12154,9 @@ definitions:
         allOf:
         - $ref: '#/definitions/services.SetupPolicy'
         description: Policy is nil if none is assigned.
+      project:
+        description: Project is the budget code of the project that the setup is for.
+        type: string
       provider_id:
         description: |-
           ProviderID is the one Files are for. Without it, and with several
@@ -12166,6 +12169,11 @@ definitions:
         items:
           $ref: '#/definitions/services.SetupProvider'
         type: array
+      setup_command:
+        description: |-
+          SetupCommand is the tyk-ai command that signs in and writes Files, "" if
+          there is none.
+        type: string
       sign_in_command:
         description: SignInCommand signs the agent in, "" if the agent does that itself.
         type: string

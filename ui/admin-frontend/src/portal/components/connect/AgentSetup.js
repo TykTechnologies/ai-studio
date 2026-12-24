@@ -7,6 +7,7 @@ import {
   Box,
   FormControl,
   InputLabel,
+  Link,
   MenuItem,
   Select,
   Tab,
@@ -16,6 +17,7 @@ import {
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
 import CopyableCode, { CopyableBlock } from "./CopyableCode";
 import { errorText } from "../../services/projectsPortalService";
+import { getConfig } from "../../../config";
 
 // What users call the sections of a policy.
 const SECTIONS = {
@@ -44,6 +46,45 @@ const Step = ({ number, title, children }) => (
   </Box>
 );
 
+// Where to get tyk-ai, which the setup and sign-in commands need.
+const NeedsTykAI = () => {
+  const { docsEnabled, docsURL } = getConfig();
+  return (
+    <Typography variant="body2" color="text.secondary" sx={{ mt: 2 }} data-testid="agent-setup-needs">
+      This setup needs the command <code>tyk-ai</code> on your machine.
+      {docsEnabled && docsURL && (
+        <>
+          {" "}
+          See{" "}
+          <Link href={`${docsURL.replace(/\/+$/, "")}/docs/tyk-ai-install`} target="_blank" rel="noopener noreferrer">
+            Install tyk-ai
+          </Link>
+          .
+        </>
+      )}
+    </Typography>
+  );
+};
+
+const Files = ({ files }) =>
+  files.map((f) => (
+    <Box key={f.path} sx={{ mb: 1 }}>
+      <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
+        Save as <code>{f.path}</code>. If the file exists, add these settings to it.
+      </Typography>
+      <CopyableBlock value={f.content} label={f.path} testId="agent-setup-file" />
+    </Box>
+  ));
+
+const SignIn = ({ command }) => (
+  <>
+    <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
+      Run this command once, and choose this project if you are asked.
+    </Typography>
+    <CopyableCode value={command} label="sign-in command" testId="agent-setup-sign-in" />
+  </>
+);
+
 const AgentSteps = ({ setup, keyName }) => {
   const important = setup.warnings.filter((w) => IMPORTANT.includes(w.code));
   const differences = setup.warnings.filter((w) => !IMPORTANT.includes(w.code));
@@ -54,22 +95,23 @@ const AgentSteps = ({ setup, keyName }) => {
           {w.message}
         </Alert>
       ))}
-      <Step number={1} title="Add these settings">
-        {setup.files.map((f) => (
-          <Box key={f.path} sx={{ mb: 1 }}>
-            <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
-              Save as <code>{f.path}</code>. If the file exists, add these settings to it.
-            </Typography>
-            <CopyableBlock value={f.content} label={f.path} testId="agent-setup-file" />
-          </Box>
-        ))}
-      </Step>
-      {setup.sign_in_command && (
-        <Step number={2} title="Sign in">
+      {(setup.setup_command || setup.sign_in_command) && <NeedsTykAI />}
+      {setup.setup_command ? (
+        <Step number={1} title="Run this command">
           <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
-            Run this command once, and choose this project if you are asked.
+            It signs you in if needed, and adds the settings to {setup.files.map((f) => f.path).join(", ")}. Choose this
+            project if you are asked.
           </Typography>
-          <CopyableCode value={setup.sign_in_command} label="sign-in command" testId="agent-setup-sign-in" />
+          <CopyableCode value={setup.setup_command} label="setup command" testId="agent-setup-command" />
+        </Step>
+      ) : (
+        <Step number={1} title="Add these settings">
+          <Files files={setup.files} />
+        </Step>
+      )}
+      {!setup.setup_command && setup.sign_in_command && (
+        <Step number={2} title="Sign in">
+          <SignIn command={setup.sign_in_command} />
         </Step>
       )}
       {setup.key_env && (
@@ -79,6 +121,17 @@ const AgentSteps = ({ setup, keyName }) => {
             system&apos;s keychain or a password manager, never in a repository, a .env file or a shell startup file.
           </Typography>
         </Step>
+      )}
+      {setup.setup_command && (
+        <Accordion variant="outlined" disableGutters sx={{ mt: 2 }}>
+          <AccordionSummary expandIcon={<ExpandMoreIcon />}>
+            <Typography variant="body2">Add the settings yourself instead</Typography>
+          </AccordionSummary>
+          <AccordionDetails>
+            <Files files={setup.files} />
+            {setup.sign_in_command && <SignIn command={setup.sign_in_command} />}
+          </AccordionDetails>
+        </Accordion>
       )}
       {differences.length > 0 && (
         <Accordion variant="outlined" disableGutters sx={{ mt: 2 }}>
@@ -158,6 +211,11 @@ const AgentSetup = ({ load, keyName }) => {
       <Alert severity="warning" sx={{ mt: 2 }} data-testid="agent-setup-notice">
         {setup.notice}
       </Alert>
+      {!setup.policy && !setup.unavailable && (
+        <Typography variant="body2" sx={{ mt: 2 }} data-testid="agent-setup-policy">
+          Your organization has not assigned a policy for {setup.name} here. These are the defaults.
+        </Typography>
+      )}
       {setup.policy && (
         <Typography variant="body2" sx={{ mt: 2 }} data-testid="agent-setup-policy">
           These settings follow your organization&apos;s policy {setup.policy.pack_id}, version{" "}
