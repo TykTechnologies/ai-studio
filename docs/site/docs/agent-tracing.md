@@ -773,7 +773,7 @@ A session can have calls for more than one end user.
 
 **Sessions recorded before the upgrade to 2.4.** These sessions name one end user, the first one seen, and their calls don't store one. Their calls can't be separated by person:
 
-- If the session names the person, the whole session is deleted, including any calls by others.
+- If the session names the person, the whole session is deleted, including any calls by others, except calls made on behalf of somebody else (`on_behalf_of`).
 - If the session names somebody else, an erasure can't find the person's calls by `end_user`. It still finds calls made on their behalf (`on_behalf_of`). If you know the session, delete it by its id.
 
 These sessions expire with the normal retention: 30 days after their last activity by default (`AGENT_TRACING_METADATA_RETENTION_DAYS`), and their content after 7 days (`AGENT_TRACING_PAYLOAD_RETENTION_DAYS`).
