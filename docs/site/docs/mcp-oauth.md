@@ -13,12 +13,14 @@ weight: 31
 
 MCP clients such as Claude Code, Cursor, VS Code and MCP Inspector can connect to a tool's MCP endpoint (`/tools/{slug}/mcp`, see [Tools](./tools.md#access-methods)) by signing the user in with OAuth instead of using a pasted App credential. AI Studio is the authorization server. The client finds it through `/.well-known/oauth-authorization-server`, registers itself, sends the user to a consent page and exchanges the code it gets back for a token.
 
+Coding tools can also sign in to call models. That is a separate sign-in: see [Sign In from Coding Tools](./coding-agent-sign-in.md).
+
 This page is for people who build or configure such clients, and for administrators who want to limit which clients can register.
 
 ## The flow
 
-1. **Discovery.** A request without a token gets `401` with `WWW-Authenticate: Bearer realm="MCPResources", resource_metadata="…"`, which names the [protected resource metadata](#resource-metadata-and-the-sse-endpoint). Its `authorization_servers` lists AI Studio's issuer, and the client reads the issuer's `/.well-known/oauth-authorization-server` (RFC 8414). The metadata advertises the `authorization_code` and `refresh_token` grants (in the Enterprise Edition also the grant for [ID-JAGs](#tokens-from-your-identity-provider-id-jag-enterprise)), the `mcp` scope, PKCE method `S256`, and the client authentication methods `client_secret_post`, `client_secret_basic` and `none`.
-2. **Registration.** The client registers through dynamic client registration (RFC 7591) at `/oauth/register_client`. Registration is open, as MCP clients expect, but the redirect URIs must pass the [redirect policy](#redirect-uris). A public client (`token_endpoint_auth_method: none`) gets no secret.
+1. **Discovery.** A request without a token gets `401` with `WWW-Authenticate: Bearer realm="MCPResources", resource_metadata="…"`, which names the [protected resource metadata](#resource-metadata-and-the-sse-endpoint). Its `authorization_servers` lists AI Studio's issuer, and the client reads the issuer's `/.well-known/oauth-authorization-server` (RFC 8414). The metadata advertises the `authorization_code` and `refresh_token` grants (in the Enterprise Edition also the grant for [ID-JAGs](#tokens-from-your-identity-provider-id-jag-enterprise)), the `mcp` scope, PKCE method `S256`, and the client authentication methods `client_secret_post`, `client_secret_basic` and `none` (in the Enterprise Edition also `private_key_jwt`, for clients with a [metadata URL](#clients-that-sign-with-a-key-enterprise)).
+2. **Registration.** A client that has a [metadata URL](#client-metadata-urls) skips this step. Any other registers through dynamic client registration (RFC 7591) at `/oauth/register_client`. Registration is open, as MCP clients expect, but the redirect URIs must pass the [redirect policy](#redirect-uris). A public client (`token_endpoint_auth_method: none`) gets no secret.
 3. **Authorization.** The client sends the user to `/oauth/authorize` with `response_type=code`, its `client_id`, a registered `redirect_uri`, and a [PKCE](#pkce) `code_challenge` with `code_challenge_method=S256`. The user signs in to AI Studio if they are not signed in already.
 4. **Consent.** The consent page shows the client's name, where the access will be sent (see [the consent page](#the-consent-page)), and the user's Apps that have at least one tool with MCP access. The user picks the App the client may use.
 5. **Token.** The client posts the code with its `code_verifier` to `/oauth/token`. A code can be exchanged once, within 10 minutes. The answer is a short-lived access token and a refresh token (see [Tokens](#tokens)).
@@ -148,6 +150,7 @@ A refresh is refused with `invalid_grant` when:
 - it was issued to another client (the token is left as it was);
 - the user who consented has been disabled;
 - the App has been deactivated, its credential deactivated, or it no longer belongs to that user;
+- a [coding tool](./coding-agent-sign-in.md)'s sign-in is older than `OAUTH_SIGN_IN_MAX_LIFETIME` (30 days by default), or the user is no longer a member of the project it is for;
 - it was already used (see below).
 
 The user then has to sign in again.
@@ -158,6 +161,8 @@ A refresh token or an authorization code that is presented a second time may hav
 
 - **A used refresh token presented again** gets `invalid_grant` and revokes every refresh token and access token of its family, including those issued by the refresh that used it first (RFC 6819 section 5.2.2.3).
 - **A used authorization code presented again** gets `invalid_grant` and revokes the tokens it was exchanged for, and everything refreshed from them.
+
+In the Enterprise Edition, the audit trail records this once for each revoked sign-in, as **OAuth Token Reuse**, with the endpoint that was used.
 
 Revoked access tokens stop working at once, on AI Studio and on [edges](#edges). The client's user has to sign in again.
 
@@ -233,7 +238,50 @@ Hub-managed Microgateways accept it on the MCP endpoints of the agent's tools, f
 
 ## Client metadata URLs
 
-AI Studio's OAuth server does not support Client ID Metadata Documents (CIMD) yet, where a client uses the URL of its own metadata as `client_id`. Clients register instead. An agent can already store such a URL as a `cimd` [binding](./agent-identity.md#identity-bindings), but nothing accepts it as a credential.
+A client can also identify itself with a Client ID Metadata Document (CIMD) instead of registering. Its `client_id` is an `https` URL, and the JSON document at that URL is its metadata. This follows MCP authorization 2026-07-28. AI Studio advertises it with `client_id_metadata_document_supported` in its authorization server metadata. Dynamic registration stays available.
+
+```json
+{
+  "client_id": "https://client.example.com/oauth/metadata.json",
+  "client_name": "Example Client",
+  "redirect_uris": ["http://127.0.0.1:33418/callback"],
+  "token_endpoint_auth_method": "none"
+}
+```
+
+AI Studio fetches the document when a signed-in user opens the authorization request. The rest of the [flow](#the-flow) is the same, with PKCE and the consent page. The consent page also names the host that serves the document, because the client name is whatever the document says.
+
+**The document:**
+
+- `client_id` must be the exact URL it is served from, at most 255 characters, with a path and without a fragment.
+- `client_name` and `redirect_uris` are required. The redirect URIs must pass the [redirect policy](#redirect-uris), including the allowlist.
+- `token_endpoint_auth_method` is `none` (a public client, the default) or `private_key_jwt` (Enterprise). A document with a `client_secret` is refused.
+- `grant_types`, when present, must include `authorization_code`. Only `authorization_code` and `refresh_token` are used, so such a client cannot use [ID-JAGs](#tokens-from-your-identity-provider-id-jag-enterprise).
+- It must be served with status 200 and the content type `application/json` or `application/*+json`, be at most 64 KiB, and arrive within 5 seconds. Redirects are not followed.
+
+AI Studio refuses documents on internal addresses unless `ALLOW_INTERNAL_NETWORK_ACCESS=true`. When a fetch fails, the user sees only that it failed. The reason is in AI Studio's log. One user can cause at most 20 fetches in 15 minutes.
+
+A document is used for up to an hour, then the next authorization request fetches it again. If that fails, the authorization is refused.
+
+### Clients that sign with a key (Enterprise)
+
+A client with `private_key_jwt` has no secret. It authenticates at the token and revocation endpoints with a signed JWT (RFC 7523), sent as `client_assertion`, with `client_assertion_type` set to `urn:ietf:params:oauth:client-assertion-type:jwt-bearer`. Its document lists the public keys in `jwks` or names a `jwks_uri` (`https`), not both.
+
+The assertion must:
+
+- be signed with an RS, PS or ES algorithm (256, 384 or 512);
+- have the client's URL in both `iss` and `sub`;
+- name AI Studio's issuer or token endpoint in `aud`, and nothing else;
+- have an `exp` at most 10 minutes ahead;
+- have a `jti`. Each assertion works once.
+
+**Keys are cached for up to an hour**, whether the document lists them or names a `jwks_uri`:
+
+- **A removed key** can go on working for up to an hour. It can be up to two hours if the document or the `jwks_uri` can't be read at that time. A key list without a usable key counts as unreadable.
+- **After two hours without a good read**, the token and revocation endpoints answer `503 temporarily_unavailable` until the keys can be read again.
+- **A new key** behind a `jwks_uri` is found when the client first signs with it. AI Studio looks at most once every 5 minutes, and until then the answer can be 503. A new key in the document's own `jwks` is picked up at the client's next authorization request, once the stored document is an hour old. So publish a new key before you use it, and keep the old one for a while.
+
+The signing keys of your identity providers are not affected. They keep the [cache time](./token-authentication.md) of their issuer.
 
 ## Upgrading to 2.4.0
 

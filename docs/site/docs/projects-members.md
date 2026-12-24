@@ -46,6 +46,7 @@ Select a project to open its page:
 
 - **Your key**: your project key, which you can show, copy or rotate, and when it was last used.
 - **Quick start**: the gateway address of each of the project's model providers, with OpenAI SDK, Anthropic SDK and curl examples.
+- **Set up a coding agent**: [the settings for Claude Code and Codex](./coding-agent-setup.md#enterprise-with-a-project).
 - **What you can use**: the project's assets.
 - **My usage**: your spend this period against your allocation, your requests in the last 30 days, a spend trend, and how much of the project's budget has been used this period, as a percentage. You never see another member's spend.
 - **Leave project**: your key stops working at once. Your usage history stays. To come back you need a new invite.

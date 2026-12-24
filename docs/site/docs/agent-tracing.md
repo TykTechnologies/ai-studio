@@ -364,6 +364,8 @@ The gateway also recognises these:
   - Codex CLI 0.160.0 and later;
   - OpenCode 1.18.0 and later.
 
+  Their sessions and costs are also available without tracing. See [Coding Agents](./coding-agents.md).
+
 ### Precedence
 
 - **Trace id and parent span:** the first of these that is present wins:

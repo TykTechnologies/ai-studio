@@ -1,21 +1,15 @@
 # Coding Agent Policies
 
-A **policy pack** says what coding agents such as Claude Code, Codex and OpenCode may do on developers' machines: which models and MCP servers they offer, which commands they may run, and where they send model requests. You write one policy, and AI Studio translates it into each agent's own settings.
+A **policy** says what Claude Code and Codex may do on developers' machines: which models and MCP servers they offer, which commands they may run, and where they send model requests. You write one policy, and AI Studio translates it into each agent's own settings. The API calls a policy with its versions a **policy pack**.
 
-> **Draft.** Parts of this page describe changes that are still in review. They are marked **In review**. Before this page is published, the marks go away or the text does.
-
-## What works today
-
-| | State | Edition |
-|---|---|---|
-| Create, publish, roll back and assign policy packs | Merged (#1735) | Both |
-| Lock a section, so that the user cannot change it | Merged (#1735) | Enterprise |
-| Audit records for policy packs and their assignments | Merged (#1741) | Enterprise |
-| Translate a policy for Claude Code, Codex and OpenCode | **In review** | Both |
-| Serve the settings to signed-in Claude Code and Codex | **In review** | Enterprise |
-| Claude Code's gateway sign-in, with model requests at the same address | **In review** (#1719) | Enterprise |
-
-There is no screen or API yet to download the translated settings. The machine files on this page are examples to write by hand.
+| | Edition |
+|---|---|
+| Write, preview, publish, roll back and assign policies | Both |
+| [Set up an agent from the Portal](./coding-agent-setup.md) with the policy's settings | Both |
+| Lock a section, so that the user cannot change it | Enterprise |
+| [Files for managed machines](#files-for-managed-machines) | Enterprise |
+| Serve the settings to signed-in Claude Code and Codex | Enterprise |
+| Audit records for policies and their assignments | Enterprise |
 
 ## Write a policy
 
@@ -77,7 +71,18 @@ Treat these rules as guard rails, not as a barrier. A rule on a command compares
 
 ## Publish and assign a policy
 
-These calls need the `policy-packs` permission: read to look, write to create, publish to publish or roll back. Assigning a pack needs a full administrator, because it changes what runs on developers' machines.
+Open **Coding agents > Agent policies**.
+
+1. Select **Add policy**. Its ID cannot change later.
+2. Open the policy and select **Edit policy**. Write it as a form or as JSON. The **preview** next to it shows, for each agent, the settings it would get, what it does not enforce, and what changes from the current version.
+3. Select **Publish**. This makes the policy the next version and the current one. There are no saved drafts.
+4. On the **Assignments** tab, select **Assign** and choose the agent type and the project.
+
+You need the `policy-packs` permission: read to look, write to add a policy, publish to edit and publish it or to roll back. Assigning needs a full administrator, because it changes what runs on developers' machines.
+
+**If an agent does not enforce everything that the policy locks,** AI Studio lists what is not enforced and asks you to confirm before you publish, roll back, assign or download.
+
+### With the API
 
 ```bash
 API=https://studio.example.com/api/v1
@@ -100,15 +105,19 @@ curl -X PUT $API/policy-assignments -H "$AUTH" -H "Content-Type: application/jso
   -d '{"agent_type": "claude_code", "pack_id": "engineering"}'
 ```
 
+Where a confirmation is needed, the call answers `409` with the list in `needs_confirmation`. Repeat it with the agent types you accept, such as `"confirmed_agent_types": ["codex"]`.
+
+### Where a policy applies
+
 A pack can be assigned in three places. The first match applies, and packs are never combined:
 
 1. the agent type in the project (`agent_type` and `project_id`);
 2. the project, for every agent type (`project_id` only);
 3. the agent type everywhere (`agent_type` only).
 
-You can use any agent type in the catalog. AI Studio has settings for `claude_code`, `codex` and `opencode` only; for other types an assignment changes nothing on the machine.
+AI Studio has settings for Claude Code and Codex only. For another agent type an assignment changes nothing on the machine.
 
-**Publishing takes effect for everyone the pack is assigned to.** An assignment always follows the pack's current version. A published version never changes. To go back, make an earlier one current:
+**Publishing takes effect for everyone the pack is assigned to.** An assignment always follows the pack's current version. A published version never changes. To go back, make an earlier one current, on the **Versions** tab or with the API:
 
 ```bash
 curl -X POST $API/policy-packs/engineering/rollback -H "$AUTH" -H "Content-Type: application/json" \
@@ -121,12 +130,37 @@ In the Enterprise Edition, the audit trail records each publish, rollback and as
 
 ## How settings reach a machine
 
-**In review.** There are two ways, and they can be used together:
+For machines that you manage, there are two ways, and they can be used together:
 
 - **Served.** The agent signs its user in to AI Studio and fetches the settings of the assigned pack. This is Enterprise, and works for Claude Code and Codex. The machine still needs a small file of its own, which points the agent at AI Studio.
-- **Machine file.** You place the settings on each machine with your device management. The user cannot change them, and they apply without a sign-in.
+- **Machine file.** You place the settings on each machine with your device management. The user cannot change them, and they apply without a sign-in. AI Studio [makes these files](#files-for-managed-machines).
 
 The machine file is the stronger lock. Some settings, such as the gateway's address and the certificate check, only ever come from it, so served settings need the machine file as well.
+
+Developers can also [set up an agent themselves in the Portal](./coding-agent-setup.md). Those settings follow the policy too, but the user can change them.
+
+### Files for managed machines
+
+This needs the Enterprise Edition and the permission to publish policies. On the policy's **Versions** tab, open the menu of a version and select **Files for managed machines**. Choose:
+
+- the agent type and the platform
+- whether the agent gets its settings **from AI Studio after sign-in**, and the files hold only the rest, or whether they are **all on the machine**
+- optionally a project, if the policy sends the project with each request
+
+You get a zip file. Its `README.txt` says how to deploy it, and what the agent does not enforce.
+
+| Platform | Claude Code | Codex |
+|---|---|---|
+| macOS | A configuration profile | A configuration profile |
+| Windows | A `.reg` file and a Group Policy template | Files with `install.ps1` |
+| Linux | Files with `install.sh` | Files with `install.sh` |
+
+- **The install scripts don't overwrite settings that did not come from AI Studio.** Move those into the policy first, then run `install.sh --replace` or `install.ps1 -Replace`.
+- **Signing the macOS profile:** set `MDM_SIGNING_CERT_PATH` (PEM: the certificate, then its chain) and `MDM_SIGNING_KEY_PATH` (PEM: its RSA or ECDSA key). AI Studio reads them at each download, so a renewed certificate needs no restart. If neither is set, the profile is not signed. If only one is set, or the certificate has expired, the download fails.
+- **A new version needs new files.** Only served settings change by themselves.
+- If the settings use `tyk-ai`, [install it](./tyk-ai-install.md) on the machine too, and have each user sign in once.
+
+With the API, this is `POST /policy-packs/{id}/versions/{version}/mdm-pack`. The audit trail records each download.
 
 ### How long a change takes
 
@@ -151,7 +185,7 @@ A sign-in token lasts one hour by default. You can shorten that for each sign-in
 
 ## Set up Claude Code
 
-**In review.** For versions from 2.1.295 to before 3.0.0.
+For versions from 2.1.295 to before 3.0.0.
 
 **Claude Code signs in only at a private address.** The host name of AI Studio must resolve to one on the developer's machine, through a VPN, Tailscale or internal DNS. Public addresses are refused. This is Claude Code's own rule.
 
@@ -162,7 +196,7 @@ It also sends model requests to the address it signed in at. So one host name ha
 | `/x/claude-code/v1/*` | A hub-managed Microgateway |
 | Everything else | AI Studio |
 
-Place this file on the machine:
+Place this file on the machine, or use the [files that AI Studio makes](#files-for-managed-machines):
 
 ```json
 {
@@ -186,13 +220,13 @@ Also set your company's proxy and certificate settings, such as `HTTPS_PROXY` an
 
 The user then runs `/login` once in Claude Code and approves the sign-in in AI Studio. Sign in from a folder you trust. Requests use the company's LLM credentials, not the developer's own subscription.
 
-The gateway lock and the certificate setting were tested with Claude Code 2.1.355 on Linux. macOS and Windows have not been tested.
+The gateway lock and the certificate setting were tested with Claude Code 2.1.355 on Linux. On Windows, managed settings were tried with [a gateway address and the token helper only](./tyk-ai-install.md#what-was-tested). macOS has not been tested.
 
 ## Set up Codex
 
-**In review.** For versions from 0.173.0 to before 1.0.0. Codex can sign in at a public address too. Its sign-in needs the operating system's keyring, so it does not work on most servers and in CI.
+For versions from 0.173.0 to before 1.0.0. Codex can sign in at a public address too. Its sign-in needs the operating system's keyring, so it does not work on most servers and in CI.
 
-Place this file at `/etc/codex/requirements.toml` on Linux and macOS, or `%ProgramData%\OpenAI\Codex\requirements.toml` on Windows:
+Place this file at `/etc/codex/requirements.toml` on Linux and macOS, or `%ProgramData%\OpenAI\Codex\requirements.toml` on Windows, or use the [files that AI Studio makes](#files-for-managed-machines):
 
 ```toml
 model_provider = 'tyk'
@@ -225,7 +259,7 @@ device_authorization_url = 'https://studio.example.com/x/codex/oauth/device_auth
 
 In the model provider's `base_url`, `openai` is the slug of the LLM. The user then runs `codex login`.
 
-Settings from a server were tested with Codex 0.179.0 and 0.173.0 on Linux. macOS and Windows have not been tested.
+Settings from a server were tested with Codex 0.179.0 and 0.173.0 on Linux. On Windows, this file was tried with [a gateway address and the token helper only](./tyk-ai-install.md#what-was-tested). macOS has not been tested.
 
 ### AI Studio under a base path
 
@@ -250,15 +284,15 @@ This was tried with Codex 0.179.0. Claude Code under a base path has not been tr
 
 ## Use a token helper instead
 
-**In review** (#1729). Where the agent's own sign-in does not work, such as in CI, on a server without a keyring, or when AI Studio has no private address for Claude Code, use `tyk-ai` to sign in and get tokens. The settings then come from the machine file, not from AI Studio, so new sessions start during an AI Studio outage as long as the token is valid.
+Where the agent's own sign-in does not work, such as in CI, on a server without a keyring, or when AI Studio has no private address for Claude Code, use `tyk-ai` to sign in and get tokens. The settings then come from the machine file, not from AI Studio, so new sessions start during an AI Studio outage as long as the token is valid.
 
-1. Sign in once per machine and agent. A machine set up by device management has no sign-in yet:
+1. [Install `tyk-ai`](./tyk-ai-install.md) and sign in once per machine and agent. A machine set up by device management has no sign-in yet:
 
    ```bash
    tyk-ai login --agent claude-code --studio https://studio.example.com
    ```
 
-2. Name the helper in the machine file. For Claude Code:
+2. Name the helper in the machine file. On Linux and macOS the agent finds `tyk-ai` through the `PATH`, and in a file you write yourself you can also use [the full path](./tyk-ai-install.md#use-the-full-path-in-your-own-settings-file). The full path has not been tested on Windows. For Claude Code:
 
    ```json
    {
@@ -282,36 +316,27 @@ This was tried with Codex 0.179.0. Claude Code under a base path has not been tr
 
 > **Put the gateway URL and the helper in the machine file, and lock the gateway**, also in CI. For Claude Code, `allowedProviders` is the lock. Set your company's proxy and certificate settings, such as `HTTPS_PROXY` and `NODE_EXTRA_CA_CERTS`, in the same `env` block, as [Anthropic recommends](https://code.claude.com/docs/en/settings-reference#endpoints-that-need-a-pin-in-managed-env).
 
-`tyk-ai` has only been run on Linux. The helper has been tested with Claude Code, not yet with Codex.
+The helper was tested with Claude Code and Codex, on Linux and on Windows Server. See [what was tested](./tyk-ai-install.md#what-was-tested).
 
-## Set up OpenCode
-
-> Setup steps for OpenCode will be added later.
-
-**In review.** AI Studio translates policies for OpenCode versions from 2.6.0 to before 3.0.0. It does not serve them.
-
-- **The gateway is a default, not a lock.** User and project config can override it, so limit the hosts that developer machines can reach.
-- **Locked MCP servers or permissions block every plugin**, also those the user installed.
-
-**OpenCode 1 with Google models can retry without a visible limit.** If Google sends an error inside a stream that had already started, OpenCode 1.19.6 repeats the request at once: 41 requests in about 17 seconds in our test, until the test stopped it. The gateway is not the cause; it also happens without one. A stream that ends in unreadable data has the same effect with every model format. OpenCode 2 waits longer between retries in both cases. We ran each case once.
+Claude Code can also get the policy through `tyk-ai`, with the [policy helper](./tyk-ai-install.md#optional-claude-code-s-policy-helper). It is no control against the user of the machine.
 
 ## What each agent enforces
 
-**In review.** Agents differ in what they can lock. This table is for a locked section in the machine file.
+Agents differ in what they can lock. This table is for a locked section in the machine file.
 
-| Section | Claude Code | Codex | OpenCode |
-|---|---|---|---|
-| `gateway` | Yes | Yes | Default only |
-| `credential` | Gateway sign-in: yes. Other modes: in part | Yes | Default only |
-| `models` | Allowed and denied models | The gateway decides | The gateway decides |
-| `models.default` | Default only | Default only | Default only |
-| `mcp` | Allowed and denied servers | Allowed servers | Allowed and denied servers, by name |
-| `permissions` | Yes | Ask about or deny commands, deny reading files | Ask and deny |
-| `hooks` | Yes | Yes | None |
-| `client_version` | Yes | None | None |
-| `telemetry` | Yes | Yes | None |
-| `sandbox` | In part | In part | None |
-| `headers` | Yes | Yes, except `hints` | Default only |
+| Section | Claude Code | Codex |
+|---|---|---|
+| `gateway` | Yes | Yes |
+| `credential` | Gateway sign-in: yes. Other modes: in part | Yes |
+| `models` | Allowed and denied models | The gateway decides |
+| `models.default` | Default only | Default only |
+| `mcp` | Allowed and denied servers | Allowed servers |
+| `permissions` | Yes | Ask about or deny commands, deny reading files |
+| `hooks` | Yes | Yes |
+| `client_version` | Yes | None |
+| `telemetry` | Yes | Yes |
+| `sandbox` | In part | In part |
+| `headers` | Yes | Yes, except `hints` |
 
 "The gateway decides" means that the agent may offer other models, and the App's own model access refuses them.
 
@@ -331,14 +356,11 @@ When a policy asks for something an agent cannot do, that rule is left out and t
 - **An extra denied path.** A locked sandbox denies reading `~/.tyk-ai-sandbox-lock` if the policy denies no other path. The path need not exist. Don't remove this entry.
 - **Path rules with a wildcard.** With a rule such as `read:**/.env`, Codex on Linux searches the folder before the wildcard. It does not start if the user cannot read one of the subfolders.
 
-### OpenCode
-
-- **MCP servers by name only.** OpenCode allows and denies a server by its name. An allowed entry with only a URL or a command is left out, so OpenCode blocks that server. A server allowed by name is allowed with any URL or command. A pack for all agents needs both kinds of entry.
-- File rules cover its file tools only, not searches or shell commands.
-- A rule for a named folder does not match when OpenCode is started inside that folder.
-
 ## See also
 
+- [Set Up a Coding Agent from the Portal](./coding-agent-setup.md): for developers
+- [Coding Agents](./coding-agents.md): which agents are recognised, their sessions and the agent type catalog
+- [Sign In from Coding Tools](./coding-agent-sign-in.md): set up, approve and end sign-ins
 - [Agent Identity](./agent-identity.md): how sign-in tokens appear in analytics, and what they reach
 - [Projects](./projects-admin.md)
 - [Configuration](./configuration.md): `BASE_PATH`

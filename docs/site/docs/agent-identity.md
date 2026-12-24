@@ -104,7 +104,7 @@ A binding says which credential is this agent. An identity can be bound to one A
 
 An agent's own key works without a `key` binding: a request made with it is always that agent's.
 
-> `cimd` and `spiffe` bindings can be stored, but the gateways do not accept those credentials yet.
+For `spiffe` bindings, see [Workload Identity with SPIFFE](./workload-identity.md). A `cimd` binding names an MCP client by its [client metadata URL](./mcp-oauth.md#client-metadata-urls). It says which agent the client is. It does not give the client access: the user still approves an App on the consent page.
 
 When a token names both an actor and a client, and they are bound to different agents, the actor's agent is used. A token whose *user* is bound as an agent is refused with `invalid_token`.
 
@@ -116,7 +116,11 @@ When a token names both an actor and a client, and they are bound to different a
 | **Reactivate** | Calls are accepted again. A key that someone had switched off by hand stays off. |
 | **Revoke** | As suspend, for good. Create a new agent to replace it. |
 
-Connected Microgateways get a change of status within a second or two, without a configuration push. These actions need `apps` publish. For an agent in a project, suspend or remove the member instead.
+Deactivating an agent's App or its key, or disabling the person who owns the App, stops the agent's tokens in the same way, including those it presents with a SPIFFE ID.
+
+Connected Microgateways get a change of status within a second or two, without a configuration push. A Microgateway keeps the last list of agents and suspended agents it was sent, encrypted in its database. One that [starts without a control plane](./edge-gateways.md#starting-without-a-control-plane) goes on refusing a suspended or revoked agent and enforcing a raised minimum assurance. If it cannot read the stored lists, it answers requests by agents with a retryable 503 until AI Studio sends them again. Ordinary Apps are not affected.
+
+These actions need `apps` publish. For an agent in a project, suspend or remove the member instead.
 
 The confirmation lists the MCP servers the agent can reach that AI Studio [does not govern](./tyk-mcp-integration.md#who-governs-access). Revoke the agent's access to those where it is managed.
 
@@ -129,7 +133,7 @@ Every authenticated request gets one level, from weakest to strongest:
 | `key` | A shared secret: an App key, a personal key, or a credential an auth plugin accepted. |
 | `jwt` | A token from a trusted issuer that identifies the client, but no person. |
 | `delegated` | A token that proves both a person and the client or agent acting for them. |
-| `attested` | A workload identity, such as SPIFFE. No credential the gateways accept reaches this level yet. |
+| `attested` | A workload identity: a [SPIFFE SVID](./workload-identity.md). |
 
 A personal key names its owner as a verified subject, but its level is still `key`.
 
@@ -149,7 +153,7 @@ In the API these are the `identity_requirements` object. Leave it out to keep th
 Before you set them:
 
 - **They cover gateway requests only.** Chats in AI Studio, and plugins that query a data source through the plugin SDK, are not checked.
-- **Do not set `attested` yet.** It refuses every request.
+- **`attested` lets only workloads in** that prove a [SPIFFE identity](./workload-identity.md) to a Microgateway. It refuses everybody else.
 - **Upgrade Microgateways first.** An older one ignores requirements, so saving is refused with 409 while one that would receive the resource is connected. The answer lists them.
 - **Behind a router**, the requirements of the LLM that the router picks apply.
 - **A Community Edition gateway** cannot check requirements, so it refuses every request to a resource that has any.
@@ -176,7 +180,7 @@ A token for a user that AI Studio does not know is refused with `subject_not_pro
 
 ## Sign-in tokens from coding tools (Enterprise)
 
-A coding tool such as Claude Code or Codex can sign its user in to AI Studio and call models with the token it gets, instead of a stored key. Such a request is recorded with:
+A coding tool such as Claude Code or Codex can sign its user in to AI Studio and call models with the token it gets, instead of a stored key. To set it up, see [Sign In from Coding Tools](./coding-agent-sign-in.md). Such a request is recorded with:
 
 - the **user** as a verified subject, and the tool's sign-in client as the client, so its assurance level is `delegated`;
 - the **agent type** the sign-in client is for, such as `claude_code`, as verified (`agent_type_source` is `token`);
@@ -196,7 +200,7 @@ Sign-in tokens are not narrowed to the user's catalogs. The App's grants decide 
 
 ## Error codes
 
-The client gets the code only. The gateway log has the reason, on a warning with the code in its `code` field. The exception is AI Studio's embedded gateway, which logs no such warning for `agent_suspended`.
+The client gets the code only. The gateway log has the reason, on a warning with the code in its `code` field. In the Enterprise Edition, the audit trail also records `insufficient_identity_assurance` and `delegation_depth_exceeded`: see [Refused gateway requests](./audit-trail.md#refused-gateway-requests). AI Studio's embedded gateway logs no such warning for `agent_suspended`.
 
 | HTTP | Code | Meaning |
 |---|---|---|
@@ -205,9 +209,9 @@ The client gets the code only. The gateway log has the reason, on a warning with
 | 403 | `insufficient_identity_assurance` | The assurance level is below the minimum. |
 | 403 | `subject_required` | The resource needs a request that names a person. |
 | 403 | `delegation_depth_exceeded` | Too many agents in the chain. |
-| 403 | `agent_suspended` | The agent is suspended or revoked. AI Studio's embedded gateway usually answers 401 instead, because the agent's key is switched off. |
+| 403 | `agent_suspended` | The agent is suspended or revoked, or its App, key or owner is switched off. AI Studio's embedded gateway usually answers 401 instead, because the agent's key is switched off. |
 | 403 | `subject_not_entitled` | The user may not reach this resource. |
-| 403 | `subject_not_provisioned` | No AI Studio user is linked to the token's subject. |
+| 403 | `subject_not_provisioned` | No AI Studio user is linked to the token's subject, or the user is disabled. |
 
 ## Headers a client can send
 
@@ -220,6 +224,8 @@ These describe the client. They are always `declared`, never decide access, and 
 | `X-Tyk-Session-Id` | The client's session, also used by [Agent Call Tracing](./agent-tracing.md#recommended-headers). |
 
 When a declared agent type differs from the agent's own, the agent's own is kept and the trace is marked `tyk.identity.agent_type.conflict`.
+
+Coding agents such as Claude Code and Codex are recognised without these headers. Their own session ID is used instead of `X-Tyk-Session-Id`. See [Coding Agents](./coding-agents.md).
 
 ## Identity in analytics
 
@@ -238,8 +244,10 @@ Proxy logs, chat records and tool call records store the identity of each reques
 
 - `user_id` in this object is the AI Studio user the request was for. The log's own `user_id` is still the App's owner. The two differ when an agent acts for someone else.
 - `acting_agent` is the actor or, when there is none, the OAuth client.
+- `prior_actors` is present when `delegation_depth` is above 1. It lists the agents before `acting_agent` in the chain, most recent first, for example `[{"iss": "https://idp.example.com", "id": "orchestrator"}]`. It holds at most 16 entries. It is for information only: no rule reads it.
 - `agent_id` is recorded by Microgateways. AI Studio's embedded gateway leaves it empty.
-- `agent_type_source` is `registry`, `token`, `declared` or `detected`. Only `registry` and `token` are verified.
+- `agent_type_source` is `registry`, `token`, `declared` or `detected`. Only `registry` and `token` are verified. See [Which agent type wins](./coding-agents.md#which-agent-type-wins).
+- `agent_type_version` is the version the client reports, when it reports one.
 - Records from before the upgrade have no `identity` object.
 
 **Usage per agent, user or agent type:**
@@ -249,6 +257,8 @@ GET /api/v1/analytics/identity-usage?start_date=2026-12-01&end_date=2026-12-31&g
 ```
 
 `group_by` is `agent_id`, `user_id` or `agent_type_id`. You can filter by `agent_id`, `user_id`, `agent_type_id`, `agent_type_source` and `app_id`. A client can declare any agent type, so filter by `agent_type_source`: `registry` counts the types set on your agents, `token` those of sign-in tokens. The report needs `analytics` read.
+
+The report leaves out a guardrail's calls to its [judge LLM](./guardrails.md#second-opinion-llm-judge). They are the judge LLM's spend, not the spend of the user or agent whose request was judged. Their records keep the identity, so you can still see whose request it was.
 
 ## Identity in traces
 
@@ -264,7 +274,10 @@ The gateway then sets `safety_identifier` (OpenAI chat completions and responses
 
 ## See also
 
+- [Coding Agents](./coding-agents.md): recognised agents, coding sessions and agent types
 - [Token Authentication](./token-authentication.md)
+- [Audit Trail](./audit-trail.md)
+- [Workload Identity with SPIFFE](./workload-identity.md)
 - [Agent Call Tracing](./agent-tracing.md)
 - [Projects for Administrators](./projects-admin.md)
 - [Plugin SDK: request identity](./plugins-sdk.md#request-identity)

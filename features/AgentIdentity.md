@@ -32,9 +32,9 @@ One identity context per authenticated gateway request: the subject it is for, t
 | Identity provider JWT (R2 to R4; Enterprise adapters) | from the issuer's adapter | from the adapter | `jwt` |
 | Auth plugin | what it returned: `verified` only if it was given a credential, else `declared` | the same | `api_key` |
 
-The contract's `session`, `svid_jwt`, `svid_x509` and `mtls` types are defined, but nothing sets them yet, so no request reaches `attested`. Likewise nothing produces an `asserted` subject.
+A SPIFFE SVID on a Microgateway (Enterprise) gives an attested actor: `svid_jwt` or `svid_x509`, also when it acts for the user of a token beside it ([TokenAuth.md](TokenAuth.md)). The contract's `session` and `mtls` types are defined, but nothing sets them yet. Likewise nothing produces an `asserted` subject.
 
-**Agent type, managed policy, session** (`sources.go`, `ApplySources`). Agent type precedence is registry, sign-in token, declared header, detected. A declared value that disagrees with a verified one sets `AgentTypeConflict` or `ManagedPolicyConflict`: information only. `X-Tyk-Agent-Type` and `X-Tyk-Policy` are stripped before the request goes upstream. Headers that are malformed or sent twice are ignored.
+**Agent type, managed policy, session** (`sources.go`, `ApplySources`). Agent type precedence is registry, sign-in token, declared header, detected. A declared value that disagrees with a verified one sets `AgentTypeConflict` or `ManagedPolicyConflict`: information only. `X-Tyk-Agent-Type` and `X-Tyk-Policy` are stripped before the request goes upstream. Headers that are malformed or sent twice are ignored. Detection and sessions: [CodingAgents.md](CodingAgents.md).
 
 **Loopback.** The `/ai/` hop hands the identity to the inner hop in `X-Tyk-Auth-*` headers, trusted only with the process's own token and stripped from everything else.
 
@@ -66,6 +66,8 @@ Admin UI: `/admin/agent-identities`. Portal: `/portal/agents`.
 - **Resolution** (`pkg/agentregistry`): the verified actor's binding, else the client's, else the App itself when it is an agent. A subject that is bound as an agent is refused with `invalid_token`.
 
 **Order after authentication** (`CredentialValidator.Middleware`): identity sources, project, agent resolution, identity requirements, delegation.
+
+**Plugin endpoints** (`/plugins/{slug}/...`, `microgateway/internal/api/router.go`) use the same checks (`proxy.ResolveRequestAgent`, `proxy.CheckAgent`), in the same order. A personal key continues as the user's member App. A token that acts as or for a user is refused with `subject_not_entitled`, since entitlements name no plugin endpoints. When the acting agent's App is another than the authenticated one, the plugin gets only the plugin resource instances both hold; the management API still shows the authenticated App's own. A check that can't run is answered with 503.
 
 **Sign-in tokens** (R13): an OAuth token with scope `llm` and a `SignInBinding` (agent type, project, policy pack). The policy pack is resolved each time a token is issued, a refresh included. The binding travels in `AccessTokenConfig.sign_in`, in the snapshot and in `ValidateAccessToken`, and is stored in the edge's `access_tokens.sign_in_*` columns.
 
@@ -108,7 +110,7 @@ Effective access is the App's grants intersected with the user's group entitleme
 - **Spans** (`pkg/authidentity/identityspan`): the section 8 attributes on the hop span and on exported agent-trace spans. `decision` and `deny_reason` record the outcome. The generated table in `agent-tracing.md` lists them.
 - **`user.id`** follows `AGENT_TRACING_EXPORT_USER_ID_MODE`. Edges get the hub's mode and derived pseudonym key in the snapshot (Enterprise), encrypted, and hold the key in memory only. Without a key they send no `user.id`.
 - **Analytics** (`models/analytics_identity.go`): the section 9 columns on `proxy_logs`, `llm_chat_records` and `tool_call_records`, all nullable. The contract's `user_id` is stored as **`identity_user_id`**, because the existing `user_id` column is the App's owner. API responses use the contract's names (`IdentityExport`).
-- **Report:** `GET /analytics/identity-usage`, grouped by `agent_id`, `user_id` or `agent_type_id`, at most 1,000 rows. Partial indexes on `llm_chat_records` for agent and user are built without blocking writes on Postgres (`models/concurrent_index.go`).
+- **Report:** `GET /analytics/identity-usage`, grouped by `agent_id`, `user_id` or `agent_type_id`, at most 1,000 rows. Guardrail judge calls (`models.GuardrailJudgeInteraction`) are left out: their records have the judged request's identity, but are the judge LLM's spend. A null `interaction_type` counts as an ordinary call. Partial indexes on `llm_chat_records` for agent and user are built without blocking writes on Postgres (`models/concurrent_index.go`).
 - **Inferred trace sessions** are keyed by credential and, when there is one, the subject, so one session never mixes users.
 - **Vendor end-user field** (`proxy/vendor_end_user.go`, `llms.vendor_end_user_id`, off by default): an HMAC of the subject, else the actor, else the client, under a key derived from `MICROGATEWAY_ENCRYPTION_KEY` (`ENCRYPTION_KEY` on an edge). OpenAI `safety_identifier`, Anthropic `metadata.user_id`.
 
