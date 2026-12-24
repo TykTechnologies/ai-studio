@@ -129,6 +129,7 @@ func TestLedgerSettingsArchive(t *testing.T) {
 		t.Skip("the context ledger is Enterprise")
 	}
 	ledger.RegisterArchiveSink(func(context.Context, ledger.ArchiveJob) (ledger.ArchivedDay, error) { return ledger.ArchivedDay{}, nil })
+	t.Cleanup(func() { ledger.RegisterArchiveSink(nil) })
 	api, db := setupTestAPI(t)
 	trail := &reportedChanges{Service: audit.NewService(nil, config.AuditConfig{})}
 	// as serves the settings to a user with these permissions.

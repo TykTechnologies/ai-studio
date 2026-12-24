@@ -59,6 +59,7 @@ func withSecrets(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	secrets.SetEncryptionKey("a key for tests of this package!")
 	secrets.SetDBRef(db)
+	t.Cleanup(func() { secrets.SetDBRef(nil) })
 	for name, value := range map[string]string{"ARCHIVE_ID": "the-id", "ARCHIVE_KEY": "the-key"} {
 		require.NoError(t, secrets.CreateSecret(db, &secrets.Secret{VarName: name, Value: value}))
 	}

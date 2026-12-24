@@ -64,8 +64,8 @@ type Optional struct {
 	// and up to 1 with a classifier.
 	ClassifierLLMID  *uint
 	ClassifierSample *float64
-	// Archive is where raw rows are archived before they expire. Without a bucket
-	// it is switched off, whatever is stored. Its ID is ignored.
+	// Archive is where raw rows are archived before they expire. An empty
+	// one switches it off, whatever is stored. Its ID is ignored.
 	Archive *models.LedgerArchive
 }
 
