@@ -250,8 +250,11 @@ type MCPCallRecord struct {
 	MCPServerID *uint  `gorm:"index:idx_mcp_calls_server_time,priority:1" json:"mcp_server_id"`
 	TykAPIID    string `gorm:"size:64" json:"tyk_api_id"`
 	OrgID       string `gorm:"size:64" json:"org_id"`
-	// AppID and CredentialID are set when the call's key is a brokered
-	// credential (or its alias names the App); nil otherwise.
+	// AppID is set when the call's key is a brokered credential (or its
+	// alias names the App), or when its token was issued to a client bound to
+	// the App; nil otherwise. An agent is an App, so for an App of kind agent
+	// it is the identity contract's agent_id. CredentialID is set for a
+	// brokered credential only.
 	AppID        *uint   `gorm:"index:idx_mcp_calls_app_time,priority:1" json:"app_id"`
 	CredentialID *string `gorm:"size:36" json:"credential_id"`
 

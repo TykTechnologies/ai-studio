@@ -61836,6 +61836,10 @@ const docTemplate = `{
                 "network": {
                     "$ref": "#/definitions/tykmcp.TykNetworkStats"
                 },
+                "oauth_id": {
+                    "description": "OauthID is the OAuth client of the token the call was made with: on a\nproxy that validates JWTs, the token's clientId, cid or client_id claim\n(Tyk Gateway reads no other, so a token with only azp leaves it empty).\nIt is used to attribute the call and never persisted.",
+                    "type": "string"
+                },
                 "org_id": {
                     "type": "string"
                 },
@@ -61873,6 +61877,10 @@ const docTemplate = `{
         "tykmcp.TykMCPStats": {
             "type": "object",
             "properties": {
+                "aggregator_api_id": {
+                    "description": "AggregatorAPIID is the MCP aggregator (Gateway 5.17) the call came\nthrough. The record's key, alias and OAuth client are then those of the\naggregator's caller.",
+                    "type": "string"
+                },
                 "declared_protocol_version": {
                     "type": "string"
                 },
