@@ -218,7 +218,7 @@ An identity budget for the agent type (`models.IdentityBudgetAgentType`) avoids 
 
 - **It counts and refuses verified types only** (`BudgetIdentity`): from a sign-in token (`token`) or a registered agent (`registry`). A coding agent with a personal key or a person's App key has a detected type, so it neither counts nor is refused.
 - **Hub-managed Microgateways only.** Studio's embedded gateway takes no sign-in tokens and doesn't resolve agents (`AuthHooks.ResolveAgent` is unset), so no type is verified there and its requests don't count.
-- **A user's budget is different:** a personal key names its verified owner, on the embedded gateway too. That spend counts, but only Microgateways refuse.
+- **A user's budget is different:** a personal key and a member App's key name their verified user, on the embedded gateway too. That spend counts, but only Microgateways refuse.
 
 | Limit on | Object | Counts | Refuses in |
 |---|---|---|---|

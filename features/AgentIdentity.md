@@ -24,7 +24,9 @@ One identity context per authenticated gateway request: the subject it is for, t
 
 | Credential | Subject | Actor and client | `credential_type` |
 |---|---|---|---|
-| App secret | none | none | `app_secret` |
+| A project member App's secret (R7) | the member, verified | none | `app_secret` |
+| An agent App's secret (R7) | none | the agent's App ID as the actor, verified | `app_secret` |
+| Any other App's secret | none | none | `app_secret` |
 | Personal key (R7) | its owner, verified | none | `api_key` |
 | Studio OAuth token (R6) | the consenting user, verified | client | `oauth_opaque` |
 | Sign-in token (R13, Microgateways only) | the user who signed in, verified | the sign-in client | `oauth_opaque` |
@@ -33,6 +35,8 @@ One identity context per authenticated gateway request: the subject it is for, t
 | Auth plugin | what it returned: `verified` only if it was given a credential, else `declared` | the same | `api_key` |
 
 A SPIFFE SVID on a Microgateway (Enterprise) gives an attested actor: `svid_jwt` or `svid_x509`, also when it acts for the user of a token beside it ([TokenAuth.md](TokenAuth.md)). The contract's `session` and `mtls` types are defined, but nothing sets them yet. Likewise nothing produces an `asserted` subject.
+
+**App keys on a Microgateway.** The hub sends each App's kind (`AppConfig.kind`), stored in the edge's `apps.kind`. Only `project_member` is acted on (`database.App.MemberKey`): agents are the registry's to know (`SetAgentKeyActor`). An App stored without a kind names nobody. An empty kind means unknown (an older hub replica) and never clears a stored one. A plugin's `StoreApp` keeps the kind too, unless it changes the App's user: the kind is then cleared until the hub sends the App again, so a plugin cannot make a key count as a user it picked.
 
 **Agent type, managed policy, session** (`sources.go`, `ApplySources`). Agent type precedence is registry, sign-in token, declared header, detected. A declared value that disagrees with a verified one sets `AgentTypeConflict` or `ManagedPolicyConflict`: information only. `X-Tyk-Agent-Type` and `X-Tyk-Policy` are stripped before the request goes upstream. Headers that are malformed or sent twice are ignored. Detection and sessions: [CodingAgents.md](CodingAgents.md).
 

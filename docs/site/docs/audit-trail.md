@@ -71,7 +71,7 @@ Requests to the gateway are not part of the audit trail, with one exception. The
 
 Other refusals, such as `agent_suspended` or `subject_required`, are only in the gateway's log.
 
-Such a record has method `SYSTEM`, status `403`, and the error code with the reason in `error`. The resource is what the request addressed, or the agent or App when it named nothing the gateway has. The actor is the agent, or else the user whose own credential it was. An App's shared key names nobody, so the actor is then empty. The `diff` holds the details:
+Such a record has method `SYSTEM`, status `403`, and the error code with the reason in `error`. The resource is what the request addressed, or the agent or App when it named nothing the gateway has. The actor is the agent, or else the user whose own credential it was: a personal key or a project member's key. Any other App's key names nobody, so the actor is then empty. The `diff` holds the details:
 
 | Field | Description |
 |---|---|
