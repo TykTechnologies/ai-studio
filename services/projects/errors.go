@@ -34,6 +34,13 @@ const (
 	// CodePersonalKeysUnavailable: a personal key on a gateway that cannot
 	// resolve personal keys (a Microgateway without full credential sync).
 	CodePersonalKeysUnavailable Code = "personal_keys_unavailable"
+	// CodeUserTokensUnavailable: a token that acts as its user on a gateway
+	// that cannot tell whether the user's membership is active (a
+	// Microgateway without full credential sync).
+	CodeUserTokensUnavailable Code = "user_tokens_unavailable"
+	// CodeAgentTypeNotExpected: the project does not accept requests of the
+	// caller's verified agent type (AgentTypeRule).
+	CodeAgentTypeNotExpected Code = "agent_type_not_expected"
 	// CodeManagedByProject: a change to a member App outside its project.
 	CodeManagedByProject Code = "managed_by_project"
 )
@@ -102,6 +109,10 @@ var (
 		Message: "a project is required: send X-Tyk-Project with a budget code"}
 	ErrPersonalKeysUnavailable = &Error{Code: CodePersonalKeysUnavailable, Status: http.StatusForbidden,
 		Message: "this gateway does not accept personal keys: it needs full credential sync (EDGE_CREDENTIAL_SYNC=full); use a project App key here, or ask an administrator"}
+	ErrUserTokensUnavailable = &Error{Code: CodeUserTokensUnavailable, Status: http.StatusForbidden,
+		Message: "this gateway cannot serve tokens that act as their user: it needs full credential sync (EDGE_CREDENTIAL_SYNC=full)"}
+	ErrAgentTypeNotExpected = &Error{Code: CodeAgentTypeNotExpected, Status: http.StatusForbidden,
+		Message: "the project does not accept requests from this agent type"}
 	ErrManagedByProject = &Error{Code: CodeManagedByProject, Status: http.StatusConflict,
 		Message: "this App is managed by its project: change the project or the membership instead"}
 )

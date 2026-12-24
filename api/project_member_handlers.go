@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
@@ -95,13 +96,20 @@ func memberSeesBudget(role string) bool {
 }
 
 func myProjectView(mp *projects.MyProject) MyProjectView {
+	// A suspended membership voids the caller's role on the project
+	// (models.ProjectRoleInForce): no role, so no budget figures. A removed
+	// one is not listed.
+	role := mp.Role
+	if !models.MembershipKeepsRole(mp.Status) {
+		role = ""
+	}
 	full := serializeProject(&mp.Project)
 	a := full.Attributes
 	attrs := MyProjectAttributes{
 		WorkspaceID: a.WorkspaceID, Name: a.Name, BudgetCode: a.BudgetCode, Description: a.Description,
 		Status: a.Status, CreatedAt: a.CreatedAt, UpdatedAt: a.UpdatedAt, ExternalRefAttributes: a.ExternalRefAttributes,
 	}
-	if memberSeesBudget(mp.Role) {
+	if memberSeesBudget(role) {
 		attrs.ProjectBudgetAttributes = &ProjectBudgetAttributes{
 			MonthlyBudget: a.MonthlyBudget, BudgetPeriod: a.BudgetPeriod, BudgetStartDate: a.BudgetStartDate,
 			Enforcement: a.Enforcement, DefaultMemberAllocation: a.DefaultMemberAllocation,
@@ -109,7 +117,7 @@ func myProjectView(mp *projects.MyProject) MyProjectView {
 	}
 	return MyProjectView{
 		Project: MyProjectResponse{Type: full.Type, ID: full.ID, Attributes: attrs},
-		Status:  mp.Status, AppID: mp.AppID, Assets: mp.Assets, Usage: mp.Usage, JoinedAt: mp.JoinedAt, Role: mp.Role,
+		Status:  mp.Status, AppID: mp.AppID, Assets: mp.Assets, Usage: mp.Usage, JoinedAt: mp.JoinedAt, Role: role,
 	}
 }
 
@@ -159,7 +167,7 @@ func (a *API) checkMemberAppUpdate(c *gin.Context, stored *models.App, moveTo *u
 }
 
 // @Summary List a project's members
-// @Description Every membership (active, suspended, removed) with the effective allocation, whether it is the project's default, and when the member's key was last used. Enterprise.
+// @Description Every user membership (active, suspended, removed; agents are listed by GET /projects/{id}/members/agents) with the effective allocation, whether it is the project's default, and when the member's key was last used. Enterprise.
 // @Tags projects
 // @Produce json
 // @Param id path int true "Project ID"
@@ -249,6 +257,245 @@ func (a *API) removeProjectMember(c *gin.Context) {
 		return
 	}
 	c.Status(http.StatusNoContent)
+}
+
+// ProjectAgentMembersBody is a project's agent members.
+type ProjectAgentMembersBody struct {
+	Data []projects.AgentMember `json:"data"`
+}
+
+// ProjectAgentMemberBody is one agent member.
+type ProjectAgentMemberBody struct {
+	Data projects.AgentMember `json:"data"`
+}
+
+// ProjectAgentMemberInputBody is the body of POST
+// /projects/:id/members/agents.
+type ProjectAgentMemberInputBody struct {
+	Data projects.AgentMemberInput `json:"data"`
+}
+
+// agentMembers is the projects service's AgentMembers, or a 402.
+func (a *API) agentMembers(c *gin.Context) (projects.AgentMembers, bool) {
+	am, err := projects.AgentMembersOf(a.service.ProjectsService())
+	if err != nil {
+		writeProjectError(c, err)
+		return nil, false
+	}
+	return am, true
+}
+
+// @Summary List a project's agent members
+// @Description Every agent membership (active, suspended, removed): the agent App (app_id, name, agent_type, agent_status), the effective allocation and whether it is the project's default. Users are listed by GET /projects/{id}/members. Enterprise.
+// @Tags projects
+// @Produce json
+// @Param id path int true "Project ID"
+// @Success 200 {object} ProjectAgentMembersBody
+// @Failure 402 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /projects/{id}/members/agents [get]
+// @Security BearerAuth
+func (a *API) listProjectAgentMembers(c *gin.Context) {
+	p, _, ok := a.loadProjectFor(c, authz.Read("projects"), authz.ProjectCoordinator)
+	if !ok {
+		return
+	}
+	am, ok := a.agentMembers(c)
+	if !ok {
+		return
+	}
+	members, err := am.ListAgentMembers(c.Request.Context(), actingUser(c), p.ID)
+	if err != nil {
+		writeProjectError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, ProjectAgentMembersBody{Data: members})
+}
+
+// @Summary Add an agent member to a project
+// @Description Creates an agent App (kind agent, owned by the project) with the project's assets, the allocation (or the project's default) as its budget and the project's period, and makes it a member. Add identity bindings with POST /apps/{app_id}/bindings. An allocation needs a Project Lead or projects write. Enterprise.
+// @Tags projects
+// @Accept json
+// @Produce json
+// @Param id path int true "Project ID"
+// @Param body body ProjectAgentMemberInputBody true "Agent"
+// @Success 201 {object} ProjectAgentMemberBody
+// @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} IdentityRequirementsEdgesError "A conflict; for min_assurance, edges lists the Microgateways that would receive the App and cannot enforce it"
+// @Router /projects/{id}/members/agents [post]
+// @Security BearerAuth
+func (a *API) addProjectAgentMember(c *gin.Context) {
+	p, full, ok := a.loadProjectFor(c, authz.Write("projects"), authz.ProjectCoordinator)
+	if !ok {
+		return
+	}
+	var body ProjectAgentMemberInputBody
+	if err := c.ShouldBindJSON(&body); err != nil {
+		simpleError(c, http.StatusBadRequest, "Bad Request", "malformed request body: "+err.Error())
+		return
+	}
+	if !full && body.Data.Allocation != nil && !authz.ProjectRoleSatisfies(authz.ProjectRoleOf(c, p.ID), authz.ProjectLead) {
+		projectRoleLimit(c, "a Project Coordinator adds agents on the project's default allocation; an allocation of its own needs a Project Lead or projects write")
+		return
+	}
+	am, ok := a.agentMembers(c)
+	if !ok {
+		return
+	}
+	// A member App has no namespace: every edge gets it.
+	if !a.checkAgentMinAssuranceWrite(c, &body.Data.MinAssurance, nil, "") {
+		return
+	}
+	m, err := am.AddAgentMember(c.Request.Context(), actingUser(c), p.ID, body.Data)
+	if writeAgentError(c, err) {
+		return
+	}
+	if err != nil {
+		writeProjectError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, ProjectAgentMemberBody{Data: *m})
+}
+
+// @Summary Change a project's agent member
+// @Description status suspends (the agent's status becomes suspended and its key stops working) or reactivates an agent member; allocation sets its own allocation and use_default drops it. A member's allocation needs a Project Lead or projects write. Enterprise.
+// @Tags projects
+// @Accept json
+// @Produce json
+// @Param id path int true "Project ID"
+// @Param app_id path int true "Agent App ID"
+// @Param body body ProjectMemberUpdateBody true "Change"
+// @Success 200 {object} ProjectAgentMemberBody
+// @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} ErrorResponse
+// @Router /projects/{id}/members/agents/{app_id} [patch]
+// @Security BearerAuth
+func (a *API) updateProjectAgentMember(c *gin.Context) {
+	p, full, ok := a.loadProjectFor(c, authz.Write("projects"), authz.ProjectCoordinator)
+	if !ok {
+		return
+	}
+	appID, ok := parseUintParam(c, "app_id")
+	if !ok {
+		return
+	}
+	var body ProjectMemberUpdateBody
+	if err := c.ShouldBindJSON(&body); err != nil {
+		simpleError(c, http.StatusBadRequest, "Bad Request", "malformed request body: "+err.Error())
+		return
+	}
+	if !full && (body.Data.Allocation != nil || body.Data.UseDefault) &&
+		!authz.ProjectRoleSatisfies(authz.ProjectRoleOf(c, p.ID), authz.ProjectLead) {
+		projectRoleLimit(c, "a Project Coordinator suspends and reactivates members; a member's allocation needs a Project Lead or projects write")
+		return
+	}
+	am, ok := a.agentMembers(c)
+	if !ok {
+		return
+	}
+	if !a.approvePendingAgentByPatch(c, am, p, appID, &body.Data) {
+		return
+	}
+	m, err := am.UpdateAgentMember(c.Request.Context(), actingUser(c), p.ID, appID, body.Data)
+	if writeAgentError(c, err) {
+		return
+	}
+	if err != nil {
+		writeProjectError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, ProjectAgentMemberBody{Data: *m})
+}
+
+// @Summary Remove a project's agent member
+// @Description The agent App is revoked (final) and its key switched off; the App and its history stay for reports. Enterprise.
+// @Tags projects
+// @Param id path int true "Project ID"
+// @Param app_id path int true "Agent App ID"
+// @Success 204 "No Content"
+// @Failure 402 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Router /projects/{id}/members/agents/{app_id} [delete]
+// @Security BearerAuth
+func (a *API) removeProjectAgentMember(c *gin.Context) {
+	p, _, ok := a.loadProjectFor(c, authz.Write("projects"), authz.ProjectCoordinator)
+	if !ok {
+		return
+	}
+	appID, ok := parseUintParam(c, "app_id")
+	if !ok {
+		return
+	}
+	am, ok := a.agentMembers(c)
+	if !ok {
+		return
+	}
+	// Removing an agent awaiting approval rejects its token client, as the
+	// approvals list does: the App is revoked, its binding kept rejected,
+	// its awaiting-approval flag cleared and the edges told. That needs
+	// what rejecting a token client needs (delete on apps in the project's
+	// Workspace); a project role is not enough.
+	if pending, ok := a.pendingAgentOf(c, p, appID); !ok {
+		return
+	} else if pending {
+		if !a.holdsIn(c, p.WorkspaceID, authz.Delete("apps")) {
+			if !c.IsAborted() {
+				projectRoleLimit(c, "this agent was auto-provisioned for a token client and awaits approval: rejecting it needs the delete permission on apps, as rejecting a token client does; a project role is not enough")
+			}
+			return
+		}
+		if err := a.service.RejectTokenBinding(appID, currentUserID(c)); err != nil {
+			respondTokenBindingApprovalError(c, err)
+			return
+		}
+		c.Status(http.StatusNoContent)
+		return
+	}
+	if err := am.RemoveAgentMember(c.Request.Context(), actingUser(c), p.ID, appID); err != nil {
+		writeProjectError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+// projectAppOf reports whether appID is an App of project p; false with ok
+// for a missing App or another project's (the caller answers 404 for it).
+// Any other read error is answered (ok false): a pending agent is never
+// taken for an ordinary member because its App could not be read.
+func (a *API) projectAppOf(c *gin.Context, p *models.Project, appID uint) (mine, ok bool) {
+	app, err := a.service.GetAppByID(appID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, true
+	}
+	if err != nil {
+		writeProjectError(c, err)
+		return false, false
+	}
+	return app.ProjectID != nil && *app.ProjectID == p.ID, true
+}
+
+// pendingAgentOf reports whether appID is an agent of project p awaiting
+// approval; false with ok for any other App (the caller answers for it).
+// ok is false once a response was written.
+func (a *API) pendingAgentOf(c *gin.Context, p *models.Project, appID uint) (pending, ok bool) {
+	if mine, ok := a.projectAppOf(c, p, appID); !mine || !ok {
+		return false, ok
+	}
+	pm, err := projects.PendingAgentMembersOf(a.service.ProjectsService())
+	if err != nil {
+		writeProjectError(c, err)
+		return false, false
+	}
+	pending, err = pm.PendingAgentApp(c.Request.Context(), appID)
+	if err != nil {
+		writeProjectError(c, err)
+		return false, false
+	}
+	return pending, true
 }
 
 // portalProjectUser is the signed-in portal user, or a 401.
@@ -424,7 +671,7 @@ func (a *API) getMyProjectUsage(c *gin.Context) {
 			return
 		}
 		// Only the caller's own member App of this project is read.
-		if err == nil && app.UserID == user.ID && app.ProjectID != nil && *app.ProjectID == mp.Project.ID {
+		if err == nil && app.OwnedBy(user.ID) && app.ProjectID != nil && *app.ProjectID == mp.Project.ID {
 			data, _, err := a.appUsageSummaries([]models.App{*app}, now)
 			if err != nil {
 				simpleError(c, http.StatusInternalServerError, "Internal Server Error", "reading your usage failed")
@@ -531,4 +778,68 @@ func (a *API) registerProjectMemberRoutes(ws *permRouter) {
 	coordinator.GET("/projects/:id/members", authz.Read("projects"), a.listProjectMembers)
 	coordinator.PATCH("/projects/:id/members/:user_id", authz.Write("projects"), a.updateProjectMember)
 	coordinator.DELETE("/projects/:id/members/:user_id", authz.Write("projects"), a.removeProjectMember)
+	// Agent members (D1 option D), named by their agent App.
+	coordinator.GET("/projects/:id/members/agents", authz.Read("projects"), a.listProjectAgentMembers)
+	coordinator.POST("/projects/:id/members/agents", authz.Write("projects"), a.addProjectAgentMember)
+	coordinator.PATCH("/projects/:id/members/agents/:app_id", authz.Write("projects"), a.updateProjectAgentMember)
+	coordinator.DELETE("/projects/:id/members/agents/:app_id", authz.Write("projects"), a.removeProjectAgentMember)
+}
+
+// approvePendingAgentByPatch handles a PATCH that sets an auto-provisioned
+// agent awaiting approval (znqr.15) active: that approves its token client,
+// so it needs what approving a token binding needs (publish on apps in the
+// project's Workspace); a project role is not enough. An approval comes
+// alone (no allocation in the same PATCH), and answers the request itself.
+// True when the request is left to the ordinary update (not a pending
+// agent of this project); false when it answered it.
+func (a *API) approvePendingAgentByPatch(c *gin.Context, am projects.AgentMembers, p *models.Project, appID uint, in *projects.MemberUpdate) bool {
+	if in.Status == nil || *in.Status != models.ProjectMemberActive {
+		return true
+	}
+	// Fail closed (pendingAgentOf): without the pending-agent service, or
+	// with the App unreadable, a pending agent could not be told from a
+	// member.
+	pending, ok := a.pendingAgentOf(c, p, appID)
+	if !ok {
+		return false
+	}
+	if !pending {
+		return true // a member, or not this project's: the update answers
+	}
+	if !a.holdsIn(c, p.WorkspaceID, authz.Publish("apps")) {
+		if !c.IsAborted() {
+			projectRoleLimit(c, "this agent was auto-provisioned for a token client and awaits approval: approving it needs the publish permission on apps, as approving a token client does; a project role is not enough")
+		}
+		return false
+	}
+	// Approval and an allocation change in one PATCH could not be undone
+	// together: approve first, then set the allocation.
+	if in.Allocation != nil || in.UseDefault {
+		simpleError(c, http.StatusBadRequest, "Bad Request", "this agent awaits approval: approve it (status active) first, then set its allocation")
+		return false
+	}
+	if _, err := a.service.ApproveTokenBinding(appID, currentUserID(c)); err != nil {
+		respondTokenBindingApprovalError(c, err)
+		return false
+	}
+	c.JSON(http.StatusOK, ProjectAgentMemberBody{Data: approvedAgentMember(c, am, p.ID, appID)})
+	return false
+}
+
+// approvedAgentMember is the agent member just approved, read back. The
+// approval is committed, so a failed read is not answered as an error: the
+// member is then answered as approved (status active, app_id) without the
+// rest.
+func approvedAgentMember(c *gin.Context, am projects.AgentMembers, projectID, appID uint) projects.AgentMember {
+	members, err := am.ListAgentMembers(c.Request.Context(), actingUser(c), projectID)
+	if err == nil {
+		for _, m := range members {
+			if m.AppID != nil && *m.AppID == appID && m.Status != models.ProjectMemberRemoved {
+				return m
+			}
+		}
+		err = errors.New("not listed")
+	}
+	logger.Errorf("Project %d: agent App %d was approved, but reading its membership back failed: %v", projectID, appID, err)
+	return projects.AgentMember{ProjectMember: models.ProjectMember{ProjectID: projectID, Kind: models.ProjectMemberKindAgent, AppID: &appID, Status: models.ProjectMemberActive}}
 }

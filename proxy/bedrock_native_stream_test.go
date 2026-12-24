@@ -79,14 +79,20 @@ type bedrockRecorder struct {
 	auth   string
 	reply  []byte
 	status int // answer with this status and reply as JSON, when set
+	// handler, when set, answers instead.
+	handler http.HandlerFunc
 }
 
 func (b *bedrockRecorder) serve(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
 	b.mu.Lock()
 	b.path, b.body, b.auth = r.URL.Path, body, r.Header.Get("Authorization")
-	reply, status := b.reply, b.status
+	reply, status, handler := b.reply, b.status, b.handler
 	b.mu.Unlock()
+	if handler != nil {
+		handler(w, r)
+		return
+	}
 	if status != 0 {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)

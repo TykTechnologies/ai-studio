@@ -145,7 +145,7 @@ func (a *API) reportGuardrailBlock(c *gin.Context) {
 		c.JSON(http.StatusNotFound, errorResponse("Not Found", "App not found"))
 		return
 	}
-	if app.UserID != currentUser.ID {
+	if !app.OwnedBy(currentUser.ID) {
 		c.JSON(http.StatusForbidden, errorResponse("Forbidden", "You don't have permission to report this app's guardrail blocks"))
 		return
 	}

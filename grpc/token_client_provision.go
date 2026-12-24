@@ -128,8 +128,9 @@ func (s *ControlServer) readyTokenClient(namespace string, key tokenbinding.Key)
 		logger.Log.Error().Err(err).Msg("Reading a token client's live binding failed")
 		return nil, status.Error(codes.Internal, "reading the client's binding failed")
 	}
-	appID, ok := table[key]
-	if !ok {
+	binding, ok := table[key]
+	appID := binding.AppID
+	if !ok || binding.Off {
 		return nil, nil
 	}
 	var app models.App
@@ -143,6 +144,7 @@ func (s *ControlServer) readyTokenClient(namespace string, key tokenbinding.Key)
 	}
 	return &pb.ProvisionTokenClientResponse{
 		Status: pb.ProvisionTokenClientResponse_READY, AppId: appID, App: s.convertAppToProto(&app),
+		Agent: app.IsAgent(),
 	}, nil
 }
 
@@ -150,7 +152,7 @@ func (s *ControlServer) readyTokenClient(namespace string, key tokenbinding.Key)
 // client's binding says, if it has one.
 func boundTokenClient(db *gorm.DB, key tokenbinding.Key) (*tokenauth.ProvisionResult, error) {
 	var b models.AppTokenBinding
-	err := db.Where("issuer_id = ? AND tenant_id = ? AND client_id = ?", key.IssuerID, key.TenantID, key.ClientID).First(&b).Error
+	err := db.Where("kind = ? AND issuer_id = ? AND tenant_id = ? AND client_id = ?", models.AppBindingTokenClient, key.IssuerID, key.TenantID, key.ClientID).First(&b).Error
 	switch {
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		return &tokenauth.ProvisionResult{Status: tokenauth.ProvisionRefused, Reason: "the client is not bound, and auto-provisioning does not run here"}, nil
@@ -158,7 +160,11 @@ func boundTokenClient(db *gorm.DB, key tokenbinding.Key) (*tokenauth.ProvisionRe
 		return nil, err
 	case b.ApprovalStatus == models.TokenBindingPending:
 		return &tokenauth.ProvisionResult{Status: tokenauth.ProvisionPending, AppID: b.AppID}, nil
-	default:
+	case b.ApprovalStatus == models.TokenBindingApproved:
 		return &tokenauth.ProvisionResult{Status: tokenauth.ProvisionReady, AppID: b.AppID}, nil
+	default:
+		// Rejected (an agent member an approver refused), or a status this
+		// build does not know: refused, never taken for approved.
+		return &tokenauth.ProvisionResult{Status: tokenauth.ProvisionRefused, AppID: b.AppID, Reason: "the client's binding is " + b.ApprovalStatus}, nil
 	}
 }

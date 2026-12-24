@@ -14,11 +14,13 @@ package integration
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -26,6 +28,7 @@ import (
 	mgwdb "github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/server"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
+	"github.com/TykTechnologies/midsommar/v2/pkg/sqlitedsn"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/mockllm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/sqlite"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -51,16 +54,45 @@ func setupTrafficTestWithGateway(t *testing.T, gwCfg config.GatewayConfig) (stri
 	return setupTrafficTestSeeded(t, gwCfg, nil)
 }
 
+// openTestDB opens an empty database as the gateway opens its own: a WAL file
+// whose writers wait for each other. The server writes in the background, and
+// in a shared-cache in-memory database that makes a concurrent statement fail
+// at once with "database table is locked".
+func openTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	dsn, _ := sqlitedsn.Normalize(filepath.Join(t.TempDir(), "gateway.db"))
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	return db
+}
+
 // setupTrafficTestSeeded is setupTrafficTestWithGateway with seed run on the
 // database, its LLM and its App before the gateway starts.
 func setupTrafficTestSeeded(t *testing.T, gwCfg config.GatewayConfig, seed func(db *gorm.DB, llm *mgwdb.LLM, app *mgwdb.App)) (string, *mockllm.MockLLMBackend) {
 	t.Helper()
+	return setupTrafficTestConfigured(t, func(cfg *config.Config) { cfg.Gateway = gwCfg }, seed)
+}
 
-	// Shared-cache named in-memory DB: the server handles requests concurrently,
-	// so every pooled connection must see the same database.
-	dsn := fmt.Sprintf("file:gwtraffic_%d?mode=memory&cache=shared", time.Now().UnixNano())
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
-	require.NoError(t, err)
+// setupTrafficTestConfigured is setupTrafficTestSeeded with the whole
+// configuration open to change.
+func setupTrafficTestConfigured(t *testing.T, configure func(cfg *config.Config), seed func(db *gorm.DB, llm *mgwdb.LLM, app *mgwdb.App)) (string, *mockllm.MockLLMBackend) {
+	t.Helper()
+	return setupTrafficTestContainer(t, configure, func(_ *services.ServiceContainer, db *gorm.DB, llm *mgwdb.LLM, app *mgwdb.App) {
+		if seed != nil {
+			seed(db, llm, app)
+		}
+	})
+}
+
+// setupTrafficTestContainer is setupTrafficTestConfigured for a seed that
+// also sets up the gateway's services.
+func setupTrafficTestContainer(t *testing.T, configure func(cfg *config.Config), seed func(c *services.ServiceContainer, db *gorm.DB, llm *mgwdb.LLM, app *mgwdb.App)) (string, *mockllm.MockLLMBackend) {
+	t.Helper()
+
+	db := openTestDB(t)
 	require.NoError(t, mgwdb.Migrate(db))
 
 	// Mock OpenAI-compatible upstream
@@ -93,8 +125,8 @@ func setupTrafficTestSeeded(t *testing.T, gwCfg config.GatewayConfig, seed func(
 			FlushInterval: 100 * time.Millisecond,
 		},
 		Observability: config.ObservabilityConfig{LogLevel: "error", LogFormat: "json"},
-		Gateway:       gwCfg,
 	}
+	configure(cfg)
 
 	serviceContainer, err := services.NewServiceContainer(db, cfg)
 	require.NoError(t, err)
@@ -137,9 +169,7 @@ func setupTrafficTestSeeded(t *testing.T, gwCfg config.GatewayConfig, seed func(
 		AppID:    app.ID,
 		IsActive: true,
 	}).Error)
-	if seed != nil {
-		seed(db, llm, app)
-	}
+	seed(serviceContainer, db, llm, app)
 
 	srv, err := server.New(cfg, serviceContainer, "test", "test", "test")
 	require.NoError(t, err)
@@ -156,14 +186,19 @@ func setupTrafficTestSeeded(t *testing.T, gwCfg config.GatewayConfig, seed func(
 	})
 
 	baseURL := fmt.Sprintf("http://127.0.0.1:%d", port)
+	if cfg.Server.TLSEnabled {
+		baseURL = fmt.Sprintf("https://127.0.0.1:%d", port)
+	}
 	waitForHealthy(t, baseURL)
 	return baseURL, backend
 }
 
 func waitForHealthy(t *testing.T, baseURL string) {
 	t.Helper()
+	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}} // a test's own certificate
+	defer client.CloseIdleConnections()
 	require.Eventually(t, func() bool {
-		resp, err := http.Get(baseURL + "/health")
+		resp, err := client.Get(baseURL + "/health")
 		if err != nil {
 			return false
 		}

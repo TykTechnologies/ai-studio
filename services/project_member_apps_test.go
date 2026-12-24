@@ -2,11 +2,19 @@ package services
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -160,4 +168,398 @@ func TestMemberAppGuard(t *testing.T) {
 	_, err = svc.UpdateApp(plain.ID, "plain renamed", "", other.ID, nil, nil, nil, nil, nil, nil)
 	require.NoError(t, err)
 	require.NoError(t, svc.DeleteApp(plain.ID))
+}
+
+// znqr.117: suspending, reactivating and revoking an agent member emit
+// system.app.updated, which recomputes the snapshot's agent registry and
+// marks edges pending (as SetAgentStatus does for other agent Apps).
+func TestAgentMemberStatusEmitsAppUpdated(t *testing.T) {
+	svc, db := setupAppTest(t)
+	bus := eventbridge.NewBus()
+	svc.SetEventBus(bus)
+	svc.SystemEvents = NewSystemEventEmitter(bus, "test")
+	// The bus calls subscribers on the publisher's goroutine, so every
+	// event of a call has been delivered when the call returns: counting
+	// starts once the App is created, and the creation's events are not
+	// counted.
+	var mu sync.Mutex
+	var appID uint
+	updated := 0
+	bus.Subscribe(TopicAppUpdated, func(ev eventbridge.Event) {
+		var payload ObjectEventPayload
+		_ = json.Unmarshal(ev.Payload, &payload)
+		mu.Lock()
+		defer mu.Unlock()
+		if appID != 0 && payload.ObjectID == appID {
+			updated++
+		}
+	})
+	count := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return updated
+	}
+
+	owner := createTestAppUser(t, svc, "agent-lead@example.test", "Lead")
+	p := &models.Project{Name: "Fleet", BudgetCode: "FLT-117", Status: models.ProjectStatusActive}
+	require.NoError(t, db.Create(p).Error)
+	ctx := context.Background()
+	app, err := svc.CreateMemberApp(ctx, projects.MemberAppSpec{
+		ProjectID: p.ID, OwnerID: owner.ID, Name: "Fleet: bot",
+		Agent: &projects.MemberAgent{AgentType: "coding"},
+	})
+	require.NoError(t, err)
+	mu.Lock()
+	appID = app.ID
+	mu.Unlock()
+
+	require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, false, models.CredentialSuspendedMembership))
+	assert.Equal(t, 1, count(), "suspend")
+	require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, true, ""))
+	assert.Equal(t, 2, count(), "reactivate")
+	require.NoError(t, svc.RevokeMemberAgent(ctx, app.ID))
+	assert.Equal(t, 3, count(), "revoke")
+}
+
+// Reactivating an agent member emits system.app.approved (its key is
+// switched back on) with the App's new agent status, not the suspended
+// one it was loaded with.
+func TestAgentMemberReactivationEventCarriesActiveStatus(t *testing.T) {
+	svc, db := setupAppTest(t)
+	bus := eventbridge.NewBus()
+	svc.SetEventBus(bus)
+	svc.SystemEvents = NewSystemEventEmitter(bus, "test")
+	// The bus calls subscribers on the publisher's goroutine, so every
+	// event of a call has been delivered when the call returns: recording
+	// starts once the App is created, and a creation approval is not
+	// recorded. The subscriber only records; the test goroutine asserts.
+	var mu sync.Mutex
+	var appID uint
+	var statuses []string
+	var decodeErrs []error
+	bus.Subscribe(TopicAppApproved, func(ev eventbridge.Event) {
+		var payload struct {
+			ObjectID uint `json:"object_id"`
+			Object   struct {
+				AgentStatus string `json:"agent_status"`
+			} `json:"object"`
+		}
+		err := json.Unmarshal(ev.Payload, &payload)
+		mu.Lock()
+		defer mu.Unlock()
+		if err != nil {
+			decodeErrs = append(decodeErrs, err)
+			return
+		}
+		if appID != 0 && payload.ObjectID == appID {
+			statuses = append(statuses, payload.Object.AgentStatus)
+		}
+	})
+	seen := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), statuses...)
+	}
+
+	owner := createTestAppUser(t, svc, "agent-lead2@example.test", "Lead")
+	p := &models.Project{Name: "Fleet", BudgetCode: "FLT-N1", Status: models.ProjectStatusActive}
+	require.NoError(t, db.Create(p).Error)
+	ctx := context.Background()
+	app, err := svc.CreateMemberApp(ctx, projects.MemberAppSpec{
+		ProjectID: p.ID, OwnerID: owner.ID, Name: "Fleet: bot",
+		Agent: &projects.MemberAgent{AgentType: "coding"},
+	})
+	require.NoError(t, err)
+	mu.Lock()
+	appID = app.ID
+	mu.Unlock()
+
+	require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, false, models.CredentialSuspendedMembership))
+	assert.Empty(t, seen(), "no approval on suspend")
+	require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, true, ""))
+	assert.Equal(t, []string{models.AgentStatusActive}, seen(), "one approval on reactivation, with the active status")
+	mu.Lock()
+	assert.Empty(t, decodeErrs)
+	mu.Unlock()
+}
+
+// A revoked agent's key keeps its final reason when a suspend reaches it.
+func TestRevokedAgentMemberKeepsItsKeyReason(t *testing.T) {
+	svc, db := setupAppTest(t)
+	owner := createTestAppUser(t, svc, "agent-lead3@example.test", "Lead")
+	p := &models.Project{Name: "Fleet", BudgetCode: "FLT-RV", Status: models.ProjectStatusActive}
+	require.NoError(t, db.Create(p).Error)
+	ctx := context.Background()
+	app, err := svc.CreateMemberApp(ctx, projects.MemberAppSpec{
+		ProjectID: p.ID, OwnerID: owner.ID, Name: "Fleet: bot",
+		Agent: &projects.MemberAgent{AgentType: "coding"},
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, svc.RevokeMemberAgent(ctx, app.ID))
+	require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, false, models.CredentialSuspendedMembership))
+	got, err := svc.GetAppByID(app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, models.AgentStatusRevoked, got.AgentStatus)
+	assert.False(t, got.Credential.Active)
+	assert.Equal(t, models.CredentialSuspendedMembershipRemoved, got.Credential.SuspendedReason)
+}
+
+// agentMemberApp is an agent member's App in a new project.
+func agentMemberApp(t *testing.T, svc *Service, email, code string) *models.App {
+	t.Helper()
+	owner := createTestAppUser(t, svc, email, "Lead")
+	p := &models.Project{Name: "Fleet " + code, BudgetCode: code, Status: models.ProjectStatusActive}
+	require.NoError(t, svc.DB.Create(p).Error)
+	app, err := svc.CreateMemberApp(context.Background(), projects.MemberAppSpec{
+		ProjectID: p.ID, OwnerID: owner.ID, Name: "Fleet: bot",
+		Agent: &projects.MemberAgent{AgentType: "coding", MinAssurance: "attested"},
+	})
+	require.NoError(t, err)
+	return app
+}
+
+// A member agent's type and minimum assurance are the project's: an App
+// update outside the projects service cannot change them.
+func TestMemberAgentFieldsAreTheProjects(t *testing.T) {
+	svc, _ := setupAppTest(t)
+	app := agentMemberApp(t, svc, "agent-lead4@example.test", "FLT-AF")
+	app, err := svc.GetAppByID(app.ID)
+	require.NoError(t, err)
+	update := func(spec AgentSpec) error {
+		_, err := svc.UpdateApp(app.ID, app.Name, "described", app.UserID, nil, nil, nil, app.MonthlyBudget, app.BudgetStartDate, nil, WithAgent(spec))
+		return err
+	}
+	none, other := "", "support"
+	assert.ErrorIs(t, update(AgentSpec{MinAssurance: &none}), projects.ErrManagedByProject)
+	assert.ErrorIs(t, update(AgentSpec{AgentType: &other}), projects.ErrManagedByProject)
+	same, sameType := app.MinAssurance, app.AgentType
+	assert.NoError(t, update(AgentSpec{MinAssurance: &same, AgentType: &sameType}), "unchanged values pass")
+
+	got, err := svc.GetAppByID(app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "attested", got.MinAssurance)
+	assert.Equal(t, "coding", got.AgentType)
+}
+
+// A reactivation whose key switch fails leaves the agent suspended (fail
+// closed: edges resolve an agent's bindings by its status).
+func TestAgentMemberReactivationFailureStaysSuspended(t *testing.T) {
+	svc, db := setupAppTest(t)
+	app := agentMemberApp(t, svc, "agent-lead5@example.test", "FLT-RF")
+	ctx := context.Background()
+	require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, false, models.CredentialSuspendedMembership))
+
+	boom := errors.New("credential write refused")
+	require.NoError(t, db.Callback().Update().Before("gorm:update").Register("test:refuse_credentials", func(tx *gorm.DB) {
+		if tx.Statement.Table == "credentials" {
+			_ = tx.AddError(boom)
+		}
+	}))
+	err := svc.SetMemberAppActive(ctx, app.ID, true, "")
+	require.NoError(t, db.Callback().Update().Remove("test:refuse_credentials"))
+	require.ErrorIs(t, err, boom)
+
+	got, err := svc.GetAppByID(app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, models.AgentStatusSuspended, got.AgentStatus, "not active while its key is off")
+	assert.False(t, got.Credential.Active)
+
+	require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, true, ""), "a retry succeeds")
+	got, err = svc.GetAppByID(app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, models.AgentStatusActive, got.AgentStatus)
+	assert.True(t, got.Credential.Active)
+}
+
+// TestAgentMemberReactivationStatusFailureSwitchesKeyOff: the key is
+// switched on first; if the agent status write then fails, the key goes
+// back off with its reason, so a suspended agent never has a live key.
+func TestAgentMemberReactivationStatusFailureSwitchesKeyOff(t *testing.T) {
+	svc, db := setupAppTest(t)
+	app := agentMemberApp(t, svc, "agent-lead6@example.test", "FLT-SF")
+	ctx := context.Background()
+	require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, false, models.CredentialSuspendedMembership))
+
+	boom := errors.New("agent status write refused")
+	require.NoError(t, db.Callback().Update().Before("gorm:update").Register("test:refuse_agent_status", func(tx *gorm.DB) {
+		if m, ok := tx.Statement.Dest.(map[string]interface{}); ok && tx.Statement.Table == "apps" {
+			if st, ok := m["agent_status"]; ok && st == models.AgentStatusActive {
+				_ = tx.AddError(boom)
+			}
+		}
+	}))
+	err := svc.SetMemberAppActive(ctx, app.ID, true, "")
+	require.NoError(t, db.Callback().Update().Remove("test:refuse_agent_status"))
+	require.ErrorIs(t, err, boom)
+
+	got, err := svc.GetAppByID(app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, models.AgentStatusSuspended, got.AgentStatus)
+	assert.False(t, got.Credential.Active, "the key is switched back off")
+	assert.Equal(t, models.CredentialSuspendedMembership, got.Credential.SuspendedReason, "with its reason")
+
+	require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, true, ""), "a retry succeeds")
+	got, err = svc.GetAppByID(app.ID)
+	require.NoError(t, err)
+	assert.Equal(t, models.AgentStatusActive, got.AgentStatus)
+	assert.True(t, got.Credential.Active)
+}
+
+// A member App's key is off for as long as the member's account is:
+// disabling or deleting the account switches it off, and nothing switches it
+// on again before the account is enabled, whatever the membership says.
+func TestMemberKeyStaysOffWithTheAccount(t *testing.T) {
+	keyOn := func(t *testing.T, svc *Service, appID uint) bool {
+		t.Helper()
+		app, err := svc.GetAppByID(appID)
+		require.NoError(t, err)
+		return app.Credential.Active
+	}
+	ctx := context.Background()
+
+	t.Run("disabled", func(t *testing.T) {
+		svc, app, owner, _ := memberAppFixture(t)
+		_, err := svc.SetUserDisabled(owner.ID+1000, owner.ID, true)
+		require.NoError(t, err)
+		require.False(t, keyOn(t, svc, app.ID))
+
+		err = svc.SetMemberAppActive(ctx, app.ID, true, "")
+		require.ErrorIs(t, err, projects.ErrConflict)
+		assert.ErrorContains(t, err, "the account of Mia (user "+strconv.FormatUint(uint64(owner.ID), 10)+") is disabled")
+		assert.ErrorContains(t, err, "remove them from the project or enable the account")
+		assert.False(t, keyOn(t, svc, app.ID))
+		var made atomic.Int32
+		const inserts = "test:apps_inserted"
+		require.NoError(t, svc.DB.Callback().Create().Before("gorm:create").Register(inserts, func(tx *gorm.DB) {
+			if tx.Statement.Table == "apps" {
+				made.Add(1)
+			}
+		}))
+		_, err = svc.CreateMemberApp(ctx, projects.MemberAppSpec{ProjectID: *app.ProjectID, OwnerID: owner.ID, Name: "Late"})
+		require.NoError(t, svc.DB.Callback().Create().Remove(inserts))
+		require.ErrorIs(t, err, projects.ErrConflict, "an accept that overlaps the disabling")
+		assert.Zero(t, made.Load(), "refused before an App exists")
+
+		_, err = svc.SetUserDisabled(owner.ID+1000, owner.ID, false)
+		require.NoError(t, err)
+		assert.False(t, keyOn(t, svc, app.ID), "enabling the account does not switch the key on by itself")
+		require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, true, ""))
+		assert.True(t, keyOn(t, svc, app.ID))
+	})
+
+	t.Run("deleted", func(t *testing.T) {
+		svc, app, owner, _ := memberAppFixture(t)
+		require.NoError(t, svc.DeleteUser(owner))
+		require.False(t, keyOn(t, svc, app.ID))
+		err := svc.SetMemberAppActive(ctx, app.ID, true, "")
+		require.ErrorIs(t, err, projects.ErrConflict)
+		assert.ErrorContains(t, err, "is deleted")
+		assert.ErrorContains(t, err, "remove them from the project")
+		assert.False(t, keyOn(t, svc, app.ID))
+	})
+
+	t.Run("disabled while the key is switched on", func(t *testing.T) {
+		svc, app, owner, _ := memberAppFixture(t)
+		require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, false, models.CredentialSuspendedMembership))
+		// The account goes off between the check and the key switch.
+		var once sync.Once
+		const name = "test:disable_first"
+		require.NoError(t, svc.DB.Callback().Update().Before("gorm:update").Register(name, func(tx *gorm.DB) {
+			if tx.Statement.Table != "credentials" {
+				return
+			}
+			once.Do(func() {
+				assert.NoError(t, tx.Session(&gorm.Session{NewDB: true}).Exec("UPDATE users SET disabled = ? WHERE id = ?", true, owner.ID).Error)
+			})
+		}))
+		err := svc.SetMemberAppActive(ctx, app.ID, true, "")
+		require.NoError(t, svc.DB.Callback().Update().Remove(name))
+		require.ErrorIs(t, err, projects.ErrConflict)
+		assert.False(t, keyOn(t, svc, app.ID))
+		got, err := svc.GetAppByID(app.ID)
+		require.NoError(t, err)
+		assert.Equal(t, models.CredentialSuspendedMembership, got.Credential.SuspendedReason, "with the reason it had")
+	})
+	t.Run("disabled while the App is created", func(t *testing.T) {
+		svc, app, owner, _ := memberAppFixture(t)
+		var once sync.Once
+		const name = "test:disable_during_create"
+		require.NoError(t, svc.DB.Callback().Create().Before("gorm:create").Register(name, func(tx *gorm.DB) {
+			if tx.Statement.Table != "apps" {
+				return
+			}
+			once.Do(func() {
+				assert.NoError(t, tx.Session(&gorm.Session{NewDB: true}).Exec("UPDATE users SET disabled = ? WHERE id = ?", true, owner.ID).Error)
+			})
+		}))
+		_, err := svc.CreateMemberApp(ctx, projects.MemberAppSpec{ProjectID: *app.ProjectID, OwnerID: owner.ID, Name: "Overlap"})
+		require.NoError(t, svc.DB.Callback().Create().Remove(name))
+		require.ErrorIs(t, err, projects.ErrConflict)
+		var n int64
+		require.NoError(t, svc.DB.Model(&models.App{}).Where("name = ?", "Overlap").Count(&n).Error)
+		assert.Zero(t, n, "the App is removed again")
+	})
+	t.Run("an agent's key does not follow its owner's account", func(t *testing.T) {
+		svc, _ := setupAppTest(t)
+		app := agentMemberApp(t, svc, "agent-lead9@example.test", "FLT-9")
+		require.NoError(t, svc.DB.Model(&models.User{}).Where("id = ?", app.UserID).UpdateColumn("disabled", true).Error)
+		require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, false, models.CredentialSuspendedMembership))
+		require.NoError(t, svc.SetMemberAppActive(ctx, app.ID, true, ""))
+		assert.True(t, keyOn(t, svc, app.ID))
+	})
+}
+
+// A member App created while its owner's account is being disabled or
+// deleted: the new App may come after that has listed the user's Apps, so
+// the last check waits for the outcome.
+func TestMemberKeyWaitsForTheAccountChange_Postgres(t *testing.T) {
+	db := pgtest.OpenPostgres(t, 10)
+	svc := NewService(db)
+	ctx := context.Background()
+	for name, end := range map[string]func(*models.User) error{
+		"disabled": func(u *models.User) error { _, err := svc.SetUserDisabled(u.ID+1000, u.ID, true); return err },
+		"deleted":  svc.DeleteUser,
+	} {
+		t.Run(name, func(t *testing.T) {
+			owner := createTestAppUser(t, svc, name+"@example.test", "Mia")
+			p := &models.Project{Name: "Apollo " + name, BudgetCode: "APL-" + name, Status: models.ProjectStatusActive}
+			require.NoError(t, db.Create(p).Error)
+
+			created := make(chan error, 1)
+			var listed atomic.Bool // not sync.Once: the member App lists Apps too
+			const hook = "test:apps_listed"
+			require.NoError(t, db.Callback().Query().After("gorm:query").Register(hook, func(tx *gorm.DB) {
+				if tx.Statement.Table != "apps" || !listed.CompareAndSwap(false, true) {
+					return
+				}
+				go func() {
+					_, err := svc.CreateMemberApp(ctx, projects.MemberAppSpec{ProjectID: p.ID, OwnerID: owner.ID, Name: "Apollo: Mia"})
+					created <- err
+				}()
+				select {
+				case err := <-created:
+					t.Errorf("the member App did not wait for the account: %v", err)
+					created <- err
+				case <-time.After(2 * time.Second):
+				}
+			}))
+			require.NoError(t, end(owner))
+			var err error
+			select {
+			case err = <-created:
+			case <-time.After(30 * time.Second):
+				t.Fatal("the member App still waits after the account's change")
+			}
+			// Only now: the member App's queries read the callbacks.
+			require.NoError(t, db.Callback().Query().Remove(hook))
+			require.ErrorIs(t, err, projects.ErrConflict)
+			assert.ErrorContains(t, err, "is "+name)
+			var on int64
+			require.NoError(t, db.Table("credentials").
+				Joins("JOIN apps ON apps.credential_id = credentials.id").
+				Where("apps.user_id = ? AND credentials.active", owner.ID).Count(&on).Error)
+			assert.Zero(t, on)
+		})
+	}
 }

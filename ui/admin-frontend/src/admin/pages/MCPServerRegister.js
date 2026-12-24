@@ -31,12 +31,14 @@ import Section from "../components/common/Section";
 import RelationshipPicker from "../components/common/relationship-picker";
 import { TitleBox, ContentBox, PrimaryButton, SecondaryLinkButton, SecondaryOutlineButton } from "../styles/sharedStyles";
 import { apiErrorDetail, preStyle } from "./webhookShared";
-import { TykUpsell, TykDisabledNotice, productName } from "./tykShared";
+import { TykUpsell, TykDisabledNotice, productName, tykSupports } from "./tykShared";
+import { UpstreamIdentityFields, ToolOverridesFields, buildUpstreamIdentity, initialUpstream, upstreamIdentityProblem } from "./MCPUpstreamIdentity";
 import { TOOL_VS_MCP_SERVER } from "../components/tools/toolsVsMcpServers";
 import AllowInternalHostSwitch from "../components/common/AllowInternalHostSwitch";
 import WorkspaceSelect from "../components/workspaces/WorkspaceSelect";
 import { workspaceFieldError } from "../components/workspaces/workspaceFields";
 import { P } from "../rbac/permissions";
+import { usePermissions } from "../context/PermissionsContext";
 
 const STEPS = ["Connection and kind", "Proxy details", "Access and governance", "Review and create"];
 
@@ -63,7 +65,7 @@ export const selectedTools = (f) => (f.tool_access === "selected" ? [...new Set(
  * it as the server's known tools, since a proxy that allows every tool names
  * none in its definition.
  */
-export const buildPayload = (f, discovered) => {
+export const buildPayload = (f, discovered, connection) => {
   const body = {
     connection_id: Number(f.connection_id),
     kind: f.kind,
@@ -100,12 +102,39 @@ export const buildPayload = (f, discovered) => {
   if (f.consumer_auth === "oauth21") {
     body.authorization_servers = parseList(f.authorization_servers);
     body.scopes_supported = parseList(f.scopes_supported);
+    if (f.token_audience.trim()) body.token_audience = f.token_audience.trim();
+    if (f.jwt_policy_id.trim()) body.jwt_policy_id = f.jwt_policy_id.trim();
   }
   if (f.consumer_auth === "keyless") body.confirm_keyless = f.confirm_keyless;
   // Enterprise: the Workspace the server lands in; omitted, the landing rule
   // applies (Workspaces D5).
   if (f.workspace_id !== null && f.workspace_id !== undefined && f.workspace_id !== "") body.workspace_id = Number(f.workspace_id);
+  // Token exchange and tool overrides (Tyk 5.17 options only when the
+  // connection supports them).
+  Object.assign(body, buildUpstreamIdentity(f, connection));
+  const overrides = parseOverrides(f.gateway_overrides);
+  if (overrides.value) body.gateway_overrides = overrides.value;
   return body;
+};
+
+/**
+ * parseOverrides reads the "Advanced: x-tyk-api-gateway overrides" field, a
+ * JSON merge-patch (RFC 7396) of x-tyk-api-gateway. Empty means none; the
+ * result carries an error message when the text is not a JSON object.
+ */
+export const parseOverrides = (text) => {
+  const t = (text || "").trim();
+  if (!t) return { value: null, error: null };
+  let v;
+  try {
+    v = JSON.parse(t);
+  } catch (e) {
+    return { value: null, error: `The x-tyk-api-gateway overrides are not valid JSON: ${e.message}` };
+  }
+  if (v === null || typeof v !== "object" || Array.isArray(v)) {
+    return { value: null, error: "The x-tyk-api-gateway overrides must be a JSON object (a merge-patch of x-tyk-api-gateway)." };
+  }
+  return { value: Object.keys(v).length > 0 ? v : null, error: null };
 };
 
 const initialForm = {
@@ -127,6 +156,8 @@ const initialForm = {
   consumer_auth: "auth_token",
   authorization_servers: "",
   scopes_supported: "",
+  token_audience: "",
+  jwt_policy_id: "",
   confirm_keyless: false,
   gateway_tags: [],
   confirm_no_gateway_tags: false,
@@ -137,6 +168,12 @@ const initialForm = {
   publish: false,
   tool_catalogues: [],
   workspace_id: null, // Enterprise: the Workspace the server is created in
+  // Advanced: a JSON merge-patch of x-tyk-api-gateway, for settings the
+  // wizard does not model.
+  gateway_overrides: "",
+  // Upstream identity: token exchange (step 2) and remote tool overrides.
+  upstream: initialUpstream,
+  tool_overrides: [],
 };
 
 /**
@@ -261,6 +298,7 @@ const MCPServerRegister = () => {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [step, setStep] = useState(0);
+  const { isFullAdmin } = usePermissions();
   const [form, setForm] = useState(initialForm);
   const [tagOptions, setTagOptions] = useState([]);
   const [sourceAPIs, setSourceAPIs] = useState([]);
@@ -315,7 +353,7 @@ const MCPServerRegister = () => {
   }, []);
 
   const connection = useMemo(() => connections.find((c) => String(c.id) === String(form.connection_id)), [connections, form.connection_id]);
-  const restSupported = connection?.capabilities?.rest_to_mcp_supported?.state === "ok";
+  const restSupported = tykSupports(connection, "rest_to_mcp_supported");
   // "Dashboard" or "Gateway": what the chosen connection talks to. A Tyk
   // OSS Gateway connection has no Dashboard.
   const product = productName(connection?.kind);
@@ -435,7 +473,8 @@ const MCPServerRegister = () => {
         if (form.consumer_auth === "oauth21" && parseList(form.authorization_servers).length === 0) return "Enter at least one authorization server.";
         if (tagOptions.length > 0 && form.gateway_tags.length === 0 && !form.confirm_no_gateway_tags) return "Choose a deployment target or confirm that none is wanted.";
         if (form.publish && form.privacy_score === "") return "Publishing needs a privacy score.";
-        return null;
+        if (upstreamIdentityProblem(form, connection)) return upstreamIdentityProblem(form, connection);
+        return parseOverrides(form.gateway_overrides).error;
       default:
         return null;
     }
@@ -451,7 +490,7 @@ const MCPServerRegister = () => {
     if (step === 2) {
       setBusy(true);
       try {
-        const res = await apiClient.post("/mcp-servers/register?dry_run=1", buildPayload(form, discoveredTools));
+        const res = await apiClient.post("/mcp-servers/register?dry_run=1", buildPayload(form, discoveredTools, connection));
         setPreview(res.data);
         setStep(3);
       } catch (err) {
@@ -469,7 +508,7 @@ const MCPServerRegister = () => {
     setBusy(true);
     setError(null);
     try {
-      const res = await apiClient.post("/mcp-servers/register", buildPayload(form, discoveredTools));
+      const res = await apiClient.post("/mcp-servers/register", buildPayload(form, discoveredTools, connection));
       navigate(`/admin/mcp-servers/${res.data.server.id}`);
     } catch (err) {
       if (showWorkspaceError(err)) return;
@@ -596,6 +635,7 @@ const MCPServerRegister = () => {
                       onToggle={toggleTool}
                       onManualChange={set("manual_tools")}
                     />
+                    <ToolOverridesFields form={form} setForm={setForm} connection={connection} />
                   </Grid>
                 </>
               ) : (
@@ -672,7 +712,9 @@ const MCPServerRegister = () => {
                 <Grid item xs={12} md={4}>
                   <TextField select fullWidth label="Consumer authentication" value={form.consumer_auth} onChange={set("consumer_auth")} inputProps={{ "data-testid": "consumer-auth" }}>
                     <MenuItem value="auth_token">API key (AI Studio can mint keys)</MenuItem>
-                    <MenuItem value="oauth21">OAuth 2.1 (clients bring their own token)</MenuItem>
+                    <MenuItem value="oauth21" disabled={connection?.kind === "gateway"}>
+                      OAuth 2.1 (clients bring their own token){connection?.kind === "gateway" ? ": needs a Tyk Dashboard connection" : ""}
+                    </MenuItem>
                     <MenuItem value="keyless">Keyless (no credential)</MenuItem>
                   </TextField>
                 </Grid>
@@ -683,6 +725,20 @@ const MCPServerRegister = () => {
                     </Grid>
                     <Grid item xs={12} md={4}>
                       <TextField fullWidth label="Scopes (optional)" value={form.scopes_supported} onChange={set("scopes_supported")} />
+                    </Grid>
+                    <Grid item xs={12} md={4}>
+                      <TextField fullWidth label="Token audience (optional)" value={form.token_audience} onChange={set("token_audience")} inputProps={{ "data-testid": "token-audience" }} helperText="The audience Tyk requires in each token. Defaults to the proxy's endpoint URL, which is also published as the protected resource." />
+                    </Grid>
+                    {/* Administrators only: the API answers anyone else 403. */}
+                    {isFullAdmin && (
+                      <Grid item xs={12} md={4}>
+                        <TextField fullWidth label="Access policy ID (optional)" value={form.jwt_policy_id} onChange={set("jwt_policy_id")} inputProps={{ "data-testid": "jwt-policy-id" }} helperText="The Tyk policy validated tokens get. Leave empty and AI Studio creates one that grants only this proxy (and deletes it with the proxy)." />
+                      </Grid>
+                    )}
+                    <Grid item xs={12} md={8}>
+                      <Alert severity="info" data-testid="oauth21-validation-note">
+                        Tyk validates the tokens as signed JWTs, using each authorization server's published metadata and JWKS. An authorization server that issues opaque tokens is refused.
+                      </Alert>
                     </Grid>
                   </>
                 )}
@@ -740,6 +796,8 @@ const MCPServerRegister = () => {
               </Grid>
             </Section>
 
+            <UpstreamIdentityFields form={form} setForm={setForm} connection={connection} />
+
             <Section title="Portal presentation" description="What portal users read about this server, and where it shows up.">
               <Grid container spacing={3}>
                 <Grid item xs={12} md={8}>
@@ -772,6 +830,29 @@ const MCPServerRegister = () => {
                   </Tooltip>
                 </Grid>
               </Grid>
+            </Section>
+
+            <Section
+              title="Advanced: x-tyk-api-gateway overrides"
+              description="Optional. A JSON merge-patch (RFC 7396) applied to the x-tyk-api-gateway object AI Studio renders, for Tyk settings this wizard does not offer. A null removes a key. It cannot change where requests go (under upstream only the rate limit, TLS and host-header settings may be set), the listen path, any consumer authentication setting, gateway tags or the proxy's identity; use the fields above for those."
+            >
+              <TextField
+                fullWidth
+                multiline
+                minRows={4}
+                label="x-tyk-api-gateway overrides (JSON)"
+                value={form.gateway_overrides}
+                onChange={set("gateway_overrides")}
+                placeholder={'{"middleware": {"global": {"contextVariables": {"enabled": true}}}}'}
+                inputProps={{ "data-testid": "gateway-overrides", spellCheck: false, style: { fontFamily: "monospace" } }}
+                error={Boolean(parseOverrides(form.gateway_overrides).error)}
+                helperText={
+                  parseOverrides(form.gateway_overrides).error ||
+                  (connection?.kind === "gateway"
+                    ? "Validate and review sends the definition with these overrides to a Tyk Gateway node as a dry run and shows any error it reports."
+                    : `AI Studio checks the overrides locally. The ${product} validates them when the proxy is saved, and nothing is saved in AI Studio if it rejects them.`)
+                }
+              />
             </Section>
           </>
         )}

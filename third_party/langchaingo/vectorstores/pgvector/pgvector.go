@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/embeddings"
 	"github.com/TykTechnologies/midsommar/v2/third_party/langchaingo/schema"
@@ -83,7 +84,8 @@ func New(ctx context.Context, opts ...Option) (Store, error) {
 	if err != nil {
 		return Store{}, err
 	}
-	if store.conn == nil {
+	ownConn := store.conn == nil
+	if ownConn {
 		// Tyk: connect through the caller's dialer when one is set.
 		cfg, perr := pgx.ParseConfig(store.connURL)
 		if perr != nil {
@@ -100,17 +102,32 @@ func New(ctx context.Context, opts ...Option) (Store, error) {
 			return Store{}, err
 		}
 	}
-	if err = store.conn.Ping(ctx); err != nil {
-		return Store{}, err
+	if err = store.conn.Ping(ctx); err == nil {
+		err = store.init(ctx)
 	}
-	if err = store.init(ctx); err != nil {
+	if err != nil {
+		// Tyk: the caller gets no store, so it could not close the connection.
+		if ownConn {
+			_ = store.Close()
+		}
 		return Store{}, err
 	}
 	return store, nil
 }
 
+// closeTimeout bounds Close on a database that does not answer (Tyk).
+const closeTimeout = 5 * time.Second
+
 // Close closes the connection.
 func (s Store) Close() error {
+	// Tyk: the Close of a *pgx.Conn, which New makes, takes a context.
+	if closer, ok := s.conn.(interface {
+		Close(ctx context.Context) error
+	}); ok {
+		ctx, cancel := context.WithTimeout(context.Background(), closeTimeout)
+		defer cancel()
+		return closer.Close(ctx)
+	}
 	if closer, ok := s.conn.(io.Closer); ok {
 		return closer.Close()
 	}

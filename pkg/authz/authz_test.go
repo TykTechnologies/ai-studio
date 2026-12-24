@@ -72,7 +72,7 @@ func TestPermission_ParseAndLookup(t *testing.T) {
 }
 
 func TestPublish_OnlyOnPublishableResources(t *testing.T) {
-	want := []string{"agents", "apps", "datasources", "llms", "mcp-servers", "metadata", "model-routers", "plugins", "semantic-routers", "tools"}
+	want := []string{"agents", "apps", "datasources", "llms", "mcp-servers", "metadata", "model-routers", "plugins", "policy-packs", "semantic-routers", "tools"}
 	assert.ElementsMatch(t, want, Publishable())
 	for _, r := range Catalogue() {
 		offers := false
@@ -83,6 +83,21 @@ func TestPublish_OnlyOnPublishableResources(t *testing.T) {
 	}
 	_, err := Parse("analytics:publish")
 	assert.Error(t, err, "publish is not offered by resources without a live switch")
+}
+
+// A role derived with Filter only reads policy packs, whatever it keeps;
+// the other actions still exist for a role that names them.
+func TestFilter_ReadByDefault(t *testing.T) {
+	var got []Permission
+	for _, p := range Filter(func(Resource, Action) bool { return true }) {
+		if p.Resource() == "policy-packs" {
+			got = append(got, p)
+		}
+	}
+	assert.Equal(t, []Permission{Read("policy-packs")}, got)
+	for _, p := range []Permission{Write("policy-packs"), Delete("policy-packs"), Publish("policy-packs")} {
+		assert.True(t, p.Valid(), p)
+	}
 }
 
 func TestSet_PublishImpliesReadOnly(t *testing.T) {

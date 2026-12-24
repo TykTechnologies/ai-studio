@@ -1,6 +1,7 @@
 package anthropicVendor
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -92,6 +93,9 @@ func (v *Anthropic) AnalyzeResponse(llm *models.LLM, app *models.App, statusCode
 func (v *Anthropic) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, statusCode int, resps []byte, r *http.Request, chunks [][]byte) (*models.LLM, *models.App, models.ITokenResponse, error) {
 	aggregate := &responses.GenericResponse{
 		Choices: 1,
+		// Until the events that carry them are read.
+		PromptMissing:     true,
+		CompletionMissing: true,
 	}
 
 	logrus.WithFields(logrus.Fields{
@@ -102,76 +106,93 @@ func (v *Anthropic) AnalyzeStreamingResponse(llm *models.LLM, app *models.App, s
 	}).Debug("Analyzing streaming response")
 
 	var startMsg *responses.AnthropicStreamingChunkStart
+	readEvents, unreadEvents := 0, 0
 
-	asStr := string(resps)
-	parts := strings.Split(asStr, "\n")
+	parts := bytes.Split(resps, []byte("\n"))
 	logrus.WithField("parts_count", len(parts)).Debug("Split response into parts")
 	for _, part := range parts {
-		if part == "" || strings.Index(part, "event:") == 0 {
+		if len(part) == 0 || bytes.HasPrefix(part, []byte("event:")) {
 			continue
 		}
 
-		body := strings.TrimPrefix(part, "data:")
+		body := bytes.TrimPrefix(part, []byte("data:"))
 
-		tempResp := map[string]interface{}{}
-		err := json.Unmarshal([]byte(body), &tempResp)
-		if err != nil {
-			return nil, nil, nil, err
+		// A line that is not JSON (an SSE comment, a broken event) carries no
+		// usage; the other events still do. One with a field of another type
+		// is read as far as it goes.
+		var ev struct {
+			Type string `json:"type"`
 		}
+		if !responses.ReadEvent(body, &ev) {
+			unreadEvents++
+			continue
+		}
+		readEvents++
 
-		tp, ok := tempResp["type"]
-		if ok {
-			switch tp {
-			case "message_start":
-				startMsg = &responses.AnthropicStreamingChunkStart{}
-				err := json.Unmarshal([]byte(body), startMsg)
-				if err != nil {
-					return nil, nil, nil, err
-				}
+		switch ev.Type {
+		case "message_start":
+			startMsg = &responses.AnthropicStreamingChunkStart{}
+			_ = json.Unmarshal(body, startMsg)
+			var read struct {
+				Message struct {
+					Usage struct {
+						Input responses.ReadableCount `json:"input_tokens"`
+					} `json:"usage"`
+				} `json:"message"`
+			}
+			_ = json.Unmarshal(body, &read)
 
-				logrus.WithFields(logrus.Fields{
-					"input_tokens": startMsg.Message.Usage.InputTokens,
-					"model":        startMsg.Message.Model,
-				}).Debug("Processing message_start")
+			logrus.WithFields(logrus.Fields{
+				"input_tokens": startMsg.Message.Usage.InputTokens,
+				"model":        startMsg.Message.Model,
+			}).Debug("Processing message_start")
 
-				aggregate.PromptTokens = startMsg.Message.Usage.InputTokens
-				aggregate.Model = startMsg.Message.Model
-				aggregate.CacheWritePromptTokens = startMsg.Message.Usage.CacheCreationInputTokens
-				aggregate.CacheReadPromptTokens = startMsg.Message.Usage.CacheReadInputTokens
-				aggregate.CacheWrite1hPromptTokens = startMsg.Message.Usage.CacheCreation.Ephemeral1hInputTokens
-				// message_start's output_tokens is a placeholder (usually 1),
-				// not a count: only message_delta reports the completion. A
-				// stream cut or blocked before it is left with none, so the
-				// proxy estimates it from the text streamed (TAS-93).
+			aggregate.PromptTokens = startMsg.Message.Usage.InputTokens
+			aggregate.PromptMissing = !bool(read.Message.Usage.Input)
+			aggregate.Model = startMsg.Message.Model
+			aggregate.CacheWritePromptTokens = startMsg.Message.Usage.CacheCreationInputTokens
+			aggregate.CacheReadPromptTokens = startMsg.Message.Usage.CacheReadInputTokens
+			aggregate.CacheWrite1hPromptTokens = startMsg.Message.Usage.CacheCreation.Ephemeral1hInputTokens
+			// message_start's output_tokens is a placeholder (usually 1),
+			// not a count: only message_delta reports the completion. A
+			// stream cut or blocked before it is left with none, so the
+			// proxy estimates it from the text streamed (TAS-93).
 
-			case "message_delta":
-				deltaMsg := &responses.AnthropicStreamingChunkDelta{}
-				err := json.Unmarshal([]byte(body), deltaMsg)
-				if err != nil {
-					return nil, nil, nil, err
-				}
+		case "message_delta":
+			deltaMsg := &responses.AnthropicStreamingChunkDelta{}
+			_ = json.Unmarshal(body, deltaMsg)
+			var read struct {
+				Usage struct {
+					Output responses.ReadableCount `json:"output_tokens"`
+				} `json:"usage"`
+			}
+			_ = json.Unmarshal(body, &read)
+			if read.Usage.Output {
+				aggregate.CompletionMissing = false
+			}
 
-				logrus.WithField("output_tokens", deltaMsg.Usage.OutputTokens).Debug("Processing message_delta")
+			logrus.WithField("output_tokens", deltaMsg.Usage.OutputTokens).Debug("Processing message_delta")
 
-				// message_delta's usage is cumulative: its output_tokens is the
-				// running total for the turn, already including the tokens
-				// message_start reported. Take it, never add it.
-				if deltaMsg.Usage.OutputTokens > 0 {
-					aggregate.CompletionTokens = deltaMsg.Usage.OutputTokens
-				}
+			// message_delta's usage is cumulative: its output_tokens is the
+			// running total for the turn, already including the tokens
+			// message_start reported. Take it, never add it.
+			if deltaMsg.Usage.OutputTokens != 0 {
+				aggregate.CompletionTokens = deltaMsg.Usage.OutputTokens
+				aggregate.ReasoningTokens = deltaMsg.Usage.OutputTokensDetails.ThinkingTokens
+			}
 
-			case "content_block_start":
-				startBlock := &responses.AnthropicStreamingChunkCBStart{}
-				err := json.Unmarshal([]byte(body), startBlock)
-				if err != nil {
-					return nil, nil, nil, err
-				}
+		case "content_block_start":
+			startBlock := &responses.AnthropicStreamingChunkCBStart{}
+			_ = json.Unmarshal(body, startBlock)
 
-				if startBlock.ContentBlock.Type == "tool_use" {
-					aggregate.ToolCalls += 1
-				}
+			if startBlock.ContentBlock.Type == "tool_use" {
+				aggregate.ToolCalls += 1
 			}
 		}
+	}
+
+	if readEvents == 0 && unreadEvents > 0 {
+		return nil, nil, nil, responses.ErrNoEvent
 	}
 
 	logrus.WithFields(logrus.Fields{

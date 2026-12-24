@@ -15,6 +15,10 @@ The **Apps View** is used to manage user-created applications that interact with
 
 ---
 
+An App can also be an **agent**: an automated client with its own identity bindings and status, which you can suspend at once. See [Agent Identity](./agent-identity.md).
+
+---
+
 #### **Apps List Overview**
 
 1. **Name**:
@@ -173,6 +177,8 @@ See [App guardrail capability](./guardrails.md#app-guardrail-capability) for the
    - **Response Code**: The HTTP status code of the response.
    - **Request**: Details of the inbound request.
    - **Response**: The response returned by the upstream LLM or tool.
+
+- **Agent and session**: Under the timestamp, the [agent type](./coding-agents.md), its version and source, and the session, when they are known. You can filter by them. The log export ignores these filters.
 
 - **Pagination**:
    - Allows administrators to navigate through logs in batches.

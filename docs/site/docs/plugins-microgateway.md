@@ -31,7 +31,7 @@ Executes **before** authentication. Use for:
 - Integration with external identity providers
 - Multi-factor authentication
 
-Return `Authenticated: true` with the `AppId` the caller acts as. An authenticated response without a valid `AppId` is treated as a rejection. Set `UserId` to who the call is for (a delegated token's subject, say), `Claims["auth_actor"]` to the agent acting for them (the token's `act` or `azp`), and put anything else worth auditing in `Claims`. The gateway passes them to post-auth plugins and custom endpoints, and records the subject and acting agent with the request: they reach Studio in the analytics pulse and show as **For** and **Agent** on the App's and the LLM's proxy logs (`on_behalf_of` and `acting_agent` on the proxy log and chat record; the user id stays the App owner). They are for audit only: what the request may reach is decided by the App's own grants, never by the plugin.
+Return `Authenticated: true` with the `AppId` the caller acts as. An authenticated response without a valid `AppId` is treated as a rejection. Set `UserId` to who the call is for (a delegated token's subject, say), `Claims["auth_actor"]` to the agent acting for them (the token's `act` or `azp`), and put anything else worth auditing in `Claims`. The gateway passes them to post-auth plugins and custom endpoints, and records the subject and acting agent with the request: they reach Studio in the analytics pulse and show as **For** and **Agent** on the App's and the LLM's proxy logs (`on_behalf_of` and `acting_agent` on the proxy log and chat record; the user id stays the App owner). They are for audit only: what the request may reach is decided by the App's own grants, never by the plugin. From 2.4 a plugin can instead return a typed `Subject` and `Actor`, each with its issuer and whether the plugin verified it (see [Request identity](./plugins-sdk.md#request-identity)).
 
 **Where auth plugins run.** Every endpoint the gateway serves has an ordered list of auth plugins:
 
@@ -59,6 +59,13 @@ Executes **after** authentication. Most common capability for gateway plugins. U
 - Usage quota checks
 
 **Working Example**: [`examples/plugins/gateway/request_enricher/`](../../../examples/plugins/gateway/request_enricher/)
+
+**`X-Tyk-Project` is not sent to post-auth plugins.** On the Microgateway, the request a post-auth plugin receives leaves out the client's `X-Tyk-Project` header, however it is spelled, because for an App key the gateway checks that header only after the post-auth plugins run. The plugin context identifies the App (`ctx.AppID`) but does not carry its project; a plugin that relied on the header should key on the App ID instead. The header stays on the request, and the gateway handles it as before ([Which project a request is charged to](./projects-members.md#which-project-a-request-is-charged-to)).
+
+A plugin that returns an `X-Tyk-Project` header of its own cannot change which project a request is charged to:
+
+- **App keys, and other credentials tied to one App:** the plugin's value replaces the client's and is the one the gateway checks. A code that does not match the App's project is refused with `403 project_mismatch`.
+- **Personal keys, and identity provider tokens acting as their user:** the client's header has already chosen the project by the time the plugin runs. On the native `/llm/` routes the plugin's value is ignored. On the translating routes, such as `/ai/`, a code other than that project's is refused with `403 project_mismatch`.
 
 ### 4. ResponseHandler
 

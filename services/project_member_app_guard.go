@@ -71,6 +71,16 @@ func refuseMemberAppUpdate(app *models.App, name string, userID uint, datasource
 	if o.budgetPeriod != nil && string(*o.budgetPeriod) != app.BudgetPeriod {
 		return refuse("budget period")
 	}
+	// A member agent's type and minimum assurance are the project's: the
+	// gateway enforces min_assurance from them.
+	if o.agent != nil {
+		if o.agent.AgentType != nil && *o.agent.AgentType != app.AgentType {
+			return refuse("agent type")
+		}
+		if o.agent.MinAssurance != nil && *o.agent.MinAssurance != app.MinAssurance {
+			return refuse("minimum assurance")
+		}
+	}
 	ids := func(n int, id func(int) uint) []uint {
 		out := make([]uint, n)
 		for i := range out {

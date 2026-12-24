@@ -99,3 +99,45 @@ func GetAppSpending(db *gorm.DB, windows []AppSpendWindow, end time.Time) (map[u
 	}
 	return out, nil
 }
+
+// GetAppsLastSeen returns, for each of the given apps, the time of its
+// newest recorded call at or after since: the agent's "last seen", as the
+// admin and portal Agents pages show it (TAS-118, znqr.69). Two sources:
+// proxy_logs, which the gateway writes for every call it handles, LLM, tool
+// and MCP routes and refused or failed calls included (a refused call is
+// still the agent being seen); and mcp_call_records, the MCP calls a Tyk
+// Gateway proxied for the App, which Studio never sees. Each is one grouped
+// query on its (app_id, time) index, bounded by since, for the whole page of
+// apps. Apps with no call since then are absent.
+func GetAppsLastSeen(db *gorm.DB, appIDs []uint, since time.Time) (map[uint]time.Time, error) {
+	out := make(map[uint]time.Time, len(appIDs))
+	if len(appIDs) == 0 {
+		return out, nil
+	}
+	for _, src := range []struct {
+		model  interface{}
+		column string
+	}{
+		{&models.ProxyLog{}, "time_stamp"},
+		{&models.MCPCallRecord{}, "timestamp"},
+	} {
+		var rows []struct {
+			AppID    uint
+			LastSeen ScanTime
+		}
+		err := db.Model(src.model).
+			Select("app_id, MAX("+src.column+") AS last_seen").
+			Where("app_id IN ? AND "+src.column+" >= ?", appIDs, since).
+			Group("app_id").
+			Scan(&rows).Error
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			if !row.LastSeen.IsZero() && row.LastSeen.Time.After(out[row.AppID]) {
+				out[row.AppID] = row.LastSeen.Time
+			}
+		}
+	}
+	return out, nil
+}

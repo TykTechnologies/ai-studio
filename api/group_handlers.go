@@ -332,6 +332,7 @@ func (a *API) deleteGroup(c *gin.Context) {
 // @Produce json
 // @Param external_id query string false "Only the object with this caller-defined external_id (declarative management)"
 // @Success 200 {array} GroupResponse
+// @Failure 400 {object} ErrorResponse
 // @Failure 500 {object} ErrorResponse
 // @Router /groups [get]
 // @Security BearerAuth
@@ -353,6 +354,10 @@ func (a *API) listGroups(c *gin.Context) {
 	}
 
 	groups, memberCounts, totalCount, totalPages, err := a.service.GetGroupsWithMemberCounts(searchTerm, pageSize, pageNumber, all, sort, scopes...)
+	if errors.Is(err, models.ErrInvalidSort) {
+		jsonError(c, http.StatusBadRequest, "Bad Request", err.Error())
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, ErrorResponse{
 			Errors: []struct {

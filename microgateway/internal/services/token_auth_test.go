@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -45,6 +46,7 @@ func TestInstalledTokenAuth(t *testing.T) {
 
 	good := &pb.TokenIssuerConfig{Id: 1, Slug: "good", IssuerUrl: "https://idp.example", JwksUri: "https://idp.example/jwks",
 		TenantClaim: "tid", ClientIdClaim: "azp", SubjectClaim: "sub", PermissionsClaim: "permissions", Enabled: true,
+		Adapter: "generic", SubjectMode: "never",
 		RequestHeadersEncrypted: map[string]string{"X-Key": "enc:secret"}}
 	cases := map[string]*pb.TokenIssuerConfig{
 		"unresolved-url":  {Id: 2, Slug: "unresolved-url", IssuerUrl: "$ENV/", JwksUri: "https://idp.example/jwks", Enabled: true},
@@ -70,6 +72,8 @@ func TestInstalledTokenAuth(t *testing.T) {
 			assert.False(t, is.Unusable)
 			assert.Equal(t, "secret", is.RequestHeaders["X-Key"], "decrypted in memory")
 			assert.Equal(t, "azp", is.ClientIDClaim)
+			assert.Equal(t, "generic", is.Adapter)
+			assert.Equal(t, "never", is.SubjectMode)
 			continue
 		}
 		assert.True(t, is.Unusable, is.Slug)
@@ -165,6 +169,7 @@ func openFileDB(t *testing.T, path string) *gorm.DB {
 	db, err := gorm.Open(sqlite.Open(path), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, database.Migrate(db))
+	require.NoError(t, database.EnsureConfigGenerationCallbacks(db)) // as Connect does
 	t.Cleanup(func() {
 		if sqlDB, err := db.DB(); err == nil {
 			_ = sqlDB.Close()
@@ -179,28 +184,31 @@ func TestTokenBindingStore_SurvivesRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "edge.db")
 	store, err := NewTokenBindingStore(openFileDB(t, path))
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	assert.Equal(t, tokenbinding.Table{}.Hash(), store.Hash(), "an empty table to start")
 
-	table := tokenbinding.Table{{IssuerID: 1, TenantID: "t", ClientID: "c1"}: 10, {IssuerID: 2, ClientID: "c2"}: 20}
+	table := tokenbinding.Table{{IssuerID: 1, TenantID: "t", ClientID: "c1"}: {AppID: 10}, {IssuerID: 2, ClientID: "c2"}: {AppID: 20}}
 	require.NoError(t, store.Apply(tokenbinding.Full(table)))
 	app, ok := store.Lookup(1, "t", "c1")
 	assert.True(t, ok)
-	assert.EqualValues(t, 10, app)
+	assert.Equal(t, tokenbinding.Binding{AppID: 10}, app)
 
 	// A delta revokes c1.
-	revoked := tokenbinding.Table{{IssuerID: 2, ClientID: "c2"}: 20}
+	revoked := tokenbinding.Table{{IssuerID: 2, ClientID: "c2"}: {AppID: 20}}
 	require.NoError(t, store.Apply(tokenbinding.Delta(table, table.Hash(), revoked)))
 	_, ok = store.Lookup(1, "t", "c1")
 	assert.False(t, ok)
 
+	waitStored(t, store.lists)
 	restarted, err := NewTokenBindingStore(openFileDB(t, path))
 	require.NoError(t, err)
+	t.Cleanup(restarted.Close)
 	assert.Equal(t, revoked.Hash(), restarted.Hash())
 	_, ok = restarted.Lookup(1, "t", "c1")
 	assert.False(t, ok, "the revocation survives the restart")
 	app, ok = restarted.Lookup(2, "", "c2")
 	assert.True(t, ok)
-	assert.EqualValues(t, 20, app)
+	assert.Equal(t, tokenbinding.Binding{AppID: 20}, app)
 }
 
 // A delta for another table is not applied: the table held is kept, and
@@ -208,10 +216,11 @@ func TestTokenBindingStore_SurvivesRestart(t *testing.T) {
 func TestTokenBindingStore_DeltaForAnotherTable(t *testing.T) {
 	store, err := NewTokenBindingStore(setupEdgeSyncTestDB(t))
 	require.NoError(t, err)
-	held := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: 1}
+	t.Cleanup(store.Close)
+	held := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: {AppID: 1}}
 	require.NoError(t, store.Apply(tokenbinding.Full(held)))
 
-	other := tokenbinding.Table{{IssuerID: 9, ClientID: "x"}: 9}
+	other := tokenbinding.Table{{IssuerID: 9, ClientID: "x"}: {AppID: 9}}
 	err = store.Apply(tokenbinding.Delta(other, other.Hash(), tokenbinding.Table{}))
 	assert.ErrorIs(t, err, tokenbinding.ErrNeedFull)
 	assert.Equal(t, held.Hash(), store.Hash())
@@ -220,23 +229,27 @@ func TestTokenBindingStore_DeltaForAnotherTable(t *testing.T) {
 }
 
 // A delta is stored as its rows: the rows it leaves alone are not
-// rewritten. A delta that could not be stored makes the next one store the
-// whole table, so the stored table catches up. (Visor on #1256)
+// rewritten. After one that could not be stored the whole table is, so the
+// stored table catches up. (Visor on #1256)
 func TestTokenBindingStore_DeltaWritesItsRowsOnly(t *testing.T) {
+	defer func(d time.Duration) { hubListRetryMin = d }(hubListRetryMin)
+	hubListRetryMin = 10 * time.Millisecond
 	db := setupEdgeSyncTestDB(t)
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	stored := func() tokenbinding.Table {
 		var rows []database.TokenBinding
 		require.NoError(t, db.Find(&rows).Error)
 		out := tokenbinding.Table{}
 		for _, r := range rows {
-			out[tokenbinding.Key{IssuerID: r.IssuerID, TenantID: r.TenantID, ClientID: r.ClientID}] = r.AppID
+			out[tokenbinding.Key{IssuerID: r.IssuerID, TenantID: r.TenantID, ClientID: r.ClientID}] = tokenbinding.Binding{AppID: r.AppID, Off: r.AppOff}
 		}
 		return out
 	}
-	t1 := tokenbinding.Table{{IssuerID: 1, ClientID: "keep"}: 1, {IssuerID: 1, ClientID: "move"}: 2, {IssuerID: 1, ClientID: "drop"}: 3}
+	t1 := tokenbinding.Table{{IssuerID: 1, ClientID: "keep"}: {AppID: 1}, {IssuerID: 1, ClientID: "move"}: {AppID: 2}, {IssuerID: 1, ClientID: "drop"}: {AppID: 3}}
 	require.NoError(t, store.Apply(tokenbinding.Full(t1)))
+	waitStored(t, store.lists)
 
 	var creates, deletes int
 	require.NoError(t, db.Callback().Create().Before("gorm:create").Register("test:count_creates", func(tx *gorm.DB) {
@@ -249,29 +262,45 @@ func TestTokenBindingStore_DeltaWritesItsRowsOnly(t *testing.T) {
 			deletes++
 		}
 	}))
-	t2 := tokenbinding.Table{{IssuerID: 1, ClientID: "keep"}: 1, {IssuerID: 1, ClientID: "move"}: 9, {IssuerID: 1, ClientID: "new"}: 4}
+	t2 := tokenbinding.Table{{IssuerID: 1, ClientID: "keep"}: {AppID: 1}, {IssuerID: 1, ClientID: "move"}: {AppID: 9}, {IssuerID: 1, ClientID: "new"}: {AppID: 4}}
 	require.NoError(t, store.Apply(tokenbinding.Delta(t1, t1.Hash(), t2)))
+	waitStored(t, store.lists)
 	assert.Equal(t, t2, stored())
 	assert.Equal(t, 2, creates, "the changed and the new row only")
 	assert.Equal(t, 1, deletes, "the removed row only")
 	require.NoError(t, db.Callback().Create().Remove("test:count_creates"))
 	require.NoError(t, db.Callback().Delete().Remove("test:count_deletes"))
 
-	// A delta that cannot be stored is used anyway; the next stores all.
-	boom := errors.New("disk full")
+	// An empty delta has nothing written, nor the same table in full, which is
+	// compared with the rows.
+	require.NoError(t, store.Apply(tokenbinding.Delta(t2, t2.Hash(), t2)))
+	assert.True(t, settledNow(store.lists))
+	writes := countRows(t, db)
+	require.NoError(t, store.Apply(tokenbinding.Full(t2)))
+	waitStored(t, store.lists)
+	assert.Zero(t, writes())
+
+	// A delta that cannot be stored is used anyway, and tried again: then
+	// what changed since the last write is stored, with what came later.
+	var full atomic.Bool
+	var refused atomic.Int32
+	full.Store(true)
 	require.NoError(t, db.Callback().Create().Before("gorm:create").Register("test:refuse", func(tx *gorm.DB) {
-		if tx.Statement.Table == "token_bindings" {
-			_ = tx.AddError(boom)
+		if tx.Statement.Table == "token_bindings" && full.Load() {
+			refused.Add(1)
+			_ = tx.AddError(errors.New("disk full"))
 		}
 	}))
-	t3 := tokenbinding.Table{{IssuerID: 1, ClientID: "keep"}: 1, {IssuerID: 1, ClientID: "late"}: 5}
-	require.ErrorIs(t, store.Apply(tokenbinding.Delta(t2, t2.Hash(), t3)), boom)
+	t3 := tokenbinding.Table{{IssuerID: 1, ClientID: "keep"}: {AppID: 1}, {IssuerID: 1, ClientID: "late"}: {AppID: 5}}
+	require.NoError(t, store.Apply(tokenbinding.Delta(t2, t2.Hash(), t3)))
 	_, ok := store.Lookup(1, "", "late")
 	assert.True(t, ok, "used though not stored")
-	require.NoError(t, db.Callback().Create().Remove("test:refuse"))
-	t4 := tokenbinding.Table{{IssuerID: 1, ClientID: "keep"}: 1, {IssuerID: 1, ClientID: "late"}: 5, {IssuerID: 1, ClientID: "last"}: 6}
+	require.Eventually(t, func() bool { return refused.Load() > 1 }, 5*time.Second, time.Millisecond)
+	t4 := tokenbinding.Table{{IssuerID: 1, ClientID: "keep"}: {AppID: 1}, {IssuerID: 1, ClientID: "late"}: {AppID: 5}, {IssuerID: 1, ClientID: "last"}: {AppID: 6}}
 	require.NoError(t, store.Apply(tokenbinding.Delta(t3, t3.Hash(), t4)))
-	assert.Equal(t, t4, stored(), "the whole table is stored after a failed write")
+	full.Store(false)
+	waitStored(t, store.lists)
+	assert.Equal(t, t4, stored(), "stored after a failed write")
 }
 
 // A nil issuer in a snapshot is skipped, without a panic. (Visor on #1256)
@@ -281,6 +310,23 @@ func TestInstalledTokenAuth_SkipsNilIssuers(t *testing.T) {
 	issuers := InstalledTokenAuth(tokenFakeDecrypt).Issuers
 	require.Len(t, issuers, 1)
 	assert.Equal(t, "a", issuers[0].Slug)
+}
+
+// The snapshot's SPIFFE trust domains reach the validator whole, and leave
+// with the next snapshot that has none (TAS-84 znqr.49).
+func TestInstalledTokenAuth_TrustDomains(t *testing.T) {
+	resetInstalledTokenAuth(t)
+	sync := NewEdgeSyncService(setupEdgeSyncTestDB(t), "ns")
+	snap := &pb.ConfigurationSnapshot{Version: "1", EdgeNamespace: "ns", SnapshotTime: timestamppb.Now(),
+		SpiffeTrustDomains: []*pb.SPIFFETrustDomainConfig{{Id: 3, Name: "Prod", TrustDomain: "example.org", Audiences: []string{"gw"},
+			BundleSource: tokenauth.BundleSourceHTTPSWeb, StaticBundle: "bundle", BundleEndpointUrl: "https://b/x", CaBundle: "pem"}}}
+	require.NoError(t, sync.SyncConfiguration(snap))
+	assert.Equal(t, []tokenauth.TrustDomain{{ID: 3, Name: "Prod", TrustDomain: "example.org", Audiences: []string{"gw"},
+		BundleSource: tokenauth.BundleSourceHTTPSWeb, StaticBundle: "bundle", BundleEndpointURL: "https://b/x", CABundle: "pem", Enabled: true}},
+		InstalledTokenAuth(tokenFakeDecrypt).TrustDomains)
+
+	require.NoError(t, sync.SyncConfiguration(&pb.ConfigurationSnapshot{Version: "2", EdgeNamespace: "ns", SnapshotTime: timestamppb.Now()}))
+	assert.Empty(t, InstalledTokenAuth(tokenFakeDecrypt).TrustDomains)
 }
 
 // stubValidator stands in for the enterprise validator: "good:<client>"
@@ -298,6 +344,14 @@ func (v *stubValidator) Update(cfg tokenauth.Config) {
 
 func (v *stubValidator) Validate(_ context.Context, credential string, issuerIDs []uint) (*tokenauth.Result, error) {
 	c := tokenauth.BearerToken(credential)
+	// svid:<SPIFFE ID> is a JWT-SVID a trust domain vouched for;
+	// svid-refused one it refused (znqr.49).
+	if id, ok := strings.CutPrefix(c, "svid:"); ok {
+		return &tokenauth.Result{TrustDomainID: 3, SPIFFEID: id, Actor: id, Identity: attestedWorkload(id)}, nil
+	}
+	if c == "svid-refused" {
+		return nil, &tokenauth.RefusalError{Reason: tokenauth.ReasonUntrustedDomain, SPIFFE: true}
+	}
 	if !strings.HasPrefix(c, "good:") {
 		return nil, &tokenauth.RefusalError{Reason: tokenauth.ReasonUnknownIssuer}
 	}
@@ -333,6 +387,7 @@ func TestTokenAuthenticator(t *testing.T) {
 	t.Cleanup(func() { tokenauth.Register(nil) })
 	store, err := NewTokenBindingStore(db)
 	require.NoError(t, err)
+	t.Cleanup(store.Close)
 	a := NewTokenAuthenticator(db, tokenFakeDecrypt, store)
 
 	t.Run("endpoints follow the database", func(t *testing.T) {
@@ -348,7 +403,7 @@ func TestTokenAuthenticator(t *testing.T) {
 		assert.False(t, on, "another kind with the same id")
 	})
 
-	require.NoError(t, store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "bound"}: 42})))
+	require.NoError(t, store.Apply(tokenbinding.Full(tokenbinding.Table{{IssuerID: 7, TenantID: "t", ClientID: "bound"}: {AppID: 42}})))
 
 	t.Run("bound, unknown and refused", func(t *testing.T) {
 		auth, err := a.Authenticate(context.Background(), "Bearer good:bound", EndpointTokenAuthSetting{})
@@ -431,13 +486,14 @@ func TestTokenAuthenticator_FailedReloadShared(t *testing.T) {
 func TestTokenBindingStore_HashOfAFullTableWithoutOne(t *testing.T) {
 	store, err := NewTokenBindingStore(setupEdgeSyncTestDB(t))
 	require.NoError(t, err)
-	table := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: 1}
+	t.Cleanup(store.Close)
+	table := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: {AppID: 1}}
 	full := tokenbinding.Full(table)
 	full.Hash = ""
 	require.NoError(t, store.Apply(full))
 	assert.Equal(t, table.Hash(), store.Hash())
 
-	next := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: 1, {IssuerID: 1, ClientID: "d"}: 2}
+	next := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: {AppID: 1}, {IssuerID: 1, ClientID: "d"}: {AppID: 2}}
 	require.NoError(t, store.Apply(tokenbinding.Delta(table, table.Hash(), next)))
 	assert.Equal(t, next.Hash(), store.Hash())
 }

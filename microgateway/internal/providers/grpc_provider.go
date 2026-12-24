@@ -510,6 +510,8 @@ func (p *GRPCProvider) convertPBLLMToDatabase(pbLLM *pb.LLMConfig) *database.LLM
 		SelectableModels:                   jsonOrNil(pbLLM.SelectableModels),
 		TracingContentModeMax:              pbLLM.TracingContentModeMax,
 		TracingPropagationOptOut:           pbLLM.TracingPropagationOptOut,
+		VendorEndUserID:                    pbLLM.VendorEndUserId,
+		IdentityRequirements:               database.IdentityRequirementsFromPB(pbLLM.IdentityRequirements),
 		// Note: JSON fields (Metadata, AllowedModels, AuthConfig) would need proper JSON unmarshaling
 		// For now, we'll leave them empty or implement conversion if needed
 	}
@@ -559,6 +561,10 @@ func (p *GRPCProvider) convertPBAppToDatabase(pbApp *pb.AppConfig) *database.App
 		ProjectArchived: pbApp.ProjectArchived,
 
 		ManagedByProject: pbApp.ManagedByProject,
+		Kind:             pbApp.Kind,
+
+		ExpectedAgentTypes:      database.JSONList(pbApp.ExpectedAgentTypes),
+		AgentTypeMismatchAction: pbApp.AgentTypeMismatchAction,
 	}
 }
 

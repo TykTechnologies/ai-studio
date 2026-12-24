@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/gatewayplugin/interfaces"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -58,6 +59,11 @@ func TestAnalyticsPulsePlugin_IdentityReachesPulse(t *testing.T) {
 		LLMID: 7, AppID: 5, ModelName: "gpt-4o-mini", Vendor: "openai", RequestID: "req-delegated",
 		StatusCode: 200, Timestamp: time.Now(),
 		OnBehalfOf: "alice@example.com", ActingAgent: "agent-7",
+		Identity: &authidentity.IdentityContext{
+			AppID: 5, CredentialType: authidentity.CredentialJWT,
+			Subject: &authidentity.Principal{ID: "alice@example.com", Verification: authidentity.VerificationVerified},
+			Actor:   &authidentity.Principal{ID: "agent-7", Verification: authidentity.VerificationVerified},
+		},
 	}, nil)
 	require.NoError(t, err)
 
@@ -65,4 +71,34 @@ func TestAnalyticsPulsePlugin_IdentityReachesPulse(t *testing.T) {
 	require.Len(t, pulse.AnalyticsEvents, 1)
 	assert.Equal(t, "alice@example.com", pulse.AnalyticsEvents[0].OnBehalfOf)
 	assert.Equal(t, "agent-7", pulse.AnalyticsEvents[0].ActingAgent)
+
+	// The identity context rides along, with its derived values.
+	id := pulse.AnalyticsEvents[0].Identity
+	require.NotNil(t, id)
+	assert.Equal(t, "1", id.ContractVersion)
+	assert.Equal(t, "alice@example.com", id.Subject.Id)
+	assert.Equal(t, "verified", id.Subject.Verification)
+	assert.Equal(t, "agent-7", id.Actor.Id)
+	assert.Equal(t, "delegated", id.Assurance)
+	assert.Equal(t, "on_behalf_of", id.DelegationMode)
+	assert.Equal(t, uint32(1), id.DelegationDepth)
+	assert.Equal(t, uint64(5), id.AppId)
+}
+
+// A request nothing authenticated sends no identity context.
+func TestAnalyticsPulsePlugin_NoIdentityNoContext(t *testing.T) {
+	plugin := &AnalyticsPulsePlugin{
+		config:        &PulsePluginConfig{MaxBufferSize: 100},
+		edgeID:        "test-edge",
+		edgeNamespace: "test",
+		lastPulseTime: time.Now().Add(-time.Minute),
+	}
+	_, err := plugin.HandleAnalytics(context.Background(), &interfaces.AnalyticsData{
+		LLMID: 7, AppID: 5, ModelName: "gpt-4o-mini", Vendor: "openai", RequestID: "req-anon",
+		StatusCode: 200, Timestamp: time.Now(),
+	}, nil)
+	require.NoError(t, err)
+	pulse := plugin.buildPulseMessage(plugin.analyticsBuffer, plugin.analyticsMetadata, nil, nil, nil, nil, 1)
+	require.Len(t, pulse.AnalyticsEvents, 1)
+	assert.Nil(t, pulse.AnalyticsEvents[0].Identity)
 }

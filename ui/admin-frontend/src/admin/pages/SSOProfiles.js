@@ -261,7 +261,8 @@ const SSOProfiles = () => {
     {
       field: "updated_by",
       headerName: "Updated By",
-      sortable: true,
+      // The updater's email is not a profiles column, so the server
+      // cannot sort by it (?sort= is whitelisted).
       renderCell: (item) => item.attributes.updated_by,
     },
     {

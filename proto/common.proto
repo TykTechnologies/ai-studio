@@ -81,6 +81,25 @@ message LLMConfig {
 
   // Token authentication (TAS-51); absent when off.
   EndpointTokenAuthConfig token_auth = 40;
+
+  // When true, the edge sets the vendor's end-user field (OpenAI
+  // safety_identifier, Anthropic metadata.user_id) to a keyed hash of the
+  // request's subject, replacing any client value. Edges released before it
+  // ignore the field and send request bodies as written.
+  bool vendor_end_user_id = 41;
+
+  // The identity a request to this LLM needs (TAS-123); absent when none.
+  // Edges released before it ignore the field and do not enforce it.
+  IdentityRequirements identity_requirements = 42;
+}
+
+// IdentityRequirements are a resource's identity requirements (identity
+// contract section 5; models.IdentityRequirements).
+message IdentityRequirements {
+  string min_assurance = 1;        // key, jwt, delegated, attested; empty is none
+  string require_subject = 2;      // none (or empty), verified, verified_or_asserted
+  int32 max_delegation_depth = 3;  // 0 is no cap
+  string required_acr = 4;         // space-separated acr values; empty is none
 }
 
 // RateLimitRule is one rate-limit rule of an LLM (pkg/ratelimit.Rule).
@@ -176,6 +195,27 @@ message AppConfig {
   // its project is archived (project_archived), as the hub does; other
   // Apps pinned to an archived project keep working.
   bool managed_by_project = 31;
+
+  // The App's agent registry entry, when it is an agent App: set where the
+  // control plane sends one App on demand (a token client's or key's
+  // resolution, the credential sync), so an edge that gets an agent before
+  // TokenBindingTable.agents lists it enforces its min_assurance and status
+  // from the first request. Unset in the snapshot, whose agent_apps lists
+  // them. An older control plane never sets it.
+  AgentAppConfig agent = 32;
+
+  // The App's kind on the control plane: app, project_member or agent
+  // (models.AppKind*). A project member App's own key is its user's (rule
+  // R7 of the identity contract), so only project_member makes user_id a
+  // verified subject. An older control plane leaves it empty: unknown, no
+  // subject.
+  string kind = 33;
+
+  // The agent types (CatalogAgentType.ID) the App's project expects its LLM
+  // requests to come from, and what happens to a request of another type
+  // ("flag" or "refuse"). Both empty when the project expects none.
+  repeated string expected_agent_types = 34;
+  string agent_type_mismatch_action = 35;
 }
 
 // TokenConfig represents an API token configuration
@@ -404,6 +444,7 @@ message DatasourceConfig {
   bool embed_allow_internal_host = 26;
 
   EndpointTokenAuthConfig token_auth = 27; // Token authentication (TAS-51); absent when off
+  IdentityRequirements identity_requirements = 28; // TAS-123; absent when none
 }
 
 // OAuthClientConfig represents an OAuth 2.0 client (synced to edges for MCP auth)
@@ -431,6 +472,32 @@ message AccessTokenConfig {
   google.protobuf.Timestamp updated_at = 8;
   string token_hash = 9;                // SHA-256 hash for O(1) lookup on edge (no decryption needed)
   uint32 app_id = 10;                   // App selected at consent; the token is authorised against this app's tools (0 = unbound, authorises nothing)
+  // grant is how the token was obtained: "" (authorization code, refresh,
+  // device: app_id is the user's App) or "id_jag" (an ID-JAG, contract R5:
+  // app_id is the Agent App bound to client_id, and the token is valid only
+  // while that binding holds). An edge that does not know this field checks
+  // the token as a consented one (app_id owned by user_id), so it refuses an
+  // ID-JAG token or grants the same App; never more.
+  string grant = 11;
+  // identity is the identity an ID-JAG carried, as JSON
+  // (models.AccessTokenIdentity: subject, actor, prior_actors); "" for the
+  // other grants.
+  string identity = 12;
+  // sign_in is the binding of a token a sign-in client was issued (TAS-84
+  // znqr.32/.33, R13): its agent type, project and policy pack. Only a
+  // token with one is served on LLM routes (scope llm), and only by an
+  // edge that knows this field; an edge that does not refuses OAuth tokens
+  // on LLM routes, as before. Unset for every other token.
+  SignInBinding sign_in = 13;
+}
+
+// SignInBinding is models.SignInBinding: what a sign-in token is bound to.
+message SignInBinding {
+  string agent_type = 1;       // the sign-in client's agent type, e.g. claude_code
+  uint32 project_id = 2;       // the project chosen at approval; 0 = none
+  string policy_id = 3;        // the policy pack assigned when it was issued; "" = none
+  string policy_version = 4;
+  string policy_checksum = 5;  // of that version (PolicyPackVersion.Checksum); "" when not known
 }
 
 // ConfigurationSnapshot represents a complete configuration state
@@ -508,6 +575,135 @@ message ConfigurationSnapshot {
   // Projects settings (TAS-78/79), set only when one is on, so the
   // default leaves the checksum as it was.
   ProjectSettingsConfig project_settings = 25;
+
+  // Agent Apps (TAS-84 D1 option D): every agent App the snapshot's
+  // namespace may serve, whatever its status, with its approved identity
+  // bindings. Apps are outside the checksum, so an agent's status and
+  // bindings travel here, where they count: suspending, reactivating or
+  // revoking an agent, or changing its bindings, marks edges pending. An
+  // edge resolves a request's Agent from these and refuses a suspended or
+  // revoked one (agent_suspended). Edges released before it ignore it.
+  repeated AgentAppConfig agent_apps = 26;
+
+  // user.id on the edge's live gateway spans (TAS-119, identity contract
+  // section 8), set only by an Enterprise hub whose own live spans carry
+  // one: its AGENT_TRACING_EXPORT_USER_ID_MODE, and in hashed mode the key
+  // of its pseudonyms. Absent (a Community Edition hub, mode off, or an
+  // older hub): edges send no user.id. Edges released before it ignore it.
+  SpanUserIDPolicy span_user_id = 27;
+
+  // SPIFFE trust domains (contract R10, TAS-84 znqr.49): the enabled
+  // trust domains whose JWT-SVIDs authenticate Agents, global like token
+  // issuers. They count in the checksum. Edges released before it ignore
+  // them and accept no JWT-SVIDs.
+  repeated SPIFFETrustDomainConfig spiffe_trust_domains = 28;
+
+  // read_at: the database's clock before the control plane read any of
+  // this. An edge compares it with TokenBindingTable.read_at to tell which
+  // has the newer agents; snapshot_time is the clock of the replica that
+  // took the snapshot, for Apps' creation times. Excluded from the
+  // checksum. Unset when the clock could not be read, and by older control
+  // planes.
+  google.protobuf.Timestamp read_at = 29;
+
+  // How the custom agent types of the catalog are recognised (TAS-83).
+  // Empty when there are none. Detection is information only. Edges
+  // released before it ignore it and detect the built-in types.
+  repeated CustomAgentTypeConfig custom_agent_types = 30;
+
+  // The context ledger (Enterprise, TAS-103), set only while it is on.
+  // Absent: edges record nothing. Edges released before it ignore it.
+  ContextLedgerConfig context_ledger = 31;
+}
+
+// CustomAgentTypeConfig is one custom agent type's detection.
+message CustomAgentTypeConfig {
+  string agent_type = 1;
+  // The User-Agent's product name, or its beginning followed by "*"
+  // (agentident.ParsePattern).
+  string user_agent_pattern = 2;
+}
+
+// SPIFFETrustDomainConfig is a SPIFFE trust domain as edges use it.
+message SPIFFETrustDomainConfig {
+  uint32 id = 1;
+  string name = 2;
+  string trust_domain = 3;          // example.org
+  repeated string audiences = 4;    // a JWT-SVID's aud includes one
+  string bundle_source = 5;         // static | https_web
+  string static_bundle = 6;         // SPIFFE bundle (JWKS JSON) of a static source
+  string bundle_endpoint_url = 7;   // https_web: fetched by the edge
+  string ca_bundle = 8;             // https_web: PEM trusted besides the system roots
+}
+
+// ContextLedgerConfig is what an edge needs to write the context ledger. An
+// edge that cannot open the key writes no ledger rows. It holds the key in
+// memory only.
+message ContextLedgerConfig {
+  uint32 fp_version = 1;          // contextledger.FPVersion; an edge without that version writes no rows
+  uint32 key_id = 2;
+  string key_encrypted = 3;       // base64 key, encrypted like LLM API keys
+  uint32 taxonomy_version_id = 4; // stamped on every call
+  // Categories of known static blocks, sorted by fingerprint, bounded.
+  repeated KnownFingerprintConfig known_fingerprints = 5;
+  // The decision model for blocks the rules and known_fingerprints leave open.
+  // Absent: none is asked. Edges released before it ignore it.
+  LedgerClassifierConfig classifier = 6;
+}
+
+// LedgerClassifierConfig is the decision model an edge asks for the category of
+// a block, and what it may ask about.
+message LedgerClassifierConfig {
+  uint32 llm_id = 1;          // in the snapshot's llms
+  string model = 2;
+  double sample = 3;          // share of the blocks it is asked about, above 0, up to 1
+  // The LLMs whose calls' content it may read, by the privacy scores; sorted.
+  // Content of any other call is not sent to it.
+  repeated uint32 readable_llm_ids = 4;
+  // The categories of taxonomy_version_id it can choose from, in their order.
+  repeated LedgerCategoryConfig categories = 5;
+}
+
+// LedgerCategoryConfig is a category as a taxonomy version describes it.
+message LedgerCategoryConfig {
+  uint32 id = 1;
+  string key = 2;
+  string name = 3;
+  string description = 4;
+  uint32 parent_id = 5;       // 0 for none
+}
+
+// KnownFingerprintConfig is the category of a block many sessions share.
+message KnownFingerprintConfig {
+  bytes fingerprint = 1;
+  uint32 category_id = 2;
+}
+
+// AgentAppConfig is an agent App as edges resolve and enforce it.
+message AgentAppConfig {
+  uint32 app_id = 1;
+  string agent_type = 2;    // the registry's agent type ("" = none)
+  string status = 3;        // active | suspended | revoked
+  // key | jwt | delegated | attested ("" = none): the agent's own
+  // minimum assurance, enforced on its requests (midsommar-clean-znqr.37).
+  string min_assurance = 4;
+  repeated AgentBindingConfig bindings = 5;
+  string name = 6;          // the App's name (tyk.identity.agent.name)
+  // Whether the agent may name the subject it acts for in X-Tyk-User-Id
+  // (identity contract R9), and which: comma-separated exact values and
+  // *@domain entries, "" for any. An edge released before them does not
+  // take a subject from the header.
+  bool may_assert_subject = 7;
+  string assert_subject_pattern = 8;
+}
+
+// AgentBindingConfig is one identity binding of an agent App
+// (models.AppTokenBinding): what a caller presents that resolves to it.
+message AgentBindingConfig {
+  string kind = 1;      // key | token_client | token_subject | entra_agent | oauth_client | cimd | spiffe
+  uint32 issuer_id = 2; // the token issuer, for the token kinds; else 0
+  string tenant_id = 3;
+  string value = 4;     // the client id, subject, object id, credential id, OAuth client id, metadata URL or SPIFFE ID
 }
 
 // ProjectSettingsConfig is the projects settings edges enforce.
@@ -537,6 +733,24 @@ message TokenIssuerConfig {
   map<string, string> request_headers_encrypted = 12;
   string ca_bundle = 13;       // PEM
   bool enabled = 14;
+  string adapter = 15;         // identity adapter; empty (older hubs): generic
+  string subject_mode = 16;    // auto | always | never; empty (older hubs): auto
+  // Just-in-time user provisioning (identity contract R12, TAS-84
+  // znqr.27): on, an edge that has no user for a verified subject asks the
+  // hub to provision one (topic tokenauth.user.provision, with the token,
+  // which the hub validates itself). Set only while it is on, so an issuer
+  // without it keeps its checksum.
+  bool jit_provisioning = 17;
+  // The groups of the issuer's users follow its tokens' groups claim
+  // (identity contract R12, TAS-84 znqr.312): the claim, the Studio group of
+  // each value, and the group of a user with no mapped value (0: none). An
+  // edge compares a token's groups with the ones its user was last given
+  // (TokenUserLink.groups) and has the hub apply newer ones (SyncTokenUser).
+  // Set only with a groups claim, so an issuer without one keeps its
+  // checksum.
+  string groups_claim = 18;
+  map<string, uint32> group_mapping = 19;
+  uint32 default_group_id = 20;
 }
 
 // TokenAuthSettingsConfig is the validation and provisioning settings
@@ -618,6 +832,18 @@ message AgentTracingContentPolicy {
   // ceiling is the highest content mode any App, request header or the
   // default may reach (jyx.172). Missing (an older hub) is off.
   string ceiling = 9;
+}
+
+// SpanUserIDPolicy is how an edge puts user.id on its live gateway spans,
+// the same as its hub (TAS-119). mode is raw or hashed. In hashed mode
+// user_id_key_encrypted is the key of the hub's end-user pseudonyms,
+// derived from the hub's agent tracing root key with HKDF (never the root),
+// encrypted with the microgateway encryption key like LLM API keys; edges
+// hold it in memory only. Hashed without a key the edge can open sends no
+// user.id.
+message SpanUserIDPolicy {
+  string mode = 1;
+  string user_id_key_encrypted = 2;   // base64 key, encrypted like LLM API keys
 }
 
 // AgentTracingKeys carries the HMAC key edges compute Agent Call Tracing

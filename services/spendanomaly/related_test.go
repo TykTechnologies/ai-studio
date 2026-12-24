@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/stretchr/testify/assert"
@@ -145,4 +146,33 @@ func TestReopenTakesNewWindowContributorsAndRelated_Postgres(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestContributorSQL_Postgres(t *testing.T) {
+	t.Parallel()
+	forEachEngine(t, func(t *testing.T, _ pgtest.Engine, db *gorm.DB) {
+		for i, cs := range [][]Contributor{
+			nil, // set to NULL below
+			nil, // stored as null
+			{},
+			{{Dimension: DimUser, Value: "5"}},
+			{{Dimension: DimApp, Value: "a"}, {Dimension: DimProject, Value: "Apollo", ID: "5"}},
+			{{Dimension: DimProject, Value: "5", ID: "55"}, {Dimension: DimAgentType, Value: "Five", ID: "5"}},
+		} {
+			require.NoError(t, db.Create(&models.SpendAnomaly{ID: uint(i + 1), ScopeType: "llm", ScopeID: uint(i + 1), Currency: "USD",
+				Type: "hourly", Granularity: "hour", WindowStart: t0, WindowEnd: t0.Add(time.Hour), Severity: "high", Confidence: "normal",
+				OpenedAt: t0, Contributors: cs}).Error)
+		}
+		// As from before the field: no value at all.
+		require.NoError(t, db.Exec("UPDATE spend_anomalies SET contributors = NULL WHERE id = 1").Error)
+		for want, by := range map[uint][2]string{5: {DimProject, "5"}, 6: {DimAgentType, "5"}, 0: {DimProject, "Apollo"}} {
+			var ids []uint
+			require.NoError(t, db.Model(&models.SpendAnomaly{}).Where(ContributorSQL(db), by[0], by[1]).Pluck("id", &ids).Error)
+			if want == 0 {
+				assert.Empty(t, ids, by)
+			} else {
+				assert.Equal(t, []uint{want}, ids, by)
+			}
+		}
+	})
 }

@@ -210,6 +210,17 @@ type LLMInput struct {
 			// TracingPropagationOptOut stops traceparent reaching this LLM's
 			// upstream (default false: it is sent).
 			TracingPropagationOptOut bool `json:"tracing_propagation_opt_out"`
+			// VendorEndUserID sets the vendor's end-user field (OpenAI
+			// safety_identifier, Anthropic metadata.user_id) to a keyed
+			// hash of the request's subject (default false: the body is
+			// sent as written). On PATCH an absent key keeps the stored
+			// value.
+			VendorEndUserID bool `json:"vendor_end_user_id"`
+			// IdentityRequirements are what a request to this LLM needs
+			// (Enterprise; TAS-123): min_assurance, require_subject,
+			// max_delegation_depth, required_acr. Absent keeps the stored
+			// ones, on PUT by external_id too; {} clears them.
+			IdentityRequirements *models.IdentityRequirements `json:"identity_requirements,omitempty"`
 			// AllowInternalHost is the admin-only "Allow internal host"
 			// switch (its endpoint may be an internal address). Absent keeps
 			// the stored value; a change by a non-admin is refused (403).
@@ -250,37 +261,39 @@ type LLMResponse struct {
 	GovernedMetadata       interface{} `json:"governed_metadata,omitempty"`
 	GovernedMetadataStatus string      `json:"governed_metadata_status,omitempty"`
 	Attributes             struct {
-		Name             string                 `json:"name"`
-		APIKey           string                 `json:"api_key"`
-		HasAPIKey        bool                   `json:"has_api_key"`
-		CredentialStatus string                 `json:"credential_status"`
-		CredentialRef    string                 `json:"credential_ref,omitempty"`
-		CredentialSource string `json:"credential_source,omitempty"`
-		APIEndpoint      string                 `json:"api_endpoint"`
-		PrivacyScore     int                    `json:"privacy_score"`
-		ShortDescription string                 `json:"short_description"`
-		LongDescription  string                 `json:"long_description"`
-		LogoURL          string                 `json:"logo_url"`
-		Vendor           string                 `json:"vendor"`
-		Active           bool                   `json:"active"`
-		Filters          []FilterResponse       `json:"filters"`
-		DefaultModel     string                 `json:"default_model"`
-		AllowedModels    []string               `json:"allowed_models"`
-		SelectableModels []string               `json:"selectable_models"`
-		MonthlyBudget    *float64               `json:"monthly_budget"`
-		BudgetStartDate  *time.Time             `json:"budget_start_date"`
-		BudgetPeriod     string                 `json:"budget_period"`
-		Namespace        string                 `json:"namespace"`
-		DontLogBodies    bool                   `json:"dont_log_bodies"`
-		Plugins          []PluginResponse       `json:"plugins"`
-		Metadata         map[string]interface{} `json:"metadata,omitempty"`
-		Failover         *models.LLMFailover    `json:"failover,omitempty"`
-		VendorWorkspaceID string `json:"vendor_workspace_id"`
-		PriceMultipliers  models.LLMPriceMultipliers `json:"price_multipliers"`
-		TracingContentModeMax    string `json:"tracing_content_mode_max"`
-		TracingPropagationOptOut bool   `json:"tracing_propagation_opt_out"`
-		AllowInternalHost        bool   `json:"allow_internal_host"`
-		WorkspaceID              uint   `json:"workspace_id"`
+		Name                     string                      `json:"name"`
+		APIKey                   string                      `json:"api_key"`
+		HasAPIKey                bool                        `json:"has_api_key"`
+		CredentialStatus         string                      `json:"credential_status"`
+		CredentialRef            string                      `json:"credential_ref,omitempty"`
+		CredentialSource         string                      `json:"credential_source,omitempty"`
+		APIEndpoint              string                      `json:"api_endpoint"`
+		PrivacyScore             int                         `json:"privacy_score"`
+		ShortDescription         string                      `json:"short_description"`
+		LongDescription          string                      `json:"long_description"`
+		LogoURL                  string                      `json:"logo_url"`
+		Vendor                   string                      `json:"vendor"`
+		Active                   bool                        `json:"active"`
+		Filters                  []FilterResponse            `json:"filters"`
+		DefaultModel             string                      `json:"default_model"`
+		AllowedModels            []string                    `json:"allowed_models"`
+		SelectableModels         []string                    `json:"selectable_models"`
+		MonthlyBudget            *float64                    `json:"monthly_budget"`
+		BudgetStartDate          *time.Time                  `json:"budget_start_date"`
+		BudgetPeriod             string                      `json:"budget_period"`
+		Namespace                string                      `json:"namespace"`
+		DontLogBodies            bool                        `json:"dont_log_bodies"`
+		Plugins                  []PluginResponse            `json:"plugins"`
+		Metadata                 map[string]interface{}      `json:"metadata,omitempty"`
+		Failover                 *models.LLMFailover         `json:"failover,omitempty"`
+		VendorWorkspaceID        string                      `json:"vendor_workspace_id"`
+		PriceMultipliers         models.LLMPriceMultipliers  `json:"price_multipliers"`
+		TracingContentModeMax    string                      `json:"tracing_content_mode_max"`
+		TracingPropagationOptOut bool                        `json:"tracing_propagation_opt_out"`
+		VendorEndUserID          bool                        `json:"vendor_end_user_id"`
+		IdentityRequirements     models.IdentityRequirements `json:"identity_requirements"`
+		AllowInternalHost        bool                        `json:"allow_internal_host"`
+		WorkspaceID              uint                        `json:"workspace_id"`
 		ExternalRefAttributes
 	} `json:"attributes"`
 }
@@ -397,6 +410,10 @@ type DatasourceInput struct {
 			// (the internal-address block stays on for everything else).
 			// Administrators only; omitted keeps the stored value (w4e).
 			AllowInternalHost *bool `json:"allow_internal_host,omitempty"`
+			// IdentityRequirements are what a request to this datasource
+			// needs (Enterprise; TAS-123). Absent keeps the stored ones, on
+			// PUT by external_id too; {} clears them.
+			IdentityRequirements *models.IdentityRequirements `json:"identity_requirements,omitempty"`
 		} `json:"attributes"`
 	} `json:"data"`
 }
@@ -438,6 +455,9 @@ type DatasourceResponse struct {
 		// AllowInternalHost: the datasource's own host may be an internal
 		// address (an administrator's switch).
 		AllowInternalHost bool `json:"allow_internal_host"`
+		// IdentityRequirements are what a request to the datasource needs
+		// (Enterprise; TAS-123).
+		IdentityRequirements models.IdentityRequirements `json:"identity_requirements"`
 		// WorkspaceID is the Workspace that owns the datasource (admin
 		// responses).
 		WorkspaceID uint `json:"workspace_id,omitempty"`
@@ -579,6 +599,26 @@ type AppInput struct {
 			// changing any of them needs traces:write. owner_may_view_content
 			// must be false until the Portal trace views ship (400 if true).
 			Tracing *models.AppTracingSettings `json:"tracing,omitempty"`
+			// Kind is app (default) or agent, set on create; an update
+			// may repeat it but never change it. OwnerType is user
+			// (default) or, for an agent pinned to a project
+			// (project_id), project; create only.
+			Kind      *string `json:"kind,omitempty"`
+			OwnerType *string `json:"owner_type,omitempty"`
+			// AgentType and MinAssurance are an agent App's fields
+			// (omitted = unchanged on update). min_assurance is key, jwt,
+			// delegated, attested or "" (none). Setting it is Enterprise,
+			// and refused while a Microgateway that would receive the App
+			// cannot enforce it.
+			AgentType    *string `json:"agent_type,omitempty"`
+			MinAssurance *string `json:"min_assurance,omitempty"`
+			// MayAssertSubject lets an agent App name the subject it acts
+			// for in the X-Tyk-User-Id header, recorded as asserted.
+			// AssertSubjectPattern says which: comma-separated exact values
+			// and *@domain entries; "" allows any value. Only a full
+			// administrator can change them.
+			MayAssertSubject     *bool   `json:"may_assert_subject,omitempty"`
+			AssertSubjectPattern *string `json:"assert_subject_pattern,omitempty"`
 		} `json:"attributes"`
 	} `json:"data"`
 }
@@ -617,6 +657,19 @@ type AppResponse struct {
 		ProjectID        *uint  `json:"project_id"`
 		BudgetCode       string `json:"budget_code"`
 		ManagedByProject bool   `json:"managed_by_project"`
+		// Kind is app, project_member or agent; OwnerType user or
+		// project. The agent fields are set for agent Apps only:
+		// agent_status (active, suspended, revoked) is separate from
+		// is_active, the credential's switch.
+		Kind         string `json:"kind"`
+		OwnerType    string `json:"owner_type"`
+		AgentType    string `json:"agent_type,omitempty"`
+		AgentStatus  string `json:"agent_status,omitempty"`
+		MinAssurance string `json:"min_assurance,omitempty"`
+		// MayAssertSubject and AssertSubjectPattern ("" is any value) are
+		// which subjects an agent App may name in X-Tyk-User-Id.
+		MayAssertSubject     bool   `json:"may_assert_subject,omitempty"`
+		AssertSubjectPattern string `json:"assert_subject_pattern,omitempty"`
 		IsActive         bool                   `json:"is_active"` // live switch (apps:publish)
 		IsOrphaned       bool                   `json:"is_orphaned"`
 		// TokenClient summarises the App's token client binding (TAS-51) in

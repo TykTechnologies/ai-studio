@@ -280,3 +280,28 @@ func (p Policy) Check(uris []string) error {
 	}
 	return nil
 }
+
+// LoopbackMatch reports whether requested is the registered loopback
+// redirect URI on another port (RFC 8252 section 7.3): a native client
+// listens on whatever port the system gives it, so the port of an http
+// loopback redirect is not compared. Scheme (http), host, path and query
+// must be the same; a host must be loopback in both (localhost does not
+// match 127.0.0.1). Anything else is not a loopback match and is compared
+// exactly by the caller.
+func LoopbackMatch(registered, requested string) bool {
+	r, err := url.Parse(registered)
+	if err != nil {
+		return false
+	}
+	q, err := url.Parse(requested)
+	if err != nil {
+		return false
+	}
+	if r.Scheme != "http" || q.Scheme != "http" || r.User != nil || q.User != nil || r.Fragment != "" || q.Fragment != "" {
+		return false
+	}
+	if !isLoopback(r.Hostname()) || !strings.EqualFold(r.Hostname(), q.Hostname()) {
+		return false
+	}
+	return r.EscapedPath() == q.EscapedPath() && r.RawQuery == q.RawQuery
+}

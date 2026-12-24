@@ -92,9 +92,12 @@ jobs:
     needs: [changes]
     # The suite runs the enterprise build, and fork pull requests get no
     # secrets to check out the private enterprise submodule (see CONTRIBUTING.md).
+    # Nor do runs Dependabot triggers (TAS-131): the suite runs on main after
+    # the bump merges.
     if: >-
       needs.changes.outputs.e2e == 'true' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+      (github.event_name != 'pull_request' ||
+        (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:

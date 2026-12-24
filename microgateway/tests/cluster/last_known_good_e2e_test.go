@@ -51,7 +51,7 @@ type lkgEdgeOptions struct {
 // the error that makes it exit.
 func runEdge(t *testing.T, path, id string, opts lkgEdgeOptions, fwds ...*forwarder) (*lkgEdge, error) {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(path+"?_busy_timeout=5000"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := gorm.Open(sqlite.Open(path+edgeDBOptions), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
 	require.NoError(t, database.Migrate(db))
 	t.Cleanup(func() { database.Close(db) })

@@ -94,6 +94,9 @@ func (d *Datasource) BeforeSave(tx *gorm.DB) error {
 	if !writesStruct(tx) {
 		return nil
 	}
+	if err := d.ValidateIdentityRequirements(); err != nil {
+		return err
+	}
 	if err := datasourceConnAPIKey.encrypt(d.ID, &d.DBConnAPIKey); err != nil {
 		return err
 	}

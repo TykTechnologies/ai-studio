@@ -11,6 +11,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/agentident"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
@@ -27,34 +28,112 @@ var (
 )
 
 // stampIdentity records on a proxy log and chat record who the request was
-// for and the agent that made it, when an auth plugin said
-// (authidentity.Identity, put on the context by the credential validator).
-// Values a writer already set are kept.
+// for and the agent that made it, and the rest of its identity (contract
+// section 9, models.AnalyticsIdentity), and on the proxy log the identity
+// context (authidentity.Identity, put on the context by the credential
+// validator). Values a writer already set are kept; a proxy log that
+// carries an identity context with no stored fields (the hub ingesting an
+// edge's) gets them from it, and its chat record gets the log's.
+// on_behalf_of and acting_agent are stored bounded (BoundTraceIdentity).
 func stampIdentity(ctx context.Context, log *models.ProxyLog, rec *models.LLMChatRecord) {
+	if id := authidentity.From(ctx); id != nil {
+		if log != nil && log.Identity == nil {
+			ic := id.IdentityContext
+			log.Identity = &ic
+		}
+		if log != nil {
+			if log.OnBehalfOf == "" {
+				log.OnBehalfOf = id.OnBehalfOf()
+			}
+			if log.ActingAgent == "" {
+				log.ActingAgent = id.ActingAgent()
+			}
+		}
+		if rec != nil {
+			if rec.OnBehalfOf == "" {
+				rec.OnBehalfOf = id.OnBehalfOf()
+			}
+			if rec.ActingAgent == "" {
+				rec.ActingAgent = id.ActingAgent()
+			}
+			if log == nil && !rec.AnalyticsIdentity.Recorded() {
+				rec.AnalyticsIdentity = models.NewAnalyticsIdentity(&id.IdentityContext)
+			}
+			if log == nil && rec.Identity == nil {
+				ic := id.IdentityContext
+				rec.Identity = &ic
+			}
+		}
+	}
+	if log != nil {
+		if !log.AnalyticsIdentity.Recorded() && log.Identity != nil {
+			log.AnalyticsIdentity = models.NewAnalyticsIdentity(log.Identity)
+		}
+		log.OnBehalfOf = models.BoundTraceIdentity(log.OnBehalfOf)
+		log.ActingAgent = models.BoundTraceIdentity(log.ActingAgent)
+	}
+	if rec != nil {
+		if !rec.AnalyticsIdentity.Recorded() && log != nil {
+			rec.AnalyticsIdentity = log.AnalyticsIdentity
+		}
+		rec.OnBehalfOf = models.BoundTraceIdentity(rec.OnBehalfOf)
+		rec.ActingAgent = models.BoundTraceIdentity(rec.ActingAgent)
+		if log != nil {
+			stampAgentCall(ctx, rec)
+		}
+	}
+}
+
+// stampAgentCall records on a proxied call's chat record where the call sits
+// in its coding agent's session (agentident.Call), whether its project expects
+// its agent type (agentident.MismatchFrom), and the policy checksum the
+// identity carries. A guardrail judge's call has no proxy log and is not
+// the agent's own, so it is not stamped.
+func stampAgentCall(ctx context.Context, rec *models.LLMChatRecord) {
 	id := authidentity.From(ctx)
 	if id == nil {
 		return
 	}
-	onBehalfOf, actingAgent := id.OnBehalfOf(), id.ActingAgent()
-	if onBehalfOf == "" && actingAgent == "" {
+	if p := id.ManagedPolicy; p != nil && p.ID != "" {
+		rec.ManagedPolicyChecksum = models.BoundPolicyChecksum(p.Checksum)
+	}
+	if client, ok := agentident.ClientFrom(ctx); ok && (id.AgentType == nil || id.AgentType.ID == "") {
+		rec.Client = client.String()
+	}
+	if flag := models.AgentTypeMismatch(agentident.MismatchFrom(ctx)); flag.Known() {
+		rec.AgentTypeMismatch = flag
+	}
+	call := agentident.CallFrom(ctx)
+	if id.SessionID != "" {
+		rec.SessionBinding = models.WorkUnitAsserted // X-Tyk-Session-Id
+		if call != nil && call.SessionID == id.SessionID {
+			rec.SessionBinding = models.WorkUnitInferred
+		}
+	}
+	if call == nil {
 		return
 	}
-	if log != nil {
-		if log.OnBehalfOf == "" {
-			log.OnBehalfOf = onBehalfOf
-		}
-		if log.ActingAgent == "" {
-			log.ActingAgent = actingAgent
-		}
+	rec.TurnID = models.BoundTraceIdentity(call.TurnID)
+	rec.ParentSessionID = models.BoundTraceIdentity(call.ParentSessionID)
+	rec.RequestClass = models.RequestClass(call.RequestClass)
+	rec.Autonomy = models.Autonomy(call.Autonomy)
+}
+
+// stampToolCallIdentity records on a tool call record the calling request's
+// App and identity (contract section 9), from the request context; nothing
+// for a call with no authenticated gateway request (chat).
+func stampToolCallIdentity(ctx context.Context, rec *models.ToolCallRecord) {
+	id := authidentity.From(ctx)
+	if id == nil || rec == nil {
+		return
 	}
-	if rec != nil {
-		if rec.OnBehalfOf == "" {
-			rec.OnBehalfOf = onBehalfOf
-		}
-		if rec.ActingAgent == "" {
-			rec.ActingAgent = actingAgent
-		}
+	if id.AppID != 0 {
+		appID := id.AppID
+		rec.AppID = &appID
 	}
+	rec.OnBehalfOf = models.BoundTraceIdentity(id.OnBehalfOf())
+	rec.ActingAgent = models.BoundTraceIdentity(id.ActingAgent())
+	rec.AnalyticsIdentity = models.NewAnalyticsIdentity(&id.IdentityContext)
 }
 
 // stampTraceSpan links a proxy log to its agent tracing span: the logical
@@ -399,11 +478,32 @@ func recordChatRecordMetrics(ctx context.Context, record *models.LLMChatRecord) 
 	metrics.RecordTokens(ctx, record.Vendor, record.Name, "cache_read", record.CacheReadPromptTokens)
 	metrics.RecordTokens(ctx, record.Vendor, record.Name, "cache_write", record.CacheWritePromptTokens)
 	metrics.RecordCost(ctx, record.Vendor, record.Name, appID, record.Cost)
+	recordAgentTokenMetrics(ctx, record)
 	// Only a call the model answered or refused adds series: a failed call
 	// (possibly naming a model the caller invented) counts nothing, so the
 	// model label comes from the vendor's own response.
 	if record.RequestKind == models.DecisionRequest && record.Choices+record.DecisionRefusals > 0 {
 		metrics.RecordDecisionQuestions(ctx, record.Vendor, record.Name, record.Choices, record.DecisionRefusals)
+	}
+}
+
+// recordAgentTokenMetrics counts the tokens of a call with an agent type. The
+// label is not verified: a client that declares a built-in type is counted
+// under it. The analytics records keep every type's own id and source. A
+// guardrail judge's call has the agent type of the request it judged, but is
+// not the agent's own.
+func recordAgentTokenMetrics(ctx context.Context, record *models.LLMChatRecord) {
+	if record.InteractionType.OwnCall() {
+		return
+	}
+	for _, n := range [...]struct {
+		tokenType string
+		count     int
+	}{
+		{"prompt", record.PromptTokens}, {"completion", record.ResponseTokens},
+		{"cache_read", record.CacheReadPromptTokens}, {"cache_write", record.CacheWritePromptTokens},
+	} {
+		metrics.RecordAgentTokens(ctx, record.AgentTypeID, string(record.RequestClass), record.Vendor, n.tokenType, n.count)
 	}
 }
 
@@ -465,12 +565,12 @@ func RecordProxyLogsBatch(ctx context.Context, logs []*models.ProxyLog) {
 }
 
 // InitDefault initializes the default database analytics handler
-func InitDefault(ctx context.Context, db *gorm.DB) {
+func InitDefault(ctx context.Context, db *gorm.DB, opts ...Option) {
 	handlerMu.Lock()
 	defer handlerMu.Unlock()
 
 	if globalHandler == nil {
-		globalHandler = NewDatabaseHandler(ctx, db)
+		globalHandler = NewDatabaseHandler(ctx, db, opts...)
 	}
 }
 
@@ -480,9 +580,9 @@ func Init(ctx context.Context, db *gorm.DB) {
 }
 
 // StartRecording is deprecated, use InitDefault instead
-func StartRecording(ctx context.Context, db *gorm.DB) {
+func StartRecording(ctx context.Context, db *gorm.DB, opts ...Option) {
 	// Just delegate to the new interface-based system
-	InitDefault(ctx, db)
+	InitDefault(ctx, db, opts...)
 
 	// Set the legacy flag for any code that checks it
 	recMutex.Lock()

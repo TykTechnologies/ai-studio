@@ -102,6 +102,9 @@ func TestLimitRequestBody(t *testing.T) {
 			"/anthropic/x/v1/messages": func(t *testing.T, body []byte) {
 				assert.Equal(t, "request_too_large", anthropicErrorType(t, body))
 			},
+			"/x/claude-code/v1/messages": func(t *testing.T, body []byte) {
+				assert.Equal(t, "request_too_large", anthropicErrorType(t, body))
+			},
 			"/tools/x/mcp": func(t *testing.T, body []byte) {
 				assert.Contains(t, string(body), "request body too large")
 			},

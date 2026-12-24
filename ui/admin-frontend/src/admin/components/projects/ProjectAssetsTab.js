@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Link as RouterLink } from 'react-router-dom';
 import { Alert, Box, Chip, Link, Typography } from '@mui/material';
 import { PrimaryButton, SecondaryOutlineButton } from '../../styles/sharedStyles';
-import ProjectAssetPicker, { ASSET_SECTIONS } from './ProjectAssetPicker';
+import ProjectAssetPicker, { ASSET_SECTIONS, leftOutSummary } from './ProjectAssetPicker';
 import AssetImpactDialog from './AssetImpactDialog';
 import useProjectAssetOptions from './useProjectAssetOptions';
 import {
@@ -96,6 +96,11 @@ const ProjectAssetsTab = ({ projectId, canEdit = false, entitledOnly = false, ar
             <Typography variant="bodyLargeDefault" color="text.defaultSubdued" data-testid="project-assets-empty">
               No assets yet: member Apps can call nothing.
             </Typography>
+          )}
+          {leftOutSummary(assets) && (
+            <Alert severity="warning" sx={{ mb: 2 }} data-testid="project-assets-left-out">
+              {leftOutSummary(assets)}
+            </Alert>
           )}
           {ASSET_SECTIONS.map(({ type, label }) => {
             const list = assets.filter((a) => a.type === type);

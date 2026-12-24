@@ -240,7 +240,7 @@ func (a *API) getAppPluginResources(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "App not found"})
 		return
 	}
-	if !currentUser.IsAdmin && app.UserID != currentUser.ID {
+	if !currentUser.IsAdmin && !app.OwnedBy(currentUser.ID) {
 		c.JSON(http.StatusForbidden, gin.H{"error": "You do not have permission to view this app's resources"})
 		return
 	}

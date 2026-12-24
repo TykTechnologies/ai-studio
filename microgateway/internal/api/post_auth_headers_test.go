@@ -31,6 +31,9 @@ func (g slugGateway) GetLLMBySlug(string) (interface{}, error) { return g.llm, n
 type headerChain struct {
 	set  map[string]string
 	sent map[string]string
+	// response answers a PluginResponse (Modified, with the plugin's
+	// headers) instead of the chained EnrichedRequest.
+	response bool
 }
 
 func (c *headerChain) GetPluginsForLLM(uint, interfaces.HookType) ([]*plugins.LoadedPlugin, error) {
@@ -40,6 +43,11 @@ func (c *headerChain) GetPluginsForLLM(uint, interfaces.HookType) ([]*plugins.Lo
 func (c *headerChain) ExecutePluginChain(_ uint, _ interfaces.HookType, input interface{}, _ *interfaces.PluginContext) (interface{}, error) {
 	req := input.(*interfaces.EnrichedRequest)
 	c.sent = maps.Clone(req.PluginRequest.Headers)
+	if c.response {
+		headers := maps.Clone(req.PluginRequest.Headers)
+		maps.Copy(headers, c.set)
+		return &interfaces.PluginResponse{Modified: true, Headers: headers}, nil
+	}
 	if len(c.set) > 0 {
 		headers := maps.Clone(req.PluginRequest.Headers)
 		maps.Copy(headers, c.set)
@@ -48,7 +56,7 @@ func (c *headerChain) ExecutePluginChain(_ uint, _ interfaces.HookType, input in
 	return req, nil
 }
 
-func runPostAuth(t *testing.T, chain *headerChain) *http.Request {
+func runPostAuth(t *testing.T, chain *headerChain, extra ...string) *http.Request {
 	t.Helper()
 	llms := &hookLLMLookup{gateway: slugGateway{llm: &database.LLM{Slug: "claude", Vendor: "anthropic"}}}
 	hook := createPostAuthHook(&services.ServiceContainer{}, chain, llms)
@@ -59,6 +67,9 @@ func runPostAuth(t *testing.T, chain *headerChain) *http.Request {
 	r.Header.Add("Accept", "application/json")
 	r.Header.Add("Accept", "text/event-stream")
 	r.Header.Set("Anthropic-Version", "2023-06-01")
+	for i := 0; i+1 < len(extra); i += 2 {
+		r.Header[extra[i]] = append(r.Header[extra[i]], extra[i+1])
+	}
 	r = r.WithContext(context.WithValue(r.Context(), "request_id", "req-1"))
 
 	stop := hook(httptest.NewRecorder(), r, 3)
@@ -105,4 +116,44 @@ func TestApplyPluginHeaders_ChangedRepeatedHeaderIsReplaced(t *testing.T) {
 
 	assert.Equal(t, []string{"c"}, h.Values("Anthropic-Beta"))
 	assert.Equal(t, []string{"k"}, h.Values("X-Keep"))
+}
+
+// ikhf: the gateway checks X-Tyk-Project against the App's project after
+// the post-auth hook, so a post_auth plugin is not sent the client's
+// unchecked code, however it is spelled. The header stays on the request
+// for that check (applyPluginHeaders sets only what a plugin changed or
+// added, and deletes nothing), whatever the plugin hands back.
+func TestPostAuthHook_ClientProjectHeaderIsHiddenAndKept(t *testing.T) {
+	cases := map[string]*headerChain{
+		"no headers returned":                  {},
+		"other headers returned":               {set: map[string]string{"X-Plugin": "1"}},
+		"other headers in a modified response": {set: map[string]string{"X-Plugin": "1"}, response: true},
+	}
+	for name, chain := range cases {
+		t.Run(name, func(t *testing.T) {
+			// One canonical spelling and one a client sent raw.
+			r := runPostAuth(t, chain, "X-Tyk-Project", "OTHER-1", "x-tyk-project", "other-2")
+
+			for k := range chain.sent {
+				assert.False(t, strings.EqualFold(k, "X-Tyk-Project"), "the plugin was sent %s", k)
+			}
+			assert.Equal(t, "2023-06-01", chain.sent["Anthropic-Version"], "the other headers are still sent")
+			assert.Equal(t, []string{"OTHER-1"}, r.Header.Values("X-Tyk-Project"), "kept on the request for the project check")
+			assert.Equal(t, []string{"other-2"}, r.Header["x-tyk-project"])
+			if chain.set != nil {
+				assert.Equal(t, "1", r.Header.Get("X-Plugin"))
+			}
+		})
+	}
+}
+
+// A post_auth plugin may still set X-Tyk-Project: its value replaces the
+// client's and is the one the gateway then checks.
+func TestPostAuthHook_PluginSetProjectHeaderApplies(t *testing.T) {
+	for _, response := range []bool{false, true} {
+		chain := &headerChain{set: map[string]string{"X-Tyk-Project": "ENG-4"}, response: response}
+		r := runPostAuth(t, chain, "X-Tyk-Project", "OTHER-1")
+		assert.NotContains(t, chain.sent, "X-Tyk-Project")
+		assert.Equal(t, []string{"ENG-4"}, r.Header.Values("X-Tyk-Project"), "response=%v", response)
+	}
 }

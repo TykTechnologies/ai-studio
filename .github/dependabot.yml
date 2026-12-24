@@ -32,11 +32,6 @@ updates:
       - "/benchmarks/gateway/docker"
       - "/tests/e2e/cosign-distroless"
       - "/tests/packaging"
-      # Python extras (published from python-extras.yml); their files are
-      # named dockerfile.cpu / dockerfile.gpu.
-      - "/extra/reranker"
-      - "/extra/transformer_server"
-      - "/utils/transformer-host"
     registries:
       - dockerhub
     schedule:
@@ -49,9 +44,6 @@ updates:
       # The Go toolchain moves with the builder images; minor and major Go
       # releases are planned by hand.
       - dependency-name: golang
-        update-types: ["version-update:semver-major", "version-update:semver-minor"]
-      # Likewise the Python version of the extras images.
-      - dependency-name: python
         update-types: ["version-update:semver-major", "version-update:semver-minor"]
     groups:
       base-images:
@@ -104,28 +96,15 @@ updates:
         applies-to: version-updates
         patterns: ["*"]
         update-types: ["patch", "minor"]
+      # Major versions of the admin UI's MUI and react-jsonschema-form
+      # packages come as one PR: they only install together (the @rjsf
+      # packages are peers of each other, and @rjsf/mui 6 needs MUI 7), so
+      # one PR per package can never pass CI.
+      ui-framework-majors:
+        applies-to: version-updates
+        patterns: ["@mui/*", "@rjsf/*"]
+        update-types: ["major"]
       npm-security:
         applies-to: security-updates
         patterns: ["*"]
 
-  # Python extras: pinned requirements of the reranker, transformer server
-  # and transformer host images.
-  - package-ecosystem: pip
-    directories:
-      - "/extra/reranker"
-      - "/extra/transformer_server"
-      - "/utils/transformer-host"
-    schedule:
-      interval: weekly
-      day: monday
-      time: "05:00"
-      timezone: Europe/London
-    open-pull-requests-limit: 5
-    groups:
-      python-packages:
-        applies-to: version-updates
-        patterns: ["*"]
-        update-types: ["patch", "minor"]
-      python-security:
-        applies-to: security-updates
-        patterns: ["*"]

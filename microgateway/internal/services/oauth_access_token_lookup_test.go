@@ -18,6 +18,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
 	coresvc "github.com/TykTechnologies/midsommar/v2/services"
@@ -57,6 +58,7 @@ func validAnswer(hash string, appID uint32) *pb.AccessTokenValidationResponse {
 
 func newLookupAdapter(t *testing.T, hub *fakeTokenHub) *GatewayServiceAdapter {
 	t.Helper()
+	revokedTokens = newRevokedAccessTokens() // the tests reuse tokens
 	db, _ := openCountingDB(t)
 	a := newCachingAdapter(db)
 	a.SetAccessTokenResolver(hub)
@@ -96,6 +98,28 @@ func TestAccessTokenLookup_FreshTokenIsPulledAndStored(t *testing.T) {
 	_, err = a.GetValidAccessTokenByToken(token)
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, hub.calls.Load(), "a stored token is found locally")
+}
+
+// A token this edge holds that has expired is refused without asking: a
+// control plane that is down must not turn that into "could not check".
+func TestAccessTokenLookup_HeldExpiredTokenIsNotAskedAbout(t *testing.T) {
+	token := mintedToken(4)
+	hub := &fakeTokenHub{answer: func(hash string) (*pb.AccessTokenValidationResponse, error) {
+		return validAnswer(hash, 51), nil
+	}}
+	a := newLookupAdapter(t, hub)
+	_, err := a.GetValidAccessTokenByToken(token)
+	require.NoError(t, err)
+	require.NoError(t, a.db.Model(&database.AccessTokenEdge{}).Where("token_hash = ?", tokenHashOf(token)).
+		Update("expires_at", time.Now().Add(-time.Second)).Error)
+
+	hub.answer = func(string) (*pb.AccessTokenValidationResponse, error) {
+		return nil, status.Error(codes.Unavailable, "hub down")
+	}
+	_, err = a.GetValidAccessTokenByToken(token)
+	require.ErrorIs(t, err, errAccessTokenInvalid)
+	assert.NotErrorIs(t, err, coresvc.ErrCredentialCheckUnavailable)
+	assert.EqualValues(t, 1, hub.calls.Load(), "only the first, valid lookup")
 }
 
 // Only minted tokens are asked about: app keys and other bearer values
@@ -158,6 +182,8 @@ func TestAccessTokenLookup_OnlyNotFoundIsCached(t *testing.T) {
 			for i := 0; i < 3; i++ {
 				_, err := a.GetValidAccessTokenByToken(token)
 				require.Error(t, err)
+				// Only a hub that could not be asked is worth a retry.
+				assert.Equal(t, name == "error", errors.Is(err, coresvc.ErrCredentialCheckUnavailable), "%v", err)
 			}
 			var count int64
 			require.NoError(t, a.db.Model(&database.AccessTokenEdge{}).Count(&count).Error)
@@ -240,9 +266,7 @@ func TestAccessTokenLookup_ConcurrentLookupsShareOneCall(t *testing.T) {
 // oauth.tokens.revoked deletes the named tokens and nothing else; a token
 // deleted so is refused (the control plane no longer knows it).
 func TestOAuthTokensRevokedHandler(t *testing.T) {
-	hub := &fakeTokenHub{answer: func(string) (*pb.AccessTokenValidationResponse, error) {
-		return &pb.AccessTokenValidationResponse{NotFound: true}, nil
-	}}
+	hub := &fakeTokenHub{answer: accepted}
 	a := newLookupAdapter(t, hub)
 	revokedToken, keptToken := mintedToken(10), mintedToken(11)
 	for i, tok := range []string{revokedToken, keptToken} {
@@ -262,6 +286,12 @@ func TestOAuthTokensRevokedHandler(t *testing.T) {
 
 	payload, err := json.Marshal(eventbridge.OAuthTokensRevoked{Hashes: []string{tokenHashOf(revokedToken)}})
 	require.NoError(t, err)
+	hub.answer = func(hash string) (*pb.AccessTokenValidationResponse, error) {
+		if hash == tokenHashOf(revokedToken) {
+			return &pb.AccessTokenValidationResponse{NotFound: true}, nil
+		}
+		return accepted(hash)
+	}
 	handle(eventbridge.Event{ID: "ok", Payload: payload})
 
 	_, err = a.GetValidAccessTokenByToken(revokedToken)
@@ -270,4 +300,63 @@ func TestOAuthTokensRevokedHandler(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, a.db.Unscoped().Model(&database.AccessTokenEdge{}).Count(&count).Error)
 	assert.EqualValues(t, 1, count, "the revoked token is deleted, not soft-deleted")
+}
+
+// TAS-84 znqr.39: an ID-JAG token keeps its grant and identity through the
+// lookup, the store and the adapter, so the credential validator applies
+// the grant's App check and records the subject.
+func TestAccessTokenLookup_KeepsTheGrantAndIdentity(t *testing.T) {
+	token := mintedToken(7)
+	const identity = `{"subject":{"id":"alice-sub","verification":"verified"}}`
+	hub := &fakeTokenHub{answer: func(hash string) (*pb.AccessTokenValidationResponse, error) {
+		resp := validAnswer(hash, 51)
+		resp.Token.Grant = models.AccessTokenGrantIDJAG
+		resp.Token.Identity = identity
+		return resp, nil
+	}}
+	a := newLookupAdapter(t, hub)
+
+	at, err := a.GetValidAccessTokenByToken(token)
+	require.NoError(t, err)
+	assert.Equal(t, models.AccessTokenGrantIDJAG, at.Grant)
+	assert.Equal(t, identity, at.Identity)
+
+	var stored database.AccessTokenEdge
+	require.NoError(t, a.db.Where("token_hash = ?", tokenHashOf(token)).First(&stored).Error)
+	assert.Equal(t, models.AccessTokenGrantIDJAG, stored.Grant)
+	assert.Equal(t, identity, stored.Identity)
+}
+
+// TAS-84 znqr.33: a sign-in token keeps its binding through the lookup,
+// the store and the adapter, so the credential validator serves it on LLM
+// routes and records its agent type and policy. A token without one keeps
+// none.
+func TestAccessTokenLookup_KeepsTheSignInBinding(t *testing.T) {
+	signIn, plain := mintedToken(8), mintedToken(9)
+	hub := &fakeTokenHub{answer: func(hash string) (*pb.AccessTokenValidationResponse, error) {
+		resp := validAnswer(hash, 51)
+		if hash == tokenHashOf(signIn) {
+			resp.Token.Scope = "llm"
+			resp.Token.SignIn = &pb.SignInBinding{AgentType: "claude_code", ProjectId: 3, PolicyId: "eng-default", PolicyVersion: "7", PolicyChecksum: "4be1"}
+		}
+		return resp, nil
+	}}
+	a := newLookupAdapter(t, hub)
+
+	at, err := a.GetValidAccessTokenByToken(signIn)
+	require.NoError(t, err)
+	assert.Equal(t, "claude_code", at.AgentType)
+	require.NotNil(t, at.SignInBinding.ProjectID)
+	assert.EqualValues(t, 3, *at.SignInBinding.ProjectID)
+	assert.Equal(t, "eng-default", at.PolicyID)
+	assert.Equal(t, "7", at.PolicyVersion)
+	assert.Equal(t, "4be1", at.PolicyChecksum)
+
+	var stored database.AccessTokenEdge
+	require.NoError(t, a.db.Where("token_hash = ?", tokenHashOf(signIn)).First(&stored).Error)
+	assert.Equal(t, database.SignInBindingEdge{AgentType: "claude_code", ProjectID: 3, PolicyID: "eng-default", PolicyVersion: "7", PolicyChecksum: "4be1"}, stored.SignIn)
+
+	at, err = a.GetValidAccessTokenByToken(plain)
+	require.NoError(t, err)
+	assert.Equal(t, models.SignInBinding{}, at.SignInBinding)
 }

@@ -274,8 +274,190 @@ const (
 	//     unless it waives it (midsommar-clean-vhgj.37, E-L1; additive).
 	//     Older code ignores it: it accepts any audience from an issuer
 	//     without one, as before.
-	SchemaVersion          = 63
-	MinReaderSchemaVersion = 60
+	// 64: agent_trace_sessions and agent_trace_spans on_behalf_of and
+	//     acting_agent (nullable, additive): agent traces keep the
+	//     gateway's RFC 8693 subject and actor (midsommar-clean-znqr.5,
+	//     TAS-126). Older code ignores them; their end-user purge does not
+	//     match on_behalf_of.
+	// 65: token_issuers.adapter (defaulted 'generic') and subject_mode
+	//     (defaulted 'auto'): the issuer's identity adapter and contract R4
+	//     subject mode (midsommar-clean-znqr.22; additive). Older code
+	//     ignores them and reads the subject and actor as before.
+	// 66: Apps of kind agent (TAS-118, D1 option D): apps.kind (defaulted
+	//     'app'; member Apps backfilled to project_member at start,
+	//     BackfillAppKinds), owner_type, agent_type, agent_status,
+	//     min_assurance (defaulted, additive); app_token_bindings.kind
+	//     (defaulted 'token_client'), and an App may hold several
+	//     bindings: the unique index on app_id and the one on issuer,
+	//     tenant and client give way to one on kind, issuer, tenant and
+	//     value and a partial one keeping one token_client binding per
+	//     App. Raises the minimum reader to 66: older code would recreate
+	//     its unique app_id index at start, which fails once an App holds
+	//     two bindings, and it would take any binding as a token client.
+	// 67: llms.vendor_end_user_id (defaulted false): the gateway sets the
+	//     vendor's end-user field to a keyed hash of the subject
+	//     (midsommar-clean-znqr.21; additive). Older code ignores it and
+	//     sends request bodies as written.
+	// 68: mcp_servers.upstream_identity (text, additive): how a Tyk MCP
+	//     proxy authenticates to its upstream (static header, token
+	//     exchange with or without an actor token), parsed from the
+	//     definition for display; secret-free (midsommar-clean-znqr.44).
+	//     Older code ignores it.
+	// 69: device_authorizations (new table, additive): RFC 8628 device
+	//     authorizations, codes held as keyed hashes only
+	//     (midsommar-clean-znqr.30). Older code ignores the table.
+	// 70: LLM performance analytics (TAS-135, midsommar-clean-yve1.3):
+	//     llm_chat_records streaming, ttft_ms, first_answer_ms,
+	//     provider_ttft_ms, provider_ms, generation_ms, overhead_auth_ms,
+	//     overhead_filters_ms, overhead_translate_ms and
+	//     overhead_response_ms (nullable, NULL = not measured),
+	//     proxy_logs requested_model, gateway_refused and
+	//     router_id (nullable), and
+	//     performance_rollup_hours, performance_router_hours and
+	//     performance_rollup_state (new tables; additive). Older code
+	//     ignores them.
+	// 71: user resolution of token subjects (contract R12,
+	//     midsommar-clean-znqr.26): user_external_identities (new table,
+	//     with issuer_key) and token_issuers jit_provisioning, email_claim, name_claim,
+	//     groups_claim (defaulted), group_mapping and default_group_id
+	//     (nullable); additive. Older code ignores them.
+	// 72: llms and datasources gain min_assurance, require_subject,
+	//     max_delegation_depth and required_acr (all defaulted to require
+	//     nothing; midsommar-clean-znqr.37, TAS-123; additive). Older code
+	//     ignores them and does not enforce them.
+	// 73: ID-JAG at Studio's OAuth server (contract R5,
+	//     midsommar-clean-znqr.39): token_issuers accept_id_jag and
+	//     access_tokens grant_type and identity (all defaulted; additive).
+	//     Older code ignores them: an older edge holding an ID-JAG token
+	//     checks it as a consented token (the App must be the user's), so
+	//     it refuses it, or grants the same App without the actors.
+	// 74: mcp_aggregators (new table): the Tyk MCP aggregator proxy Studio
+	//     keeps for an App on a connection (midsommar-clean-znqr.48).
+	//     Older code ignores it; an aggregator it does not know keeps
+	//     working on the gateway until removed.
+	// 75: sign-in clients for coding agents (midsommar-clean-znqr.32,
+	//     TAS-122): o_auth_clients self_registered, agent_type (unique when
+	//     set), token_ttl_seconds and default_project_id; access_tokens and
+	//     refresh_tokens agent_type, project_id, policy_id and
+	//     policy_version; auth_codes and device_authorizations project_id;
+	//     agent_policy_assignments (new table). All nullable or defaulted;
+	//     additive. Older code ignores them; the agent type and policy
+	//     sources of a sign-in token are then missing from its identity.
+	// 76: analytics identity fields (identity contract section 9,
+	//     midsommar-clean-znqr.16, TAS-119): proxy_logs, llm_chat_records
+	//     and tool_call_records gain on_behalf_of_issuer,
+	//     subject_verification, acting_agent_issuer, client_id, agent_id,
+	//     identity_user_id, delegation_mode, assurance, credential_type,
+	//     delegation_depth, agent_type_id/_version/_source,
+	//     managed_policy_id/_version/_verification, session_id and
+	//     identity_contract_version; tool_call_records also app_id,
+	//     on_behalf_of and acting_agent (all nullable, additive), and
+	//     idx_llm_chat_records_agent_time and
+	//     idx_llm_chat_records_identity_user_time (partial,
+	//     models.ConcurrentIndexes). Older code ignores them.
+	// 77: project_members.kind (defaulted 'user', additive): agents join
+	//     projects as members (TAS-118, D1 option D), with user_id 0 and
+	//     their agent App as app_id. The unique index on (project_id,
+	//     user_id) gives way to partial unique ones, on (project_id,
+	//     user_id) for users and (project_id, app_id) for agents. Raises
+	//     the minimum reader to 77: older code would recreate its unique
+	//     (project_id, user_id) index at start, which fails once a project
+	//     has two agent members, and it would take agent members for users
+	//     (user 0) in its member lists and reports.
+	// 78: token_auth_template_mappings.project_id (nullable, additive):
+	//     an unknown token client matching a mapping that names a project
+	//     joins it as an agent member in the new project_members status
+	//     'pending' (midsommar-clean-znqr.15, TAS-51). The minimum reader
+	//     stays 77: older code ignores the column, and a pending member
+	//     fails closed there. Its App's key is off, its token_client
+	//     binding pending and the App flagged awaiting approval, which every
+	//     reader refuses whatever the membership says; older code treats the
+	//     unknown status only as "not removed" (lookups, allocation sums,
+	//     budget sync), never as active, and its asset fan-out takes active
+	//     and suspended members only. Older code also provisions from a
+	//     project mapping as from any other (an App cloned from its
+	//     template), so a project mapping is stored with require_approval
+	//     true: that App awaits approval too. The window left is an admin
+	//     editing the mapping in an older UI during a rollback, who can set
+	//     it false; that takes an admin's action, so it is accepted.
+	// 80: coding-agent governance contract (TAS-99, midsommar-clean-d5wx.11):
+	//     agent_types (seeded with the built-in types), work_units,
+	//     dimensions, policy_packs and policy_pack_versions (new tables);
+	//     llm_chat_records turn_id, parent_session_id, request_class,
+	//     autonomy, reasoning_tokens, managed_policy_checksum,
+	//     agent_type_mismatch and agent_version_flag (nullable) and its
+	//     session index; projects expected_agent_types
+	//     (nullable) and agent_type_mismatch_action (defaulted). Additive;
+	//     older code ignores them. 79 was never used.
+	// 82: spiffe_trust_domains (new table): the SPIFFE trust domains whose
+	//     JWT-SVIDs authenticate Agents on Microgateways (contract R10,
+	//     midsommar-clean-znqr.49). Additive; the minimum reader stays 77:
+	//     older code ignores the table and accepts no JWT-SVIDs. 81 was never
+	//     used.
+	// 83: agent type catalog (TAS-83, midsommar-clean-d5wx.17): agent_types
+	//     last_seen_version and request_count (defaulted); an index on
+	//     agent_policy_assignments.pack_id. Additive.
+	// 84: the context ledger (Enterprise, TAS-103 to TAS-106; new tables,
+	//     additive): ledger_calls and ledger_blocks (partitioned by day on
+	//     Postgres), ledger_keys, ledger_fingerprints,
+	//     ledger_fingerprint_categories, ledger_turn_rollups,
+	//     ledger_session_rollups, ledger_daily_rollups, ledger_settings,
+	//     ledger_categories, taxonomies, taxonomy_versions, taxonomy_categories,
+	//     ledger_insights and whatif_results (midsommar-clean-d5wx.35).
+	// 85: identity_budgets (new table): budgets per signed-in user and per
+	//     agent type (midsommar-clean-znqr.28, TAS-121), and
+	//     idx_llm_chat_records_agent_type_time (partial,
+	//     models.ConcurrentIndexes); native_resources.identity (nullable
+	//     text). Additive. Older code ignores them and sends
+	//     edges no identity budgets: edges keep the last ones synced.
+	// 86: audit_records gains actor_type, on_behalf_of and how each was
+	//     established (actor_verification, subject_verification) (nullable;
+	//     TAS-119, midsommar-clean-znqr.18), with idx_audit_actor_type_time
+	//     and idx_audit_on_behalf_of_lower_time (models.ConcurrentIndexes);
+	//     proxy_logs, llm_chat_records and tool_call_records gain
+	//     prior_actors (nullable, no default; znqr.310). Additive: older
+	//     code ignores them.
+	// 87: the context ledger's rollups (midsommar-clean-d5wx.40, new tables):
+	//     ledger_roll_requests, the sessions to compute again, and
+	//     ledger_session_days, a session's share of a day;
+	//     ledger_settings.session_days_from (nullable). Additive.
+	// 88: user_token_groups (new table): the groups a user's last token
+	//     mapped to, its issuer and issue time, so an older token never
+	//     undoes a newer one's groups (midsommar-clean-znqr.312). Additive:
+	//     older code ignores it and records nothing, so groups follow
+	//     whichever token was used last while it runs; after the upgrade
+	//     back, tokens newer than the record count again.
+	// 89: Client ID Metadata Document clients (midsommar-clean-znqr.40):
+	//     o_auth_clients jwks and jwks_uri (defaulted) and
+	//     o_auth_client_assertion_jtis (new table). The minimum reader moves
+	//     to 89: older code does not know private_key_jwt and would accept
+	//     such a client, which has no secret, without an assertion.
+	// 90: policy_clients (new table): the policy version each sign-in of a
+	//     coding agent was issued with and served (midsommar-clean-d5wx.33,
+	//     TAS-102). Additive; older code ignores it.
+	// 91: agent_trace_spans.end_user (nullable; NULL on older rows, which are
+	//     not rewritten) and idx_agent_trace_spans_end_user (partial,
+	//     models.ConcurrentIndexes): an end-user erasure removes one person's
+	//     calls from a session of several (midsommar-clean-4p52). Additive.
+	//     Older code writes NULL there.
+	// 92: the context ledger's dictionary per namespace
+	//     (midsommar-clean-d5wx.56, TAS-103): ledger_calls.edge_namespace
+	//     (nullable) and ledger_fingerprints.namespace, first in its unique
+	//     index. ledger_fingerprints and ledger_fingerprint_categories are
+	//     dropped once and fill again from new calls. The minimum reader
+	//     moves to 92: the new column is NOT NULL without a default, so older
+	//     code can't write the dictionary.
+	// 93: apps gains may_assert_subject and assert_subject_pattern
+	//     (defaulted, additive; TAS-120, midsommar-clean-znqr.24): which
+	//     subjects an agent may name in X-Tyk-User-Id. Older code ignores
+	//     them, and its edges take no subject from the header.
+	// 94: whatif_results gains status, error (defaulted) and finished_at
+	//     (nullable), and loses projected (midsommar-clean-d5wx.51). The
+	//     minimum reader moves to 94: the migration of older code adds
+	//     projected again, NOT NULL without a default, which fails once a run
+	//     is saved.
+	SchemaVersion          = 94
+	MinReaderSchemaVersion = 94
 )
 
 // studioSchemaRowID is the one row of studio_schema.

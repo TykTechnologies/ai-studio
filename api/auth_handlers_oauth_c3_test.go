@@ -229,6 +229,7 @@ func TestHandleOAuthToken_RefreshChecks(t *testing.T) {
 
 // The metadata advertises the refresh_token grant.
 func TestOAuthMetadataAdvertisesRefreshGrant(t *testing.T) {
+	withDeviceGrant(t, false) // the device grant has its own test
 	_, router, _, _, _, _, _ := setupTestAPIWithMocks(t)
 	w := performOAuthRequest(router, "GET", "/.well-known/oauth-authorization-server", nil, nil)
 	require.Equal(t, http.StatusOK, w.Code)

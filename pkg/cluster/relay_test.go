@@ -103,8 +103,7 @@ func TestRelay_CarriesEdgeAndObjectEventsToEveryReplica(t *testing.T) {
 
 // A burst keeps its order per publishing replica.
 // Stopping a relay while the log is delivering other replicas' events onto
-// its bus is safe (under -race): the bus library's Unsubscribe is not
-// synchronised with a Publish in flight on another goroutine.
+// its bus is safe (under -race).
 func TestRelay_StopWhileDelivering(t *testing.T) {
 	c := newTestCluster(t)
 	a := c.startRelayReplica("a", RelayOptions{})
@@ -233,4 +232,23 @@ func TestRelayedByDefault_CostAnomalyEvents(t *testing.T) {
 	assert.True(t, RelayedByDefault(eventbridge.Event{Topic: "cost.anomaly.resolved", Dir: eventbridge.DirLocal}))
 	assert.False(t, RelayedByDefault(eventbridge.Event{Topic: "cost.anomaly.opened", Dir: eventbridge.DirLocal, FromEdge: true}))
 	assert.False(t, RelayedByDefault(eventbridge.Event{Topic: "cost.anomalyx", Dir: eventbridge.DirLocal}))
+}
+
+// Flush returns once every event published so far is in the log: the
+// count is exact right after it, with no waiting.
+func TestRelay_Flush(t *testing.T) {
+	c := newTestCluster(t)
+	a := c.startRelayReplica("a", RelayOptions{})
+	for i := 0; i < 50; i++ {
+		busPublish(t, a.bus, "budget.sync", eventbridge.DirDown)
+	}
+	a.relay.Flush()
+	assert.Equal(t, uint64(50), a.relay.Stats().Sent)
+	a.relay.Flush() // nothing queued: returns at once
+	assert.Equal(t, uint64(50), a.relay.Stats().Sent)
+
+	a.relay.Stop()
+	a.relay.Flush() // stopped: returns rather than block
+	var notStarted *Relay
+	notStarted.Flush()
 }

@@ -216,6 +216,8 @@ func usageFromRecord(rec *models.LLMChatRecord) agenttrace.Usage {
 func fillAppIdentity(ctx context.Context, ev *agenttrace.Event, app *models.App) {
 	if id := authidentity.From(ctx); id != nil {
 		ev.Identity.OnBehalfOf, ev.Identity.ActingAgent = id.OnBehalfOf(), id.ActingAgent()
+		ic := id.IdentityContext
+		ev.Identity.Context = &ic
 	}
 	if app == nil {
 		return

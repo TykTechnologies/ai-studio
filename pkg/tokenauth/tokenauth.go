@@ -22,6 +22,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 )
 
 // Defaults applied when a setting or claim name is zero.
@@ -36,6 +38,38 @@ const (
 	// PermissionsClaim for it.
 	DefaultPermissionsClaim = "permissions"
 )
+
+// Identity adapters (Issuer.Adapter): how an issuer's tokens map to the
+// identity context (identity contract section 4).
+const (
+	// AdapterGeneric: RFC 8693 act (R2), else the issuer's subject mode
+	// (R4).
+	AdapterGeneric = "generic"
+	// AdapterEntra: Microsoft Entra ID, with Entra Agent ID (contract
+	// R3). The token's facet claims (xms_act_fct, xms_sub_fct) decide
+	// whether an agent acts, for a person or for itself; the subject is
+	// (iss, oid), the actor (iss, azp or appid). The client id defaults to
+	// azp, else appid.
+	AdapterEntra = "entra"
+)
+
+// Adapters are the adapters an issuer may use.
+var Adapters = []string{AdapterGeneric, AdapterEntra}
+
+// Subject modes (Issuer.SubjectMode, contract rule R4): whether a token
+// with no act claim names a human subject.
+const (
+	// SubjectModeAuto: a human only when the subject differs from the
+	// client (client id claim, client_id and azp).
+	SubjectModeAuto = "auto"
+	// SubjectModeAlways: the subject is always a human.
+	SubjectModeAlways = "always"
+	// SubjectModeNever: the token never names a human.
+	SubjectModeNever = "never"
+)
+
+// SubjectModes are the subject modes an issuer may use.
+var SubjectModes = []string{SubjectModeAuto, SubjectModeAlways, SubjectModeNever}
 
 // Issuer is a token issuer as the edge receives it: secrets already resolved
 // and header values decrypted.
@@ -55,6 +89,10 @@ type Issuer struct {
 	ClientIDClaim    string
 	SubjectClaim     string
 	PermissionsClaim string
+	// Adapter and SubjectMode decide the identity context; empty means
+	// generic and auto.
+	Adapter     string
+	SubjectMode string
 	// AdditionalClaims must match exactly (claim path -> value).
 	AdditionalClaims map[string]string
 	// RequestHeaders are sent with discovery and JWKS fetches. Every value
@@ -95,22 +133,40 @@ func (s Settings) WithDefaults() Settings {
 
 // Config is everything the validator needs.
 type Config struct {
-	Issuers  []Issuer
-	Settings Settings
+	Issuers []Issuer
+	// TrustDomains are the SPIFFE trust domains whose JWT-SVIDs
+	// authenticate workloads (contract R10, TAS-84 znqr.49). An
+	// endpoint with token auth on accepts them all when it names no
+	// issuers, and none when it does.
+	TrustDomains []TrustDomain
+	Settings     Settings
 }
 
 // Result is an authenticated token.
 type Result struct {
 	IssuerID   uint
 	IssuerSlug string
-	TenantID   string
-	ClientID   string
-	// Subject is who the token was issued for (the subject claim), recorded
-	// as on_behalf_of. Actor is the agent acting for them: act.sub, else
-	// azp, else client_id, else ClientID; recorded as acting_agent.
+	// TrustDomainID and SPIFFEID are set for a JWT-SVID (contract R10):
+	// the trust domain that vouched for it and the workload's SPIFFE ID,
+	// which is the verified actor. IssuerID is then 0 and there is no
+	// tenant or client.
+	TrustDomainID uint
+	SPIFFEID      string
+	TenantID      string
+	ClientID      string
+	// Identity is the token's identity context (contract section 4):
+	// subject, actor, prior actors and client, built by the issuer's
+	// adapter. Subject and Actor are its on_behalf_of and acting_agent
+	// (the actor, else the client).
+	Identity    *authidentity.IdentityContext
 	Subject     string
 	Actor       string
 	Permissions []string
+	// Claims are the token's verified claims, for the issuer's email, name
+	// and groups claims when a subject is provisioned a user (rule R12).
+	// Nil from a validator that does not keep them: such a subject is
+	// provisioned without an email, which just-in-time provisioning refuses.
+	Claims map[string]any
 }
 
 // Reason is why a request was refused, logged as the structured field
@@ -132,6 +188,14 @@ const (
 	ReasonJWKSUnavailable   Reason = "jwks_unavailable"
 	ReasonIssuerUnusable    Reason = "issuer_unusable"
 
+	// SPIFFE (contract R10): a JWT-SVID whose SPIFFE ID is in no
+	// configured trust domain, and one whose ID no Agent is bound to.
+	ReasonUntrustedDomain Reason = "untrusted_trust_domain"
+	ReasonUnboundSPIFFEID Reason = "unbound_spiffe_id"
+	// ReasonAgentMismatch: a token beside an X.509-SVID that is not for the
+	// certificate's agent.
+	ReasonAgentMismatch Reason = "agent_mismatch"
+
 	ReasonUnknownClient   Reason = "unknown_client"
 	ReasonPendingApproval Reason = "pending_approval"
 	ReasonAppInactive     Reason = "app_inactive"
@@ -142,7 +206,11 @@ const (
 type RefusalError struct {
 	Reason     Reason
 	IssuerSlug string // empty when no issuer was matched
-	Err        error
+	// SPIFFE marks the refusal of a JWT-SVID (a spiffe:// subject that a
+	// trust domain, or none, was to vouch for): the client is answered
+	// with the contract's invalid_token (R10), not a plain 401.
+	SPIFFE bool
+	Err    error
 }
 
 func (e *RefusalError) Error() string {

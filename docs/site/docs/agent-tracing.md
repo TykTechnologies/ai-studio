@@ -280,7 +280,11 @@ Changing any tracing setting needs `traces:write`. Without it the sections are r
 
 A session closes after its idle timeout, and a later call reopens it.
 
-**Who a call was for.** When the gateway authenticates a call with a token that names a subject and an actor (RFC 8693 `sub` and `act.sub`, set by an auth plugin or token authentication), the span records them as `on_behalf_of` (the user the call was for) and `acting_agent` (the agent that made it). The session keeps the first pair it sees, as it keeps the first end user. The session detail shows both next to the user, and the span drawer shows each span's own. `on_behalf_of` is personal data and is treated like the end user (see [Privacy and erasure](#privacy-and-erasure)); `acting_agent` is an agent id and is shown as stored.
+**Who a call was for.** The span records `on_behalf_of` (the user the call was for) and `acting_agent` (the agent that made it, or else the OAuth client) when the call's identity names them. They come from a token, an auth plugin, or a key: a personal key or a project member's key names its user, and an agent's key names the agent. On a Microgateway, `on_behalf_of` can also be the name in the `X-Tyk-User-Id` header, which nothing checked.
+
+**So don't take `on_behalf_of` as proven.** The span attribute `tyk.identity.subject.verification` says how it was established: only `verified` was checked, `asserted` is the word of an agent that [may name its user](./agent-identity.md#let-an-agent-name-the-user-it-acts-for), and `declared` is the word of the client or an auth plugin.
+
+The session keeps the first pair it sees, as it keeps the first end user. The session detail shows both next to the user, and the span drawer shows each span's own. `on_behalf_of` is personal data and is treated like the end user (see [Privacy and erasure](#privacy-and-erasure)); `acting_agent` is an agent id and is shown as stored.
 
 An agent that is never idle for that long (a bot working through a queue) would stay in one inferred session indefinitely. So an inferred session that reaches `AGENT_TRACING_SESSION_MAX_DURATION` (4 hours) or `AGENT_TRACING_SESSION_MAX_SPANS` (5,000 spans) closes at its next turn, and the following calls start a new inferred session. A turn is never split. The session detail links each part to the one before and after it (**Continued from** / **Continues in**). Declared sessions are never split: the client chose their id.
 
@@ -333,7 +337,7 @@ The gateway works without any help, but a few headers let it group calls exactly
 | `X-Tyk-Agent-Name` | The agent making the call | 120 characters |
 | `X-Tyk-Agent-Path` | The agent's place in a hierarchy, such as `/planner/researcher` | Starts with `/`, up to 16 segments of 120 characters, 512 bytes |
 | `X-Tyk-Agent-Id` | A stable agent id | ASCII, 200 |
-| `X-Tyk-User-Id` | The end user the agent acts for | 200 characters |
+| `X-Tyk-User-Id` | The end user the agent acts for. A Microgateway can be set to refuse a name the caller [may not give](./agent-identity.md#let-an-agent-name-the-user-it-acts-for) | 200 characters |
 | `X-Tyk-Trace-Id`, `X-Tyk-Span-Id`, `X-Tyk-Parent-Span-Id` | Trace context when you cannot send `traceparent` | 32 and 16 lowercase hex |
 | `X-Tyk-Trace-Capture` | Ask for a content mode for this request | `off`, `metadata`, `hashed`, `redacted`, `full`, within the ceiling |
 
@@ -363,6 +367,8 @@ The gateway also recognises these:
   - Claude Code 2.1.0 and later;
   - Codex CLI 0.160.0 and later;
   - OpenCode 1.18.0 and later.
+
+  Their sessions and costs are also available without tracing. See [Coding Agents](./coding-agents.md).
 
 ### Precedence
 
@@ -686,6 +692,30 @@ From the Tyk Weaver registry the exporter is checked against:
 | `tyk.external.trace_id` | string | Original non-W3C trace id a client declared. |
 | `tyk.gateway.node` | string | Gateway node that served the call. |
 | `tyk.guardrail.name` | string | Guardrail that acted. |
+| `tyk.identity.actor.id` | string | Raw identifier of the actor (the agent acting for the subject), not the registry id; set only for a real actor, never the client. |
+| `tyk.identity.actor.issuer` | string | Issuer of the actor. |
+| `tyk.identity.agent.id` | string | Resolved Agent: the id of the App of kind agent, set only when resolved from a verified credential. |
+| `tyk.identity.agent.name` | string | Name of the resolved Agent (the App of kind agent), set with tyk.identity.agent.id. |
+| `tyk.identity.agent_type.conflict` | boolean | The client declared another agent type than the verified one, which was used; set only when true. |
+| `tyk.identity.agent_type.id` | string | Software class of the caller, such as claude_code. |
+| `tyk.identity.agent_type.source` | string | Where the agent type came from: registry, token, declared or detected; only registry and token are verified. |
+| `tyk.identity.agent_type.version` | string | Version of that agent type. |
+| `tyk.identity.assurance` | string | Assurance level of the call's identity: key, jwt, delegated or attested. |
+| `tyk.identity.client.id` | string | OAuth client the token was issued to, recorded apart from the actor. |
+| `tyk.identity.contract_version` | string | Identity contract version the identity attributes follow. |
+| `tyk.identity.credential_type` | string | Credential the call authenticated with: api_key, app_secret, jwt, oauth_opaque, session, svid_jwt, svid_x509 or mtls. |
+| `tyk.identity.decision` | string | The gateway's decision on the caller's identity: allow, or deny for a refused call (tyk.identity.deny_reason). A budget, rate limit or filter that stops an allowed call has its own event. |
+| `tyk.identity.delegation.depth` | int | 0 with no actor, 1 with an actor, plus one for each prior actor. |
+| `tyk.identity.delegation_mode` | string | on_behalf_of when the call was made for a subject, else as_self. |
+| `tyk.identity.deny_reason` | string | The error code the call was refused with, on a denied call only. |
+| `tyk.identity.managed_policy.conflict` | boolean | The client declared another policy pack than the verified one, which was used; set only when true. |
+| `tyk.identity.managed_policy.id` | string | Policy pack the client was set up with. |
+| `tyk.identity.managed_policy.verification` | string | verified when a gateway-issued token carries the binding, else declared. |
+| `tyk.identity.managed_policy.version` | string | Version of that policy pack. |
+| `tyk.identity.prior_actors` | string | The actors before the current one in a delegation chain, most recent first: a JSON array of objects with id and, when known, iss. At most 16 entries of up to 255 bytes a value. Omitted when there are none. |
+| `tyk.identity.subject.issuer` | string | Issuer of the subject. |
+| `tyk.identity.subject.verification` | string | How the subject was established: verified, asserted, declared or none. |
+| `tyk.identity.user.id` | string | Tyk AI Studio user the subject resolved to (not the identity provider's subject, which is user.id). |
 | `tyk.inferred` | boolean | The span was inferred from LLM traffic rather than observed. |
 | `tyk.link.type` | string | Type of a span link: caused_by, continues, provisional_context, candidate. |
 | `tyk.llm.id` | string | Studio catalogue id of the LLM. |
@@ -762,6 +792,7 @@ The table gives the Prometheus names. Over OTLP the same instruments arrive unde
   - `hashed` (default): a pseudonym, an HMAC-SHA-256 of the end user under a key derived from `AGENT_TRACING_KEY` for this purpose only, 32 hex characters. It is the same on every replica and after restarts, so a backend can still group a user's sessions; it changes when the key is rotated. **A pseudonym is still personal data**: anyone who holds the key, or can guess and hash candidate values, can link it back.
   - `raw`: the end user as declared, which may be an email address.
   - `off`: no `user.id`.
+- **Live spans from Microgateways** carry `user.id` too, in the same mode as AI Studio (Enterprise). In `hashed` mode agent tracing must be running on AI Studio, which sends its Microgateways the key that makes the pseudonyms: derived from `AGENT_TRACING_KEY`, encrypted in transit and held in memory only. So a Microgateway can compute the pseudonym of any end user, AI Studio user or external session ID. Rotating `AGENT_TRACING_KEY` changes the pseudonyms on Microgateways as well. In the Community Edition, with `off`, or with an older AI Studio, Microgateways send no `user.id`.
 - `gen_ai.conversation.id` carries the client's declared session id (`X-Tyk-Session-Id` and its compatible headers) verbatim, whatever `AGENT_TRACING_EXPORT_USER_ID_MODE` says; with `AGENT_TRACING_EXPORT_CONVERSATION_ID_FALLBACK=inferred` it also carries inferred session ids. Clients should not put personal data, such as an email address, in their session ids.
 - **A purge or erasure does not reach spans already exported.** Send erasure requests to your OTel backends too.
 - Exporter credentials must travel over TLS. Use `env:` or `file:` references in the exporters file, not literal secrets.

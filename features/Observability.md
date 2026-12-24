@@ -176,6 +176,11 @@ conventions, so they keep their own names:
 | `aistudio_policy_blocks_total` | counter | `rule_name`, `block_type` |
 | `aistudio_compliance_events_total` | counter | `event_type`, `severity`, `filter_name` |
 | `aistudio_tool_calls_total` | counter | `tool_name`, `app_id` |
+| `aistudio_agent_tokens_total` | counter | `agent_type` (built-in types, else `other`), `request_class` (`main`, `subagent`, `compaction`, `auxiliary`, `unknown`), `vendor`, `type`; only calls with an agent type ([CodingAgents.md](CodingAgents.md#metrics)) |
+| `aistudio_agent_sessions_not_recorded_total` | counter | none; agent sessions whose row could not be written after retries |
+| `aistudio_agent_headers_invalid_total` | counter | `agent_type`, `header` (both from fixed lists) |
+| `aistudio_agent_types_not_listed_total` | counter | none; unknown agent types the full discovered list had no room for |
+| `aistudio_agent_type_calls_dropped_total` | counter | none; calls left out of the agent type catalog between two writes |
 | `aistudio_decision_questions_total` | counter | `vendor`, `model`, `outcome` (`answered`, `refused`) |
 | `aistudio_native_requests_total` | counter | `vendor`, `operation`, `status_code` |
 | `aistudio_native_request_duration_seconds` | histogram | `vendor`, `operation`, `status_code` |
@@ -453,6 +458,11 @@ analysis):
 | Export off, or agent-trace OTel export not running | Live, the request's current span | Children of the hop span; the client span is current while the request is sent, so it is the upstream's parent |
 | Agent-trace export running, live span not kept (jyx.32) | None: the assembled span is exported under the gateway span id | None: the assembled trace describes the call (its filter, guardrail and policy events are zero-duration `gateway_event` spans). The request still carries the gateway span context, so a hub RPC joins the trace. |
 | Edge keeps its live span (`AGENT_TRACING_KEEP_LIVE_SPAN`, jyx.176) | Live, with its own id and a link to the gateway span; the gateway span stays current | Children of the live span (passed explicitly), in the edge's own collector; the client span is not made current, so the upstream's parent stays the gateway span |
+
+The hop span of a coding agent's call also carries `tyk.turn.id`,
+`tyk.session.parent_external_id`, `tyk.subagent.id`, `tyk.request.class` and
+`tyk.session.autonomy` (`pkg/agentident/agentspan`). See
+[CodingAgents.md](CodingAgents.md#spans).
 
 ### OTel export foundation (`pkg/otelsetup`)
 

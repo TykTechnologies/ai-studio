@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -148,13 +149,20 @@ func ListGuardrailExceptionsForFilter(db *gorm.DB, filterID uint, status string)
 
 // ListApprovedGuardrailExceptionsForApps lists the approved exceptions of
 // the apps, by app and id (the edge configuration snapshot).
+// appIDs are in ascending order.
 func ListApprovedGuardrailExceptionsForApps(db *gorm.DB, appIDs []uint) ([]GuardrailException, error) {
 	var out []GuardrailException
 	if len(appIDs) == 0 {
 		return out, nil
 	}
-	err := db.Where("app_id IN ? AND status = ?", appIDs, GuardrailExceptionApproved).Order("app_id, id").Find(&out).Error
-	return out, err
+	for ids := range slices.Chunk(appIDs, IDsPerQuery) {
+		var rows []GuardrailException
+		if err := db.Where("app_id IN ? AND status = ?", ids, GuardrailExceptionApproved).Order("app_id, id").Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		out = append(out, rows...)
+	}
+	return out, nil
 }
 
 // CountApprovedGuardrailExceptions counts an app's approved exceptions.

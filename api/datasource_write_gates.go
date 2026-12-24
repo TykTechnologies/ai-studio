@@ -33,6 +33,8 @@ type datasourceWrite struct {
 	Active                bool
 	Namespace             string
 	GovernedMetadata      *map[string]interface{}
+	// IdentityRequirements nil leaves them as stored.
+	IdentityRequirements *models.IdentityRequirements
 }
 
 // checkDatasourceWrite runs the checks every write of a datasource makes,
@@ -81,6 +83,11 @@ func (a *API) checkDatasourceWrite(c *gin.Context, w datasourceWrite) (uint, boo
 				return 0, false
 			}
 		}
+		// Last: who may write is settled first, so a refused caller never
+		// learns about the edges (402/409).
+		if !a.checkIdentityRequirementsWrite(c, identityRequirementsWrite{Next: w.IdentityRequirements, Namespace: w.Namespace}) {
+			return 0, false
+		}
 		return ws, true
 	}
 
@@ -118,7 +125,13 @@ func (a *API) checkDatasourceWrite(c *gin.Context, w datasourceWrite) (uint, boo
 		services.InternalHostRetargeted(s, &next)); !ok {
 		return 0, false
 	}
-	return w.Workspace, a.validateGovernedMetadataInput(c, models.GovernedObjectTypeDatasource, w.GovernedMetadata, false)
+	if !a.validateGovernedMetadataInput(c, models.GovernedObjectTypeDatasource, w.GovernedMetadata, false) {
+		return 0, false
+	}
+	// Last, as on create.
+	return w.Workspace, a.checkIdentityRequirementsWrite(c, identityRequirementsWrite{
+		Next: w.IdentityRequirements, Stored: &s.IdentityRequirements, Namespace: w.Namespace, StoredNamespace: s.Namespace,
+	})
 }
 
 // requireEmbedderIn refuses (422 invalid_workspace, like a secret reference

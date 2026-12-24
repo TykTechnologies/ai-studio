@@ -25,6 +25,16 @@ func setTimes(t *testing.T, db *gorm.DB, model interface{}, id uint, created, up
 		Updates(map[string]interface{}{"created_at": created, "updated_at": updated}).Error)
 }
 
+// pendingChangesTestDB is a test database without the sign-in clients
+// Studio seeds (models.EnsureSignInClients), so the listings hold only what
+// a test writes.
+func pendingChangesTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	db := apitest.SetupTestDB(t)
+	require.NoError(t, db.Unscoped().Where("agent_type <> ''").Delete(&models.OAuthClient{}).Error)
+	return db
+}
+
 func changeKeys(pc *services.PendingChanges) map[string]string {
 	out := map[string]string{}
 	for _, c := range pc.Changes {
@@ -34,7 +44,7 @@ func changeKeys(pc *services.PendingChanges) map[string]string {
 }
 
 func TestPendingChanges(t *testing.T) {
-	db := apitest.SetupTestDB(t)
+	db := pendingChangesTestDB(t)
 	svc := services.NewSyncStatusService(db)
 
 	push := time.Now().Add(-time.Hour)
@@ -127,7 +137,7 @@ func TestPendingChanges(t *testing.T) {
 // Semantic Routers ship in the snapshot, so a change to one is a pending
 // change like any other router's.
 func TestPendingChanges_SemanticRouters(t *testing.T) {
-	db := apitest.SetupTestDB(t)
+	db := pendingChangesTestDB(t)
 	svc := services.NewSyncStatusService(db)
 
 	push := time.Now().Add(-time.Hour)
@@ -158,7 +168,7 @@ func TestPendingChanges_SemanticRouters(t *testing.T) {
 // Embedders reach edges flattened into the datasources that use them, so an
 // embedder edit is a pending change for every namespace (they are global).
 func TestPendingChanges_Embedders(t *testing.T) {
-	db := apitest.SetupTestDB(t)
+	db := pendingChangesTestDB(t)
 	svc := services.NewSyncStatusService(db)
 
 	push := time.Now().Add(-time.Hour)
@@ -180,7 +190,7 @@ func TestPendingChanges_Embedders(t *testing.T) {
 }
 
 func TestMarkNamespacePushed_UpdatesOrCreatesRow(t *testing.T) {
-	db := apitest.SetupTestDB(t)
+	db := pendingChangesTestDB(t)
 	now := time.Now()
 
 	// Existing row keeps its checksum and gains the stamp.
@@ -215,7 +225,7 @@ func TestMarkNamespacePushed_UpdatesOrCreatesRow(t *testing.T) {
 }
 
 func TestReload_StampsLastPush(t *testing.T) {
-	db := apitest.SetupTestDB(t)
+	db := pendingChangesTestDB(t)
 	edgeService := services.NewEdgeService(db)
 	nsService := services.NewNamespaceService(db, edgeService)
 	nsService.SetPushes(pushes.New(db, "test-node", nil, pushes.Options{}))
@@ -251,7 +261,7 @@ func TestReload_StampsLastPush(t *testing.T) {
 }
 
 func TestEnsurePendingChangeIndexes_IsIdempotent(t *testing.T) {
-	db := apitest.SetupTestDB(t)
+	db := pendingChangesTestDB(t)
 	require.NoError(t, services.EnsurePendingChangeIndexes(db))
 	require.NoError(t, services.EnsurePendingChangeIndexes(db), "second run is a no-op")
 	assert.True(t, db.Migrator().HasIndex(&models.LLM{}, "idx_llms_ns_updated_at"), "namespaced tables index (namespace, updated_at)")
@@ -261,7 +271,7 @@ func TestEnsurePendingChangeIndexes_IsIdempotent(t *testing.T) {
 // A table with more changes than the cap returns the newest ones and still
 // reports the true total, without loading every row.
 func TestPendingChanges_CapsPerSourceAndKeepsTotal(t *testing.T) {
-	db := apitest.SetupTestDB(t)
+	db := pendingChangesTestDB(t)
 	svc := services.NewSyncStatusService(db)
 
 	push := time.Now().Add(-time.Hour)

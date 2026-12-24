@@ -52,12 +52,16 @@ func inHistory(format, path string) bool {
 // counts as the assistant's only when its one role key holds exactly the
 // assistant value, so an escaped or repeated role is never a cut.
 func trimHistory(format string, body []byte) ([]byte, bool) {
+	return new(scanner).trimHistory(format, body)
+}
+
+func (s *scanner) trimHistory(format string, body []byte) ([]byte, bool) {
 	key, assistant := historyKey(format)
 	if key == "" {
 		return nil, false
 	}
 	arr := -1
-	ok := members(body, skipSpace(body, 0), func(k []byte, v, _ int) bool {
+	ok := s.members(body, s.skipSpace(body, 0), func(k []byte, v, _ int) bool {
 		if bytes.IndexByte(k, '\\') >= 0 {
 			return false // an escaped key could be the array's
 		}
@@ -74,18 +78,18 @@ func trimHistory(format string, body []byte) ([]byte, bool) {
 	}
 	cut := -1
 	n := 0
-	i := skipSpace(body, arr+1)
+	i := s.skipSpace(body, arr+1)
 	for i < len(body) && body[i] != ']' {
-		end := skipValue(body, i)
+		end := s.skipValue(body, i)
 		if end <= i {
 			return nil, false
 		}
-		if n > 0 && body[i] == '{' && roleIs(body[:end], i, assistant) {
+		if n > 0 && body[i] == '{' && s.roleIs(body[:end], i, assistant) {
 			cut = i
 		}
 		n++
-		if i = skipSpace(body, end); i < len(body) && body[i] == ',' {
-			i = skipSpace(body, i+1)
+		if i = s.skipSpace(body, end); i < len(body) && body[i] == ',' {
+			i = s.skipSpace(body, i+1)
 		} else if i >= len(body) || body[i] != ']' {
 			return nil, false
 		}
@@ -98,11 +102,17 @@ func trimHistory(format string, body []byte) ([]byte, bool) {
 	return append(out, body[cut:]...), true
 }
 
+// scanner walks JSON bytes without building a tree. read counts the bytes
+// it has looked at, a byte read twice counted twice, so a test can check
+// that the work stays linear in the body without timing it. Code that reads
+// the body in a loop must add to it.
+type scanner struct{ read int }
+
 // roleIs reports whether the object at b[i] (ending at len(b)) has exactly
 // one top-level "role" key whose raw value is the string want.
-func roleIs(b []byte, i int, want string) bool {
+func (s *scanner) roleIs(b []byte, i int, want string) bool {
 	found, match := 0, false
-	ok := members(b, i, func(k []byte, v, end int) bool {
+	ok := s.members(b, i, func(k []byte, v, end int) bool {
 		if string(k) == "role" {
 			found++
 			match = string(b[v:end]) == `"`+want+`"`
@@ -115,30 +125,30 @@ func roleIs(b []byte, i int, want string) bool {
 // members walks the object at b[i], calling f with each key's raw text and
 // the start and end of its value; false when the object is malformed or f
 // stops the walk.
-func members(b []byte, i int, f func(k []byte, v, end int) bool) bool {
+func (s *scanner) members(b []byte, i int, f func(k []byte, v, end int) bool) bool {
 	if i >= len(b) || b[i] != '{' {
 		return false
 	}
-	i = skipSpace(b, i+1)
+	i = s.skipSpace(b, i+1)
 	for i < len(b) && b[i] != '}' {
 		if b[i] != '"' {
 			return false
 		}
 		ks := i
-		kend := skipString(b, ks)
+		kend := s.skipString(b, ks)
 		if kend < 0 {
 			return false
 		}
-		if i = skipSpace(b, kend); i >= len(b) || b[i] != ':' {
+		if i = s.skipSpace(b, kend); i >= len(b) || b[i] != ':' {
 			return false
 		}
-		v := skipSpace(b, i+1)
-		end := skipValue(b, v)
+		v := s.skipSpace(b, i+1)
+		end := s.skipValue(b, v)
 		if end <= v || !f(b[ks+1:kend-1], v, end) {
 			return false
 		}
-		if i = skipSpace(b, end); i < len(b) && b[i] == ',' {
-			i = skipSpace(b, i+1)
+		if i = s.skipSpace(b, end); i < len(b) && b[i] == ',' {
+			i = s.skipSpace(b, i+1)
 		} else if i >= len(b) || b[i] != '}' {
 			return false
 		}
@@ -146,20 +156,23 @@ func members(b []byte, i int, f func(k []byte, v, end int) bool) bool {
 	return i < len(b)
 }
 
-func skipSpace(b []byte, i int) int {
+func (s *scanner) skipSpace(b []byte, i int) int {
+	start := i
 	for i < len(b) && (b[i] == ' ' || b[i] == '\t' || b[i] == '\n' || b[i] == '\r') {
 		i++
 	}
+	s.read += i - start
 	return i
 }
 
 // skipString returns the index after the string opening at b[i], or -1
 // when it is not closed. A quote after an odd run of backslashes is
 // escaped; each run is counted once, so the scan stays linear.
-func skipString(b []byte, i int) int {
+func (s *scanner) skipString(b []byte, i int) int {
 	for i++; i < len(b); {
 		j := bytes.IndexByte(b[i:], '"')
 		if j < 0 {
+			s.read += len(b) - i
 			return -1
 		}
 		q := i + j
@@ -167,6 +180,7 @@ func skipString(b []byte, i int) int {
 		for k := q - 1; k >= i && b[k] == '\\'; k-- {
 			n++
 		}
+		s.read += j + 1 + n
 		if n%2 == 0 {
 			return q + 1
 		}
@@ -180,25 +194,27 @@ var structural = [256]bool{'"': true, '{': true, '}': true, '[': true, ']': true
 
 // skipValue returns the index after the value at b[i], or -1 when it is
 // not closed. Scalars run to the next delimiter.
-func skipValue(b []byte, i int) int {
+func (s *scanner) skipValue(b []byte, i int) int {
 	if i >= len(b) {
 		return -1
 	}
 	switch b[i] {
 	case '"':
-		return skipString(b, i)
+		return s.skipString(b, i)
 	case '{', '[':
 		depth := 0
 		for i < len(b) {
+			from := i
 			for i < len(b) && !structural[b[i]] {
 				i++
 			}
+			s.read += i - from + 1
 			if i == len(b) {
 				return -1
 			}
 			switch b[i] {
 			case '"':
-				if i = skipString(b, i); i < 0 {
+				if i = s.skipString(b, i); i < 0 {
 					return -1
 				}
 				continue
@@ -217,6 +233,7 @@ func skipValue(b []byte, i int) int {
 	for i < len(b) && !strings.ContainsRune(",]}: \t\n\r", rune(b[i])) {
 		i++
 	}
+	s.read += i - start
 	if i == start {
 		return -1
 	}

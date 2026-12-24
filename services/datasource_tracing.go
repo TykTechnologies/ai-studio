@@ -18,6 +18,26 @@ func (s *Service) SetDatasourceTracingContentModeMax(id uint, mode string) error
 	return s.DB.Model(&models.Datasource{}).Where("id = ?", id).Update("tracing_content_mode_max", mode).Error
 }
 
+// validDatasourceRequirements refuses bad identity requirements (400)
+// before a datasource write; nil is none.
+func validDatasourceRequirements(r *models.IdentityRequirements) error {
+	if r == nil {
+		return nil
+	}
+	if err := r.ValidateIdentityRequirements(); err != nil {
+		return helpers.NewBadRequestError(err.Error())
+	}
+	return nil
+}
+
+// setDatasourceRequirements puts r (nil leaves them) on d, to be stored in
+// the same write as the rest of the row.
+func setDatasourceRequirements(d *models.Datasource, r *models.IdentityRequirements) {
+	if r != nil {
+		d.IdentityRequirements = models.NormalizeIdentityRequirements(*r)
+	}
+}
+
 // SetDatasourceAllowInternalHost sets the datasource's admin-only "Allow
 // internal host" switch (w4e); the caller checks who may.
 func (s *Service) SetDatasourceAllowInternalHost(id uint, allow bool) error {

@@ -21,15 +21,17 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/plugins"
 	"github.com/TykTechnologies/midsommar/v2/pkg/agenttrace"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/capture"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/classify"
+	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/gatewayplugin/interfaces"
 	"github.com/TykTechnologies/midsommar/v2/pkg/gatewayplugin/sdk"
-	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
 	"github.com/TykTechnologies/midsommar/v2/pkg/netguard"
 	"github.com/TykTechnologies/midsommar/v2/pkg/ociplugins"
-	"github.com/TykTechnologies/midsommar/v2/services/plugin_security"
 	"github.com/TykTechnologies/midsommar/v2/pkg/pluginenv"
 	"github.com/TykTechnologies/midsommar/v2/pkg/pluginlimits"
 	pb "github.com/TykTechnologies/midsommar/v2/proto"
+	"github.com/TykTechnologies/midsommar/v2/services/plugin_security"
 	"github.com/hashicorp/go-hclog"
 	"github.com/hashicorp/go-plugin"
 	"github.com/rs/zerolog/log"
@@ -44,7 +46,7 @@ type PluginServiceInterface interface {
 	GetPluginsByLLMID(llmID uint) ([]PluginData, error)
 	GetPluginsForLLM(llmID uint) ([]PluginData, error)
 	GetAllPlugins() ([]PluginData, error)
-	GetAllLLMIDs() ([]uint, error)                  // Get all LLM IDs for pre-warming plugins
+	GetAllLLMIDs() ([]uint, error)                     // Get all LLM IDs for pre-warming plugins
 	GetAllActiveGatewayPlugins() ([]PluginData, error) // Get all plugins that should run on a gateway (LLM-associated + standalone endpoint)
 	// GetAuthPluginsForEndpoint returns the auth plugins attached to a
 	// datasource, tool, router or custom-endpoint plugin, in execution order.
@@ -103,14 +105,14 @@ func (pd *PluginData) HasAnySupportedGatewayHook() bool {
 
 // LoadedPlugin represents a loaded plugin instance
 type LoadedPlugin struct {
-	ID            uint
-	Name          string
-	HookType      interfaces.HookType
-	Client        *plugin.Client
-	GRPCClient    pb.PluginServiceClient
-	Config        map[string]interface{}
-	RawConfig     []byte
-	Checksum      string
+	ID         uint
+	Name       string
+	HookType   interfaces.HookType
+	Client     *plugin.Client
+	GRPCClient pb.PluginServiceClient
+	Config     map[string]interface{}
+	RawConfig  []byte
+	Checksum   string
 	// Command is the command the plugin was loaded from (a file path, a
 	// grpc:// address or an OCI reference with its digest). A change reloads
 	// it (ReconcilePlugins): the old process must not go on serving after
@@ -218,7 +220,7 @@ type PluginManager struct {
 	eventServer      interface{} // PluginEventServiceServer for plugin pub/sub (interface to avoid import cycle)
 
 	// Session management for long-lived broker connections
-	pluginSessions map[uint]context.CancelFunc // Plugin ID -> session cancel function
+	pluginSessions map[uint]*pluginSession // Plugin ID -> its running session loop
 
 	// agentTraceCapture is set when the Enterprise edge enabled agent tracing
 	// capture; an analytics pulse plugin loaded later is enabled with it too.
@@ -322,7 +324,7 @@ func NewPluginManager(pluginService PluginServiceInterface) *PluginManager {
 		ociClient:               nil, // Will be initialized when needed
 		pluginHealth:            make(map[uint]*PluginHealthStatus),
 		preWarmingInProgress:    make(map[uint]bool),
-		pluginSessions:          make(map[uint]context.CancelFunc),
+		pluginSessions:          make(map[uint]*pluginSession),
 		endpointRoutes:          make(map[string]*EndpointRoute),
 		pluginEndpoints:         make(map[uint][]*EndpointRoute),
 	}
@@ -690,19 +692,24 @@ func (pm *PluginManager) loadPlugin(pluginID uint) (*LoadedPlugin, error) {
 	}
 	pm.loadedPlugins[pluginID] = loadedPlugin
 	pm.pluginClients[pluginID] = client
+	clientWrapper, hasSessions := raw.(*MicrogatewayPluginClient)
+	var session *pluginSession
+	if hasSessions {
+		session = pm.addPluginSession(pluginID)
+	}
 	pm.mu.Unlock()
 
 	// Start health monitoring
 	go pm.monitorPluginHealth(pluginID)
 
 	// Start session loop for long-lived broker access
-	if clientWrapper, ok := raw.(*MicrogatewayPluginClient); ok {
+	if hasSessions {
 		brokerIDUint, _ := strconv.ParseUint(configStrings["_service_broker_id"], 10, 32)
 		log.Debug().
 			Uint("plugin_id", pluginID).
 			Uint64("broker_id", brokerIDUint).
 			Msg("Starting session loop for plugin")
-		go pm.runPluginSessionLoop(pluginID, clientWrapper, uint32(brokerIDUint))
+		go pm.runPluginSessionLoop(session, pluginID, clientWrapper, uint32(brokerIDUint))
 	} else {
 		log.Warn().
 			Uint("plugin_id", pluginID).
@@ -733,6 +740,26 @@ func (pm *PluginManager) loadPlugin(pluginID uint) (*LoadedPlugin, error) {
 
 // UnloadPlugin unloads a plugin by ID
 func (pm *PluginManager) UnloadPlugin(pluginID uint) error {
+	session, err := pm.stopPlugin(pluginID)
+	if err != nil {
+		return err
+	}
+
+	// Not under the plugin's load lock: a request that needs the plugin back
+	// waits for that lock.
+	if !session.wait(sessionStopTimeout) {
+		log.Warn().
+			Uint("plugin_id", pluginID).
+			Dur("waited", sessionStopTimeout).
+			Msg("The plugin's session loop has not ended yet; the plugin is unloaded")
+	}
+	return nil
+}
+
+// stopPlugin takes a plugin out of the manager and stops it. It returns the
+// plugin's session, already cancelled (nil if it had none), whose loop may
+// still be ending.
+func (pm *PluginManager) stopPlugin(pluginID uint) (*pluginSession, error) {
 	// Not while the plugin is loading (see pluginLoadLocks).
 	unlock := pm.pluginLoadLocks.lock(pluginID)
 	defer unlock()
@@ -744,7 +771,7 @@ func (pm *PluginManager) UnloadPlugin(pluginID uint) error {
 	loadedPlugin, exists := pm.loadedPlugins[pluginID]
 	if !exists {
 		pm.mu.Unlock()
-		return fmt.Errorf("plugin %d is not loaded", pluginID)
+		return nil, fmt.Errorf("plugin %d is not loaded", pluginID)
 	}
 
 	// Unregister custom endpoints for this plugin
@@ -754,6 +781,8 @@ func (pm *PluginManager) UnloadPlugin(pluginID uint) error {
 	delete(pm.loadedPlugins, pluginID)
 	delete(pm.pluginClients, pluginID)
 	delete(pm.reattachConfigs, pluginID)
+	session := pm.pluginSessions[pluginID]
+	delete(pm.pluginSessions, pluginID)
 
 	// Remove from LLM mappings
 	for llmID, pluginIDs := range pm.llmPluginMap {
@@ -767,7 +796,9 @@ func (pm *PluginManager) UnloadPlugin(pluginID uint) error {
 	}
 	pm.mu.Unlock()
 
-	// Close session first (before Shutdown) to allow cleanup
+	// End the session loop, then close the session (before Shutdown) to
+	// allow cleanup
+	session.stop()
 	// Try to get client wrapper for session close
 	if loadedPlugin.GRPCClient != nil {
 		if clientWrapper, ok := loadedPlugin.GRPCClient.(*MicrogatewayPluginClient); ok {
@@ -801,7 +832,7 @@ func (pm *PluginManager) UnloadPlugin(pluginID uint) error {
 		Str("plugin_name", loadedPlugin.Name).
 		Msg("Plugin unloaded successfully")
 
-	return nil
+	return session, nil
 }
 
 // ReloadPlugin reloads a plugin by unloading and loading it again
@@ -2092,6 +2123,39 @@ func (pm *PluginManager) EnableAgentTracingCapture(s plugins.CaptureSettings) bo
 	return false
 }
 
+// EnableContextLedger lets the analytics pulse carry the context ledger's rows
+// while on reports true. It returns whether a pulse plugin exists to do so.
+func (pm *PluginManager) EnableContextLedger(on func() bool) bool {
+	pm.mu.RLock()
+	defer pm.mu.RUnlock()
+	p := pm.analyticsPulseLocked()
+	if p != nil {
+		p.EnableLedger(on)
+	}
+	return p != nil
+}
+
+// BufferLedgerEntry hands a call's ledger rows to the analytics pulse plugin.
+// It returns false when they were not taken.
+func (pm *PluginManager) BufferLedgerEntry(e *capture.Entry) bool {
+	pm.mu.RLock()
+	p := pm.analyticsPulseLocked()
+	pm.mu.RUnlock()
+	return p != nil && p.BufferLedgerEntry(e)
+}
+
+// HoldLedgerEntry is BufferLedgerEntry for a call whose blocks' categories are
+// still being found: its rows go out once release is called.
+func (pm *PluginManager) HoldLedgerEntry(e *capture.Entry) (release func([]classify.Placement), ok bool) {
+	pm.mu.RLock()
+	p := pm.analyticsPulseLocked()
+	pm.mu.RUnlock()
+	if p == nil {
+		return nil, false
+	}
+	return p.HoldLedgerEntry(e)
+}
+
 // BufferCaptureEvents forwards agent tracing capture events to the analytics
 // pulse plugin. Without one (or with capture not enabled) they are dropped.
 func (pm *PluginManager) BufferCaptureEvents(events []*agenttrace.Event) {
@@ -2840,21 +2904,65 @@ func (pm *PluginManager) renewSessionBroker(pluginID uint, client *MicrogatewayP
 	return next
 }
 
+// sessionStopTimeout bounds how long UnloadPlugin waits for the plugin's
+// session loop to end. Everything the loop waits for ends with its context, so
+// it normally takes no time.
+var sessionStopTimeout = 5 * time.Second
+
+// pluginSession is one run of runPluginSessionLoop. It is registered when the
+// plugin is stored, before the loop's goroutine starts, so that an unload
+// always finds it.
+type pluginSession struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+	done   chan struct{} // closed when the loop has ended
+}
+
+// addPluginSession registers a session for the plugin; call it with pm.mu
+// held and then start runPluginSessionLoop with it.
+func (pm *PluginManager) addPluginSession(pluginID uint) *pluginSession {
+	ctx, cancel := context.WithCancel(context.Background())
+	session := &pluginSession{ctx: ctx, cancel: cancel, done: make(chan struct{})}
+	pm.pluginSessions[pluginID] = session
+	return session
+}
+
+// stop tells the loop to end; a nil session has none.
+func (s *pluginSession) stop() {
+	if s != nil {
+		s.cancel()
+	}
+}
+
+// wait reports whether the loop ended within timeout.
+func (s *pluginSession) wait(timeout time.Duration) bool {
+	if s == nil {
+		return true
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-s.done:
+		return true
+	case <-timer.C:
+		return false
+	}
+}
+
 // runPluginSessionLoop runs the session loop for a plugin.
 // This keeps calling OpenSession in a loop to maintain broker connectivity.
 // The loop exits when the session is explicitly closed or the plugin is unloaded.
-func (pm *PluginManager) runPluginSessionLoop(pluginID uint, client *MicrogatewayPluginClient, brokerID uint32) {
-	// Create a cancellable context for this session
-	ctx, cancel := context.WithCancel(context.Background())
-
-	// Store cancel function for cleanup during unload
-	pm.mu.Lock()
-	pm.pluginSessions[pluginID] = cancel
-	pm.mu.Unlock()
+func (pm *PluginManager) runPluginSessionLoop(session *pluginSession, pluginID uint, client *MicrogatewayPluginClient, brokerID uint32) {
+	defer close(session.done)
+	defer session.cancel()
+	ctx := session.ctx
 
 	defer func() {
 		pm.mu.Lock()
-		delete(pm.pluginSessions, pluginID)
+		// After a reload the entry is the new loop's.
+		if pm.pluginSessions[pluginID] == session {
+			delete(pm.pluginSessions, pluginID)
+		}
 		pm.mu.Unlock()
 	}()
 
@@ -2967,15 +3075,8 @@ func (pm *PluginManager) runPluginSessionLoop(pluginID uint, client *Microgatewa
 	}
 }
 
-// closePluginSession closes the session for a plugin during unload
+// closePluginSession tells a plugin during unload that its session is over
 func (pm *PluginManager) closePluginSession(pluginID uint, client *MicrogatewayPluginClient) {
-	// Cancel the session loop context
-	pm.mu.Lock()
-	if cancel, exists := pm.pluginSessions[pluginID]; exists {
-		cancel()
-	}
-	pm.mu.Unlock()
-
 	// Call CloseSession to notify the plugin
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -3368,7 +3469,9 @@ func (pm *PluginManager) HandleEndpointRequest(ctx context.Context, pluginID uin
 }
 
 // HandleEndpointRequestStream dispatches a streaming endpoint request to the appropriate plugin.
-func (pm *PluginManager) HandleEndpointRequestStream(ctx context.Context, pluginID uint, req *pb.EndpointRequest) (interface{ Recv() (*pb.EndpointResponseChunk, error) }, error) {
+func (pm *PluginManager) HandleEndpointRequestStream(ctx context.Context, pluginID uint, req *pb.EndpointRequest) (interface {
+	Recv() (*pb.EndpointResponseChunk, error)
+}, error) {
 	pm.mu.RLock()
 	lp, exists := pm.loadedPlugins[pluginID]
 	pm.mu.RUnlock()

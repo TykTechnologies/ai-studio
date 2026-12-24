@@ -34,11 +34,13 @@ type EdgeBatch struct {
 	ChatRecords      []*models.LLMChatRecord
 	ComplianceEvents []*models.ComplianceEvent
 	ToolCalls        []*models.ToolCallRecord
+	// LedgerCalls are context ledger rows (Enterprise).
+	LedgerCalls []*models.LedgerCallRows
 }
 
 // Records is the number of records in the batch.
 func (b *EdgeBatch) Records() int {
-	return len(b.ProxyLogs) + len(b.ChatRecords) + len(b.ComplianceEvents) + len(b.ToolCalls)
+	return len(b.ProxyLogs) + len(b.ChatRecords) + len(b.ComplianceEvents) + len(b.ToolCalls) + len(b.LedgerCalls)
 }
 
 // EdgeBatchRecorder is implemented by handlers that can store an edge's
@@ -109,6 +111,7 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 	}
 
 	h.teams.stampBatch(b.ChatRecords)
+	h.agentTypes.flag(b.ChatRecords...)
 	h.teams.stampLogs(b.ProxyLogs)
 	markOwnerVisible(b.ComplianceEvents)
 
@@ -140,6 +143,15 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 			refused += createRows(tx, b.ChatRecords, func(r *models.LLMChatRecord) { r.ID = 0 })
 			refused += createRows(tx, b.ComplianceEvents, func(e *models.ComplianceEvent) { e.ID = 0 })
 			refused += createRows(tx, b.ToolCalls, func(c *models.ToolCallRecord) { c.ID = 0 })
+			left, why, err := models.StoreLedgerCalls(tx, b.LedgerCalls)
+			if err != nil {
+				return err
+			}
+			if left > 0 {
+				logger.Log.Warn().Str("error", sanitizeError(why)).Int("calls", left).Msg("Edge analytics batch: context ledger calls refused by the database")
+			}
+			refused += left
+			h.requestLedgerRolls(tx, storedRecords(b.ChatRecords), b.LedgerCalls, now)
 			stored = true
 			return nil
 		})
@@ -158,6 +170,12 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 			Msg("Edge analytics batch: rows refused by the database were left out; the rest of the batch was stored")
 	}
 
+	// Not in the transaction: sessions' rows that are locked or slow must not
+	// hold up the spend, nor this batch's locks other replicas.
+	records := storedRecords(b.ChatRecords)
+	h.queueSessions(records)
+	h.agentTypes.note(records...)
+
 	complianceEventsStored(b.ComplianceEvents)
 	for _, e := range b.ComplianceEvents {
 		metrics.RecordComplianceEvent(ctx, e.EventType, e.Severity, e.FilterName)
@@ -167,6 +185,18 @@ func (h *DatabaseHandler) RecordEdgeBatch(ctx context.Context, b *EdgeBatch) (bo
 	}
 	h.pruneEdgeBatches(now)
 	return true, nil
+}
+
+// storedRecords leaves out the records the database refused (createRows),
+// which have no id: a call that is not stored is not part of a session.
+func storedRecords(records []*models.LLMChatRecord) []*models.LLMChatRecord {
+	stored := make([]*models.LLMChatRecord, 0, len(records))
+	for _, r := range records {
+		if r.ID != 0 {
+			stored = append(stored, r)
+		}
+	}
+	return stored
 }
 
 // createRows inserts rows inside tx and returns how many the database

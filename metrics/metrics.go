@@ -193,11 +193,14 @@ func registerInstruments(m otelmetric.Meter) {
 	initGenAI(meter)
 	initNative(meter)
 	initTokenAuth(meter)
+	initAgentIdent(meter)
+	initLedger(meter)
 	initDatabaseHold(meter)
 	initAgentTracing(meter)
 	initAgentMetrics(meter)
 	initDatabase(meter)
 	initSpendAnomaly(meter)
+	initPartition(meter)
 	initUsageAccounting(meter)
 
 	// Register counters

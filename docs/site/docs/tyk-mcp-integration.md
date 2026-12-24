@@ -89,6 +89,24 @@ whose Dashboard user may read APIs; a pending connection is enough, so a
 tool author with `tyk-connections:write` can connect a Dashboard without an
 activator.
 
+### Tyk 5.17 features
+
+The probe also reports four MCP features that came with Tyk 5.17. AI Studio
+offers a setting for one only while the last probe found it.
+
+| Shown on the connection | What it allows |
+|---|---|
+| Token exchange with actor tokens | [Delegation](#upstream-identity): the upstream sees the user and the agent. |
+| MCP aggregators | [One endpoint for an App's servers](#one-endpoint-for-an-app-s-servers). |
+| Remote tool overrides | [Renaming a remote server's tools](#tool-names-and-descriptions). |
+| MCP 2026-07-28 | New proxies are written for this MCP revision instead of 2025-11-25. |
+
+On a Dashboard connection the features are read from the Dashboard's MCP
+schema. On a Tyk Gateway connection they follow the nodes' versions. One known
+gateway older than 5.17 turns all four off, because it could not serve the
+proxy. A gateway whose version cannot be read makes them `unverified`, which
+also hides the settings.
+
 ### Dashboard user recipes
 
 Create a dedicated Dashboard user per connection and give it a user group
@@ -96,15 +114,31 @@ with exactly these permissions:
 
 - **catalogue**: `apis: read`, `policy: read`, `mcps: read` (Dashboard 5.13
   and later expose MCP proxies under their own permission).
-- **broker**: the above plus `keys: write`. Enable
-  `enable_delete_key_by_hash` on the Gateway if you want revoked keys
-  deleted; without it AI Studio switches revoked keys off instead and says
-  so.
+- **broker**: the above plus `keys: write`. The Dashboard must also let
+  AI Studio [change keys by their hash](#dashboard-settings-for-keys).
 - **full**: the above plus `apis: write`, `policy: write`, `mcps: write`.
 
 The admin secret is never accepted. The organisation id is entered on the
 connection (pre-filled from a key preview when the Dashboard returns it) and
 every imported object is checked against it.
+
+### Dashboard settings for keys
+
+A Dashboard that hashes its keys refuses to change or delete them by hash
+unless you allow it. For connections in broker or full mode, set these in the
+Dashboard's `tyk_analytics.conf` and restart the Dashboard. Both are off by
+default.
+
+| Setting | | Without it |
+|---|---|---|
+| `enable_update_key_by_hash: true` | Required | AI Studio cannot pause, resume or narrow a key, and a connection with active keys cannot be disabled. If deleting is not allowed either, a key cannot be stopped at all: AI Studio shows an error, and the key keeps working. |
+| `enable_delete_key_by_hash: true` | Recommended | A revoked key stays at Tyk, switched off. |
+
+Both settings apply to the whole Dashboard, not only to AI Studio's keys: they
+allow keys to be changed or deleted by their hash. Check who has permission to
+manage keys there.
+
+Tyk Gateway connections, and Dashboards without key hashing, need neither.
 
 ### API template
 
@@ -196,6 +230,33 @@ Presentation (name override, descriptions, logo, tags), privacy score,
 catalogs and bundle are AI Studio's and survive every sync; everything derived from
 the definition follows the Dashboard.
 
+## Who governs access
+
+Each MCP server shows who decides about access to it. You see it in the server
+list and on the server's page, and in the portal on the catalog page and the
+App page.
+
+| Label | API value | Meaning |
+|---|---|---|
+| **Access managed by AI Studio** | `studio` | The gateway accepts only keys AI Studio issues for Apps. |
+| **Access managed by your identity provider** | `idp` | The gateway accepts tokens from an identity provider. They are granted and revoked there, not in AI Studio. If the server also accepts keys AI Studio issues, those are revoked in AI Studio. |
+| **Access managed outside AI Studio** | `external` | At least one way in is controlled by neither: no authentication, mTLS, HMAC, a custom plugin, or a key AI Studio does not issue. |
+
+AI Studio works this out from the proxy's authentication. A proxy that accepts
+several schemes is as weakly governed as its weakest one: `external` before
+`idp` before `studio`. A key counts as AI Studio's only when AI Studio can
+mint it: the connection is in broker or full mode, and the server has an
+access policy pinned (on a Tyk Gateway connection no policy is needed).
+
+In the API this is `governance` on an MCP server, with `mode` and, for `idp`,
+`issuers`.
+
+When you suspend or revoke an [agent](./agent-identity.md#suspend-and-revoke),
+the confirmation lists the servers it can reach that AI Studio does not
+govern, with their issuers. The action does not stop every way to those
+servers. Revoke the agent at the identity provider too. Tokens that were
+already issued or exchanged stay valid at the gateway until they expire.
+
 ## Policy bundles and keys
 
 Tyk policies are templates: a key carries policy ids, and Tyk applies the
@@ -206,7 +267,8 @@ server, in the spirit of the Tyk Developer Portal's products and plans:
 - exactly one **access policy** whose access rights name the proxy
   (unpartitioned, or carrying the `acl` partition), and
 - any number of **consumption policies** carrying the `rate_limit` and/or
-  `quota` partitions.
+  `quota` partitions. On Tyk 5.15.1 one MCP request was seen to count as 2
+  against a quota; on 5.17.0 it counts as 1.
 
 A key minted for an App carries the union of the bundles of every MCP
 server the App uses on that connection. Editing a pinned policy on the
@@ -268,14 +330,20 @@ evaluates that on the spot and on every sync:
 - **Widening** (an access policy that grants a proxy the key did not reach)
   waits as `pending_widen` for an administrator to apply, unless the person
   who caused it may already execute on credentials.
+  Only the new servers wait. New limits and tool rules of the servers the key
+  already has, and removals, are applied meanwhile. If the App has no other
+  server left on the key, the key is switched off until the approval.
 - A **vanished policy** is dropped; a key left without an access policy is
   switched off rather than left open.
+- If an access policy is deleted in Tyk and its replacement waits for approval,
+  a key with no other access policy is suspended until an administrator
+  approves it.
 - Policies someone added to the key on the Dashboard are preserved,
   reported as external, and never removed.
 
-Revoking deletes the key and verifies the deletion with a read; where the
-Gateway does not allow delete-by-hash, the key is switched off and the
-connection remembers that for next time.
+Revoking deletes the key and verifies the deletion with a read. Where the
+Dashboard [does not allow that](#dashboard-settings-for-keys), the key is
+switched off instead.
 
 ### Servers without keys
 
@@ -287,6 +355,118 @@ and the detail page tells the user how to connect directly, with the
 protected-resource metadata, authorization servers and scopes, or that no
 credential is needed. Consequently the access report lists key-backed access
 only.
+
+## One endpoint for an App's servers
+
+With Tyk 5.17, an App can have an **aggregator** on a connection: one MCP
+endpoint that offers the tools of the App's servers there. It is off by
+default. The App's owner turns on **One MCP endpoint for this app's servers
+(aggregator)** on the App's page in the portal.
+
+It needs a full-mode connection that supports MCP aggregators. The client uses
+the App's own key for the connection, at `/app-<app id>-mcp/` on the gateway.
+
+- **What is in it:** the App's servers on that connection that AI Studio can
+  mint a key for, each with only the tools the App's key may call. Servers it
+  leaves out are listed with the reason. An App with more than 50 such
+  servers on the connection cannot have an aggregator there.
+- **Tool names:** each tool is listed as `<server slug>__<tool>`.
+- **MCP version:** Tyk's aggregators speak MCP 2026-07-28 only, and offer tools
+  only. The tools of a remote server that does not support that version are
+  missing.
+- **Servers behind `/mcp`:** an aggregator calls a server at its upstream URL
+  without a path of its own. AI Studio removes a trailing `/mcp` from a remote
+  server's upstream URL when you register it, so the tools of such a server
+  are missing unless it also answers without `/mcp`. Call it directly.
+- **Limits:** all servers in the aggregator share one rate limit and one
+  quota, the strictest of theirs. A server without a limit shares them too.
+  On a Dashboard connection a consumption policy limits the whole key in Tyk,
+  so every one on the key counts for each server without a limit in its own
+  access policy, also the policy of a server outside the aggregator. If two of
+  them cannot be ranked, such as 100 calls a day and 1,000 a month, the
+  aggregator's limit is at least as strict as each.
+  Calls through the aggregator count separately from direct calls, so an App
+  can use its allowance once directly and once through the aggregator.
+- **Allowed and blocked tools** of the servers' access policies apply in the
+  aggregator as well. So do the limits and tool rules of policies you add to
+  the key on the Tyk Dashboard, from the next sync.
+- **Servers it cannot take:** a server is left out if its policies limit
+  single tools, methods or endpoints, if its access policy has rules an
+  aggregator cannot apply, or if a limit of its own cannot be ranked against
+  the others: one in its access policy, or on a Tyk Gateway connection its key
+  access. These are left out too, and you can still call them directly:
+  - A server that needs more than the App's key, such as a client certificate
+    or an HMAC signature.
+  - A server with a custom plugin, a plugin bundle or a virtual endpoint, or
+    one that uses data from the caller's key or request, such as `$tyk_meta`.
+  - An internal server, or one with versions in Tyk.
+  - A server with a setting in Tyk that AI Studio does not know.
+
+  The App page lists each server that is left out, with the reason. If AI
+  Studio could not read something about a server, the server comes back with
+  the next sync that can. After any other reason, choose **Save again** once
+  it no longer applies.
+- **Policies AI Studio cannot read:** if the key has a policy from the Tyk
+  Dashboard that AI Studio cannot read, or a `per_api` one, the key cannot use
+  the aggregator. The App page names the policy. Sync the connection or take
+  the policy off the key.
+- **Tyk Gateway connections:** AI Studio owns the entries it writes on its
+  keys. Changes made there by hand are overwritten and do not apply through
+  the aggregator.
+- **Changing limits or tool rules:** a change in AI Studio applies at once, and
+  one made on the Dashboard at the next sync. If many keys have the policy, AI
+  Studio may still be checking them when you get the answer, and says so.
+  Servers already in the
+  aggregator get more tools the same way; you don't need to save it again.
+  The aggregator allows more only after the App's key does.
+- **Custom domains:** the aggregator has its own address, on the default domain.
+  A server with a custom domain can also be called through it there.
+- **Several Gateway nodes with shared storage:** a node that missed a reload and
+  that AI Studio cannot reach keeps the aggregator it had, until it reloads or
+  a sync reaches it.
+- **Changes made in Tyk:** AI Studio owns the aggregator's definition and its
+  policy. A sync undoes changes someone made to them in Tyk.
+- **Dashboard template:** if the connection has a template, it also applies to
+  the aggregator. A template with a setting that would change who may call the
+  aggregator or what counts, such as one that skips quotas, is refused, and
+  the App page names the setting. While the template is refused or cannot be
+  read, an aggregator that is already as it should be keeps working. One that
+  would allow more than the key is switched off until the template is fixed.
+- **If a change cannot be written:** the App page shows a message, and AI
+  Studio tries again at every sync. Until then:
+  - If the key cannot be written, it keeps its old limits and tools for direct
+    calls. The aggregator allows only what is in both the old and the new
+    ones, and you cannot save it.
+  - If the aggregator cannot be written, the key keeps it only if Tyk shows
+    that it allows no more than the key. Otherwise AI Studio switches it off
+    in Tyk and takes it off the key. An aggregator that is switched off offers
+    nothing on every connection type. The next sync that succeeds switches it
+    back on.
+- **Rotating a key:** the old and the new key share the aggregator. Until the
+  old key is revoked, the aggregator can allow it what only the new key has.
+  If the revoke fails, every sync tries it again.
+- **Adding a server:** choose **Save again** on the App page. A server the App
+  gains does not join by itself. If it is waiting for an administrator to add
+  it to the App's key, it can join only after that.
+- **Removing a server:** a server the App's key no longer reaches leaves the
+  aggregator at once, and so does a tool. If the aggregator cannot be updated,
+  the key loses it instead. If the key cannot be updated either, it keeps what
+  it had until a sync succeeds.
+- **Different deployment targets:** the aggregator is loaded wherever any of
+  its servers is, and reaches only the servers loaded on the same gateway.
+- **`per_api` policies:** the aggregator cannot be used with a server that has
+  a `per_api` policy pinned.
+- **Turning it off**, or deleting the App, removes the aggregator from Tyk.
+
+::: warning The caller's identity stops at the aggregator
+This is a Tyk limitation. The aggregator does not pass the caller's
+identity on to the servers behind it, and does not run their token exchange.
+Call a server that needs the caller's identity directly.
+:::
+
+Aggregators are not listed as MCP servers. In the API, use
+`PUT /common/apps/{id}/mcp/aggregators/{connectionId}` with
+`{"enabled": true}` or `{"enabled": false}`.
 
 ## Registering a proxy from AI Studio
 
@@ -301,10 +481,11 @@ MCP server** walks through:
    `/mcp` suffix is removed), an optional static upstream header and which
    of the server's tools the gateway lets through, or the source API and
    the operations to expose as tools with their names and descriptions,
-3. consumer authentication (API key, OAuth 2.1 with its authorization
-   servers, or keyless after an explicit confirmation), the deployment
-   target, and the portal presentation, privacy score and whether to
-   publish,
+3. consumer authentication (API key, [OAuth 2.1](#oauth-2-1-consumer-authentication)
+   with its authorization servers, or keyless after an explicit
+   confirmation), the [upstream identity](#upstream-identity), the deployment
+   target, the portal presentation, privacy score and whether to publish, and
+   [advanced overrides](#advanced-overrides),
 4. a review: AI Studio renders the definition, checks it against the
    connection and shows the masked document, the endpoint and any warnings
    before creating it. The Dashboard validates it on create (Dashboard 5.14
@@ -319,16 +500,134 @@ API template turns it off.
 
 ::: warning Proxies registered before AI Studio 2.4
 Earlier releases set `stripAuthorizationData` only on Tyk Gateway
-connections. An API key proxy registered on a Dashboard connection before 2.4
-keeps forwarding the client's Tyk key to its upstream until it is pushed from
-AI Studio once: open the server in Context management → MCP servers, leave
-the **Definition** as it is and choose **Push to the Dashboard** (tick the
-confirmation first if the proxy was created on the Dashboard). Pushing needs
-a full-mode connection; on a connection in another mode, set
-`server.authentication.stripAuthorizationData` to `true` on the proxy in the
-Dashboard instead. Syncs only read from the Dashboard and do not change the
-proxy.
+connections, so an API key proxy registered on a Dashboard connection could
+forward the client's Tyk key to its upstream. What happens after the upgrade
+depends on the proxy:
+
+- **Created by AI Studio, on a full-mode connection:** the next sync sets it.
+  The audit trail records *Client key stripping restored on MCP proxy*. If the
+  write fails, the sync run shows the error and the next sync tries again.
+- **Created on the Dashboard:** syncs leave it alone. Open the server in
+  Context management → MCP servers, leave the **Definition** as it is, tick
+  the confirmation and choose **Push to the Dashboard**.
+- **On a connection in another mode:** AI Studio does not write to it. Set
+  `server.authentication.stripAuthorizationData` to `true` on the proxy in
+  the Dashboard.
 :::
+
+### OAuth 2.1 consumer authentication
+
+With OAuth 2.1, clients bring a token from your authorization server, and Tyk
+validates it as a signed JWT. AI Studio sets the validation up from what the
+authorization server publishes.
+
+| Field | Meaning |
+|---|---|
+| Authorization servers | The issuer URLs, comma separated. At least one. |
+| Scopes | Optional. When set, the gateway checks the token's scopes. |
+| Token audience | The audience Tyk requires in each token. Default: the proxy's endpoint URL. It is also published as the protected resource. |
+| Access policy ID | The Tyk policy a validated token gets. Administrators only. Left empty, AI Studio creates one that grants only this proxy, and deletes it with the proxy. |
+
+AI Studio reads each authorization server's metadata (RFC 8414, else OpenID
+Connect discovery) and its signing keys. It refuses to register the proxy
+when:
+
+- the metadata names another issuer than the URL you entered;
+- there is no `jwks_uri`: the server issues opaque tokens, which Tyk cannot
+  validate here;
+- it publishes an HMAC (`HS*`) key;
+- the keys belong to more than one algorithm family (RSA and ECDSA), because
+  a proxy has one signing method;
+- no audience is known: set the connection's public gateway base URL, or a
+  token audience.
+
+These requests follow the URL policy under [Configuration](#configuration).
+An authorization server on an internal address must be named exactly in
+`TYK_MCP_ALLOWED_HOSTS`.
+
+**Your own policy.** AI Studio binds the policy you name and never edits it. It
+cannot grant a proxy that did not exist yet, so add the new proxy to the
+policy's access rights in the Dashboard. Until then Tyk refuses every token,
+and AI Studio shows a warning.
+
+**Changing it later.** A push cannot change which tokens the proxy accepts: its
+OAuth 2.1 settings, authorization servers, audience or security requirements.
+Delete the proxy and register it again. The upstream token exchange can be
+changed.
+
+**Proxies from earlier releases.** An OAuth 2.1 proxy AI Studio registered
+before 2.4 has no token validation, so Tyk refuses every external token on it.
+The next sync adds it on a full-mode connection, and so does a push. Until
+then the server's page says *Token validation: not set*.
+
+OAuth 2.1 needs a Tyk Dashboard connection. A Tyk Gateway (open source)
+connection has no policies for AI Studio to use, so the wizard does not offer
+it there.
+
+### Upstream identity
+
+The upstream identity is how the gateway identifies itself, and its caller, to
+the MCP server behind the proxy. The server's page shows which one is in use.
+
+| Upstream identity | What the MCP server sees |
+|---|---|
+| None | No credential from the gateway. |
+| Static header | One fixed credential, the same for every caller. |
+| Token exchange | A token for the user (impersonation), or for the user and the agent (delegation). |
+
+**Token exchange** swaps the caller's token at your identity provider and
+sends the result upstream. It is for remote MCP servers with OAuth 2.1
+consumer authentication, because the caller's token is what gets exchanged.
+It replaces a static upstream header.
+
+| Field | Meaning |
+|---|---|
+| Grant | **Token exchange (RFC 8693)**, or **JWT bearer delegation at the identity provider (RFC 7523)**, which sends the caller's token as the assertion. The second one is not Tyk's own upstream JWT bearer, where the gateway signs an assertion and no user is involved. |
+| Token endpoint | Where the gateway exchanges the token. |
+| Token issuers | Optional: the issuers whose tokens this provider exchanges. |
+| Client authentication | A client secret (basic or post), or **Private key JWT** with the ID of a certificate stored in Tyk. |
+| Client id, Client secret | The gateway's own client at the identity provider. |
+| Audience, Scopes, Timeout | Optional: what to ask for, and how long to wait, such as `15s`. |
+
+**Delegation (Tyk 5.17)** also sends an *actor token* that names the agent. Use
+it with the **Token exchange (RFC 8693)** grant only: Tyk does not support actor
+tokens with the JWT bearer grant.
+
+| Field | Meaning |
+|---|---|
+| Actor token source | The gateway fetches it with client credentials, the caller sends it in a header (default `X-Actor-Token`), or a fixed token. A fixed token is for testing only: every call is made as the same agent. |
+| Actor token type | Access token, or JWT for identity providers that insist on it. |
+| Require the user's token to allow this actor | The user's token must name the actor in `may_act`. |
+| Remove it before the upstream, Reject calls without it | For a token the caller sends. Both are on by default. |
+
+Secrets are write-only. They go to Tyk, and AI Studio neither stores nor shows
+them. A reference such as `env://NAME`, `secrets://name`, `vault://path` or
+`consul://path` is passed on for Tyk to resolve.
+
+### Tool names and descriptions
+
+On a connection with **Remote tool overrides**, you can expose a remote
+server's tool under another name or description. Each upstream tool can have
+one override, and the exposed names must differ.
+
+### Advanced overrides
+
+**Advanced: x-tyk-api-gateway overrides** takes a JSON merge-patch (RFC 7396)
+for Tyk settings the wizard does not offer. `null` removes a key:
+
+```json
+{"middleware": {"global": {"contextVariables": {"enabled": true}}}}
+```
+
+Overrides cannot change what the wizard sets: the proxy's identity and kind,
+the listen path, consumer authentication, the upstream identity, gateway tags,
+or where requests go. Under `upstream` only `rateLimit`,
+`certificatePinning`, `mutualTLS`, `tlsTransport`, `preserveHostHeader` and
+`preserveTrailingSlash` are accepted.
+
+AI Studio checks the overrides itself first. A Dashboard then validates them
+when the proxy is created; if it refuses, AI Studio shows its message and
+saves nothing. A Tyk Gateway connection validates them in the preview.
 
 ### Choosing the tools of a remote server
 
@@ -357,14 +656,22 @@ tool names instead. Community submissions never trigger it.
 
 The upstream header value travels to the Dashboard in the create request
 and is stored nowhere in AI Studio. The definition AI Studio keeps masks it,
-as it masks `upstream.authentication`, credential-looking headers added by
-any request-header transform (global or per operation), and secret settings
+as it masks `upstream.authentication`, the value of every header added by
+a request-header transform (global or per operation), and secret settings
 under `server.authentication` (a JWT `source`, OAuth notification shared
-secrets, introspection client secrets). The server page's editor works
-on that masked copy: when a definition is pushed back, every masked value is
-restored from the live document, the push is refused if the proxy changed
-on the Dashboard since it was loaded, and a Dashboard-origin proxy needs an
-explicit confirmation before AI Studio overwrites it.
+secrets, introspection and token exchange client secrets). Header values are
+masked whatever the header is called, so a harmless one such as `X-Region`
+shows `***` too.
+
+The server page's editor works on that masked copy. When you push a
+definition:
+
+- only what you changed is written, on top of the live document, so fields
+  that AI Studio does not know are kept;
+- every masked value you left alone keeps its live value;
+- the push is refused if the proxy changed on the Dashboard since you loaded
+  it;
+- a proxy created on the Dashboard needs an explicit confirmation.
 
 Registering a server (or running tool discovery) with an upstream URL that
 carries a credential in its query string (`?api_key=`,
@@ -567,13 +874,43 @@ while Vector is down is lost, because Pump has already drained Redis.
 
 ### Attribution
 
-A call is attributed to an App when its key is one AI Studio minted for the
-App on this connection (matched by the key hash the Gateway records, or the
-key itself on a Gateway with `hash_keys` off), or, failing that, when the key
-alias names an App holding a key on this connection. OAuth, JWT, mTLS and
-keyless servers are not brokered, so their calls are counted per server
-only. AI Studio stores no API keys, request or response bodies or client
-addresses.
+A call counts for an App, and so for an [agent](./agent-identity.md#agents),
+only when the record proves who called. AI Studio looks at, in this order:
+
+1. **The key.** It is one AI Studio minted for the App on this connection,
+   matched by the key hash the Gateway records, or by the key itself on a
+   Gateway with `hash_keys` off.
+2. **The token's client**, for calls with a token from your identity provider.
+   The OAuth client is [bound to an App](./token-authentication.md), and all of
+   this is true:
+   - the server uses OAuth 2.1, validates tokens of exactly one issuer and
+     accepts no other credential;
+   - the binding is approved, no other App has an approved or pending binding
+     for the same client ID and issuer, and no other tenant has a rejected
+     one;
+   - the App already has the MCP server in AI Studio, or had access to it at
+     the time of the call. In practice, the server was added to the App while
+     it still accepted keys: a server that accepts tokens only
+     [cannot be attached to an App](#servers-without-keys).
+3. **The key alias**, for calls without an OAuth client. It names an App that
+   holds or has held a key on this connection, and the server accepts access
+   keys only.
+
+Every other call is counted for its server only. That includes:
+
+- calls to servers that accept more than one kind of credential, when the key
+  is not one of AI Studio's;
+- calls with a token to a server that the App doesn't have in AI Studio;
+- calls with a token to a server that uses plain JWT instead of OAuth 2.1;
+- calls with a token to a server that sends an actor token upstream: the agent
+  is then the actor, which Tyk does not write to its analytics;
+- calls with a token through an aggregator;
+- calls to servers with client certificates or without authentication.
+
+A call through an aggregator can be matched by key alias only when it is an
+App's own aggregator, made by AI Studio.
+
+AI Studio stores no API keys, request or response bodies or client addresses.
 
 Portal users see the MCP usage of their own Apps only. The admin views need
 the `read` action on `analytics`.
@@ -639,7 +976,8 @@ a new host.
 Tool discovery uses the same policy without that flag: an upstream on an
 internal address must be named exactly in `TYK_MCP_ALLOWED_HOSTS`, and once
 that variable is set, upstream hosts need to be listed alongside the
-Dashboards.
+Dashboards. The same goes for the authorization servers of an
+[OAuth 2.1](#oauth-2-1-consumer-authentication) proxy.
 
 ## Local development
 

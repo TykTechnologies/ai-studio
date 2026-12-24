@@ -48,7 +48,7 @@ func newEndpointShapeHarness(t *testing.T, vendor models.Vendor, endpointSuffix 
 		h.mu.Unlock()
 		serve(w, r)
 	}))
-	t.Cleanup(h.upstream.Close)
+	cleanupOnce(t, h.upstream.Close)
 
 	service := services.NewService(db)
 	budgetSvc := budget.NewService(db, services.NewTestNotificationService(db))
@@ -91,7 +91,7 @@ func newEndpointShapeHarness(t *testing.T, vendor models.Vendor, endpointSuffix 
 	// streaming response the client has finished reading, or the unified
 	// endpoint's loopback hop), and one of them starting its analyzer while
 	// waitForAnalyzers waits is itself a race (WaitGroup Add during Wait).
-	t.Cleanup(func() {
+	cleanupOnce(t, func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(ctx)

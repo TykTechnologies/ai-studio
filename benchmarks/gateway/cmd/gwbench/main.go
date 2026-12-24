@@ -72,12 +72,13 @@ func env(key, def string) string {
 
 // common holds the endpoint flags shared by seed and run.
 type common struct {
-	studio, gateway, mock, state string
+	studio, gateway, gateway2, mock, state string
 }
 
 func (c *common) register(fs *flag.FlagSet) {
 	fs.StringVar(&c.studio, "studio", env("GWBENCH_STUDIO_URL", "http://localhost:18080"), "Studio API base URL (GWBENCH_STUDIO_URL)")
 	fs.StringVar(&c.gateway, "gateway", env("GWBENCH_GATEWAY_URL", "http://localhost:18081"), "edge gateway base URL as the load generator reaches it (GWBENCH_GATEWAY_URL)")
+	fs.StringVar(&c.gateway2, "gateway-2", env("GWBENCH_GATEWAY2_URL", ""), "second edge gateway, for scenarios with a "+run.SecondEdge+" arm (GWBENCH_GATEWAY2_URL)")
 	fs.StringVar(&c.mock, "mock", env("GWBENCH_MOCK_URL", "http://localhost:18099"), "mock upstream base URL as the load generator reaches it (GWBENCH_MOCK_URL)")
 	fs.StringVar(&c.state, "state", env("GWBENCH_STATE", "benchmarks/gateway/.state/state.json"), "seed state file (holds the app secret; gitignored)")
 }
@@ -96,9 +97,13 @@ func cmdSeed(ctx context.Context, args []string) error {
 	timeout := fs.Duration("sync-timeout", 3*time.Minute, "how long to wait for edges to sync")
 	_ = fs.Parse(args)
 
+	gateways := []string{c.gateway}
+	if c.gateway2 != "" {
+		gateways = append(gateways, c.gateway2)
+	}
 	st, err := seed.Run(ctx, seed.Config{
 		StudioURL: c.studio, Email: *email, Password: *password, MockUpstreamURL: *mockUpstream,
-		Vendors: *vendors, Minimal: *minimal, Compressor: *compressor, MinEdges: *minEdges, GatewayURL: c.gateway, SyncTimeout: *timeout,
+		Vendors: *vendors, Minimal: *minimal, Compressor: *compressor, MinEdges: *minEdges, GatewayURLs: gateways, SyncTimeout: *timeout,
 	}, logf)
 	if err != nil {
 		return err
@@ -121,6 +126,7 @@ func cmdRun(ctx context.Context, args []string) error {
 	metricsToken := fs.String("metrics-token", env("GWBENCH_METRICS_TOKEN", ""), "bearer token for the metrics endpoint")
 	noSample := fs.Bool("no-sample", false, "do not sample gateway resources")
 	noAnalytics := fs.Bool("no-analytics-check", false, "skip the analytics completeness check")
+	databaseURL := fs.String("database-url", env("GWBENCH_DATABASE_URL", ""), "Studio's Postgres, to sample rows and table sizes during the run (GWBENCH_DATABASE_URL)")
 	vendors := fs.Bool("vendors", false, "configure direct OpenAI/Anthropic targets from test-secrets/vendors.env")
 	rateScale := fs.Float64("rate-scale", 1, "multiply every open-loop rate (size spike/soak runs from the ramp's knee)")
 	_ = fs.Parse(args)
@@ -133,8 +139,11 @@ func cmdRun(ctx context.Context, args []string) error {
 		return err
 	}
 	targets := map[string]scenario.Target{
-		"gateway": {BaseURL: c.gateway, Headers: map[string]string{"Authorization": "Bearer " + st.AppSecret}},
-		"mock":    {BaseURL: c.mock},
+		run.FirstEdge: {BaseURL: c.gateway, Headers: map[string]string{"Authorization": "Bearer " + st.AppSecret}},
+		"mock":        {BaseURL: c.mock},
+	}
+	if c.gateway2 != "" {
+		targets[run.SecondEdge] = scenario.Target{BaseURL: c.gateway2, Headers: targets[run.FirstEdge].Headers}
 	}
 	if st.MinimalAppSecret != "" {
 		targets["gateway-minimal"] = scenario.Target{BaseURL: c.gateway, Headers: map[string]string{"Authorization": "Bearer " + st.MinimalAppSecret}}
@@ -189,7 +198,7 @@ func cmdRun(ctx context.Context, args []string) error {
 		logf("scenario %s: %s", sc.Name, sc.Title)
 		dir, err := run.Run(ctx, run.Options{
 			Scenario: sc, Env: scenario.Env{Targets: targets, State: st}, OutRoot: *out, Quick: *quick,
-			Label: *label, Sampler: samp, AnalyticsCount: analytics, Log: logf,
+			Label: *label, Sampler: samp, HubDSN: *databaseURL, AnalyticsCount: analytics, Log: logf,
 		})
 		if dir != "" {
 			dirs = append(dirs, dir)

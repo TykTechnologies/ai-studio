@@ -4,6 +4,10 @@ on:
   pull_request:
     types: [opened, synchronize]
 
+concurrency:
+  group: ${{ github.workflow_ref }}-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
   pull-requests: write
@@ -12,21 +16,77 @@ permissions:
 jobs:
   code-review:
     runs-on: ubuntu-latest
+    # Reserve five minutes for setup and cleanup outside the 30-minute review.
+    timeout-minutes: 35
     steps:
+      - uses: probelabs/visor/prepare@ccf880d09fdef5bd5f20d43265bede9bca6ce1aa # action-v0.1.202.5
+        id: review
+        with:
+          provider: ${{ vars.VISOR_PROVIDER || 'tyk-bedrock' }}
+          bedrock-proxy: tyk-bedrock
       - name: Checkout code
+        if: steps.review.outputs.allowed == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The merge commit's first parent is the base branch: with it the
+          # review agents can run git diff HEAD^1 in this checkout (Visor
+          # reads the PR's own diff from the GitHub API).
+          fetch-depth: 2
       # Visor skips files matched by the checkout's .gitignore (it has no
       # exclude option of its own). Generated swagger adds thousands of diff
       # lines to API PRs and pushes the review checks past their time cap.
       # This only edits the runner's copy; nothing is committed.
       - name: Exclude generated files from review
+        if: steps.review.outputs.allowed == 'true'
         run: |
           printf '\n# Visor - generated files\ndocs/swagger/\n' >> .gitignore
-      - uses: probelabs/visor@02e893ad11b66319b0fca1a43622038171c1a159 # main
+      - uses: probelabs/visor@ccf880d09fdef5bd5f20d43265bede9bca6ce1aa # action-v0.1.202.5
+        if: steps.review.outputs.allowed == 'true'
+        timeout-minutes: 30
         with:
+          # Give each of the four specialist checks a model slot after the overview.
+          review-concurrency: '4'
+          review-trace: 'true'
+          review-profile: ${{ steps.review.outputs.profile }}
           app-id: ${{ secrets.PROBE_APP_ID }}
           private-key: ${{ secrets.PROBE_APP_PRIVATE_KEY }}
           installation-id: ${{ secrets.PROBE_APP_INSTALLATION_ID }}
         env:
-          GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
-          GOOGLE_API_URL: ${{ secrets.GOOGLE_API_URL }}
+          VISOR_API_KEY: >-
+            ${{ ((vars.VISOR_PROVIDER || 'tyk-bedrock') == 'tyk-bedrock' && secrets.VISOR_TYK_APP_KEY) ||
+                (vars.VISOR_PROVIDER == 'bedrock' && secrets.VISOR_BEDROCK_API_KEY) ||
+                (vars.VISOR_PROVIDER == 'google' && secrets.GOOGLE_API_KEY) ||
+                (vars.VISOR_PROVIDER == 'fireworks' && secrets.FIREWORKS_API_KEY) ||
+                (vars.VISOR_PROVIDER == 'openai' && secrets.VISOR_OPENAI_API_KEY) || '' }}
+          VISOR_MODEL: ${{ steps.review.outputs.profile == 'bedrock-proxy' && 'us.amazon.ergo-1.0' || vars[steps.review.outputs.model_var] || (steps.review.outputs.profile == 'bedrock' && 'us.amazon.ergo-1.0') || '' }}
+          VISOR_BEDROCK_PROXY_URL: https://ai-gateway.tyk.technology/llm/stream/amazon-bedrock-ergo
+          VISOR_GOOGLE_API_URL: ${{ vars.VISOR_PROVIDER == 'google' && (vars.VISOR_GOOGLE_API_URL || secrets.GOOGLE_API_URL) || '' }}
+          VISOR_OPENAI_API_URL: ${{ vars.VISOR_PROVIDER == 'openai' && vars.VISOR_OPENAI_API_URL || '' }}
+          VISOR_REVIEW_THINKING_EFFORT: ${{ vars.VISOR_PROVIDER == 'openai' && vars.VISOR_OPENAI_REASONING_EFFORT || '' }}
+          VISOR_REVIEW_SERVICE_TIER: ${{ vars.VISOR_PROVIDER == 'openai' && vars.VISOR_OPENAI_SERVICE_TIER || '' }}
+          AWS_REGION: ${{ vars.VISOR_AWS_REGION || 'us-west-2' }}
+          PROBE_MAX_OUTPUT_TOKENS: ${{ vars.VISOR_TOOL_OUTPUT_TOKENS }}
+          MAX_RESPONSE_TOKENS: ${{ vars.VISOR_MAX_RESPONSE_TOKENS }}
+          # Probe's code search runs a sub-agent that can stall until its
+          # 300s default timeout, then falls back to a plain search. Give up
+          # on it sooner so reviews finish in minutes.
+          DELEGATION_TIMEOUT_SECONDS: '60'
+          # Visor's workspace isolation reviews a worktree of the default
+          # branch (origin/HEAD), not the PR: files the PR adds are missing,
+          # changed files hold main's code, and the agents loop on "File
+          # does not exist" until the step times out. It also drops the
+          # .gitignore edit above. Off, the checks read the checkout, which
+          # is the PR merged into main.
+          VISOR_WORKSPACE_ENABLED: 'false'
+
+      # Step outputs can disappear on timeout. Read only the runner-scoped timeline.
+      - name: Attach Visor review timeline
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.review.outputs.allowed == 'true' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: visor-review-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/visor-review-${{ github.run_id }}-${{ github.run_attempt }}/review.jsonl
+          retention-days: 3
+          if-no-files-found: warn

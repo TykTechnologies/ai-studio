@@ -139,6 +139,40 @@ describe("AgentSessionDetail", () => {
     expect(drawer).toHaveTextContent("Calls not offeredshell");
   });
 
+  // TAS-126: the gateway identity (on-behalf-of subject and acting agent)
+  // shows next to the user in the header and on the span in the drawer; a
+  // viewer without content access sees the subject as a pseudonym.
+  it("shows on behalf of and the acting agent in the header and the drawer", async () => {
+    const d = detail();
+    d.session = { ...d.session, on_behalf_of: "jane@example.com", acting_agent: "42" };
+    agentTracingService.getSession.mockResolvedValue(d);
+    const list = spans.map((sp) => (sp.span_id === ids.llm1 ? { ...sp, on_behalf_of: "jane@example.com", acting_agent: "42" } : sp));
+    agentTracingService.listSpans.mockResolvedValue({ data: list, next_cursor: null, resources: [] });
+    agentTracingService.getSpan.mockImplementation((id) => Promise.resolve({ span: list.find((sp) => sp.span_id === id), events: [], resources: [] }));
+    renderPage();
+    await loaded();
+    expect(screen.getByTestId("session-on-behalf-of")).toHaveTextContent(/^jane@example\.com$/);
+    expect(screen.getByTestId("session-acting-agent")).toHaveTextContent("42");
+    fireEvent.click(row(ids.llm1));
+    let drawer = await screen.findByRole("dialog");
+    await waitFor(() => expect(drawer).toHaveTextContent("On behalf ofjane@example.com"));
+    expect(drawer).toHaveTextContent("Acting agent42");
+    fireEvent.click(row(ids.tool1));
+    drawer = await screen.findByRole("dialog");
+    await waitFor(() => expect(drawer).toHaveTextContent("web_search"));
+    expect(drawer).not.toHaveTextContent("On behalf of");
+  });
+
+  it("labels the on-behalf-of subject as a pseudonym for a viewer without content access", async () => {
+    const d = detail({ can_read_content: false, can_export: false });
+    d.session = { ...d.session, on_behalf_of: "0123456789abcdef0123456789abcdef" };
+    agentTracingService.getSession.mockResolvedValue(d);
+    renderPage();
+    await loaded();
+    expect(screen.getByTestId("session-on-behalf-of")).toHaveTextContent("0123456789abcdef0123456789abcdef (pseudonym)");
+    expect(screen.queryByTestId("session-acting-agent")).not.toBeInTheDocument();
+  });
+
   // jyx.166: the drawer explains withheld content. The reason comes from an
   // edge, which is not trusted: only allowlisted reasons get their wording,
   // any other value reads "Content withheld" and is never echoed.
@@ -233,8 +267,9 @@ describe("AgentSessionDetail", () => {
     fireEvent.change(input, { target: { value: "web" } });
     fireEvent.keyDown(input, { key: "Enter" });
     await waitFor(() => expect(agentTracingService.search).toHaveBeenCalledWith(SESSION_ID, "web"));
-    expect(await screen.findByTestId("find-count")).toHaveTextContent("1 of 1");
-    expect(row(ids.tool1)).toHaveAttribute("aria-pressed", "true");
+    // The count is on the page, empty, before the answer arrives.
+    await waitFor(() => expect(screen.getByTestId("find-count")).toHaveTextContent("1 of 1"));
+    await waitFor(() => expect(row(ids.tool1)).toHaveAttribute("aria-pressed", "true"));
   });
 
   it("opens a large session on a window of whole turns and steps it by turns", async () => {

@@ -23,6 +23,7 @@ func tokenAuthServer(t *testing.T, db *gorm.DB) *ControlServer {
 	t.Setenv("MICROGATEWAY_ENCRYPTION_KEY", testEncryptionKey)
 	server, err := NewControlServer(&Config{GRPCHost: "localhost", AuthToken: testAuthToken, MaxConcurrentStreams: 100}, db)
 	require.NoError(t, err)
+	t.Cleanup(server.Stop) // or its background services go on into the next tests
 	return server
 }
 
@@ -44,7 +45,7 @@ func TestSnapshotTokenIssuers(t *testing.T) {
 	assert.Nil(t, snap.TokenAuthSettings, "nothing saved: edges use the defaults")
 
 	good := &models.TokenIssuer{Name: "Good", Slug: "good", IssuerURL: "$SECRET/IDP_URL", Audience: "api://ai", Enabled: true,
-		PermissionsClaim: "roles", AdditionalClaims: map[string]string{"ext.org": "tyk"},
+		PermissionsClaim: "roles", SubjectMode: "never", AdditionalClaims: map[string]string{"ext.org": "tyk"},
 		RequestHeaders: map[string]string{"Authorization": "$SECRET/JWKS_TOKEN", "X-Literal": "literal-value"}, CABundle: "PEM"}
 	broken := &models.TokenIssuer{Name: "Broken", Slug: "broken", IssuerURL: "https://broken.example.com", Enabled: true,
 		RequestHeaders: map[string]string{"Authorization": "$SECRET/MISSING"}}
@@ -67,6 +68,8 @@ func TestSnapshotTokenIssuers(t *testing.T) {
 	assert.Equal(t, "azp", g.ClientIdClaim)
 	assert.Equal(t, "sub", g.SubjectClaim)
 	assert.Equal(t, "roles", g.PermissionsClaim)
+	assert.Equal(t, "generic", g.Adapter, "the default adapter is sent")
+	assert.Equal(t, "never", g.SubjectMode)
 	assert.Equal(t, map[string]string{"ext.org": "tyk"}, g.AdditionalClaims)
 	assert.Equal(t, "PEM", g.CaBundle)
 	assert.True(t, g.Enabled)
@@ -283,8 +286,9 @@ func testTokenBindingTableOnTheStream(t *testing.T, server *ControlServer, db *g
 	euTable, err := liveTokenBindings(db, "eu")
 	require.NoError(t, err)
 	assert.Equal(t, tokenbinding.Table{
-		{IssuerID: 1, TenantID: "t", ClientID: "global-client"}: uint32(global.ID),
-		{IssuerID: 1, TenantID: "t", ClientID: "eu-client"}:     uint32(eu.ID),
+		{IssuerID: 1, TenantID: "t", ClientID: "global-client"}:   {AppID: uint32(global.ID)},
+		{IssuerID: 1, TenantID: "t", ClientID: "eu-client"}:       {AppID: uint32(eu.ID)},
+		{IssuerID: 1, TenantID: "t", ClientID: "inactive-client"}: {AppID: uint32(inactive.ID), Off: true},
 	}, euTable)
 
 	stream, stop := connect(t, server, "edge-1", "default")
@@ -294,8 +298,9 @@ func testTokenBindingTableOnTheStream(t *testing.T, server *ControlServer, db *g
 	assert.True(t, first.Full)
 	table := tokenbinding.FromProto(first.Bindings)
 	assert.Equal(t, tokenbinding.Table{
-		{IssuerID: 1, TenantID: "t", ClientID: "global-client"}: uint32(global.ID),
-	}, table, "approved bindings of active Apps of the edge's namespace only")
+		{IssuerID: 1, TenantID: "t", ClientID: "global-client"}:   {AppID: uint32(global.ID)},
+		{IssuerID: 1, TenantID: "t", ClientID: "inactive-client"}: {AppID: uint32(inactive.ID), Off: true},
+	}, table, "approved bindings of the edge's namespace only, an inactive App's marked off")
 	assert.Equal(t, table.Hash(), first.Hash)
 
 	// A heartbeat announces the hash.
@@ -401,6 +406,7 @@ func tokenBindingReadsServer(t *testing.T) (*ControlServer, *gorm.DB, *tokenBind
 	require.NoError(t, db.Callback().Row().Before("gorm:row").Register("test:token_binding_reads", hook))
 	server, err := NewControlServer(&Config{GRPCHost: "localhost", AuthToken: testAuthToken, MaxConcurrentStreams: 100}, db)
 	require.NoError(t, err)
+	t.Cleanup(server.Stop) // or its background services go on into the next tests
 	return server, db, reads
 }
 
@@ -468,17 +474,17 @@ func TestTokenBindingHashIsCachedUntilAChange(t *testing.T) {
 	a := liveTestApp(t, db)
 	reads.n.Store(0)
 
-	empty := server.tokenBindingHash("default")
-	assert.Equal(t, empty, server.tokenBindingHash("default"))
+	empty := server.heartbeatTokenState("default").hash
+	assert.Equal(t, empty, server.heartbeatTokenState("default").hash)
 	assert.EqualValues(t, 1, reads.n.Load(), "the second heartbeat reads the cache")
 
 	require.NoError(t, db.Create(&models.AppTokenBinding{AppID: a.ID, IssuerID: 1, ClientID: "c", ApprovalStatus: models.TokenBindingApproved}).Error)
-	assert.Equal(t, empty, server.tokenBindingHash("default"), "no event yet: the cached hash")
+	assert.Equal(t, empty, server.heartbeatTokenState("default").hash, "no event yet: the cached hash")
 	ev, err := eventbridge.NewEvent(topicTokenBindingsChanged, "control", eventbridge.DirLocal, map[string]any{})
 	require.NoError(t, err)
 	server.eventBus.Publish(ev)
-	want := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: uint32(a.ID)}.Hash()
-	require.Eventually(t, func() bool { return server.tokenBindingHash("default") == want }, 5*time.Second, 10*time.Millisecond)
+	want := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: {AppID: uint32(a.ID)}}.Hash()
+	require.Eventually(t, func() bool { return server.heartbeatTokenState("default").hash == want }, 5*time.Second, 10*time.Millisecond)
 
 	// A change while the table is read: what was read is not cached over
 	// it, so the next heartbeat reads again.
@@ -486,9 +492,9 @@ func TestTokenBindingHashIsCachedUntilAChange(t *testing.T) {
 	change := server.tokenBindingTables.invalidate
 	reads.during.Store(&change)
 	before := reads.n.Load()
-	server.tokenBindingHash("default")
+	server.heartbeatTokenState("default")
 	reads.during.Store(nil)
-	server.tokenBindingHash("default")
+	server.heartbeatTokenState("default")
 	assert.EqualValues(t, before+2, reads.n.Load(), "the read that met a change was not cached")
 }
 
@@ -505,9 +511,9 @@ func TestTokenBindingsWithheldFromUnlicensedNamespaces(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, admitted)
 
-	want := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: uint32(a.ID)}
-	assert.Equal(t, want.Hash(), server.tokenBindingHash("team-a"))
-	assert.Equal(t, tokenbinding.Table{}.Hash(), server.tokenBindingHash("team-b"), "unlicensed: the empty table's hash")
+	want := tokenbinding.Table{{IssuerID: 1, ClientID: "c"}: {AppID: uint32(a.ID)}}
+	assert.Equal(t, want.Hash(), server.heartbeatTokenState("team-a").hash)
+	assert.Equal(t, tokenbinding.Table{}.Hash(), server.heartbeatTokenState("team-b").hash, "unlicensed: the empty table's hash")
 
 	licensed, unlicensed := newFakeEdgeStream(), newFakeEdgeStream()
 	server.edgeMutex.Lock()
@@ -569,8 +575,12 @@ func TestPushTokenBindingsSlowEdgeDelaysNoOther(t *testing.T) {
 	server.edgeMutex.Unlock()
 
 	first := server.pushTokenBindings()
-	require.Eventually(t, func() bool { return len(tokenBindingMessages(fast)) == 1 }, time.Second, 5*time.Millisecond,
+	require.Eventually(t, func() bool { return len(tokenBindingMessages(fast)) == 1 }, 10*time.Second, 5*time.Millisecond,
 		"the fast edge gets the push while the slow one blocks")
+	// Its sender may start later than the fast edge's. One that has not read
+	// the table yet would send the changes below with its first message.
+	require.Eventually(t, func() bool { return slow.sends.Load() == 1 }, 10*time.Second, 5*time.Millisecond,
+		"the push to the slow edge is in flight")
 
 	// Two more changes while the slow edge is still sending its first.
 	for i, client := range []string{"c2", "c3"} {
@@ -578,7 +588,10 @@ func TestPushTokenBindingsSlowEdgeDelaysNoOther(t *testing.T) {
 		require.NoError(t, db.Create(&models.AppTokenBinding{AppID: b.ID, IssuerID: 1, ClientID: client, ApprovalStatus: models.TokenBindingApproved}).Error)
 		server.tokenBindingTables.invalidate()
 		<-server.pushTokenBindings() // the slow edge is skipped, so this returns
-		require.Len(t, tokenBindingMessages(fast), i+2)
+		// The fast edge's previous sender may not have ended yet. It then
+		// sends this change, and the push did not wait for it.
+		require.Eventually(t, func() bool { return len(tokenBindingMessages(fast)) == i+2 }, 10*time.Second, 5*time.Millisecond,
+			"the fast edge gets change %d", i+1)
 	}
 	assert.EqualValues(t, 1, slow.sends.Load(), "one push in flight to the slow edge, none piled up")
 
@@ -588,7 +601,7 @@ func TestPushTokenBindingsSlowEdgeDelaysNoOther(t *testing.T) {
 	require.Len(t, got, 2, "the push in flight, then one catch-up for both changes")
 	assert.True(t, got[0].Full)
 	assert.False(t, got[1].Full, "the catch-up is the delta from what it holds")
-	assert.Equal(t, server.tokenBindingHash("default"), got[1].Hash, "current without a heartbeat or another push")
+	assert.Equal(t, server.heartbeatTokenState("default").hash, got[1].Hash, "current without a heartbeat or another push")
 	assert.False(t, server.edgeConnections["slow"].tokenBindings.pushing.Load(), "its sender has ended")
 
 	// Free again: the next change reaches it as before.
@@ -597,7 +610,7 @@ func TestPushTokenBindingsSlowEdgeDelaysNoOther(t *testing.T) {
 	server.tokenBindingTables.invalidate()
 	<-server.pushTokenBindings()
 	require.Len(t, tokenBindingMessages(slow.fakeEdgeStream), 3)
-	assert.Equal(t, server.tokenBindingHash("default"), tokenBindingMessages(slow.fakeEdgeStream)[2].Hash)
+	assert.Equal(t, server.heartbeatTokenState("default").hash, tokenBindingMessages(slow.fakeEdgeStream)[2].Hash)
 }
 
 // A sender whose edge reconnected while it was sending sends its catch-up
@@ -630,4 +643,48 @@ func TestPushTokenBindingsCatchUpSkipsASupersededStream(t *testing.T) {
 	close(old.release)
 	<-first
 	assert.Len(t, tokenBindingMessages(old.fakeEdgeStream), 1, "no catch-up on the superseded stream")
+}
+
+// TAS-84 znqr.49: enabled SPIFFE trust domains travel to edges and count in
+// the checksum; disabled ones do not.
+func TestSnapshotSPIFFETrustDomains(t *testing.T) {
+	server, db := setupTestServer(t, nil)
+	checksum := func() (*pb.ConfigurationSnapshot, string) {
+		t.Helper()
+		snap, err := server.getConfigurationSnapshot("")
+		require.NoError(t, err)
+		return snap, snap.Checksum
+	}
+	snap, base := checksum()
+	assert.Empty(t, snap.SpiffeTrustDomains)
+
+	bundle := `{"keys":[{"kty":"EC","use":"jwt-svid","kid":"k1"}]}`
+	on := &models.SPIFFETrustDomain{Name: "Prod", TrustDomain: "example.org", Audiences: []string{"gw", "gw2"}, BundleSource: "static", StaticBundle: bundle, Enabled: true}
+	web := &models.SPIFFETrustDomain{Name: "Web", TrustDomain: "web.example", Audiences: []string{"gw"}, BundleSource: "https_web",
+		BundleEndpointURL: "https://spire.web.example/bundle", CABundle: "PEM", Enabled: true}
+	off := &models.SPIFFETrustDomain{Name: "Off", TrustDomain: "off.example", Audiences: []string{"gw"}, StaticBundle: bundle}
+	for _, d := range []*models.SPIFFETrustDomain{on, web, off} {
+		require.NoError(t, db.Create(d).Error)
+	}
+	require.NoError(t, db.Model(off).Update("enabled", false).Error)
+
+	snap, with := checksum()
+	assert.NotEqual(t, base, with, "a trust domain moves the checksum")
+	require.Len(t, snap.SpiffeTrustDomains, 2, "disabled trust domains are not sent")
+	assert.Equal(t, &pb.SPIFFETrustDomainConfig{Id: uint32(on.ID), Name: "Prod", TrustDomain: "example.org", Audiences: []string{"gw", "gw2"},
+		BundleSource: "static", StaticBundle: bundle}, snap.SpiffeTrustDomains[0])
+	w := snap.SpiffeTrustDomains[1]
+	assert.Equal(t, "https_web", w.BundleSource)
+	assert.Equal(t, "https://spire.web.example/bundle", w.BundleEndpointUrl)
+	assert.Equal(t, "PEM", w.CaBundle)
+
+	on.Audiences = []string{"gw"}
+	require.NoError(t, db.Save(on).Error)
+	_, edited := checksum()
+	assert.NotEqual(t, with, edited, "a change moves it")
+
+	require.NoError(t, db.Model(on).Update("enabled", false).Error)
+	require.NoError(t, db.Model(web).Update("enabled", false).Error)
+	_, none := checksum()
+	assert.Equal(t, base, none, "all disabled: as before")
 }

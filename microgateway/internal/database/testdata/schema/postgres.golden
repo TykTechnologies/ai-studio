@@ -15,6 +15,13 @@ TABLE access_tokens
   column app_id bigint(int8) nullable=YES precision=64 scale=0
   column scope character varying(varchar) nullable=YES len=255
   column expires_at timestamp with time zone(timestamptz) nullable=NO
+  column grant_type character varying(varchar) nullable=NO len=32 default=''::character varying
+  column identity text(text) nullable=NO default=''::text
+  column sign_in_agent_type character varying(varchar) nullable=NO len=64 default=''::character varying
+  column sign_in_project_id bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column sign_in_policy_id character varying(varchar) nullable=NO len=255 default=''::character varying
+  column sign_in_policy_version character varying(varchar) nullable=NO len=64 default=''::character varying
+  column sign_in_policy_checksum character varying(varchar) nullable=NO len=128 default=''::character varying
 TABLE analytics_events
   constraint analytics_events_pkey PRIMARY KEY (id)
   constraint fk_analytics_events_credential FOREIGN KEY (credential_id) REFERENCES credentials(id)
@@ -68,6 +75,25 @@ TABLE analytics_events
   column shadow_route text(text) nullable=YES
   column on_behalf_of character varying(varchar) nullable=YES len=255
   column acting_agent character varying(varchar) nullable=YES len=255
+  column on_behalf_of_issuer character varying(varchar) nullable=YES len=255
+  column subject_verification character varying(varchar) nullable=YES len=16
+  column acting_agent_issuer character varying(varchar) nullable=YES len=255
+  column client_id character varying(varchar) nullable=YES len=255
+  column agent_id bigint(int8) nullable=YES precision=64 scale=0
+  column identity_user_id bigint(int8) nullable=YES precision=64 scale=0
+  column delegation_mode character varying(varchar) nullable=YES len=16
+  column assurance character varying(varchar) nullable=YES len=16
+  column credential_type character varying(varchar) nullable=YES len=16
+  column delegation_depth bigint(int8) nullable=YES precision=64 scale=0
+  column agent_type_id character varying(varchar) nullable=YES len=255
+  column agent_type_version character varying(varchar) nullable=YES len=255
+  column agent_type_source character varying(varchar) nullable=YES len=16
+  column managed_policy_id character varying(varchar) nullable=YES len=255
+  column managed_policy_version character varying(varchar) nullable=YES len=255
+  column managed_policy_verification character varying(varchar) nullable=YES len=16
+  column session_id character varying(varchar) nullable=YES len=255
+  column identity_contract_version character varying(varchar) nullable=YES len=8
+  column prior_actors text(text) nullable=YES
   column failover_from_llm_id bigint(int8) nullable=YES precision=64 scale=0
   column failover_attempt bigint(int8) nullable=YES precision=64 scale=0 default=0
   column request_kind character varying(varchar) nullable=YES len=16 default=''::character varying
@@ -172,11 +198,24 @@ TABLE apps
   column project_code character varying(varchar) nullable=NO len=64 default=''::character varying
   column project_archived boolean(bool) nullable=NO default=false
   column managed_by_project boolean(bool) nullable=NO default=false
+  column expected_agent_types jsonb(jsonb) nullable=YES
+  column agent_type_mismatch_action character varying(varchar) nullable=NO len=16 default=''::character varying
+  column agent boolean(bool) nullable=NO default=false
+  column kind character varying(varchar) nullable=NO len=32 default=''::character varying
 TABLE budget_blocks
   constraint budget_blocks_pkey PRIMARY KEY (app_id)
   index CREATE UNIQUE INDEX budget_blocks_pkey ON budget_blocks USING btree (app_id)
   column app_id bigint(int8) nullable=NO precision=64 scale=0
   column reason character varying(varchar) nullable=YES len=255
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
+TABLE budget_spends
+  constraint budget_spends_pkey PRIMARY KEY (scope, spend_key, period_start, period_end)
+  index CREATE UNIQUE INDEX budget_spends_pkey ON budget_spends USING btree (scope, spend_key, period_start, period_end)
+  column scope character varying(varchar) nullable=NO len=16
+  column spend_key character varying(varchar) nullable=NO len=255
+  column period_start bigint(int8) nullable=NO precision=64 scale=0
+  column period_end bigint(int8) nullable=NO precision=64 scale=0
+  column spent numeric(numeric) nullable=NO
   column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE budget_usage
   constraint budget_usage_pkey PRIMARY KEY (id)
@@ -256,6 +295,10 @@ TABLE datasources
   column namespace text(text) nullable=YES default=''::text
   column governed_metadata jsonb(jsonb) nullable=YES
   column tracing_content_mode_max text(text) nullable=YES
+  column min_assurance character varying(varchar) nullable=NO len=16 default=''::character varying
+  column require_subject character varying(varchar) nullable=NO len=32 default=''::character varying
+  column max_delegation_depth bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column required_acr character varying(varchar) nullable=NO len=255 default=''::character varying
   column allow_internal_host boolean(bool) nullable=NO default=false
   column embed_allow_internal_host boolean(bool) nullable=NO default=false
 TABLE edge_instances
@@ -310,6 +353,26 @@ TABLE filters
   column kind text(text) nullable=YES default='script'::text
   column config text(text) nullable=YES
   column namespace text(text) nullable=YES default=''::text
+TABLE hub_lists
+  constraint hub_lists_pkey PRIMARY KEY (kind)
+  index CREATE UNIQUE INDEX hub_lists_pkey ON hub_lists USING btree (kind)
+  column kind character varying(varchar) nullable=NO len=64
+  column hash character varying(varchar) nullable=YES len=64
+  column namespace character varying(varchar) nullable=YES len=255
+  column stored_at timestamp with time zone(timestamptz) nullable=YES
+  column data bytea(bytea) nullable=YES
+TABLE identity_budgets
+  constraint identity_budgets_pkey PRIMARY KEY (scope, identity_key)
+  index CREATE UNIQUE INDEX identity_budgets_pkey ON identity_budgets USING btree (scope, identity_key)
+  column scope character varying(varchar) nullable=NO len=16
+  column identity_key character varying(varchar) nullable=NO len=255
+  column limit_amount numeric(numeric) nullable=NO
+  column period character varying(varchar) nullable=YES len=16
+  column start_date timestamp with time zone(timestamptz) nullable=YES
+  column period_start timestamp with time zone(timestamptz) nullable=YES
+  column period_end timestamp with time zone(timestamptz) nullable=YES
+  column block character varying(varchar) nullable=YES len=255
+  column updated_at timestamp with time zone(timestamptz) nullable=YES
 TABLE llm_budget_blocks
   constraint llm_budget_blocks_pkey PRIMARY KEY (llm_id)
   index CREATE UNIQUE INDEX llm_budget_blocks_pkey ON llm_budget_blocks USING btree (llm_id)
@@ -377,6 +440,11 @@ TABLE llms
   column selectable_models jsonb(jsonb) nullable=YES
   column tracing_content_mode_max text(text) nullable=YES
   column tracing_propagation_opt_out boolean(bool) nullable=NO default=false
+  column vendor_end_user_id boolean(bool) nullable=NO default=false
+  column min_assurance character varying(varchar) nullable=NO len=16 default=''::character varying
+  column require_subject character varying(varchar) nullable=NO len=32 default=''::character varying
+  column max_delegation_depth bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column required_acr character varying(varchar) nullable=NO len=255 default=''::character varying
   column rate_limit_rules jsonb(jsonb) nullable=YES
   column allow_internal_host boolean(bool) nullable=NO default=false
 TABLE model_mappings
@@ -458,6 +526,7 @@ TABLE native_resources
   column user_id bigint(int8) nullable=YES precision=64 scale=0
   column on_behalf_of character varying(varchar) nullable=YES len=255
   column acting_agent character varying(varchar) nullable=YES len=255
+  column identity text(text) nullable=YES
   column project_id bigint(int8) nullable=YES precision=64 scale=0
   column resource_type character varying(varchar) nullable=NO len=128
   column vendor_resource_id character varying(varchar) nullable=NO len=255
@@ -593,11 +662,28 @@ TABLE synced_credentials
   column synced_at timestamp with time zone(timestamptz) nullable=YES
 TABLE token_bindings
   constraint token_bindings_pkey PRIMARY KEY (issuer_id, tenant_id, client_id)
+  index CREATE INDEX idx_token_bindings_app_id ON token_bindings USING btree (app_id)
   index CREATE UNIQUE INDEX token_bindings_pkey ON token_bindings USING btree (issuer_id, tenant_id, client_id)
   column issuer_id bigint(int8) nullable=NO precision=64 scale=0
   column tenant_id character varying(varchar) nullable=NO len=255
   column client_id character varying(varchar) nullable=NO len=255
   column app_id bigint(int8) nullable=NO precision=64 scale=0
+  column agent boolean(bool) nullable=NO default=false
+  column app_off boolean(bool) nullable=NO default=false
+TABLE token_user_links
+  constraint token_user_links_pkey PRIMARY KEY (issuer_id, subject)
+  index CREATE INDEX idx_token_user_links_user_id ON token_user_links USING btree (user_id)
+  index CREATE UNIQUE INDEX token_user_links_pkey ON token_user_links USING btree (issuer_id, subject)
+  column issuer_id bigint(int8) nullable=NO precision=64 scale=0
+  column subject character varying(varchar) nullable=NO len=255
+  column issuer_key character varying(varchar) nullable=NO len=64 default=''::character varying
+  column user_id bigint(int8) nullable=NO precision=64 scale=0
+  column default_project_id bigint(int8) nullable=NO precision=64 scale=0 default=0
+  column has_member_app boolean(bool) nullable=NO default=false
+  column entitlements text(text) nullable=NO default=''::text
+  column entitlements_set boolean(bool) nullable=NO default=false
+  column groups text(text) nullable=NO default=''::text
+  column disabled boolean(bool) nullable=NO default=false
 TABLE tool_filters
   constraint tool_filters_pkey PRIMARY KEY (tool_id, filter_id)
   index CREATE UNIQUE INDEX tool_filters_pkey ON tool_filters USING btree (tool_id, filter_id)

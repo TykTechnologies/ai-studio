@@ -1,0 +1,135 @@
+package wire
+
+import (
+	"bytes"
+	"math"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger"
+	pb "github.com/TykTechnologies/midsommar/v2/proto"
+)
+
+func hash(b byte) []byte { return bytes.Repeat([]byte{b}, 16) }
+
+func ptr[T any](v T) *T { return &v }
+
+// fullCall has a value in every column.
+func fullCall() *Call {
+	at := time.Date(2026, 12, 23, 9, 30, 0, 123456000, time.UTC)
+	return &Call{
+		Call: &models.LedgerCall{
+			CallID: hash(1), CalledAt: at, RequestID: "req", EdgeID: "edge-1",
+			AppID: 1, UserID: 2, SessionID: "s", ThreadID: "agent", TurnID: "turn",
+			LLMID: 3, Vendor: "anthropic", Model: "claude-x", WireFormat: contextledger.FormatAnthropic,
+			FPVersion: 1, KeyID: 7, TaxonomyVersionID: 5,
+			Delta: contextledger.DeltaRewrite, ParentCallID: hash(2), KeptBlocks: 1, StaticCallID: hash(3), StaticBlocks: 1, MessageBlocks: 2,
+			StaticSet: hash(4), StaticDigest: hash(5), StaticDigestReceived: hash(6), ChainHash: hash(7), ChainHashReceived: hash(8),
+			SettingsDigest: hash(9), SettingsDigestReceived: hash(10), PromptCacheKey: hash(11), PromptCacheKeyReceived: hash(12),
+			CacheMarkers:   []contextledger.CacheMarker{{Part: contextledger.MarkerInMessages, Block: 1, TTLSeconds: 3600}},
+			UncachedTokens: 13, CacheReadTokens: 14, CacheWriteTokens: 16, CacheWrite1hTokens: 15, OutputTokens: 18, ReasoningTokens: ptr(int64(17)),
+		},
+		Blocks: []*models.LedgerBlock{{
+			CallID: hash(1), CalledAt: at, Part: contextledger.PartInput, Ordinal: 1, Kind: contextledger.KindToolResult, Role: contextledger.RoleUser,
+			Name: "Read", Fingerprint: hash(13), ChainHash: hash(14), ToolRef: hash(15)[:contextledger.ToolRefSize], Bytes: 100, Tokens: 25, Apportioned: true,
+			CategoryID: contextledger.CategoryUserInput, Source: contextledger.SourceModel, ClassifierLLMID: ptr(uint(4)), Confidence: ptr(float32(0.5)),
+		}},
+	}
+}
+
+func send(t *testing.T, c *Call) *pb.LedgerCallProto {
+	t.Helper()
+	msg, err := proto.Marshal(ToProto(c.Call, c.Blocks))
+	require.NoError(t, err)
+	p := &pb.LedgerCallProto{}
+	require.NoError(t, proto.Unmarshal(msg, p))
+	return p
+}
+
+func TestRoundTrip(t *testing.T) {
+	full := fullCall()
+	for _, v := range []any{*full.Call, *full.Blocks[0]} { // a new column must be added here, and to the message
+		for i, rv := 0, reflect.ValueOf(v); i < rv.NumField(); i++ {
+			if rv.Type().Field(i).Name == "EdgeNamespace" { // the hub's own
+				continue
+			}
+			require.False(t, rv.Field(i).IsZero(), "%T.%s", v, rv.Type().Field(i).Name)
+		}
+	}
+	got, err := FromProto(send(t, full), "edge-1")
+	require.NoError(t, err)
+	assert.Equal(t, full, got)
+
+	// What a call does not have stays NULL.
+	first := fullCall()
+	c, b := first.Call, first.Blocks[0]
+	c.Delta, c.ParentCallID, c.KeptBlocks, c.ReasoningTokens, c.CacheMarkers = contextledger.DeltaFirst, nil, 0, nil, nil
+	c.StaticDigestReceived, c.ChainHashReceived, c.SettingsDigestReceived, c.PromptCacheKey, c.PromptCacheKeyReceived = nil, nil, nil, nil, nil
+	b.Part, b.ChainHash, b.ToolRef, b.ClassifierLLMID, b.Confidence = contextledger.PartOutput, nil, nil, nil, nil
+	got, err = FromProto(send(t, first), "edge-1")
+	require.NoError(t, err)
+	assert.Equal(t, first, got)
+}
+
+// A tool name is the client's. One the column does not take is cut on the edge.
+func TestToProto_LongName(t *testing.T) {
+	c := fullCall()
+	c.Blocks[0].Name = "a\x00" + strings.Repeat("é", 300)
+	got, err := FromProto(send(t, c), "edge-1")
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(got.Blocks[0].Name), 255)
+	assert.NotContains(t, got.Blocks[0].Name, "\x00")
+}
+
+func TestFromProto_Refuses(t *testing.T) {
+	long := strings.Repeat("x", 256)
+	for name, change := range map[string]func(p *pb.LedgerCallProto){
+		"no time":            func(p *pb.LedgerCallProto) { p.CalledAt = nil },
+		"bad time":           func(p *pb.LedgerCallProto) { p.CalledAt.Nanos = -1 },
+		"no session":         func(p *pb.LedgerCallProto) { p.SessionId = "" },
+		"long session":       func(p *pb.LedgerCallProto) { p.SessionId = long },
+		"long thread":        func(p *pb.LedgerCallProto) { p.ThreadId = long },
+		"long turn":          func(p *pb.LedgerCallProto) { p.TurnId = long },
+		"long vendor":        func(p *pb.LedgerCallProto) { p.Vendor = long },
+		"long model":         func(p *pb.LedgerCallProto) { p.Model = long },
+		"long name":          func(p *pb.LedgerCallProto) { p.Blocks[0].Name = long },
+		"NUL":                func(p *pb.LedgerCallProto) { p.TurnId = "a\x00" },
+		"not UTF-8":          func(p *pb.LedgerCallProto) { p.TurnId = "a\xff" },
+		"format":             func(p *pb.LedgerCallProto) { p.WireFormat = "new" },
+		"call id":            func(p *pb.LedgerCallProto) { p.CallId = nil },
+		"short hash":         func(p *pb.LedgerCallProto) { p.ChainHashReceived = []byte{1} },
+		"empty hash":         func(p *pb.LedgerCallProto) { p.PromptCacheKey = []byte{} },
+		"long tool ref":      func(p *pb.LedgerCallProto) { p.Blocks[0].ToolRef = hash(15) },
+		"short tool ref":     func(p *pb.LedgerCallProto) { p.Blocks[0].ToolRef = []byte{1} },
+		"version":            func(p *pb.LedgerCallProto) { p.FpVersion = math.MaxUint32 },
+		"delta":              func(p *pb.LedgerCallProto) { p.Delta = 4 },
+		"first, with parent": func(p *pb.LedgerCallProto) { p.Delta = uint32(contextledger.DeltaFirst) },
+		"no parent":          func(p *pb.LedgerCallProto) { p.ParentCallId = nil },
+		"kept":               func(p *pb.LedgerCallProto) { p.KeptBlocks = 3 },
+		"tokens":             func(p *pb.LedgerCallProto) { p.OutputTokens = math.MaxUint64 },
+		"markers":            func(p *pb.LedgerCallProto) { p.CacheMarkers = make([]*pb.CacheMarkerProto, 9) },
+		"marker part":        func(p *pb.LedgerCallProto) { p.CacheMarkers[0].Part = "x" },
+		"block part":         func(p *pb.LedgerCallProto) { p.Blocks[0].Part = 4 },
+		"block count":        func(p *pb.LedgerCallProto) { p.Blocks[0].Tokens = math.MaxUint32 },
+		"category":           func(p *pb.LedgerCallProto) { p.Blocks[0].CategoryId = 1 << 20 },
+		"no chain":           func(p *pb.LedgerCallProto) { p.Blocks[0].ChainHash = nil },
+		"block twice":        func(p *pb.LedgerCallProto) { p.Blocks = append(p.Blocks, p.Blocks[0]) },
+		"many blocks":        func(p *pb.LedgerCallProto) { p.Blocks = make([]*pb.LedgerBlockProto, contextledger.MaxBlocks+1) },
+	} {
+		p := send(t, fullCall())
+		change(p)
+		_, err := FromProto(p, "edge-1")
+		assert.Error(t, err, name)
+	}
+	_, err := FromProto(send(t, fullCall()), long)
+	assert.Error(t, err, "edge id")
+	_, err = FromProto(nil, "edge-1")
+	assert.Error(t, err)
+}

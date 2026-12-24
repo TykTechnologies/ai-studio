@@ -33,15 +33,17 @@ func TestNativeCountTokens_AllowListAndLogOnly(t *testing.T) {
 	assert.Equal(t, "anthropic-vendor-key", calls[0].Headers.Get("x-api-key"))
 
 	// A model off the allow-list never reaches the vendor.
-	resp, out = h.do(h.keyA, http.MethodPost, countTokensPath, `{"model":"claude-sol","messages":[]}`)
+	const offList = `{"model":"claude-sol","messages":[]}`
+	resp, out = h.do(h.keyA, http.MethodPost, countTokensPath, offList)
 	require.Equal(t, http.StatusForbidden, resp.StatusCode, "%s", out)
 	typ, msg := nativeErr(t, out)
 	assert.Equal(t, "permission_error", typ)
 	assert.Equal(t, "model 'claude-sol' is not allowed", msg)
 
 	// Malformed bodies, duplicate keys included, are refused.
-	for _, b := range []string{`{"messages":[]}`, `nope`, `{"model":"claude-luna","model":"claude-sol"}`,
-		`{"model":"claude-luna","messages":[{"role":"user","content":"a","Content":"b"}]}`} {
+	malformed := []string{`{"messages":[]}`, `nope`, `{"model":"claude-luna","model":"claude-sol"}`,
+		`{"model":"claude-luna","messages":[{"role":"user","content":"a","Content":"b"}]}`}
+	for _, b := range malformed {
 		resp, out = h.do(h.keyA, http.MethodPost, countTokensPath, b)
 		require.Equal(t, http.StatusBadRequest, resp.StatusCode, "%s: %s", b, out)
 		_, msg := nativeErr(t, out)
@@ -52,10 +54,19 @@ func TestNativeCountTokens_AllowListAndLogOnly(t *testing.T) {
 	assert.Empty(t, h.chatRecords(h.appA), "counting tokens costs nothing")
 	logs := h.proxyLogs(h.appA, 6)
 	require.Len(t, logs, 6, "one proxy log per call")
-	assert.Equal(t, http.StatusOK, logs[0].ResponseCode)
-	assert.Equal(t, body, logs[0].RequestBody)
-	assert.Equal(t, `{"input_tokens":42}`, logs[0].ResponseBody)
-	assert.Equal(t, http.StatusForbidden, logs[1].ResponseCode)
+	// Each call is logged on its own goroutine, so the rows come in any order.
+	codes := map[string]int{}
+	for _, l := range logs {
+		codes[l.RequestBody] = l.ResponseCode
+		if l.RequestBody == body {
+			assert.Equal(t, `{"input_tokens":42}`, l.ResponseBody)
+		}
+	}
+	want := map[string]int{body: http.StatusOK, offList: http.StatusForbidden}
+	for _, b := range malformed {
+		want[b] = http.StatusBadRequest
+	}
+	assert.Equal(t, want, codes)
 }
 
 // count_tokens touches no vendor resource: it needs no vendor credential for

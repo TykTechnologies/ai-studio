@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -35,7 +36,9 @@ import (
 // DEFAULT_APP_BUDGET, active when the caller may publish); on update an
 // omitted one keeps its stored value, and a sent one is compared and
 // written (a change of is_active needs apps:publish, as on PATCH). So are
-// team_id, project_id (null unpins), tracing, plugin_resources and the
+// an agent App's agent_type, min_assurance, may_assert_subject and
+// assert_subject_pattern, team_id, project_id (null
+// unpins), tracing, plugin_resources and the
 // Enterprise MCP server and router bindings, as on PATCH. The object
 // checks (appUpdateGate) run before the no-op compare. The credential is
 // never part of the spec: a create mints it as POST does, and an update
@@ -200,6 +203,22 @@ func (a *API) decodeAppApply(c *gin.Context) (*models.App, bool) {
 	for _, id := range attrs.DatasourceIDs {
 		desired.Datasources = append(desired.Datasources, models.Datasource{ID: id})
 	}
+	if attrs.AgentType != nil {
+		desired.AgentType = *attrs.AgentType
+	}
+	if attrs.MinAssurance != nil {
+		desired.MinAssurance = *attrs.MinAssurance
+	}
+	if attrs.MayAssertSubject != nil {
+		desired.MayAssertSubject = *attrs.MayAssertSubject
+	}
+	if attrs.AssertSubjectPattern != nil {
+		// A pattern that is not valid is refused by the update core.
+		desired.AssertSubjectPattern = *attrs.AssertSubjectPattern
+		if p, err := authidentity.NormalizeSubjectPattern(*attrs.AssertSubjectPattern); err == nil {
+			desired.AssertSubjectPattern = p
+		}
+	}
 	desired.TeamID = attrs.TeamID
 	desired.ProjectID = attrs.ProjectID
 	if attrs.Tracing != nil {
@@ -281,6 +300,12 @@ type appSpec struct {
 	MCPServerIDs      []uint                     `json:"mcp_server_ids,omitempty"`
 	ModelRouterIDs    []uint                     `json:"model_router_ids,omitempty"`
 	SemanticRouterIDs []uint                     `json:"semantic_router_ids,omitempty"`
+	// AgentType, MinAssurance, MayAssertSubject and AssertSubjectPattern are
+	// an agent App's, compared when sent.
+	AgentType            *string `json:"agent_type,omitempty"`
+	MinAssurance         *string `json:"min_assurance,omitempty"`
+	MayAssertSubject     *bool   `json:"may_assert_subject,omitempty"`
+	AssertSubjectPattern *string `json:"assert_subject_pattern,omitempty"`
 	// budgetSent records that monthly_budget was compared (null included).
 	BudgetSent bool `json:"budget_sent,omitempty"`
 }
@@ -290,6 +315,7 @@ type appSpec struct {
 // plugin resources from the request, a stored one from the database.
 func (a *API) appOwned(req *appApplyRequest) func(*models.App) any {
 	present := req.present
+	attrs := &req.input.Data.Attributes
 	has := func(k string) bool { _, ok := present[k]; return ok }
 	return func(app *models.App) any {
 		spec := appSpec{
@@ -343,6 +369,22 @@ func (a *API) appOwned(req *appApplyRequest) func(*models.App) any {
 		if has("tracing") {
 			tracing := app.Tracing
 			spec.Tracing = &tracing
+		}
+		if attrs.AgentType != nil {
+			agentType := app.AgentType
+			spec.AgentType = &agentType
+		}
+		if attrs.MinAssurance != nil {
+			minAssurance := app.MinAssurance
+			spec.MinAssurance = &minAssurance
+		}
+		if attrs.MayAssertSubject != nil {
+			may := app.MayAssertSubject
+			spec.MayAssertSubject = &may
+		}
+		if attrs.AssertSubjectPattern != nil {
+			pattern := app.AssertSubjectPattern
+			spec.AssertSubjectPattern = &pattern
 		}
 		idsOf := func(n int, id func(int) uint) []uint {
 			out := make([]uint, 0, n)

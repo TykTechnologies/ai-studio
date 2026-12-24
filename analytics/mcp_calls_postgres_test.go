@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/testinfra/pgtest"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/driver/postgres"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm/logger"
@@ -27,6 +28,7 @@ func TestDatabaseHandler_RecordMCPCalls_Postgres(t *testing.T) {
 	}
 	db, err := gorm.Open(postgres.Open(dsn), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
+	pgtest.CloseAtEnd(t, db)
 	require.NoError(t, db.Migrator().DropTable(&models.MCPCallRecord{}))
 	require.NoError(t, db.AutoMigrate(&models.MCPCallRecord{}))
 	t.Cleanup(func() { db.Exec("DELETE FROM mcp_call_records") })

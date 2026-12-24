@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/hubdb"
 	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/probe"
 	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/sampler"
 	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/scenario"
@@ -34,15 +35,21 @@ type Options struct {
 	// Label is free text recorded in the manifest (e.g. "cloud c7i.2xlarge").
 	Label   string
 	Sampler *sampler.Config
+	// HubDSN, when set, samples Studio's Postgres into hub.jsonl.
+	HubDSN string
 	// AnalyticsCount, when set, returns how many proxy-log rows Studio holds
 	// for the benchmark app. It is read before and after the run to check
 	// that the gateway recorded every request it answered.
 	AnalyticsCount func(context.Context) (int, error)
-	// AnalyticsArm is the arm whose requests reach the gateway (default
-	// "gateway").
-	AnalyticsArm string
-	Log          func(string, ...any)
+	Log            func(string, ...any)
 }
+
+// The targets that are edges serving the benchmark app. SecondEdge is optional
+// (compose/two-replicas.yaml).
+const (
+	FirstEdge  = "gateway"
+	SecondEdge = "gateway-2"
+)
 
 // Analytics is the before/after proxy-log count.
 type Analytics struct {
@@ -51,8 +58,11 @@ type Analytics struct {
 	// Expected is how many requests the gateway answered (any HTTP status).
 	Expected int `json:"expected"`
 	// Settled is false if the count was still changing when we gave up.
-	Settled bool   `json:"settled"`
-	Err     string `json:"err,omitempty"`
+	Settled bool `json:"settled"`
+	// DrainS is how long after the load ended the last rows arrived; 0 also
+	// if none did.
+	DrainS float64 `json:"drain_s"`
+	Err    string  `json:"err,omitempty"`
 }
 
 // Manifest describes a run well enough to reproduce or challenge it.
@@ -133,10 +143,6 @@ func Run(ctx context.Context, o Options) (string, error) {
 	}
 	defer w.close()
 
-	analyticsArm := o.AnalyticsArm
-	if analyticsArm == "" {
-		analyticsArm = "gateway"
-	}
 	var answered atomic.Int64
 	if o.AnalyticsCount != nil {
 		m.Analytics = &Analytics{}
@@ -154,6 +160,22 @@ func Run(ctx context.Context, o Options) (string, error) {
 		}
 	}
 
+	var hub *hubdb.Sampler
+	if o.HubDSN != "" {
+		hub, err = hubdb.Start(ctx, hubdb.Config{DSN: o.HubDSN, Gauges: sc.HubGauges, Settle: hubdb.StatsSettle},
+			filepath.Join(dir, "hub.jsonl"), o.Log)
+		if err != nil {
+			return "", err
+		}
+		// Runs until the analytics have arrived, to see the hub catch up.
+		defer hub.Stop()
+	} else if len(sc.HubGauges) > 0 {
+		skipped["hub_gauges"] = "no database URL to read them from (-database-url)"
+		o.Log("skipping hub_gauges: %s", skipped["hub_gauges"])
+	}
+
+	onEdge := edgeArms(sc)
+
 	for _, cell := range cells {
 		if ctx.Err() != nil {
 			break
@@ -168,7 +190,7 @@ func Run(ctx context.Context, o Options) (string, error) {
 		sink := func(r probe.Result) {
 			w.write(r)
 			live.add(r)
-			if r.Arm == analyticsArm && r.Status > 0 {
+			if onEdge[[2]string{r.Cell, r.Arm}] && r.Status > 0 {
 				answered.Add(1)
 			}
 		}
@@ -199,6 +221,9 @@ func Run(ctx context.Context, o Options) (string, error) {
 		}
 		rec.Finished = time.Now().UTC()
 		m.Cells = append(m.Cells, rec)
+		if hub != nil {
+			hub.LoadEnded(cell.Name)
+		}
 		for _, line := range live.summary() {
 			o.Log("  %s", line)
 		}
@@ -219,13 +244,28 @@ func Run(ctx context.Context, o Options) (string, error) {
 	return dir, ctx.Err()
 }
 
+// edgeArms is every {cell, arm} whose requests an edge logs for the benchmark
+// app, whatever the arm is called.
+func edgeArms(sc *scenario.Scenario) map[[2]string]bool {
+	arms := map[[2]string]bool{}
+	for _, c := range sc.Cells {
+		for _, a := range c.Arms {
+			if a.Target == FirstEdge || a.Target == SecondEdge {
+				arms[[2]string{c.Name, a.Name}] = true
+			}
+		}
+	}
+	return arms
+}
+
 // waitForAnalytics polls until the count covers every answered request, or
 // stops changing for 30s. Edge analytics reach Studio on the analytics pulse,
 // so they lag the traffic by up to one pulse interval plus a batch write.
 func waitForAnalytics(ctx context.Context, o Options, a *Analytics) {
 	o.Log("waiting for analytics to reach Studio (%d requests answered by the gateway)...", a.Expected)
-	deadline := time.Now().Add(5 * time.Minute)
-	last, lastChange := -1, time.Now()
+	start := time.Now()
+	deadline := start.Add(5 * time.Minute)
+	last, lastChange := a.Before, start
 	for {
 		n, err := o.AnalyticsCount(ctx)
 		if err != nil {
@@ -233,12 +273,13 @@ func waitForAnalytics(ctx context.Context, o Options, a *Analytics) {
 			return
 		}
 		a.After = n
+		if n != last {
+			last, lastChange = n, time.Now()
+			a.DrainS = lastChange.Sub(start).Seconds()
+		}
 		if n-a.Before >= a.Expected {
 			a.Settled = true
 			return
-		}
-		if n != last {
-			last, lastChange = n, time.Now()
 		}
 		if time.Since(lastChange) > 30*time.Second || time.Now().After(deadline) || ctx.Err() != nil {
 			a.Settled = time.Since(lastChange) > 30*time.Second

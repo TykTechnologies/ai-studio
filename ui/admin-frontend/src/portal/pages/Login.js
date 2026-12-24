@@ -4,7 +4,7 @@ import { Link as RouterLink } from "react-router-dom";
 import pubClient from "../../admin/utils/pubClient";
 import AuthLayout from "./AuthLayout";
 import { hostLoginURL, isHostAuth, withBase } from "../../runtimeConfig";
-import { hostSignInURL, requestedReturnPath } from "../../admin/utils/authRedirect";
+import { hostSignInURL, requestedReturnPath, ssoLoginURL } from "../../admin/utils/authRedirect";
 import { PrimaryButton } from "../../admin/styles/sharedStyles";
 import {
   StyledTextField,
@@ -194,8 +194,7 @@ const Login = () => {
           <Box sx={{ display: 'flex', justifyContent: 'center', width: '100%' }}>
             <PrimaryButton
               component="a"
-              href={ssoProfile.attributes.login_url
-              }
+              href={ssoLoginURL(ssoProfile.attributes.login_url)}
               variant="contained"
             >
               Log in with SSO

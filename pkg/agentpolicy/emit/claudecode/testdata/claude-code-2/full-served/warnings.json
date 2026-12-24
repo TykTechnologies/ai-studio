@@ -1,0 +1,35 @@
+[
+  {
+    "code": "recommended",
+    "message": "Set your company's proxy and certificate settings, such as HTTPS_PROXY and NODE_EXTRA_CA_CERTS, in the env block of the managed settings on the machine."
+  },
+  {
+    "code": "requires",
+    "message": "Locked MCP servers, permissions or a locked sandbox block every Claude Code mod that does not come from managed settings, also one that your organization turned on at claude.ai. Other plugins still work."
+  },
+  {
+    "code": "not_lockable",
+    "field": "mcp.required",
+    "message": "The policy locks this, but the user can change it."
+  },
+  {
+    "code": "not_lockable",
+    "field": "models.default",
+    "message": "The policy locks this, but the user can change it."
+  },
+  {
+    "code": "not_lockable",
+    "field": "sandbox.mode",
+    "message": "The policy locks this, but the user can still exclude commands from the sandbox (excludedCommands) and let it write to more paths."
+  },
+  {
+    "code": "requires",
+    "field": "sandbox.mode",
+    "message": "Claude Code then only starts where its sandbox works: not on native Windows, and on Linux and WSL2 only with bubblewrap and socat installed."
+  },
+  {
+    "code": "requires",
+    "field": "telemetry.endpoint",
+    "message": "Claude Code asks each developer to approve this endpoint when they first get it and when it changes. A session of a developer who declines ends."
+  }
+]

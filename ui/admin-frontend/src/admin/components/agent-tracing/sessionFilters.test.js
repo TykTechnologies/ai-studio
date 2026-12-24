@@ -7,6 +7,7 @@ import {
   formatCost,
   formatDuration,
   isSessionUUID,
+  sessionAppLabel,
   sortConfigOf,
   sortParamOf,
   toQueryBody,
@@ -122,5 +123,13 @@ describe("formatting", () => {
     const shares = confidenceShares({ declared: 1, exact: 1, strong: 2, weak: 0 });
     expect(shares.map((s) => s.share)).toEqual([0.25, 0.25, 0.5, 0]);
     expect(confidenceShares({}).every((s) => s.share === 0)).toBe(true);
+  });
+});
+
+describe("sessionAppLabel", () => {
+  it("names the App, its id, or that there is none", () => {
+    expect(sessionAppLabel({ app_id: 7, app_name: "Support" })).toBe("Support");
+    expect(sessionAppLabel({ app_id: 7 })).toBe("App 7");
+    expect(sessionAppLabel({ app_id: 0 })).toBe("No App");
   });
 });

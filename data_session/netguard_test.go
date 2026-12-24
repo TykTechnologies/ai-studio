@@ -206,14 +206,14 @@ func (stubEmbedder) EmbedQuery(context.Context, string) ([]float32, error)      
 
 // openPostgresPing opens the database and pings it, as the stores do.
 func openPostgresPing(d *models.Datasource) (any, error) {
-	db, err := openPostgres(d)
+	db, closeDB, err := openPostgres(d)
 	if err != nil {
 		return nil, err
 	}
+	defer closeDB()
 	sqlDB, err := db.DB()
 	if err != nil {
 		return nil, err
 	}
-	defer sqlDB.Close()
 	return nil, sqlDB.Ping()
 }

@@ -339,6 +339,15 @@ func (s *MicrogatewayManagementServer) StoreApp(ctx context.Context, req *pb.Sto
 			app.Metadata = database.JSON(req.Metadata)
 		}
 
+		// The kind is the control plane's: a new App has none, a stored one
+		// keeps it. Under another user a member App's key would become that
+		// user's on the plugin's word, so it becomes nobody's, until the
+		// control plane's next word on the App.
+		if err := tx.Unscoped().Model(&database.App{}).Where("id = ? AND user_id <> ?", req.AppId, app.UserID).
+			UpdateColumn("kind", "").Error; err != nil {
+			return fmt.Errorf("failed to clear the app's kind: %w", err)
+		}
+
 		// Upsert the app record. Unscoped: a config sync may have retired
 		// (soft-deleted) the App; storing it brings it back.
 		if upsertErr := tx.Unscoped().Where("id = ?", req.AppId).

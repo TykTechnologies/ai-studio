@@ -42,6 +42,14 @@ const (
 	// personal_keys_enabled) were saved. They travel in the edge snapshot,
 	// so edges become pending. Payload object: nil; object_id is 0.
 	TopicProjectSettingsChanged = "system.project_settings.changed"
+	// TopicLedgerSettingsChanged: the context ledger's settings were saved.
+	// Whether it is on travels in the edge snapshot, so edges become
+	// pending. Payload object: nil; object_id is 0.
+	TopicLedgerSettingsChanged = "system.ledger_settings.changed"
+	// TopicAgentTypesChanged: a custom agent type was created, changed or
+	// deleted. How they are recognised travels in the edge snapshot, so
+	// edges become pending. Payload object: {"id": id}; object_id is 0.
+	TopicAgentTypesChanged = "system.agent_types.changed"
 	// TopicTokenAuthChanged: token authentication configuration changed
 	// (issuers, settings, template mappings or an endpoint's attachment).
 	// Issuers, settings and attachments travel in the edge snapshot, so
@@ -52,6 +60,9 @@ const (
 	// Bindings reach edges in the binding table, not the snapshot. Payload
 	// object: nil; object_id is the App.
 	TopicTokenBindingsChanged = "system.token_bindings.changed"
+	// TopicTokenUserLinksChanged: a token subject was linked to a user or
+	// unlinked (TAS-84 znqr.27); edges get the namespace's links again.
+	TopicTokenUserLinksChanged = "system.token_user_links.changed"
 
 	// Datasource events
 	TopicDatasourceCreated = "system.datasource.created"
@@ -128,6 +139,9 @@ type ObjectEventPayload struct {
 	// (models.ExternalRef), when the event's object carries one, so
 	// watchers can correlate events with their manifests. Additive.
 	ExternalID string `json:"external_id,omitempty"`
+	// Kind is an App's kind (app, project_member, agent) on system.app.*
+	// events, deleted included. Additive.
+	Kind string `json:"kind,omitempty"`
 }
 
 // SystemEventEmitter provides a clean interface for emitting system events
@@ -205,11 +219,18 @@ func (e *SystemEventEmitter) EmitObjectEvent(topic string, objectType string, ac
 	if h, ok := object.(extref.Holder); ok && !isNilPointer(object) {
 		payload.ExternalID = h.GetExternalRef().ExternalID
 	}
+	if app, ok := object.(*models.App); ok && app != nil {
+		payload.Kind = app.Kind
+	}
+	e.publish(topic, payload)
+}
 
+// publish sends a system event on the local bus.
+func (e *SystemEventEmitter) publish(topic string, payload ObjectEventPayload) {
 	if err := eventbridge.PublishLocal(e.bus, e.nodeID, topic, payload); err != nil {
 		logger.Warnf("Failed to emit system event %s: %v", topic, err)
 	} else {
-		logger.Debugf("Emitted system event: topic=%s object_type=%s action=%s object_id=%d", topic, objectType, action, objectID)
+		logger.Debugf("Emitted system event: topic=%s object_type=%s action=%s object_id=%d", topic, payload.ObjectType, payload.Action, payload.ObjectID)
 	}
 }
 
@@ -288,7 +309,17 @@ func (e *SystemEventEmitter) EmitAppUpdated(app interface{}, objectID uint, user
 
 // EmitAppDeleted emits an event when an App is deleted
 func (e *SystemEventEmitter) EmitAppDeleted(objectID uint, userID uint) {
-	e.EmitObjectEvent(TopicAppDeleted, "app", "deleted", objectID, userID, nil)
+	e.EmitAppDeletedOfKind(objectID, userID, "", "")
+}
+
+// EmitAppDeletedOfKind emits system.app.deleted with the deleted App's kind
+// (and external_id, when deleted by it).
+func (e *SystemEventEmitter) EmitAppDeletedOfKind(objectID, userID uint, kind, externalID string) {
+	if e == nil || e.bus == nil {
+		return
+	}
+	e.publish(TopicAppDeleted, ObjectEventPayload{ObjectType: "app", Action: "deleted", ObjectID: objectID,
+		UserID: userID, Timestamp: time.Now().UTC(), Kind: kind, ExternalID: externalID})
 }
 
 // EmitAppApproved emits an event when an App is approved (credential activated)
@@ -320,6 +351,17 @@ func (e *SystemEventEmitter) EmitProjectSettingsChanged(userID uint) {
 	e.EmitObjectEvent(TopicProjectSettingsChanged, "project_settings", "changed", 0, userID, nil)
 }
 
+// EmitLedgerSettingsChanged emits an event when the context ledger's settings
+// are saved.
+func (e *SystemEventEmitter) EmitLedgerSettingsChanged(userID uint) {
+	e.EmitObjectEvent(TopicLedgerSettingsChanged, "ledger_settings", "changed", 0, userID, nil)
+}
+
+// EmitAgentTypesChanged emits an event when a custom agent type changes.
+func (e *SystemEventEmitter) EmitAgentTypesChanged(id string, userID uint) {
+	e.EmitObjectEvent(TopicAgentTypesChanged, "agent_type", "changed", 0, userID, map[string]string{"id": id})
+}
+
 // EmitTokenAuthChanged emits an event when token authentication
 // configuration changes; what names the kind (issuer, settings,
 // template_mapping, or an endpoint type).
@@ -331,6 +373,12 @@ func (e *SystemEventEmitter) EmitTokenAuthChanged(what string, objectID, userID 
 // set or removed.
 func (e *SystemEventEmitter) EmitTokenBindingChanged(appID, userID uint) {
 	e.EmitObjectEvent(TopicTokenBindingsChanged, "app", "token_binding_changed", appID, userID, nil)
+}
+
+// EmitTokenUserLinksChanged emits an event when a token subject is linked to
+// userID or unlinked from it.
+func (e *SystemEventEmitter) EmitTokenUserLinksChanged(userID, actorID uint) {
+	e.EmitObjectEvent(TopicTokenUserLinksChanged, "user", "token_user_link_changed", userID, actorID, nil)
 }
 
 // EmitAppPluginResourcesChanged emits an event when plugin resources on an App change.

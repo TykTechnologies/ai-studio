@@ -4,6 +4,8 @@ package interfaces
 import (
 	"context"
 	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 )
 
 // Data collection plugins use HookTypeDataCollection from base.go
@@ -85,10 +87,14 @@ type AnalyticsData struct {
 	ShadowRoute            string    `json:"shadow_route,omitempty"` // Semantic Router shadow mode: the route the classifier picked
 	OnBehalfOf             string    `json:"on_behalf_of,omitempty"` // who the call was for, when an auth plugin said (audit only)
 	ActingAgent            string    `json:"acting_agent,omitempty"` // the agent that made it, when an auth plugin said (audit only)
+	// Identity is the request's identity context (identity contract
+	// section 3); nil when nothing authenticated the request.
+	Identity *authidentity.IdentityContext `json:"identity,omitempty"`
 	TraceSpanID            string    `json:"trace_span_id,omitempty"` // agent tracing gateway span id (16 hex); empty while tracing is off
 	// InteractionType is where the usage came from: "" or "proxy" for App
 	// traffic, "guardrail_judge" for a guardrail's call to its judge LLM
-	// (recorded with no App).
+	// and "context_classifier" for the context ledger's to its classifier LLM
+	// (both recorded with no App).
 	InteractionType string `json:"interaction_type,omitempty"`
 
 	// Model class ("" generative, "decision") and, for a decision call, the
@@ -126,6 +132,59 @@ type AnalyticsData struct {
 	// written with the 1 hour cache TTL (Anthropic and Bedrock), billed at the
 	// model's 1 hour cache write price.
 	CacheWrite1hPromptTokens int `json:"cache_write_1h_prompt_tokens,omitempty"`
+
+	// Performance is the request's performance analytics record (TAS-135);
+	// nil when the gateway recorded none.
+	Performance *RequestPerformance `json:"performance,omitempty"`
+
+	// AgentCall is where the call sits in a coding agent's session, and
+	// ReasoningTokens how many of ResponseTokens were spent on reasoning;
+	// each is nil when unknown. Like Identity and Performance, only built-in
+	// collectors get them, not plugins in a process of their own.
+	AgentCall       *AgentCall `json:"agent_call,omitempty"`
+	ReasoningTokens *int       `json:"reasoning_tokens,omitempty"`
+}
+
+// AgentCall is the coding-agent part of a call, as in the llm_chat_records
+// columns of the same names (models.AgentCall). The agent type and session id
+// are in AnalyticsData.Identity; SessionBinding is where the session id came
+// from ("inferred": the agent's own headers, "asserted": X-Tyk-Session-Id).
+type AgentCall struct {
+	TurnID            string `json:"turn_id,omitempty"`
+	ParentSessionID   string `json:"parent_session_id,omitempty"`
+	RequestClass      string `json:"request_class,omitempty"`
+	Autonomy          string `json:"autonomy,omitempty"`
+	AgentTypeMismatch string `json:"agent_type_mismatch,omitempty"`
+	SessionBinding    string `json:"session_binding,omitempty"`
+	// Client is the client that sent the call when no agent type is known:
+	// the product name in its User-Agent, with its version ("product/1.2.3").
+	Client string `json:"client,omitempty"`
+}
+
+// RequestPerformance is what a gateway recorded about a request for
+// performance analytics (TAS-135), as in the llm_chat_records and proxy_logs
+// columns of the same names. Each field is nil when it was not measured.
+type RequestPerformance struct {
+	// Streaming is whether the response was streamed to the caller; the
+	// times are in ms (models.LLMChatRecord documents each).
+	Streaming           *bool  `json:"streaming,omitempty"`
+	TTFTMS              *int64 `json:"ttft_ms,omitempty"`
+	FirstAnswerMS       *int64 `json:"first_answer_ms,omitempty"`
+	ProviderTTFTMS      *int64 `json:"provider_ttft_ms,omitempty"`
+	ProviderMS          *int64 `json:"provider_ms,omitempty"`
+	GenerationMS        *int64 `json:"generation_ms,omitempty"`
+	OverheadAuthMS      *int64 `json:"overhead_auth_ms,omitempty"`
+	OverheadFiltersMS   *int64 `json:"overhead_filters_ms,omitempty"`
+	OverheadTranslateMS *int64 `json:"overhead_translate_ms,omitempty"`
+	OverheadResponseMS  *int64 `json:"overhead_response_ms,omitempty"`
+	// AttemptRequestedModel is the model this attempt asked its LLM for,
+	// after any router mapping (proxy_logs.requested_model; RequestedModel
+	// above is the caller's). GatewayRefused is whether the gateway itself
+	// refused the request. RouterID is the id of the router it was
+	// addressed to.
+	AttemptRequestedModel *string `json:"attempt_requested_model,omitempty"`
+	GatewayRefused        *bool   `json:"gateway_refused,omitempty"`
+	RouterID              *uint   `json:"router_id,omitempty"`
 }
 
 // BudgetUsageData contains budget tracking information

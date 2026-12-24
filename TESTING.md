@@ -263,6 +263,56 @@ For plugin tests, see the examples in:
 - `enterprise/plugins/advanced-llm-cache/tests/`
 - `enterprise/plugins/llm-load-balancer/tests/`
 
+## Coding Agent Conformance Tests
+
+`tests/signinconformance` runs the real Claude Code and Codex against an
+Enterprise Studio and Microgateway that it builds from your checkout. Run it
+by hand before a release, and when a new version of an agent comes out. You
+need Linux, Docker, tmux, the enterprise submodule and `TYK_AI_LICENSE` (in the
+environment or in `dev/.env.secrets`).
+
+### Policies
+
+```bash
+make test-policy-conformance
+```
+
+This installs the current releases of both agents in containers and takes
+about 15 minutes. Claude Code uses a private address, Codex a private and a
+public one. For each, the test checks that:
+
+- The files of a policy pack install, and the agent signs in with its own login.
+- The agent is served the settings of the assigned policy, and refuses a
+  command that the policy denies.
+- A new version of the policy takes effect without another sign-in.
+- Studio records the verified agent type and policy version with each call.
+- After the App's credential is switched off, the agent gets no settings and
+  no calls through.
+
+The model vendor is always a mock, so the test needs no vendor key and says
+nothing about real model answers. Codex uses its copy of the settings for up to
+an hour; the test removes that copy instead of waiting. The addresses are on
+Docker networks without internet access: a real VPN, single sign-on, macOS and
+Windows are not covered.
+
+| Variable | Use |
+|---|---|
+| `SIGNIN_CLAUDE_VERSION`, `SIGNIN_CODEX_VERSION` | Test these versions instead of the current releases |
+| `SIGNIN_REPORT` | Append the versions and results to this file (absolute path), as a Markdown table |
+| `SIGNIN_KEEP_DIR` | Keep logs, databases and the agents' home folders here. They can contain sign-in tokens |
+
+### Sign-in
+
+```bash
+make test-signin-conformance                      # everything, about 45 minutes
+SIGNIN_RUN=TestCodex make test-signin-conformance # one agent
+```
+
+This also covers token renewal, sign-out and an outage of Studio. Except with
+`SIGNIN_RUN=TestCodex`, it needs `claude` on the `PATH` too.
+`tests/signinconformance/doc.go` lists all settings, including the ones that
+use a real vendor and cost money.
+
 ## Spend Anomaly Test Harness (TAS-64)
 
 Spend anomaly detection is tested with seeded traffic. A scenario plus a

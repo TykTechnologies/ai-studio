@@ -167,7 +167,7 @@ func (g *Groups) GetAll(db *gorm.DB, pageSize int, pageNumber int, all bool, sor
 		query = query.Preload(preload)
 	}
 
-	query, totalCount, totalPages, err := PaginateAndSort(query, pageSize, pageNumber, all, sort)
+	query, totalCount, totalPages, err := PaginateAndSort(query, pageSize, pageNumber, all, sort, GroupSortable)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -382,7 +382,7 @@ func (g *Groups) SearchByTerm(db *gorm.DB, term string, pageSize int, pageNumber
 		query = query.Preload(preload)
 	}
 
-	query, totalCount, totalPages, err := PaginateAndSort(query, pageSize, pageNumber, all, sort)
+	query, totalCount, totalPages, err := PaginateAndSort(query, pageSize, pageNumber, all, sort, GroupSortable)
 	if err != nil {
 		return 0, 0, err
 	}

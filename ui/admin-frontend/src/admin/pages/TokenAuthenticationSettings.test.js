@@ -39,6 +39,18 @@ const defaultSettings = {
   system_user_id: null,
   provision_timeout_seconds: 10,
 };
+const staticDomain = {
+  id: 11,
+  name: "Prod mesh",
+  trust_domain: "prod.example.org",
+  audiences: ["ai-studio"],
+  bundle_source: "static",
+  static_bundle: '{"keys":[]}',
+  bundle_endpoint_url: "",
+  ca_bundle: "",
+  enabled: true,
+};
+const webDomain = { ...staticDomain, id: 12, name: "Partner", trust_domain: "partner.example.com", bundle_source: "https_web", static_bundle: "", bundle_endpoint_url: "https://spire.partner.example.com/bundle", enabled: false };
 const mapping = { id: 9, permission_tag: "billing.read", template_app_id: 2, description: "Billing", require_approval: null };
 
 let state;
@@ -47,14 +59,16 @@ const fail = (status, detail) => Promise.reject({ response: { status, data: { er
 
 beforeEach(() => {
   jest.clearAllMocks();
-  state = { issuers: [storedIssuer, brokenIssuer], settings: { ...defaultSettings }, mappings: [mapping] };
+  state = { issuers: [storedIssuer, brokenIssuer], settings: { ...defaultSettings }, mappings: [mapping], trustDomains: [staticDomain, webDomain] };
   apiClient.get.mockImplementation((url) => {
     if (url === "/token-auth/issuers") return ok(state.issuers);
     if (url === "/token-auth/settings") return ok(state.settings);
     if (url === "/token-auth/template-mappings") return ok(state.mappings);
+    if (url === "/token-auth/trust-domains") return ok(state.trustDomains);
     if (url === "/users") return ok([{ id: "3", attributes: { name: "Provisioner", email: "probe-sys@tyk.io" } }]);
     if (url === "/apps") return ok([{ id: "2", attributes: { name: "Billing template" } }, { id: "6", attributes: { name: "Reports template" } }]);
     if (url === "/secrets") return ok([{ id: 1, attributes: { var_name: "IDP_KEY" } }]);
+    if (url === "/groups") return ok([{ id: 7, attributes: { name: "Engineering" } }, { id: 8, attributes: { name: "Everyone" } }]);
     return ok([]);
   });
   apiClient.put.mockImplementation((url, body) => ok(body));
@@ -77,6 +91,20 @@ describe("issuer helpers", () => {
     expect(body.request_headers).toEqual({ "X-Api-Key": "[redacted]" });
     expect(body.additional_claims).toEqual({});
     expect(body.slug).toBe("entra");
+  });
+
+  it("defaults the identity adapter and subject mode, and keeps stored ones", () => {
+    const fresh = issuerBody(issuerDraft(null));
+    expect(fresh.adapter).toBe("generic");
+    expect(fresh.subject_mode).toBe("auto");
+    const kept = issuerBody(issuerDraft({ ...storedIssuer, subject_mode: "never" }));
+    expect(kept.subject_mode).toBe("never");
+  });
+
+  it("keeps the ID-JAG flag, off unless set (znqr.39)", () => {
+    expect(issuerBody(issuerDraft(null)).accept_id_jag).toBe(false);
+    expect(issuerBody(issuerDraft(storedIssuer)).accept_id_jag).toBe(false);
+    expect(issuerBody(issuerDraft({ ...storedIssuer, accept_id_jag: true })).accept_id_jag).toBe(true);
   });
 
   it("validates the slug, header names and unchosen secrets", () => {
@@ -103,6 +131,36 @@ describe("issuer helpers", () => {
     const keys = [...d.additional_claims, ...d.request_headers].map((r) => r.key);
     expect(new Set(keys).size).toBe(3);
     expect(issuerBody(d).additional_claims).toEqual({ ver: "1", app: "x" });
+  });
+
+  it("round-trips the user resolution settings, off by default", () => {
+    const fresh = issuerBody(issuerDraft(null));
+    expect(fresh).toMatchObject({ jit_provisioning: false, groups_claim: "", group_mapping: {}, default_group_id: null });
+    const stored = { ...storedIssuer, jit_provisioning: true, email_claim: "upn", groups_claim: "groups", group_mapping: { "idp-eng": 7 }, default_group_id: 8 };
+    expect(issuerBody(issuerDraft(stored))).toMatchObject({
+      jit_provisioning: true,
+      email_claim: "upn",
+      groups_claim: "groups",
+      group_mapping: { "idp-eng": 7 },
+      default_group_id: 8,
+    });
+  });
+
+  it("validates the group mapping", () => {
+    const base = { ...issuerDraft(null), name: "x", slug: "x", issuer_url: "https://i", audience: "api://gw" };
+    const rows = [
+      { key: "a", name: "eng", value: "7" },
+      { key: "b", name: " eng ", value: "8" },
+      { key: "c", name: "", value: "7" },
+      { key: "d", name: "ops", value: "" },
+    ];
+    expect(validateIssuer({ ...base, groups_claim: "groups", group_mapping: rows })).toEqual({
+      group_1: "This value is already mapped",
+      group_2: "A claim value is required",
+      group_3: "Choose a team",
+    });
+    expect(validateIssuer({ ...base, default_group_id: "8" })).toHaveProperty("groups_claim");
+    expect(validateIssuer({ ...base, groups_claim: "groups", default_group_id: "8" })).toEqual({});
   });
 
   it("reports an issuer edges cannot use", () => {
@@ -143,9 +201,32 @@ describe("Issuers", () => {
     await waitFor(() => expect(apiClient.post).toHaveBeenCalled());
     expect(apiClient.post).toHaveBeenCalledWith(
       "/token-auth/issuers",
-      expect.objectContaining({ name: "My IdP", slug: "my-idp", issuer_url: "https://idp.example.com", audience: "api://gw", allow_any_audience: false, request_headers: { "X-Api-Key": "$SECRET/IDP_KEY" }, enabled: true }),
+      expect.objectContaining({ name: "My IdP", slug: "my-idp", issuer_url: "https://idp.example.com", audience: "api://gw", allow_any_audience: false, adapter: "generic", subject_mode: "auto", request_headers: { "X-Api-Key": "$SECRET/IDP_KEY" }, enabled: true }),
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("creates an issuer that provisions users and maps their groups to teams", async () => {
+    renderPage();
+    fireEvent.click(within(await issuersSection()).getByRole("button", { name: "Add issuer" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Okta" } });
+    fireEvent.change(within(dialog).getByLabelText("Issuer URL"), { target: { value: "https://acme.okta.com" } });
+    fireEvent.change(within(dialog).getByLabelText("Audience"), { target: { value: "api://gw" } });
+    const users = within(dialog).getByTestId("issuer-user-resolution");
+    fireEvent.click(within(users).getByLabelText("Create a user on first request (just-in-time provisioning)"));
+    fireEvent.change(within(users).getByLabelText("Groups claim"), { target: { value: "groups" } });
+    fireEvent.click(within(users).getByRole("button", { name: "Add mapping" }));
+    fireEvent.change(within(users).getByLabelText("Claim value"), { target: { value: "idp-eng" } });
+    fireEvent.mouseDown(within(users).getByRole("combobox", { name: "Team" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Engineering" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(apiClient.post).toHaveBeenCalled());
+    expect(apiClient.post).toHaveBeenCalledWith(
+      "/token-auth/issuers",
+      expect.objectContaining({ slug: "okta", jit_provisioning: true, groups_claim: "groups", group_mapping: { "idp-eng": 7 }, default_group_id: null }),
+    );
   });
 
   it("does not send an issuer with an additional claim named twice", async () => {
@@ -373,7 +454,7 @@ describe("Template mappings", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(apiClient.post).toHaveBeenCalledWith("/token-auth/template-mappings", {
-        permission_tag: "reports.read", template_app_id: 6, description: "", require_approval: true,
+        permission_tag: "reports.read", template_app_id: 6, description: "", require_approval: true, project_id: null,
       }),
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -386,7 +467,7 @@ describe("Template mappings", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(apiClient.put).toHaveBeenCalledWith("/token-auth/template-mappings/9", {
-        permission_tag: "billing.read", template_app_id: 2, description: "Billing", require_approval: false,
+        permission_tag: "billing.read", template_app_id: 2, description: "Billing", require_approval: false, project_id: null,
       }),
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -395,6 +476,56 @@ describe("Template mappings", () => {
     fireEvent.click(within(within(section).getByRole("row", { name: /billing\.read/ })).getByRole("button", { name: "Remove" }));
     fireEvent.click(await screen.findByRole("button", { name: "Remove", hidden: false }));
     await waitFor(() => expect(apiClient.delete).toHaveBeenCalledWith("/token-auth/template-mappings/9"));
+  });
+
+  it("offers no project choice without projects (Community Edition)", async () => {
+    renderPage();
+    const section = await screen.findByTestId("token-auth-mappings");
+    fireEvent.click(within(section).getByRole("button", { name: "Add mapping" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).queryByRole("combobox", { name: "Project" })).not.toBeInTheDocument();
+  });
+
+  it("adds a mapping's agents to a project, explains the two-project rule, and clears it again", async () => {
+    state.mappings = [{ ...mapping, project_id: 12 }];
+    const base = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((url, opts) => {
+      if (url === "/projects") return ok([{ id: "12", attributes: { name: "Payments" } }, { id: "13", attributes: { name: "Risk" } }]);
+      return base(url, opts);
+    });
+    renderPage();
+    const section = await screen.findByTestId("token-auth-mappings");
+
+    // Add, with a project.
+    fireEvent.click(within(section).getByRole("button", { name: "Add mapping" }));
+    let dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/two different projects, it is refused/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/joins this project as an agent member and waits for an approver/)).toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText("Permission"), { target: { value: "risk.read" } });
+    fireEvent.mouseDown(within(dialog).getByRole("combobox", { name: "Template App" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Reports template" }));
+    fireEvent.mouseDown(within(dialog).getByRole("combobox", { name: "Project" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Risk" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(apiClient.post).toHaveBeenCalledWith("/token-auth/template-mappings", {
+        permission_tag: "risk.read", template_app_id: 6, description: "", require_approval: null, project_id: 13,
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+
+    // Edit: the stored project shows, and choosing no project clears it.
+    fireEvent.click(within(within(section).getByRole("row", { name: /billing\.read/ })).getByRole("button", { name: "Edit" }));
+    dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("combobox", { name: "Project" })).toHaveTextContent("Payments");
+    fireEvent.mouseDown(within(dialog).getByRole("combobox", { name: "Project" }));
+    fireEvent.click(await screen.findByRole("option", { name: "No project" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(apiClient.put).toHaveBeenCalledWith("/token-auth/template-mappings/9", {
+        permission_tag: "billing.read", template_app_id: 2, description: "Billing", require_approval: null, project_id: null,
+      }),
+    );
   });
 
   it("asks for the permission and the template App instead of sending an empty mapping", async () => {
@@ -426,5 +557,125 @@ describe("Template mappings", () => {
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled();
     expect(within(dialog).getByLabelText("Permission")).toHaveValue("billing.read");
+  });
+});
+
+describe("SPIFFE trust domains", () => {
+  const trustDomainsSection = () => screen.findByTestId("token-auth-trust-domains");
+
+  it("says trust domains are not in this build, and keeps the rest of the page", async () => {
+    const get = apiClient.get.getMockImplementation();
+    apiClient.get.mockImplementation((url, ...rest) =>
+      url === "/token-auth/trust-domains"
+        ? Promise.reject({
+            response: { status: 503, data: { errors: [{ title: "Service Unavailable", detail: "SPIFFE trust domains are not available in this build" }] } },
+          })
+        : get(url, ...rest),
+    );
+    renderPage();
+    const section = await trustDomainsSection();
+    expect(within(section).getByText("SPIFFE trust domains are not available in this build")).toBeInTheDocument();
+    expect(within(section).queryByText(/SPIFFE SVID/)).not.toBeInTheDocument();
+    expect(within(section).queryByRole("button", { name: "Add trust domain" })).not.toBeInTheDocument();
+    expect(screen.getByTestId("token-auth-validation")).toBeInTheDocument();
+  });
+
+  it("lists trust domains with their bundle source and state", async () => {
+    renderPage();
+    const section = await trustDomainsSection();
+    expect(within(section).getByText(/Workloads present a SPIFFE SVID from one of these trust domains/)).toBeInTheDocument();
+    const prod = within(section).getByRole("row", { name: /Prod mesh/ });
+    expect(within(prod).getByText("prod.example.org")).toBeInTheDocument();
+    expect(within(prod).getByText("Static bundle")).toBeInTheDocument();
+    expect(within(prod).getByText("Enabled")).toBeInTheDocument();
+    const partner = within(section).getByRole("row", { name: /Partner/ });
+    expect(within(partner).getByText("Bundle endpoint (https_web)")).toBeInTheDocument();
+    expect(within(partner).getByText("Disabled")).toBeInTheDocument();
+  });
+
+  it("shows the empty state", async () => {
+    state.trustDomains = [];
+    renderPage();
+    const section = await trustDomainsSection();
+    expect(within(section).getByText("No trust domains yet.")).toBeInTheDocument();
+    expect(within(section).queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  it("adds a trust domain and reloads the list", async () => {
+    renderPage();
+    const section = await trustDomainsSection();
+    fireEvent.click(within(section).getByRole("button", { name: "Add trust domain" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Dev mesh" } });
+    fireEvent.change(within(dialog).getByLabelText("Trust domain"), { target: { value: "dev.example.org" } });
+    const audiences = within(dialog).getByRole("combobox", { name: "Audiences" });
+    fireEvent.change(audiences, { target: { value: "ai-studio" } });
+    fireEvent.keyDown(audiences, { key: "Enter" });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Static bundle" }), { target: { value: '{"keys":[]}' } });
+    state.trustDomains = [...state.trustDomains, { ...staticDomain, id: 13, name: "Dev mesh", trust_domain: "dev.example.org" }];
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(apiClient.post).toHaveBeenCalledWith("/token-auth/trust-domains", {
+        name: "Dev mesh",
+        trust_domain: "dev.example.org",
+        audiences: ["ai-studio"],
+        bundle_source: "static",
+        static_bundle: '{"keys":[]}',
+        bundle_endpoint_url: "",
+        ca_bundle: "",
+        enabled: true,
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(await within(section).findByRole("row", { name: /Dev mesh/ })).toBeInTheDocument();
+  });
+
+  it("edits a trust domain with PUT to its id", async () => {
+    renderPage();
+    const section = await trustDomainsSection();
+    fireEvent.click(within(within(section).getByRole("row", { name: /Partner/ })).getByRole("button", { name: "Edit" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByLabelText("Bundle endpoint URL")).toHaveValue("https://spire.partner.example.com/bundle");
+    fireEvent.click(within(dialog).getByLabelText("Enabled"));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+
+    await waitFor(() =>
+      expect(apiClient.put).toHaveBeenCalledWith(
+        "/token-auth/trust-domains/12",
+        expect.objectContaining({ name: "Partner", bundle_source: "https_web", bundle_endpoint_url: "https://spire.partner.example.com/bundle", enabled: true }),
+      ),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("deletes a trust domain after confirmation and reloads the list", async () => {
+    renderPage();
+    const section = await trustDomainsSection();
+    fireEvent.click(within(within(section).getByRole("row", { name: /Prod mesh/ })).getByRole("button", { name: "Delete" }));
+    expect(await screen.findByText(/Delete the trust domain "Prod mesh"\?/)).toBeInTheDocument();
+    expect(apiClient.delete).not.toHaveBeenCalled();
+    state.trustDomains = [webDomain];
+    fireEvent.click(await screen.findByRole("button", { name: "Delete", hidden: false }));
+    await waitFor(() => expect(apiClient.delete).toHaveBeenCalledWith("/token-auth/trust-domains/11"));
+    await waitFor(() => expect(within(section).queryByText("Prod mesh")).not.toBeInTheDocument());
+  });
+
+  it("keeps a trust domain when the delete is cancelled", async () => {
+    renderPage();
+    const section = await trustDomainsSection();
+    fireEvent.click(within(within(section).getByRole("row", { name: /Prod mesh/ })).getByRole("button", { name: "Delete" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByText(/Delete the trust domain/)).not.toBeInTheDocument());
+    expect(apiClient.delete).not.toHaveBeenCalled();
+  });
+
+  it("shows a refused delete in the section", async () => {
+    apiClient.delete.mockImplementationOnce(() => fail(400, "invalid: the trust domain cannot be deleted"));
+    renderPage();
+    const section = await trustDomainsSection();
+    fireEvent.click(within(within(section).getByRole("row", { name: /Prod mesh/ })).getByRole("button", { name: "Delete" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete", hidden: false }));
+    expect(await within(section).findByText(/the trust domain cannot be deleted/)).toBeInTheDocument();
   });
 });

@@ -18,6 +18,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/probe"
 	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/run"
 	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/sampler"
+	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/sched"
 	"github.com/TykTechnologies/midsommar/v2/benchmarks/gateway/internal/stats"
 )
 
@@ -36,6 +37,8 @@ type rec struct {
 	// Server-Timing, NaN when absent.
 	gw, gwPre, gwTTFB, upstream float64
 	gwConn                      string
+	// Coding cells only.
+	reqBytes, blocks, newBlocks, answerBlocks int
 }
 
 // Summary is the machine-readable result of a run.
@@ -58,6 +61,7 @@ type Summary struct {
 	Description string            `json:"description,omitempty"`
 	Targets     map[string]string `json:"targets"`
 	Analytics   *run.Analytics    `json:"analytics,omitempty"`
+	Hub         *Hub              `json:"hub,omitempty"`
 }
 
 // Check is one validity check. A failed "fail" check invalidates the run.
@@ -78,6 +82,7 @@ type CellSummary struct {
 	Knee      *Knee        `json:"knee,omitempty"`
 	StoppedBy string       `json:"stopped_by,omitempty"`
 	Resources *Resources   `json:"resources,omitempty"`
+	Sessions  *SessionLoad `json:"sessions,omitempty"`
 	Started   time.Time    `json:"started"`
 	Finished  time.Time    `json:"finished"`
 }
@@ -267,7 +272,11 @@ func Analyze(dir string) (*Summary, error) {
 			}
 		}
 		cs.Resources = resources(samples, cell.Started, cell.Finished)
+		cs.Sessions = sessionLoad(sc, cell, recs, samples)
 		s.Cells = append(s.Cells, cs)
+	}
+	if s.Hub, err = analyzeHub(filepath.Join(dir, "hub.jsonl"), m.Cells); err != nil {
+		return nil, err
 	}
 
 	maxLag := sc.Open.MaxLagMS
@@ -325,6 +334,7 @@ func readResults(path string) (map[string][]rec, error) {
 			arm: r.Arm, seq: r.Seq, intended: r.Intended, ok: r.OK(), status: r.Status, err: r.Err,
 			ttfb: r.TTFB, ttft: r.TTFT, total: r.Total, lag: r.Lag,
 			gw: t("gw"), gwPre: t("gw-pre"), gwTTFB: t("gw-ttfb"), upstream: t("upstream"), gwConn: r.ConnGw,
+			reqBytes: r.ReqBytes, blocks: r.Blocks, newBlocks: r.NewBlocks, answerBlocks: r.AnswerBlocks,
 		})
 	}
 	return out, sc.Err()
@@ -663,6 +673,17 @@ func resources(samples []sampler.Sample, from, to time.Time) *Resources {
 func checks(mode string, calibration bool, baseline string, maxLag float64, cells []CellSummary) []Check {
 	var out []Check
 	for _, c := range cells {
+		if c.Sessions != nil {
+			// The section says what was offered. With calls dropped that is
+			// not the scenario's load, and nothing else shows it.
+			dropped := 0
+			for _, a := range c.Arms {
+				dropped += a.ErrorKinds[sched.Overflow]
+			}
+			out = append(out, Check{Cell: c.Name, Name: "load generator sent every call", Severity: "fail",
+				Passed: dropped == 0,
+				Detail: fmt.Sprintf("%d calls were not sent because it was at its in-flight limit (max_in_flight)", dropped)})
+		}
 		for _, a := range c.Arms {
 			if mode == "open" {
 				lag := a.Lag.P99

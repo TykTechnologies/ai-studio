@@ -1,6 +1,6 @@
 # Midsommar Helm Chart
 
-This Helm chart deploys Midsommar along with its optional components. It supports both development and production configurations with flexible database options.
+This Helm chart deploys Midsommar and, optionally, Microgateways. It supports both development and production configurations with flexible database options.
 
 ## Prerequisites
 
@@ -31,6 +31,7 @@ This Helm chart deploys Midsommar along with its optional components. It support
 | `shutdown.preStopDelaySeconds` | Seconds an AI Studio pod keeps serving after Kubernetes starts removing it from the Service, before it gets SIGTERM, so requests routed to it meanwhile are answered (`0`: none). Rendered on Kubernetes 1.30 and later (the `sleep` action); on an older cluster no hook is rendered and the install notes say so | `10` |
 | `shutdown.terminationGracePeriodSeconds` | Pod grace period. Empty: the delay plus Studio's 30-second drain plus 5 s; a smaller value fails the render | `""` (45) |
 | `probes.readiness.requireWrite` | Probe `/ready?require=write` instead of `/ready` | `false` |
+| `tmp.enabled`, `tmp.sizeLimit` | An `emptyDir` at `/tmp` for AI Studio's temporary files, left out when `extraVolumeMounts` has a mount there. Kubernetes evicts a pod that writes more than the limit; empty is no limit | `true`, `""` |
 | `metrics.enabled`, `metrics.path` | `METRICS_ENABLED` and `METRICS_PATH`. AI Studio serves `/metrics` on its http port only when one of the next two is set | `true`, `/metrics` |
 | `metrics.bearerTokenSecret.name` / `.key` | An existing Secret holding the metrics bearer token: the pod reads it as `METRICS_AUTH_TOKEN` and the ServiceMonitor sends it | `""` / `token` |
 | `metrics.allowUnauthenticated` | `METRICS_ALLOW_UNAUTHENTICATED`: serve `/metrics` without a token. The http port is the one the Ingress routes to, so use it only where that port is not exposed | `false` |
@@ -171,47 +172,6 @@ postgres:
     enabled: true
     size: 10Gi
     storageClass: "standard" # Specify your storage class
-```
-
-## Optional Components
-
-### Reranker
-
-The Reranker service provides re-ranking capabilities for RAG (Retrieval-Augmented Generation) results. It helps improve the relevance of retrieved documents before they're used in the generation process.
-
-To enable the Reranker:
-
-```yaml
-reranker:
-  enabled: true
-  image:
-    repository: tykio/reranker_cpu
-    tag: latest
-  resources:
-    requests:
-      cpu: 500m
-      memory: 1Gi
-```
-
-### Transformer Server
-
-The Transformer Server hosts Hugging Face transformer models for:
-- Generating embeddings for RAG queries
-- Creating embeddings for vector database storage
-- Running inference on transformer models
-
-To enable the Transformer Server:
-
-```yaml
-transformer-server:
-  enabled: true
-  image:
-    repository: tykio/transformer_server_cpu
-    tag: latest
-  resources:
-    requests:
-      cpu: 500m
-      memory: 1Gi
 ```
 
 ## Upgrading

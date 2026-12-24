@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/TykTechnologies/midsommar/v2/models"
 )
 
 // DefaultMaxRequestBodyBytes is the largest request body the gateway reads
@@ -69,7 +71,7 @@ func (p *Proxy) bodyTooLarge(w http.ResponseWriter, r *http.Request) {
 	path := r.URL.Path
 	unified := p.config.unifiedRouterBasePath()
 	switch {
-	case strings.HasPrefix(path, "/anthropic/"):
+	case strings.HasPrefix(path, "/anthropic/"), strings.HasPrefix(path, models.SignInPathPrefix+"/"):
 		respondWithAnthropicError(w, http.StatusRequestEntityTooLarge, anthropicErrorTypeFor(http.StatusRequestEntityTooLarge), msg)
 	case strings.HasPrefix(path, "/ai/"), unified != "" && strings.HasPrefix(path, unified+"/"):
 		respondWithOAIError(w, http.StatusRequestEntityTooLarge, msg, nil, false)

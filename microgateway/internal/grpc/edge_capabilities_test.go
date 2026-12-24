@@ -6,6 +6,7 @@ import (
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/config"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
+	aiconfig "github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/stretchr/testify/assert"
 )
@@ -21,8 +22,16 @@ func TestEdgeCapabilities_PersonalKeysNeedFullCredentialSync(t *testing.T) {
 		return strings.Split(c.registrationMetadata()[models.EdgeMetadataCapabilities], ",")
 	}
 
+	want := []string{models.EdgeCapabilityProjects, models.EdgeCapabilityIdentityRequirements, models.EdgeCapabilityIdentityRateLimits, models.EdgeCapabilityAgentIdentity, models.EdgeCapabilityExpectedAgentTypes}
+	// Only an Enterprise build enforces user and agent type budgets.
+	if services.IdentityBudgetsEnforced {
+		want = append(want, models.EdgeCapabilityIdentityBudgets)
+	}
+	if aiconfig.IsEnterprise() {
+		want = append(want, models.EdgeCapabilityContextLedger)
+	}
 	for _, mode := range []string{config.CredentialSyncOnDemand, ""} {
-		assert.Equal(t, []string{models.EdgeCapabilityProjects}, caps(mode), "mode %q", mode)
+		assert.Equal(t, want, caps(mode), "mode %q", mode)
 	}
 
 	full := caps(config.CredentialSyncFull)
@@ -33,5 +42,17 @@ func TestEdgeCapabilities_PersonalKeysNeedFullCredentialSync(t *testing.T) {
 		assert.Contains(t, full, models.EdgeCapabilityPersonalKeys)
 	} else {
 		assert.NotContains(t, full, models.EdgeCapabilityPersonalKeys)
+	}
+}
+
+// Every edge reports identity_requirements_enforced (TAS-123): it never
+// serves a request that falls short of a resource's identity requirements
+// (without the Enterprise enforcement it refuses every request to such a
+// resource), so the hub lets them be set while it is connected.
+func TestEdgeCapabilities_IdentityRequirements(t *testing.T) {
+	for _, mode := range []string{config.CredentialSyncOnDemand, config.CredentialSyncFull, ""} {
+		c := &SimpleEdgeClient{config: &config.Config{HubSpoke: config.HubSpokeConfig{CredentialSync: mode}}}
+		e := models.EdgeInstance{Metadata: map[string]interface{}{models.EdgeMetadataCapabilities: c.registrationMetadata()[models.EdgeMetadataCapabilities]}}
+		assert.True(t, e.HasCapability(models.EdgeCapabilityIdentityRequirements), "mode %q", mode)
 	}
 }

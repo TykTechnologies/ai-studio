@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"errors"
 	"io"
 	"net/http"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/rs/zerolog/log"
 )
@@ -121,6 +123,9 @@ func (t *InternalRoutingTransport) RoundTrip(req *http.Request) (*http.Response,
 	req.Header.Set(hdrInternalHop, internalHopToken)
 	setInternalDeadline(req)
 	setLoopbackRequestIDs(req)
+	setLoopbackStreamTiming(req)
+	ledger, ledgerDone := setLoopbackLedger(req)
+	defer ledgerDone()
 	if t.thoughtSignatures {
 		if err := withThoughtSignaturesRestored(req); err != nil {
 			return nil, err
@@ -134,10 +139,12 @@ func (t *InternalRoutingTransport) RoundTrip(req *http.Request) (*http.Response,
 			relay.clearFailure()
 		case resp.StatusCode < http.StatusMultipleChoices:
 			relay.capture(resp.Header)
+			relay.setLedgerHop(ledger)
 			relay.clearFailure()
 			relay.watchStream(resp)
 		case resp.StatusCode >= http.StatusBadRequest:
 			relay.captureFailure(resp)
+			noteLoopbackRefusal(req.Context(), resp.Header)
 		}
 	}
 	if t.thoughtSignatures && err == nil && resp.StatusCode < http.StatusMultipleChoices && resp.Body != nil {
@@ -167,6 +174,27 @@ type loopbackRelay struct {
 	// stream is the latest successful loopback response, whose trailer says
 	// whether the inner hop blocked its stream (hdrStreamBlocked).
 	stream *http.Response
+	// broke: reading that response's body failed (streamBroke).
+	broke bool
+	// ledger is where that response's hop reports its tokens, nil with the
+	// context ledger off.
+	ledger *ledgerHop
+}
+
+func (l *loopbackRelay) setLedgerHop(hop *ledgerHop) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.ledger = hop
+}
+
+// ledgerHop is the ledgerHop of the latest successful loopback response.
+func (l *loopbackRelay) ledgerHop() *ledgerHop {
+	if l == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.ledger
 }
 
 // maxDrainOnClose bounds what a driver's early Close reads to reach the
@@ -178,10 +206,26 @@ const maxDrainOnClose = 1 << 20
 // reading early (on the error event) still read to the end on Close, so the
 // trailer arrives.
 func (l *loopbackRelay) watchStream(resp *http.Response) {
-	resp.Body = drainOnClose{resp.Body}
+	resp.Body = &drainOnClose{ReadCloser: resp.Body, failed: func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.broke = l.broke || l.stream == resp
+	}}
 	l.mu.Lock()
-	l.stream = resp
+	l.stream, l.broke = resp, false
 	l.mu.Unlock()
+}
+
+// streamBroke reports whether the latest successful loopback stream broke off
+// (abortStream). The AWS SDK reports no error for that.
+// Read it once the driver is done with the response.
+func (l *loopbackRelay) streamBroke() bool {
+	if l == nil {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.broke
 }
 
 // streamBlocked is the block message the inner hop sent in its trailer, or
@@ -210,10 +254,24 @@ func (l *loopbackRelay) streamTrailer(key string) string {
 
 type drainOnClose struct {
 	io.ReadCloser
+	// failed is called when a read fails, the driver's or one of Close's to
+	// reach the end: either way the stream has no end. A read that fails
+	// because the body is closed does not count.
+	failed func()
+	closed atomic.Bool
 }
 
-func (d drainOnClose) Close() error {
-	_, _ = io.CopyN(io.Discard, d.ReadCloser, maxDrainOnClose)
+func (d *drainOnClose) Read(p []byte) (int, error) {
+	n, err := d.ReadCloser.Read(p)
+	if err != nil && !errors.Is(err, io.EOF) && !d.closed.Load() {
+		d.failed()
+	}
+	return n, err
+}
+
+func (d *drainOnClose) Close() error {
+	_, _ = io.CopyN(io.Discard, d, maxDrainOnClose)
+	d.closed.Store(true)
 	return d.ReadCloser.Close()
 }
 

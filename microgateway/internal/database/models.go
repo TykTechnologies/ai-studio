@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -96,6 +97,12 @@ type LLM struct {
 	// cap) and whether traceparent propagation to its upstream is off.
 	TracingContentModeMax    string `json:"tracing_content_mode_max"`
 	TracingPropagationOptOut bool   `gorm:"not null;default:false" json:"tracing_propagation_opt_out"`
+	// VendorEndUserID is the hub LLM's switch for the vendor end-user field
+	// (models.LLM.VendorEndUserID).
+	VendorEndUserID bool `gorm:"not null;default:false" json:"vendor_end_user_id"`
+	// IdentityRequirements are the hub LLM's identity requirements
+	// (TAS-123), enforced by the proxy.
+	IdentityRequirements
 	// RateLimitRules is the hub LLM's built-in rate-limit rules (TAS-50) as
 	// a JSON array of pkg/ratelimit.Rule in evaluation order; NULL when it
 	// has none. Read with RateLimitRuleSet.
@@ -153,6 +160,24 @@ type App struct {
 	// is archived (project_archived); other pinned Apps are not.
 	ManagedByProject bool `gorm:"not null;default:false" json:"managed_by_project"`
 
+	// ExpectedAgentTypes (a JSON list of ids; NULL: none) and
+	// AgentTypeMismatchAction are the project's rule for the agent types of
+	// its requests (projects.AgentTypeRule).
+	ExpectedAgentTypes      JSON   `gorm:"type:json" json:"expected_agent_types"`
+	AgentTypeMismatchAction string `gorm:"size:16;not null;default:''" json:"agent_type_mismatch_action"`
+
+	// Agent: the App is an agent (an App of kind agent on the control
+	// plane). Only the fact is stored, so that an edge restarted without its
+	// control plane refuses an agent whose registry entry it does not have,
+	// rather than serve it as an ordinary App (services.agentState).
+	Agent bool `gorm:"not null;default:false" json:"-"`
+
+	// Kind is the App's kind on the control plane (models.AppKind*); "" is
+	// unknown (an App stored before this column), and one an older control
+	// plane sends without a kind keeps what is stored. Only project_member is
+	// acted on (MemberKey).
+	Kind string `gorm:"size:32;not null;default:''" json:"-"`
+
 	// Relationships
 	Credentials []Credential     `gorm:"foreignKey:AppID"`
 	Tokens      []APIToken       `gorm:"foreignKey:AppID"`
@@ -167,6 +192,10 @@ type App struct {
 	BudgetUsage []BudgetUsage    `gorm:"foreignKey:AppID"`
 	Events      []AnalyticsEvent `gorm:"foreignKey:AppID"`
 }
+
+// MemberKey reports whether the App's own key is its user's: a project
+// member's App (identity contract rule R7), and not one known to be an agent.
+func (a *App) MemberKey() bool { return a.Kind == models.AppKindProjectMember && !a.Agent }
 
 // Credential represents app credentials
 type Credential struct {
@@ -296,6 +325,9 @@ type AnalyticsEvent struct {
 	// said (a delegated token's sub, and its act or azp). Audit only.
 	OnBehalfOf  string `gorm:"size:255"`
 	ActingAgent string `gorm:"size:255"`
+	// AnalyticsIdentity is the rest of the request's identity (contract
+	// section 9), as on the hub's records.
+	models.AnalyticsIdentity
 
 	// LLM failover: set when this attempt was a rung of FailoverFromLLMID's
 	// waterfall; nil / 0 for a primary attempt.
@@ -574,6 +606,22 @@ type AppliedSnapshot struct {
 	Snapshot []byte
 }
 
+// HubList is the last list of one kind the control plane sent outside the
+// configuration snapshot (agent Apps with their status, suspended agents),
+// stored whole so that an edge restarted without its control plane still
+// goes by it, over the older snapshot it has (services.hubLists).
+type HubList struct {
+	Kind string `gorm:"primaryKey;size:64"`
+	// Hash is the SHA-256 of the list, in hex.
+	Hash string `gorm:"size:64"`
+	// Namespace is the edge's. A list of another namespace is not used.
+	Namespace string `gorm:"size:255"`
+	StoredAt  time.Time
+	// Data is the list's protobuf message, encrypted as
+	// AppliedSnapshot.Snapshot is.
+	Data []byte
+}
+
 // SyncedCredential is one App key as an edge with full credential sync
 // (EDGE_CREDENTIAL_SYNC=full) knows it: the key's credential hash
 // (pkg/credhash), never the key, and whether it may be used. The control
@@ -631,6 +679,39 @@ type BudgetBlock struct {
 type LLMBudgetBlock struct {
 	LLMID     uint   `gorm:"primaryKey;autoIncrement:false"`
 	Reason    string `gorm:"size:255"`
+	UpdatedAt time.Time
+}
+
+// IdentityBudget is the budget of a signed-in user or an agent type as the
+// last budget sync gave it (Enterprise): its limit, its period, and why it
+// must be refused until PeriodEnd, if it must. Written only when one of these
+// changes, never for spend alone (BudgetSpend has that), so a restarted edge
+// keeps enforcing until the next sync.
+type IdentityBudget struct {
+	Scope       string  `gorm:"primaryKey;size:16"`
+	IdentityKey string  `gorm:"primaryKey;size:255"`
+	LimitAmount float64 `gorm:"not null"`
+	Period      string  `gorm:"size:16"`
+	StartDate   *time.Time
+	PeriodStart time.Time
+	PeriodEnd   time.Time
+	Block       string `gorm:"size:255"`
+	UpdatedAt   time.Time
+}
+
+// BudgetSpend is the spend, in dollars, of an LLM's budget (Scope "llm", the
+// key its id) or of an IdentityBudget in one budget period, given in unix
+// seconds. The analytics writer stores it with its batches, so a restarted
+// edge counts on from it until the next sync. Each period has its own row: of
+// edges that share the database, one can be a sync behind and still write the
+// period before a budget reset.
+type BudgetSpend struct {
+	Scope       string  `gorm:"primaryKey;size:16"`
+	SpendKey    string  `gorm:"primaryKey;size:255"`
+	PeriodStart int64   `gorm:"primaryKey;autoIncrement:false"`
+	PeriodEnd   int64   `gorm:"primaryKey;autoIncrement:false"`
+	Spent       float64 `gorm:"not null"`
+	// UpdatedAt is when the spend was taken from memory.
 	UpdatedAt time.Time
 }
 
@@ -749,6 +830,9 @@ type Datasource struct {
 	// TracingContentModeMax is the hub datasource's agent tracing content
 	// mode cap (Enterprise); "" is no cap.
 	TracingContentModeMax string `json:"tracing_content_mode_max"`
+	// IdentityRequirements are the hub datasource's identity requirements
+	// (TAS-123), enforced by the proxy.
+	IdentityRequirements
 
 	// AllowInternalHost is the hub's "Allow internal host" switch for this
 	// datasource (vector store): its own host(s) are exempt from internal-address blocking here
@@ -782,6 +866,24 @@ type AccessTokenEdge struct {
 	AppID          uint      `gorm:"index" json:"app_id"` // App selected at consent; 0 means unbound and authorises nothing
 	Scope          string    `gorm:"type:varchar(255)" json:"scope"`
 	ExpiresAt      time.Time `gorm:"not null" json:"expires_at"`
+	// Grant and Identity are the hub's AccessToken.Grant and Identity: an
+	// ID-JAG token ("id_jag") is valid for the Agent App bound to its
+	// client, and Identity holds the subject and actors it carried.
+	Grant    string `gorm:"column:grant_type;type:varchar(32);not null;default:''" json:"grant"`
+	Identity string `gorm:"type:text;not null;default:''" json:"identity"`
+	// SignIn is the hub's AccessToken.SignInBinding (TAS-84 znqr.33, R13):
+	// set on a token a sign-in client was issued, the only tokens served
+	// on LLM routes.
+	SignIn SignInBindingEdge `gorm:"embedded;embeddedPrefix:sign_in_" json:"sign_in"`
+}
+
+// SignInBindingEdge is a sign-in token's binding (pb.SignInBinding).
+type SignInBindingEdge struct {
+	AgentType      string `gorm:"type:varchar(64);not null;default:''" json:"agent_type,omitempty"`
+	ProjectID      uint   `gorm:"not null;default:0" json:"project_id,omitempty"`
+	PolicyID       string `gorm:"type:varchar(255);not null;default:''" json:"policy_id,omitempty"`
+	PolicyVersion  string `gorm:"type:varchar(64);not null;default:''" json:"policy_version,omitempty"`
+	PolicyChecksum string `gorm:"type:varchar(128);not null;default:''" json:"policy_checksum,omitempty"`
 }
 
 // AppTool represents the many-to-many relationship between apps and tools

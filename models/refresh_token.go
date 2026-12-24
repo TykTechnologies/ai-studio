@@ -23,7 +23,10 @@ type RefreshToken struct {
 	UsedAt *time.Time
 	// RevokedAt is set when the family is revoked.
 	RevokedAt *time.Time
-	CreatedAt time.Time
+	// SignInBinding is set on a token a sign-in client was issued. A
+	// rotation keeps AgentType and ProjectID and re-reads the policy.
+	SignInBinding `gorm:"embedded"`
+	CreatedAt     time.Time
 }
 
 func (RefreshToken) TableName() string { return "refresh_tokens" }

@@ -1,0 +1,23 @@
+[
+  {
+    "id": "claude-code",
+    "url": "https://json.schemastore.org/claude-code-settings.json",
+    "license": "Apache-2.0",
+    "retrieved": "2026-12-22",
+    "sha256": "1fb7d5722628b31c608ca5c2f86a43ffb092cfee32a9b873bfa780c6e0b8693d"
+  },
+  {
+    "id": "codex",
+    "url": "https://github.com/openai/codex/releases/latest/download/config-schema.json",
+    "license": "Apache-2.0",
+    "retrieved": "2026-12-22",
+    "sha256": "fa77604156502b1de892580f3f230ce0dcd93df59d8a1ab565549422fcd9447c"
+  },
+  {
+    "id": "opencode",
+    "url": "https://opencode.ai/config.json",
+    "license": "MIT",
+    "retrieved": "2026-12-22",
+    "sha256": "b086686ac601502fe00f8798c0777d9512f7c271f46880220da8dd51f916bc8a"
+  }
+]

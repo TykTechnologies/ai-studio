@@ -1,0 +1,350 @@
+[
+ {
+  "name": "entra-live-app-only-nonagent-v2-custom-api",
+  "provenance": "LIVE capture 2026-12-14, test tenant (test-secrets ENTRA_*), client_credentials to the tenant's custom API scope; GUIDs replaced, opaque claims dropped",
+  "claims": {
+   "iss": "https://login.microsoftonline.com/TENANT/v2.0",
+   "ver": "2.0",
+   "aud": "api-app-guid",
+   "tid": "TENANT",
+   "azp": "client-app-id",
+   "azpacr": "1",
+   "oid": "sp-oid",
+   "sub": "sp-oid",
+   "roles": [
+    "llm.access"
+   ]
+  },
+  "issuer_config": {
+   "adapter": "entra"
+  },
+  "notes": "No idtyp and no xms_* facets: v2 tokens to a custom API carry them only as optional claims. R3 cannot classify this token, so it must fail closed: no subject.",
+  "expect": {
+   "subject": null,
+   "actor": {
+    "iss": "https://login.microsoftonline.com/TENANT/v2.0",
+    "id": "client-app-id",
+    "verification": "verified"
+   },
+   "client": {
+    "id": "client-app-id"
+   },
+   "assurance": "jwt",
+   "delegation_depth": 1,
+   "delegation_mode": "as_self",
+   "credential_type": "jwt"
+  }
+ },
+ {
+  "name": "entra-live-app-only-nonagent-v1-facets-without-11",
+  "provenance": "LIVE capture 2026-12-14, same app, scope https://graph.microsoft.com/.default (v1 token, Graph adds idtyp and facets by default); GUIDs replaced",
+  "claims": {
+   "iss": "https://sts.windows.net/TENANT/",
+   "ver": "1.0",
+   "aud": "https://graph.microsoft.com",
+   "tid": "TENANT",
+   "appid": "client-app-id",
+   "appidacr": "1",
+   "idtyp": "app",
+   "oid": "sp-oid",
+   "sub": "sp-oid",
+   "xms_act_fct": "3 9",
+   "xms_sub_fct": "9 3",
+   "xms_tnt_fct": "16 3",
+   "xms_idrel": "14 7"
+  },
+  "issuer_config": {
+   "adapter": "entra"
+  },
+  "notes": "A regular (non-agent) app ALSO carries xms_act_fct/xms_sub_fct. Test membership of the token 11 or 13, never presence of the claim. v1 tokens have appid, not azp. xms_idrel/xms_tnt_fct contain even values here, although MS docs say values are always odd: do not validate parity.",
+  "expect": {
+   "subject": null,
+   "actor": {
+    "iss": "https://sts.windows.net/TENANT/",
+    "id": "client-app-id",
+    "verification": "verified"
+   },
+   "client": {
+    "id": "client-app-id"
+   },
+   "assurance": "jwt",
+   "delegation_depth": 1,
+   "delegation_mode": "as_self",
+   "credential_type": "jwt"
+  }
+ },
+ {
+  "name": "entra-live-app-only-nonagent-v2-facets-without-11",
+  "provenance": "LIVE capture 2026-12-15 (tests-b), same test tenant, client_credentials to the first-party resource api://AzureADTokenExchange (no optional-claims configuration); GUIDs replaced, opaque claims (aio, rh, uti, xms_ftd, xms_ficinfo) dropped",
+  "claims": {
+   "iss": "https://login.microsoftonline.com/TENANT/v2.0",
+   "ver": "2.0",
+   "aud": "exchange-resource-guid",
+   "tid": "TENANT",
+   "azp": "client-app-id",
+   "azpacr": "1",
+   "idtyp": "app",
+   "oid": "sp-oid",
+   "sub": "sp-oid",
+   "xms_act_fct": "9 3",
+   "xms_sub_fct": "3 9",
+   "xms_tnt_fct": "3 14",
+   "xms_idrel": "26 7"
+  },
+  "issuer_config": {
+   "adapter": "entra"
+  },
+  "notes": "v2 token WITH idtyp and facets without any optional-claims setup: whether they appear depends on the resource, not on the token version. Facets present but no 11/13, so it is a plain app (same expect as the v1 facets vector, actor from azp). xms_idrel/xms_tnt_fct carry even values again (26, 14).",
+  "expect": {
+   "subject": null,
+   "actor": {
+    "iss": "https://login.microsoftonline.com/TENANT/v2.0",
+    "id": "client-app-id",
+    "verification": "verified"
+   },
+   "client": {
+    "id": "client-app-id"
+   },
+   "assurance": "jwt",
+   "delegation_depth": 1,
+   "delegation_mode": "as_self",
+   "credential_type": "jwt"
+  }
+ },
+ {
+  "name": "entra-agent-app-only",
+  "provenance": "DOC-DERIVED (learn.microsoft.com/entra/agent-id/agent-token-claims sample, v1, updated 2026-12-08); NOT live-confirmed; v1 shape kept for appid coverage (live v2 counterpart: entra-live-agent-app-only)",
+  "claims": {
+   "iss": "https://sts.windows.net/TENANT/",
+   "ver": "1.0",
+   "aud": "api-app-guid",
+   "tid": "TENANT",
+   "appid": "agent-identity-app-id",
+   "appidacr": "2",
+   "idtyp": "app",
+   "oid": "agent-identity-sp-oid",
+   "sub": "agent-sub",
+   "xms_act_fct": "3 9 11",
+   "xms_sub_fct": "9 3 11",
+   "xms_tnt_fct": "3 9",
+   "xms_idrel": "7 10",
+   "xms_par_app_azp": "blueprint-app-id",
+   "roles": [
+    "Agent.Access"
+   ]
+  },
+  "issuer_config": {
+   "adapter": "entra"
+  },
+  "expect": {
+   "subject": null,
+   "actor": {
+    "iss": "https://sts.windows.net/TENANT/",
+    "id": "agent-identity-app-id",
+    "verification": "verified",
+    "parent": "blueprint-app-id"
+   },
+   "client": {
+    "id": "agent-identity-app-id"
+   },
+   "assurance": "jwt",
+   "delegation_depth": 1,
+   "delegation_mode": "as_self",
+   "credential_type": "jwt"
+  }
+ },
+ {
+  "name": "entra-agent-obo-v1-appid",
+  "provenance": "DOC-DERIVED variant: v1 token uses appid instead of azp; v1 shape kept for appid coverage. The v2 live captures (15 Dec) show delegated tokens carry NO idtyp, so idtyp in this delegated v1 vector is unconfirmed",
+  "claims": {
+   "iss": "https://sts.windows.net/TENANT/",
+   "ver": "1.0",
+   "aud": "api-app-guid",
+   "tid": "TENANT",
+   "appid": "agent-identity-app-id",
+   "idtyp": "user",
+   "oid": "user-oid",
+   "sub": "pairwise-sub",
+   "scp": "access_as_user",
+   "xms_act_fct": "11"
+  },
+  "issuer_config": {
+   "adapter": "entra"
+  },
+  "expect": {
+   "subject": {
+    "iss": "https://sts.windows.net/TENANT/",
+    "id": "user-oid",
+    "verification": "verified"
+   },
+   "actor": {
+    "iss": "https://sts.windows.net/TENANT/",
+    "id": "agent-identity-app-id",
+    "verification": "verified",
+    "parent": null
+   },
+   "client": {
+    "id": "agent-identity-app-id"
+   },
+   "assurance": "delegated",
+   "delegation_depth": 1,
+   "delegation_mode": "on_behalf_of",
+   "credential_type": "jwt"
+  }
+ },
+ {
+  "name": "entra-live-agent-app-only",
+  "provenance": "LIVE capture 2026-12-15, Entra Agent ID test tenant, multi-instance blueprint (client secret), v2 test API with optional claims idtyp/xms_act_fct/xms_sub_fct/xms_par_app_azp configured; GUIDs replaced, signature/aio/rh/uti/xms_ftd/iat/nbf/exp/name/preferred_username/sid dropped; flow: blueprint client_credentials + fmi_path -> agent identity client_credentials (client_assertion=T1)",
+  "claims": {
+   "aud": "api-app-guid",
+   "iss": "https://login.microsoftonline.com/TENANT/v2.0",
+   "azp": "agent-identity-app-id",
+   "azpacr": "2",
+   "idtyp": "app",
+   "oid": "agent-identity-app-id",
+   "sub": "agent-identity-app-id",
+   "tid": "TENANT",
+   "ver": "2.0",
+   "xms_act_fct": "3 9 11",
+   "xms_par_app_azp": "blueprint-app-id",
+   "xms_sub_fct": "11 3 9"
+  },
+  "issuer_config": {
+   "adapter": "entra"
+  },
+  "notes": "idtyp=app IS sent (optional claim configured). The agent identity's SP object id equals its appId, so oid == sub == azp. No roles: no app role was assigned and the API does not require assignment, so Entra still issues the token. azpacr=2 (assertion). No xms_idrel/xms_tnt_fct, unlike the MS sample.",
+  "expect": {
+   "subject": null,
+   "actor": {
+    "iss": "https://login.microsoftonline.com/TENANT/v2.0",
+    "id": "agent-identity-app-id",
+    "verification": "verified",
+    "parent": "blueprint-app-id"
+   },
+   "client": {
+    "id": "agent-identity-app-id"
+   },
+   "assurance": "jwt",
+   "delegation_depth": 1,
+   "delegation_mode": "as_self",
+   "credential_type": "jwt"
+  }
+ },
+ {
+  "name": "entra-live-agent-user",
+  "provenance": "LIVE capture 2026-12-15, Entra Agent ID test tenant, multi-instance blueprint (client secret), v2 test API with optional claims idtyp/xms_act_fct/xms_sub_fct/xms_par_app_azp configured; GUIDs replaced, signature/aio/rh/uti/xms_ftd/iat/nbf/exp/name/preferred_username/sid dropped; flow: user_fic (client_id=agent identity, client_assertion=T1, user_federated_identity_credential=T2, user_id=<agent user oid>)",
+  "claims": {
+   "aud": "api-app-guid",
+   "iss": "https://login.microsoftonline.com/TENANT/v2.0",
+   "azp": "agent-identity-app-id",
+   "azpacr": "2",
+   "oid": "agent-user-oid",
+   "scp": "access_as_user",
+   "sub": "pairwise-sub-agent-user",
+   "tid": "TENANT",
+   "ver": "2.0",
+   "xms_act_fct": "3 9 11",
+   "xms_par_app_azp": "blueprint-app-id",
+   "xms_sub_fct": "3 13"
+  },
+  "issuer_config": {
+   "adapter": "entra"
+  },
+  "notes": "NO idtyp although the optional claim is configured: Entra emits idtyp only on app-only tokens. Agent user is identified by xms_sub_fct containing 13 ('3 13'); xms_act_fct '3 9 11'. oid = the agent user object. The 13 check must run before the OBO rule. agent_user_id per contract v8.",
+  "expect": {
+   "subject": null,
+   "actor": {
+    "iss": "https://login.microsoftonline.com/TENANT/v2.0",
+    "id": "agent-identity-app-id",
+    "verification": "verified",
+    "parent": "blueprint-app-id",
+    "agent_user_id": "agent-user-oid"
+   },
+   "client": {
+    "id": "agent-identity-app-id"
+   },
+   "assurance": "jwt",
+   "delegation_depth": 1,
+   "delegation_mode": "as_self",
+   "credential_type": "jwt"
+  }
+ },
+ {
+  "name": "entra-live-agent-obo",
+  "provenance": "LIVE capture 2026-12-15, Entra Agent ID test tenant, multi-instance blueprint (client secret), v2 test API with optional claims idtyp/xms_act_fct/xms_sub_fct/xms_par_app_azp configured; GUIDs replaced, signature/aio/rh/uti/xms_ftd/iat/nbf/exp/name/preferred_username/sid dropped; flow: test user ROPC via a confidential web client for api://<blueprint>/access_agent (Tc aud=blueprint), then agent identity jwt-bearer OBO (client_assertion=T1, assertion=Tc)",
+  "claims": {
+   "aud": "api-app-guid",
+   "iss": "https://login.microsoftonline.com/TENANT/v2.0",
+   "azp": "agent-identity-app-id",
+   "azpacr": "2",
+   "oid": "user-oid",
+   "scp": "access_as_user",
+   "sub": "pairwise-sub-user",
+   "tid": "TENANT",
+   "ver": "2.0",
+   "xms_act_fct": "3 9 11",
+   "xms_par_app_azp": "blueprint-app-id",
+   "xms_sub_fct": "3 6"
+  },
+  "issuer_config": {
+   "adapter": "entra"
+  },
+  "notes": "NO idtyp (delegated). xms_act_fct '3 9 11' (agent actor), xms_sub_fct '3 6' (no 13: a human subject). oid = the human user. sub is pairwise per resource: identical to the same user's non-agent token to this API (vector entra-live-human-user-no-agent), so sub never distinguishes agent vs non-agent.",
+  "expect": {
+   "subject": {
+    "iss": "https://login.microsoftonline.com/TENANT/v2.0",
+    "id": "user-oid",
+    "verification": "verified"
+   },
+   "actor": {
+    "iss": "https://login.microsoftonline.com/TENANT/v2.0",
+    "id": "agent-identity-app-id",
+    "verification": "verified",
+    "parent": "blueprint-app-id"
+   },
+   "client": {
+    "id": "agent-identity-app-id"
+   },
+   "assurance": "delegated",
+   "delegation_depth": 1,
+   "delegation_mode": "on_behalf_of",
+   "credential_type": "jwt"
+  }
+ },
+ {
+  "name": "entra-live-human-user-no-agent",
+  "provenance": "LIVE capture 2026-12-15, Entra Agent ID test tenant, multi-instance blueprint (client secret), v2 test API with optional claims idtyp/xms_act_fct/xms_sub_fct/xms_par_app_azp configured; GUIDs replaced, signature/aio/rh/uti/xms_ftd/iat/nbf/exp/name/preferred_username/sid dropped; flow: test user ROPC via a confidential non-agent web client for the API scope",
+  "claims": {
+   "aud": "api-app-guid",
+   "iss": "https://login.microsoftonline.com/TENANT/v2.0",
+   "azp": "web-client-id",
+   "azpacr": "1",
+   "oid": "user-oid",
+   "scp": "access_as_user",
+   "sub": "pairwise-sub-user",
+   "tid": "TENANT",
+   "ver": "2.0",
+   "xms_act_fct": "3 9",
+   "xms_sub_fct": "3 18"
+  },
+  "issuer_config": {
+   "adapter": "entra"
+  },
+  "notes": "NO idtyp (delegated). xms_act_fct '3 9' (no 11), xms_sub_fct '3 18'. No xms_par_app_azp. Contract v8 behaviour for a plain human token (R4-style): subject=(iss,oid), no actor, client=azp.",
+  "expect": {
+   "subject": {
+    "iss": "https://login.microsoftonline.com/TENANT/v2.0",
+    "id": "user-oid",
+    "verification": "verified"
+   },
+   "actor": null,
+   "client": {
+    "id": "web-client-id"
+   },
+   "assurance": "delegated",
+   "delegation_depth": 0,
+   "delegation_mode": "on_behalf_of",
+   "credential_type": "jwt"
+  }
+ }
+]

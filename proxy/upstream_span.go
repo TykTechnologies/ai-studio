@@ -167,10 +167,19 @@ func transportErrorType(err error) string {
 	}
 }
 
+// translatePhase is one attempt's request translation: its span, and the
+// timing (TAS-135) its duration is added to.
+type translatePhase struct {
+	span   trace.Span
+	timing *streamTiming
+	start  time.Time
+}
+
 // startTranslate opens the aistudio.translate span of one attempt under the
-// request's live hop span; source is the API the client spoke (openai,
-// anthropic) and target the LLM the attempt calls. End it with endTranslate.
-func startTranslate(ctx context.Context, source string, target *models.LLM) trace.Span {
+// request's live hop span, and starts timing the translation; source is the
+// API the client spoke (openai, anthropic) and target the LLM the attempt
+// calls. End it with endTranslate.
+func startTranslate(ctx context.Context, source string, target *models.LLM) translatePhase {
 	_, span := startPhase(ctx, spanTranslate)
 	if span.IsRecording() {
 		span.SetAttributes(
@@ -178,17 +187,18 @@ func startTranslate(ctx context.Context, source string, target *models.LLM) trac
 			attribute.String(attrTranslateTarget, metrics.GenAIProviderName(string(target.Vendor))),
 		)
 	}
-	return span
+	return translatePhase{span: span, timing: streamTimingFrom(ctx), start: time.Now()}
 }
 
-// endTranslate ends a translate span, failed when the request could not be
-// translated.
-func endTranslate(span trace.Span, failed bool) {
+// endTranslate ends a translation, its span failed when the request could
+// not be translated.
+func endTranslate(tp translatePhase, failed bool) {
+	tp.timing.timePhase(phaseTranslate, tp.start)
 	if failed {
-		endPhaseError(span, errTypeInvalidRequest)
+		endPhaseError(tp.span, errTypeInvalidRequest)
 		return
 	}
-	span.End()
+	tp.span.End()
 }
 
 // inAnalyzeSpan wraps a request's analysis job in an aistudio.analyze span

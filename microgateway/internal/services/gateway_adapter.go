@@ -17,6 +17,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/guardrails"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services/projects"
+	"github.com/TykTechnologies/midsommar/v2/pkg/delegation"
 	"github.com/TykTechnologies/midsommar/v2/pkg/lrucache"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/universalclient"
@@ -49,6 +50,9 @@ type GatewayServiceAdapter struct {
 	// after the edge's last snapshot (SetAccessTokenResolver); nil off an
 	// edge.
 	accessTokens *accessTokenLookup
+	// userEntitlements holds the token user links and their users'
+	// entitlements (SetUserEntitlements); nil answers delegated requests 503.
+	userEntitlements *TokenBindingStore
 
 	// nativeStore is the edge's native API resource ledger (message
 	// batches), set by server.New; nil leaves native operations off (501).
@@ -282,15 +286,9 @@ func (a *GatewayServiceAdapter) tryRegularTokenValidation(ctx context.Context, s
 		if err == nil && tokenResult.PersonalUserID != 0 {
 			// A personal project key: the gateway resolves it to one of the
 			// user's project Apps (EdgeProjects), never by credential id.
-			uid := tokenResult.PersonalUserID
-			return &models.Credential{
-				ID:     tokenResult.TokenID,
-				KeyID:  tokenResult.TokenName,
-				Secret: secret,
-				Active: true,
-				Kind:   models.CredentialKindPersonal,
-				UserID: &uid,
-			}, nil
+			cred := tokenResult.PersonalCredential()
+			cred.Secret = secret
+			return cred, nil
 		}
 		if err == nil {
 			// On-demand token validation succeeded
@@ -393,12 +391,24 @@ func (a *GatewayServiceAdapter) GetValidAccessTokenByToken(token string) (*model
 	h := sha256.Sum256([]byte(token))
 	tokenHash := fmt.Sprintf("%x", h[:])
 
-	// Direct indexed lookup by hash + expiry check (O(1) instead of scanning all tokens)
+	// Direct indexed lookup by hash (O(1) instead of scanning all tokens)
 	var dbToken database.AccessTokenEdge
 	found := false
 	if err != nil || present {
-		found = a.db.Where("token_hash = ? AND expires_at > ?", tokenHash, time.Now()).
-			First(&dbToken).Error == nil
+		found = a.db.Where("token_hash = ?", tokenHash).First(&dbToken).Error == nil
+	}
+	// An access token's expiry never moves, so the control plane has nothing
+	// to add: with it down, asking would turn this refusal into a 503.
+	if found && !dbToken.ExpiresAt.After(time.Now()) {
+		return nil, errAccessTokenInvalid
+	}
+	// Asked after the row is read, so that a revocation is never missed.
+	if revokedTokens.has(tokenHash) {
+		return nil, errAccessTokenInvalid
+	}
+	// Once per event stream: a revocation before it opened may be missed.
+	if found && a.accessTokens != nil && !a.accessTokens.confirm(tokenHash, dbToken.ExpiresAt) {
+		return nil, errAccessTokenInvalid
 	}
 	if !found {
 		// A token minted after this edge's last snapshot is not here yet:
@@ -420,6 +430,17 @@ func (a *GatewayServiceAdapter) GetValidAccessTokenByToken(token string) (*model
 		UserID:    dbToken.UserID,
 		Scope:     dbToken.Scope,
 		ExpiresAt: dbToken.ExpiresAt,
+		Grant:     dbToken.Grant,
+		Identity:  dbToken.Identity,
+	}
+	b := dbToken.SignIn
+	binding := models.SignInBinding{AgentType: b.AgentType, PolicyID: b.PolicyID, PolicyVersion: b.PolicyVersion, PolicyChecksum: b.PolicyChecksum}
+	if b.ProjectID != 0 {
+		projectID := b.ProjectID
+		binding.ProjectID = &projectID
+	}
+	if binding.IsSet() { // the one presence rule, as the hub's codec
+		at.SignInBinding = binding
 	}
 	// A zero AppID means the control plane sent no app binding. Leave it nil so
 	// the gateway's credential validator fails the token closed, rather than
@@ -472,6 +493,26 @@ func (a *GatewayServiceAdapter) GetAppByID(id uint) (*models.App, error) {
 	}
 
 	return nil, fmt.Errorf("unexpected app type returned from gateway service")
+}
+
+// GetAppProject reads an App with only what the project rules need (its
+// id, project and whether it is a member App), in one narrow SELECT: the
+// custom endpoints check it on every request. A deleted or unknown App is
+// gorm.ErrRecordNotFound.
+func (a *GatewayServiceAdapter) GetAppProject(ctx context.Context, id uint) (*models.App, error) {
+	if a.db == nil {
+		return nil, fmt.Errorf("no database to read App %d from", id)
+	}
+	var row database.App
+	if err := a.db.WithContext(ctx).Select("id", "project_id", "managed_by_project").Where("id = ?", id).First(&row).Error; err != nil {
+		return nil, err
+	}
+	app := &models.App{ID: row.ID, ManagedByProject: row.ManagedByProject}
+	if row.ProjectID != 0 {
+		pid := row.ProjectID
+		app.ProjectID = &pid
+	}
+	return app, nil
 }
 
 func (a *GatewayServiceAdapter) GetAppByCredentialID(credID uint) (*models.App, error) {
@@ -946,7 +987,9 @@ func (a *GatewayServiceAdapter) convertDatabaseLLMToModel(dbLLM *database.LLM) m
 		SelectableModels:             selectableModels,
 		TracingContentModeMax:        dbLLM.TracingContentModeMax,
 		TracingPropagationOptOut:     dbLLM.TracingPropagationOptOut,
+		VendorEndUserID:              dbLLM.VendorEndUserID,
 		AllowInternalHost:            dbLLM.AllowInternalHost,
+		IdentityRequirements:         identityRequirementsModel(dbLLM.IdentityRequirements),
 	}
 
 	log.Debug().
@@ -1050,6 +1093,10 @@ func (a *GatewayServiceAdapter) convertDatabaseAppToModel(dbApp *database.App) m
 		pid := dbApp.ProjectID
 		modelApp.ProjectID = &pid
 	}
+	// A member App: a sign-in token's project binding is checked against
+	// it (models.SignInAppRefusal, znqr.171).
+	modelApp.ManagedByProject = dbApp.ManagedByProject
+	modelApp.Kind = KeyApp(dbApp).Kind
 
 	log.Debug().
 		Uint("app_id", modelApp.ID).
@@ -1060,6 +1107,17 @@ func (a *GatewayServiceAdapter) convertDatabaseAppToModel(dbApp *database.App) m
 		Msg("Created models.App with UserID for analytics tracking")
 
 	return modelApp
+}
+
+// KeyApp is dbApp with what the identity of its own key needs
+// (proxy.AppKeyIdentity). Only the kind project_member is passed on: whether
+// an App is an agent is the agent registry's to say.
+func KeyApp(dbApp *database.App) *models.App {
+	app := &models.App{ID: dbApp.ID, UserID: dbApp.UserID}
+	if dbApp.MemberKey() {
+		app.Kind = models.AppKindProjectMember
+	}
+	return app
 }
 
 // convertDatabaseToolToModel converts a database Tool to a models.Tool
@@ -1183,7 +1241,49 @@ func (a *GatewayServiceAdapter) convertDatabaseDatasourceToModel(dbDS *database.
 		Namespace:        dbDS.Namespace,
 		TracingContentModeMax: dbDS.TracingContentModeMax,
 		AllowInternalHost:     dbDS.AllowInternalHost,
+		IdentityRequirements:  identityRequirementsModel(dbDS.IdentityRequirements),
 	}
 	ds.Embedder = embedder
 	return ds
+}
+// identityRequirementsModel is an edge LLM's or datasource's identity
+// requirements as the proxy reads them (TAS-123).
+func identityRequirementsModel(r database.IdentityRequirements) models.IdentityRequirements {
+	return models.IdentityRequirements{
+		MinAssurance:       r.MinAssurance,
+		RequireSubject:     r.RequireSubject,
+		MaxDelegationDepth: r.MaxDelegationDepth,
+		RequiredACR:        r.RequiredACR,
+	}
+}
+
+// SetUserEntitlements has the adapter answer the gateway's entitlement
+// lookups (services.UserEntitlementsSource, TAS-84 znqr.25) from the token
+// user links the control plane sent.
+func (a *GatewayServiceAdapter) SetUserEntitlements(store *TokenBindingStore) {
+	a.userEntitlements = store
+}
+
+// errNoUserEntitlements: no token user links store is attached, so the
+// gateway answers 503 rather than refusing the user as not entitled.
+var errNoUserEntitlements = errors.New("no token user links store is attached")
+
+// errEntitlementsNotSent: the control plane predates delegation and sends
+// no entitlements, so a delegated request cannot be checked (503).
+var errEntitlementsNotSent = errors.New("the control plane sends no user entitlements (it predates delegation); upgrade it")
+
+// UserEntitlements returns the entitlements of a user this edge holds a
+// link of; nil (refused) for one it holds none of. With no store it fails.
+func (a *GatewayServiceAdapter) UserEntitlements(_ context.Context, userID uint) (*delegation.Entitlements, error) {
+	if a.userEntitlements == nil {
+		return nil, errNoUserEntitlements
+	}
+	if !a.userEntitlements.EntitlementsKnown() {
+		return nil, errEntitlementsNotSent
+	}
+	e, ok := a.userEntitlements.EntitlementsOf(userID)
+	if !ok {
+		return nil, nil
+	}
+	return e, nil
 }

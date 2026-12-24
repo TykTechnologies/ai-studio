@@ -6,6 +6,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 )
 
@@ -19,7 +20,26 @@ const (
 	// App, so it counts toward the judge LLM's budget and analytics, never
 	// toward the budget of the App whose request was judged.
 	GuardrailJudgeInteraction InteractionType = "guardrail_judge"
+	// ContextClassifierInteraction is the context ledger's call to its
+	// classifier LLM. Recorded against that LLM with no App, user, session or
+	// agent type.
+	ContextClassifierInteraction InteractionType = "context_classifier"
 )
+
+// OwnCall reports whether the gateway makes such calls for itself. They cost
+// their LLM's budget, and are never usage of the user, agent or session whose
+// request led to them. NotOwnCallSQL is for queries.
+func (t InteractionType) OwnCall() bool {
+	return t == GuardrailJudgeInteraction || t == ContextClassifierInteraction
+}
+
+// NotOwnCallSQL is the condition that leaves out the gateway's own calls
+// (InteractionType.OwnCall). table is the alias of llm_chat_records with a dot,
+// or "".
+func NotOwnCallSQL(table string) string {
+	column := table + "interaction_type"
+	return "(" + column + " IS NULL OR " + column + " NOT IN ('" + string(GuardrailJudgeInteraction) + "', '" + string(ContextClassifierInteraction) + "'))"
+}
 
 // RequestKind is the model class a call was made to. It is orthogonal to
 // InteractionType, which says where the call came from (chat UI or proxy).
@@ -91,6 +111,13 @@ type LLMChatRecord struct {
 	// or azp). UserID stays the App owner. Audit only.
 	OnBehalfOf  string `gorm:"size:255"`
 	ActingAgent string `gorm:"size:255"`
+	// Identity is the request's identity context for a chat record recorded
+	// without a proxy log (a guardrail judge's call on the edge), carried to
+	// the edge pulse; not stored itself (AnalyticsIdentity is).
+	Identity *authidentity.IdentityContext `gorm:"-" json:"-"`
+	// AnalyticsIdentity is the rest of the request's identity (contract
+	// section 9).
+	AnalyticsIdentity
 	// RequestKind is the model class of the call ("" generative, "decision").
 	RequestKind RequestKind `gorm:"size:16;default:'';index:idx_llm_chat_records_kind_time,priority:1"`
 	// DecisionQuestions and DecisionRefusals count, for a decision call, the
@@ -130,6 +157,40 @@ type LLMChatRecord struct {
 	// embedded gateway, chat, guardrail judge runs) or RecordSourceEdge
 	// (ingested from a Microgateway). NULL on older rows.
 	Source string `gorm:"size:16"`
+
+	// Performance timings (TAS-135), in milliseconds. NULL means "not
+	// measured": older rows, rows from an older Microgateway, and the
+	// streaming-only values of a non-streaming request. A NULL is left out
+	// of the metric, never counted as 0. End-to-end latency is TotalTimeMS.
+	//
+	// Streaming is whether the response was streamed to the caller.
+	Streaming *bool `gorm:"column:streaming"`
+	// TTFTMS: gateway receives the request → first content chunk sent to
+	// the caller (reasoning counts). Streaming only.
+	TTFTMS *int64 `gorm:"column:ttft_ms"`
+	// FirstAnswerMS: as TTFTMS, to the first non-reasoning text or
+	// tool-call chunk. Streaming only.
+	FirstAnswerMS *int64 `gorm:"column:first_answer_ms"`
+	// ProviderTTFTMS: upstream request sent → first content chunk from the
+	// provider. Streaming only.
+	ProviderTTFTMS *int64 `gorm:"column:provider_ttft_ms"`
+	// ProviderMS: upstream request sent → upstream response done.
+	ProviderMS *int64 `gorm:"column:provider_ms"`
+	// GenerationMS: the provider's first content chunk → its last token,
+	// the denominator of output speed. Streaming only.
+	GenerationMS *int64 `gorm:"column:generation_ms"`
+	// Gateway overhead phases: auth & plugins (pre_auth plugins, credential
+	// validation, post_auth plugins), request filters & guardrails,
+	// request/response translation (NULL when none), and response filter
+	// hold (caller vs provider first token on a stream, the response filter
+	// time otherwise).
+	OverheadAuthMS      *int64 `gorm:"column:overhead_auth_ms"`
+	OverheadFiltersMS   *int64 `gorm:"column:overhead_filters_ms"`
+	OverheadTranslateMS *int64 `gorm:"column:overhead_translate_ms"`
+	OverheadResponseMS  *int64 `gorm:"column:overhead_response_ms"`
+
+	// AgentCall is where the call sits in a coding agent's session.
+	AgentCall
 }
 
 // LLMChatLogEntry for storing extra logs
@@ -155,6 +216,13 @@ type ToolCallRecord struct {
 	Name      string
 	ExecTime  int
 	TimeStamp time.Time
+	// AppID, OnBehalfOf, ActingAgent and AnalyticsIdentity are the calling
+	// request's identity (contract section 9), when the call came through
+	// an authenticated gateway request; NULL otherwise and on older rows.
+	AppID       *uint
+	OnBehalfOf  string `gorm:"size:255"`
+	ActingAgent string `gorm:"size:255"`
+	AnalyticsIdentity
 }
 
 // MCP call record sources.
@@ -182,8 +250,11 @@ type MCPCallRecord struct {
 	MCPServerID *uint  `gorm:"index:idx_mcp_calls_server_time,priority:1" json:"mcp_server_id"`
 	TykAPIID    string `gorm:"size:64" json:"tyk_api_id"`
 	OrgID       string `gorm:"size:64" json:"org_id"`
-	// AppID and CredentialID are set when the call's key is a brokered
-	// credential (or its alias names the App); nil otherwise.
+	// AppID is set when the call's key is a brokered credential (or its
+	// alias names the App), or when its token was issued to a client bound to
+	// the App; nil otherwise. An agent is an App, so for an App of kind agent
+	// it is the identity contract's agent_id. CredentialID is set for a
+	// brokered credential only.
 	AppID        *uint   `gorm:"index:idx_mcp_calls_app_time,priority:1" json:"app_id"`
 	CredentialID *string `gorm:"size:36" json:"credential_id"`
 
@@ -322,6 +393,14 @@ type ProxyLogAttributes struct {
 	ActingAgent       string    `json:"acting_agent,omitempty"`
 	RequestID         string    `json:"request_id,omitempty"`
 	ClientRequestID   string    `json:"client_request_id,omitempty"`
+	// LatencyMS and TTFTMS are the end-to-end latency and time to first
+	// token of the attempt's chat record, on the LLM proxy logs (TAS-135);
+	// absent for an attempt without a chat record and on other endpoints.
+	LatencyMS *int64 `json:"latency_ms,omitempty"`
+	TTFTMS    *int64 `json:"ttft_ms,omitempty"`
+	// Identity is the request's identity in the contract's section 9 field
+	// names; absent for a row written without an identity context.
+	Identity *IdentityExport `json:"identity,omitempty"`
 }
 
 // NewProxyLogResponse serialises one ProxyLog row for the proxy-log
@@ -356,6 +435,7 @@ func NewProxyLogResponse(log ProxyLog) ProxyLogResponse {
 			ActingAgent:       log.ActingAgent,
 			RequestID:         log.RequestID,
 			ClientRequestID:   log.ClientRequestID,
+			Identity:          log.AnalyticsIdentity.Export(log.OnBehalfOf, log.ActingAgent, log.AppID),
 		},
 	}
 }
@@ -425,6 +505,11 @@ type ProxyLog struct {
 	// or azp). UserID stays the App owner. Audit only.
 	OnBehalfOf  string `gorm:"size:255"`
 	ActingAgent string `gorm:"size:255"`
+	// Identity is the request's identity context, carried from the gateway
+	// to the edge pulse and the hub; not stored itself: the analytics writer
+	// stores its section 9 fields (AnalyticsIdentity).
+	Identity *authidentity.IdentityContext `gorm:"-" json:"-"`
+	AnalyticsIdentity
 	// RequestKind is the model class of the call ("" generative, "decision").
 	RequestKind RequestKind `gorm:"size:16;default:'';index"`
 	// ServiceTier is the vendor service tier of the call's usage, as on its
@@ -449,4 +534,20 @@ type ProxyLog struct {
 	// kind of violation the refusal named, when it named one.
 	Blocked   *bool
 	BlockType string `gorm:"size:32;default:''"`
+	// RequestedModel is the model this attempt asked its LLM for (after any
+	// router mapping); ModelName is the LLM's name on the embedded gateway.
+	// GatewayRefused is whether the gateway itself refused the request
+	// (auth, budget, gateway rate limit, filter or guardrail block), as
+	// opposed to the provider answering it: wider than Blocked, which marks
+	// policy blocks only (not the gateway rate limiter's 429). Both are
+	// recorded for performance analytics (TAS-135); NULL on older rows and
+	// rows from an older edge. RequestedModel is caller-controlled and
+	// unbounded (text, like model_name).
+	RequestedModel *string
+	GatewayRefused *bool
+	// RouterID is the id of the router the request was addressed to, in
+	// model_routers or semantic_routers as RouterKind (model_router,
+	// semantic_router) says: RouterSlug is unique only within a namespace. NULL without a router, on older rows and on
+	// rows from an older edge (TAS-135).
+	RouterID *uint
 }

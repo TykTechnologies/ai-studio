@@ -20,9 +20,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	grpclib "google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	grpcmetadata "google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 
+	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/cluster"
@@ -191,6 +194,13 @@ func TestControlPlaneNextToAFullStudio_Postgres(t *testing.T) {
 	require.True(t, reg.Success, reg.Message)
 	require.NotNil(t, reg.InitialConfig, "the edge gets its configuration snapshot")
 	assert.NotEmpty(t, reg.InitialConfig.Checksum)
+
+	// It cannot update a token user's groups, and says so: an edge would
+	// take Unimplemented for an older control plane, and serve the token
+	// with the groups it holds.
+	_, err = client.SyncTokenUser(edgeContext(context.Background()), &pb.SyncTokenUserRequest{EdgeId: edgeID, IssuerId: 1, Token: "t"})
+	assert.Equal(t, codes.FailedPrecondition, status.Code(err), "%v", err)
+	assert.ErrorContains(t, err, "headless control plane")
 
 	edge := openEdgeStream(t, client, edgeID)
 	require.Eventually(t, func() bool {
@@ -595,6 +605,7 @@ func TestControlPlaneCarriesEdgeTrafficToTheFullStudio_Postgres(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, reg.Success, reg.Message)
 	edge := openEdgeStream(t, client, edgeID)
+	analytics.RecordChatRecord(context.Background(), &models.LLMChatRecord{Name: "m", TimeStamp: time.Now(), AgentCall: models.AgentCall{Client: "acme/1.0"}})
 
 	require.Eventually(t, func() bool {
 		holder, _, err := cluster.Holder(context.Background(), db, cluster.LeaderLease)
@@ -623,6 +634,12 @@ func TestControlPlaneCarriesEdgeTrafficToTheFullStudio_Postgres(t *testing.T) {
 	assert.True(t, resp.Success, resp.Message)
 	assert.Contains(t, resp.Message, "queued for the plugin host")
 	peer.expect(t, "PEER PAYLOAD 7 corr-1 stats", 30*time.Second)
+
+	// A record written here updates the full Studio's agent type catalog.
+	require.Eventually(t, func() bool {
+		var n int64
+		return db.Model(&models.CatalogAgentType{}).Where("id = ?", "acme").Count(&n).Error == nil && n == 1
+	}, 30*time.Second, 100*time.Millisecond)
 }
 
 // With two full Studios, only the leader hands a forwarded payload to its

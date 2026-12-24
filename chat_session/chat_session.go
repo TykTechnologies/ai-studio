@@ -64,8 +64,8 @@ type ChatSession struct {
 	ctx                 context.Context    // Session-scoped context, cancelled on Stop()
 	ctxCancel           context.CancelFunc // Cancels ctx
 	preProcessors       []func(*models.UserMessage) error
-	caller              llms.Model
-	callerMu            sync.Mutex // guards caller and callerLLMUpdatedAt (currentCaller)
+	caller              *switches.SharedClient[llms.Model]
+	callerMu            sync.Mutex // guards caller and callerLLMUpdatedAt (useCaller)
 	callerLLMUpdatedAt  time.Time  // updated_at of the LLM row caller was built from; zero until the first check
 	mode                ChatMode
 	datasources         map[uint]*models.Datasource
@@ -370,7 +370,37 @@ func (cs *ChatSession) Stop() {
 		cs.ctxCancel()
 		close(cs.stop)
 		cs.queue.Close()
+		// In the background: useCaller holds callerMu while it reads the LLM.
+		go cs.retireCaller()
 	})
+}
+
+// retireCaller closes the session's vendor client once the calls that use it
+// have ended.
+func (cs *ChatSession) retireCaller() {
+	cs.callerMu.Lock()
+	defer cs.callerMu.Unlock()
+	if cs.caller != nil {
+		cs.caller.Retire()
+	}
+}
+
+// setCaller makes client the session's vendor client.
+func (cs *ChatSession) setCaller(client llms.Model) {
+	cs.callerMu.Lock()
+	defer cs.callerMu.Unlock()
+	cs.replaceCaller(client)
+}
+
+// replaceCaller retires the client the session had, if any. callerMu is held.
+func (cs *ChatSession) replaceCaller(client llms.Model) {
+	if cs.caller != nil {
+		cs.caller.Retire()
+	}
+	cs.caller = switches.NewSharedClient(client)
+	if cs.Stopped() {
+		cs.caller.Retire()
+	}
 }
 
 // Stopped reports whether Stop has been called.
@@ -591,11 +621,12 @@ func (cs *ChatSession) regenerateTurn() bool {
 
 	ctx, done := context.WithTimeout(cs.runCtx(), 300*time.Second)
 	defer done()
-	caller, err := cs.currentCaller()
+	caller, release, err := cs.useCaller()
 	if err != nil {
 		cs.sendError(fmt.Errorf("[regenerate] %v", err))
 		return false
 	}
+	defer release()
 	resp, err := caller.GenerateContent(ctx, messages, opts...)
 	if err != nil {
 		cs.sendError(fmt.Errorf("[regenerate] error generating content: %v", err))
@@ -802,7 +833,7 @@ func (cs *ChatSession) initSession() error {
 		return err
 	}
 
-	cs.caller = llm
+	cs.setCaller(llm)
 
 	// Validate privacy scores
 	if err := cs.validatePrivacyScores(); err != nil {
@@ -854,20 +885,38 @@ func (cs *ChatSession) handleDefaults() error {
 	return nil
 }
 
-// currentCaller is the vendor client for the next model call. The session
-// builds it once, so before each call it checks whether the chat's LLM row
-// has changed (an administrator revoking its "Allow internal host" switch,
-// a rotated key or endpoint) and, if so, rebuilds it from the stored LLM. An
-// LLM that was deleted or deactivated fails the turn. A session without a
-// database or a stored LLM keeps the client it has.
-func (cs *ChatSession) currentCaller() (llms.Model, error) {
+// useCaller returns the vendor client for the next model call, and the function
+// to call when that call has ended. The session builds the client once, so
+// before each call it checks whether the chat's LLM row has changed (an
+// administrator revoking its "Allow internal host" switch, a rotated key or
+// endpoint) and, if so, rebuilds it from the stored LLM. An LLM that was
+// deleted or deactivated fails the turn. A session without a database or a
+// stored LLM keeps the client it has. A replaced client is closed when the last
+// call using it has ended.
+func (cs *ChatSession) useCaller() (llms.Model, func(), error) {
 	cs.callerMu.Lock()
 	defer cs.callerMu.Unlock()
 	if cs.caller == nil {
-		return nil, fmt.Errorf("LLM driver is not initialized")
+		return nil, nil, fmt.Errorf("LLM driver is not initialized")
+	}
+	if err := cs.refreshCaller(); err != nil {
+		return nil, nil, err
+	}
+	client, release, ok := cs.caller.Acquire()
+	if !ok {
+		return nil, nil, fmt.Errorf("the chat session has ended")
+	}
+	return client, release, nil
+}
+
+// refreshCaller replaces the session's client if the chat's LLM has changed.
+// callerMu is held.
+func (cs *ChatSession) refreshCaller() error {
+	if cs.caller.Retired() {
+		return nil // stopped: build no new client
 	}
 	if cs.db == nil || cs.chatRef == nil || cs.chatRef.LLM == nil || cs.chatRef.LLM.ID == 0 {
-		return cs.caller, nil
+		return nil
 	}
 	var row struct {
 		UpdatedAt time.Time
@@ -875,34 +924,34 @@ func (cs *ChatSession) currentCaller() (llms.Model, error) {
 	}
 	res := cs.db.Model(&models.LLM{}).Select("updated_at", "active").Where("id = ?", cs.chatRef.LLM.ID).Limit(1).Scan(&row)
 	if res.Error != nil {
-		return nil, fmt.Errorf("checking the chat's LLM: %w", res.Error)
+		return fmt.Errorf("checking the chat's LLM: %w", res.Error)
 	}
 	if res.RowsAffected == 0 || !row.Active {
-		return nil, fmt.Errorf("the chat's LLM is no longer available")
+		return fmt.Errorf("the chat's LLM is no longer available")
 	}
 	if cs.callerLLMUpdatedAt.IsZero() {
 		cs.callerLLMUpdatedAt = row.UpdatedAt
 		if row.UpdatedAt.UnixMilli() == cs.chatRef.LLM.UpdatedAt.UnixMilli() {
-			return cs.caller, nil
+			return nil
 		}
 	} else if row.UpdatedAt.Equal(cs.callerLLMUpdatedAt) {
-		return cs.caller, nil
+		return nil
 	}
 	var fresh models.LLM
 	if err := cs.db.First(&fresh, cs.chatRef.LLM.ID).Error; err != nil {
-		return nil, fmt.Errorf("reloading the chat's LLM: %w", err)
+		return fmt.Errorf("reloading the chat's LLM: %w", err)
 	}
 	// Resolve secret references as services.GetChatByID does.
 	fresh.APIKey = secrets.GetValue(fresh.APIKey, false)
 	fresh.APIEndpoint = secrets.GetValue(fresh.APIEndpoint, false)
 	driver, err := switches.FetchDriver(&fresh, cs.chatRef.LLMSettings, nil, cs.streamingFunc)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	slog.Info("Chat LLM changed; rebuilt its client", "session_id", cs.id, "llm_id", fresh.ID)
-	cs.caller = driver
+	cs.replaceCaller(driver)
 	cs.callerLLMUpdatedAt = row.UpdatedAt
-	return driver, nil
+	return nil
 }
 
 func (cs *ChatSession) fetchDriver(mem schema.Memory) (llms.Model, error) {
@@ -1448,10 +1497,11 @@ func (cs *ChatSession) HandleUserMessage(msg *models.UserMessage, docs []schema.
 	cs.streamFilterBlocked = false
 	cs.resetStreamed()
 
-	caller, err := cs.currentCaller()
+	caller, release, err := cs.useCaller()
 	if err != nil {
 		return nil, fmt.Errorf("[userMessage handler] %v", err)
 	}
+	defer release()
 	resp, err := caller.GenerateContent(ctx, messages, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("[userMessage handler] error generating content: %v", err)
@@ -1530,10 +1580,11 @@ User message: %s`, userMessage)
 		opts = []llms.CallOption{llms.WithMaxTokens(thinkingMinMaxTokens)}
 	}
 
-	caller, err := cs.currentCaller()
+	caller, release, err := cs.useCaller()
 	if err != nil {
 		return "", fmt.Errorf("error generating chat title: %v", err)
 	}
+	defer release()
 	resp, err := caller.GenerateContent(mutedContext(ctx), messages, opts...)
 	if err != nil {
 		return "", fmt.Errorf("error generating chat title: %v", err)

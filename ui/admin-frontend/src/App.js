@@ -10,7 +10,7 @@ import {
 import CssBaseline from "@mui/material/CssBaseline";
 import CircularProgress from "@mui/material/CircularProgress";
 import { basePath, hostLoginURL, isHostAuth, stripBase, withBase } from "./runtimeConfig";
-import { hostSignInURL, requestedReturnPath, studioLoginPath } from "./admin/utils/authRedirect";
+import { hostSignInURL, isServerPage, requestedReturnPath, studioLoginPath } from "./admin/utils/authRedirect";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 import SuccessBanner from "./admin/components/common/SuccessBanner";
@@ -26,6 +26,7 @@ import { generateTheme } from "./admin/theme";
 
 // Pages (add OAuthConsentPage)
 import OAuthConsentPage from "./portal/pages/OAuthConsentPage";
+import OAuthDevicePage from "./portal/pages/OAuthDevicePage";
 
 // Components
 
@@ -70,7 +71,14 @@ const SignedInLoginRedirect = ({ entitlements }) => {
   const location = useLocation();
   const home =
     entitlements?.is_full_admin || entitlements?.has_admin_access ? "/admin" : "/portal/dashboard";
-  return <Navigate to={requestedReturnPath(location.search) || home} replace />;
+  const back = requestedReturnPath(location.search);
+  const load = back && isServerPage(back);
+  useEffect(() => {
+    if (load) {
+      window.location.replace(withBase(back));
+    }
+  }, [load, back]);
+  return load ? <CircularProgress /> : <Navigate to={back || home} replace />;
 };
 
 // Component to redirect OAuth requests to backend
@@ -312,6 +320,8 @@ function App() {
 
             {/* OAuth Consent Page Route - public layout, backend handles auth check */}
             <Route path="/oauth/consent" element={<OAuthConsentPage />} />
+            {/* Device authorization grant: enter the code a CLI showed */}
+            <Route path="/oauth/device" element={<OAuthDevicePage />} />
             
             {/* OAuth Backend Routes - redirect to backend to handle these */}
             <Route path="/oauth/authorize" element={<BackendRedirect />} />

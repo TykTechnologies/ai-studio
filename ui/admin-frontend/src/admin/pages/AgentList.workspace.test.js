@@ -105,7 +105,7 @@ describe("AgentList Workspaces", () => {
   it("the Create button shows for a caller who may write in a Workspace", async () => {
     renderWith(scoped);
     await screen.findByText("W1 Agent");
-    expect(screen.getByRole("button", { name: /Create Agent/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Create Managed Agent/ })).toBeInTheDocument();
   });
 
   it("?workspace_id= filters the list request", async () => {

@@ -12,6 +12,7 @@ import (
 	aiconfig "github.com/TykTechnologies/midsommar/v2/config"
 	"github.com/TykTechnologies/midsommar/v2/metrics"
 	"github.com/TykTechnologies/midsommar/v2/pkg/aigateway"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/otelsetup"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tracing"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
@@ -34,7 +35,9 @@ type Server struct {
 	config        *config.Config
 	services      *services.ServiceContainer
 	gateway       aigateway.Gateway
-	pluginManager *plugins.PluginManager
+	// gatewayServices is what the gateway reads its LLMs, prices and budgets from.
+	gatewayServices aiservices.ServiceInterface
+	pluginManager   *plugins.PluginManager
 	router        *gin.Engine
 	server        *http.Server
 	traceShutdown tracing.Shutdown
@@ -117,6 +120,15 @@ func attachProjects(adapter aiservices.ServiceInterface, sc *services.ServiceCon
 	a.SetProjects(services.NewEdgeProjects(sc.DB, a.GetAppByCredentialID)) // an edge App is loaded by its id, as for its key
 }
 
+// appProjectsOf is the gateway adapter as the custom endpoints' source for
+// the project rules (its App reads and its projects service).
+func appProjectsOf(adapter aiservices.ServiceInterface) api.AppProjectSource {
+	if a, ok := adapter.(*services.GatewayServiceAdapter); ok {
+		return a
+	}
+	return nil
+}
+
 // attachAccessTokenResolver has the adapter look up, on the control plane,
 // MCP OAuth access tokens minted after the edge's last snapshot.
 func attachAccessTokenResolver(adapter aiservices.ServiceInterface, sc *services.ServiceContainer) {
@@ -125,8 +137,21 @@ func attachAccessTokenResolver(adapter aiservices.ServiceInterface, sc *services
 	}
 }
 
+// attachUserEntitlements has the adapter read users' entitlements from the
+// token user links (TAS-84 znqr.25), for requests narrowed to them.
+func attachUserEntitlements(adapter aiservices.ServiceInterface, sc *services.ServiceContainer) {
+	if a, ok := adapter.(*services.GatewayServiceAdapter); ok && sc.TokenBindings != nil {
+		a.SetUserEntitlements(sc.TokenBindings)
+	}
+}
+
 // New creates a new server instance
 func New(cfg *config.Config, serviceContainer *services.ServiceContainer, version, buildHash, buildTime string) (*Server, error) {
+	if err := checkClientCertificates(cfg); err != nil {
+		return nil, err
+	}
+	logTrustedHeader(cfg.Server)
+
 	// Set gin mode based on log level
 	if cfg.IsDevelopment() {
 		gin.SetMode(gin.DebugMode)
@@ -149,6 +174,7 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 	attachNativeResourceStore(gatewayServiceAdapter, serviceContainer)
 	attachProjects(gatewayServiceAdapter, serviceContainer)
 	attachAccessTokenResolver(gatewayServiceAdapter, serviceContainer)
+	attachUserEntitlements(gatewayServiceAdapter, serviceContainer)
 	attachLLMBudgetChecker(gatewayServiceAdapter, serviceContainer.BudgetService)
 
 	budgetServiceAdapter := services.NewBudgetServiceAdapter(
@@ -209,6 +235,12 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 			NativeReconcileWorkers:  cfg.Gateway.NativeReconcileWorkers,
 			NativePollInterval:      cfg.Gateway.NativePollInterval,
 			NativePollMaxBackoff:    cfg.Gateway.NativePollMaxBackoff,
+
+			VendorEndUserKey: cfg.Security.EncryptionKey,
+
+			// A coding agent's sign-in token is served on LLM routes here,
+			// at the edge (znqr.33); Studio's embedded gateway refuses it.
+			SignInTokensOnLLMRoutes: true,
 		},
 	)
 	
@@ -228,6 +260,7 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 	// Register authentication hooks for executing pre-auth, auth, and post-auth plugins
 	log.Debug().Msg("Setting up authentication hooks for plugin execution")
 	authHooks := api.CreateAuthHooks(serviceContainer, pluginManager)
+	authHooks.OnBehalfOfHint = authidentity.HintMode(cfg.Gateway.OnBehalfOfHint)
 	gateway.SetAuthHooks(authHooks)
 	log.Debug().Msg("Authentication hooks registered with AI Gateway")
 
@@ -334,6 +367,8 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 		Overload:                    overloadManager,
 		PluginAuth:                  authHooks.CustomAuth,
 		TokenAuth:                   authHooks.TokenAuth,
+		OnBehalfOfHint:              authHooks.OnBehalfOfHint,
+		AppProjects:                 appProjectsOf(gatewayServiceAdapter),
 	}
 
 	router := api.SetupRouter(routerConfig)
@@ -345,6 +380,7 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 		config:          cfg,
 		services:        serviceContainer,
 		gateway:         gateway,
+		gatewayServices: gatewayServiceAdapter,
 		pluginManager:   pluginManager,
 		router:          router,
 		server:          server,
@@ -362,6 +398,9 @@ func New(cfg *config.Config, serviceContainer *services.ServiceContainer, versio
 	return srv, nil
 }
 
+// GatewayServices is what the gateway reads its LLMs, prices and budgets from.
+func (s *Server) GatewayServices() aiservices.ServiceInterface { return s.gatewayServices }
+
 // SetReloadCoordinator sets the reload coordinator for hub-and-spoke operations (control mode only)
 func (s *Server) SetReloadCoordinator(reloadCoordinator *services.ReloadCoordinator) {
 	// Since router is already created, we need to recreate it with the reload coordinator
@@ -375,7 +414,7 @@ func (s *Server) SetReloadCoordinator(reloadCoordinator *services.ReloadCoordina
 
 	// Recreate router with reload coordinator
 	s.router = api.SetupRouter(s.routerConfig)
-	s.server.Handler = s.router
+	s.server.Handler = withClientCertificates(s.config, s.router)
 	
 	log.Debug().Msg("Router recreated with reload coordinator - hub-and-spoke endpoints now available")
 }
@@ -427,6 +466,12 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		if err := w.WaitForAnalytics(ctx); err != nil {
 			log.Warn().Err(err).Msg("Stopped waiting for response analysis to finish")
 		}
+	}
+
+	// The context ledger reads the calls just analysed; its rows go out with
+	// the last analytics pulse.
+	if err := services.CloseContextLedger(ctx); err != nil {
+		log.Warn().Err(err).Msg("Context ledger: stopped waiting for the last calls")
 	}
 
 	// No request is left to count: close the rate limiter's store (the
@@ -524,7 +569,8 @@ func rateLimitDecrypter(crypto services.CryptoServiceInterface) func(string) (st
 func newHTTPServer(cfg *config.Config, handler http.Handler) *http.Server {
 	return &http.Server{
 		Addr:              fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port),
-		Handler:           handler,
+		Handler:           withClientCertificates(cfg, handler),
+		TLSConfig:         clientCertificateTLS(cfg),
 		ReadHeaderTimeout: proxy.ReadHeaderTimeout(cfg.Server.ReadTimeout),
 		ReadTimeout:       cfg.Server.ReadTimeout,
 		WriteTimeout:      cfg.Server.WriteTimeout,

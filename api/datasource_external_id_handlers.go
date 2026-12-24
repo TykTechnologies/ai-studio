@@ -112,6 +112,9 @@ func (a *API) decodeDatasourceApply(c *gin.Context) (*models.Datasource, bool) {
 	if attrs.TracingContentModeMax != nil {
 		desired.TracingContentModeMax = *attrs.TracingContentModeMax
 	}
+	if attrs.IdentityRequirements != nil {
+		desired.IdentityRequirements = models.NormalizeIdentityRequirements(*attrs.IdentityRequirements)
+	}
 	for _, name := range attrs.Tags {
 		desired.Tags = append(desired.Tags, models.Tag{Name: name})
 	}
@@ -152,6 +155,11 @@ func (a *API) authorizeDatasourceExternalID(c *gin.Context, op externalIDOp, sto
 		simpleError(c, http.StatusInternalServerError, "Internal Server Error", "the request was not decoded")
 		return false
 	}
+	// identity_requirements absent keeps the stored ones (an older client
+	// must not drop a security requirement); {} clears them.
+	if input.Data.Attributes.IdentityRequirements == nil && stored != nil {
+		desired.IdentityRequirements = stored.IdentityRequirements
+	}
 	attrs := input.Data.Attributes
 	tracing := desired.TracingContentModeMax
 	w := datasourceWrite{
@@ -159,6 +167,7 @@ func (a *API) authorizeDatasourceExternalID(c *gin.Context, op externalIDOp, sto
 		EmbedURL: attrs.EmbedUrl, EmbedAPIKey: attrs.EmbedAPIKey, EmbedderID: attrs.EmbedderID,
 		TracingContentModeMax: &tracing, AllowInternalHost: &desired.AllowInternalHost,
 		Active: desired.Active, Namespace: desired.Namespace, GovernedMetadata: attrs.GovernedMetadata,
+		IdentityRequirements: &desired.IdentityRequirements,
 	}
 	if stored == nil {
 		ws, ok := a.checkDatasourceWrite(c, w)
