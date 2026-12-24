@@ -124,10 +124,10 @@ Keycloak's access tokens have no `tid` claim, so the default tenant claim (`tid`
 | Tenant claim | `iss` |
 | Client ID claim | `azp` (the default) |
 | Subject claim | `sub` (the default) |
-| Subject mode | **Automatic** (the default) for people. **Never a person** for service clients (client credentials): their `sub` is the ID of a service account user, not the client ID, so **Automatic** takes it for a person. |
+| Subject mode | **Automatic** (the default), or **Never a person** if the realm issues tokens to service clients only. See below for service clients bound to an agent. |
 | Groups claim | `groups`, if people should get their teams from Keycloak. The client needs a **Group Membership** mapper with that claim name. With **Full group path** off the values are plain names (`eng`), otherwise paths (`/eng`). Use the same form in **Group mapping**. |
 
-If one realm issues tokens for both people and service clients, add two issuers with the same issuer URL and different audiences, one with each subject mode.
+**Service clients bound to an [agent](./agent-identity.md#agents).** The `sub` of a client credentials token is the ID of a service account user, not the client ID, so **Automatic** takes the client for a person and its tokens get 403 `subject_not_provisioned`. **Never a person** avoids that, but it also refuses people's own tokens from this issuer. If the realm has both people and agents, keep **Automatic** and give the agent's client a **Hardcoded claim** mapper in Keycloak that sets `sub` to its client ID. Service clients bound to any other App work in every mode.
 
 The issuer serves as the tenant: to bind a client, use **Tenant ID** = the issuer exactly as it appears in the token's `iss`, and **Client ID** = the Keycloak client's client ID.
 
