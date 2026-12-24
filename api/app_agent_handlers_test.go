@@ -3,15 +3,18 @@ package api
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	apitest "github.com/TykTechnologies/midsommar/v2/api/testing"
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/services"
+	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -349,4 +352,64 @@ func TestActivateCredential_RevokedAgent409(t *testing.T) {
 	suspended = models.Credential{}
 	require.NoError(t, db.First(&suspended, other.CredentialID).Error)
 	assert.False(t, suspended.Active)
+}
+
+// A switch-off whose follow-up failed is completed by repeating the PATCH:
+// the App's MCP OAuth tokens end, and the reason the key is off stays.
+func TestUpdateCredential_RepeatedSwitchOffEndsTheTokens(t *testing.T) {
+	api, db := setupTestAPI(t)
+	owner := &models.User{Email: "repeat-off@tyk.io", Name: "Owner", IsAdmin: true}
+	require.NoError(t, db.Create(owner).Error)
+	agent, err := api.service.CreateApp("agent", "", owner.ID, nil, nil, nil, nil, nil, nil, services.WithAgent(services.AgentSpec{}))
+	require.NoError(t, err)
+	require.NoError(t, api.service.ActivateAppCredential(agent.ID))
+	switchOff := func() int {
+		t.Helper()
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPatch, "/", strings.NewReader(`{"data":{"attributes":{"active":false}}}`))
+		c.Request.Header.Set("Content-Type", "application/json")
+		c.Params = gin.Params{{Key: "id", Value: fmt.Sprint(agent.CredentialID)}}
+		c.Set("user", owner)
+		api.updateCredential(c)
+		return w.Code
+	}
+	token := func(value string) {
+		t.Helper()
+		require.NoError(t, db.Create(&models.AccessToken{Token: value, ClientID: "client", UserID: owner.ID, AppID: &agent.ID,
+			ExpiresAt: time.Now().Add(time.Hour)}).Error)
+	}
+	tokens := func() (n int64) {
+		t.Helper()
+		require.NoError(t, db.Unscoped().Model(&models.AccessToken{}).Where("app_id = ?", agent.ID).Count(&n).Error)
+		return n
+	}
+	key := func() models.Credential {
+		t.Helper()
+		var c models.Credential
+		require.NoError(t, db.First(&c, agent.CredentialID).Error)
+		return c
+	}
+
+	token("one")
+	require.NoError(t, db.Callback().Delete().Before("gorm:delete").Register("test:fail", func(tx *gorm.DB) {
+		if tx.Statement.Table == "access_tokens" {
+			_ = tx.AddError(errors.New("injected"))
+		}
+	}))
+	require.Equal(t, http.StatusInternalServerError, switchOff())
+	require.NoError(t, db.Callback().Delete().Remove("test:fail"))
+	require.False(t, key().Active)
+	require.Equal(t, int64(1), tokens())
+	require.Equal(t, http.StatusOK, switchOff())
+	assert.Zero(t, tokens(), "the repeat ends them")
+
+	// A suspended agent's: the reason stays.
+	require.NoError(t, api.service.ActivateAppCredential(agent.ID))
+	_, err = api.service.SetAgentStatus(agent.ID, models.AgentStatusSuspended, owner.ID)
+	require.NoError(t, err)
+	token("two")
+	require.Equal(t, http.StatusOK, switchOff())
+	assert.Zero(t, tokens())
+	assert.Equal(t, models.CredentialSuspendedAgent, key().SuspendedReason)
 }

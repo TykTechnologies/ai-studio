@@ -217,6 +217,22 @@ func (s *Service) DeactivateCredential(id uint) error {
 	return s.revokeCredentialOAuthGrants(id)
 }
 
+// CompleteCredentialOff repeats what follows switching a key off, for one
+// that is off already: the edges are told and its MCP OAuth tokens end, in
+// case the switch-off stopped after its commit. The reason it is off stays,
+// and a key switched on in the meantime is left alone.
+func (s *Service) CompleteCredentialOff(id uint) error {
+	if err := s.refuseMemberCredential(id); err != nil {
+		return err
+	}
+	credential, err := s.GetCredentialByID(id)
+	if err != nil || credential.Active {
+		return err
+	}
+	s.credentialChanged(credential)
+	return s.revokeCredentialOAuthGrants(id)
+}
+
 // GetAllCredentials retrieves all credentials
 // scopes narrow the list (the API's parent-App visibility); counts and
 // pages follow them.

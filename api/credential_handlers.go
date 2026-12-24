@@ -165,12 +165,14 @@ func (a *API) updateCredential(c *gin.Context) {
 	}
 	if _, ok := present["active"]; ok {
 		// Only the switch is written, so nothing else changed since the read
-		// above is undone. A key that is off already stays off for the
-		// reason it is.
+		// above is undone. A key that is off already keeps the reason it is
+		// off for.
 		if input.Data.Attributes.Active {
 			err = a.service.ActivateCredential(credential.ID)
 		} else if credential.Active {
 			err = a.service.DeactivateCredential(credential.ID)
+		} else {
+			err = a.service.CompleteCredentialOff(credential.ID)
 		}
 		if err == nil {
 			credential, err = a.service.GetCredentialByID(credential.ID)
