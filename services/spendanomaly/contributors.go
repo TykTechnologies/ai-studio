@@ -9,8 +9,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/TykTechnologies/midsommar/v2/analytics"
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/models"
+	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/services/budget"
 	"github.com/TykTechnologies/midsommar/v2/services/spendanomaly/detect"
 	"github.com/TykTechnologies/midsommar/v2/third_party/gorm.io/gorm"
@@ -27,6 +29,10 @@ const (
 	DimActingAgent     = "acting_agent"
 	DimInteractionType = "interaction_type"
 	DimServiceTier     = "service_tier"
+	// A project and an agent type take in several of the values above, so
+	// they do not compete with them: the largest of each follows the top 3.
+	DimProject   = "project"
+	DimAgentType = "agent_type"
 
 	// StudioChatName is the App value of chat traffic with no App (EC-17).
 	StudioChatName = "Studio Chat"
@@ -38,7 +44,9 @@ const (
 
 // scopeNames are the names and external IDs of the scopes that exist.
 type scopeNames struct {
-	apps, llms, teams map[uint]named
+	apps, llms, teams, projects map[uint]named
+	// agentTypes are the names in the agent type catalog, by id.
+	agentTypes map[string]string
 }
 
 type named struct {
@@ -98,6 +106,17 @@ func loadScopeNames(ctx context.Context, db *gorm.DB) (scopeNames, error) {
 	}
 	if n.teams, err = load(&models.Group{}, "Team"); err != nil {
 		return n, err
+	}
+	if n.projects, err = load(&models.Project{}, "project"); err != nil {
+		return n, err
+	}
+	var types []models.CatalogAgentType
+	if err := db.WithContext(ctx).Select("id", "name").Find(&types).Error; err != nil {
+		return n, fmt.Errorf("load agent type names: %w", err)
+	}
+	n.agentTypes = make(map[string]string, len(types))
+	for _, t := range types {
+		n.agentTypes[t.ID] = t.Name
 	}
 	return n, nil
 }
@@ -282,7 +301,8 @@ func (a *breakdownAcc) expected() float64 { return detect.Median(a.samples) }
 // across the dimensions that apply to the scope. A dimension with one value
 // (every request on the same model, say) carries the whole excess and
 // explains nothing, so values of dimensions with several values come first;
-// one-value dimensions only fill the remaining places.
+// one-value dimensions only fill the remaining places. The project and the
+// agent type with the largest excess come after them.
 func (b *breakdown) top(rc *runContext, scope ScopeType) []Contributor {
 	type item struct {
 		c           Contributor
@@ -291,7 +311,7 @@ func (b *breakdown) top(rc *runContext, scope ScopeType) []Contributor {
 	}
 	var items []item
 	for dim, values := range b.dims {
-		if (dim == DimApp && scope == ScopeApp) || (dim == DimLLM && scope == ScopeLLM) {
+		if (dim == DimApp && scope == ScopeApp) || (dim == DimLLM && scope == ScopeLLM) || dim == DimProject || dim == DimAgentType {
 			continue
 		}
 		for v, a := range values {
@@ -318,7 +338,26 @@ func (b *breakdown) top(rc *runContext, scope ScopeType) []Contributor {
 	for i := 0; i < len(items) && i < maxContributors; i++ {
 		out = append(out, items[i].c)
 	}
-	return out
+	if scope != ScopeApp { // an App has one project
+		out = b.appendLargest(out, rc, DimProject)
+	}
+	return b.appendLargest(out, rc, DimAgentType)
+}
+
+// appendLargest appends the dimension's value with the largest excess, if it
+// has one.
+func (b *breakdown) appendLargest(out []Contributor, rc *runContext, dim string) []Contributor {
+	id, largest := "", 0.0
+	for v, a := range b.dims[dim] {
+		if excess := a.actual - a.expected(); excess > largest || (excess == largest && id != "" && v < id) {
+			id, largest = v, excess
+		}
+	}
+	if id == "" {
+		return out
+	}
+	a := b.dims[dim][id]
+	return append(out, Contributor{Dimension: dim, Value: displayValue(rc, dim, id), ID: id, Expected: a.expected(), Actual: a.actual})
 }
 
 // excess is the dimension's total excess: its values' actual minus their
@@ -363,8 +402,47 @@ func displayValue(rc *runContext, dim, v string) string {
 		if n, ok := rc.names.llms[uint(id)]; ok && n.Name != "" {
 			return n.Name
 		}
+	case DimProject:
+		id, _ := strconv.ParseUint(v, 10, 64)
+		if n, ok := rc.names.projects[uint(id)]; ok && n.Name != "" {
+			return n.Name
+		}
+	case DimAgentType:
+		if n := rc.names.agentTypes[v]; n != "" {
+			return n
+		}
 	}
 	return v
+}
+
+// ContributorSQL is a condition on spend_anomalies: one of the anomaly's
+// contributors has the dimension and the ID of its two parameters.
+func ContributorSQL(db *gorm.DB) string {
+	if db.Dialector.Name() == "postgres" {
+		return "contributors::jsonb @> jsonb_build_array(jsonb_build_object('dimension', ?::text, 'id', ?::text))"
+	}
+	return "EXISTS (SELECT 1 FROM json_each(contributors) WHERE json_extract(value, '$.dimension') = ? AND json_extract(value, '$.id') = ?)"
+}
+
+// catalogAgentType is the catalog's id of a record's agent type, "" for none
+// and for one that is not in the catalog. The agent did not make the
+// gateway's own calls, though a judge's has the type of the request it judged.
+func (n scopeNames) catalogAgentType(id, source, interaction string) string {
+	if id == "" || models.InteractionType(interaction).OwnCall() {
+		return ""
+	}
+	declared := id
+	if source == string(authidentity.AgentTypeDeclared) {
+		if declared = analytics.DeclaredAgentTypeID(id); declared == "" {
+			return ""
+		}
+	}
+	for _, id := range []string{id, declared} {
+		if _, ok := n.agentTypes[id]; ok {
+			return id
+		}
+	}
+	return ""
 }
 
 // breakdown reads a candidate's raw records in its window and baseline
@@ -415,7 +493,7 @@ func (e *Evaluator) breakdown(ctx context.Context, rc *runContext, j *judged) (*
 	case ScopeTeam:
 		conds, args = append(conds, "team_id = ?"), append(args, j.cand.Scope.ID)
 	}
-	cols := "name, vendor, app_id, llm_id, user_id, on_behalf_of, acting_agent, interaction_type, service_tier"
+	cols := "name, vendor, app_id, llm_id, user_id, on_behalf_of, acting_agent, interaction_type, service_tier, project_id, agent_type_id, agent_type_source"
 	sql := "SELECT " + cases.String() + " AS bucket, " + cols + ", " +
 		"SUM(cost) AS cost, SUM(prompt_tokens) AS prompt, SUM(response_tokens) AS response, " +
 		"SUM(cache_read_prompt_tokens) AS cache_read, SUM(cache_write_prompt_tokens) AS cache_write, COUNT(*) AS requests " +
@@ -431,6 +509,9 @@ func (e *Evaluator) breakdown(ctx context.Context, rc *runContext, j *judged) (*
 		ActingAgent     string
 		InteractionType string
 		ServiceTier     string
+		ProjectID       uint
+		AgentTypeID     string
+		AgentTypeSource string
 		Cost            float64
 		Prompt          float64
 		Response        float64
@@ -463,6 +544,10 @@ func (e *Evaluator) breakdown(ctx context.Context, rc *runContext, j *judged) (*
 		b.add(DimActingAgent, r.ActingAgent, r.Bucket, v)
 		b.add(DimInteractionType, r.InteractionType, r.Bucket, v)
 		b.add(DimServiceTier, r.ServiceTier, r.Bucket, v)
+		if r.ProjectID != 0 {
+			b.add(DimProject, strconv.FormatUint(uint64(r.ProjectID), 10), r.Bucket, v)
+		}
+		b.add(DimAgentType, rc.names.catalogAgentType(r.AgentTypeID, r.AgentTypeSource, r.InteractionType), r.Bucket, v)
 		switch m {
 		case detect.MetricCost:
 			// Cost split by token type at the model's price (×10000).

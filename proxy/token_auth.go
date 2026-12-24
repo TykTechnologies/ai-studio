@@ -144,9 +144,13 @@ func (cv *CredentialValidator) tokenAuth(w http.ResponseWriter, r *http.Request,
 			return true
 		case RefusalCheckUnavailable:
 			// The gateway cannot tell right now whether the user's
-			// membership is active (its credential list is not current):
-			// retryable, not a refusal.
-			tokenAuthSpan(r, res.IssuerSlug, "")
+			// membership is active (its credential list is not current), or
+			// has no usable keys of the token's issuer: retryable, not a
+			// refusal. The latter has a reason, and counts by it.
+			tokenAuthSpan(r, res.IssuerSlug, res.Reason)
+			if res.Reason != "" {
+				metrics.RecordTokenAuthRefusal(r.Context(), string(res.Reason), res.IssuerSlug)
+			}
 			respondCredentialCheckUnavailable(w, res.Err)
 			return true
 		case RefusalAppInactive:

@@ -410,12 +410,29 @@ const (
 	//     models.ConcurrentIndexes); native_resources.identity (nullable
 	//     text). Additive. Older code ignores them and sends
 	//     edges no identity budgets: edges keep the last ones synced.
-	// 88: agent_trace_spans.end_user (nullable; NULL on older rows, which are
+	// 86: audit_records gains actor_type, on_behalf_of and how each was
+	//     established (actor_verification, subject_verification) (nullable;
+	//     TAS-119, midsommar-clean-znqr.18), with idx_audit_actor_type_time
+	//     and idx_audit_on_behalf_of_lower_time (models.ConcurrentIndexes);
+	//     proxy_logs, llm_chat_records and tool_call_records gain
+	//     prior_actors (nullable, no default; znqr.310). Additive: older
+	//     code ignores them.
+	// 87: the context ledger's rollups (midsommar-clean-d5wx.40, new tables):
+	//     ledger_roll_requests, the sessions to compute again, and
+	//     ledger_session_days, a session's share of a day;
+	//     ledger_settings.session_days_from (nullable). Additive.
+	// 88: user_token_groups (new table): the groups a user's last token
+	//     mapped to, its issuer and issue time, so an older token never
+	//     undoes a newer one's groups (midsommar-clean-znqr.312). Additive:
+	//     older code ignores it and records nothing, so groups follow
+	//     whichever token was used last while it runs; after the upgrade
+	//     back, tokens newer than the record count again.
+	// 90: agent_trace_spans.end_user (nullable; NULL on older rows, which are
 	//     not rewritten) and idx_agent_trace_spans_end_user (partial,
 	//     models.ConcurrentIndexes): an end-user erasure removes one person's
 	//     calls from a session of several (midsommar-clean-4p52). Additive.
 	//     Older code writes NULL there.
-	SchemaVersion          = 88
+	SchemaVersion          = 90
 	MinReaderSchemaVersion = 77
 )
 

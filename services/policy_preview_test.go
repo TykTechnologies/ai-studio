@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -148,6 +149,31 @@ func needed(t *testing.T, err error) (out []string) {
 	return out
 }
 
+// Served settings do with it, so it can be published, but the policy helper's
+// do not, and the preview says so.
+func TestPolicyPreview_LockedGatewayWithoutURL(t *testing.T) {
+	if !config.IsEnterprise() {
+		t.Skip("locks need the Enterprise Edition")
+	}
+	db := pgtest.OpenSQLite(t)
+	s, _ := policyFixture(t, db)
+	_, err := s.Create("eng", "Engineering", "")
+	require.NoError(t, err)
+	p, err := s.Preview("eng", previewInput(PolicyPreviewInput{
+		Policy: []byte(`{"schema_version":1,"gateway":{"enforcement":"lock","base_urls":{"openai_responses":"https://gw.example.com/v1"}}}`)}))
+	require.NoError(t, err)
+	about := func(a AgentPolicyPreview) bool {
+		return slices.ContainsFunc(a.Warnings, func(w emit.Warning) bool {
+			return w.Code == emit.WarnRequires && strings.Contains(w.Message, "tyk-ai-policy, Claude Code does not start")
+		})
+	}
+	for _, a := range p.Agents {
+		assert.Equal(t, a.AgentType == models.AgentTypeClaudeCode, about(a), a.AgentType)
+	}
+	assert.Empty(t, p.Agents[0].Refused)
+	assert.False(t, p.Agents[0].NeedsConfirmation)
+}
+
 // Without the edition's check of locks, for both editions.
 func TestPolicyConfirmation(t *testing.T) {
 	id := uint(4)
@@ -169,6 +195,8 @@ func TestPolicyConfirmation(t *testing.T) {
 		"no settings at all":       {sandbox, []models.AgentPolicyAssignment{{AgentType: generic}}, nil, []string{generic}},
 		"a default": {`{"schema_version":1,"sandbox":{"mode":"workspace_write"},"mcp":{"allow":[{"name":"a"}]}}`,
 			[]models.AgentPolicyAssignment{{ProjectID: &id}, {AgentType: generic}}, nil, nil},
+		"off forbids nothing": {`{"schema_version":1,"sandbox":{"mode":"off","enforcement":"lock"}}`,
+			[]models.AgentPolicyAssignment{{ProjectID: &id}}, nil, nil},
 		"another section is locked": {`{"schema_version":1,"sandbox":{"mode":"workspace_write"},"permissions":{"deny":["read:.env"],"enforcement":"lock"}}`,
 			[]models.AgentPolicyAssignment{{ProjectID: &id}}, nil, nil},
 	} {
@@ -259,7 +287,7 @@ func TestPolicyConfirmation_EveryWarning(t *testing.T) {
 			"codex":       {"mcp.allow": {partial}, "mcp.deny": {emit.WarnUnsupported}},
 			"opencode":    {"mcp.allow": {partial}, "mcp.deny": {emit.WarnNotWritten}},
 		},
-		// With an allowlist, another name does not help the user.
+		// With an allowlist, another name only gets the user what the list allows.
 		`"mcp":{"enforcement":"lock","allow":[{"url":"https://b.example.com/*"}],"deny":[{"name":"a"}]}`: {
 			"claude_code": {},
 			"codex":       {"mcp.allow": {partial}, "mcp.deny": {emit.WarnUnsupported}},

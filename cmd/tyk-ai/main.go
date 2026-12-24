@@ -1,6 +1,7 @@
 // Command tyk-ai signs a coding agent in to Tyk AI Studio and hands it a
 // valid token, as the credential helper of agents that take one (Claude Code's
-// apiKeyHelper, Codex's and OpenCode's auth command).
+// apiKeyHelper, Codex's and OpenCode's auth command). It also gets Claude Code
+// its policy, as its policy helper (policyHelperName).
 //
 // Only a command's result goes to standard output: everything else, such as
 // how to sign in, goes to standard error.
@@ -15,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"syscall"
@@ -46,6 +48,8 @@ func commands() []command {
 	return []command{
 		{"login", "sign an agent in to AI Studio", runLogin},
 		{"token", "print a valid access token", runToken},
+		{"setup", "set up Claude Code or Codex for a project", runSetup},
+		{"policy", "print Claude Code's policy, as its policy helper", runPolicy},
 		{"logout", "sign an agent out", runLogout},
 		{"version", "print the version", runVersion},
 	}
@@ -63,6 +67,17 @@ func main() {
 	a.logins = &login.Manager{Dir: dir, System: secret.System(), HTTP: httpx.New(), Now: time.Now,
 		Message:     func(s string) { fmt.Fprintln(a.stderr, s) },
 		OpenBrowser: openBrowser}
+	exe, err := os.Executable()
+	if err == nil {
+		exe, err = filepath.EvalSymlinks(exe)
+	}
+	if isPolicyHelper(os.Args[0]) || isPolicyHelper(exe) {
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "%s: it cannot find its own path: %v\n", policyHelperName, err)
+			os.Exit(1)
+		}
+		os.Exit(runPolicyHelper(ctx, a, exe, os.Args[1:]))
+	}
 	os.Exit(run(ctx, a, os.Args[1:]))
 }
 
@@ -74,6 +89,9 @@ func run(ctx context.Context, a *app, args []string) int {
 			return 2
 		}
 		return 0
+	}
+	if args[0] == "--version" || args[0] == "-version" {
+		args = append([]string{"version"}, args[1:]...)
 	}
 	for _, c := range commands() {
 		if c.name != args[0] {

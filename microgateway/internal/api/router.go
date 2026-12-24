@@ -25,6 +25,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/aigateway"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authidentity"
 	"github.com/TykTechnologies/midsommar/v2/pkg/middleware"
+	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
 	"github.com/TykTechnologies/midsommar/v2/pkg/requestid"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenauth"
 	"github.com/TykTechnologies/midsommar/v2/pkg/warnlimit"
@@ -287,8 +288,14 @@ func refuseEndpointCredential(c *gin.Context, config *RouterConfig, warnings *wa
 		c.JSON(pe.Status, gin.H{"error": string(pe.Code)})
 		return true
 	case proxy.RefusalCheckUnavailable:
-		if warnings.Allow(fmt.Sprintf("credential-check/%d", pluginID)) {
+		// A token user's groups that the control plane could not check are
+		// logged where they are asked for.
+		if !errors.Is(res.Err, coresvc.ErrTokenUserUnavailable) && warnings.Allow(fmt.Sprintf("credential-check/%d", pluginID)) {
 			log.Warn().Err(res.Err).Uint("plugin_id", pluginID).Msg("Credential could not be checked; answering 503 on the plugin endpoint")
+		}
+		// No usable keys of the token's issuer has a reason, and counts by it.
+		if res.Reason != "" {
+			metrics.RecordTokenAuthRefusal(c.Request.Context(), string(res.Reason), res.IssuerSlug)
 		}
 		proxy.WriteCredentialCheckUnavailable(c.Writer)
 		return true
@@ -310,6 +317,11 @@ func refuseEndpointCredential(c *gin.Context, config *RouterConfig, warnings *wa
 		c.Header("WWW-Authenticate", ch)
 	}
 	capture.RefuseIdentity(ie, res.Identity, config.tracingOff)
+	if config.Services != nil && config.Services.IdentityDenied != nil && identityaudit.Audited(ie.Code) {
+		d := identityaudit.New(c.Request.Context(), ie, res.Identity)
+		d.ResourceType, d.ResourceID = proxy.AuthTargetPlugin, pluginID
+		config.Services.IdentityDenied(d)
+	}
 	// A refused JWT-SVID has a token refusal's reason too, and counts as one.
 	if res.Reason != "" {
 		metrics.RecordTokenAuthRefusal(c.Request.Context(), string(res.Reason), res.IssuerSlug)

@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	grpclib "google.golang.org/grpc"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 // recordingStream records what the edge sends.
@@ -49,6 +50,12 @@ func (s *recordingStream) tableRequests() []string {
 
 func edgeWithTokenBindings(t *testing.T) (*SimpleEdgeClient, *services.TokenBindingStore, *recordingStream) {
 	t.Helper()
+	c, store, stream, _ := edgeWithTokenBindingsDB(t)
+	return c, store, stream
+}
+
+func edgeWithTokenBindingsDB(t *testing.T) (*SimpleEdgeClient, *services.TokenBindingStore, *recordingStream, *gorm.DB) {
+	t.Helper()
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, database.Migrate(db))
@@ -58,7 +65,7 @@ func edgeWithTokenBindings(t *testing.T) (*SimpleEdgeClient, *services.TokenBind
 	c.SetTokenBindings(store)
 	stream := &recordingStream{}
 	c.setStream(stream)
-	return c, store, stream
+	return c, store, stream, db
 }
 
 func bindingsMessage(msg *pb.TokenBindingTable) *pb.ControlMessage {
@@ -368,6 +375,12 @@ func TestEdgeClient_TokenUserLinks(t *testing.T) {
 	assert.Empty(t, stream.tableRequests(), "the same links: no request")
 	require.NoError(t, c.handleHeartbeatResponse(&pb.HeartbeatResponse{Acknowledged: true, TokenBindingHash: store.Hash(), UserLinksHash: tokenbinding.UserLinksHash(nil)}))
 	assert.Equal(t, []string{store.Hash()}, stream.tableRequests(), "other links: the full table is asked for")
+	// The groups the links carry are announced apart (znqr.312).
+	require.NoError(t, c.handleHeartbeatResponse(&pb.HeartbeatResponse{Acknowledged: true, UserLinksHash: held, UserGroupsHash: store.UserGroupsHash()}))
+	assert.Len(t, stream.tableRequests(), 1, "the same groups: no request")
+	require.NoError(t, c.handleHeartbeatResponse(&pb.HeartbeatResponse{Acknowledged: true, UserLinksHash: held,
+		UserGroupsHash: tokenbinding.UserGroupsHash([]*pb.TokenUserLink{{IssuerId: 1, Subject: "alice", Groups: &pb.TokenUserGroups{IssuedAt: 5}}})}))
+	assert.Len(t, stream.tableRequests(), 2, "other groups")
 
 	// A control plane from before delegation sends links without
 	// entitlements: they are held as legacy links, under the old hash.
@@ -382,4 +395,111 @@ func TestEdgeClient_TokenUserLinks(t *testing.T) {
 	_, ok = store.LookupUser(1, "alice")
 	assert.False(t, ok)
 	assert.Empty(t, store.UserLinksHash())
+}
+
+// A control plane whose cache repeats a list from before its answer about a
+// user is asked for the full table once per heartbeat, however often the
+// list and the answers come. A newer list ends it.
+func TestEdgeClient_OlderUserLinksAskOncePerHeartbeat(t *testing.T) {
+	c, store, stream := edgeWithTokenBindings(t)
+	at := func(n int64) time.Time { return time.Unix(1_700_000_000+n, 0) }
+	alice := &pb.TokenUserLink{IssuerId: 1, IssuerKey: "k", Subject: "alice", UserId: 42, Entitlements: &pb.UserEntitlements{LlmIds: []uint32{1}}}
+	now := &pb.TokenUserLink{IssuerId: 1, IssuerKey: "k", Subject: "alice", UserId: 42, Entitlements: &pb.UserEntitlements{LlmIds: []uint32{2}}}
+	table := tokenbinding.Table{{IssuerID: 1, ClientID: "a"}: {AppID: 1}}
+	message := func(full bool, l *pb.TokenUserLink, readAt time.Time) *pb.ControlMessage {
+		msg := tokenbinding.Delta(table, table.Hash(), table)
+		if full {
+			msg = tokenbinding.Full(table)
+		}
+		msg.UserLinks, msg.UserLinksSet, msg.EntitlementsSet, msg.UserLinksReadAt = []*pb.TokenUserLink{l}, true, true, timestamppb.New(readAt)
+		return bindingsMessage(msg)
+	}
+	heartbeat := func(l *pb.TokenUserLink) {
+		require.NoError(t, c.handleHeartbeatResponse(&pb.HeartbeatResponse{Acknowledged: true, TokenBindingHash: table.Hash(), UserLinksHash: tokenbinding.UserLinksHash([]*pb.TokenUserLink{l})}))
+	}
+	require.NoError(t, c.processControlMessage(message(true, alice, at(1))))
+	for beat := 1; beat <= 3; beat++ {
+		for range 5 {
+			require.NoError(t, store.ReplaceUser(store.UserLinksSeq(), []*pb.TokenUserLink{now}, at(3)))
+			require.NoError(t, c.processControlMessage(message(false, alice, at(2))))
+		}
+		assert.Len(t, stream.tableRequests(), beat-1, "neither asks")
+		heartbeat(alice)
+		assert.Len(t, stream.tableRequests(), beat)
+		require.NoError(t, c.processControlMessage(message(true, alice, at(2)))) // from the cache
+	}
+	e, _ := store.EntitlementsOf(42)
+	assert.Equal(t, []uint{2}, e.LLMs)
+	require.NoError(t, c.processControlMessage(message(true, now, at(4))))
+	heartbeat(now)
+	assert.Len(t, stream.tableRequests(), 3)
+}
+
+// confirmingSink counts the confirmations of a store.
+type confirmingSink struct {
+	*services.TokenBindingStore
+	confirmed int
+}
+
+func (s *confirmingSink) Confirm() { s.confirmed++ }
+
+// A full table that is used, and a heartbeat with the hashes held, confirm
+// what the edge holds. A delta, a refused table and a heartbeat that differs
+// in any hash, or has none, do not.
+func TestEdgeClient_ConfirmsTokenBindings(t *testing.T) {
+	c, store, _, db := edgeWithTokenBindingsDB(t)
+	sink := &confirmingSink{TokenBindingStore: store}
+	c.SetTokenBindings(sink)
+	first := tokenbinding.Table{{IssuerID: 1, ClientID: "a"}: {AppID: 1}}
+	second := tokenbinding.Table{{IssuerID: 1, ClientID: "a"}: {AppID: 2}}
+	wrong := tokenbinding.Full(first)
+	wrong.Hash = "wrong"
+	refused := tokenbinding.Full(second)
+	refused.Hash = first.Hash()
+	beat := func(change func(*pb.HeartbeatResponse)) func() error {
+		return func() error {
+			r := &pb.HeartbeatResponse{Acknowledged: true, TokenBindingHash: store.Hash()}
+			change(r)
+			return c.handleHeartbeatResponse(r)
+		}
+	}
+	table := func(m *pb.TokenBindingTable) func() error {
+		return func() error { return c.processControlMessage(bindingsMessage(m)) }
+	}
+	for _, tc := range []struct {
+		name string
+		do   func() error
+		want int
+	}{
+		{"refused full table", table(wrong), 0},
+		{"full table", table(tokenbinding.Full(first)), 1},
+		{"refused, with the hash held", table(refused), 0},
+		{"delta", table(tokenbinding.Delta(first, first.Hash(), second)), 0},
+		{"delta for another table", table(tokenbinding.Delta(first, first.Hash(), second)), 0},
+		{"heartbeat", beat(func(*pb.HeartbeatResponse) {}), 1},
+		{"heartbeat without a hash", beat(func(r *pb.HeartbeatResponse) { r.TokenBindingHash = "" }), 0},
+		{"another table", beat(func(r *pb.HeartbeatResponse) { r.TokenBindingHash = "x" }), 0},
+		{"other links", beat(func(r *pb.HeartbeatResponse) { r.UserLinksHash = "x" }), 0},
+		{"other user groups", beat(func(r *pb.HeartbeatResponse) { r.UserGroupsHash = "x" }), 0},
+		{"other agents", beat(func(r *pb.HeartbeatResponse) { r.AgentsHash = "x" }), 0},
+		{"other SPIFFE bindings", beat(func(r *pb.HeartbeatResponse) { r.SpiffeBindingsHash = "x" }), 0},
+		{"other suspended agents", beat(func(r *pb.HeartbeatResponse) { r.AgentStatusHash = "x" }), 0},
+	} {
+		sink.confirmed = 0
+		require.NoError(t, tc.do(), tc.name)
+		assert.Equal(t, tc.want, sink.confirmed, tc.name)
+	}
+
+	// One that is in use but could not be stored confirms too.
+	sink.confirmed = 0
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	require.NoError(t, sqlDB.Close())
+	require.NoError(t, table(tokenbinding.Full(first))())
+	assert.Equal(t, first.Hash(), store.Hash())
+	assert.Equal(t, 1, sink.confirmed, "full table that could not be stored")
+	unhashed := tokenbinding.Full(second)
+	unhashed.Hash = ""
+	require.NoError(t, table(unhashed)())
+	assert.Equal(t, 2, sink.confirmed, "nor one without a hash")
 }

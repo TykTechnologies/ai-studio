@@ -15,6 +15,8 @@ export const SCOPE_TYPES = ["app", "llm", "team", "org"];
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ID = /^[1-9]\d*$/;
+// An agent type id as the API takes it; anything else would be a 400.
+const AGENT_TYPE_ID = /^[A-Za-z0-9_.:-]{1,255}$/;
 
 /** Every field present, "" when unset. */
 export const emptyFilters = () => ({
@@ -24,6 +26,8 @@ export const emptyFilters = () => ({
   type: "",
   scopeType: "",
   scopeId: "",
+  projectId: "",
+  agentTypeId: "",
   from: "",
   to: "",
   sort: DEFAULT_SORT,
@@ -46,6 +50,8 @@ export const filtersFromSearchParams = (sp, { teamScope = true } = {}) => {
   f.scopeType = oneOf("scope_type", SCOPE_TYPES);
   if (f.scopeType === "team" && !teamScope) f.scopeType = "";
   if (f.scopeType && f.scopeType !== "org" && ID.test(get("scope_id"))) f.scopeId = get("scope_id");
+  if (ID.test(get("project_id"))) f.projectId = get("project_id");
+  if (AGENT_TYPE_ID.test(get("agent_type_id"))) f.agentTypeId = get("agent_type_id");
   if (DATE.test(get("from"))) f.from = get("from");
   if (DATE.test(get("to"))) f.to = get("to");
   const sort = get("sort");
@@ -64,6 +70,8 @@ export const filtersToSearchParams = (f) => {
   if (f.type) sp.set("type", f.type);
   if (f.scopeType) sp.set("scope_type", f.scopeType);
   if (f.scopeType && f.scopeId) sp.set("scope_id", f.scopeId);
+  if (f.projectId) sp.set("project_id", f.projectId);
+  if (f.agentTypeId) sp.set("agent_type_id", f.agentTypeId);
   if (f.from) sp.set("from", f.from);
   if (f.to) sp.set("to", f.to);
   if (f.sort && f.sort !== DEFAULT_SORT) sp.set("sort", f.sort);
@@ -83,6 +91,8 @@ export const toListParams = (f) => {
   if (f.type) params.type = f.type;
   if (f.scopeType) params.scope_type = f.scopeType;
   if (f.scopeType && f.scopeId) params.scope_id = Number(f.scopeId);
+  if (f.projectId) params.project_id = Number(f.projectId);
+  if (f.agentTypeId) params.agent_type_id = f.agentTypeId;
   if (f.from) params.from = `${f.from}T00:00:00Z`;
   if (f.to) {
     const end = new Date(`${f.to}T00:00:00Z`);
@@ -94,4 +104,4 @@ export const toListParams = (f) => {
 
 /** Whether any list filter (not the tab, sort, page or drawer) is set. */
 export const hasListFilters = (f) =>
-  Boolean(f.status || f.severity || f.type || f.scopeType || f.from || f.to);
+  Boolean(f.status || f.severity || f.type || f.scopeType || f.projectId || f.agentTypeId || f.from || f.to);

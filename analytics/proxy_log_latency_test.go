@@ -214,8 +214,10 @@ func runProxyLogOneRecordSuite(t *testing.T, db *gorm.DB) {
 	record("req-twice", 2000, models.ProxyInteraction)
 	record("req-twice", 2500, models.ProxyInteraction) // the later attempt
 	record("req-twice", 40, models.GuardrailJudgeInteraction)
+	record("req-twice", 50, models.ContextClassifierInteraction)
 	record("req-once", 1000, models.ProxyInteraction)
 	record("req-judged-only", 30, models.GuardrailJudgeInteraction)
+	record("req-judged-only", 35, models.ContextClassifierInteraction)
 	// 0 is "not measured" (older rows, native batch, async results), never
 	// the fastest request.
 	zero := int64(0)

@@ -467,6 +467,10 @@ TABLE audit_records
   column `user_name` text
   column `user_agent` text
   column `auth_method` text
+  column `actor_type` text
+  column `on_behalf_of` text
+  column `actor_verification` text
+  column `subject_verification` text
   column `action` text
   column `method` text
   column `url` text
@@ -491,6 +495,8 @@ TABLE audit_records
   index CREATE INDEX `idx_audit_ts` ON `audit_records`(`timestamp`)
   index CREATE INDEX `idx_audit_user_email` ON `audit_records`(`user_email`)
   index CREATE INDEX `idx_audit_user_id` ON `audit_records`(`user_id`)
+  index CREATE INDEX idx_audit_actor_type_time ON audit_records (actor_type, timestamp)
+  index CREATE INDEX idx_audit_on_behalf_of_lower_time ON audit_records (lower(on_behalf_of), timestamp)
 TABLE auth_codes
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime
@@ -1256,6 +1262,46 @@ TABLE ledger_keys
   column `secret_encrypted` text NOT NULL
   column `created_at` datetime NOT NULL
   constraint PRIMARY KEY (`id`)
+TABLE ledger_roll_requests
+  column `app_id` integer
+  column `user_id` integer
+  column `session_id` varchar(255)
+  column `changes` integer NOT NULL
+  column `queued_at` datetime NOT NULL
+  column `due_at` datetime NOT NULL
+  column `since_day` date NOT NULL
+  constraint PRIMARY KEY (`app_id`,`user_id`,`session_id`)
+  autoindex origin=pk unique=1 (app_id, user_id, session_id)
+  index CREATE INDEX `idx_ledger_roll_requests_due_at` ON `ledger_roll_requests`(`due_at`)
+  index CREATE INDEX `idx_ledger_roll_requests_queued_at` ON `ledger_roll_requests`(`queued_at`)
+TABLE ledger_session_days
+  column `app_id` integer
+  column `user_id` integer
+  column `day` date
+  column `session_id` varchar(255)
+  column `project_id` integer
+  column `team_id` integer
+  column `agent_type` varchar(64)
+  column `llm_id` integer
+  column `model` varchar(255)
+  column `category_id` smallint
+  column `tool` varchar(255)
+  column `currency` varchar(8)
+  column `calls` integer NOT NULL DEFAULT 0
+  column `covered_calls` integer NOT NULL DEFAULT 0
+  column `blocks` integer NOT NULL DEFAULT 0
+  column `bytes` integer NOT NULL DEFAULT 0
+  column `uncached_tokens` integer NOT NULL DEFAULT 0
+  column `cache_read_tokens` integer NOT NULL DEFAULT 0
+  column `cache_write_tokens` integer NOT NULL DEFAULT 0
+  column `output_tokens` integer NOT NULL DEFAULT 0
+  column `carried_tokens` integer NOT NULL DEFAULT 0
+  column `apportioned_tokens` integer NOT NULL DEFAULT 0
+  column `cost_nanos` integer NOT NULL DEFAULT 0
+  column `carried_cost_nanos` integer NOT NULL DEFAULT 0
+  constraint PRIMARY KEY (`app_id`,`user_id`,`day`,`session_id`,`project_id`,`team_id`,`agent_type`,`llm_id`,`model`,`category_id`,`tool`,`currency`)
+  autoindex origin=pk unique=1 (app_id, user_id, day, session_id, project_id, team_id, agent_type, llm_id, model, category_id, tool, currency)
+  index CREATE INDEX `idx_ledger_session_days_day` ON `ledger_session_days`(`day`)
 TABLE ledger_session_rollups
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `app_id` integer NOT NULL
@@ -1300,6 +1346,7 @@ TABLE ledger_settings
   column `taxonomy_version_id` integer NOT NULL DEFAULT 0
   column `classifier_llm_id` integer
   column `classifier_sample` real NOT NULL
+  column `session_days_from` date
   column `archive` text NOT NULL DEFAULT ""
   column `created_at` datetime
   column `updated_at` datetime
@@ -1399,6 +1446,7 @@ TABLE llm_chat_records
   column `managed_policy_verification` text
   column `session_id` text
   column `identity_contract_version` text
+  column `prior_actors` text
   column `request_kind` text DEFAULT ""
   column `decision_questions` integer
   column `decision_refusals` integer
@@ -2430,6 +2478,7 @@ TABLE proxy_logs
   column `managed_policy_verification` text
   column `session_id` text
   column `identity_contract_version` text
+  column `prior_actors` text
   column `request_kind` text DEFAULT ""
   column `service_tier` text
   column `trace_span_id` text
@@ -2977,6 +3026,7 @@ TABLE tool_call_records
   column `managed_policy_verification` text
   column `session_id` text
   column `identity_contract_version` text
+  column `prior_actors` text
   index CREATE INDEX `idx_tool_call_records_deleted_at` ON `tool_call_records`(`deleted_at`)
 TABLE tool_catalogue_mcp_servers
   column `mcp_server_id` integer
@@ -3247,6 +3297,13 @@ TABLE user_notice_dismissals
   column `key` text NOT NULL
   column `dismissed_at` datetime NOT NULL
   index CREATE UNIQUE INDEX `idx_user_notice_dismissals_user_key` ON `user_notice_dismissals`(`user_id`,`key`)
+TABLE user_token_groups
+  column `user_id` integer
+  column `issuer_id` integer NOT NULL
+  column `groups` text NOT NULL
+  column `issued_at` integer NOT NULL
+  column `updated_at` datetime
+  constraint PRIMARY KEY (`user_id`)
 TABLE users
   column `id` integer PRIMARY KEY AUTOINCREMENT
   column `created_at` datetime

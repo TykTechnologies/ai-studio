@@ -449,6 +449,7 @@ func (p *Proxy) handleBedrockStreamingProxy(w http.ResponseWriter, r *http.Reque
 		usage.prompt = estimateTokens(requestText(reqBody))
 		usage.response = estimateTokens(textBuffer.String())
 		if usage.prompt > 0 || usage.response > 0 {
+			r = withoutLedger(r)
 			metrics.RecordEstimatedUsage(context.WithoutCancel(r.Context()), string(llm.Vendor), string(reason))
 		}
 	}

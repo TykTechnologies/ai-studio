@@ -115,9 +115,12 @@ func TestSendAnalyticsPulse_IdentityFieldsPersisted(t *testing.T) {
 				Identity: &pb.IdentityContextProto{
 					ContractVersion: "1", AppId: 7, AgentId: "7", UserId: 118, CredentialType: "jwt", Assurance: "attested",
 					DelegationDepth: 9, DelegationMode: "as_self", SessionId: "s-1",
-					Subject:   &pb.IdentityPrincipalProto{Iss: "https://idp.example", Id: long, Verification: "verified"},
-					ClientId:  "client-a",
-					AgentType: &pb.IdentityAgentTypeProto{Id: "claude_code", Version: "2.3.1", Source: "registry"},
+					Subject: &pb.IdentityPrincipalProto{Iss: "https://idp.example", Id: long, Verification: "verified"},
+					Actor:   &pb.IdentityPrincipalProto{Id: "support-bot", Verification: "verified"},
+					// As every edge with the identity context sends them.
+					PriorActors: []*pb.IdentityPrincipalProto{{Iss: "https://idp.example", Id: "orchestrator"}, {Id: "root-bot"}},
+					ClientId:    "client-a",
+					AgentType:   &pb.IdentityAgentTypeProto{Id: "claude_code", Version: "2.3.1", Source: "registry"},
 				}},
 		},
 	}
@@ -139,7 +142,9 @@ func TestSendAnalyticsPulse_IdentityFieldsPersisted(t *testing.T) {
 		assert.Equal(t, "delegated", f.Assurance, "derived on the hub, not the edge's attested")
 		assert.Equal(t, "on_behalf_of", f.DelegationMode)
 		require.NotNil(t, f.DelegationDepth)
-		assert.Zero(t, *f.DelegationDepth)
+		assert.Equal(t, 3, *f.DelegationDepth, "not the edge's 9")
+		require.NotNil(t, f.PriorActors)
+		assert.Equal(t, `[{"iss":"https://idp.example","id":"orchestrator"},{"id":"root-bot"}]`, *f.PriorActors)
 		assert.Equal(t, "https://idp.example", f.OnBehalfOfIssuer)
 		assert.Equal(t, "client-a", f.ClientID)
 		assert.Equal(t, "claude_code", f.AgentTypeID)

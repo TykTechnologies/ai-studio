@@ -41,7 +41,8 @@ type Call struct {
 func (c *Call) size() int64 { return int64(len(c.Request) + len(c.Received) + c.ResponseBytes) }
 
 // Entry is a call with the rows of its blocks, as the structural rules classify
-// them (contextledger.Rule). What those can't place is CategoryUnclassified.
+// them (contextledger.Rule), or the hub's dictionary where those can't. What
+// neither places is CategoryUnclassified.
 type Entry struct {
 	Call   models.LedgerCall
 	Blocks []Block
@@ -88,6 +89,7 @@ type Recorder struct {
 type config struct {
 	key      *contextledger.Key
 	taxonomy uint
+	known    map[contextledger.Hash]contextledger.CategoryID
 }
 
 // shard is a worker with the threads it alone looks after, so that the calls of
@@ -129,14 +131,15 @@ func Install(r *Recorder) { installed.Store(r) }
 // Installed is the gateway's recorder, nil when it has none.
 func Installed() *Recorder { return installed.Load() }
 
-// SetKey sets the fingerprint key and the taxonomy version stamped on calls. A
+// SetKey sets the fingerprint key, the taxonomy version stamped on calls and the
+// categories in it of blocks the hub knows, which must not change any more. A
 // nil key turns the ledger off.
-func (r *Recorder) SetKey(key *contextledger.Key, taxonomyVersionID uint) {
+func (r *Recorder) SetKey(key *contextledger.Key, taxonomyVersionID uint, known map[contextledger.Hash]contextledger.CategoryID) {
 	if key == nil {
 		r.config.Store(nil)
 		return
 	}
-	r.config.Store(&config{key, taxonomyVersionID})
+	r.config.Store(&config{key, taxonomyVersionID, known})
 }
 
 // On reports whether calls are recorded.
@@ -320,13 +323,18 @@ func build(cfg *config, c *Call, heads []*head) (*Entry, *head, error) {
 			tool = tools[b.ToolID]
 		}
 		category, ok := contextledger.Rule(part, b, tool)
+		source := contextledger.SourceRule
 		if !ok {
-			category = contextledger.CategoryUnclassified
+			if category, ok = cfg.known[fp]; ok {
+				source = contextledger.SourceCache
+			} else {
+				category = contextledger.CategoryUnclassified
+			}
 		}
 		e.Blocks = append(e.Blocks, Block{Content: b, LedgerBlock: models.LedgerBlock{
 			CallID: call.CallID, CalledAt: call.CalledAt, Part: part, Ordinal: i,
 			Kind: b.Kind, Role: b.Role, Name: b.Name, Fingerprint: raw(fp), Bytes: len(b.Body),
-			CategoryID: category, Source: contextledger.SourceRule,
+			CategoryID: category, Source: source,
 		}})
 		out := &e.Blocks[len(e.Blocks)-1].LedgerBlock
 		if b.ToolID != "" {

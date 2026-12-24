@@ -308,7 +308,7 @@ func TestLoadLastKnownGood_TamperedContactFallsBackToAppliedAt(t *testing.T) {
 		require.NoError(t, err)
 		recent := now.Add(-time.Hour).UTC().Truncate(time.Second)
 		require.NoError(t, db.Model(&database.SyncState{}).Where("topic = ?", controlContactTopic).
-			Updates(map[string]interface{}{"last_sync_at": recent, "sequence_number": controlContactTag(other.contactKey, recent)}).Error)
+			Updates(map[string]interface{}{"last_sync_at": recent, "sequence_number": controlContactTag(other.contactKey, controlContactTopic, recent)}).Error)
 		_, err = LoadLastKnownGood(db, snapshotTestKey, "", 72*time.Hour, now)
 		assert.Contains(t, refusal(t, err).Reason, "longer than EDGE_LAST_KNOWN_GOOD_MAX_AGE")
 

@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/services"
 	"github.com/TykTechnologies/midsommar/v2/services/audit"
+	"github.com/TykTechnologies/midsommar/v2/services/mdmpack"
 	"github.com/gin-gonic/gin"
 )
 
@@ -78,6 +80,20 @@ type PolicyPreviewInput struct {
 	// Delivery is "machine", "served" or "user", by default how each agent
 	// type gets a policy that is assigned to it.
 	Delivery string `json:"delivery"`
+}
+
+// PolicyMDMPackInput says what machines a pack is for.
+type PolicyMDMPackInput struct {
+	// AgentType is an id in the agent type catalog, such as "claude_code".
+	AgentType string           `json:"agent_type"`
+	Platform  mdmpack.Platform `json:"platform" swaggertype:"string" enums:"macos,windows,linux"`
+	// Delivery is "machine" for settings that are complete on the machine, or
+	// "served" for what the machine needs where Studio serves the rest. By
+	// default it is how the agent type gets an assigned policy.
+	Delivery string `json:"delivery" enums:"machine,served"`
+	// ProjectID is the project that the settings are for.
+	ProjectID *uint `json:"project_id"`
+	PolicyConfirmation
 }
 
 // PolicyRollbackInput names the version to make current.
@@ -356,20 +372,28 @@ func (a *API) policyProjectVisible(c *gin.Context, id *uint) bool {
 
 // previewPolicy is PolicyPackService.Preview with this Studio's URLs.
 func (a *API) previewPolicy(id string, in services.PolicyPreviewInput) (*services.PolicyPreview, error) {
+	var err error
+	if in.StudioURL, in.SignInURL, err = a.policyURLs(); err != nil {
+		return nil, err
+	}
+	return a.policyPacks().Preview(id, in)
+}
+
+// policyURLs returns this Studio's base URL and the ones that agent types
+// sign in at.
+func (a *API) policyURLs() (studioURL string, signInURL func(agentType string) string, err error) {
 	base := config.Get("").AuthServerURL
 	studio, err := a.publicURL(base, "")
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
-	in.StudioURL = studio.String()
-	in.SignInURL = func(agentType string) string {
+	return studio.String(), func(agentType string) string {
 		u, err := a.publicURL(base, signInPath(agentType, ""))
 		if err != nil { // the same base URL as above
 			return ""
 		}
 		return u.String()
-	}
-	return a.policyPacks().Preview(id, in)
+	}, nil
 }
 
 // policyInForceResponse is v, which was just put in force, with what becomes
@@ -431,6 +455,58 @@ func (a *API) getPolicyPackVersion(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": policyPackVersionResponse(*v, true)})
 }
 
+// @Summary Download a version of a policy pack for managed machines
+// @Description A zip archive with what puts the version in force on the machines of one platform: a configuration profile for macOS, registry and Group Policy files for Windows, or root-owned files with an install script for Linux. Every file carries the pack's id, version and checksum, or has them next to it. If the agent type does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type. project_id needs read access to that project. Enterprise Edition (402).
+// @Tags policy-packs
+// @Accept json
+// @Produce application/zip
+// @Param id path string true "Pack ID"
+// @Param version path string true "Version"
+// @Param input body PolicyMDMPackInput true "Agent type, platform and project"
+// @Success 200 {file} file
+// @Failure 400 {object} ErrorResponse
+// @Failure 402 {object} ErrorResponse
+// @Failure 404 {object} ErrorResponse
+// @Failure 409 {object} PolicyConfirmationResponse
+// @Failure 500 {object} ErrorResponse
+// @Router /policy-packs/{id}/versions/{version}/mdm-pack [post]
+// @Security BearerAuth
+func (a *API) downloadPolicyMDMPack(c *gin.Context) {
+	if !mdmpack.IsEnterpriseAvailable() {
+		c.JSON(http.StatusPaymentRequired, authz.EnterpriseRequired(mdmpack.ErrEnterpriseFeature.Error()))
+		return
+	}
+	var body PolicyMDMPackInput
+	if !bindPolicyInput(c, &body) || !a.policyProjectVisible(c, body.ProjectID) {
+		return
+	}
+	in := services.PolicyMDMPackInput{
+		Version: c.Param("version"), AgentType: body.AgentType, Platform: body.Platform,
+		Delivery: emit.Delivery(body.Delivery), ProjectID: body.ProjectID, Confirmed: body.Confirmed,
+	}
+	var err error
+	if in.StudioURL, in.SignInURL, err = a.policyURLs(); err != nil {
+		respondPolicyPackError(c, err)
+		return
+	}
+	conf := config.Get("")
+	packs := mdmpack.NewService(mdmpack.Signing{CertPath: conf.MDMSigningCertPath, KeyPath: conf.MDMSigningKeyPath})
+	pack, err := a.policyPacks().MDMPack(packs, c.Param("id"), in)
+	if errors.Is(err, mdmpack.ErrSigning) {
+		slog.Error("a policy pack's configuration profile could not be signed", "error", err)
+		jsonError(c, http.StatusInternalServerError, "Internal Server Error", mdmpack.ErrSigning.Error())
+		return
+	}
+	if err != nil {
+		respondPolicyPackError(c, err)
+		return
+	}
+	audit.ReportChange(c, audit.Change{Confirmed: in.Confirmed})
+	c.Header("Content-Disposition", fmt.Sprintf("attachment; filename=%q", pack.Name))
+	c.Header("Cache-Control", "no-store")
+	c.Data(http.StatusOK, "application/zip", pack.Content)
+}
+
 // @Summary Publish a version of a policy pack
 // @Description Stores the policy as the next version and makes it current, which also applies it wherever the pack is assigned. A policy that an agent type there cannot use is refused (400). If an agent type there does not enforce all that the policy locks, the answer is a 409 that says what, until confirmed_agent_types names the agent type. A version never changes. Policies that lock settings need the Enterprise Edition (402).
 // @Tags policy-packs
@@ -455,6 +531,7 @@ func (a *API) publishPolicyPackVersion(c *gin.Context) {
 		respondPolicyPackError(c, err)
 		return
 	}
+	audit.ReportChange(c, audit.Change{Confirmed: in.Confirmed})
 	c.JSON(http.StatusCreated, gin.H{"data": a.policyInForceResponse(*v)})
 }
 
@@ -482,6 +559,7 @@ func (a *API) rollbackPolicyPack(c *gin.Context) {
 		respondPolicyPackError(c, err)
 		return
 	}
+	audit.ReportChange(c, audit.Change{Confirmed: in.Confirmed})
 	c.JSON(http.StatusOK, gin.H{"data": a.policyInForceResponse(*v)})
 }
 
@@ -523,7 +601,7 @@ func (a *API) assignPolicyPack(c *gin.Context) {
 		respondPolicyPackError(c, err)
 		return
 	}
-	reportPolicyChange(c, change)
+	reportPolicyChange(c, change, in.Confirmed)
 	out := PolicyAssignmentResponse{AgentPolicyAssignment: *change.New}
 	if in.AgentType == "" {
 		out.Note = services.WholeProjectNote
@@ -533,8 +611,8 @@ func (a *API) assignPolicyPack(c *gin.Context) {
 
 // reportPolicyChange puts a changed assignment on the audit record. Only the
 // transaction that changed it knows which pack was in force before.
-func reportPolicyChange(c *gin.Context, change services.PolicyAssignmentChange) {
-	var out audit.Change
+func reportPolicyChange(c *gin.Context, change services.PolicyAssignmentChange, confirmed []string) {
+	out := audit.Change{Confirmed: confirmed}
 	if change.Old != nil {
 		out.ID, out.Old = strconv.FormatUint(uint64(change.Old.ID), 10), change.Old
 	}
@@ -563,6 +641,6 @@ func (a *API) removePolicyAssignment(c *gin.Context) {
 		respondPolicyPackError(c, err)
 		return
 	}
-	reportPolicyChange(c, services.PolicyAssignmentChange{Old: removed})
+	reportPolicyChange(c, services.PolicyAssignmentChange{Old: removed}, nil)
 	c.Status(http.StatusNoContent)
 }

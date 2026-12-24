@@ -50,6 +50,13 @@ func TestManagedSettingsService(t *testing.T) {
 	require.NoError(t, err)
 	assert.Same(t, got, again, "from the cache")
 
+	helper, err := s.ForClaudeCodeHelper(nil, studio, signIn)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{}`, string(helper.Settings), "the machine's settings, cached apart from the served ones")
+	got, err = s.ForClaudeCode(nil, studio, signIn)
+	require.NoError(t, err)
+	assert.Same(t, again, got)
+
 	// Another sign-in URL is another result, and a bad one is an error.
 	_, err = s.ForClaudeCode(nil, "http://studio.example.com", "http://studio.example.com/x/claude-code")
 	require.Error(t, err)

@@ -28,6 +28,9 @@ const budget = (over = {}) => ({
   ...over,
 });
 
+const agentTypeLimits =
+  /^Use it to limit signed-in and registered agents\. It is not a limit on everything a tool spends\. .*uses a personal key, or the key of an App that is not an agent, does not count and is not refused\. Requests through Studio's own gateway do not count and are not refused either\./;
+
 const respond = (data, extra = {}) =>
   apiClient.get.mockImplementation((path) =>
     path === "/users"
@@ -85,8 +88,8 @@ describe("IdentityBudgets", () => {
     expect(await row("user-9")).toHaveTextContent("Budget 0: refused");
     expect(await row("agent_type-codex")).toHaveTextContent("Spent: refused");
     expect(await row("agent_type-support")).toHaveTextContent("Mixed currencies: refused");
-    expect(screen.getByText(/Microgateways enforce them\. Studio's own gateway doesn't, but its spend counts\. Studio chat is not counted and not refused\./)).toBeInTheDocument();
-    expect(screen.getByText(/a personal key counts for its owner, an App key names no user/)).toBeInTheDocument();
+    expect(screen.getByText(/Microgateways enforce it\. Studio's own gateway doesn't, but its spend counts\. A personal key counts for its owner\. The key of an App or project names no user, so requests with it don't count\. Studio chat is not counted and not refused\./)).toBeInTheDocument();
+    expect(screen.getByText(agentTypeLimits)).toBeInTheDocument();
     expect(screen.queryByTestId("identity-budgets-older-edges")).not.toBeInTheDocument();
   });
 
@@ -107,6 +110,7 @@ describe("IdentityBudgets", () => {
     renderPage();
     fireEvent.click(await screen.findByRole("button", { name: "Add agent type budget" }));
     const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(agentTypeLimits)).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(await within(dialog).findByText("Choose an agent type.")).toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText("Agent type"), { target: { value: "team/reviewer" } });

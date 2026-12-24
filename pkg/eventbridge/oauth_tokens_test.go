@@ -37,5 +37,6 @@ func TestOAuthTokensRevokedIsReserved(t *testing.T) {
 // token, and use up the hub's provisioning slots).
 func TestPluginPublishRefusal_TokenUserProvision(t *testing.T) {
 	assert.Contains(t, PluginPublishRefusal(TokenUserProvisionTopic), "Microgateway only")
+	assert.Contains(t, PluginPublishRefusal(IdentityDenialTopic), "Microgateway only")
 	assert.Equal(t, "tokenauth.user.provision", TokenUserProvisionTopic)
 }

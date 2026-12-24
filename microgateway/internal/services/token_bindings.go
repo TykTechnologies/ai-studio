@@ -3,6 +3,8 @@ package services
 import (
 	"fmt"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/TykTechnologies/midsommar/microgateway/internal/database"
 	"github.com/TykTechnologies/midsommar/v2/pkg/tokenbinding"
@@ -34,6 +36,11 @@ type TokenBindingStore struct {
 	version uint64
 	// users is the token user links (token_user_links.go), under mu.
 	users userLinks
+	// usersSeq counts the changes of users. usersListSeq is the count at the
+	// last whole list, and userSeq at each later ReplaceUser of a user: what
+	// an answer that was asked for before is older than. All under mu.
+	usersSeq, usersListSeq uint64
+	userSeq                map[uint]uint64
 	// agentApps is the bound Apps that are agents, as the last table said
 	// (TokenBindingTable.agent_apps, whole on every message, which
 	// replaces it). resolvedAgents is the agent Apps of clients the control
@@ -45,6 +52,13 @@ type TokenBindingStore struct {
 	spiffe spiffeBindings
 	// lists stores the agent lists (agentState) and the SPIFFE bindings.
 	lists *hubLists
+
+	// maxAge, confirmed and the rest: token_bindings_age.go.
+	maxAge         time.Duration
+	confirmed      atomic.Int64
+	confirmedSaved time.Time
+	linksUnstored  bool
+	flagsUnstored  bool
 }
 
 // NewTokenBindingStore loads the stored table.
@@ -81,7 +95,11 @@ func NewNamespaceTokenBindingStore(db *gorm.DB, namespace string) (*TokenBinding
 	noteKnownAgents(true, known...)
 	lists := newHubLists(db, namespace)
 	restoreAgents(lists)
-	return &TokenBindingStore{db: db, table: t, hash: t.Hash(), users: users, agentApps: agents, spiffe: loadSPIFFEBindings(lists), lists: lists}, nil
+	s := &TokenBindingStore{db: db, table: t, hash: t.Hash(), users: users, agentApps: agents, spiffe: loadSPIFFEBindings(lists), lists: lists}
+	if err := s.loadConfirmed(); err != nil {
+		return nil, err
+	}
+	return s, nil
 }
 
 // Close stops the store's background writes, after a last one of what is
@@ -134,7 +152,9 @@ func (s *TokenBindingStore) ApplyAgentLists(msg *pb.TokenBindingTable) error {
 	}
 	s.applyMu.Lock()
 	defer s.applyMu.Unlock()
-	if err := database.NoteWrite(database.WriteConfiguration, storeAgentAppFlags(s.db)); err != nil {
+	err := database.NoteWrite(database.WriteConfiguration, storeAgentAppFlags(s.db))
+	s.flagsUnstored = err != nil
+	if err != nil {
 		return fmt.Errorf("store which Apps are agents: %w", err)
 	}
 	return nil
@@ -158,7 +178,8 @@ func (s *TokenBindingStore) Lookup(issuerID uint32, tenantID, clientID string) (
 // result. tokenbinding.ErrNeedFull: the delta is for another table; the
 // caller asks for the full table, and the table held is kept. A table that
 // cannot be stored is used anyway (a revocation must not wait for disk
-// space) and the error returned; the next table stored replaces it whole.
+// space) and tokenbinding.ErrNotStored returned; the next table stored
+// replaces it whole. Any other error means that the message was refused.
 // A delta is stored as its rows only.
 func (s *TokenBindingStore) Apply(msg *pb.TokenBindingTable) error {
 	s.applyMu.Lock()
@@ -226,7 +247,7 @@ func (s *TokenBindingStore) Apply(msg *pb.TokenBindingTable) error {
 	}
 	s.unstored = err != nil
 	if err = database.NoteWrite(database.WriteConfiguration, err); err != nil {
-		return fmt.Errorf("store the token binding table (it is used, but a restart before the next change loads the previous one): %w", err)
+		return fmt.Errorf("%w (a restart before the next change loads the previous one): %w", tokenbinding.ErrNotStored, err)
 	}
 	return nil
 }

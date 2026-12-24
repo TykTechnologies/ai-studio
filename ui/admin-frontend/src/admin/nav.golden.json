@@ -118,6 +118,12 @@
           "text": "Agent types",
           "path": "/admin/agent-types",
           "permission": "agent-types:read"
+        },
+        {
+          "id": "agent-policies",
+          "text": "Agent policies",
+          "path": "/admin/agent-policies",
+          "permission": "policy-packs:read"
         }
       ]
     },
@@ -322,6 +328,12 @@
           "id": "sign-in-clients",
           "text": "Coding agent sign-in",
           "path": "/admin/sign-in-clients",
+          "permission": "*"
+        },
+        {
+          "id": "context-ledger",
+          "text": "Context ledger",
+          "path": "/admin/context-ledger",
           "permission": "*"
         },
         {

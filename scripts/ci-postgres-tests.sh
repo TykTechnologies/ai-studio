@@ -143,6 +143,8 @@ ent-webhooks|enterprise|enterprise|_Postgres||./features/webhooks/
 spend-anomalies|.||_Postgres||./services/spendanomaly/...
 # LLM performance analytics (TAS-135): the hourly performance rollups.
 performance|.||_Postgres||./services/performance/
+# The context ledger's settings, partitions and retention (TAS-103).
+ledger|.||_Postgres||./services/ledger/
 # The gateway benchmark's sampler of Studio's database.
 benchmark-hubdb|.||_Postgres||./benchmarks/gateway/internal/hubdb/
 # The pricing regression suite's budget side (spend read through the budget

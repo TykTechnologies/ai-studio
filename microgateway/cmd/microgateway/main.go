@@ -23,6 +23,7 @@ import (
 	"github.com/TykTechnologies/midsommar/microgateway/internal/server"
 	"github.com/TykTechnologies/midsommar/microgateway/internal/services"
 	aiconfig "github.com/TykTechnologies/midsommar/v2/config"
+	"github.com/TykTechnologies/midsommar/v2/pkg/identityaudit"
 	"github.com/TykTechnologies/midsommar/v2/logger"
 	"github.com/TykTechnologies/midsommar/v2/pkg/contextledger/capture"
 	"github.com/TykTechnologies/midsommar/v2/pkg/eventbridge"
@@ -141,6 +142,7 @@ func main() {
 
 	// Initialize edge client FIRST if in edge mode (before creating services)
 	var edgeClient *grpc.SimpleEdgeClient
+	var budgetSyncHandler *services.BudgetSyncHandler
 	// lastKnownGood is set when no control plane answered and the edge
 	// starts from the snapshot stored in its database instead
 	// (EDGE_START_FROM_LAST_KNOWN_GOOD).
@@ -165,6 +167,7 @@ func main() {
 		if err != nil {
 			log.Fatal().Err(err).Msg("Failed to load the token binding table")
 		}
+		tokenBindings.SetMaxAge(cfg.HubSpoke.CredentialSyncMaxAge)
 		defer tokenBindings.Close()
 		edgeClient.SetTokenBindings(tokenBindings)
 		lastKnownGood = mustStartEdgeClient(edgeClient, db)
@@ -175,6 +178,9 @@ func main() {
 
 	// Initialize hub-spoke service container based on gateway mode
 	var serviceContainer *services.ServiceContainer
+	// identityDenials reports identity refusals to the control plane; nil
+	// off an edge.
+	var identityDenials *identityaudit.Reporter
 	var hubSpokeContainer *services.HubSpokeServiceContainer
 	var edgeReloadHandler *services.EdgeReloadHandler // For setting gateway reloader after server creation
 	// gatewayReloader refreshes the AI Gateway's in-memory LLMs; set once the
@@ -196,12 +202,15 @@ func main() {
 		serviceContainer.TokenBindings = tokenBindings
 		if edgeClient != nil {
 			serviceContainer.TokenClients = edgeClient
+			serviceContainer.TokenUsers = edgeClient
 			serviceContainer.AccessTokens = edgeClient
 			// Users for verified token subjects are provisioned on the
 			// hub, which this edge asks on its control stream, never on
 			// the event bus plugins see: the request carries the token
 			// (TAS-84 znqr.27).
 			serviceContainer.UserProvision = edgeClient.RequestUserProvision
+			identityDenials = identityaudit.NewReporter(identityaudit.Interval, edgeClient.SendIdentityDenial)
+			serviceContainer.IdentityDenied = identityDenials.Report
 		}
 		wirePluginLicensing(serviceContainer.PluginManager, licensingService)
 		
@@ -367,7 +376,7 @@ func main() {
 				log.Debug().Msg("Edge reload handler created - gateway reloader will be set after server creation")
 
 				// Create and connect budget sync handler for multi-edge budget synchronization
-				budgetSyncHandler := services.NewBudgetSyncHandler(db)
+				budgetSyncHandler = services.NewBudgetSyncHandler(db)
 				edgeClient.SetBudgetSyncHandler(budgetSyncHandler)
 				log.Debug().Msg("Budget sync handler connected for multi-edge budget synchronization")
 
@@ -608,7 +617,15 @@ func main() {
 		steps.stopControlServer = controlServer.Stop
 	}
 	if edgeClient != nil {
-		steps.stopEdgeClient = func() { edgeClient.Stop() }
+		steps.stopEdgeClient = func() {
+			if identityDenials != nil {
+				identityDenials.Close()
+			}
+			edgeClient.Stop()
+			if budgetSyncHandler != nil {
+				budgetSyncHandler.Stop()
+			}
+		}
 	}
 	if hubSpokeContainer != nil {
 		steps.stopHubSpoke = hubSpokeContainer.StopHubSpokeServices
