@@ -1,7 +1,6 @@
 package grpc
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"slices"
@@ -318,7 +317,7 @@ func TestSyncTokenUser_Refusals(t *testing.T) {
 func TestSyncTokenUser_FaultsAreLoggedOnce(t *testing.T) {
 	f := newSyncFixture(t)
 	f.server.SetTokenUserResolver(failingResolver{}, f.tokens)
-	var out bytes.Buffer
+	var out lockedBuffer // background services log into it too
 	saved := *logger.Current()
 	logger.Use(zerolog.New(&out).Level(zerolog.ErrorLevel))
 	t.Cleanup(func() { logger.Use(saved) })

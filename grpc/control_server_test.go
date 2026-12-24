@@ -73,6 +73,7 @@ func setupTestServer(t *testing.T, config *Config) (*ControlServer, *gorm.DB) {
 
 	server, err := NewControlServer(config, db)
 	require.NoError(t, err)
+	t.Cleanup(server.Stop) // or its background services go on into the next tests
 	return server, db
 }
 
@@ -262,8 +263,8 @@ func TestNewControlServer(t *testing.T) {
 				// Verify cleanup ticker is started
 				assert.NotNil(t, server.cleanupTicker)
 
-				// Stop cleanup ticker to prevent resource leak
-				server.cleanupTicker.Stop()
+				// Stop the server's background services
+				server.Stop()
 			}
 		})
 	}
