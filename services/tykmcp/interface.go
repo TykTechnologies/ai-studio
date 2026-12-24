@@ -204,6 +204,13 @@ type SkippedServer struct {
 	Reason string `json:"reason"`
 }
 
+// LeftoverPolicy is a policy AI Studio made that stays at Tyk.
+type LeftoverPolicy struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
+}
+
 // MintedCredential is the mint result. Key is returned exactly once.
 type MintedCredential struct {
 	Credential models.MCPCredentialResponse `json:"credential"`
@@ -701,8 +708,9 @@ type Service interface {
 	CreateConnection(ctx context.Context, actor Actor, in ConnectionInput) (*models.TykConnectionResponse, error)
 	UpdateConnection(ctx context.Context, actor Actor, id uint, p ConnectionPatch) (*models.TykConnectionResponse, error)
 	// DeleteConnection refuses while live credentials exist unless force is set,
-	// in which case every key is revoked first.
-	DeleteConnection(ctx context.Context, actor Actor, id uint, force bool) error
+	// in which case every key is revoked first. It returns the policies AI
+	// Studio made at Tyk for the connection that it could not delete there.
+	DeleteConnection(ctx context.Context, actor Actor, id uint, force bool) ([]LeftoverPolicy, error)
 	// ActivateConnection probes the Dashboard and, when it is reachable, makes
 	// the connection usable.
 	ActivateConnection(ctx context.Context, actor Actor, id uint) (*models.TykConnectionResponse, error)

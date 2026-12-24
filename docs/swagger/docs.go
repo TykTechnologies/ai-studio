@@ -39196,7 +39196,7 @@ const docTemplate = `{
                 }
             },
             "delete": {
-                "description": "Refuses while live credentials exist unless force=true, which revokes them first.",
+                "description": "Refuses while live credentials exist unless force=true, which revokes them first. Answers 200 with the policies AI Studio made at Tyk for its keys' limits when it could not delete all of them there.",
                 "tags": [
                     "TykMCP"
                 ],
@@ -39217,6 +39217,12 @@ const docTemplate = `{
                     }
                 ],
                 "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/api.tykConnectionDeleted"
+                        }
+                    },
                     "204": {
                         "description": "No Content"
                     },
@@ -54826,6 +54832,17 @@ const docTemplate = `{
                 }
             }
         },
+        "api.tykConnectionDeleted": {
+            "type": "object",
+            "properties": {
+                "policies_left_at_tyk": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/tykmcp.LeftoverPolicy"
+                    }
+                }
+            }
+        },
         "api.updateWebhookTargetInput": {
             "type": "object",
             "properties": {
@@ -57677,6 +57694,13 @@ const docTemplate = `{
                     "type": "array",
                     "items": {
                         "$ref": "#/definitions/models.MCPServerPolicyPinView"
+                    }
+                },
+                "bundle_warnings": {
+                    "description": "what an administrator should know about the bundle",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
                     }
                 },
                 "community_submitted": {
@@ -62523,6 +62547,20 @@ const docTemplate = `{
                 },
                 "unknown_api_24h": {
                     "type": "integer"
+                }
+            }
+        },
+        "tykmcp.LeftoverPolicy": {
+            "type": "object",
+            "properties": {
+                "id": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "reason": {
+                    "type": "string"
                 }
             }
         },

@@ -8953,6 +8953,13 @@ definitions:
       workspace_name:
         type: string
     type: object
+  api.tykConnectionDeleted:
+    properties:
+      policies_left_at_tyk:
+        items:
+          $ref: '#/definitions/tykmcp.LeftoverPolicy'
+        type: array
+    type: object
   api.updateWebhookTargetInput:
     properties:
       description:
@@ -11091,6 +11098,11 @@ definitions:
       bundle:
         items:
           $ref: '#/definitions/models.MCPServerPolicyPinView'
+        type: array
+      bundle_warnings:
+        description: what an administrator should know about the bundle
+        items:
+          type: string
         type: array
       community_submitted:
         type: boolean
@@ -14567,6 +14579,15 @@ definitions:
         type: integer
       unknown_api_24h:
         type: integer
+    type: object
+  tykmcp.LeftoverPolicy:
+    properties:
+      id:
+        type: string
+      name:
+        type: string
+      reason:
+        type: string
     type: object
   tykmcp.MintInput:
     properties:
@@ -41547,7 +41568,8 @@ paths:
   /tyk-connections/{id}:
     delete:
       description: Refuses while live credentials exist unless force=true, which revokes
-        them first.
+        them first. Answers 200 with the policies AI Studio made at Tyk for its keys'
+        limits when it could not delete all of them there.
       parameters:
       - description: Connection ID
         in: path
@@ -41559,6 +41581,10 @@ paths:
         name: force
         type: boolean
       responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/api.tykConnectionDeleted'
         "204":
           description: No Content
         "409":
