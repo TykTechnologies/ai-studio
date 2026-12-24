@@ -172,6 +172,21 @@ With the API, this is `POST /policy-packs/{id}/versions/{version}/mdm-pack`. The
 
 So allow for an hour before you expect a published change on every machine. Codex does not check for a newer version while its copy is valid, not even at a start.
 
+### See which version each developer has
+
+**Coding agents > Policy status** (Enterprise Edition) lists the sign-ins of Claude Code and Codex, with the policy version that is assigned now and the one AI Studio last served. You need the permissions to read policy packs and users.
+
+| State | Meaning |
+|---|---|
+| Current | The client was served the assigned version |
+| Pending | Another version is assigned, and the client can be expected to ask for it |
+| Behind | The client is in use and has not asked for longer than it should |
+| Not in use | Another version is assigned, and the client has no valid token |
+| Unknown | A policy is assigned, but what the client has is not known. For example, it has never asked AI Studio because its settings are all in a file on the machine, or the assigned policy has no published version |
+| No policy | No policy is assigned, and the client was served none |
+
+The page shows what AI Studio served, not what a client enforces. It does not list clients that don't sign in to AI Studio, and an entry goes when its sign-in ends. With the API, this is `GET /policy-clients`.
+
 ### When AI Studio cannot be reached
 
 Agents that get their settings from AI Studio depend on it. Run several AI Studio replicas. Microgateways do not serve settings.

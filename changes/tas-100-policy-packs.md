@@ -8,4 +8,6 @@ A **policy** describes what Claude Code and Codex may do: models, MCP servers, p
 
 In the Enterprise Edition a section can be **locked**, so that the user cannot change it, and you can download the files that put a policy on managed macOS, Windows and Linux machines. With `MDM_SIGNING_CERT_PATH` and `MDM_SIGNING_KEY_PATH`, AI Studio signs the macOS profiles. Publishing, rolling back and assigning appear under their own names in the audit trail. Deleting a project also removes its policy pack assignments.
 
+**Coding agents > Policy status** shows which policy version each sign-in of Claude Code and Codex was last served, and whether it is the assigned one (TAS-102, Enterprise Edition; `GET /api/v1/policy-clients`).
+
 See [Coding Agent Policies](docs/site/docs/coding-agent-policies.md).

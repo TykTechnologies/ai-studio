@@ -55,6 +55,16 @@ The agent's sign-in token decides the project and agent type. The status codes m
 - The pinned certificate check (`NODE_TLS_REJECT_UNAUTHORIZED`) is only in the machine file. In served settings it makes Claude Code ask the user to approve them before an interactive session starts.
 - Every sign-in URL in a managed file carries `BASE_PATH`. Codex does not find the OAuth metadata under a base path, so its file always names the OAuth URLs.
 
+## Policy status
+
+`policy_clients` (schema 90, `models/policy_client.go`) has one row per sign-in, keyed by the token family: the policy its last token was issued with, the one it was last served, how (`managed_settings`, `policy_helper` or `config_bundle`) and when. `GET /api/v1/policy-clients` compares that with what is assigned now (`services/policy_client_service.go`). It needs `policy-packs:read` and `users:read`.
+
+- It is for the administrator's view only. Nothing decides access, or the policy recorded with a request, by it. A failed write fails no sign-in and no fetch.
+- A fetch that changes nothing is written at most every 5 minutes.
+- A client counts as behind when it got a token an hour or more after its first one with a policy that it still has not been served, and the longer of an hour and the token's lifetime, plus 15 minutes, has passed since that first one.
+- `reported_etag` is what the client says it has. It is only shown; the state does not depend on it.
+- A row goes with its sign-in and with its user.
+
 ## Tests
 
 - **Golden files** per emitter and client version in `testdata/`, checked against the agents' published schemas where there is one.
