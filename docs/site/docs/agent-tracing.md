@@ -760,8 +760,8 @@ The table gives the Prometheus names. Over OTLP the same instruments arrive unde
 
 A session can have calls for more than one end user.
 
-- **A session with nothing of other people** is deleted whole.
-- **Calls that name nobody** are deleted when the session names the person, or when they are in the same turn as one of the person's calls. Otherwise they stay, and lose their content like other people's calls do.
+- **A session that names the person and nobody else** is deleted whole.
+- **Calls that name nobody**, such as an agent's calls for itself, are deleted when they belong to one of the person's calls or are in the same turn. In any other session the rest of them stay, and can lose their content like other people's calls.
 - **In a shared session**, the person's calls are deleted. Other people's calls stay, with their usage, cost and links, and the session's totals are reduced to match.
 - **Other people's calls can lose their captured content.** An agent repeats the earlier conversation in each request, so later calls can contain the erased person's text. From the person's first call in that session on, the captured content of everybody's calls is deleted. Calls before it keep theirs.
 - **The result says how many.** `other_calls_content_deleted`, in the response and in the audit entry, is the number of other people's calls that lost their content. It names nobody.
