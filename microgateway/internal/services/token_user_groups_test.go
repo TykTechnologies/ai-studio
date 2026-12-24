@@ -334,15 +334,14 @@ func TestTokenBindingStore_ListAgainstAnswer(t *testing.T) {
 			assert.Empty(t, s.users.links)
 		})
 		t.Run("a restart", func(t *testing.T) {
-			start(t)
-			s := reopened(t, db)
+			s := reopened(t, start(t))
 			listAt(t, s, 4, list, bob)
 			has(t, s, answer, "of the edge, then a list of another replica's cache")
 
 			bare := linkWithGroups(0, groupOps)
 			bare.Groups = nil
 			replaceAt(t, s, 5, bare)
-			s = reopened(t, db)
+			s = reopened(t, s)
 			listAt(t, s, 4, list, bob)
 			has(t, s, bare, "no groups recorded")
 			listAt(t, s, 6, list, bob)
@@ -354,7 +353,7 @@ func TestTokenBindingStore_ListAgainstAnswer(t *testing.T) {
 			listAt(t, s, 6, newest, bob)
 			listAt(t, s, 4, list, bob)
 			has(t, s, newest, "a reconnect to another replica")
-			s = reopened(t, db)
+			s = reopened(t, s)
 			listAt(t, s, 4, list, bob)
 			has(t, s, newest, "after a restart")
 		})
