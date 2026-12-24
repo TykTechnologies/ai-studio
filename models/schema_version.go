@@ -417,7 +417,13 @@ const (
 	//     proxy_logs, llm_chat_records and tool_call_records gain
 	//     prior_actors (nullable, no default; znqr.310). Additive: older
 	//     code ignores them.
-	SchemaVersion          = 86
+	// 87: user_token_groups (new table): the groups a user's last token
+	//     mapped to, its issuer and issue time, so an older token never
+	//     undoes a newer one's groups (midsommar-clean-znqr.312). Additive:
+	//     older code ignores it and records nothing, so groups follow
+	//     whichever token was used last while it runs; after the upgrade
+	//     back, tokens newer than the record count again.
+	SchemaVersion          = 87
 	MinReaderSchemaVersion = 77
 )
 
