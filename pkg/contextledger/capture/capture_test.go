@@ -471,41 +471,44 @@ func TestRecord_QueueIsBounded(t *testing.T) {
 
 func TestState_Eviction(t *testing.T) {
 	assert.Equal(t, int64(100*8), (&head{messageTokens: make([]int64, 100)}).size()-(&head{}).size())
-	chain := func(n int) []contextledger.Hash { return make([]contextledger.Hash, n) }
+	call := func(n int) *head { return &head{chain: make([]contextledger.Hash, n), messageTokens: make([]int64, n)} }
 	s := newState(10_000)
 	th := func(i int) thread { return thread{app: 1, session: fmt.Sprint(i)} }
 	for i := range 5 {
-		s.add(th(i), &head{chain: chain(50)})
+		s.add(th(i), call(50))
 	}
-	s.add(th(0), &head{chain: chain(50)}) // used again
+	s.add(th(0), call(50)) // used again
 	for i := 5; s.get(th(1)) != nil; i++ {
 		require.Less(t, i, 100)
-		s.add(th(i), &head{chain: chain(50)})
+		s.add(th(i), call(50))
 	}
 	assert.Len(t, s.get(th(0)), 2, "the one used longest ago goes first")
 
 	for range 3 * maxHeads {
-		s.add(th(0), &head{chain: chain(1)})
+		s.add(th(0), call(1))
 	}
 	assert.Len(t, s.get(th(0)), maxHeads)
 
-	s.add(th(0), &head{chain: chain(10_000)})
+	s.add(th(0), call(10_000))
 	assert.Zero(t, s.bytes, "a thread over the limit on its own is not kept")
 	assert.Empty(t, s.threads)
 	assert.Zero(t, s.order.Len())
 }
 
-// By default a busy edge's threads are all remembered. This only counts bytes:
-// the threads share one chain.
+// By default a busy edge's threads are all remembered, each with the longest
+// history of the load test on average.
 func TestState_HoldsABusyEdge(t *testing.T) {
 	r := New(nil, Options{})
 	t.Cleanup(func() { _ = r.Close(context.Background()) })
-	const threads = 6000
-	last := &head{chain: make([]contextledger.Hash, 260), meta: make([]contextledger.Hash, 1), messageTokens: make([]int64, 260)}
-	for range maxHeads {
+	const threads, blocks = 7000, 480
+	for call := range maxHeads {
+		// This only counts bytes: the threads have one array.
+		n := blocks - maxHeads + call + 1
+		chain, tokens := make([]contextledger.Hash, n), make([]int64, n)
 		for i := range threads {
 			th := thread{app: 1, user: uint(i), session: fmt.Sprintf("0f9f0dbf-45dc-b558-46ab-%012d", i), id: "0000000000000a11"}
-			r.shards[maphash.Comparable(r.seed, th)%uint64(len(r.shards))].state.add(th, last)
+			r.shards[maphash.Comparable(r.seed, th)%uint64(len(r.shards))].state.add(th,
+				&head{chain: chain, meta: make([]contextledger.Hash, 1), messageTokens: tokens})
 		}
 	}
 	kept := 0
@@ -516,6 +519,57 @@ func TestState_HoldsABusyEdge(t *testing.T) {
 		}
 	}
 	assert.Equal(t, threads, kept)
+}
+
+// The calls of a thread that go on from each other have their hashes once, and
+// one that branched off keeps its own.
+func TestState_Shares(t *testing.T) {
+	k := testKey(t, 1)
+	call := func(messages string, first int64) *head {
+		h := &head{model: messages}
+		var c contextledger.Hash
+		for i, r := range messages {
+			c = k.Chain(c, k.Fingerprint(contextledger.Block{Body: string(r)}))
+			h.chain, h.messageTokens = append(h.chain, c), append(h.messageTokens, first+int64(i))
+		}
+		h.chain, h.messageTokens = slices.Clip(h.chain), slices.Clip(h.messageTokens)
+		return h
+	}
+	th := thread{app: 1, session: "s"}
+	for name, tt := range map[string]struct {
+		calls []*head
+		own   []string // those with hashes of their own, the last call first
+	}{
+		"one after the other":  {[]*head{call("a", 1), call("ab", 1), call("abc", 1), call("abcd", 1)}, []string{"abcd"}},
+		"more than are kept":   {[]*head{call("a", 1), call("ab", 1), call("abc", 1), call("abcd", 1), call("abcde", 1)}, []string{"abcde"}},
+		"tried again":          {[]*head{call("ab", 1), call("ab", 1)}, []string{"ab"}},
+		"a branch":             {[]*head{call("ab", 1), call("abx", 1), call("abc", 1)}, []string{"abc", "abx"}},
+		"a shorter one later":  {[]*head{call("abc", 1), call("ab", 1)}, []string{"ab", "abc"}},
+		"a compaction":         {[]*head{call("ab", 1), call("abc", 1), call("x", 1)}, []string{"x", "abc"}},
+		"other token counts":   {[]*head{call("ab", 1), call("abc", 2)}, []string{"abc", "ab"}},
+		"nothing but a system": {[]*head{call("", 1), call("a", 1)}, []string{"a", ""}},
+	} {
+		s := newState(1 << 20)
+		for _, h := range tt.calls {
+			s.add(th, h)
+		}
+		var own []string
+		arrays := map[*contextledger.Hash]bool{}
+		for _, h := range s.get(th) {
+			want := call(h.model, 1)
+			assert.Equal(t, want.chain, h.chain, name)
+			assert.Len(t, h.messageTokens, len(h.chain), name)
+			if !h.shares {
+				own = append(own, h.model)
+			}
+			if len(h.chain) > 0 {
+				arrays[&h.chain[0]] = true
+			}
+		}
+		assert.Equal(t, tt.own, own, name)
+		assert.Len(t, arrays, len(slices.DeleteFunc(own, func(m string) bool { return m == "" })), name)
+		assert.Equal(t, s.threads[th].Value.(*remembered).size(), s.bytes, name)
+	}
 }
 
 // A long run with more sessions than fit stays within its limit, in its own
