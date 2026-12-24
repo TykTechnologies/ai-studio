@@ -23,6 +23,7 @@ import (
 	"github.com/TykTechnologies/midsommar/v2/models"
 	"github.com/TykTechnologies/midsommar/v2/pkg/authz"
 	"github.com/TykTechnologies/midsommar/v2/pkg/middleware"
+	"github.com/TykTechnologies/midsommar/v2/pkg/oauthcimd"
 	"github.com/TykTechnologies/midsommar/v2/pkg/ociplugins"
 	"github.com/TykTechnologies/midsommar/v2/proxy"
 	"github.com/TykTechnologies/midsommar/v2/secrets"
@@ -120,6 +121,8 @@ type API struct {
 	// authThrottle counts login, password-reset, registration and OAuth
 	// token attempts (C-L6).
 	authThrottle *authThrottle
+	// cimdFetcher fetches client metadata documents (oauth_cimd.go).
+	cimdFetcher *oauthcimd.Fetcher
 	// webhooksFallback answers webhook routes when the service has no
 	// webhooks implementation attached (community stub semantics).
 	webhooksFallback webhooks.Service
@@ -233,6 +236,7 @@ func New(service *services.Service, disableCORS bool, authService *auth.AuthServ
 
 	api := &API{
 		authThrottle:     newAuthThrottle(),
+		cimdFetcher:      oauthcimd.NewFetcher(),
 		webhooksFallback: webhooks.NewCommunityService(),
 		tykMCPFallback:   tykmcp.NewCommunityService(),
 		service:          service,

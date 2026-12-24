@@ -44550,6 +44550,10 @@ const docTemplate = `{
                         "$ref": "#/definitions/api.AppWithTools"
                     }
                 },
+                "client_host": {
+                    "description": "ClientHost is set for a client identified by a metadata document\nURL: the host serving it, which is what vouches for the client (its\nname is whatever the document says).",
+                    "type": "string"
+                },
                 "client_name": {
                     "type": "string"
                 },
@@ -47741,6 +47745,10 @@ const docTemplate = `{
                 "authorization_endpoint": {
                     "type": "string"
                 },
+                "client_id_metadata_document_supported": {
+                    "description": "ClientIDMetadataDocumentSupported says an https client_id names a\nClient ID Metadata Document (MCP authorization 2026-07-28).",
+                    "type": "boolean"
+                },
                 "code_challenge_methods_supported": {
                     "type": "array",
                     "items": {
@@ -47801,6 +47809,12 @@ const docTemplate = `{
                         "type": "string"
                     }
                 },
+                "revocation_endpoint_auth_signing_alg_values_supported": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "scopes_supported": {
                     "type": "array",
                     "items": {
@@ -47817,6 +47831,13 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "token_endpoint_auth_methods_supported": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "token_endpoint_auth_signing_alg_values_supported": {
+                    "description": "The JWS algorithms a private_key_jwt client assertion may use at the\ntoken and revocation endpoints (RFC 8414); set with private_key_jwt.",
                     "type": "array",
                     "items": {
                         "type": "string"

@@ -43,6 +43,11 @@ type OAuthClient struct {
 	// is a member of it (Enterprise). Nil: the user's only project, else
 	// the user chooses.
 	DefaultProjectID *uint `gorm:"column:default_project_id"`
+	// JWKS and JWKSURI are the keys a private_key_jwt client's metadata
+	// document published (Client ID Metadata Document, znqr.40): the
+	// inline jwks, or the jwks_uri. Empty on any other client.
+	JWKS    string `gorm:"column:jwks;type:text;not null;default:''"`
+	JWKSURI string `gorm:"column:jwks_uri;type:varchar(2048);not null;default:''"`
 }
 
 // IsSignInClient reports whether the client is a seeded sign-in client.
