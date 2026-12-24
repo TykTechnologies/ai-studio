@@ -214,15 +214,19 @@ Coding agents have no budget object of their own in a project. To give one a bud
 - **A person has one member App per project,** so an allocation limits one person in one agent. All their member Apps keep the owner's team, so the team budget still covers the agents together.
 - **The project dimension is used up.** A request has at most one project, so spend charged to "Claude Code" can't also be charged to a customer's project.
 
-An identity budget for the agent type (`models.IdentityBudgetAgentType`) avoids the last point: it covers the type across all projects and Apps. But it counts verified types only, has no budget code, members or reports, and is enforced by Microgateways only; Studio's embedded gateway adds to its spend but never refuses.
+An identity budget for the agent type (`models.IdentityBudgetAgentType`) avoids the last point: it covers the type across all projects. But it has no budget code, members or reports, and it is no substitute for traffic with keys:
+
+- **It counts and refuses verified types only** (`BudgetIdentity`): from a sign-in token (`token`) or a registered agent (`registry`). A coding agent with a personal key or a person's App key has a detected type, so it neither counts nor is refused.
+- **Hub-managed Microgateways only.** Studio's embedded gateway takes no sign-in tokens and doesn't resolve agents (`AuthHooks.ResolveAgent` is unset), so no type is verified there and its requests don't count.
+- **A user's budget is different:** a personal key names its verified owner, on the embedded gateway too. That spend counts, but only Microgateways refuse.
 
 | Limit on | Object | Counts | Refuses in |
 |---|---|---|---|
 | An agent with its own budget code | project ceiling | every request of the project's Apps, and chat | both gateways |
 | A person in a project | allocation (member App budget) | that App's requests | both gateways |
 | A team | team budget | every App of the team, and its members' chat | both gateways |
-| An agent type everywhere | identity budget, `agent_type` | verified agent types | Microgateways |
-| A person everywhere | identity budget, `user` | verified users | Microgateways |
+| A verified agent type, over all projects | identity budget, `agent_type` | sign-in tokens and registered agents, through Microgateways | Microgateways |
+| A verified user, over all projects | identity budget, `user` | requests of the verified user, not chat | Microgateways |
 
 They are independent: the first one that refuses, refuses the request. Chat is never refused (D14).
 
