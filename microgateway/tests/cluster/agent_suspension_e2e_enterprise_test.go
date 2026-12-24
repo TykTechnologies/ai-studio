@@ -65,7 +65,7 @@ type agentEdge struct {
 
 func startAgentEdge(t *testing.T, id string, fwd *forwarder, full bool, maxAge, heartbeat time.Duration) *agentEdge {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), id+".db")+"?_busy_timeout=5000"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), id+".db")+edgeDBOptions), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
 	require.NoError(t, database.Migrate(db))
 	require.NoError(t, database.EnsureConfigGenerationCallbacks(db)) // as Connect does

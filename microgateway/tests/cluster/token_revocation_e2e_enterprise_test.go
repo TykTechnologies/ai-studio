@@ -108,7 +108,7 @@ type tokenEdge struct {
 
 func startTokenEdge(t *testing.T, id, path string, fwd *forwarder) *tokenEdge {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(path+"?_busy_timeout=5000"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := gorm.Open(sqlite.Open(path+edgeDBOptions), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
 	require.NoError(t, database.Migrate(db))
 	require.NoError(t, database.EnsureConfigGenerationCallbacks(db)) // as Connect does

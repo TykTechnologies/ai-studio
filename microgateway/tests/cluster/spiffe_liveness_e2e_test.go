@@ -65,7 +65,7 @@ type spiffeEdge struct {
 
 func startSPIFFEEdge(t *testing.T, addr string) *spiffeEdge {
 	t.Helper()
-	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "edge.db")+"?_busy_timeout=5000"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "edge.db")+edgeDBOptions), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	require.NoError(t, err)
 	require.NoError(t, database.Migrate(db))
 	require.NoError(t, database.EnsureConfigGenerationCallbacks(db)) // as Connect does
