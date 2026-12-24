@@ -776,9 +776,9 @@ func (a *API) handleRegisterOAuthClient(c *gin.Context) {
 // @Param state query string false "Opaque value to be returned to client"
 // @Param code_challenge query string true "PKCE Code Challenge (S256)"
 // @Param code_challenge_method query string true "PKCE Code Challenge Method (must be 'S256')"
-// @Success 302 "Redirects to client's redirect_uri with code and state or to consent page"
+// @Success 302 "Redirects to client's redirect_uri with code and state, to the consent page, or a signed-out browser to the login page"
 // @Failure 400 {object} ErrorResponse "Invalid request parameters"
-// @Failure 401 "User not authenticated (redirects to login)"
+// @Failure 401 "User not authenticated, and the caller does not accept HTML"
 // @Failure 404 {object} ErrorResponse "Client not found"
 // @Router /oauth/authorize [get]
 func (a *API) handleOAuthAuthorize(c *gin.Context) {
